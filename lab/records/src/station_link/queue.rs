@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::StationLink;
+use super::{RouterInstant, StationLink, recorded_ms};
 
 /// What a value is counted in.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -194,14 +194,14 @@ pub struct Observed {
 }
 
 impl Observed {
-    pub fn new(value: u64, counts: Counts, scope: Scope, observed_at_ms: u64) -> Self {
+    pub fn new(value: u64, counts: Counts, scope: Scope, observed_at: RouterInstant) -> Self {
         Self {
             value,
             unit: counts.unit(),
             kind: counts.kind(),
             counts,
             scope,
-            observed_at_ms,
+            observed_at_ms: recorded_ms(observed_at),
         }
     }
 }
@@ -496,10 +496,13 @@ fn remainder(entry: Change, tids: &BTreeMap<u8, TidChange>) -> Remainder {
     }
 }
 
-fn tid_queue(link: &StationLink, tid: u8) -> Option<&TidQueue> {
+/// The station's queues of one read by the number the file gives each: the
+/// sixteen TIDs' and one more, of what has none.
+fn numbered(link: &StationLink) -> BTreeMap<u8, &TidQueue> {
     link.station_queues
-        .as_ref()
-        .and_then(|queues| queues.tids.iter().find(|queue| queue.tid == tid))
+        .iter()
+        .flat_map(|queues| queues.tids.iter().map(|queue| (queue.tid, queue)))
+        .collect()
 }
 
 fn radio_value<'a>(link: &'a StationLink, name: &str) -> Option<&'a Observed> {
@@ -524,20 +527,13 @@ pub fn window(start: &StationLink, end: &StationLink) -> QueueWindow {
         association,
         clock_went_back: end.observed_at_ms < start.observed_at_ms,
     };
-    let mut tid_numbers = [start, end]
-        .iter()
-        .filter_map(|link| link.station_queues.as_ref())
-        .flat_map(|queues| queues.tids.iter().map(|queue| queue.tid))
-        .collect::<Vec<_>>();
-    tid_numbers.sort_unstable();
-    tid_numbers.dedup();
-    let tids = tid_numbers
-        .into_iter()
-        .map(|tid| {
-            (
-                tid,
-                tid_change(tid_queue(start, tid), tid_queue(end, tid), reads),
-            )
+    let (at_start, at_end) = (numbered(start), numbered(end));
+    let tids = at_start
+        .keys()
+        .chain(at_end.keys())
+        .map(|number| {
+            let (start, end) = (at_start.get(number), at_end.get(number));
+            (*number, tid_change(start.copied(), end.copied(), reads))
         })
         .collect::<BTreeMap<_, _>>();
     let radio = [start, end]
@@ -551,13 +547,13 @@ pub fn window(start: &StationLink, end: &StationLink) -> QueueWindow {
             )
         })
         .collect();
-    let entry = |link: &StationLink| {
-        Observed::new(
-            link.tx_packets,
-            Counts::StationTxPackets,
-            Scope::Station,
-            link.observed_at_ms,
-        )
+    let entry = |link: &StationLink| Observed {
+        value: link.tx_packets,
+        unit: Counts::StationTxPackets.unit(),
+        kind: Counts::StationTxPackets.kind(),
+        counts: Counts::StationTxPackets,
+        scope: Scope::Station,
+        observed_at_ms: link.observed_at_ms,
     };
     let entry = change(Some(&entry(start)), Some(&entry(end)), reads);
     let skew = |link: &StationLink| {

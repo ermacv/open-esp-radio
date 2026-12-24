@@ -89,6 +89,9 @@ fn credentials_are_quoted_only_in_the_private_config() {
     );
     assert!(!format!("{p:?}").contains("password"));
 }
+fn boot(seconds: u64) -> BootInstant {
+    boot_instant(seconds).unwrap()
+}
 #[test]
 fn dhcp_options_are_validated_before_applying_a_lease() {
     let good = Lease::from_options(
@@ -97,13 +100,20 @@ fn dhcp_options_are_validated_before_applying_a_lease() {
         "192.0.2.1",
         "192.0.2.1",
         "3600",
-        100,
+        boot(100),
     )
     .expect("valid test fixture");
-    assert_eq!(good.prefix, 24);
-    assert_eq!(good.expires_at, 3700);
+    assert_eq!(good.prefix, Prefix(24));
+    assert_eq!(good.expires_at, boot(3700));
     for (ip, mask, router, server, seconds) in [
         ("192.0.2.8", "255.0.255.0", "192.0.2.1", "192.0.2.1", "3600"),
+        (
+            "192.0.2.8",
+            "255.255.255.254",
+            "192.0.2.9",
+            "192.0.2.9",
+            "3600",
+        ),
         ("192.0.2.8", "0.0.0.0", "192.0.2.1", "192.0.2.1", "3600"),
         (
             "192.0.2.8",
@@ -157,7 +167,7 @@ fn dhcp_options_are_validated_before_applying_a_lease() {
         ),
         ("192.0.2.8", "255.255.255.0", "192.0.2.1", "192.0.2.1", "0"),
     ] {
-        assert!(Lease::from_options(ip, mask, router, server, seconds, 100).is_err());
+        assert!(Lease::from_options(ip, mask, router, server, seconds, boot(100)).is_err());
     }
     assert!(
         Lease::from_options(
@@ -166,7 +176,7 @@ fn dhcp_options_are_validated_before_applying_a_lease() {
             "192.0.2.1",
             "192.0.2.1",
             "3600",
-            u64::MAX
+            BootInstant::from_micros(u64::MAX)
         )
         .is_err()
     );
@@ -187,10 +197,10 @@ fn a_renewal_requires_every_mandatory_dhcp_option() {
             .map(|(_, value)| value.to_string())
             .ok_or("missing DHCP option")
     };
-    assert!(Lease::from_hook_options(100, lookup).is_ok());
+    assert!(Lease::from_hook_options(boot(100), lookup).is_ok());
     for (missing, _) in options {
         assert!(
-            Lease::from_hook_options(100, |name| {
+            Lease::from_hook_options(boot(100), |name| {
                 if name == missing {
                     Err("missing DHCP option")
                 } else {
@@ -204,7 +214,8 @@ fn a_renewal_requires_every_mandatory_dhcp_option() {
 #[test]
 fn lease_expiry_and_renewal_use_an_instance_virtual_clock() {
     let clock = oer_portable_time_model::VirtualClock::<1>::new();
-    let start = clock.now().as_micros() / 1_000_000;
+    let now = || BootInstant::from_micros(clock.now().as_micros());
+    let start = now();
     let first = Lease::from_options(
         "192.0.2.8",
         "255.255.255.0",
@@ -215,25 +226,25 @@ fn lease_expiry_and_renewal_use_an_instance_virtual_clock() {
     )
     .expect("valid test fixture");
     assert!(first.active(start));
-    assert!(!first.active(start - 1));
+    assert!(!first.active(start.checked_sub(DomainDuration::from_secs(1)).unwrap()));
     clock
         .advance(oer_portable_time_values::Duration::from_secs(9))
         .expect("valid test fixture");
-    assert!(first.active(clock.now().as_micros() / 1_000_000));
+    assert!(first.active(now()));
     let renewed = Lease::from_options(
         "192.0.2.8",
         "255.255.255.0",
         "192.0.2.1",
         "192.0.2.1",
         "10",
-        clock.now().as_micros() / 1_000_000,
+        now(),
     )
     .expect("valid test fixture");
     clock
         .advance(oer_portable_time_values::Duration::from_secs(1))
         .expect("valid test fixture");
-    assert!(!first.active(clock.now().as_micros() / 1_000_000));
-    assert!(renewed.active(clock.now().as_micros() / 1_000_000));
+    assert!(!first.active(now()));
+    assert!(renewed.active(now()));
 }
 #[test]
 fn hook_and_session_commands_are_finite_and_interface_scoped() {
@@ -295,32 +306,68 @@ fn ping_counts_losses_and_refuses_garbage_or_contradictory_status() {
     );
 }
 
+/// A moment of the test's clock.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+struct At(Duration);
+impl Moment for At {
+    fn checked_add(self, span: Duration) -> Option<Self> {
+        self.0.checked_add(span).map(Self)
+    }
+    fn checked_duration_since(self, earlier: Self) -> Option<Duration> {
+        self.0.checked_sub(earlier.0)
+    }
+}
+
 #[test]
-fn session_has_one_ping_a_finite_lifetime_and_a_terminal_disconnect() {
-    let clock = oer_portable_time_model::VirtualClock::<1>::new();
-    let now = || clock.now().as_micros();
-    let mut state = SessionState::new(now()).expect("valid test fixture");
+fn session_has_one_series_and_a_finite_life() {
+    let at = |seconds: u64| At(Duration::from_secs(1_000 + seconds));
+    let mut state = SessionState::new(at(0));
+    assert_eq!(state.remaining(at(0)), Ok(Duration::from_secs(240)));
+    assert_eq!(state.ping(at(10)), Ok(Duration::from_secs(115)));
+    assert!(state.ping(at(11)).is_err());
+    assert_eq!(state.remaining(at(239)), Ok(Duration::from_secs(1)));
+    assert!(state.remaining(at(240)).is_err());
+    // What a late series may take ends with the session.
+    let mut state = SessionState::new(at(0));
+    assert_eq!(state.ping(at(230)), Ok(Duration::from_secs(10)));
+    assert!(SessionState::new(at(0)).ping(at(240)).is_err());
+}
+
+#[test]
+fn the_contract_and_the_command_say_the_series_that_is_judged() {
+    let series = format!("client_ping={ECHO_COUNT}x{}s", ECHO_INTERVAL.as_secs());
+    assert!(CONTRACT.split(' ').any(|word| word == series), "{series}");
     assert_eq!(
-        state
-            .command(SessionCommand::Status, now())
-            .expect("valid test fixture"),
-        240_000_000
+        ping_arguments(),
+        ["-n", "-c", "100", "-i", "1", "-W", "1", "-I", "wlan0"]
     );
-    assert!(state.command(SessionCommand::Ping, now()).is_ok());
-    assert!(state.command(SessionCommand::Ping, now()).is_err());
-    clock
-        .advance(oer_portable_time_values::Duration::from_secs(239))
-        .expect("valid test fixture");
+}
+
+#[test]
+fn a_prefix_is_a_mask_of_ones_then_zeros() {
+    assert_eq!(Prefix::of(0xffff_ff00), Some(Prefix(24)));
+    assert_eq!(Prefix::of(0x8000_0000), Some(Prefix(1)));
+    assert_eq!(Prefix::of(u32::MAX), Some(Prefix(32)));
+    for mask in [0, 0xff00_ff00, 0x0000_00ff, 0xffff_ff01] {
+        assert_eq!(Prefix::of(mask), None, "{mask:#x}");
+    }
+    assert!(parse_cidr("192.0.2.8/32").is_ok());
+    for cidr in ["192.0.2.8/0", "192.0.2.8/33", "192.0.2.8"] {
+        assert!(parse_cidr(cidr).is_err(), "{cidr}");
+    }
+}
+
+#[test]
+fn a_lease_s_file_holds_its_clock_in_seconds() {
+    let text = r#"{"address":"192.0.2.8","prefix":24,"router":"192.0.2.1","server":"192.0.2.1","obtained_at":100,"expires_at":3700}"#;
+    let lease: Lease = serde_json::from_str(text).unwrap();
     assert_eq!(
-        state.remaining(now()).expect("valid test fixture"),
-        1_000_000
+        (lease.obtained_at, lease.expires_at),
+        (boot(100), boot(3700))
     );
-    clock
-        .advance(oer_portable_time_values::Duration::from_secs(1))
-        .expect("valid test fixture");
-    assert!(state.remaining(now()).is_err());
-    assert!(state.command(SessionCommand::Status, now()).is_err());
-    assert!(state.command(SessionCommand::Disconnect, now()).is_ok());
-    assert!(state.command(SessionCommand::Status, now()).is_err());
-    assert!(state.command(SessionCommand::Disconnect, now()).is_err());
+    assert_eq!(serde_json::to_string(&lease).unwrap(), text);
+    for (field, refused) in [("3700", "18446744073709551615"), (":24", ":33")] {
+        let text = text.replace(field, refused);
+        assert!(serde_json::from_str::<Lease>(&text).is_err(), "{text}");
+    }
 }

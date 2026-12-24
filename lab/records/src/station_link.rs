@@ -15,9 +15,23 @@ pub mod queue;
 
 use std::collections::BTreeMap;
 
+use oer_portable_time_values::DomainInstant;
 use serde::{Deserialize, Serialize};
 
 use self::queue::{RadioQueues, StationQueues};
+
+/// The router's boot clock, which counts from its start, asleep too: its
+/// `/proc/uptime`, and `iw`'s `[boottime]`. A record tells it in milliseconds.
+#[derive(Clone, Copy, Debug)]
+pub enum RouterBoot {}
+
+/// A moment of the router's boot clock.
+pub type RouterInstant = DomainInstant<RouterBoot>;
+
+/// `at` as a record's number: whole milliseconds.
+pub const fn recorded_ms(at: RouterInstant) -> u64 {
+    at.as_micros() / 1_000
+}
 
 /// What the AP reports of one station's link at one moment. Counters are
 /// the station's since its association (the survey's since the radio

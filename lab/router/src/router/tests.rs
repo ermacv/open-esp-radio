@@ -6,6 +6,10 @@ const SSID_UCI: &str = r"Made Up '\''Lab'\'' Net";
 const TARGET: &str = "made-up-router.lab";
 const INTERFACE: &str = "phy7-ap3";
 const BSSID: &str = "02:5e:c0:de:f6:d0";
+const DE: Country = match Country::new(*b"DE") {
+    Ok(country) => country,
+    Err(_) => panic!("two uppercase letters"),
+};
 const PASSPHRASE: &str = "made-up-passphrase";
 
 /// The HT20 profile's channel `primary`.
@@ -233,7 +237,7 @@ fn the_profile_is_applied_verified_and_settles() {
     let applied = apply(&mut remote, &profile()).unwrap();
     assert_eq!(applied.bssid.octets(), [0x02, 0x5e, 0xc0, 0xde, 0xf6, 0xd0]);
     assert_eq!(applied.channel.primary(), 6);
-    assert_eq!(applied.country, *b"DE");
+    assert_eq!(applied.country, DE);
     assert_eq!(remote.pauses, 2);
     let iw = profile().iw_script().unwrap();
     assert_eq!(
@@ -241,7 +245,7 @@ fn the_profile_is_applied_verified_and_settles() {
         [
             CHANGES.to_owned(),
             show_script(),
-            regulatory_script("DE").unwrap(),
+            regulatory_script(DE),
             profile().channels_script().unwrap(),
             APPLY.to_owned(),
             show_script(),
@@ -679,15 +683,20 @@ fn the_radio_s_country_is_set_as_the_regulatory_domain_before_its_channels_are_r
 
 #[test]
 fn a_country_that_is_not_two_uppercase_letters_is_refused() {
-    regulatory_script("DE").unwrap();
+    let radio = |country: &str| Section {
+        options: vec![("country".to_owned(), country.to_owned())],
+        ..Section::default()
+    };
+    assert_eq!(radio("DE").country(), Ok(Some(DE)));
+    assert_eq!(Section::default().country(), Ok(None));
     for country in ["de", "D", "DEU", "D;", "$(x)", ""] {
-        assert!(regulatory_script(country).is_err(), "{country}");
+        assert!(radio(country).country().is_err(), "{country}");
     }
 }
 
 #[test]
 fn the_regulatory_domain_refuses_before_anything_is_set() {
-    check_channel(CHANNELS, narrow(6), Some("DE")).unwrap();
+    check_channel(CHANNELS, narrow(6), Some(DE)).unwrap();
     for (channel, reason) in [
         (
             12,
@@ -696,7 +705,7 @@ fn the_regulatory_domain_refuses_before_anything_is_set() {
         (13, "regulatory domain (country DE) disables channel 13"),
         (2, "does not offer channel 2"),
     ] {
-        let error = check_channel(CHANNELS, narrow(channel), Some("DE")).unwrap_err();
+        let error = check_channel(CHANNELS, narrow(channel), Some(DE)).unwrap_err();
         assert!(error.contains(reason), "{reason}: {error}");
     }
     // A channel number at another band's frequency is not the channel.

@@ -14,6 +14,7 @@ use oer_lab_records::{
     claims::spectrum::{Emits, Need, Spectrum},
     journal::{AirtimeChange, AirtimePhase, BoardEventKind},
     router::{CAPTURE_OCTETS, RouterAccessCategory, RouterChannelWidth, RouterOperation},
+    spans,
 };
 use oer_lab_router::{
     channel::{Ghz2_4Channel, StationChannel, describe},
@@ -130,11 +131,10 @@ pub(crate) fn run(
             station_wpa2::verify_runtime(&mut router.ssh, &router.radio, &router.interface)?;
             Ok(serde_json::Value::Null)
         }
-        RouterOperation::GroupRekeySeconds => json(station_wpa2::group_rekey_seconds(
-            &mut router.ssh,
-            &router.radio,
-            &router.interface,
-        )?),
+        RouterOperation::GroupRekeySeconds => json(
+            station_wpa2::group_rekey(&mut router.ssh, &router.radio, &router.interface)?
+                .map(spans::seconds::of),
+        ),
         RouterOperation::Station { mac: station } => json(station::station(
             &mut router.ssh,
             &router.interface,
@@ -201,8 +201,8 @@ pub(crate) fn run(
                 &router.radio,
                 category(*ac),
                 Limit {
-                    low_us: *low_us,
-                    high_us: *high_us,
+                    low: Duration::from_micros((*low_us).into()),
+                    high: Duration::from_micros((*high_us).into()),
                 },
                 station.map(|station| (router.interface.as_str(), station)),
                 &mut |entry| record(journal, owner.clone(), entry),
@@ -289,6 +289,11 @@ fn category(ac: RouterAccessCategory) -> AccessCategory {
     }
 }
 
+/// A limit as the journal keeps it: its low and high microseconds.
+fn recorded(limit: Limit) -> [u64; 2] {
+    [spans::micros::of(limit.low), spans::micros::of(limit.high)]
+}
+
 /// Journal one phase of a change of the router's airtime limits under
 /// `owner`.
 fn record(journal: &Journal, owner: String, entry: &airtime::Record<'_>) -> Result<()> {
@@ -307,8 +312,8 @@ fn record(journal: &Journal, owner: String, entry: &airtime::Record<'_>) -> Resu
                     .iter()
                     .map(|change| AirtimeChange {
                         ac: change.ac.label().to_ascii_lowercase(),
-                        before: [change.before.low_us, change.before.high_us],
-                        after: [change.after.low_us, change.after.high_us],
+                        before: recorded(change.before),
+                        after: recorded(change.after),
                     })
                     .collect(),
                 station: entry.station,

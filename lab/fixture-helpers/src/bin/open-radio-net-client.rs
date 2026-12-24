@@ -5,7 +5,8 @@
 #![forbid(unsafe_code)]
 
 use oer_lab_fixture::network_client::{
-    Hook, Ipv4, Lease, Ping, Profile, SessionCommand, SessionState,
+    BootInstant, Hook, Ipv4, Lease, Ping, Profile, SessionCommand, SessionState, boot_instant,
+    ping_arguments,
 };
 use oer_os_process::{
     self as process, Parent, Program, Stream,
@@ -68,11 +69,10 @@ fn run(parent: Parent) -> Result<()> {
         _ => Err("unknown station helper operation".into()),
     }
 }
-fn now() -> Result<u64> {
-    // DHCP hooks and the session share one suspend-aware monotonic epoch.
-    Ok(u64::try_from(
-        rustix::time::clock_gettime(rustix::time::ClockId::Boottime).tv_sec,
-    )?)
+/// The lease's clock, in whole seconds as its file keeps it.
+fn boot_now() -> Result<BootInstant> {
+    let seconds = rustix::time::clock_gettime(rustix::time::ClockId::Boottime).tv_sec;
+    Ok(boot_instant(u64::try_from(seconds)?).ok_or("the boot clock is beyond its range")?)
 }
 /// Write `bytes` to `path` plainly, a file of the operator alone (mode
 /// 0600). A reader that reads it while it is written may see a part, which
@@ -133,7 +133,8 @@ fn hook(parent: Parent, event: &str) -> Result<()> {
         Hook::Deconfig | Hook::LeaseFail | Hook::Nak => deconfig(parent),
         Hook::Bound | Hook::Renew => {
             // All untrusted DHCP fields are validated before any address change.
-            let parsed = (|| -> Result<Lease> { Ok(Lease::from_hook_options(now()?, value)?) })();
+            let parsed =
+                (|| -> Result<Lease> { Ok(Lease::from_hook_options(boot_now()?, value)?) })();
             let lease = match parsed {
                 Ok(l) => l,
                 Err(e) => {
@@ -169,7 +170,7 @@ fn lease() -> Result<Lease> {
         return Err("oversized station lease".into());
     }
     let lease: Lease = serde_json::from_slice(&bytes)?;
-    if !lease.active(now()?) {
+    if !lease.active(boot_now()?) {
         return Err("station DHCP lease expired".into());
     }
     Ok(lease)
@@ -391,30 +392,28 @@ fn serve(session: &mut Session) -> Result<Leave> {
             }
         }
     });
-    let started = Instant::now();
-    let elapsed = || u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
-    let mut state = SessionState::new(0)?;
+    let mut state = SessionState::new(Instant::now());
     loop {
         process::check_cancelled()?;
-        state.remaining(elapsed())?;
+        state.remaining(Instant::now())?;
         if session.child.try_wait()?.is_some() {
             return Err("DHCP client stopped during station session".into());
         }
         lease()?;
         match receiver.recv_timeout(Duration::from_millis(100)) {
             Ok(Ok(Some(SessionCommand::Status))) => {
-                state.command(SessionCommand::Status, elapsed())?;
+                state.remaining(Instant::now())?;
                 emit(serde_json::json!({"event":"lease","lease":lease()?}))?
             }
             Ok(Ok(Some(SessionCommand::Ping))) => {
-                let remaining = state.command(SessionCommand::Ping, elapsed())?;
+                let bound = state.ping(Instant::now())?;
                 let before = lease()?;
                 let output = process::output(
                     session.parent,
                     Program::new("/usr/bin/ping")
-                        .args(["-n", "-c", "100", "-i", "1", "-W", "1", "-I", "wlan0"])
+                        .args(ping_arguments())
                         .arg(before.router.to_string()),
-                    Duration::from_micros(remaining.min(115_000_000)),
+                    bound,
                 )?;
                 let text = std::str::from_utf8(&output.stdout)
                     .map_err(|_| "invalid station ping output")?;
@@ -429,7 +428,6 @@ fn serve(session: &mut Session) -> Result<Leave> {
                 }
             }
             Ok(Ok(Some(SessionCommand::Disconnect))) | Ok(Ok(None)) => {
-                state.command(SessionCommand::Disconnect, elapsed())?;
                 return Ok(Leave::Disconnected);
             }
             Ok(Err(e)) => return Err(e.into()),
@@ -527,11 +525,11 @@ mod tests {
     fn a_previous_lease_cut_short_is_absent_and_a_failed_read_an_error() {
         let whole = Lease {
             address: std::net::Ipv4Addr::new(192, 0, 2, 10),
-            prefix: 24,
+            prefix: 24.try_into().unwrap(),
             router: std::net::Ipv4Addr::new(192, 0, 2, 1),
             server: std::net::Ipv4Addr::new(192, 0, 2, 1),
-            obtained_at: 5,
-            expires_at: 65,
+            obtained_at: boot_instant(5).unwrap(),
+            expires_at: boot_instant(65).unwrap(),
         };
         let bytes = serde_json::to_vec(&whole).unwrap();
         let read = previous_lease(Ok(bytes.clone())).unwrap().unwrap();

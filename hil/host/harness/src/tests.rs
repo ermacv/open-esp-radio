@@ -1113,7 +1113,8 @@ fn run_profiled(
     let (device, link) = Device::new(60);
     let server = thread::spawn(move || serve_sampled(device, started, last));
     let board = crate::fakes::FakeBoard::new(Vec::new());
-    let profile = crate::profile::Profile::new(250, &ByThousand).pausing(|_| {});
+    let profile =
+        crate::profile::Profile::new(Duration::from_micros(250), &ByThousand).pausing(|_| {});
     let mut dut = [
         crate::dut::Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT)
             .with_profile(Some(profile)),

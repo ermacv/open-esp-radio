@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 /// operation. A change of the service's state schema changes it too, and one of what an
 /// operation's request means or its result holds: a service of another tree that is busy goes on
 /// serving every client of its protocol.
-pub const PROTOCOL: u32 = 9;
+pub const PROTOCOL: u32 = 10;
 /// The token a command runs under: its client joins the lease the token
 /// belongs to, for no more than the token allows, instead of queueing.
 pub const LEASE_ENV: &str = "OER_LAB_LEASE";

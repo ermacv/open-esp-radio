@@ -13,13 +13,14 @@
 //!    `wifi-iface` of it; no other enabled `wifi-iface` of the radio
 //!    carries the stand's SSID;
 //! 3. the regulatory domain of the radio's UCI `country`, set and awaited
-//!    up to [`REGULATORY_ATTEMPTS`] seconds: a freshly booted router keeps
+//!    up to [`REGULATORY_ATTEMPTS`] checks, a [`REGULATORY_PAUSE`] apart: a
+//!    freshly booted router keeps
 //!    the world domain (`00`, no-IR on channels 12 and 13) until a radio
 //!    starts with its country; then the radio's channels as its PHY lists
 //!    them: the profile's channel is offered and neither disabled nor no-IR
 //!    in the regulatory domain;
 //! 4. the profile: on the radio `channel`, `htmode` (its [`StationChannel`]),
-//!    `beacon_int` [`BEACON_INTERVAL_TU`] and `disabled=0`, on the AP
+//!    `beacon_int` [`BEACON_INTERVAL`] and `disabled=0`, on the AP
 //!    section `ssid`, `disabled=0` and `hidden=0`; `uci commit wireless`;
 //!    `wifi reload`;
 //! 5. the configuration again: the committed profile, and exactly one
@@ -41,6 +42,8 @@
 
 use std::{fmt, time::Duration};
 
+use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
+use oer_protocols_radio_regulatory::Country;
 use zeroize::Zeroizing;
 
 pub use crate::ssh::{Remote, Result};
@@ -50,8 +53,11 @@ use crate::{
     ssh::token,
 };
 
-/// The radio's `beacon_int`, in TU.
-pub const BEACON_INTERVAL_TU: u16 = 100;
+/// The radio's `beacon_int`.
+pub const BEACON_INTERVAL: BeaconInterval = match BeaconInterval::new(TimeUnits::new(100)) {
+    Some(interval) => interval,
+    None => panic!("a beacon interval is not zero"),
+};
 /// How many times the AP interface is read after the reload.
 pub const SETTLE_ATTEMPTS: u32 = 16;
 /// The pause between two of those: 15 pauses, 30 s in all.
@@ -95,24 +101,26 @@ pub fn quote(text: &str) -> Result<String> {
         .map_err(|error| error.to_string())
 }
 
-/// Step 3's checks of the regulatory domain, one second apart.
-pub const REGULATORY_ATTEMPTS: u8 = 10;
+/// Step 3's checks of the regulatory domain.
+pub const REGULATORY_ATTEMPTS: u32 = 10;
+/// The pause between two of those: 9 pauses, 9 s in all.
+pub const REGULATORY_PAUSE: Duration = Duration::from_secs(1);
 
-/// Step 3, first: set the regulatory domain of `country` (two uppercase
-/// letters) and wait until the router reports it.
-///
-/// # Errors
-///
-/// A country that is not two uppercase ASCII letters.
-pub fn regulatory_script(country: &str) -> Result<String> {
-    if country.len() != 2 || !country.bytes().all(|byte| byte.is_ascii_uppercase()) {
-        return Err("the radio's UCI country is not two uppercase letters".to_owned());
-    }
-    Ok(format!(
+/// Step 3, first: set the regulatory domain of `country` and wait until the
+/// router reports it.
+pub fn regulatory_script(country: Country) -> String {
+    let country = letters(country);
+    format!(
         "iw reg set {country} && attempt=0 && until iw reg get | grep -q '^country {country}:'; \
-         do attempt=$((attempt + 1)) && test \"$attempt\" -lt {REGULATORY_ATTEMPTS} && sleep 1 \
-         || exit 1; done"
-    ))
+         do attempt=$((attempt + 1)) && test \"$attempt\" -lt {REGULATORY_ATTEMPTS} && sleep {} \
+         || exit 1; done",
+        REGULATORY_PAUSE.as_secs()
+    )
+}
+
+/// The two letters of `country`.
+fn letters(country: Country) -> String {
+    country.code().map(char::from).iter().collect()
 }
 
 /// Step 1: the staged changes, cut to their option paths on the router.
@@ -143,7 +151,7 @@ pub struct Profile {
     channel: StationChannel,
     ssid: Zeroizing<String>,
     security: Security,
-    group_rekey_seconds: u32,
+    group_rekey: Duration,
     /// The host whose UDP and TCP the station network forwards both ways.
     forward_host: Option<std::net::Ipv4Addr>,
 }
@@ -200,7 +208,7 @@ impl Profile {
             channel,
             ssid: Zeroizing::new(ssid.to_owned()),
             security: Security::Unchanged,
-            group_rekey_seconds: crate::station_wpa2::GROUP_REKEY_SECONDS,
+            group_rekey: crate::station_wpa2::GROUP_REKEY,
             forward_host: None,
         })
     }
@@ -249,12 +257,12 @@ impl Profile {
     /// The one line that may be shown of the profile.
     pub fn describe(&self) -> String {
         format!(
-            "radio {} and AP section {}: channel {}, {}, beacon interval \
-             {BEACON_INTERVAL_TU} TU",
+            "radio {} and AP section {}: channel {}, {}, beacon interval {} TU",
             self.radio,
             self.ap_section,
             self.primary(),
-            self.htmode()
+            self.htmode(),
+            BEACON_INTERVAL.units().get()
         )
     }
 
@@ -280,7 +288,11 @@ impl Profile {
         let mut steps = Zeroizing::new(vec![
             set(&self.radio, "channel", &self.primary().to_string())?,
             set(&self.radio, "htmode", self.htmode())?,
-            set(&self.radio, "beacon_int", &BEACON_INTERVAL_TU.to_string())?,
+            set(
+                &self.radio,
+                "beacon_int",
+                &BEACON_INTERVAL.units().get().to_string(),
+            )?,
             set(&self.radio, "disabled", "0")?,
             set(&self.ap_section, "ssid", &self.ssid)?,
             set(&self.ap_section, "disabled", "0")?,
@@ -295,7 +307,7 @@ impl Profile {
                 steps.push(set(
                     &self.ap_section,
                     "wpa_group_rekey",
-                    &self.group_rekey_seconds.to_string(),
+                    &self.group_rekey.as_secs().to_string(),
                 )?);
             }
         }
@@ -349,6 +361,12 @@ impl Profile {
     }
 }
 
+/// The country whose letters [`plan`] shows as `<country>`: one no country has.
+const PLACEHOLDER: Country = match Country::new(*b"ZZ") {
+    Ok(country) => country,
+    Err(_) => panic!("two uppercase letters"),
+};
+
 /// The remote scripts in order, values as `<placeholders>`: what [`apply`]
 /// runs, as the README lists them.
 pub fn plan() -> Result<Vec<String>> {
@@ -359,13 +377,13 @@ pub fn plan() -> Result<Vec<String>> {
         channel: StationChannel::ht20(1)?,
         ssid: Zeroizing::new("<ssid>".to_owned()),
         security: Security::Unchanged,
-        group_rekey_seconds: crate::station_wpa2::GROUP_REKEY_SECONDS,
+        group_rekey: crate::station_wpa2::GROUP_REKEY,
         forward_host: None,
     };
     Ok(vec![
         CHANGES.to_owned(),
         show_script(),
-        regulatory_script("DE")?.replace("DE", "<country>"),
+        regulatory_script(PLACEHOLDER).replace(&letters(PLACEHOLDER), "<country>"),
         profile.channels_script()?,
         profile
             .apply_script()?
@@ -381,8 +399,8 @@ pub fn plan() -> Result<Vec<String>> {
 pub struct Applied {
     pub bssid: Mac,
     pub channel: Ghz2_4Channel,
-    /// The radio's UCI `country`: two uppercase letters.
-    pub country: [u8; 2],
+    /// The radio's UCI `country`.
+    pub country: Country,
 }
 
 impl Applied {
@@ -426,19 +444,16 @@ fn apply_inner(remote: &mut dyn Remote, profile: &Profile) -> Result<Applied> {
         &profile.ssid,
     )?;
     let radio = before.check_before(profile)?;
-    if let Some(country) = radio.option("country") {
+    let country = radio.country()?;
+    if let Some(country) = country {
         remote
-            .run(&regulatory_script(country)?)
+            .run(&regulatory_script(country))
             .map_err(step("setting the radio's regulatory domain"))?;
     }
     let channels = remote
         .run(&profile.channels_script()?)
         .map_err(step("reading the radio's channels"))?;
-    check_channel(
-        &channels,
-        profile.channel.channel(),
-        radio.option("country"),
-    )?;
+    check_channel(&channels, profile.channel.channel(), country)?;
     let previous_network = if profile.station_network() {
         let fingerprint = crate::station::network::prepare(remote)?;
         remote
@@ -460,31 +475,18 @@ fn apply_inner(remote: &mut dyn Remote, profile: &Profile) -> Result<Applied> {
         &profile.ssid,
     )?;
     after.check_after(profile)?;
-    let country = country_of(after.sections(profile)?.0)?;
-    let applied = settle(remote, profile, country)?;
-    if let Some(before) = previous_network {
-        crate::station::network::verify(remote, &profile.interface, &before, profile.forward_host)?;
-    }
-    Ok(applied)
-}
-
-/// The two-letter `country` of a radio section.
-fn country_of(radio: &Section) -> Result<[u8; 2]> {
-    let country = radio.option("country").ok_or_else(|| {
+    let radio = after.sections(profile)?.0;
+    let country = radio.country()?.ok_or_else(|| {
         format!(
             "the router's radio {} has no country: the stand needs a regulatory domain",
             radio.name
         )
     })?;
-    match country.as_bytes() {
-        &[first, second] if first.is_ascii_uppercase() && second.is_ascii_uppercase() => {
-            Ok([first, second])
-        }
-        _ => Err(format!(
-            "the router's radio {} country is not two uppercase letters",
-            radio.name
-        )),
+    let applied = settle(remote, profile, country)?;
+    if let Some(before) = previous_network {
+        crate::station::network::verify(remote, &profile.interface, &before, profile.forward_host)?;
     }
+    Ok(applied)
 }
 
 /// An error of the step `what`.
@@ -493,7 +495,7 @@ fn step(what: &str) -> impl FnOnce(String) -> String + '_ {
 }
 
 /// Step 6: the AP interface until it runs the profile.
-fn settle(remote: &mut dyn Remote, profile: &Profile, country: [u8; 2]) -> Result<Applied> {
+fn settle(remote: &mut dyn Remote, profile: &Profile, country: Country) -> Result<Applied> {
     let script = profile.iw_script()?;
     let mut last = String::new();
     for attempt in 0..SETTLE_ATTEMPTS {
@@ -571,6 +573,23 @@ impl Section {
             .iter()
             .find(|(option, _)| option == name)
             .map(|(_, value)| value.as_str())
+    }
+
+    /// Its regulatory country; none where it sets none.
+    fn country(&self) -> Result<Option<Country>> {
+        self.option("country")
+            .map(|text| {
+                <[u8; 2]>::try_from(text.as_bytes())
+                    .ok()
+                    .and_then(|code| Country::new(code).ok())
+                    .ok_or_else(|| {
+                        format!(
+                            "the router's radio {} country is not two uppercase letters",
+                            self.name
+                        )
+                    })
+            })
+            .transpose()
     }
 
     /// UCI's `disabled` is `1` to disable; absent or `0` is enabled.
@@ -785,7 +804,7 @@ impl Wireless {
     fn check_after(&self, profile: &Profile) -> Result<()> {
         let (radio, ap) = self.sections(profile)?;
         let channel = profile.primary().to_string();
-        let beacon_int = BEACON_INTERVAL_TU.to_string();
+        let beacon_int = BEACON_INTERVAL.units().get().to_string();
         for (section, option, wanted) in [
             (radio, "channel", channel.as_str()),
             (radio, "htmode", profile.htmode()),
@@ -813,7 +832,7 @@ impl Wireless {
                 || ap.option("ieee80211r") != Some("0")
                 || ap.option("ieee80211w") != Some("0")
                 || ap.option("wpa_group_rekey")
-                    != Some(profile.group_rekey_seconds.to_string().as_str())
+                    != Some(profile.group_rekey.as_secs().to_string().as_str())
                 || radio.option("ieee80211ax") != Some(profile.channel.ieee80211ax()))
         {
             return Err(format!(
@@ -846,11 +865,16 @@ fn phy_channel(line: &str) -> Option<(u8, u16, &str)> {
 /// Step 3: `channel` is offered by the radio's PHY (`text`, its frequency
 /// lines) at 2.4 GHz and the regulatory domain allows an AP on it.
 /// `country` is the radio's UCI `country`, for the message only.
-pub fn check_channel(text: &str, channel: Ghz2_4Channel, country: Option<&str>) -> Result<()> {
+pub fn check_channel(text: &str, channel: Ghz2_4Channel, country: Option<Country>) -> Result<()> {
     let domain = || {
         country.map_or_else(
             || "the radio's regulatory domain (no country set)".to_owned(),
-            |country| format!("the radio's regulatory domain (country {country})"),
+            |country| {
+                format!(
+                    "the radio's regulatory domain (country {})",
+                    letters(country)
+                )
+            },
         )
     };
     let (channel, frequency) = (channel.primary(), channel.primary_frequency_mhz());

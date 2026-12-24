@@ -106,9 +106,9 @@ pub struct Scenario {
     /// alone), shared when they turn a radio on, exclusive when they
     /// measure it.
     pub(crate) air: Option<oer_lab_records::claims::Mode>,
-    /// The period of its profile in microseconds, where its cases judge it:
+    /// The period of its profile, where its cases judge it:
     /// it has one whether the run asks for it or not.
-    profile: Option<u32>,
+    profile: Option<Duration>,
 }
 
 impl Scenario {
@@ -140,10 +140,10 @@ impl Scenario {
     }
 
     /// The scenario, each of whose cases is profiled by a tick every
-    /// `period_micros`, for cases that judge it ([`Cx::profile`]).
-    pub const fn profiled(self, period_micros: u32) -> Self {
+    /// `period`, for cases that judge it ([`Cx::profile`]).
+    pub const fn profiled(self, period: Duration) -> Self {
         Self {
-            profile: Some(period_micros),
+            profile: Some(period),
             ..self
         }
     }
@@ -657,7 +657,10 @@ fn scenario_main(
         }
     };
     let mut out = std::io::stdout();
-    let profiled = arguments.profile.or(scenario.profile);
+    let profiled = arguments
+        .profile
+        .map(|micros| Duration::from_micros(micros.into()))
+        .or(scenario.profile);
     let mut ran = None;
     let choice = stand::Choice {
         features,

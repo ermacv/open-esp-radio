@@ -4,6 +4,7 @@
 
 use std::{net::Ipv4Addr, time::Duration};
 
+use oer_lab_records::{router::EchoCount, spans};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -17,8 +18,18 @@ pub mod link;
 pub mod network;
 pub mod stream;
 
-pub const ECHO_COUNT: u32 = 100;
-pub const INTERVAL_MS: u32 = 1000;
+/// The time between two echo requests of the router's own series.
+pub const ECHO_INTERVAL: Duration = Duration::from_secs(1);
+/// What a series may take beyond its requests, an interval each.
+const ECHO_SPARE: Duration = Duration::from_secs(15);
+
+/// How long a series of `count` echo requests lasts, and `spare`.
+fn series(count: EchoCount, spare: Duration) -> Duration {
+    ECHO_INTERVAL
+        .saturating_mul(count.get().into())
+        .saturating_add(spare)
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Station {
@@ -42,7 +53,17 @@ impl Station {
 #[serde(deny_unknown_fields)]
 pub struct Lease {
     pub address: Ipv4Addr,
-    pub remaining_seconds: u64,
+    pub remaining: Remaining,
+}
+
+/// What is left of a lease.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Remaining {
+    #[serde(rename = "seconds")]
+    For(#[serde(with = "spans::seconds")] Duration),
+    /// The lease does not end.
+    NoEnd,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -50,7 +71,8 @@ pub struct Lease {
 pub struct Ping {
     pub sent: u32,
     pub received: u32,
-    pub interval_ms: u32,
+    #[serde(rename = "interval_ms", with = "spans::millis")]
+    pub interval: Duration,
     /// Arrival order, including duplicates. Lost sequences have no entry.
     pub replies: Vec<PingReply>,
     pub rtt: Option<PingRtt>,
@@ -60,18 +82,23 @@ pub struct Ping {
 #[serde(deny_unknown_fields)]
 pub struct PingReply {
     pub sequence: u16,
-    pub rtt_us: u64,
+    #[serde(rename = "rtt_us", with = "spans::micros")]
+    pub rtt: Duration,
     pub duplicate: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PingRtt {
-    pub min_us: u64,
-    pub avg_us: u64,
-    pub max_us: u64,
+    #[serde(rename = "min_us", with = "spans::micros")]
+    pub min: Duration,
+    #[serde(rename = "avg_us", with = "spans::micros")]
+    pub avg: Duration,
+    #[serde(rename = "max_us", with = "spans::micros")]
+    pub max: Duration,
     /// BusyBox reports min/avg/max without a deviation.
-    pub mdev_us: Option<u64>,
+    #[serde(rename = "mdev_us", with = "spans::micros::absent")]
+    pub mdev: Option<Duration>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -162,13 +189,20 @@ pub fn parse_station(text: &str) -> Result<Station> {
     Ok(state)
 }
 
+/// How the router's script tells a lease without an end, whose expiry
+/// dnsmasq writes as 0.
+///
+/// SOURCE: dnsmasq 2.90 `src/lease.c::lease_update_file`, which writes
+/// `lease->expires`, 0 for an infinite lease.
+const NO_END: &str = "no-end";
+
 /// dnsmasq's matching MAC only; hostnames and client identifiers stay remote.
 /// Ambiguous leases refuse the observation.
 pub fn lease(remote: &mut dyn Remote, target: Mac) -> Result<Option<Lease>> {
     let script = format!(
         "set -e\nnow=$(date +%s)\nawk -v target={} -v now=\"$now\" \
          'tolower($2)==target {{ if(NF!=5 || $1 !~ /^[0-9]+$/) {{print \"invalid\"; next}}; \
-         if($1==0) print $3, 4294967295; else print $3, ($1>now ? $1-now : 0) }}' {}",
+         if($1==0) print $3, \"{NO_END}\"; else print $3, ($1>now ? $1-now : 0) }}' {}",
         quote(&mac_text(target))?,
         quote(network::LEASE_FILE)?
     );
@@ -189,30 +223,35 @@ pub fn parse_lease(text: &str) -> Result<Option<Lease>> {
     if !usable_address(address) {
         return Err("unusable router lease address".to_owned());
     }
-    let remaining_seconds = remaining
-        .parse()
-        .map_err(|_| "invalid router lease lifetime")?;
-    Ok(Some(Lease {
-        address,
-        remaining_seconds,
-    }))
+    let remaining = match *remaining {
+        NO_END => Remaining::NoEnd,
+        seconds => seconds
+            .parse()
+            .map(|seconds| Remaining::For(Duration::from_secs(seconds)))
+            .map_err(|_| "invalid router lease lifetime")?,
+    };
+    Ok(Some(Lease { address, remaining }))
 }
 
-pub fn ping(ssh: &Ssh, address: Ipv4Addr, count: u16) -> Result<Ping> {
-    if !matches!(count, 10 | 100) {
-        return Err("invalid station echo count".to_owned());
-    }
+pub fn ping(ssh: &Ssh, address: Ipv4Addr, count: EchoCount) -> Result<Ping> {
     if !usable_address(address) {
         return Err("unusable ping address".to_owned());
     }
-    let script = format!("LC_ALL=C ping -n -c {count} -i 1 -W 1 {address}");
-    let output = ssh.output(&script, Duration::from_secs(u64::from(count) + 15))?;
+    let output = ssh.output(&ping_script(address, count), series(count, ECHO_SPARE))?;
     // Native ping may exit 1 on packet loss; its counts still feed the gates.
     if !matches!(output.status.code(), Some(0 | 1)) {
         return Err("router ping command failed".to_owned());
     }
     parse_ping(std::str::from_utf8(&output.stdout).map_err(|_| "invalid router ping encoding")?)
         .map_err(|error| error.to_string())
+}
+
+fn ping_script(address: Ipv4Addr, count: EchoCount) -> String {
+    format!(
+        "LC_ALL=C ping -n -c {} -i {} -W 1 {address}",
+        count.get(),
+        ECHO_INTERVAL.as_secs()
+    )
 }
 
 /// Parse native iputils or BusyBox output without retaining headers or addresses.
@@ -266,7 +305,7 @@ pub fn parse_ping(text: &str) -> std::result::Result<Ping, PingParseError> {
             }
             replies.push(PingReply {
                 sequence,
-                rtt_us: ping_time_us(time)?,
+                rtt: ping_time(time)?,
                 duplicate: line.contains("DUP!"),
             });
         } else if line.starts_with("rtt ") || line.starts_with("round-trip ") {
@@ -282,34 +321,34 @@ pub fn parse_ping(text: &str) -> std::result::Result<Ping, PingParseError> {
             let values = values.split('/').collect::<Vec<_>>();
             let (min, avg, max, mdev) = match (names, values.as_slice()) {
                 ("rtt min/avg/max/mdev", [min, avg, max, mdev]) => {
-                    (*min, *avg, *max, Some(ping_time_us(mdev)?))
+                    (*min, *avg, *max, Some(ping_time(mdev)?))
                 }
                 ("round-trip min/avg/max", [min, avg, max]) => (*min, *avg, *max, None),
                 _ => return Err(Error::InvalidRoundTripSummary),
             };
             rtt = Some(PingRtt {
-                min_us: ping_time_us(min)?,
-                avg_us: ping_time_us(avg)?,
-                max_us: ping_time_us(max)?,
-                mdev_us: mdev,
+                min: ping_time(min)?,
+                avg: ping_time(avg)?,
+                max: ping_time(max)?,
+                mdev,
             });
         }
     }
     let (sent, received) = counts.ok_or(Error::MissingPacketSummary)?;
-    if sent > ECHO_COUNT || received > sent {
+    if sent > u32::from(EchoCount::Hundred.get()) || received > sent {
         return Err(Error::ContradictoryCounts);
     }
     Ok(Ping {
         sent,
         received,
-        interval_ms: INTERVAL_MS,
+        interval: ECHO_INTERVAL,
         replies,
         rtt,
     })
 }
 
-/// Decimal milliseconds to exact integer microseconds, without float rounding.
-fn ping_time_us(text: &str) -> std::result::Result<u64, PingParseError> {
+/// Decimal milliseconds, exact to the microsecond, without float rounding.
+fn ping_time(text: &str) -> std::result::Result<Duration, PingParseError> {
     let invalid = PingParseError::InvalidRoundTripTime;
     let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
     if whole.is_empty()
@@ -340,6 +379,7 @@ fn ping_time_us(text: &str) -> std::result::Result<u64, PingParseError> {
         .ok()
         .and_then(|value| value.checked_mul(1000))
         .and_then(|value| value.checked_add(fractional_us))
+        .map(Duration::from_micros)
         .ok_or(invalid)
 }
 

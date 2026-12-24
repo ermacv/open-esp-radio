@@ -1,5 +1,12 @@
 use super::*;
 
+const fn limit(low: u32, high: u32) -> Limit {
+    Limit {
+        low: Duration::from_micros(low as u64),
+        high: Duration::from_micros(high as u64),
+    }
+}
+
 /// A router's mac80211 debugfs as these scripts use it: `aql_txq_limit`
 /// takes `<ac> <low> <high>` and prints every category; `aql_threshold`
 /// prints one number; a station's `aql` prints its pending airtime and
@@ -34,8 +41,8 @@ impl Router {
             text.push_str(&format!(
                 "{}\t{}\t\t{}\n",
                 ac.label(),
-                limit.low_us,
-                limit.high_us
+                limit.low.as_micros(),
+                limit.high.as_micros()
             ));
         }
         text.push_str("BC/MC\t50000\n");
@@ -65,10 +72,7 @@ impl Remote for Router {
             {
                 let values: Vec<u32> = write.split(' ').map(|v| v.parse().unwrap()).collect();
                 let (_, limits) = self.station.as_mut().ok_or("no such station file")?;
-                limits[values[0] as usize] = Limit {
-                    low_us: values[1],
-                    high_us: values[2],
-                };
+                limits[values[0] as usize] = limit(values[1], values[2]);
                 wrote = true;
                 continue;
             }
@@ -81,10 +85,7 @@ impl Remote for Router {
             {
                 let values: Vec<u32> = write.split(' ').map(|v| v.parse().unwrap()).collect();
                 if !self.ignore_writes {
-                    self.limits[values[0] as usize] = Limit {
-                        low_us: values[1],
-                        high_us: values[2],
-                    };
+                    self.limits[values[0] as usize] = limit(values[1], values[2]);
                 }
                 wrote = true;
             } else if let Some(name) = line
@@ -106,14 +107,14 @@ impl Remote for Router {
                     pending[1],
                     pending[2],
                     pending[3],
-                    limits[0].low_us,
-                    limits[0].high_us,
-                    limits[1].low_us,
-                    limits[1].high_us,
-                    limits[2].low_us,
-                    limits[2].high_us,
-                    limits[3].low_us,
-                    limits[3].high_us,
+                    limits[0].low.as_micros(),
+                    limits[0].high.as_micros(),
+                    limits[1].low.as_micros(),
+                    limits[1].high.as_micros(),
+                    limits[2].low.as_micros(),
+                    limits[2].high.as_micros(),
+                    limits[3].low.as_micros(),
+                    limits[3].high.as_micros(),
                 ));
             }
         }
@@ -121,10 +122,7 @@ impl Remote for Router {
     }
 }
 
-const RAISED: Limit = Limit {
-    low_us: 5000,
-    high_us: 18000,
-};
+const RAISED: Limit = limit(5000, 18000);
 
 #[test]
 fn a_set_changes_only_its_category_and_reads_back_every_limit() {
@@ -134,7 +132,7 @@ fn a_set_changes_only_its_category_and_reads_back_every_limit() {
     assert_eq!(read.radio.vo, DEFAULT);
     assert_eq!(read.radio.vi, DEFAULT);
     assert_eq!(read.radio.bk, DEFAULT);
-    assert_eq!(read.threshold_us, 24000);
+    assert_eq!(read.threshold, Duration::from_micros(24000));
     assert_eq!(read.station, None);
     assert_eq!(router.limits[2], RAISED);
 }
@@ -161,20 +159,7 @@ fn a_write_the_router_did_not_apply_is_an_error_not_a_success() {
 
 #[test]
 fn a_limit_outside_the_lab_bounds_never_reaches_the_router() {
-    for limit in [
-        Limit {
-            low_us: 0,
-            high_us: 12000,
-        },
-        Limit {
-            low_us: 13000,
-            high_us: 12000,
-        },
-        Limit {
-            low_us: 5000,
-            high_us: MAX_HIGH_US + 1,
-        },
-    ] {
+    for limit in [limit(0, 12000), limit(13000, 12000), limit(5000, 100_001)] {
         let mut router = Router::at_defaults();
         assert!(set(&mut router, "radio0", AccessCategory::Be, limit, None).is_err());
         assert_eq!(router.scripts, 0, "{limit:?}");
@@ -185,15 +170,7 @@ fn a_limit_outside_the_lab_bounds_never_reaches_the_router() {
 #[test]
 fn restoring_returns_every_category_to_the_defaults_and_confirms_it() {
     let mut router = Router {
-        limits: [
-            RAISED,
-            Limit {
-                low_us: 1000,
-                high_us: 2000,
-            },
-            RAISED,
-            RAISED,
-        ],
+        limits: [RAISED, limit(1000, 2000), RAISED, RAISED],
         ..Router::at_defaults()
     };
     let read = restore_defaults(&mut router, "radio0").unwrap();
@@ -217,7 +194,7 @@ fn a_station_read_names_its_own_limits_and_pending_airtime() {
     assert_eq!(read.radio.be, RAISED);
     let station = read.station.unwrap();
     assert_eq!(station.limits.be, DEFAULT);
-    assert_eq!(station.pending_us.be, 12052);
+    assert_eq!(station.pending.be, Duration::from_micros(12052));
 }
 
 #[test]
@@ -425,10 +402,7 @@ fn a_restore_is_journaled_only_for_the_categories_that_change() {
 fn a_station_with_its_own_limits_gets_the_written_ones_too() {
     // mac80211 keeps a station's limits when they differ from the radio's
     // old ones; the set writes the station's own as well and reads both.
-    let custom = Limit {
-        low_us: 1000,
-        high_us: 3000,
-    };
+    let custom = limit(1000, 3000);
     let mut router = Router {
         station: Some(([0; 4], [DEFAULT, DEFAULT, custom, DEFAULT])),
         ..Router::at_defaults()

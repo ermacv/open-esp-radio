@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+use oer_lab_records::router::EchoCount;
 use oer_os_process::owned::Child;
 
 use crate::{
@@ -16,11 +17,20 @@ use crate::{
     ssh::{CommandObservation, Result, Ssh, Stderr, read_stderr},
 };
 
+/// What the capture may last beyond the series it sees: a peer's own, which
+/// starts after it.
+const SPARE: Duration = Duration::from_secs(25);
+
+/// The frames of a series: each request and its reply.
+fn frames(count: EchoCount) -> usize {
+    usize::from(count.get()).saturating_mul(2)
+}
+
 pub struct Capture {
     child: Child,
     output: Option<JoinHandle<Result<String>>>,
     diagnostics: Option<JoinHandle<(bool, Stderr)>>,
-    count: u16,
+    count: EchoCount,
     command: Option<CommandObservation>,
 }
 
@@ -42,22 +52,15 @@ impl Capture {
         ssh: &Ssh,
         interface: &str,
         address: std::net::Ipv4Addr,
-        count: u16,
+        count: EchoCount,
     ) -> Result<Self> {
-        Self::begin(ssh, interface, address, count)
-    }
-
-    fn begin(ssh: &Ssh, interface: &str, address: std::net::Ipv4Addr, count: u16) -> Result<Self> {
-        if !matches!(count, 10 | 100) {
-            return Err("invalid station echo count".to_owned());
-        }
         if !super::usable_address(address) {
             return Err("unusable capture address".to_owned());
         }
         let script = format!(
             "exec timeout {} tcpdump -n -tt -l -c {} -i {} {}",
-            u32::from(count) + 25,
-            u32::from(count) * 2,
+            super::series(count, SPARE).as_secs(),
+            frames(count),
             quote(interface)?,
             quote(&format!("icmp and host {address}"))?
         );
@@ -178,10 +181,10 @@ fn completed_observation(
     text: &str,
     exited: bool,
     healthy: bool,
-    count: u16,
+    count: EchoCount,
 ) -> Result<(Vec<super::Echo>, bool)> {
     let echoes = super::parse_echoes(text)?;
-    let complete = exited && healthy && echoes.len() == usize::from(count) * 2;
+    let complete = exited && healthy && echoes.len() == frames(count);
     Ok((echoes, complete))
 }
 
@@ -440,7 +443,9 @@ mod tests {
                 })
             })
             .collect::<String>();
-        let result = |text: &str, exited, healthy| completed_observation(text, exited, healthy, 10);
+        let result = |text: &str, exited, healthy| {
+            completed_observation(text, exited, healthy, EchoCount::Ten)
+        };
         assert!(result(&text, true, true).unwrap().1);
         assert!(!result(&text, false, true).unwrap().1);
         assert!(!result(&text, true, false).unwrap().1);
@@ -453,6 +458,10 @@ mod tests {
             .unwrap()
             .1
         );
-        assert!(!completed_observation(&text, true, true, 100).unwrap().1);
+        assert!(
+            !completed_observation(&text, true, true, EchoCount::Hundred)
+                .unwrap()
+                .1
+        );
     }
 }

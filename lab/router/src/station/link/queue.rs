@@ -10,8 +10,10 @@
 
 use std::collections::BTreeMap;
 
-use oer_lab_records::station_link::queue::{
-    Counts, Observed, RadioEntry, RadioQueues, Raw, Scope, StationQueues, TidQueue,
+use oer_lab_records::station_link::{
+    RouterInstant,
+    queue::{Counts, Observed, RadioEntry, RadioQueues, Raw, Scope, StationQueues, TidQueue},
+    recorded_ms,
 };
 
 use crate::ssh::Result;
@@ -76,12 +78,12 @@ fn filled(header: &str, rows: &[&str], max: usize) -> bool {
 }
 
 /// The router's boot clock as `/proc/uptime`'s first field prints it,
-/// seconds with two decimals (`508749.69`), in milliseconds: 10 ms steps.
+/// seconds with two decimals (`508749.69`): 10 ms steps.
 ///
 /// SOURCE: Linux `fs/proc/uptime.c::uptime_proc_show`, `"%lu.%02lu"` of
 /// `ktime_get_boottime_ts64`, the clock of `iw`'s `associated at
 /// [boottime]`.
-pub fn parse_clock(text: &str) -> Result<u64> {
+pub fn parse_clock(text: &str) -> Result<RouterInstant> {
     let invalid = || format!("the router's clock is unreadable: `{text}`");
     let (seconds, hundredths) = text.trim().split_once('.').ok_or_else(invalid)?;
     if hundredths.len() != 2 || !hundredths.bytes().all(|digit| digit.is_ascii_digit()) {
@@ -90,13 +92,17 @@ pub fn parse_clock(text: &str) -> Result<u64> {
     let seconds = seconds.parse::<u64>().map_err(|_| invalid())?;
     let hundredths = hundredths.parse::<u64>().map_err(|_| invalid())?;
     seconds
-        .checked_mul(1000)
-        .and_then(|ms| ms.checked_add(hundredths * 10))
+        .checked_mul(1_000_000)
+        .and_then(|micros| micros.checked_add(hundredths * 10_000))
+        .map(RouterInstant::from_micros)
         .ok_or_else(invalid)
 }
 
 /// A section's `clock: <uptime>` line, then the file's header and rows.
-fn split_read<'a>(file: &str, lines: &[&'a str]) -> Result<Option<(u64, &'a str, Vec<&'a str>)>> {
+fn split_read<'a>(
+    file: &str,
+    lines: &[&'a str],
+) -> Result<Option<(RouterInstant, &'a str, Vec<&'a str>)>> {
     let Some((clock, rest)) = lines.split_first() else {
         return Ok(None);
     };
@@ -104,14 +110,14 @@ fn split_read<'a>(file: &str, lines: &[&'a str]) -> Result<Option<(u64, &'a str,
         .trim()
         .strip_prefix("clock:")
         .ok_or_else(|| format!("the router's {file} read has no clock"))?;
-    let observed_at_ms = parse_clock(clock)?;
+    let observed_at = parse_clock(clock)?;
     let (header, rows) = rest
         .split_first()
         .ok_or_else(|| format!("the router's {file} file has no header"))?;
     if rows.iter().any(|row| row.trim().starts_with("clock:")) {
         return Err(format!("the router read more than one {file} file"));
     }
-    Ok(Some((observed_at_ms, header, rows.to_vec())))
+    Ok(Some((observed_at, header, rows.to_vec())))
 }
 
 /// The header's column names; each once.
@@ -158,7 +164,7 @@ fn number<T: std::str::FromStr>(file: &str, column: &str, text: &str) -> Result<
 /// known column that reads no number refuses the observation.
 pub fn parse_station(lines: &[&str]) -> Result<Option<StationQueues>> {
     const FILE: &str = "station aqm";
-    let Some((observed_at_ms, header, rows)) = split_read(FILE, lines)? else {
+    let Some((observed_at, header, rows)) = split_read(FILE, lines)? else {
         return Ok(None);
     };
     let columns = columns(FILE, header)?;
@@ -194,7 +200,7 @@ pub fn parse_station(lines: &[&str]) -> Result<Option<StationQueues>> {
                 number(FILE, column, text)?,
                 counts,
                 scope,
-                observed_at_ms,
+                observed_at,
             )))
         };
         let mut queue = TidQueue {
@@ -239,7 +245,7 @@ pub fn parse_station(lines: &[&str]) -> Result<Option<StationQueues>> {
     }
     Ok(Some(StationQueues {
         raw: Raw {
-            observed_at_ms,
+            observed_at_ms: recorded_ms(observed_at),
             header: (*header).to_owned(),
             lines: rows.iter().map(|row| (*row).to_owned()).collect(),
         },
@@ -263,7 +269,7 @@ pub fn parse_station(lines: &[&str]) -> Result<Option<StationQueues>> {
 /// known name whose value reads no number refuses the observation.
 pub fn parse_radio(lines: &[&str]) -> Result<Option<RadioQueues>> {
     const FILE: &str = "radio aqm";
-    let Some((observed_at_ms, header, rows)) = split_read(FILE, lines)? else {
+    let Some((observed_at, header, rows)) = split_read(FILE, lines)? else {
         return Ok(None);
     };
     let columns = columns(FILE, header)?;
@@ -297,7 +303,7 @@ pub fn parse_radio(lines: &[&str]) -> Result<Option<RadioQueues>> {
                 number(FILE, name, text)?,
                 counts,
                 Scope::Radio,
-                observed_at_ms,
+                observed_at,
             )),
             _ => None,
         };
@@ -333,7 +339,7 @@ pub fn parse_radio(lines: &[&str]) -> Result<Option<RadioQueues>> {
         .unwrap_or_default();
     Ok(Some(RadioQueues {
         raw: Raw {
-            observed_at_ms,
+            observed_at_ms: recorded_ms(observed_at),
             header: (*header).to_owned(),
             lines: rows.iter().map(|row| (*row).to_owned()).collect(),
         },

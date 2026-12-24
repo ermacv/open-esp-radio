@@ -1,6 +1,10 @@
 //! Router actions for WPA2-Personal station runs. Credentials are write-only
 //! through [`crate::router::Profile::station_wpa2`]; command evidence uses SSH redaction.
 
+use std::time::Duration;
+
+use oer_protocols_ieee80211_wire::status::ReasonCode;
+
 use crate::{
     mac::Mac,
     router::quote,
@@ -10,7 +14,7 @@ use zeroize::Zeroizing;
 
 /// A short GTK lifetime for a run's 100-echo traffic window. The lab profile
 /// is committed without restoration, just like the other station settings.
-pub const GROUP_REKEY_SECONDS: u32 = 30;
+pub const GROUP_REKEY: Duration = Duration::from_secs(30);
 
 /// Read-only admission check. Native neighbor operations trigger the kernel's
 /// ARP request on the next echo in the ongoing measured router ping series.
@@ -56,7 +60,15 @@ pub fn verify_runtime(remote: &mut dyn Remote, radio: &str, interface: &str) -> 
 }
 
 /// Read only the selected BSS's running GTK interval, never its credentials.
-pub fn group_rekey_seconds(remote: &mut dyn Remote, radio: &str, interface: &str) -> Result<u32> {
+/// None where the BSS renews no group key: hostapd tells it as 0.
+///
+/// SOURCE: hostapd 2.12 `src/ap/wpa_auth.c::wpa_init`, which starts the
+/// rekeying timer only for a `wpa_group_rekey` that is not 0.
+pub fn group_rekey(
+    remote: &mut dyn Remote,
+    radio: &str,
+    interface: &str,
+) -> Result<Option<Duration>> {
     if !token(radio) || !token(interface) {
         return Err("invalid GTK profile selection".into());
     }
@@ -70,10 +82,11 @@ pub fn group_rekey_seconds(remote: &mut dyn Remote, radio: &str, interface: &str
             .run(&script)
             .map_err(|_| "cannot read running GTK interval")?,
     );
-    output
+    let seconds = output
         .trim()
-        .parse()
-        .map_err(|_| "missing or invalid running GTK interval".into())
+        .parse::<u32>()
+        .map_err(|_| "missing or invalid running GTK interval")?;
+    Ok((seconds != 0).then(|| Duration::from_secs(seconds.into())))
 }
 
 /// One recorded read of the station neighbor entry. `state` is the kernel NUD
@@ -143,9 +156,8 @@ pub fn refresh_neighbor(
     Ok(NeighborRefresh { before, after })
 }
 
-/// IEEE 802.11 reason 2, previous authentication no longer valid: the reason
-/// a hostapd control-interface deauthentication carries.
-const DEAUTH_REASON: u16 = 2;
+/// The reason a hostapd control-interface deauthentication carries.
+const DEAUTH_REASON: ReasonCode = ReasonCode::PREVIOUS_AUTHENTICATION_INVALID;
 
 /// Ask the selected AP to deauthenticate one station for the reconnect gate,
 /// through the router's own hostapd ubus object (`hostapd.<interface>`,
@@ -164,7 +176,8 @@ pub fn deauthenticate(
     let address = station.octets().map(|byte| format!("{byte:02x}")).join(":");
     let object = format!("hostapd.{interface}");
     let arguments = format!(
-        "{{\"addr\":\"{address}\",\"reason\":{DEAUTH_REASON},\"deauth\":true,\"ban_time\":0}}"
+        "{{\"addr\":\"{address}\",\"reason\":{},\"deauth\":true,\"ban_time\":0}}",
+        DEAUTH_REASON.value()
     );
     let output = execute(&format!(
         "set +x\nubus call {} del_client {}",
@@ -204,17 +217,17 @@ mod tests {
             scripts: Vec::new(),
         };
         assert_eq!(
-            group_rekey_seconds(&mut remote, "radio1", "phy1-ap0").expect("disabled"),
-            0
+            group_rekey(&mut remote, "radio1", "phy1-ap0").expect("disabled"),
+            None
         );
         remote.answer = Ok("30\n".into());
         assert_eq!(
-            group_rekey_seconds(&mut remote, "radio1", "phy1-ap0").expect("WPA2 station"),
-            30
+            group_rekey(&mut remote, "radio1", "phy1-ap0").expect("WPA2 station"),
+            Some(GROUP_REKEY)
         );
         remote.answer = Ok("secret-passphrase".into());
         assert!(
-            !group_rekey_seconds(&mut remote, "radio1", "phy1-ap0")
+            !group_rekey(&mut remote, "radio1", "phy1-ap0")
                 .expect_err("invalid")
                 .contains("secret-passphrase")
         );

@@ -16,7 +16,9 @@
 //! a strict measurement; two leases that both carry ranges are ordered by
 //! their ranges instead.
 
+use oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel;
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
+use oer_protocols_radio_regulatory::{FrequencySpan, RadioChannel as _};
 
 use crate::claims::{AIR, Claim, Mode};
 
@@ -38,50 +40,19 @@ pub enum Emits {
     Noisy,
 }
 
-/// A frequency range, in kHz, with how a lease uses it.
+/// A frequency range with how a lease uses it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Spectrum {
-    pub low_khz: u64,
-    pub high_khz: u64,
+    pub span: FrequencySpan,
     pub need: Need,
     pub emits: Emits,
 }
 
-/// The 2.4 GHz ISM band.
-pub const BAND_2G4: (u64, u64) = (2_400_000, 2_483_500);
-/// The 5 GHz Wi-Fi bands.
-pub const BAND_5G: (u64, u64) = (5_150_000, 5_895_000);
-
 impl Spectrum {
-    pub fn new(range_khz: (u64, u64), need: Need, emits: Emits) -> Self {
-        Self {
-            low_khz: range_khz.0,
-            high_khz: range_khz.1,
-            need,
-            emits,
-        }
-    }
-
-    /// An IEEE 802.15.4 channel (11-26) in the 2.4 GHz band: 2 MHz wide.
-    pub fn ieee802154(channel: u8, need: Need, emits: Emits) -> Self {
-        // At most 2_405_000 + 5_000 * 244 for a `u8` channel: no bound is met.
-        let center = 5_000_u64
-            .saturating_mul(u64::from(channel).saturating_sub(11))
-            .saturating_add(2_405_000);
-        Self::new(
-            (center.saturating_sub(1_000), center.saturating_add(1_000)),
-            need,
-            emits,
-        )
-    }
-
     /// The 20 or 40 MHz of a 2.4 GHz Wi-Fi channel.
-    pub const fn wifi(channel: Ghz2_4Channel, need: Need, emits: Emits) -> Self {
-        let centre = khz(channel.center_frequency_mhz());
-        let half = khz(channel.bandwidth_mhz()) / 2;
+    pub fn wifi(channel: Ghz2_4Channel, need: Need, emits: Emits) -> Self {
         Self {
-            low_khz: centre.saturating_sub(half),
-            high_khz: centre.saturating_add(half),
+            span: RegulatedChannel::new(channel).span(),
             need,
             emits,
         }
@@ -89,7 +60,7 @@ impl Spectrum {
 
     /// Whether `inner` lies in this range, whatever either needs or sends.
     pub fn holds(&self, inner: &Self) -> bool {
-        self.low_khz <= inner.low_khz && inner.high_khz <= self.high_khz
+        self.span.low_khz() <= inner.span.low_khz() && inner.span.high_khz() <= self.span.high_khz()
     }
 
     /// The claims of this range: the range and the coarse air claim.
@@ -111,8 +82,8 @@ impl Spectrum {
     fn resource(&self) -> String {
         format!(
             "{PREFIX}{}-{}:{}:{}",
-            self.low_khz,
-            self.high_khz,
+            self.span.low_khz(),
+            self.span.high_khz(),
             match self.need {
                 Need::None => "none",
                 Need::Tolerant => "tolerant",
@@ -126,6 +97,8 @@ impl Spectrum {
         )
     }
 
+    /// The range `resource` names; none where it names none, and none where
+    /// its low edge is not below its high one.
     pub(crate) fn parse(resource: &str) -> Option<Self> {
         let rest = resource.strip_prefix(PREFIX)?;
         let mut parts = rest.split(':');
@@ -144,15 +117,14 @@ impl Spectrum {
         };
         parts.next().is_none().then_some(())?;
         Some(Self {
-            low_khz: low.parse().ok()?,
-            high_khz: high.parse().ok()?,
+            span: FrequencySpan::new(low.parse().ok()?, high.parse().ok()?)?,
             need,
             emits,
         })
     }
 
     fn overlaps(&self, other: &Self) -> bool {
-        self.low_khz <= other.high_khz && other.low_khz <= self.high_khz
+        self.span.low_khz() <= other.span.high_khz() && other.span.low_khz() <= self.span.high_khz()
     }
 
     /// Whether this range and `other` cannot be used at once.
@@ -176,8 +148,8 @@ impl std::fmt::Display for Spectrum {
         write!(
             f,
             "air {}-{} MHz ({} need, {} emission)",
-            mhz(self.low_khz),
-            mhz(self.high_khz),
+            mhz(self.span.low_khz()),
+            mhz(self.span.high_khz()),
             self.need.name(),
             self.emits.name()
         )
@@ -206,14 +178,9 @@ impl Emits {
     }
 }
 
-/// A frequency of a channel in kHz.
-const fn khz(mhz: u16) -> u64 {
-    (mhz as u64).saturating_mul(1_000)
-}
-
 /// `khz` in MHz, exact: the whole megahertz and, where a remainder is
 /// left, a point and its three digits without their trailing zeros.
-fn mhz(khz: u64) -> String {
+fn mhz(khz: u32) -> String {
     let whole = khz / 1000;
     let rest = khz % 1000;
     if rest == 0 {
@@ -221,6 +188,14 @@ fn mhz(khz: u64) -> String {
     }
     let digits = format!("{rest:03}");
     format!("{whole}.{}", digits.trim_end_matches('0'))
+}
+
+/// The first of `claims` that is a range by its name and holds none: an
+/// arbiter would order its lease against no other range.
+pub fn unreadable(claims: &[Claim]) -> Option<&Claim> {
+    claims
+        .iter()
+        .find(|claim| is_range(&claim.resource) && Spectrum::parse(&claim.resource).is_none())
 }
 
 /// The ranges among `claims`.
@@ -239,14 +214,32 @@ pub fn is_range(resource: &str) -> bool {
 mod tests {
     use super::*;
 
+    fn over(low_khz: u32, high_khz: u32, need: Need, emits: Emits) -> Spectrum {
+        Spectrum {
+            span: FrequencySpan::new(low_khz, high_khz).unwrap(),
+            need,
+            emits,
+        }
+    }
+
+    /// The 2.4 GHz ISM band.
     fn band(need: Need, emits: Emits) -> Spectrum {
-        Spectrum::new(BAND_2G4, need, emits)
+        over(2_400_000, 2_483_500, need, emits)
+    }
+
+    /// 2 MHz inside that band.
+    fn narrow(need: Need, emits: Emits) -> Spectrum {
+        over(2_424_000, 2_426_000, need, emits)
+    }
+
+    fn edges(range: Spectrum) -> (u32, u32) {
+        (range.span.low_khz(), range.span.high_khz())
     }
 
     #[test]
     fn a_range_round_trips_through_its_resource() {
-        let range = Spectrum::ieee802154(15, Need::Tolerant, Emits::Noisy);
-        assert_eq!((range.low_khz, range.high_khz), (2_424_000, 2_426_000));
+        let range = narrow(Need::Tolerant, Emits::Noisy);
+        assert_eq!(edges(range), (2_424_000, 2_426_000));
         let [claim, air] = range.claims();
         assert_eq!(Spectrum::parse(&claim.resource), Some(range));
         assert_eq!(claim.mode, Mode::Shared);
@@ -259,15 +252,31 @@ mod tests {
     }
 
     #[test]
+    fn a_range_whose_edges_are_exchanged_is_no_range_and_is_named() {
+        let read = Claim::shared("spectrum:2424000-2426000:strict:none");
+        let others = [Claim::exclusive(AIR), read.clone()];
+        assert_eq!(unreadable(&others), None);
+        for resource in [
+            "spectrum:2426000-2424000:strict:none",
+            "spectrum:2424000-2424000:strict:none",
+            "spectrum:2424000-2426000:loud:none",
+        ] {
+            assert_eq!(Spectrum::parse(resource), None, "{resource}");
+            let claim = Claim::shared(resource);
+            assert_eq!(unreadable(&[read.clone(), claim.clone()]), Some(&claim));
+        }
+    }
+
+    #[test]
     fn needs_exclude_transmissions_only_where_ranges_overlap() {
         use Emits as E;
         use Need as N;
         let calibration = band(N::Strict, E::Normal);
         let quiet_listener = band(N::Strict, E::None);
         let gatt = band(N::Tolerant, E::Normal);
-        let peer_exchange = Spectrum::ieee802154(15, N::Tolerant, E::Normal);
-        let air_check = Spectrum::ieee802154(15, N::Tolerant, E::Noisy);
-        let five = Spectrum::new(BAND_5G, N::Strict, E::Noisy);
+        let peer_exchange = narrow(N::Tolerant, E::Normal);
+        let air_check = narrow(N::Tolerant, E::Noisy);
+        let five = over(5_150_000, 5_895_000, N::Strict, E::Noisy);
 
         assert!(
             calibration.conflicts(&gatt),
@@ -281,7 +290,7 @@ mod tests {
         assert!(gatt.conflicts(&air_check), "tolerant excludes noisy");
         assert!(!five.conflicts(&calibration), "disjoint bands");
         assert!(
-            !Spectrum::ieee802154(11, N::Strict, E::Normal).conflicts(&peer_exchange),
+            !over(2_404_000, 2_406_000, N::Strict, E::Normal).conflicts(&peer_exchange),
             "disjoint channels"
         );
     }
@@ -297,7 +306,7 @@ mod tests {
         ] {
             assert_eq!(mhz(khz), text, "{khz}");
         }
-        let range = Spectrum::new((2_412_050, 2_483_500), Need::Strict, Emits::None);
+        let range = over(2_412_050, 2_483_500, Need::Strict, Emits::None);
         assert_eq!(
             range.to_string(),
             "air 2412.05-2483.5 MHz (Strict need, None emission)"
@@ -320,7 +329,7 @@ mod tests {
             Spectrum::wifi(channel, Need::Strict, Emits::Normal)
         };
         let wide = on(9, ChannelWidth::Mhz40Above);
-        assert_eq!((wide.low_khz, wide.high_khz), (2_442_000, 2_482_000));
+        assert_eq!(edges(wide), (2_442_000, 2_482_000));
         assert!(wide.holds(&on(13, ChannelWidth::Mhz40Below)), "the same 40");
         assert!(wide.holds(&on(9, ChannelWidth::Mhz20)));
         assert!(wide.holds(&on(13, ChannelWidth::Mhz20)));
@@ -331,7 +340,7 @@ mod tests {
     #[test]
     fn a_wider_and_stronger_range_covers_a_narrower_one() {
         let outer = band(Need::Strict, Emits::Noisy);
-        assert!(outer.covers(&Spectrum::ieee802154(15, Need::Tolerant, Emits::Normal)));
+        assert!(outer.covers(&narrow(Need::Tolerant, Emits::Normal)));
         assert!(!band(Need::Tolerant, Emits::Normal).covers(&outer));
     }
 }

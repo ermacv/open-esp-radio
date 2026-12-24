@@ -19,7 +19,9 @@ pub mod queue;
 
 use std::collections::BTreeMap;
 
-use oer_lab_records::station_link::{Bitrate, RateFormat, StationLink, Survey};
+use oer_lab_records::station_link::{
+    Bitrate, RateFormat, RouterInstant, StationLink, Survey, recorded_ms,
+};
 
 use super::mac_text;
 use crate::{
@@ -130,12 +132,12 @@ fn with_unit<T: std::str::FromStr>(key: &str, value: &str, unit: &str) -> Result
 /// Parse the script's output.
 pub fn parse_link(text: &str) -> Result<StationLink> {
     let sections = sections(text)?;
-    let observed_at_ms = match sections.station_clock.as_slice() {
+    let observed_at = match sections.station_clock.as_slice() {
         [clock] => queue::parse_clock(clock)?,
         _ => return Err("the router's link observation has no clock".to_owned()),
     };
     let mut link = StationLink {
-        observed_at_ms,
+        observed_at_ms: recorded_ms(observed_at),
         associated_at_boottime_ms: None,
         rx_bytes: 0,
         rx_packets: 0,
@@ -187,7 +189,7 @@ pub fn parse_link(text: &str) -> Result<StationLink> {
             "rx bitrate" => link.rx_bitrate = Some(parse_bitrate(value)?),
             "tx bitrate" => link.tx_bitrate = Some(parse_bitrate(value)?),
             "associated at [boottime]" => {
-                link.associated_at_boottime_ms = Some(parse_boottime(value)?);
+                link.associated_at_boottime_ms = Some(recorded_ms(parse_boottime(value)?));
             }
             _ => {}
         }
@@ -231,12 +233,11 @@ pub fn parse_link(text: &str) -> Result<StationLink> {
     Ok(link)
 }
 
-/// `associated at [boottime]`'s seconds with three decimals (`1934.180s`),
-/// in milliseconds.
+/// `associated at [boottime]`'s seconds with three decimals (`1934.180s`).
 ///
 /// SOURCE: iw 6.9 `station.c::print_sta_handler`, `"%llu.%.3llus"` of
 /// `NL80211_STA_INFO_ASSOC_AT_BOOTTIME` in seconds and milliseconds.
-fn parse_boottime(value: &str) -> Result<u64> {
+fn parse_boottime(value: &str) -> Result<RouterInstant> {
     let invalid = || format!("the router's association time is unreadable: `{value}`");
     let (seconds, thousandths) = value
         .strip_suffix('s')
@@ -248,8 +249,9 @@ fn parse_boottime(value: &str) -> Result<u64> {
     let seconds = seconds.parse::<u64>().map_err(|_| invalid())?;
     let thousandths = thousandths.parse::<u64>().map_err(|_| invalid())?;
     seconds
-        .checked_mul(1000)
-        .and_then(|ms| ms.checked_add(thousandths))
+        .checked_mul(1_000_000)
+        .and_then(|micros| micros.checked_add(thousandths * 1_000))
+        .map(RouterInstant::from_micros)
         .ok_or_else(invalid)
 }
 

@@ -135,7 +135,6 @@ pub fn run(parent: Parent) -> Result<()> {
     .ok_or_else(|| format!("another probe holds {}", path.display()))?;
     let config: Config =
         serde_json::from_str(&control.line(Instant::now() + std::time::Duration::from_secs(10))?)?;
-    config.validate()?;
     // The fixture's controlled client is wlan0. An existing monitor or missing
     // association is rejected before acquiring any resources.
     let link = iw(parent, &["dev", "wlan0", "link"])?;
@@ -149,7 +148,7 @@ pub fn run(parent: Parent) -> Result<()> {
         .map(|v| u8::from_str_radix(v, 16))
         .collect::<std::result::Result<_, _>>()?;
     let bssid: [u8; 6] = bytes.try_into().map_err(|_| "invalid BSSID")?;
-    let frequency = 2407 + u16::from(config.channel) * 5;
+    let frequency = config.validate()?.primary_frequency_mhz();
     if !link
         .lines()
         .any(|s| s.trim() == format!("freq: {frequency}"))
@@ -209,15 +208,15 @@ pub fn run(parent: Parent) -> Result<()> {
     let result = (|| -> Result<()> {
         for index in 0..model::REQUESTS {
             let request = model::request(index).expect("bounded request index");
-            let deadline = start + std::time::Duration::from_micros(request.offset_us);
+            let deadline = start + request.offset;
             if control.wait(deadline)? {
                 return Err("probe workload cancelled or controller disconnected".into());
             }
-            let lateness = Instant::now()
-                .saturating_duration_since(deadline)
-                .as_micros() as u64;
-            report.maximum_lateness_us = report.maximum_lateness_us.max(lateness);
-            if lateness > model::MAX_LATENESS_US {
+            let lateness = Instant::now().saturating_duration_since(deadline);
+            report.maximum_lateness_us = report
+                .maximum_lateness_us
+                .max(u64::try_from(lateness.as_micros()).unwrap_or(u64::MAX));
+            if lateness > model::MAX_LATENESS {
                 return Err("probe pacing deadline missed; no catch-up burst permitted".into());
             }
             let frame = super::frame::encode(&config, bssid, request);

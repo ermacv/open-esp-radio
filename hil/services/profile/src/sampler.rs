@@ -5,6 +5,7 @@
 //! that found no room is counted and not told. The service holds no table: it
 //! moves the ticks, and the host names their functions.
 
+use oer_portable_time_values::Duration;
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 
@@ -115,7 +116,7 @@ pub trait Sampler {
     /// # Errors
     ///
     /// The sampler takes no such period: the right comes back.
-    fn start(&mut self, idle: Self::Idle, period_micros: u32) -> Result<Self::Runs, Self::Idle>;
+    fn start(&mut self, idle: Self::Idle, period: Duration) -> Result<Self::Runs, Self::Idle>;
     /// Ask the session to end at its next tick.
     fn stop(&mut self, runs: Self::Runs) -> Self::Runs;
     /// The account of the session, once it ended, with the right to the next.
@@ -171,7 +172,10 @@ impl<S: Sampler> Served<S> {
 impl<S: Sampler> Observer for Served<S> {
     fn start(&mut self, request: Start) -> Started {
         let (state, answer) = match self.state.take() {
-            Some(State::Idle(idle)) => match self.sampler.start(idle, request.period_micros) {
+            Some(State::Idle(idle)) => match self
+                .sampler
+                .start(idle, Duration::from_micros(request.period_micros.into()))
+            {
                 Ok(runs) => (Some(State::Runs(runs)), Started::Started),
                 Err(idle) => (Some(State::Idle(idle)), Started::PeriodRefused),
             },

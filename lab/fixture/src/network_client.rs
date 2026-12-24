@@ -1,10 +1,34 @@
 //! Typed, secret-safe station profiles and DHCP/ping observations for linux-net.
+use oer_os_process::deadline::{Bound, Left, Moment};
+use oer_portable_time_values::{DomainDuration, DomainInstant};
 use serde::{Deserialize, Serialize};
-use std::{fmt, net::Ipv4Addr};
+use std::{fmt, net::Ipv4Addr, time::Duration};
 
 pub const CONTRACT: &str = "schema=17 station_ap=ht20,ht40,he20 legacy_ap=dsss client=ht,non-ht client_security=open,wpa2 client_ipv4=none,static,dhcp client_session=status,ping,disconnect client_ping=100x1s observer=20,40 managed=1 rfkill=restore";
 
+/// The echo requests of a session's one series, and the time between two:
+/// [`CONTRACT`]'s `client_ping`.
+pub const ECHO_COUNT: u32 = 100;
+pub const ECHO_INTERVAL: Duration = Duration::from_secs(1);
+/// How long that series may take.
+pub const ECHO_BOUND: Duration = ECHO_INTERVAL
+    .saturating_mul(ECHO_COUNT)
+    .saturating_add(Duration::from_secs(15));
+/// How long a session lives.
+const SESSION: Duration = Duration::from_secs(240);
+
 type Result<T> = std::result::Result<T, &'static str>;
+
+/// The arguments of `ping` for that series, but for the address.
+pub fn ping_arguments() -> Vec<String> {
+    format!(
+        "-n -c {ECHO_COUNT} -i {} -W 1 -I wlan0",
+        ECHO_INTERVAL.as_secs()
+    )
+    .split(' ')
+    .map(str::to_owned)
+    .collect()
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -136,30 +160,113 @@ pub fn usable(ip: Ipv4Addr) -> bool {
         && !ip.is_broadcast()
         && !ip.is_link_local()
 }
-pub fn parse_cidr(text: &str) -> Result<(Ipv4Addr, u8)> {
+/// The length of a network's prefix: 1 to 32 bits.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "u8", into = "u8")]
+pub struct Prefix(u8);
+
+impl Prefix {
+    /// The prefix of the mask `mask`; none where its ones are not all before
+    /// its zeros, or it has no ones.
+    fn of(mask: u32) -> Option<Self> {
+        let prefix = Self::try_from(u8::try_from(mask.leading_ones()).ok()?).ok()?;
+        (prefix.mask() == mask).then_some(prefix)
+    }
+
+    /// Its ones, then its zeros.
+    const fn mask(self) -> u32 {
+        !(u32::MAX.unbounded_shr(self.0 as u32))
+    }
+}
+
+impl TryFrom<u8> for Prefix {
+    type Error = &'static str;
+
+    fn try_from(bits: u8) -> Result<Self> {
+        if (1..=32).contains(&bits) {
+            Ok(Self(bits))
+        } else {
+            Err("a prefix is 1 to 32 bits")
+        }
+    }
+}
+
+impl From<Prefix> for u8 {
+    fn from(prefix: Prefix) -> Self {
+        prefix.0
+    }
+}
+
+impl fmt::Display for Prefix {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+pub fn parse_cidr(text: &str) -> Result<(Ipv4Addr, Prefix)> {
     let (ip, prefix) = text.split_once('/').ok_or("invalid station CIDR")?;
     let ip = ip.parse().map_err(|_| "invalid station IPv4 address")?;
-    let prefix = prefix.parse::<u8>().map_err(|_| "invalid station prefix")?;
-    if !usable(ip) || !(1..=32).contains(&prefix) {
+    let prefix = prefix
+        .parse::<u8>()
+        .map_err(|_| "invalid station prefix")?
+        .try_into()?;
+    if !usable(ip) {
         return Err("unusable station CIDR");
     }
     Ok((ip, prefix))
+}
+
+/// The laptop's CLOCK_BOOTTIME: monotonic, and it counts while the laptop
+/// sleeps. The DHCP hooks and the session, two processes, share it.
+#[derive(Clone, Copy, Debug)]
+pub enum LaptopBoot {}
+
+/// A moment of that clock.
+pub type BootInstant = DomainInstant<LaptopBoot>;
+
+/// The moment `seconds` after the laptop's start; none where the clock cannot
+/// name it.
+pub fn boot_instant(seconds: u64) -> Option<BootInstant> {
+    seconds.checked_mul(1_000_000).map(BootInstant::from_micros)
+}
+
+/// A moment of [`LaptopBoot`] in the lease's file: whole seconds.
+mod boot_seconds {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error as _};
+
+    use super::{BootInstant, boot_instant};
+
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde's `with` calls it by reference"
+    )]
+    pub(super) fn serialize<S: Serializer>(at: &BootInstant, out: S) -> Result<S::Ok, S::Error> {
+        out.serialize_u64(at.as_micros() / 1_000_000)
+    }
+
+    pub(super) fn deserialize<'a, D: Deserializer<'a>>(from: D) -> Result<BootInstant, D::Error> {
+        boot_instant(u64::deserialize(from)?).ok_or_else(|| D::Error::custom("no such moment"))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Lease {
     pub address: Ipv4Addr,
-    pub prefix: u8,
+    pub prefix: Prefix,
     pub router: Ipv4Addr,
     pub server: Ipv4Addr,
-    /// CLOCK_BOOTTIME seconds, shared by hooks and the owning session.
-    pub obtained_at: u64,
-    /// CLOCK_BOOTTIME seconds; wall-clock adjustments do not extend a lease.
-    pub expires_at: u64,
+    #[serde(with = "boot_seconds")]
+    pub obtained_at: BootInstant,
+    /// Wall-clock adjustments do not extend a lease.
+    #[serde(with = "boot_seconds")]
+    pub expires_at: BootInstant,
 }
 impl Lease {
-    pub fn from_hook_options(now: u64, option: impl Fn(&str) -> Result<String>) -> Result<Self> {
+    pub fn from_hook_options(
+        now: BootInstant,
+        option: impl Fn(&str) -> Result<String>,
+    ) -> Result<Self> {
         Self::from_options(
             &option("ip")?,
             &option("subnet")?,
@@ -176,7 +283,7 @@ impl Lease {
         routers: &str,
         server: &str,
         lifetime: &str,
-        now: u64,
+        now: BootInstant,
     ) -> Result<Self> {
         let address = ip.parse::<Ipv4Addr>().map_err(|_| "invalid DHCP address")?;
         let mask = u32::from(
@@ -184,13 +291,7 @@ impl Lease {
                 .parse::<Ipv4Addr>()
                 .map_err(|_| "invalid DHCP subnet")?,
         );
-        let prefix = mask.leading_ones() as u8;
-        if prefix == 0
-            || prefix > 30
-            || mask != u32::MAX.checked_shl(32 - u32::from(prefix)).unwrap_or(0)
-        {
-            return Err("noncontiguous or unusable DHCP subnet");
-        }
+        let prefix = Prefix::of(mask).ok_or("noncontiguous or unusable DHCP subnet")?;
         let mut words = routers.split_whitespace();
         let router = words
             .next()
@@ -215,6 +316,7 @@ impl Lease {
         {
             return Err("unusable DHCP lease");
         }
+        // A network of 31 or 32 bits has endpoints alone.
         let host = u32::from(address) & !mask;
         let gateway_host = u32::from(router) & !mask;
         if host == 0 || host == !mask || gateway_host == 0 || gateway_host == !mask {
@@ -227,11 +329,11 @@ impl Lease {
             server,
             obtained_at: now,
             expires_at: now
-                .checked_add(u64::from(seconds))
+                .checked_add(DomainDuration::from_secs(seconds))
                 .ok_or("DHCP expiration overflow")?,
         })
     }
-    pub fn active(&self, now: u64) -> bool {
+    pub fn active(&self, now: BootInstant) -> bool {
         self.obtained_at <= now && now < self.expires_at
     }
 }
@@ -267,44 +369,53 @@ pub enum SessionCommand {
     Disconnect,
 }
 
-/// Monotonic microsecond deadlines, supplied by the runtime or a virtual clock.
-pub struct SessionState {
-    deadline: u64,
-    ping_started: bool,
-    closed: bool,
+/// A session's life on the clock `M` of its own process, which a test moves
+/// itself.
+pub struct SessionState<M> {
+    end: Bound<M>,
+    series: Series,
 }
-impl SessionState {
-    pub fn new(now: u64) -> Result<Self> {
-        Ok(Self {
-            deadline: now
-                .checked_add(240_000_000)
-                .ok_or("station session deadline overflow")?,
-            ping_started: false,
-            closed: false,
-        })
+
+/// Whether the session's one series of echoes was asked for.
+enum Series {
+    Unasked,
+    Asked,
+}
+
+impl<M: Moment> SessionState<M> {
+    /// A session that starts at `now`.
+    pub fn new(now: M) -> Self {
+        Self {
+            end: Bound::after(now, SESSION),
+            series: Series::Unasked,
+        }
     }
-    pub fn remaining(&self, now: u64) -> Result<u64> {
-        if self.closed || now >= self.deadline {
-            return Err("station session closed or timed out");
+
+    /// What is left of the session at `now`.
+    ///
+    /// # Errors
+    /// Nothing is.
+    pub fn remaining(&self, now: M) -> Result<Duration> {
+        match self.end.remaining(now) {
+            Left::For(left) => Ok(left),
+            Left::Spent => Err("station session timed out"),
         }
-        Ok(self.deadline - now)
     }
-    pub fn command(&mut self, command: SessionCommand, now: u64) -> Result<u64> {
-        if self.closed {
-            return Err("station session is closed");
-        }
-        if command == SessionCommand::Disconnect {
-            self.closed = true;
-            return Ok(0);
-        }
-        let remaining = self.remaining(now)?;
-        if command == SessionCommand::Ping {
-            if self.ping_started {
-                return Err("station ping already executed");
+
+    /// Start the session's one series of echoes at `now`: how long it may
+    /// take.
+    ///
+    /// # Errors
+    /// The series was started before, or nothing is left of the session.
+    pub fn ping(&mut self, now: M) -> Result<Duration> {
+        let left = self.remaining(now)?;
+        match self.series {
+            Series::Asked => Err("station ping already executed"),
+            Series::Unasked => {
+                self.series = Series::Asked;
+                Ok(left.min(ECHO_BOUND))
             }
-            self.ping_started = true;
         }
-        Ok(remaining)
     }
 }
 impl SessionCommand {
@@ -323,7 +434,7 @@ impl SessionCommand {
 pub struct Ping {
     pub sent: u32,
     pub received: u32,
-    pub interval_ms: u32,
+    pub interval_ms: u64,
 }
 impl Ping {
     pub fn parse(text: &str, status: i32) -> Result<Self> {
@@ -347,7 +458,7 @@ impl Ping {
         let received = received
             .parse::<u32>()
             .map_err(|_| "invalid station ping received count")?;
-        if sent != 100
+        if sent != ECHO_COUNT
             || received > sent
             // iputils without -w returns success for any received reply,
             // including partial loss; no replies produce exit status 1.
@@ -359,7 +470,7 @@ impl Ping {
         Ok(Self {
             sent,
             received,
-            interval_ms: 1000,
+            interval_ms: ECHO_INTERVAL.as_secs().saturating_mul(1_000),
         })
     }
 }

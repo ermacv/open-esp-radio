@@ -4,7 +4,8 @@
 //! ([`journal`]), a board's health ([`health`]), the lease history
 //! ([`history`], [`preempt`]), boards out of service ([`maintenance`]),
 //! the stand's report ([`status`]), and the lab router's operations
-//! ([`router`]) and what it reads of a station's link ([`station_link`]).
+//! ([`router`]) and what it reads of a station's link ([`station_link`]). A
+//! record's span of time is a number of its field's unit ([`spans`]).
 //!
 //! A record is a value and its form: its fields, its JSON and its text.
 //! Its writer and its readers depend on this crate; it depends on none of
@@ -21,6 +22,7 @@ pub mod owner;
 pub mod preempt;
 pub mod readiness;
 pub mod router;
+pub mod spans;
 pub mod station_link;
 pub mod status;
 pub mod unknown;

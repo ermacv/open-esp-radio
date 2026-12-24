@@ -27,7 +27,7 @@ const PAUSE: Duration = Duration::from_millis(5);
 
 /// The profile of one device's cases.
 pub(crate) struct Profile<'a> {
-    period_micros: u32,
+    period: Duration,
     code: &'a dyn Code,
     session: Taking,
     /// Waits between two of the last answers.
@@ -46,11 +46,11 @@ enum Taking {
 pub(crate) type Report = Result<Table, String>;
 
 impl<'a> Profile<'a> {
-    /// A session of one tick every `period_micros` a case, its addresses named
+    /// A session of one tick every `period` a case, its addresses named
     /// by `code`.
-    pub(crate) fn new(period_micros: u32, code: &'a dyn Code) -> Self {
+    pub(crate) fn new(period: Duration, code: &'a dyn Code) -> Self {
         Self {
-            period_micros,
+            period,
             code,
             session: Taking::None,
             pause: std::thread::sleep,
@@ -65,16 +65,20 @@ impl<'a> Profile<'a> {
 
     /// Start the case's session on `boot`.
     pub(crate) fn begin(&mut self, link: &Link, boot: &Boot) {
-        let start = Start {
-            period_micros: self.period_micros,
+        let refused = || {
+            format!(
+                "the sampler takes no period of {} us",
+                self.period.as_micros()
+            )
         };
-        self.session = match link.call(boot, start, ANSWER) {
+        let Ok(period_micros) = u32::try_from(self.period.as_micros()) else {
+            self.session = Taking::Lost(refused());
+            return;
+        };
+        self.session = match link.call(boot, Start { period_micros }, ANSWER) {
             Ok(Started::Started) => Taking::Runs(Vec::new()),
             Ok(Started::Runs) => Taking::Lost("an earlier session runs still".to_owned()),
-            Ok(Started::PeriodRefused) => Taking::Lost(format!(
-                "the sampler takes no period of {} us",
-                self.period_micros
-            )),
+            Ok(Started::PeriodRefused) => Taking::Lost(refused()),
             Err(error) => Taking::Lost(format!("the image does not start it: {error}")),
         };
     }

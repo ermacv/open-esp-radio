@@ -21,8 +21,8 @@ impl Sampler for Fake {
     type Idle = Idle;
     type Runs = Runs;
 
-    fn start(&mut self, idle: Idle, period_micros: u32) -> Result<Runs, Idle> {
-        if period_micros == 0 {
+    fn start(&mut self, idle: Idle, period: Duration) -> Result<Runs, Idle> {
+        if period.is_zero() {
             Err(idle)
         } else {
             Ok(Runs)

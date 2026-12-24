@@ -10,6 +10,9 @@ description = "The records the stand's programs exchange and store: claims, read
 
 [dependencies]
 oer-lab-model = { path = "../model" }
+oer-portable-time-values = { path = "../../portable/time/values" }
+oer-protocols-ieee80211-contracts-lower-mac = { path = "../../protocols/ieee80211/contracts/lower-mac" }
+oer-protocols-radio-regulatory = { path = "../../protocols/radio/regulatory" }
 oer-protocols-ieee80211-wire = { path = "../../protocols/ieee80211/wire" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

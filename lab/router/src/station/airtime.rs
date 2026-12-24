@@ -20,6 +20,9 @@
 //! mac80211's defaults ([`DEFAULT`]); [`restore_defaults`] writes and
 //! confirms them.
 
+use std::time::Duration;
+
+use oer_lab_records::spans;
 use serde::{Deserialize, Serialize};
 
 use super::mac_text;
@@ -66,13 +69,21 @@ impl AccessCategory {
     }
 }
 
-/// One access category's low and high limits, in microseconds of estimated
-/// airtime.
+/// One access category's low and high limits of estimated airtime.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Limit {
-    pub low_us: u32,
-    pub high_us: u32,
+    #[serde(rename = "low_us", with = "spans::micros")]
+    pub low: Duration,
+    #[serde(rename = "high_us", with = "spans::micros")]
+    pub high: Duration,
+}
+
+/// `low/high us`, as the router's files hold them.
+impl std::fmt::Display for Limit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{} us", self.low.as_micros(), self.high.as_micros())
+    }
 }
 
 /// mac80211's default limits of every access category.
@@ -80,13 +91,13 @@ pub struct Limit {
 /// `IEEE80211_DEFAULT_AQL_TXQ_LIMIT_L` 5000 and
 /// `IEEE80211_DEFAULT_AQL_TXQ_LIMIT_H` 12000.
 pub const DEFAULT: Limit = Limit {
-    low_us: 5000,
-    high_us: 12000,
+    low: Duration::from_micros(5000),
+    high: Duration::from_micros(12000),
 };
 
 /// The highest high limit the lab writes: 100 ms of estimated airtime per
 /// station and access category.
-pub const MAX_HIGH_US: u32 = 100_000;
+pub const MAX_HIGH: Duration = Duration::from_millis(100);
 
 /// The limits of the four access categories, in [`AccessCategory::ALL`]'s
 /// order.
@@ -125,7 +136,8 @@ impl Limits {
 #[serde(deny_unknown_fields)]
 pub struct Airtime {
     pub radio: Limits,
-    pub threshold_us: u32,
+    #[serde(rename = "threshold_us", with = "spans::micros")]
+    pub threshold: Duration,
     pub station: Option<StationAirtime>,
 }
 
@@ -134,26 +146,31 @@ pub struct Airtime {
 #[serde(deny_unknown_fields)]
 pub struct StationAirtime {
     pub limits: Limits,
-    pub pending_us: Pending,
+    #[serde(rename = "pending_us")]
+    pub pending: Pending,
 }
 
-/// Pending estimated airtime per access category, in microseconds.
+/// Pending estimated airtime per access category: microseconds in a record.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Pending {
-    pub vo: u32,
-    pub vi: u32,
-    pub be: u32,
-    pub bk: u32,
+    #[serde(with = "spans::micros")]
+    pub vo: Duration,
+    #[serde(with = "spans::micros")]
+    pub vi: Duration,
+    #[serde(with = "spans::micros")]
+    pub be: Duration,
+    #[serde(with = "spans::micros")]
+    pub bk: Duration,
 }
 
 /// Refuse a limit the lab does not write: a zero low limit, a low limit
-/// above the high one, or a high one above [`MAX_HIGH_US`].
+/// above the high one, or a high one above [`MAX_HIGH`].
 pub fn check(limit: Limit) -> Result<()> {
-    if limit.low_us == 0 || limit.low_us > limit.high_us || limit.high_us > MAX_HIGH_US {
+    if limit.low.is_zero() || limit.low > limit.high || limit.high > MAX_HIGH {
         return Err(format!(
-            "an airtime limit needs 0 < low <= high <= {MAX_HIGH_US} us, not {}/{} us",
-            limit.low_us, limit.high_us
+            "an airtime limit needs 0 < low <= high <= {} us, not {limit}",
+            MAX_HIGH.as_micros()
         ));
     }
     Ok(())
@@ -172,7 +189,7 @@ pub fn set(
     station: Option<(&str, Mac)>,
 ) -> Result<Airtime> {
     check(limit)?;
-    let write = format!("{} {} {}", ac.number(), limit.low_us, limit.high_us);
+    let write = written(ac, limit);
     let station_write = station.map(|_| format!("limit {write}"));
     let read = parse(&remote.run(&script(radio, &[write], station_write.as_slice(), station)?)?)?;
     confirm("radio's", ac, read.radio.get(ac), limit)?;
@@ -185,15 +202,22 @@ pub fn set(
     Ok(read)
 }
 
+/// `limit` as a write to mac80211's files: `<ac> <low> <high>`, in
+/// microseconds.
+fn written(ac: AccessCategory, limit: Limit) -> String {
+    format!(
+        "{} {} {}",
+        ac.number(),
+        limit.low.as_micros(),
+        limit.high.as_micros()
+    )
+}
+
 fn confirm(whose: &str, ac: AccessCategory, read: Limit, written: Limit) -> Result<()> {
     if read != written {
         return Err(format!(
-            "the {whose} {} airtime limits read {}/{} us after writing {}/{} us",
-            ac.label(),
-            read.low_us,
-            read.high_us,
-            written.low_us,
-            written.high_us
+            "the {whose} {} airtime limits read {read} after writing {written}",
+            ac.label()
         ));
     }
     Ok(())
@@ -226,18 +250,15 @@ pub fn present(remote: &mut dyn Remote, radio: &str) -> Result<bool> {
 pub fn restore_defaults(remote: &mut dyn Remote, radio: &str) -> Result<Airtime> {
     let writes = AccessCategory::ALL
         .iter()
-        .map(|ac| format!("{} {} {}", ac.number(), DEFAULT.low_us, DEFAULT.high_us))
+        .map(|ac| written(*ac, DEFAULT))
         .collect::<Vec<_>>();
     let read = parse(&remote.run(&script(radio, &writes, &[], None)?)?)?;
     for ac in AccessCategory::ALL {
         if read.radio.get(ac) != DEFAULT {
             return Err(format!(
-                "the radio's {} airtime limits read {}/{} us after restoring {}/{} us",
+                "the radio's {} airtime limits read {} after restoring {DEFAULT}",
                 ac.label(),
-                read.radio.get(ac).low_us,
-                read.radio.get(ac).high_us,
-                DEFAULT.low_us,
-                DEFAULT.high_us
+                read.radio.get(ac)
             ));
         }
     }
@@ -432,13 +453,13 @@ fn parse(text: &str) -> Result<Airtime> {
             },
         }
     }
-    let threshold_us = match threshold.as_slice() {
-        [value] => number(value.trim(), "the radio's airtime threshold")?,
+    let threshold = match threshold.as_slice() {
+        [value] => micros(value.trim(), "the radio's airtime threshold")?,
         _ => return Err("the router printed no single airtime threshold".to_owned()),
     };
     Ok(Airtime {
         radio: parse_radio(&limits)?,
-        threshold_us,
+        threshold,
         station: if station.is_empty() {
             None
         } else {
@@ -466,8 +487,8 @@ fn parse_radio(lines: &[&str]) -> Result<Limits> {
             ));
         };
         let limit = Limit {
-            low_us: number(low, "a low airtime limit")?,
-            high_us: number(high, "a high airtime limit")?,
+            low: micros(low, "a low airtime limit")?,
+            high: micros(high, "a high airtime limit")?,
         };
         if found.slot(ac).replace(limit).is_some() {
             return Err(format!(
@@ -518,7 +539,7 @@ fn parse_station(lines: &[&str]) -> Result<StationAirtime> {
     for line in lines {
         if let Some(rest) = line.trim().strip_prefix("Q depth:") {
             let [vo, vi, be, bk] =
-                per_category(rest, |value| number(value, "a station's pending airtime"))?;
+                per_category(rest, |value| micros(value, "a station's pending airtime"))?;
             pending = Some(Pending { vo, vi, be, bk });
         } else if let Some(rest) = line.trim().strip_prefix("Q limit[low/high]:") {
             let values = per_category(rest, |value| {
@@ -526,8 +547,8 @@ fn parse_station(lines: &[&str]) -> Result<StationAirtime> {
                     .split_once('/')
                     .ok_or_else(|| "a station's airtime limit is not low/high".to_owned())?;
                 Ok(Limit {
-                    low_us: number(low, "a station's low airtime limit")?,
-                    high_us: number(high, "a station's high airtime limit")?,
+                    low: micros(low, "a station's low airtime limit")?,
+                    high: micros(high, "a station's high airtime limit")?,
                 })
             })?;
             let [vo, vi, be, bk] = values;
@@ -535,7 +556,7 @@ fn parse_station(lines: &[&str]) -> Result<StationAirtime> {
         }
     }
     match (pending, limits) {
-        (Some(pending_us), Some(limits)) => Ok(StationAirtime { limits, pending_us }),
+        (Some(pending), Some(limits)) => Ok(StationAirtime { limits, pending }),
         _ => Err("the station's airtime file names no pending airtime or no limits".to_owned()),
     }
 }
@@ -560,8 +581,10 @@ fn per_category<T: Copy>(text: &str, value: impl Fn(&str) -> Result<T>) -> Resul
     Ok([value(a)?, value(b)?, value(c)?, value(d)?])
 }
 
-fn number(text: &str, what: &str) -> Result<u32> {
-    text.parse()
+/// mac80211 prints every airtime as a `u32` of microseconds.
+fn micros(text: &str, what: &str) -> Result<Duration> {
+    text.parse::<u32>()
+        .map(|micros| Duration::from_micros(micros.into()))
         .map_err(|_| format!("{what} is not a number: `{text}`"))
 }
 

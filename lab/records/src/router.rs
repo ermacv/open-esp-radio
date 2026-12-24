@@ -33,6 +33,43 @@ pub enum RouterAccessCategory {
     Bk,
 }
 
+/// How many echo requests a series has: a number in the record, one of two
+/// one step inside.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "u16", into = "u16")]
+pub enum EchoCount {
+    Ten,
+    Hundred,
+}
+
+impl EchoCount {
+    /// The requests of the series.
+    pub const fn get(self) -> u16 {
+        match self {
+            Self::Ten => 10,
+            Self::Hundred => 100,
+        }
+    }
+}
+
+impl From<EchoCount> for u16 {
+    fn from(count: EchoCount) -> Self {
+        count.get()
+    }
+}
+
+impl TryFrom<u16> for EchoCount {
+    type Error = &'static str;
+
+    fn try_from(count: u16) -> Result<Self, Self::Error> {
+        match count {
+            10 => Ok(Self::Ten),
+            100 => Ok(Self::Hundred),
+            _ => Err("a series of echoes has 10 requests or 100"),
+        }
+    }
+}
+
 /// The width a capture listens at, and the side of the primary its secondary channel lies on.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -117,7 +154,7 @@ pub enum RouterOperation {
     VerifyObservationTools,
     /// Check that the AP's runtime state matches a WPA2 profile.
     VerifyRuntime,
-    /// The AP's group rekey interval, in seconds.
+    /// The AP's group rekey interval, in seconds; null where it renews none.
     GroupRekeySeconds,
     /// What the AP knows of station `mac`.
     Station { mac: String },
@@ -126,10 +163,11 @@ pub enum RouterOperation {
     /// survey of the channel in use, and the station's per-TID and the
     /// radio's transmit queues. Result: a [`crate::station_link::StationLink`].
     StationLink { mac: String },
-    /// Station `mac`'s DHCP lease, if it has one.
+    /// Station `mac`'s DHCP lease, if it has one. Result: its `address` and
+    /// what is left of it, `remaining`: `{"seconds":N}`, or `"no-end"`.
     Lease { mac: String },
-    /// `count` pings from the router to `address`.
-    Ping { address: Ipv4Addr, count: u16 },
+    /// `count` pings from the router to `address`, a second apart.
+    Ping { address: Ipv4Addr, count: EchoCount },
     /// Ask the AP to deauthenticate station `mac`.
     Deauthenticate { mac: String },
     /// Have the isolated station network's DHCP server serve (`serve`) or
@@ -143,7 +181,7 @@ pub enum RouterOperation {
     VerifyNetwork { before: String },
     /// Watch `count` echo requests to `address` and their replies until
     /// the operation stops or the observer ends. Result: the echoes.
-    CaptureEchoes { address: Ipv4Addr, count: u16 },
+    CaptureEchoes { address: Ipv4Addr, count: EchoCount },
     /// Watch the AP's log for station `mac`'s departure until the
     /// operation stops. Result: what it saw.
     Departure { mac: String },

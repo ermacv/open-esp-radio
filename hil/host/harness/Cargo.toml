@@ -21,6 +21,7 @@ oer-build-image-bundle = { path = "../../../build/image/bundle" }
 oer-build-image-checks = { path = "../../../build/image/checks" }
 oer-lab-model = { path = "../../../lab/model" }
 oer-lab-records = { path = "../../../lab/records" }
+oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
 oer-lab-client = { path = "../../../lab/client" }
 oer-os-clock = { path = "../../../os/clock" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
