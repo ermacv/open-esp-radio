@@ -43,7 +43,7 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   contract's `RadioPort`, whose starts and stops are polled, is not implemented: the tests have one
   of their own, over which the conformance suite runs. A stopped radio answers every call: a write
   into its MAC is none.
-  A frame that the MAC opened is said to be an earlier key's from a write of a key of its kind until
+  A frame that the MAC opened is said to be an earlier key's from the removal of a key of its kind until
   a round, 31 ms behind it, reads the queue down to empty.
 - **The HE state** (`he`) goes to the MAC as the vendor writes it. The padding by constellation and a
   leave that takes the identifier back are not there.

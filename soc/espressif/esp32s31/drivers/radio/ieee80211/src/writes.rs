@@ -117,16 +117,16 @@ enum Rule {
 /// long preamble and header, rounded up.
 ///
 /// The hardware takes a key as a frame begins (`HW_RX_KEY_TAKEN_AS_THE_FRAME_BEGINS_20261223`), so
-/// one that began before a key's write lands this long after it at the most.
+/// one that began before a key's removal lands this long after it at the most.
 const LONGEST_FRAME: Duration = Duration::from_millis(31);
 
 /// Whether a frame that lies before the rounds may have been verified under a key that is gone.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Keys {
-    /// None may: no key was written since the port read its queue down to empty.
+    /// None may: no key was removed since the port read its queue down to empty.
     Settled,
-    /// A key was written or removed since the last round opened.
-    Written,
+    /// A key was removed since the last round opened.
+    Removed,
     /// One was, before this instant.
     Since(Instant),
 }
@@ -134,16 +134,16 @@ enum Keys {
 impl Keys {
     /// A round opened at `now`.
     fn opened(&mut self, now: Instant) {
-        if *self == Self::Written {
+        if *self == Self::Removed {
             *self = Self::Since(now);
         }
     }
 
     /// The queue was read down to empty by the round that opened at `now`.
     fn emptied(&mut self, now: Instant) {
-        if let Self::Since(written) = *self
+        if let Self::Since(removed) = *self
             && now
-                .checked_duration_since(written)
+                .checked_duration_since(removed)
                 .is_some_and(|since| since > LONGEST_FRAME)
         {
             *self = Self::Settled;
@@ -170,8 +170,8 @@ impl Interface {
         group: Keys::Settled,
     };
 
-    /// Whose write is of the kind of `at`.
-    const fn written(&mut self, at: ChainKey) -> &mut Keys {
+    /// Whose removal is of the kind of `at`.
+    const fn removed(&mut self, at: ChainKey) -> &mut Keys {
         match at {
             ChainKey::Pairwise(_) => &mut self.pairwise,
             ChainKey::Group(_) => &mut self.group,
@@ -272,8 +272,9 @@ impl LinkWrites {
     }
 
     /// What a checked MIC of the frame `header` says of the keys installed now: that a key of its
-    /// kind and its interface was written lately is all that is known, and the frame is said to be
-    /// an earlier key's then, as the contract asks of a port that cannot tell.
+    /// kind and its interface was removed lately is all that is known, and the frame is said to be
+    /// an earlier key's then, as the contract asks of a port that cannot tell. A key that is
+    /// installed where none was removed makes no frame doubtful: nothing was verified before it.
     pub fn verified(&self, header: &RxHeader) -> RxCryptoStatus {
         let group = IndividualAddress::new(header.receiver).is_none();
         let of = |interface: &Interface| {
@@ -330,7 +331,6 @@ impl LinkWrites {
         let (_, crypto) = of(role);
         let interface = self.interface(role);
         interface.keys = interface.keys.increment();
-        *interface.written(at) = Keys::Written;
         mac.install_ccmp_entry(
             crypto,
             entries::entry(role, at),
@@ -350,7 +350,7 @@ impl LinkWrites {
         mac.clear_ccmp_entry(entries::entry(role, at));
         let interface = self.interface(role);
         interface.keys = interface.keys.decrement();
-        *interface.written(at) = Keys::Written;
+        *interface.removed(at) = Keys::Removed;
         if interface.rule == Rule::Off {
             self.end_cipher(mac, role);
         }

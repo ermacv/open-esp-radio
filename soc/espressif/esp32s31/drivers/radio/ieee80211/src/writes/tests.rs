@@ -355,7 +355,7 @@ fn an_ended_rule_asks_for_nothing_of_its_own() {
     });
 }
 
-/// A frame is an earlier key's from a key's write until a round behind the longest frame's time
+/// A frame is an earlier key's from a key's removal until a round behind the longest frame's time
 /// reads the queue down to empty, whichever comes last; a key of the other kind changes nothing of
 /// it, nor one of the other interface.
 #[test]
@@ -382,6 +382,10 @@ fn a_key_is_settled_by_an_empty_queue_behind_the_longest_frame() {
             (member(VifRole::Station), SEALED),
         );
         writes.install_pairwise(mac, (VifRole::Station, PAIRWISE), one(BSS), &key());
+        // The first key of a link: nothing was verified before it.
+        assert_eq!(both(&writes), (Present, Present));
+        writes.remove_key(mac, VifRole::Station, PAIRWISE);
+        writes.install_pairwise(mac, (VifRole::Station, PAIRWISE), one(BSS), &key());
         assert_eq!(both(&writes), (Earlier, Present));
         writes.round_opened(at(100));
         // Empty, and a frame of the earlier key may run yet.
@@ -394,16 +398,18 @@ fn a_key_is_settled_by_an_empty_queue_behind_the_longest_frame() {
         assert_eq!(both(&writes), (Earlier, Present));
         writes.round_emptied(at(140));
         assert_eq!(both(&writes), (Present, Present));
-        // A write between two rounds is counted from the next one.
+        // A removal between two rounds is counted from the next one.
         writes.install_group(
             mac,
             (VifRole::Station, GROUP),
             GroupKeyId::new(1).unwrap(),
             &key(),
         );
+        writes.remove_key(mac, VifRole::Station, GROUP);
         writes.round_emptied(at(500));
         assert_eq!(both(&writes), (Present, Earlier));
         writes.install_pairwise(mac, (VifRole::AccessPoint, PAIRWISE), one(OTHER), &key());
+        writes.remove_key(mac, VifRole::AccessPoint, PAIRWISE);
         assert_eq!(both(&writes), (Present, Earlier));
     });
 }
