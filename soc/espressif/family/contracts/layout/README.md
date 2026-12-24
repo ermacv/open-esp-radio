@@ -86,7 +86,7 @@ them and move a throughput figure by tens of percent. `--layout-seed <number>`
 of `cargo fw build`, `cargo fw run` and `cargo hil run <scenario>`, a nonzero
 decimal `u32`, makes the linker shuffle the ordinary `.text.*` and
 `.rodata.*` input sections of the runtime with that seed. The image's
-`bundle.json` and `report.json` and a run's results file name it. The build
+`bundle.json` and `report.json` and a scenario's results file name it. The build
 hands it to the link in `OER_LAYOUT_SEED`; the variable set in the shell of
 either command has no effect. The same seed reproduces the same image; only the binary is
 relinked. The entry, trap and instruction-stream sections and the explicitly
