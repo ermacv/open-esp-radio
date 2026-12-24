@@ -132,6 +132,12 @@ recorded M3 regression in `frames/captured_m3.rs` authenticates and unwraps
 a PSK-SHA256 + MFP Message 3 that hostapd sent on a hardware bench. Derived
 KDE cases change only its ID to exercise all four wire values, including zero.
 
+Both sides of a handshake pass over the elements and KDEs of Key Data that they do not
+understand (IEEE Std 802.11-2020, 12.7.2): the station in Message 3 and Group Message 1, where
+an access point with beacon protection sends the BIGTK KDE to every station with protected
+management frames (12.7.6.4), the access point in Message 2. What has to be there is refused as
+before where it is missing, doubled or another.
+
 The station's four-way handshake is one machine, `RsnStaHandshake`, a sum by
 phase: no Message 1 yet; keyed by a Message 1's PTK, awaiting Message 3 or
 installing its keys. `RsnStaHandshake::on_eapol` derives the PTK and builds
