@@ -82,6 +82,16 @@ pub enum Received {
     Buffered,
 }
 
+/// Whether the window may keep an MPDU that comes behind a hole.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Stay {
+    /// It may: it waits for the numbers before it.
+    Allowed,
+    /// It may not, since its caller has nowhere to keep it: the window waits for none of the numbers
+    /// before it, as if their time were over, and begins at it.
+    Never,
+}
+
 /// Whether an MPDU passes the window without a place in it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Passage {
@@ -113,19 +123,20 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
     AdmittedMpdu<'_, WINDOW_CAPACITY, SLOT_CAPACITY>
 {
     /// Take it: `out` gets what the window passes and the run from its start,
-    /// this MPDU among them when it is of the run. It cannot refuse.
-    pub fn take(self, out: impl FnMut(RxReorderMpdu)) -> RxReorderMoved {
+    /// this MPDU among them when it is of the run, which it always is when it may not stay
+    /// ([`Stay::Never`]). It cannot refuse.
+    pub fn take(self, stay: Stay, out: impl FnMut(RxReorderMpdu)) -> RxReorderMoved {
         let Self {
             reorder,
             frame,
             distance,
         } = self;
         let window = reorder.window().get();
-        let advance = if distance >= window {
+        let advance = match stay {
+            Stay::Never => distance,
             // 1 <= window <= distance < 2048, so this is 1..=2047 and does not wrap.
-            distance.wrapping_sub(window).wrapping_add(1)
-        } else {
-            0
+            Stay::Allowed if distance >= window => distance.wrapping_sub(window).wrapping_add(1),
+            Stay::Allowed => 0,
         };
         let start = reorder.next_sequence.wrapping_add(advance);
         let span = advance.wrapping_add(reorder.contiguous_from(start, Some(frame.sequence)));

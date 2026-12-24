@@ -15,7 +15,8 @@
 //! that is kept took the last one ([`RxDisposition::Retained`]), its caller
 //! makes the agreement whose hole is the oldest ([`RxBlockAckStorage::hole`]) stop
 //! waiting for it ([`RxBlockAckStorage::hole_gives_way`]): what its gap's
-//! timeout would do later.
+//! timeout would do later. A frame that its caller cannot keep at all ([`Stay::Never`]) is
+//! never retained: behind a hole its window begins at it.
 //!
 //! The owner keeps the handles of the frames it retains, never their bytes,
 //! and reads no frame: its caller says whose and which it is
@@ -36,7 +37,7 @@ use oer_protocols_ieee80211_wire::{sequence::SequenceNumber, status::ReasonCode}
 
 use super::{
     AddbaResponse, AddbaStatus, AmsduInAmpdu, Arrival, Passage, Received, RxAddbaRequest,
-    RxBlockAckNegotiation, RxBlockAckSession, RxReorderMoved, RxReorderMpdu,
+    RxBlockAckNegotiation, RxBlockAckSession, RxReorderMoved, RxReorderMpdu, Stay,
 };
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -200,6 +201,8 @@ pub struct RxLane<const PEERS: usize> {
 pub struct RxArrival<const PEERS: usize> {
     pub lane: RxLane<PEERS>,
     pub arrival: Arrival,
+    /// Whether its caller can keep it behind a hole.
+    pub stay: Stay,
 }
 
 /// How many agreements one peer may have at once: the composition's. The
@@ -404,6 +407,9 @@ pub enum RxDisposition<T: RxBlockAckTypes> {
     /// The reorder took it and let frames go, it among them or not
     /// ([`RxBlockAckStorage::pop_ready`]).
     Released,
+    /// It came behind holes and may not stay ([`Stay::Never`]): the window waits for them no
+    /// more, and it is released behind what was retained before it.
+    PastHoles,
     /// Give its owner back without delivery.
     Recycle(T::Frame),
 }
@@ -868,7 +874,11 @@ impl<
         &mut self,
         port: &mut impl LinkCommands<'id, Caps = T::Caps>,
         now: Instant,
-        RxArrival { lane, arrival }: RxArrival<PEERS>,
+        RxArrival {
+            lane,
+            arrival,
+            stay,
+        }: RxArrival<PEERS>,
         frame: T::Frame,
         events: &mut impl EventSink<RxBlockAckEvent<PEERS>>,
     ) -> RxDisposition<T> {
@@ -940,12 +950,12 @@ impl<
         // Its cell first: the taking may release it.
         *cell.slot(&mut self.frames) = Cell::Retained(frame);
         let frames = &mut self.frames;
-        let moved = admitted.take(|mpdu| deliver(frames, mpdu));
+        let moved = admitted.take(stay, |mpdu| deliver(frames, mpdu));
         report(events, || reordered(lane, ReorderCause::Receive, &moved));
-        if moved.released == Length::ZERO {
-            RxDisposition::Retained
-        } else {
-            RxDisposition::Released
+        match (stay, moved.missing) {
+            _ if moved.released == Length::ZERO => RxDisposition::Retained,
+            (Stay::Never, 1..) => RxDisposition::PastHoles,
+            (Stay::Never, 0) | (Stay::Allowed, _) => RxDisposition::Released,
         }
     }
 

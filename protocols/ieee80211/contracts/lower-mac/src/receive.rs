@@ -120,7 +120,10 @@ pub struct Staged<M> {
     pub head: RxHead,
     /// What the hardware observed of it.
     pub meta: M,
-    /// Whether it can be lent: [`Lendable`] when it can.
+    /// Whether it can be lent: [`Lendable`] when it can. One that cannot holds a place of the
+    /// port's of which there are few, beside its staging place: with all of them taken the port
+    /// leaves the next such unit in the ring, and what is behind it. So the engine keeps it for
+    /// nothing: it copies it or gives it back in the round that staged it.
     pub lendable: Option<Lendable>,
 }
 

@@ -26,6 +26,8 @@
 //!   copy it, or refused for no place to wait. A newcomer from the ring can
 //!   be in it, or, when the reorder keeps the newcomer or lets it go behind
 //!   others, the first unit the reorder lets go.
+//! - A unit that may keep no place past its round ([`Keep::AtOnce`]) is copied, when nothing
+//!   waits and the network can copy it, or refused.
 //! - A unit that does not decapsulate is refused for its reason when it is
 //!   offered: it never waits and keeps no place past the round.
 //! - A unit that waited `late` from its own moment is refused at the head,
@@ -49,11 +51,22 @@ pub(super) enum Need<'f, L, T> {
     Lendable(L, &'f T),
     /// Frames to copy, each one (an A-MSDU's MSDUs, or a unit the network
     /// may not borrow).
-    Copies(&'f [T]),
+    Copies(&'f [T], Keep),
     /// Its bytes do not decapsulate: it is refused for the reason when it
     /// is offered, before the queue, its place and its link (a refusal
     /// keeps no order).
     Unread(RxRefusal),
+}
+
+/// Whether a unit may keep its place past the round it came in.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Keep {
+    /// It may, while a place stays free beside it.
+    Places,
+    /// It may not: it holds a place of the port's of which there are fewer, which the rule does
+    /// not see. With all of them taken the port leaves the next such unit in the ring, and
+    /// everything behind it.
+    AtOnce,
 }
 
 /// Whether a unit's link carries its data, as the controller left it.
@@ -372,7 +385,8 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
     /// refused for its reason; a held link's refused; behind
     /// one that waits it waits too (the room has two dimensions: a
     /// later unit could be lent where the waiting one cannot be copied),
-    /// else it is delivered; one in the last free place keeps no place.
+    /// else it is delivered; one in the last free place keeps no place, nor one that may
+    /// not wait.
     pub(super) fn offer<'f, L, T, W>(
         &mut self,
         unit: U,
@@ -385,7 +399,11 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
         // its own defect at once, whatever waits, its place and its link.
         let need = match need {
             Need::Unread(reason) => return Decision::Refused(Kind::Unit(unit), reason),
-            need @ (Need::Lendable(..) | Need::Copies(_)) => need,
+            need @ (Need::Lendable(..) | Need::Copies(..)) => need,
+        };
+        let keep = match need {
+            Need::Copies(_, keep) => keep,
+            Need::Lendable(..) | Need::Unread(_) => Keep::Places,
         };
         let Link::Carrying(to, mut room) = link else {
             return Decision::Refused(Kind::Unit(unit), RxRefusal::LinkHeld);
@@ -395,6 +413,9 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
             && let Some(answer) = room_for(need, place, &mut room)
         {
             return self.decided(unit, answer, to);
+        }
+        if keep == Keep::AtOnce {
+            return Decision::Refused(Kind::Unit(unit), RxRefusal::NoRoomAtOnce);
         }
         if place == Place::Last {
             return Decision::Refused(Kind::Unit(unit), RxRefusal::NoPlaceToWait);
@@ -498,7 +519,7 @@ fn room_for<'f, L, T>(
             }
             core::slice::from_ref(frame)
         }
-        Need::Copies(frames) => frames,
+        Need::Copies(frames, _) => frames,
         // The offer refuses such a unit at once, and the bytes of one that waits
         // stay as they were offered: at the head it is refused for its reason.
         Need::Unread(reason) => return Some(Answer::Refuse(reason)),

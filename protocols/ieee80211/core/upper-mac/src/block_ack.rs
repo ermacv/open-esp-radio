@@ -45,7 +45,7 @@ pub use recipient::{
 };
 pub use reorder::{
     AdmittedMpdu, MAX_RX_REORDER_WINDOW, Passage, Received, RxReorderBuffer, RxReorderError,
-    RxReorderMoved, RxReorderMpdu,
+    RxReorderMoved, RxReorderMpdu, Stay,
 };
 pub use session::{
     AddbaRequest, MAX_TX_BLOCK_ACK_WINDOW, OperationalTxBlockAck, TxBlockAckAlarm,

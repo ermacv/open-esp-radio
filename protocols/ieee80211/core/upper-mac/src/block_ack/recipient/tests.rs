@@ -56,7 +56,7 @@ fn ingest(
     gap: Duration,
 ) -> Result<Released<RxReorderMoved>, RxBlockAckError> {
     let admitted = receiver.admit(now, frame, gap)?;
-    Ok(listed(|out| admitted.take(out)))
+    Ok(listed(|out| admitted.take(Stay::Allowed, out)))
 }
 
 #[test]

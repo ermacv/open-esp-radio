@@ -80,7 +80,8 @@ caller says whose a frame is and which number it has, beside its owner, a type
 parameter the agreements know nothing of. It writes through the port's link
 writes lent to a call (`LinkCommands`). Every agreement is granted the whole
 window, a frame that its caller retains in the last place (`RxDisposition::Retained`) makes
-the oldest hole give way, one peer has at most a share of the banks
+the oldest hole give way, a frame that its caller cannot keep (`Stay::Never`) is never
+retained and begins its window behind a hole, one peer has at most a share of the banks
 (`BankShare`), and a reply has a place for each peer and TID, so none is
 dropped. `ccmp` owns transmit PN allocation and receive replay frontiers for every
 CCMP user: one strictly increasing `CcmpReplayFrontier` per lane, borrowed by an admission
