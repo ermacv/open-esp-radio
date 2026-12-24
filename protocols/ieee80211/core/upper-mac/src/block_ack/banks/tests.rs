@@ -866,6 +866,29 @@ fn only_what_waits_makes_a_hole_give_way() {
     assert_eq!(bench.store.retained().get(), 2, "client 1's 105 and 120");
 }
 
+/// Every cell holds a frame: the one in order goes out all the same, since it takes none, and
+/// one that has to wait goes back.
+#[test]
+fn a_frame_in_order_needs_no_cell() {
+    let mut bench = Bench::<2, 4, 4>::new();
+    for of in [0, 1] {
+        let _ = bench.offer(client(of), asks(4, 0, 0, 0));
+    }
+    for (of, number) in [(1, 101), (1, 102), (1, 103), (0, 102)] {
+        assert_eq!(bench.receive(of, 0, number, Free), Went::Retained);
+    }
+    assert_eq!(bench.store.retained().get(), 4);
+    assert_eq!(bench.receive(0, 0, 100, Free), Went::Delivered);
+    assert_eq!(bench.receive(0, 0, 103, Free), Went::Back);
+    assert!(matches!(
+        bench.events.0.last(),
+        Some(RxBlockAckEvent::Reordered {
+            cause: ReorderCause::Full,
+            ..
+        })
+    ));
+}
+
 /// More is released at once than any window holds, and all of it leaves in
 /// its order: the holes of three agreements time out in one tick.
 #[test]

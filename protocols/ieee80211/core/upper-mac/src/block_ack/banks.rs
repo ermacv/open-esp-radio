@@ -35,8 +35,8 @@ use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::{sequence::SequenceNumber, status::ReasonCode};
 
 use super::{
-    AddbaResponse, AddbaStatus, AmsduInAmpdu, Arrival, Received, RxAddbaRequest,
-    RxBlockAckNegotiation, RxBlockAckSession, RxReorderMpdu, RxReorderRelease,
+    AddbaResponse, AddbaStatus, AmsduInAmpdu, Arrival, Passage, Received, RxAddbaRequest,
+    RxBlockAckNegotiation, RxBlockAckSession, RxReorderMoved, RxReorderMpdu,
 };
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -266,6 +266,40 @@ enum Cell<F> {
     Released(F, u8),
 }
 
+/// The window released the frame of `mpdu`: it goes behind what was released before, in the
+/// delivery order.
+fn deliver<F>(cells: &mut [Cell<F>], mpdu: RxReorderMpdu) {
+    let before = released(cells);
+    if let Some(cell) = cells.get_mut(usize::from(mpdu.slot))
+        && let Some(frame) = cell.take()
+    {
+        *cell = Cell::Released(frame, before);
+    }
+}
+
+/// The frames that wait in delivery order: at most a cell each, and a byte names a cell.
+fn released<F>(cells: &[Cell<F>]) -> u8 {
+    cells.iter().fold(0, |released: u8, cell| match cell {
+        Cell::Released(..) => released.saturating_add(1),
+        Cell::Free | Cell::Retained(_) => released,
+    })
+}
+
+/// What an operation did to the window of `lane`.
+fn reordered<const PEERS: usize>(
+    lane: RxLane<PEERS>,
+    cause: ReorderCause,
+    moved: &RxReorderMoved,
+) -> RxBlockAckEvent<PEERS> {
+    RxBlockAckEvent::Reordered {
+        lane,
+        cause,
+        held: u8::from(moved.received == Received::Buffered),
+        released: moved.released.to_u8(),
+        missing: moved.missing,
+    }
+}
+
 impl<F> Cell<F> {
     /// The frame, taken out.
     fn take(&mut self) -> Option<F> {
@@ -425,7 +459,7 @@ impl<
             // The frames a running agreement retained lie in `frames`,
             // given back whole below: its release is not needed.
             let (slot, ()) = bank.into_slot(port, |active| {
-                active.session.stop();
+                active.session.stop(|_| {});
             });
             slot
         });
@@ -441,7 +475,7 @@ impl<
             bank.rest(stopped, |active| {
                 // Its retained frames lie in `frames`, given back by the
                 // data's stop: their release is not needed.
-                active.session.stop();
+                active.session.stop(|_| {});
             });
         }
         self.replies = [[Owed::Nothing; TIDS]; PEERS];
@@ -454,43 +488,6 @@ impl<
             .iter()
             .filter_map(|bank| active(bank)?.session.deadline())
             .min()
-    }
-
-    /// Report one reorder decision and put what it released behind what was
-    /// released before, in its order.
-    fn released<const N: usize>(
-        &mut self,
-        release: &RxReorderRelease<N>,
-        lane: RxLane<PEERS>,
-        cause: ReorderCause,
-        events: &mut impl EventSink<RxBlockAckEvent<PEERS>>,
-    ) {
-        report(events, || RxBlockAckEvent::Reordered {
-            lane,
-            cause,
-            held: u8::from(release.received == Received::Buffered),
-            released: u8::try_from(release.iter().count()).unwrap_or(u8::MAX),
-            missing: release.missing,
-        });
-        // At most a cell each, and a byte names a cell.
-        let mut before = self.ready();
-        for frame in release.iter() {
-            let Some(cell) = self.frames.get_mut(usize::from(frame.slot)) else {
-                continue;
-            };
-            if let Some(frame) = cell.take() {
-                *cell = Cell::Released(frame, before);
-                before = before.saturating_add(1);
-            }
-        }
-    }
-
-    /// The frames that wait in delivery order.
-    fn ready(&self) -> u8 {
-        self.frames.iter().fold(0, |ready: u8, cell| match cell {
-            Cell::Released(..) => ready.saturating_add(1),
-            Cell::Free | Cell::Retained(_) => ready,
-        })
     }
 
     /// The next frame released in sequence order.
@@ -569,12 +566,15 @@ impl<
         events: &mut impl EventSink<RxBlockAckEvent<PEERS>>,
     ) {
         for index in 0..BANKS {
+            let frames = &mut self.frames;
             if let Some(active) = self.banks.get_mut(index).and_then(active_mut)
                 && active.peer == peer
-                && let lane = active.lane()
-                && let Some(release) = active.session.give_up_holes()
+                && let Some(moved) = active.session.give_up_holes(|mpdu| deliver(frames, mpdu))
             {
-                self.released(&release, lane, ReorderCause::KeyReplaced, events);
+                let lane = active.lane();
+                report(events, || {
+                    reordered(lane, ReorderCause::KeyReplaced, &moved)
+                });
             }
         }
     }
@@ -725,9 +725,10 @@ impl<
             return;
         };
         let lane = active.lane();
-        let release = active.session.restart(start);
+        let frames = &mut self.frames;
+        let moved = active.session.restart(start, |mpdu| deliver(frames, mpdu));
         report(events, || RxBlockAckEvent::Restarted { lane, start });
-        self.released(&release, lane, ReorderCause::Restart, events);
+        report(events, || reordered(lane, ReorderCause::Restart, &moved));
     }
 
     /// End the running agreement of `index` through `port` at once: what it
@@ -747,10 +748,12 @@ impl<
             return;
         };
         let mut stopped = None;
+        let frames = &mut self.frames;
         live.end(port, |active| {
-            stopped = Some((active.lane(), active.session.stop()));
+            let moved = active.session.stop(|mpdu| deliver(frames, mpdu));
+            stopped = Some((active.lane(), moved));
         });
-        let Some((lane, release)) = stopped else {
+        let Some((lane, moved)) = stopped else {
             return;
         };
         if matches!(reason, AgreementStop::Timeout | AgreementStop::InvalidGap) {
@@ -758,7 +761,7 @@ impl<
             *self.reply(lane) = Owed::Delba;
         }
         report(events, || RxBlockAckEvent::Stopped { lane, reason });
-        self.released(&release, lane, ReorderCause::Stop, events);
+        report(events, || reordered(lane, ReorderCause::Stop, &moved));
     }
 
     /// The place of the reply owed to `lane`.
@@ -813,10 +816,12 @@ impl<
             let reason = if active.session.expired(now) {
                 AgreementStop::Timeout
             } else {
-                match active.session.expire_gap(now, self.gap_timeout) {
+                let frames = &mut self.frames;
+                let session = &mut active.session;
+                match session.expire_gap(now, self.gap_timeout, |mpdu| deliver(frames, mpdu)) {
                     Ok(None) => continue,
-                    Ok(Some(release)) => {
-                        self.released(&release, lane, ReorderCause::Timeout, events);
+                    Ok(Some(moved)) => {
+                        report(events, || reordered(lane, ReorderCause::Timeout, &moved));
                         continue;
                     }
                     Err(_) => AgreementStop::InvalidGap,
@@ -850,7 +855,6 @@ impl<
         if let Some(start) = start {
             self.restart(index, start, port, events);
         }
-        let ready = self.ready();
         let Some(session) = self
             .banks
             .get_mut(index)
@@ -859,6 +863,22 @@ impl<
         else {
             return RxDisposition::Deliver(frame);
         };
+        // The common in-order MPDU, with no frame released ahead of it,
+        // goes out at once: it takes no cell and no place in delivery
+        // order, so none is looked for. Any other MPDU, or a refusal, is
+        // judged for admission.
+        if released(&self.frames) == 0
+            && let Ok(Passage::AtOnce) = session.pass(now, arrival.sequence, self.gap_timeout)
+        {
+            report(events, || RxBlockAckEvent::Reordered {
+                lane,
+                cause: ReorderCause::Receive,
+                held: 0,
+                released: 1,
+                missing: 0,
+            });
+            return RxDisposition::Deliver(frame);
+        }
         let refused = |cause| RxBlockAckEvent::Reordered {
             lane,
             cause,
@@ -877,37 +897,25 @@ impl<
             sequence: arrival.sequence,
             slot: cell.to_u8(),
         };
-        // The common in-order MPDU, with no frame released ahead of it,
-        // goes out at once: it takes no cell and no place in delivery
-        // order. Any other MPDU, or a refusal, takes the full ingest.
-        if ready == 0
-            && let Ok(true) = session.try_ingest_immediate(now, mpdu, self.gap_timeout)
-        {
-            report(events, || RxBlockAckEvent::Reordered {
-                lane,
-                cause: ReorderCause::Receive,
-                held: 0,
-                released: 1,
-                missing: 0,
-            });
-            return RxDisposition::Deliver(frame);
-        }
-        let release = match session.ingest(now, mpdu, self.gap_timeout) {
-            Ok(release) if !matches!(release.received, Received::Rejected(_)) => release,
-            other => {
-                let cause = match other {
-                    Err(super::RxBlockAckError::Reorder(
-                        super::RxReorderError::DuplicateSequence(_),
+        let admitted = match session.admit(now, mpdu, self.gap_timeout) {
+            Ok(admitted) => admitted,
+            Err(refusal) => {
+                let cause = match refusal {
+                    super::RxBlockAckError::Reorder(super::RxReorderError::DuplicateSequence(
+                        _,
                     )) => ReorderCause::Duplicate,
-                    Ok(_) | Err(_) => ReorderCause::Rejected,
+                    _ => ReorderCause::Rejected,
                 };
                 report(events, || refused(cause));
                 return RxDisposition::Recycle(frame);
             }
         };
+        // Its cell first: the taking may release it.
         *cell.slot(&mut self.frames) = Cell::Retained(frame);
-        self.released(&release, lane, ReorderCause::Receive, events);
-        if release.iter().next().is_none() {
+        let frames = &mut self.frames;
+        let moved = admitted.take(|mpdu| deliver(frames, mpdu));
+        report(events, || reordered(lane, ReorderCause::Receive, &moved));
+        if moved.released == Length::ZERO {
             RxDisposition::Retained
         } else {
             RxDisposition::Released
@@ -939,8 +947,12 @@ impl<
             .min_by_key(|(since, _)| *since);
         if let Some((_, active)) = oldest {
             let lane = active.lane();
-            if let Ok(release) = active.session.give_up_hole(now, self.gap_timeout) {
-                self.released(&release, lane, ReorderCause::LastPlace, events);
+            let frames = &mut self.frames;
+            let session = &mut active.session;
+            if let Ok(moved) =
+                session.give_up_hole(now, self.gap_timeout, |mpdu| deliver(frames, mpdu))
+            {
+                report(events, || reordered(lane, ReorderCause::LastPlace, &moved));
             }
         }
     }
@@ -954,17 +966,20 @@ impl<
         sequence: SequenceNumber,
         events: &mut impl EventSink<RxBlockAckEvent<PEERS>>,
     ) {
+        let frames = &mut self.frames;
         if let Some(active) = self
             .banks
             .iter_mut()
             .filter_map(active_mut)
             .find(|active| active.lane() == lane)
-            && let Ok(Some(release)) =
+            && let Ok(Some(moved)) =
                 active
                     .session
-                    .block_ack_request(now, sequence, self.gap_timeout)
+                    .block_ack_request(now, sequence, self.gap_timeout, |mpdu| {
+                        deliver(frames, mpdu)
+                    })
         {
-            self.released(&release, lane, ReorderCause::Bar, events);
+            report(events, || reordered(lane, ReorderCause::Bar, &moved));
         }
     }
 }
