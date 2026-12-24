@@ -41,13 +41,11 @@
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::num::NonZeroU16;
-use oer_ip_espressif_wifi_mac_block::registers::dictionaries::{
-    RtsErrorDetail, TxCompletionStatus, TxErrorDetail,
-};
+use oer_ip_espressif_wifi_mac_block::registers::dictionaries::{RtsErrorDetail, TxErrorDetail};
 use oer_ip_espressif_wifi_mac_block::{
-    MacAckSnr, MacAifsn, MacBackoff, MacHtAmpduCompletionObservation, MacHtLength,
-    MacKeyEntryIndex, MacMinimumMpduLength, MacTxAbortOutcome, MacTxCompletionObservation,
-    MacTxCompletionStatus, MacTxDescriptorCount, MacTxEnd, MacTxKey, MacTxPtiCount,
+    MacAckSnr, MacAifsn, MacBackoff, MacHtLength, MacKeyEntryIndex, MacMinimumMpduLength,
+    MacTxAbortOutcome, MacTxBlockAck, MacTxBlockAckCompletion, MacTxCompletionObservation,
+    MacTxCompletionStatus, MacTxDescriptorCount, MacTxDetail, MacTxEnd, MacTxKey, MacTxPtiCount,
     MacTxQueueIndex, MacTxQueueSettings, MacTxTimeout, Pti, TxMic, TxPsdu,
 };
 
@@ -168,24 +166,22 @@ type TxSingleOutcome = SingleOutcome<MacAckSnr, NoDenial>;
 /// How an aggregate of this device ended.
 type TxAggregateOutcome = AggregateOutcome<MacAckSnr, NoDenial>;
 
-/// The BlockAck's window: its starting sequence number, the low twelve
-/// bits of the captured word, as the earlier backend read it, and its
-/// bitmap.
-fn report(block_ack: &MacHtAmpduCompletionObservation) -> BlockAckReport {
+/// The BlockAck's window: its starting sequence number and its bitmap.
+fn report(block_ack: MacTxBlockAck) -> BlockAckReport {
     BlockAckReport::new(
-        SequenceNumber::ZERO.wrapping_add(block_ack.block_ack_starting_sequence()),
-        block_ack.block_ack_bitmap(),
+        // Twelve bits: the sum is the number itself.
+        SequenceNumber::ZERO.wrapping_add(block_ack.starting_sequence.to_u16()),
+        block_ack.bitmap,
     )
 }
 
-/// The BlockAck a completion captured. Its words are not to be trusted
-/// without their bit (the HAL's observation): then none answered.
-fn answered(block_ack: &MacHtAmpduCompletionObservation) -> Option<SingleResponse<MacAckSnr>> {
-    block_ack
-        .block_ack_received()
-        .then(|| SingleResponse::BlockAck {
+/// The BlockAck that answered a single, if one came.
+fn answered(completion: &MacTxBlockAckCompletion) -> Option<SingleResponse<MacAckSnr>> {
+    completion
+        .block_ack
+        .map(|block_ack| SingleResponse::BlockAck {
             report: report(block_ack),
-            ack: block_ack.tx().ack_snr(),
+            ack: completion.tx.ack_snr(),
         })
 }
 
@@ -795,8 +791,7 @@ enum Read {
     Anomaly,
 }
 
-/// What the completion `tx` says: the status by its dictionary, the detail
-/// by the dictionary the status chooses.
+/// What the completion `tx` says.
 ///
 /// SOURCE: `BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221` and
 /// `BLOB_LMAC_TX_COMPLETE_DETAIL_DISPATCH_20261221` (the model's
@@ -807,41 +802,34 @@ enum Read {
 /// never an ACK timeout, so never a retry, but an anomaly; 4/4 is the frame
 /// the stop cut (`HW_WIFIMAC_STOP_CUTS_TX_20261118`).
 fn read(tx: &MacTxCompletionObservation) -> Read {
-    let detail = U32::<8>::field::<0>(u32::from(tx.detail()));
+    use MacTxDetail::{Named, Unnamed};
     match tx.status() {
-        MacTxCompletionStatus::Named(TxCompletionStatus::Success) => Read::End(EndIs::Sent),
-        MacTxCompletionStatus::Named(TxCompletionStatus::RtsError) => {
-            match RtsErrorDetail::from_bits(detail) {
-                Some(RtsErrorDetail::SecurityKeyIndexError) => Read::End(EndIs::KeyRefused),
-                Some(_) => Read::End(EndIs::NotSent),
-                // The vendor only logs it: no handler ends the frame.
-                None => Read::Anomaly,
-            }
+        MacTxCompletionStatus::Success => Read::End(EndIs::Sent),
+        MacTxCompletionStatus::RtsError(Named(RtsErrorDetail::SecurityKeyIndexError))
+        | MacTxCompletionStatus::TxError(Named(TxErrorDetail::SecurityKeyIndexError)) => {
+            Read::End(EndIs::KeyRefused)
         }
-        MacTxCompletionStatus::Named(TxCompletionStatus::CtsTimeout) => {
+        MacTxCompletionStatus::RtsError(Named(_))
+        | MacTxCompletionStatus::TxError(Named(
+            TxErrorDetail::Collision1 | TxErrorDetail::Collision3 | TxErrorDetail::Collision5,
+        )) => Read::End(EndIs::NotSent),
+        MacTxCompletionStatus::CtsTimeout
+        | MacTxCompletionStatus::TxError(Named(TxErrorDetail::CtsTimeout)) => {
             Read::End(EndIs::CtsTimeout)
         }
-        MacTxCompletionStatus::Named(TxCompletionStatus::TxError) => {
-            match TxErrorDetail::from_bits(detail) {
-                Some(TxErrorDetail::CtsTimeout) => Read::End(EndIs::CtsTimeout),
-                Some(TxErrorDetail::AckTimeout) => Read::End(EndIs::AckTimeout),
-                Some(TxErrorDetail::Collision4) => Read::End(EndIs::Aborted),
-                Some(
-                    TxErrorDetail::Collision1
-                    | TxErrorDetail::Collision3
-                    | TxErrorDetail::Collision5,
-                ) => Read::End(EndIs::NotSent),
-                Some(TxErrorDetail::SecurityKeyIndexError) => Read::End(EndIs::KeyRefused),
-                Some(TxErrorDetail::RefusedBeforeAir16 | TxErrorDetail::RefusedBeforeAir24) => {
-                    Read::Anomaly
-                }
-                None => Read::End(EndIs::AckTimeout),
-            }
-        }
-        MacTxCompletionStatus::Named(TxCompletionStatus::AckTimeout) => {
+        MacTxCompletionStatus::AckTimeout
+        | MacTxCompletionStatus::TxError(Named(TxErrorDetail::AckTimeout) | Unnamed(_)) => {
             Read::End(EndIs::AckTimeout)
         }
-        MacTxCompletionStatus::Unnamed(_) => Read::Anomaly,
+        MacTxCompletionStatus::TxError(Named(TxErrorDetail::Collision4)) => {
+            Read::End(EndIs::Aborted)
+        }
+        // The vendor only logs the first: no handler ends the frame.
+        MacTxCompletionStatus::RtsError(Unnamed(_))
+        | MacTxCompletionStatus::TxError(Named(
+            TxErrorDetail::RefusedBeforeAir16 | TxErrorDetail::RefusedBeforeAir24,
+        ))
+        | MacTxCompletionStatus::Unnamed { .. } => Read::Anomaly,
     }
 }
 
@@ -871,19 +859,22 @@ fn outcome(
 }
 
 /// The outcome of an aggregate that ended as `is` at `rate`, with what the
-/// MAC captured of its BlockAck: without its bit none answered.
+/// MAC captured of its BlockAck.
 fn aggregate_outcome(
     is: EndIs,
-    block_ack: &MacHtAmpduCompletionObservation,
+    completion: &MacTxBlockAckCompletion,
     rate: PhyRate,
 ) -> TxAggregateOutcome {
     TxOutcome::Ended(match is {
-        EndIs::Sent if block_ack.block_ack_received() => AggregateEnd::Delivered {
-            air: once(rate),
-            report: report(block_ack),
-            ack: block_ack.tx().ack_snr(),
+        EndIs::Sent => match completion.block_ack {
+            Some(block_ack) => AggregateEnd::Delivered {
+                air: once(rate),
+                report: report(block_ack),
+                ack: completion.tx.ack_snr(),
+            },
+            None => AggregateEnd::AckTimeout(once(rate)),
         },
-        EndIs::Sent | EndIs::AckTimeout => AggregateEnd::AckTimeout(once(rate)),
+        EndIs::AckTimeout => AggregateEnd::AckTimeout(once(rate)),
         EndIs::CtsTimeout => AggregateEnd::CtsTimeout(None),
         EndIs::NotSent => AggregateEnd::ContentionLimit(None),
         EndIs::KeyRefused => {
@@ -921,8 +912,8 @@ where
                                 (tx, Some(SingleResponse::Ack(tx.ack_snr())))
                             }
                             TxResponse::BlockAck => {
-                                let block_ack = mac.take_block_ack_completion(completed);
-                                (block_ack.tx(), answered(&block_ack))
+                                let completion = mac.take_block_ack_completion(completed);
+                                (completion.tx, answered(&completion))
                             }
                         };
                         let sent = match read(&tx) {
@@ -935,12 +926,12 @@ where
                         (tx, sent)
                     }
                     Ppdu::Aggregate(plan) => {
-                        let block_ack = mac.take_block_ack_completion(completed);
-                        let tx = block_ack.tx();
+                        let completion = mac.take_block_ack_completion(completed);
+                        let tx = completion.tx;
                         let sent = match read(&tx) {
                             Read::End(is) => Some(Sent::Aggregate {
                                 plan,
-                                outcome: aggregate_outcome(is, &block_ack, plan.rate.get()),
+                                outcome: aggregate_outcome(is, &completion, plan.rate.get()),
                             }),
                             Read::Anomaly => None,
                         };

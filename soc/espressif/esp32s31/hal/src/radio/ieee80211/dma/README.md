@@ -151,9 +151,9 @@ publication, acknowledgement and disable bodies. The operations have no native
 compiled vendor comparison and do not establish physical DMA quiescence or
 memory-ordering sufficiency on silicon.
 
-The transmit installation's [tests](transmit/tests.rs) run over the MAC's
-registers on a journal, the transmit queues a device model
-(`registers::tx_model`). The old backend's MAC ownership tests
+The transmit installation's [tests](transmit/tests.rs) run over its memory
+alone. The queues with their device model (`registers::tx_model`) are under the
+tests of the port's driver. The old backend's MAC ownership tests
 (`chips/esp32s31/radio/ieee80211/backend/tests/cases/tx_ownership.rs` at the
 tag `legacy-wifi-2026-11-20`) exercised repeated generations, retained payload, stale release
 and failed detach.
