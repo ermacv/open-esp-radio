@@ -4,7 +4,7 @@
 mod ends;
 mod image;
 mod memory;
-mod peer;
+pub mod peer;
 mod waits;
 mod walk;
 

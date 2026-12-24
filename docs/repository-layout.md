@@ -121,7 +121,7 @@ instance.
 
 | Group | The question | Holds | What its path says |
 | --- | --- | --- | --- |
-| `values/` | What is data said in? | bounded values, wire formats, a checksum, addresses in memory | anybody may name it |
+| `values/` | What is data said in? | bounded values, wire formats, a checksum, addresses in memory, a counter's ticks | anybody may name it |
 | `time/` | What time is it, and who waits? | the values of a clock's domain; its contracts, a clock with its timers and a driver's bounded settle; virtual time (`model`); the executor's clock (`embassy`) | a sans-IO core names its values alone |
 | `machine/` | How is the processor spoken to? | the names of an ISA, its instructions, volatile registers; the registers' journal (`model`) | hardware layers and the image's checks alone name the instructions and the registers, whose `unsafe` it holds |
 | `memory/` | Where does it lie, and who may touch it now? | placement, a function's place (`hot`), memory shared with DMA, the hand-over between contexts, the waker | a home of `unsafe` |

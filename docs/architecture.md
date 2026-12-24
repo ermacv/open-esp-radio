@@ -396,8 +396,9 @@ reset. The policy:
 - Retained diagnostics are best effort, in memory a reset may keep, beside each hart's
   raw reset cause; there is no guarantee after a loss of power. A record names its start,
   so an old one does not explain the latest reset.
-- A boot that fails again records and resets explicitly, with the watchdog preserved. A
-  watchdog's expiry is not this mechanism.
+- A boot that fails again records and resets explicitly, with the watchdog left as it is:
+  armed, but in a start that refused before it armed it. A watchdog's expiry is not this
+  mechanism.
 - The starts are counted in retained memory, and a program is told how the last one ended
   and how many came in a row since one that was well. What it does then, and when it is
   well, is the program's policy: no library says either for it.

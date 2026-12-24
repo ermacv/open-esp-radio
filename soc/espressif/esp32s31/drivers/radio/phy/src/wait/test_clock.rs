@@ -36,15 +36,19 @@ impl<const N: usize> Timer for VirtualClock<N> {
 /// clock's time, wrapping. Each sample steps the clock one microsecond, as
 /// a running counter moves between two reads, so a spun settle ends.
 impl<const N: usize> oer_portable_time_contracts_settle::SettleCounter for VirtualClock<N> {
-    fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
-        limit.micros()
+    type Counter = Self;
+    fn cycles(
+        &self,
+        limit: oer_portable_time_contracts_settle::SettleLimit,
+    ) -> oer_portable_values_counter::Ticks<Self::Counter> {
+        oer_portable_values_counter::Ticks::new(limit.micros())
     }
-    fn sample(&self) -> u32 {
+    fn sample(&self) -> oer_portable_values_counter::Reading<Self::Counter> {
         let now = self.clock.now();
         self.clock
             .advance(oer_portable_time_values::Duration::from_micros(1))
             .expect("a test's clock steps within its range");
-        sample_at(now)
+        oer_portable_values_counter::Reading::new(sample_at(now))
     }
 }
 

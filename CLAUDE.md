@@ -73,8 +73,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   duration, a frequency, a channel, a width, a rate, a power, a
   temperature, an index of a table, a length) crosses a function as its
   type, never as a bare integer whose name says the unit. A time is
-  `oer-portable-time-values`'s instant or duration of its clock's domain; an index
-  and a length are `oer-portable-values-bounded`'s; a field's code is the register
+  `oer-portable-time-values`'s instant or duration of its clock's domain, and a
+  count of a counter's steps is that counter's ticks, a duration only by its rate; an
+  index and a length are `oer-portable-values-bounded`'s; a field's code is the register
   model's generated name. A bare integer is such a value only at three
   borders: a register's word, a field of an air or wire format, a record
   that crosses a link; it becomes its type one step inside. A value our

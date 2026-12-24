@@ -1,0 +1,15 @@
+[package]
+name = "oer-portable-values-counter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "What a free-running counter says: where it stood, a span of its steps, and a frequency"
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

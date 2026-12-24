@@ -84,7 +84,7 @@ pub(crate) struct TurnRead {
 #[derive(Clone, Copy)]
 pub(crate) struct TakenDown {
     pub(crate) record: Option<service::TakeDownRecord>,
-    pub(crate) cycles: u32,
+    pub(crate) cycles: crate::cells::Cycles,
     pub(crate) polls: u32,
     pub(crate) finished: bool,
 }
@@ -490,7 +490,7 @@ pub(crate) async fn life<N: QueueNotify>(
                     // The registration's future is let go here, at its scope's
                     // end, with what it holds.
                 };
-                let dropped = cycles.sample().wrapping_sub(began);
+                let dropped = cycles.sample().since(began);
                 Some((Some((dropped, taken, ended)), reply))
             }
             Some((
@@ -661,7 +661,7 @@ fn pair_up(kept: &mut Kept<'_>, phy: &mut Phy<'_, '_, '_>, sensor: &PoweredTempe
 /// guard gone.
 enum Taken {
     Done {
-        cycles: u32,
+        cycles: crate::cells::Cycles,
         polls: u32,
         finished: bool,
     },
@@ -682,7 +682,7 @@ fn take_down(
             drop(phy);
             drop(sensor);
             Taken::Done {
-                cycles: cycles.sample().wrapping_sub(began),
+                cycles: cycles.sample().since(began),
                 polls: 0,
                 finished: true,
             }
@@ -705,7 +705,7 @@ fn take_down(
             let began = cycles.sample();
             drop(phy);
             Taken::Done {
-                cycles: cycles.sample().wrapping_sub(began),
+                cycles: cycles.sample().since(began),
                 polls: 0,
                 finished,
             }

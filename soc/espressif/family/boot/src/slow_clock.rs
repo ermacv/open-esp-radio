@@ -5,25 +5,7 @@
 use core::num::NonZeroU32;
 
 use oer_portable_values_bounded::bits::U32;
-
-/// A frequency in hertz.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct Hertz(NonZeroU32);
-
-impl Hertz {
-    /// `hertz` cycles a second; `None` for zero.
-    pub const fn new(hertz: u32) -> Option<Self> {
-        match NonZeroU32::new(hertz) {
-            Some(hertz) => Some(Self(hertz)),
-            None => None,
-        }
-    }
-
-    /// The cycles a second.
-    pub const fn get(self) -> u32 {
-        self.0.get()
-    }
-}
+use oer_portable_values_counter::Hertz;
 
 /// A slow clock's measured rate: `crystal_cycles` of the crystal counted
 /// over `slow_cycles` of the slow clock, and the rate they give.

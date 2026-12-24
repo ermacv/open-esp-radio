@@ -57,10 +57,10 @@ pub const OUTSIDE: [(&str, ImageAddress<Space>); 3] = [
 /// `rtc_clk_xtal_freq_get`'s answer: the crystal's frequency in MHz, as
 /// `soc_xtal_freq_t` names it.
 ///
-/// SOURCE: the HAL's `XTAL_HZ` (ESP-IDF 4d80c1b2
+/// SOURCE: the HAL's `XTAL` (ESP-IDF 4d80c1b2
 /// `soc/esp32s31/include/soc/clk_tree_defs.h:126`, `SOC_XTAL_FREQ_40M =
 /// 40`, the enum's value in MHz).
-const XTAL_MHZ: u32 = oer_soc_espressif_esp32s31_hal::system::boot::XTAL_HZ / 1_000_000;
+const XTAL_MHZ: u32 = oer_soc_espressif_esp32s31_hal::system::boot::XTAL.get() / 1_000_000;
 
 /// The calls of [`OUTSIDE`] the run answers: `rtc_clk_xtal_freq_get`.
 const ANSWERED: [(ImageAddress<Space>, u32); 1] = [(OUTSIDE[2].1, XTAL_MHZ)];

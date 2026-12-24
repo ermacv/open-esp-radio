@@ -129,8 +129,9 @@ pub fn reset<P: Platform>() -> ! {
 }
 
 /// End a start that refused for `reason`: record it before any console output or the
-/// peer's stop, let `report` say it, then reset the chip. The platform's reset preserves the armed watchdog;
-/// an unavailable reset owner leaves that hardware protection in charge.
+/// peer's stop, let `report` say it, then reset the chip. The platform's reset leaves the
+/// watchdog as it is, and an unavailable reset owner leaves the chip to it: it is armed, but in
+/// a start that refused for want of the slow clock's rate, whose reset owner is installed.
 #[cfg(target_arch = "riscv32")]
 pub fn boot_failure<P: Platform>(reason: Name<32>, report: impl FnOnce()) -> ! {
     end::<P>(Said::Refused(reason), report)

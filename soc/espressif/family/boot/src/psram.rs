@@ -8,7 +8,8 @@
 pub enum PsramFailure {
     /// MR2 holds a density code the boot does not know.
     UnsupportedDensity(u8),
-    /// MR2's density differs from the board's PSRAM.
+    /// MR2's density differs from the board's PSRAM: the bytes it names, for the
+    /// record.
     DensityMismatch { found: u32 },
 }
 

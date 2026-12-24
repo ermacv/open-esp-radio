@@ -485,13 +485,11 @@ pub fn flash_image(
     layout_seed: Option<NonZeroU32>,
 ) -> Result<ExitCode> {
     let board = board(selector)?;
+    if let Some(seed) = layout_seed {
+        crate::idf::refuse_seed(&oer_os_files::Host, root, image_name, seed)?;
+    }
     // An ESP-IDF build may take minutes: before the board is held.
-    let catalog = match layout_seed {
-        None => crate::idf::bundle(parent, root, image_name)?,
-        // The catalog's images have no seed.
-        Some(_) => None,
-    };
-    let bundle = match catalog {
+    let bundle = match crate::idf::bundle(parent, root, image_name)? {
         Some(bundle) => bundle,
         None => image::bundle(&oer_os_files::Host, root, image_name, layout_seed)?,
     };
