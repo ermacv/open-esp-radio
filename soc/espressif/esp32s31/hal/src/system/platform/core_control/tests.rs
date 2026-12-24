@@ -197,7 +197,7 @@ fn a_release_writes_the_boot_word_between_two_fences() {
         Hart::SECONDARIES[0],
         entry,
         1,
-        || (),
+        |_| (),
     )
     .expect("nothing says it is stalled");
     let entries = log.entries();

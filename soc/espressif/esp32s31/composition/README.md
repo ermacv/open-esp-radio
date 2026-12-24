@@ -36,18 +36,20 @@ had not called itself well. A start that came of the wide reset or of the supply
 has both stages again.
 
 A program that ends by a recorded fault is reset by the software, and as wide as the watchdog
-can at the second start of a row, the fourth, the eighth and so on by doubling. The record is
-written first, and the next bootstrap makes that reset at once. **A board that fails at every
-start** is made clean so now and then, and leaves USB for a moment each time; between two such
-resets there is ever more time to write a new image. A program that never says it is well is one
-long row, whatever it does for years between two faults.
+can at the second such failure behind another, the fourth, the eighth and so on by doubling. The
+record is written first, and the next bootstrap makes that reset at once. **A board that fails at
+every start** is made clean so now and then, and leaves USB for a moment each time; between two
+such resets there is ever more time to write a new image. The failures are counted and not the
+starts: a program that never says it is well has its first at the first, whatever starts came
+before, and a hang or a restart among them begins the count anew.
 
 Before the
 adoption the watchdog is the bootstrap's, fed as it handed the chip over: a program adopts
 within nine seconds of its entry.
 
 `Last::stood` tells where each hart stood: held, if the image runs nothing on it; untold,
-after a power-on or the wide reset; at an address; or **locked**, by an exception inside the
+after a power-on or the wide reset, and for hart 1 where the last start had not released it; at
+an address; or **locked**, by an exception inside the
 handler of another. Of a lock-up the bus monitor keeps both exceptions, and keeps them until
 the RTC's domain is reset, so it is told where the hart's counter is the later one's address,
 and nowhere else (`stood`). What ends a lock-up:
@@ -68,7 +70,7 @@ and nowhere else (`stood`). What ends a lock-up:
 What a program does with a start that fails is its own: `Last` tells it how the last one
 ended (a panic, an exception, a refused start, a fault of the program, its own restart, a
 start that ended in the bootstrap, or nothing that says) and how many came in a row. A
-program that is well says so, once it does what it is for. Two operations end a running
+program that is well says so, once it does what it is for; for a HIL image its agent does. Two operations end a running
 program, and both take the owner of the cores, which the start gives to the program alone:
 `restart_chip`, its own word, and `program_fault`, a fault of its own with its reason. A
 start takes the table's tokens apart by name, so that an entry nobody binds does not build.

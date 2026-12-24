@@ -21,6 +21,7 @@ use alloc::{
     vec::Vec,
 };
 
+use oer_build_chip_facts::roots::{Presence, RootKind, Stage, roots};
 use oer_build_chip_facts::sections::{
     Alignment, AtBoot, Body, Bytes, Carries, Input, Layout, Least, LinkAccess, LinkRegion,
     Output as Row, OutputPlace, Property, Section, SectionImage,
@@ -1021,6 +1022,38 @@ fn runtime_asserts(chip: &Chip<'_>) -> Result<Vec<Item>> {
     Ok(items)
 }
 
+/// Each entry that a hart takes an exception by lies on the boundary its `mtvec` keeps: off it
+/// the hart enters below, in whatever lies there. A secondary hart's is in the images alone
+/// that start one.
+fn exception_entry_asserts(chip: &Chip<'_>, stage: Stage) -> Result<Vec<Item>> {
+    let alignment = chip.vectors.mtvec_alignment;
+    Ok(roots(chip.facts, stage)?
+        .into_iter()
+        .filter(|root| {
+            matches!(
+                root.kind,
+                RootKind::ExceptionEntry | RootKind::SecondaryFault { .. }
+            )
+        })
+        .map(|root| {
+            let lies = Expr::symbol(&root.symbol)
+                .modulo(number(alignment))
+                .eq(number(0));
+            assert(
+                match root.presence {
+                    Presence::Required => lies,
+                    Presence::Linked => Expr::defined(&root.symbol).choose(lies, number(1)),
+                },
+                format!(
+                    "the exception entry {} lies off mtvec's alignment",
+                    root.symbol
+                ),
+                family("`[interrupts] mtvec-alignment-bytes`"),
+            )
+        })
+        .collect())
+}
+
 /// The harts this image uses: those with a task stack. The stage-two
 /// header carries the mask to the bootstrap, which opens their buses.
 fn used_harts(chip: &Chip<'_>) -> Result<Item> {
@@ -1141,10 +1174,12 @@ fn entry(chip: &Chip<'_>, image: SectionImage) -> Result<Script> {
             items.push(used_harts(chip)?);
             items.extend(derived_asserts(chip, image)?);
             items.extend(runtime_asserts(chip)?);
+            items.extend(exception_entry_asserts(chip, Stage::Runtime)?);
         }
         SectionImage::Bootstrap => {
             items.extend(derived_asserts(chip, image)?);
             items.extend(bootstrap_asserts(chip)?);
+            items.extend(exception_entry_asserts(chip, Stage::Bootstrap)?);
         }
     }
     Ok(Script {
@@ -1472,6 +1507,33 @@ mod tests {
             need.off_origin = false;
         }
         assert_eq!(off_origin(&rows), Vec::<String>::new());
+    }
+
+    /// Every image's link refuses an entry that a hart would not enter at.
+    #[test]
+    fn each_exception_entry_is_asserted_on_the_boundary_of_the_facts() {
+        let mut inputs = inputs();
+        inputs.vectors.mtvec_alignment = 128;
+        let scripts = scripts_of(&inputs).unwrap();
+        let asserted = |script: &str| {
+            lines(script)
+                .into_iter()
+                .filter(|line| line.contains("lies off mtvec's alignment"))
+                .map(|line| line.split(", \"").next().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            asserted(&scripts.bootstrap),
+            ["ASSERT(((_bootstrap_trap % 0x80) == 0)"]
+        );
+        assert_eq!(
+            asserted(&scripts.runtime),
+            [
+                "ASSERT(((_start_trap % 0x80) == 0)",
+                "ASSERT((DEFINED(_runtime_secondary_fault_h1) ? \
+                 ((_runtime_secondary_fault_h1 % 0x80) == 0) : 1)",
+            ]
+        );
     }
 
     #[test]

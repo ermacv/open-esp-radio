@@ -21,6 +21,8 @@ enum Event {
     ClicClock(usize),
     Release(usize),
     BootWord(usize, u32),
+    /// What the caller asked behind the reset: the hart's recorder.
+    AfterReset(usize),
 }
 struct Fake {
     events: RefCell<Vec<Event>>,
@@ -113,9 +115,10 @@ impl LaunchRegisters for Fake {
 #[test]
 fn release_confirms_the_run_and_writes_the_boot_word_last() {
     let mut fake = Fake::new([true, false]);
-    let mut asked = 0;
-    assert_eq!(release(&mut fake, 1, 0x2f00_1000, 3, || asked += 1), Ok(()));
-    assert_eq!(asked, 1);
+    let released = release(&mut fake, 1, 0x2f00_1000, 3, |fake| {
+        fake.event(Event::AfterReset(1));
+    });
+    assert_eq!(released, Ok(()));
     assert_eq!(
         *fake.events.borrow(),
         [
@@ -127,6 +130,8 @@ fn release_confirms_the_run_and_writes_the_boot_word_last() {
             Event::CpuClock(1),
             Event::ClicClock(1),
             Event::Release(1),
+            // That reset took it down, and the hart may run from its boot word on.
+            Event::AfterReset(1),
             Event::Fence,
             Event::BootWord(1, 0x2f00_1000),
             Event::Fence,
@@ -138,7 +143,7 @@ fn release_confirms_the_run_and_writes_the_boot_word_last() {
 fn an_unconfirmed_run_writes_no_clock_reset_or_boot_word() {
     let mut fake = Fake::new([true, true, true]);
     assert_eq!(
-        release(&mut fake, 1, 0x2f00_1000, 3, || panic!(
+        release(&mut fake, 1, 0x2f00_1000, 3, |_| panic!(
             "the hart has no clock"
         )),
         Err(Unconfirmed)

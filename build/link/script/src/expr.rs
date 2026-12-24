@@ -52,6 +52,8 @@ impl Op {
 pub enum Expr {
     Number(u64),
     Symbol(String),
+    /// `DEFINED(symbol)`: one where the link has it, zero else.
+    Defined(String),
     /// The location counter, `.`.
     Dot,
     Origin(String),
@@ -73,6 +75,11 @@ pub enum Expr {
 impl Expr {
     pub fn symbol(name: impl Into<String>) -> Self {
         Self::Symbol(name.into())
+    }
+
+    /// Whether the link has the symbol, for one that not every image holds.
+    pub fn defined(name: impl Into<String>) -> Self {
+        Self::Defined(name.into())
     }
 
     pub fn origin(region: impl Into<String>) -> Self {
@@ -201,7 +208,12 @@ impl Expr {
                 then.sections(out);
                 otherwise.sections(out);
             }
-            Self::Number(_) | Self::Symbol(_) | Self::Dot | Self::Origin(_) | Self::Length(_) => {}
+            Self::Number(_)
+            | Self::Symbol(_)
+            | Self::Defined(_)
+            | Self::Dot
+            | Self::Origin(_)
+            | Self::Length(_) => {}
         }
     }
 
@@ -222,6 +234,7 @@ impl Expr {
             }
             Self::Number(_)
             | Self::Symbol(_)
+            | Self::Defined(_)
             | Self::Dot
             | Self::Addr(_)
             | Self::Size(_)
@@ -241,6 +254,7 @@ impl Expr {
                 }
             }
             Self::Symbol(name) => out.push_str(name),
+            Self::Defined(name) => call(out, "DEFINED", name),
             Self::Dot => out.push('.'),
             Self::Origin(name) => call(out, "ORIGIN", name),
             Self::Length(name) => call(out, "LENGTH", name),

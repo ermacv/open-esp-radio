@@ -130,6 +130,7 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "soc/espressif/family/platform/runtime/src/starts.rs:crate::starts:retained-slot:retained_static:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware"], stays = "mechanism" }
 "soc/espressif/family/platform/runtime/src/starts.rs:crate::starts:retained-slot:retained_static:2" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware"], stays = "mechanism" }
 "soc/espressif/family/platform/runtime/src/starts.rs:crate::starts:retained-slot:retained_static:3" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware"], stays = "mechanism" }
+"soc/espressif/family/platform/runtime/src/starts.rs:crate::starts:retained-slot:retained_static:4" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware"], stays = "mechanism" }
 
 # soc/espressif/family/platform/runtime/src/panic.rs
 "soc/espressif/family/platform/runtime/src/panic.rs:crate::panic:retained-slot:retained_static:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }

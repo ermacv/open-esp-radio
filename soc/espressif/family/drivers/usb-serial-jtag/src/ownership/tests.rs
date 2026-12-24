@@ -180,6 +180,25 @@ fn a_retired_writer_hands_the_record_to_the_driver() {
     );
 }
 
+/// The host finds the board while the bootstrap prints: the reset of the bus takes what lay
+/// there and tells no room. The next record asks for it by an empty packet, so the line after
+/// the host's reading goes out.
+#[test]
+fn a_record_after_a_bus_reset_finds_room_once_the_host_reads() {
+    let block = Shared::default();
+    let early = installed(&block);
+    let write = |text: &[u8]| early.write(|writer| writer.text(text));
+    assert_eq!(write(b"before"), Written::Whole);
+    block.lock().host_resets_the_bus();
+    assert_eq!(write(b"during"), Written::Partial { dropped: 6 });
+    block.lock().in_reset = false;
+    assert_eq!(write(b"unread"), Written::Partial { dropped: 6 });
+    block.lock().host_reads();
+    assert_eq!(write(b"after"), Written::Whole);
+    block.lock().host_reads();
+    assert_eq!(block.lock().packets, [Vec::new(), b"after".to_vec()]);
+}
+
 #[test]
 fn what_finds_no_room_is_dropped_and_counted_after_the_wait() {
     let block = Shared::default();

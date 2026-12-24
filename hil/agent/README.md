@@ -30,8 +30,9 @@ let host = pin!(async {
 | `After::Trap` | For a service set that serves the fault service: its command returns `(answer, After::Trap(Trap))`, after whose write `serve` traps on an illegal instruction (`oer_portable_machine_riscv::illegal_instruction`). An answer that is not written whole gives no trap. |
 
 How the last start ended is what the image's start was told (`Chip::last`), before it took
-the chip over, which prints and clears the records: hart 0's reset cause with its raw code,
-the end as one value, and how many starts came in a row. Of an exception it has the trap's
+the chip over, which prints and clears the records: hart 0's reset cause with its raw code and
+hart 1's, where each hart stood, with the two exceptions of one that locked, the end as one
+value, and how many starts came in a row. Of an exception it has the trap's
 registers as the runtime retained them before the stop, apart from what the exception hook
 read after it.
 
