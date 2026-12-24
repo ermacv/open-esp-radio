@@ -24,7 +24,8 @@ use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 use crate::numbers::{KeyNumbers, KeySerial};
 
 /// The place in which a pairwise key crosses to the engine, filled: a static of the composition.
-/// The engine holds the handle until the key is written, and never the key.
+/// The engine holds the handle until the key is written, and never the key. A handle let go before
+/// that erases the key where it lies.
 pub type KeyRoom = Occupied<'static, NewKey>;
 /// The same, empty: the key in it was erased.
 pub type EmptyKeyRoom = &'static mut MaybeUninit<NewKey>;

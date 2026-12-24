@@ -236,3 +236,10 @@ fn a_buffer_s_bytes_are_its_entry_its_mpdu_and_its_tail_as_they_lie() {
     assert_eq!(first.mpdu, [0; BYTES]);
     assert_eq!(installation.entry(Index::FIRST), &[0; 8]);
 }
+
+/// The hardware may still read a chain as the installation's handle is let go:
+/// that drops the installation, and so must give no memory away.
+#[test]
+fn an_installation_let_go_gives_no_memory_away() {
+    assert!(!core::mem::needs_drop::<Installation>());
+}

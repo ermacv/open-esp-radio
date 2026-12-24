@@ -256,7 +256,10 @@ write it.
 - `placement::OnceValue`: written by the one that has its `Single` value, or that
   claims it, and read after its release by all; until then a reader finds nothing.
 - `placement::Occupied`: a filled place. Its unique borrow of the place proves
-  that the place holds the value, and only its end gives the place back empty.
+  that the place holds the value, and only its end gives the place back empty: it
+  drops the value there, or `vacate` hands it out undropped.
+- `placement::Ground`: octets that are nobody's to read. Borrowed whole, large and
+  aligned enough by a check at build, they are the empty place of any type.
 - `placement::ZeroedStatic`: a value of zero bytes in memory the boot zeroes,
   claimed once: exclusively, or shared where something beside the program writes
   the value too, by the one `Sole`.

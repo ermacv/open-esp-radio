@@ -12,13 +12,16 @@
 //! [`OnceValue`] is written once and lends its value from then on.
 //! [`retained`] holds records in memory
 //! that survives a reset, one holder at a time.
-//! [`Occupied`] is a place that holds a value, the handle that says so; its
-//! vacating gives the value and the empty place back.
+//! [`Occupied`] is a place that holds a value, the handle that says so: let go, it
+//! drops the value, and its vacating gives the value and the empty place back.
+//! [`Ground`] is octets that name no type: the empty place of one value after another,
+//! whose types no static can name.
 //!
 //! Memory the hardware reads or writes is `portable/memory/dma`'s, a hand-over
 //! between contexts `portable/memory/hand-over`'s.
 
 mod claim_cell;
+mod ground;
 mod occupied;
 mod once_value;
 pub mod retained;
@@ -26,6 +29,7 @@ mod right;
 pub mod zeroed;
 
 pub use claim_cell::{Asked, Claim, ClaimCell, Held, HoldKey, KEYS, KeyOutOfRange};
+pub use ground::Ground;
 pub use occupied::Occupied;
 pub use once_value::OnceValue;
 #[cfg(any(test, feature = "test-support"))]

@@ -2236,9 +2236,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
 
     /// Build the station in `place`, where it stays. It has no profile until
     /// [`Self::set_profile`]; `capacity` proves the group-key slots every
-    /// protected profile needs. A handle let go drops nothing: the station's
-    /// keys are erased when it is taken out by [`Occupied::vacate`] and
-    /// dropped.
+    /// protected profile needs. Its keys are erased as its handle is let go.
     #[doc = include_str!("machine/resources_contracts.md")]
     pub fn build<'p, const GROUPS: usize>(
         place: &'p mut MaybeUninit<Self>,

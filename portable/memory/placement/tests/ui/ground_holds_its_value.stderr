@@ -1,0 +1,20 @@
+error[E0080]: evaluation panicked: the ground is smaller than what is laid on it
+ --> $RUST/core/src/panic.rs
+  |
+  |         $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `oer_portable_memory_placement::Ground::<8>::lay::<[u32; 3]>::{constant#0}` failed here
+  |
+ ::: src/ground.rs
+  |
+  |                 panic!("the ground is smaller than what is laid on it");
+  |                 ------------------------------------------------------- in this macro invocation
+
+note: erroneous constant encountered
+ --> src/ground.rs
+  |
+  | /         const {
+  | |             if size_of::<T>() > N {
+  | |                 panic!("the ground is smaller than what is laid on it");
+... |
+  | |         }
+  | |_________^
