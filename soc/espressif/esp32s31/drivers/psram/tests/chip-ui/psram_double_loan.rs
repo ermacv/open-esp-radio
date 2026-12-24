@@ -5,7 +5,7 @@ use oer_soc_espressif_esp32s31_ip_memspi2_block::PsramMmu;
 use oer_soc_espressif_family_boot::wait::BootDeadline;
 use oer_portable_time_contracts_clock::Clock;
 
-pub fn loan<K: Clock + ?Sized>(
+pub fn loan<K: Clock<oer_soc_espressif_family_boot::wait::Boot> + ?Sized>(
     devices: PsramDevices<'_>,
     again: PsramDevices<'_>,
     mmu: PsramMmu,

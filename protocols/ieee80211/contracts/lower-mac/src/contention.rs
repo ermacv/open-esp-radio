@@ -239,8 +239,6 @@ impl RemainingLifetime {
     const TIME_UNIT_MICROS: u64 = 1 << 10;
     const TIME_UNIT: NonZeroDomainDuration<Monotonic> =
         NonZeroDomainDuration::constant::<{ Self::TIME_UNIT_MICROS }>();
-    /// The shift of one TU's microseconds.
-
     /// The time in whole TU, 1..=[`MAX_TIME_UNITS`](Self::MAX_TIME_UNITS).
     pub const fn time_units(self) -> U16<9> {
         self.time_units
