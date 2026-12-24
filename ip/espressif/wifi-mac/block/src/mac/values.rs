@@ -84,9 +84,6 @@ const _: () = {
 pub struct MacTxPtiCount(U32<{ pti::COUNT_WIDTH }>);
 
 impl MacTxPtiCount {
-    pub const MIN: u32 = 0x00000000;
-    pub const MAX: u32 = pti::COUNT_MAX;
-
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
         match U32::new(value) {
@@ -111,7 +108,6 @@ impl MacTxPtiCount {
 pub struct MacKeyEntryIndex(u32);
 
 impl MacKeyEntryIndex {
-    pub const MIN: u32 = 0x00000000;
     /// The first entry, which an open frame names (`MacTxKey`).
     pub const ZERO: Self = Self(0);
     pub const MAX: u32 = last(entry_peer_control::COUNT);
@@ -136,21 +132,6 @@ impl MacKeyEntryIndex {
 pub struct MacHeBssColor(U32<{ multi_bssid_control::BSS_COLOR_WIDTH }>);
 
 impl MacHeBssColor {
-    pub const MIN: u32 = 0x00000000;
-    pub const MAX: u32 = multi_bssid_control::BSS_COLOR_MAX;
-
-    /// Construct a value only when it lies in the reviewed inclusive range.
-    pub const fn new(value: u32) -> Option<Self> {
-        if value <= Self::MAX {
-            match U32::new(value) {
-                Ok(field) => Some(Self(field)),
-                Err(_) => None,
-            }
-        } else {
-            None
-        }
-    }
-
     /// The value of a 6-bit field, which the range holds whole.
     pub const fn from_bits(bits: U32<{ multi_bssid_control::BSS_COLOR_WIDTH }>) -> Self {
         Self(bits)

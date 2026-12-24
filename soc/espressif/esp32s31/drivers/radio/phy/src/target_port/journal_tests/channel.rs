@@ -705,14 +705,14 @@ fn the_whole_channel_is_its_one_stretch_within_its_bound() {
     let last_sample = stretch(|| {
         models(
             HostScript::Idle(HostIdle::AtFirstRead),
-            FrequencyReadiness::After(crate::analog::rfpll::FREQUENCY_READY_SAMPLES - 1),
+            FrequencyReadiness::After(crate::analog::rfpll::FREQUENCY_READY.samples() - 1),
         )
     });
     // Each settle past its limit by its last sample, a microsecond on this
     // counter (as the frequency's own bound test allows): the ready
     // samples' settles, the switch's two, the three pairs' six, the
     // temperature's ten and the TX capacitance's four observation settles.
-    let settles = u64::from(crate::analog::rfpll::FREQUENCY_READY_SAMPLES) + 2 + 6 + 10 + 4;
+    let settles = u64::from(crate::analog::rfpll::FREQUENCY_READY.samples()) + 2 + 6 + 10 + 4;
     assert!(
         last_sample <= LONGEST_STRETCH.as_micros() + settles,
         "{last_sample}"

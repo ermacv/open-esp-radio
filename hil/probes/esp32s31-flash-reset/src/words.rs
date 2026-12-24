@@ -191,6 +191,8 @@ impl oer_portable_time_contracts_clock::Clock<Boot> for Cycles {
     #[inline(always)]
     fn now(&self) -> BootInstant {
         let passed = oer_portable_machine_riscv::cycle32().since(self.begun);
+        // By the cycles of a microsecond and not by the rate, whose division is of 64
+        // bits: this code runs from SRAM with the flash away.
         BootInstant::from_micros(passed.whole(MICROSECOND).map_or(0, u64::from))
     }
 }

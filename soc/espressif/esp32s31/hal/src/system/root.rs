@@ -586,9 +586,7 @@ impl RadioPartitions {
     /// Compose the radio's owners from the root's partitions. This performs
     /// no MMIO.
     ///
-    /// The MAC local-time counter is a `Copy` reader: the radio PHY (its
-    /// SDM-stability deadline) and the Wi-Fi MAC (its receive timestamps)
-    /// each hold one. The shared baseband's RSSI word moves to the IEEE
+    /// The shared baseband's RSSI word moves to the IEEE
     /// 802.15.4 partition; the modem ETM channels go to their protocols.
     fn compose(parts: RadioParts) -> Self {
         let RadioParts {
@@ -603,9 +601,8 @@ impl RadioPartitions {
             temperature_sensor,
             chip_clocks,
         } = parts;
-        let local_time = MacLocalTime::new(mac_local_time);
         let shared = SharedRadioRegisters::new(
-            RadioPhyRegisters::new(radio_phy, local_time),
+            RadioPhyRegisters::new(radio_phy),
             coexistence,
             shared_radio,
             chip_clocks,
@@ -613,7 +610,11 @@ impl RadioPartitions {
         Self {
             shared,
             wifi: WifiPartition {
-                mac: WifiMacPartition::new(wifi_mac, wifi_mac_interface, local_time),
+                mac: WifiMacPartition::new(
+                    wifi_mac,
+                    wifi_mac_interface,
+                    MacLocalTime::new(mac_local_time),
+                ),
                 rx_dma: WifiRxDmaRegisters::new(wifi_rx_dma),
             },
             analog: oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus::new(

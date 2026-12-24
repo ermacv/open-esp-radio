@@ -23,9 +23,9 @@ use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use std::{collections::BTreeMap, vec::Vec};
 
 use super::{
-    CAP_SEARCH_SAMPLES_PER_DIRECTION, FREQUENCY_READY_SAMPLES, LOCK_ATTEMPTS,
-    RfpllFrequencyOutcome, RfpllFrequencyRequest, SET_FREQUENCY_BOUND, SET_TABLE_FREQUENCY_BOUND,
-    TableFrequency, set_frequency, set_table_frequency, table_frequency, track_cap,
+    CAP_SEARCH_SAMPLES_PER_DIRECTION, FREQUENCY_READY, LOCK_POLL, RfpllFrequencyOutcome,
+    RfpllFrequencyRequest, SET_FREQUENCY_BOUND, SET_TABLE_FREQUENCY_BOUND, TableFrequency,
+    set_frequency, set_table_frequency, table_frequency, track_cap,
 };
 use crate::{
     analog::i2c::{Address, analog_i2c},
@@ -294,7 +294,7 @@ pub(crate) fn status_byte_reads(commands: &[Command]) -> usize {
 /// an observation settle.
 pub(crate) const LOCK_SETTLE_LONGEST: u64 = 20;
 pub(crate) const CAP_SETTLE_LONGEST: u64 = 5;
-pub(crate) const COMMAND_LONGEST: u64 = 2 * crate::wait::poll::OBSERVATION_MICROS;
+pub(crate) const COMMAND_LONGEST: u64 = 2 * crate::wait::poll::OBSERVATION.limit().as_micros();
 
 /// The sum of the waits of `runs` direct runs and their commands in
 /// `accesses`, each wait at its longest, read from the journal: a lock
@@ -362,7 +362,7 @@ fn searched(calibrated: u16, statuses: &'static [u8], then: u8) -> Direct<impl A
 
 #[test]
 fn a_lock_seen_within_the_poll_is_observed_and_one_not_seen_is_recorded_and_goes_on() {
-    let attempts = u32::from(LOCK_ATTEMPTS);
+    let attempts = LOCK_POLL.samples();
     for (lock, observed, reads) in [
         (Lock::SeenAt(0), true, 1),
         (Lock::SeenAt(4), true, 5),
@@ -576,7 +576,7 @@ fn the_table_frequency_s_bound_is_its_switch_s_settles_and_one_between_each_two_
     // two of the poll's 10 000 samples (our count): written apart from the
     // bound's formula.
     assert_eq!(SET_TABLE_FREQUENCY_BOUND.as_micros(), 1 + 10 + 9_999);
-    assert_eq!(FREQUENCY_READY_SAMPLES, 10_000);
+    assert_eq!(FREQUENCY_READY.samples(), 10_000);
 }
 
 #[test]
@@ -585,7 +585,8 @@ fn the_direct_frequency_waits_at_most_its_bound() {
     // bound, over every host answer. Each wait of the bus has its own
     // settle: a run ends done, or at the command whose wait a host busy past
     // its limit ran out, with its record.
-    let waits = u64::from(LOCK_ATTEMPTS) + 2 * u64::from(CAP_SEARCH_SAMPLES_PER_DIRECTION) + 1;
+    let waits =
+        u64::from(LOCK_POLL.samples()) + 2 * u64::from(CAP_SEARCH_SAMPLES_PER_DIRECTION) + 1;
     let mut done = 0;
     for idle in HostIdle::every_for(OBSERVATION_BOUND) {
         let run = direct(LONGEST.models(HostScript::Idle(idle)));
@@ -645,7 +646,7 @@ fn table(
 
 #[test]
 fn the_table_frequency_polls_its_ready_samples_and_records_a_frequency_not_ready() {
-    let samples = FREQUENCY_READY_SAMPLES;
+    let samples = FREQUENCY_READY.samples();
     for (ready, done) in [
         (FrequencyReadiness::After(0), true),
         (FrequencyReadiness::After(3), true),
@@ -776,8 +777,7 @@ macro_rules! done_with {
 #[test]
 fn the_table_and_the_direct_run_end_with_their_settles_spun() {
     // The table's longest settle is 10 µs, the direct run's 20 µs: both are
-    // spun (`wait::SPUN_SETTLE_MICROS`, held at build time by the
-    // procedures' const checks), and each run ends.
+    // spun (each a `SettleLimit`, which holds no longer one), and each run ends.
     let table = done_with!(table);
     assert!(!table.is_empty());
     let direct = done_with!(direct);

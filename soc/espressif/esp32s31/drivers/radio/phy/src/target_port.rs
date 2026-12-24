@@ -22,7 +22,6 @@ mod owner;
 pub use owner::{Phy, PhyPlace, Rf, RfClosed, RfOpen, register};
 mod domain;
 pub use domain::register_state;
-pub use registration::PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT;
 
 mod radio_lifecycle;
 pub use radio_lifecycle::{
@@ -98,7 +97,12 @@ impl<'o, O> ObserverSlot<'o, O> {
 
 pub trait PhyObserver {
     /// One completed or expired readiness wait, measured after the 2-us settle.
-    fn tx_sar_wait(&mut self, _elapsed_micros: u64, _observations: u16, _ready: crate::wait::Seen) {
+    fn tx_sar_wait(
+        &mut self,
+        _elapsed: crate::wait::PollSpan,
+        _observations: u32,
+        _ready: crate::wait::Seen,
+    ) {
     }
     /// Emitted only after the sensor child commits its observed temperature.
     fn temperature_completed(&mut self, _outcome: crate::PhyTemperatureOutcome) {}

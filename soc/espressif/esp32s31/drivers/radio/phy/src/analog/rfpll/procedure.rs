@@ -15,8 +15,8 @@ use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 
 use super::{
     CAP_SEARCH_BOUNDARIES, CAP_SEARCH_SAMPLES_PER_DIRECTION, CAP_STATUS_ACCEPTED,
-    CAP_STATUS_DECREASE, CAP_STATUS_INCREASE, LOCK_ATTEMPTS, RfpllCapacitorCode,
-    RfpllFrequencyOutcome, RfpllFrequencyRequest, RfpllSdmImage, calculate_rfpll_sdm,
+    CAP_STATUS_DECREASE, CAP_STATUS_INCREASE, RfpllCapacitorCode, RfpllFrequencyOutcome,
+    RfpllFrequencyRequest, RfpllSdmImage, calculate_rfpll_sdm,
 };
 use crate::{
     analog::i2c::{
@@ -26,7 +26,7 @@ use crate::{
     record::{PhyRecord, Transaction, WaitSite},
     wait::{
         Polled, SETTLE_ONE_MICRO,
-        poll::{poll_ended, poll_started},
+        poll::{BoundedPoll, Holds},
     },
 };
 
@@ -101,26 +101,25 @@ macro_rules! table_frequency {
 }
 pub(crate) use table_frequency;
 
-/// `phy_wait_rfpll_cal_end`'s delay before each lock read.
-const LOCK_SETTLE_MICROS: u64 = 20;
-const LOCK_SETTLE: SettleLimit =
-    oer_portable_time_contracts_settle::SettleLimit::constant::<LOCK_SETTLE_MICROS>();
+/// `phy_wait_rfpll_cal_end`'s lock reads, a hundred at most, each after its twenty
+/// microseconds.
+pub(crate) const LOCK_POLL: BoundedPoll =
+    BoundedPoll::constant::<100>(SettleLimit::constant::<20>(), Holds::Before);
 /// `phy_rfpll_cap_init_cal_new`'s delay after each capacitor write.
-const CAP_SETTLE_MICROS: u64 = 5;
-const CAP_SETTLE: SettleLimit =
-    oer_portable_time_contracts_settle::SettleLimit::constant::<CAP_SETTLE_MICROS>();
+const CAP_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
+    oer_portable_time_contracts_settle::SettleLimit::constant::<5>();
 /// `phy_set_chan_freq_sw_start`'s delay after the clear.
-const SWITCH_SETTLE_MICROS: u64 = 10;
-const SWITCH_SETTLE: SettleLimit =
-    oer_portable_time_contracts_settle::SettleLimit::constant::<SWITCH_SETTLE_MICROS>();
+const SWITCH_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
+    oer_portable_time_contracts_settle::SettleLimit::constant::<10>();
 
-/// The frequency-ready poll's samples: the sample comes first, and a
+/// The frequency's ready poll: the sample comes first, and a
 /// microsecond's settle follows each busy one but the last.
 ///
 /// SOURCE: rev0 ROM `phy_wait_freq_set_busy` polls without a bound; the
 /// count is ours, the count of the channel's own poll before the channel
 /// called this procedure, and no stand record holds the edge yet.
-pub(crate) const FREQUENCY_READY_SAMPLES: u32 = 10_000;
+pub(crate) const FREQUENCY_READY: BoundedPoll =
+    BoundedPoll::constant::<10_000>(SETTLE_ONE_MICRO, Holds::Between);
 
 /// The bus's waits of a direct run at most, each an observation settle:
 /// - field writes, four waits each: three initial, three of the SDM's,
@@ -134,18 +133,21 @@ pub(crate) const FREQUENCY_READY_SAMPLES: u32 = 10_000;
 const SET_FREQUENCY_WAITS: u64 = {
     let samples = 2 * CAP_SEARCH_SAMPLES_PER_DIRECTION as u64;
     (3 + 3 + 4 + 1 + samples + 1) * crate::analog::i2c::FIELD_WRITE_WAITS
-        + ((3 + samples + 1) + (LOCK_ATTEMPTS as u64 + 2 + samples))
+        + ((3 + samples + 1) + (LOCK_POLL.samples() as u64 + 2 + samples))
             * crate::analog::i2c::COMMAND_WAITS
 };
 
 /// The longest a direct run waits: every lock settle, a capacitor settle a
 /// sample and one after the final code, and every wait of the bus.
 #[cfg(test)]
-pub(crate) const SET_FREQUENCY_BOUND: Duration = Duration::from_micros(
-    LOCK_ATTEMPTS as u64 * LOCK_SETTLE_MICROS
-        + (2 * CAP_SEARCH_SAMPLES_PER_DIRECTION as u64 + 1) * CAP_SETTLE_MICROS
-        + SET_FREQUENCY_WAITS * crate::wait::poll::OBSERVATION_MICROS,
-);
+pub(crate) const SET_FREQUENCY_BOUND: Duration = crate::wait::bound::total([
+    (1, LOCK_POLL.longest()),
+    (
+        2 * CAP_SEARCH_SAMPLES_PER_DIRECTION as u64 + 1,
+        CAP_SETTLE.limit(),
+    ),
+    (SET_FREQUENCY_WAITS, crate::wait::poll::OBSERVATION.limit()),
+]);
 
 /// The bus's waits of the tracking's search at most, each an observation
 /// settle: field writes, four waits each (the search's enable, the code's
@@ -163,16 +165,22 @@ const TRACK_CAP_WAITS: u64 = {
 /// The longest the tracking's search waits: a capacitor settle a sample,
 /// none after the final code, and every wait of the bus.
 #[cfg(test)]
-pub(crate) const TRACK_CAP_BOUND: Duration = Duration::from_micros(
-    2 * CAP_SEARCH_SAMPLES_PER_DIRECTION as u64 * CAP_SETTLE_MICROS
-        + TRACK_CAP_WAITS * crate::wait::poll::OBSERVATION_MICROS,
-);
+pub(crate) const TRACK_CAP_BOUND: Duration = crate::wait::bound::total([
+    (
+        2 * CAP_SEARCH_SAMPLES_PER_DIRECTION as u64,
+        CAP_SETTLE.limit(),
+    ),
+    (TRACK_CAP_WAITS, crate::wait::poll::OBSERVATION.limit()),
+]);
 
 /// The longest a table run waits: the switch's two settles and a settle
 /// between each two ready samples.
 #[cfg(test)]
-pub(crate) const SET_TABLE_FREQUENCY_BOUND: Duration =
-    Duration::from_micros(1 + SWITCH_SETTLE_MICROS + (FREQUENCY_READY_SAMPLES as u64 - 1));
+pub(crate) const SET_TABLE_FREQUENCY_BOUND: Duration = crate::wait::bound::total([
+    (1, SETTLE_ONE_MICRO.limit()),
+    (1, SWITCH_SETTLE.limit()),
+    (1, FREQUENCY_READY.longest()),
+]);
 
 const INITIAL: [FieldValue; 3] = [
     routed!(
@@ -330,18 +338,11 @@ pub(crate) fn set_frequency<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     for value in RESTART {
         bus.write_field(value)?;
     }
-    let mut lock = crate::wait::Seen::NotReady;
-    let started = poll_started(bus.counter);
-    let mut reads = 0_u32;
-    for _ in 0..LOCK_ATTEMPTS {
-        crate::wait::short_settle(bus.counter, LOCK_SETTLE);
-        reads = reads.saturating_add(1);
-        if bus.read_field(LOCK_STATUS)? != 0 {
-            lock = crate::wait::Seen::Ready;
-            break;
-        }
-    }
-    poll_ended(bus.counter, Polled::RfpllLock, started, reads, lock);
+    let lock = LOCK_POLL
+        .tallied(bus.counter, Polled::RfpllLock, || {
+            Ok::<_, PhyFault>((bus.read_field(LOCK_STATUS)? != 0).then_some(()))
+        })?
+        .seen();
     if lock == crate::wait::Seen::NotReady {
         bus.record.exhausted(site, Transaction::RfpllLock);
     }
@@ -507,8 +508,8 @@ fn search<K: SettleCounter + crate::wait::WaitTally + ?Sized, R: SharedPhyAccess
 ///
 /// # Errors
 ///
-/// [`PhyFault`]: the frequency was not ready within its
-/// [`FREQUENCY_READY_SAMPLES`]; the record keeps `site`, and the NRX is not
+/// [`PhyFault`]: the frequency was not ready within its poll
+/// ([`FREQUENCY_READY`]); the record keeps `site`, and the NRX is not
 /// set.
 pub(crate) fn set_table_frequency<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
@@ -522,34 +523,14 @@ pub(crate) fn set_table_frequency<K: SettleCounter + crate::wait::WaitTally + ?S
     crate::wait::short_settle(counter, SETTLE_ONE_MICRO);
     frequency::clear_channel_switch(registers);
     crate::wait::short_settle(counter, SWITCH_SETTLE);
-    let mut ready = crate::wait::Seen::NotReady;
-    let started = poll_started(counter);
-    let mut reads = 0_u32;
-    for sample in 0..FREQUENCY_READY_SAMPLES {
-        if sample != 0 {
-            crate::wait::short_settle(counter, SETTLE_ONE_MICRO);
-        }
-        reads = reads.saturating_add(1);
-        if frequency::sample_frequency_ready(registers) {
-            ready = crate::wait::Seen::Ready;
-            break;
-        }
-    }
-    poll_ended(counter, Polled::FrequencyReady, started, reads, ready);
-    if ready == crate::wait::Seen::NotReady {
+    let Ok(sampled) = FREQUENCY_READY.tallied(counter, Polled::FrequencyReady, || {
+        let ready = frequency::sample_frequency_ready(registers).then_some(());
+        Ok::<_, core::convert::Infallible>(ready)
+    });
+    if sampled.seen() == crate::wait::Seen::NotReady {
         record.exhausted(site, Transaction::FrequencyReady);
         return Err(PhyFault);
     }
     frequency::configure_nrx_frequency(registers, u32::from(frequency.mhz()));
     Ok(())
 }
-
-// A settle the procedures spin lies within the spun limit.
-const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < LOCK_SETTLE_MICROS {
-    panic!("the spun limit holds the lock poll's twenty-microsecond settle");
-};
-
-// A settle the procedures spin lies within the spun limit.
-const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < SWITCH_SETTLE_MICROS {
-    panic!("the spun limit holds the switch's ten-microsecond settle");
-};

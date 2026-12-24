@@ -340,8 +340,11 @@ on the chip, the HAL's `CycleCounter` at the CPU rate the runtime handover adopt
 A timer made with `PhyTimer::counted` tells its tally (`wait::WaitTally`)
 of every wait as it ends, by kind (`Waited`: a spun or a timed settle, a
 completion or bus-busy wait),
-with the microseconds asked and taken; `PhyTimer::new`'s tally counts nothing
-and reads no clock for it.
+with the time asked and taken by the image's clock, and of every poll that `Polled` names,
+but one that a sample's failure ended, with its time by the settle's counter
+(`wait::PollSpan`, another clock's); `PhyTimer::new`'s tally counts nothing and reads no
+clock for it. A poll bounded in samples is one value
+(`wait::poll::BoundedPoll`): its loop and the longest time it holds are read of it.
 The transmit leaves are plain procedures in the same form, called whole by
 cold registration, the Bluetooth TX gain and the transmit tracking branch:
 the TX calibration environment and the power attenuation
@@ -357,10 +360,10 @@ declares its longest run, held by a test against a journal run that spins
 long. Each power-detector conversion is [`tx::sar::convert`](src/tx/sar.rs),
 lent the registers and the settle counter: the tone armed, a settle of
 1 µs, the SAR triggered, a settle of 2 µs, then readiness read; a tone
-conversion reads up to 40 times with a 1 µs settle after each read that is
-not ready, a reference conversion reads within one observation settle. The
+conversion reads up to forty times, a microsecond held between each two, 39 µs
+of holds; a reference conversion reads within one observation settle. The
 ROM reference (`phy_pwdet_tone_start`) supplies the 1/2 µs minima and no
-readiness deadline; the 40 µs bound is ours, from the stand's measurement.
+readiness deadline; the forty samples are ours, from the stand's measurement.
 A read precedes the bound's end, so a sample that reads ready succeeds,
 and the bound ends only the not-ready case, a `PhyFault` with `SarReady`
 in the record, with no result read. Nothing of a conversion yields; the stand's pair reports each
@@ -512,7 +515,7 @@ The timing mechanisms have different scopes:
 | Mechanism | Meaning | Enforcement / limitation |
 | --- | --- | --- |
 | Vendor minimum settle | Wait at least the required time after a hardware action | Named 1–20 µs settles count cycles on the counter beside the caller's timer; longer settles use the timer. Preemption can lengthen them. |
-| Readiness deadline | Our bound for observing completion or giving up on busy hardware | Direct observations use 20 µs; SAR gives up after 40 µs without a ready sample and accepts any ready sample. These are not vendor maximum delays. |
+| Readiness deadline | Our bound for observing completion or giving up on busy hardware | Direct observations use 20 µs; SAR gives up after forty samples, 39 µs of holds, and accepts any ready sample. These are not vendor maximum delays. |
 | RF admission | Decide whether the shared RF transaction may start | Pending tracking state and the owned PHY transaction; grant-protect brackets request hardware arbitration. No hard-window calendar, grant proof or one-period deferral bound. |
 
 Finite execution limits are separate from those timing mechanisms:

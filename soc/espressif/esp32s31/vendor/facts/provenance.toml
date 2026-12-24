@@ -7123,6 +7123,12 @@ code = "167b76769e865b5d1f3e4c7d85a22b8ea75347386505b188f22d57ad67b9173d"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "lmacProcessTxComplete"
+code = "83e1d892883146ed6e33f60be2d8fad9bfd63f1389495384ee50e5fb1ab61a5a"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "lmacSetTxFrame"
 code = "f4d3f823209ad13cf69b947ece140b69d2994edae089691792a5a8debd0687a9"
 

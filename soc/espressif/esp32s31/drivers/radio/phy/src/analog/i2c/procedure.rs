@@ -12,7 +12,6 @@
 
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
-#[cfg(test)]
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::{
     radio::phy::i2c::{PhyAdcRate, PhyI2cConfigurationOperation, RoutedCommand},
@@ -29,26 +28,26 @@ use crate::{
     record::{PhyRecord, Transaction, WaitSite},
     wait::{
         Kind, Polled, WaitTally, delay,
-        poll::{poll_ended, poll_started},
+        poll::{BoundedPoll, Holds},
     },
 };
 
 /// The SDM byte whose value says the analog supply has settled.
 const SDM_SAMPLE: Byte = routed_byte!(analog_i2c::sdm::update_enable::UPDATE_ENABLE.address());
 
-/// The SDM poll's samples, each one byte read: a hold follows every sample
-/// that is not stable, so a run that never sees the value tries for at
-/// least `SDM_SAMPLES` holds, the vendor's bound in time.
+/// The SDM's poll: five hundred samples, each one byte read, an observation settle's
+/// length held after each that is not stable. A run that never sees the value tries for
+/// at least the holds, the vendor's bound in time.
 ///
 /// SOURCE: rev0 ROM `phy_wait_i2c_sdm_stable` gives up once the MAC's
 /// microsecond counter shows more than 9 999 µs since the pulse.
-pub(crate) const SDM_SAMPLES: u32 = 500;
-/// The hold after an unstable sample: the observation settle's length.
-const SDM_HOLD_MICROS: u64 = crate::wait::poll::OBSERVATION_MICROS;
-const SDM_HOLD: SettleLimit =
-    oer_portable_time_contracts_settle::SettleLimit::constant::<SDM_HOLD_MICROS>();
+const SDM_POLL: BoundedPoll =
+    BoundedPoll::constant::<500>(crate::wait::poll::OBSERVATION, Holds::After);
 const _: () = {
-    if (SDM_SAMPLES as u64) * SDM_HOLD_MICROS < 10_000 {
+    if SDM_POLL
+        .longest()
+        .is_shorter_than(Duration::from_micros(10_000))
+    {
         panic!("a run that never sees the SDM stable tries at least the vendor's 9 999 µs");
     }
 };
@@ -57,13 +56,16 @@ const _: () = {
 /// and its hold. It is the longest stretch of the prefix's opening and of
 /// the retained wake's, held off from the level's other work.
 #[cfg(test)]
-pub(crate) const OPEN_I2C_POWER_BOUND: Duration = Duration::from_micros(
-    SDM_SAMPLES as u64
-        * (SDM_HOLD_MICROS + super::COMMAND_WAITS * crate::wait::poll::OBSERVATION_MICROS),
-);
+pub(crate) const OPEN_I2C_POWER_BOUND: Duration = crate::wait::bound::total([
+    (1, SDM_POLL.longest()),
+    (
+        SDM_POLL.samples() as u64 * super::COMMAND_WAITS,
+        crate::wait::poll::OBSERVATION.limit(),
+    ),
+]);
 
 /// The vendor's delay between the pre-delay registers and the power.
-const OPEN_I2C_DELAY_MICROS: u64 = 100;
+const OPEN_I2C_DELAY: Duration = Duration::from_micros(100);
 
 /// The SDM poll's two ends, both outcomes: the vendor's poll returns
 /// silently either way and the prefix goes on.
@@ -93,12 +95,12 @@ pub async fn open_i2c_xpd<T: Timer + SettleCounter + WaitTally + ?Sized>(
     // The vendor reads the power word here and writes its tie zero; ours
     // writes nothing, the tie being a write trigger: a stated difference of
     // the pair `cargo vendor-run pair open-i2c-xpd`.
-    delay::<T>(timer, Kind::Settle, OPEN_I2C_DELAY_MICROS, record, site).await?;
+    delay::<T>(timer, Kind::Settle, OPEN_I2C_DELAY, record, site).await?;
     open_i2c_power::<T>(timer, registers, record, site)
 }
 
 /// `phy_open_i2c_xpd_new(false)`, whole: the power and its pulse, then the
-/// SDM poll (rev0 ROM `phy_wait_i2c_sdm_stable`): [`SDM_SAMPLES`] samples
+/// SDM poll (rev0 ROM `phy_wait_i2c_sdm_stable`): [`SDM_POLL`], five hundred samples
 /// at most, each a byte read, an observation settle's hold after each that
 /// is not stable. A poll that never sees the value goes on, as the
 /// vendor's does; the record keeps `site`.
@@ -117,27 +119,14 @@ pub fn open_i2c_power<K: SettleCounter + WaitTally + ?Sized>(
     // the RF circuits' power; ours writes the trigger without reading: a
     // stated difference of the pair `cargo vendor-run pair open-i2c-xpd`.
     super::configure_open_i2c_power(registers);
-    let started = poll_started(counter);
-    let mut reads = 0_u32;
-    let mut stability = SdmStability::NotSeen;
-    for _ in 0..SDM_SAMPLES {
-        reads = reads.saturating_add(1);
-        if read_byte(counter, registers, SDM_SAMPLE, record, site)? == PHY_I2C_SDM_STABLE_VALUE {
-            stability = SdmStability::Stable;
-            break;
-        }
-        crate::wait::short_settle(counter, SDM_HOLD);
-    }
-    poll_ended(
-        counter,
-        Polled::SdmStable,
-        started,
-        reads,
-        match stability {
-            SdmStability::Stable => crate::wait::Seen::Ready,
-            SdmStability::NotSeen => crate::wait::Seen::NotReady,
-        },
-    );
+    let sampled = SDM_POLL.tallied(counter, Polled::SdmStable, || {
+        let read = read_byte(counter, registers, SDM_SAMPLE, record, site)?;
+        Ok::<_, PhyFault>((read == PHY_I2C_SDM_STABLE_VALUE).then_some(()))
+    })?;
+    let stability = match sampled.seen() {
+        crate::wait::Seen::Ready => SdmStability::Stable,
+        crate::wait::Seen::NotReady => SdmStability::NotSeen,
+    };
     if stability == SdmStability::NotSeen {
         record.exhausted(site, Transaction::SdmStable);
     }
@@ -219,7 +208,7 @@ pub(crate) const fn configuration_bound(operation: PhyI2cConfigurationOperation)
         };
         index += 1;
     }
-    Duration::from_micros(waits * crate::wait::poll::OBSERVATION_MICROS)
+    crate::wait::bound::total([(waits, crate::wait::poll::OBSERVATION.limit())])
 }
 
 /// The SAR2's initial code, whose zero asks for the SAR2's initialization.
@@ -363,13 +352,14 @@ const RC_END: [FieldValue; 2] = [
     ),
 ];
 /// The vendor's delay between the pulse and the result.
-const RC_DELAY_MICROS: u64 = 100;
+const RC_DELAY: Duration = Duration::from_micros(100);
 
 /// The longest the RC calibration spins: its six field writes and its read.
 #[cfg(test)]
-pub(crate) const RC_CALIBRATION_BOUND: Duration = Duration::from_micros(
-    (6 * super::FIELD_WRITE_WAITS + super::COMMAND_WAITS) * crate::wait::poll::OBSERVATION_MICROS,
-);
+pub(crate) const RC_CALIBRATION_BOUND: Duration = crate::wait::bound::total([(
+    6 * super::FIELD_WRITE_WAITS + super::COMMAND_WAITS,
+    crate::wait::poll::OBSERVATION.limit(),
+)]);
 
 /// The RC calibration's result and the five filter-DCAP codes it gives:
 /// made only by [`rc_calibration`], so holding one is the proof that the
@@ -482,7 +472,7 @@ pub(crate) async fn rc_calibration<T: Timer + SettleCounter + WaitTally + ?Sized
     for value in RC_START {
         write_field(timer, registers, value, record, site)?;
     }
-    delay::<T>(timer, Kind::Settle, RC_DELAY_MICROS, record, site).await?;
+    delay::<T>(timer, Kind::Settle, RC_DELAY, record, site).await?;
     rc_result(timer, registers, record, site).map(RcCalibration::from_result)
 }
 
@@ -529,24 +519,24 @@ const CHARGE_PUMP_VALUE: RoutedField =
 const CHARGE_PUMP_VALUE_BYTE: Byte =
     routed_byte!(analog_i2c::rfpll::charge_pump_calibration_enable::CHARGE_PUMP_VALUE.address());
 
-/// `phy_rfpll_chgp_cal`'s lock reads, each after its settle.
-pub(crate) const CHARGE_PUMP_LOCK_ATTEMPTS: u32 = 100;
-/// `phy_rfpll_chgp_cal`'s delay before each lock read.
-const CHARGE_PUMP_SETTLE_MICROS: u64 = 20;
-const CHARGE_PUMP_SETTLE: SettleLimit =
-    oer_portable_time_contracts_settle::SettleLimit::constant::<CHARGE_PUMP_SETTLE_MICROS>();
+/// `phy_rfpll_chgp_cal`'s lock reads, a hundred at most, each after its
+/// twenty microseconds.
+const CHARGE_PUMP_POLL: BoundedPoll =
+    BoundedPoll::constant::<100>(SettleLimit::constant::<20>(), Holds::Before);
 
 /// The longest the charge pump calibration spins: every lock settle, and
 /// every wait of the bus: the start's three field writes, the lock reads,
 /// the result's read, the enable's and the value's field writes and the
 /// final byte read.
 #[cfg(test)]
-pub(crate) const CHARGE_PUMP_BOUND: Duration = Duration::from_micros(
-    CHARGE_PUMP_LOCK_ATTEMPTS as u64 * CHARGE_PUMP_SETTLE_MICROS
-        + ((3 + 2) * super::FIELD_WRITE_WAITS
-            + (CHARGE_PUMP_LOCK_ATTEMPTS as u64 + 2) * super::COMMAND_WAITS)
-            * crate::wait::poll::OBSERVATION_MICROS,
-);
+pub(crate) const CHARGE_PUMP_BOUND: Duration = crate::wait::bound::total([
+    (1, CHARGE_PUMP_POLL.longest()),
+    (
+        (3 + 2) * super::FIELD_WRITE_WAITS
+            + (CHARGE_PUMP_POLL.samples() as u64 + 2) * super::COMMAND_WAITS,
+        crate::wait::poll::OBSERVATION.limit(),
+    ),
+]);
 
 /// The charge pump's value from the calibration's result: `v · 7 / 6 + 9`,
 /// at most the field's `0x1f`.
@@ -590,18 +580,12 @@ pub(crate) fn rfpll_charge_pump<K: SettleCounter + WaitTally + ?Sized>(
     for value in CHARGE_PUMP_START {
         write_field(counter, registers, value, record, site)?;
     }
-    let started = poll_started(counter);
-    let mut reads = 0_u32;
-    let mut lock = crate::wait::Seen::NotReady;
-    for _ in 0..CHARGE_PUMP_LOCK_ATTEMPTS {
-        crate::wait::short_settle(counter, CHARGE_PUMP_SETTLE);
-        reads = reads.saturating_add(1);
-        if read_field(counter, registers, CHARGE_PUMP_LOCK, record, site)? != 0 {
-            lock = crate::wait::Seen::Ready;
-            break;
-        }
-    }
-    poll_ended(counter, Polled::ChargePumpLock, started, reads, lock);
+    let lock = CHARGE_PUMP_POLL
+        .tallied(counter, Polled::ChargePumpLock, || {
+            let lock = read_field(counter, registers, CHARGE_PUMP_LOCK, record, site)?;
+            Ok::<_, PhyFault>((lock != 0).then_some(()))
+        })?
+        .seen();
     if lock == crate::wait::Seen::NotReady {
         record.exhausted(site, Transaction::ChargePumpLock);
     }
@@ -620,13 +604,3 @@ pub(crate) fn rfpll_charge_pump<K: SettleCounter + WaitTally + ?Sized>(
         lock_observed: lock == crate::wait::Seen::Ready,
     })
 }
-
-// A settle the procedures spin lies within the spun limit.
-const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < SDM_HOLD_MICROS {
-    panic!("the spun limit holds the SDM poll's hold");
-};
-
-// A settle the procedures spin lies within the spun limit.
-const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < CHARGE_PUMP_SETTLE_MICROS {
-    panic!("the spun limit holds the charge pump's twenty-microsecond settle");
-};

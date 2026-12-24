@@ -50,10 +50,15 @@ use crate::{
 /// branch's restore): its enter selects nothing and its leave forces
 /// again, one force of the three of [`LONGEST_STRETCH`].
 #[cfg(test)]
-pub(crate) const NESTED_STRETCH: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        LONGEST_STRETCH.as_micros() - 2 * crate::analog::pbus::FORCE_TXRX_BOUND.as_micros(),
-    );
+pub(crate) const NESTED_STRETCH: oer_portable_time_values::Duration = crate::wait::bound::total([
+    (1, crate::analog::pbus::FORCE_TXRX_BOUND),
+    (1, crate::analog::temperature::TEMPERATURE_BOUND),
+    (1, crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND),
+    (
+        2 * crate::analog::i2c::COMMAND_WAITS,
+        crate::wait::poll::OBSERVATION.limit(),
+    ),
+]);
 
 /// The channel's longest stretch, the whole channel, its settles and
 /// samples at their bounds, at the outermost depth (its force's set-up,
@@ -61,13 +66,15 @@ pub(crate) const NESTED_STRETCH: oer_portable_time_values::Duration =
 /// temperature's bound, the table frequency's, and the TX capacitance's
 /// write and read, one byte's transaction each.
 #[cfg(test)]
-pub(crate) const LONGEST_STRETCH: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        3 * crate::analog::pbus::FORCE_TXRX_BOUND.as_micros()
-            + crate::analog::temperature::TEMPERATURE_BOUND.as_micros()
-            + crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND.as_micros()
-            + 2 * crate::analog::i2c::COMMAND_WAITS * crate::wait::poll::OBSERVATION_MICROS,
-    );
+pub(crate) const LONGEST_STRETCH: oer_portable_time_values::Duration = crate::wait::bound::total([
+    (3, crate::analog::pbus::FORCE_TXRX_BOUND),
+    (1, crate::analog::temperature::TEMPERATURE_BOUND),
+    (1, crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND),
+    (
+        2 * crate::analog::i2c::COMMAND_WAITS,
+        crate::wait::poll::OBSERVATION.limit(),
+    ),
+]);
 
 /// The TX capacitance's byte on the analog bus.
 const TX_CAP: Byte = routed_byte!(TX_CAP_ADDRESS);

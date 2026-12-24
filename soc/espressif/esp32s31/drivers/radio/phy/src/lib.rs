@@ -149,13 +149,13 @@ pub use target_port::bluetooth::BluetoothTxPowerLevel;
 pub use target_port::calibration::TxDcPwdetFields;
 pub use target_port::channel::channel;
 pub use target_port::pass::{measure, pass};
-pub use target_port::tracking::{calibration, rfpll, tx_power};
+pub use target_port::tracking::{calibration, disable_hardware_frequency, rfpll, tx_power};
 pub use target_port::{NoopPhyObserver, PhyGrantProtectPort, PhyObserver};
-pub use target_port::{
-    PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT, execute_rf_close_with_hal, execute_rf_wake_with_hal,
-    observe_temperature_with_hal, register_state,
-};
 pub use target_port::{Phy, PhyPlace, Rf, RfClosed, RfOpen, register};
+pub use target_port::{
+    execute_rf_close_with_hal, execute_rf_wake_with_hal, observe_temperature_with_hal,
+    register_state,
+};
 pub use tx::calibration::PhyTxCalibrationParameters;
 pub use tx::dc_offset::{PhyTxDcMode, TxDc, tx_dc};
 pub use tx::power::{PhyChannelPowerCap, PhyTxTargetPowerPair, PhyTxTargetPowerProfile};

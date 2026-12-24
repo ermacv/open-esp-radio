@@ -44,22 +44,24 @@ const FRONT_END_REGISTER_3: Byte = routed_byte!(
 /// The longest a frequency I2C publication waits: the search enable's four
 /// waits and the three byte reads' two each.
 #[cfg(test)]
-pub(crate) const FREQUENCY_I2C_BOUND: Duration = Duration::from_micros(
-    (crate::analog::i2c::FIELD_WRITE_WAITS + 3 * crate::analog::i2c::COMMAND_WAITS)
-        * crate::wait::poll::OBSERVATION_MICROS,
-);
+pub(crate) const FREQUENCY_I2C_BOUND: Duration = crate::wait::bound::total([(
+    crate::analog::i2c::FIELD_WRITE_WAITS + 3 * crate::analog::i2c::COMMAND_WAITS,
+    crate::wait::poll::OBSERVATION.limit(),
+)]);
 
 /// The longest a channel frequency's initialization waits: its three
 /// direct runs, the waits of its own commands (four field writes, a byte
 /// write, a byte read and the two capacitors' four reads) and the
 /// publication's.
 #[cfg(test)]
-pub(crate) const CHANNEL_FREQUENCY_INIT_BOUND: Duration = Duration::from_micros(
-    3 * crate::analog::rfpll::SET_FREQUENCY_BOUND.as_micros()
-        + (4 * crate::analog::i2c::FIELD_WRITE_WAITS + 6 * crate::analog::i2c::COMMAND_WAITS)
-            * crate::wait::poll::OBSERVATION_MICROS
-        + FREQUENCY_I2C_BOUND.as_micros(),
-);
+pub(crate) const CHANNEL_FREQUENCY_INIT_BOUND: Duration = crate::wait::bound::total([
+    (3, crate::analog::rfpll::SET_FREQUENCY_BOUND),
+    (
+        4 * crate::analog::i2c::FIELD_WRITE_WAITS + 6 * crate::analog::i2c::COMMAND_WAITS,
+        crate::wait::poll::OBSERVATION.limit(),
+    ),
+    (1, FREQUENCY_I2C_BOUND),
+]);
 
 /// `phy_get_rf_freq_init`'s publication, whole: the three words of each of
 /// the 85 entries, in order. No wait and no bus.

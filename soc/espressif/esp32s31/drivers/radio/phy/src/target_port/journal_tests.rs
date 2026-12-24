@@ -117,8 +117,7 @@ type Devices = PhyDevices<AsWritten, SdmStable>;
 
 /// Every wait over at its first read: the hosts and PBUS idle, the
 /// baseband enabled, the synthesizer ready and the SDM's sample stable at
-/// once. The MAC's local time reads as written: its one read on these
-/// paths, at the software frequency boundary, keeps no value.
+/// once.
 fn ready_at_once() -> Devices {
     frequency_ready(FrequencyReadiness::After(0))
 }
@@ -418,7 +417,7 @@ fn the_wake_s_master_reset_takes_host_0_then_host_1() {
                 // The vendor polls host 0 until idle, with no bound
                 // (+0x66…+0x6e); the bound is ours: 20 µs, the worst direct
                 // wait the W2 measurements on s31-a saw (18.6 µs), as
-                // `wait::poll::OBSERVATION_MICROS` names it.
+                // `wait::poll::OBSERVATION` names it.
                 let idle =
                     oer_portable_time_contracts_settle::settle(runs::poll(counter, 20), || {
                         (!sample_master_reset_busy(hardware, Host::Host0)).then_some(())
@@ -506,13 +505,19 @@ impl<A: Answers> oer_portable_time_contracts_settle::SettleCounter for AtEnd<'_,
 
 impl<A: Answers> crate::wait::WaitTally for AtEnd<'_, A> {
     const COUNTS: bool = false;
-    fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
+    fn waited(
+        &self,
+        _kind: crate::wait::Waited,
+        _asked: oer_portable_time_values::Duration,
+        _taken: oer_portable_time_values::Duration,
+    ) {
+    }
     fn polled(
         &self,
         _kind: crate::wait::Polled,
         _reads: u32,
         _ready: crate::wait::Seen,
-        _taken: u64,
+        _taken: crate::wait::PollSpan,
     ) {
     }
 }
@@ -834,13 +839,19 @@ impl<A: Answers> oer_portable_time_contracts_clock::Timer for Late<'_, '_, A> {
 
 impl<A: Answers> crate::wait::WaitTally for Late<'_, '_, A> {
     const COUNTS: bool = false;
-    fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
+    fn waited(
+        &self,
+        _kind: crate::wait::Waited,
+        _asked: oer_portable_time_values::Duration,
+        _taken: oer_portable_time_values::Duration,
+    ) {
+    }
     fn polled(
         &self,
         _kind: crate::wait::Polled,
         _reads: u32,
         _ready: crate::wait::Seen,
-        _taken: u64,
+        _taken: crate::wait::PollSpan,
     ) {
     }
 }

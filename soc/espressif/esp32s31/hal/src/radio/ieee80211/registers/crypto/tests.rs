@@ -7,10 +7,14 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     entry_peer_control, entry_peer_low, interface_control, key_valid_bitmap, policy_control,
     word_080c_opaque,
 };
+use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
 use oer_portable_values_bounded::Index;
 
 use super::{MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, MacSppMode};
-use crate::radio::ieee80211::registers::{HostWords, MacInterface};
+use crate::radio::ieee80211::registers::journal::with_mac;
+use crate::radio::ieee80211::registers::{HostWords, MacInterface, WifiRadioRegisters};
+use crate::radio::phy::registers::journal::{JournalPlacement, RadioMemories};
+use oer_soc_espressif_esp32s31_testing_models::regions;
 
 const PEER: [u8; 6] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
 const KEY: [u8; 16] = [
@@ -294,8 +298,7 @@ fn clearing_an_entry_invalidates_it_and_zeroes_its_ten_words() {
 
 #[test]
 fn an_erased_table_holds_no_word_of_any_entry_and_nothing_else_is_written() {
-    // Every bit a field names: an entry's control word keeps the two others.
-    let mut words = HostWords::filled(0xcfff_ffff);
+    let mut words = HostWords::filled(u32::MAX);
     let before = words.clone();
     words.owners().registers.erase_mac_key_table();
     let expected: std::vec::Vec<_> = (0..entry_peer_low::COUNT)
@@ -330,4 +333,108 @@ fn a_key_installation_writes_the_spp_decision_it_is_given() {
         .crypto_control
         .read_interface_control(Index::constant::<0>());
     assert_eq!(interface.spp_amsdu(), MacSppMode::Authenticated);
+}
+
+/// What `run` does to the MAC's words over ones, the ones of the key's validity
+/// zero: each access's direction, offset and value.
+fn accesses(
+    run: impl FnOnce(&mut WifiRadioRegisters<JournalPlacement<'_, AsWritten, Unmarked>>),
+) -> std::vec::Vec<(Direction, usize, u32)> {
+    let mut log = JournalLog::new(AsWritten);
+    let memories = RadioMemories::new(&mut log, u32::MAX);
+    with_mac(&log, memories, run).expect("the memory holds the block's window");
+    log.accesses()
+        .into_iter()
+        .filter(|access| access.region == regions::wifi_mac::REGION)
+        .map(|access| {
+            (
+                access.direction,
+                usize::try_from(access.offset.get()).expect("an offset"),
+                access.value,
+            )
+        })
+        .collect()
+}
+
+/// The start stores five words whole: over ones nothing is read, and every bit but
+/// the two of the management frames' decryption is zero.
+#[test]
+fn the_cold_bypass_reads_no_word_and_leaves_no_unnamed_bit() {
+    let control = interface_control::OFFSET;
+    assert_eq!(
+        accesses(|registers| registers.initialize_mac_crypto_bypass()),
+        [
+            (Direction::Write, control, 0x0003_0000),
+            (Direction::Write, control + 4, 0x0003_0000),
+            (Direction::Write, context2_crypto_control::OFFSET, 0),
+            (Direction::Write, word_080c_opaque::OFFSET, 0),
+            (Direction::Write, policy_control::OFFSET, 0),
+        ]
+    );
+}
+
+/// A key's installation stores the entry's words and the interface's control word
+/// whole. Over an entry of ones no bit of them stays, and none is read.
+#[test]
+fn a_key_s_installation_reads_no_word_of_its_entry_and_leaves_no_unnamed_bit() {
+    let entry_at = entry_words(2);
+    let made = accesses(|registers| {
+        registers.mac.crypto_control.modify_key_valid_bitmap(|w| {
+            w.assign_entry_2_valid(false);
+        });
+        let outcome = registers.install_sta_ccmp_key_entry(
+            entry(2),
+            MacCcmpKeyIdentity::Pairwise { peer: PEER },
+            &KEY,
+            MacSppMode::Unauthenticated,
+        );
+        assert_eq!(outcome, MacKeyInstallOutcome::Installed);
+    });
+    let of = |words: &[usize]| -> std::vec::Vec<_> {
+        made.iter()
+            .filter(|(_, offset, _)| words.contains(offset))
+            .copied()
+            .collect()
+    };
+    let write = |offset, value| (Direction::Write, offset, value);
+    let mut expected: std::vec::Vec<_> = entry_at.iter().map(|at| write(*at, 0)).collect();
+    // The peer's six octets, CCMP, a pairwise key's direction, not logical index three.
+    let words = [
+        0x3322_1102,
+        0x5544 | 3 << 18 | 3 << 21 | 1 << 27,
+        0x0302_0100,
+        0x0706_0504,
+        0x0b0a_0908,
+        0x0f0e_0d0c,
+    ];
+    expected.extend(
+        entry_at
+            .iter()
+            .zip(words)
+            .map(|(at, value)| write(*at, value)),
+    );
+    assert_eq!(of(&entry_at), expected);
+    // The interface's word: the store, then the vendor's change of bits 31 and 30,
+    // which reads it (complete `hal_crypto_enable`, +0x70).
+    let control = (interface_control::OFFSET, 0x0003_0103);
+    assert_eq!(
+        of(&[interface_control::OFFSET]),
+        [Direction::Write, Direction::Read, Direction::Write]
+            .map(|direction| (direction, control.0, control.1))
+    );
+}
+
+/// An entry's end writes ten zeros and reads none of the ten.
+#[test]
+fn an_entry_s_end_reads_none_of_its_words() {
+    let entry_at = entry_words(24);
+    let made = accesses(|registers| registers.clear_mac_key_entry(entry(24)));
+    let of_the_entry: std::vec::Vec<_> = made
+        .into_iter()
+        .filter(|(_, offset, _)| entry_at.contains(offset))
+        .collect();
+    assert_eq!(
+        of_the_entry,
+        entry_at.map(|at| (Direction::Write, at, 0)).as_slice()
+    );
 }

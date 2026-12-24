@@ -187,11 +187,11 @@ impl<M: MacPlacement> ResetMac<M> {
 
         // Complete `wifi_set_rx_policy(0)`, which the vendor calls after
         // `hal_init` and before it enables the walker: both interface addresses,
-        // each made valid by its publication, then both contexts closed. With a
-        // context left open the MAC takes each frame to that address as its own,
-        // and acknowledges none (`HW_WIFIMAC_ADDRESS_WITHOUT_A_RULE_20261224`);
-        // closed, it takes none until its owner sets the interface's rule, which
-        // makes the address valid again.
+        // each made valid by its publication, then both contexts closed. With both
+        // contexts open and no rule set, the MAC took each frame to either address
+        // as its own and acknowledged none
+        // (`HW_WIFIMAC_ADDRESS_WITHOUT_A_RULE_20261224`); with both closed it took
+        // none. The owner of an interface's rule makes its address valid again.
         registers
             .mac
             .publish_address(MacInterface::Station, config.station_address);

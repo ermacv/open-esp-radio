@@ -189,8 +189,8 @@ fn block_ack_of(mac: &Registers<'_>, queue: MacTxQueueIndex) -> (U32<12>, u32, u
     }
 }
 
-/// The queue's four words are read while its completion still holds them, and
-/// the completion is acknowledged after.
+/// The queue's four words are read, then its completion is taken and
+/// acknowledged: an order of ours.
 #[test]
 fn a_block_ack_is_read_before_its_completion_is_acknowledged() {
     for queue in MacTxQueueIndex::ALL {
@@ -228,8 +228,46 @@ fn a_captured_block_ack_holds_its_queue_s_numbers() {
     }
 }
 
-/// With one queue's bit up, that queue alone has a BlockAck, whatever the
-/// others' words hold.
+/// The answer of ones everywhere but for the bits `MASK` of the word at `OFFSET`.
+fn all_but<const OFFSET: usize, const MASK: u32>(read: &Read) -> u32 {
+    if usize::try_from(read.offset.get()) == Ok(OFFSET) {
+        !MASK
+    } else {
+        u32::MAX
+    }
+}
+
+/// With its queue's bit down none came, though the queue's words hold the ones of
+/// an earlier BlockAck and every other queue's bit is up.
+#[test]
+fn an_earlier_block_ack_s_words_are_none_without_the_bit() {
+    use crate::registers::{
+        tx_block_ack_transmitter_address_high_q0 as q0,
+        tx_block_ack_transmitter_address_high_q1 as q1,
+        tx_block_ack_transmitter_address_high_q2 as q2,
+        tx_block_ack_transmitter_address_high_q3 as q3,
+    };
+    let answers: [fn(&Read) -> u32; 4] = [
+        all_but::<{ q0::OFFSET }, { q0::BLOCK_ACK_RECEIVED_MASK }>,
+        all_but::<{ q1::OFFSET }, { q1::BLOCK_ACK_RECEIVED_MASK }>,
+        all_but::<{ q2::OFFSET }, { q2::BLOCK_ACK_RECEIVED_MASK }>,
+        all_but::<{ q3::OFFSET }, { q3::BLOCK_ACK_RECEIVED_MASK }>,
+    ];
+    for (down, answer) in MacTxQueueIndex::ALL.into_iter().zip(answers) {
+        for queue in MacTxQueueIndex::ALL {
+            let taken = read_answered(answer, |mac| {
+                mac.take_mac_block_ack_completion(MacTxCompleted { queue })
+            });
+            let expected = (queue != down).then_some(MacTxBlockAck {
+                starting_sequence: U32::constant::<0xfff>(),
+                bitmap: u64::MAX,
+            });
+            assert_eq!(taken.block_ack, expected, "{down:?} down, {queue:?} asked");
+        }
+    }
+}
+
+/// With one queue's bit up, that queue alone has a BlockAck.
 #[test]
 fn a_block_ack_came_to_the_queue_whose_bit_says_so() {
     use crate::registers::{
@@ -270,7 +308,9 @@ fn the_last_transmission_s_kind_chooses_the_result_word() {
         if at == tx_queue_information_q1::OFFSET {
             INFORMATION
         } else if at == primary::OFFSET + BANK * primary::STRIDE {
-            1 << primary::STATUS_START | 0xc0 << primary::DETAIL_START
+            1 << primary::STATUS_START
+                | 0xc0 << primary::DETAIL_START
+                | 0x5b << primary::ACK_SNR_ENCODED_START
         } else if at == alternate::OFFSET + BANK * alternate::STRIDE {
             4 << alternate::STATUS_START | 0x77 << alternate::DETAIL_START
         } else {
@@ -284,6 +324,9 @@ fn the_last_transmission_s_kind_chooses_the_result_word() {
     };
     let ordinary = read_answered(results::<0>, take);
     assert_eq!(ordinary.last_transmission(), MacTxFlow::Ordinary);
+    // The response's ratio is the first word's, whichever word says the end.
+    let ratio = MacAckSnr(0x5b);
+    assert_eq!(ordinary.ack_snr(), ratio);
     assert_eq!(
         ordinary.status(),
         MacTxCompletionStatus::RtsError(MacTxDetail::Named(RtsErrorDetail::SecurityKeyIndexError))
@@ -293,6 +336,7 @@ fn the_last_transmission_s_kind_chooses_the_result_word() {
         take,
     );
     assert_eq!(triggered.last_transmission(), MacTxFlow::TriggerBased);
+    assert_eq!(triggered.ack_snr(), ratio);
     assert_eq!(
         triggered.status(),
         MacTxCompletionStatus::TxError(MacTxDetail::Unnamed(U32::constant::<0x77>()))

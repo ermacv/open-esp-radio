@@ -158,7 +158,7 @@ fn reads_mac_time(step: &Step) -> bool {
 ///    the word is dropped.
 /// 4. **The SDM poll counts its samples.** The vendor reads the MAC's
 ///    microsecond counter for the poll's deadline (`phy_wait_i2c_sdm_stable`,
-///    9 999 µs); ours bounds the poll by its count of samples (`SDM_SAMPLES`,
+///    9 999 µs); ours bounds the poll by its count of samples (`SDM_POLL`,
 ///    at least that time in holds): the MAC's clock is not the PHY's to read.
 ///    The owner's word, 2026-12-14. Every read of the counter is dropped.
 fn expected(vendor: &[Step]) -> Vec<Step> {

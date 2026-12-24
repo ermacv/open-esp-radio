@@ -77,13 +77,19 @@ impl oer_portable_time_contracts_settle::SettleCounter for Timer<'_> {
 
 impl crate::wait::WaitTally for Timer<'_> {
     const COUNTS: bool = false;
-    fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
+    fn waited(
+        &self,
+        _kind: crate::wait::Waited,
+        _asked: oer_portable_time_values::Duration,
+        _taken: oer_portable_time_values::Duration,
+    ) {
+    }
     fn polled(
         &self,
         _kind: crate::wait::Polled,
         _reads: u32,
         _ready: crate::wait::Seen,
-        _taken: u64,
+        _taken: crate::wait::PollSpan,
     ) {
     }
 }

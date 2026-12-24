@@ -2,7 +2,9 @@
 
 use oer_ip_espressif_wifi_mac_block::MacKeyEntryIndex;
 use oer_ip_espressif_wifi_mac_block::registers::{
-    CryptoControl, KeyTable, context2_crypto_control, interface_control, policy_control,
+    CryptoControl, KeyTable, context2_crypto_control, entry_key_word_0, entry_key_word_1,
+    entry_key_word_2, entry_key_word_3, entry_key_word_4, entry_key_word_5, entry_key_word_6,
+    entry_key_word_7, entry_peer_control, entry_peer_low, interface_control, policy_control,
     word_080c_opaque,
 };
 use oer_portable_machine_mmio::{Fence, Placement};
@@ -11,8 +13,7 @@ use oer_portable_values_bounded::Index;
 use super::{MacInterface, MacPlacement, WifiRadioRegisters, element};
 use oer_portable_values_bounded::bits::U32;
 
-const KEY_ENTRY_COUNT: usize =
-    oer_ip_espressif_wifi_mac_block::registers::entry_peer_control::COUNT;
+const KEY_ENTRY_COUNT: usize = entry_peer_control::COUNT;
 
 /// Hardware authentication of the QoS A-MSDU-present bit for one interface:
 /// the model's `SPP_AMSDU` dictionary.
@@ -232,35 +233,44 @@ fn store_interface_control<P: Placement>(
 #[derive(Clone, Copy)]
 struct PeerControl {
     peer_high: u16,
-    algorithm:
-        U32<{ oer_ip_espressif_wifi_mac_block::registers::entry_peer_control::ALGORITHM_WIDTH }>,
-    direction:
-        U32<{ oer_ip_espressif_wifi_mac_block::registers::entry_peer_control::DIRECTION_WIDTH }>,
+    algorithm: U32<{ entry_peer_control::ALGORITHM_WIDTH }>,
+    direction: U32<{ entry_peer_control::DIRECTION_WIDTH }>,
     interface: MacInterface,
     logical_index_not_three: bool,
-    logical_key_index: U32<
-        { oer_ip_espressif_wifi_mac_block::registers::entry_peer_control::LOGICAL_KEY_INDEX_WIDTH },
-    >,
+    logical_key_index: U32<{ entry_peer_control::LOGICAL_KEY_INDEX_WIDTH }>,
 }
 
-/// Store one key entry's peer-control word: the zero-based
-/// `mac_key_entry_peer_control` transaction, its opaque bits zero.
+/// Store one key entry's peer-control word whole, its other bits zero.
+///
+/// SOURCE: `BLOB_KEY_ENTRY_WHOLE_STORES_20261224`.
 fn store_peer_control<P: Placement>(
     table: &mut KeyTable<P>,
     index: Index<KEY_ENTRY_COUNT>,
     value: PeerControl,
 ) {
-    table.modify_entry_peer_control(index, |w| {
-        w.set_peer_high(value.peer_high)
-            .clear_wep104()
-            .clear_bit_17_opaque()
-            .set_algorithm(value.algorithm)
-            .set_direction(value.direction)
-            .set_interface(value.interface)
-            .clear_gcmp_256_bit_key()
-            .assign_logical_index_not_three(value.logical_index_not_three)
-            .set_logical_key_index(value.logical_key_index);
-    });
+    let PeerControl {
+        peer_high,
+        algorithm,
+        direction,
+        interface,
+        logical_index_not_three,
+        logical_key_index,
+    } = value;
+    table.store_entry_peer_control(
+        index,
+        entry_peer_control::Whole {
+            peer_high,
+            wep104: U32::ZERO,
+            bit_17_opaque: U32::ZERO,
+            algorithm,
+            direction,
+            interface,
+            gcmp_256_bit_key: U32::ZERO,
+            logical_index_not_three: U32::field::<0>(u32::from(logical_index_not_three)),
+            bits_28_29_opaque: U32::ZERO,
+            logical_key_index,
+        },
+    );
 }
 
 /// Store the four key words of one entry, each whole.
@@ -270,26 +280,17 @@ fn store_key_words<P: Placement>(
     words: [u32; 4],
 ) {
     let [k0, k1, k2, k3] = words;
-    table.modify_entry_key_word_0(index, |w| {
-        w.set_value(k0);
-    });
-    table.modify_entry_key_word_1(index, |w| {
-        w.set_value(k1);
-    });
-    table.modify_entry_key_word_2(index, |w| {
-        w.set_value(k2);
-    });
-    table.modify_entry_key_word_3(index, |w| {
-        w.set_value(k3);
-    });
+    table.store_entry_key_word_0(index, entry_key_word_0::Whole { value: k0 });
+    table.store_entry_key_word_1(index, entry_key_word_1::Whole { value: k1 });
+    table.store_entry_key_word_2(index, entry_key_word_2::Whole { value: k2 });
+    table.store_entry_key_word_3(index, entry_key_word_3::Whole { value: k3 });
 }
 
-/// Zero all ten words of one key entry, in the vendor's order
-/// (`libpp.a[hal_crypto.o]::hal_crypto_clr_key_entry`).
+/// Zero all ten words of one key entry, in the vendor's order, none of them read.
+///
+/// SOURCE: `BLOB_KEY_ENTRY_WHOLE_STORES_20261224`.
 fn clear_key_entry_words<P: Placement>(table: &mut KeyTable<P>, index: Index<KEY_ENTRY_COUNT>) {
-    table.modify_entry_peer_low(index, |w| {
-        w.set_peer_low(0);
-    });
+    table.store_entry_peer_low(index, entry_peer_low::Whole { peer_low: 0 });
     store_peer_control(
         table,
         index,
@@ -303,18 +304,10 @@ fn clear_key_entry_words<P: Placement>(table: &mut KeyTable<P>, index: Index<KEY
         },
     );
     store_key_words(table, index, [0; 4]);
-    table.modify_entry_key_word_4(index, |w| {
-        w.set_value(0);
-    });
-    table.modify_entry_key_word_5(index, |w| {
-        w.set_value(0);
-    });
-    table.modify_entry_key_word_6(index, |w| {
-        w.set_value(0);
-    });
-    table.modify_entry_key_word_7(index, |w| {
-        w.set_value(0);
-    });
+    table.store_entry_key_word_4(index, entry_key_word_4::Whole { value: 0 });
+    table.store_entry_key_word_5(index, entry_key_word_5::Whole { value: 0 });
+    table.store_entry_key_word_6(index, entry_key_word_6::Whole { value: 0 });
+    table.store_entry_key_word_7(index, entry_key_word_7::Whole { value: 0 });
 }
 
 // Complete ordinary CCMP enable leaf. Each key installation passes the
@@ -455,12 +448,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let (peer, direction, logical_key_index) = match identity {
             MacCcmpKeyIdentity::Pairwise { peer } => (
                 peer,
-                U32::from(
-                    oer_ip_espressif_wifi_mac_block::registers::entry_peer_control::Direction::Pairwise,
-                ),
-                U32::from(
-                    oer_ip_espressif_wifi_mac_block::registers::entry_peer_control::LogicalKeyIndex::Pairwise,
-                ),
+                U32::from(entry_peer_control::Direction::Pairwise),
+                U32::from(entry_peer_control::LogicalKeyIndex::Pairwise),
             ),
             MacCcmpKeyIdentity::Group { key_id } => {
                 // The field's own bound: a wider identifier is refused.
@@ -469,9 +458,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 };
                 (
                     [u8::MAX; 6],
-                    U32::from(
-                        oer_ip_espressif_wifi_mac_block::registers::entry_peer_control::Direction::Group,
-                    ),
+                    U32::from(entry_peer_control::Direction::Group),
                     key_id,
                 )
             }
@@ -491,19 +478,22 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let table = &mut self.mac.key_table;
         clear_key_entry_words(table, entry);
         let [a, b, c, d, e, f] = peer;
-        table.modify_entry_peer_low(entry, |w| {
-            w.set_peer_low(u32::from_le_bytes([a, b, c, d]));
-        });
+        table.store_entry_peer_low(
+            entry,
+            entry_peer_low::Whole {
+                peer_low: u32::from_le_bytes([a, b, c, d]),
+            },
+        );
         store_peer_control(
             table,
             entry,
             PeerControl {
                 peer_high: u16::from_le_bytes([e, f]),
-                algorithm: oer_ip_espressif_wifi_mac_block::registers::entry_peer_control::Algorithm::Ccmp.into(),
+                algorithm: entry_peer_control::Algorithm::Ccmp.into(),
                 direction,
                 interface: interface.interface(),
                 logical_index_not_three: logical_key_index
-                    != U32::from(oer_ip_espressif_wifi_mac_block::registers::entry_peer_control::LogicalKeyIndex::WithoutFlag),
+                    != U32::from(entry_peer_control::LogicalKeyIndex::WithoutFlag),
                 logical_key_index,
             },
         );

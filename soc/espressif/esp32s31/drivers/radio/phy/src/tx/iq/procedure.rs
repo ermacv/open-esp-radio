@@ -48,7 +48,8 @@ const LINEAR_POWER_PASSES: u8 = 2;
 
 /// The hold after each polarity's configuration. SOURCE: libphy
 /// `phy_txiq_get_mis_pwr`, `ets_delay_us(2)` after each.
-const POLARITY_SETTLE_MICROS: u64 = 2;
+const POLARITY_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
+    crate::wait::SETTLE_TWO_MICROS;
 
 /// The loopback's seven gain forces (`phy_set_loopback_gain`).
 const LOOPBACK_GAIN_FORCES: u8 = 7;
@@ -93,32 +94,30 @@ const INTERNAL_DCODE_1: RoutedField =
 /// conversions each.
 #[cfg(test)]
 pub(crate) const TX_IQ_LINEAR_POWER_BOUND: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        LINEAR_POWER_PASSES as u64 * 2 * crate::tx::sar::TONE_CONVERSION_BOUND.as_micros(),
-    );
+    crate::wait::bound::total([(
+        LINEAR_POWER_PASSES as u64 * 2,
+        crate::tx::sar::TONE_CONVERSION_BOUND,
+    )]);
 
 /// The longest [`tx_iq_mis_power`] spins: each polarity's hold and linear
 /// power.
 #[cfg(test)]
 pub(crate) const TX_IQ_MIS_POWER_BOUND: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        2 * (POLARITY_SETTLE_MICROS + TX_IQ_LINEAR_POWER_BOUND.as_micros()),
-    );
+    crate::wait::bound::total([(2, POLARITY_SETTLE.limit()), (2, TX_IQ_LINEAR_POWER_BOUND)]);
 
 /// The longest [`tx_iq_cover`] spins: its iterations, two mismatch powers
 /// each; the coefficients' writes are writes.
 #[cfg(test)]
 pub(crate) const TX_IQ_COVER_BOUND: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        TXIQ_COVER_ITERATIONS as u64 * 2 * TX_IQ_MIS_POWER_BOUND.as_micros(),
-    );
+    crate::wait::bound::total([(TXIQ_COVER_ITERATIONS as u64 * 2, TX_IQ_MIS_POWER_BOUND)]);
 
 /// The longest [`tx_iq_loopback`] waits: its field write's waits.
 #[cfg(test)]
 pub(crate) const TX_IQ_LOOPBACK_BOUND: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        crate::analog::i2c::FIELD_WRITE_WAITS * crate::wait::poll::OBSERVATION_MICROS,
-    );
+    crate::wait::bound::total([(
+        crate::analog::i2c::FIELD_WRITE_WAITS,
+        crate::wait::poll::OBSERVATION.limit(),
+    )]);
 
 /// The longest [`tx_iq_calibration`] spins, its Loopback form's ends
 /// beside its Initial form's: the longer entry (the Initial's with its DCO
@@ -126,29 +125,37 @@ pub(crate) const TX_IQ_LOOPBACK_BOUND: oer_portable_time_values::Duration =
 /// attenuation's search and the cover.
 #[cfg(test)]
 pub(crate) const TX_IQ_CALIBRATION_BOUND: oer_portable_time_values::Duration = {
-    let enter = crate::tx::calibration::ENTER_TX_CALIBRATION_BOUND.as_micros()
-        + crate::tx::calibration::FORCE_DCO_BOUND.as_micros();
-    let gain = LOOPBACK_GAIN_FORCES as u64 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros();
-    let entry = if enter > gain { enter } else { gain };
-    oer_portable_time_values::Duration::from_micros(
-        entry
-            + crate::tx::calibration::EXIT_TX_CALIBRATION_BOUND.as_micros()
-            + 2 * TX_IQ_LOOPBACK_BOUND.as_micros()
-            + crate::tx::calibration::POWER_ATTENUATION_BOUND.as_micros()
-            + TX_IQ_COVER_BOUND.as_micros(),
-    )
+    use crate::{tx::calibration, wait::bound::total};
+    let entry = total([
+        (1, calibration::ENTER_TX_CALIBRATION_BOUND),
+        (1, calibration::FORCE_DCO_BOUND),
+    ])
+    .greater(total([(
+        LOOPBACK_GAIN_FORCES as u64,
+        crate::analog::pbus::FORCE_TEST_BOUND,
+    )]));
+    total([
+        (1, entry),
+        (1, calibration::EXIT_TX_CALIBRATION_BOUND),
+        (2, TX_IQ_LOOPBACK_BOUND),
+        (1, calibration::POWER_ATTENUATION_BOUND),
+        (1, TX_IQ_COVER_BOUND),
+    ])
 };
 
 /// The longest [`tx_iq_init`] spins: the frequency, three byte writes and
 /// three field reads, both phases and the temperature between them.
 #[cfg(test)]
 pub(crate) const TX_IQ_INIT_BOUND: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        crate::analog::rfpll::SET_FREQUENCY_BOUND.as_micros()
-            + 6 * crate::analog::i2c::COMMAND_WAITS * crate::wait::poll::OBSERVATION_MICROS
-            + 2 * TX_IQ_CALIBRATION_BOUND.as_micros()
-            + crate::analog::temperature::TEMPERATURE_BOUND.as_micros(),
-    );
+    crate::wait::bound::total([
+        (1, crate::analog::rfpll::SET_FREQUENCY_BOUND),
+        (
+            6 * crate::analog::i2c::COMMAND_WAITS,
+            crate::wait::poll::OBSERVATION.limit(),
+        ),
+        (2, TX_IQ_CALIBRATION_BOUND),
+        (1, crate::analog::temperature::TEMPERATURE_BOUND),
+    ]);
 
 /// `phy_txtone_linear_pwr`, whole: two passes of two tone conversions
 /// each, their signal against the reference as a ratio `<< 10`, summed
@@ -215,7 +222,7 @@ pub(crate) fn tx_iq_mis_power<K: SettleCounter + WaitTally + ?Sized>(
         request.attenuation,
         request.selector.word(),
     );
-    crate::wait::short_settle(counter, crate::wait::SETTLE_TWO_MICROS);
+    crate::wait::short_settle(counter, POLARITY_SETTLE);
     let first = tx_iq_linear_power::<K>(
         counter,
         registers,
@@ -226,7 +233,7 @@ pub(crate) fn tx_iq_mis_power<K: SettleCounter + WaitTally + ?Sized>(
     )?;
     // Then bits 27:24 alone for the second, and its sample.
     registers.configure_txiq_mismatch_power_second(request.polarity);
-    crate::wait::short_settle(counter, crate::wait::SETTLE_TWO_MICROS);
+    crate::wait::short_settle(counter, POLARITY_SETTLE);
     let second = tx_iq_linear_power::<K>(
         counter,
         registers,
@@ -859,11 +866,6 @@ pub(crate) fn tx_iq_init<
     };
     Ok(super::TxIqWritten::written(place))
 }
-
-// A settle the procedures spin lies within the spun limit.
-const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < POLARITY_SETTLE_MICROS {
-    panic!("the spun limit holds the polarity's two-microsecond settle");
-};
 
 #[cfg(test)]
 mod tests {
