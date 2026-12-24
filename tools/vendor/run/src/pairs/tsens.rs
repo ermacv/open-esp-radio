@@ -76,6 +76,8 @@ pub const PAIR: Pair<Case> = Pair {
     arguments: |_| Vec::new(),
     structures: None,
     pointers: &[],
+    data: &[],
+    stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
     fill: 0,

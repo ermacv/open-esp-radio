@@ -389,11 +389,6 @@ impl MacLegacyTxProgram {
     pub const fn new(parameters: MacLegacyTxParameters) -> Self {
         Self { parameters }
     }
-
-    /// Control frame retained with this program.
-    pub const fn control(self) -> MacTxControlFrame {
-        self.parameters.control
-    }
 }
 
 /// Reviewed MCS selector for one non-HE HT PPDU.
@@ -531,11 +526,6 @@ impl MacHtTxProgram {
     pub const fn new(parameters: MacHtTxParameters) -> Self {
         Self { parameters }
     }
-
-    /// Control frame retained with this program.
-    pub const fn control(self) -> MacTxControlFrame {
-        self.parameters.control
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -653,11 +643,6 @@ impl MacHeTxProgram {
     /// The HE program of `parameters`, whose every value is its field's.
     pub const fn new(parameters: MacHeTxParameters) -> Self {
         Self { parameters }
-    }
-
-    /// Control frame retained with this program.
-    pub const fn control(self) -> MacTxControlFrame {
-        self.parameters.control
     }
 }
 
@@ -1041,33 +1026,6 @@ impl<P: Placement> Mac<P> {
         });
     }
 
-    /// Program one ordinary queue up to, but excluding, its ENABLE|VALID edge.
-    ///
-    /// Keeping the final edge separate lets the MAC publish its software
-    /// ownership state before hardware can complete the queue.
-    fn write_legacy_mac_tx<M: DmaWindow>(
-        &mut self,
-        queue: MacTxQueueIndex,
-        head: DmaRef<WifiTxDmaDescriptor<M>>,
-        program: MacLegacyTxProgram,
-    ) where
-        P: Reaches<M>,
-    {
-        let parameters = program.parameters;
-
-        self.write_mac_tx_timeout(queue, parameters.queue.timeout.field());
-
-        self.program_legacy_mac_tx_ppdu(queue, head, program);
-
-        queue::configure_edca(
-            &mut self.tx_queue_control,
-            queue,
-            parameters.queue.aifsn.field(),
-            parameters.queue.backoff.field(),
-            parameters.queue.interface,
-        );
-    }
-
     /// The prepared CONTROL%s image of `mac_tx_set_plcp0`, stored whole and not read before:
     /// the descriptor head's low address bits, the vendor's constant two
     /// and set bit 22, and the PLCP format; ENABLE, VALID and the other
@@ -1211,10 +1169,6 @@ impl<P: Placement> Mac<P> {
 
     /// Publish the complete legacy responsibility of vendor
     /// `libpp[hal_mac_tx.o]::hal_mac_tx_set_ppdu` for one already-idle ordinary queue.
-    ///
-    /// Queue readiness, timeout, EDCA and the final ENABLE|VALID ownership
-    /// edge belong to the surrounding production transaction, as for
-    /// [`Self::program_ht_mac_tx_ppdu`].
     fn program_legacy_mac_tx_ppdu<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,
@@ -1261,43 +1215,11 @@ impl<P: Placement> Mac<P> {
         self.publish_packet_pti(queue, parameters.queue);
     }
 
-    /// Program one non-aggregate HT queue up to its final ENABLE|VALID edge.
-    ///
-    /// This is deliberately separate from the legacy routine: an HT PPDU has
-    /// two additional vector words and three descriptor-count RMW edges which
-    /// must not be silently omitted by a shared "mostly legacy" formatter.
-    fn write_ht_mac_tx<M: DmaWindow>(
-        &mut self,
-        queue: MacTxQueueIndex,
-        head: DmaRef<WifiTxDmaDescriptor<M>>,
-        program: MacHtTxProgram,
-    ) where
-        P: Reaches<M>,
-    {
-        let parameters = program.parameters;
-
-        // SOURCE(esp32s31): complete hal_mac_tx_config_timeout, followed by the
-        // libpp[hal_mac_tx.o]::hal_mac_tx_set_ppdu non-HE HT branch.
-        self.write_mac_tx_timeout(queue, parameters.queue.timeout.field());
-
-        self.program_ht_mac_tx_ppdu(queue, head, program);
-
-        queue::configure_edca(
-            &mut self.tx_queue_control,
-            queue,
-            parameters.queue.aifsn.field(),
-            parameters.queue.backoff.field(),
-            parameters.queue.interface,
-        );
-    }
-
     /// Publish the complete non-HE HT responsibility of vendor
     /// `libpp[hal_mac_tx.o]::hal_mac_tx_set_ppdu` for one already-idle ordinary queue.
     ///
-    /// Queue readiness, timeout, EDCA and the final ENABLE|VALID ownership
-    /// edge belong to the surrounding production transaction. Keeping this
-    /// slice explicit lets the compiled production implementation be compared
-    /// to the same vendor responsibility without a shadow register model.
+    /// An HT PPDU has two vector words more than a non-HT one and three edges of
+    /// the descriptor counts.
     fn program_ht_mac_tx_ppdu<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,
@@ -1406,38 +1328,10 @@ impl<P: Placement> Mac<P> {
         self.publish_packet_pti(queue, parameters.queue);
     }
 
-    /// Program one HE SU A-MPDU up to its final ENABLE|VALID edge.
-    ///
-    /// This is separate from HT because HE publishes two different vector
-    /// words and deliberately does not write the non-HE DATA_LENGTH word.
-    fn write_he_mac_tx<M: DmaWindow>(
-        &mut self,
-        queue: MacTxQueueIndex,
-        head: DmaRef<WifiTxDmaDescriptor<M>>,
-        program: MacHeTxProgram,
-    ) where
-        P: Reaches<M>,
-    {
-        let parameters = program.parameters;
-
-        self.write_mac_tx_timeout(queue, parameters.queue.timeout.field());
-        self.program_he_mac_tx_ppdu(queue, head, program);
-
-        queue::configure_edca(
-            &mut self.tx_queue_control,
-            queue,
-            parameters.queue.aifsn.field(),
-            parameters.queue.backoff.field(),
-            parameters.queue.interface,
-        );
-    }
-
     /// Publish the complete HE SU responsibility of vendor
     /// `libpp[hal_mac_tx.o]::hal_mac_tx_set_ppdu` for one already-idle ordinary queue.
     ///
-    /// Queue readiness, timeout, EDCA and the final ENABLE|VALID ownership
-    /// edge belong to the surrounding production transaction, as for
-    /// [`Self::program_ht_mac_tx_ppdu`].
+    /// HE has vector words of its own and leaves the non-HE DATA_LENGTH alone.
     fn program_he_mac_tx_ppdu<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,
@@ -1736,6 +1630,32 @@ impl<P: Placement> Mac<P> {
         }
     }
 
+    /// The PPDU's words of an idle `queue`: the chain's head and format, the
+    /// vector, the length, the powers and the priorities. The queue does not
+    /// start: its timeout, EDCA, protection and ENABLE|VALID are
+    /// [`Self::start_chain_mac_tx`]'s.
+    ///
+    /// SOURCE(esp32s31): `libpp[hal_mac_tx.o]::hal_mac_tx_set_ppdu`, but for three things. The BSS
+    /// color is the program's: the vendor reads it back from the word it was written to.
+    /// Nothing is armed for a Trigger, which the vendor does for an HE PPDU without software's
+    /// HE Control (`BLOB_LIBPP_MAC_TX_SET_TB`). An RTS is asked for by
+    /// [`Self::start_chain_mac_tx`], where the vendor asks here
+    /// (`BLOB_LIBPP_TX_PROTECTION_ARGUMENTS`).
+    pub fn program_ppdu<M: DmaWindow>(
+        &mut self,
+        queue: MacTxQueueIndex,
+        head: DmaRef<WifiTxDmaDescriptor<M>>,
+        program: MacTxProgram,
+    ) where
+        P: Reaches<M>,
+    {
+        match program {
+            MacTxProgram::Legacy(program) => self.program_legacy_mac_tx_ppdu(queue, head, program),
+            MacTxProgram::Ht(program) => self.program_ht_mac_tx_ppdu(queue, head, program),
+            MacTxProgram::He(program) => self.program_he_mac_tx_ppdu(queue, head, program),
+        }
+    }
+
     /// Program `queue` for the chain at `head` and start it: the timeout,
     /// the PPDU's vector words, EDCA and protection, then ENABLE|VALID, each
     /// side fenced. Nothing is read: the caller's own state is the proof the
@@ -1754,21 +1674,21 @@ impl<P: Placement> Mac<P> {
     ) where
         P: Reaches<M>,
     {
-        let protection = match program {
-            MacTxProgram::Legacy(program) => {
-                self.write_legacy_mac_tx(queue, head, program);
-                program.control().protection
-            }
-            MacTxProgram::Ht(program) => {
-                self.write_ht_mac_tx(queue, head, program);
-                program.control().protection
-            }
-            MacTxProgram::He(program) => {
-                self.write_he_mac_tx(queue, head, program);
-                program.control().protection
-            }
-        };
-        queue::configure_protection(&mut self.tx_queue_control, queue, protection);
+        let settings = program.queue();
+        self.write_mac_tx_timeout(queue, settings.timeout.field());
+        self.program_ppdu(queue, head, program);
+        queue::configure_edca(
+            &mut self.tx_queue_control,
+            queue,
+            settings.aifsn.field(),
+            settings.backoff.field(),
+            settings.interface,
+        );
+        queue::configure_protection(
+            &mut self.tx_queue_control,
+            queue,
+            program.control().protection,
+        );
         self.tx_queue_control.order(Fence::All);
         queue::publish_queue::<M, P>(&mut self.tx_queue_control, queue);
         self.tx_queue_control.order(Fence::All);
@@ -1808,6 +1728,26 @@ pub enum MacTxProgram {
     Legacy(MacLegacyTxProgram),
     Ht(MacHtTxProgram),
     He(MacHeTxProgram),
+}
+
+impl MacTxProgram {
+    /// The control frame's part.
+    const fn control(&self) -> &MacTxControlFrame {
+        match self {
+            Self::Legacy(program) => &program.parameters.control,
+            Self::Ht(program) => &program.parameters.control,
+            Self::He(program) => &program.parameters.control,
+        }
+    }
+
+    /// The queue's part.
+    const fn queue(&self) -> &MacTxQueueSettings {
+        match self {
+            Self::Legacy(program) => &program.parameters.queue,
+            Self::Ht(program) => &program.parameters.queue,
+            Self::He(program) => &program.parameters.queue,
+        }
+    }
 }
 
 /// A queue whose ENABLE or VALID still read set after its disable: what the
