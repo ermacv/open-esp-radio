@@ -1,16 +1,16 @@
 //! The direct `mac_txrx_init` transactions.
 
-use oer_portable_values_bounded::Index;
-use oer_portable_values_bounded::bits::U32;
+use oer_portable_machine_mmio::Placement;
+use oer_portable_values_bounded::{Index, bits::U32};
 
-use super::{MacPlacement, WifiRadioRegisters, WifiRxDmaRegisters, element};
+use super::Mac;
+use crate::registers::{ack_cck_rate_table, ack_rate_table, cts_cck_rate_table, cts_rate_table};
 
-/// Vendor MAC-delay jitter in the hardware's complete representable range.
-/// This value survives the driver/HAL boundary without erasing its proof.
+/// The jitter the vendor adds to two receive delays: one of eleven slots.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacDelaySlot(Index<11>);
+pub struct DelaySlot(Index<11>);
 
-impl MacDelaySlot {
+impl DelaySlot {
     /// The vendor's `_random() % 11`.
     pub const fn from_random(random: u32) -> Self {
         // Every residue is one of the eleven slots.
@@ -35,14 +35,14 @@ impl MacDelaySlot {
     }
 }
 
-impl<M: MacPlacement> WifiRadioRegisters<M> {
+impl<P: Placement> Mac<P> {
     /// Apply all eighteen direct RMW edges before the first HE callback.
     ///
     /// SOURCE: complete pinned `libpp.a[hal_mac.o]::mac_txrx_init`,
     /// offsets `0x08..0xd0`. Callback effects and the direct suffix remain
     /// outside this deliberately bounded operation.
-    pub fn initialize_mac_txrx_prefix(&mut self) {
-        let init = &mut self.mac.txrx_prefix;
+    pub fn init_txrx_prefix(&mut self) {
+        let init = &mut self.txrx_prefix;
 
         init.modify_txrx_prefix_feature_edges(|w| {
             w.set_bit_31_opaque()
@@ -60,8 +60,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.clear_bit_3_opaque();
         });
 
-        for queue in 0..4 {
-            init.modify_rx_control_frame_dump(element(queue), |w| {
+        for queue in Index::every() {
+            init.modify_rx_control_frame_dump(queue, |w| {
                 w.set_bits_16_22_opaque(U32::constant::<0>())
                     .clear_control_wrapper_enable()
                     .clear_block_ack_request_enable()
@@ -74,16 +74,16 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                     .clear_cf_end_ack_enable();
             });
         }
-        init.modify_rx_control_frame_dump(element(0), |w| {
+        init.modify_rx_control_frame_dump(Index::constant::<0>(), |w| {
             w.set_block_ack_request_enable();
         });
-        init.modify_rx_control_frame_dump(element(1), |w| {
+        init.modify_rx_control_frame_dump(Index::constant::<1>(), |w| {
             w.set_block_ack_request_enable();
         });
-        init.modify_rx_control_frame_dump(element(0), |w| {
+        init.modify_rx_control_frame_dump(Index::constant::<0>(), |w| {
             w.set_ps_poll_enable();
         });
-        init.modify_rx_control_frame_dump(element(1), |w| {
+        init.modify_rx_control_frame_dump(Index::constant::<1>(), |w| {
             w.set_ps_poll_enable();
         });
 
@@ -114,10 +114,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// `hal_he_set_bbrxhung_time(0)`. `delay_slot` is `_random() % 11`.
     ///
     /// The typed slot proves the complete vendor range `0..=10`.
-    pub fn initialize_mac_txrx_callbacks(&mut self, delay_slot: MacDelaySlot) {
+    pub fn init_txrx_callbacks(&mut self, delay_slot: DelaySlot) {
         let delay_slot = delay_slot.0;
 
-        let callbacks = &mut self.mac.txrx_callbacks;
+        let callbacks = &mut self.txrx_callbacks;
         callbacks.modify_delay_primary(|w| {
             w.set_rx_cck_delay(U32::constant::<0x3b9>());
         });
@@ -135,85 +135,63 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         });
 
         callbacks.modify_ack_rate_table(|w| {
-            w.set_bpsk_rate(
-                oer_ip_espressif_wifi_mac_block::registers::ack_rate_table::BpskRate::Ofdm6m.into(),
-            )
-            .set_qpsk_rate(
-                oer_ip_espressif_wifi_mac_block::registers::ack_rate_table::QpskRate::Ofdm12m
-                    .into(),
-            )
-            .set_qam16_rate(
-                oer_ip_espressif_wifi_mac_block::registers::ack_rate_table::Qam16Rate::Ofdm24m
-                    .into(),
-            )
-            .set_bits_24_31_opaque(0);
+            w.set_bpsk_rate(ack_rate_table::BpskRate::Ofdm6m.into())
+                .set_qpsk_rate(ack_rate_table::QpskRate::Ofdm12m.into())
+                .set_qam16_rate(ack_rate_table::Qam16Rate::Ofdm24m.into())
+                .set_bits_24_31_opaque(0);
         });
         callbacks.modify_cts_rate_table(|w| {
-            w.set_bpsk_rate(
-                oer_ip_espressif_wifi_mac_block::registers::cts_rate_table::BpskRate::Ofdm6m.into(),
-            )
-            .set_qpsk_rate(
-                oer_ip_espressif_wifi_mac_block::registers::cts_rate_table::QpskRate::Ofdm12m
-                    .into(),
-            )
-            .set_qam16_rate(
-                oer_ip_espressif_wifi_mac_block::registers::cts_rate_table::Qam16Rate::Ofdm24m
-                    .into(),
-            )
-            .set_bits_24_31_opaque(0);
+            w.set_bpsk_rate(cts_rate_table::BpskRate::Ofdm6m.into())
+                .set_qpsk_rate(cts_rate_table::QpskRate::Ofdm12m.into())
+                .set_qam16_rate(cts_rate_table::Qam16Rate::Ofdm24m.into())
+                .set_bits_24_31_opaque(0);
         });
         callbacks.modify_ack_cck_rate_table(|w| {
-            w.set_rate_1m(
-                oer_ip_espressif_wifi_mac_block::registers::ack_cck_rate_table::Rate1m::Dsss1m.into(),
-            )
-            .set_rate_2m(
-                oer_ip_espressif_wifi_mac_block::registers::ack_cck_rate_table::Rate2m::Dsss2m.into(),
-            )
-            .set_rate_2m_short_preamble(
-                oer_ip_espressif_wifi_mac_block::registers::ack_cck_rate_table::Rate2mShortPreamble::Dsss2mShort.into(),
-            )
-            .set_bits_24_27_opaque(U32::constant::<0>())
-            .clear_bit_30_opaque();
+            w.set_rate_1m(ack_cck_rate_table::Rate1m::Dsss1m.into())
+                .set_rate_2m(ack_cck_rate_table::Rate2m::Dsss2m.into())
+                .set_rate_2m_short_preamble(
+                    ack_cck_rate_table::Rate2mShortPreamble::Dsss2mShort.into(),
+                )
+                .set_bits_24_27_opaque(U32::constant::<0>())
+                .clear_bit_30_opaque();
         });
         callbacks.modify_cts_cck_rate_table(|w| {
-            w.set_rate_1m(
-                oer_ip_espressif_wifi_mac_block::registers::cts_cck_rate_table::Rate1m::Dsss1m.into(),
-            )
-            .set_rate_2m(
-                oer_ip_espressif_wifi_mac_block::registers::cts_cck_rate_table::Rate2m::Dsss2m.into(),
-            )
-            .set_rate_2m_short_preamble(
-                oer_ip_espressif_wifi_mac_block::registers::cts_cck_rate_table::Rate2mShortPreamble::Dsss2mShort.into(),
-            );
+            w.set_rate_1m(cts_cck_rate_table::Rate1m::Dsss1m.into())
+                .set_rate_2m(cts_cck_rate_table::Rate2m::Dsss2m.into())
+                .set_rate_2m_short_preamble(
+                    cts_cck_rate_table::Rate2mShortPreamble::Dsss2mShort.into(),
+                );
         });
-        self.set_mac_bb_rx_hang_time();
+        self.set_bb_rx_hang_time();
     }
 
     /// `hal_he_set_bbrxhung_time(0)`: the baseband's receive hang time.
     ///
     /// SOURCE: complete pinned `libpp.a[hal_mac_ctl.o]::hal_he_set_bbrxhung_time`.
-    pub(crate) fn set_mac_bb_rx_hang_time(&mut self) {
-        self.mac.txrx_callbacks.modify_bb_rx_hang_control(|w| {
+    pub fn set_bb_rx_hang_time(&mut self) {
+        self.txrx_callbacks.modify_bb_rx_hang_control(|w| {
             w.set_hang_time(U32::constant::<0x00f>());
         });
     }
 
-    /// Apply all nine direct RMW edges after the three HE callbacks.
+    /// Apply the eight direct RMW edges after the three HE callbacks. The
+    /// vendor's ninth clears the receive walker's enable: its owner's, which the
+    /// preparation calls next.
     ///
     /// SOURCE: complete pinned `libpp.a[hal_mac.o]::mac_txrx_init`,
     /// offsets `0xee..0x16e`. The vendor's write of the shared radio
-    /// initialization word's low twelve bits is the radio system's MAC
-    /// reset's (`RadioDomain::reset_wifi_mac_block`): the Bluetooth baseband
+    /// initialization word's low twelve bits is the chip's, at the
+    /// block's reset: the Bluetooth baseband
     /// writes that word too, and one context writes it.
-    pub fn initialize_mac_txrx_suffix(&mut self, rx_dma: &mut WifiRxDmaRegisters<M>) {
-        let callbacks = &mut self.mac.txrx_callbacks;
+    pub fn init_txrx_suffix(&mut self) {
+        let callbacks = &mut self.txrx_callbacks;
         callbacks.modify_bb_rx_hang_control(|w| {
             w.set_bit_31_opaque();
         });
         callbacks.modify_bb_rx_hang_control(|w| {
             w.set_bit_30_opaque();
         });
-        let init = &mut self.mac.txrx_suffix;
+        let init = &mut self.txrx_suffix;
         init.modify_default_image_a(|w| {
             w.set_bits_0_11_opaque(U32::constant::<0x0f0>());
         });
@@ -229,7 +207,6 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         init.modify_aux_enable(|w| {
             w.set_bit_1_opaque();
         });
-        rx_dma.clear_mac_rx_walker_enable();
     }
 }
 

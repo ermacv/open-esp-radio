@@ -1,13 +1,13 @@
-//! Register-local cold MAC preparation and runtime start.
+//! The hold of the MAC through its configuration, and its core's opening.
 
-use oer_ip_espressif_wifi_mac_block::registers::core_enable_control::Bits4_7Opaque;
-use oer_portable_machine_mmio::Fence;
+use oer_portable_machine_mmio::{Fence, Placement};
 
-use super::{MacPlacement, WifiRadioRegisters};
+use super::Mac;
+use crate::registers::core_enable_control::Bits4_7Opaque;
 
-impl<M: MacPlacement> WifiRadioRegisters<M> {
+impl<P: Placement> Mac<P> {
     /// Hold the MAC through its configuration: its core's four gates closed,
-    /// then its stop asked for. The opening ([`Self::prepare_mac_runtime`])
+    /// then its stop asked for. The opening ([`Self::open_core`])
     /// ends the first, the MAC's release the second, once the walker has its
     /// ring.
     ///
@@ -21,22 +21,22 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// SOURCE: BLOB_LIBPP_HAL_DISABLE_MAC for what closes the gates: the one
     /// function of the vendor's that does, and no function of its libraries
     /// calls it. BLOB_LIBPP_HAL_INIT_PREFIX for its start.
-    pub fn hold_mac_runtime(&mut self) {
-        self.mac.core_enable.modify_core_enable_control(|w| {
+    pub fn hold(&mut self) {
+        self.core_enable.modify_core_enable_control(|w| {
             w.set_bits_4_7_opaque(Bits4_7Opaque::Disabled);
         });
-        self.mac.core_enable.order(Fence::All);
-        self.request_mac_channel_stop_without_power_save();
+        self.core_enable.order(Fence::All);
+        self.request_stop_without_power_save();
     }
 
     /// Clock the prepared MAC core without releasing its runtime stop.
     /// SOURCE: BLOB_LIBPP_HAL_ENABLE_MAC. Runtime orders this edge before
     /// BASE while MAC RX remains held until the later live-walker resume.
-    pub fn prepare_mac_runtime(&mut self) {
-        self.mac.core_enable.modify_core_enable_control(|w| {
+    pub fn open_core(&mut self) {
+        self.core_enable.modify_core_enable_control(|w| {
             w.set_bits_4_7_opaque(Bits4_7Opaque::Enabled);
         });
-        self.mac.core_enable.order(Fence::All);
+        self.core_enable.order(Fence::All);
     }
 }
 

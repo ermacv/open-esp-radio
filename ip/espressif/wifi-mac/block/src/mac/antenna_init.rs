@@ -1,10 +1,11 @@
 //! The complete cold MAC antenna transaction.
 
-use oer_portable_values_bounded::bits::U32;
+use oer_portable_machine_mmio::Placement;
+use oer_portable_values_bounded::{Index, bits::U32};
 
-use super::{MacPlacement, WifiRadioRegisters, element};
+use super::Mac;
 
-impl<M: MacPlacement> WifiRadioRegisters<M> {
+impl<P: Placement> Mac<P> {
     /// Apply all 34 fresh-read RMW edges of `hal_attenna_init`.
     ///
     /// SOURCE: complete pinned `libpp.a[hal_mac_tx.o]`
@@ -13,54 +14,50 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// `0x201051ac` with a `0x7c` stride: the queue vectors' four
     /// `LENGTH_CONTROL` words, then the antenna part's four `BANK_CONTROL`
     /// words, each from its last element down.
-    pub fn initialize_mac_antenna(&mut self) {
+    pub fn init_antenna(&mut self) {
         // First complete reverse traversal: one fresh-read edge per word.
-        for bank in (0..4).rev() {
-            self.mac
-                .tx_queue_vector
-                .modify_length_control(element(bank), |w| {
-                    w.clear_txrx_queue_antenna_last()
-                        .clear_txrx_queue_antenna_value()
-                        .clear_txrx_queue_antenna_enable();
-                });
+        for bank in Index::<4>::every().into_iter().rev() {
+            self.tx_queue_vector.modify_length_control(bank, |w| {
+                w.clear_txrx_queue_antenna_last()
+                    .clear_txrx_queue_antenna_value()
+                    .clear_txrx_queue_antenna_enable();
+            });
         }
-        for bank in (0..4).rev() {
-            self.mac
-                .antenna_init
-                .modify_bank_control(element(bank), |w| {
-                    w.set_bits_0_1_opaque(U32::constant::<0>())
-                        .clear_bit_2_opaque();
-                });
+        for bank in Index::<4>::every().into_iter().rev() {
+            self.antenna_init.modify_bank_control(bank, |w| {
+                w.set_bits_0_1_opaque(U32::constant::<0>())
+                    .clear_bit_2_opaque();
+            });
         }
 
         // Second complete reverse traversal: the blob deliberately samples
         // each word again before every one of these three updates.
-        for bank in (0..4).rev() {
-            let vectors = &mut self.mac.tx_queue_vector;
-            vectors.modify_length_control(element(bank), |w| {
+        for bank in Index::<4>::every().into_iter().rev() {
+            let vectors = &mut self.tx_queue_vector;
+            vectors.modify_length_control(bank, |w| {
                 w.clear_tx_queue_antenna_last();
             });
-            vectors.modify_length_control(element(bank), |w| {
+            vectors.modify_length_control(bank, |w| {
                 w.set_tx_queue_antenna_enable();
             });
-            vectors.modify_length_control(element(bank), |w| {
+            vectors.modify_length_control(bank, |w| {
                 w.clear_tx_queue_antenna_value();
             });
         }
-        for bank in (0..4).rev() {
-            let init = &mut self.mac.antenna_init;
-            init.modify_bank_control(element(bank), |w| {
+        for bank in Index::<4>::every().into_iter().rev() {
+            let init = &mut self.antenna_init;
+            init.modify_bank_control(bank, |w| {
                 w.clear_bit_3_opaque();
             });
-            init.modify_bank_control(element(bank), |w| {
+            init.modify_bank_control(bank, |w| {
                 w.set_bit_5_opaque();
             });
-            init.modify_bank_control(element(bank), |w| {
+            init.modify_bank_control(bank, |w| {
                 w.clear_bit_4_opaque();
             });
         }
 
-        let init = &mut self.mac.antenna_init;
+        let init = &mut self.antenna_init;
         init.modify_common_control(|w| {
             w.set_bits_0_1_opaque(U32::constant::<0>())
                 .clear_bit_2_opaque();

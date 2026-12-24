@@ -571,25 +571,21 @@ pub(crate) const fn element<const N: usize>(position: usize) -> Index<N> {
 
 mod values;
 
-pub mod antenna_init;
 pub mod block_ack;
 pub mod channel;
 pub mod coex;
 pub mod cold_start;
 pub mod crypto;
-pub mod enable;
 pub mod hal_init_tail;
 pub mod he;
 pub mod interface_address;
 pub mod interrupt;
-pub mod last_rx_buffer;
 pub mod phy_rate;
 pub mod rx;
 pub mod sniffer;
 pub mod softap_tsf;
 pub mod tsf;
 pub mod tx;
-pub mod txrx_init;
 
 pub use block_ack::{InternalTxBlockAckSnapshot, RxBlockAckEntrySnapshot, TxBlockAckPayload};
 pub use coex::init::MacCoexPrioritySnapshot;
@@ -641,4 +637,3 @@ pub use tx::{
     },
     statistics::MacTxStatisticsSnapshot,
 };
-pub use txrx_init::MacDelaySlot;

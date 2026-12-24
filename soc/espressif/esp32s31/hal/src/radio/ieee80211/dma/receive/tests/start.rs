@@ -14,7 +14,7 @@ use core::task::{Context, Poll, Waker};
 use std::boxed::Box;
 use std::vec::Vec;
 
-use oer_ip_espressif_wifi_mac_block::registers::cold_handshake_control;
+use oer_ip_espressif_wifi_mac_block::{DelaySlot, registers::cold_handshake_control};
 use oer_portable_machine_model::{JournalLog, Read, Unmarked, compare_runs};
 use oer_portable_memory_dma::DmaRef;
 use oer_portable_memory_dma::arena::{Arena, ArenaPlace, Brand, Handle};
@@ -36,8 +36,8 @@ use crate::radio::ieee80211::init::{
 use crate::radio::ieee80211::registers::journal::{MacParts, with_mac_parts, words};
 use crate::radio::phy::registers::journal::RadioMemories;
 use crate::types::{
-    MacDelaySlot, MacInterface, MacPti, MacRtcCalibration, MacTxPowerEntry, MacTxPowerPair,
-    MacTxPowerTable, PhyLowRate,
+    MacInterface, MacPti, MacRtcCalibration, MacTxPowerEntry, MacTxPowerPair, MacTxPowerTable,
+    PhyLowRate,
 };
 
 type Answer = fn(&Read) -> u32;
@@ -158,32 +158,33 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
         mut walker,
         ..
     } = parts;
-    let mac = &mut access.registers;
+    let registers = &mut access.registers;
     walker.clear_mac_rx_walker_enable();
     walker.order_device_accesses();
-    mac.request_mac_cold_start();
-    assert!(mac.sample_mac_cold_start_ready());
-    mac.hold_mac_runtime();
-    mac.initialize_mac_txrx_prefix();
-    mac.initialize_mac_txrx_callbacks(MacDelaySlot::from_random(3));
-    mac.initialize_mac_txrx_suffix(&mut walker);
-    mac.initialize_cold_receive_policy();
-    mac.initialize_mac_he_prefix();
-    mac.initialize_mac_tx_power(&MacTxPowerTable::new(core::array::from_fn(pair)));
-    mac.initialize_mac_he_suffix();
-    mac.initialize_mac_last_rx_buffer();
-    mac.configure_phy_low_rate(PhyLowRate::Disabled);
-    mac.set_mac_bb_rx_hang_time();
-    mac.initialize_mac_crypto_bypass();
-    mac.initialize_mac_antenna();
-    mac.initialize_mac_hal_tail(&mut walker, MacRtcCalibration::from_osi_value(0x1_2345));
+    registers.request_mac_cold_start();
+    assert!(registers.sample_mac_cold_start_ready());
+    registers.mac.hold();
+    registers.mac.init_txrx_prefix();
+    registers.mac.init_txrx_callbacks(DelaySlot::from_random(3));
+    registers.mac.init_txrx_suffix();
+    walker.clear_mac_rx_walker_enable();
+    registers.initialize_cold_receive_policy();
+    registers.initialize_mac_he_prefix();
+    registers.initialize_mac_tx_power(&MacTxPowerTable::new(core::array::from_fn(pair)));
+    registers.initialize_mac_he_suffix();
+    registers.mac.init_last_rx_buffer();
+    registers.configure_phy_low_rate(PhyLowRate::Disabled);
+    registers.mac.set_bb_rx_hang_time();
+    registers.initialize_mac_crypto_bypass();
+    registers.mac.init_antenna();
+    registers.initialize_mac_hal_tail(&mut walker, MacRtcCalibration::from_osi_value(0x1_2345));
     let [one, two, three, four] = [
         MacPti::from_bits(U32::constant::<1>()),
         MacPti::from_bits(U32::constant::<2>()),
         MacPti::from_bits(U32::constant::<3>()),
         MacPti::from_bits(U32::constant::<4>()),
     ];
-    mac.initialize_mac_coex(
+    registers.initialize_mac_coex(
         two,
         four,
         [one, two, two, two, one, one, one],
@@ -191,10 +192,10 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
         3,
         three,
     );
-    mac.program_receive_interface_address(MacInterface::Station, STATION);
-    mac.program_receive_interface_address(MacInterface::AccessPoint, ACCESS_POINT);
+    registers.program_receive_interface_address(MacInterface::Station, STATION);
+    registers.program_receive_interface_address(MacInterface::AccessPoint, ACCESS_POINT);
     // The core's opening.
-    mac.prepare_mac_runtime();
+    registers.mac.open_core();
     // The ring's cold publication: BASE is its first descriptor, written once
     // the descriptors are in memory.
     walker.initialize_mac_rx_buffer_prefix();
@@ -206,8 +207,8 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     walker.order_device_accesses();
     walker.publish_mac_rx_walker_enable();
     walker.order_device_accesses();
-    mac.resume_mac_channel_without_power_save();
-    mac.select_wifi_no_power_save_regdma_link();
+    registers.mac.release_stop_without_power_save();
+    registers.select_wifi_no_power_save_regdma_link();
 }
 
 brand!(over_zeros);

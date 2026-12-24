@@ -1,4 +1,5 @@
-//! The MAC's stop request, its activity and its release.
+//! The MAC's activity, its queues' block for power save, and the words its stop
+//! leaves.
 
 use crate::types::MacPowerSaveTxBlock as PowerSaveTxBlock;
 use oer_portable_machine_mmio::Fence;
@@ -52,26 +53,6 @@ impl MacActivity {
 }
 
 impl<M: MacPlacement> WifiRadioRegisters<M> {
-    /// Ask the MAC to stop, the complete `WIFI_PS_NONE` request: for a quiet
-    /// around a channel's tune, and for the stop before the block's reset.
-    ///
-    /// SOURCE: `BLOB_LIBPP_MAC_CHANNEL_SWITCH`, specifically complete
-    /// `libpp[hal_mac.o]::hal_mac_deinit`, and the exact transcription retained in
-    /// `PROMOTED_CHANNEL_SWITCH`. With the all-ones no-power-save retention
-    /// mask the vendor leaf sets bit 12 and bits 23:16 in one RMW.
-    pub fn request_mac_channel_stop_without_power_save(&mut self) {
-        self.mac.control.modify_control(|w| {
-            w.set_no_retention_stop_request()
-                .set_tx_block_stop_request_low()
-                .set_power_save_tx_block(PowerSaveTxBlock::Blocked)
-                .set_tx_block_stop_request_high(
-                    oer_ip_espressif_wifi_mac_block::registers::control::TxBlockStopRequestHigh::StopAll
-                        .into(),
-                );
-        });
-        self.mac.control.order(Fence::All);
-    }
-
     /// Block or unblock the TX queues for station power management.
     ///
     /// SOURCE: complete pinned `libpp[pm.o]::pm_coex_go_to_sleep` and
@@ -112,20 +93,6 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 (handshake.ready(), MacTakenBackBit::HandshakeReady),
             ]),
         }
-    }
-
-    /// Clear the MAC's no-power-save stop request.
-    pub fn resume_mac_channel_without_power_save(&mut self) {
-        self.mac.control.modify_control(|w| {
-            w.clear_no_retention_stop_request()
-                .clear_tx_block_stop_request_low()
-                .set_power_save_tx_block(PowerSaveTxBlock::Run)
-                .set_tx_block_stop_request_high(
-                    oer_ip_espressif_wifi_mac_block::registers::control::TxBlockStopRequestHigh::Run
-                        .into(),
-                );
-        });
-        self.mac.control.order(Fence::All);
     }
 
     /// Select the Wi-Fi no-power-save REGDMA link.

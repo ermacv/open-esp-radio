@@ -109,7 +109,7 @@ impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
         counter: &K,
     ) -> Result<(), MacBusy> {
         use oer_portable_time_contracts_settle::{Settle, hold, settle};
-        self.registers.request_mac_channel_stop_without_power_save();
+        self.registers.mac.request_stop_without_power_save();
         hold(Settle::new(MAC_STOP_HOLD, counter));
         let mut last = self.registers.mac_activity();
         if !last.is_idle() {
@@ -130,7 +130,7 @@ impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
     /// `hal_mac_init`, then `pwr_hal_select_wifimac_regdma_link`
     /// (`BLOB_LIBPP_MAC_CHANNEL_SWITCH`).
     pub(crate) fn resume(&mut self) {
-        self.registers.resume_mac_channel_without_power_save();
+        self.registers.mac.release_stop_without_power_save();
         self.registers.select_wifi_no_power_save_regdma_link();
     }
 
@@ -143,7 +143,7 @@ impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
         counter: &K,
     ) {
         let crate::radio::ieee80211::dma::receive::WalkerEdge { .. } = edge;
-        self.registers.request_mac_channel_stop_without_power_save();
+        self.registers.mac.request_stop_without_power_save();
         oer_portable_time_contracts_settle::hold(oer_portable_time_contracts_settle::Settle::new(
             MAC_STOP_HOLD,
             counter,

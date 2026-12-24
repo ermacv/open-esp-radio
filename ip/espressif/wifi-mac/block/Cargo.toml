@@ -18,5 +18,10 @@ oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 [build-dependencies]
 oer-build-registers-shape = { path = "../../../../build/registers/shape" }
 
+[dev-dependencies]
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
+oer-portable-machine-model = { path = "../../../../portable/machine/model" }
+oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
+
 [lints]
 workspace = true

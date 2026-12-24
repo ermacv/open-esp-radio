@@ -12,6 +12,9 @@
 //! in RAM. A layout that holds an address names the memory it lies in, and so
 //! does the writer of a register that takes one.
 
+#[cfg(test)]
+extern crate std;
+
 /// The registers, the divisions and the layouts, rendered from the unit's
 /// facts.
 #[expect(
@@ -24,4 +27,4 @@ pub mod registers {
 
 mod mac;
 
-pub use mac::Mac;
+pub use mac::{DelaySlot, Mac};
