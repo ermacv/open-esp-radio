@@ -663,12 +663,12 @@ fn the_keeper_over_the_order_sends_every_frame_down_in_order_and_stops_without_a
         while let Ok(down) = down_rx.try_receive() {
             match down {
                 Down::Rebound { buffer, len } => {
-                    assert_eq!(len, 100);
+                    assert_eq!(len.get(), 100);
                     given.push(serial(&buffer));
                     spares.0.borrow_mut().push_back(buffer);
                 }
                 Down::Joined { place, len } => {
-                    assert_eq!(len, UNIT);
+                    assert_eq!(len.get(), UNIT);
                     given.push(u32::from(place[0]));
                     places_tx.try_send(place).unwrap();
                 }

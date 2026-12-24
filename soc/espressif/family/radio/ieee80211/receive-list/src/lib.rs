@@ -30,7 +30,9 @@ extern crate std;
 
 use core::marker::PhantomData;
 
-use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{FitRefused, Unit};
+use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
+    FitRefused, FrameBytes, Unit, UnitBytes,
+};
 
 use oer_portable_values_bounded::Index;
 
@@ -954,8 +956,8 @@ impl<'v, 'w, const N: usize, P: Port<N>>
     type Blocked = RebindBlocked;
     type Exchange = Exchange<'v, 'w, N, P>;
 
-    fn frame_len(&self) -> usize {
-        self.len()
+    fn frame_len(&self) -> FrameBytes {
+        FrameBytes::new(self.len())
     }
 
     fn exchange(self) -> Result<Exchange<'v, 'w, N, P>, (RebindBlocked, Self)> {
@@ -999,7 +1001,7 @@ impl<'v, 'w, const N: usize, P: Port<N>>
 impl<const N: usize, P: Port<N>, const L: usize>
     oer_soc_espressif_family_radio_ieee80211_receive_keeper::Fit<L> for ChainFit<'_, '_, N, P, L>
 {
-    fn join(self, place: &mut [u8; L]) -> usize {
-        ChainFit::join(self, place)
+    fn join(self, place: &mut [u8; L]) -> UnitBytes {
+        UnitBytes::new(ChainFit::join(self, place))
     }
 }
