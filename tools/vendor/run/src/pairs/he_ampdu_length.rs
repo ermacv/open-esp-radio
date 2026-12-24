@@ -173,7 +173,7 @@ fn run_ours<'c>(
     Ok(Made {
         entries: log.entries().len(),
         left: vec![Step::Answer(u32::from(
-            MacHeApepLength::of_ampdu(octets).get(),
+            MacHeApepLength::of_ampdu(octets.get()).get(),
         ))],
     })
 }

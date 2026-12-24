@@ -725,7 +725,7 @@ impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES, MODEL_TX_BUFFERS> for TxMod
             Ppdu::Aggregate(aggregate) => (
                 aggregate.rate.get(),
                 aggregate.protection,
-                Some(aggregate.minimum.octets()),
+                Some(aggregate.minimum.distance().get()),
             ),
         }
     }

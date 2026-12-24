@@ -36,7 +36,7 @@ pub const fn calibrated_power<
 }
 
 mod aggregate;
-pub use aggregate::{AggregateRetry, MAX_AGGREGATE};
+pub use aggregate::AggregateRetry;
 pub mod cost;
 pub mod engine;
 pub mod events;

@@ -19,8 +19,8 @@ fn a_rate_s_minimum_subframe_is_what_it_sends_in_the_spacing_rounded_up() {
     ];
     let minimum = |rate, spacing| match rate {
         PhyRate::Legacy(_) => None,
-        PhyRate::Ht(rate) => Some(rate.minimum_subframe(spacing)),
-        PhyRate::He(rate) => Some(rate.minimum_subframe(spacing)),
+        PhyRate::Ht(rate) => Some(rate.minimum_subframe(spacing).get()),
+        PhyRate::He(rate) => Some(rate.minimum_subframe(spacing).get()),
     };
     let mcs7 = ht(7, PpduBandwidth::Mhz20, crate::phy::HtGuardInterval::Short);
     assert_eq!(
@@ -179,7 +179,7 @@ fn ppdu_durations_follow_the_txtime_of_each_format() {
     // signal extension. A 32-octet BlockAck: (16 + 256 + 6) / 24 -> 12.
     assert_eq!(
         PhyRate::Legacy(LegacyRate::Ofdm6M)
-            .max_ppdu_duration(32)
+            .max_ppdu_duration(PsduOctets::new(32))
             .map(Duration::as_micros)
             .unwrap(),
         20 + 48 + 6
@@ -187,7 +187,7 @@ fn ppdu_durations_follow_the_txtime_of_each_format() {
     // DSSS 1 Mb/s with the long preamble: 192 us and 8 us an octet.
     assert_eq!(
         PhyRate::Legacy(LegacyRate::Dsss1M)
-            .max_ppdu_duration(14)
+            .max_ppdu_duration(PsduOctets::new(14))
             .map(Duration::as_micros)
             .unwrap(),
         192 + 112
@@ -202,7 +202,7 @@ fn ppdu_durations_follow_the_txtime_of_each_format() {
     .unwrap();
     assert_eq!(
         PhyRate::Ht(ht)
-            .max_ppdu_duration(1_500)
+            .max_ppdu_duration(PsduOctets::new(1_500))
             .map(Duration::as_micros)
             .unwrap(),
         36 + 47 * 4 + 6
@@ -216,7 +216,7 @@ fn ppdu_durations_follow_the_txtime_of_each_format() {
     .unwrap();
     assert_eq!(
         PhyRate::Ht(short)
-            .max_ppdu_duration(1_500)
+            .max_ppdu_duration(PsduOctets::new(1_500))
             .map(Duration::as_micros)
             .unwrap(),
         36 + 4 * 43 + 6
@@ -230,11 +230,11 @@ fn ppdu_durations_follow_the_txtime_of_each_format() {
     .unwrap();
     assert!(
         PhyRate::Ht(ht40)
-            .max_ppdu_duration(1_500)
+            .max_ppdu_duration(PsduOctets::new(1_500))
             .map(Duration::as_micros)
             .unwrap()
             < PhyRate::Ht(ht)
-                .max_ppdu_duration(1_500)
+                .max_ppdu_duration(PsduOctets::new(1_500))
                 .map(Duration::as_micros)
                 .unwrap()
     );
@@ -251,7 +251,7 @@ fn ppdu_durations_follow_the_txtime_of_each_format() {
     .unwrap();
     assert_eq!(
         PhyRate::He(he)
-            .max_ppdu_duration(1_500)
+            .max_ppdu_duration(PsduOctets::new(1_500))
             .map(Duration::as_micros)
             .unwrap(),
         (36_000_u64 + 7_200 + 11 * 13_600).div_ceil(1_000) + 16 + 6
@@ -263,11 +263,11 @@ fn ppdu_durations_follow_the_txtime_of_each_format() {
         PhyRate::Legacy(LegacyRate::Ofdm54M),
     ] {
         assert!(
-            rate.max_ppdu_duration(3_000)
+            rate.max_ppdu_duration(PsduOctets::new(3_000))
                 .map(Duration::as_micros)
                 .unwrap()
                 >= rate
-                    .max_ppdu_duration(1_500)
+                    .max_ppdu_duration(PsduOctets::new(1_500))
                     .map(Duration::as_micros)
                     .unwrap()
         );
@@ -278,19 +278,20 @@ fn ppdu_durations_follow_the_txtime_of_each_format() {
 fn unrepresentable_airtime_is_an_error_instead_of_a_truncated_duration() {
     assert_eq!(
         PhyRate::Legacy(LegacyRate::Dsss1M)
-            .max_ppdu_duration(u32::MAX)
+            .max_ppdu_duration(PsduOctets::new(u32::MAX))
             .map(Duration::as_micros),
         None
     );
     let rate = PhyRate::Legacy(LegacyRate::Dsss1M);
     let last = (u32::MAX - 192) / 8;
     assert!(
-        rate.max_ppdu_duration(last)
+        rate.max_ppdu_duration(PsduOctets::new(last))
             .map(Duration::as_micros)
             .is_some()
     );
     assert_eq!(
-        rate.max_ppdu_duration(last + 1).map(Duration::as_micros),
+        rate.max_ppdu_duration(PsduOctets::new(last + 1))
+            .map(Duration::as_micros),
         None
     );
 }
@@ -431,19 +432,19 @@ fn an_ht_mixed_ppdu_lasts_at_most_what_the_l_sig_length_carries() {
     // 32 subframes of a full frame at MCS 7, 20 MHz, long GI pass it; 28 fit.
     let subframe = 1_552_u32;
     assert!(
-        mcs7.max_ppdu_duration(32 * subframe)
+        mcs7.max_ppdu_duration(PsduOctets::new(32 * subframe))
             .map(Duration::as_micros)
             .unwrap()
             > 5_484
     );
     assert!(
-        mcs7.max_ppdu_duration(28 * subframe)
+        mcs7.max_ppdu_duration(PsduOctets::new(28 * subframe))
             .map(Duration::as_micros)
             .unwrap()
             <= 5_484
     );
     assert!(
-        mcs7.max_ppdu_duration(29 * subframe)
+        mcs7.max_ppdu_duration(PsduOctets::new(29 * subframe))
             .map(Duration::as_micros)
             .unwrap()
             > 5_484
@@ -477,7 +478,7 @@ fn an_he_su_ppdu_lasts_at_most_what_the_l_sig_length_carries() {
     // the signal extension; 5 850 are 401, 5 454.
     let lasts = |octets| {
         rate(0)
-            .max_ppdu_duration(octets)
+            .max_ppdu_duration(PsduOctets::new(octets))
             .map(Duration::as_micros)
             .unwrap()
     };
@@ -487,139 +488,6 @@ fn an_he_su_ppdu_lasts_at_most_what_the_l_sig_length_carries() {
 
 fn ht(mcs: u8, bandwidth: PpduBandwidth, guard_interval: crate::phy::HtGuardInterval) -> PhyRate {
     PhyRate::Ht(HtRate::new(HtMcs::new(mcs).unwrap(), bandwidth, guard_interval).unwrap())
-}
-
-#[test]
-fn an_octet_is_sent_at_the_end_of_the_symbol_that_carries_it() {
-    use PpduBandwidth::{Mhz20, Mhz40};
-    // (rate, offset, ns): a 36-us HT-mixed preamble, then the symbols of
-    // SERVICE and the PSDU through the octet, worked by hand.
-    for (rate, offset, nanos) in [
-        // HT20 MCS 0, 26 bits per 4-us symbol: 24, 144 and 272 bits.
-        (ht(0, Mhz20, crate::phy::HtGuardInterval::Normal), 0, 40_000),
-        (
-            ht(0, Mhz20, crate::phy::HtGuardInterval::Normal),
-            15,
-            60_000,
-        ),
-        (
-            ht(0, Mhz20, crate::phy::HtGuardInterval::Normal),
-            31,
-            80_000,
-        ),
-        // Its short GI: the same symbols of 3.6 us.
-        (ht(0, Mhz20, crate::phy::HtGuardInterval::Short), 0, 39_600),
-        (ht(0, Mhz20, crate::phy::HtGuardInterval::Short), 31, 75_600),
-        // HT20 MCS 7, 260 bits: 1, 1 and 2 symbols.
-        (ht(7, Mhz20, crate::phy::HtGuardInterval::Normal), 0, 40_000),
-        (
-            ht(7, Mhz20, crate::phy::HtGuardInterval::Normal),
-            15,
-            40_000,
-        ),
-        (
-            ht(7, Mhz20, crate::phy::HtGuardInterval::Normal),
-            31,
-            44_000,
-        ),
-        // HT40 MCS 0, 54 bits: 1, 3 and 6 symbols.
-        (ht(0, Mhz40, crate::phy::HtGuardInterval::Normal), 0, 40_000),
-        (
-            ht(0, Mhz40, crate::phy::HtGuardInterval::Normal),
-            15,
-            48_000,
-        ),
-        (ht(0, Mhz40, crate::phy::HtGuardInterval::Short), 31, 57_600),
-        // HT40 MCS 7, 540 bits; 1500 octets end in symbol 23.
-        (ht(7, Mhz40, crate::phy::HtGuardInterval::Normal), 0, 40_000),
-        (
-            ht(7, Mhz40, crate::phy::HtGuardInterval::Short),
-            749,
-            36_000 + 12 * 3_600,
-        ),
-        (
-            ht(7, Mhz40, crate::phy::HtGuardInterval::Short),
-            1_499,
-            36_000 + 23 * 3_600,
-        ),
-        // Non-HT: 24 bits per 4-us symbol after 20 us; DSSS bit by bit after
-        // the long preamble.
-        (PhyRate::Legacy(LegacyRate::Ofdm6M), 0, 24_000),
-        (PhyRate::Legacy(LegacyRate::Dsss1M), 0, 200_000),
-    ] {
-        assert_eq!(
-            rate.psdu_octet_sent(offset).map(Nanoseconds::get),
-            Some(nanos),
-            "{rate:?} at {offset}"
-        );
-    }
-}
-
-#[test]
-fn the_ppdu_ends_after_its_last_octet_by_tail_padding_and_signal_extension_only() {
-    use PpduBandwidth::{Mhz20, Mhz40};
-    for rate in [
-        ht(0, Mhz20, crate::phy::HtGuardInterval::Normal),
-        ht(0, Mhz20, crate::phy::HtGuardInterval::Short),
-        ht(7, Mhz20, crate::phy::HtGuardInterval::Short),
-        ht(0, Mhz40, crate::phy::HtGuardInterval::Normal),
-        ht(7, Mhz40, crate::phy::HtGuardInterval::Short),
-        ht(15, Mhz40, crate::phy::HtGuardInterval::Short),
-        PhyRate::Legacy(LegacyRate::Ofdm54M),
-    ] {
-        for octets in [1_u32, 2, 33, 100, 1_554, 49_918] {
-            let last = rate
-                .psdu_octet_sent(octets - 1)
-                .map(Nanoseconds::get)
-                .unwrap();
-            let end = rate
-                .max_ppdu_duration(octets)
-                .map(Duration::as_micros)
-                .unwrap()
-                * 1_000;
-            // The signal extension, then at most one more symbol for the
-            // tail bits and the short guard interval's 4-us rounding.
-            assert!(last + 6_000 <= end, "{rate:?} {octets}: {last} {end}");
-            assert!(
-                end - 6_000 - last <= 8_000,
-                "{rate:?} {octets}: {last} {end}"
-            );
-            // Each octet goes no earlier than the one before.
-            assert!(rate.psdu_octet_sent(octets).map(Nanoseconds::get).unwrap() >= last);
-        }
-    }
-}
-
-#[test]
-fn sixty_four_short_mpdus_land_after_the_preamble_and_a_lone_one_within_its_data() {
-    // The first of 64 A-MPDU subframes of 44-octet MPDUs ends at octet 47
-    // of the PSDU: in the first 3.6-us symbol after the 36-us preamble.
-    let rate = ht(7, PpduBandwidth::Mhz40, crate::phy::HtGuardInterval::Short);
-    assert_eq!(rate.psdu_octet_sent(47).map(Nanoseconds::get), Some(39_600));
-    // One 32-octet MPDU without a delimiter at HT20 MCS 0: 272 bits, the
-    // 11th symbol, 80 us; its PPDU ends 6 us of signal extension later.
-    let lone = ht(0, PpduBandwidth::Mhz20, crate::phy::HtGuardInterval::Normal);
-    assert_eq!(lone.psdu_octet_sent(31).map(Nanoseconds::get), Some(80_000));
-    assert_eq!(
-        lone.max_ppdu_duration(32).map(Duration::as_micros),
-        Some(86)
-    );
-}
-
-#[test]
-fn an_offset_past_the_counting_range_is_refused() {
-    let rate = ht(0, PpduBandwidth::Mhz20, crate::phy::HtGuardInterval::Normal);
-    assert!(
-        rate.psdu_octet_sent(u32::MAX)
-            .map(Nanoseconds::get)
-            .is_some()
-    );
-    let dsss = PhyRate::Legacy(LegacyRate::Dsss1M);
-    assert!(
-        dsss.psdu_octet_sent(u32::MAX)
-            .map(Nanoseconds::get)
-            .is_some()
-    );
 }
 
 /// The rate's values as the table of every case gave them before they were
@@ -815,8 +683,8 @@ fn the_longest_psdu_within_a_limit_fits_it_and_one_octet_more_does_not() {
     for rate in every_rate() {
         for micros in (0..60).chain((60..5_600).step_by(37)).chain([5_484, 5_485]) {
             let limit = Duration::from_micros(micros);
-            let fits = |octets| rate.max_ppdu_duration(octets).unwrap() <= limit;
-            match rate.max_psdu_within(limit) {
+            let fits = |octets| rate.max_ppdu_duration(PsduOctets::new(octets)).unwrap() <= limit;
+            match rate.max_psdu_within(limit).map(PsduOctets::get) {
                 Some(octets) => assert!(
                     fits(octets) && !fits(octets + 1),
                     "{rate:?} within {micros} us: {octets} octets"
@@ -854,6 +722,6 @@ fn a_limit_no_psdu_reaches_answers_the_largest_length() {
     let fast = ht(31, PpduBandwidth::Mhz40, crate::phy::HtGuardInterval::Short);
     assert_eq!(
         fast.max_psdu_within(Duration::from_micros(u64::from(u32::MAX))),
-        Some(u32::MAX)
+        Some(PsduOctets::new(u32::MAX))
     );
 }

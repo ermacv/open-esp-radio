@@ -60,7 +60,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     RemainingLifetime, Sent, SingleEnd, SingleOutcome, SinglePpdu, SingleResponse, TxOutcome,
     TxResponse, VifRole,
 };
-use oer_protocols_ieee80211_wire::ampdu::AmpduLength;
+use oer_protocols_ieee80211_wire::ampdu::{
+    AmpduLength, EmptyDelimiters, PsduOctets, SubframeDistance,
+};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
@@ -640,7 +642,7 @@ where
         let mut after_head = Length::<REST>::ZERO;
         let mut last = first;
         for (at, TxLaid { psdu, .. }) in rest {
-            let empty = length.empty_delimiters(minimum.get());
+            let empty = length.empty_delimiters(SubframeDistance::new(minimum.get()));
             installation.publish(
                 last,
                 TxPublication {
@@ -675,21 +677,26 @@ where
 const REST: usize = CHAIN_FRAMES.saturating_sub(1);
 
 /// The octets of a PSDU, which HT-SIG's LENGTH holds for every buffer.
-const fn octets<const BYTES: usize>(psdu: TxPsdu<BYTES>) -> u16 {
-    MacHtLength::of_psdu(psdu).get()
+const fn octets<const BYTES: usize>(psdu: TxPsdu<BYTES>) -> PsduOctets {
+    PsduOctets::new(MacHtLength::of_psdu(psdu).get() as u32)
 }
 
-/// `empty` empty delimiters, counted of a [`MacMinimumMpduLength`], as an
+/// The `empty` delimiters, counted of a [`MacMinimumMpduLength`], as an
 /// entry holds them.
-const fn extra_delimiters(empty: u32) -> TxExtraDelimiters {
+const fn extra_delimiters(empty: EmptyDelimiters) -> TxExtraDelimiters {
     const {
         // The shortest subframe holds its own delimiter already.
-        if AmpduLength::of_head(0).empty_delimiters(MacMinimumMpduLength::MAX) > u8::MAX as u32 {
+        let most = SubframeDistance::new(MacMinimumMpduLength::MAX);
+        if AmpduLength::of_head(PsduOctets::ZERO)
+            .empty_delimiters(most)
+            .count()
+            > u8::MAX as u32
+        {
             panic!("an entry's field holds the delimiters of the largest minimum");
         }
     }
     // Every bit past the eight is zero, by the check above.
-    let [count, ..] = empty.to_le_bytes();
+    let [count, ..] = empty.count().to_le_bytes();
     TxExtraDelimiters::new(count)
 }
 

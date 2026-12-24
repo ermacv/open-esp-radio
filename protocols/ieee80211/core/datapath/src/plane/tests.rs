@@ -1,7 +1,7 @@
 //! The plane over the model port.
 
 use super::*;
-use crate::cost::{PsduOctets, transmission_air};
+use crate::cost::transmission_air;
 use crate::engine::MSDU;
 use crate::events::DataLoss;
 use crate::model::{FixedDraws, Installed, StationPort, installed, installed_on};
@@ -90,7 +90,7 @@ fn link(protection: LinkProtection) -> DataLink<ModelCaps> {
             retry: Some(AggregateRetry { attempts: 3 }),
             ht: Some(HtLimits {
                 spacing: oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::NoRestriction,
-                max_length: 65_535,
+                max_length: PsduOctets::new(65_535),
             }),
             windows: [None; 8],
             management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
@@ -916,13 +916,13 @@ fn member_alone(model: Installed<'_>) {
 
 /// The PSDU of an open QoS data MPDU of [`PAYLOAD`] octets: its front, its
 /// payload and its FCS.
-const PSDU: PsduOctets = PsduOctets((OPEN_FRONT + PAYLOAD + FCS_LEN) as u32);
+const PSDU: PsduOctets = PsduOctets::new((OPEN_FRONT + PAYLOAD + FCS_LEN) as u32);
 
 /// What `frames` such MPDUs take in an aggregate: each a delimiter, itself
 /// and its padding to four octets, the last without padding.
 const fn aggregate_octets(frames: u32) -> PsduOctets {
-    let PsduOctets(one) = PSDU;
-    PsduOctets((frames - 1) * (4 + one.next_multiple_of(4)) + 4 + one)
+    let one = PSDU.get();
+    PsduOctets::new((frames - 1) * (4 + one.next_multiple_of(4)) + 4 + one)
 }
 
 fn cost_split(model: Installed<'_>) {
@@ -1468,7 +1468,7 @@ fn prefix(model: Installed<'_>) {
     let mut data = link(LinkProtection::Open);
     data.peer.ht = Some(HtLimits {
         spacing: oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::NoRestriction,
-        max_length: 3_000,
+        max_length: PsduOctets::new(3_000),
     });
     let mut world = World::new(model, data);
     world.agree(BE, 64);
@@ -1507,7 +1507,7 @@ fn ht_mcs0() -> PhyRate {
 fn second_does_not_fit(model: Installed<'_>) {
     let mut data = link(LinkProtection::Open);
     data.peer.ht = data.peer.ht.map(|ht| HtLimits {
-        max_length: 1_500,
+        max_length: PsduOctets::new(1_500),
         ..ht
     });
     let mut world = World::new(model, data);
@@ -1582,7 +1582,7 @@ fn air_of(frames: &[Vec<u8>]) -> u64 {
     // Of 538 octets each: 544 with its delimiter and padding.
     assert!(frames.iter().all(|frame| frame.len() + FCS_LEN == 538));
     let octets = frames.len() as u32 * 544 - 2;
-    transmission_air(ht_mcs0(), PsduOctets(octets), TxResponse::BlockAck)
+    transmission_air(ht_mcs0(), PsduOctets::new(octets), TxResponse::BlockAck)
         .unwrap()
         .as_micros()
 }
@@ -1648,7 +1648,7 @@ fn txop_limit_of_a_wide_rate(model: Installed<'_>) {
     assert_eq!((went, frames.len()), (Went::Aggregate, 2));
     assert_eq!(world.went_at(), wide);
     assert!(air_of(&frames) <= 47 * 32);
-    let four = transmission_air(wide, PsduOctets(4 * 544 - 2), TxResponse::BlockAck);
+    let four = transmission_air(wide, PsduOctets::new(4 * 544 - 2), TxResponse::BlockAck);
     assert!(four.unwrap().as_micros() <= 47 * 32);
 }
 
@@ -1671,7 +1671,7 @@ fn short_frames(model: Installed<'_>, rate: PhyRate, count: usize, octets: u32) 
     let mut data = link(LinkProtection::Open);
     data.peer.ht = Some(HtLimits {
         spacing: oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::Us16,
-        max_length: 440,
+        max_length: PsduOctets::new(440),
     });
     let mut world = World::at(model, data, rate);
     world.agree(BE, 64);
@@ -1680,7 +1680,7 @@ fn short_frames(model: Installed<'_>, rate: PhyRate, count: usize, octets: u32) 
     }
     let (went, frames) = world.publish();
     assert_eq!((went, frames.len()), (Went::Aggregate, count));
-    let whole = transmission_air(rate, PsduOctets(octets), TxResponse::BlockAck).unwrap();
+    let whole = transmission_air(rate, PsduOctets::new(octets), TxResponse::BlockAck).unwrap();
     assert_eq!(world.settle().cost, TxEstimate::Estimated(whole));
 }
 
@@ -1838,7 +1838,7 @@ fn mpdu_lengths(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Open));
     world.taken(0, BE);
     let record = world.port.queued(BEST_EFFORT)[0];
-    assert_eq!(PsduOctets(record.psdu.into()), PSDU);
+    assert_eq!(record.psdu, PSDU);
     let (_, frames) = world.publish();
     assert_eq!(frames[0].len(), OPEN_FRONT + PAYLOAD);
     assert_eq!(

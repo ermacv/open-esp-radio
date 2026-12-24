@@ -7,24 +7,21 @@
 //! retried.
 
 use oer_portable_time_values::Duration;
-use oer_protocols_ieee80211_contracts_lower_mac::PhyRate;
-
-/// The most subframes one data aggregate holds: the width of the port's
-/// frame sets ([`FrameSet`](oer_protocols_ieee80211_contracts_lower_mac::FrameSet)).
-pub const MAX_AGGREGATE: usize = 64;
+use oer_protocols_ieee80211_contracts_lower_mac::{ChainLength, PhyRate};
+use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
 
 /// The most one aggregate takes: subframes, and octets with delimiters and
 /// padding. The octets hold the length limits and the time limit at once,
 /// computed as the aggregate is published, at the rate it goes at.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct PpduLimit {
-    subframes: usize,
-    octets: u32,
+    subframes: ChainLength,
+    octets: PsduOctets,
 }
 
 impl PpduLimit {
-    /// At most `subframes` subframes (and [`MAX_AGGREGATE`]) and
-    /// `max_length` octets (the recipient's Maximum A-MPDU Length and the
+    /// At most `subframes` subframes and
+    /// `max_length` (the recipient's Maximum A-MPDU Length and the
     /// port's at `rate`, the lower), its PPDU lasting at most `air`; `None`
     /// bounds no time. A time in which no PPDU at the rate ends leaves no octet.
     ///
@@ -32,8 +29,8 @@ impl PpduLimit {
     /// names: the MAC may send it so, where the second channel is busy, and the aggregate is
     /// made before anybody knows. At its own width it is shorter then.
     pub(crate) fn new(
-        subframes: usize,
-        max_length: u32,
+        subframes: ChainLength,
+        max_length: PsduOctets,
         rate: PhyRate,
         air: Option<Duration>,
     ) -> Self {
@@ -42,21 +39,18 @@ impl PpduLimit {
             Some(air) => rate
                 .at_20_mhz()
                 .max_psdu_within(air)
-                .map_or(0, |octets| octets.min(max_length)),
+                .map_or(PsduOctets::ZERO, |octets| octets.min(max_length)),
         };
-        Self {
-            subframes: subframes.min(MAX_AGGREGATE),
-            octets,
-        }
+        Self { subframes, octets }
     }
 
-    /// The most subframes one aggregate takes, at most [`MAX_AGGREGATE`].
+    /// The most subframes one aggregate takes.
     pub(crate) const fn subframes(&self) -> usize {
-        self.subframes
+        self.subframes.get()
     }
 
     /// The longest aggregate in octets, delimiters and padding included.
-    pub(crate) const fn octets(&self) -> u32 {
+    pub(crate) const fn octets(&self) -> PsduOctets {
         self.octets
     }
 }
@@ -93,12 +87,13 @@ mod tests {
     fn the_octets_are_the_lower_of_the_length_and_the_time() {
         let limit = |length, air: Option<u64>| {
             PpduLimit::new(
-                MAX_AGGREGATE,
-                length,
+                ChainLength::constant::<64>(),
+                PsduOctets::new(length),
                 mcs7(),
                 air.map(Duration::from_micros),
             )
             .octets()
+            .get()
         };
         // 1 504 us less 42 us of preamble and signal extension: 365 symbols
         // of 260 bits, less SERVICE and tail.
@@ -120,16 +115,16 @@ mod tests {
             .unwrap(),
         );
         for air in [1_504, 5_484].map(Duration::from_micros) {
-            let limit = |rate| PpduLimit::new(MAX_AGGREGATE, 65_535, rate, Some(air));
+            let limit = |rate| {
+                PpduLimit::new(
+                    ChainLength::constant::<64>(),
+                    PsduOctets::new(65_535),
+                    rate,
+                    Some(air),
+                )
+            };
             assert_eq!(limit(wide), limit(mcs7()));
             assert!(limit(wide).octets() < wide.max_psdu_within(air).unwrap());
         }
-    }
-
-    #[test]
-    fn the_subframe_bound_is_at_most_the_ports_mask_width() {
-        let subframes = |count| PpduLimit::new(count, 65_535, mcs7(), None).subframes();
-        assert_eq!(subframes(3), 3);
-        assert_eq!(subframes(MAX_AGGREGATE + 1), MAX_AGGREGATE);
     }
 }

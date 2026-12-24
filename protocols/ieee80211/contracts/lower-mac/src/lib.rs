@@ -63,7 +63,7 @@ pub use capabilities::{
     FormatWidths, LowerMacCapabilities, MpduOctets, PhyFormat, RateSupport, Support, Width,
 };
 pub use control::{ReceiveFilter, ReceiveRule, VifRole};
-pub use extensions::{AmpduCapabilities, AmpduLengthTable};
+pub use extensions::{AmpduCapabilities, AmpduLengthTable, LongestAmpdu};
 pub use operation::{ConnectionFrame, Operation, TxOperation};
 pub use owner::{
     AccessPoint, AckHeader, AggregateRate, AmpduPhy, AmpduRate, FrameHeader, HeSu, HeaderSpec,
