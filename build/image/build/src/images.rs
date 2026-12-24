@@ -3,7 +3,10 @@
 //! pipeline into `target/fw/<image>/`, described by its `bundle.json`.
 //! `cargo fw` and the HIL harness build and load them here.
 
-use std::path::{Path, PathBuf};
+use std::{
+    num::NonZeroU32,
+    path::{Path, PathBuf},
+};
 
 use serde::Deserialize;
 
@@ -28,11 +31,17 @@ const ENTRY: &str = "oer";
 
 /// An image's bundle directory below the repository `root` at `level`: the
 /// product's level's directly below `target/fw/`, the other's below
-/// `target/fw/<level>/`, so that neither overwrites the other's reports.
-pub fn output(root: &Path, image: &str, level: Level) -> PathBuf {
-    match level {
-        Level::Size => root.join("target/fw").join(image),
-        Level::Speed => root.join("target/fw").join(level.name()).join(image),
+/// `target/fw/<level>/`, and one shuffled by `layout_seed` below
+/// `layout-<seed>/` of its level's, so that none overwrites another's
+/// reports.
+pub fn output(root: &Path, image: &str, level: Level, layout_seed: Option<NonZeroU32>) -> PathBuf {
+    let level = match level {
+        Level::Size => root.join("target/fw"),
+        Level::Speed => root.join("target/fw").join(level.name()),
+    };
+    match layout_seed {
+        None => level.join(image),
+        Some(seed) => level.join(format!("layout-{seed}")).join(image),
     }
 }
 
@@ -121,8 +130,8 @@ fn chip_features(manifest: &Manifest, chip: &str) -> Vec<String> {
 }
 
 /// The pipeline's spec of `image` in the tree at `root` in `fs`, whose
-/// [`CHIP`] has `profile`, with the caller's enforcement policy. Every check
-/// runs.
+/// [`CHIP`] has `profile`, with the caller's enforcement policy, its code
+/// and read-only data shuffled by `layout_seed`. Every check runs.
 pub fn spec(
     fs: &dyn FileSystem,
     root: &Path,
@@ -130,6 +139,7 @@ pub fn spec(
     image: &str,
     enforced: Enforced,
     level: Level,
+    layout_seed: Option<NonZeroU32>,
 ) -> Result<ImageSpec> {
     let manifest = manifest(fs, root, image)?;
     let features = chip_features(&manifest, CHIP);
@@ -145,9 +155,9 @@ pub fn spec(
             default_features: true,
         },
         stack_policy: profile.stack_policy(),
-        layout_seed: None,
+        layout_seed,
         runtime_environment: Vec::new(),
-        output: output(root, image, level),
+        output: output(root, image, level, layout_seed),
         checks: Some(Gates {
             enforced,
             ..Gates::all(Required::Product)
@@ -156,15 +166,23 @@ pub fn spec(
     })
 }
 
-/// The built bundle of `image` in the tree at `root` in `fs`, its flash
-/// files checked against its manifest.
-pub fn bundle(fs: &dyn FileSystem, root: &Path, image: &str) -> Result<ImageBundle> {
+/// The built bundle of `image` shuffled by `layout_seed` in the tree at
+/// `root` in `fs`, its flash files checked against its manifest.
+pub fn bundle(
+    fs: &dyn FileSystem,
+    root: &Path,
+    image: &str,
+    layout_seed: Option<NonZeroU32>,
+) -> Result<ImageBundle> {
     package(fs, root, image)?;
     // A board runs the product's level.
-    let directory = output(root, image, Level::Size);
+    let directory = output(root, image, Level::Size, layout_seed);
     ImageBundle::load(fs, &directory).map_err(|error| {
+        let seed = layout_seed
+            .map(|seed| format!(" --layout-seed {seed}"))
+            .unwrap_or_default();
         format!(
-            "image `{image}` is not built ({}: {error}); run `cargo fw build {image}`",
+            "image `{image}` is not built ({}: {error}); run `cargo fw build {image}{seed}`",
             directory.display()
         )
         .into()
@@ -189,6 +207,7 @@ mod tests {
             image,
             enforced,
             Level::Speed,
+            None,
         )
         .unwrap()
     }
@@ -228,11 +247,19 @@ mod tests {
                 Enforced::Only([Check::Interrupts, Check::Stack, Check::Copies].into()),
                 Enforced::Reported,
             ] {
-                let spec =
-                    spec(&fs, root, &profile(), image, enforced.clone(), Level::Size).unwrap();
+                let spec = spec(
+                    &fs,
+                    root,
+                    &profile(),
+                    image,
+                    enforced.clone(),
+                    Level::Size,
+                    None,
+                )
+                .unwrap();
                 assert_eq!(spec.application.package, package);
                 assert_eq!(spec.purpose, Purpose::Flash);
-                assert_eq!(spec.output, output(root, image, Level::Size));
+                assert_eq!(spec.output, output(root, image, Level::Size, None));
                 assert_eq!(spec.output, Path::new(ROOT).join("target/fw").join(image));
                 assert_eq!(spec.level, Level::Size);
                 // The speed level builds the same image into its own
@@ -293,6 +320,39 @@ mod tests {
     }
 
     #[test]
+    fn a_layout_seed_reaches_the_build_and_its_image_overwrites_no_other() {
+        let fs = repository(&["examples/plain"]);
+        let root = Path::new(ROOT);
+        let of = |level, seed| {
+            spec(
+                &fs,
+                root,
+                &profile(),
+                "plain",
+                Enforced::Reported,
+                level,
+                seed,
+            )
+            .unwrap()
+        };
+        let (one, two) = (NonZeroU32::new(1), NonZeroU32::new(2));
+        let mut outputs = std::collections::BTreeSet::new();
+        for level in [Level::Size, Level::Speed] {
+            for seed in [None, one, two] {
+                let spec = of(level, seed);
+                assert_eq!(spec.layout_seed, seed);
+                assert!(outputs.insert(spec.output));
+            }
+        }
+        // What is missing is named with its seed.
+        let error = bundle(&fs, root, "plain", two).unwrap_err().to_string();
+        assert!(
+            error.ends_with("run `cargo fw build plain --layout-seed 2`"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn an_image_on_the_entry_gets_the_chip_feature_from_the_build() {
         let fs = repository(&["examples/plain"]);
         let root = Path::new(ROOT);
@@ -308,6 +368,7 @@ mod tests {
             "entry",
             Enforced::Reported,
             Level::Size,
+            None,
         )
         .unwrap();
         assert_eq!(entry.application.features, [format!("oer/{CHIP}")]);
@@ -323,6 +384,7 @@ mod tests {
             "targeted",
             Enforced::Reported,
             Level::Size,
+            None,
         )
         .unwrap();
         assert_eq!(targeted.application.features, [format!("oer/{CHIP}")]);
@@ -333,6 +395,7 @@ mod tests {
             "plain",
             Enforced::Reported,
             Level::Size,
+            None,
         )
         .unwrap();
         assert!(plain.application.features.is_empty());
@@ -345,7 +408,7 @@ mod tests {
         let profile = profile();
         for image in ["retired-wifi-station", "retired-bluetooth-controller"] {
             assert!(package(&fs, root, image).is_err());
-            let output = output(root, image, Level::Size);
+            let output = output(root, image, Level::Size, None);
             let built = ImageBundle::new(
                 &output,
                 &profile,
@@ -357,7 +420,7 @@ mod tests {
                 fs.put(&segment.file, b"fixture").unwrap();
             }
             built.publish(&fs).unwrap();
-            let error = bundle(&fs, root, image).unwrap_err().to_string();
+            let error = bundle(&fs, root, image, None).unwrap_err().to_string();
             assert!(error.contains("no image"), "{error}");
         }
     }

@@ -442,23 +442,33 @@ pub(crate) struct ResultsFile {
     pub(crate) rest: serde_json::Map<String, serde_json::Value>,
 }
 
+/// A device of a run: its board and what its image was built with, as its
+/// bundle records it.
+pub(crate) struct Ran {
+    /// The board's stand-file id.
+    pub(crate) board: String,
+    pub(crate) built: oer_build_image_bundle::BuildChoice,
+    /// The seed the image's code and read-only data were shuffled by.
+    pub(crate) layout_seed: Option<std::num::NonZeroU32>,
+}
+
 /// The results file of a run of `source`.
 pub(crate) fn results(
     source: &crate::source::Source,
     scenario: &Scenario,
-    boards: &[(String, oer_build_image_bundle::BuildChoice)],
+    devices: &[Ran],
     outcomes: &[Outcome],
     measurements: &[Measurement],
 ) -> ResultsFile {
     ResultsFile {
         source: source.clone(),
-        rest: run_results(scenario, boards, outcomes, measurements),
+        rest: run_results(scenario, devices, outcomes, measurements),
     }
 }
 
 fn run_results(
     scenario: &Scenario,
-    boards: &[(String, oer_build_image_bundle::BuildChoice)],
+    devices: &[Ran],
     outcomes: &[Outcome],
     measurements: &[Measurement],
 ) -> serde_json::Map<String, serde_json::Value> {
@@ -468,13 +478,14 @@ fn run_results(
     let devices = scenario
         .roles()
         .iter()
-        .zip(boards)
-        .map(|(role, (board, built))| {
+        .zip(devices)
+        .map(|(role, device)| {
             serde_json::json!({
                 "role": role.name,
                 "image": role.image,
-                "board": board,
-                "build": built,
+                "board": device.board,
+                "build": device.built,
+                "layout_seed": device.layout_seed,
             })
         })
         .collect::<Vec<_>>();

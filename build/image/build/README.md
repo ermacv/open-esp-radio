@@ -105,7 +105,9 @@ and flash lies beyond ±1 MiB and stays an `auipc`+`jalr` pair.
 An `ImageSpec` names the purpose (`Flash` or `Analysis`), the tree
 (`root`: a checkout or a worktree), the
 chip, the application crate (package, binary, features), the stack
-policy, the layout seed, the variables the runtime's build sets or removes
+policy, the layout seed
+([its meaning](../../../soc/espressif/family/contracts/layout/README.md#layout-seed)),
+the variables the runtime's build sets or removes
 (runtime configuration), the caller's builder packages and
 extra policy files, the bundle directory (every build compiles in the checkout's
 `compile_cache()` of its instrumentation classes) and the checks (`Gates` of `oer-build-image-checks`): which
