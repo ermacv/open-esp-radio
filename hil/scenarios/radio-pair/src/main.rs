@@ -18,9 +18,9 @@ use std::{
 use oer_hil_host_harness::{Case, Cx, Failure, Role, Scenario, check};
 use oer_hil_services_radio_pair::{
     self as service, BringUp, BroughtUp, Counters, Expect, Expecting, HandOver, HandedOver,
-    PhyRecord, PhySearches, ReceiveCounters, Record, RegistrationWaits, Round, SenderRequest, Sent,
-    SnapshotCold, SnapshotPage, SnapshotUp, Stall, Stood, Stop, Stopped, Target, Targeted, Turn,
-    TurnKind, Turned, TurnedRf, Window, Windowed,
+    PhyRecord, PhySearches, ReceiveCounters, ReceiverRequest, Record, RegistrationWaits, Round,
+    SenderRequest, Sent, SnapshotCold, SnapshotPage, SnapshotUp, Stall, Stood, Stop, Stopped,
+    Target, Targeted, Turn, TurnKind, Turned, TurnedRf, Window, Windowed,
 };
 use oer_protocols_hil_protocol::Service as _;
 
@@ -28,8 +28,7 @@ const RECEIVER: &str = "receiver";
 const SENDER: &str = "sender";
 
 const ROLES: &[Role] = &[
-    // MEASURE (`tasks/754`, H): both roles on the image that sends.
-    Role::new(RECEIVER, "esp32s31-case-c-sender", &[SenderRequest::KEYS]),
+    Role::new(RECEIVER, "esp32s31-rx-ring", &[ReceiverRequest::KEYS]),
     Role::new(SENDER, "esp32s31-case-c-sender", &[SenderRequest::KEYS]),
 ];
 
