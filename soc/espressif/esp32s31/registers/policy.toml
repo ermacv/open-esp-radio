@@ -452,7 +452,7 @@ division = "CoexInit"
 [[partitions.parts]]
 name = "WifiMacCoexRuntime"
 instance = "MODEM_PWR"
-registers = ["CLEAR_REQUEST", "RX_BEACON_TIME_HIGH", "ITWT_CONTROL", "SHARED_RX_PTI", "RX_BEACON_PTI"]
+registers = ["CLEAR_REQUEST", "RX_BEACON_TIME_HIGH", "TWT_PTI_KEEP_TIME", "BEACON_AND_TWT_PTI", "RX_BEACON_PTI"]
 
 [[partitions.parts]]
 name = "WifiMacColdHandshake"

@@ -11,10 +11,13 @@
 use core::future::Future as _;
 use core::mem::MaybeUninit;
 use core::task::{Context, Poll, Waker};
+use oer_ip_espressif_wifi_mac_block::Pti;
 use std::boxed::Box;
 use std::vec::Vec;
 
-use oer_ip_espressif_wifi_mac_block::{DelaySlot, registers::cold_handshake_control};
+use oer_ip_espressif_wifi_mac_block::{
+    ColdPriorities, ColdStart, DelaySlot, registers::cold_handshake_control,
+};
 use oer_portable_machine_model::{JournalLog, Read, Unmarked, compare_runs};
 use oer_portable_memory_dma::DmaRef;
 use oer_portable_memory_dma::arena::{Arena, ArenaPlace, Brand, Handle};
@@ -36,8 +39,7 @@ use crate::radio::ieee80211::init::{
 use crate::radio::ieee80211::registers::journal::{MacParts, with_mac_parts, words};
 use crate::radio::phy::registers::journal::RadioMemories;
 use crate::types::{
-    MacInterface, MacPti, MacRtcCalibration, MacTxPowerEntry, MacTxPowerPair, MacTxPowerTable,
-    PhyLowRate,
+    MacInterface, MacRtcCalibration, MacTxPowerEntry, MacTxPowerPair, MacTxPowerTable, PhyLowRate,
 };
 
 type Answer = fn(&Read) -> u32;
@@ -161,39 +163,44 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     let registers = &mut access.registers;
     walker.clear_mac_rx_walker_enable();
     walker.order_device_accesses();
-    registers.request_mac_cold_start();
-    assert!(registers.sample_mac_cold_start_ready());
+    registers.mac.request_cold_start();
+    assert_eq!(registers.mac.cold_start(), ColdStart::Ready);
     registers.mac.hold();
     registers.mac.init_txrx_prefix();
     registers.mac.init_txrx_callbacks(DelaySlot::from_random(3));
     registers.mac.init_txrx_suffix();
     walker.clear_mac_rx_walker_enable();
     registers.initialize_cold_receive_policy();
-    registers.initialize_mac_he_prefix();
+    registers.mac.init_he_prefix();
     registers.initialize_mac_tx_power(&MacTxPowerTable::new(core::array::from_fn(pair)));
-    registers.initialize_mac_he_suffix();
+    registers.mac.init_he_suffix();
     registers.mac.init_last_rx_buffer();
     registers.configure_phy_low_rate(PhyLowRate::Disabled);
     registers.mac.set_bb_rx_hang_time();
     registers.initialize_mac_crypto_bypass();
     registers.mac.init_antenna();
-    registers.initialize_mac_hal_tail(&mut walker, MacRtcCalibration::from_osi_value(0x1_2345));
+    registers.mac.init_tail();
+    walker.enable_mac_rx_hw_beacon_reload();
+    registers.start_timer_update_by_slow_clock(MacRtcCalibration::from_osi_value(0x1_2345));
     let [one, two, three, four] = [
-        MacPti::from_bits(U32::constant::<1>()),
-        MacPti::from_bits(U32::constant::<2>()),
-        MacPti::from_bits(U32::constant::<3>()),
-        MacPti::from_bits(U32::constant::<4>()),
+        Pti::from_bits(U32::constant::<1>()),
+        Pti::from_bits(U32::constant::<2>()),
+        Pti::from_bits(U32::constant::<3>()),
+        Pti::from_bits(U32::constant::<4>()),
     ];
-    registers.initialize_mac_coex(
-        two,
-        four,
-        [one, two, two, two, one, one, one],
-        [one, two, two],
-        3,
-        three,
-    );
-    registers.program_receive_interface_address(MacInterface::Station, STATION);
-    registers.program_receive_interface_address(MacInterface::AccessPoint, ACCESS_POINT);
+    registers.mac.init_priorities(ColdPriorities {
+        receive_ack: two,
+        default: four,
+        trigger_based: [one, two, two, two, one, one, one],
+        beamforming: [one, two, two],
+        multi_target: [three, three],
+    });
+    registers
+        .mac
+        .publish_address(MacInterface::Station, STATION);
+    registers
+        .mac
+        .publish_address(MacInterface::AccessPoint, ACCESS_POINT);
     // The core's opening.
     registers.mac.open_core();
     // The ring's cold publication: BASE is its first descriptor, written once

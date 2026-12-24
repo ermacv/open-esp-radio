@@ -152,8 +152,12 @@ fn set_gated_device<P: Placement>(
 /// between the two stores and never has two sources.
 ///
 /// The stores are whole words, where the vendor's keep what they read. The word
-/// holds the crystal's image at every opening: the chip's reset gives it, and a
+/// holds the crystal's image at an opening: the chip's reset gives it, and a
 /// closing leaves it. So the first store moves no selector.
+///
+/// The exception is a start after a reset of one hart alone (a lock-up, whose
+/// reset the loader arms; a debugger) with the radio up: the word is `0x1d`
+/// then, and the first store moves the selector while the PLL's gate shuts.
 ///
 /// SOURCE: `ESP_IDF_B30AD8BA_S31_MODEM_CLOCK_SOURCE`.
 fn open_pll_source_gate<P: Placement>(clkrst: &mut HpSysClkrstRadio<P>) {

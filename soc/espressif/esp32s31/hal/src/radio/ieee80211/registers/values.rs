@@ -34,19 +34,6 @@ pub(crate) const fn interface_bssid_select(
     }
 }
 
-/// The interface's element of the four-entry interface register arrays.
-pub const fn interface_index(
-    interface: MacInterface,
-) -> oer_portable_values_bounded::Index<{ oer_ip_espressif_wifi_mac_block::registers::config::COUNT }>
-{
-    match interface {
-        MacInterface::Station => oer_portable_values_bounded::Index::constant::<0>(),
-        MacInterface::AccessPoint => oer_portable_values_bounded::Index::constant::<1>(),
-        MacInterface::Context2 => oer_portable_values_bounded::Index::constant::<2>(),
-        MacInterface::Context3 => oer_portable_values_bounded::Index::constant::<3>(),
-    }
-}
-
 /// Reviewed writable images for the MAC interrupt-enable register.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct MacInterruptMask(u32);
@@ -154,6 +141,9 @@ impl WifiDescriptorAddressLow {
 }
 
 /// One reviewed four-bit Wi-Fi packet-traffic-information value. Its scheduling policy remains outside the PAC.
+///
+/// The transmission's and the beacon's, until their files are the unit's: the
+/// cold start takes the unit's own.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct MacPti(
     oer_portable_values_bounded::bits::U32<
@@ -165,14 +155,6 @@ impl MacPti {
     pub const MIN: u32 = 0x00000000;
     pub const MAX: u32 =
         oer_ip_espressif_wifi_mac_block::registers::default_control::WIFI_DEFAULT_PTI_MAX;
-
-    /// Preserve a shared coexistence priority in the MAC field. The entire
-    /// source domain must fit the generated field geometry at compile time.
-    pub fn from_coex(pti: oer_soc_espressif_family_radio_coex::CoexPti) -> Self {
-        // The field holds every number below sixteen, checked by the `From`
-        // where it is monomorphized.
-        Self(oer_portable_values_bounded::bits::U32::from(pti.index()))
-    }
 
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
@@ -449,35 +431,6 @@ impl MacHePacketPaddingDuration {
     ) -> oer_portable_values_bounded::bits::U32<
         { oer_ip_espressif_wifi_mac_block::registers::he_packet_padding::BPSK_DURATION_WIDTH },
     > {
-        self.0
-    }
-}
-
-/// Machine-defined five-bit shift index accepted by complete hal_clr_itwt_pti. The protocol meaning of individual request bits remains unknown.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct MacItwtClearIndex(u32);
-
-impl MacItwtClearIndex {
-    pub const MIN: u32 = 0x00000000;
-    pub const MAX: u32 =
-        oer_soc_espressif_esp32s31_pac::modem_pwr::clear_request::BITS_0_31_OPAQUE_WIDTH - 1;
-
-    /// Construct a value only when it lies in the reviewed inclusive range.
-    pub const fn new(value: u32) -> Option<Self> {
-        if value <= Self::MAX {
-            Some(Self(value))
-        } else {
-            None
-        }
-    }
-
-    /// The value of a 5-bit field, which the range holds whole.
-    pub const fn from_bits(bits: oer_portable_values_bounded::bits::U32<5>) -> Self {
-        Self(bits.get())
-    }
-
-    /// Return the checked numeric value.
-    pub const fn get(self) -> u32 {
         self.0
     }
 }
@@ -912,25 +865,5 @@ impl StationTsfHighWord {
     /// Return the opaque numeric image.
     pub const fn get(self) -> u32 {
         self.0
-    }
-}
-
-/// The first argument of the vendor's `hal_set_itwt_pti`, which writes the
-/// low byte of `ITWT_CONTROL` as `seqz(argument)`: one for a zero argument,
-/// zero for any other. The byte's meaning is not established; these are the
-/// two images the vendor writes.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum MacItwtArgument {
-    Zero,
-    Nonzero,
-}
-
-impl MacItwtArgument {
-    /// The control byte the vendor writes for the argument.
-    pub(crate) const fn control_byte(self) -> u8 {
-        match self {
-            Self::Zero => 1,
-            Self::Nonzero => 0,
-        }
     }
 }

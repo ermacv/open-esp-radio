@@ -21,11 +21,16 @@ file each under `src/mac/`:
 
 | File | Operations |
 |---|---|
+| `cold_start.rs` | the cold handshake's request and its answer |
 | `enable.rs` | `hold` through the configuration, `open_core` |
 | `stop.rs` | the stop request without power save and its release |
 | `txrx_init.rs` | `mac_txrx_init`: its direct prefix, its three callbacks, its direct suffix |
+| `he_init.rs`, `he_init_suffix.rs` | `hal_he_init` before and after its power table; the Buffer Status Report's leaf; whether an answer may go in the extended range |
 | `last_rx_buffer.rs` | `mac_last_rxbuf_init` |
 | `antenna_init.rs` | `hal_attenna_init` |
+| `tail.rs` | the MAC's edges of `hal_init`'s tail |
+| `coex_init.rs` | the cold priorities, and the three that a reader asks for |
+| `interface_address.rs` | an interface's receive address |
 
 The chip's other operations of the MAC reach its divisions by name.
 

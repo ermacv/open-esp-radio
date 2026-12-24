@@ -5,7 +5,9 @@ use crate::types::MacPowerSaveTxBlock as PowerSaveTxBlock;
 use oer_portable_machine_mmio::Fence;
 use oer_soc_espressif_esp32s31_pac::modem_pwr::regdma_control::ActiveLink;
 
-use super::{MacCoexPrioritySnapshot, MacPlacement, WifiRadioRegisters};
+use oer_ip_espressif_wifi_mac_block::Priorities;
+
+use super::{MacPlacement, WifiRadioRegisters};
 
 oer_portable_values_bounded::members! {
     /// A bit of the words `hal_deinit` takes back.
@@ -29,7 +31,7 @@ oer_portable_values_bounded::members! {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacTakenBackWords {
     /// The three coexistence priorities `hal_deinit` zeroes.
-    pub priorities: MacCoexPrioritySnapshot,
+    pub priorities: Priorities,
     /// The bits of the other two words and the default priority's enable that
     /// read set.
     pub set: oer_portable_values_bounded::Set<MacTakenBackBit>,
@@ -75,7 +77,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let aux = self.mac.txrx_suffix.read_aux_enable();
         let handshake = self.mac.cold_handshake.read_cold_handshake_control();
         MacTakenBackWords {
-            priorities: self.mac_coex_priority_snapshot(),
+            priorities: self.mac.priorities(),
             set: oer_portable_values_bounded::Set::of_present([
                 (
                     self.mac

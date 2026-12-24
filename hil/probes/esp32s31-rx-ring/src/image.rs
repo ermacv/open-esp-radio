@@ -1939,9 +1939,9 @@ fn taken_back(
 ) -> service::TakenBack {
     use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::channel::MacTakenBackBit;
     service::TakenBack {
-        rx_active: words.priorities.rx_active,
-        rx_ack: words.priorities.rx_ack,
-        wifi_default: words.priorities.wifi_default,
+        rx_active: words.priorities.receive.field().to_u8(),
+        rx_ack: words.priorities.receive_ack.field().to_u8(),
+        wifi_default: words.priorities.default.field().to_u8(),
         set: words.set.members().fold(0, |set, bit| {
             set | match bit {
                 MacTakenBackBit::DefaultPriority => 1,

@@ -570,8 +570,8 @@ impl RadioAccess {
         self.registers.tx_statistics_snapshot()
     }
 
-    pub fn coex_priority_snapshot(&self) -> wifi_mac::MacCoexPrioritySnapshot {
-        self.registers.mac_coex_priority_snapshot()
+    pub fn coex_priority_snapshot(&self) -> oer_ip_espressif_wifi_mac_block::Priorities {
+        self.registers.mac.priorities()
     }
 
     /// Sample one ordinary direct receive-BA bank without exposing its PAC

@@ -217,13 +217,11 @@ pub(crate) fn write_back_wifi_mac_foreign_words<
     agc: &oer_soc_espressif_esp32s31_pac::wifi_bb::PhyAgcOracleWifiBb<B>,
     width: crate::radio::phy::frequency::PhyChannelWidth,
 ) {
-    use crate::radio::ieee80211::registers::he::init_suffix::{
-        MINIMUM_POWER_HIGH, MINIMUM_POWER_LOW,
-    };
+    use oer_ip_espressif_wifi_mac_block::{MINIMUM_TX_POWER_HIGH, MINIMUM_TX_POWER_LOW};
     crate::radio::phy::frequency::ops::write_channel_tx_offset(channel, width);
     channel.modify_channel_tx_offset_control(|w| {
-        w.set_minimum_power_low(U32::constant::<MINIMUM_POWER_LOW>())
-            .set_minimum_power_high(U32::constant::<MINIMUM_POWER_HIGH>());
+        w.set_minimum_power_low(MINIMUM_TX_POWER_LOW)
+            .set_minimum_power_high(MINIMUM_TX_POWER_HIGH);
     });
     channel.modify_channel_tx_offset_control(|w| {
         w.set_bit_17_opaque();

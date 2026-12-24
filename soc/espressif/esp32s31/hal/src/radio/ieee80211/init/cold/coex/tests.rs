@@ -14,13 +14,11 @@ fn cold_queries_read_their_own_shared_coexistence_events() {
 
 #[test]
 fn every_coexistence_priority_reaches_the_mac_unchanged() {
-    use crate::{radio::coex::CoexPti, types::MacPti};
+    use crate::radio::coex::CoexPti;
 
     for value in 0..=u8::MAX {
         if let Some(pti) = CoexPti::new(value) {
             let cold = MacCoexPti::from(pti);
-            assert_eq!(cold.value(), value);
-            assert_eq!(cold.pti(), MacPti::from_coex(pti));
             assert_eq!(cold.pti().get(), u32::from(value));
         }
     }
