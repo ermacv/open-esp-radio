@@ -508,16 +508,23 @@ impl Ready {
     /// No task is ready: as before the executor's first run.
     pub(crate) fn clear(&self) {
         // ORDERING: Relaxed: nothing runs by the marks here. A mark of a waker that
-        // outlived its task may come after it, and only polls a task once more.
+        // outlived its task may come after it: it polls a task of the next run once more,
+        // or names none of that run's and is not asked for ([`Self::any`]).
         self.0.store(0, Ordering::Relaxed);
     }
 
-    /// Whether any task is ready.
-    pub(crate) fn any(&self) -> bool {
+    /// Whether one of the first `tasks` is ready, the executor's of this run. A mark past
+    /// them is of a waker that outlived a task of an earlier run: no round takes it, and an
+    /// executor that asked for it would never sleep.
+    pub(crate) fn any(&self, tasks: u8) -> bool {
+        // As many ones as tasks; [`MAX_TASKS`] is below the word's bits.
+        let named = 1u32
+            .checked_shl(u32::from(tasks))
+            .map_or(u32::MAX, |bit| bit.wrapping_sub(1));
         // ORDERING: Acquire: pairs with a mark's `Release`, so a wait that
         // finds a task ready does not sleep, and the round that follows takes
         // the mark with its own `AcqRel`.
-        self.0.load(Ordering::Acquire) != 0
+        self.0.load(Ordering::Acquire) & named != 0
     }
 
     /// Take the mark of the task at `index`: whether it was ready.
@@ -608,7 +615,7 @@ pub(crate) fn poll_round<T: Tasks, R: Roots>(
         // ORDERING: Relaxed: as the store above.
         current.0.store(NO_TASK, Ordering::Relaxed);
     }
-    ready.any()
+    ready.any(root_end::<T, R>())
 }
 
 /// The index after the last root of `R` on `T`'s executor, checked at
