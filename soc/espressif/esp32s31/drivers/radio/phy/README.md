@@ -340,8 +340,10 @@ on the chip, the HAL's `CycleCounter` at the CPU rate the runtime handover adopt
 A timer made with `PhyTimer::counted` tells its tally (`wait::WaitTally`)
 of every wait as it ends, by kind (`Waited`: a spun or a timed settle, a
 completion or bus-busy wait),
-with the microseconds asked and taken; `PhyTimer::new`'s tally counts nothing
-and reads no clock for it.
+with the time asked and taken by the image's clock, and of every poll with its time by
+the settle's counter (`wait::PollSpan`, another clock's); `PhyTimer::new`'s tally counts
+nothing and reads no clock for it. A poll bounded in samples is one value
+(`wait::poll::BoundedPoll`): its loop and the longest time it holds are read of it.
 The transmit leaves are plain procedures in the same form, called whole by
 cold registration, the Bluetooth TX gain and the transmit tracking branch:
 the TX calibration environment and the power attenuation
