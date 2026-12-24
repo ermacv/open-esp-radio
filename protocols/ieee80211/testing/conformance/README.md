@@ -37,11 +37,11 @@ port's answers against them; it reads no bookkeeping of the port's.
 | `a_round_services_the_ring_once` | A round services the ring once and hands what that service staged |
 | `an_unclassifiable_frame_goes_back_at_its_staging` | A unit that is no data, management or control frame is counted and returned to the ring; the round hands the others |
 | `a_clients_key_goes_alone` | On an access point of two clients each client's key is installed in its own place; the first's removal leaves the second's alone |
-| `the_receive_rule_is_a_right` | The station's rule is set with its address, changed and ended, each end giving the right back and the hardware as before it |
+| `the_receive_rule_is_a_right` | The station's rule is set with its address and with what is done with protected frames, each changed, and ended, each end giving the right back and the hardware as before it |
 | `one_stops_while_the_other_runs` | A station and an access point together: the station is taken down to its whole bundle while the access point's frame goes and ends acknowledged; set up again, the station asks the hardware for what it asked first |
 
 The transmit side's cases (module `transmit`) run over any port of
-`TxPort` through `TxHarness` (its port, a station link, a single's and an
+`TxPort` through `TxHarness` (its port, a single's and an
 aggregate's publication, the hardware queue of a category, the air held,
 answered or acknowledging a set, what went on the air, the chains a
 hardware queue carries, and the port's stop); their records are the
@@ -65,6 +65,7 @@ register accesses.
 | `a_kept_frame_stays_at_the_front_as_rewritten` | A frame a settlement keeps stays at its queue's front, ahead of a frame laid after, with its settlement's rewrite and nothing else changed |
 | `a_withdrawal_takes_the_oldest_that_waits` | The frame at the queue's front comes back by its record; the others stay in their order; an empty queue gives none |
 | `a_rewrite_lends_each_frame_that_waits_whatever_is_on_the_air` | A queue's frames behind its chain are lent oldest first with their records, of the length laid, and go as written; the chain's own are not lent; another queue's chain on the same hardware queue changes nothing |
+| `a_chain_is_of_one_seal` | The first frame of another seal than the head's ends the chain and nobody is asked of it; the key is asked of a sealed chain alone, once, of its head |
 | `a_frame_that_solicits_nothing_ends_as_delivered` | A frame that solicits no response ends as delivered and unsolicited whatever the air answers; one that solicits an ACK and has none does not |
 | `a_read_counts_the_frames_and_names_the_air` | A queue's read counts its frames and the frames of its chain out, none when the chain out is another category's, and names its hardware queue's air: free, or out until the chain is settled; it changes nothing |
 | `a_stop_ends_the_air_and_drops_nothing` | After the stop the chain on the air has ended as aborted and settles once; every frame rests where it lay until it is withdrawn |

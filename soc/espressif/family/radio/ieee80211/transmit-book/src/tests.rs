@@ -4,8 +4,8 @@
 use super::*;
 use core::num::NonZeroU16;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, AggregateOutcome, Air, BlockAckReport, PhyRate, SingleEnd, SingleResponse,
-    Station, TxOutcome, TxQueue,
+    AggregateEnd, AggregateOutcome, Air, BlockAckReport, GroupAt, PhyRate, SingleEnd,
+    SingleResponse, Station, TxOutcome, TxQueue,
 };
 use oer_protocols_ieee80211_testing_conformance::transmit::{
     Contended, SuiteCaps as Caps, a_contention, a_lifetime,
@@ -120,6 +120,8 @@ struct Seen<const B: usize = BYTES> {
     bytes: [u8; B],
     length: usize,
     sends: u8,
+    /// What it was laid with.
+    seal: Seal,
     /// What its last lay answered.
     laid: Stamp,
 }
@@ -135,6 +137,7 @@ impl<const B: usize> Default for Seen<B> {
             bytes: [0; B],
             length: 0,
             sends: 0,
+            seal: Seal::Open,
             laid: Stamp::default(),
         }
     }
@@ -279,6 +282,8 @@ struct Model<const N: usize, const H: usize, C, const B: usize = BYTES> {
     sent: Vec<Vec<Vec<u8>>>,
     /// The contention each chain started with, as it is read.
     contended: Vec<Contended>,
+    /// The key each chain started with.
+    keys: Vec<Option<ChainKey>>,
 }
 
 impl<const N: usize, const H: usize, C, const B: usize> Model<N, H, C, B> {
@@ -293,6 +298,7 @@ impl<const N: usize, const H: usize, C, const B: usize> Model<N, H, C, B> {
             retry: RetryRule::Checked,
             sent: Vec::new(),
             contended: Vec::new(),
+            keys: Vec::new(),
         }
     }
 
@@ -375,7 +381,6 @@ struct EndedView<'d, const N: usize, const H: usize, C, const B: usize>(
 );
 
 impl<const N: usize, const H: usize, C, const B: usize> DeviceTypes for Model<N, H, C, B> {
-    type Link<I: InterfaceRole> = ();
     type Ack = ();
     type BlockAck = ();
     type Denial = ();
@@ -422,7 +427,7 @@ impl<const N: usize, const H: usize, C: Copy, const B: usize> Device<N, B, H, C,
         &mut self,
         buffer: Index<N>,
         memory: &mut Memory<B>,
-        _link: &(),
+        seal: Seal,
         length: Length<B>,
     ) -> Stamp {
         assert!(!self.out(buffer), "a laid buffer is in no chain");
@@ -430,6 +435,7 @@ impl<const N: usize, const H: usize, C: Copy, const B: usize> Device<N, B, H, C,
         *it = Seen::default();
         it.bytes = *memory;
         it.length = length.get();
+        it.seal = seal;
         self.stamp.0 += 1;
         it.laid = self.stamp;
         it.laid
@@ -491,10 +497,17 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Linked<C>
     fn start<K: Ieee80211Capabilities>(
         self,
         chain: C,
+        key: Option<ChainKey>,
         contention: Contention<K>,
         lifetime: RemainingLifetime,
     ) {
         let Self(model, hardware, ppdu, frames) = self;
+        let seal = key.map_or(Seal::Open, |_| Seal::Ccmp128);
+        assert!(
+            frames.iter().all(|(_, frame)| frame.seal == seal),
+            "every frame of a chain goes as its key says"
+        );
+        model.keys.push(key);
         model.contended.push(Contended::of(contention, lifetime));
         let went: Vec<(u16, bool)> = frames.iter().map(|(_, b)| (msdu(b), retry(b))).collect();
         let went = match (ppdu, went.as_slice()) {
@@ -552,14 +565,20 @@ type M<const N: usize, const H: usize> = Model<N, H, Chain<Queue>>;
 
 /// A frame of the engine's: a front of the MSDU in two bytes and the byte of the
 /// model's Retry bit, clear; no payload.
-fn frame(
+fn frame(msdu: u16) -> impl FnOnce(Queue, &mut [u8]) -> Result<Laying<Rec, BYTES>, Refused> {
+    sealed(msdu, Seal::Open)
+}
+
+/// The same, laid with `seal`.
+fn sealed(
     msdu: u16,
-) -> impl FnOnce(Queue, &mut [u8]) -> Result<Laying<'static, (), Rec, BYTES>, Refused> {
+    seal: Seal,
+) -> impl FnOnce(Queue, &mut [u8]) -> Result<Laying<Rec, BYTES>, Refused> {
     move |_, front| {
         let [low, high] = msdu.to_le_bytes();
         front.copy_from_slice(&[low, high, 0]);
         Ok(Laying {
-            link: &(),
+            seal,
             record: Rec::laid(msdu),
             length: Length::constant::<3>(),
         })
@@ -585,7 +604,7 @@ struct Engine {
 }
 
 impl Engine {
-    fn lay<const N: usize, P: TxPort<Queue, Rec, u8, u8, BYTES, N, Link<Station> = ()>>(
+    fn lay<const N: usize, P: TxPort<Queue, Rec, u8, u8, BYTES, N>>(
         &mut self,
         port: &mut P,
         queue: Queue,
@@ -609,7 +628,12 @@ struct Publication {
     next: Vec<Option<u16>>,
     /// How many times the book asked the contention.
     contended: usize,
+    /// The MSDUs the book asked the key of.
+    keyed: Vec<u16>,
 }
+
+/// The key of every sealed frame here.
+const KEY: ChainKey = ChainKey::Group(GroupAt::at(Index::<2>::constant::<1>()));
 
 impl Publication {
     fn single() -> Self {
@@ -628,6 +652,7 @@ impl Publication {
             asked: Vec::new(),
             next: Vec::new(),
             contended: 0,
+            keyed: Vec::new(),
         }
     }
 }
@@ -660,6 +685,11 @@ impl Publish<Rec, u8, u8, Caps> for Publication {
         } else {
             Joins::No
         }
+    }
+
+    fn key(&mut self, head: &Rec) -> ChainKey {
+        self.keyed.push(head.msdu);
+        KEY
     }
 }
 
@@ -1742,6 +1772,55 @@ fn a_frame_without_its_buffer_leaves_its_list_and_is_told() {
     each_in_one_list(port.book);
 }
 
+/// A frame of another seal than the head's ends the chain, and the engine is neither asked
+/// about it nor shown it. A sealed chain starts under the key that its head's record gives, asked once; an
+/// open one is asked for none. A frame that a chain leaves keeps its seal for the next.
+#[test]
+fn a_chain_is_of_one_seal_and_an_open_one_is_asked_for_no_key() {
+    use Seal::{Ccmp128, Open};
+    let mut place = MaybeUninit::uninit();
+    let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, 1, QUEUES>::place(
+        &mut place,
+        all_on(ONE),
+    ));
+    let mut model = M::<6, 1>::new();
+    let mut port = Port {
+        book: &mut *book,
+        device: &mut model,
+    };
+    for (msdu, seal) in (0..).zip([Open, Open, Ccmp128, Ccmp128, Open, Ccmp128]) {
+        let room = TxPort::<Queue, Rec, u8, u8, BYTES, 6>::lend(&mut port, A, FRONT);
+        let laid = port.lay::<Station, _>(room.expect("a buffer is free"), sealed(msdu, seal));
+        assert_eq!(laid, Ok(()));
+    }
+    // What the engine is asked of each chain, its head first; the one it is shown after the head;
+    // whether the chain is sealed; and which of its frames leave.
+    let chains: [(&[u16], Option<u16>, Seal, u64); 5] = [
+        (&[0, 1], Some(1), Open, ALL),
+        // The second is kept, and goes again before the open one behind it.
+        (&[2, 3], Some(3), Ccmp128, 0b01),
+        (&[3], None, Ccmp128, ALL),
+        (&[4], None, Open, ALL),
+        (&[5], None, Ccmp128, ALL),
+    ];
+    for (asked, next, seal, acked) in chains {
+        let keyed = if seal == Open { &[][..] } else { &asked[..1] };
+        let mut chain = Publication::aggregate(9);
+        assert_eq!(port.publish(A, &mut chain), Published::Sent);
+        assert_eq!(chain.asked, asked);
+        assert_eq!(chain.next, [next]);
+        assert_eq!(chain.keyed, keyed);
+        assert_eq!(
+            port.device.keys.last(),
+            Some(&(seal == Ccmp128).then_some(KEY))
+        );
+        port.device.finish(ONE);
+        assert!(settle_with(&mut port, acked).is_some());
+    }
+    assert!(records(port.book, A).is_empty());
+    each_in_one_list(port.book);
+}
+
 /// A free list that holds a buffer which is out lends nothing by it, and lends the next.
 #[test]
 fn a_free_buffer_that_is_out_is_not_lent() {
@@ -1917,7 +1996,6 @@ mod suite {
             }
             &mut self.port
         }
-        fn link(&self) {}
         fn single(&self) -> u8 {
             1
         }

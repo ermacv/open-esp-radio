@@ -611,7 +611,8 @@ key of the run. A link that ends before its key was written leaves none: its
 end is the removal's.
 
 One receive configuration is set at a time (`StaAction::Configure`, then
-`StaInput::Configured`); the station records the connection attempt it
+`StaInput::Configured`), with what is done with the interface's protected frames: the
+association's SPP A-MSDU decision, from the join on, and nothing in a scan without a network; the station records the connection attempt it
 belongs to, and an old attempt's end frees the configuration without
 completing the new transition. `StaTypes::ArbiterPath` carries the channel
 arbiter's component. Lease places, leases and

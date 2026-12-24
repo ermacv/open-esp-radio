@@ -28,10 +28,10 @@ use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee80211_contracts_lower_mac::owner::Station;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Backoff, BackoffDraw, ByCategory, ChainLength, Contention, Delivery, EdcaParameterSet,
-    FrameRoom, IndeterminateCause, Joins, Laying, PhyRate, PortRates, Ppdu, Protection, Publish,
-    Published, RemainingLifetime, Sent, Settlement, SingleEnd, SingleOutcome, SingleResponse,
-    SupportedEdca, TxOutcome, TxPort, TxResponse, TxStage,
+    Backoff, BackoffDraw, ByCategory, ChainKey, ChainLength, Contention, Delivery,
+    EdcaParameterSet, FrameRoom, IndeterminateCause, Joins, Laying, PairwiseAt, PhyRate, PortRates,
+    Ppdu, Protection, Publish, Published, RemainingLifetime, Seal, Sent, Settlement, SingleEnd,
+    SingleOutcome, SingleResponse, SupportedEdca, TxOutcome, TxPort, TxResponse, TxStage, VifRole,
 };
 use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_core_datapath::record;
@@ -41,7 +41,7 @@ use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
-    NoDenial, TX_QUEUES, TxAir, TxAnomaly, TxDevice, TxIndication, TxLaid, TxLink, TxSent,
+    NoDenial, TX_QUEUES, TxAir, TxAnomaly, TxDevice, TxIndication, TxLaid, TxSent, entries,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, ResetMac};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
@@ -169,6 +169,10 @@ impl<'id> Publish<Record, SinglePlan<'id>, AggregatePlan<'id>, Caps> for Publica
 
     fn joins(&mut self, _next: &Record) -> Joins {
         Joins::No
+    }
+
+    fn key(&mut self, _head: &Record) -> ChainKey {
+        KEY
     }
 
     fn contention(&mut self) -> Contention<Caps> {
@@ -311,7 +315,7 @@ impl Laid {
 enum Cipher {
     /// Open, or sealed before it was laid: no MIC appended.
     Open,
-    /// Sealed by the MAC with key entry zero's key: its MIC appended.
+    /// Sealed by the MAC with the pair's key: its MIC appended.
     Ccmp128,
 }
 
@@ -494,9 +498,9 @@ impl<'id> Sender<'_, 'id> {
             }
             port.lay::<Station, ()>(room, |_, _| {
                 Ok(Laying {
-                    link: match cipher {
-                        Cipher::Open => &TxLink::OPEN,
-                        Cipher::Ccmp128 => &TxLink::CCMP128,
+                    seal: match cipher {
+                        Cipher::Open => Seal::Open,
+                        Cipher::Ccmp128 => Seal::Ccmp128,
                     },
                     // The probe's own frames read no record.
                     record: Record::default(),
@@ -794,11 +798,10 @@ impl<'id> Sender<'_, 'id> {
     }
 
     /// The keyed check: the peer's pairwise key in
-    /// key entry zero, then `frames` open frames of `data`'s shape and
+    /// its entry, then `frames` open frames of `data`'s shape and
     /// `frames` protected ones, each sealed by the MAC, alternately, the
     /// open first; every second protected frame kept once and sent again
-    /// with Retry. The open frames select key entry zero too: they must
-    /// leave in clear. The key is cleared at the end, also after a
+    /// with Retry. The open frames select key entry zero, which holds none. The key is cleared at the end, also after a
     /// failure.
     pub(super) async fn keyed(
         &mut self,
@@ -896,12 +899,15 @@ impl<'id> Sender<'_, 'id> {
     }
 }
 
-/// The pair's pairwise key for `peer` in key entry zero.
+/// The place of the pair's pairwise key, a station's one.
+pub(super) const KEY: ChainKey = ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST));
+
+/// The pair's pairwise key for `peer` in its place's entry.
 pub(super) fn install_key(access: &mut OpenMac, peer: [u8; 6]) -> Result<(), Failure> {
     let mut hal = access.wifi_mac_hal();
     hal.configure_ccmp_association(MacCryptoInterface::Station, MacSppMode::Unauthenticated);
     match hal.install_station_ccmp_entry(
-        0,
+        entries::entry(VifRole::Station, KEY),
         MacCcmpKeyIdentity::Pairwise { peer },
         &crate::case_c::TEMPORAL_KEY,
         MacSppMode::Unauthenticated,
@@ -911,9 +917,11 @@ pub(super) fn install_key(access: &mut OpenMac, peer: [u8; 6]) -> Result<(), Fai
     }
 }
 
-/// Key entry zero cleared.
+/// The key's entry cleared.
 pub(super) fn remove_key(access: &mut OpenMac) {
-    access.wifi_mac_hal().clear_ccmp_entry(0);
+    access
+        .wifi_mac_hal()
+        .clear_ccmp_entry(entries::entry(VifRole::Station, KEY));
 }
 
 /// `ended`'s attempts counted into `ends`.

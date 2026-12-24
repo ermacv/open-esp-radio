@@ -12,14 +12,17 @@
 use crate::AggregateRetry;
 use crate::engine::Peer;
 use crate::events::{AggregateSettled, DataEvent, DataLoss};
+use crate::numbers::{Drawn, KeySerial};
 use crate::plane::{Publishing, RateLesson};
 use crate::queues::{QueueId, QueueSet};
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
+use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, AggregateOutcome, AggregatePpdu, DataPlanePort, Delivery, FrameSet, HardwareIs,
-    Ieee80211Capabilities, PhyRate, PortBase, QueueNow, Sent, SentOf, Settlement, SingleEnd,
-    SingleOutcome, SinglePpdu, SupportedEdca, TxEstimate, TxOutcome, TxPort, TxQueue,
+    AggregateEnd, AggregateOutcome, AggregatePpdu, ChainKey, DataPlanePort, Delivery, FrameSet,
+    HardwareIs, Ieee80211Capabilities, PairwiseAt, PhyRate, PortBase, QueueNow, Sent, SentOf,
+    Settlement, SingleEnd, SingleOutcome, SinglePpdu, SupportedEdca, TxEstimate, TxOutcome, TxPort,
+    TxQueue,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::acknowledges;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
@@ -88,9 +91,9 @@ where
 /// The serial of a link, its generation: each link is given the next, and the record
 /// of a frame carries the one it was laid for, so that a frame of an ended
 /// link is told from those of the link that holds. It wraps: two links
-/// 2^32 links apart are one generation.
+/// 2^16 links apart are one generation, and no frame waits as long.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct LinkSerial(u32);
+pub(crate) struct LinkSerial(u16);
 
 impl LinkSerial {
     /// The generation before the first link.
@@ -113,6 +116,10 @@ pub struct Frame {
     /// The generation of the link it was written for: a frame of an ended
     /// link neither retries nor teaches.
     pub(crate) link: LinkSerial,
+    /// The place that a key of its link lies in: what its chain names, when it is sealed.
+    pub(crate) key: ChainKey,
+    /// Whose packet number it has.
+    pub(crate) number: PacketNumberOf,
     /// Its PSDU on the air as one MPDU: the MPDU, a protected one's CCMP
     /// MIC and the FCS.
     pub(crate) psdu: PsduOctets,
@@ -120,6 +127,23 @@ pub struct Frame {
     pub(crate) admitted: Instant,
     /// What went of it on the air.
     pub(crate) tries: Tries,
+}
+
+/// Whose packet number a frame has.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PacketNumberOf {
+    /// Nobody's: a frame of an open link has none, and one of a protected group has none until
+    /// it is published.
+    Nobody,
+    /// This installation's of its link's key.
+    Key(KeySerial),
+}
+
+impl PacketNumberOf {
+    /// Of a frame laid with what was `drawn` for it.
+    pub(crate) fn drawn(drawn: Option<Drawn>) -> Self {
+        drawn.map_or(Self::Nobody, |drawn| Self::Key(drawn.under))
+    }
 }
 
 /// The transmissions of a frame that may have reached a receiver.
@@ -173,6 +197,8 @@ impl Default for Frame {
         Self {
             sequence: SequenceNumber::ZERO,
             link: LinkSerial::BEFORE_ANY,
+            key: const { ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST)) },
+            number: PacketNumberOf::Nobody,
             psdu: PsduOctets::ZERO,
             admitted: Instant::EPOCH,
             tries: Tries::Never,

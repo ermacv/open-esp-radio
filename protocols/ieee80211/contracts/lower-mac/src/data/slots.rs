@@ -9,9 +9,11 @@
 //! data plane that is, the gate's closing, lies in the gate's place
 //! ([`TransmitGate`]).
 //!
-//! A place's state is read as a proof that borrows it (`now`), and the
-//! transitions are the proof's; a pairwise key's place has one write, which
-//! its state chooses ([`KeyPlace::write`]). Every statement here that moves a right
+//! A place that keeps something with its state (a key's, a group key's, an agreement's) has one
+//! write, whose arms its state chooses ([`KeyPlace::write`], [`GroupPlace::write`],
+//! [`AgreementPlace::write`]): so nobody asks what the place is and then writes what it may not
+//! be. The rule's and the gate's keep nothing and are read as a proof that borrows them
+//! (`now`), and the transitions are the proof's. Every statement here that moves a right
 //! is marked `RIGHTS:`.
 
 use core::marker::PhantomData;
@@ -20,11 +22,11 @@ use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
-use oer_protocols_ieee80211_wire::security::Spp;
 
 use super::{
-    Agreement, AgreementSlot, ControlCommands, GatePort, GroupSlot, InstalledGroup,
-    InstalledPairwise, LinkCommands, PairwiseSlot, ReceiveOff, Receiving, Sealed,
+    Agreement, AgreementAt, AgreementSlot, ControlCommands, GatePort, GroupAt, GroupSlot,
+    InstalledGroup, InstalledPairwise, InterfaceProtection, LinkCommands, PairwiseAt, PairwiseSlot,
+    ReceiveOff, Receiving, Sealed,
 };
 use crate::life::{LiveRunning, Stopped};
 use crate::{InterfaceRole, SupportedBlockAck};
@@ -58,15 +60,13 @@ pub enum KeyNow<W, L> {
     Installed(L),
 }
 
-/// A pairwise key to install: the peer's, with the association's SPP A-MSDU
-/// decision, and what the holder keeps of it while it is installed.
-pub struct NewPairwise<L> {
+/// A pairwise key to install: the peer's, lent from where it waits, and what the holder keeps
+/// of it while it is installed.
+pub struct NewPairwise<'k, L> {
     /// The peer whose frames go under it.
     pub peer: IndividualAddress,
-    /// The key.
-    pub key: Ccmp128Key,
-    /// The association's SPP A-MSDU decision.
-    pub spp: Spp,
+    /// The key, which the port writes from where it lies.
+    pub key: &'k Ccmp128Key,
     /// What the holder keeps of it.
     pub live: L,
 }
@@ -88,11 +88,11 @@ impl<'id, I, L, W> KeyPlace<'id, I, L, W> {
         }
     }
 
-    /// The place's index among its interface's.
-    pub const fn index(&self) -> u8 {
+    /// The place among its interface's.
+    pub const fn at(&self) -> PairwiseAt {
         match &self.state {
-            KeyState::Empty(slot, _) => slot.index,
-            KeyState::Installed(installed, _) => installed.index,
+            KeyState::Empty(slot, _) => slot.at,
+            KeyState::Installed(installed, _) => installed.at,
         }
     }
 
@@ -124,7 +124,7 @@ impl<'id, I, L, W> KeyPlace<'id, I, L, W> {
     /// place is empty, with `kept`. It cannot refuse.
     pub fn rest(&mut self, _stopped: &Stopped<'id>, kept: W) {
         // RIGHTS: the place's right is re-made empty from its index.
-        self.state = KeyState::Empty(pairwise_slot(self.index()), kept);
+        self.state = KeyState::Empty(pairwise_slot(self.at()), kept);
     }
 
     /// The empty slot with what the holder kept, for the data's stop that
@@ -143,30 +143,25 @@ impl<'id, I, L, W> KeyPlace<'id, I, L, W> {
 
 impl<'id, I: InterfaceRole, L, W> KeyPlace<'id, I, L, W> {
     /// Write what the place's state asks for: in an empty place the key that
-    /// `install` gives of what is kept there; the removal of an installed key
+    /// `install` lends of what is kept there; the removal of an installed key
     /// when `remove` gives, of what is kept of it, what the empty place keeps
     /// next. `None` when neither gives anything: nothing is written.
     ///
     /// The state chooses the write, so none is asked of a place that is in
-    /// the other.
+    /// the other. What the empty place kept is dropped behind the write, the key with it.
     pub fn write<P: LinkCommands<'id>>(
         &mut self,
         port: &mut P,
-        install: impl FnOnce(&mut W) -> Option<NewPairwise<L>>,
+        install: impl for<'k> FnOnce(&'k W) -> Option<NewPairwise<'k, L>>,
         remove: impl FnOnce(&mut L) -> Option<W>,
     ) -> Option<KeyWritten> {
         match &mut self.state {
             KeyState::Empty(slot, kept) => {
-                let NewPairwise {
-                    peer,
-                    key,
-                    spp,
-                    live,
-                } = install(kept)?;
+                let NewPairwise { peer, key, live } = install(kept)?;
                 // RIGHTS: the slot is lent to the port's write and the
                 // installed key, its successor, written over it.
-                let at = slot.index;
-                port.install_pairwise(Sealed::new(), slot, peer, &key, spp);
+                let at = slot.at;
+                port.install_pairwise(Sealed::new(), slot, peer, key);
                 self.state = KeyState::Installed(installed_pairwise(at), live);
                 Some(KeyWritten::Installed)
             }
@@ -174,7 +169,7 @@ impl<'id, I: InterfaceRole, L, W> KeyPlace<'id, I, L, W> {
                 let kept = remove(live)?;
                 // RIGHTS: the key is lent to the port's write and the empty
                 // slot, its successor, written over it.
-                let at = installed.index;
+                let at = installed.at;
                 port.remove_pairwise(Sealed::new(), installed);
                 self.state = KeyState::Empty(pairwise_slot(at), kept);
                 Some(KeyWritten::Removed)
@@ -203,22 +198,23 @@ pub struct GroupPlace<'id, I, L = ()> {
     state: GroupState<'id, I, L>,
 }
 
-/// The proof of a group key's place's state, borrowing the place.
-pub enum GroupNow<'p, 'id, I, L> {
-    /// Empty.
-    Empty(EmptyGroup<'p, 'id, I, L>),
-    /// A key is installed.
-    Installed(LiveGroup<'p, 'id, I, L>),
+/// A group key to install, and what the holder keeps of it while it is installed.
+pub struct NewGroup<'k, L> {
+    /// The key's ID, by which received frames name it.
+    pub key_id: GroupKeyId,
+    /// The key, which the port writes from where it lies.
+    pub key: &'k Ccmp128Key,
+    /// What the holder keeps of it.
+    pub live: L,
 }
 
-/// An empty group key's place.
-pub struct EmptyGroup<'p, 'id, I, L> {
-    place: &'p mut GroupPlace<'id, I, L>,
-}
-
-/// A group key's place with its key installed.
-pub struct LiveGroup<'p, 'id, I, L> {
-    place: &'p mut GroupPlace<'id, I, L>,
+/// Whether an installed key leaves its place.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KeyStays {
+    /// It stays: nothing is written.
+    Stays,
+    /// It is removed.
+    Leaves,
 }
 
 impl<'id, I, L> GroupPlace<'id, I, L> {
@@ -229,11 +225,11 @@ impl<'id, I, L> GroupPlace<'id, I, L> {
         }
     }
 
-    /// The place's index among its interface's.
-    pub const fn index(&self) -> u8 {
+    /// The place among its interface's.
+    pub const fn at(&self) -> GroupAt {
         match &self.state {
-            GroupState::Empty(slot) => slot.index,
-            GroupState::Installed(installed, _) => installed.index,
+            GroupState::Empty(slot) => slot.at,
+            GroupState::Installed(installed, _) => installed.at,
         }
     }
 
@@ -262,24 +258,11 @@ impl<'id, I, L> GroupPlace<'id, I, L> {
         }
     }
 
-    /// The proof of the place's state.
-    pub const fn now(&mut self) -> GroupNow<'_, 'id, I, L> {
-        match self.state {
-            GroupState::Empty(_) => GroupNow::Empty(EmptyGroup { place: self }),
-            GroupState::Installed(..) => GroupNow::Installed(LiveGroup { place: self }),
-        }
-    }
-
     /// The radio stopped: its reset cleared the hardware's entry, so the
-    /// place is empty; what the holder kept of a key installed goes to
-    /// `ended`. It cannot refuse.
-    pub fn rest(&mut self, _stopped: &Stopped<'id>, ended: impl FnOnce(&mut L)) {
-        let at = self.index();
-        if let GroupState::Installed(_, live) = &mut self.state {
-            ended(live);
-        }
+    /// place is empty, and what the holder kept of a key ends with it. It cannot refuse.
+    pub fn rest(&mut self, _stopped: &Stopped<'id>) {
         // RIGHTS: the place's right is re-made empty from its index.
-        self.state = GroupState::Empty(group_slot(at));
+        self.state = GroupState::Empty(group_slot(self.at()));
     }
 
     /// The empty slot, for the data's stop that gives its rights back.
@@ -295,52 +278,38 @@ impl<'id, I, L> GroupPlace<'id, I, L> {
     }
 }
 
-impl<'p, 'id, I: InterfaceRole, L> EmptyGroup<'p, 'id, I, L> {
-    /// Install `key` under `key_id`; `live` is what the holder keeps of it
-    /// while it is installed.
-    pub fn install<P: LinkCommands<'id>>(
-        self,
+impl<'id, I: InterfaceRole, L> GroupPlace<'id, I, L> {
+    /// Write what the place's state asks for, as [`KeyPlace::write`]: in an empty place the key
+    /// that `install` gives; the removal of an installed one when `stays` says so of what is
+    /// kept of it, which ends with it.
+    pub fn write<'k, P: LinkCommands<'id>>(
+        &mut self,
         port: &mut P,
-        key_id: GroupKeyId,
-        key: &Ccmp128Key,
-        live: L,
-    ) -> LiveGroup<'p, 'id, I, L> {
-        let place = self.place;
-        // RIGHTS: an empty view is made of an empty place only; its slot is
-        // lent to the port's write and the installed key written over it.
-        if let GroupState::Empty(slot) = &place.state {
-            let at = slot.index;
-            port.install_group(Sealed::new(), slot, key_id, key);
-            place.state = GroupState::Installed(installed_group(at), live);
+        install: impl FnOnce() -> Option<NewGroup<'k, L>>,
+        stays: impl FnOnce(&mut L) -> KeyStays,
+    ) -> Option<KeyWritten> {
+        match &mut self.state {
+            GroupState::Empty(slot) => {
+                let NewGroup { key_id, key, live } = install()?;
+                // RIGHTS: the slot is lent to the port's write and the
+                // installed key, its successor, written over it.
+                let at = slot.at;
+                port.install_group(Sealed::new(), slot, key_id, key);
+                self.state = GroupState::Installed(installed_group(at), live);
+                Some(KeyWritten::Installed)
+            }
+            GroupState::Installed(installed, live) => {
+                if stays(live) == KeyStays::Stays {
+                    return None;
+                }
+                // RIGHTS: the key is lent to the port's write and the empty
+                // slot, its successor, written over it.
+                let at = installed.at;
+                port.remove_group(Sealed::new(), installed);
+                self.state = GroupState::Empty(group_slot(at));
+                Some(KeyWritten::Removed)
+            }
         }
-        LiveGroup { place }
-    }
-}
-
-impl<'p, 'id, I: InterfaceRole, L> LiveGroup<'p, 'id, I, L> {
-    /// What the holder keeps of the installed key.
-    pub const fn live(&mut self) -> Option<&mut L> {
-        self.place.live_mut()
-    }
-
-    /// Remove the installed key; what the holder kept of it goes to
-    /// `ended`.
-    pub fn remove<P: LinkCommands<'id>>(
-        self,
-        port: &mut P,
-        ended: impl FnOnce(&mut L),
-    ) -> EmptyGroup<'p, 'id, I, L> {
-        let place = self.place;
-        // RIGHTS: an installed view is made of an installed place only; the
-        // key is lent to the port's write and the empty slot written over
-        // it.
-        if let GroupState::Installed(installed, live) = &mut place.state {
-            let at = installed.index;
-            port.remove_group(Sealed::new(), installed);
-            ended(live);
-            place.state = GroupState::Empty(group_slot(at));
-        }
-        EmptyGroup { place }
     }
 }
 
@@ -426,41 +395,48 @@ impl<'id, I> RulePlace<'id, I> {
 }
 
 impl<'p, 'id, I: InterfaceRole> RuleOff<'p, 'id, I> {
-    /// Set the interface's own `address` and its `rule`.
+    /// Set the interface's own `address`, its `rule` and its `protection`.
     pub fn set<P: ControlCommands<'id>>(
         self,
         port: &mut P,
         address: IndividualAddress,
         rule: &I::Receive<P::Caps>,
+        protection: InterfaceProtection,
     ) -> RuleSet<'p, 'id, I> {
         let place = self.place;
-        // RIGHTS: an off view is made of a place off only; the rule's right
-        // is lent to the port's write and its successor written over it.
-        if let RuleState::Off(off) = &place.state {
-            port.set_receive(Sealed::new(), off, address, rule);
-            place.state = RuleState::Set(receiving());
-        }
+        // RIGHTS: an off view is made of a place off only, whose one right this is; it is lent
+        // to the port's write and its successor written over the place's.
+        port.set_receive(
+            Sealed::new(),
+            &receive_off::<I>(),
+            address,
+            rule,
+            protection,
+        );
+        place.state = RuleState::Set(receiving());
         RuleSet { place }
     }
 }
 
 impl<'p, 'id, I: InterfaceRole> RuleSet<'p, 'id, I> {
-    /// Change the rule: the place stays set.
-    pub fn change<P: ControlCommands<'id>>(&mut self, port: &mut P, rule: &I::Receive<P::Caps>) {
-        if let RuleState::Set(receiving) = &self.place.state {
-            port.change_receive(Sealed::new(), receiving, rule);
-        }
+    /// Change the rule and the protection: the place stays set.
+    pub fn change<P: ControlCommands<'id>>(
+        &mut self,
+        port: &mut P,
+        rule: &I::Receive<P::Caps>,
+        protection: InterfaceProtection,
+    ) {
+        // RIGHTS: a set view is made of a set place only, whose one right this is.
+        port.change_receive(Sealed::new(), &receiving::<I>(), rule, protection);
     }
 
-    /// End the rule: the address and the rule leave the hardware.
+    /// End the rule: the address, the rule and the protection leave the hardware.
     pub fn end<P: ControlCommands<'id>>(self, port: &mut P) -> RuleOff<'p, 'id, I> {
         let place = self.place;
-        // RIGHTS: a set view is made of a set place only; the rule's right
-        // is lent to the port's write and its successor written over it.
-        if let RuleState::Set(receiving) = &place.state {
-            port.end_receive(Sealed::new(), receiving);
-            place.state = RuleState::Off(receive_off());
-        }
+        // RIGHTS: a set view is made of a set place only, whose one right this is; it is lent to
+        // the port's write and its successor written over the place's.
+        port.end_receive(Sealed::new(), &receiving::<I>());
+        place.state = RuleState::Off(receive_off());
         RuleOff { place }
     }
 }
@@ -486,22 +462,26 @@ pub struct AgreementPlace<'id, I, S = (), A = ()> {
     state: AgreementState<'id, I, S, A>,
 }
 
-/// The proof of an agreement's place's state, borrowing the place.
-pub enum AgreementNow<'p, 'id, I, S, A> {
-    /// Its slot, empty.
-    Slot(FreeAgreement<'p, 'id, I, S, A>),
-    /// An agreement runs.
-    Running(LiveAgreement<'p, 'id, I, S, A>),
+/// What a running agreement's place holds next.
+pub enum AgreementNext<S, K> {
+    /// The same agreement: nothing is written.
+    Stays,
+    /// None: the agreement ends, and the holder keeps this of the empty slot.
+    Ends(S),
+    /// This one, which begins in the place of the one that ends, at once; what the holder keeps
+    /// stays.
+    BeginsAnew(SupportedBlockAck<K>),
 }
 
-/// An agreement's place whose slot is empty.
-pub struct FreeAgreement<'p, 'id, I, S, A> {
-    place: &'p mut AgreementPlace<'id, I, S, A>,
-}
-
-/// An agreement's place whose agreement runs.
-pub struct LiveAgreement<'p, 'id, I, S, A> {
-    place: &'p mut AgreementPlace<'id, I, S, A>,
+/// What a write of an agreement's place did.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AgreementWritten {
+    /// An agreement is added.
+    Added,
+    /// The agreement ended: the slot is empty.
+    Ended,
+    /// The agreement ended and another began in its place.
+    BegunAnew,
 }
 
 /// What the holder keeps of an agreement's place, read as its state has
@@ -529,11 +509,11 @@ impl<'id, I, S, A> AgreementPlace<'id, I, S, A> {
         }
     }
 
-    /// The place's index among its interface's.
-    pub const fn index(&self) -> u8 {
+    /// The place among its interface's.
+    pub const fn at(&self) -> AgreementAt {
         match &self.state {
-            AgreementState::Slot(slot, _) => slot.index,
-            AgreementState::Running(agreement, _) => agreement.index,
+            AgreementState::Slot(slot, _) => slot.at,
+            AgreementState::Running(agreement, _) => agreement.at,
         }
     }
 
@@ -561,19 +541,11 @@ impl<'id, I, S, A> AgreementPlace<'id, I, S, A> {
         }
     }
 
-    /// The proof of the place's state.
-    pub const fn now(&mut self) -> AgreementNow<'_, 'id, I, S, A> {
-        match self.state {
-            AgreementState::Slot(..) => AgreementNow::Slot(FreeAgreement { place: self }),
-            AgreementState::Running(..) => AgreementNow::Running(LiveAgreement { place: self }),
-        }
-    }
-
     /// The radio stopped: its reset cleared the hardware's entry, so the
     /// slot is empty; a running agreement's data become its slot's by
     /// `ended`. It cannot refuse.
     pub fn rest(&mut self, _stopped: &Stopped<'id>, ended: impl FnOnce(&mut A) -> S) {
-        let at = self.index();
+        let at = self.at();
         // RIGHTS: a running agreement's right is re-made an empty slot from
         // its index; an empty slot stays.
         if let AgreementState::Running(_, data) = &mut self.state {
@@ -598,74 +570,51 @@ impl<'id, I: InterfaceRole, S, A> AgreementPlace<'id, I, S, A> {
                 // RIGHTS: the running agreement is lent to its end and the
                 // empty slot, its successor, made from its index.
                 port.end_agreement(Sealed::new(), &agreement);
-                let at = agreement.index;
-                (agreement_slot(at), ended(&mut data))
+                (agreement_slot(agreement.at), ended(&mut data))
             }
         }
     }
-}
 
-impl<'p, 'id, I: InterfaceRole, S, A> FreeAgreement<'p, 'id, I, S, A> {
-    /// Add `agreement` in the slot; what the holder keeps of it while it
-    /// runs is `added`'s, made from what it kept of the slot.
-    pub fn add<P: LinkCommands<'id>>(
-        self,
+    /// Write what the place's state asks for, as [`KeyPlace::write`]: in an empty slot the
+    /// agreement that `add` gives of what is kept there, with what the holder keeps of it while
+    /// it runs; of a running one what `next` says of what is kept of it.
+    pub fn write<P: LinkCommands<'id>>(
+        &mut self,
         port: &mut P,
-        agreement: &SupportedBlockAck<P::Caps>,
-        added: impl FnOnce(&mut S) -> A,
-    ) -> LiveAgreement<'p, 'id, I, S, A> {
-        let place = self.place;
-        // RIGHTS: a free view is made of a place with its slot only; the
-        // slot is lent to the port's write and the running agreement, its
-        // successor, written over it.
-        if let AgreementState::Slot(slot, data) = &mut place.state {
-            let at = slot.index;
-            port.add_agreement(Sealed::new(), &*slot, agreement);
-            let data = added(data);
-            place.state = AgreementState::Running(self::agreement(at), data);
+        add: impl FnOnce(&mut S) -> Option<(SupportedBlockAck<P::Caps>, A)>,
+        next: impl FnOnce(&mut A) -> AgreementNext<S, P::Caps>,
+    ) -> Option<AgreementWritten> {
+        match &mut self.state {
+            AgreementState::Slot(slot, kept) => {
+                let (agreement, data) = add(kept)?;
+                // RIGHTS: the slot is lent to the port's write and the running agreement, its
+                // successor, written over it.
+                let at = slot.at;
+                port.add_agreement(Sealed::new(), slot, &agreement);
+                self.state = AgreementState::Running(self::agreement(at), data);
+                Some(AgreementWritten::Added)
+            }
+            AgreementState::Running(running, data) => match next(data) {
+                AgreementNext::Stays => None,
+                AgreementNext::Ends(kept) => {
+                    // RIGHTS: the agreement is lent to its end and the empty slot, its successor,
+                    // written over it.
+                    let at = running.at;
+                    port.end_agreement(Sealed::new(), running);
+                    self.state = AgreementState::Slot(agreement_slot(at), kept);
+                    Some(AgreementWritten::Ended)
+                }
+                AgreementNext::BeginsAnew(agreement) => {
+                    // RIGHTS: the running agreement is lent to the port's end, the empty slot, its
+                    // successor, to the write that follows, and the new one written over both.
+                    let at = running.at;
+                    port.end_agreement(Sealed::new(), running);
+                    port.add_agreement(Sealed::new(), &agreement_slot::<I>(at), &agreement);
+                    *running = self::agreement(at);
+                    Some(AgreementWritten::BegunAnew)
+                }
+            },
         }
-        LiveAgreement { place }
-    }
-}
-
-impl<'p, 'id, I: InterfaceRole, S, A> LiveAgreement<'p, 'id, I, S, A> {
-    /// End the running agreement; what the holder keeps of the empty slot
-    /// is `ended`'s, made from what it kept of the agreement.
-    pub fn end<P: LinkCommands<'id>>(
-        self,
-        port: &mut P,
-        ended: impl FnOnce(&mut A) -> S,
-    ) -> FreeAgreement<'p, 'id, I, S, A> {
-        let place = self.place;
-        // RIGHTS: a running view is made of a place whose agreement runs;
-        // it is lent to the port's write and the empty slot, its
-        // successor, written over it.
-        if let AgreementState::Running(agreement, data) = &mut place.state {
-            let at = agreement.index;
-            port.end_agreement(Sealed::new(), &*agreement);
-            let data = ended(data);
-            place.state = AgreementState::Slot(agreement_slot(at), data);
-        }
-        FreeAgreement { place }
-    }
-
-    /// End the running agreement and add `agreement` in its place at once;
-    /// what the holder keeps of it stays.
-    pub fn restart<P: LinkCommands<'id>>(
-        self,
-        port: &mut P,
-        agreement: &SupportedBlockAck<P::Caps>,
-    ) -> Self {
-        // RIGHTS: a running view is made of a place whose agreement runs; it
-        // is lent to the port's end, the empty slot, its successor, to the
-        // write that follows, and the new running agreement written over it.
-        if let AgreementState::Running(running, _) = &mut self.place.state {
-            let at = running.index;
-            port.end_agreement(Sealed::new(), &*running);
-            port.add_agreement(Sealed::new(), &agreement_slot::<I>(at), agreement);
-            *running = self::agreement(at);
-        }
-        self
     }
 }
 
@@ -803,7 +752,7 @@ macro_rules! place_debug {
             fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
                 formatter
                     .debug_struct($what)
-                    .field("index", &self.index())
+                    .field("at", &self.at())
                     .field("is", &self.is())
                     .finish()
             }
@@ -834,33 +783,33 @@ impl core::fmt::Debug for TransmitGate<'_> {
     }
 }
 
-const fn pairwise_slot<'id, I>(index: u8) -> PairwiseSlot<'id, I> {
+const fn pairwise_slot<'id, I>(at: PairwiseAt) -> PairwiseSlot<'id, I> {
     PairwiseSlot {
-        index,
+        at,
         brand: PhantomData,
         interface: PhantomData,
     }
 }
 
-const fn installed_pairwise<'id, I>(index: u8) -> InstalledPairwise<'id, I> {
+const fn installed_pairwise<'id, I>(at: PairwiseAt) -> InstalledPairwise<'id, I> {
     InstalledPairwise {
-        index,
+        at,
         brand: PhantomData,
         interface: PhantomData,
     }
 }
 
-const fn group_slot<'id, I>(index: u8) -> GroupSlot<'id, I> {
+const fn group_slot<'id, I>(at: GroupAt) -> GroupSlot<'id, I> {
     GroupSlot {
-        index,
+        at,
         brand: PhantomData,
         interface: PhantomData,
     }
 }
 
-const fn installed_group<'id, I>(index: u8) -> InstalledGroup<'id, I> {
+const fn installed_group<'id, I>(at: GroupAt) -> InstalledGroup<'id, I> {
     InstalledGroup {
-        index,
+        at,
         brand: PhantomData,
         interface: PhantomData,
     }
@@ -880,17 +829,17 @@ const fn receiving<'id, I>() -> Receiving<'id, I> {
     }
 }
 
-const fn agreement_slot<'id, I>(index: u8) -> AgreementSlot<'id, I> {
+const fn agreement_slot<'id, I>(at: AgreementAt) -> AgreementSlot<'id, I> {
     AgreementSlot {
-        index,
+        at,
         brand: PhantomData,
         interface: PhantomData,
     }
 }
 
-const fn agreement<'id, I>(index: u8) -> Agreement<'id, I> {
+const fn agreement<'id, I>(at: AgreementAt) -> Agreement<'id, I> {
     Agreement {
-        index,
+        at,
         brand: PhantomData,
         interface: PhantomData,
     }

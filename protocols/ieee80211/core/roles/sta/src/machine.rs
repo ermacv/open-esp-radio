@@ -84,9 +84,9 @@ use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AckHeader, ConnectionFrame, HeaderSpec, Ieee80211Capabilities, KeyWritten, MpduLength,
-    RxMetadata, SingleEnd, SingleOutcome, SizedFrame, Station as StationRole, StationReceive,
-    SupportedChannel, SupportedEdca, SupportedFilter, TxOutcome,
+    AckHeader, ConnectionFrame, HeaderSpec, Ieee80211Capabilities, InterfaceProtection, KeyWritten,
+    MpduLength, RxMetadata, SingleEnd, SingleOutcome, SizedFrame, Station as StationRole,
+    StationReceive, SupportedChannel, SupportedEdca, SupportedFilter, TxOutcome,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_arbiter::{
@@ -397,8 +397,6 @@ pub enum StaAction<'a, 'id, T: StaTypes, K> {
         peer: IndividualAddress,
         /// The temporal key.
         key: Ccmp128Key,
-        /// The association's SPP A-MSDU decision.
-        spp: oer_protocols_ieee80211_wire::security::Spp,
     },
     /// Install a group key, at once: none of its key ID is installed, and
     /// the port has a place for it.
@@ -1814,7 +1812,7 @@ struct ConnectedRsn {
     supplicant: RsnConnectedSupplicant,
     /// What a renewed pairwise key is derived from.
     pmk: Pmk,
-    /// The association's, as each pairwise key is installed with it.
+    /// The association's, with which each receive rule of its interface is set.
     spp: oer_protocols_ieee80211_wire::security::Spp,
     rekey: Rekey,
     pairwise: PairwiseResponse,
@@ -2435,7 +2433,6 @@ enum Owed<'id, T: StaTypes, K> {
     InstallPairwise {
         peer: IndividualAddress,
         key: Ccmp128Key,
-        spp: oer_protocols_ieee80211_wire::security::Spp,
     },
     InstallGroup {
         key_id: GroupKeyId,
@@ -3061,9 +3058,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                 }
             },
             Owed::Ready(id) => StaAction::Ready(id),
-            Owed::InstallPairwise { peer, key, spp } => {
-                StaAction::InstallPairwiseKey { peer, key, spp }
-            }
+            Owed::InstallPairwise { peer, key } => StaAction::InstallPairwiseKey { peer, key },
             Owed::InstallGroup {
                 key_id,
                 key,
@@ -4853,7 +4848,10 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         if matches!(*self.configuration, Configuration::Idle) =>
                     {
                         scan.step = ScanStep::AwaitConfigured;
-                        self.configure(StaReceive::Rule(StationReceive::OtherBssManagement))
+                        self.configure(StaReceive::Rule(
+                            StationReceive::OtherBssManagement,
+                            InterfaceProtection::Open,
+                        ))
                     }
                     ScanStep::NeedProbe { until } => match self.encode_probe(TxPurpose::Probe) {
                         Ok(transmit) => {
@@ -5070,11 +5068,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         }
                         (
                             HandshakeStep::InstallGroup(group, protection),
-                            Some(Owed::InstallPairwise {
-                                peer,
-                                key,
-                                spp: handshake.spp,
-                            }),
+                            Some(Owed::InstallPairwise { peer, key }),
                         )
                     }
                     PairwiseKey::Installing | PairwiseKey::Installed | PairwiseKey::Ending => {
@@ -5659,7 +5653,6 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 Some(Ok(Owed::InstallPairwise {
                     peer: connected.bssid.individual(),
                     key: Ccmp128Key::new(key),
-                    spp: rsn.spp,
                 }))
             }
             RenewalStep::Replacing if self.keys.keyed() => {
@@ -5707,6 +5700,12 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         }
         let bssid = connected.bssid;
         let home = connected.channel;
+        let protection = connected
+            .rsn
+            .as_ref()
+            .map_or(InterfaceProtection::Open, |rsn| {
+                InterfaceProtection::Ccmp128(rsn.spp)
+            });
         let absence_id = self.absence.as_ref().map(Lease::id);
         let mut owed = None;
         let mut power = None;
@@ -5716,7 +5715,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 BackgroundStep::NeedAbsence => match self.channel(background.visit) {
                     // The network's own channel: no absence.
                     Some(channel) if channel == home => {
-                        owed = self.configure(bss_rules(bssid, Rules::<K>::WIDENED));
+                        owed = self.configure(bss_rules(bssid, Rules::<K>::WIDENED, protection));
                         if owed.is_some() {
                             BackgroundStep::AwaitWidened
                         } else {
@@ -5753,7 +5752,10 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 BackgroundStep::NeedConfigure
                     if matches!(*self.configuration, Configuration::Idle) =>
                 {
-                    owed = self.configure(StaReceive::Rule(StationReceive::OtherBssManagement));
+                    owed = self.configure(StaReceive::Rule(
+                        StationReceive::OtherBssManagement,
+                        protection,
+                    ));
                     BackgroundStep::AwaitConfigured
                 }
                 BackgroundStep::NeedProbe if (connected.transmission == Transmission::Free) => {
@@ -5765,7 +5767,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     }
                 }
                 BackgroundStep::NeedHome if matches!(*self.configuration, Configuration::Idle) => {
-                    owed = self.configure(bss_rules(bssid, Rules::<K>::MEMBER));
+                    owed = self.configure(bss_rules(bssid, Rules::<K>::MEMBER, protection));
                     BackgroundStep::AwaitHome
                 }
                 BackgroundStep::NeedWake if (connected.transmission == Transmission::Free) => {
@@ -5785,7 +5787,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 BackgroundStep::Narrow(reason)
                     if matches!(*self.configuration, Configuration::Idle) =>
                 {
-                    owed = self.configure(bss_rules(bssid, Rules::<K>::MEMBER));
+                    owed = self.configure(bss_rules(bssid, Rules::<K>::MEMBER, protection));
                     BackgroundStep::AwaitNarrowed(reason)
                 }
                 step => step,
@@ -6020,7 +6022,11 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 (JoinStep::NeedConfigure, Some(Owed::SetHe(he)))
             }
             JoinStep::NeedConfigure if matches!(*self.configuration, Configuration::Idle) => {
-                let receive = bss_rules(join.access_point.bssid, Rules::<K>::MEMBER);
+                let protection = match join.rsn.security() {
+                    AssociationSecurity::Open => InterfaceProtection::Open,
+                    AssociationSecurity::Rsn(rsn) => InterfaceProtection::Ccmp128(rsn.spp),
+                };
+                let receive = bss_rules(join.access_point.bssid, Rules::<K>::MEMBER, protection);
                 (JoinStep::AwaitConfigured, self.configure(receive))
             }
             JoinStep::Authenticate(Authenticate::NeedSend(runtime, key)) => {
@@ -6554,12 +6560,18 @@ pub fn sta_frame<K: Ieee80211Capabilities>(bytes: &[u8], plan: StaRatePlan) -> O
     }
 }
 
-/// The network's receive rules of `filter` for `bssid`.
-fn bss_rules<K>(bssid: Bssid, filter: SupportedFilter<K, StationRole>) -> StaReceive<K> {
-    StaReceive::Rule(StationReceive::Bss {
+/// The network's receive rules of `filter` for `bssid`, its protected frames treated as
+/// `protection` says.
+fn bss_rules<K>(
+    bssid: Bssid,
+    filter: SupportedFilter<K, StationRole>,
+    protection: InterfaceProtection,
+) -> StaReceive<K> {
+    let rule = StationReceive::Bss {
         bssid: bssid.individual(),
         filter,
-    })
+    };
+    StaReceive::Rule(rule, protection)
 }
 
 /// What the station asks its interface to receive: nothing, or a rule.
@@ -6568,8 +6580,9 @@ fn bss_rules<K>(bssid: Bssid, filter: SupportedFilter<K, StationRole>) -> StaRec
 pub enum StaReceive<K> {
     /// Receive nothing: the interface's rule ends.
     Off,
-    /// Receive by this rule.
-    Rule(StationReceive<K>),
+    /// Receive by this rule, and do this with the interface's protected frames: what the
+    /// association decided, from its join on.
+    Rule(StationReceive<K>, InterfaceProtection),
 }
 
 impl<K> Clone for StaReceive<K> {

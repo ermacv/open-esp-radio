@@ -24,10 +24,9 @@ use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_testing_model::{
     MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelCaps,
-    ModelLent, ModelLink, ModelPort, ModelRoom, StationModel,
+    ModelLent, ModelPort, ModelRoom, StationModel,
 };
 use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
-use oer_protocols_ieee80211_wire::security::LinkProtection;
 use std::collections::VecDeque;
 
 type Port<'m> = ModelPort<'m, StationModel, MODEL_PLACES, Frame, QueueId<1>>;
@@ -341,7 +340,6 @@ impl DataEngine for Meeting<'_, '_> {
         use crate::link::{LinkAction, LinkHandover};
         match action {
             LinkAction::HandOver(LinkHandover { data, numbers, .. }) => {
-                let protected = data.peer.header.protection() == LinkProtection::Ccmp;
                 let link = StationLink {
                     // The same link at the model's capabilities.
                     bss: BssData {
@@ -351,9 +349,6 @@ impl DataEngine for Meeting<'_, '_> {
                     },
                     link: NewLink {
                         data: data.peer,
-                        port: ModelLink {
-                            key: protected.then_some(0),
-                        },
                         numbers,
                     },
                 };
@@ -396,13 +391,11 @@ impl DataEngine for Meeting<'_, '_> {
         now: Instant,
         peer: oer_protocols_ieee802_wire::IndividualAddress,
         key: Ccmp128Key,
-        spp: oer_protocols_ieee80211_wire::security::Spp,
     ) {
         linked!(self, |linked| {
             let key = NewKey {
                 peer,
                 key,
-                spp,
                 step: oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep::ONE,
             };
             let _ = match linked.key() {

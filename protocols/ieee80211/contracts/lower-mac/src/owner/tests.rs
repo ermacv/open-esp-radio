@@ -192,7 +192,6 @@ fn a_decoded_qos_header_keeps_no_ack_policy() {
 struct NonHtNoAck;
 
 impl Ieee80211Capabilities for NonHtNoAck {
-    type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: crate::LowerMacCapabilities = crate::LowerMacCapabilities {
         bands: crate::Band::Ghz2_4.set(),
         formats: crate::FormatWidths {

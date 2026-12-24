@@ -52,7 +52,6 @@
 //! # use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs};
 //! # struct TwoFourOnly;
 //! # impl Ieee80211Capabilities for TwoFourOnly {
-//! #     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
 //! #     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
 //! #         bands: Band::Ghz2_4.set(),
 //! #         formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
@@ -93,7 +92,6 @@
 //! # use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs};
 //! # struct TwoFourOnly;
 //! # impl Ieee80211Capabilities for TwoFourOnly {
-//! #     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
 //! #     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
 //! #         bands: Band::Ghz2_4.set(),
 //! #         formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
@@ -166,8 +164,6 @@ use crate::{
 /// What a lower-MAC backend type supports, the same for every instance: the
 /// brand of its validated values.
 pub trait Ieee80211Capabilities {
-    /// Smallest domain whose association SPP mode can be programmed independently.
-    type SppScope: oer_protocols_ieee80211_wire::security::spp::SppScope;
     /// The backend's capabilities.
     const CAPS: LowerMacCapabilities;
 }

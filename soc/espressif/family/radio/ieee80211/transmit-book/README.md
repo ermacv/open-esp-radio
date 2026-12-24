@@ -18,7 +18,7 @@ The book implements the engine's side of the port contract
 - **lend** takes the free list's head and gives its memory out with its index and the
   length of its frame's front (`Room`, two words over a reference), for a queue;
 - **lay** has the memory back: the engine is given the queue and the front's octets,
-  the device completes the buffer (with its interface's link), and it is linked at its
+  the device completes the buffer as the frame's seal asks, and it is linked at its
   queue's tail, so a queue's order is that of its lays; what the device answers of the
   lay stays with the frame, which goes to the device with it at each link;
 - **unused** and **disown**: a buffer that comes back unused, or that was disowned
@@ -26,7 +26,9 @@ The book implements the engine's side of the port contract
   lent for;
 - **publish** asks the engine's publication of the head's record which
   PPDU it begins and, for an aggregate, of each next record whether it
-  joins; the device links the frames by index as they come and starts the
+  joins. A chain is of one seal: the book compares it, once for every device, and a frame of
+  another ends the chain unasked. A sealed chain's key is asked of the head's record as it
+  starts; an open chain starts without one. The device links the frames by index as they come and starts the
   chain with the book's value of it (`Chain`: its queue and its count),
   which it carries as a generic parameter it cannot make, and with the contention and the lifetime the publication gives
   once before the start (`Publish::contention`, `Publish::lifetime` of
@@ -40,8 +42,8 @@ The book implements the engine's side of the port contract
   chain as it went, then asks it of each frame: one that leaves goes to
   the free list, one kept is marked Retry where it lies;
 - **rewrite** lends each frame of a queue that waits, behind the chain out of it,
-  to the engine, oldest first: its record and its MPDU, which goes on under another
-  key. As a withdrawal it touches nothing the hardware reads, and waits for no air;
+  to the engine, oldest first: its record, which the engine writes too, and its MPDU, which goes
+  on under another key. As a withdrawal it touches nothing the hardware reads, and waits for no air;
 - **withdraw** takes the oldest frame of a queue that waits: the first behind
   the chain out of it, else its head. A chain's frames are the front of its
   list and none is unlinked before its settlement, so a withdrawal and a lay

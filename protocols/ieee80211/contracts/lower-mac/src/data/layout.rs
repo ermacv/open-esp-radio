@@ -7,7 +7,7 @@ use core::marker::PhantomData;
 
 use oer_portable_values_bounded::Index;
 
-use super::{AgreementSlot, GroupSlot, PairwiseSlot, ReceiveOff};
+use super::{AgreementAt, AgreementSlot, GroupAt, GroupSlot, PairwiseAt, PairwiseSlot, ReceiveOff};
 use crate::life::{MintSeal, sealed};
 use crate::{InterfaceRole, VifRole};
 
@@ -40,6 +40,48 @@ pub struct InterfaceLayout<I, const PAIRWISE: usize, const GROUPS: usize, const 
     PhantomData<fn() -> I>,
 );
 
+/// How many places of each kind an interface has.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InterfaceCounts {
+    /// Its pairwise key places.
+    pub pairwise: usize,
+    /// Its group key slots.
+    pub groups: usize,
+    /// Its receive agreements' slots.
+    pub agreements: usize,
+}
+
+/// The counts of a layout, by role: what a port holds against its hardware's tables as it is
+/// built.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LayoutCounts {
+    /// The station's, in a layout with one.
+    pub station: Option<InterfaceCounts>,
+    /// The access point's, in a layout with one.
+    pub access_point: Option<InterfaceCounts>,
+}
+
+impl LayoutCounts {
+    /// The counts of the interface `counts` of `role` beside those of `self`.
+    const fn with(self, role: VifRole, counts: InterfaceCounts) -> Self {
+        match role {
+            VifRole::Station => Self {
+                station: Some(counts),
+                ..self
+            },
+            VifRole::AccessPoint => Self {
+                access_point: Some(counts),
+                ..self
+            },
+        }
+    }
+
+    const NONE: Self = Self {
+        station: None,
+        access_point: None,
+    };
+}
+
 /// One member of a layout: an interface's layout. Only this crate
 /// implements it ([`InterfaceLayout`]).
 pub trait Member: sealed::Sealed {
@@ -47,6 +89,8 @@ pub trait Member: sealed::Sealed {
     type Role: InterfaceRole;
     /// The interface's rights.
     type Rights<'id>;
+    /// How many places it has.
+    const COUNTS: InterfaceCounts;
     /// Build them, for the installation's mint alone.
     fn mint<'id>(seal: MintSeal) -> Self::Rights<'id>;
 }
@@ -74,23 +118,28 @@ impl<I: InterfaceRole, const PAIRWISE: usize, const GROUPS: usize, const AGREEME
 {
     type Role = I;
     type Rights<'id> = InterfaceRights<'id, I, PAIRWISE, GROUPS, AGREEMENTS>;
+    const COUNTS: InterfaceCounts = InterfaceCounts {
+        pairwise: PAIRWISE,
+        groups: GROUPS,
+        agreements: AGREEMENTS,
+    };
 
     fn mint<'id>(seal: MintSeal) -> Self::Rights<'id> {
         const { Self::CHECKED };
         let MintSeal(()) = seal;
         InterfaceRights {
             pairwise: Index::<PAIRWISE>::array().map(|index| PairwiseSlot {
-                index: index.to_u8(),
+                at: PairwiseAt::at(index),
                 brand: PhantomData,
                 interface: PhantomData,
             }),
             groups: Index::<GROUPS>::array().map(|index| GroupSlot {
-                index: index.to_u8(),
+                at: GroupAt::at(index),
                 brand: PhantomData,
                 interface: PhantomData,
             }),
             agreements: Index::<AGREEMENTS>::array().map(|index| AgreementSlot {
-                index: index.to_u8(),
+                at: AgreementAt::at(index),
                 brand: PhantomData,
                 interface: PhantomData,
             }),
@@ -113,6 +162,8 @@ pub trait Interfaces: sealed::Sealed {
     /// its members are of distinct roles. A set with two interfaces of one
     /// role does not build.
     const CHECKED: ();
+    /// How many places each has.
+    const COUNTS: LayoutCounts;
     /// Build the rights, for the installation's mint alone.
     fn mint<'id>(seal: MintSeal) -> Self::Rights<'id>;
 }
@@ -131,6 +182,9 @@ pub trait Layout: sealed::Sealed {
     /// The checks of the layout, evaluated where it is named (its mint):
     /// its interfaces' ([`Interfaces::CHECKED`]).
     const CHECKED: ();
+    /// How many places its interfaces have: a port refuses a layout that its hardware has no
+    /// room for as it is built.
+    const COUNTS: LayoutCounts;
     /// Build the rights, for the installation's mint alone.
     fn mint<'id>(seal: MintSeal) -> Self::Rights<'id>;
 }
@@ -140,6 +194,7 @@ impl<M: Interfaces> sealed::Sealed for RadioLayout<M> {}
 impl<M: Interfaces> Layout for RadioLayout<M> {
     type Rights<'id> = M::Rights<'id>;
     const CHECKED: () = M::CHECKED;
+    const COUNTS: LayoutCounts = M::COUNTS;
 
     fn mint<'id>(seal: MintSeal) -> Self::Rights<'id> {
         const { Self::CHECKED };
@@ -168,6 +223,7 @@ impl<A: Member, B: Member> sealed::Sealed for (A, B) {}
 impl<A: Member> Interfaces for (A,) {
     type Rights<'id> = A::Rights<'id>;
     const CHECKED: () = ();
+    const COUNTS: LayoutCounts = LayoutCounts::NONE.with(A::Role::ROLE, A::COUNTS);
 
     fn mint<'id>(seal: MintSeal) -> Self::Rights<'id> {
         A::mint(seal)
@@ -179,6 +235,9 @@ impl<A: Member, B: Member> Interfaces for (A, B) {
     const CHECKED: () = if one_role(A::Role::ROLE, B::Role::ROLE) {
         panic!("a layout has at most one interface of a role")
     };
+    const COUNTS: LayoutCounts = LayoutCounts::NONE
+        .with(A::Role::ROLE, A::COUNTS)
+        .with(B::Role::ROLE, B::COUNTS);
 
     fn mint<'id>(seal: MintSeal) -> Self::Rights<'id> {
         const { Self::CHECKED };

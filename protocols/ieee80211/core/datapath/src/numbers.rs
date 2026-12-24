@@ -3,9 +3,86 @@
 //! packet numbers a protected MPDU draws are the pairwise key's, and lie in its
 //! place.
 
+use oer_protocols_ieee80211_core_upper_mac::ccmp::{
+    CcmpPacketNumberStep, CcmpTxPacketNumber, CcmpTxPacketNumberError,
+};
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
+use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId, CcmpPacketNumber};
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
+
+/// Which installation of a place's key it is: each is given the next, and the record of a
+/// frame carries the one whose packet number it has, so that a frame of a key that was
+/// replaced is told from those of the key installed. It wraps: two installations 256 apart are
+/// one, and a frame that waited through an installation was given a number of it, or is gone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct KeySerial(u8);
+
+impl KeySerial {
+    /// The serial before the first installation of a place.
+    pub const BEFORE_ANY: Self = Self(0);
+
+    /// The serial of the next installation.
+    #[must_use]
+    pub(crate) const fn next(self) -> Self {
+        Self(self.0.wrapping_add(1))
+    }
+}
+
+/// The transmit side of an installed key: which installation it is, and its packet numbers,
+/// which begin and end with it.
+pub struct KeyNumbers {
+    serial: KeySerial,
+    packets: CcmpTxPacketNumber,
+}
+
+/// A packet number that a frame drew.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Drawn {
+    /// The CCMP header that carries it.
+    pub(crate) ccmp: CcmpHeader,
+    /// Whose it is.
+    pub(crate) under: KeySerial,
+}
+
+impl KeyNumbers {
+    /// The numbers of the key installed as `serial`, `step` apart: it protected nothing yet.
+    pub const fn of_new_key(serial: KeySerial, step: CcmpPacketNumberStep) -> Self {
+        Self {
+            serial,
+            packets: CcmpTxPacketNumber::of_new_key(step),
+        }
+    }
+
+    /// Which installation it is.
+    pub const fn serial(&self) -> KeySerial {
+        self.serial
+    }
+
+    /// The last number drawn; zero before the first.
+    pub(crate) const fn last(&self) -> CcmpPacketNumber {
+        self.packets.last()
+    }
+
+    /// Draw the next number, for a frame whose key ID is `key_id`.
+    ///
+    /// # Errors
+    ///
+    /// The key's numbers are used up.
+    pub(crate) fn draw(&mut self, key_id: CcmpKeyId) -> Result<Drawn, CcmpTxPacketNumberError> {
+        let number = self.packets.allocate()?;
+        Ok(Drawn {
+            ccmp: CcmpHeader::new(number, key_id),
+            under: self.serial,
+        })
+    }
+
+    /// Every number is spent, for a test of what goes then.
+    #[cfg(test)]
+    pub(crate) const fn exhaust(&mut self) {
+        self.packets.exhaust();
+    }
+}
 
 /// The space a station frame's Sequence Number comes from.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -48,7 +48,6 @@ fn installed<R>(body: impl for<'id> FnOnce(Mint<'id, TestPools>) -> R) -> R {
 struct Caps;
 
 impl Ieee80211Capabilities for Caps {
-    type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         bands: Band::Ghz2_4.set().union(Band::Ghz5.set()),
         formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths {
@@ -417,7 +416,8 @@ struct World<'id, const G: usize = 2> {
     /// The station's pairwise key, as the world's engine installed it.
     pairwise: Option<EngineKey>,
     /// The SPP decision the station's last pairwise installation named.
-    pairwise_spp: Option<oer_protocols_ieee80211_wire::security::Spp>,
+    /// What the rule set last does with protected frames.
+    protection: Option<InterfaceProtection>,
     /// What the station told the link's holder, in order.
     link_actions: Vec<LinkSeen>,
     /// The packet numbers the link drew for the station's protected frames.
@@ -581,7 +581,7 @@ impl<'id> World<'id> {
             rssi: i8::MIN,
             link: None,
             pairwise: None,
-            pairwise_spp: None,
+            protection: None,
             link_actions: Vec::new(),
             packet_numbers: Vec::new(),
             curve: CurveEngine::Runs(crate::join::sae::peer::Curve::default()),
@@ -726,7 +726,6 @@ trait DataEngine {
         now: Instant,
         peer: oer_protocols_ieee802_wire::IndividualAddress,
         key: Ccmp128Key,
-        spp: oer_protocols_ieee80211_wire::security::Spp,
     );
     fn install_group(&mut self, key_id: GroupKeyId, key: &Ccmp128Key, received: CcmpPacketNumber);
     fn remove_group(&mut self, now: Instant, key_id: GroupKeyId);
@@ -945,14 +944,13 @@ impl<'id, const G: usize> World<'id, G> {
                     }
                     StaAction::Ready(id) => self.arbiter.ready(id),
                     StaAction::SetHe(he) => self.seen.push(Seen::He(he)),
-                    StaAction::InstallPairwiseKey { peer, key, spp } => {
+                    StaAction::InstallPairwiseKey { peer, key } => {
                         self.seen.push(Seen::InstallPairwise(*key.as_bytes()));
                         if let Some(engine) = &mut engine {
-                            engine.install_pairwise(now, peer, key, spp);
+                            engine.install_pairwise(now, peer, key);
                             // What it tells comes before the next action.
                             break;
                         }
-                        self.pairwise_spp = Some(spp);
                         self.pairwise = Some(engine_key());
                         self.installed(now, StaInput::PairwiseKeyEnded(KeyWritten::Installed));
                     }
@@ -987,16 +985,23 @@ impl<'id, const G: usize> World<'id, G> {
                         self.arbiter.upstream(now, fact);
                     }
                     StaAction::Configure(receive) => {
-                        self.seen.push(Seen::Configure(match receive {
-                            StaReceive::Off => "off",
-                            StaReceive::Rule(StationReceive::OtherBssManagement) => "scan",
-                            StaReceive::Rule(StationReceive::Bss { filter, .. })
-                                if filter.get() == ReceiveRule::BSS_MEMBER =>
-                            {
-                                "bss"
+                        let (seen, protection) = match receive {
+                            StaReceive::Off => ("off", None),
+                            StaReceive::Rule(rule, protection) => {
+                                let seen = match rule {
+                                    StationReceive::OtherBssManagement => "scan",
+                                    StationReceive::Bss { filter, .. }
+                                        if filter.get() == ReceiveRule::BSS_MEMBER =>
+                                    {
+                                        "bss"
+                                    }
+                                    StationReceive::Bss { .. } => "bss+scan",
+                                };
+                                (seen, Some(protection))
                             }
-                            StaReceive::Rule(StationReceive::Bss { .. }) => "bss+scan",
-                        }));
+                        };
+                        self.seen.push(Seen::Configure(seen));
+                        self.protection = protection;
                         assert!(!self.switches.raise(Switch::Configuring));
                     }
                     StaAction::Transmit(mut transmit) => match &mut engine {
@@ -3089,16 +3094,16 @@ fn tid_and_sequence(frame: &[u8]) -> (u8, u16) {
 #[test]
 fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() {
     installed(|mint| {
-        use oer_portable_values_bounded::Length;
+        use oer_portable_values_bounded::{Index, Length};
         use oer_protocols_ieee80211_contracts_lower_mac::{
-            FrameRoom, GateNow, PortPools, RadioPort, StartPoll, TxPort,
+            ChainKey, FrameRoom, GateNow, PairwiseAt, PortPools, RadioPort, StartPoll, TxPort,
         };
         use oer_protocols_ieee80211_core_datapath::names::QueueOf;
         use oer_protocols_ieee80211_core_datapath::plane::{BssData, DataPlane, NewLink, PeerLink};
         use oer_protocols_ieee80211_core_datapath::queues::QueueId;
         use oer_protocols_ieee80211_core_datapath::record::Frame;
         use oer_protocols_ieee80211_testing_model::{
-            MODEL_PLACES, ModelCaps, ModelLink, ModelPort, StationModel,
+            MODEL_PLACES, ModelCaps, ModelPort, StationModel,
         };
         use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
@@ -3139,7 +3144,6 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                 }
                 let mut plane = DataPlane::<
                     ModelCaps,
-                    ModelLink,
                     (),
                     oer_protocols_ieee80211_contracts_lower_mac::Station,
                     1,
@@ -3149,6 +3153,8 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                         WmmUserPriority::UP0,
                     )
                     .peer();
+                // The link is open: it has a place for a key, and no key.
+                let place = ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST));
                 let mut send = |world: &mut World<'_>, priority: u8| -> (u8, u16) {
                     // The world has the link's numbers. The plane is linked
                     // with them as they are now, and the world's go on past
@@ -3170,11 +3176,7 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                         management:
                             oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
                     };
-                    let made = NewLink {
-                        data,
-                        port: ModelLink { key: None },
-                        numbers,
-                    };
+                    let made = NewLink { data, numbers };
                     plane.link(access_point, made, ());
                     let mut ethernet = [0xab; 14 + 20];
                     ethernet[..6].copy_from_slice(&BSSID);
@@ -3189,7 +3191,7 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                         room,
                         Length::<20>::constant::<20>(),
                         Instant::from_micros(0),
-                        || world.pairwise.as_mut(),
+                        (place, || None),
                     );
                     assert_eq!(laid, Ok(()));
                     let drawn = link.numbers.take(LinkSpace::Tid(priority));
@@ -4904,7 +4906,7 @@ fn review_negotiated_pmf_rejects_unprotected_deauthentication() {
 }
 
 #[test]
-fn the_pairwise_installation_names_the_associations_spp() {
+fn the_receive_rule_names_the_associations_spp() {
     use oer_protocols_ieee80211_core_security_rsn::frames::RsnTxFrame;
     use oer_protocols_ieee80211_wire::security::{
         Spp,
@@ -4953,7 +4955,10 @@ fn the_pairwise_installation_names_the_associations_spp() {
                 installed,
                 StaInput::PairwiseKeyEnded(KeyWritten::Installed)
             ));
-            assert_eq!(world.pairwise_spp, Some(expected));
+            assert_eq!(
+                world.protection,
+                Some(InterfaceProtection::Ccmp128(expected))
+            );
             world.switches.off(Switch::HoldKeyInstalls);
             world.input(at(33), installed);
             world.run(at(33));
@@ -5212,7 +5217,6 @@ fn eapol_under_a_closed_voice_category_contends_as_video_in_tid_five() {
 struct WideCaps;
 
 impl Ieee80211Capabilities for WideCaps {
-    type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths {
             non_ht: Width::Mhz20.set(),

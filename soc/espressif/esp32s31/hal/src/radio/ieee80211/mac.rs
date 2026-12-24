@@ -285,14 +285,11 @@ impl<'registers> WifiMacHal<'registers> {
     /// lifetime remain driver policy; register encoding is owned by the PAC.
     pub fn install_station_ccmp_entry(
         &mut self,
-        index: u8,
+        index: MacKeyEntryIndex,
         identity: crate::types::MacCcmpKeyIdentity,
         temporal_key: &[u8; 16],
         spp: crate::types::MacSppMode,
     ) -> MacKeyInstallOutcome {
-        let Some(index) = MacKeyEntryIndex::new(u32::from(index)) else {
-            return MacKeyInstallOutcome::Rejected;
-        };
         self.pac_mut()
             .install_sta_ccmp_key_entry(index, identity, temporal_key, spp)
     }
@@ -301,23 +298,18 @@ impl<'registers> WifiMacHal<'registers> {
     /// mapping remains driver policy; register encoding is owned by the PAC.
     pub fn install_access_point_ccmp_entry(
         &mut self,
-        index: u8,
+        index: MacKeyEntryIndex,
         identity: crate::types::MacCcmpKeyIdentity,
         temporal_key: &[u8; 16],
         spp: crate::types::MacSppMode,
     ) -> MacKeyInstallOutcome {
-        let Some(index) = MacKeyEntryIndex::new(u32::from(index)) else {
-            return MacKeyInstallOutcome::Rejected;
-        };
         self.pac_mut()
             .install_ap_ccmp_key_entry(index, identity, temporal_key, spp)
     }
 
-    /// Clear one key-table entry when its generated index is valid.
-    pub fn clear_ccmp_entry(&mut self, index: u8) {
-        if let Some(index) = MacKeyEntryIndex::new(u32::from(index)) {
-            self.pac_mut().clear_mac_key_entry(index);
-        }
+    /// Clear one key-table entry.
+    pub fn clear_ccmp_entry(&mut self, index: MacKeyEntryIndex) {
+        self.pac_mut().clear_mac_key_entry(index);
     }
 
     /// Observe one key-table entry's validity without exposing the table

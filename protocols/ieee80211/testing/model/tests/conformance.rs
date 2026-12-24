@@ -1,21 +1,20 @@
 //! The conformance suite over the model port.
 
-use oer_portable_values_bounded::Length;
+use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, AggregatePpdu, Channel, ChannelWidth, Contention, Delivery, EthernetAddresses,
-    FrameSet, FrontLength, InterfaceRole, Joins, Laying, LayoutRights, PhyRate, PortPools,
-    PortRates, Ppdu, Protection, Publish, Published, RadioPort, ReceiveRule, RegulatedChannel,
-    Round, Running, RxMeta, Sent, Settlement, SingleEnd, SingleResponse, StartPoll, Station,
-    StationReceive, StopFrom, StopPoll, StopRight, SupportedChannel, SupportedFilter, TxOutcome,
-    TxPort, TxResponse, TxStage,
+    AggregateEnd, AggregatePpdu, ChainKey, Channel, ChannelWidth, Contention, Delivery,
+    EthernetAddresses, FrameSet, FrontLength, InterfaceRole, Joins, Laying, LayoutRights,
+    PairwiseAt, PhyRate, PortPools, PortRates, Ppdu, Protection, Publish, Published, RadioPort,
+    ReceiveRule, RegulatedChannel, Round, Running, RxMeta, Seal, Sent, Settlement, SingleEnd,
+    SingleResponse, StartPoll, Station, StationReceive, StopFrom, StopPoll, StopRight,
+    SupportedChannel, SupportedFilter, TxOutcome, TxPort, TxResponse, TxStage,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{
     AccessPointModel, Air, Anomaly, Fault, HardwareState, InterfaceState, MODEL_PLACES,
-    MODEL_SHORT_AMPDU_MCS, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelAggregate, ModelCaps, ModelLink,
-    ModelPort, ModelRoom, ModelSingle, Programmed, Served, Stamp, StationAccessPointModel,
-    StationModel,
+    MODEL_SHORT_AMPDU_MCS, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelAggregate, ModelCaps, ModelPort,
+    ModelRoom, ModelSingle, Programmed, Served, Stamp, StationAccessPointModel, StationModel,
 };
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{
@@ -83,8 +82,11 @@ fn aggregate<'id, L: Served, R>(port: &ModelPort<'id, L, MODEL_PLACES, R>) -> Mo
     }
 }
 
-/// A publication of one single.
-struct One<S>(S);
+/// A publication of one single, and the key it names when it is sealed.
+struct One<S>(S, ChainKey);
+
+/// The first pairwise place of an interface.
+const FIRST_KEY: ChainKey = ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST));
 
 impl<R, S: Copy, A> Publish<R, S, A, ModelCaps> for One<S> {
     fn contention(&mut self) -> Contention<ModelCaps> {
@@ -108,6 +110,10 @@ impl<R, S: Copy, A> Publish<R, S, A, ModelCaps> for One<S> {
 
     fn joins(&mut self, _next: &R) -> Joins {
         Joins::No
+    }
+
+    fn key(&mut self, _head: &R) -> ChainKey {
+        self.1
     }
 }
 
@@ -215,8 +221,8 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
         }
     }
     fn send<I: InterfaceRole>(&mut self, category: WmmAccessCategory) {
-        lay_one::<I, _, _>(&mut self.port, category, ModelLink { key: None }, 0);
-        let mut one = One(single(&self.port));
+        lay_one::<I, _, _>(&mut self.port, category, Seal::Open, 0);
+        let mut one = One(single(&self.port), FIRST_KEY);
         assert_eq!(
             self.port.publish(category, &mut one),
             Published::Sent,
@@ -625,7 +631,7 @@ fn a_chain_that_is_stuck_raises_no_fact() {
         };
         model.port.fault(Fault::DetachStuck);
         model.port.set_air(WmmAccessCategory::Voice, Air::Ack);
-        send_one(model, WmmAccessCategory::Voice, ModelLink { key: None });
+        send_one(model, WmmAccessCategory::Voice, None);
         assert_eq!(facts(model), (true, false));
         assert_eq!(settle_one(model), None);
         assert_eq!(facts(model), (false, true));
@@ -701,9 +707,6 @@ impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES, MODEL_TX_BUFFERS> for TxMod
 
     fn port(&mut self) -> &mut Self::Port {
         &mut self.port
-    }
-    fn link(&self) -> ModelLink {
-        ModelLink { key: None }
     }
     fn single(&self) -> Self::Single {
         single(&self.port)
@@ -824,20 +827,23 @@ fn transmitting(body: impl for<'id> FnOnce(&mut TxModel<'id>, LayoutRights<'id, 
     );
 }
 
-/// Lay the suite's QoS Data frame on `category` for `link`, with `record`: a front and
+/// Lay the suite's QoS Data frame on `category` with `seal` and `record`: a front and
 /// no payload.
 fn lay_one<I: InterfaceRole, L: Served, R: Copy>(
     port: &mut ModelPort<'_, L, MODEL_PLACES, R>,
     category: WmmAccessCategory,
-    link: ModelLink,
+    seal: Seal,
     record: R,
 ) {
     let front = Length::constant::<{ suite::QOS_DATA.len() }>();
     let room = port.lend(category, front).expect("a buffer is free");
     let laid = port.lay::<I, ()>(room, |_, octets| {
         octets.copy_from_slice(&suite::QOS_DATA);
+        if seal != Seal::Open {
+            octets[1] |= 0x40;
+        }
         Ok(Laying {
-            link: &link,
+            seal,
             record,
             length: Length::new(octets.len()).unwrap(),
         })
@@ -845,12 +851,13 @@ fn lay_one<I: InterfaceRole, L: Served, R: Copy>(
     assert_eq!(laid, Ok(()));
 }
 
-/// Lay one frame on `category` for the station's `link` and publish it as
-/// a single.
-fn send_one(model: &mut TxModel<'_>, category: WmmAccessCategory, link: ModelLink) {
+/// Lay one frame of the station's on `category`, sealed when there is a key of it, and publish
+/// it as a single that names the key.
+fn send_one(model: &mut TxModel<'_>, category: WmmAccessCategory, key: Option<ChainKey>) {
     let record = suite::transmit::Record::laid(7);
-    lay_one::<Station, _, _>(&mut model.port, category, link, record);
-    let mut one = One(single(&model.port));
+    let seal = key.map_or(Seal::Open, |_| Seal::Ccmp128);
+    lay_one::<Station, _, _>(&mut model.port, category, seal, record);
+    let mut one = One(single(&model.port), key.unwrap_or(FIRST_KEY));
     assert_eq!(
         model.port.publish(category, &mut one),
         Published::Sent,
@@ -947,44 +954,91 @@ fn a_frame_goes_as_it_was_laid_fails_when_the_chain_is_stuck() {
     });
 }
 
+/// A frame laid with a seal that its header's Protected bit does not say is counted, either way
+/// round; one whose header says it is not.
+#[test]
+fn a_frame_whose_header_says_another_seal_is_counted() {
+    transmitting(|model, _| {
+        for (seal, bit, unlike) in [
+            (Seal::Open, 0, 0),
+            (Seal::Ccmp128, 0x40, 0),
+            (Seal::Ccmp128, 0, 1),
+            (Seal::Open, 0x40, 2),
+        ] {
+            let front = Length::constant::<{ suite::QOS_DATA.len() }>();
+            let room = model.port.lend(WmmAccessCategory::Voice, front);
+            let laid =
+                model
+                    .port
+                    .lay::<Station, ()>(room.expect("a buffer is free"), |_, octets| {
+                        octets.copy_from_slice(&suite::QOS_DATA);
+                        octets[1] |= bit;
+                        Ok(Laying {
+                            seal,
+                            record: suite::transmit::Record::laid(1),
+                            length: Length::new(octets.len()).unwrap(),
+                        })
+                    });
+            assert_eq!(laid, Ok(()));
+            assert_eq!(model.port.counts().unlike_seals, unlike);
+        }
+    });
+}
+
 /// A pairwise key written while a chain under it is on the air is counted,
 /// its installation and its removal each; another place's key, and a key
-/// written once the chain ended, are not.
+/// written once the chain ended, are not. A sealed chain that names a place without a key is
+/// counted too.
 #[test]
 fn a_key_written_under_a_protected_chain_on_the_air_is_counted() {
     use WmmAccessCategory as Ac;
     use oer_protocols_ieee80211_contracts_lower_mac::{KeyPlace, KeyWritten, NewPairwise};
     transmitting(|model, station| {
         let [pairwise] = station.pairwise;
-        let mut key = KeyPlace::new(pairwise, ());
-        let new = || NewPairwise {
-            peer: oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([
-                2, 0, 0, 0, 0, 2,
-            ]))
-            .unwrap(),
-            key: oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(&[1; 16]),
-            spp: oer_protocols_ieee80211_wire::security::Spp::NotNegotiated,
-            live: (),
+        let secret = || {
+            Some(oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(
+                &[1; 16],
+            ))
         };
+        let mut key = KeyPlace::new(pairwise, secret());
+        let peer = Eui48::new([2, 0, 0, 0, 0, 2]);
+        let peer = oer_protocols_ieee802_wire::IndividualAddress::new(peer).unwrap();
+        fn new(
+            peer: oer_protocols_ieee802_wire::IndividualAddress,
+            key: &Option<oer_protocols_ieee80211_contracts_security::Ccmp128Key>,
+        ) -> Option<NewPairwise<'_, ()>> {
+            Some(NewPairwise {
+                peer,
+                key: key.as_ref()?,
+                live: (),
+            })
+        }
         // Each of its two writes in turn: what it did, and what was counted.
         macro_rules! write {
             () => {{
-                let written = key.write(&mut model.port, |()| Some(new()), |()| Some(()));
-                (written, model.port.counts().keys_under_air)
+                let written = key.write(&mut model.port, |key| new(peer, key), |()| Some(secret()));
+                let counts = model.port.counts();
+                (written, counts.keys_under_air, counts.sealed_by_nothing)
             }};
         }
         model.port.set_air(Ac::Voice, Air::Hold);
-        send_one(model, Ac::Voice, ModelLink { key: Some(1) });
-        assert_eq!(write!(), (Some(KeyWritten::Installed), 0));
-        assert_eq!(write!(), (Some(KeyWritten::Removed), 0));
+        send_one(
+            model,
+            Ac::Voice,
+            Some(ChainKey::Pairwise(PairwiseAt::at(
+                Index::<2>::constant::<1>(),
+            ))),
+        );
+        assert_eq!(write!(), (Some(KeyWritten::Installed), 0, 1));
+        assert_eq!(write!(), (Some(KeyWritten::Removed), 0, 1));
         model.port.set_air(Ac::Voice, Air::Ack);
         assert_eq!(settle_one(model), Some(Ac::Voice));
         model.port.set_air(Ac::Voice, Air::Hold);
-        send_one(model, Ac::Voice, ModelLink { key: Some(0) });
-        assert_eq!(write!(), (Some(KeyWritten::Installed), 1));
-        assert_eq!(write!(), (Some(KeyWritten::Removed), 2));
+        send_one(model, Ac::Voice, Some(FIRST_KEY));
+        assert_eq!(write!(), (Some(KeyWritten::Installed), 1, 2));
+        assert_eq!(write!(), (Some(KeyWritten::Removed), 2, 2));
         model.port.set_air(Ac::Voice, Air::Ack);
         assert_eq!(settle_one(model), Some(Ac::Voice));
-        assert_eq!(write!(), (Some(KeyWritten::Installed), 2));
+        assert_eq!(write!(), (Some(KeyWritten::Installed), 2, 2));
     });
 }
