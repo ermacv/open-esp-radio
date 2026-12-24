@@ -275,16 +275,6 @@ fn the_runtime_runs_the_groups_then_stops_both_main_watchdogs_then_arms_the_rtc_
     }
 }
 
-/// Only the first start of a row asks for the reset that keeps where it
-/// hung: a row that this reset does not end would else never see the wide one.
-#[test]
-fn a_start_after_one_that_was_not_well_is_reset_whole() {
-    assert_eq!(HangReset::of_start(1), HangReset::SystemThenRtc);
-    for start in [2, 3, u32::MAX] {
-        assert_eq!(HangReset::of_start(start), HangReset::Rtc);
-    }
-}
-
 #[test]
 fn the_armed_rtc_watchdog_is_fed_every_period_while_its_task_is_polled() {
     use core::{

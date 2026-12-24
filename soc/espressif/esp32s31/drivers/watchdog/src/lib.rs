@@ -78,21 +78,6 @@ pub enum HangReset {
     Rtc,
 }
 
-impl HangReset {
-    /// That of the `start`-th start in a row without a well one, from 1. The
-    /// first asks for the narrow reset. One after it asks for the wide one,
-    /// since the narrow one may be what the row does not end by: a hang that
-    /// comes of the PMU's or the modem's state would come again at each
-    /// start, each of which arms the watchdog anew before stage 1.
-    pub const fn of_start(start: u32) -> Self {
-        if start > 1 {
-            Self::Rtc
-        } else {
-            Self::SystemThenRtc
-        }
-    }
-}
-
 /// Stage two's RTC watchdog budget: the reset follows this long after the
 /// last feed. It is the ESP-IDF loader's default backstop, the one the
 /// bootstrap's boot waits run under.

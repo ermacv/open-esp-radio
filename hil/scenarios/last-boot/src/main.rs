@@ -49,6 +49,8 @@ const SOFTWARE: u8 = 0x03;
 const WATCHDOG_OF_THE_SYSTEM: u8 = 0x09;
 const WATCHDOG_OF_ALL: u8 = 0x10;
 const LOCKUP: u8 = 0x1a;
+/// The host's, by the USB console's RTS.
+const HOST: u8 = 0x17;
 
 /// A step: what is done to the running program, and what the next start is told.
 struct Step {
@@ -64,6 +66,8 @@ struct Step {
 enum Act {
     /// The hub's port goes off and on.
     PowerCycle,
+    /// The host resets the board.
+    Reset,
     /// The program ends so.
     End(Way),
     /// It says it is well first.
@@ -132,8 +136,9 @@ const STEPS: &[Step] = &[
         end: Told::Unrecorded,
         starts: 1,
     },
-    // The first start of a row that hangs is reset with the harts' system alone, which
-    // keeps where it stood; one after it with the whole chip.
+    // A hang is reset with the harts' system alone, which keeps where it stood. One in the
+    // start which that reset made is reset with the whole chip, and the next as the first,
+    // whatever the program said of itself and however many starts came before.
     Step {
         name: "hang",
         act: Act::End(Way::Starved),
@@ -145,6 +150,34 @@ const STEPS: &[Step] = &[
         name: "hang-again",
         act: Act::End(Way::Starved),
         cause: (ResetReason::RtcWatchdog, WATCHDOG_OF_ALL),
+        end: Told::Unrecorded,
+        starts: 3,
+    },
+    Step {
+        name: "hang-a-third-time",
+        act: Act::End(Way::Starved),
+        cause: (ResetReason::RtcWatchdog, WATCHDOG_OF_THE_SYSTEM),
+        end: Told::Unrecorded,
+        starts: 4,
+    },
+    Step {
+        name: "well-then-hang",
+        act: Act::WellThen(Way::Starved),
+        cause: (ResetReason::RtcWatchdog, WATCHDOG_OF_ALL),
+        end: Told::Unrecorded,
+        starts: 1,
+    },
+    Step {
+        name: "host-reset",
+        act: Act::Reset,
+        cause: (ResetReason::UsbSerialJtag, HOST),
+        end: Told::Unrecorded,
+        starts: 2,
+    },
+    Step {
+        name: "hang-after-it",
+        act: Act::End(Way::Starved),
+        cause: (ResetReason::RtcWatchdog, WATCHDOG_OF_THE_SYSTEM),
         end: Told::Unrecorded,
         starts: 3,
     },
@@ -236,6 +269,9 @@ fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
         match step.act {
             Act::PowerCycle => {
                 cx.power_cycle()?;
+            }
+            Act::Reset => {
+                cx.reset()?;
             }
             Act::End(way) => end(cx, way)?,
             Act::WellThen(way) => {

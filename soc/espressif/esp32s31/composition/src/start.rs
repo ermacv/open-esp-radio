@@ -35,7 +35,7 @@ use core::{marker::PhantomData, pin::pin, task::Context};
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_records_diagnostics::{Name, Note, name};
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
-    ArmedRtcWatchdog, HangReset, RTC_WATCHDOG_FEED_PERIOD, feed_every,
+    ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
 };
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::{
@@ -251,7 +251,7 @@ impl<O> Chip<O> {
         let ((hardware, right, hart1), adopted) = adoption::run::<Esp32s31, _, _>(
             self.entered,
             self.root.into_runtime(),
-            |parts| crate::arm_watchdogs(parts, HangReset::of_start(self.starts)),
+            |parts| crate::arm_watchdogs(parts, reset_causes::hang_reset(self.causes)),
             table,
             |parts| {
                 reset_causes::say(self.causes);

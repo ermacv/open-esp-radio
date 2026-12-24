@@ -1,8 +1,9 @@
 //! Boot-time raw reset-cause reporting alongside retained diagnostics.
+use oer_soc_espressif_esp32s31_drivers_watchdog::HangReset;
 pub use oer_soc_espressif_esp32s31_hal::peripherals::reset_cause::{HpcoreResetCause, ResetCause};
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::reset_cause::{ResetCauseRegisters, ResetCauses},
-    system::platform::Hart,
+    system::platform::{BOOT_HART, Hart},
 };
 
 /// Consume the root's reset-cause owner once, report every hart, and retain the
@@ -11,6 +12,19 @@ pub fn read(registers: ResetCauseRegisters) -> ResetCauses {
     let causes = ResetCauses::read(registers);
     say(causes);
     causes
+}
+
+/// What a hang of the start that `causes` tell of is ended by.
+///
+/// Every start asks for the narrow reset first, but the one that the narrow reset itself
+/// made: that has the wide one alone. A hang that comes of the PMU's or the modem's state
+/// outlives the narrow reset and comes again in the next start, which arms the watchdog anew
+/// long before its second stage. Of two hangs in succession the place of the second is lost.
+pub fn hang_reset(causes: ResetCauses) -> HangReset {
+    match causes.of(BOOT_HART) {
+        ResetCause::Named(HpcoreResetCause::CoreRwdt) => HangReset::Rtc,
+        ResetCause::Named(_) | ResetCause::Other(_) => HangReset::SystemThenRtc,
+    }
 }
 
 /// Report every hart's cause on the early console, best effort.
@@ -34,6 +48,24 @@ fn report<E>(causes: ResetCauses, mut emit: impl FnMut(&[u8]) -> Result<(), E>) 
 }
 #[cfg(test)]
 mod tests {
+    use super::{HangReset, ResetCauses, hang_reset};
+
+    /// Both harts' causes as `code`, which lies above each word's lowest bit.
+    fn causes(code: u32) -> ResetCauses {
+        use oer_soc_espressif_esp32s31_hal::peripherals::reset_cause::ResetCauseRegisters;
+        let mut words = vec![code << 1; 1024];
+        ResetCauses::read(ResetCauseRegisters::host(&mut words).unwrap())
+    }
+
+    #[test]
+    fn a_hang_after_the_narrow_reset_has_the_wide_one_and_any_other_the_narrow_one_first() {
+        let wide = (0..0x40)
+            .filter(|code| hang_reset(causes(*code)) == HangReset::Rtc)
+            .collect::<Vec<_>>();
+        // As a start after it reads it (`HW_S31_WATCHDOG_TWO_STAGES_20261224`).
+        assert_eq!(wide, [0x09]);
+    }
+
     #[test]
     fn fake_reset_registers_report_every_hart_including_unknown_causes() {
         use oer_soc_espressif_esp32s31_hal::peripherals::reset_cause::{
