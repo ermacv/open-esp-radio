@@ -103,10 +103,11 @@ fn a_cursor_names_a_ring_descriptor_by_its_low_address_bits() {
         (base + index * DESCRIPTOR_BYTES)
             & crate::radio::ieee80211::registers::WifiDescriptorAddressLow::MAX
     };
-    assert_eq!(cursor_ring_index(low(0), base, 4), Some(0));
-    assert_eq!(cursor_ring_index(low(3), base, 4), Some(3));
-    assert_eq!(cursor_ring_index(low(4), base, 4), None);
-    assert_eq!(cursor_ring_index(low(1) + 1, base, 4), None);
+    let at = |low| cursor_ring_index::<4>(low, base).map(Index::get);
+    assert_eq!(at(low(0)), Some(0));
+    assert_eq!(at(low(3)), Some(3));
+    assert_eq!(at(low(4)), None);
+    assert_eq!(at(low(1) + 1), None);
 }
 
 #[test]

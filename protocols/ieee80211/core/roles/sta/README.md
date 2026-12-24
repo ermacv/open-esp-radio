@@ -81,7 +81,8 @@ The station's security policy lives in `security.rs`: `StaSecurityPolicy`
 names what one request admits, `matches_security` admits a scanned BSS for
 one exact mode and `select_association_rsn` chooses the AKM and management
 protection; `personal_rsn` chooses the RSN capabilities (SPP A-MSDU capable,
-MFPC under management protection, MFPR and the H2E RSNXE under SAE), whose
+MFPC under management protection, MFPR and the H2E RSNXE under SAE, the group
+management cipher where the access point names it), whose
 RSN element and RSNXE `oer-protocols-ieee80211-wire` encodes (`station::SelectedRsn::rsn`).
 The scan table keeps each observation's signal level (`None` when the
 receiver reported none, ranked below every known level) and reception time
@@ -183,7 +184,8 @@ link. Hardware integrity metadata alone grants no authority. A repeated M3
 retains the pairwise frontier, and reinstalling the same IGTK keeps its IPN.
 The owner and its software secrets end with the association.
 
-An unprotected class-2/3 disconnect starts the existing SA Query procedure,
+An unprotected class-2/3 disconnect to the station alone, and none to everybody (IEEE Std
+802.11-2024, 11.13), starts the existing SA Query procedure,
 using fresh randomness from `StaConfig::callbacks`. The concrete `StaCallbacks`
 provider also supplies the composition's HE padding policy and retains its
 state through station retirement and restart. Requests and responses go
@@ -443,8 +445,8 @@ counter replaces its predecessor. Invalid MICs and counters no greater than
 the processed or same-kind deferred frontier are counted protocol drops, not
 lifecycle refusals. M3 and GM1 share one replay frontier; deferred frames
 run in ascending counter order at successive M4/GM2 TX terminals, whatever
-their delivery outcomes. An exact completed M3 still
-coalesces a cached M4 without reinstalling PTK. Every M4 mirrors the received
+their delivery outcomes. A key message whose counter was used is dropped, however
+often it is played, and draws no answer. Every M4 mirrors the received
 M3's MAC protection; an open M3 produces an open M4 even with an installed PTK.
 
 **The access point may renew the pairwise key inside the connection** by a
@@ -458,8 +460,8 @@ the station has already is not installed again.
 - A Message 1 is taken under the pairwise key alone: it has no MIC, and one that
   came open may be anybody's.
 - A Message 4 that was not delivered leaves the old key, which the access point
-  probably still has: its Message 3 comes again, under the same counter or a
-  larger one, and is answered. Six seconds after the first
+  probably still has: its Message 3 comes again, under a larger counter, and is
+  answered. Six seconds after the first
   (`RSN_STA_MESSAGE3_TIMEOUT`) the station leaves.
 - While the key is being replaced (`Transmission::Keying`) the station sends
   nothing of its own; protected management frames are taken under the new key
@@ -564,11 +566,16 @@ gives is installed so (`machine/group_keys.rs`):
 
 - it is installed already, the same material under the same ID: it is
   acknowledged and not written, since a key installed again would receive
-  again what it received before;
+  again what it received before. A packet number above the one it was told with
+  before is taken alone (`StaAction::RaiseGroupKey`);
 - another key of its ID is installed: that one is removed first;
 - every place is taken by keys of other IDs: the oldest is removed first;
 - else it is installed, beside the keys of other IDs, so that what was sent
   under them before the renewal is still received.
+
+The older keys go with the first frame that was verified under the new one
+(`StaInput::GroupKeyHeard`; IEEE Std 802.11-2024, 12.6.19): from then on only who
+left the network sends under them.
 
 The two writes, `StaAction::RemoveGroupKey` and
 `StaAction::InstallGroupKey`, name the key ID, and the port carries each out at
@@ -582,7 +589,7 @@ The keys end with the link: the engine removes them as it takes
 `LinkAction::Return`, the group's at once and the pairwise key once the air is
 quiet, and the station leaves when that is told.
 
-A correctly authenticated repeated M3, including a larger replay counter,
+A correctly authenticated M3 that comes again under a larger replay counter
 retains PTK. Its GTK follows those same rules. The connected
 supplicant answers it with only group work, so a completed handshake cannot
 grant another PTK installation. M4 retains the MAC protection of the M3 it answers, including
@@ -611,7 +618,8 @@ key of the run. A link that ends before its key was written leaves none: its
 end is the removal's.
 
 One receive configuration is set at a time (`StaAction::Configure`, then
-`StaInput::Configured`); the station records the connection attempt it
+`StaInput::Configured`), with what is done with the interface's protected frames: the
+association's SPP A-MSDU decision, from the join on, and nothing in a scan without a network; the station records the connection attempt it
 belongs to, and an old attempt's end frees the configuration without
 completing the new transition. `StaTypes::ArbiterPath` carries the channel
 arbiter's component. Lease places, leases and

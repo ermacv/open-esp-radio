@@ -15,7 +15,6 @@ use service::Rate;
 pub(super) struct Caps;
 
 impl Ieee80211Capabilities for Caps {
-    type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         bands: Band::Ghz2_4.set(),
         formats: FormatWidths {

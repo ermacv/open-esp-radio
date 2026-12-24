@@ -10,8 +10,10 @@ use serde::{Deserialize, Serialize};
 oer_protocols_hil_protocol::messages! {
     endpoint End = "last-boot/end" => Ending;
     endpoint SayWell = "last-boot/well" => Well;
+    endpoint AskStart = "last-boot/start" => Started;
     topic Ending = "last-boot/ending";
     topic Well = "last-boot/said-well";
+    topic Started = "last-boot/started";
 }
 
 /// End the program.
@@ -21,11 +23,13 @@ pub struct End(pub Way);
 /// How the program ends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Way {
-    /// It restarts, and the start after it refuses by the name [`REFUSED`].
-    RefusedStart,
+    /// It restarts, and so many starts after it refuse one after the other, by the name
+    /// [`REFUSED`].
+    RefusedStarts(u16),
     /// By a CPU exception: an instruction that is none.
     Trapped,
-    /// By a CPU exception, and by another while the first is handled.
+    /// By a CPU exception as [`Way::Trapped`], and while it is handled by the load of
+    /// [`Way::Unmapped`] from the PSRAM's window.
     TrappedTwice,
     /// By a CPU exception inside an interrupt's handler.
     TrappedInAnInterrupt,
@@ -64,6 +68,23 @@ pub const LOAD_ANSWERED: &str = "unmapped-load-answered";
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Ending;
 
+/// Ask how this start began.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskStart;
+
+/// The most starts whose cause is kept of a row that refuses.
+pub const CAUSES: usize = 12;
+
+/// How it did.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Started {
+    /// The time from the bootstrap's first step, which sets the counter to zero, to the program.
+    pub after_micros: u32,
+    /// Hart 0's reset cause as each start read it since the program was last asked to refuse,
+    /// the first refusal's first and this one's last, as many as are kept; zero after them.
+    pub causes: [u8; CAUSES],
+}
+
 /// Say that this start is well.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct SayWell;
@@ -77,5 +98,6 @@ oer_protocols_hil_agent::service! {
     pub enum Request (sessions = false, observer = Observer, commands = Command, commander = Commander) {
         End(End) => command end,
         SayWell(SayWell) => command say_well,
+        AskStart(AskStart) => command ask_start,
     }
 }

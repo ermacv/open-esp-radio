@@ -8,7 +8,10 @@ oer_protocols_hil_agent::image_keys! {
 
 /// What the image announces in its Hello.
 #[cfg(target_arch = "riscv32")]
-pub(crate) const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image { keys: KEYS };
+pub(crate) const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
+    keys: KEYS,
+    well: oer_hil_agent::SaysWell::Agent,
+};
 
 #[cfg(test)]
 mod tests {

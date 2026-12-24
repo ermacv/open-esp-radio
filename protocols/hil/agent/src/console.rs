@@ -23,10 +23,11 @@
 //! the early writer's losses. The console formats no text. A run ends by a trap a
 //! command asked for, or never.
 
-use core::{future::Future, pin::pin};
+use core::{convert::Infallible, future::Future, pin::pin};
 
 use embassy_futures::select::{Either, select};
 use oer_portable_records_diagnostics::{MAX_NOTE_LINE, Note, emit_note};
+use oer_portable_values_bounded::Length;
 use oer_protocols_hil_protocol::base::{ImageKeySet, RejectReason, Rejected};
 use oer_protocols_hil_protocol::{
     FrameDecoder, FrameEncoder, MAX_WIRE_FRAME_BYTES, RequestIdentity,
@@ -74,8 +75,6 @@ struct Counts {
     sent_frames: u32,
     /// Messages lost: not encoded, or commands that gave no answer.
     dropped: u32,
-    /// The console's notes that did not fit their line.
-    notes_dropped: u32,
 }
 
 impl Counts {
@@ -83,7 +82,6 @@ impl Counts {
         Sent {
             frames: self.sent_frames,
             dropped: self.dropped,
-            notes_dropped: self.notes_dropped,
         }
     }
 
@@ -96,10 +94,6 @@ impl Counts {
 
     fn lose(&mut self) {
         self.dropped = self.dropped.wrapping_add(1);
-    }
-
-    fn lose_note(&mut self) {
-        self.notes_dropped = self.notes_dropped.wrapping_add(1);
     }
 }
 
@@ -136,7 +130,6 @@ impl Writer {
             counts: Counts {
                 sent_frames: 0,
                 dropped: 0,
-                notes_dropped: 0,
             },
         }
     }
@@ -214,12 +207,13 @@ enum Taken<'f, C> {
 
 /// What follows an answer's write.
 enum Then {
-    /// Nothing: a loss is answered by the count alone.
+    /// Nothing: a refusal is no answer.
     Nothing,
-    /// The boot's evidence reached the host once its frame is written whole.
-    BootEvidenceWritten,
-    /// An answer that could not be encoded is refused to the host.
-    RefusedIfUnencoded(RequestIdentity),
+    /// The platform is told of an answer that is written whole.
+    Answered,
+    /// As [`Self::Answered`], and an answer that could not be encoded is refused to the
+    /// host.
+    AnsweredOrRefused(RequestIdentity),
 }
 
 /// Takes `rest`'s bytes one by one until one of them completes a request that is to be
@@ -241,8 +235,10 @@ fn take<'f, P: Platform, R: Serve<O>, O>(
             Some(Request::Answer(identity, answer)) => {
                 let frame = frames.frame(base.boot, identity);
                 let then = match answer {
-                    Answer::Boot => Then::BootEvidenceWritten,
-                    _ => Then::Nothing,
+                    Answer::Rejected(_) => Then::Nothing,
+                    Answer::Hello(_) | Answer::ImageKeys(_) | Answer::Boot | Answer::Link(_) => {
+                        Then::Answered
+                    }
                 };
                 return Taken::Answered(
                     base_frame(frame, &answer, base.image_keys, base.platform),
@@ -252,7 +248,7 @@ fn take<'f, P: Platform, R: Serve<O>, O>(
             Some(Request::Serve(identity, own)) => {
                 return match own.serve(observer, frames.frame(base.boot, identity)) {
                     Served::Observed(written) => {
-                        Taken::Answered(written, Then::RefusedIfUnencoded(identity))
+                        Taken::Answered(written, Then::AnsweredOrRefused(identity))
                     }
                     Served::Command(command) => Taken::Command(identity, command),
                 };
@@ -289,11 +285,13 @@ async fn feed<P: Platform, R: Serve<O>, O, E: Transport>(
         };
         let delivery = send(&mut writer.counts, tx, written).await;
         match (delivery, then) {
-            (Delivery::Whole, Then::BootEvidenceWritten) => base.platform.boot_evidence_written(),
-            (Delivery::Unencoded, Then::RefusedIfUnencoded(identity)) => {
+            (Delivery::Whole, Then::Answered | Then::AnsweredOrRefused(_)) => {
+                base.platform.answered();
+            }
+            (Delivery::Unencoded, Then::AnsweredOrRefused(identity)) => {
                 reject(writer, tx, base.boot, identity, RejectReason::Internal).await;
             }
-            _ => {}
+            (_, Then::Nothing) | (Delivery::Unencoded, Then::Answered) => {}
         }
     }
 }
@@ -376,10 +374,7 @@ where
     let lost = P::take_lost();
     if lost != 0 {
         let line = note_line(&mut writer.frames.encoder, &Note::diag_lost(lost));
-        match line {
-            Ok(line) => endpoint.send(line).await,
-            Err(TooLong) => writer.counts.lose_note(),
-        }
+        endpoint.send(line).await;
     }
     let mut chunk = [0_u8; RX_CHUNK];
     // The bytes of the last read not yet fed.
@@ -414,7 +409,10 @@ where
         };
         let trap = match encoded {
             Some((written, after)) => match send(&mut writer.counts, endpoint, written).await {
-                Delivery::Whole => Some(after),
+                Delivery::Whole => {
+                    platform.answered();
+                    Some(after)
+                }
                 Delivery::Unencoded => None,
             },
             None => None,
@@ -427,37 +425,27 @@ where
     }
 }
 
-/// A note outgrew its line: nothing of it is written.
-#[derive(Debug, Eq, PartialEq)]
-struct TooLong;
-
 const _: () = {
     if MAX_WIRE_FRAME_BYTES < MAX_NOTE_LINE {
-        panic!("the encoder's place holds a note's line");
+        panic!("the encoder's place holds the longest line of a note");
     }
 };
 
 /// `note` as the `OER-DIAG:01` line the host decodes, numbered from the boot's shared note
 /// sequence: the whole line with its framing, `\r\n` before and after, in the place that
-/// `encoder` has for a frame. No frame is in work while a note is written.
-fn note_line<'l>(encoder: &'l mut FrameEncoder, note: &Note<'_>) -> Result<&'l [u8], TooLong> {
+/// `encoder` has for a frame. No frame is in work while a note is written. One emission has
+/// at most [`MAX_NOTE_LINE`] octets, which the place holds by the check above.
+fn note_line<'l>(encoder: &'l mut FrameEncoder, note: &Note<'_>) -> &'l [u8] {
     let place = encoder.place();
-    let mut length = 0_usize;
-    emit_note(note, |bytes: &[u8]| {
-        let end = length.checked_add(bytes.len()).ok_or(TooLong)?;
-        let slot = if end <= MAX_NOTE_LINE {
-            place.get_mut(length..end)
-        } else {
-            None
-        };
-        slot.ok_or(TooLong)?
-            .iter_mut()
-            .zip(bytes)
-            .for_each(|(to, from)| *to = *from);
-        length = end;
-        Ok(())
-    })?;
-    place.get(..length).ok_or(TooLong)
+    let mut free = place.iter_mut();
+    let Ok(()) = emit_note(note, |bytes: &[u8]| {
+        for (from, to) in bytes.iter().zip(free.by_ref()) {
+            *to = *from;
+        }
+        Ok::<(), Infallible>(())
+    });
+    let left = free.len();
+    Length::clamped(MAX_WIRE_FRAME_BYTES.wrapping_sub(left)).prefix(place)
 }
 
 #[cfg(test)]

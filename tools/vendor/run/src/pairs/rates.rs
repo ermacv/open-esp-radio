@@ -14,13 +14,11 @@ use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 use oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs};
 use oer_protocols_ieee80211_wire::qos::Tid;
-use oer_protocols_ieee80211_wire::security::spp::Association;
 
 /// The chip's rates: non-HT, HT to 40 MHz and HE, of one stream.
 pub struct Minted;
 
 impl Ieee80211Capabilities for Minted {
-    type SppScope = Association;
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         bands: Band::Ghz2_4.set(),
         formats: FormatWidths {

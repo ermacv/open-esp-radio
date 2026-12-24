@@ -193,44 +193,40 @@ fn a_message_1_in_the_open_begins_no_renewal() {
 }
 
 /// An undelivered Message 4 leaves the old key: the access point, which did not
-/// change its own, sends Message 3 again, under the same counter or a larger
-/// one, and is answered under that one.
+/// change its own, sends Message 3 again, under a larger counter, and is answered
+/// under that one.
 #[test]
 fn an_undelivered_message_4_keeps_the_old_key_until_message_3_comes_again() {
-    for counter in [4, 5] {
-        installed(|mint| {
-            let (mut world, before) = message4_out(mint);
-            end_message4(&mut world, at(52), ended(End::AckTimeout));
-            assert_eq!(world.frames.len(), before + 1, "it waits for Message 3");
-            assert_eq!(key_work(&mut world), []);
-            world.receive_verified(at(53), &message3(counter, 2, 0x77));
-            assert_eq!(response_counters(&world, before), [4, counter]);
-            assert_eq!(key_work(&mut world), []);
-            end_message4(&mut world, at(54), ended(End::Delivered));
-            assert!(matches!(
-                key_work(&mut world)[..],
-                [Seen::InstallPairwise(_), Seen::InstallGroup(2)]
-            ));
-            assert!(world.station.is_connected());
-        });
-    }
+    installed(|mint| {
+        let (mut world, before) = message4_out(mint);
+        end_message4(&mut world, at(52), ended(End::AckTimeout));
+        assert_eq!(world.frames.len(), before + 1, "it waits for Message 3");
+        assert_eq!(key_work(&mut world), []);
+        world.receive_verified(at(53), &message3(5, 2, 0x77));
+        assert_eq!(response_counters(&world, before), [4, 5]);
+        assert_eq!(key_work(&mut world), []);
+        end_message4(&mut world, at(54), ended(End::Delivered));
+        assert!(matches!(
+            key_work(&mut world)[..],
+            [Seen::InstallPairwise(_), Seen::InstallGroup(2)]
+        ));
+        assert!(world.station.is_connected());
+    });
 }
 
 /// A Message 3 that comes again while Message 4 is out is answered again only
 /// if that one was not delivered.
 #[test]
 fn a_message_3_again_while_message_4_is_out_is_answered_by_its_end() {
-    for counter in [4, 5] {
-        for (outcome, answers) in [(End::Delivered, 1), (End::AckTimeout, 2)] {
-            installed(|mint| {
-                let (mut world, before) = message4_out(mint);
-                world.receive_verified(at(52), &message3(counter, 2, 0x77));
-                assert_eq!(world.frames.len(), before + 1);
-                end_message4(&mut world, at(53), ended(outcome));
-                assert_eq!(response_counters(&world, before), [4, counter][..answers],);
-                assert_eq!(key_work(&mut world).is_empty(), answers == 2);
-            });
-        }
+    for (outcome, answers) in [(End::Delivered, 1), (End::AckTimeout, 2)] {
+        installed(|mint| {
+            let (mut world, before) = message4_out(mint);
+            world.receive_verified(at(52), &message3(5, 2, 0x77));
+            assert_eq!(world.frames.len(), before + 1);
+            end_message4(&mut world, at(53), ended(outcome));
+            assert_eq!(response_counters(&world, before), [4, 5][..answers],);
+            assert_eq!(key_work(&mut world).is_empty(), answers == 2);
+        });
     }
 }
 
@@ -302,13 +298,13 @@ fn nothing_goes_while_the_pairwise_key_is_being_replaced() {
             key_work(&mut world)[..],
             [Seen::InstallPairwise(_)]
         ));
-        world.receive_verified(at(53), &message3(4, 2, 0x77));
+        world.receive_verified(at(53), &message3(5, 2, 0x77));
         assert_eq!(world.frames.len(), before + 1);
         world.switches.off(Switch::HoldKeyInstalls);
         let written = world.pending_installs.pop().unwrap();
         world.input(at(54), written);
         world.run(at(54));
-        assert_eq!(response_counters(&world, before), [4, 4]);
+        assert_eq!(response_counters(&world, before), [4, 5]);
         assert_eq!(key_work(&mut world), [Seen::InstallGroup(2)]);
     });
 }

@@ -8,7 +8,7 @@
 //! call writes:
 //! - a lay ([`Device::lay`]): what goes around the MPDU, which its queue's writers
 //!   wrote in the buffer's room ([`TxRoom`]), through the installation, open or
-//!   with the MIC its link names ([`TxLink`]); its answer ([`TxLaid`]), the
+//!   with the MIC its seal asks for; its answer ([`TxLaid`]), the
 //!   interface the frame goes as and its PSDU, the book keeps for the start;
 //! - a link: each frame's entry fields of the PPDU and its descriptor's
 //!   link word. A single ([`Free::link_single`]) is its chain's last: its
@@ -20,8 +20,10 @@
 //! - a start ([`Linked::start`]): the queue's program, then ENABLE|VALID.
 //!   The PPDU's part is of the publication ([`program`]); the queue's
 //!   settings are the device's: the lifetime and the contention the
-//!   publication gave, the interface the chain's frames go as, key entry 0
-//!   and the profile's priorities;
+//!   publication gave, the interface the chain's frames go as, the entry of the
+//!   key the publication names ([`entries`]) and the profile's priorities. The MAC seals a
+//!   frame whose header's Protected bit is set, by the entry the queue names: an open chain
+//!   names entry 0, which nothing of it goes under;
 //! - an end ([`Device::ended`]): the queue's completion, taken with the
 //!   BlockAck its publication solicits; with none, the queue's timeout edge,
 //!   on which the vendor's abort disables the queue;
@@ -38,7 +40,6 @@
 //! starts of an aggregate come once, from its publication: the delimiters of
 //! its frames' entries and the queue's program carry the one number.
 
-use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::num::NonZeroU16;
 use oer_ip_espressif_wifi_mac_block::registers::dictionaries::{RtsErrorDetail, TxErrorDetail};
@@ -56,9 +57,9 @@ use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, AggregatePpdu, Air as AirTaken, BlockAckReport, ByCategory,
-    CHAIN_FRAMES, Contention, Ieee80211Capabilities, IndeterminateCause, InterfaceRole, PhyRate,
-    Ppdu, RemainingLifetime, Sent, SingleEnd, SingleOutcome, SinglePpdu, SingleResponse, TxOutcome,
-    TxResponse, VifRole,
+    CHAIN_FRAMES, ChainKey, Contention, Ieee80211Capabilities, IndeterminateCause, InterfaceRole,
+    PhyRate, Ppdu, RemainingLifetime, Seal, Sent, SingleEnd, SingleOutcome, SinglePpdu,
+    SingleResponse, TxOutcome, TxResponse, VifRole,
 };
 use oer_protocols_ieee80211_wire::ampdu::{
     AmpduLength, EmptyDelimiters, PsduOctets, SubframeDistance,
@@ -76,6 +77,7 @@ use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
 
 use program::Ampdu;
 
+pub mod entries;
 mod program;
 
 #[cfg(test)]
@@ -97,27 +99,12 @@ pub const CATEGORY_QUEUES: ByCategory<Index<TX_QUEUES>> = ByCategory {
     voice: Index::constant::<0>(),
 };
 
-/// The link of the interface `I`: whether the MAC protects its frames.
-///
-/// A protected frame is sealed by the key in entry 0 of the MAC's key
-/// table, and an open frame names entry 0 too: the MAC seals a frame whose
-/// header's Protected bit is set.
-pub struct TxLink<I> {
-    mic: TxMic,
-    role: PhantomData<fn() -> I>,
-}
-
-impl<I: InterfaceRole> TxLink<I> {
-    /// Frames that go open.
-    pub const OPEN: Self = Self {
-        mic: TxMic::None,
-        role: PhantomData,
-    };
-    /// Frames the MAC seals with CCMP-128, its MIC added after the MPDU.
-    pub const CCMP128: Self = Self {
-        mic: TxMic::Ccmp128,
-        role: PhantomData,
-    };
+/// What the MAC adds after a frame of `seal`.
+const fn mic(seal: Seal) -> TxMic {
+    match seal {
+        Seal::Open => TxMic::None,
+        Seal::Ccmp128 => TxMic::Ccmp128,
+    }
 }
 
 /// The air's denial on this chip: none is observed, so it has no value.
@@ -270,7 +257,7 @@ impl<Caps, C: Copy> Clone for Air<'_, Caps, C> {
 /// the frame goes as and its PSDU.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TxLaid<const BYTES: usize> {
-    interface: MacInterface,
+    role: VifRole,
     psdu: TxPsdu<BYTES>,
 }
 
@@ -279,7 +266,7 @@ impl<const BYTES: usize> Default for TxLaid<BYTES> {
     /// from it.
     fn default() -> Self {
         Self {
-            interface: MacInterface::Station,
+            role: VifRole::Station,
             psdu: TxPsdu::of(Length::ZERO, TxMic::None),
         }
     }
@@ -447,7 +434,7 @@ where
     K: SettleCounter + ?Sized;
 
 /// A chain linked from `head` with its publication, not yet started; its
-/// frames go as `interface`.
+/// frames go as `role`.
 pub struct TxLinked<'d, 'a, 'm, 'id, M, Caps, K, R, C, const N: usize, const BYTES: usize>
 where
     M: MacPlacement,
@@ -455,7 +442,7 @@ where
 {
     view: TxView<'d, 'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>,
     head: Index<N>,
-    interface: MacInterface,
+    role: VifRole,
     linked: Ppdu<(SinglePpdu<'id, Caps>, TxPsdu<BYTES>), (AggregatePpdu<'id, Caps>, Ampdu)>,
 }
 
@@ -477,7 +464,6 @@ where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
 {
-    type Link<I: InterfaceRole> = TxLink<I>;
     type Ack = MacAckSnr;
     type BlockAck = MacAckSnr;
     type Denial = NoDenial;
@@ -574,12 +560,12 @@ where
         &mut self,
         _buffer: Index<N>,
         room: &mut TxRoom<N, BYTES>,
-        link: &TxLink<I>,
+        seal: Seal,
         length: Length<BYTES>,
     ) -> TxLaid<BYTES> {
         TxLaid {
-            interface: interface(I::ROLE),
-            psdu: self.installation.lay(room, link.mic, length),
+            role: I::ROLE,
+            psdu: self.installation.lay(room, mic(seal), length),
         }
     }
 
@@ -636,7 +622,7 @@ where
         TxLinked {
             view,
             head: first,
-            interface: laid.interface,
+            role: laid.role,
             linked: Ppdu::Single((*plan, laid.psdu)),
         }
     }
@@ -674,7 +660,7 @@ where
         TxLinked {
             view,
             head: first,
-            interface: laid.interface,
+            role: laid.role,
             linked: Ppdu::Aggregate((
                 *plan,
                 Ampdu {
@@ -718,6 +704,7 @@ fn settings<K: Ieee80211Capabilities>(
     contention: Contention<K>,
     lifetime: RemainingLifetime,
     interface: MacInterface,
+    key: MacKeyEntryIndex,
 ) -> MacTxQueueSettings {
     MacTxQueueSettings {
         // The frames' remaining lifetime the engine gave: on its timeout
@@ -737,7 +724,7 @@ fn settings<K: Ieee80211Capabilities>(
         aifsn: MacAifsn::slots(contention.aifsn),
         backoff: MacBackoff::slots(contention.backoff.field::<{ MacBackoff::WIDTH }>()),
         interface,
-        key: MacTxKey::entry(MacKeyEntryIndex::ZERO),
+        key: MacTxKey::entry(key),
     }
 }
 
@@ -753,18 +740,20 @@ where
     fn start<Edca: Ieee80211Capabilities>(
         self,
         chain: C,
+        key: Option<ChainKey>,
         contention: Contention<Edca>,
         lifetime: RemainingLifetime,
     ) {
         let Self {
             mut view,
             head,
-            interface,
+            role,
             linked,
         } = self;
         let queue = view.mac_queue();
         let device = &mut *view.device;
-        let settings = settings(contention, lifetime, interface);
+        let key = key.map_or(MacKeyEntryIndex::ZERO, |key| entries::entry(role, key));
+        let settings = settings(contention, lifetime, interface(role), key);
         let (program, ppdu) = match linked {
             Ppdu::Single((plan, psdu)) => (
                 program::single(&plan, psdu, settings, device.powers),

@@ -130,6 +130,10 @@ impl World<'_, '_> {
     }
 
     fn check(&mut self) {
+        if !self.around.port.counts().sealed_well() {
+            self.problems
+                .push("a chain is not sealed by the key it names");
+        }
         // A key is written while no chain is out, so what goes in the step goes behind it.
         let keys = self.around.told.keys.len();
         if keys != self.keys {

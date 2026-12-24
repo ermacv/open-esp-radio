@@ -5,7 +5,7 @@ use oer_soc_espressif_esp32s31_hal::{
     peripherals::reset_cause::{ResetCauseRegisters, ResetCauses},
     system::platform::{BOOT_HART, Hart},
 };
-use oer_soc_espressif_family_platform_runtime::last::End;
+use oer_soc_espressif_family_platform_runtime::last::Before;
 
 /// Consume the root's reset-cause owner once, report every hart, and retain the
 /// value snapshot for HIL evidence. Output refusal is best effort.
@@ -15,34 +15,23 @@ pub fn read(registers: ResetCauseRegisters) -> ResetCauses {
     causes
 }
 
-/// What a hang of this start is ended by, from the `causes` of its reset and how the last
-/// start ended.
+/// What a hang of this start is ended by, from the `causes` of its reset and what came
+/// `before` it.
 ///
 /// A start asks for the narrow reset first, but one whose last start failed: by a hang, which
-/// that reset ended, or by a fault that its record tells. That one has the wide reset alone. A
-/// failure that comes of the PMU's or the modem's state outlives every narrower reset and
-/// comes again, and each start arms the watchdog anew long before its second stage. Of a hang
-/// after a failure the place is lost.
-pub fn hang_reset<T>(causes: ResetCauses, last: &End<T>) -> HangReset {
-    let hung = matches!(
-        causes.of(BOOT_HART),
-        ResetCause::Named(HpcoreResetCause::CoreRwdt)
-    );
-    match last {
-        End::Panic(_)
-        | End::Exception(_)
-        | End::InvalidHart { .. }
-        | End::Fault(_)
-        | End::Refused(_)
-        | End::Program(_) => HangReset::Rtc,
-        // The bootstrap's own watchdog has the wide reset.
-        End::Unrecorded | End::Bootstrap(_) | End::Restart => {
-            if hung {
-                HangReset::Rtc
-            } else {
-                HangReset::SystemThenRtc
-            }
-        }
+/// that reset ended, or by a fault that its record tells, where it had not called itself well.
+/// That one has the wide reset alone. A failure that comes of the PMU's or the modem's state
+/// outlives every narrower reset and comes again, and each start arms the watchdog anew long
+/// before its second stage. Of a hang after a failure the place is lost. A start that came of
+/// the wide reset or of the supply begins clean, whatever ended the last one, so its hang is
+/// told by its place.
+pub fn hang_reset(causes: ResetCauses, before: Before) -> HangReset {
+    match (causes.of(BOOT_HART), before) {
+        // The narrow reset came of a hang: nothing else asks for it.
+        (ResetCause::Named(HpcoreResetCause::CoreRwdt), _) => HangReset::Rtc,
+        (ResetCause::Named(HpcoreResetCause::SysRwdt | HpcoreResetCause::ChipPowerOn), _)
+        | (_, Before::Other) => HangReset::SystemThenRtc,
+        (_, Before::Failed) => HangReset::Rtc,
     }
 }
 
@@ -67,7 +56,7 @@ fn report<E>(causes: ResetCauses, mut emit: impl FnMut(&[u8]) -> Result<(), E>) 
 }
 #[cfg(test)]
 mod tests {
-    use super::{End, HangReset, ResetCauses, hang_reset};
+    use super::{Before, HangReset, ResetCauses, hang_reset};
 
     /// Both harts' causes as `code`, which lies above each word's lowest bit.
     fn causes(code: u32) -> ResetCauses {
@@ -77,25 +66,25 @@ mod tests {
     }
 
     #[test]
-    fn a_hang_after_a_hang_or_a_recorded_failure_has_the_wide_reset_and_any_other_the_narrow_first()
-    {
-        // As a start after the narrow reset and one after a power-on read it.
+    fn a_hang_after_a_hang_or_a_recorded_failure_has_the_wide_reset_unless_the_chip_is_clean() {
+        // As a start after a hang's narrow reset reads it, after the watchdog's wide one, after
+        // a power-on and after the software's.
         const HUNG: u32 = 0x09;
+        const WIDE: u32 = 0x10;
         const POWER_ON: u32 = 0x01;
-        let of = |code, last: &End<()>| hang_reset(causes(code), last);
+        const SOFTWARE: u32 = 0x03;
+        let of = |code, before| hang_reset(causes(code), before);
         let wide = (0..0x40)
-            .filter(|code| of(*code, &End::Unrecorded) == HangReset::Rtc)
+            .filter(|code| of(*code, Before::Other) == HangReset::Rtc)
             .collect::<Vec<_>>();
         assert_eq!(wide, [HUNG]);
-        for failed in [End::Exception(()), End::InvalidHart { raw: 7 }] {
-            assert_eq!(of(POWER_ON, &failed), HangReset::Rtc);
+        for code in [SOFTWARE, HUNG] {
+            assert_eq!(of(code, Before::Failed), HangReset::Rtc);
         }
-        // A restart by the program's word is no failure, and neither is a record of none.
-        for clean in [End::Restart, End::Unrecorded] {
-            assert_eq!(of(POWER_ON, &clean), HangReset::SystemThenRtc);
+        // Whatever ended the last start, the chip is clean.
+        for code in [WIDE, POWER_ON] {
+            assert_eq!(of(code, Before::Failed), HangReset::SystemThenRtc);
         }
-        // The program said that it restarts, and hung on the way.
-        assert_eq!(of(HUNG, &End::Restart), HangReset::Rtc);
     }
 
     #[test]

@@ -175,7 +175,7 @@ fn holds() -> Holds {
 }
 
 #[test]
-fn the_bootstrap_takes_over_arms_its_own_backstop_and_disarms_it_last() {
+fn the_bootstrap_takes_over_arms_its_own_backstop_and_hands_it_on_fed() {
     let (log, memories) = journal(0);
     {
         let watchdogs = take_over(
@@ -209,13 +209,19 @@ fn the_bootstrap_takes_over_arms_its_own_backstop_and_disarms_it_last() {
     let all = steps(&log);
     assert_eq!(
         all[13..],
-        [
-            Step::RtcKey(UNLOCK),
-            Step::RtcConfig([RESET_RTC, OFF], false, false),
-            Step::RtcKey(0),
-        ],
-        "the hand-off's disarm is the last store"
+        [Step::RtcKey(UNLOCK), Step::RtcFeed, Step::RtcKey(0)],
+        "the hand-off's feed is the last store, and the watchdog stays armed"
     );
+}
+
+#[test]
+fn a_reset_that_is_asked_for_is_the_wide_one_after_the_short_hold() {
+    let (log, memories) = journal(0);
+    let _resets = reset_all(RtcWatchdog::new(LpWdt::new(
+        Block::hooked(&log, memories.lp_wdt).expect("the words"),
+    )));
+    // The word halves the ticks.
+    assert_eq!(steps(&log), arm(2_000, None, [RESET_RTC, OFF], 0));
 }
 
 #[test]

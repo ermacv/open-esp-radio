@@ -561,7 +561,7 @@ fn data_header(
 ) -> Result<crate::frame::DecodedHeader<'_>, DataDecapError> {
     let header = crate::frame::DecodedHeader::decode(mpdu).ok_or(DataDecapError::Truncated)?;
     let control = header.control();
-    if !control.is_data() {
+    if !control.carries_msdu() {
         return Err(DataDecapError::NotData);
     }
     if control.more_fragments()

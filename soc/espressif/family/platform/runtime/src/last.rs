@@ -60,6 +60,45 @@ impl<E> End<E> {
     }
 }
 
+/// What the start before this one means for the reset that ends this one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Before {
+    /// It failed by its record (a panic, an exception, an invalid hart, a fault, a refused
+    /// start, the program's own fault) and had not called itself well. What fails may lie in
+    /// what the narrow reset leaves.
+    Failed,
+    /// It ended otherwise, or was well before it failed.
+    Other,
+}
+
+impl Before {
+    /// By how the last start ended and by the count of this one, `starts` in a row: it is the
+    /// first of a row where the last one was well.
+    pub const fn of<E>(end: &End<E>, starts: u32) -> Self {
+        match end {
+            End::Panic(_)
+            | End::Exception(_)
+            | End::InvalidHart { .. }
+            | End::Fault(_)
+            | End::Refused(_)
+            | End::Program(_)
+                if starts > 1 =>
+            {
+                Self::Failed
+            }
+            End::Panic(_)
+            | End::Exception(_)
+            | End::InvalidHart { .. }
+            | End::Fault(_)
+            | End::Refused(_)
+            | End::Program(_)
+            | End::Bootstrap(_)
+            | End::Restart
+            | End::Unrecorded => Self::Other,
+        }
+    }
+}
+
 /// The octets of a reason, the most a name of an end has.
 const REASON: usize = 32;
 
@@ -183,6 +222,43 @@ mod tests {
     use oer_portable_records_diagnostics::fault::Record;
 
     const ENTERED: Option<BootStage> = Some(BootStage::RuntimeEntered);
+
+    #[test]
+    fn a_start_failed_where_its_record_says_so_and_it_was_not_well() {
+        let of = |end: End<()>, starts| Before::of(&end, starts);
+        let reason = Reason::of(b"asked").unwrap();
+        let details = panic::PanicDetails {
+            file: "src/first.rs",
+            line: 17,
+            column: 4,
+            message: None,
+        };
+        let panicked = panic::tests::record(1, 7, &details);
+        let panicked = panic::previous_panic(&panicked.peek().unwrap()).unwrap();
+        for failed in [
+            End::Panic(panicked),
+            End::Fault(PreviousFault {
+                reason: panic::FaultReason::WakerCrossedHarts,
+                hart: 1,
+                observations: [0; 4],
+            }),
+            End::Exception(()),
+            End::InvalidHart { raw: 7 },
+            End::Refused(reason),
+            End::Program(reason),
+        ] {
+            assert_eq!(of(failed, 2), Before::Failed);
+            assert_eq!(of(failed, 1), Before::Other, "it was well");
+        }
+        // A program's own word is no failure, and neither is a record of none.
+        for other in [
+            End::Restart,
+            End::Unrecorded,
+            End::Bootstrap(BootStage::Psram),
+        ] {
+            assert_eq!(of(other, 5), Before::Other);
+        }
+    }
 
     /// What a start after `number` is told, whose memory holds `said` of `made`.
     fn ends(found: Option<BootStage>, number: u32, said: Said, made: u32) -> End {

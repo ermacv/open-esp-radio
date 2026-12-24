@@ -13,8 +13,8 @@
 //! timer group zero's main watchdog; the RTC watchdog stays armed as the
 //! loader left it. [`BootWatchdogs::arm`] arms it with the bootstrap's own
 //! hold, from the slow clock's measured rate ([`stage0_hold`]), and
-//! [`BootWatchdogs::hand_off`] disarms it, the boot's last write before the
-//! jump to stage two. Every boot wait runs under one deadline below it.
+//! [`BootWatchdogs::hand_off`] feeds it, the boot's last write before the
+//! jump to stage two: no step of a start runs without a watchdog. Every boot wait runs under one deadline below it.
 //! Timer group one's main watchdog is not armed by the ROM and its bus clock
 //! is gated at reset, so the bootstrap leaves it alone.
 //!
@@ -143,11 +143,35 @@ const fn ticks(rate: Hertz, timeout: Duration) -> SlowTicks {
 /// and the super watchdog `S` fed by the hardware: the RTC watchdog `R` as
 /// the loader left it after [`take_over`], armed by the bootstrap after
 /// [`arm`](Self::arm).
-#[must_use = "the RTC watchdog stays armed until the boot hands off"]
+#[must_use = "the armed RTC watchdog resets the chip unless the boot feeds it and hands it on"]
 pub struct BootWatchdogs<M, R, S> {
     main0: M,
     rtc: R,
     super_watchdog: S,
+}
+
+/// The hold of a reset that is asked for: some 26 ms at the slow clock's usual rate, which
+/// nobody measured yet, and twice that on a chip whose eFuse selects the longer delay
+/// ([`Stage0Hold`]).
+///
+/// SOURCE: the host tool `espflash` 4.5.0 `src/target/mod.rs:264-298` (`rtc_wdt_reset`: the
+/// chip reset by this watchdog, 2000 in its first hold), whose word this gives; the register evidence
+/// `HW_S31_WATCHDOG_RESETS_AT_ONCE_20261224`.
+const AT_ONCE: Stage0Hold = match Stage0Hold::of(SlowTicks::new(4_000)) {
+    Some(hold) => hold,
+    None => panic!("a hold's word carries four thousand ticks"),
+};
+
+/// Reset the RTC domain, and with it the chip, at once: the watchdog armed with its short
+/// hold. Nothing feeds it.
+pub fn reset_all<P: Placement>(rtc: RtcWatchdog<P>) -> ArmedRtcWatchdog<P> {
+    rtc.arm(
+        Stage0 {
+            hold: AT_ONCE,
+            action: WIDEST,
+        },
+        None,
+    )
 }
 
 /// Take the watchdogs over at the bootstrap's start: the super watchdog fed
@@ -200,15 +224,17 @@ impl<P: Placement, Q: Placement, R: Placement>
 impl<P: Placement, Q: Placement, R: Placement>
     BootWatchdogs<MainWatchdog<P>, ArmedRtcWatchdog<Q>, SuperWatchdog<R>>
 {
-    /// Disarm the RTC watchdog, the boot's last write before the jump to
-    /// stage two, which takes the watchdogs over from the reset's claim.
+    /// Feed the RTC watchdog, the boot's last write before the jump to stage two. It stays
+    /// armed: its hold is counted anew until stage two, which takes the watchdogs over from
+    /// the reset's claim, arms it for itself.
     pub fn hand_off(self) {
         let Self {
             main0,
-            rtc,
+            mut rtc,
             super_watchdog,
         } = self;
-        drop((main0, rtc.disarm(), super_watchdog));
+        rtc.feed();
+        drop((main0, rtc, super_watchdog));
     }
 }
 

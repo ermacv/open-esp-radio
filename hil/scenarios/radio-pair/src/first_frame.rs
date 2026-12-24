@@ -99,8 +99,8 @@ fn fixed(
     length: u16,
 ) -> Result<(), String> {
     let expected = expected(length);
-    let terminal = u8::try_from(expected.terminal.0).ok();
-    if ring.standing.last != terminal {
+    let terminal = u8::try_from(expected.terminal.0).map(service::PointsAt::Ring);
+    if Ok(ring.standing.last) != terminal {
         return Err(format!(
             "{length}: the walker's last {:?}, not {terminal:?}",
             ring.standing.last
@@ -303,7 +303,20 @@ fn more_than_one(
 }
 
 pub(crate) fn stop_receiver(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let _stopped = cx.device(RECEIVER)?.call(Stop, STEP)?;
+    let stopped = cx.device(RECEIVER)?.call(Stop, STEP)?;
+    let service::Stopped::Stopped {
+        keeper: Some(keeper),
+        ..
+    } = stopped
+    else {
+        return Ok(());
+    };
+    if let Err(anomaly) = crate::kept(&keeper) {
+        // The ring as the run left it: the words of the anomaly's moment.
+        let ring = cx.device(RECEIVER)?.call(ReceiveCounters, STEP)?;
+        crate::keep(cx, RECEIVER, "ring-at-the-stop", &ring);
+        return Err(Failure::Fail(anomaly));
+    }
     Ok(())
 }
 
@@ -386,7 +399,7 @@ mod tests {
         assert_eq!(expected(700).written, 700);
     }
 
-    fn ring_after(last: Option<u8>) -> service::RingState {
+    fn ring_after(last: service::PointsAt) -> service::RingState {
         service::RingState {
             standing: service::Standing {
                 last,
@@ -465,7 +478,7 @@ mod tests {
             pattern_written: 252,
             ..service::Counts::default()
         };
-        let ring = ring_after(Some(1));
+        let ring = ring_after(service::PointsAt::Ring(1));
         assert_eq!(fixed(&ring, &counts, &sent(0, 1), 252), Ok(()));
         let standing = service::Counts {
             indications: 4_740,
@@ -492,14 +505,20 @@ mod tests {
             "a unit of the wrong length: the terminal's LENGTH read wrong"
         );
         assert!(
-            fixed(&ring_after(Some(0)), &counts, &sent(0, 1), 252).is_err(),
+            fixed(
+                &ring_after(service::PointsAt::Ring(0)),
+                &counts,
+                &sent(0, 1),
+                252
+            )
+            .is_err(),
             "the old ring's d0"
         );
         assert!(
             fixed(&ring, &counts, &sent(1, 0), 252).is_err(),
             "a chain sent down as a single"
         );
-        let mut seated = ring_after(Some(1));
+        let mut seated = ring_after(service::PointsAt::Ring(1));
         seated.seats[1] = Seat::Done { length: 60 };
         assert!(
             fixed(&seated, &counts, &sent(0, 1), 252).is_err(),
@@ -519,7 +538,12 @@ mod tests {
             ..counts
         };
         assert_eq!(
-            fixed(&ring_after(Some(0)), &single, &sent(1, 0), 100),
+            fixed(
+                &ring_after(service::PointsAt::Ring(0)),
+                &single,
+                &sent(1, 0),
+                100
+            ),
             Ok(()),
             "a frame in d0 is a single at d0"
         );

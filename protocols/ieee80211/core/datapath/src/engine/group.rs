@@ -22,15 +22,16 @@
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::{Index, Length};
+use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, EmptyGroup, GroupNow, GroupPlace, GroupSlot, KeyWritten, LinkCommands, LiveGroup,
-    NotLaid, OpenGate, PortBase, PortRate, Protection, RetryPlan, RetryStage, Stopped, TxTypes,
+    AccessPoint, ChainKey, GroupPlace, GroupSlot, KeyStays, KeyWritten, LinkCommands, NewGroup,
+    NotLaid, OpenGate, PortBase, PortRate, Protection, RetryPlan, RetryStage, Stopped,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
-use oer_protocols_ieee80211_core_upper_mac::ccmp::{CcmpPacketNumberStep, CcmpTxPacketNumber};
+use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
-use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpPacketNumber, GroupKeyId};
+use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 use oer_protocols_ieee80211_wire::frame::{FrameProtection, set_more_data};
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
@@ -42,24 +43,22 @@ use super::{
     Starting, Told, Turn,
 };
 use crate::names;
-use crate::numbers::TxNumbers;
+use crate::numbers::{Drawn, KeyNumbers, KeySerial, TxNumbers};
 use crate::plane::{
-    AggregateRates, Air, Form, IntakeRefusal, Linked, NewLink, PeerLink, PlanRates, PpduPlan,
-    Rewritten,
+    AggregateRates, Air, Form, IntakeRefusal, Linked, NewLink, Order, PeerLink, PlanRates,
+    PpduPlan, Rewritten,
 };
 use crate::queues::QueueId;
-use crate::record::{Attempt, Frame, Holds, LinkSerial, withdraw_waiting};
+use crate::record::{Attempt, Frame, Holds, LinkSerial, PacketNumberOf, withdraw_waiting};
 
 /// The user priority of the group's one queue.
 pub(super) const GROUP_TID: WmmUserPriority = WmmUserPriority::UP0;
 
 /// A link to an access point's group, as its controller makes it.
-pub struct NewGroupLink<'id, K, L> {
+pub struct NewGroupLink<'id, K> {
     /// The access point's own address.
     pub access_point: IndividualAddress,
     pub protection: LinkProtection,
-    /// The port's link of its frames.
-    pub port: L,
     /// The numbers of its frames.
     pub sequence: SequenceCounter,
     /// The rate each goes at, once: a basic rate, which every client receives (IEEE Std
@@ -68,21 +67,23 @@ pub struct NewGroupLink<'id, K, L> {
 }
 
 /// The group's peer: its link and its key.
-pub struct GroupPeer<'id, P: TxTypes + PortBase<'id>, const GROUPS: usize> {
+pub struct GroupPeer<'id, P: PortBase<'id>, const GROUPS: usize> {
     link: GroupLink<'id, P>,
     /// The generation of the last link made.
     generation: LinkSerial,
     /// The access point's group key slots. The first holds the key its frames go under; the
     /// others have no use yet.
     keys: [GroupPlace<'id, AccessPoint, TxKey>; GROUPS],
+    /// The last installation of the key.
+    last: KeySerial,
 }
 
-enum GroupLink<'id, P: TxTypes + PortBase<'id>> {
+enum GroupLink<'id, P: PortBase<'id>> {
     Unlinked,
     Linked(LinkedOn<'id, P>),
 }
 
-impl<'id, P: TxTypes + PortBase<'id>> GroupLink<'id, P> {
+impl<'id, P: PortBase<'id>> GroupLink<'id, P> {
     /// The group's data goes from `now` on.
     const fn goes_from(&mut self, now: Instant) {
         if let Self::Linked(linked) = self {
@@ -92,8 +93,7 @@ impl<'id, P: TxTypes + PortBase<'id>> GroupLink<'id, P> {
 }
 
 /// The linked group on the port `P`.
-type LinkedOn<'id, P> =
-    Linked<<P as TxTypes>::Link<AccessPoint>, Kept<'id, <P as PortBase<'id>>::Caps>>;
+type LinkedOn<'id, P> = Linked<Kept<'id, <P as PortBase<'id>>::Caps>>;
 
 /// What is kept of the linked group beside its link.
 struct Kept<'id, K> {
@@ -115,7 +115,7 @@ enum Window {
 /// What is kept of the installed key.
 struct TxKey {
     key_id: GroupKeyId,
-    transmit: CcmpTxPacketNumber,
+    transmit: KeyNumbers,
     stay: Stay,
 }
 
@@ -152,13 +152,14 @@ impl<'id, K, const PEERS: usize> PlanRates<'id, K, PEERS> for Once<'id, K> {
     }
 }
 
-impl<'id, P: TxTypes + PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
+impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
     /// The group without a link, of the interface's key `slots`.
     pub(super) fn new(slots: [GroupSlot<'id, AccessPoint>; GROUPS]) -> Self {
         Self {
             link: GroupLink::Unlinked,
             generation: LinkSerial::BEFORE_ANY,
             keys: slots.map(GroupPlace::new),
+            last: KeySerial::BEFORE_ANY,
         }
     }
 
@@ -181,11 +182,10 @@ impl<'id, P: TxTypes + PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GRO
     }
 
     /// Link the group as `link` says.
-    pub(super) fn link(&mut self, link: NewGroupLink<'id, P::Caps, P::Link<AccessPoint>>) {
+    pub(super) fn link(&mut self, link: NewGroupLink<'id, P::Caps>) {
         let NewGroupLink {
             access_point,
             protection,
-            port,
             sequence,
             rate,
         } = link;
@@ -198,7 +198,6 @@ impl<'id, P: TxTypes + PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GRO
                 windows: [None; 8],
                 management: FrameProtection::Unprotected,
             },
-            port,
             numbers: TxNumbers::new(sequence, None),
         };
         let kept = Kept {
@@ -350,15 +349,18 @@ impl<'id, P: TxTypes + PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GRO
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
     {
-        let Some(linked) = self.linked_mut() else {
+        let GroupLink::Linked(linked) = &mut self.link else {
             return port.lay::<AccessPoint, _>(room, |_, _| Err(IntakeRefusal::NoLink));
         };
-        linked.lay::<AccessPoint, _, MSDU, _, _, _>(port, room, payload, now, |_, ethernet| {
-            match IndividualAddress::new(ethernet.destination) {
+        let place = ChainKey::Group(Index::<GROUPS>::FIRST.entry(&self.keys).at());
+        let number =
+            |_: &DataHeaderTemplate, ethernet: &EthernetHeader| match IndividualAddress::new(
+                ethernet.destination,
+            ) {
                 Some(_) => Err(IntakeRefusal::NotToAGroup),
                 None => Ok(None),
-            }
-        })
+            };
+        linked.lay::<AccessPoint, _, MSDU, _, _, _>(port, room, payload, now, (place, number))
     }
 
     /// Publish the group's oldest frame, `more` saying whether another waits: it draws its
@@ -393,25 +395,26 @@ impl<'id, P: TxTypes + PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GRO
             Window::Open { left: 2.. } => more,
             Window::Open { .. } | Window::Shut => BufferedTraffic::Clear,
         };
-        let ccmp = match linked.link.header.protection() {
+        let drawn = match linked.link.header.protection() {
             LinkProtection::Open => None,
             LinkProtection::Ccmp => {
                 let Some(key) = keys.iter_mut().find_map(GroupPlace::live_mut) else {
                     return Attempt::Waits;
                 };
-                let Ok(number) = key.transmit.allocate() else {
+                let Ok(drawn) = key.transmit.draw(key.key_id.key_id()) else {
                     // It goes under no key any more.
                     if port.withdraw(queue).is_some() {
                         report(events, || DataEvent::DataLost(DataLoss::LeftBehind));
                     }
                     return Attempt::Dropped;
                 };
-                Some(CcmpHeader::new(number, key.key_id.key_id()))
+                Some(drawn)
             }
         };
-        let rewritten = linked.rewrite_head(queue, port, events, |header, mpdu| {
-            if let Some(ccmp) = ccmp {
+        let rewritten = linked.rewrite_head(queue, port, events, |header, record, mpdu| {
+            if let Some(Drawn { ccmp, under }) = drawn {
                 header.renumber(mpdu, ccmp);
+                record.number = PacketNumberOf::Key(under);
             }
             if let Some(field) = mpdu.first_chunk_mut::<2>() {
                 set_more_data(field, more);
@@ -425,7 +428,11 @@ impl<'id, P: TxTypes + PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GRO
             rates: &mut Once(linked.kept.rate),
             draws: &mut *starting.draws,
         };
-        let did = linked.publish_head(port, air, queue, Form::Alone(more), &mut starting, events);
+        let order = Order {
+            form: Form::Alone(more),
+            key: drawn.map(|drawn| drawn.under),
+        };
+        let did = linked.publish_head(port, air, queue, order, &mut starting, events);
         if let (Attempt::Went, Window::Open { left }) = (&did, &mut linked.kept.window) {
             *left = match more {
                 BufferedTraffic::Buffered => left.saturating_sub(1),
@@ -459,16 +466,16 @@ impl<'id, P: TxTypes + PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GRO
 
     /// The place of the key, by what it is.
     pub(super) fn key_now<const PEERS: usize>(&mut self) -> GroupTxKeyPlace<'_, 'id, P, PEERS> {
-        match Index::<GROUPS>::FIRST.slot(&mut self.keys).now() {
-            GroupNow::Empty(slot) => GroupTxKeyPlace::Empty(EmptyGroupTxKey {
-                slot,
+        let place = Index::<GROUPS>::FIRST.slot(&mut self.keys);
+        match place.live().map(|key| key.stay) {
+            None => GroupTxKeyPlace::Empty(EmptyGroupTxKey {
+                place,
+                last: &mut self.last,
                 link: &mut self.link,
                 group: names::group(),
             }),
-            GroupNow::Installed(mut key) => match key.live().map(|key| key.stay) {
-                Some(Stay::Leaves) => GroupTxKeyPlace::Leaving,
-                Some(Stay::Stays) | None => GroupTxKeyPlace::Installed(InstalledGroupTxKey { key }),
-            },
+            Some(Stay::Leaves) => GroupTxKeyPlace::Leaving,
+            Some(Stay::Stays) => GroupTxKeyPlace::Installed(InstalledGroupTxKey { place }),
         }
     }
 
@@ -484,21 +491,19 @@ impl<'id, P: TxTypes + PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GRO
     where
         P: LinkCommands<'id>,
     {
-        for place in &mut self.keys {
-            if place.live().is_some_and(|key| key.stay == Stay::Leaves)
-                && let GroupNow::Installed(live) = place.now()
-            {
-                live.remove(port, |_key| {});
-                return Some(KeyWritten::Removed);
-            }
-        }
-        None
+        let stays = |key: &mut TxKey| match key.stay {
+            Stay::Stays => KeyStays::Stays,
+            Stay::Leaves => KeyStays::Leaves,
+        };
+        self.keys
+            .iter_mut()
+            .find_map(|place| place.write(port, || None, stays))
     }
 
     /// The radio stopped: every key's place rests empty.
     pub(super) fn rest(&mut self, stopped: &Stopped<'id>) {
         for place in &mut self.keys {
-            place.rest(stopped, |_key| {});
+            place.rest(stopped);
         }
     }
 
@@ -516,7 +521,7 @@ impl<'id, P: TxTypes + PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GRO
 }
 
 /// What the place of the group's key is now.
-pub enum GroupTxKeyPlace<'a, 'id, P: TxTypes + PortBase<'id>, const PEERS: usize> {
+pub enum GroupTxKeyPlace<'a, 'id, P: PortBase<'id>, const PEERS: usize> {
     /// Empty: a key may be installed.
     Empty(EmptyGroupTxKey<'a, 'id, P, PEERS>),
     Installed(InstalledGroupTxKey<'a, 'id>),
@@ -524,16 +529,16 @@ pub enum GroupTxKeyPlace<'a, 'id, P: TxTypes + PortBase<'id>, const PEERS: usize
     Leaving,
 }
 
-/// The handle of the group key's empty place: the contract's proof of an empty slot, and the
-/// group's link, whose data it lets go.
-pub struct EmptyGroupTxKey<'a, 'id, P: TxTypes + PortBase<'id>, const PEERS: usize> {
-    slot: EmptyGroup<'a, 'id, AccessPoint, TxKey>,
+/// The handle of the group key's empty place, and of the group's link, whose data it lets go.
+pub struct EmptyGroupTxKey<'a, 'id, P: PortBase<'id>, const PEERS: usize> {
+    place: &'a mut GroupPlace<'id, AccessPoint, TxKey>,
+    last: &'a mut KeySerial,
     link: &'a mut GroupLink<'id, P>,
     /// The group's name, for what is told.
     group: Peer<PEERS>,
 }
 
-impl<'id, P: TxTypes + PortBase<'id> + LinkCommands<'id>, const PEERS: usize>
+impl<'id, P: PortBase<'id> + LinkCommands<'id>, const PEERS: usize>
     EmptyGroupTxKey<'_, 'id, P, PEERS>
 {
     /// Install `key` at once: its packet numbers begin anew, `step` apart. The group's data goes
@@ -545,29 +550,41 @@ impl<'id, P: TxTypes + PortBase<'id> + LinkCommands<'id>, const PEERS: usize>
         step: CcmpPacketNumberStep,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        let Self { slot, link, group } = self;
-        let live = TxKey {
-            key_id,
-            transmit: CcmpTxPacketNumber::of_new_key(step),
-            stay: Stay::Stays,
+        let Self {
+            place,
+            last,
+            link,
+            group,
+        } = self;
+        let new = || {
+            *last = last.next();
+            let live = TxKey {
+                key_id,
+                transmit: KeyNumbers::of_new_key(*last, step),
+                stay: Stay::Stays,
+            };
+            Some(NewGroup { key_id, key, live })
         };
-        slot.install(turn.port, key_id, key, live);
+        // The place is empty for as long as this handle borrows it.
+        let written = place.write(turn.port, new, |_| KeyStays::Stays);
         link.goes_from(turn.now);
-        turn.told.key_ended(group, KeyWritten::Installed);
+        if let Some(written) = written {
+            turn.told.key_ended(group, written);
+        }
         Rest::Round
     }
 }
 
 /// The handle of the place of the group's installed key.
 pub struct InstalledGroupTxKey<'a, 'id> {
-    key: LiveGroup<'a, 'id, AccessPoint, TxKey>,
+    place: &'a mut GroupPlace<'id, AccessPoint, TxKey>,
 }
 
 impl InstalledGroupTxKey<'_, '_> {
     /// Remove the key, once the group's last frame is off the air ([`Told::key_ended`]): the
     /// round that may write it is owed. What is laid stays, and goes under the next key.
-    pub fn remove(mut self) -> Rest {
-        if let Some(key) = self.key.live() {
+    pub fn remove(self) -> Rest {
+        if let Some(key) = self.place.live_mut() {
             key.stay = Stay::Leaves;
         }
         Rest::Round

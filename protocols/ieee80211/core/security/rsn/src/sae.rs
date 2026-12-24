@@ -63,10 +63,33 @@ pub enum SaeError {
     InvalidElement,
     /// The peer sent the station's own Commit back.
     Reflection,
+    /// The scalar or the element of the peer's Commit is the station's own, and the other is
+    /// not.
+    HalfReflected,
     /// The peer's element makes the shared secret the point at infinity.
     InfiniteSecret,
     /// The peer's confirm does not verify.
     ConfirmMismatch,
+}
+
+/// What a peer's Commit has of our own.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Likeness {
+    /// Neither value: it is another's.
+    Another,
+    /// One of the two: nobody who chose both has it, so the exchange fails.
+    Half,
+    /// Both: it is our own, which came back.
+    Same,
+}
+
+/// What `peer` has of `own`, the Commit that was sent (IEEE Std 802.11-2024, 12.4.5.4).
+fn likeness(peer: &SaeCommitValues, own: &SaeCommitValues) -> Likeness {
+    match (peer.scalar == own.scalar, peer.element == own.element) {
+        (false, false) => Likeness::Another,
+        (true, true) => Likeness::Same,
+        (true, false) | (false, true) => Likeness::Half,
+    }
 }
 
 impl From<SaeBodyError> for SaeError {

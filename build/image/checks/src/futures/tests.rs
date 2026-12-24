@@ -1,6 +1,11 @@
 use super::*;
 use oer_build_image_report::copies::{Code, CopySite, Repeated};
 
+/// The futures `facts` names, under the policy's limit.
+fn read(facts: Facts) -> Futures {
+    part(facts, Vec::new(), 512).expect("the futures are read")
+}
+
 /// Entries made by hand, each with its offset and depth.
 struct Entries(Vec<Entry>);
 
@@ -102,7 +107,7 @@ fn entries() -> Vec<Entry> {
 #[test]
 fn every_future_with_its_holder_and_its_waits_members_by_size() {
     let facts = Facts::of(&entries());
-    let futures = part(facts.clone(), Vec::new()).futures;
+    let futures = read(facts.clone()).futures;
     let names: Vec<(&str, u64, Option<&str>)> = futures
         .iter()
         .map(|future| (future.name.as_str(), future.bytes, future.holder.as_deref()))
@@ -123,6 +128,7 @@ fn every_future_with_its_holder_and_its_waits_members_by_size() {
             // The readings, the word and the reference; the future it waits for is not
             // its own.
             own: 2_700,
+            unseen: 0,
             members: vec![
                 Member {
                     name: "readings".into(),
@@ -156,34 +162,36 @@ fn a_pointer_is_its_address_size_where_it_states_no_size_and_never_its_target() 
     assert_eq!(stated_bytes(Some(Tag::Pointer), None, 4), Some(4));
     assert_eq!(stated_bytes(Some(Tag::Pointer), Some(8), 4), Some(8));
     assert_eq!(stated_bytes(Some(Tag::Type), None, 4), None);
-    // A pointer that states no size has none: its target's is not taken.
+    // A pointer that states no size has none, its target's is not taken: no figure.
     let mut entries = entries();
     for entry in &mut entries {
         if entry.offset == 4 {
             entry.bytes = None;
         }
     }
-    let futures = part(Facts::of(&entries), Vec::new()).futures;
-    let members: Vec<&str> = futures
-        .iter()
-        .flat_map(|future| &future.waits)
-        .flat_map(|wait| &wait.members)
-        .map(|member| member.name.as_str())
-        .collect();
-    assert_eq!(members, ["readings", "__awaitee"]);
+    let refused = part(Facts::of(&entries), Vec::new(), 512)
+        .expect_err("a member without a size")
+        .to_string();
+    assert!(
+        refused.contains("app::outer, wait 0: the size of `observer`"),
+        "{refused}"
+    );
 }
 
-/// The entries of [`entries`] with `outer`'s awaited member of the type at `ty`, which
-/// `more` adds, of 1 300 bytes.
+/// `outer` of [`entries`], of 9 000 bytes, with its awaited member of the type at `ty`,
+/// which `more` adds.
 fn awaiting(ty: usize, more: impl FnOnce(&mut Entries)) -> Future {
     let mut e = Entries(entries());
     for entry in &mut e.0 {
         if entry.offset == 17 {
             entry.ty = Some(ty);
         }
+        if entry.offset == 11 {
+            entry.bytes = Some(9_000);
+        }
     }
     more(&mut e);
-    part(Facts::of(&e.0), Vec::new())
+    read(Facts::of(&e.0))
         .futures
         .into_iter()
         .find(|future| future.name == "app::outer")
@@ -193,7 +201,7 @@ fn awaiting(ty: usize, more: impl FnOnce(&mut Entries)) -> Future {
 #[test]
 fn a_future_nested_in_a_value_is_not_its_holder_s_own_however_deep_it_lies() {
     // An enumeration of two variants, one with `inner` (1 200) and a word beside it, the
-    // other with a word alone, behind a qualifier: of 1 300 bytes 1 200 are the future's.
+    // other with a word alone, behind a qualifier: the larger variant's own is a word.
     let raced = awaiting(69, |e| {
         e.add(60, 1, Tag::Composite, |x| {
             x.name = Some("Either".into());
@@ -212,7 +220,7 @@ fn a_future_nested_in_a_value_is_not_its_holder_s_own_however_deep_it_lies() {
         e.add(68, 2, Tag::Member, |x| x.ty = Some(1));
         e.add(69, 1, Tag::Type, |x| x.ty = Some(60));
     });
-    assert_eq!((raced.own(), raced.child), (2_800, 1_200));
+    assert_eq!((raced.own(), raced.child), (2_704, 1_200));
     // Two of it in an array, and a word.
     let several = awaiting(70, |e| {
         e.add(70, 1, Tag::Array, |x| x.ty = Some(21));
@@ -230,6 +238,158 @@ fn a_future_nested_in_a_value_is_not_its_holder_s_own_however_deep_it_lies() {
 }
 
 #[test]
+fn of_an_enumeration_the_variant_with_the_most_of_its_own_counts() {
+    // `inner` alone in one variant, the readings in the other.
+    let raced = awaiting(60, |e| {
+        e.add(60, 1, Tag::Composite, |x| {
+            x.name = Some("Either".into());
+            x.bytes = Some(2_696);
+        });
+        e.add(61, 2, Tag::VariantPart, |_| {});
+        e.add(62, 3, Tag::Variant, |_| {});
+        e.add(63, 4, Tag::Member, |x| x.ty = Some(21));
+        e.add(64, 3, Tag::Variant, |_| {});
+        e.add(65, 4, Tag::Member, |x| x.ty = Some(3));
+    });
+    assert_eq!((raced.own(), raced.child), (2_700 + 2_692, 1_200));
+}
+
+#[test]
+fn an_array_of_arrays_has_the_elements_of_every_dimension() {
+    // `[[u32; 384]; 4]`: 6 144 octets, whether the inner array states its size or not.
+    for stated in [None, Some(1_536)] {
+        let rounds = awaiting(72, |e| {
+            e.add(70, 1, Tag::Array, |x| {
+                x.ty = Some(1);
+                x.bytes = stated;
+            });
+            e.add(71, 2, Tag::Subrange, |x| x.count = Some(384));
+            e.add(72, 1, Tag::Array, |x| x.ty = Some(70));
+            e.add(73, 2, Tag::Subrange, |x| x.count = Some(4));
+        });
+        assert_eq!(rounds.own(), 2_700 + 6_144);
+        let member = rounds
+            .waits
+            .iter()
+            .flat_map(|wait| &wait.members)
+            .find(|member| member.name == "__awaitee")
+            .expect("the array");
+        assert_eq!(member.ty, "[[u32; 384]; 4]");
+    }
+}
+
+/// `app::kept`, of `bytes`: it captured `held`, a value of 300 octets at 0, and its one
+/// wait lists `listed`, each a name, the octets of its type (300, 4 or 2 000) and its place.
+fn captured(bytes: u64, listed: &[(&str, u64, u64)]) -> Facts {
+    let mut e = Entries(Vec::new());
+    let ty = |octets: u64| usize::try_from(octets).ok();
+    for octets in [300, 4, 2_000] {
+        e.add(ty(octets).unwrap_or_default(), 1, Tag::Type, |x| {
+            x.name = Some(format!("octets {octets}"));
+            x.bytes = Some(octets);
+        });
+    }
+    e.add(5_000, 1, Tag::Namespace, |x| x.name = Some("app".into()));
+    e.add(5_001, 2, Tag::Namespace, |x| x.name = Some("kept".into()));
+    e.add(5_002, 3, Tag::Composite, |x| {
+        x.name = Some("{async_fn_env#0}".into());
+        x.bytes = Some(bytes);
+    });
+    e.add(5_003, 4, Tag::VariantPart, |_| {});
+    for (at, state) in [(5_004, 5_100), (5_006, 5_200)] {
+        e.add(at, 5, Tag::Variant, |_| {});
+        e.add(at + 1, 6, Tag::Member, |x| x.ty = Some(state));
+    }
+    e.add(5_100, 4, Tag::Composite, |x| {
+        x.name = Some("Unresumed".into());
+    });
+    e.add(5_101, 5, Tag::Member, |x| {
+        x.name = Some("held".into());
+        x.ty = ty(300);
+        x.at = Some(0);
+    });
+    e.add(5_200, 4, Tag::Composite, |x| {
+        x.name = Some("Suspend0".into());
+    });
+    for (offset, &(name, octets, at)) in (5_201..).zip(listed) {
+        e.add(offset, 5, Tag::Member, |x| {
+            x.name = Some(name.into());
+            x.ty = ty(octets);
+            x.at = Some(at);
+        });
+    }
+    Facts::of(&e.0)
+}
+
+/// What the one future of `facts` has of its own, and its members that nothing tells of.
+fn own_and_unseen(facts: Facts) -> (u64, u32) {
+    let futures = read(facts).futures;
+    let wait = futures
+        .iter()
+        .flat_map(|future| &future.waits)
+        .next()
+        .expect("the wait");
+    (wait.own, wait.unseen)
+}
+
+#[test]
+fn a_captured_argument_is_counted_once_and_by_itself_beside_a_local_of_its_name() {
+    // The wait lists the argument alone.
+    assert_eq!(own_and_unseen(captured(328, &[("held", 300, 0)])), (300, 0));
+    // A small local of its name: the compiler gives the local twice, and the argument's
+    // 300 octets are read from what was captured.
+    let small = [("held", 4, 300), ("held", 4, 300)];
+    assert_eq!(own_and_unseen(captured(328, &small)), (304, 0));
+    // A large one: counted once, not twice.
+    let large = [("held", 2_000, 300), ("held", 2_000, 300)];
+    assert_eq!(own_and_unseen(captured(2_304, &large)), (2_300, 0));
+    // The argument itself given twice stands for a local that nothing tells of, and so
+    // does the second of two locals of one name.
+    let hidden = [("held", 300, 0), ("held", 300, 0)];
+    assert_eq!(own_and_unseen(captured(328, &hidden)), (300, 1));
+    let locals = [("held", 300, 0), ("word", 4, 300), ("word", 4, 300)];
+    assert_eq!(own_and_unseen(captured(328, &locals)), (304, 1));
+}
+
+#[test]
+fn what_cannot_be_read_is_refused_and_no_figure() {
+    let refused = |facts: Facts| {
+        part(facts, Vec::new(), 512)
+            .expect_err("no figure")
+            .to_string()
+    };
+    // A wait's members are more than their future.
+    let more = refused(captured(303, &[("word", 4, 300)]));
+    assert!(
+        more.contains("app::kept, wait 0: its members have 304 bytes of a future of 303"),
+        "{more}"
+    );
+    // No debug information, and futures without a wait.
+    assert!(refused(Facts::of(&[])).contains("names no wait of a future"));
+    let waitless: Vec<Entry> = entries()
+        .into_iter()
+        .filter(|entry| entry.offset >= 20)
+        .collect();
+    assert!(refused(Facts::of(&waitless)).contains("names no wait of a future"));
+}
+
+#[test]
+fn a_linked_program_s_futures_are_read_and_one_without_them_is_refused() {
+    let futures = include_bytes!("../../fixtures/type-identities/fixture.elf");
+    let mut own: Vec<u64> = read(Facts::of(&walk(futures, "/").expect("the entries")))
+        .futures
+        .iter()
+        .map(Future::own)
+        .filter(|own| *own >= 256)
+        .collect();
+    own.sort_unstable();
+    assert_eq!(own, [256, 320], "an array of each length across the wait");
+    let without = include_bytes!("../../fixtures/cached-callee/fixture.elf");
+    let entries = walk(without, "/").expect("the entries");
+    assert!(part(Facts::of(&entries), Vec::new(), 512).is_err());
+}
+
+#[test]
 fn a_future_held_inside_another_value_lies_in_that_value_s_holder() {
     let mut e = Entries(entries());
     for entry in &mut e.0 {
@@ -242,7 +402,7 @@ fn a_future_held_inside_another_value_lies_in_that_value_s_holder() {
         x.bytes = Some(1_200);
     });
     e.add(61, 2, Tag::Member, |x| x.ty = Some(21));
-    let futures = part(Facts::of(&e.0), Vec::new()).futures;
+    let futures = read(Facts::of(&e.0)).futures;
     let inner = futures
         .iter()
         .find(|future| future.name == "app::inner")
@@ -266,9 +426,9 @@ fn a_file_s_index_is_a_number() {
 
 #[test]
 fn a_future_that_holds_more_of_its_own_than_the_limit_is_refused_with_its_wait_and_members() {
-    let futures = part(Facts::of(&entries()), Vec::new());
-    assert!(held(&futures, 2_700).is_ok(), "at the limit");
-    let error = held(&futures, 2_699)
+    let under = |limit| part(Facts::of(&entries()), Vec::new(), limit).expect("the futures");
+    assert!(held(&under(2_700)).is_ok(), "at the limit");
+    let error = held(&under(2_699))
         .expect_err("one octet above")
         .to_string();
     assert!(
@@ -414,10 +574,11 @@ fn a_generic_future_is_named_by_its_function_with_its_arguments() {
         x.name = Some("{async_fn_env#0}<app::Endpoint<app::Usb, 0>>".into());
         x.bytes = Some(3400);
     });
-    let futures = part(Facts::of(&e.0), Vec::new()).futures;
+    let facts = Facts::of(&e.0);
     assert_eq!(
-        futures
-            .iter()
+        facts
+            .futures
+            .values()
             .map(|future| future.name.as_str())
             .collect::<Vec<_>>(),
         ["app::serve<app::Endpoint<app::Usb, 0>>"]

@@ -4,17 +4,19 @@
 //! The image's DWARF names every future: a structure `{async_fn_env#N}`,
 //! `{async_block_env#N}` or `{async_closure_env#N}` under its function's
 //! namespace, its size, and a variant part whose variants are its states,
-//! `SuspendK` for each wait, each a structure of the members held across that
-//! wait, what the future captured among them. A member whose type is another
-//! future's structure, or holds one in itself, says which future holds it, and
-//! what is left of the member without the futures nested in it is its holder's
-//! own ([`held`] refuses a future that holds too much of its own). The poll of a
-//! future is the subprogram whose first parameter is that future's
-//! `Pin<&mut _>`; each subprogram names the type it returns.
+//! `Unresumed` with what the future captured and `SuspendK` for each wait, each a
+//! structure of the members it holds. A member whose type is another future's
+//! structure, or holds one in itself, says which future holds it, and what is left of
+//! the member without the futures nested in it is its holder's own ([`held`] refuses a
+//! future that holds too much of its own). The poll of a future is the subprogram whose
+//! first parameter is that future's `Pin<&mut _>`; each subprogram names the type it
+//! returns.
 //!
-//! Of two members of one wait with one name the compiler's debug information
-//! gives the first twice, its type and its place with it (seen with rustc
-//! 1.97.1), so the second is counted as the first is.
+//! **A wait's structure lists the captured members too, and gives two members of one
+//! name the type and the place of the first** (seen with rustc 1.97.1): a captured
+//! argument reads as the local that bears its name. So what was captured is read from
+//! `Unresumed`, and of a wait each other place once. Of two locals of one name in one
+//! wait the second stays unseen, and is counted as such ([`Wait::unseen`]).
 //!
 //! [`walk`] reads the entries in one pass, as plain records; [`Facts::of`]
 //! builds the futures, the polls and the returns from them; [`values`]
@@ -31,21 +33,22 @@ use oer_build_image_report::futures::{
 
 use crate::Result;
 
-/// The check of `futures`: no future holds more than `limit` octets of its own
-/// across a wait. A whole future grows with every scope that nests; its own
+/// The check of `futures`: no future holds more octets of its own across a wait than the
+/// record's limit, the policy's `max_future_own_bytes`. A whole future grows with every scope that nests; its own
 /// octets name the function that keeps too much.
 ///
 /// # Errors
 ///
 /// Each such future, the most first, with the wait where it holds that much and
 /// the members listed there.
-pub fn held(futures: &Futures, limit: u32) -> Result<()> {
+pub fn held(futures: &Futures) -> Result<()> {
+    let limit = futures.own_limit;
     let mut above: Vec<(&Future, &Wait)> = futures
         .futures
         .iter()
         .filter_map(|future| {
             let most = future.waits.iter().max_by_key(|wait| wait.own)?;
-            (most.own > u64::from(limit)).then_some((future, most))
+            (most.own > limit).then_some((future, most))
         })
         .collect();
     if above.is_empty() {
@@ -118,19 +121,10 @@ pub(crate) struct Entry {
     pub ty: Option<usize>,
     /// An array subrange's count.
     pub count: Option<u64>,
+    /// A member's place in its structure.
+    pub at: Option<u64>,
     /// `file:line` of its declaration.
     pub source: Option<String>,
-}
-
-/// What a type is: its qualified name, its size where it states one, the
-/// type it stands for (a typedef, a qualifier, an array's element; never a
-/// pointer's target).
-#[derive(Clone, Debug, Default)]
-struct TypeEntry {
-    name: String,
-    bytes: Option<u64>,
-    ty: Option<usize>,
-    array: Option<u64>,
 }
 
 /// The futures, the polls and the returns of an image.
@@ -143,6 +137,8 @@ pub(crate) struct Facts {
     /// The type each function returns, by its plain name: its name and
     /// its size.
     returns: BTreeMap<String, (String, u64)>,
+    /// What of the futures could not be read, in words.
+    unread: Vec<String>,
 }
 
 /// A demangled name without the crate disambiguators v0 symbols carry
@@ -174,27 +170,28 @@ fn future_kind(name: &str) -> Option<Kind> {
     }
 }
 
-/// The futures nested in a value of some type, by value and never through a
-/// pointer.
+/// What a value of some type is made of.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-struct Nested {
-    /// Their octets together: of the variants of an enumeration the most.
-    bytes: u64,
-    /// The octets of the largest.
+struct Parts {
+    /// Its octets without the futures nested in it: of an enumeration the variant that
+    /// has the most of its own.
+    own: u64,
+    /// The octets of the largest future nested in it.
     largest: u64,
-    /// Their structures, by offset.
+    /// The structures of the futures nested in it, by offset.
     futures: Vec<usize>,
 }
 
-impl Nested {
+impl Parts {
+    /// Beside `other` in one value.
     fn beside(&mut self, other: Self) {
-        self.bytes = self.bytes.saturating_add(other.bytes);
-        self.or(Self { bytes: 0, ..other });
+        self.own = self.own.saturating_add(other.own);
+        self.or(Self { own: 0, ..other });
     }
 
     /// Where only one of the two exists at a time.
     fn or(&mut self, other: Self) {
-        self.bytes = self.bytes.max(other.bytes);
+        self.own = self.own.max(other.own);
         self.largest = self.largest.max(other.largest);
         self.futures.extend(other.futures);
     }
@@ -207,96 +204,13 @@ const NESTING: u32 = 64;
 /// The entries as a tree of types.
 struct Tree<'e> {
     entries: &'e [Entry],
-    children: &'e [Vec<usize>],
-    by_offset: &'e BTreeMap<usize, usize>,
+    children: Vec<Vec<usize>>,
+    parents: Vec<Option<usize>>,
+    by_offset: BTreeMap<usize, usize>,
 }
 
-impl Tree<'_> {
-    fn children(&self, index: usize) -> impl Iterator<Item = (usize, &Entry)> {
-        self.children
-            .get(index)
-            .into_iter()
-            .flatten()
-            .filter_map(|&child| self.entries.get(child).map(|entry| (child, entry)))
-    }
-
-    /// The futures nested in the members of the entry `index`: all its plain
-    /// members, and of each variant part the variant that holds the most.
-    fn in_members(&self, index: usize, deeper: u32) -> Nested {
-        let mut nested = Nested::default();
-        for (child, entry) in self.children(index) {
-            match entry.tag {
-                Some(Tag::Member) => {
-                    if let Some(ty) = entry.ty {
-                        nested.beside(self.nested(ty, deeper));
-                    }
-                }
-                Some(Tag::VariantPart) => {
-                    let mut most = Nested::default();
-                    for (variant, _) in self
-                        .children(child)
-                        .filter(|(_, child)| child.tag == Some(Tag::Variant))
-                    {
-                        most.or(self.in_members(variant, deeper));
-                    }
-                    nested.beside(most);
-                }
-                _ => {}
-            }
-        }
-        nested
-    }
-
-    /// The futures nested in a value of the type at `offset`.
-    fn nested(&self, offset: usize, deeper: u32) -> Nested {
-        let Some(deeper) = deeper.checked_sub(1) else {
-            return Nested::default();
-        };
-        let Some((index, entry)) = self
-            .by_offset
-            .get(&offset)
-            .and_then(|&index| self.entries.get(index).map(|entry| (index, entry)))
-        else {
-            return Nested::default();
-        };
-        match entry.tag {
-            Some(Tag::Composite) if entry.name.as_deref().and_then(future_kind).is_some() => {
-                let bytes = entry.bytes.unwrap_or_default();
-                Nested {
-                    bytes,
-                    largest: bytes,
-                    futures: vec![offset],
-                }
-            }
-            Some(Tag::Composite) => self.in_members(index, deeper),
-            Some(Tag::Type) => entry
-                .ty
-                .map(|ty| self.nested(ty, deeper))
-                .unwrap_or_default(),
-            Some(Tag::Array) => {
-                let count = self
-                    .children(index)
-                    .filter(|(_, child)| child.tag == Some(Tag::Subrange))
-                    .filter_map(|(_, child)| child.count)
-                    .fold(1_u64, u64::saturating_mul);
-                let one = entry
-                    .ty
-                    .map(|ty| self.nested(ty, deeper))
-                    .unwrap_or_default();
-                Nested {
-                    bytes: one.bytes.saturating_mul(count),
-                    ..one
-                }
-            }
-            _ => Nested::default(),
-        }
-    }
-}
-
-impl Facts {
-    /// The facts `entries` (one walk's, in its order) state.
-    pub(crate) fn of(entries: &[Entry]) -> Self {
-        // Each entry's parent, by index, and each entry's children.
+impl<'e> Tree<'e> {
+    fn of(entries: &'e [Entry]) -> Self {
         let mut parents: Vec<Option<usize>> = Vec::with_capacity(entries.len());
         let mut open: Vec<usize> = Vec::new();
         for (index, entry) in entries.iter().enumerate() {
@@ -316,124 +230,212 @@ impl Facts {
                 list.push(index);
             }
         }
-        // The qualified name of each named entry: its namespaces' and
-        // types' names above it.
-        let qualified = |index: usize| -> String {
-            let mut parts = Vec::new();
-            let mut at = Some(index);
-            while let Some(here) = at {
-                if let Some(entry) = entries.get(here)
-                    && matches!(entry.tag, Some(Tag::Namespace | Tag::Composite))
-                    && let Some(name) = &entry.name
-                {
-                    parts.push(name.as_str());
-                }
-                at = parents.get(here).copied().flatten();
-            }
-            parts.reverse();
-            parts.join("::")
-        };
-        let by_offset: BTreeMap<usize, usize> = entries
+        let by_offset = entries
             .iter()
             .enumerate()
             .map(|(index, entry)| (entry.offset, index))
             .collect();
-        let mut types: BTreeMap<usize, TypeEntry> = BTreeMap::new();
-        for (index, entry) in entries.iter().enumerate() {
+        Self {
+            entries,
+            children,
+            parents,
+            by_offset,
+        }
+    }
+
+    fn parent(&self, index: usize) -> Option<usize> {
+        self.parents.get(index).copied().flatten()
+    }
+
+    fn children(&self, index: usize) -> impl Iterator<Item = (usize, &'e Entry)> {
+        self.children
+            .get(index)
+            .into_iter()
+            .flatten()
+            .filter_map(|&child| self.entries.get(child).map(|entry| (child, entry)))
+    }
+
+    /// The entry of the type at `offset`.
+    fn entry(&self, offset: usize) -> Option<(usize, &'e Entry)> {
+        let &index = self.by_offset.get(&offset)?;
+        self.entries.get(index).map(|entry| (index, entry))
+    }
+
+    /// The qualified name of a named entry: its namespaces' and types' names above it.
+    fn qualified(&self, index: usize) -> String {
+        let mut parts = Vec::new();
+        let mut at = Some(index);
+        while let Some(here) = at {
+            if let Some(entry) = self.entries.get(here)
+                && matches!(entry.tag, Some(Tag::Namespace | Tag::Composite))
+                && let Some(name) = &entry.name
+            {
+                parts.push(name.as_str());
+            }
+            at = self.parent(here);
+        }
+        parts.reverse();
+        parts.join("::")
+    }
+
+    /// The elements of the array `index`, of all its dimensions together.
+    fn elements(&self, index: usize) -> Option<u64> {
+        let mut dimensions = self
+            .children(index)
+            .filter(|(_, child)| child.tag == Some(Tag::Subrange))
+            .map(|(_, child)| child.count)
+            .peekable();
+        dimensions.peek()?;
+        dimensions.try_fold(1_u64, |all, count| all.checked_mul(count?))
+    }
+
+    /// The octets of a value of the type at `offset`: what the type states, a typedef's
+    /// or a qualifier's target's, an array's elements'.
+    fn size(&self, offset: usize, deeper: u32) -> Option<u64> {
+        let deeper = deeper.checked_sub(1)?;
+        let (index, entry) = self.entry(offset)?;
+        match (entry.tag, entry.bytes) {
+            (Some(Tag::Composite | Tag::Type | Tag::Pointer | Tag::Array), Some(bytes)) => {
+                Some(bytes)
+            }
+            (Some(Tag::Composite | Tag::Type), None) => self.size(entry.ty?, deeper),
+            (Some(Tag::Array), None) => self
+                .size(entry.ty?, deeper)?
+                .checked_mul(self.elements(index)?),
+            _ => None,
+        }
+    }
+
+    /// The name of the type at `offset`.
+    fn name(&self, offset: usize, deeper: u32) -> String {
+        let (Some(deeper), Some((index, entry))) = (deeper.checked_sub(1), self.entry(offset))
+        else {
+            return String::new();
+        };
+        match entry.tag {
+            Some(Tag::Composite) => self.qualified(index),
+            Some(Tag::Array) => format!(
+                "[{}; {}]",
+                entry
+                    .ty
+                    .map(|element| self.name(element, deeper))
+                    .unwrap_or_default(),
+                self.elements(index)
+                    .map_or_else(|| "?".to_owned(), |count| count.to_string())
+            ),
+            _ => entry.name.clone().unwrap_or_default(),
+        }
+    }
+
+    /// What the members of the entry `index` are made of: all its plain members, and of
+    /// each variant part one variant.
+    fn members(&self, index: usize, deeper: u32) -> Parts {
+        let mut parts = Parts::default();
+        for (child, entry) in self.children(index) {
             match entry.tag {
-                Some(Tag::Pointer) => {
-                    types.insert(
-                        entry.offset,
-                        TypeEntry {
-                            name: entry.name.clone().unwrap_or_default(),
-                            bytes: entry.bytes,
-                            ty: None,
-                            array: None,
-                        },
-                    );
+                Some(Tag::Member) => {
+                    if let Some(ty) = entry.ty {
+                        parts.beside(self.parts(ty, deeper));
+                    }
                 }
-                Some(Tag::Composite | Tag::Type) => {
-                    types.insert(
-                        entry.offset,
-                        TypeEntry {
-                            name: match entry.tag {
-                                Some(Tag::Composite) => qualified(index),
-                                _ => entry.name.clone().unwrap_or_default(),
-                            },
-                            bytes: entry.bytes,
-                            ty: entry.ty,
-                            array: None,
-                        },
-                    );
-                }
-                Some(Tag::Array) => {
-                    let count = children
-                        .get(index)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|&child| entries.get(child))
-                        .filter(|child| child.tag == Some(Tag::Subrange))
-                        .filter_map(|child| child.count)
-                        .try_fold(1_u64, u64::checked_mul);
-                    types.insert(
-                        entry.offset,
-                        TypeEntry {
-                            name: entry.name.clone().unwrap_or_default(),
-                            bytes: entry.bytes,
-                            ty: entry.ty,
-                            array: count,
-                        },
-                    );
+                Some(Tag::VariantPart) => {
+                    let mut one = Parts::default();
+                    for (variant, _) in self
+                        .children(child)
+                        .filter(|(_, child)| child.tag == Some(Tag::Variant))
+                    {
+                        one.or(self.members(variant, deeper));
+                    }
+                    parts.beside(one);
                 }
                 _ => {}
             }
         }
-        let size = |offset: usize| -> Option<u64> {
-            let mut at = offset;
-            // A chain of typedefs and qualifiers is short; a cycle is no
-            // type.
-            for _ in 0..16 {
-                let found = types.get(&at)?;
-                if let Some(bytes) = found.bytes {
-                    return Some(bytes);
-                }
-                let element = found.ty?;
-                if let Some(count) = found.array {
-                    let mut element_at = element;
-                    for _ in 0..16 {
-                        let inner = types.get(&element_at)?;
-                        if let Some(bytes) = inner.bytes {
-                            return bytes.checked_mul(count);
-                        }
-                        element_at = inner.ty?;
-                    }
-                    return None;
-                }
-                at = element;
+        parts
+    }
+
+    /// What a value of the type at `offset` is made of. Without a future in it, all of it
+    /// is its own, the padding too.
+    fn parts(&self, offset: usize, deeper: u32) -> Parts {
+        let whole = || Parts {
+            own: self.size(offset, NESTING).unwrap_or_default(),
+            ..Parts::default()
+        };
+        let (Some(deeper), Some((index, entry))) = (deeper.checked_sub(1), self.entry(offset))
+        else {
+            return whole();
+        };
+        let inside = match entry.tag {
+            Some(Tag::Composite) if entry.name.as_deref().and_then(future_kind).is_some() => {
+                return Parts {
+                    own: 0,
+                    largest: entry.bytes.unwrap_or_default(),
+                    futures: vec![offset],
+                };
             }
-            None
+            Some(Tag::Composite) => self.members(index, deeper),
+            Some(Tag::Type) => match entry.ty {
+                Some(ty) => self.parts(ty, deeper),
+                None => Parts::default(),
+            },
+            Some(Tag::Array) => {
+                let one = entry
+                    .ty
+                    .map(|ty| self.parts(ty, deeper))
+                    .unwrap_or_default();
+                Parts {
+                    own: one
+                        .own
+                        .saturating_mul(self.elements(index).unwrap_or_default()),
+                    ..one
+                }
+            }
+            _ => Parts::default(),
         };
-        let type_name = |offset: usize| -> String {
-            types
-                .get(&offset)
-                .map(|found| found.name.clone())
-                .unwrap_or_default()
-        };
-        let child_entries = |index: usize| {
-            children
-                .get(index)
-                .into_iter()
-                .flatten()
-                .filter_map(|&child| entries.get(child).map(|entry| (child, entry)))
-        };
-        let tree = Tree {
-            entries,
-            children: &children,
-            by_offset: &by_offset,
-        };
+        if inside.futures.is_empty() {
+            whole()
+        } else {
+            inside
+        }
+    }
+
+    /// The members of the state `index`, each with its name, its type and its place.
+    fn held(&self, index: usize) -> Vec<Held> {
+        self.children(index)
+            .filter(|(_, member)| member.tag == Some(Tag::Member))
+            .filter_map(|(_, member)| {
+                Some(Held {
+                    name: member.name.clone().unwrap_or_default(),
+                    ty: member.ty?,
+                    at: member.at,
+                })
+            })
+            .collect()
+    }
+}
+
+/// A member of a future's state.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Held {
+    name: String,
+    ty: usize,
+    at: Option<u64>,
+}
+
+impl Held {
+    /// Whether the two are one value: at one place and of one type.
+    fn is(&self, other: &Self) -> bool {
+        self.at.is_some() && (self.at, self.ty) == (other.at, other.ty)
+    }
+}
+
+impl Facts {
+    /// The facts `entries` (one walk's, in its order) state.
+    pub(crate) fn of(entries: &[Entry]) -> Self {
+        let tree = Tree::of(entries);
         let mut facts = Self::default();
         // The structure of each future a wait of another holds, with that other's.
-        let mut held: Vec<(usize, String)> = Vec::new();
+        let mut nested: Vec<(usize, String)> = Vec::new();
         // Each future's structure, by offset, and its qualified name.
         let mut structures: BTreeMap<usize, String> = BTreeMap::new();
         for (index, entry) in entries.iter().enumerate() {
@@ -445,80 +447,16 @@ impl Facts {
             else {
                 continue;
             };
-            let structure = qualified(index);
+            let structure = tree.qualified(index);
             structures.insert(entry.offset, structure.clone());
             if facts.futures.contains_key(&structure) {
                 continue;
             }
-            let mut waits = Vec::new();
-            let mut child = 0_u64;
-            for (part, _) in
-                child_entries(index).filter(|(_, child)| child.tag == Some(Tag::VariantPart))
-            {
-                for (variant, _) in
-                    child_entries(part).filter(|(_, child)| child.tag == Some(Tag::Variant))
-                {
-                    for (_, state) in
-                        child_entries(variant).filter(|(_, child)| child.tag == Some(Tag::Member))
-                    {
-                        let Some(state_type) = state.ty.and_then(|ty| by_offset.get(&ty)) else {
-                            continue;
-                        };
-                        let Some(number) = entries
-                            .get(*state_type)
-                            .and_then(|state| state.name.as_deref())
-                            .and_then(|name| name.strip_prefix("Suspend"))
-                            .and_then(|number| number.parse::<u32>().ok())
-                        else {
-                            continue;
-                        };
-                        let mut own = 0_u64;
-                        for (ty, bytes) in child_entries(*state_type)
-                            .filter(|(_, member)| member.tag == Some(Tag::Member))
-                            .filter_map(|(_, member)| Some((member.ty?, size(member.ty?)?)))
-                        {
-                            let nested = tree.nested(ty, NESTING);
-                            own = own.saturating_add(bytes.saturating_sub(nested.bytes));
-                            child = child.max(nested.largest);
-                            held.extend(
-                                nested
-                                    .futures
-                                    .into_iter()
-                                    .map(|future| (future, structure.clone())),
-                            );
-                        }
-                        let mut members: Vec<Member> = child_entries(*state_type)
-                            .filter(|(_, member)| member.tag == Some(Tag::Member))
-                            .filter_map(|(_, member)| {
-                                let ty = member.ty?;
-                                Some(Member {
-                                    name: member.name.clone().unwrap_or_default(),
-                                    ty: type_name(ty),
-                                    bytes: size(ty)?,
-                                })
-                            })
-                            .filter(|member| member.bytes >= MEMBER_BYTES)
-                            .collect();
-                        members.sort_by(|a, b| {
-                            b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name))
-                        });
-                        waits.push(Wait {
-                            number,
-                            source: state.source.clone(),
-                            own,
-                            members,
-                        });
-                    }
-                }
-            }
-            waits.sort_by_key(|wait| wait.number);
             // The function or block it is the state of: the path above
             // the structure, with the structure's generic arguments.
-            let above = parents
-                .get(index)
-                .copied()
-                .flatten()
-                .map(&qualified)
+            let above = tree
+                .parent(index)
+                .map(|above| tree.qualified(above))
                 .unwrap_or_default();
             let generics = entry
                 .name
@@ -526,6 +464,100 @@ impl Facts {
                 .and_then(|name| name.find('<').map(|at| name.get(at..).unwrap_or_default()))
                 .unwrap_or_default();
             let name = format!("{above}{generics}");
+            // Its states, each by its name: the variant's member and the state's entry.
+            let states: Vec<(&Entry, usize, &str)> = tree
+                .children(index)
+                .filter(|(_, part)| part.tag == Some(Tag::VariantPart))
+                .flat_map(|(part, _)| tree.children(part))
+                .filter(|(_, variant)| variant.tag == Some(Tag::Variant))
+                .flat_map(|(variant, _)| tree.children(variant))
+                .filter(|(_, state)| state.tag == Some(Tag::Member))
+                .filter_map(|(_, state)| {
+                    let (at, of) = tree.entry(state.ty?)?;
+                    Some((state, at, of.name.as_deref()?))
+                })
+                .collect();
+            let captured = states
+                .iter()
+                .find(|(_, _, state)| *state == "Unresumed")
+                .map(|&(_, at, _)| tree.held(at))
+                .unwrap_or_default();
+            let mut waits = Vec::new();
+            let mut child = 0_u64;
+            for &(state, at, state_name) in &states {
+                let Some(number) = state_name
+                    .strip_prefix("Suspend")
+                    .and_then(|number| number.parse::<u32>().ok())
+                else {
+                    continue;
+                };
+                let listed = tree.held(at);
+                let mut held = captured.clone();
+                let mut unseen = 0_u32;
+                for (index, member) in listed.iter().enumerate() {
+                    let earlier = listed.get(..index).unwrap_or_default();
+                    if earlier.iter().any(|earlier| earlier.name == member.name) {
+                        // The first of its name again: the captured one, once, which is
+                        // counted already, or a local that nothing tells of.
+                        let again = earlier
+                            .iter()
+                            .filter(|earlier| earlier.name == member.name)
+                            .count();
+                        let stands_for_captured = again == 1
+                            && captured.iter().any(|captured| captured.name == member.name)
+                            && !captured.iter().any(|captured| captured.is(member));
+                        if !stands_for_captured {
+                            unseen = unseen.saturating_add(1);
+                        }
+                    } else if !held.iter().any(|held| held.is(member)) {
+                        held.push(member.clone());
+                    }
+                }
+                let mut own = 0_u64;
+                let mut all = 0_u64;
+                let mut members = Vec::new();
+                for member in held {
+                    let Some(bytes) = tree.size(member.ty, NESTING) else {
+                        facts.unread.push(format!(
+                            "{name}, wait {number}: the size of `{}`",
+                            member.name
+                        ));
+                        continue;
+                    };
+                    let parts = tree.parts(member.ty, NESTING);
+                    own = own.saturating_add(parts.own);
+                    all = all.saturating_add(bytes);
+                    child = child.max(parts.largest);
+                    nested.extend(
+                        parts
+                            .futures
+                            .into_iter()
+                            .map(|future| (future, structure.clone())),
+                    );
+                    if bytes >= MEMBER_BYTES {
+                        members.push(Member {
+                            name: member.name,
+                            ty: tree.name(member.ty, NESTING),
+                            bytes,
+                        });
+                    }
+                }
+                members.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
+                let bytes = entry.bytes.unwrap_or_default();
+                if all > bytes {
+                    facts.unread.push(format!(
+                        "{name}, wait {number}: its members have {all} bytes of a future of {bytes}"
+                    ));
+                }
+                waits.push(Wait {
+                    number,
+                    source: state.source.clone(),
+                    own,
+                    unseen,
+                    members,
+                });
+            }
+            waits.sort_by_key(|wait| wait.number);
             facts.futures.insert(
                 structure,
                 Future {
@@ -540,7 +572,7 @@ impl Facts {
         }
         // A future held in another's state: its first holder by the walk.
         let mut holders: BTreeMap<String, String> = BTreeMap::new();
-        for (future, holder) in held {
+        for (future, holder) in nested {
             if let Some(future) = structures.get(&future).filter(|future| **future != holder) {
                 holders.entry(future.clone()).or_insert(holder);
             }
@@ -560,17 +592,18 @@ impl Facts {
                 continue;
             };
             if let Some(ty) = entry.ty
-                && let Some(bytes) = size(ty)
+                && let Some(bytes) = tree.size(ty, NESTING)
             {
                 facts
                     .returns
                     .entry(linkage.clone())
-                    .or_insert_with(|| (type_name(ty), bytes));
+                    .or_insert_with(|| (tree.name(ty, NESTING), bytes));
             }
-            let first = child_entries(index)
+            let first = tree
+                .children(index)
                 .find(|(_, child)| child.tag == Some(Tag::Parameter))
                 .and_then(|(_, parameter)| parameter.ty)
-                .map(&type_name);
+                .map(|ty| tree.name(ty, NESTING));
             if let Some(first) = first
                 && let Some(structure) = first
                     .strip_prefix("core::pin::Pin<&mut ")
@@ -684,11 +717,31 @@ pub(crate) fn values(facts: &Facts, copies: &Copies, chain: &impl Chain, root: &
     values
 }
 
-/// The record's part: `facts`' futures, largest first, and the values.
-pub(crate) fn part(facts: Facts, values: Vec<Value>) -> Futures {
+/// The record's part: `facts`' futures, largest first, and the values; `own_limit` is the
+/// policy's.
+///
+/// # Errors
+///
+/// What could not be read, which is no figure: debug information that names no future's
+/// wait, a member without a size, a wait whose members are more than their future.
+pub(crate) fn part(facts: Facts, values: Vec<Value>, own_limit: u32) -> Result<Futures> {
+    if !facts.unread.is_empty() {
+        return Err(format!(
+            "the futures' debug information is not read:\n  {}",
+            facts.unread.join("\n  ")
+        )
+        .into());
+    }
+    if facts.futures.values().all(|future| future.waits.is_empty()) {
+        return Err("the image's debug information names no wait of a future".into());
+    }
     let mut futures: Vec<Future> = facts.futures.into_values().collect();
     futures.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
-    Futures { futures, values }
+    Ok(Futures {
+        own_limit: u64::from(own_limit),
+        futures,
+        values,
+    })
 }
 
 /// The record's part of `image`'s futures, the copies of `copies` read
@@ -697,12 +750,13 @@ pub(crate) fn of(
     image: &crate::stack::Image,
     copies: &Copies,
     root: &std::path::Path,
+    own_limit: u32,
 ) -> Result<Futures> {
     let root = format!("{}/", root.display());
     let facts = Facts::of(&walk(&image.elf, &root)?);
     let symbolizer = oer_analysis_elf::dwarf::Symbolizer::shared(image.elf.clone())?;
     let values = values(&facts, copies, &symbolizer, &root);
-    Ok(part(facts, values))
+    part(facts, values, own_limit)
 }
 
 /// A string attribute's value.
@@ -876,6 +930,9 @@ pub(crate) fn walk(elf: &[u8], root: &str) -> Result<Vec<Entry>> {
                     .then(|| attribute(gimli::DW_AT_count).and_then(number))
                     .flatten(),
                 source,
+                at: (tag == Some(Tag::Member))
+                    .then(|| attribute(gimli::DW_AT_data_member_location).and_then(number))
+                    .flatten(),
             });
         }
     }

@@ -30,6 +30,8 @@ program of an image before may still write the retained memory. It then makes th
 initial bounded timer latch check, creates the common boot deadline and lets that
 core's last writes pass (`BootProfile::LP_CORE_SLEEP`), and only then reads the
 retained words and installs the console.
+Before that it looks whether the program that ended asked for the widest reset
+(`stage_word::asked`), and makes it at once (`BootProfile::reset_all`).
 It then selects LP-fast, contains secondary harts and initializes APM/TRNG,
 takes over watchdogs with RTC still armed, applies brownout policy, takes
 the L1 caches (`BootProfile::take_caches`: the chip's driver holds the caches'
@@ -56,7 +58,7 @@ as used (`runtime_harts`, the stage-two header's used-hart word; staging
 refuses a word without the boot hart or with a hart outside the layout)
 with the ROM's suspension and resumption of that hart's instruction cache,
 which leave the data cache and its PSRAM lines as they are,
-and disables RTC immediately before the jump. Staging precedes flash tuning.
+and feeds the RTC watchdog, which stays armed, immediately before the jump. Staging precedes flash tuning.
 All waits keep their existing bounds under the same boot budget.
 
 The flash is the chip's driver (on the S31, `drivers/flash` on the flash's
@@ -89,7 +91,20 @@ on timer group zero's frequency counter, `ip/espressif/timg`, and its target wor
 `BootProfile::slow_clock`; the runner prints the rate, hands it on to the
 runtime beside the start's number (`stage_word::slow_clock`) and arms the RTC watchdog's
 hold from it. The driver's failure is the boot's
-(`BootFailure::Wait` or `BootFailure::SlowClock`).
+(`BootFailure::Wait` or `BootFailure::SlowClock`). Its last write before the jump feeds that watchdog and leaves it armed
+(`BootProfile::hand_off_watchdogs`), so no step of a start runs without one: the runtime
+has the whole hold, nine seconds on the S31, until it arms its own.
+
+Where each hart stood when it was reset the mask ROM may keep (`BootProfile::stood`): the
+runner prints it (`OER_BOOT stood`) and hands it on with the start's number. The place is a
+fact of the ROM (`[rom] stood`), and a chip whose ROM keeps none has neither its region in the
+bootstrap's link nor the line. It names the image's harts alone.
+
+**Every line is one record** (`line`): put together in a place of its own and handed to the
+early writer at once, which waits for a reader once a record. Nobody may be reading, on a
+charger or with no program at the port, and then each line waits its whole time. So the lines
+of a start are a closed list (`Line::ALL`), and the chip's profile checks where it compiles
+that all of them, each at the longest wait, and the bring-up itself fit the boot's budget.
 
 The S31 brownout is the chip's driver (`drivers/brownout` on the detector's
 IP block, `esp32s31/ip/lp-ana`), called by the binding's `BootProfile::brownout` with

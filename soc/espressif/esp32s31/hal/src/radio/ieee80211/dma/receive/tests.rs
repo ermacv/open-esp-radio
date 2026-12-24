@@ -19,11 +19,14 @@ use oer_portable_memory_dma::{
 use oer_portable_memory_placement::{Occupied, zeroed::ZeroedStatic};
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_time_model::VirtualCounter;
+use oer_portable_values_bounded::Index;
 
-use oer_soc_espressif_family_radio_ieee80211_receive_list::{Anomaly, Offered, SingleUnit, Walk};
+use oer_soc_espressif_family_radio_ieee80211_receive_list::{
+    Anomaly, Cursor, LastLost, Offered, Pointer, SingleUnit, Stray, Walk,
+};
 
 use super::{
-    Atoms, Frame, LastBytes, Reload, RxDescriptors, RxRing, RxRingParts, RxTable, Walker,
+    Atoms, Chain, LastBytes, Reload, RxDescriptors, RxRing, RxRingParts, RxTable, Walker,
     WalkerEnabled, WalkerStart,
 };
 
@@ -52,10 +55,10 @@ where
 /// The place a chain is joined into.
 const PLACE: usize = 4 * SIZE;
 
-/// The longest unit the bench's ring is sized for: every descriptor but
-/// the tail above the 64-octet floor. The bench's chains may be longer: the
+/// The longest unit the bench's ring is sized for: every descriptor but the
+/// tail. The bench's chains may be longer: the
 /// relation sizes a ring, it bounds no frame.
-const LONGEST: usize = (RING - 2) * (SIZE - 64);
+const LONGEST: usize = (RING - 2) * SIZE;
 
 /// A single unit's buffer out for `spare`, inside its limits.
 fn lend<B, K>(
@@ -655,11 +658,12 @@ brand!(chain);
 /// its first byte; the reader yields exactly the frame, in order, and the
 /// buffers are re-armed only after the copy.
 #[test]
-fn a_chain_is_copied_from_its_continuations_first_bytes_and_re_armed_after() {
+fn a_chain_is_copied_from_its_unit_s_first_octet_and_re_armed_after() {
     let mut bench = bench::<chain::Rx>();
-    bench.write_buffer(0, &[0x11; SIZE]);
-    let first: Vec<u8> = (0..SIZE - 64).map(|k| k as u8).collect();
-    bench.write_buffer(0, &[[0x11; 64].as_slice(), &first].concat());
+    let header: Vec<u8> = (0..64).map(|k| (150 + k) as u8).collect();
+    let frame: Vec<u8> = (0..SIZE - 64).map(|k| k as u8).collect();
+    let first = [header, frame].concat();
+    bench.write_buffer(0, &first);
     let second: Vec<u8> = (0..SIZE).map(|k| (100 + k) as u8).collect();
     bench.write_buffer(1, &second);
     let third: Vec<u8> = (0..40).map(|k| (200 + k) as u8).collect();
@@ -702,8 +706,8 @@ fn a_chain_is_copied_from_its_continuations_first_bytes_and_re_armed_after() {
     .ok()
     .unwrap()
     .unwrap();
-    assert_eq!(copied, expected, "the frame's bytes, in order");
-    assert_eq!(copied.len(), (SIZE - 64) + SIZE + 40);
+    assert_eq!(copied, expected, "the header's bytes, then the frame's");
+    assert_eq!(copied.len(), SIZE + SIZE + 40);
     for index in 0..3 {
         let descriptor = bench.ring.descriptor(index);
         assert_eq!(descriptor.word0(), bench.arm_word());
@@ -729,54 +733,47 @@ fn a_chain_is_copied_from_its_continuations_first_bytes_and_re_armed_after() {
 }
 
 brand!(frames);
-/// A frame of one, of two and of three buffers, its last ending below the
-/// floor, past it or at the buffer's end, into places of every length up to
-/// one past its own: the first octets of it, as many as fit, and the count;
-/// the place's rest untouched.
+/// A chain of two and of three buffers, its last ending below the floor, past
+/// it or at the buffer's end, into places of every length up to one past its
+/// own: the first octets of the unit, its header's before the frame's, as many
+/// as fit, and the count; the place's rest untouched.
 #[test]
-fn a_frame_is_copied_as_far_as_the_place_reaches_and_counted() {
+fn a_chain_is_copied_as_far_as_the_place_reaches_and_counted() {
     let bench = bench::<frames::Rx>();
     let floor = frames::Rx::FLOOR;
-    // No two octets of the frame's reach are at the same value 251 apart.
+    // No two octets of the chain's reach are at the same value 251 apart.
     let written = |buffer: usize| (0..SIZE).map(move |at| ((buffer * SIZE + at) % 251) as u8);
     for buffer in 0..3 {
         bench.write_buffer(buffer, &written(buffer).collect::<Vec<_>>());
     }
     let span = |len| Span::new(floor, len).unwrap();
-    let single = (1, span(40), None, 40);
     let chains = [2, 3].into_iter().flat_map(|count| {
-        let before = (SIZE - floor) + (count - 2) * SIZE;
+        let before = (count - 1) * SIZE;
         [
             (count, LastBytes::Floor(24, span(0)), before + 24),
             (count, LastBytes::Floor(floor, span(0)), before + floor),
             (count, LastBytes::Beyond(span(10)), before + floor + 10),
             (count, LastBytes::Beyond(Span::FULL), before + SIZE),
         ]
-        .map(|(count, last, length)| (count, Span::FULL, Some(last), length))
     });
-    for (count, first, last, length) in core::iter::once(single).chain(chains) {
+    for (count, last, length) in chains {
         // The run over the ring's end: its second part holds one buffer.
         let (run, rest) = bench.ring.slots[..count].split_at(count - 1);
-        let frame = Frame {
+        let chain = Chain {
             arena: &bench.ring.arena,
             lents: [run, rest],
-            first,
             last,
             count,
         };
-        assert_eq!(frame.len(), length);
-        let expected: Vec<u8> = (0..count)
-            .flat_map(written)
-            .skip(floor)
-            .take(length)
-            .collect();
+        assert_eq!((count - 1) * SIZE + last.len(), length);
+        let expected: Vec<u8> = (0..count).flat_map(written).take(length).collect();
         // Miri follows every octet, at some thousand times the cost: it takes
         // a few of the shorter rooms, and both sides of the frame's end.
         let every = if cfg!(miri) { 61 } else { 1 };
         for room in (0..length).step_by(every).chain([length, length + 1]) {
             let fits = room.min(length);
             let mut out = vec![0xff; room];
-            assert_eq!(frame.copy_to(&mut out), fits, "{count} buffers, {room}");
+            assert_eq!(chain.copy_to(&mut out), fits, "{count} buffers, {room}");
             assert_eq!(out[..fits], expected[..fits], "{count} buffers, {room}");
             assert!(out[fits..].iter().all(|octet| *octet == 0xff));
         }
@@ -846,7 +843,7 @@ fn a_chain_s_continuation_length_field_is_not_read() {
         _ => None,
     });
     assert!(
-        matches!(served, Ok(Some(len)) if len == SIZE - continuation::Rx::FLOOR + 40),
+        matches!(served, Ok(Some(len)) if len == SIZE + 40),
         "the continuation's bytes are SIZE whatever its field holds"
     );
     assert_eq!(bench.ring.walker.rings, 1);
@@ -938,19 +935,19 @@ fn a_stopped_ring_s_release_gives_every_buffer_back_and_publishes_again() {
 brand!(standing);
 #[test]
 fn the_standing_names_the_cursor_and_the_tail_as_read() {
-    use super::NextAt;
     let mut bench = bench::<standing::Rx>();
     bench.cursor(Some(2), None);
     bench.cursor(Some(2), None);
     let seen = bench.ring.standing();
-    assert_eq!(seen.last, Some(2));
-    assert_eq!(seen.next, NextAt::Zero);
+    let at = |index| Pointer::At(Index::<RING>::new(index).unwrap());
+    let cursor = |last, next| Cursor { last, next };
+    assert_eq!(seen.cursor, cursor(at(2), Pointer::Zero));
     assert_eq!(seen.tail, RING - 2);
     assert!(!seen.tail_done && seen.unchanged);
     bench.cursor(Some(2), Some(RING - 1));
     bench.cursor(Some(3), Some(RING - 1));
     let moving = bench.ring.standing();
-    assert_eq!(moving.next, NextAt::Ring(RING - 1));
+    assert_eq!(moving.cursor, cursor(at(2), at(RING - 1)));
     assert!(!moving.unchanged, "the cursor moved between the reads");
 }
 
@@ -959,17 +956,54 @@ brand!(standing_completed);
 fn the_standing_names_a_completed_tail_with_next_zero() {
     // The second recorded state of a stall: the walker wrote the tail and
     // stopped there, NEXT zero.
-    use super::NextAt;
     let mut bench = bench::<standing_completed::Rx>();
     bench.complete(RING - 2, 40, true);
     bench.cursor(Some(RING - 2), None);
     bench.cursor(Some(RING - 2), None);
     let seen = bench.ring.standing();
-    assert_eq!(seen.last, Some(RING - 2));
-    assert_eq!(seen.next, NextAt::Zero);
+    let stands = Cursor {
+        last: Pointer::At(Index::new(RING - 2).unwrap()),
+        next: Pointer::Zero,
+    };
+    assert_eq!(seen.cursor, stands);
     assert_eq!(seen.tail, RING - 2);
     assert!(seen.tail_done, "the tail's word reads RX_DONE");
     assert!(seen.unchanged);
+}
+
+brand!(foreign_last);
+/// A cursor word past the ring's end and one between two of its descriptors,
+/// each told apart from the zero of a walker that has completed nothing, with
+/// the word as it was read.
+#[test]
+fn a_cursor_word_that_names_no_descriptor_is_the_ring_s_anomaly() {
+    let clock = VirtualCounter::new(0, 0);
+    let mut bench = bench::<foreign_last::Rx>();
+    bench.cursor(None, Some(0));
+    assert_eq!(
+        serve(&mut bench.ring, &clock, |view| view.next_unit().is_none()),
+        Ok(true)
+    );
+    let past = bench.descriptor_address(RING);
+    let between = bench.descriptor_address(1) + 4;
+    let next = bench.descriptor_address(1);
+    for foreign in [past, between] {
+        let stray = Stray::new(foreign);
+        for (cursor, anomaly) in [
+            (
+                (foreign, next),
+                RingAnomaly::Last(LastLost::Elsewhere(stray)),
+            ),
+            ((0, foreign), RingAnomaly::Next(stray)),
+        ] {
+            let order = bench.ring.list;
+            bench.ring.walker.cursors.push_back(cursor);
+            let served = serve(&mut bench.ring, &clock, |view| view.next_unit().is_none());
+            assert_eq!(served, Err((anomaly, true)));
+            // The order as it was: each run begins at the same publication.
+            bench.ring.list = order;
+        }
+    }
 }
 
 brand!(continuation_words);

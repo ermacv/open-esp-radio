@@ -69,6 +69,7 @@ fn wpa2_rsn() -> SelectedRsn {
             0x0400_u16.to_le_bytes(),
         ),
         None,
+        oer_protocols_ieee80211_wire::station::GroupManagementSuite::Omitted,
     )
 }
 

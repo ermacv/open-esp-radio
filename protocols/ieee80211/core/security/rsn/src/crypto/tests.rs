@@ -39,7 +39,7 @@ fn association_security_binding_commits_to_every_byte_and_the_pmk() {
 
 /// What a station adds to its Message 2 and we do not understand is passed over (IEEE Std
 /// 802.11-2020, 12.7.2); its RSN element and RSNXE are the association's, once each and in
-/// their order.
+/// any order (IEEE Std 802.11-2024, 12.7.6.1).
 #[test]
 fn association_security_binding_passes_over_other_key_data() {
     const RSN: [u8; 4] = [0x30, 2, 1, 0];
@@ -54,7 +54,8 @@ fn association_security_binding_passes_over_other_key_data() {
     assert!(matches(&[&OTHER, &RSN, &RSNXE, &KDE]));
     assert!(!matches(&[&RSN, &KDE]), "without its RSNXE");
     assert!(!matches(&[&RSN, &RSNXE, &KDE, &RSNXE]), "one element twice");
-    assert!(!matches(&[&RSNXE, &KDE, &RSN]), "the other order");
+    assert!(matches(&[&RSNXE, &KDE, &RSN]), "the other order");
+    assert!(!matches(&[&RSN, &RSN, &RSNXE]), "one element twice");
     assert!(
         !matches(&[&RSN, &RSNXE, &[0xdd, 9, 0]]),
         "a length past the end"

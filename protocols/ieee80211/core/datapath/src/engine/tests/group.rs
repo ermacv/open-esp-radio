@@ -36,9 +36,6 @@ pub(super) fn link<'id>(
     let link = NewGroupLink {
         access_point: access_point_address(),
         protection,
-        port: ModelLink {
-            key: matches!(protection, LinkProtection::Ccmp).then_some(0),
-        },
         sequence: SequenceCounter::new(SequenceNumber::ZERO),
         rate: around.port.rate(rate).unwrap(),
     };

@@ -209,6 +209,11 @@ Timer group zero's frequency counter is the IP block
 both for the bootstrap, whose binding lends them to the chip's low-power
 clocks' driver.
 
+The bus monitor is the IP block `oer-soc-espressif-esp32s31-ip-bus-monitor-block`: it
+switches on the recorder of a hart's program counter and the record of its lock-up, and
+reads that record. The root reads it at the start (`Root::lockup`) and gives the owner with
+what hart 1 is brought up with, beside the block's gate.
+
 The brownout detector is the IP block `oer-soc-espressif-esp32s31-ip-lp-ana-block`: the
 split makes its device (`BrownoutDetector`) for the bootstrap, whose binding
 lends it to the chip's brownout driver.

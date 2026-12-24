@@ -110,6 +110,7 @@ fn answer(mut device: Device) {
                     reset_reason: ResetReason::Software,
                     raw_reset_reason: 12,
                     raw_reset_reason_hart1: 0,
+                    stood: [oer_protocols_hil_protocol::base::Stood::Held; 2],
                     end: End::Unrecorded,
                     starts: 1,
                 },
@@ -217,7 +218,7 @@ fn a_reboot_prints_how_the_previous_boot_ended() {
     run::cases(&mut dut, &SCENARIO, &selected, &mut out, &mut Vec::new());
     let out = String::from_utf8(out).unwrap();
     assert!(
-        out.contains("boot 000000000000000b: the previous boot ended with reset Software (raw 12), Unrecorded; starts in a row: 1"),
+        out.contains("boot 000000000000000b: the previous boot ended with reset Software (raw 12), Unrecorded, the harts [Held, Held]; starts in a row: 1"),
         "{out}"
     );
     drop(dut);
@@ -283,7 +284,6 @@ fn a_console_that_answers_is_told_from_a_silent_one_after_a_lost_response() {
                         rx_overflows: 0,
                         tx_frames: 0,
                         tx_dropped: 0,
-                        notes_dropped: 0,
                     },
                 );
             } else {
@@ -1142,7 +1142,7 @@ impl crate::dut::Device for Counting<'_> {
     fn power_cycle(&mut self) -> Result<oer_hil_host_link::Boot, String> {
         Err("the test cuts no power".to_owned())
     }
-    fn follow_restart(&mut self, _: u64) -> Result<oer_hil_host_link::Boot, String> {
+    fn follow_restart(&mut self, _: u64, _: Duration) -> Result<oer_hil_host_link::Boot, String> {
         Err("the test restarts nothing".to_owned())
     }
 }

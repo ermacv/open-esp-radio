@@ -173,7 +173,8 @@ pub trait LaunchRegisters: RuntimeRegisters {
 /// Release a held secondary hart into `entry`, in ESP-IDF's
 /// `start_other_core` order with the boot word last: request it to run and
 /// confirm it is not stalled within `polls` reads, open its CPU clock, then its
-/// CLIC clock, release its global reset, fence, write the boot word and fence.
+/// CLIC clock, release its global reset, do what `after_reset` asks (what that reset takes
+/// down and the hart's first instruction needs), fence, write the boot word and fence.
 /// The ROM's `main` path on the hart then jumps to `entry`.
 ///
 /// SOURCE(esp32s31): ESP-IDF fff9895c `components/esp_system/port/cpu_start.c:308-348`
@@ -192,11 +193,13 @@ pub fn release<R: LaunchRegisters>(
     hart: R::Secondary,
     entry: u32,
     polls: u32,
+    after_reset: impl FnOnce(),
 ) -> Result<(), Unconfirmed> {
     run(registers, R::hart(hart), polls)?;
     registers.enable_cpu_clock(hart);
     registers.enable_clic_clock(hart);
     registers.release_reset(hart);
+    after_reset();
     registers.fence();
     registers.set_boot_address(hart, entry);
     registers.fence();

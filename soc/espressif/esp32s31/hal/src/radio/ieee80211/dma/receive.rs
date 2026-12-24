@@ -39,8 +39,8 @@ use oer_portable_time_contracts_settle::{Settle, SettleCounter, SettleLimit, Uns
 
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_family_radio_ieee80211_receive_list::{
-    Completed, Exchangeable, Geometry, LeftRaw, Port, Raw, RawNext, Rearmable, ReceiveList, Rung,
-    Walk, Word,
+    Completed, Cursor, Exchangeable, Geometry, Left, Pointer, Port, Rearmable, ReceiveList, Rung,
+    Stray, Walk, Word,
 };
 
 use crate::layouts::{DmaRef, DmaWindow, WifiRxDmaDescriptor, WifiRxDmaDescriptorControl};
@@ -63,28 +63,29 @@ pub const RELOAD_SETTLE: SettleLimit = SettleLimit::constant::<20>();
 /// The descriptors of a receive ring. Placed by the image (`dma_static!`).
 pub type RxDescriptors<const N: usize> = [WifiRxDmaDescriptor; N];
 
-/// Where the walker's NEXT points.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum NextAt {
-    /// NEXT zero.
-    Zero,
-    /// A descriptor of the ring.
-    Ring(usize),
-    /// Another address.
-    Elsewhere,
-}
-
 /// What [`RxRing::standing`] read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Standing {
-    /// LAST's ring index, `None` outside the ring.
-    pub last: Option<usize>,
-    pub next: NextAt,
+pub struct Standing<const N: usize> {
+    /// LAST and NEXT, as the ring's order is given them.
+    pub cursor: Cursor<N>,
     /// The accepted tail's index and whether its descriptor is completed.
     pub tail: usize,
     pub tail_done: bool,
     /// The cursor read the same before and after the tail's word.
     pub unchanged: bool,
+}
+
+/// The walker's cursor registers, LAST and NEXT, read as `(last, next)`,
+/// resolved against the ring of `N` descriptors at `base`. Zero is no
+/// descriptor's: the table lies off an address with zero low bits.
+fn cursor<const N: usize>((last, next): (u32, u32), base: u32) -> Cursor<N> {
+    let pointer = |low| match (low, cursor_ring_index(low, base)) {
+        (0, _) => Pointer::Zero,
+        (_, Some(at)) => Pointer::At(at),
+        (_, None) => Pointer::Elsewhere(Stray::new(low)),
+    };
+    let [last, next] = [last, next].map(pointer);
+    Cursor { last, next }
 }
 
 /// A ring's descriptor table, placed once: its descriptors, which the walker
@@ -206,7 +207,7 @@ where
 impl<B: Brand<Window = DmaWindow>, const BYTES: usize, const N: usize, W> Geometry
     for RxRing<B, BYTES, N, W>
 {
-    const BYTES_ABOVE_FLOOR: usize = B::SIZE - B::FLOOR;
+    const BUFFER_BYTES: usize = B::SIZE;
 }
 
 impl<B, const BYTES: usize, const N: usize, W> RxRing<B, BYTES, N, W>
@@ -249,7 +250,7 @@ where
     ///     parts: RxRingParts<B, BYTES, N, WifiRxDmaRegisters>,
     ///     mut mac: PreparedMac,
     /// ) {
-    ///     let _ = RxRing::publish_cold::<1600, _>(place, parts, &mut mac);
+    ///     let _ = RxRing::publish_cold::<1664, _>(place, parts, &mut mac);
     /// }
     /// ```
     pub fn publish_cold<'p, const LONGEST: usize, Q>(
@@ -394,26 +395,18 @@ where
     /// Where the walker stands: its cursor, the accepted tail's word, then
     /// its cursor again; an observation for a probe's record of a stall,
     /// which the ring decides nothing by.
-    pub fn standing(&mut self) -> Standing {
-        let base = self.table.base();
-        let (last, next) = of(&mut self.walker).cursor();
+    pub fn standing(&mut self) -> Standing<N> {
+        let read = of(&mut self.walker).cursor();
         let tail = self.list.tail();
         let tail_done = RxDescriptor::of(tail.entry(&self.table.descriptors))
             .word0()
             .rx_done();
         let again = of(&mut self.walker).cursor();
         Standing {
-            last: cursor_ring_index(last, base, N),
-            next: match next {
-                0 => NextAt::Zero,
-                next => match cursor_ring_index(next, base, N) {
-                    Some(index) => NextAt::Ring(index),
-                    None => NextAt::Elsewhere,
-                },
-            },
+            cursor: cursor(read, self.table.base()),
             tail: tail.get(),
             tail_done,
-            unchanged: again == (last, next),
+            unchanged: again == read,
         }
     }
 
@@ -506,6 +499,16 @@ impl<B: Brand> Clone for LastBytes<B> {
 
 impl<B: Brand> Copy for LastBytes<B> {}
 
+impl<B: Brand> LastBytes<B> {
+    /// How many they are.
+    const fn len(&self) -> usize {
+        match self {
+            Self::Floor(bytes, _) => *bytes,
+            Self::Beyond(span) => B::FLOOR.saturating_add(span.len()),
+        }
+    }
+}
+
 impl<B, const BYTES: usize, const N: usize, W, K> Atoms<'_, B, BYTES, N, W, K>
 where
     B: Brand<Window = DmaWindow>,
@@ -550,16 +553,8 @@ where
     type Single = Span<B>;
     type Last = LastBytes<B>;
 
-    fn cursor(&mut self) -> Raw {
-        let (last, next) = of(self.walker).cursor();
-        let base = self.at.address().get();
-        Raw {
-            last: cursor_ring_index(last, base, N),
-            next: match next {
-                0 => RawNext::Zero,
-                next => cursor_ring_index(next, base, N).map_or(RawNext::Elsewhere, RawNext::At),
-            },
-        }
+    fn cursor(&mut self) -> Cursor<N> {
+        cursor(of(self.walker).cursor(), self.at.address().get())
     }
 
     fn word(&self, at: Index<N>) -> Word {
@@ -598,15 +593,10 @@ where
     }
 
     fn chain_len(&self, count: usize, last: LastBytes<B>) -> usize {
-        let middle = count.saturating_sub(2).saturating_mul(B::SIZE);
-        let last = match last {
-            LastBytes::Floor(bytes, _) => bytes,
-            LastBytes::Beyond(span) => B::FLOOR.saturating_add(span.len()),
-        };
-        Span::<B>::FULL
-            .len()
-            .saturating_add(middle)
-            .saturating_add(last)
+        count
+            .saturating_sub(1)
+            .saturating_mul(B::SIZE)
+            .saturating_add(last.len())
     }
 
     fn rebind(&mut self, unit: Exchangeable<N, Span<B>>, spare: Handle<B>) -> Handle<B> {
@@ -641,11 +631,10 @@ where
         let Some(lents) = self.run(unit) else {
             return 0;
         };
-        Frame {
+        Chain {
             arena: &self.arena,
             lents,
-            first: Span::FULL,
-            last: Some(last),
+            last,
             count: unit.count(),
         }
         .copy_to(into)
@@ -680,7 +669,7 @@ where
         }
     }
 
-    fn ring_until_left(&mut self) -> LeftRaw {
+    fn ring_until_left(&mut self) -> Left<N> {
         let walker = of(self.walker);
         walker.fence();
         walker.ring();
@@ -689,76 +678,59 @@ where
             (walker.reload() == Reload::Accepted && walker.cursor().1 != 0).then_some(())
         });
         match left {
-            Ok(()) => LeftRaw::Moved(self.cursor()),
-            Err(Unsettled) if of(self.walker).reload() == Reload::Pending => LeftRaw::Pending,
-            Err(Unsettled) => LeftRaw::Stayed,
+            Ok(()) => Left::Moved(self.cursor()),
+            Err(Unsettled) if of(self.walker).reload() == Reload::Pending => Left::Pending,
+            Err(Unsettled) => Left::Stayed,
         }
     }
 }
 
-/// The frame of a unit being copied: its reader is the only access to its
-/// bytes, which it copies out in order. The first buffer's bytes begin at
-/// the floor (below it lies the header); a continuation's begin at its
-/// first byte (`HW_RX_CHAIN_LAPS_20261117`: `(n - 1) × SIZE` plus the last
-/// descriptor's `LENGTH` are the unit's bytes).
-pub struct Frame<'f, B, const BYTES: usize>
+/// A chain being copied: its reader is the only access to its bytes, which
+/// it copies out in order from the unit's first octet: the header, below the
+/// first buffer's floor, then the frame
+/// (`HW_RX_CHAIN_LAPS_20261117`: `(n - 1) × SIZE` plus the last descriptor's
+/// `LENGTH` are the unit's bytes). The header's octets 48 to 52, which the MAC
+/// may write after the completion, are copied as they stand then; they hold no
+/// field of `WifiRxControlPrefix` (`HW_RX_HEADER_LATE_WRITE_20261118`).
+pub struct Chain<'f, B, const BYTES: usize>
 where
     B: Brand<Window = DmaWindow>,
 {
     arena: &'f Arena<B, BYTES>,
     lents: [&'f [BufferIndex<B>]; 2],
-    /// The first buffer's span: the unit's frame for a single unit, the
-    /// whole buffer above the floor for a chain.
-    first: Span<B>,
-    /// A chain's last buffer; `None` for a single unit.
-    last: Option<LastBytes<B>>,
+    /// The last buffer's bytes; every buffer before it is whole.
+    last: LastBytes<B>,
     count: usize,
 }
 
-impl<B, const BYTES: usize> Frame<'_, B, BYTES>
+impl<B, const BYTES: usize> Chain<'_, B, BYTES>
 where
     B: Brand<Window = DmaWindow>,
 {
-    /// The frame's bytes: what the walker wrote, less the first buffer's
-    /// header.
-    pub fn len(&self) -> usize {
-        let middle = self.count.saturating_sub(2) * B::SIZE;
-        let last = match self.last {
-            None => 0,
-            Some(LastBytes::Floor(bytes, _)) => bytes,
-            Some(LastBytes::Beyond(span)) => B::FLOOR + span.len(),
-        };
-        self.first.len() + middle + last
-    }
-
-    /// Whether the frame has no byte.
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    /// Copy the frame's first bytes into `out`, as many as fit: the count
+    /// Copy the unit's first bytes into `out`, as many as fit: the count
     /// copied.
     pub fn copy_to(&self, out: &mut [u8]) -> usize {
         let mut copied = 0;
         for (offset, lent) in self.lents.into_iter().flatten().enumerate() {
-            let last = offset + 1 == self.count;
-            let (span, below) = match (offset, last, self.last) {
-                (0, _, _) => (self.first, 0),
-                (_, true, Some(LastBytes::Floor(bytes, empty))) => (empty, bytes),
-                (_, true, Some(LastBytes::Beyond(span))) => (span, B::FLOOR),
-                _ => (Span::FULL, B::FLOOR),
+            let (span, below) = match self.last {
+                _ if offset + 1 != self.count => (Span::FULL, B::FLOOR),
+                LastBytes::Floor(bytes, empty) => (empty, bytes),
+                LastBytes::Beyond(span) => (span, B::FLOOR),
             };
             #[expect(
                 unsafe_code,
                 reason = "the receive ring's borrowed release: a completed unit"
             )]
-            // SAFETY: a `Frame` is made only by the copy atoms, over a unit
+            // SAFETY: a `Chain` is made only by the copy atoms, over a unit
             // the order made from a cursor read of this service
             // (`Completed`): its descriptors lie at or before the `LAST` the
             // walker reported then, so it does not write their buffers
-            // meanwhile (`HW_RX_CHAIN_LAPS_20261117`). They are lent, by the
-            // ring's own indices, until the re-arm the order calls next, and
-            // no handle of them exists.
+            // meanwhile (`HW_RX_CHAIN_LAPS_20261117`) but for the late octets
+            // of the unit's header (`HW_RX_HEADER_LATE_WRITE_20261118`), which
+            // lie below the floor: the span is not over them, and a floor is
+            // copied by volatile reads. The buffers are lent, by the ring's own
+            // indices, until the re-arm the order calls next, and no handle of
+            // them exists.
             let quiet = unsafe { Quiet::assume(lent, span) };
             self.arena.inspect(&quiet, |handle| {
                 let floor: [u8; 64] = self.arena.floor(handle).copy();

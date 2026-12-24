@@ -36,9 +36,7 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_memory_hand_over::{
-    AffineSpscReceiver, AffineSpscSender, Answerer, Asker, LatchRaise, LatchTake,
-};
+use oer_portable_memory_hand_over::{AffineSpscReceiver, AffineSpscSender, LatchRaise, LatchTake};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MacInterruptMask;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacPlacement;
 use oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEnable;
@@ -55,7 +53,7 @@ pub mod run;
 pub mod transmit;
 pub use mac::{MacEvents, MacRaise, MacSeen, mac_hand_over, wifi_interrupt};
 pub use port::{AtRest, KeeperParts, Receive, Running, Stopped};
-pub use ring::{HalRing, RingWords};
+pub use ring::HalRing;
 
 use oer_portable_values_bounded::Set;
 
@@ -97,10 +95,10 @@ pub struct Service<C> {
     pub end: Result<(), Anomaly<C>>,
 }
 
-/// The ring a keeper serves: its walker's edge, its state read for the
-/// port, and one service over the keeper's queues. The port's start enables
-/// the walker and the MAC's receive before the keeper's start.
-pub trait KeeperRing<const W: usize> {
+/// The ring a keeper serves: its walker's edge, and one service over the
+/// keeper's queues. The port's start enables the walker and the MAC's receive
+/// before the keeper's start.
+pub trait KeeperRing {
     /// The proof the walker is enabled.
     type Enabled;
     /// The walker's edge, which the MAC's stop request takes.
@@ -112,8 +110,6 @@ pub trait KeeperRing<const W: usize> {
 
     /// The walker's edge.
     fn stop(&mut self, enabled: Self::Enabled) -> Self::Edge;
-    /// The ring's state as `W` words, read for its port's question.
-    fn report(&mut self) -> [u32; W];
     /// One service of the ring over `ends`.
     fn serve<
         const L: usize,
@@ -181,14 +177,13 @@ impl KeeperRecord {
 /// walker's start, its ends of the queues and latches, and the pend of the
 /// port's task, a datum its future makes its raise of.
 pub struct KeeperStart<
-    R: KeeperRing<W>,
+    R: KeeperRing,
     P,
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
     const SPARES: usize,
     const PLACES: usize,
-    const W: usize,
 > where
     R::Buffer: 'static,
 {
@@ -204,21 +199,18 @@ pub struct KeeperStart<
     pub indication: LatchRaise<Indication>,
     /// The pend of the port's task.
     pub pend: P,
-    /// The port's question of the ring's state.
-    pub question: Answerer<W>,
 }
 
 /// What a keeper's end gives back: everything its start took, the walker's
 /// edge for its start, what it counted and its outcome.
 pub struct KeeperEnd<
-    R: KeeperRing<W>,
+    R: KeeperRing,
     P,
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
     const SPARES: usize,
     const PLACES: usize,
-    const W: usize,
 > where
     R::Buffer: 'static,
 {
@@ -234,25 +226,21 @@ pub struct KeeperEnd<
     pub indication: LatchRaise<Indication>,
     /// The pend of the port's task.
     pub pend: P,
-    /// The port's question of the ring's state.
-    pub question: Answerer<W>,
     /// What it counted.
     pub record: KeeperRecord,
     /// How its run ended.
     pub outcome: KeeperOutcome<R::Control>,
 }
 
-/// The keeper: at each entry the port's question of the ring's state
-/// answered and one service, until the port's stop, which makes the
-/// walker's edge and ends it. It raises the port for what a service sent
-/// down, for an answer, and once for an anomaly. After the anomaly it
-/// serves nothing more and raises nothing more for it (the port learns of
-/// it from the indication); it still answers the port's question and waits
-/// for its stop. No timer and no wait but the next entry. Its raise of the
-/// port is made by `raise` from the pend its start carries, and given back
+/// The keeper: one service at each entry, until the port's stop, which makes
+/// the walker's edge and ends it. It raises the port for what a service sent
+/// down, and once for an anomaly. After the anomaly it serves nothing more and
+/// raises nothing more for it (the port learns of it from the indication); it
+/// waits for its stop. No timer and no wait but the next entry. Its raise of
+/// the port is made by `raise` from the pend its start carries, and given back
 /// as that pend with its end.
 pub async fn keep<
-    R: KeeperRing<W>,
+    R: KeeperRing,
     P,
     U: LevelRun + Into<P>,
     const L: usize,
@@ -260,11 +248,10 @@ pub async fn keep<
     const DOWN: usize,
     const SPARES: usize,
     const PLACES: usize,
-    const W: usize,
 >(
-    start: KeeperStart<R, P, L, LONGEST, DOWN, SPARES, PLACES, W>,
+    start: KeeperStart<R, P, L, LONGEST, DOWN, SPARES, PLACES>,
     raise: impl FnOnce(P) -> U,
-) -> KeeperEnd<R, P, L, LONGEST, DOWN, SPARES, PLACES, W>
+) -> KeeperEnd<R, P, L, LONGEST, DOWN, SPARES, PLACES>
 where
     R::Buffer: 'static,
 {
@@ -275,7 +262,6 @@ where
         mut orders,
         indication,
         pend,
-        mut question,
     } = start;
     // The raise of the port's task, made in this future from its own level.
     let raise = raise(pend);
@@ -286,19 +272,17 @@ where
             break KeeperOutcome::Stopped;
         }
         record.entries = record.entries.saturating_add(1);
-        answer(&mut ring, &raise, &mut question);
         if let Err(anomaly) = entry(&mut ring, &mut ends, &mut record, &raise) {
             indication.raise(Indicated::Anomaly.set());
             // The port is raised once, for the unit and the anomaly both.
             raise.raise();
-            // Nothing more is served: the questions answered until the stop.
+            // Nothing more is served: the stop awaited.
             loop {
                 raise.next_entry().await;
                 if orders.take().contains(Order::Stop) {
                     break;
                 }
                 record.entries = record.entries.saturating_add(1);
-                answer(&mut ring, &raise, &mut question);
             }
             break KeeperOutcome::AfterAnomaly(anomaly);
         }
@@ -312,22 +296,8 @@ where
         orders,
         indication,
         pend: raise.into(),
-        question,
         record,
         outcome,
-    }
-}
-
-/// The port's question of the ring's state, when one is out: answered, and
-/// the port raised for it.
-fn answer<R: KeeperRing<W>, U: LevelRun, const W: usize>(
-    ring: &mut R,
-    raise: &U,
-    question: &mut Answerer<W>,
-) {
-    if let Some(permit) = question.question() {
-        permit.answer(ring.report());
-        raise.raise();
     }
 }
 
@@ -335,14 +305,13 @@ fn answer<R: KeeperRing<W>, U: LevelRun, const W: usize>(
 /// what went down; the walk's anomaly given back.
 #[oer_portable_memory_hot::hot(1)]
 fn entry<
-    R: KeeperRing<W>,
+    R: KeeperRing,
     U: LevelRun,
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
     const SPARES: usize,
     const PLACES: usize,
-    const W: usize,
 >(
     ring: &mut R,
     ends: &mut Ends<'static, 'static, R::Buffer, L, LONGEST, DOWN, SPARES, PLACES>,
@@ -364,7 +333,6 @@ pub struct PortEnds<
     const DOWN: usize,
     const SPARES: usize,
     const PLACES: usize,
-    const W: usize,
 > {
     /// Units down.
     pub down: AffineSpscReceiver<'static, Down<'static, B, L>, DOWN>,
@@ -376,8 +344,6 @@ pub struct PortEnds<
     pub orders: LatchRaise<Orders>,
     /// The keeper's indication.
     pub indication: LatchTake<Indication>,
-    /// The port's question of the ring's state.
-    pub question: Asker<W>,
 }
 
 /// What a bank's enable word is to its guard: a mask published, and every

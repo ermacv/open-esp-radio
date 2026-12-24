@@ -115,14 +115,15 @@ pub mod life;
 pub mod receive;
 
 pub use data::{
-    AggregatePpdu, Agreement, AgreementData, AgreementDataMut, AgreementIs, AgreementNow,
-    AgreementPlace, AgreementSlot, CHAIN_FRAMES, ChainLength, ClosingGate, ControlCommands,
-    DataPlanePort, EmptyGroup, Facts, FrameSet, FreeAgreement, GateIs, GateNow, GatePort, GroupIs,
-    GroupNow, GroupPlace, GroupSlot, InstalledGroup, InstalledPairwise, InterfaceLayout,
-    InterfaceRights, Interfaces, KeyIs, KeyNow, KeyPlace, KeyWritten, Layout, LayoutRights,
-    LinkCommands, LiveAgreement, LiveGroup, Member, NewPairwise, OpenGate, PairwiseSlot, Port,
-    PortWake, RadioLayout, ReceiveOff, Receiving, RuleIs, RuleNow, RuleOff, RulePlace, RuleSet,
-    ShutGate, Signal, SinglePpdu, TransmitGate, ValueCommand,
+    AggregatePpdu, Agreement, AgreementAt, AgreementData, AgreementDataMut, AgreementIs,
+    AgreementNext, AgreementPlace, AgreementSlot, AgreementWritten, CHAIN_FRAMES, ChainLength,
+    ClosingGate, ControlCommands, DataPlanePort, Facts, FrameSet, GateIs, GateNow, GatePort,
+    GroupAt, GroupIs, GroupPlace, GroupSlot, InstalledGroup, InstalledPairwise, InterfaceCounts,
+    InterfaceLayout, InterfaceProtection, InterfaceRights, Interfaces, KeyIs, KeyNow, KeyPlace,
+    KeyStays, KeyWritten, Layout, LayoutCounts, LayoutRights, LinkCommands, Member, NewGroup,
+    NewPairwise, OpenGate, PairwiseAt, PairwiseSlot, Port, PortWake, RadioLayout, ReceiveOff,
+    Receiving, RuleIs, RuleNow, RuleOff, RulePlace, RuleSet, ShutGate, Signal, SinglePpdu,
+    TransmitGate, ValueCommand,
 };
 pub mod transmit;
 pub use contention::{
@@ -138,6 +139,7 @@ pub use receive::{
     Round, RxHead, RxHeader, Staged, StagedPlaces, Unit, UnitHandle,
 };
 pub use transmit::{
-    Delivery, FrameRoom, FrontLength, HardwareIs, Joins, Laying, NoBuffer, NotLaid, Ppdu, Publish,
-    Published, QueueNow, Sent, SentOf, Settlement, TxPort, TxQueue, TxQueuePlace, TxTypes, Waiting,
+    ChainKey, Delivery, FrameRoom, FrontLength, HardwareIs, Joins, Laying, NoBuffer, NotLaid, Ppdu,
+    Publish, Published, QueueNow, Seal, Sent, SentOf, Settlement, TxPort, TxQueue, TxQueuePlace,
+    TxTypes, Waiting,
 };

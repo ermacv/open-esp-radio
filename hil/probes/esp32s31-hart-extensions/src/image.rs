@@ -189,7 +189,10 @@ oer_protocols_hil_agent::image_keys! {
     KEYS = [Request]
 }
 
-const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image { keys: KEYS };
+const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
+    keys: KEYS,
+    well: oer_hil_agent::SaysWell::Agent,
+};
 
 /// The console's state: only the console's task touches it.
 static WRITER: Place<start::First, oer_hil_agent::Writer> =

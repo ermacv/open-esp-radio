@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use super::{Device, Dut, RECONNECT, Reconnect};
 use crate::fakes::{FakeBoard, IMAGE, rts, unmoved};
 use crate::finish::Board;
@@ -104,7 +106,11 @@ fn a_restart_of_the_device_continues_on_its_new_boot_without_a_board_reset() {
     let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
     // The device restarts by itself into boot 101.
     board.boots.set(101);
-    assert_eq!(dut.follow_restart(100).map(|boot| boot.boot_id), Ok(101));
+    assert_eq!(
+        dut.follow_restart(100, Duration::ZERO)
+            .map(|boot| boot.boot_id),
+        Ok(101)
+    );
     assert_eq!(board.resets.get(), 0);
 }
 
@@ -122,7 +128,11 @@ fn a_restart_the_console_stayed_through_is_told_by_the_boot_the_case_was_on() {
     let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
     assert_eq!(dut.last_boot(), Some(101));
     board.boots.set(101);
-    assert_eq!(dut.follow_restart(100).map(|boot| boot.boot_id), Ok(101));
+    assert_eq!(
+        dut.follow_restart(100, Duration::ZERO)
+            .map(|boot| boot.boot_id),
+        Ok(101)
+    );
     assert_eq!(board.resets.get(), 0);
 }
 
@@ -138,7 +148,7 @@ fn a_restart_followed_without_a_hello_keeps_the_boot_that_was_heard() {
     device.unanswered();
     let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
     // The reopened console says nothing.
-    assert!(dut.follow_restart(100).is_err());
+    assert!(dut.follow_restart(100, Duration::ZERO).is_err());
     assert_eq!(dut.last_boot(), Some(101));
 }
 
@@ -149,7 +159,7 @@ fn a_device_that_did_not_restart_keeps_its_boot_and_link() {
     let link = board.connect().unwrap();
     assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
     let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
-    let refused = dut.follow_restart(100);
+    let refused = dut.follow_restart(100, Duration::ZERO);
     assert!(
         refused
             .as_ref()
@@ -177,7 +187,11 @@ fn a_restart_whose_first_console_closes_continues_on_the_reopened_one() {
     board.boots.set(101);
     board.closing_links.set(1);
     board.absent.set(2);
-    assert_eq!(dut.follow_restart(100).map(|boot| boot.boot_id), Ok(101));
+    assert_eq!(
+        dut.follow_restart(100, Duration::ZERO)
+            .map(|boot| boot.boot_id),
+        Ok(101)
+    );
     assert_eq!(board.resets.get(), 0, "no reset of the board");
     assert_eq!(board.closing_links.get(), 0);
     assert_eq!(board.absent.get(), 0);
@@ -208,7 +222,7 @@ fn a_restart_no_console_answers_is_refused_at_the_bound() {
     board.boots.set(101);
     board.closing_links.set(2);
     board.absent.set(5);
-    let refused = dut.follow_restart(100);
+    let refused = dut.follow_restart(100, Duration::ZERO);
     assert!(
         refused.as_ref().is_err_and(
             |reason| reason.contains("within 3 reopenings") && reason.contains("not on USB")
@@ -262,7 +276,11 @@ fn what_the_link_before_a_restart_counted_is_kept() {
     let link = link_with_an_unasked_message();
     let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
     board.boots.set(101);
-    assert_eq!(dut.follow_restart(100).map(|boot| boot.boot_id), Ok(101));
+    assert_eq!(
+        dut.follow_restart(100, Duration::ZERO)
+            .map(|boot| boot.boot_id),
+        Ok(101)
+    );
     assert_eq!(
         dut.counts().lines(),
         ["boot 0000000000000064: 0 messages missing, 1 unawaited"]
@@ -325,7 +343,6 @@ fn a_board_that_answers_a_console_opened_anew_is_alive_and_tells_its_link_counte
         serde_json::json!({
             "tx_frames": crate::fakes::LINK_HEALTH.tx_frames,
             "tx_dropped": crate::fakes::LINK_HEALTH.tx_dropped,
-            "notes_dropped": crate::fakes::LINK_HEALTH.notes_dropped,
             "rx_frames": crate::fakes::LINK_HEALTH.rx_frames,
         })
     );

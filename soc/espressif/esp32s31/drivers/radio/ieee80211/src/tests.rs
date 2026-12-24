@@ -8,7 +8,7 @@ use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
-use oer_portable_memory_hand_over::{AffineSpscQueue, Ask, Latch, Question};
+use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place, Served, Stop};
 use oer_soc_espressif_family_radio_ieee80211_receive_list::{Anomaly, RebindBlocked};
 
@@ -18,7 +18,6 @@ use super::*;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Asked {
     Serve,
-    Report,
     Stop,
 }
 
@@ -33,7 +32,7 @@ struct Script {
     asked: Rc<RefCell<Vec<Asked>>>,
 }
 
-impl KeeperRing<3> for Script {
+impl KeeperRing for Script {
     type Enabled = Enabled;
     type Edge = Edge;
     type Buffer = u32;
@@ -42,17 +41,6 @@ impl KeeperRing<3> for Script {
     fn stop(&mut self, Enabled: Enabled) -> Edge {
         self.asked.borrow_mut().push(Asked::Stop);
         Edge
-    }
-
-    fn report(&mut self) -> [u32; 3] {
-        self.asked.borrow_mut().push(Asked::Report);
-        let served = self
-            .asked
-            .borrow()
-            .iter()
-            .filter(|asked| **asked == Asked::Serve)
-            .count();
-        core::array::from_fn(|at| u32::try_from(served + at).expect("a few words"))
     }
 
     fn serve<
@@ -113,16 +101,14 @@ fn served(rebound: u32, joined: u32, stop: Stop<RebindBlocked>) -> Served<Rebind
 }
 
 const L: usize = 64;
-type Start = KeeperStart<Script, Raises, L, L, 4, 4, 2, 3>;
-type End = KeeperEnd<Script, Raises, L, L, 4, 4, 2, 3>;
+type Start = KeeperStart<Script, Raises, L, L, 4, 4, 2>;
+type End = KeeperEnd<Script, Raises, L, L, 4, 4, 2>;
 
 /// A keeper's start over `services`, and the port's ends of its latches.
 struct Fixture {
     start: Start,
     orders: LatchRaise<Orders>,
     indication: LatchTake<Indication>,
-    question: Asker<3>,
-    ask: Ask,
     raises: Raises,
     asked: Rc<RefCell<Vec<Asked>>>,
 }
@@ -133,7 +119,6 @@ fn fixture(services: Vec<Service<u32>>) -> Fixture {
     let places = Box::leak(Box::new(AffineSpscQueue::<Place<'static, L>, 2>::new()));
     let (orders, orders_taken) = Box::leak(Box::new(Latch::new())).split();
     let (indicated, indication) = Box::leak(Box::new(Latch::new())).split();
-    let (question, answerer, ask) = Box::leak(Box::new(Question::new())).split();
     let asked = Rc::new(RefCell::new(Vec::new()));
     let raises = Raises::default();
     Fixture {
@@ -151,12 +136,9 @@ fn fixture(services: Vec<Service<u32>>) -> Fixture {
             orders: orders_taken,
             indication: indicated,
             pend: raises.clone(),
-            question: answerer,
         },
         orders,
         indication,
-        question,
-        ask,
         raises,
         asked,
     }
@@ -418,62 +400,3 @@ fn an_unmasked_bank_let_go_on_an_early_return_is_masked() {
 
 const MASK: MacInterruptMask =
     oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MAC_STATION_INTERRUPT_MASK;
-
-#[test]
-fn a_question_is_answered_at_the_next_entry_before_its_service_and_raises_the_port() {
-    let mut fixture = fixture(Vec::new());
-    let asked = fixture.asked.clone();
-    let raises = fixture.raises.clone();
-    let mut keeper = core::pin::pin!(keep(fixture.start, |pend| pend));
-    enter(&mut keeper);
-    let out = fixture.question.ask(fixture.ask);
-    let Err(out) = fixture.question.answer(out) else {
-        panic!("not before the keeper's entry");
-    };
-    enter(&mut keeper);
-    assert_eq!(
-        asked.borrow()[1..],
-        [Asked::Report, Asked::Serve],
-        "the report read before the entry's service"
-    );
-    let (words, _ask) = fixture.question.answer(out).ok().expect("answered");
-    assert_eq!(
-        words,
-        [1, 2, 3],
-        "read after the first service, before the second"
-    );
-    assert_eq!(raises.0.get(), 1, "the answer raised the port");
-    enter(&mut keeper);
-    assert_eq!(
-        asked
-            .borrow()
-            .iter()
-            .filter(|asked| **asked == Asked::Report)
-            .count(),
-        1,
-        "one question, one answer"
-    );
-}
-
-#[test]
-fn a_question_after_an_anomaly_is_still_answered() {
-    let mut fixture = fixture(std::vec![Service {
-        served: served(0, 0, Stop::Walked),
-        end: Err(Anomaly::DoorbellPending),
-    }]);
-    let raises = fixture.raises.clone();
-    let mut keeper = core::pin::pin!(keep(fixture.start, |pend| pend));
-    enter(&mut keeper);
-    assert_eq!(raises.0.get(), 1, "the anomaly's one raise");
-    let out = fixture.question.ask(fixture.ask);
-    enter(&mut keeper);
-    assert!(
-        fixture.question.answer(out).is_ok(),
-        "the ring's state read"
-    );
-    assert_eq!(
-        raises.0.get(),
-        2,
-        "the answer's raise, and none for the anomaly again"
-    );
-}

@@ -8,6 +8,11 @@
 //! hart before the reset (`Platform::stop_the_world`, which gives no right
 //! to another owner's block), and the chip resets through the platform
 //! (`Platform::software_reset`).
+//!
+//! A row of failures ends now and then in the widest reset, since what fails may lie in what
+//! the software's reset leaves ([`crate::starts`]). The watchdog that makes it is another owner's
+//! here, so the path asks the next start for it, by the boot's stage word, and resets as
+//! ever. That start has the watchdog and makes the reset before it does anything else.
 
 #[cfg(target_arch = "riscv32")]
 use crate::last::Said;
@@ -130,8 +135,8 @@ pub fn reset<P: Platform>() -> ! {
 
 /// End a start that refused for `reason`: record it before any console output or the
 /// peer's stop, let `report` say it, then reset the chip. The platform's reset leaves the
-/// watchdog as it is, and an unavailable reset owner leaves the chip to it: it is armed, but in
-/// a start that refused for want of the slow clock's rate, whose reset owner is installed.
+/// watchdog as it is, and an unavailable reset owner leaves the chip to it: it is armed at
+/// every step of a start, by the bootstrap until the adoption arms the runtime's own.
 #[cfg(target_arch = "riscv32")]
 pub fn boot_failure<P: Platform>(reason: Name<32>, report: impl FnOnce()) -> ! {
     end::<P>(Said::Refused(reason), report)
@@ -177,6 +182,7 @@ fn end<P: Platform>(said: Said, report: impl FnOnce()) -> ! {
 #[cfg(target_arch = "riscv32")]
 pub(crate) fn reset_platform_once<P: Platform>(fatal: P::Fatal<'_>) {
     if crate::retained_fault::begin_reset() {
+        crate::starts::failed();
         let AwaitWatchdog { reason: _ } = P::software_reset(fatal);
     }
 }

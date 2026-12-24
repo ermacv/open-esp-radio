@@ -6,7 +6,8 @@
 //! method. The state it writes powers no domain down and keeps the PLLs, the
 //! main crystal and the fast RC oscillator on, with the regulators at their
 //! active output: only the CPU stalls, and the clock gates follow the
-//! request.
+//! request. The active state a wake returns to is the bootstrap's
+//! (`oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower`), written at the start.
 //!
 //! SOURCE: ESP-IDF 4d80c1b2 `components/esp_hw_support/port/esp32s31/pmu_sleep.c:203-353`
 //! (`pmu_sleep_config_default`, `pmu_sleep_init`: the light-sleep power,
@@ -250,34 +251,6 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
                 .clear_hp_sleep_dig_pad_slp_sel()
                 .set_hp_sleep_dig_pause_wdt(WatchdogPause::Paused)
                 .set_hp_sleep_dig_cpu_stall(CpuStall::Stalled);
-        });
-        // The active state the PMU returns to on the wake, as the vendor's
-        // `pmu_init` leaves it before any sleep; the reset leaves the
-        // system clock's gate closed there.
-        //
-        // SOURCE: `pmu_param.c:128-142,186-197,233-238`
-        // (`PMU_HP_ACTIVE_CLOCK_CONFIG_DEFAULT`, `..._DIGITAL_...`,
-        // `..._ANALOG_...` bias) and `pmu_init.c:72-142`.
-        state.modify_hp_active_sysclk(|w| {
-            w.clear_hp_active_dig_sys_clk_no_div()
-                .set_hp_active_icg_sys_clock_en()
-                .clear_hp_active_sys_clk_slp_sel()
-                .clear_hp_active_icg_slp_sel();
-        });
-        state.modify_hp_active_hp_sys_cntl(|w| {
-            w.set_hp_active_c_channel()
-                .clear_hp_active_uart_wakeup_en()
-                .set_hp_active_lp_pad_hold_all(PadHold::Released)
-                .set_hp_active_hp_pad_hold_all(PadHold::Released)
-                .clear_hp_active_dig_pad_slp_sel()
-                .set_hp_active_dig_pause_wdt(WatchdogPause::Running)
-                .set_hp_active_dig_cpu_stall(CpuStall::Running);
-        });
-        state.modify_hp_active_bias(|w| {
-            w.set_hp_active_xpd_bias()
-                .set_hp_active_dbg_atten(U32::constant::<0>())
-                .set_hp_active_pd_cur(PowerDown::Powered)
-                .clear_sleep();
         });
         // The CPU, baseband and MSPI PLLs and their analog I2C stay powered
         // as in the active state; the audio PLL stays off.

@@ -785,6 +785,7 @@ fn a_selection_encodes_one_suite_and_the_chosen_capabilities() {
             capabilities(crate::security::ManagementProtection::Disabled).to_le_bytes(),
         ),
         None,
+        GroupManagementSuite::Omitted,
     );
     let bytes = selected.as_bytes();
     assert_eq!(bytes.len(), SELECTED_RSN_IE_LEN);
@@ -808,6 +809,7 @@ fn a_selection_encodes_one_suite_and_the_chosen_capabilities() {
             capabilities(crate::security::ManagementProtection::Required).to_le_bytes(),
         ),
         Some(h2e()),
+        GroupManagementSuite::Omitted,
     );
     // MFPC, MFPR and SPP A-MSDU capable, then the RSNXE announcing H2E.
     assert_eq!(&sae.as_bytes()[20..22], &[0xc0, 4]);
@@ -832,10 +834,12 @@ fn a_resumed_sae_selection_lists_its_pmkid_before_the_rsnxe_once() {
             capabilities(crate::security::ManagementProtection::Required).to_le_bytes(),
         ),
         Some(h2e()),
+        GroupManagementSuite::Omitted,
     );
     let resumed = selected.with_pmkid(Pmkid::from_octets([0x5a; 16])).unwrap();
     let bytes = resumed.as_bytes();
-    assert_eq!(bytes.len(), SELECTED_SECURITY_IES_CAPACITY);
+    // No cipher is named.
+    assert_eq!(bytes.len(), SELECTED_SECURITY_IES_CAPACITY - 4);
     assert_eq!(&bytes[..2], &[48, 38]);
     assert_eq!(&bytes[2..22], &selected.as_bytes()[2..22]);
     assert_eq!(&bytes[22..24], &[1, 0]);
@@ -854,10 +858,50 @@ fn a_resumed_sae_selection_lists_its_pmkid_before_the_rsnxe_once() {
                 capabilities(crate::security::ManagementProtection::Disabled).to_le_bytes()
             ),
             None,
+            GroupManagementSuite::Omitted
         )
         .with_pmkid(Pmkid::from_octets([0x5a; 16])),
         None
     );
+}
+
+/// A named group management cipher stands behind an empty PMKID list, and behind the PMKID of a
+/// resumed association; an association without one names none.
+#[test]
+fn a_selection_names_the_group_management_cipher_behind_its_pmkids() {
+    use crate::security::rsn::{CipherSuite, RsnElement};
+    let selected = |protection| {
+        SelectedRsn::rsn(
+            rsn_association(
+                AssociationAkm::Sae(SaePwe::HashToElement),
+                Spp::Negotiated,
+                protection,
+            ),
+            crate::security::rsn::RsnCapabilities::from_bytes(
+                capabilities(protection).to_le_bytes(),
+            ),
+            Some(h2e()),
+            GroupManagementSuite::Named,
+        )
+    };
+    let named = selected(crate::security::ManagementProtection::Required);
+    let resumed = named.with_pmkid(Pmkid::from_octets([0x5a; 16])).unwrap();
+    for (selected, pmkids) in [(named, &[][..]), (resumed, &[0x5a; 16])] {
+        let bytes = selected.as_bytes();
+        let element = &bytes[..usize::from(bytes[1]) + 2];
+        let count = [u8::from(!pmkids.is_empty()), 0];
+        let expected = [&count[..], pmkids, &[0, 0x0f, 0xac, 6]].concat();
+        assert_eq!(element[22..], expected);
+        assert_eq!(bytes[element.len()..], [244, 1, 0x20]);
+        let parsed = RsnElement::parse(element).unwrap();
+        assert_eq!(
+            parsed.group_management_cipher(),
+            Some(CipherSuite::BIP_CMAC_128)
+        );
+    }
+    assert_eq!(resumed.as_bytes().len(), SELECTED_SECURITY_IES_CAPACITY);
+    let without = selected(crate::security::ManagementProtection::Disabled);
+    assert_eq!(without.as_bytes().len(), SELECTED_RSN_IE_LEN + 3);
 }
 
 #[test]

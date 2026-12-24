@@ -36,8 +36,9 @@ const ASSOCIATION_RESPONSE_FRAME_CONTROL: crate::frame::FrameControlFields =
 const ASSOCIATION_FIXED_BODY_LEN: usize = 4;
 const SUPPORTED_RATES_ELEMENT_CAPACITY: usize = 8;
 const SELECTED_RSN_IE_LEN: usize = 22;
-/// The RSN element and, under SAE, an RSNXE of one capability octet.
-const SELECTED_SECURITY_IES_CAPACITY: usize = SELECTED_RSN_IE_LEN + PMKID_LIST_LEN + 3;
+/// The RSN element, a PMKID's list, the group management cipher and, under SAE, an RSNXE of one
+/// capability octet.
+const SELECTED_SECURITY_IES_CAPACITY: usize = SELECTED_RSN_IE_LEN + PMKID_LIST_LEN + 4 + 3;
 /// A PMKID list naming one PMKID.
 const PMKID_LIST_LEN: usize = 2 + 16;
 const HE_UL_MU_POWER_CAPABILITY_IE_LEN: usize = 14;
@@ -77,7 +78,7 @@ pub use management::{
     StaManagementSubtype, StaProtectedManagementFrame, parse_open_authentication_response,
     parse_sae_authentication, parse_sta_disconnect,
 };
-pub use security::SelectedRsn;
+pub use security::{GroupManagementSuite, SelectedRsn};
 
 fn management_header(
     frame_control: crate::frame::FrameControlFields,

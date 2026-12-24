@@ -1,5 +1,4 @@
-//! The port's start, stop and question through its public API, over a
-//! line of the tests that polls the real keeper at each pend.
+//! The port's start and stop through its public API, over a line of the tests that polls the real keeper at each pend.
 
 use std::boxed::Box;
 use std::cell::RefCell;
@@ -10,9 +9,7 @@ use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
-use oer_portable_memory_hand_over::{
-    AffineSpscQueue, AffineSpscSender, Latch, LatchRaise, Question,
-};
+use oer_portable_memory_hand_over::{AffineSpscQueue, AffineSpscSender, Latch, LatchRaise};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place, Served, Stop};
 use oer_soc_espressif_family_radio_ieee80211_receive_list::Anomaly;
 
@@ -34,7 +31,6 @@ enum Event {
     Pended,
     Retired,
     Served,
-    Reported,
     Edge,
     Published,
     Masked,
@@ -44,7 +40,6 @@ type Log = Rc<RefCell<Vec<Event>>>;
 
 const L: usize = 64;
 const N: usize = 4;
-const W: usize = 2;
 
 /// A ring that rebinds a unit for each spare it is given, up to `pending`
 /// units completed, or ends a service with an anomaly when told.
@@ -57,7 +52,7 @@ struct Units {
 struct Enabled;
 struct Edge;
 
-impl KeeperRing<W> for Units {
+impl KeeperRing for Units {
     type Enabled = Enabled;
     type Edge = Edge;
     type Buffer = u32;
@@ -66,11 +61,6 @@ impl KeeperRing<W> for Units {
     fn stop(&mut self, Enabled: Enabled) -> Edge {
         self.log.borrow_mut().push(Event::Edge);
         Edge
-    }
-
-    fn report(&mut self) -> [u32; W] {
-        self.log.borrow_mut().push(Event::Reported);
-        [7, *self.pending.borrow()]
     }
 
     fn serve<
@@ -155,8 +145,8 @@ fn next_entry() -> impl core::future::Future<Output = ()> {
     })
 }
 
-type Start = KeeperStart<Units, Raises, L, L, N, N, 1, W>;
-type End = KeeperEnd<Units, Raises, L, L, N, N, 1, W>;
+type Start = KeeperStart<Units, Raises, L, L, N, N, 1>;
+type End = KeeperEnd<Units, Raises, L, L, N, N, 1>;
 
 struct Rest;
 struct Ended;
@@ -179,15 +169,6 @@ impl Line {
             *keeper = None;
             *self.output.borrow_mut() = Some(end);
         }
-    }
-}
-
-/// The port's own level in the tests: its wait for its next entry.
-struct Own;
-
-impl oer_soc_espressif_family_contracts_platform::LevelWait for Own {
-    fn next_entry(&self) -> impl Future<Output = ()> {
-        next_entry()
     }
 }
 
@@ -235,8 +216,8 @@ impl BankEnable for Enable {
     }
 }
 
-type Port = Receive<Line, u32, L, N, N, 1, W>;
-type Rested = AtRest<Line, u32, Raises, L, L, N, N, 1, W>;
+type Port = Receive<Line, u32, L, N, N, 1>;
+type Rested = AtRest<Line, u32, Raises, L, L, N, N, 1>;
 
 struct Fixture {
     port: Port,
@@ -259,7 +240,6 @@ fn fixture() -> Fixture {
     let places = Box::leak(Box::new(AffineSpscQueue::<Place<'static, L>, 1>::new()));
     let (order, orders) = Box::leak(Box::new(Latch::<Orders>::new())).split();
     let (indicated, indications) = Box::leak(Box::new(Latch::<Indication>::new())).split();
-    let (asker, answerer, ask) = Box::leak(Box::new(Question::<W>::new())).split();
     let (down_tx, down_rx) = down.split();
     let (spares_up, spares_rx) = spares.split();
     let (places_up, places_rx) = places.split();
@@ -281,7 +261,6 @@ fn fixture() -> Fixture {
             places: places_up,
             orders: order,
             indication: indications,
-            question: asker,
         },
     );
     let at = AtRest::new(
@@ -295,9 +274,7 @@ fn fixture() -> Fixture {
             orders,
             indication: indicated,
             pend: raises.clone(),
-            question: answerer,
         },
-        ask,
     );
     Fixture {
         port,
@@ -494,28 +471,6 @@ fn a_stop_after_an_anomaly_gives_its_outcome_and_takes_the_indication() {
         Indication::EMPTY,
         "the indication's life ended with the stop"
     );
-}
-
-#[test]
-fn a_question_is_answered_by_the_running_keeper_and_a_stop_after_it_ends_as_any() {
-    let mut fixture = fixture();
-    let mut enable = Enable(fixture.log.clone());
-    let units = ring(&fixture);
-    let running = fixture.port.start(
-        fixture.at,
-        units,
-        Enabled,
-        (Masked::take(&mut enable), &mut fixture.seen),
-        MAC_STATION_INTERRUPT_MASK,
-        &(),
-    );
-    let (words, running) = finish(
-        fixture.port.report(running, &(), &Own),
-        "the question's pend makes the entry that answers it",
-    );
-    assert_eq!(words, [7, 0]);
-    let stopped = finish(fixture.port.stop(running, &()), "stopped");
-    assert_eq!(stopped.outcome, KeeperOutcome::Stopped);
 }
 
 #[test]

@@ -7333,13 +7333,13 @@ description = "wDev_AppendRxBlocks compares the entire RX_NEXT_DESCRIPTOR word w
 name = "RX_LAST_DESCRIPTOR"
 offset = 0x8c
 reset = { value = 0x0 }
-description = "Low 20 bits of the last descriptor accepted by the RX walker."
+description = "Low 20 bits of the last descriptor accepted by the RX walker; zero is none."
 
 [[registers.fields]]
 name = "ADDRESS_LOW"
 bits = "19:0"
 class = "read-only"
-pointer = { points-to = "WIFI_RX_DMA_DESCRIPTOR", placement = "dma-window", encoding = { width = 0x14, shift = 0x0, low-bits = true, high-field = "RX_DESCRIPTOR_HIGH_WINDOW.ADDRESS_HIGH" }, sources = ["ROM_REV0_WDEV_APPEND_RX_BLOCKS", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX"] }
+pointer = { points-to = "WIFI_RX_DMA_DESCRIPTOR", placement = "dma-window", encoding = { width = 0x14, shift = 0x0, low-bits = true, high-field = "RX_DESCRIPTOR_HIGH_WINDOW.ADDRESS_HIGH", zero-is-none = true }, sources = ["ROM_REV0_WDEV_APPEND_RX_BLOCKS", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "HW_WIFIMAC_RESET_SETS_WALKER_ENABLE_20261116"] }
 
 [[registers.fields]]
 name = "BITS_20_31_OPAQUE"

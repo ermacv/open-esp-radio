@@ -81,6 +81,7 @@ fn boot_evidence_round_trips() {
                 reset_reason,
                 raw_reset_reason: 3,
                 raw_reset_reason_hart1: 3,
+                stood: [Stood::At(7), Stood::Held],
                 end: End::Restart,
                 starts: 1,
             },
@@ -127,11 +128,21 @@ fn the_largest_end_fits_a_frame() {
         hart: u32::MAX,
         observations: [u32::MAX; 4],
     };
+    let trapped = LockupException {
+        cause: u32::MAX,
+        mtval: u32::MAX,
+        mepc: u32::MAX,
+    };
+    let locked = Stood::Locked {
+        first: trapped,
+        later: trapped,
+    };
     for end in [exception, panic, fault] {
         let boot = BootEvidence {
             reset_reason: ResetReason::CpuLockup,
             raw_reset_reason: u8::MAX,
             raw_reset_reason_hart1: u8::MAX,
+            stood: [locked; 2],
             end,
             starts: u32::MAX,
         };

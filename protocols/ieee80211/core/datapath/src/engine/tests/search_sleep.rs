@@ -341,6 +341,10 @@ impl World<'_, '_> {
     }
 
     fn check(&mut self) {
+        if !self.around.port.counts().sealed_well() {
+            self.problems
+                .push("a chain is not sealed by the key it names");
+        }
         let waits = self.a_waits();
         for (ids, more, again) in sent(&self.around).into_iter().skip(self.read) {
             let id = ids[0];

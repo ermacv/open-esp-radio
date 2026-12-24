@@ -89,6 +89,7 @@ asked = "an end that a probe's host asks for: it is the case itself"
 
 # soc/espressif/family/platform/bootstrap/src/startup.rs
 "soc/espressif/family/platform/bootstrap/src/startup.rs:crate::startup::run:terminal-entry:run:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["configuration-boot"], leaves = "bootstrap" }
+"soc/espressif/family/platform/bootstrap/src/startup.rs:crate::startup::run:terminal-reference:reset_all:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
 
 # soc/espressif/family/platform/runtime/src/fatal.rs
 "soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::fatal_halt:terminal-entry:fatal_halt:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
@@ -128,6 +129,7 @@ asked = "an end that a probe's host asks for: it is the case itself"
 # soc/espressif/family/platform/runtime/src/starts.rs
 "soc/espressif/family/platform/runtime/src/starts.rs:crate::starts:retained-slot:retained_static:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware"], stays = "mechanism" }
 "soc/espressif/family/platform/runtime/src/starts.rs:crate::starts:retained-slot:retained_static:2" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware"], stays = "mechanism" }
+"soc/espressif/family/platform/runtime/src/starts.rs:crate::starts:retained-slot:retained_static:3" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware"], stays = "mechanism" }
 
 # soc/espressif/family/platform/runtime/src/panic.rs
 "soc/espressif/family/platform/runtime/src/panic.rs:crate::panic:retained-slot:retained_static:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
@@ -196,6 +198,7 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "hil/probes/esp32s31-last-boot/src/image.rs:crate::image::end:terminal-reference:program_fault:2" = { owner = "hil/probes/esp32s31-last-boot", classes = ["requested-reset"], stays = "asked" }
 "hil/probes/esp32s31-last-boot/src/image.rs:crate::image::end:terminal-reference:restart_chip:1" = { owner = "hil/probes/esp32s31-last-boot", classes = ["requested-reset"], stays = "asked" }
 "hil/probes/esp32s31-last-boot/src/image.rs:crate::image::end:terminal-reference:restart_chip:2" = { owner = "hil/probes/esp32s31-last-boot", classes = ["requested-reset"], stays = "asked" }
+"hil/probes/esp32s31-last-boot/src/image.rs:crate::image:retained-slot:retained_static:2" = { owner = "hil/probes/esp32s31-last-boot", classes = ["requested-reset"], stays = "asked" }
 
 # hil/probes/esp32s31-flash-reset/src/image.rs
 "hil/probes/esp32s31-flash-reset/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-flash-reset", classes = ["rust-panic"], leaves = "exception-path" }
@@ -207,6 +210,10 @@ asked = "an end that a probe's host asks for: it is the case itself"
 # soc/espressif/esp32s31/bootstrap/src/entry.rs
 "soc/espressif/esp32s31/bootstrap/src/entry.rs:crate::bootstrap_main:terminal-entry:bootstrap_main:1" = { owner = "soc/espressif/esp32s31/bootstrap", classes = ["configuration-boot"], leaves = "bootstrap" }
 "soc/espressif/esp32s31/bootstrap/src/entry.rs:crate:terminal-binding:panic_handler:1" = { owner = "soc/espressif/esp32s31/bootstrap", classes = ["rust-panic"], leaves = "bootstrap" }
+
+# soc/espressif/esp32s31/bootstrap/src/profile/startup.rs
+"soc/espressif/esp32s31/bootstrap/src/profile/startup.rs:crate::profile::startup:retained-slot:retained_static:1" = { owner = "soc/espressif/esp32s31/bootstrap", classes = ["unexpected-hardware"], stays = "mechanism" }
+"soc/espressif/esp32s31/bootstrap/src/profile/startup.rs:crate::profile::startup::impl BootProfile for S31::reset_all:terminal-reference:reset_all:1" = { owner = "soc/espressif/esp32s31/bootstrap", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
 
 # hil/probes/esp32s31-case-c-sender/src/diagnostic.rs
 "hil/probes/esp32s31-case-c-sender/src/diagnostic.rs:crate::diagnostic:retained-slot:retained_static:1" = { owner = "hil/probes/esp32s31-case-c-sender", classes = ["configuration-boot", "cpu-exception", "rust-panic"], leaves = "radio-probes", stays = "hardware" }

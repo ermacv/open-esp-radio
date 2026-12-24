@@ -419,8 +419,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Encode and install one semantic AP CCMP key into an invalid entry.
     ///
     /// SOURCE: complete `wDev_Insert_KeyEntry` passes interface one to the
-    /// same `hal_crypto_enable` transaction. AP group keys occupy logical
-    /// slots 1..=4; the first associated AP peer observed hardware slot 8.
+    /// same `hal_crypto_enable` transaction.
     pub fn install_ap_ccmp_key_entry(
         &mut self,
         index: MacKeyEntryIndex,

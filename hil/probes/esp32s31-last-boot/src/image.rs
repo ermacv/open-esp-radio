@@ -10,14 +10,15 @@ use core::{
 
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_last_boot::{
-    self as service, End, Ending, FAULT, LOAD_ANSWERED, REFUSED, Request, SayWell, Way,
+    self as service, AskStart, CAUSES, End, Ending, FAULT, LOAD_ANSWERED, REFUSED, Request,
+    SayWell, Started, Way, Window,
 };
 use oer_portable_memory_hand_over::{
     AtomicWaker, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
 };
 use oer_portable_memory_placement::{Next, Place};
 use oer_portable_records_diagnostics::name;
-use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
+use oer_portable_time_contracts_clock::{Clock as _, Timer as _, counted_at};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
@@ -57,11 +58,16 @@ fn trap_here(_: &mut FromCpu2Irq) -> Leaves {
 }
 
 oer_soc_espressif_family_contracts_layout::retained_static! {
-    /// Whether the next start refuses, as the host asked the program before it.
+    /// How many more starts refuse, as the host asked the program before them, with
+    /// [`REFUSE`] above it: another image may have left a checked word of its own here.
     static ASKED: [u32; 2];
 }
-/// [`ASKED`]'s word for it.
-const REFUSE: u32 = 0x7265_6675;
+/// What tells a count of [`ASKED`]'s from any other word: its upper half.
+const REFUSE: u32 = 0x7265 << 16;
+oer_soc_espressif_family_contracts_layout::retained_static! {
+    /// The starts since then, and the cause of each as it read it, as many as have a place.
+    static CAME: [u32; 1 + CAUSES];
+}
 
 /// The console's state: only the console's future touches it.
 static WRITER: Place<First, Writer> = Place::new(Writer::new());
@@ -91,7 +97,9 @@ impl Observe for Twice {
         Controller::exception(claim, frame, stop, beside);
         // ORDERING: Relaxed: this hart stored it before the exception.
         if AGAIN.load(Ordering::Relaxed) {
-            oer_portable_machine_riscv::illegal_instruction()
+            // At an address, of a cause and with a value of its own, by which the record of a
+            // lock-up tells which of the two is the later.
+            crate::unmapped::load(Window::Psram);
         }
     }
 }
@@ -106,6 +114,7 @@ fn main(chip: Chip<Twice>) -> ! {
 /// Bring the probe up and run it for good, or refuse as the last program was asked.
 fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     let last = chip.last();
+    let causes = came(last.cause().code().to_u8());
     let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
     if asked_to_refuse() {
         const REASON: &str = REFUSED;
@@ -119,6 +128,12 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     } = irq;
     let timer = chip.system_timer;
     let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm0)?;
+    let started = Started {
+        after_micros: counted_at(time.clock().now())
+            .and_then(|counted| u32::try_from(counted.as_micros()).ok())
+            .unwrap_or(u32::MAX),
+        causes,
+    };
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     // The pads stay held by this frame, which lives as long as the program.
     let (mut console, _pads) =
@@ -129,6 +144,7 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     let mut asking = Asking {
         ask,
         well: hart.well(),
+        started,
     };
     let mut observer = Observing;
     let serve = pin!(oer_hil_agent::serve::<Request, _, _>(
@@ -165,11 +181,33 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     )
 }
 
-/// Whether the last program was asked that this start refuses. It is asked once.
+/// Whether a program before was asked that this start refuses. It is asked once: one refusal
+/// fewer is left.
 fn asked_to_refuse() -> bool {
-    ASKED
-        .try_lock()
-        .is_some_and(|mut asked| read(core::mem::take(&mut *asked)) == Some(REFUSE))
+    let Some(mut asked) = ASKED.try_lock() else {
+        return false;
+    };
+    let left = read(*asked)
+        .and_then(|asked| asked.checked_sub(REFUSE))
+        .filter(|asked| (1..=u32::from(u16::MAX)).contains(asked));
+    *asked = left.map_or([0; 2], |left| {
+        checked(REFUSE.wrapping_add(left.wrapping_sub(1)))
+    });
+    left.is_some()
+}
+
+/// Keep the `cause` of this start after those of the starts before it, and give them all.
+fn came(cause: u8) -> [u8; CAUSES] {
+    let Some(mut came) = CAME.try_lock() else {
+        return [0; CAUSES];
+    };
+    let [starts, causes @ ..] = &mut *came;
+    if let Some(place) = causes.get_mut(*starts as usize) {
+        *place = cause.into();
+    }
+    *starts = starts.saturating_add(1);
+    // Each is a cause, but where the memory held none: that is seen by its first word.
+    causes.map(|cause| cause.to_le_bytes()[0])
 }
 
 oer_protocols_hil_agent::image_keys! {
@@ -177,7 +215,10 @@ oer_protocols_hil_agent::image_keys! {
     KEYS = [Request]
 }
 
-const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image { keys: KEYS };
+const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
+    keys: KEYS,
+    well: oer_hil_agent::SaysWell::Program,
+};
 
 /// What the console answers at once: nothing; every request is a command.
 struct Observing;
@@ -187,9 +228,14 @@ impl service::Observer for Observing {}
 struct Asking {
     ask: WakingSpscSender<'static, Way, 1, Notify, Notify>,
     well: Well,
+    started: Started,
 }
 
 impl service::Commander for Asking {
+    async fn ask_start(&mut self, _: AskStart) -> Started {
+        self.started
+    }
+
     async fn end(&mut self, End(way): End) -> Ending {
         self.ask.ready().await.send(way);
         Ending
@@ -221,9 +267,12 @@ async fn end(
         timer.wait_until(left).await;
     }
     match way {
-        Way::RefusedStart => {
+        Way::RefusedStarts(starts) => {
             if let Some(mut asked) = ASKED.try_lock() {
-                *asked = checked(REFUSE);
+                *asked = checked(REFUSE.wrapping_add(starts.into()));
+            }
+            if let Some(mut came) = CAME.try_lock() {
+                *came = [0; 1 + CAUSES];
             }
             restart_chip(cores)
         }

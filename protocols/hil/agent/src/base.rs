@@ -17,9 +17,8 @@ use oer_protocols_hil_protocol::{
 /// What the base module reads from the platform.
 pub trait Platform {
     fn boot_evidence(&self) -> BootEvidence;
-    /// Acknowledge only after the complete boot-evidence frame and newline
-    /// have been written. Enqueuing or a refused write is not success.
-    fn boot_evidence_written(&self);
+    /// A request was answered and not refused: the whole frame and its newline are written.
+    fn answered(&self);
 }
 
 /// The image's own requests, beyond the base module.
@@ -98,7 +97,6 @@ pub enum Request<C> {
 pub struct Sent {
     pub frames: u32,
     pub dropped: u32,
-    pub notes_dropped: u32,
 }
 
 /// The link health of a console that decoded `received` and sent `sent`.
@@ -117,7 +115,6 @@ pub fn link_health(received: DecodeCounters, sent: Sent) -> LinkHealth {
         rx_overflows: received.overflows,
         tx_frames: sent.frames,
         tx_dropped: sent.dropped,
-        notes_dropped: sent.notes_dropped,
     }
 }
 

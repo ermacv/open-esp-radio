@@ -2,12 +2,22 @@
 
 use super::{PMKID_LIST_LEN, SELECTED_RSN_IE_LEN, SELECTED_SECURITY_IES_CAPACITY};
 
-use crate::security::{AssociationAkm, AssociationSecurity, Pmkid, RsnAssociation};
+use crate::security::{
+    AssociationAkm, AssociationSecurity, GroupManagementCipher, Pmkid, RsnAssociation,
+};
 
 use crate::security::rsn::{
-    CipherSuite, RSNXE_ONE_OCTET_LEN, RsnCapabilities, RsnExtendedCapabilities,
-    rsn_single_suite_element, rsnx_element,
+    CipherSuite, RSN_GROUP_MANAGEMENT_ELEMENT_LEN, RSNXE_ONE_OCTET_LEN, RsnCapabilities,
+    RsnExtendedCapabilities, rsn_group_management_element, rsn_single_suite_element, rsnx_element,
 };
+
+/// Whether an RSN element names the group management cipher of an association that has one. An
+/// element without the suite says the default, BIP-CMAC-128 (IEEE Std 802.11-2020, 9.4.2.24.1).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GroupManagementSuite {
+    Named,
+    Omitted,
+}
 
 /// The association request's RSN element and RSNXE, and the security they
 /// negotiate.
@@ -55,16 +65,21 @@ impl SelectedRsn {
         resumed.security = AssociationSecurity::Rsn(association);
         let mut reader = oer_portable_values_wire::Reader::new(self.as_bytes());
         reader.array::<SELECTED_RSN_IE_LEN>().ok()?;
-        let rsnxe = reader.remaining();
-        // The element's Length grows by the PMKID List it now holds.
+        // An element that goes on behind the capabilities has an empty list before the suite: the
+        // PMKID's takes its place.
         let element = resumed.bytes.first_chunk_mut::<2>()?;
         let header = crate::management::ElementHeader::from_bytes(*element);
+        let goes_on = usize::from(header.length()) > SELECTED_RSN_IE_LEN.saturating_sub(2);
+        let grows = if goes_on {
+            reader.array::<2>().ok()?;
+            const { crate::encoding::octet::<{ PMKID_LIST_LEN - 2 }>() }
+        } else {
+            const { crate::encoding::octet::<PMKID_LIST_LEN>() }
+        };
+        // The suite, if there is one, and the RSNXE.
+        let rest = reader.remaining();
         *element = header
-            .with_length(
-                header
-                    .length()
-                    .checked_add(const { crate::encoding::octet::<PMKID_LIST_LEN>() })?,
-            )
+            .with_length(header.length().checked_add(grows)?)
             .to_bytes();
         crate::encoding::write_array::<SELECTED_RSN_IE_LEN, _, _>(
             &mut resumed.bytes,
@@ -76,12 +91,12 @@ impl SelectedRsn {
             &mut resumed.bytes,
             pmkid.octets(),
         );
-        let rsnxe_start = SELECTED_RSN_IE_LEN + PMKID_LIST_LEN;
-        oer_portable_values_wire::Writer::new(resumed.bytes.get_mut(rsnxe_start..)?)
-            .write(rsnxe)
+        let behind = SELECTED_RSN_IE_LEN + PMKID_LIST_LEN;
+        oer_portable_values_wire::Writer::new(resumed.bytes.get_mut(behind..)?)
+            .write(rest)
             .ok()?;
         resumed.length =
-            oer_portable_values_bounded::Length::new(rsnxe_start.checked_add(rsnxe.len())?).ok()?;
+            oer_portable_values_bounded::Length::new(behind.checked_add(rest.len())?).ok()?;
         Some(resumed)
     }
 }
@@ -91,39 +106,58 @@ impl SelectedRsn {
     /// of `extended` when there is one; the caller chose every field.
     ///
     /// The element names CCMP, the one cipher this codec encodes, as group
-    /// data and pairwise cipher, and the association's single AKM. It omits
-    /// the Group Management Cipher Suite: BIP-CMAC-128 is the default
-    /// (IEEE 802.11-2020 9.4.2.24.1). A PMKID follows through
+    /// data and pairwise cipher, the association's single AKM and, as `suite` says, its group
+    /// management cipher. A PMKID follows through
     /// [`Self::with_pmkid`]; `association.pmkid` is recorded as `None`.
     pub fn rsn(
         association: RsnAssociation,
         capabilities: RsnCapabilities,
         extended: Option<RsnExtendedCapabilities>,
+        suite: GroupManagementSuite,
     ) -> Self {
         let mut selected = Self::OPEN;
         selected.security = AssociationSecurity::Rsn(RsnAssociation {
             pmkid: None,
             ..association
         });
-        crate::encoding::write_array::<0, _, _>(
-            &mut selected.bytes,
-            &rsn_single_suite_element(
-                CipherSuite::CCMP_128,
-                CipherSuite::CCMP_128,
-                association.akm.akm().suite_selector(),
-                capabilities,
-            ),
-        );
-        selected.length = oer_portable_values_bounded::Length::constant::<SELECTED_RSN_IE_LEN>();
-        if let Some(extended) = extended {
-            crate::encoding::write_array::<SELECTED_RSN_IE_LEN, _, _>(
-                &mut selected.bytes,
-                &rsnx_element(extended),
-            );
-            selected.length = oer_portable_values_bounded::Length::constant::<
-                { SELECTED_RSN_IE_LEN + RSNXE_ONE_OCTET_LEN },
-            >();
+        let akm = association.akm.akm().suite_selector();
+        match (suite, association.management) {
+            (GroupManagementSuite::Named, Some(GroupManagementCipher::BipCmac128)) => {
+                let element = rsn_group_management_element(
+                    CipherSuite::CCMP_128,
+                    CipherSuite::CCMP_128,
+                    akm,
+                    capabilities,
+                    CipherSuite::BIP_CMAC_128,
+                );
+                selected.write::<RSN_GROUP_MANAGEMENT_ELEMENT_LEN>(&element, extended)
+            }
+            (GroupManagementSuite::Named, None) | (GroupManagementSuite::Omitted, _) => {
+                let element = rsn_single_suite_element(
+                    CipherSuite::CCMP_128,
+                    CipherSuite::CCMP_128,
+                    akm,
+                    capabilities,
+                );
+                selected.write::<SELECTED_RSN_IE_LEN>(&element, extended)
+            }
         }
         selected
+    }
+
+    /// Write `element` and, behind it, the RSNXE of `extended`.
+    fn write<const LEN: usize>(
+        &mut self,
+        element: &[u8; LEN],
+        extended: Option<RsnExtendedCapabilities>,
+    ) {
+        crate::encoding::write_array::<0, _, _>(&mut self.bytes, element);
+        self.length = oer_portable_values_bounded::Length::constant::<LEN>();
+        if let Some(extended) = extended {
+            crate::encoding::write_array::<LEN, _, _>(&mut self.bytes, &rsnx_element(extended));
+            self.length = oer_portable_values_bounded::Length::clamped(
+                LEN.saturating_add(RSNXE_ONE_OCTET_LEN),
+            );
+        }
     }
 }

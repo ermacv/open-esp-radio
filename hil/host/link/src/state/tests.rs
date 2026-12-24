@@ -20,13 +20,13 @@ const HEALTH: LinkHealth = LinkHealth {
     rx_overflows: 0,
     tx_frames: 2,
     tx_dropped: 0,
-    notes_dropped: 0,
 };
 
 const EVIDENCE: BootEvidence = BootEvidence {
     reset_reason: ResetReason::PowerOn,
     raw_reset_reason: 1,
     raw_reset_reason_hart1: 0,
+    stood: [oer_protocols_hil_protocol::base::Stood::Held; 2],
     end: End::Unrecorded,
     starts: 1,
 };

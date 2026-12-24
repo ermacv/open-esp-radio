@@ -217,6 +217,29 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
             .boot_addr_hp_core()
     }
 
+    /// Switch the reset by a hart's own lock-up off for both harts, keeping every other bit.
+    ///
+    /// SOURCE: the register evidence `HW_S31_LOCKUP_RECORD_20261224`: the hart then stands
+    /// until a watchdog; ESP-IDF 4d80c1b2 `bootloader_esp32s31.c:75-87` sets both bits at
+    /// every start.
+    pub(crate) fn clear_lock_up_resets(&mut self) {
+        for hart in Hart::ALL {
+            self.reset.modify_hpcore_reset_ctrl(hart.index(), |word| {
+                word.clear_hpcore_lockup_reset_en();
+            });
+        }
+    }
+
+    /// Whether each hart's lock-up resets it, for a test of what was written.
+    #[cfg(test)]
+    pub(crate) fn lock_up_resets(&self) -> [bool; super::HARTS] {
+        Hart::ALL.map(|hart| {
+            self.reset
+                .read_hpcore_reset_ctrl(hart.index())
+                .hpcore_lockup_reset_en()
+        })
+    }
+
     /// Reset `core`'s CPU once: a pulse, not a hold.
     pub fn reset_core(&mut self, core: Hart) {
         self.reset

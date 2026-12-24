@@ -17,9 +17,9 @@ use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::ethernet::HEADER_LEN as ETHERNET;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    BackoffDraw, BackoffSource, Channel, ChannelWidth, GateNow, KeyWritten, PhyRate, PortPools,
-    PortRate, PortRates, Protection, Received, RegulatedChannel, RetryPlan, RetryStage, RxMeta,
-    RxMetadata, Signal, Station, StationReceive, Stopped, SupportedChannel,
+    BackoffDraw, BackoffSource, Channel, ChannelWidth, GateNow, InterfaceProtection, KeyWritten,
+    PhyRate, PortPools, PortRate, PortRates, Protection, Received, RegulatedChannel, RetryPlan,
+    RetryStage, RxMeta, RxMetadata, Signal, Station, StationReceive, Stopped, SupportedChannel,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     Carrying, ClientEvent, CopyPermit, DataPlace, EngineOfStation, EthernetSpan, FragmentContext,
@@ -43,7 +43,7 @@ use oer_protocols_ieee80211_runtime::data::{self, Came, NetworkReady, NetworkWak
 use oer_protocols_ieee80211_runtime::installation::{MachineOf, Parties, drive};
 use oer_protocols_ieee80211_testing_model::{
     Air, Anomaly, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES,
-    ModelCaps, ModelLent, ModelLink, ModelPort, ModelRoom, StationModel,
+    ModelCaps, ModelLent, ModelPort, ModelRoom, StationModel,
 };
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, PeerQos};
@@ -237,6 +237,12 @@ impl<'id> Told<'id> for Controller {
     }
     fn key_ended<const PEERS: usize>(&mut self, _peer: Peer<PEERS>, _end: KeyWritten) {}
     fn reply_owed<const PEERS: usize>(&mut self, _peer: Peer<PEERS>) {}
+    fn group_heard<const PEERS: usize>(
+        &mut self,
+        _peer: Peer<PEERS>,
+        _key_id: oer_protocols_ieee80211_wire::ccmp::GroupKeyId,
+    ) {
+    }
     fn frame<M: RxMetadata, const PEERS: usize>(
         &mut self,
         _of: FrameOf<PEERS>,
@@ -381,7 +387,11 @@ impl<'id> Radio<'_, 'id> {
         let ReceiveRule::Off(off) = data.rule() else {
             panic!("no rule is set at a run's beginning");
         };
-        off.set(&StationReceive::OtherBssManagement, port);
+        off.set(
+            &StationReceive::OtherBssManagement,
+            InterfaceProtection::Open,
+            port,
+        );
         assert_eq!(
             port.interface_state::<Station>().receive,
             Some(address(OWN))
@@ -401,7 +411,6 @@ impl<'id> Radio<'_, 'id> {
                     windows: [None; 8],
                     management: FrameProtection::Unprotected,
                 },
-                port: ModelLink { key: None },
                 numbers: TxNumbers::new(SequenceCounter::new(SequenceNumber::ZERO), None),
             },
         };

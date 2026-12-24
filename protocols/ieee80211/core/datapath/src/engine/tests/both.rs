@@ -72,7 +72,7 @@ macro_rules! linked {
 pub(super) use {flowing, linked};
 
 /// Our access point's open link to `client`.
-fn own_client(client: [u8; 6]) -> NewLink<ModelLink> {
+fn own_client(client: [u8; 6]) -> NewLink {
     let mut link = client_link(client);
     link.data.header = DataHeaderTemplate::to_client(
         IndividualAddress::new(Eui48::new(client)).unwrap(),
@@ -1115,7 +1115,6 @@ pub(super) fn group_before_a_sleeper<'id>(
     let link = NewGroupLink {
         access_point: IndividualAddress::new(Eui48::new(OWN)).unwrap(),
         protection: LinkProtection::Open,
-        port: ModelLink { key: None },
         sequence: SequenceCounter::new(SequenceNumber::ZERO),
         rate: around.port.rate(rate).unwrap(),
     };
@@ -1230,13 +1229,15 @@ fn the_groups_window_keeps_back_our_clients_alone() {
     });
 }
 
-/// Each interface's receive rule is set at its own address, changed and ended by itself.
+/// Each interface's receive rule is set at its own address, with what is done with its protected
+/// frames, changed and ended by itself.
 #[test]
 fn each_interfaces_rule_is_set_at_its_own_address() {
     use oer_protocols_ieee80211_contracts_lower_mac::{
-        AccessPoint, AccessPointReceive, ReceiveRule as Rules, Station, StationReceive,
-        SupportedFilter,
+        AccessPoint, AccessPointReceive, InterfaceProtection, InterfaceProtection::Open,
+        ReceiveRule as Rules, Station, StationReceive, SupportedFilter,
     };
+    use oer_protocols_ieee80211_wire::security::Spp;
     on_both(|engine, mut around| {
         let own = |octets| Some(IndividualAddress::new(Eui48::new(octets)).unwrap());
         let receive = |around: &Around<'_, _>| {
@@ -1245,7 +1246,15 @@ fn each_interfaces_rule_is_set_at_its_own_address() {
                 around.port.interface_state::<AccessPoint>().receive,
             )
         };
+        let protection = |around: &Around<'_, _>| {
+            (
+                around.port.interface_state::<Station>().protection,
+                around.port.interface_state::<AccessPoint>().protection,
+            )
+        };
+        let sealed = InterfaceProtection::Ccmp128(Spp::NotNegotiated);
         assert_eq!(receive(&around), (None, None));
+        assert_eq!(protection(&around), (None, None));
         macro_rules! rule {
             ($of:ident, $is:ident) => {
                 match flowing!(engine, $of).rule() {
@@ -1254,15 +1263,25 @@ fn each_interfaces_rule_is_set_at_its_own_address() {
                 }
             };
         }
-        rule!(station, Off).set(&StationReceive::OtherBssManagement, &mut around.port);
+        rule!(station, Off).set(&StationReceive::OtherBssManagement, Open, &mut around.port);
         assert_eq!(receive(&around), (own(STATION), None));
         let members = SupportedFilter::new(Rules::BSS_MEMBER).unwrap();
-        rule!(access_point, Off).set(&AccessPointReceive { filter: members }, &mut around.port);
+        rule!(access_point, Off).set(
+            &AccessPointReceive { filter: members },
+            sealed,
+            &mut around.port,
+        );
         assert_eq!(receive(&around), (own(STATION), own(OWN)));
-        rule!(station, Set).change(&StationReceive::OtherBssManagement, &mut around.port);
+        rule!(station, Set).change(
+            &StationReceive::OtherBssManagement,
+            sealed,
+            &mut around.port,
+        );
+        assert_eq!(protection(&around), (Some(sealed), Some(sealed)));
         rule!(station, Set).end(&mut around.port);
         assert_eq!(receive(&around), (None, own(OWN)));
-        rule!(station, Off).set(&StationReceive::OtherBssManagement, &mut around.port);
+        rule!(station, Off).set(&StationReceive::OtherBssManagement, Open, &mut around.port);
         assert_eq!(receive(&around), (own(STATION), own(OWN)));
+        assert_eq!(protection(&around), (Some(Open), Some(sealed)));
     });
 }

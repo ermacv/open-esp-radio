@@ -6,8 +6,8 @@
 use super::installed::Layout;
 use super::rates::{Caps, ampdu_air, single_air};
 use super::transmit::{
-    Addresses, AggregatePlan, BUFFERS, BYTES, FRAME, ProbePort, Record, Sender, SinglePlan, edca,
-    install_key, remove_key, tx_phase,
+    Addresses, AggregatePlan, BUFFERS, BYTES, FRAME, KEY, ProbePort, Record, Sender, SinglePlan,
+    edca, install_key, remove_key, tx_phase,
 };
 use super::{Duration, Failure, Timer, service, wait_micros};
 use core::marker::PhantomData;
@@ -27,14 +27,14 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
 use oer_protocols_ieee80211_core_datapath::names::QueueOf;
-use oer_protocols_ieee80211_core_datapath::numbers::TxNumbers;
+use oer_protocols_ieee80211_core_datapath::numbers::{KeyNumbers, KeySerial, TxNumbers};
 use oer_protocols_ieee80211_core_datapath::plane::{
-    AggregateRates, BssData, DataLink, DataPlane, HtLimits, NewLink, PeerLink, PlanRates, PpduPlan,
-    Publishing, Starting, TxWindow,
+    AggregateRates, BssData, DataLink, DataPlane, Form, HtLimits, NewLink, Order, PeerLink,
+    PlanRates, PpduPlan, Publishing, Starting, TxWindow,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
 use oer_protocols_ieee80211_core_datapath::record::NextWindow;
-use oer_protocols_ieee80211_core_upper_mac::ccmp::{CcmpPacketNumberStep, CcmpTxPacketNumber};
+use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
@@ -44,7 +44,7 @@ use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{NoDenial, TxLink, TxSent};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{NoDenial, TxSent};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::TxRoom;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::Room;
@@ -174,7 +174,6 @@ impl<'id, K: SettleCounter> PortBase<'id> for Transmit<'_, '_, '_, '_, '_, 'id, 
 }
 
 impl<K: SettleCounter> TxTypes for Transmit<'_, '_, '_, '_, '_, '_, K> {
-    type Link<I: InterfaceRole> = TxLink<I>;
     type Room = Room<TxRoom<BUFFERS, BYTES>, BUFFERS>;
     type Ack = MacAckSnr;
     type BlockAck = MacAckSnr;
@@ -189,14 +188,11 @@ impl<'id, K: SettleCounter>
         self.port.lend(queue, front)
     }
 
-    fn lay<'l, I: InterfaceRole, T>(
+    fn lay<I: InterfaceRole, T>(
         &mut self,
         room: Self::Room,
-        write: impl FnOnce(QueueId<1>, &mut [u8]) -> Result<Laying<'l, TxLink<I>, Record, BYTES>, T>,
-    ) -> Result<(), NotLaid<T>>
-    where
-        TxLink<I>: 'l,
-    {
+        write: impl FnOnce(QueueId<1>, &mut [u8]) -> Result<Laying<Record, BYTES>, T>,
+    ) -> Result<(), NotLaid<T>> {
         self.port.lay::<I, T>(room, write)
     }
 
@@ -240,19 +236,19 @@ impl<'id, K: SettleCounter>
         self.port.withdraw(queue)
     }
 
-    fn rewrite(&mut self, queue: QueueId<1>, write: impl FnMut(&Record, Waiting<'_>)) {
+    fn rewrite(&mut self, queue: QueueId<1>, write: impl FnMut(&mut Record, Waiting<'_>)) {
         self.port.rewrite(queue, write)
     }
 }
 
-/// What a stream's MSDUs are laid with: the plane that takes them, the
-/// link they go on and its numbers.
+/// What a stream's MSDUs are laid with: the plane that takes them and the
+/// link's numbers.
 struct Source<'f> {
-    plane: DataPlane<Caps, TxLink<Station>, (), Station, 1>,
+    plane: DataPlane<Caps, (), Station, 1>,
     /// Every MSDU of the stream, one and the same.
     frame: &'f [u8],
     queue: QueueOf<Station, 1>,
-    key: Option<CcmpTxPacketNumber>,
+    key: Option<KeyNumbers>,
     cycles: &'f mut service::CycleSpans,
 }
 
@@ -295,7 +291,7 @@ impl Source<'_> {
         let key = self.key.as_mut();
         let laid = self
             .plane
-            .lay(tx, self.queue.peer(), room, payload, now, || key);
+            .lay(tx, self.queue.peer(), room, payload, now, (KEY, || key));
         match laid {
             Ok(()) => Took::Laid,
             Err(_) => Took::Refused,
@@ -572,12 +568,17 @@ impl<'id> Sender<'_, 'id> {
         let frame = msdu
             .get(..ETHERNET.saturating_add(usize::from(request.length)))
             .ok_or((tx_phase::STREAM, 1))?;
-        let (tx_link, key) = match request.cipher {
-            StreamCipher::Open => (TxLink::<Station>::OPEN, None),
-            StreamCipher::Ccmp128 => (
-                TxLink::<Station>::CCMP128,
-                Some(CcmpTxPacketNumber::of_new_key(CcmpPacketNumberStep::ONE)),
-            ),
+        let key = match request.cipher {
+            StreamCipher::Open => None,
+            StreamCipher::Ccmp128 => Some(KeyNumbers::of_new_key(
+                KeySerial::BEFORE_ANY,
+                CcmpPacketNumberStep::ONE,
+            )),
+        };
+        // Everything of the stream goes, under the one key.
+        let order = Order {
+            form: Form::Fits,
+            key: key.as_ref().map(KeyNumbers::serial),
         };
         let counter = SequenceCounter::new(start);
         let Streamed {
@@ -601,7 +602,6 @@ impl<'id> Sender<'_, 'id> {
         };
         let made = NewLink {
             data: link.peer,
-            port: tx_link,
             numbers: TxNumbers::new(counter, Some([counter; 8])),
         };
         laying.plane.link(queue.peer(), made, ());
@@ -632,7 +632,7 @@ impl<'id> Sender<'_, 'id> {
                 let went = laying.plane.publish(
                     tx,
                     gate,
-                    |_| true,
+                    |_| Some(order),
                     QueueSet::first,
                     Starting {
                         now,
