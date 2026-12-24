@@ -417,8 +417,9 @@ pub struct Pair<C: Copy + 'static> {
     /// symbol, with what the vendor's own start leaves it at; the `SOURCE:` is
     /// the pair's module's.
     pub pointers: &'static [(&'static str, Pointee)],
-    /// Each word of the vendor's data the function reads that is no pointer, as
-    /// another part of the firmware leaves it.
+    /// Each word of the vendor's data the function reads that is no pointer, and
+    /// what it holds: as another part of the firmware leaves it, or as the pair's
+    /// module says.
     pub data: &'static [Datum],
     /// What the vendor's stack holds where nothing wrote it, for a case.
     pub stack: fn(C) -> Unwritten,
