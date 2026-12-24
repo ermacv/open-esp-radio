@@ -879,6 +879,8 @@ pub enum Fault {
     KeyUnwritten,
     /// An agreement is written of TID 0 whatever it was given.
     TidUnwritten,
+    /// A rule is set without the protection given with it.
+    SettingDropsProtection,
     /// A change of the receive rule writes the protection alone.
     ChangeUnwritten,
     /// A round is handed what no rule admits.
@@ -2706,6 +2708,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
         protection: InterfaceProtection,
     ) {
         self.call();
+        let protection = match self.has(Fault::SettingDropsProtection) {
+            true => InterfaceProtection::Open,
+            false => protection,
+        };
         self.set_receive::<I>(Some(HeldRule::of::<I>(address, rule, protection)));
     }
 

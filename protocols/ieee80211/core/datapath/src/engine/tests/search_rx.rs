@@ -808,14 +808,17 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             self.problems
                 .push("P9 data of a held link was kept for the reorder");
         }
+        // What lay in the ring as the data stopped is of no interface any more, and is counted as
+        // any such frame.
+        let mut may_refuse = engine_refused_before;
+        may_refuse.foreign += u16::try_from(ring_before).unwrap_or(u16::MAX);
         self.check(
             action,
             refused_before,
             &waits_before,
             link_before,
             places_before,
-            engine_refused_before,
-            ring_before,
+            may_refuse,
         );
     }
 
@@ -976,8 +979,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         waits_before: &[(u8, u64)],
         link_before: Link,
         places_before: usize,
-        engine_refused_before: RxRefusals,
-        ring_before: usize,
+        may_refuse: RxRefusals,
     ) {
         let now = self.around.micros;
         let waiting = self.waiting();
@@ -1264,11 +1266,8 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         if self.stopped && accounted > self.arrived.len() {
             self.problems.push("a unit is in two places");
         }
-        // P13: a stop refuses nothing of what waited, which goes back unread. What lay in the
-        // ring is of no interface any more, and is counted as any such frame.
-        let mut after_stop = engine_refused_before;
-        after_stop.foreign += u16::try_from(ring_before).unwrap_or(u16::MAX);
-        if action == Move::Stop && self.engine.rx_refusals() != after_stop {
+        // P13: a stop refuses nothing of what waited, which goes back unread.
+        if action == Move::Stop && self.engine.rx_refusals() != may_refuse {
             self.problems
                 .push("P13 the stop refused what waited instead of giving it back");
         }

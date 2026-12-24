@@ -1295,6 +1295,14 @@ fails! { life:
     what_is_given_fails_when_a_tid_is_not_written: TidUnwritten,
         "the hardware holds the agreement of",
         |model, rights| suite::the_hardware_holds_what_it_is_given(model, rights);
+    the_receive_rule_fails_when_its_setting_drops_the_protection: SettingDropsProtection,
+        "the hardware holds the protection given at the setting",
+        |model, rights| suite::the_receive_rule_is_a_right(
+            model, rights, station_address(), StationReceive::OtherBssManagement, StationReceive::Bss {
+                bssid: oer_protocols_ieee802_wire::IndividualAddress::new(
+                    Eui48::new([2, 0, 0, 0, 0, 9])).unwrap(),
+                filter: SupportedFilter::<ModelCaps, Station>::new(ReceiveRule::BSS_MEMBER).unwrap(),
+            });
     the_receive_rule_fails_when_a_change_is_not_written: ChangeUnwritten,
         "the hardware holds the other rule",
         |model, rights| suite::the_receive_rule_is_a_right(

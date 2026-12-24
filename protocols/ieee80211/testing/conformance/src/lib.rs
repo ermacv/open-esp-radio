@@ -772,6 +772,12 @@ pub fn the_receive_rule_is_a_right<'id, H, const G: usize, const A: usize>(
     };
     // The protection alone, and then the rule: each is a change of what the hardware holds.
     let mut held = harness.state();
+    set.change(harness.port(), &rule, SEALED);
+    assert_eq!(
+        harness.state(),
+        held,
+        "the hardware holds the protection given at the setting"
+    );
     for protection in [
         InterfaceProtection::Ccmp128(Spp::Negotiated),
         InterfaceProtection::Open,
