@@ -5,7 +5,9 @@ use crate::retained_fault::Claim;
 use crate::{retained_fault, starts::Start};
 pub use fault::FaultReason;
 const INVALID_HART: u32 = 2;
-use oer_portable_records_diagnostics::fault::{Class, Domain, Record, View};
+#[cfg(any(test, target_arch = "riscv32"))]
+use oer_portable_records_diagnostics::fault::{Class, Head};
+use oer_portable_records_diagnostics::fault::{Domain, Record, View};
 /// Bytes of the location's file path kept: its end, which names the file.
 pub const FILE_BYTES: usize = 48;
 /// Bytes of a static panic message kept: its start.
@@ -103,30 +105,6 @@ struct Payload {
     message_length: u32,
     file: [u8; FILE_BYTES],
     message: [u8; MESSAGE_BYTES],
-}
-impl Payload {
-    fn bytes(&self) -> [u8; 28 + FILE_BYTES + MESSAGE_BYTES] {
-        let mut bytes = [0; 28 + FILE_BYTES + MESSAGE_BYTES];
-        let words = [
-            self.hart,
-            self.in_interrupt,
-            self.interrupted_pc,
-            self.line,
-            self.column,
-            self.file_length,
-            self.message_length,
-        ];
-        for (to, from) in bytes.iter_mut().zip(
-            words
-                .into_iter()
-                .flat_map(u32::to_ne_bytes)
-                .chain(self.file)
-                .chain(self.message),
-        ) {
-            *to = from;
-        }
-        bytes
-    }
 }
 oer_soc_espressif_family_contracts_layout::retained_static! { pub(crate) static SLOT: Record; }
 
@@ -276,21 +254,34 @@ pub(crate) fn with_invalid_hart_record<R>(
     raw: u32,
     reset: impl FnOnce() -> R,
 ) -> R {
-    if let Ok(record) = encode_invalid_hart(raw) {
-        let _committed = claim.commit(&SLOT, record);
-    }
+    claim.record(&SLOT, invalid_hart(raw), &[]);
     reset()
 }
 
-fn encode_invalid_hart(raw: u32) -> Result<Record, oer_portable_records_diagnostics::fault::Error> {
-    Record::encode(
-        Class::HardwareImpossible,
-        Domain::InvalidHart,
-        INVALID_HART,
-        raw,
-        0,
-        &[0_u8; 0],
-    )
+/// The head of an invalid hart's record, which has no words.
+#[cfg(any(test, target_arch = "riscv32"))]
+const fn invalid_hart(raw: u32) -> Head {
+    Head {
+        class: Class::HardwareImpossible,
+        domain: Domain::InvalidHart,
+        reason: INVALID_HART,
+        hart: raw,
+        context: 0,
+        start: 0,
+    }
+}
+
+/// The head of a named fault's record.
+#[cfg(any(test, target_arch = "riscv32"))]
+const fn named(reason: FaultReason, hart: u32) -> Head {
+    Head {
+        class: reason.class(),
+        domain: Domain::Runtime,
+        reason: reason as u32,
+        hart,
+        context: 0,
+        start: 0,
+    }
 }
 
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
@@ -299,16 +290,8 @@ pub fn reset_fault<P: oer_soc_espressif_family_contracts_platform::Platform>(
     observations: [u32; 4],
 ) -> ! {
     crate::fatal::reset_recording::<P>(|claim, _| {
-        if let Ok(record) = Record::encode(
-            reason.class(),
-            Domain::Runtime,
-            reason as u32,
-            oer_portable_machine_riscv::hart_id() as u32,
-            0,
-            &observations,
-        ) {
-            let _committed = claim.commit(&SLOT, record);
-        }
+        let head = named(reason, oer_portable_machine_riscv::hart_id() as u32);
+        claim.record(&SLOT, head, &[bytemuck::cast_slice(&observations)]);
     })
 }
 
@@ -337,38 +320,56 @@ fn write_named_fault<E>(
     emit(b"\n")
 }
 
-pub(crate) fn encode_panic(
+/// Give `write` the head and the parts of a panic's record, laid as [`Payload`] reads them.
+/// `interrupted` is the instruction an interrupt's handler that panicked had interrupted.
+#[cfg(any(test, target_arch = "riscv32"))]
+fn with_panic_record<R>(
     hart: u32,
-    in_interrupt: bool,
-    mepc: u32,
+    interrupted: Option<u32>,
     details: &PanicDetails<'_>,
-) -> Result<Record, oer_portable_records_diagnostics::fault::Error> {
-    let (file, file_length) = file_tail(details.file);
-    let (message, message_length) = match details.message {
-        Some(message) => {
-            let (bytes, length) = message_head(message);
-            (bytes, length.wrapping_add(1))
-        }
-        None => ([0; MESSAGE_BYTES], 0),
+    write: impl FnOnce(Head, &[&[u8]]) -> R,
+) -> R {
+    /// What stands past a text shorter than its place.
+    const PAST: [u8; MAX_TEXT] = [0; MAX_TEXT];
+    const MAX_TEXT: usize = if FILE_BYTES > MESSAGE_BYTES {
+        FILE_BYTES
+    } else {
+        MESSAGE_BYTES
     };
-    let payload = Payload {
-        hart,
-        in_interrupt: u32::from(in_interrupt),
-        interrupted_pc: if in_interrupt { mepc } else { 0 },
-        line: details.line,
-        column: details.column,
-        file_length,
-        message_length,
-        file,
-        message,
+    let past = |text: &[u8], bytes: usize| {
+        PAST.get(..bytes.saturating_sub(text.len()))
+            .unwrap_or(&PAST)
     };
-    Record::encode(
-        Class::RustPanic,
-        Domain::Panic,
-        1,
+    let file = file_tail(details.file);
+    let message = details.message.map(message_head);
+    let words = [
         hart,
-        u32::from(in_interrupt),
-        &payload.bytes(),
+        u32::from(interrupted.is_some()),
+        interrupted.unwrap_or(0),
+        details.line,
+        details.column,
+        file.len() as u32,
+        // None for a message with arguments, else one more than its length.
+        message.map_or(0, |message| (message.len() as u32).wrapping_add(1)),
+    ];
+    let head = Head {
+        class: Class::RustPanic,
+        domain: Domain::Panic,
+        reason: 1,
+        hart,
+        context: u32::from(interrupted.is_some()),
+        start: 0,
+    };
+    let message = message.unwrap_or(&[]);
+    write(
+        head,
+        &[
+            bytemuck::cast_slice(&words),
+            file,
+            past(file, FILE_BYTES),
+            message,
+            past(message, MESSAGE_BYTES),
+        ],
     )
 }
 
@@ -384,10 +385,10 @@ pub fn handle<'i, P: oer_soc_espressif_family_contracts_platform::Platform>(
         },
         oer_portable_machine_riscv::disable_interrupts,
         || {
-            let claim = retained_fault::claim().ok()?;
+            let claim = retained_fault::claim(retained_fault::Ends::Reset)?;
             let hart = oer_portable_machine_riscv::hart_id();
             if oer_soc_espressif_family_contracts_platform::Hart::new(hart as u32).is_err() {
-                return Some((
+                return Ok((
                     claim,
                     PanicDetails {
                         file: "",
@@ -419,21 +420,23 @@ pub fn handle<'i, P: oer_soc_espressif_family_contracts_platform::Platform>(
                     message: info.message().as_str(),
                 }
             };
-            if let Ok(record) = encode_panic(
+            with_panic_record(
                 hart as u32,
-                in_interrupt,
-                oer_portable_machine_riscv::read_mepc() as u32,
+                in_interrupt.then(|| oer_portable_machine_riscv::read_mepc() as u32),
                 &details,
-            ) {
-                let _committed = claim.commit(&SLOT, record);
-            }
-            Some((claim, details))
+                |head, parts| {
+                    claim.record(&SLOT, head, parts);
+                },
+            );
+            Ok((claim, details))
         },
     );
-    let Some((claim, details)) = recorded else {
-        crate::fatal::reset::<P>()
-    };
-    crate::fatal::reset_claimed::<P>(&claim, |claim, stop| hook(claim, &details, stop))
+    match recorded {
+        Ok((claim, details)) => {
+            crate::fatal::reset_claimed::<P>(&claim, |claim, stop| hook(claim, &details, stop))
+        }
+        Err(taken) => P::fatal(|fatal| crate::fatal::reset_unclaimed::<P>(fatal, taken)),
+    }
 }
 fn with_panic_mask<T>(
     mask_threshold: impl FnOnce(),
@@ -445,35 +448,33 @@ fn with_panic_mask<T>(
     core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
     record()
 }
-fn file_tail(file: &str) -> ([u8; FILE_BYTES], u32) {
+/// The last [`FILE_BYTES`] of a file's path, which name the file.
+fn file_tail(file: &str) -> &[u8] {
     let bytes = file.as_bytes();
-    let mut kept = [0; FILE_BYTES];
-    let mut length = 0;
-    for (to, from) in kept
-        .iter_mut()
-        .zip(bytes.iter().skip(bytes.len().saturating_sub(FILE_BYTES)))
-    {
-        *to = *from;
-        length += 1;
-    }
-    (kept, length)
+    bytes
+        .get(bytes.len().saturating_sub(FILE_BYTES)..)
+        .unwrap_or(bytes)
 }
 
-/// The first [`MESSAGE_BYTES`] of `message`, zero-padded, and how many there
-/// are; like [`file_tail`], without an index.
-fn message_head(message: &str) -> ([u8; MESSAGE_BYTES], u32) {
-    let mut kept = [0; MESSAGE_BYTES];
-    let mut length = 0;
-    for (to, from) in kept.iter_mut().zip(message.as_bytes()) {
-        *to = *from;
-        length += 1;
-    }
-    (kept, length)
+/// The first [`MESSAGE_BYTES`] of `message`.
+fn message_head(message: &str) -> &[u8] {
+    let bytes = message.as_bytes();
+    bytes.get(..MESSAGE_BYTES).unwrap_or(bytes)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// The record of a panic of `hart` outside an interrupt, made in start `start`.
+    pub(crate) fn record(hart: u32, start: u32, details: &PanicDetails<'_>) -> Record {
+        let mut slot = Record::EMPTY;
+        with_panic_record(hart, None, details, |head, parts| {
+            slot.write(Head { start, ..head }, parts)
+        })
+        .unwrap();
+        slot
+    }
 
     /// An early writer that refuses every record, as before the console's
     /// parts are installed, while another record holds it, or after a
@@ -494,17 +495,17 @@ mod tests {
     }
 
     fn committed(reason: FaultReason, observations: [u32; 4]) -> Record {
-        let record = Record::encode(
-            reason.class(),
-            Domain::Runtime,
-            reason as u32,
-            0,
-            0,
-            &observations,
-        )
-        .unwrap();
         let mut slot = Record::EMPTY;
-        slot.commit(record).unwrap();
+        slot.write_words(named(reason, 0), &observations);
+        slot
+    }
+
+    fn panicked(interrupted: Option<u32>, details: &PanicDetails<'_>) -> Record {
+        let mut slot = Record::EMPTY;
+        with_panic_record(0, interrupted, details, |head, parts| {
+            slot.write(head, parts)
+        })
+        .unwrap();
         slot
     }
 
@@ -542,7 +543,8 @@ mod tests {
 
     #[test]
     fn invalid_hart_keeps_its_full_raw_observation_and_registered_reason() {
-        let mut record = encode_invalid_hart(u32::MAX).unwrap();
+        let mut record = Record::EMPTY;
+        record.write(invalid_hart(u32::MAX), &[]).unwrap();
         let view = record.peek().unwrap();
         assert_eq!(view.class, Class::HardwareImpossible);
         assert_eq!(view.domain, Domain::InvalidHart as u32);
@@ -561,7 +563,7 @@ mod tests {
             column: 4,
             message: Some("first panic"),
         };
-        let mut record = encode_panic(0, true, 0x1234, &details).unwrap();
+        let mut record = panicked(Some(0x1234), &details);
         let decoded = previous_panic(&record.peek().unwrap()).unwrap();
         assert_eq!(decoded.file(), details.file);
         assert_eq!(decoded.message(), details.message);
@@ -582,7 +584,7 @@ mod tests {
             column: 0,
             message: Some(&message),
         };
-        let record = encode_panic(0, false, 0, &details).unwrap();
+        let record = panicked(None, &details);
         let decoded = previous_panic(&record.peek().unwrap()).unwrap();
         assert!(decoded.file().ends_with("/lib.rs"));
         assert_eq!(decoded.message(), message.get(..MESSAGE_BYTES - 1));
@@ -599,8 +601,8 @@ mod tests {
         for code in (1..=40).filter(|code| !retired.contains(code)) {
             let reason = FaultReason::from_code(code).unwrap();
             let words = [u32::MAX, 0x80000000, 17, 42];
-            let record =
-                Record::encode(reason.class(), Domain::Runtime, code, 0, 0, &words).unwrap();
+            assert_eq!(reason as u32, code);
+            let record = committed(reason, words);
             assert_eq!(
                 record
                     .peek()

@@ -992,16 +992,11 @@ mod tests {
         assert_eq!(tables.matches("VectorTable([None,").count(), 1);
         let pma = Pma::of(&tracked("esp32s31")).unwrap();
         assert!(!vectors::secondary_assembly(&one, &pma).contains("SECONDARY_ENTRY"));
-        assert!(!vectors::secondary_rust(&one).contains("_runtime_start_h1"));
+        // An image of one hart has no hart to launch: the bound of the launch fails.
+        assert!(!vectors::secondary_rust(&one).contains("secondary::Entry for"));
         assert!(
-            vectors::rust(&one)
-                .unwrap()
-                .contains("pub const USED_HARTS: u32 = 0x1;")
-        );
-        assert!(
-            vectors::rust(&chip)
-                .unwrap()
-                .contains("pub const USED_HARTS: u32 = 0x3;")
+            vectors::secondary_rust(&chip)
+                .contains("secondary::Entry for crate::secondary::SecondaryHart<1>")
         );
         // The stacks' markers stay the chip's geometry: an unused hart's are
         // empty ranges (the layout's script, made from the chip's vectors).

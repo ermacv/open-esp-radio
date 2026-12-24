@@ -190,8 +190,8 @@ crate's module tree:
 - `soc/espressif/family/platform/executor/` contains the executor and its `bind!` macro,
   without a chip-specific feature or dependency. `soc/espressif/esp32s31/composition/`
   declares the `Esp32s31` executor binding over the HAL's platform contract,
-  alongside the chip's retained fault records and its platform and console
-  bindings.
+  alongside what the chip adds to the runtime's fault records and its platform and
+  console bindings.
 - `soc/espressif/esp32c5/` contains `vendor/`, its artifacts' pins and partitions,
   and `facts/`, its flash metadata, for ESP-IDF peers; it contains no Rust
   package.

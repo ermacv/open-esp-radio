@@ -96,8 +96,9 @@ pub trait BootProfile: Sized {
         deadline: &BootDeadline<'_, Self::Monotonic>,
     ) -> Result<(), BootFailure>;
     /// Put the radio's power at its power-on value, whatever a reset kept of the
-    /// program before. A few writes, with no wait and no failure.
-    fn rest_radio_power(power: &mut Self::RadioPower);
+    /// program before. A few writes, with no wait and no failure. After the last use
+    /// of the analog bus, whose clock may end with it.
+    fn rest_radio_power(power: &mut Self::RadioPower, active: &mut Self::Active);
     /// Switch the analog bus on until the result ends.
     fn analog_on(bus: &mut Self::AnalogBus) -> Self::AnalogBusOn<'_>;
     fn take_watchdogs(parts: Self::WatchdogParts) -> Self::Watchdogs;
@@ -310,7 +311,7 @@ pub struct Resources<'a, Pages: 'static> {
 pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     resources: Resources<'_, B::TuningPages>,
 ) -> ! {
-    use crate::{fail, print};
+    use crate::fail;
     use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
     // SAFETY: the reset entry calls this once, first of all, by this function's
     // contract, and no other code of the image begins a series.
@@ -336,27 +337,22 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     // The core beside the harts first: a program that an image before left on it may
     // write the retained memory, whose words `start` reads and counts in.
     B::hold_lp_core(&mut lp_core);
-    let monotonic = B::start_timer(timer);
-    let deadline = monotonic
-        .as_ref()
-        .map(|clock| BootDeadline::start(clock, B::BUDGET));
-    let held = deadline
-        .as_ref()
-        .map(|deadline| deadline.hold(B::LP_CORE_SLEEP));
+    let monotonic = B::start_timer(timer).map_err(|LatchStuck| BootFailure::CounterLatch);
+    let timed = monotonic.as_ref().map_err(|failure| *failure).map(|clock| {
+        let deadline = BootDeadline::start(clock, B::BUDGET);
+        let held = deadline.hold(B::LP_CORE_SLEEP);
+        (deadline, held)
+    });
     let previous = crate::start::<B::Port>();
     B::install_console(console);
     crate::started::<B::Port>(previous);
     checked::<B, _>(resources.pma.map_err(Into::into));
-    let (Ok(deadline), Ok(held)) = (&deadline, held) else {
-        print::<B::Port>("OER_BOOT bootstrap=FAIL reason=");
-        print::<B::Port>("monotonic");
-        fail::<B::Port>("\r\n")
-    };
+    let (deadline, held) = checked::<B, _>(timed);
+    let deadline = &deadline;
     checked::<B, _>(held.map_err(Into::into));
     checked::<B, _>(B::select_lp_fast(&mut lp_fast, deadline));
     oer_soc_espressif_family_boot::drivers::soc::initialize(&mut soc, &B::ENTROPY, deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=soc-init\r\n"));
-    B::rest_radio_power(&mut radio_power);
     let watchdogs = B::take_watchdogs(watchdogs);
     let slow_clock_rate = checked::<B, _>(B::slow_clock(&mut slow_clock, deadline));
     crate::slow_clock_measured::<B::Port>(slow_clock_rate);
@@ -379,6 +375,8 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         &mut caches,
         deadline,
     ));
+    // The analog bus's last use is over.
+    B::rest_radio_power(&mut radio_power, &mut active);
     let flash_image = mmu::FlashImage {
         offset: resources.flash_image,
     };

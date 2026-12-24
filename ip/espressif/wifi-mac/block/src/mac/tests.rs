@@ -66,7 +66,19 @@ pub(super) fn stored(fill: u32, operation: impl FnOnce(&mut Registers<'_>)) -> s
 
 /// `operation`'s own value over words of `fill`: for a reading.
 pub(super) fn read<R>(fill: u32, operation: impl FnOnce(&mut Registers<'_>) -> R) -> R {
-    let mut log = JournalLog::new(as_written as Answer);
+    read_over(as_written, fill, operation)
+}
+
+/// As [`read`], each read answered by `answer`.
+pub(super) fn read_answered<R>(
+    answer: Answer,
+    operation: impl FnOnce(&mut Registers<'_>) -> R,
+) -> R {
+    read_over(answer, 0, operation)
+}
+
+fn read_over<R>(answer: Answer, fill: u32, operation: impl FnOnce(&mut Registers<'_>) -> R) -> R {
+    let mut log = JournalLog::new(answer);
     let mut value = None;
     over(&mut log, fill, |mac| value = Some(operation(mac)));
     value.expect("the operation ran")

@@ -57,6 +57,8 @@ pub use wait::WaitFailure;
 /// back.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BootFailure {
+    /// The latch of the counter that every wait is timed by does not settle.
+    CounterLatch,
     /// A named boot wait was refused or passed its bound or the boot deadline.
     Wait(WaitFailure),
     /// The CPU clock did not reach its profile.
@@ -98,6 +100,7 @@ impl BootFailure {
     /// The `reason=` word of the bootstrap's failure line.
     pub const fn reason(self) -> &'static str {
         match self {
+            Self::CounterLatch => "monotonic",
             Self::Wait(failure) => failure.reason(),
             Self::Clock(failure) => failure.reason(),
             Self::Cache(failure) => failure.reason(),

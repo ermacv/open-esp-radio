@@ -378,14 +378,16 @@ mod tests {
         // A word is not enough: the CSR would keep another bound than was written.
         assert!(edit(&|ranges| ranges.insert(0, bounds(0, 0x80))).is_ok());
         assert!(edit(&|ranges| ranges.insert(0, bounds(0, 0x84))).is_err());
+        let too_many = edit(&|ranges| {
+            for step in 1..12 {
+                let start = 0x6000_0000 + step * 0x100_0000;
+                ranges.push(bounds(start, start + 0x80));
+            }
+        });
+        let refusal = too_many.expect_err("more ranges than the hart has entries");
         assert!(
-            edit(&|ranges| {
-                for step in 1..12 {
-                    let start = 0x6000_0000 + step * 0x100_0000;
-                    ranges.push(bounds(start, start + 0x10));
-                }
-            })
-            .is_err()
+            refusal.to_string().contains("needs 1 to 16 entries"),
+            "{refusal}"
         );
         let mut missing = base.clone();
         missing.pma = None;

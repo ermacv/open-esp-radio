@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "The HIL last-boot service: end the running program in one way of five, or say it is well"
+description = "The HIL last-boot service: end the running program in one way of its set, or say it is well"
 
 [dependencies]
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }

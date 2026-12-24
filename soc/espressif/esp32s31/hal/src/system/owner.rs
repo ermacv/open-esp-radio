@@ -562,8 +562,10 @@ impl RadioAccess {
         self.registers.read_noise_floor_dbm()
     }
 
-    pub fn receive_statistics_snapshot(&self) -> wifi_mac::MacRxStatisticsSnapshot {
-        self.registers.rx_statistics_snapshot()
+    pub fn receive_statistics_snapshot(
+        &self,
+    ) -> oer_ip_espressif_wifi_mac_block::ReceiveStatistics {
+        self.registers.mac.receive_statistics()
     }
 
     pub fn transmit_statistics_snapshot(&self) -> wifi_mac::MacTxStatisticsSnapshot {

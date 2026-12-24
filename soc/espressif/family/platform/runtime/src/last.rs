@@ -5,7 +5,7 @@
 //! before tells how that one ended.
 
 #[cfg(any(test, target_arch = "riscv32"))]
-use oer_portable_records_diagnostics::fault::{Class, Record};
+use oer_portable_records_diagnostics::fault::{Class, Head};
 use oer_portable_records_diagnostics::fault::{Domain, View};
 use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
 
@@ -35,7 +35,7 @@ pub enum End<E = PreviousException> {
     Program(Reason),
     /// The program restarted the chip by its own word.
     Restart,
-    /// Nothing says: a watchdog, the supply, a lock-up.
+    /// Nothing says: a watchdog, the supply, a lock-up before any record was whole.
     Unrecorded,
 }
 
@@ -110,17 +110,23 @@ pub(crate) enum Said<'a> {
 const SAID: u32 = 1;
 
 #[cfg(any(test, target_arch = "riscv32"))]
-impl Said<'_> {
-    pub(crate) fn record(
-        self,
-        hart: u32,
-    ) -> Result<Record, oer_portable_records_diagnostics::fault::Error> {
+impl<'a> Said<'a> {
+    /// Its record: the head, of `hart`, and the text that says it.
+    pub(crate) const fn record(self, hart: u32) -> (Head, &'a [u8]) {
         let (class, domain, reason) = match self {
             Self::Refused(reason) => (Class::ConfigurationBoot, Domain::Boot, reason),
             Self::Program(reason) => (Class::SoftwareInvariant, Domain::Program, reason),
             Self::Restart => (Class::RequestedReset, Domain::Restart, ""),
         };
-        Record::new(class, domain, SAID, hart, 0, reason.as_bytes())
+        let head = Head {
+            class,
+            domain,
+            reason: SAID,
+            hart,
+            context: 0,
+            start: 0,
+        };
+        (head, reason.as_bytes())
     }
 }
 
@@ -170,12 +176,23 @@ fn of_record(view: &View<'_>) -> Option<End> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oer_portable_records_diagnostics::fault::Record;
 
     const ENTERED: Option<BootStage> = Some(BootStage::RuntimeEntered);
 
     /// What a start after `number` is told, whose memory holds `said` of `made`.
     fn ends(found: Option<BootStage>, number: u32, said: Said<'_>, made: u32) -> End {
-        let record = said.record(0).unwrap().of_start(made);
+        let (head, text) = said.record(0);
+        let mut record = Record::EMPTY;
+        record
+            .write(
+                Head {
+                    start: made,
+                    ..head
+                },
+                &[text],
+            )
+            .unwrap();
         told(
             found,
             Start::new(number).map(Start::next),
@@ -210,13 +227,10 @@ mod tests {
             column: 4,
             message: Some("first panic"),
         };
-        let panicked = panic::encode_panic(1, false, 0, &details).unwrap();
+        let panicked = panic::tests::record(1, 7, &details);
         let frame = trap::tests::frame();
-        let trapped = trap::encode_exception(&frame, 0, 0x2f00_1000).unwrap();
-        let tells = |record: Record| {
-            let record = record.of_start(7);
-            told(ENTERED, Start::new(8), Some(&record.peek().unwrap()))
-        };
+        let trapped = trap::tests::record(0, 7);
+        let tells = |record: Record| told(ENTERED, Start::new(8), Some(&record.peek().unwrap()));
         let End::Panic(record) = tells(panicked) else {
             panic!("a panic");
         };

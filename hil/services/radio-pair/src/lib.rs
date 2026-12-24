@@ -729,7 +729,7 @@ pub enum Counters {
     Refused(Refusal),
 }
 
-/// The MAC's ordinary receive counters (`MacRxPrimaryStatistics`).
+/// The MAC's ordinary receive counters (`PrimaryStatistics`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct MacCounters {
     pub mpdu: u16,
@@ -749,7 +749,7 @@ pub struct MacCounters {
 }
 
 /// The baseband's and the normal receive's decoder errors
-/// (`MacRxDecodeErrorStatistics`), ten-bit counters.
+/// (`DecodeErrorStatistics`), ten-bit counters.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct DecodeCounters {
     pub brx_agc: u16,
@@ -765,7 +765,7 @@ pub struct DecodeCounters {
     pub nrx_unsupported: u16,
 }
 
-/// The MAC's and the baseband's hang counters (`MacRxHangStatistics`).
+/// The MAC's and the baseband's hang counters (`HangStatistics`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct HangCounters {
     pub rx: u8,

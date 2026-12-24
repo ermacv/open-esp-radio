@@ -2,7 +2,11 @@
 //! the one that ends the program. The second has the owner of the cores, by which a
 //! program restarts the chip or ends by a fault of its own.
 
-use core::{convert::Infallible, pin::pin};
+use core::{
+    convert::Infallible,
+    pin::pin,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_last_boot::{
@@ -18,7 +22,10 @@ use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     platform::Entropy,
-    start::{Chip, First, Hart0Tasks, StartFault, Timer, Well, program_fault, restart_chip},
+    start::{
+        Chip, Claim, Controller, First, Hart0Tasks, Observe, Recorded, StartFault, Stopped, Timer,
+        TrapFrame, Well, program_fault, restart_chip,
+    },
 };
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::{
@@ -57,15 +64,40 @@ type Asks = WakingSpscQueue<Way, 1, Notify, Notify>;
 type Notify = AtomicWaker;
 static ASKS: Place<Next<First>, Asks> = Place::new(WakingSpscQueue::new());
 
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    /// Whether the next exception's hook raises another.
+    static AGAIN: AtomicBool = AtomicBool::new(false), in critical_data "last_boot";
+}
+
+/// What this program observes of its own exception: the interrupt controller's words, after
+/// which it may raise another inside the handler.
+struct Twice;
+
+impl Observe for Twice {
+    #[inline(always)]
+    fn exception(
+        claim: &Claim<'_>,
+        frame: &TrapFrame,
+        stop: Stopped<'_, '_>,
+        recorded: &mut Recorded<'_>,
+    ) {
+        Controller::exception(claim, frame, stop, recorded);
+        // ORDERING: Relaxed: this hart stored it before the exception.
+        if AGAIN.load(Ordering::Relaxed) {
+            oer_portable_machine_riscv::illegal_instruction()
+        }
+    }
+}
+
 oer_soc_espressif_esp32s31_composition::entry!(main);
 
-fn main(chip: Chip) -> ! {
+fn main(chip: Chip<Twice>) -> ! {
     let Err(fault) = start(chip);
     fault.record_and_reset()
 }
 
 /// Bring the probe up and run it for good, or refuse as the last program was asked.
-fn start(chip: Chip) -> Result<Infallible, StartFault> {
+fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     let last = chip.last();
     let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
     if asked_to_refuse() {
@@ -181,6 +213,11 @@ async fn end(
             restart_chip(cores)
         }
         Way::Trapped => oer_portable_machine_riscv::illegal_instruction(),
+        Way::TrappedTwice => {
+            // ORDERING: Relaxed: the handler that reads it runs on this hart.
+            AGAIN.store(true, Ordering::Relaxed);
+            oer_portable_machine_riscv::illegal_instruction()
+        }
         Way::Starved => loop {
             // It reads the time and gives the hart to nobody: the watchdog ends it.
             let _ = timer.now();

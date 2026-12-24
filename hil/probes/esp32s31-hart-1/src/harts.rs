@@ -78,6 +78,8 @@ pub enum Ask<Q> {
 pub enum Job {
     /// It asks hart 0 so many questions.
     Ask(u32),
+    /// It traps at the instant.
+    Trap(Instant),
     /// It keeps its hart for good.
     Hang,
 }
@@ -219,6 +221,7 @@ pub async fn work(jobs: &mut Answers<Ask<Job>, Run>, up: &mut Up, timer: impl Ti
                 }
                 reply.answer(run);
             }
+            (Ask::This(Job::Trap(at)), _reply) => trap(&timer, at),
             (Ask::This(Job::Hang), _reply) => keep(&timer),
             (Ask::End, reply) => {
                 reply.answer(Run::default());
@@ -226,6 +229,12 @@ pub async fn work(jobs: &mut Answers<Ask<Job>, Run>, up: &mut Up, timer: impl Ti
             }
         }
     }
+}
+
+/// Give the hart to nobody until `at`, and execute an illegal instruction then.
+pub fn trap(clock: &impl Clock, at: Instant) -> ! {
+    while clock.now() < at {}
+    oer_portable_machine_riscv::illegal_instruction()
 }
 
 /// Read the time, and give the hart to nobody.
@@ -385,6 +394,11 @@ impl Askings {
         let (_, job) = within(job.ask(Ask::End), timer, deadline).await?;
         let (_, poll) = within(poll.ask(Ask::End), timer, deadline).await?;
         Ok(Self { down, job, poll })
+    }
+
+    /// Have hart 1 trap `at` that instant, and ask it nothing any more.
+    pub fn trap(self, at: Instant) {
+        let _in_work = self.job.ask(Ask::This(Job::Trap(at)));
     }
 
     /// Have hart 1 keep itself, and ask it nothing by this end any more.

@@ -62,7 +62,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let out = PathBuf::from(std::env::var_os("OUT_DIR").ok_or("cargo sets OUT_DIR")?);
     // An image that runs secondary harts has their generated entries: the
     // PMA program and one `SECONDARY_ENTRY` per hart. The Rust of the
-    // entries is generated always: without a secondary its one arm is `None`.
+    // entries is generated always: without a secondary it names none.
     let secondary_assembly = if vectors.secondaries().next().is_some() {
         let pma = oer_build_chip_facts::Pma::of(&facts)?;
         oer_build_chip_render::vectors::secondary_assembly(&vectors, &pma)

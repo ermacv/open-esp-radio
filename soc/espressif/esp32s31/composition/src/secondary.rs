@@ -143,6 +143,9 @@ pub const fn work<S: Second>() -> Work<S> {
 /// there, what that is lent, and the statics between the harts.
 #[cfg(target_arch = "riscv32")]
 pub trait Second: Sized + 'static {
+    /// Hart 1, which the image declares and so has an entry for.
+    #[doc(hidden)]
+    type Hart: oer_soc_espressif_family_platform_runtime::secondary::Entry;
     /// The program's interrupt table, with hart 1's own line.
     type Table: Rests<1, Token: Entry<Part = FromCpu1Irq, Byte = LineEnable<1>>>;
     /// What a run is lent, and gives back.
@@ -310,7 +313,7 @@ pub(crate) fn bring_up<S: Second>(
         work: answering,
     };
     let deadline = oer_soc_espressif_family_boot::wait::BootDeadline::start(clock, LAUNCH_BUDGET);
-    oer_soc_espressif_family_platform_runtime::launch::<Port, _, 1, _, _>(
+    oer_soc_espressif_family_platform_runtime::launch::<Port, _, S::Hart, _, _>(
         cores,
         permit,
         &deadline,
@@ -390,6 +393,7 @@ macro_rules! second {
                 > = $crate::secondary::__second::Place::new($crate::secondary::work::<$second>()), in critical_data "hart1_work";
             }
             impl $crate::secondary::Second for $second {
+                type Hart = $crate::secondary::__second::SecondaryHart<1>;
                 type Table = $table;
                 type Lent = $lent;
                 fn main(
@@ -426,6 +430,6 @@ pub mod __second {
         root::{Hart1Mail, Hart1Work},
     };
     pub use oer_soc_espressif_family_platform_runtime::{
-        Mailbox, SecondaryHandoff, placed_static, secondary_entry,
+        Mailbox, SecondaryHandoff, placed_static, secondary::SecondaryHart, secondary_entry,
     };
 }

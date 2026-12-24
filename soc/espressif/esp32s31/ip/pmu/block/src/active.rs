@@ -9,7 +9,8 @@
 //! each giving its own fields and nothing else:
 //!
 //! - [`Plls`]: the bootstrap's (the HAL's `Root::into_bootstrap`), which
-//!   sets the two supplies and keeps the PLLs it runs on powered;
+//!   sets the two supplies, keeps the PLLs it runs on powered and puts the
+//!   radio's bit at rest;
 //! - [`Radio`]: the radio domain's (the HAL's `Root::into_runtime`), which
 //!   powers the front end and its baseband's analog I²C.
 //!
@@ -105,6 +106,13 @@ impl<S, P: Placement> ActivePower<S, P> {
     pub fn record_word(&self) -> u32 {
         self.part.read_hp_active_hp_ck_power().record_word()
     }
+
+    /// Clear the baseband's analog-I²C power; every other bit of the word as read.
+    fn set_baseband_i2c_off(&mut self) {
+        self.part.modify_hp_active_hp_ck_power(|w| {
+            w.clear_hp_active_xpd_bb_i2c();
+        });
+    }
 }
 
 #[cfg(test)]
@@ -191,6 +199,14 @@ impl<P: Placement> ActivePower<Plls, P> {
         });
     }
 
+    /// Put the radio's one power bit of the word, the baseband's analog I²C, at its
+    /// power-on value, off: what a reset kept of the program before
+    /// (`HW_S31_WARM_RESETS_PMU_20261128`). The PLLs' power stands. Switching it on is
+    /// the radio's stage's alone.
+    pub fn rest_baseband_i2c(&mut self) {
+        self.set_baseband_i2c_off();
+    }
+
     /// Keep the CPU PLL and its analog-I²C interface powered in the active
     /// state, which the PMU applies again on every state change.
     pub fn keep_cpu_pll(&mut self) {
@@ -235,9 +251,7 @@ impl<P: Placement> ActivePower<Radio, P> {
     /// SOURCE: S31_PMU_HEADERS; HW_S31_RADIO_POWER_ON_WORDS_20261128 (the
     /// word's power-on image `0x44000000`, the bit clear).
     pub fn disable_frontend_baseband_i2c_power(&mut self) {
-        self.part.modify_hp_active_hp_ck_power(|w| {
-            w.clear_hp_active_xpd_bb_i2c();
-        });
+        self.set_baseband_i2c_off();
     }
 
     /// Whether the baseband's analog-I²C power is on. Writes nothing.

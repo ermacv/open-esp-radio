@@ -7,7 +7,7 @@ use core::{convert::Infallible, mem::MaybeUninit, pin::pin, sync::atomic::Atomic
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_hart_1::{
     self as service, Cross, Crossed, Hang, Hanging, Looked, Looks, Miss, Missed, Ran, Request,
-    Runs, SILENT, STUCK,
+    Runs, SILENT, STUCK, TrapBoth, Trapping,
 };
 use oer_portable_memory_hand_over::{
     AtomicWaker, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
@@ -81,6 +81,7 @@ enum Order {
     Miss(Miss),
     Runs(u32),
     Looks(u32),
+    Trap,
     Hang,
 }
 
@@ -363,6 +364,15 @@ impl Bench<'_> {
                         Err(Late) => self.stuck(),
                     }
                 }
+                Order::Trap => {
+                    // The answer goes out before it, and hart 1 is at its loop.
+                    let at = self.after(Duration::from_millis(20));
+                    asking.trap(at);
+                    self.timer
+                        .wait_until(self.after(Duration::from_millis(19)))
+                        .await;
+                    harts::trap(&self.timer, at)
+                }
                 Order::Hang => break asking.hang(),
             }
         };
@@ -546,6 +556,11 @@ impl service::Commander for Ordering {
     async fn looks(&mut self, Looks { rounds }: Looks) -> Looked {
         self.order.ready().await.send(Order::Looks(rounds));
         back(&mut self.looking).await
+    }
+
+    async fn trap(&mut self, _: TrapBoth) -> Trapping {
+        self.order.ready().await.send(Order::Trap);
+        Trapping
     }
 
     async fn hang(&mut self, _: Hang) -> Hanging {

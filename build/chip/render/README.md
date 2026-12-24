@@ -57,8 +57,7 @@ it.
   fragment `oer-staged-runtime-vectors.x`, which the runtime's build writes
   and its entry script includes) and the interrupt table's
   `LINES`, from the chip's harts and CLIC lines; `Vectors::used_by` narrows
-  the entries, the tables and the secondaries to the harts an image runs
-  (`USED_HARTS`).
+  the entries, the tables and the secondaries to the harts an image runs.
 - `stacks`: from the same geometry, the runtime's marker tables and exact vector coverage
   (the image checks' reviews, rendered in memory); handwritten ABI reviews live in
   `soc/espressif/family/contracts/layout/stack-coverage-reviews.toml`. Every name of a hart's

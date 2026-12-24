@@ -1,14 +1,24 @@
 //! One numeric fault envelope. Storage, election and reset belong to the platform.
 //! No old-layout decoder is provided. Integrity detects damaged bytes; it does
 //! not guarantee retention or an atomic commit across a loss of power.
+//!
+//! A record is written where it lies ([`Record::write`]): its 320 octets never stand on
+//! the stack of the path that fails. What is read after it, a **supplement**
+//! ([`Record::supplement`]), lies in the octets of the same payload past the committed
+//! ones, with a mark and a sum of its own: a path that ends while it is written leaves
+//! the record whole and the supplement absent.
 
 /// The octets of observation one record holds.
 pub const PAYLOAD_BYTES: usize = 280;
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 /// No hart sample was supplied by a pure payload encoder. InvalidHart records
 /// instead retain their exact observed value, including this bit pattern.
 pub const UNKNOWN_HART: u32 = u32::MAX;
 const COMPLETE: u32 = u32::from_le_bytes(*b"OERF");
+/// The mark of a whole supplement.
+const SUPPLEMENT: u32 = u32::from_le_bytes(*b"OERS");
+/// A supplement's own words, before its octets: the mark, their count and their sum.
+const SUPPLEMENT_WORDS: usize = 3;
 
 /// Numeric spellings of the classes in terminal-sites.toml.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -57,9 +67,6 @@ pub enum Domain {
     CpuException = 12,
     /// A start that refused, by its reason.
     Boot = 13,
-    /// What a CPU exception's hook read after the trap, beside the runtime's
-    /// trap-time record.
-    ExceptionObservation = 14,
     /// A running program that ended by a fault of its own, by its reason.
     Program = 15,
     /// A program that restarted the chip by its own word.
@@ -75,6 +82,21 @@ pub enum Error {
     Corrupt,
     Payload,
     Domain,
+}
+
+/// What a record says of itself, before what it observed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Head {
+    pub class: Class,
+    pub domain: Domain,
+    /// Its number in the domain.
+    pub reason: u32,
+    pub hart: u32,
+    pub context: u32,
+    /// The number of the start it is made in; zero where none is known. A boot that finds
+    /// it tells by the number whether it is of the start just before, or of an older one
+    /// whose record was never printed whole.
+    pub start: u32,
 }
 
 /// Every bit pattern is valid Rust data. Only `peek` validates a diagnostic.
@@ -97,7 +119,7 @@ pub struct Record {
 
 const _: () = const {
     if core::mem::size_of::<Record>() != 320 {
-        panic!("fault envelope layout must match version two");
+        panic!("fault envelope layout must match version three");
     }
 };
 
@@ -116,76 +138,90 @@ impl Record {
         checksum: 0,
     };
 
-    /// Fixed payload geometry is checked at monomorphization. Dynamic input
-    /// uses `new`, whose oversized input returns a typed refusal.
-    pub fn encode<T: bytemuck::NoUninit>(
-        class: Class,
-        domain: Domain,
-        reason: u32,
-        hart: u32,
-        context: u32,
-        payload: &T,
-    ) -> Result<Self, Error> {
+    /// Write a record of `words` in place, as [`Self::write`]: their count is checked as
+    /// the program is built.
+    pub fn write_words<const N: usize>(&mut self, head: Head, words: &[u32; N]) {
         const {
-            if core::mem::size_of::<T>() > PAYLOAD_BYTES {
+            if size_of::<[u32; N]>() > PAYLOAD_BYTES {
                 panic!("fixed fault payload exceeds the shared envelope");
             }
         }
-        Self::new(
-            class,
-            domain,
-            reason,
-            hart,
-            context,
-            bytemuck::bytes_of(payload),
-        )
+        self.fill(
+            head,
+            size_of::<[u32; N]>() as u32,
+            &[bytemuck::cast_slice(words)],
+        );
     }
 
-    /// Encode a bounded payload without truncation or an implicit fallback.
-    pub fn new(
-        class: Class,
-        domain: Domain,
-        reason: u32,
-        hart: u32,
-        context: u32,
-        payload: &[u8],
-    ) -> Result<Self, Error> {
-        let mut record = Self::EMPTY;
-        let to = record
-            .payload
-            .get_mut(..payload.len())
-            .ok_or(Error::Overflow {
-                length: payload.len(),
-            })?;
-        for (to, from) in to.iter_mut().zip(payload) {
-            *to = *from;
+    /// Write a record of `parts`, one after another, in place. The mark goes first and
+    /// comes last, after every octet and their sum.
+    ///
+    /// # Errors
+    /// The parts are longer than a record holds: nothing is written, and what lay here
+    /// lies here still.
+    pub fn write(&mut self, head: Head, parts: &[&[u8]]) -> Result<(), Error> {
+        let length = parts
+            .iter()
+            .fold(0_usize, |sum, part| sum.saturating_add(part.len()));
+        if length > PAYLOAD_BYTES {
+            return Err(Error::Overflow { length });
         }
-        record.length = u32::try_from(payload.len()).map_err(|_| Error::Overflow {
-            length: payload.len(),
-        })?;
-        record.class = class as u32;
-        record.domain = domain as u32;
-        record.reason = reason;
-        record.hart = hart;
-        record.context = context;
-        record.checksum = record.sum();
-        record.complete = COMPLETE;
-        Ok(record)
+        let length = u32::try_from(length).map_err(|_| Error::Overflow { length })?;
+        self.fill(head, length, parts);
+        Ok(())
     }
 
-    /// The record as one of start `start`: a boot that finds it tells by the number
-    /// whether it is of the start just before, or of an older one whose record was
-    /// never printed whole.
-    #[must_use]
-    pub fn of_start(mut self, start: u32) -> Self {
-        self.start = start;
+    /// Write a record of `parts`, which are `length` octets and no more than a payload.
+    fn fill(&mut self, head: Head, length: u32, parts: &[&[u8]]) {
+        self.complete = 0;
+        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+        self.version = VERSION;
+        self.length = length;
+        self.class = head.class as u32;
+        self.domain = head.domain as u32;
+        self.reason = head.reason;
+        self.hart = head.hart;
+        self.context = head.context;
+        self.start = head.start;
+        // The octets past the parts are zero, so no earlier supplement is this record's.
+        put(&mut self.payload, parts);
         self.checksum = self.sum();
-        self
+        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+        self.complete = COMPLETE;
     }
 
+    /// Write what was read after the record, beside it: its mark last, and nothing of the
+    /// record touched.
+    ///
+    /// # Errors
+    /// The record is not whole, or the parts do not fit beside it: nothing is written.
+    pub fn supplement(&mut self, parts: &[&[u8]]) -> Result<(), Error> {
+        self.peek()?;
+        let length = parts
+            .iter()
+            .fold(0_usize, |sum, part| sum.saturating_add(part.len()));
+        let overflow = Error::Overflow { length };
+        let record = usize::try_from(self.length).map_err(|_| Error::Payload)?;
+        let (own, octets) = self
+            .payload
+            .get_mut(beside(record)..)
+            .and_then(|rest| rest.split_first_chunk_mut::<{ SUPPLEMENT_WORDS * 4 }>())
+            .ok_or(overflow)?;
+        let octets = octets.get_mut(..length).ok_or(overflow)?;
+        put(octets, parts);
+        let count = u32::try_from(length).map_err(|_| overflow)?;
+        let sum = fold(SUM, octets);
+        let (mark, counted) = own.split_first_chunk_mut::<4>().ok_or(overflow)?;
+        put(counted, &[&count.to_le_bytes(), &sum.to_le_bytes()]);
+        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+        *mark = SUPPLEMENT.to_le_bytes();
+        Ok(())
+    }
+
+    /// The sum of the envelope and of the octets it counts.
     fn sum(&self) -> u32 {
-        let mut sum = 0x811c_9dc5_u32;
-        for byte in [
+        let length = usize::try_from(self.length).unwrap_or(PAYLOAD_BYTES);
+        let head = [
             self.version,
             self.length,
             self.class,
@@ -195,13 +231,9 @@ impl Record {
             self.context,
             self.start,
         ]
-        .into_iter()
-        .flat_map(u32::to_le_bytes)
-        .chain(self.payload)
-        {
-            sum = (sum ^ u32::from(byte)).wrapping_mul(0x0100_0193);
-        }
-        sum
+        .iter()
+        .fold(SUM, |sum, word| fold(sum, &word.to_le_bytes()));
+        fold(head, self.payload.get(..length).unwrap_or(&self.payload))
     }
 
     pub fn peek(&self) -> Result<View<'_>, Error> {
@@ -228,19 +260,8 @@ impl Record {
             context: self.context,
             start: self.start,
             payload,
+            supplement: self.payload.get(beside(length)..).and_then(supplement_of),
         })
-    }
-
-    /// Commit marker is written last, after all bytes and their checksum.
-    pub fn commit(&mut self, mut record: Self) -> Result<(), Error> {
-        record.peek()?;
-        record.complete = 0;
-        self.complete = 0;
-        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
-        *self = record;
-        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
-        self.complete = COMPLETE;
-        Ok(())
     }
 
     /// The emitter's `Ok` acknowledges the complete output. Refusal keeps bytes.
@@ -252,6 +273,42 @@ impl Record {
         self.complete = 0;
         Ok(())
     }
+}
+
+/// The first value of a sum (FNV-1a, 32 bits).
+const SUM: u32 = 0x811c_9dc5;
+
+/// `sum` over `octets` too.
+fn fold(sum: u32, octets: &[u8]) -> u32 {
+    octets.iter().fold(sum, |sum, octet| {
+        (sum ^ u32::from(*octet)).wrapping_mul(0x0100_0193)
+    })
+}
+
+/// Lay `parts` one after another into `octets`, and zeros after them.
+fn put(octets: &mut [u8], parts: &[&[u8]]) {
+    let mut from = parts.iter().flat_map(|part| part.iter());
+    for to in octets {
+        *to = from.next().copied().unwrap_or(0);
+    }
+}
+
+/// Where a supplement begins beside a record of `length` octets: at the next word.
+const fn beside(length: usize) -> usize {
+    length.saturating_add(3) & !3
+}
+
+/// The supplement in `rest`, if one was written whole.
+fn supplement_of(rest: &[u8]) -> Option<&[u8]> {
+    let (own, octets) = rest.split_first_chunk::<{ SUPPLEMENT_WORDS * 4 }>()?;
+    let word = |octets: &[u8]| octets.first_chunk().copied().map(u32::from_le_bytes);
+    if word(own)? != SUPPLEMENT {
+        return None;
+    }
+    let count = word(own.get(4..)?)?;
+    let sum = word(own.get(8..)?)?;
+    let octets = octets.get(..usize::try_from(count).ok()?)?;
+    (fold(SUM, octets) == sum).then_some(octets)
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -270,6 +327,8 @@ pub struct View<'a> {
     /// The number of the start it was made in; zero where none was known.
     pub start: u32,
     pub payload: &'a [u8],
+    /// What was read after it; none where nothing was, or its path ended before.
+    pub supplement: Option<&'a [u8]>,
 }
 
 impl View<'_> {
@@ -284,14 +343,43 @@ impl View<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const PANIC: Head = Head {
+        class: Class::RustPanic,
+        domain: Domain::Panic,
+        reason: 1,
+        hart: 0,
+        context: 0,
+        start: 0,
+    };
+
+    fn written(head: Head, parts: &[&[u8]]) -> Record {
+        let mut record = Record::EMPTY;
+        record.write(head, parts).unwrap();
+        record
+    }
+
     #[test]
-    fn a_rejected_commit_does_not_destroy_the_previous_record() {
-        let mut previous = Record::new(Class::RustPanic, Domain::Panic, 1, 0, 0, &[7]).unwrap();
-        let original = previous;
-        let mut corrupt = original;
-        corrupt.checksum ^= 1;
-        assert_eq!(previous.commit(corrupt), Err(Error::Corrupt));
-        assert_eq!(previous, original);
+    fn parts_too_long_leave_what_lay_there() {
+        let mut record = written(PANIC, &[&[7]]);
+        let before = record;
+        assert_eq!(
+            record.write(PANIC, &[&[0; PAYLOAD_BYTES], &[1]]),
+            Err(Error::Overflow {
+                length: PAYLOAD_BYTES + 1
+            })
+        );
+        assert_eq!(record, before);
+        assert!(matches!(
+            record.supplement(&[&[0; PAYLOAD_BYTES]]),
+            Err(Error::Overflow { .. })
+        ));
+        assert_eq!(record, before);
+    }
+
+    #[test]
+    fn a_damaged_or_unknown_record_is_not_reported() {
+        let mut corrupt = written(PANIC, &[&[7]]);
         corrupt.version = u32::MAX;
         let emitted = core::cell::Cell::new(false);
         assert_eq!(
@@ -302,21 +390,21 @@ mod tests {
             Err(ReportError::Record(Error::UnknownVersion(u32::MAX)))
         );
         assert!(!emitted.get());
-        assert_eq!(corrupt.version, u32::MAX);
     }
+
     #[test]
     fn reboot_peek_output_refusal_and_success() {
-        let first = Record::new(
-            Class::UnexpectedHardware,
-            Domain::Phy,
-            11,
-            u32::MAX,
-            3,
-            &[0xff; 44],
-        )
-        .unwrap();
+        let head = Head {
+            class: Class::UnexpectedHardware,
+            domain: Domain::Phy,
+            reason: 11,
+            hart: u32::MAX,
+            context: 3,
+            start: 0,
+        };
         let mut reboot = Record::EMPTY;
-        reboot.commit(first).unwrap();
+        reboot.write_words(head, &[u32::MAX; 11]);
+        let first = reboot;
         assert_eq!(reboot.peek().unwrap().payload, &[0xff; 44]);
         assert_eq!(reboot.report(|_| Err(7)), Err(ReportError::Output(7)));
         assert_eq!(reboot, first);
@@ -328,19 +416,57 @@ mod tests {
             .unwrap();
         assert_eq!(reboot.peek().unwrap_err(), Error::Incomplete);
     }
+
     #[test]
     fn a_record_names_its_start_and_its_checksum_covers_the_number() {
-        let made = Record::new(Class::RustPanic, Domain::Panic, 1, 0, 0, &[7]).unwrap();
-        assert_eq!(made.peek().unwrap().start, 0);
-        let mut kept = Record::EMPTY;
-        kept.commit(made.of_start(41)).unwrap();
+        let mut kept = written(Head { start: 41, ..PANIC }, &[&[7]]);
         assert_eq!(kept.peek().unwrap().start, 41);
         kept.start = 42;
         assert_eq!(kept.peek().unwrap_err(), Error::Corrupt);
     }
+
+    #[test]
+    fn parts_lie_one_after_another() {
+        let record = written(PANIC, &[&[1, 2, 3], &[], &[4, 5]]);
+        let view = record.peek().unwrap();
+        assert_eq!(view.payload, &[1, 2, 3, 4, 5]);
+        assert_eq!(view.supplement, None);
+    }
+
+    /// Whatever a path that ends in the middle of the supplement leaves, the record is
+    /// whole, and the supplement is there only when all of it is.
+    #[test]
+    fn a_supplement_is_read_whole_or_not_at_all_and_never_touches_the_record() {
+        let record = written(PANIC, &[&[1, 2, 3, 4, 5]]);
+        let mut whole = record;
+        whole.supplement(&[&[6, 7], &[8]]).unwrap();
+        assert_eq!(whole.peek().unwrap().payload, &[1, 2, 3, 4, 5]);
+        assert_eq!(whole.peek().unwrap().supplement, Some(&[6, 7, 8][..]));
+        let from = beside(5);
+        for at in from..from + SUPPLEMENT_WORDS * 4 + 3 {
+            if whole.payload[at] == record.payload[at] {
+                continue;
+            }
+            let mut torn = whole;
+            torn.payload[at] = record.payload[at];
+            let view = torn.peek().unwrap();
+            assert_eq!(view.payload, &[1, 2, 3, 4, 5]);
+            assert_eq!(view.supplement, None, "octet {at}");
+        }
+        // The next record's path that ends before its supplement has none.
+        whole.write(PANIC, &[&[1, 2, 3, 4, 5]]).unwrap();
+        assert_eq!(whole.peek().unwrap().supplement, None);
+    }
+
+    #[test]
+    fn a_record_that_is_not_whole_takes_no_supplement() {
+        let mut record = Record::EMPTY;
+        assert_eq!(record.supplement(&[&[1]]), Err(Error::Incomplete));
+    }
+
     #[test]
     fn corruption_version_and_overflow_are_typed() {
-        let valid = Record::new(Class::SoftwareInvariant, Domain::Runtime, 1, 0, 0, &[7]).unwrap();
+        let valid = written(PANIC, &[&[7]]);
         let mut bad = valid;
         bad.payload[0] ^= 1;
         assert_eq!(bad.peek().unwrap_err(), Error::Corrupt);
@@ -350,17 +476,6 @@ mod tests {
         bad = valid;
         bad.length = u32::MAX;
         assert!(matches!(bad.peek(), Err(Error::Overflow { .. })));
-        assert!(matches!(
-            Record::new(
-                Class::Exhaustion,
-                Domain::Runtime,
-                1,
-                0,
-                0,
-                &[0; PAYLOAD_BYTES + 1]
-            ),
-            Err(Error::Overflow { .. })
-        ));
         bad = valid;
         bad.class = u32::MAX;
         assert_eq!(bad.peek().unwrap_err(), Error::UnknownClass(u32::MAX));

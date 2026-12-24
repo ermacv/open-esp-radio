@@ -2,8 +2,8 @@
 #![forbid(unsafe_code)]
 //! The HIL hart-1 service: the two harts of the device wake each other's tasks as often
 //! as the host asks, hart 0 reads past the data cache while hart 1 polls a word of the
-//! same memory, hart 1's runs end and begin again, and hart 1 stops answering when it is
-//! told to.
+//! same memory, hart 1's runs end and begin again, both harts trap at one instant, and
+//! hart 1 stops answering when it is told to.
 
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
@@ -13,11 +13,13 @@ oer_protocols_hil_protocol::messages! {
     endpoint Miss = "hart-1/miss" => Missed;
     endpoint Runs = "hart-1/runs" => Ran;
     endpoint Looks = "hart-1/looks" => Looked;
+    endpoint TrapBoth = "hart-1/trap" => Trapping;
     endpoint Hang = "hart-1/hang" => Hanging;
     topic Crossed = "hart-1/crossed";
     topic Missed = "hart-1/missed";
     topic Ran = "hart-1/ran";
     topic Looked = "hart-1/looked";
+    topic Trapping = "hart-1/trapping";
     topic Hanging = "hart-1/hanging";
 }
 
@@ -126,6 +128,14 @@ pub struct Looked {
     pub took_micros: u32,
 }
 
+/// Both harts execute an illegal instruction at one instant, a little later.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct TrapBoth;
+
+/// They are told to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Trapping;
+
 /// Hart 1 keeps its executor for good.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Hang;
@@ -146,6 +156,7 @@ oer_protocols_hil_agent::service! {
         Miss(Miss) => command miss,
         Runs(Runs) => command runs,
         Looks(Looks) => command looks,
+        TrapBoth(TrapBoth) => command trap,
         Hang(Hang) => command hang,
     }
 }

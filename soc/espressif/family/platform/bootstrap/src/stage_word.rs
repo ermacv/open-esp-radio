@@ -58,8 +58,9 @@ pub fn previous() -> Previous {
     }
 }
 
-/// Count this start, which found `previous`: its number, for the bootstrap to print. The
-/// first act of a boot, so that one that fails anywhere after it is counted.
+/// Count this start, which found `previous`: its number, for the bootstrap to print. It
+/// comes as soon as nobody else writes this memory, once the core beside the harts is held:
+/// a boot that fails anywhere after it is counted.
 pub fn count(previous: Previous) -> Option<Start> {
     let found = match previous {
         Previous::Reached(stage) => Some(stage),

@@ -64,7 +64,7 @@ use oer_soc_espressif_family_platform_runtime::{
 pub use oer_soc_espressif_family_platform_runtime::{
     last::{End, Reason},
     panic::{PanicDetails, PanicRecord},
-    retained_fault::Claim,
+    retained_fault::{Claim, Recorded},
     trap::{PreviousException, TrapFrame},
 };
 
@@ -103,7 +103,14 @@ pub trait Observe {
     /// After a panic's record.
     fn panic(_claim: &Claim<'_>, _details: &PanicDetails<'_>, _stop: Stopped<'_, '_>) {}
     /// After an exception's record.
-    fn exception(_claim: &Claim<'_>, _frame: &TrapFrame, _stop: Stopped<'_, '_>) {}
+    /// It may write what it reads beside that record.
+    fn exception(
+        _claim: &Claim<'_>,
+        _frame: &TrapFrame,
+        _stop: Stopped<'_, '_>,
+        _recorded: &mut Recorded<'_>,
+    ) {
+    }
 }
 
 /// No more than the runtime's own record.
@@ -115,13 +122,17 @@ impl Observe for Nothing {}
 pub struct Controller;
 impl Observe for Controller {
     #[inline(always)]
-    fn exception(claim: &Claim<'_>, frame: &TrapFrame, stop: Stopped<'_, '_>) {
-        exception::capture(claim, frame, stop);
+    fn exception(
+        claim: &Claim<'_>,
+        frame: &TrapFrame,
+        stop: Stopped<'_, '_>,
+        recorded: &mut Recorded<'_>,
+    ) {
+        exception::capture(claim, frame, stop, recorded);
     }
 }
 
-/// A CPU exception's trap, with what the hook read after it where its record is of this
-/// trap.
+/// A CPU exception's trap, with what the hook read after it, where that was written whole.
 pub type Trapped = (PreviousException, Option<exception::Observed>);
 
 /// How the last start ended, and how many ended so in a row: what a program decides by
@@ -157,9 +168,8 @@ impl Last {
 /// How the start before this one ended, with the hook's observations of an exception.
 fn end() -> End<Trapped> {
     last::end().with(|trap| {
-        // An earlier trap's record may outlive it: only this trap's is given.
-        let seen = exception::peek_previous().filter(|seen| seen.follows(&trap));
-        (trap, seen)
+        // One record holds both, so what was read is this trap's.
+        (trap, exception::peek_previous())
     })
 }
 
@@ -169,9 +179,7 @@ fn count(causes: ResetCauses) -> u32 {
         ResetCause::Named(HpcoreResetCause::ChipPowerOn) => starts::Supply::Lost,
         ResetCause::Named(_) | ResetCause::Other(_) => starts::Supply::Kept,
     };
-    let starts = starts::count(supply);
-    exception::forget();
-    starts
+    starts::count(supply)
 }
 
 impl<O> Chip<O> {
@@ -466,7 +474,7 @@ impl From<Hart1Failure> for StartFault {
 /// observed.
 #[doc(hidden)]
 pub mod __entry {
-    use super::{Chip, Claim, Observe, PanicDetails, Stopped, TrapFrame};
+    use super::{Chip, Claim, Observe, PanicDetails, Recorded, Stopped, TrapFrame};
     pub use oer_soc_espressif_esp32s31_hal::system::platform::Port;
     pub use oer_soc_espressif_family_platform_runtime::{Handoff, entry};
 
@@ -489,8 +497,9 @@ pub mod __entry {
         claim: &Claim<'_>,
         frame: &TrapFrame,
         stop: Stopped<'_, '_>,
+        recorded: &mut Recorded<'_>,
     ) {
-        O::exception(claim, frame, stop);
+        O::exception(claim, frame, stop, recorded);
     }
 }
 
@@ -503,8 +512,9 @@ macro_rules! entry {
             __received,
             $crate::start::__entry::Port,
             hook = __panicked,
-            exception =
-                |claim, frame, stop| { $crate::start::__entry::trapped($main, claim, frame, stop) }
+            exception = |claim, frame, stop, recorded| {
+                $crate::start::__entry::trapped($main, claim, frame, stop, recorded)
+            }
         );
         fn __received(handoff: $crate::start::__entry::Handoff<$crate::start::__entry::Port>) -> ! {
             $crate::start::__entry::enter($main, handoff)

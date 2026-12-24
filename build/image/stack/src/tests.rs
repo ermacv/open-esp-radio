@@ -3006,7 +3006,7 @@ fn a_hart_stacks_one_interrupt_per_level_and_an_exception() {
     assert_eq!(levels(&harts[1]), [(1, Some(Offset::new(112)))]);
     assert_eq!(harts[1].bytes, Some(Offset::new(112 + 112)));
 
-    // The staged reset gate admits capture, reentry and one reset fault.
+    // As many exception frames count as the image's runtime says.
     let repeated = stacks(&table, &vectors, 3).unwrap();
     assert_eq!(repeated[0].bytes, Some(Offset::new(112 + 128 + 3 * 112)));
     assert_eq!(repeated[1].bytes, Some(Offset::new(112 + 3 * 112)));

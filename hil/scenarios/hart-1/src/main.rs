@@ -2,7 +2,7 @@
 
 //! The second hart, over the probe `esp32s31-hart-1`: tasks on two harts wake each
 //! other, the one's misses are served while the other polls, hart 1's runs end and begin
-//! again, and a hart that hangs is noticed by the program. See the README.
+//! again, two harts that trap at once leave one record, and a hart that hangs is noticed by the program. See the README.
 
 use std::time::Duration;
 
@@ -10,10 +10,11 @@ use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
 use oer_hil_host_link::CallError;
 use oer_hil_services_hart_1::{
     Arbitration, Cross, Crossed, Hang, Looks, MOST_READS, Miss, Missed, Ran, Request, Runs, SILENT,
+    TrapBoth,
 };
 use oer_protocols_hil_protocol::{
     Service as _,
-    base::{End, GetBootStatus, ResetReason},
+    base::{BootEvidence, End, GetBootStatus, ResetReason},
 };
 
 const SCENARIO: Scenario = Scenario::new("hart-1", "esp32s31-hart-1", &[Request::KEYS]);
@@ -45,6 +46,16 @@ const RESTARTS: u32 = 100;
 /// The runs whose end hart 0 looks for without rest.
 const LOOKS: u32 = 100_000;
 
+/// The times both harts trap at one instant.
+const TRAPS: usize = 10;
+/// `mcause`'s code of an illegal instruction, and its field.
+const ILLEGAL_INSTRUCTION: u32 = 2;
+const CAUSE: u32 = 0xfff;
+/// The causes hart 0 reads of a reset by a program's own path: the chip's, and hart 0's own,
+/// which hart 1's path resets before the chip. The second is not always there: with hart 1's
+/// record hart 0 read either.
+const BY_ITS_OWN_PATH: [u8; 2] = [0x03, 0x0c];
+
 const CASES: &[Case] = &[
     Case {
         name: "wakes-cross",
@@ -61,6 +72,10 @@ const CASES: &[Case] = &[
     Case {
         name: "ends-under-a-looking-hart",
         run: ends_under_a_looking_hart,
+    },
+    Case {
+        name: "both-harts-trap",
+        run: both_harts_trap,
     },
     Case {
         name: "a-hart-that-hangs",
@@ -261,6 +276,44 @@ fn ends_under_a_looking_hart(cx: &mut Cx<'_>) -> Result<(), Failure> {
             looked.rounds, looked.slowest_micros
         )))
     }
+}
+
+/// The hart whose trap a start was told, by its whole record and by a reset that no
+/// watchdog made; none where it was told anything else.
+fn recorded(told: &BootEvidence) -> Option<u8> {
+    match &told.end {
+        End::Exception(fault)
+            if fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION
+                && fault.trap.hart <= 1
+                && BY_ITS_OWN_PATH.contains(&told.raw_reset_reason) =>
+        {
+            Some(fault.trap.hart)
+        }
+        _ => None,
+    }
+}
+
+fn both_harts_trap(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut harts = [0_u32; 2];
+    for time in 0..TRAPS {
+        cx.call(TrapBoth, ANSWER)?;
+        cx.follow_restart()?;
+        let told = cx.call(GetBootStatus, ANSWER)?;
+        let count = recorded(&told).and_then(|hart| harts.get_mut(usize::from(hart)));
+        let Some(count) = count else {
+            return Err(Failure::Fail(format!(
+                "time {time}: expected one hart's trap and a reset by its path, read the cause {:#04x} \
+                 and {:?}",
+                told.raw_reset_reason, told.end
+            )));
+        };
+        *count = count.saturating_add(1);
+    }
+    cx.measure(
+        "recorded",
+        serde_json::json!({ "hart0": harts[0], "hart1": harts[1] }),
+    );
+    Ok(())
 }
 
 fn a_hart_that_hangs(cx: &mut Cx<'_>) -> Result<(), Failure> {

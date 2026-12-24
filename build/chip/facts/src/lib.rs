@@ -888,6 +888,26 @@ pub(crate) mod tests {
             let error = refused("interrupts", interrupts.into());
             assert!(error.contains("`[lp-core] interrupts`"), "{error}");
         }
+        // It runs from a memory that the chip maps, whichever its facts name.
+        let mut memory = facts.memory.unwrap();
+        assert!(core.check(Some(&memory)).is_ok());
+        memory.retained = None;
+        memory.runtime_psram = None;
+        memory.psram = None;
+        for (name, said) in [
+            (RegionName::Retained, "`retained`"),
+            (RegionName::Psram, "`psram`"),
+            (RegionName::RuntimePsram, "`runtime-psram`"),
+        ] {
+            let core = LpCore {
+                memory: name,
+                ..core.clone()
+            };
+            for memory in [Some(&memory), None] {
+                let error = core.check(memory).unwrap_err().to_string();
+                assert!(error.contains(said), "{error}");
+            }
+        }
     }
 
     #[test]
