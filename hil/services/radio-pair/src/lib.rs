@@ -716,8 +716,8 @@ pub struct Conversions {
 pub struct ReceiveCounters;
 
 /// The answer to [`ReceiveCounters`]: the MAC's counters as the hardware
-/// holds them (cumulative, wrapping) and the ring's state, absent once a
-/// failed turn's stop took the ring down.
+/// holds them (cumulative, wrapping) and the ring's state; at rest the ring
+/// alone, as the last run left it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Counters {
     Counted {
@@ -729,7 +729,7 @@ pub enum Counters {
         ring: Option<RingState>,
     },
     /// The port is at rest: the ring as its last run left it, read at the stop
-    /// before the block's reset.
+    /// before the block's reset, without descriptors where no run was.
     AtRest {
         ring: RingState,
     },

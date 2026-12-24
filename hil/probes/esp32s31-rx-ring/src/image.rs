@@ -2115,13 +2115,6 @@ pub(crate) struct PortTurn {
     channel_micros: u32,
 }
 
-/// The ring as the port's last run left it, before the block's reset.
-enum LastRing {
-    /// No run ended since the port's task began.
-    NoRun,
-    Left(service::RingState),
-}
-
 /// What the port keeps in its place through every run: the reader's ends, the
 /// cold start's inputs, the questions of the session and what the host asks to
 /// be told.
@@ -2137,8 +2130,9 @@ struct Kept<'a> {
     receive: crate::receive::Receive,
     /// The window before the turn in work.
     before: service::Counts,
-    /// The ring as the last run left it.
-    last_ring: LastRing,
+    /// The ring as the last run left it, before the block's reset; empty before
+    /// the first.
+    last_ring: service::RingState,
     /// The words `hal_deinit` takes back, after the first reset.
     first_words: Option<service::TakenBack>,
     /// The same words around the last stop.
@@ -2285,7 +2279,7 @@ async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
     // tells it.
     let told = crate::receive::words(ring.standing(), ring.descriptor_controls());
     let (standing, controls, seats) = crate::receive::ring_report(&told);
-    kept.last_ring = LastRing::Left(pair::ring_state(standing, controls, seats));
+    kept.last_ring = pair::ring_state(standing, controls, seats);
     let crate::radio::Stopped {
         mac,
         parts,
@@ -2349,7 +2343,7 @@ async fn worker(
         seen,
         receive,
         before: service::Counts::default(),
-        last_ring: LastRing::NoRun,
+        last_ring: service::RingState::default(),
         first_words: None,
         stop_words: None,
         marks: AirMarks::default(),
@@ -2414,16 +2408,9 @@ async fn worker(
                         work: inbox,
                     };
                 }
-                ReceiverCommand::ReceiveCounters(request) => {
-                    let last = &kept.last_ring;
-                    answer(id, || match last {
-                        LastRing::Left(ring) => {
-                            service::Counters::AtRest { ring: ring.clone() }.into()
-                        }
-                        LastRing::NoRun => {
-                            refused(ReceiverCommand::ReceiveCounters(request), Refusal::NotUp)
-                        }
-                    })
+                ReceiverCommand::ReceiveCounters(_) => {
+                    let ring = kept.last_ring.clone();
+                    answer(id, || service::Counters::AtRest { ring })
                 }
                 other => answer(id, || refused(other, Refusal::NotUp)),
             };
