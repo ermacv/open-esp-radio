@@ -1,7 +1,3 @@
-#![expect(
-    clippy::cast_possible_truncation,
-    reason = "the port over the MAC's unit"
-)]
 #![no_std]
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::let_underscore_untyped))]
@@ -188,7 +184,9 @@ pub const MODEL_TX_BUFFERS: usize = 32;
 /// The bytes of a model transmit buffer: the longest MPDU it carries.
 pub const MODEL_TX_BYTES: usize = MODEL_MAX_MPDU;
 /// The descriptors of the model's ring.
-pub const MODEL_RING: usize = 16;
+pub const MODEL_RING: usize = RING_UNITS as usize;
+/// The same, as the contract counts them.
+const RING_UNITS: u8 = 16;
 /// The station's group key slots.
 pub const MODEL_GROUPS: usize = 2;
 /// The receive agreements' slots.
@@ -736,6 +734,8 @@ struct Chain<Q, S, A> {
     /// The key that sealed it.
     sealed: Option<SealedUnder>,
     is: ChainIs<S, A>,
+    /// It settled already: the fault gives it twice.
+    again: bool,
 }
 
 /// A fault of the modelled hardware a test switches on, to show a case of
@@ -790,6 +790,58 @@ pub enum Fault {
     IndicationToTheEnd,
     /// A stop answers "not yet" for good.
     StopNeverEnds,
+    /// A start that failed leaves the indication that rose in it.
+    FailedStartKeepsIndication,
+    /// A closing gate answers "not yet" for good.
+    ClosingNeverEnds,
+    /// A closing gate shuts while a chain is on the air.
+    GateShutsOverAir,
+    /// A closing ends and leaves the port's own gate open.
+    GateStaysOpen,
+    /// A stop leaves what the hardware holds of each interface.
+    StopLeavesInterfaces,
+    /// A unit that is lent leaves its place to the ring's next one.
+    LendFreesPlace,
+    /// A buffer that is lent is not waited for at the memory's return.
+    LentForgotten,
+    /// A service of the ring stops one place early.
+    ServiceOneShort,
+    /// A frame that is no frame keeps the place it would have been staged into.
+    DropKeepsPlace,
+    /// A round hands the octets of the place beside the unit's.
+    NeighboursOctets,
+    /// The ring gives its newest unit first.
+    RingBackwards,
+    /// A service writes over the octets of a unit that is taken.
+    TakenPlaceWritten,
+    /// A frame that leaves at its settlement keeps its buffer.
+    SettledKeepsBuffer,
+    /// A buffer that comes back unused stays lent.
+    UnusedKeepsBuffer,
+    /// A withdrawal takes the newest of those that wait.
+    NewestWithdrawn,
+    /// A publication asks on behind the first frame that does not join.
+    AsksPastTheFirstNo,
+    /// A chain settles twice.
+    SettlesTwice,
+    /// An ended chain goes from its queue and is told to nobody.
+    SettlementLost,
+    /// Each chain out comes back with the plan that was published last.
+    LastPlanForAll,
+    /// A rewrite lends the frames of the chain that is out.
+    RewriteLendsTheChain,
+    /// A queue's read counts the chain out of any other.
+    AnyChainCounts,
+    /// An aggregate that nothing answered comes back with a BlockAck.
+    ReportsTheUnanswered,
+    /// A block counts among the rooms that are out.
+    BlockIsARoom,
+    /// A frame of another seal than the head's is asked whether it joins.
+    JoinsAnySeal,
+    /// The BlockAck that a single asked for comes back as an ACK.
+    BlockAckAsAck,
+    /// A frame that solicits nothing ends as one that nobody answered.
+    UnsolicitedTimesOut,
 }
 
 /// What an arena's publication put on the air.
@@ -1038,7 +1090,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
 
     /// Whoever polls with `cx` is woken by what comes next.
     fn waits(&self, cx: &Context<'_>) {
-        if self.fault != Some(Fault::WakesNobody) {
+        if !self.has(Fault::WakesNobody) {
             self.waits.of(cx);
         }
     }
@@ -1141,7 +1193,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         let gone = landed
             .under
             .is_some_and(|stamp| !self.installed.iter().any(|key| key.stamp == stamp));
-        if gone && self.fault != Some(Fault::EveryKeyPresent) {
+        if gone && !self.has(Fault::EveryKeyPresent) {
             RxEvidence::HardwareObserved(RxCryptoStatus::VerifiedUnderAnEarlierKey)
         } else {
             landed.meta.crypto
@@ -1485,6 +1537,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     /// ends, as the hardware's completion: an aggregate's BlockAck
     /// acknowledges what the lever names, once.
     fn answer(&mut self) {
+        let fault = self.fault;
         for chain in &mut self.chains {
             let ChainIs::OnAir(ppdu) = chain.is else {
                 continue;
@@ -1509,9 +1562,15 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
                                 bits.map_or(u64::MAX, FrameSet::bits),
                             )
                         });
+                    let report = report.filter(|_| fault != Some(Fault::BlockAckAsAck));
+                    let told = match (fault, plan.response) {
+                        (Some(Fault::BlockAckAsAck), TxResponse::BlockAck) => TxResponse::Ack,
+                        (Some(Fault::UnsolicitedTimesOut), TxResponse::None) => TxResponse::Ack,
+                        (_, response) => response,
+                    };
                     Sent::Single {
                         plan,
-                        outcome: single_end(on_air, plan.response, air, report),
+                        outcome: single_end(on_air, told, air, report),
                     }
                 }
                 Ppdu::Aggregate(plan) => {
@@ -1520,6 +1579,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
                         frames.map(|frame| frame.mpdu.as_slice()),
                         self.acknowledge.take(),
                     );
+                    let air = match (fault, air) {
+                        (Some(Fault::ReportsTheUnanswered), Air::NoAck) => Air::Ack,
+                        (_, air) => air,
+                    };
                     Sent::Aggregate {
                         plan,
                         outcome: aggregate_end(on_air, air, report),
@@ -1532,6 +1595,14 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     /// Switch `fault` on: the model misbehaves so from now on.
     pub const fn fault(&mut self, fault: Fault) {
         self.fault = Some(fault);
+    }
+
+    /// Whether `fault` is switched on.
+    const fn has(&self, fault: Fault) -> bool {
+        match self.fault {
+            Some(on) => on as u8 == fault as u8,
+            None => false,
+        }
     }
 
     /// The start's programming, in order.
@@ -1559,13 +1630,15 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         // The reset clears what the hardware holds of each interface (its
         // keys, agreements and receive rule) and shuts the gate: what the
         // contract's places write at rest.
-        self.station = InterfaceState::empty(pairwise(L::COUNTS.station));
-        self.access_point = InterfaceState::empty(pairwise(L::COUNTS.access_point));
+        if !self.has(Fault::StopLeavesInterfaces) {
+            self.station = InterfaceState::empty(pairwise(L::COUNTS.station));
+            self.access_point = InterfaceState::empty(pairwise(L::COUNTS.access_point));
+        }
         self.installed.clear();
         self.parts.off(Part::Gate);
         // The reset takes the values back to what they were before the
         // start.
-        if self.fault != Some(Fault::StopLeavesValues) {
+        if !self.has(Fault::StopLeavesValues) {
             self.values = Values::default();
         }
     }
@@ -1575,7 +1648,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     /// list for the engine to settle and withdraw. The fault leaves the
     /// chains on the air.
     fn abort_air(&mut self) {
-        if self.fault == Some(Fault::StopLeavesChains) {
+        if self.has(Fault::StopLeavesChains) {
             return;
         }
         for chain in &mut self.chains {
@@ -1599,29 +1672,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     /// The queue a chain goes on, published on `category`'s: the fault puts
     /// every chain on best effort.
     const fn on(&self, category: WmmAccessCategory) -> WmmAccessCategory {
-        match self.fault {
-            Some(Fault::ChainsOnBestEffort) => WmmAccessCategory::BestEffort,
-            None
-            | Some(
-                Fault::StopLeavesChains
-                | Fault::KeptGoesLast
-                | Fault::DisownForgotten
-                | Fault::EveryKeyPresent
-                | Fault::RewriteLost
-                | Fault::RewriteMissesTheLast
-                | Fault::RecordUnwritten
-                | Fault::RemovalClearsOtherKeys
-                | Fault::EndLeavesReceive
-                | Fault::EndClearsOtherAgreements
-                | Fault::DetachStuck
-                | Fault::StopLeavesValues
-                | Fault::FactsOnce
-                | Fault::WakesNobody
-                | Fault::DeadlineStays
-                | Fault::SeerSpeaks
-                | Fault::IndicationToTheEnd
-                | Fault::StopNeverEnds,
-            ) => category,
+        if self.has(Fault::ChainsOnBestEffort) {
+            WmmAccessCategory::BestEffort
+        } else {
+            category
         }
     }
 
@@ -1801,7 +1855,9 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
         }
         if let Some(cause) = self.start_failure.take() {
             self.take_down();
-            self.parts.off(Part::NeedsStop);
+            if !self.has(Fault::FailedStartKeepsIndication) {
+                self.parts.off(Part::NeedsStop);
+            }
             self.anomaly = None;
             self.due = None;
             self.phase = Phase::Stopped;
@@ -1857,7 +1913,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
     fn stop(&mut self, _right: &mut StopRight<'id>, from: StopFrom<'id>) -> Stopping<'id> {
         self.call();
         // The indication has its answer.
-        if self.fault != Some(Fault::IndicationToTheEnd) {
+        if !self.has(Fault::IndicationToTheEnd) {
             self.parts.off(Part::NeedsStop);
         }
         self.due = None;
@@ -1876,7 +1932,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
             self.waits(cx);
             return StopPoll::Pending(stopping);
         }
-        if self.fault == Some(Fault::StopNeverEnds) {
+        if self.has(Fault::StopNeverEnds) {
             cx.waker().wake_by_ref();
             return StopPoll::Pending(stopping);
         }
@@ -1891,7 +1947,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
             self.access_point.clear();
             self.program(Programmed::OwnerTaking);
         }
-        if self.fault == Some(Fault::DetachStuck) {
+        if self.has(Fault::DetachStuck) {
             // The reset frees the queue that did not let its chain go.
             self.fault = None;
         }
@@ -1906,7 +1962,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
         let returned = self.returns.replace(PlaceSet::EMPTY);
         self.free(returned);
         let lent = self.places.iter().any(|place| place.is == PlaceIs::Lent);
-        if lent || !self.lent.out.is_empty() {
+        let written = !self.lent.out.is_empty() && !self.has(Fault::LentForgotten);
+        if lent || written {
             self.waits(cx);
             Poll::Pending
         } else {
@@ -1941,7 +1998,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> PortWake<'id>
 {
     fn poll_facts(&mut self, cx: &mut Context<'_>, now: Instant) -> Facts {
         self.call();
-        let comes = self.fault != Some(Fault::DeadlineStays);
+        let comes = !self.has(Fault::DeadlineStays);
         if let Some((_, anomaly)) = self.due.take_if(|(at, _)| comes && *at <= now) {
             self.raise(anomaly);
         }
@@ -1950,9 +2007,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> PortWake<'id>
         // answers; an end not yet settled stays raised.
         self.answer();
         // The place that saw an anomaly gives nothing, and says nothing of what it holds.
-        let anomaly = self
-            .anomaly
-            .filter(|_| self.fault != Some(Fault::SeerSpeaks));
+        let anomaly = self.anomaly.filter(|_| !self.has(Fault::SeerSpeaks));
         let ended = anomaly != Some(Anomaly::DetachStuck)
             && self
                 .chains
@@ -1969,7 +2024,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> PortWake<'id>
             rx: signal(lies || !self.returns.get().is_empty()),
             needs_stop: signal(self.parts.has(Part::NeedsStop)),
         };
-        if self.fault != Some(Fault::FactsOnce) {
+        if !self.has(Fault::FactsOnce) {
             return facts;
         }
         let said = core::mem::replace(&mut self.said, facts);
@@ -2004,11 +2059,14 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> GatePort<'id>
     fn poll_close(&mut self, _token: Sealed, _now: Instant) -> Poll<()> {
         self.call();
         self.answer();
-        if self.on_air() {
+        let waits = self.on_air() && !self.has(Fault::GateShutsOverAir);
+        if waits || self.has(Fault::ClosingNeverEnds) {
             // The barrier waits for what is on the air.
             return Poll::Pending;
         }
-        self.parts.off(Part::Gate);
+        if !self.has(Fault::GateStaysOpen) {
+            self.parts.off(Part::Gate);
+        }
         self.program(Programmed::Gate(false));
         Poll::Ready(())
     }
@@ -2086,12 +2144,20 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
 
     fn unused(&mut self, room: ModelRoom) {
         self.call();
+        if self.has(Fault::UnusedKeepsBuffer) {
+            return;
+        }
         let _: Option<Q> = self.lent.back(&room);
     }
 
     fn rooms_out(&self) -> Length<MODEL_TX_BUFFERS> {
-        let rooms = self.lent.out.iter().filter(|(_, of)| *of != LentFor::Block);
-        Length::clamped(rooms.count())
+        let block = self.has(Fault::BlockIsARoom);
+        let rooms = self.lent.out.iter();
+        Length::clamped(
+            rooms
+                .filter(|(_, of)| block || *of != LentFor::Block)
+                .count(),
+        )
     }
 
     fn buffers_free(&self) -> Length<MODEL_TX_BUFFERS> {
@@ -2101,7 +2167,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
 
     fn disown(&mut self, queue: Q) {
         self.call();
-        if self.fault == Some(Fault::DisownForgotten) {
+        if self.has(Fault::DisownForgotten) {
             return;
         }
         for (_, of) in &mut self.lent.out {
@@ -2127,6 +2193,8 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
         {
             return Published::Busy;
         }
+        let any_seal = self.has(Fault::JoinsAnySeal);
+        let asks_on = self.has(Fault::AsksPastTheFirstNo);
         let Some(list) = self.lists.list(queue) else {
             return Published::Nothing;
         };
@@ -2140,7 +2208,9 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
         let mut frames = list
             .iter()
             .skip(1)
-            .take_while(|frame| frame.buffer == BufferIs::Here && frame.seal == head.seal)
+            .take_while(|frame| {
+                frame.buffer == BufferIs::Here && (any_seal || frame.seal == head.seal)
+            })
             .peekable();
         let next = frames.peek().map(|frame| &frame.record);
         let Some(ppdu) = publication.first(&head.record, next) else {
@@ -2150,10 +2220,17 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
         // exact.
         let count = match ppdu {
             Ppdu::Single(_) => ChainLength::constant::<1>(),
-            Ppdu::Aggregate(_) => frames
-                .take_while(|frame| publication.joins(&frame.record) == Joins::Yes)
-                .take(CHAIN_FRAMES.saturating_sub(1))
-                .fold(ChainLength::constant::<1>(), |count, _| count.increment()),
+            Ppdu::Aggregate(_) => {
+                let count = frames
+                    .by_ref()
+                    .take_while(|frame| publication.joins(&frame.record) == Joins::Yes)
+                    .take(CHAIN_FRAMES.saturating_sub(1))
+                    .fold(ChainLength::constant::<1>(), |count, _| count.increment());
+                if asks_on && let Some(behind) = frames.next() {
+                    let _: Joins = publication.joins(&behind.record);
+                }
+                count
+            }
         };
         let (single, rate, protection) = going(&ppdu);
         let color = match ppdu {
@@ -2204,12 +2281,20 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
                 .map(|frame| frame.mpdu.clone())
                 .collect(),
         });
+        if self.has(Fault::LastPlanForAll) {
+            for chain in &mut self.chains {
+                if let ChainIs::OnAir(plan) = &mut chain.is {
+                    *plan = ppdu;
+                }
+            }
+        }
         self.chains.push(Chain {
             from: queue,
             on: self.on(category),
             count,
             sealed,
             is: ChainIs::OnAir(ppdu),
+            again: false,
         });
         Published::Sent
     }
@@ -2228,7 +2313,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
                 ChainIs::Ended(sent) => Some((at, sent)),
                 ChainIs::OnAir(_) => None,
             })?;
-        if self.fault == Some(Fault::DetachStuck) {
+        if self.has(Fault::DetachStuck) {
             // The queue does not let the chain go: the port raises its
             // anomaly and the chain stays, giving nothing.
             self.raise(Anomaly::DetachStuck);
@@ -2236,9 +2321,22 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
         if self.anomaly == Some(Anomaly::DetachStuck) {
             return None;
         }
+        let twice = self.has(Fault::SettlesTwice) && !self.chains.iter().any(|chain| chain.again);
         let chain = self.chains.remove(at);
+        if self.has(Fault::SettlementLost) {
+            drop(self.lists.list(chain.from)?.pop_front());
+            return None;
+        }
+        if twice {
+            self.chains.push(Chain {
+                count: ChainLength::ZERO,
+                again: true,
+                ..chain
+            });
+        }
         let mut settlement = ended(chain.from, sent);
         let fault = self.fault;
+        let mut left = 0_usize;
         let list = self.lists.list(chain.from)?;
         let mut kept = VecDeque::new();
         for mut frame in list
@@ -2255,7 +2353,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
                 frame.record = written;
             }
             match delivery {
-                Delivery::Leaves => {}
+                Delivery::Leaves => left = left.saturating_add(1),
                 Delivery::Kept => {
                     let mut mpdu = frame.mpdu.clone();
                     settlement.retry(&frame.record, &mut mpdu);
@@ -2273,6 +2371,11 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
                 list.push_front(frame);
             }
         }
+        if self.has(Fault::SettledKeepsBuffer) {
+            for _ in 0..left {
+                drop(self.lent.lend(LentFor::Nobody, FrontLength::ZERO));
+            }
+        }
         Some(settlement)
     }
 
@@ -2282,7 +2385,8 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
             .lists
             .of(queue)
             .fold(Length::ZERO, |laid, _| laid.increment());
-        let chain = self.chains.iter().find(|chain| chain.from == queue);
+        let any = self.has(Fault::AnyChainCounts);
+        let chain = self.chains.iter().find(|chain| any || chain.from == queue);
         QueueNow {
             laid,
             lent: self
@@ -2313,10 +2417,13 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
             .iter()
             .find(|chain| chain.from == queue)
             .map_or(0, |chain| chain.count.get());
-        self.lists
-            .list(queue)?
-            .remove(out)
-            .map(|frame| frame.record)
+        let newest = self.has(Fault::NewestWithdrawn);
+        let list = self.lists.list(queue)?;
+        let at = match newest {
+            true => list.len().saturating_sub(1).max(out),
+            false => out,
+        };
+        list.remove(at).map(|frame| frame.record)
     }
 
     fn rewrite(&mut self, queue: Q, mut write: impl FnMut(&mut R, Waiting<'_>)) {
@@ -2325,8 +2432,9 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
             .chains
             .iter()
             .find(|chain| chain.from == queue)
+            .filter(|_| !self.has(Fault::RewriteLendsTheChain))
             .map_or(0, |chain| chain.count.get());
-        let missed = usize::from(self.fault == Some(Fault::RewriteMissesTheLast));
+        let missed = usize::from(self.has(Fault::RewriteMissesTheLast));
         let Some(list) = self.lists.list(queue) else {
             return;
         };
@@ -2444,7 +2552,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
 
     fn end_receive<I: InterfaceRole>(&mut self, _token: Sealed, _receiving: &Receiving<'id, I>) {
         self.call();
-        if self.fault != Some(Fault::EndLeavesReceive) {
+        if !self.has(Fault::EndLeavesReceive) {
             self.set_receive::<I>(None, None);
         }
     }
@@ -2488,7 +2596,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             *place = peer;
         }
         self.program(Programmed::Pairwise(I::ROLE, at, peer.is_some()));
-        if peer.is_none() && self.fault == Some(Fault::RemovalClearsOtherKeys) {
+        if peer.is_none() && self.has(Fault::RemovalClearsOtherKeys) {
             // The fault: a removal clears every other pairwise key place,
             // of each interface.
             for state in [&mut self.station, &mut self.access_point] {
@@ -2508,7 +2616,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         *at.of::<MODEL_AGREEMENTS>()
             .slot(&mut self.of::<I>().agreements) = running;
         self.program(Programmed::Agreement(I::ROLE, at, running));
-        if !running && self.fault == Some(Fault::EndClearsOtherAgreements) {
+        if !running && self.has(Fault::EndClearsOtherAgreements) {
             let other = match I::ROLE {
                 VifRole::Station => &mut self.access_point,
                 VifRole::AccessPoint => &mut self.station,
@@ -2538,7 +2646,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
     type Meta = RxMeta;
     type Lent = ModelLent;
     const STAGING: usize = PLACES;
-    const RING: RingUnits = RingUnits::constant::<{ MODEL_RING as u8 }>();
+    const RING: RingUnits = RingUnits::constant::<RING_UNITS>();
 
     fn round_open(&mut self, _seal: &Sealed, _now: Instant) -> usize {
         self.call();
@@ -2556,11 +2664,22 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
             // The place that saw the anomaly gives nothing until the stop.
             return staged;
         }
+        if self.has(Fault::TakenPlaceWritten)
+            && let Some(taken) = self.places.iter_mut().find(|place| place.holds())
+        {
+            taken.bytes.fill(LEFT_OCTET);
+        }
         while let Some(free) = self.vacancy() {
-            if staged.places().len() >= self.frontier {
+            if staged.places().len() >= self.frontier
+                || (self.has(Fault::ServiceOneShort) && self.free_places() == 1)
+            {
                 break;
             }
-            let Some(landed) = self.ring.pop_front() else {
+            let next = match self.has(Fault::RingBackwards) {
+                true => self.ring.pop_back(),
+                false => self.ring.pop_front(),
+            };
+            let Some(landed) = next else {
                 break;
             };
             let crypto = self.crypto(&landed);
@@ -2580,6 +2699,9 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
             self.counts.decodes = self.counts.decodes.saturating_add(1);
             let Some(head) = RxHead::of(&bytes) else {
                 self.counts.dropped = self.counts.dropped.saturating_add(1);
+                if self.has(Fault::DropKeepsPlace) {
+                    free.slot(&mut self.places).is = PlaceIs::Staged;
+                }
                 continue;
             };
             *free.slot(&mut self.places) = Place {
@@ -2602,12 +2724,20 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
         _seal: &Sealed,
         place: Index<PORT_PLACES>,
     ) -> (&Staged<Self::Meta>, &[u8]) {
-        let place = Self::own(place).entry(&self.places);
-        (&place.staged, place.bytes.as_slice())
+        let at = Self::own(place);
+        let place = at.entry(&self.places);
+        let octets = match self.has(Fault::NeighboursOctets) {
+            true => Index::<PLACES>::residue(at.get().wrapping_add(1)).entry(&self.places),
+            false => place,
+        };
+        (&place.staged, octets.bytes.as_slice())
     }
 
     fn round_lend(&mut self, _seal: &Sealed, place: Index<PORT_PLACES>) -> Self::Lent {
-        Self::own(place).slot(&mut self.places).is = PlaceIs::Lent;
+        Self::own(place).slot(&mut self.places).is = match self.has(Fault::LendFreesPlace) {
+            true => PlaceIs::Free,
+            false => PlaceIs::Lent,
+        };
         ModelLent {
             place,
             returns: Rc::clone(&self.returns),

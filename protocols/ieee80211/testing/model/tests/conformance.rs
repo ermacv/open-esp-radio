@@ -1190,3 +1190,112 @@ fn a_key_written_under_a_protected_chain_on_the_air_is_counted() {
         assert_eq!(write!(), (Some(KeyWritten::Installed), 2, 2));
     });
 }
+
+#[test]
+fn what_lands_is_handed_as_it_landed() {
+    installed(|mut model, rights| suite::what_lands_is_handed_as_it_landed(&mut model, rights));
+}
+
+/// Tests that a case of the suite fails on a fault of the model, one a line: the test's name,
+/// the fault, what the failure says, and the case.
+macro_rules! fails {
+    (life: $($name:ident: $fault:ident, $says:literal, |$model:ident, $rights:ident| $case:expr;)*) => {$(
+        #[test]
+        #[should_panic(expected = $says)]
+        fn $name() {
+            installed(|mut model, rights| {
+                model.port.fault(Fault::$fault);
+                let ($model, $rights) = (&mut model, rights);
+                $case;
+            });
+        }
+    )*};
+    (transmit: $($name:ident: $fault:ident, $says:literal, $case:ident;)*) => {$(
+        #[test]
+        #[should_panic(expected = $says)]
+        fn $name() {
+            transmitting(|model, _| {
+                model.port.fault(Fault::$fault);
+                suite::transmit::$case(model);
+            });
+        }
+    )*};
+}
+
+fails! { life:
+    a_failed_start_fails_when_it_leaves_its_indication: FailedStartKeepsIndication,
+        "the failure is the answer",
+        |model, rights| suite::a_failed_start_answers_its_indication(model, rights);
+    every_right_fails_when_a_closing_never_ends: ClosingNeverEnds,
+        "the gate closes within its bound",
+        |model, rights| suite::every_right_is_in_exactly_one_place(model, rights);
+    the_gates_closing_fails_when_it_shuts_over_the_air: GateShutsOverAir,
+        "a poll while the chain is on the air shuts no gate",
+        |model, rights| suite::the_gates_closing_waits_for_the_air(model, rights);
+    a_retune_fails_when_the_closing_leaves_the_gate_open: GateStaysOpen,
+        "no retune and no opening while the port's gate is open",
+        |model, rights| suite::a_retune_begins_under_a_gate_the_port_shut(model, rights);
+    a_stop_fails_when_it_leaves_what_the_places_wrote: StopLeavesInterfaces,
+        "the stop took down what the places wrote",
+        |model, rights| suite::a_stop_takes_every_place_in_any_state(
+            model, rights, station_address(), StationReceive::OtherBssManagement);
+    a_unit_fails_when_a_loan_frees_its_place: LendFreesPlace,
+        "a lent unit keeps the network's units out",
+        |model, rights| suite::a_unit_is_in_one_place(model, rights);
+    a_buffer_being_written_fails_when_it_is_forgotten: LentForgotten,
+        "a buffer lent keeps the memory out",
+        |model, rights| suite::a_buffer_being_written_keeps_the_memory_out(model, rights);
+    a_round_fails_when_a_service_stops_one_place_early: ServiceOneShort,
+        "a round hands what one service staged",
+        |model, rights| suite::a_round_services_the_ring_once(
+            model, rights, MODEL_PLACES, |model| model.port.counts().services);
+    an_unclassifiable_frame_fails_when_it_keeps_a_place: DropKeepsPlace,
+        "it keeps no place",
+        |model, rights| suite::an_unclassifiable_frame_goes_back_at_its_staging(
+            model, rights, |model| model.port.counts().dropped);
+    what_lands_fails_when_the_neighbours_octets_are_handed: NeighboursOctets,
+        "each unit's octets and head, in the ring's order",
+        |model, rights| suite::what_lands_is_handed_as_it_landed(model, rights);
+    what_lands_fails_when_the_ring_runs_backwards: RingBackwards,
+        "each unit's octets and head, in the ring's order",
+        |model, rights| suite::what_lands_is_handed_as_it_landed(model, rights);
+    what_lands_fails_when_a_taken_unit_is_written_over: TakenPlaceWritten,
+        "a unit that is taken keeps its octets",
+        |model, rights| suite::what_lands_is_handed_as_it_landed(model, rights);
+}
+
+fails! { transmit:
+    a_lending_fails_when_a_settled_frame_keeps_its_buffer: SettledKeepsBuffer,
+        "the settled frame's buffer is free again", a_lending_refuses_without_a_buffer;
+    a_buffer_lent_fails_when_an_unused_one_stays_lent: UnusedKeepsBuffer,
+        "the buffer that came back is free", a_buffer_lent_comes_back_once;
+    a_publication_fails_when_it_asks_past_the_first_no: AsksPastTheFirstNo,
+        "the head, then each next while it joins", a_publication_asks_the_head_then_each_next;
+    an_ended_chain_fails_when_it_settles_twice: SettlesTwice,
+        "each chain settles once, under its queue and of its frame", each_ended_chain_settles_once;
+    an_ended_chain_fails_when_nobody_is_told: SettlementLost,
+        "each chain settles once, under its queue and of its frame", each_ended_chain_settles_once;
+    two_chains_fail_when_both_have_the_last_plan: LastPlanForAll,
+        "the single comes back with its own plan", two_chains_out_each_settle_with_their_own_plan;
+    a_withdrawal_fails_when_it_takes_the_newest: NewestWithdrawn,
+        "the oldest of those that wait", a_withdrawal_takes_the_oldest_that_waits;
+    a_rewrite_fails_when_it_lends_the_chains_own: RewriteLendsTheChain,
+        "those behind the chain", a_rewrite_lends_each_frame_that_waits_whatever_is_on_the_air;
+    a_read_fails_when_another_queues_chain_counts: AnyChainCounts,
+        "another category's chain counts for none", a_read_counts_the_frames_and_names_the_air;
+    an_unanswered_chain_fails_when_a_block_ack_is_told: ReportsTheUnanswered,
+        "nothing was acknowledged", an_unanswered_chain_acknowledges_nothing;
+    a_block_fails_when_it_counts_as_a_room: BlockIsARoom,
+        "it is no room", a_block_is_lent_for_no_queue_and_laid_in_one;
+    a_chain_of_one_seal_fails_when_another_seal_is_asked: JoinsAnySeal,
+        "those of the head's seal alone", a_chain_is_of_one_seal;
+    a_block_ack_fails_when_it_is_told_as_an_ack: BlockAckAsAck,
+        "the window and the bits of the answer", a_single_that_asks_for_a_block_ack_is_told_it;
+    what_solicits_nothing_fails_when_it_times_out: UnsolicitedTimesOut,
+        "answered by Nothing", a_frame_that_solicits_nothing_ends_as_delivered;
+}
+
+/// The station's own address.
+fn station_address() -> oer_protocols_ieee802_wire::IndividualAddress {
+    oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 1])).unwrap()
+}

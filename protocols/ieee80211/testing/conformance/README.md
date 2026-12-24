@@ -36,14 +36,15 @@ port's answers against them; it reads no bookkeeping of the port's.
 | `what_an_anomaly_leaves_is_given_or_quiet` | Units in the ring and ended chains stand as each anomaly is seen: while a fact stands its call gives something, then both are quiet and the indication stands alone |
 | `the_receive_fact_stands_while_a_round_has_work` | The receive fact is a level: it stands while a unit lies before the rounds and a place is free, after a round that asked for another one too, and while a lent unit that came home was taken by no round |
 | `the_transmit_fact_stands_until_the_settlement` | The transmit fact is a level: quiet while a chain is on the air, it stands from its end to its settlement |
-| `a_unit_is_in_one_place` | A unit taken in a round stays in its place, named by its handle; one not taken goes back at the close; a lent one comes home when the network drops it |
+| `a_unit_is_in_one_place` | A unit taken in a round stays in its place, named by its handle; one not taken goes back at the close and its place takes another; a lent one comes home when the network drops it, and then every place is free |
+| `what_lands_is_handed_as_it_landed` | A data frame, a management frame and a BlockAckReq of three lengths are handed in the ring's order, each with its own octets and head; a unit that is taken keeps its octets while the ring goes round behind it |
 | `a_buffer_being_written_keeps_the_memory_out` | A transmit buffer lent in a run stays its writer's past the radio's stop, which waits for none; the memory is home once it came back |
 | `a_unit_says_whether_its_key_is_still_there` | A frame that began before its key was replaced, or lay in the ring meanwhile, is told as verified under an earlier key; one that began after the write under the present one; after a removal alone, an earlier key's; a group key put in under the ID it had is the same |
 | `a_round_services_the_ring_once` | A round services the ring once and hands what that service staged |
-| `an_unclassifiable_frame_goes_back_at_its_staging` | A unit that is no data, management or control frame is counted and returned to the ring; the round hands the others |
+| `an_unclassifiable_frame_goes_back_at_its_staging` | A unit that is no data, management or control frame is counted and returned to the ring, and keeps no place; the round hands the others |
 | `a_clients_key_goes_alone` | On an access point of two clients each client's key is installed in its own place; the first's removal leaves the second's alone |
 | `the_receive_rule_is_a_right` | The station's rule is set with its address and with what is done with protected frames, each changed, and ended, each end giving the right back and the hardware as before it |
-| `one_stops_while_the_other_runs` | A station and an access point together: the station is taken down to its whole bundle while the access point's frame goes and ends acknowledged; set up again, the station asks the hardware for what it asked first |
+| `one_stops_while_the_other_runs` | A station and an access point together: the station is taken down, its rule first, to its whole bundle while the access point's frame goes and ends acknowledged; set up again, the station asks the hardware for what it asked first |
 
 The transmit side's cases (module `transmit`) run over any port of
 `TxPort` through `TxHarness` (its port, a single's and an
@@ -63,9 +64,9 @@ register accesses.
 | `a_lending_refuses_without_a_buffer` | The port lays as many frames as it has buffers; the next lending is refused; a settlement frees the buffers |
 | `a_buffer_lent_comes_back_once` | A buffer lent counts for its queue, and among those that are out, until it is laid, given back unused or its frame refused; a queue's order is that of its lays; with every buffer out none is lent, and one that came back is |
 | `a_disowned_buffer_is_nobodys` | A queue's buffers are disowned and another's are not; the queue has nothing lent and is lent others; a disowned one counts among those that are out, is laid nowhere and is free as it comes back; a stop changes nothing of a buffer that is lent |
-| `a_publication_asks_the_head_then_each_next` | An aggregate asks the head's record, then each next in order while it joins; a declined head sends nothing; an empty queue asks nothing |
+| `a_publication_asks_the_head_then_each_next` | An aggregate asks the head's record, then each next in order while it joins, and nobody behind the first that does not; a declined head sends nothing; an empty queue asks nothing |
 | `a_busy_queue_gives_nothing` | While a category's chain is on the air its publication answers busy; another hardware queue publishes; a hardware queue carries one chain; a withdrawal takes the frames behind the chain, whose own stay |
-| `each_ended_chain_settles_once` | Chains of two categories end; each settles once, naming its category |
+| `each_ended_chain_settles_once` | Chains of two categories end; each settles once, naming its category and asking its own frame |
 | `two_chains_out_each_settle_with_their_own_plan` | A single and an aggregate go on two hardware queues and end in the other order; each settles with the category and the publication it went with |
 | `a_kept_frame_stays_at_the_front_as_rewritten` | A frame a settlement keeps stays at its queue's front, ahead of a frame laid after, with its settlement's rewrite and nothing else changed |
 | `a_withdrawal_takes_the_oldest_that_waits` | The frame at the queue's front comes back by its record; the others stay in their order; an empty queue gives none |
@@ -78,15 +79,9 @@ register accesses.
 | `a_stop_ends_the_air_and_drops_nothing` | After the stop the chain on the air has ended as aborted and settles once; every frame rests where it lay until it is withdrawn |
 | `an_unanswered_chain_acknowledges_nothing` | A chain the air does not answer settles with no frame acknowledged |
 
-The reference model's tests also switch faults of the modelled hardware on
-(`Fault`) and show a case fails on each: a chain on the wrong queue, a stop
-that leaves the chains, a kept frame put at its list's tail, a kept frame's
-rewrite or record lost, an ended chain the queue does not let go, a stop
-that leaves the values, a key's removal that takes the other keys, a
-rule's end that leaves it set, an agreement's end that clears the
-other interface's agreements, a port that wakes nobody, an instant that stays
-named when it is past, a place that goes on speaking of what it no longer gives,
-an indication that stands to the stop's end, and a stop that never ends.
+**Every case has a fault that it fails on.** The reference model switches faults of the
+modelled hardware on (`Fault`), and beside the test that a case passes stands the one in
+which it fails, with the words it fails with. A case that no fault fails holds nothing.
 
 The suite adds no executor. A start, a move, a stop and a closing are polled a
 bounded number of times, and one that does not end fails the property that met it.
