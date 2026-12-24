@@ -198,9 +198,11 @@ fn with_futures(mut report: Report) -> Report {
         kind: Kind::AsyncFn,
         bytes,
         holder: holder.map(str::to_owned),
+        child: 0,
         waits: vec![Wait {
             number: 3,
             source: Some("image.rs:2372".to_owned()),
+            own: 2700,
             members: vec![Member {
                 name: "up".to_owned(),
                 ty: "Readings".to_owned(),

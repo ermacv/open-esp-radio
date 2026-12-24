@@ -347,17 +347,20 @@ impl<A, H: Places, W: Waits, K: SettleCounter> Running<'_, '_, A, H, W, K> {
                 },
                 Work::Map(ref mut settled, ref mut mapping, asked) => loop {
                     match mapping.turn(&mut settled.products(counter, self.last_stop)) {
-                        Ok(Turn::Going) => waits.give_way().await,
+                        Ok(Turn::Going) => {}
                         Ok(Turn::Ended(point)) => break asked.mapped(&point),
                         Err(stopped) => break asked.stopped(stopped),
                     }
+                    // Behind the match: an arm that waits keeps the turn's result.
+                    waits.give_way().await;
                 },
                 Work::Decompress(ref mut settled, ref mut search, asked) => loop {
                     match search.turn(&mut settled.products(counter, self.last_stop)) {
-                        Ok(Turn::Going) => waits.give_way().await,
+                        Ok(Turn::Going) => {}
                         Ok(Turn::Ended(candidate)) => break asked.decompressed(candidate),
                         Err(stopped) => break asked.stopped(stopped),
                     }
+                    waits.give_way().await;
                 },
             }
         }

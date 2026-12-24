@@ -572,9 +572,11 @@ mod frame_limits {
 const TASK_ROOT: &str = "root = \"runtime_main\"\n\n[core.0.interrupt_stack]";
 
 const BASE: &str = r#"
-schema = 7
+schema = 8
 max_move_bytes = 4096
 max_copy_bytes = 2048
+max_interrupt_copy_bytes = 512
+max_future_own_bytes = 512
 analysis_stack_bytes = 1024
 
 [core.0.stack]
@@ -813,7 +815,7 @@ fn the_policy_names_each_stack_root_and_its_reserve() {
     let nested = directory.join("hil");
     fs.put(
         &nested.join("stack.toml"),
-        b"schema = 7\nextends = \"../stack.toml\"\n",
+        b"schema = 8\nextends = \"../stack.toml\"\n",
     )
     .unwrap();
     let extended = StackPolicy::load(&fs, &nested.join("stack.toml")).unwrap();
@@ -822,7 +824,7 @@ fn the_policy_names_each_stack_root_and_its_reserve() {
     // An extension adds nothing of its own.
     fs.put(
         &nested.join("stack.toml"),
-        b"schema = 7\nextends = \"../stack.toml\"\nmax_move_bytes = 1\nmax_copy_bytes=2048\n",
+        b"schema = 8\nextends = \"../stack.toml\"\nmax_move_bytes = 1\nmax_copy_bytes=2048\nmax_interrupt_copy_bytes=512\nmax_future_own_bytes=512\n",
     )
     .unwrap();
     assert!(StackPolicy::load(&fs, &nested.join("stack.toml")).is_err());
@@ -845,7 +847,7 @@ fn a_policy_out_of_its_schema_fails() {
         ))
         .is_err()
     );
-    assert!(load(BASE.replace("schema = 7", "schema = 4")).is_err());
+    assert!(load(BASE.replace("schema = 8", "schema = 4")).is_err());
     // A stack's bounds are the facts' names: the policy writes none.
     assert!(
         load(BASE.replace(
@@ -875,7 +877,7 @@ fn a_policy_out_of_its_schema_fails() {
     let compiler = StackPolicy::load(&fs, {
         fs.put(
             &path,
-            b"schema = 7\nmax_move_bytes = 4096\nmax_copy_bytes=2048\nanalysis_stack_bytes = 1024\n",
+            b"schema = 8\nmax_move_bytes = 4096\nmax_copy_bytes=2048\nmax_interrupt_copy_bytes=512\nmax_future_own_bytes=512\nanalysis_stack_bytes = 1024\n",
         )
         .unwrap();
         &path
@@ -889,10 +891,10 @@ fn a_policy_out_of_its_schema_fails() {
     // An extension may not extend an extension.
     fs.put(
         &directory.join("base.toml"),
-        b"schema = 7\nextends = \"stack.toml\"\n",
+        b"schema = 8\nextends = \"stack.toml\"\n",
     )
     .unwrap();
-    assert!(load("schema = 7\nextends = \"base.toml\"\n".to_owned()).is_err());
+    assert!(load("schema = 8\nextends = \"base.toml\"\n".to_owned()).is_err());
 }
 
 #[test]
@@ -1421,7 +1423,7 @@ fn the_reviews_are_the_chips_whatever_harts_an_image_runs() {
 #[test]
 fn an_audit_refuses_a_policy_without_every_harts_stacks() {
     let (reviews, policy) = policy_with(
-        "schema = 7\nmax_move_bytes = 4096\nmax_copy_bytes=2048\nanalysis_stack_bytes = 1024\n",
+        "schema = 8\nmax_move_bytes = 4096\nmax_copy_bytes=2048\nmax_interrupt_copy_bytes=512\nmax_future_own_bytes=512\nanalysis_stack_bytes = 1024\n",
         "",
     );
     let error = StackAudit::of(&reviews, &image_with_stack(1024), &policy, &[])
@@ -1438,9 +1440,11 @@ mod cores {
     use crate::stack::cores;
 
     const POLICY: &str = r#"
-schema = 7
+schema = 8
 max_move_bytes = 4096
 max_copy_bytes = 2048
+max_interrupt_copy_bytes = 512
+max_future_own_bytes = 512
 analysis_stack_bytes = 1024
 
 [core.0.stack]
@@ -1456,9 +1460,11 @@ unused = true
 "#;
 
     const USED: &str = r#"
-schema = 7
+schema = 8
 max_move_bytes = 4096
 max_copy_bytes = 2048
+max_interrupt_copy_bytes = 512
+max_future_own_bytes = 512
 analysis_stack_bytes = 1024
 
 [core.0.stack]
@@ -1759,7 +1765,7 @@ fn a_root_that_reaches_the_rom_s_code_fails() {
 fn every_hart_has_its_own_root_bound_and_nonoverlapping_task_storage() {
     for harts in [1, 3, 7] {
         let mut source = String::from(
-            "schema=7\nmax_move_bytes=4096\nmax_copy_bytes=2048\nanalysis_stack_bytes=1024\n",
+            "schema=8\nmax_move_bytes=4096\nmax_copy_bytes=2048\nmax_interrupt_copy_bytes=512\nmax_future_own_bytes=512\nanalysis_stack_bytes=1024\n",
         );
         for hart in 0..harts {
             source.push_str(&format!(

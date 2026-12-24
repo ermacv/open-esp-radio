@@ -185,8 +185,10 @@ pub enum Check {
     Interrupts,
     /// The panic sites each root reaches, by layer, against the image's reporting budget.
     Panics,
-    /// The runtime's copies of a constant size, against the policy's limit.
+    /// The runtime's copies of a constant size, against the policy's limits.
     Copies,
+    /// What each future holds of its own across a wait, against the policy's limit.
+    Futures,
 }
 
 /// Which requested checks must pass for the build to succeed.
@@ -215,6 +217,7 @@ impl Enforced {
                     PLACEMENT => Check::Placement,
                     PANICS => Check::Panics,
                     COPIES => Check::Copies,
+                    FUTURES => Check::Futures,
                     _ => return false,
                 };
                 checks.contains(&check)
@@ -241,9 +244,12 @@ pub struct Gates {
     /// The panic sites of the stack and interrupt roots, by layer, compared
     /// with the image's reporting budget ([`panics`]).
     pub panics: bool,
-    /// The runtime's copies of a constant size, held to the policy's limit
+    /// The runtime's copies of a constant size, held to the policy's limits
     /// ([`copies::held`]).
     pub copies: bool,
+    /// What each future holds of its own across a wait, held to the policy's
+    /// limit ([`futures::held`]).
+    pub futures: bool,
     /// The caller's own audit of the runtime ELF.
     pub audit: Option<Audit>,
 }
@@ -259,6 +265,7 @@ impl Gates {
             interrupts: Some(interrupts),
             panics: true,
             copies: true,
+            futures: true,
             audit: None,
         }
     }
@@ -275,6 +282,7 @@ impl Gates {
                 .then_some(Required::Product),
             panics: checks.contains(&Check::Panics),
             copies: checks.contains(&Check::Copies),
+            futures: checks.contains(&Check::Futures),
             audit: None,
         }
     }
@@ -287,6 +295,7 @@ const INTERRUPTS: &str = "interrupts";
 const PLACEMENT: &str = "placement";
 const PANICS: &str = "panics";
 const COPIES: &str = "copies";
+const FUTURES: &str = "futures";
 const AUDIT: &str = "audit";
 
 /// The code sections of the mask ROM, from `profile`'s pinned `[rom]` ELF at
@@ -642,6 +651,7 @@ impl Gates {
                 (self.placement, PLACEMENT),
                 (self.panics, PANICS),
                 (self.copies, COPIES),
+                (self.futures, FUTURES),
                 (self.audit.is_some(), AUDIT),
             ]
             .into_iter()
@@ -823,7 +833,7 @@ impl Gates {
             if stack_runs {
                 threads.push(scope.spawn(|| context.timed("runtime: stack", stack_check)));
             }
-            if self.panics || self.copies {
+            if self.panics || self.copies || self.futures {
                 let roots = match (stack_runs && interrupts_run, &stack_roots, &interrupt_roots) {
                     (false, _, _) => Err(missing(
                         "the panic and copy checks read the roots of the stack and \
@@ -840,6 +850,11 @@ impl Gates {
                     )),
                 };
                 let reach = roots.clone();
+                let interrupt_labels: Vec<String> = interrupt_roots
+                    .iter()
+                    .flatten()
+                    .map(|root| root.label.clone())
+                    .collect();
                 threads.push(scope.spawn(move || {
                     context.timed("runtime: copies", move |context, piece| {
                         // A report beside the panic sites, from the same analysis
@@ -853,15 +868,36 @@ impl Gates {
                                 // The futures and the large values their
                                 // polls copy, read against these copies.
                                 match futures::of(context.image, &copies, input.root) {
-                                    Ok(futures) => piece.add(Part::Futures { futures }),
+                                    Ok(futures) => {
+                                        if self.futures {
+                                            let limit = context.policy.max_future_own_bytes;
+                                            piece.results.push((
+                                                FUTURES.to_owned(),
+                                                ran(futures::held(&futures, limit)),
+                                            ));
+                                        }
+                                        piece.add(Part::Futures { futures });
+                                    }
                                     Err(error) => {
-                                        piece.warnings.push(format!("runtime-futures.txt: {error}"))
+                                        let error = format!("runtime-futures.txt: {error}");
+                                        if self.futures {
+                                            piece.results.push((
+                                                FUTURES.to_owned(),
+                                                CheckResult::Failed(error),
+                                            ));
+                                        } else {
+                                            piece.warnings.push(error);
+                                        }
                                     }
                                 }
                                 if self.copies {
-                                    let limit = context.policy.max_copy_bytes;
+                                    let limits = copies::Limits {
+                                        any: context.policy.max_copy_bytes,
+                                        interrupt: context.policy.max_interrupt_copy_bytes,
+                                        interrupts: &interrupt_labels,
+                                    };
                                     let result = match &reach {
-                                        Ok(_) => ran(copies::held(&copies, limit)),
+                                        Ok(_) => ran(copies::held(&copies, &limits)),
                                         Err(missing) => missing.clone(),
                                     };
                                     piece.results.push((COPIES.to_owned(), result));
@@ -870,6 +906,12 @@ impl Gates {
                             }
                             Err(error) => {
                                 let error = format!("runtime-copies.txt: {error}");
+                                if self.futures {
+                                    piece.results.push((
+                                        FUTURES.to_owned(),
+                                        CheckResult::Failed(error.clone()),
+                                    ));
+                                }
                                 if self.copies {
                                     piece
                                         .results
@@ -1255,9 +1297,12 @@ mod enforcement_tests {
             (Check::Placement, PLACEMENT),
             (Check::Panics, PANICS),
             (Check::Copies, COPIES),
+            (Check::Futures, FUTURES),
         ] {
             let enforced = Enforced::Only([check].into());
-            for requested in [FRAMES, STACK, INTERRUPTS, PLACEMENT, PANICS, COPIES, AUDIT] {
+            for requested in [
+                FRAMES, STACK, INTERRUPTS, PLACEMENT, PANICS, COPIES, FUTURES, AUDIT,
+            ] {
                 assert_eq!(enforced.requires(requested), requested == name);
                 assert!(Enforced::All.requires(requested));
                 assert!(!Enforced::Reported.requires(requested));

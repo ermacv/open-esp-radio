@@ -920,7 +920,7 @@ fn futures(out: &mut String, analyzed: &Analyzed) {
             grouped(VALUE_BYTES),
         ));
         if !large.is_empty() {
-            out.push_str("<table><thead><tr><th>future</th><th class=\"n\">bytes</th><th>where it lies</th><th>its largest member across a wait</th></tr></thead><tbody>");
+            out.push_str("<table><thead><tr><th>future</th><th class=\"n\">bytes</th><th class=\"n\">of its own</th><th>where it lies</th><th>its largest member across a wait</th></tr></thead><tbody>");
             for future in large {
                 let carried = futures.values.iter().any(|value| {
                     matches!(&value.reading, Reading::Future { futures } if futures.contains(&future.name))
@@ -934,10 +934,11 @@ fn futures(out: &mut String, analyzed: &Analyzed) {
                         format!("{} {} B", escape(&member.name), grouped(member.bytes))
                     });
                 out.push_str(&format!(
-                    "<tr{}><td>{}</td><td class=\"n\">{}</td><td>{}</td><td>{}</td></tr>",
+                    "<tr{}><td>{}</td><td class=\"n\">{}</td><td class=\"n\">{}</td><td>{}</td><td>{}</td></tr>",
                     if carried { " class=\"warn\"" } else { "" },
                     named(&future.name, 64),
                     grouped(future.bytes),
+                    grouped(future.own()),
                     escape(&future.place(&futures.values)),
                     largest,
                 ));

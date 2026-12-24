@@ -1,13 +1,20 @@
 //! The runtime's futures and the large values their polls copy
 //! ([`oer_build_image_report::futures`]).
 //!
-//! The image's DWARF names every future: a structure `{async_fn_env#N}` or
-//! `{async_block_env#N}` under its function's namespace, its size, and a
-//! variant part whose variants are its states, `SuspendK` for each wait,
-//! each a structure of the members held across that wait. A member whose
-//! type is another future's structure says which future holds it. The
-//! poll of a future is the subprogram whose first parameter is that
-//! future's `Pin<&mut _>`; each subprogram names the type it returns.
+//! The image's DWARF names every future: a structure `{async_fn_env#N}`,
+//! `{async_block_env#N}` or `{async_closure_env#N}` under its function's
+//! namespace, its size, and a variant part whose variants are its states,
+//! `SuspendK` for each wait, each a structure of the members held across that
+//! wait, what the future captured among them. A member whose type is another
+//! future's structure, or holds one in itself, says which future holds it, and
+//! what is left of the member without the futures nested in it is its holder's
+//! own ([`held`] refuses a future that holds too much of its own). The poll of a
+//! future is the subprogram whose first parameter is that future's
+//! `Pin<&mut _>`; each subprogram names the type it returns.
+//!
+//! Of two members of one wait with one name the compiler's debug information
+//! gives the first twice, its type and its place with it (seen with rustc
+//! 1.97.1), so the second is counted as the first is.
 //!
 //! [`walk`] reads the entries in one pass, as plain records; [`Facts::of`]
 //! builds the futures, the polls and the returns from them; [`values`]
@@ -23,6 +30,57 @@ use oer_build_image_report::futures::{
 };
 
 use crate::Result;
+
+/// The check of `futures`: no future holds more than `limit` octets of its own
+/// across a wait. A whole future grows with every scope that nests; its own
+/// octets name the function that keeps too much.
+///
+/// # Errors
+///
+/// Each such future, the most first, with the wait where it holds that much and
+/// the members listed there.
+pub fn held(futures: &Futures, limit: u32) -> Result<()> {
+    let mut above: Vec<(&Future, &Wait)> = futures
+        .futures
+        .iter()
+        .filter_map(|future| {
+            let most = future.waits.iter().max_by_key(|wait| wait.own)?;
+            (most.own > u64::from(limit)).then_some((future, most))
+        })
+        .collect();
+    if above.is_empty() {
+        return Ok(());
+    }
+    above.sort_by(|(a, most_a), (b, most_b)| {
+        most_b
+            .own
+            .cmp(&most_a.own)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    let named: Vec<String> = above
+        .into_iter()
+        .map(|(future, wait)| {
+            format!(
+                "  {} bytes in {} at {}\n    {}",
+                wait.own,
+                future.name,
+                wait.source.as_deref().unwrap_or("?"),
+                wait.members
+                    .iter()
+                    .map(|member| format!("{} {} ({})", member.name, member.bytes, member.ty))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            )
+        })
+        .collect();
+    Err(format!(
+        "futures that hold above {limit} bytes of their own across a wait \
+         (`max_future_own_bytes`): lend what stays elsewhere, and end a value before the wait \
+         that does not need it:\n{}",
+        named.join("\n")
+    )
+    .into())
+}
 
 /// What an entry is, of what [`Facts::of`] reads.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -109,8 +167,129 @@ fn future_kind(name: &str) -> Option<Kind> {
         Some(Kind::AsyncFn)
     } else if name.starts_with("{async_block_env#") {
         Some(Kind::AsyncBlock)
+    } else if name.starts_with("{async_closure_env#") {
+        Some(Kind::AsyncClosure)
     } else {
         None
+    }
+}
+
+/// The futures nested in a value of some type, by value and never through a
+/// pointer.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct Nested {
+    /// Their octets together: of the variants of an enumeration the most.
+    bytes: u64,
+    /// The octets of the largest.
+    largest: u64,
+    /// Their structures, by offset.
+    futures: Vec<usize>,
+}
+
+impl Nested {
+    fn beside(&mut self, other: Self) {
+        self.bytes = self.bytes.saturating_add(other.bytes);
+        self.or(Self { bytes: 0, ..other });
+    }
+
+    /// Where only one of the two exists at a time.
+    fn or(&mut self, other: Self) {
+        self.bytes = self.bytes.max(other.bytes);
+        self.largest = self.largest.max(other.largest);
+        self.futures.extend(other.futures);
+    }
+}
+
+/// How deep one value is looked into: types nest a few dozen deep at most, and
+/// no value holds its own type.
+const NESTING: u32 = 64;
+
+/// The entries as a tree of types.
+struct Tree<'e> {
+    entries: &'e [Entry],
+    children: &'e [Vec<usize>],
+    by_offset: &'e BTreeMap<usize, usize>,
+}
+
+impl Tree<'_> {
+    fn children(&self, index: usize) -> impl Iterator<Item = (usize, &Entry)> {
+        self.children
+            .get(index)
+            .into_iter()
+            .flatten()
+            .filter_map(|&child| self.entries.get(child).map(|entry| (child, entry)))
+    }
+
+    /// The futures nested in the members of the entry `index`: all its plain
+    /// members, and of each variant part the variant that holds the most.
+    fn in_members(&self, index: usize, deeper: u32) -> Nested {
+        let mut nested = Nested::default();
+        for (child, entry) in self.children(index) {
+            match entry.tag {
+                Some(Tag::Member) => {
+                    if let Some(ty) = entry.ty {
+                        nested.beside(self.nested(ty, deeper));
+                    }
+                }
+                Some(Tag::VariantPart) => {
+                    let mut most = Nested::default();
+                    for (variant, _) in self
+                        .children(child)
+                        .filter(|(_, child)| child.tag == Some(Tag::Variant))
+                    {
+                        most.or(self.in_members(variant, deeper));
+                    }
+                    nested.beside(most);
+                }
+                _ => {}
+            }
+        }
+        nested
+    }
+
+    /// The futures nested in a value of the type at `offset`.
+    fn nested(&self, offset: usize, deeper: u32) -> Nested {
+        let Some(deeper) = deeper.checked_sub(1) else {
+            return Nested::default();
+        };
+        let Some((index, entry)) = self
+            .by_offset
+            .get(&offset)
+            .and_then(|&index| self.entries.get(index).map(|entry| (index, entry)))
+        else {
+            return Nested::default();
+        };
+        match entry.tag {
+            Some(Tag::Composite) if entry.name.as_deref().and_then(future_kind).is_some() => {
+                let bytes = entry.bytes.unwrap_or_default();
+                Nested {
+                    bytes,
+                    largest: bytes,
+                    futures: vec![offset],
+                }
+            }
+            Some(Tag::Composite) => self.in_members(index, deeper),
+            Some(Tag::Type) => entry
+                .ty
+                .map(|ty| self.nested(ty, deeper))
+                .unwrap_or_default(),
+            Some(Tag::Array) => {
+                let count = self
+                    .children(index)
+                    .filter(|(_, child)| child.tag == Some(Tag::Subrange))
+                    .filter_map(|(_, child)| child.count)
+                    .fold(1_u64, u64::saturating_mul);
+                let one = entry
+                    .ty
+                    .map(|ty| self.nested(ty, deeper))
+                    .unwrap_or_default();
+                Nested {
+                    bytes: one.bytes.saturating_mul(count),
+                    ..one
+                }
+            }
+            _ => Nested::default(),
+        }
     }
 }
 
@@ -247,7 +426,14 @@ impl Facts {
                 .flatten()
                 .filter_map(|&child| entries.get(child).map(|entry| (child, entry)))
         };
+        let tree = Tree {
+            entries,
+            children: &children,
+            by_offset: &by_offset,
+        };
         let mut facts = Self::default();
+        // The structure of each future a wait of another holds, with that other's.
+        let mut held: Vec<(usize, String)> = Vec::new();
         // Each future's structure, by offset, and its qualified name.
         let mut structures: BTreeMap<usize, String> = BTreeMap::new();
         for (index, entry) in entries.iter().enumerate() {
@@ -265,6 +451,7 @@ impl Facts {
                 continue;
             }
             let mut waits = Vec::new();
+            let mut child = 0_u64;
             for (part, _) in
                 child_entries(index).filter(|(_, child)| child.tag == Some(Tag::VariantPart))
             {
@@ -285,6 +472,21 @@ impl Facts {
                         else {
                             continue;
                         };
+                        let mut own = 0_u64;
+                        for (ty, bytes) in child_entries(*state_type)
+                            .filter(|(_, member)| member.tag == Some(Tag::Member))
+                            .filter_map(|(_, member)| Some((member.ty?, size(member.ty?)?)))
+                        {
+                            let nested = tree.nested(ty, NESTING);
+                            own = own.saturating_add(bytes.saturating_sub(nested.bytes));
+                            child = child.max(nested.largest);
+                            held.extend(
+                                nested
+                                    .futures
+                                    .into_iter()
+                                    .map(|future| (future, structure.clone())),
+                            );
+                        }
                         let mut members: Vec<Member> = child_entries(*state_type)
                             .filter(|(_, member)| member.tag == Some(Tag::Member))
                             .filter_map(|(_, member)| {
@@ -303,6 +505,7 @@ impl Facts {
                         waits.push(Wait {
                             number,
                             source: state.source.clone(),
+                            own,
                             members,
                         });
                     }
@@ -330,33 +533,16 @@ impl Facts {
                     kind,
                     bytes: entry.bytes.unwrap_or_default(),
                     holder: None,
+                    child,
                     waits,
                 },
             );
         }
-        // A future held as a member of another's state: its holder.
+        // A future held in another's state: its first holder by the walk.
         let mut holders: BTreeMap<String, String> = BTreeMap::new();
-        for (index, entry) in entries.iter().enumerate() {
-            if entry.tag != Some(Tag::Member) {
-                continue;
-            }
-            let Some(held) = entry.ty.and_then(|ty| structures.get(&ty)) else {
-                continue;
-            };
-            // The member's state, and that state's future.
-            let holder = parents
-                .get(index)
-                .copied()
-                .flatten()
-                .and_then(|state| parents.get(state).copied().flatten())
-                .and_then(|future| entries.get(future))
-                .and_then(|future| structures.get(&future.offset));
-            if let Some(holder) = holder
-                && holder != held
-            {
-                holders
-                    .entry(held.clone())
-                    .or_insert_with(|| holder.clone());
+        for (future, holder) in held {
+            if let Some(future) = structures.get(&future).filter(|future| **future != holder) {
+                holders.entry(future.clone()).or_insert(holder);
             }
         }
         for (held, holder) in holders {
@@ -531,9 +717,12 @@ fn text<'d>(
         .map(|text| text.to_string_lossy().into_owned())
 }
 
-/// An unsigned attribute's value.
+/// An unsigned attribute's value; a file's index is a class of its own there.
 fn number(value: gimli::AttributeValue<SliceReader<'_>>) -> Option<u64> {
-    value.udata_value()
+    match value {
+        gimli::AttributeValue::FileIndex(index) => Some(index),
+        value => value.udata_value(),
+    }
 }
 
 /// The size an entry of `tag` has: the `byte_size` it states; a pointer

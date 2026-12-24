@@ -120,6 +120,9 @@ fn every_future_with_its_holder_and_its_waits_members_by_size() {
         [Wait {
             number: 0,
             source: Some("src/app.rs:20".into()),
+            // The readings, the word and the reference; the future it waits for is not
+            // its own.
+            own: 2_700,
             members: vec![
                 Member {
                     name: "readings".into(),
@@ -168,6 +171,112 @@ fn a_pointer_is_its_address_size_where_it_states_no_size_and_never_its_target() 
         .map(|member| member.name.as_str())
         .collect();
     assert_eq!(members, ["readings", "__awaitee"]);
+}
+
+/// The entries of [`entries`] with `outer`'s awaited member of the type at `ty`, which
+/// `more` adds, of 1 300 bytes.
+fn awaiting(ty: usize, more: impl FnOnce(&mut Entries)) -> Future {
+    let mut e = Entries(entries());
+    for entry in &mut e.0 {
+        if entry.offset == 17 {
+            entry.ty = Some(ty);
+        }
+    }
+    more(&mut e);
+    part(Facts::of(&e.0), Vec::new())
+        .futures
+        .into_iter()
+        .find(|future| future.name == "app::outer")
+        .expect("outer")
+}
+
+#[test]
+fn a_future_nested_in_a_value_is_not_its_holder_s_own_however_deep_it_lies() {
+    // An enumeration of two variants, one with `inner` (1 200) and a word beside it, the
+    // other with a word alone, behind a qualifier: of 1 300 bytes 1 200 are the future's.
+    let raced = awaiting(69, |e| {
+        e.add(60, 1, Tag::Composite, |x| {
+            x.name = Some("Either".into());
+            x.bytes = Some(1_300);
+        });
+        e.add(61, 2, Tag::VariantPart, |_| {});
+        e.add(62, 3, Tag::Variant, |_| {});
+        e.add(63, 4, Tag::Member, |x| x.ty = Some(66));
+        e.add(64, 3, Tag::Variant, |_| {});
+        e.add(65, 4, Tag::Member, |x| x.ty = Some(1));
+        e.add(66, 1, Tag::Composite, |x| {
+            x.name = Some("Left".into());
+            x.bytes = Some(1_204);
+        });
+        e.add(67, 2, Tag::Member, |x| x.ty = Some(21));
+        e.add(68, 2, Tag::Member, |x| x.ty = Some(1));
+        e.add(69, 1, Tag::Type, |x| x.ty = Some(60));
+    });
+    assert_eq!((raced.own(), raced.child), (2_800, 1_200));
+    // Two of it in an array, and a word.
+    let several = awaiting(70, |e| {
+        e.add(70, 1, Tag::Array, |x| x.ty = Some(21));
+        e.add(71, 2, Tag::Subrange, |x| x.count = Some(2));
+    });
+    assert_eq!((several.own(), several.child), (2_700, 1_200));
+    // Behind a pointer it lies elsewhere: the pointer is the holder's own.
+    let pinned = awaiting(80, |e| {
+        e.add(80, 1, Tag::Pointer, |x| {
+            x.ty = Some(21);
+            x.bytes = Some(4);
+        });
+    });
+    assert_eq!((pinned.own(), pinned.child), (2_704, 0));
+}
+
+#[test]
+fn a_future_held_inside_another_value_lies_in_that_value_s_holder() {
+    let mut e = Entries(entries());
+    for entry in &mut e.0 {
+        if entry.offset == 17 {
+            entry.ty = Some(60);
+        }
+    }
+    e.add(60, 1, Tag::Composite, |x| {
+        x.name = Some("Kept".into());
+        x.bytes = Some(1_200);
+    });
+    e.add(61, 2, Tag::Member, |x| x.ty = Some(21));
+    let futures = part(Facts::of(&e.0), Vec::new()).futures;
+    let inner = futures
+        .iter()
+        .find(|future| future.name == "app::inner")
+        .expect("inner");
+    assert_eq!(inner.holder.as_deref(), Some("app::outer"));
+}
+
+#[test]
+fn an_async_closure_s_body_is_a_future_like_any_other() {
+    assert_eq!(
+        future_kind("{async_closure_env#0}<app::Port>"),
+        Some(Kind::AsyncClosure)
+    );
+    assert_eq!(future_kind("{closure_env#0}"), None);
+}
+
+#[test]
+fn a_file_s_index_is_a_number() {
+    assert_eq!(number(gimli::AttributeValue::FileIndex(3)), Some(3));
+}
+
+#[test]
+fn a_future_that_holds_more_of_its_own_than_the_limit_is_refused_with_its_wait_and_members() {
+    let futures = part(Facts::of(&entries()), Vec::new());
+    assert!(held(&futures, 2_700).is_ok(), "at the limit");
+    let error = held(&futures, 2_699)
+        .expect_err("one octet above")
+        .to_string();
+    assert!(
+        error.contains("2700 bytes in app::outer at src/app.rs:20"),
+        "{error}"
+    );
+    assert!(error.contains("readings 2692 (app::Readings)"), "{error}");
+    assert!(!error.contains("in app::inner"), "{error}");
 }
 
 /// Inline chains by site, held in memory.

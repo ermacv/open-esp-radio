@@ -364,6 +364,7 @@ fn with_futures(
                     kind: Kind::AsyncFn,
                     bytes: *bytes,
                     holder: None,
+                    child: 0,
                     waits: Vec::new(),
                 })
                 .collect(),

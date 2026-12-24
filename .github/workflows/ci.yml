@@ -194,17 +194,12 @@ jobs:
       - name: Clippy for the chip target
         # Every package the chip builds: the libraries, the platform and
         # image packages, and the probes, the instrumented ones with their
-        # cfgs. One JSON per run. The step's exit code is its gate: the
-        # table denies every warning. `large_futures`, a report until its own
-        # gate, is forced to a warning in every chip package
-        # (`--force-warn`), which no denial raises, and the JSON is read for
-        # its list alone. `cargo lint --chip` gives the target, the rules of
-        # an image's code and the chip `oer` is built for, as a person
-        # checks one package (`tools/lint`).
+        # cfgs. The step's exit code is its gate: the table denies every
+        # warning. `cargo lint --chip` gives the target, the rules of an
+        # image's code and the chip `oer` is built for, as a person checks one
+        # package (`tools/lint`).
         run: |
           meta=$(cargo metadata --format-version 1 --no-deps --locked)
-          json="$RUNNER_TEMP/chip-clippy.json"
-          : > "$json"
           status=0
           image=$(cargo lint packages --locked | jq -R . | jq -s .)
           libraries() {
@@ -240,8 +235,7 @@ jobs:
               | .features | keys[] | select(. != "default")' <<<"$meta"
           }
           chip() {
-            cargo lint --chip --locked --message-format=json "$@" \
-              -- --force-warn clippy::large_futures >> "$json" || status=$?
+            cargo lint --chip --locked "$@" || status=$?
           }
           chip $(libraries)
           # `oer` by its features: the images that turn them on are
@@ -276,14 +270,6 @@ jobs:
           for cfg in oer_trace oer_debug_control oer_cpu_load oer_profile; do
             chip --cfg "$cfg" --target-dir "target/instrumented/$cfg" $(libraries)
           done
-          # Every diagnostic, then the report: the futures above the
-          # threshold.
-          jq -rs '[.[] | select(.reason == "compiler-message") | .message.rendered]
-            | unique | .[]' "$json" || true
-          futures=$(jq -rs '[.[] | select(.reason == "compiler-message")
-            | select((.message.code.code // "") == "clippy::large_futures")
-            | .message.rendered] | unique | length' "$json" || echo "unread")
-          echo "large_futures: $futures"
           exit "$status"
       - name: Firmware packages for the chip target
         run: |
