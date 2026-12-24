@@ -565,6 +565,7 @@ fn frame_and_panic_warnings_pass_and_stack_failures_follow_the_gates() {
                 ("panics", CheckResult::Passed),
                 ("copies", CheckResult::Passed),
                 ("futures", CheckResult::Passed),
+                ("polls", CheckResult::Passed),
                 ("stack", CheckResult::Passed),
                 ("interrupts", CheckResult::Passed),
                 ("placement", CheckResult::Passed),
