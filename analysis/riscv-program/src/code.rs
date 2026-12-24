@@ -193,11 +193,15 @@ pub fn code<'data>(file: &Contents<'data>, member: &str) -> Result<Vec<Code<'dat
     sized_functions(file, member, |s| !s.name.is_empty())
 }
 
+/// The families of the compiler's data sections, `family.object` each.
+const FAMILIES: [&str; 6] = [".rodata", ".srodata", ".data", ".sdata", ".bss", ".sbss"];
+
 /// Every data object, with its bytes and the relocations inside it, as [`code`] reads a
 /// function's: each defined, sized, named data symbol (a local label, `.L`, is none), and
 /// each data section that holds no such symbol, whole. A compiler gives every object a
 /// section of its name, and an archive stripped of its file statics keeps a static table
-/// by that section alone: `.rodata.table.5` is the object `table.5`. Sections of merged
+/// by that section alone: `.rodata.table.5` is the object `table.5`. A section of
+/// another family is the object of its whole name. Sections of merged
 /// strings are left out: they are the texts of a file and no object.
 pub fn objects<'data>(file: &Contents<'data>, member: &str) -> Result<Vec<Object<'data>>> {
     let named = |s: &Symbol<'data>| {
@@ -228,11 +232,10 @@ pub fn objects<'data>(file: &Contents<'data>, member: &str) -> Result<Vec<Object
         if !data || section.size == 0 || held.contains(&section.index) {
             continue;
         }
-        let name = section
-            .name
-            .strip_prefix('.')
-            .and_then(|name| name.split_once('.'))
-            .map_or(section.name, |(_, own)| own);
+        let name = FAMILIES
+            .iter()
+            .find_map(|family| section.name.strip_prefix(family)?.strip_prefix('.'))
+            .unwrap_or(section.name);
         let (bytes, sites) = reader.extent(name, section.index, 0, section.size)?;
         out.push(object(
             Code {

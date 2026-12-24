@@ -421,6 +421,7 @@ fn a_data_object_is_its_symbol_s_or_its_section_s() {
         id
     };
     section(".rodata.table.5", Kind::ReadOnlyData, &[1, 2, 3, 4]);
+    section(".rodata_log.12", Kind::ReadOnlyData, &[7]);
     let named = section(".rodata.kept", Kind::ReadOnlyData, &[5; 8]);
     section(".rodata.str1.4", Kind::ReadOnlyString, b"text\0");
     let zeroed = writer.add_section(vec![], b".bss.state".to_vec(), Kind::UninitializedData);
@@ -446,6 +447,7 @@ fn a_data_object_is_its_symbol_s_or_its_section_s() {
     assert_eq!(
         found,
         [
+            (".rodata_log.12", 1, vec![7]),
             ("kept", 4, vec![5; 4]),
             ("state", 16, vec![]),
             ("table.5", 4, vec![1, 2, 3, 4]),
