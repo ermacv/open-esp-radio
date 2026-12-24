@@ -41,11 +41,11 @@ const OCTETS: usize = 100;
 /// Its PSDU's: with the FCS.
 const PSDU: u32 = OCTETS as u32 + 4;
 /// The time a frame has to leave, in TU: longer than [`BOUND_MICROS`].
-const LIFETIME_TU: u16 = 40;
+const LIFETIME_TU: u16 = 120;
 /// How long a frame's end is awaited: a frame of [`OCTETS`] takes about
 /// 0.2 ms at 6 Mb/s, and another station's traffic kept two frames of a
 /// hundred past 5 ms.
-const BOUND_MICROS: u64 = 25_000;
+const BOUND_MICROS: u64 = 100_000;
 /// How often its end is looked for: far less than a frame's time on the
 /// air, so that two ends one after the other are told apart.
 const POLL_MICROS: u64 = 20;

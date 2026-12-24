@@ -88,7 +88,13 @@ fn waiting_chain(cx: &mut Cx<'_>, table: &mut Vec<serde_json::Value>) -> Result<
     let (a, b) = both(cx)?;
     let words = he(cx, HeAsk::Install { aid: AID, bssid: b })?;
     state(table, "installed", words);
-    for kind in [None, Some(Kind::Basic), Some(Kind::MuRts)] {
+    let rows = [
+        ("none", None),
+        ("MU-RTS, another's", Some((Kind::MuRts, AID + 1))),
+        ("MU-RTS", Some((Kind::MuRts, AID))),
+        ("Basic", Some((Kind::Basic, AID))),
+    ];
+    for (name, kind) in std::iter::repeat_n(rows, 8).flatten() {
         let before = he(cx, HeAsk::Read)?;
         let posted = cx.device(RECEIVER)?.post(QueueRun {
             lane: Lane {
@@ -104,7 +110,7 @@ fn waiting_chain(cx: &mut Cx<'_>, table: &mut Vec<serde_json::Value>) -> Result<
             Some(kind) => Some(
                 cx.device(SENDER)?.call(
                     SendFrame {
-                        octets: trigger(kind, AID, Sense::No, a, b)
+                        octets: trigger(kind, aid, Sense::No, a, b)
                             .iter()
                             .copied()
                             .collect(),
@@ -122,7 +128,7 @@ fn waiting_chain(cx: &mut Cx<'_>, table: &mut Vec<serde_json::Value>) -> Result<
         let ran: service::QueueRan = cx.device(RECEIVER)?.wait(posted, STEP)?;
         let after = he(cx, HeAsk::Read)?;
         let line = serde_json::json!({
-            "waiting": format!("{kind:?}"),
+            "waiting": name,
             "sent": format!("{sent:?}"),
             "ran": ran,
             "triggers": gained(before.counts[1], after.counts[1], 0),
@@ -142,8 +148,10 @@ fn waiting_chain(cx: &mut Cx<'_>, table: &mut Vec<serde_json::Value>) -> Result<
 pub(crate) fn relay(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut table = Vec::new();
     let mut run = || {
-        for _boot in 0..2 {
-            same_buffer(cx, &mut table)?;
+        if std::env::var_os("ONLY_WAITING").is_none() {
+            for _boot in 0..2 {
+                same_buffer(cx, &mut table)?;
+            }
         }
         waiting_chain(cx, &mut table)
     };
