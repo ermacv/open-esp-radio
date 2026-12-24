@@ -526,7 +526,7 @@ fn the_memory_pll_is_powered_after_the_supply_s_settle_and_calibrated_before_the
     // tie, on the journal's one time: the settle lies between them.
     let settled = pmu(ties)
         .next()
-        .and_then(|tied| tied.checked_sub(pmu(supply).last()?))
+        .and_then(|tied| tied.checked_sub(pmu(supply).next_back()?))
         .unwrap();
     let bound = WAITS.supply_settle.bound().as_micros();
     assert!(settled >= bound, "{settled} µs after the supply");

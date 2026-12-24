@@ -96,7 +96,8 @@ does not reconfigure the detector.
 The analog bus is a device of the runner (`BootProfile::AnalogBus`): the
 runner owns it off, switches it on (`BootProfile::analog_on`) for its one
 user, the brownout's threshold, and lends it on, by `&mut`, for that
-statement. The chip's binding lends the driver the master from it. The bus's end switches it off. No user switches the bus on.
+statement. The chip's binding lends the driver the master from it. The bus's
+end switches it off. No user switches the bus on.
 
 All executable bootstrap code and ordinary constants stay in internal SRAM,
 including out-of-line callees. Only explicit payload and tuning-reference
