@@ -451,7 +451,9 @@ engine writes it in that round.
 
 A data unit under an agreement goes through the reorder, which retains it
 behind a hole. A BlockAckReq of the peer moves the window; the gap's timer
-(`ReceivePolicy::gap`) gives a hole up at `due`. **A unit retained in the last
+(`ReceivePolicy::gap`) gives a hole up at `due`. It is judged behind the units that the
+round was given: a hole's frame among them fills it, and one that lies deeper in the ring, behind
+more units than one service stages, comes late. So a busy ring holds no hole open. **A unit retained in the last
 place makes the oldest hole of all peers' agreements give way**: that window
 moves past it, what waited behind it goes in its order, and the first of it is
 the unit in the last place. So one peer's losses never stop another's data,

@@ -23,17 +23,22 @@ port's answers against them; it reads no bookkeeping of the port's.
 | Property | What it checks |
 | --- | --- |
 | `every_right_is_in_exactly_one_place` | A run, its data path and its stop hand every right back to the suite's places; a retirement takes them whole |
-| `a_second_run_is_as_the_first` | What the hardware programs in a run after a stop equals the first run's, and its state after each stop equals its state before the first start; also after a run in which each anomaly was raised, and after a stop whose last resort ran |
+| `a_second_run_is_as_the_first` | What the hardware programs in a run after a stop equals the first run's, and its state after each stop equals its state before the first start; also after a run in which each anomaly was raised, and after a stop of a MAC that did not go idle |
 | `a_stop_ends_everything_on_the_air` | A frame held on the air when the radio stops leaves no chain on its hardware queue and none to settle |
 | `the_gates_closing_waits_for_the_air` | While a chain is on the air the closing gate stays closing; once it ended, the poll shuts the place |
 | `a_retune_begins_under_a_gate_the_port_shut` | A retune begun once the gate's closing shut the place finds the port's own gate shut, and the run it confirms opens the gate again |
 | `a_stop_takes_every_place_in_any_state` | Keys, an agreement and the rule written, the gate open, an anomaly or none: each place rests from the stopped radio and the hardware holds what it held before the start |
 | `the_indication_holds_until_the_stop` | An anomaly raises "the port needs a stop" in the facts, with no payload, until the stop is asked; none stands from there to the next start, whatever is seen meanwhile |
-| `a_failed_start_answers_its_indication` | An indication that rose between a start and its failure stands no longer, nor any other fact or deadline, and the next run is as the first |
+| `a_failed_start_answers_its_indication` | An indication that rose between a start and its failure stands no longer, nor any other fact or deadline; the hardware is as before the start, and the next run is as the first |
+| `a_stop_begins_from_each_of_its_places` | From a start under way, a running radio, a move under way and a move that failed, by the hardware's refusal and by a MAC that does not go idle, the stop leaves the hardware as before the start, and the run behind it is as the first |
+| `the_hardware_holds_what_it_is_given` | Another peer, key, Key ID, TID or starting number is another state of the hardware, and the same value the same one; the window of an agreement is not asked |
+| `a_round_is_handed_what_a_rule_admits` | With no rule a round is handed nothing; a member of a BSS its own frames, its BSS's group's and beacons, and nothing of a stranger's; outside a BSS a station gets every beacon and Probe Response, and no more |
+| `the_ring_holds_no_more_than_the_port_says` | With units landing past it, no more than `ReceivePort::RING` are handed afterwards |
+| `a_run_hands_nothing_of_the_last_ones` | Units in the ring and a frame that ran as the radio stopped are gone; the next run hands what landed in it, and every place is free |
 | `what_rises_wakes_whoever_polled_last` | The caller that polled the quiet facts last is woken as a unit lands, a lent unit comes home, a chain ends and each anomaly is seen; the fact stands when it asks, and a poll by itself wakes nobody |
 | `a_start_a_move_and_a_stop_wake_before_they_go_on` | Each answers "not yet" while the hardware holds it and wakes nobody meanwhile; as the hardware ends, whoever polled is woken and the next poll goes on |
 | `a_deadline_ends_as_it_comes` | Polled at the instant it names, the port says a fact, or names a later one, or none; a poll before it moves it no nearer |
-| `what_an_anomaly_leaves_is_given_or_quiet` | Units in the ring and ended chains stand as each anomaly is seen: while a fact stands its call gives something, then both are quiet and the indication stands alone |
+| `what_an_anomaly_leaves_is_given_or_quiet` | Units in the ring and ended chains stand as each anomaly is seen: while a fact stands its call gives something, then both are quiet and the indication stands alone, also behind every other anomaly, and a round is given nothing and asks for no other |
 | `the_receive_fact_stands_while_a_round_has_work` | The receive fact is a level: it stands while a unit lies before the rounds and a place is free, after a round that asked for another one too, and while a lent unit that came home was taken by no round |
 | `the_transmit_fact_stands_until_the_settlement` | The transmit fact is a level: quiet while a chain is on the air, it stands from its end to its settlement |
 | `a_unit_is_in_one_place` | A unit taken in a round stays in its place, named by its handle; one not taken goes back at the close and its place takes another; a lent one comes home when the network drops it, and then every place is free |
@@ -44,7 +49,7 @@ port's answers against them; it reads no bookkeeping of the port's.
 | `a_round_services_the_ring_once` | A round services the ring once and hands what that service staged |
 | `an_unclassifiable_frame_goes_back_at_its_staging` | A unit that is no data, management or control frame is counted and returned to the ring, and keeps no place; the round hands the others |
 | `a_clients_key_goes_alone` | On an access point of two clients each client's key is installed in its own place; the first's removal leaves the second's alone |
-| `the_receive_rule_is_a_right` | The station's rule is set with its address and with what is done with protected frames, each changed, and ended, each end giving the right back and the hardware as before it |
+| `the_receive_rule_is_a_right` | The station's rule is set with its address and with what is done with protected frames, each changed (another rule is another state of the hardware), and ended, each end giving the right back and the hardware as before it |
 | `one_stops_while_the_other_runs` | A station and an access point together: the station is taken down, its rule first, to its whole bundle while the access point's frame goes and ends acknowledged; set up again, the station asks the hardware for what it asked first |
 
 The transmit side's cases (module `transmit`) run over any port of
@@ -84,7 +89,11 @@ register accesses.
 modelled hardware on (`Fault`), and beside the test that a case passes stands the one in
 which it fails, with the words it fails with. A case that no fault fails holds nothing.
 
+A round is handed what the station's rule admits, so a receive case sets the rule before
+a frame lands.
+
 The suite adds no executor. A start, a move, a stop and a closing are polled a
-bounded number of times, and one that does not end fails the property that met it.
+bounded number of times, the clock going on between the polls of the first three, and
+one that does not end fails the property that met it.
 Behind each "not yet" of the first three the caller, which counts its wakes, was
 woken before it asks again.

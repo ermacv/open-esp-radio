@@ -2059,8 +2059,9 @@ mod suite {
         fn contended(&mut self) -> Vec<Contended> {
             core::mem::take(&mut self.port.device.contended)
         }
-        fn hardware(&self, category: WmmAccessCategory) -> usize {
-            self.hardware.at(category).get()
+        type Hardware = Index<H>;
+        fn hardware(&self, category: WmmAccessCategory) -> Index<H> {
+            *self.hardware.at(category)
         }
         fn hold(&mut self, category: WmmAccessCategory) {
             *self.hardware.at(category).slot(&mut self.airs) = SuiteAir::Hold;
@@ -2080,11 +2081,8 @@ mod suite {
             self.read = self.port.device.sent.len();
             went
         }
-        fn chains_on(&self, hardware: usize) -> usize {
-            let Ok(at) = Index::<H>::new(hardware) else {
-                return 0;
-            };
-            match at.entry(&self.port.device.airs) {
+        fn chains_on(&self, hardware: Index<H>) -> usize {
+            match hardware.entry(&self.port.device.airs) {
                 ModelAir::Free => 0,
                 ModelAir::OnAir(_)
                 | ModelAir::Ended(_)

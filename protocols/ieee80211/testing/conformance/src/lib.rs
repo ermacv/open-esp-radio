@@ -30,22 +30,24 @@ use std::vec::Vec;
 
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, AgreementIs, AgreementNext, AgreementPlace, AgreementWritten, ControlCommands,
-    Facts, GateIs, GateNow, GroupIs, GroupPlace, InterfaceLayout, InterfaceProtection,
-    InterfaceRights, InterfaceRole, KeyIs, KeyNow, KeyPlace, KeyStays, KeyWritten, Layout,
-    LayoutRights, Lendable, LinkCommands, LiveRunning, NewGroup, NewPairwise, PairwiseSlot,
-    PortBase, PortWake, RadioLayout, RadioPort, ReceivePort, Rest, RetunePoll, Retuning, Round,
-    RuleIs, RuleNow, RulePlace, Running, RxCryptoStatus, RxEvidence, RxHead, RxMetadata, Signal,
-    StartFailed, StartPoll, Starting, Station, StationHe, StationReceive, StopFrom, StopPoll,
-    StopRight, Stopped, Stopping, TransmitGate, UnitHandle, ValueCommand,
+    AccessPoint, AgreementIs, AgreementNext, AgreementPlace, AgreementSlot, AgreementWritten,
+    ControlCommands, Facts, GateIs, GateNow, GroupIs, GroupPlace, GroupSlot, Ieee80211Capabilities,
+    InterfaceLayout, InterfaceProtection, InterfaceRights, InterfaceRole, KeyIs, KeyNow, KeyPlace,
+    KeyStays, KeyWritten, Layout, LayoutRights, Lendable, LinkCommands, LiveRunning, NewGroup,
+    NewPairwise, PairwiseSlot, PortBase, PortWake, RadioLayout, RadioPort, ReceivePort,
+    ReceiveRule, Rest, RetuneFailure, RetunePoll, Retuning, Round, RuleIs, RuleNow, RulePlace,
+    Running, RxCryptoStatus, RxEvidence, RxHead, RxMetadata, Signal, StartFailed, StartPoll,
+    Starting, Station, StationHe, StationReceive, StopFrom, StopPoll, StopRight, Stopped, Stopping,
+    SupportedFilter, TransmitGate, UnitHandle, ValueCommand,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
+use oer_protocols_ieee80211_wire::ccmp::CcmpKeyId;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_ieee80211_wire::security::Spp;
 
 pub mod transmit;
 
-/// The instant of every call of the suite.
+/// The instant of every call of the suite but the polls to an end, whose time goes on.
 pub const NOW: Instant = Instant::from_micros(0);
 
 /// A port under the suite, with the levers of its hardware.
@@ -65,20 +67,23 @@ pub trait Harness<'id, L: Layout> {
     fn port(&mut self) -> &mut Self::Port;
     /// The channel a run starts on.
     fn channel(&self) -> <Self::Port as RadioPort<'id>>::Channel;
-    /// Land a received MPDU on the ring.
+    /// The hardware passes a received MPDU: it lands on the ring. What of it a round is handed
+    /// is the port's to say, by its interfaces' rules.
     fn land(&mut self, bytes: &[u8]);
     /// The protected MPDU of `bytes` begins on the air: it runs until
     /// [`Self::end_frame`], when it lands.
     fn begin_frame(&mut self, bytes: &[u8]);
     /// The frame that runs ends: it lands on the ring.
     fn end_frame(&mut self);
-    /// The anomalies the backend may indicate.
-    fn anomalies(&self) -> usize;
-    /// The hardware sees the anomaly `index`.
-    fn raise(&mut self, index: usize);
-    /// Keep the MAC busy: the next stop's last resort runs.
+    /// What the hardware may do that it must not.
+    type Anomaly: Copy + core::fmt::Debug;
+    /// Every anomaly the backend may indicate.
+    fn anomalies(&self) -> Vec<Self::Anomaly>;
+    /// The hardware sees `anomaly`.
+    fn raise(&mut self, anomaly: Self::Anomaly);
+    /// The MAC does not go idle until the next stop's end.
     fn hold_busy(&mut self);
-    /// The next start fails.
+    /// The next start, or the next move, fails.
     fn fail_start(&mut self);
     /// What a start, a move or a stop asked of the hardware does not end before
     /// [`Self::release_life`]: until then the port answers "not yet".
@@ -233,19 +238,26 @@ impl Caller {
 /// The polls within which a start, a move, a stop and a closing end.
 const POLLS: usize = 16;
 
+/// What the clock goes on by from a poll to the next: what ends by time ends too.
+const STEP: Duration = Duration::from_micros(1_000);
+
 /// The end of `what`, which began as `begun`: polled until it answers, [`POLLS`] times at most.
 /// Behind each "not yet" the caller is woken before it asks again.
 fn ends<T, E>(
     what: &str,
     mut begun: T,
-    mut poll: impl FnMut(T, &mut Context<'_>) -> Result<E, T>,
+    mut poll: impl FnMut(T, &mut Context<'_>, Instant) -> Result<E, T>,
 ) -> E {
     let caller = Caller::new();
+    let mut now = NOW;
     for _ in 0..POLLS {
-        match poll(begun, &mut caller.cx()) {
+        match poll(begun, &mut caller.cx(), now) {
             Ok(end) => return end,
             Err(again) => begun = again,
         }
+        now = now
+            .checked_add(STEP)
+            .expect("a few steps from the first instant");
         assert!(
             caller.woken(),
             "{what} that answered \"not yet\" wakes before it goes on"
@@ -259,8 +271,8 @@ fn stop_ends<'id, H, L: Layout>(harness: &mut H, stopping: Stopping<'id>) -> Sto
 where
     H: Harness<'id, L>,
 {
-    ends("a stop", stopping, |stopping, cx| {
-        match harness.port().poll_stop(stopping, cx, NOW) {
+    ends("a stop", stopping, |stopping, cx, now| {
+        match harness.port().poll_stop(stopping, cx, now) {
             StopPoll::Stopped(stopped) => Ok(stopped),
             StopPoll::Pending(again) => Err(again),
         }
@@ -275,8 +287,8 @@ fn start_ends<'id, H, L: Layout>(
 where
     H: Harness<'id, L>,
 {
-    ends("a start", starting, |starting, cx| {
-        match harness.port().poll_start(starting, cx, NOW) {
+    ends("a start", starting, |starting, cx, now| {
+        match harness.port().poll_start(starting, cx, now) {
             Ok(StartPoll::Running(running, live)) => Ok(Ok((running, live))),
             Ok(StartPoll::Pending(again)) => Err(again),
             Err(failed) => Ok(Err(failed)),
@@ -284,26 +296,26 @@ where
     })
 }
 
-/// The run that `retuning` ends in.
+/// The end of `retuning`.
 fn retune_ends<'id, H, L: Layout>(
     harness: &mut H,
     retuning: Retuning<'id>,
-) -> (Running<'id>, LiveRunning<'id>)
+) -> Result<(Running<'id>, LiveRunning<'id>), RetuneFailure<'id>>
 where
     H: Harness<'id, L>,
 {
-    ends("a move", retuning, |retuning, cx| {
-        match harness.port().poll_retune(retuning, cx, NOW) {
-            Ok(RetunePoll::Running(running, live)) => Ok((running, live)),
+    ends("a move", retuning, |retuning, cx, now| {
+        match harness.port().poll_retune(retuning, cx, now) {
+            Ok(RetunePoll::Running(running, live)) => Ok(Ok((running, live))),
             Ok(RetunePoll::Pending(again)) => Err(again),
-            Err(_) => panic!("the retune runs the radio"),
+            Err(failed) => Ok(Err(failed)),
         }
     })
 }
 
-/// A QoS Data header of 26 octets, from the access point to the station.
+/// A QoS Data header of 26 octets, from the DS: from the access point to the station.
 pub const QOS_DATA: [u8; 26] = [
-    0x88, 0x01, 0, 0, 2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0,
+    0x88, 0x02, 0, 0, 2, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0,
 ];
 
 /// A received QoS Data MPDU with a body of `len` octets.
@@ -379,7 +391,7 @@ const PEER: Eui48 = Eui48::new([2, 0, 0, 0, 0, 2]);
 
 /// A protected data MPDU of [`PEER`]'s for `receiver`, from the DS, its CCMP header of
 /// packet number one under the key `key_id`.
-fn protected_mpdu(receiver: Eui48, key_id: u8) -> Vec<u8> {
+fn protected_mpdu(receiver: Eui48, key_id: CcmpKeyId) -> Vec<u8> {
     let mut mpdu = std::vec![0; 24];
     // Data, from the DS, protected.
     mpdu[..2].copy_from_slice(&[0x08, 0x42]);
@@ -387,7 +399,7 @@ fn protected_mpdu(receiver: Eui48, key_id: u8) -> Vec<u8> {
     mpdu[10..16].copy_from_slice(&PEER.octets());
     mpdu[16..22].copy_from_slice(&PEER.octets());
     // CCMP: PN0, PN1, a reserved octet, the key ID with Ext IV, PN2 to PN5.
-    mpdu.extend([1, 0, 0, 0x20 | key_id << 6, 0, 0, 0, 0]);
+    mpdu.extend([1, 0, 0, 0x20 | key_id.header_bits(), 0, 0, 0, 0]);
     mpdu.extend([0xaa, 0xaa, 0x03, 0, 0, 0, 0x08, 0x00]);
     mpdu
 }
@@ -445,15 +457,26 @@ fn home_slot<I: InterfaceRole>(place: Key<'_, I>) -> PairwiseSlot<'_, I> {
     }
 }
 
-/// Install a group key of `byte` in the empty `place`.
+/// Install a group key of `byte` under the Key ID 1 in the empty `place`.
 fn install_group<'id, P: LinkCommands<'id>, I: InterfaceRole>(
     port: &mut P,
     place: &mut GroupPlace<'id, I>,
     byte: u8,
 ) {
+    install_group_under(port, place, 1, byte);
+}
+
+/// Install a group key of `byte` under `key_id` in the empty `place`.
+fn install_group_under<'id, P: LinkCommands<'id>, I: InterfaceRole>(
+    port: &mut P,
+    place: &mut GroupPlace<'id, I>,
+    key_id: u8,
+    byte: u8,
+) {
     let key = &key_of(byte);
     let new = NewGroup {
-        key_id: oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(1).unwrap(),
+        key_id: oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(key_id)
+            .expect("a group key's Key ID"),
         key,
         live: || (),
     };
@@ -497,18 +520,85 @@ fn end_rule<'id, P: ControlCommands<'id>, I: InterfaceRole>(
     let _ = set.end(port);
 }
 
+/// The station's address and its rule: a member of [`PEER`]'s BSS.
+fn member<K: Ieee80211Capabilities>() -> (IndividualAddress, StationReceive<K>) {
+    let one = |address| IndividualAddress::new(address).expect("one station's address");
+    let filter = SupportedFilter::new(ReceiveRule::BSS_MEMBER)
+        .expect("every port receives by the rules of a BSS's member");
+    let bssid = one(PEER);
+    (one(OWN), StationReceive::Bss { bssid, filter })
+}
+
+/// The station's rights while its rule is set: the rule's place, and the others.
+struct Listening<'id, const G: usize, const A: usize> {
+    rule: RulePlace<'id, Station>,
+    pairwise: [PairwiseSlot<'id, Station>; 1],
+    groups: [GroupSlot<'id, Station>; G],
+    agreements: [AgreementSlot<'id, Station>; A],
+}
+
+/// Set the station's rule, [`member`]: what lands for it is handed from then on.
+fn listen<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    rights: &mut Rights<'id, StationLayout<G, A>>,
+) -> Listening<'id, G, A>
+where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    let StationRights {
+        pairwise,
+        groups,
+        agreements,
+        receive,
+    } = rights.data.take().expect("the data's rights are home");
+    let mut rule = RulePlace::new(receive);
+    let (address, member) = member();
+    set_rule(harness.port(), &mut rule, address, &member);
+    Listening {
+        rule,
+        pairwise,
+        groups,
+        agreements,
+    }
+}
+
+impl<'id, const G: usize, const A: usize> Listening<'id, G, A> {
+    /// The rights back, the rule's place at rest from the stopped radio.
+    fn rest(mut self, rights: &mut Rights<'id, StationLayout<G, A>>) {
+        self.rule
+            .rest(rights.stopped.as_ref().expect("the radio is stopped"));
+        rights.data = Some(StationRights {
+            pairwise: self.pairwise,
+            groups: self.groups,
+            agreements: self.agreements,
+            receive: self.rule.into_off().expect("the rule is at rest"),
+        });
+    }
+}
+
 /// Add a receive agreement with `peer` on TID 0 in `place`'s free slot.
 fn agree<'id, P: LinkCommands<'id>, I: InterfaceRole>(
     port: &mut P,
     place: &mut AgreementPlace<'id, I>,
     peer: IndividualAddress,
 ) {
-    let tid = oer_protocols_ieee80211_wire::qos::Tid::constant::<0>();
+    agree_on(port, place, peer, 0, 0);
+}
+
+/// Add a receive agreement with `peer` on `tid`, its window from `start`, in `place`'s free slot.
+fn agree_on<'id, P: LinkCommands<'id>, I: InterfaceRole>(
+    port: &mut P,
+    place: &mut AgreementPlace<'id, I>,
+    peer: IndividualAddress,
+    tid: u8,
+    start: u16,
+) {
+    let tid = oer_protocols_ieee80211_wire::qos::Tid::new(tid).expect("a TID of a data frame");
     let agreement = oer_protocols_ieee80211_contracts_lower_mac::SupportedBlockAck::new(
         peer,
         oer_protocols_ieee80211_contracts_lower_mac::SupportedTid::new(tid)
-            .expect("the port acknowledges TID 0"),
-        oer_protocols_ieee80211_wire::sequence::SequenceNumber::ZERO,
+            .expect("the port acknowledges the TID"),
+        oer_protocols_ieee80211_wire::sequence::SequenceNumber::ZERO.wrapping_add(start),
         oer_protocols_ieee80211_wire::block_ack::frame::WindowWithin::<16>::WHOLE,
     );
     let written = place.write(port, |()| Some((agreement, ())), |()| AgreementNext::Stays);
@@ -682,6 +772,12 @@ pub fn the_receive_rule_is_a_right<'id, H, const G: usize, const A: usize>(
     };
     // The protection alone, and then the rule: each is a change of what the hardware holds.
     let mut held = harness.state();
+    set.change(harness.port(), &rule, SEALED);
+    assert_eq!(
+        harness.state(),
+        held,
+        "the hardware holds the protection given at the setting"
+    );
     for protection in [
         InterfaceProtection::Ccmp128(Spp::Negotiated),
         InterfaceProtection::Open,
@@ -691,6 +787,8 @@ pub fn the_receive_rule_is_a_right<'id, H, const G: usize, const A: usize>(
         assert_ne!(now, held, "the hardware holds {protection:?}");
         held = now;
     }
+    set.change(harness.port(), &other, InterfaceProtection::Open);
+    assert_ne!(harness.state(), held, "the hardware holds the other rule");
     set.change(harness.port(), &other, SEALED);
     assert_eq!(place.is(), RuleIs::Set, "a change keeps the rule set");
     end_rule(harness.port(), &mut place);
@@ -1003,7 +1101,7 @@ pub fn one_stops_while_the_other_runs<'id, H, const P: usize, const G: usize, co
 /// **3. A second run is as the first**: what the hardware programs in a run
 /// after a stop equals what it programmed in the first, and its state after
 /// each stop equals its state before the first start; also after a run in
-/// which each anomaly was raised, and after a stop whose last resort ran.
+/// which each anomaly was raised, and after a stop of a MAC that did not go idle.
 pub fn a_second_run_is_as_the_first<'id, H, const G: usize, const A: usize>(
     harness: &mut H,
     mut rights: Rights<'id, StationLayout<G, A>>,
@@ -1023,7 +1121,7 @@ pub fn a_second_run_is_as_the_first<'id, H, const G: usize, const A: usize>(
         before,
         "a stop leaves the state before its start"
     );
-    for anomaly in 0..harness.anomalies() {
+    for anomaly in harness.anomalies() {
         let (running, live) = run(harness, &mut rights);
         data_run(harness, &mut rights, &live);
         assert_eq!(harness.record(), first, "each run programs as the first");
@@ -1032,7 +1130,7 @@ pub fn a_second_run_is_as_the_first<'id, H, const G: usize, const A: usize>(
         assert_eq!(
             harness.state(),
             before,
-            "the indication is clear after the stop of anomaly {anomaly}"
+            "the indication is clear after the stop of anomaly {anomaly:?}"
         );
     }
     let (running, live) = run(harness, &mut rights);
@@ -1042,7 +1140,7 @@ pub fn a_second_run_is_as_the_first<'id, H, const G: usize, const A: usize>(
     assert_eq!(
         harness.state(),
         before,
-        "the last resort leaves the state before the start"
+        "the stop of a busy MAC leaves the state before the start"
     );
     for _ in 0..8 {
         let (running, live) = run(harness, &mut rights);
@@ -1168,7 +1266,9 @@ pub fn a_retune_begins_under_a_gate_the_port_shut<'id, H, const G: usize, const 
     }
     let channel = harness.channel();
     let retuning = harness.port().retune(running, live, channel, NOW);
-    let (running, live) = retune_ends(harness, retuning);
+    let Ok((running, live)) = retune_ends(harness, retuning) else {
+        panic!("the retune runs the radio");
+    };
     harness.release_air();
     let _ = harness.settle();
     open_gate(harness, &mut rights.gate, &live);
@@ -1199,7 +1299,7 @@ pub fn a_stop_takes_every_place_in_any_state<'id, H, const G: usize, const A: us
     let peer = IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 2])).unwrap();
     let before = harness.state();
     // Each anomaly in its turn, then none.
-    for anomaly in (0..harness.anomalies()).map(Some).chain([None]) {
+    for anomaly in harness.anomalies().into_iter().map(Some).chain([None]) {
         let (running, live) = run(harness, &mut rights);
         open_gate(harness, &mut rights.gate, &live);
         let StationRights {
@@ -1282,7 +1382,7 @@ pub fn the_indication_holds_until_the_stop<'id, H, const G: usize, const A: usiz
             .needs_stop
             .is_raised()
     }
-    for anomaly in 0..harness.anomalies() {
+    for anomaly in harness.anomalies() {
         let (running, _live) = run(harness, &mut rights);
         assert!(!stands(harness));
         harness.raise(anomaly);
@@ -1317,7 +1417,7 @@ pub fn a_failed_start_answers_its_indication<'id, H, const G: usize, const A: us
     let (running, _live) = run(harness, &mut rights);
     let first = harness.record();
     stop(harness, &mut rights, running);
-    for anomaly in 0..harness.anomalies() {
+    for anomaly in harness.anomalies() {
         harness.fail_start();
         let channel = harness.channel();
         let stopped = rights.stopped.take().expect("the radio is stopped");
@@ -1339,7 +1439,11 @@ pub fn a_failed_start_answers_its_indication<'id, H, const G: usize, const A: us
             "the failure is the answer"
         );
         assert_eq!(harness.port().deadline(), None);
-        assert_eq!(harness.state(), before);
+        assert_eq!(
+            harness.state(),
+            before,
+            "a failed start leaves the state before it"
+        );
         let (running, _live) = run(harness, &mut rights);
         assert_eq!(harness.record(), first, "the next run is as the first");
         assert!(harness.port().poll_facts(&mut cx(), NOW).is_empty());
@@ -1369,8 +1473,9 @@ pub fn what_rises_wakes_whoever_polled_last<'id, H, const G: usize, const A: usi
         assert!(last.woken(), "{what} wakes whoever polled last");
         last.facts(harness)
     }
-    for anomaly in 0..harness.anomalies() {
+    for anomaly in harness.anomalies() {
         let (running, live) = run(harness, &mut rights);
+        let listening = listen(harness, &mut rights);
         open_gate(harness, &mut rights.gate, &live);
         let facts = told(harness, "a unit that lands", |harness| {
             harness.land(&data_mpdu(20));
@@ -1391,6 +1496,7 @@ pub fn what_rises_wakes_whoever_polled_last<'id, H, const G: usize, const A: usi
         let facts = told(harness, "an anomaly", |harness| harness.raise(anomaly));
         assert!(facts.needs_stop.is_raised());
         stop(harness, &mut rights, running);
+        listening.rest(&mut rights);
         rights
             .gate
             .rest(rights.stopped.as_ref().expect("the radio is stopped"));
@@ -1455,7 +1561,9 @@ pub fn a_start_a_move_and_a_stop_wake_before_they_go_on<'id, H, const G: usize, 
             Ok(RetunePoll::Running(..)) | Err(_) => None,
         },
     );
-    let (running, _live) = retune_ends(harness, retuning);
+    let Ok((running, _live)) = retune_ends(harness, retuning) else {
+        panic!("the retune runs the radio");
+    };
     harness.hold_life();
     let stopping = harness
         .port()
@@ -1540,7 +1648,8 @@ where
 
 /// **What an anomaly leaves is given, or nothing is said of it**: units in the ring and ended
 /// chains stand as an anomaly is seen. While a fact stands its call gives something, as often as
-/// there are units and chains; then both are quiet, and the indication stands alone.
+/// there are units and chains; then both are quiet, and the indication stands alone, whatever
+/// else is seen: a round is given nothing and asks for no other.
 pub fn what_an_anomaly_leaves_is_given_or_quiet<'id, H, const G: usize, const A: usize>(
     harness: &mut H,
     mut rights: Rights<'id, StationLayout<G, A>>,
@@ -1548,11 +1657,10 @@ pub fn what_an_anomaly_leaves_is_given_or_quiet<'id, H, const G: usize, const A:
     H: Harness<'id, StationLayout<G, A>>,
 {
     use WmmAccessCategory as Ac;
-    for anomaly in 0..harness.anomalies() {
+    for anomaly in harness.anomalies() {
         let (running, live) = run(harness, &mut rights);
+        let listening = listen(harness, &mut rights);
         open_gate(harness, &mut rights.gate, &live);
-        // What the last run's anomaly kept in the ring.
-        rounds_until_quiet(harness, LEFT);
         for _ in 0..LEFT {
             harness.land(&data_mpdu(20));
         }
@@ -1574,13 +1682,25 @@ pub fn what_an_anomaly_leaves_is_given_or_quiet<'id, H, const G: usize, const A:
                 "a transmit fact that stands has a chain to settle"
             );
         }
-        let facts = harness.port().poll_facts(&mut cx(), NOW);
-        assert_eq!(
-            (facts.rx, facts.tx, facts.needs_stop),
-            (Signal::Quiet, Signal::Quiet, Signal::Raised),
-            "the indication stands alone behind anomaly {anomaly}"
-        );
+        // The place that saw it stays silent, also behind every other anomaly.
+        for next in core::iter::once(anomaly).chain(harness.anomalies()) {
+            harness.raise(next);
+            let facts = harness.port().poll_facts(&mut cx(), NOW);
+            assert_eq!(
+                (facts.rx, facts.tx, facts.needs_stop),
+                (Signal::Quiet, Signal::Quiet, Signal::Raised),
+                "the indication stands alone behind anomaly {anomaly:?} and {next:?}"
+            );
+            let mut round = Round::open(harness.port(), NOW);
+            assert!(round.staged().is_none());
+            assert_eq!(
+                round.close(),
+                Rest::Signal,
+                "a round that is given nothing asks for no other"
+            );
+        }
         stop(harness, &mut rights, running);
+        listening.rest(&mut rights);
         for _ in 0..LEFT {
             let _ = harness.settle();
         }
@@ -1589,6 +1709,344 @@ pub fn what_an_anomaly_leaves_is_given_or_quiet<'id, H, const G: usize, const A:
             .gate
             .rest(rights.stopped.as_ref().expect("the radio is stopped"));
     }
+    retire_whole(harness, rights);
+}
+
+/// Where a stop begins, for the case below.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Begins {
+    Starting,
+    Running,
+    Retuning,
+    RetuneFailed,
+}
+
+/// **A stop begins from each of its places**: from a start under way, from a running radio, from
+/// a move under way and from one that failed, by the hardware's own refusal and by a MAC that
+/// does not go idle. Each ends with the hardware as before the start, and the run behind it is
+/// as the first.
+pub fn a_stop_begins_from_each_of_its_places<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    let before = harness.state();
+    let (running, _live) = run(harness, &mut rights);
+    let first = harness.record();
+    stop(harness, &mut rights, running);
+    let fails: [fn(&mut H); 2] = [H::fail_start, H::hold_busy];
+    let places = [Begins::Starting, Begins::Running, Begins::Retuning];
+    let mut each: Vec<_> = places.map(|begins| (begins, fails[0])).to_vec();
+    each.extend(fails.map(|fail| (Begins::RetuneFailed, fail)));
+    for (begins, fail) in each {
+        let channel = harness.channel();
+        let stopped = rights.stopped.take().expect("the radio is stopped");
+        let starting = harness.port().start(stopped, channel, NOW);
+        let from = match begins {
+            Begins::Starting => StopFrom::Starting(starting),
+            Begins::Running | Begins::Retuning | Begins::RetuneFailed => {
+                let Ok((running, live)) = start_ends(harness, starting) else {
+                    panic!("the start runs the radio");
+                };
+                match begins {
+                    Begins::Starting | Begins::Running => StopFrom::Running(running),
+                    Begins::Retuning => {
+                        let channel = harness.channel();
+                        StopFrom::Retuning(harness.port().retune(running, live, channel, NOW))
+                    }
+                    Begins::RetuneFailed => {
+                        fail(harness);
+                        let channel = harness.channel();
+                        let retuning = harness.port().retune(running, live, channel, NOW);
+                        let Err(RetuneFailure { failed, .. }) = retune_ends(harness, retuning)
+                        else {
+                            panic!("the move fails");
+                        };
+                        StopFrom::RetuneFailed(failed)
+                    }
+                }
+            }
+        };
+        let stopping = harness.port().stop(&mut rights.right, from);
+        rights.stopped = Some(stop_ends(harness, stopping));
+        assert_eq!(
+            harness.state(),
+            before,
+            "a stop from {begins:?} leaves the state before the start"
+        );
+        let (running, _live) = run(harness, &mut rights);
+        assert_eq!(harness.record(), first, "the run behind it is as the first");
+        stop(harness, &mut rights, running);
+    }
+    retire_whole(harness, rights);
+}
+
+/// **The hardware holds what a port is given**: two peers, two keys, two Key IDs, two TIDs, two
+/// starting numbers are each another state, and the same values the same one. The window of an
+/// agreement is not asked: a port may acknowledge by the longest whatever it was given.
+pub fn the_hardware_holds_what_it_is_given<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    const {
+        if G < 1 || A < 1 {
+            panic!("the case needs a group slot and an agreement's slot");
+        }
+    }
+    /// The states that `write` leaves for each of `given`: all differ, and the first comes again.
+    fn differ<'id, H, L: Layout, T: core::fmt::Debug>(
+        harness: &mut H,
+        what: &str,
+        given: &[T],
+        mut write: impl FnMut(&mut H, &T, Written),
+    ) where
+        H: Harness<'id, L>,
+    {
+        let mut states: Vec<H::State> = Vec::new();
+        for value in given {
+            write(harness, value, Written::In);
+            let state = harness.state();
+            assert!(
+                !states.contains(&state),
+                "the hardware holds {what} {value:?}"
+            );
+            states.push(state);
+            write(harness, value, Written::Out);
+        }
+        if let Some(value) = given.first() {
+            write(harness, value, Written::In);
+            assert_eq!(
+                Some(&harness.state()),
+                states.first(),
+                "{what} written again"
+            );
+            write(harness, value, Written::Out);
+        }
+    }
+    /// Whether a value is written or taken back.
+    #[derive(Clone, Copy)]
+    enum Written {
+        In,
+        Out,
+    }
+    let one = |last: u8| IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, last])).unwrap();
+    let (running, _live) = run(harness, &mut rights);
+    let StationRights {
+        pairwise: [pairwise],
+        groups,
+        agreements,
+        receive,
+    } = rights.data.take().expect("the data's rights are home");
+    let mut key = KeyPlace::new(pairwise, None);
+    differ(
+        harness,
+        "the pairwise key of",
+        &[(one(2), 1), (one(3), 1), (one(2), 2)],
+        |harness, &(peer, byte), written| match written {
+            Written::In => install_key(harness.port(), &mut key, peer, byte),
+            Written::Out => remove_key(harness.port(), &mut key),
+        },
+    );
+    let mut groups = Vec::from(groups);
+    let mut group = GroupPlace::new(groups.remove(0));
+    differ(
+        harness,
+        "the group key under",
+        &[(1, 1), (2, 1), (1, 2)],
+        |harness, &(key_id, byte), written| match written {
+            Written::In => install_group_under(harness.port(), &mut group, key_id, byte),
+            Written::Out => remove_group(harness.port(), &mut group),
+        },
+    );
+    let mut agreements = Vec::from(agreements);
+    let mut agreement = AgreementPlace::new(agreements.remove(0), ());
+    differ(
+        harness,
+        "the agreement of",
+        &[
+            (one(2), 0, 0),
+            (one(3), 0, 0),
+            (one(2), 5, 0),
+            (one(2), 0, 7),
+        ],
+        |harness, &(peer, tid, start), written| match written {
+            Written::In => agree_on(harness.port(), &mut agreement, peer, tid, start),
+            Written::Out => disagree(harness.port(), &mut agreement),
+        },
+    );
+    groups.insert(
+        0,
+        group.into_slot().expect("the group key's place is empty"),
+    );
+    let (slot, ()) = agreement.into_slot(harness.port(), |()| ());
+    agreements.insert(0, slot);
+    rights.data = Some(StationRights {
+        pairwise: [home_slot(key)],
+        groups: home(groups, "every group slot is back"),
+        agreements: home(agreements, "every agreement's slot is back"),
+        receive,
+    });
+    stop(harness, &mut rights, running);
+    retire_whole(harness, rights);
+}
+
+/// A management or data frame of `control` with the three addresses `to`.
+fn frame_to(control: [u8; 2], to: [Eui48; 3]) -> Vec<u8> {
+    let mut frame = std::vec![0; 40];
+    frame[..2].copy_from_slice(&control);
+    for (address, at) in to.iter().zip([4, 10, 16]) {
+        frame[at..][..6].copy_from_slice(&address.octets());
+    }
+    frame
+}
+
+/// **A round is handed what a rule admits**: the hardware may pass more. With the rule off no
+/// frame is handed. A member of a BSS is handed its own frames, its BSS's group's and beacons
+/// and its control frames, and nothing of a stranger's; outside a BSS a station is handed every
+/// beacon and Probe Response, and no more. `scan` is the rule outside a BSS, where the port has
+/// one.
+pub fn a_round_is_handed_what_a_rule_admits<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+    scan: Option<StationReceive<<H::Port as PortBase<'id>>::Caps>>,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    const BEACON: [u8; 2] = [0x80, 0];
+    const PROBE_RESPONSE: [u8; 2] = [0x50, 0];
+    const FROM_DS: [u8; 2] = [0x08, 0x02];
+    let (other, all) = (Eui48::new([2, 0, 0, 0, 0, 9]), Eui48::BROADCAST);
+    let data = frame_to(FROM_DS, [OWN, PEER, other]);
+    let group = frame_to(FROM_DS, [all, PEER, other]);
+    let beacon = frame_to(BEACON, [all, PEER, PEER]);
+    let block_ack_request = frame_to([0x84, 0], [OWN, PEER, PEER]);
+    let answer = frame_to(PROBE_RESPONSE, [OWN, other, other]);
+    let strange_beacon = frame_to(BEACON, [all, other, other]);
+    let strange_data = frame_to(FROM_DS, [other, PEER, PEER]);
+    let strange_group = frame_to(FROM_DS, [all, other, other]);
+    let landed = [
+        &data,
+        &strange_data,
+        &group,
+        &strange_group,
+        &beacon,
+        &strange_beacon,
+        &block_ack_request,
+        &answer,
+    ];
+    // What of all that lands is handed.
+    let handed = |harness: &mut H| {
+        let mut handed = Vec::new();
+        for frame in landed {
+            harness.land(frame);
+            let mut round = Round::open(harness.port(), NOW);
+            while let Some(unit) = round.staged() {
+                handed.push(round.unit(&unit).bytes.to_vec());
+                round.release(unit);
+            }
+            let _ = round.close();
+        }
+        handed
+    };
+    let (running, _live) = run(harness, &mut rights);
+    assert!(
+        handed(harness).is_empty(),
+        "no rule is set, and no frame is handed"
+    );
+    let mut listening = listen(harness, &mut rights);
+    assert_eq!(
+        handed(harness),
+        [&data, &group, &beacon, &block_ack_request, &answer].map(Vec::clone),
+        "a member is handed what is of its BSS or its own"
+    );
+    if let Some(scan) = scan {
+        let RuleNow::Set(mut set) = listening.rule.now() else {
+            panic!("the rule is set");
+        };
+        set.change(harness.port(), &scan, SEALED);
+        assert_eq!(
+            handed(harness),
+            [&beacon, &strange_beacon, &answer].map(Vec::clone),
+            "a scan is handed every beacon and every Probe Response"
+        );
+    }
+    stop(harness, &mut rights, running);
+    listening.rest(&mut rights);
+    retire_whole(harness, rights);
+}
+
+/// **The ring holds no more than the port says**: with every staging place taken and units
+/// landing on, at most [`ReceivePort::RING`] of them are handed afterwards.
+pub fn the_ring_holds_no_more_than_the_port_says<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    let ring = usize::from(<H::Port as ReceivePort<'id>>::RING.get().get());
+    let (running, _live) = run(harness, &mut rights);
+    let listening = listen(harness, &mut rights);
+    for _ in 0..ring.saturating_mul(2).saturating_add(1) {
+        harness.land(&data_mpdu(20));
+    }
+    let mut handed = 0_usize;
+    for _ in 0..=ring.saturating_mul(2) {
+        let mut round = Round::open(harness.port(), NOW);
+        while let Some(unit) = round.staged() {
+            round.release(unit);
+            handed = handed.saturating_add(1);
+        }
+        let _ = round.close();
+    }
+    assert!(
+        (1..=ring).contains(&handed),
+        "{handed} units lay in a ring of {ring} at most"
+    );
+    stop(harness, &mut rights, running);
+    listening.rest(&mut rights);
+    retire_whole(harness, rights);
+}
+
+/// **A run hands nothing of the last one's**: units in the ring and a frame that runs as the
+/// radio stops are gone; what lands in the next run is handed alone, into as many places.
+pub fn a_run_hands_nothing_of_the_last_ones<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    let (running, _live) = run(harness, &mut rights);
+    let listening = listen(harness, &mut rights);
+    harness.land(&data_mpdu(20));
+    harness.land(&data_mpdu(30));
+    harness.begin_frame(&protected_mpdu(OWN, CcmpKeyId::PAIRWISE));
+    stop(harness, &mut rights, running);
+    listening.rest(&mut rights);
+    harness.end_frame();
+    let (running, _live) = run(harness, &mut rights);
+    let listening = listen(harness, &mut rights);
+    assert_eq!(
+        receive_fact(harness),
+        Signal::Quiet,
+        "nothing of the last run lies there"
+    );
+    harness.land(&data_mpdu(40));
+    let mut round = Round::open(harness.port(), NOW);
+    let unit = round.staged().expect("the ring held a unit");
+    assert_eq!(
+        round.unit(&unit).bytes,
+        data_mpdu(40),
+        "the first unit is this run's"
+    );
+    round.release(unit);
+    assert!(round.staged().is_none());
+    let _ = round.close();
+    assert_eq!(places_free(harness), <H::Port as ReceivePort<'id>>::STAGING);
+    stop(harness, &mut rights, running);
+    listening.rest(&mut rights);
     retire_whole(harness, rights);
 }
 
@@ -1611,6 +2069,7 @@ pub fn the_receive_fact_stands_while_a_round_has_work<'id, H, const G: usize, co
 {
     let staging = <H::Port as ReceivePort<'id>>::STAGING;
     let (running, _live) = run(harness, &mut rights);
+    let listening = listen(harness, &mut rights);
     assert_eq!(receive_fact(harness), Signal::Quiet, "nothing waits");
     for _ in 0..=staging {
         harness.land(&data_mpdu(20));
@@ -1669,6 +2128,7 @@ pub fn the_receive_fact_stands_while_a_round_has_work<'id, H, const G: usize, co
     let _ = round.close();
     assert_eq!(receive_fact(harness), Signal::Quiet, "a round took it");
     stop(harness, &mut rights, running);
+    listening.rest(&mut rights);
 }
 
 /// **The transmit fact is a level**: quiet while a chain is on the air, it stands from the
@@ -1750,12 +2210,13 @@ fn three_frames() -> [Vec<u8>; 3] {
             .map(|at| at.to_le_bytes()[0] ^ control[0])
             .collect();
         bytes[..2].copy_from_slice(&control);
+        bytes[4..16].copy_from_slice(&QOS_DATA[4..16]);
         bytes
     };
     [
-        // QoS Data from the DS; a Probe Response; a BlockAckReq.
+        // QoS Data from the DS, an Action frame and a BlockAckReq, to the station.
         filled([0x88, 0x02], 61),
-        filled([0x50, 0x00], 40),
+        filled([0xd0, 0x00], 40),
         filled([0x84, 0x00], 20),
     ]
 }
@@ -1770,6 +2231,7 @@ pub fn what_lands_is_handed_as_it_landed<'id, H, const G: usize, const A: usize>
     H: Harness<'id, StationLayout<G, A>>,
 {
     let (running, _live) = run(harness, &mut rights);
+    let listening = listen(harness, &mut rights);
     let frames = three_frames();
     for frame in &frames {
         harness.land(frame);
@@ -1809,6 +2271,7 @@ pub fn what_lands_is_handed_as_it_landed<'id, H, const G: usize, const A: usize>
     round.release(kept);
     let _ = round.close();
     stop(harness, &mut rights, running);
+    listening.rest(&mut rights);
     retire_whole(harness, rights);
 }
 
@@ -1822,6 +2285,7 @@ pub fn a_unit_is_in_one_place<'id, H, const G: usize, const A: usize>(
     H: Harness<'id, StationLayout<G, A>>,
 {
     let (running, _live) = run(harness, &mut rights);
+    let listening = listen(harness, &mut rights);
     harness.land(&data_mpdu(40));
     harness.land(&data_mpdu(40));
     let mut round = Round::open(harness.port(), NOW);
@@ -1847,6 +2311,7 @@ pub fn a_unit_is_in_one_place<'id, H, const G: usize, const A: usize>(
     assert_eq!(places_free(harness), staging, "every place is free");
     assert!(harness.port().poll_units_home(&mut cx()).is_ready());
     stop(harness, &mut rights, running);
+    listening.rest(&mut rights);
 }
 
 /// **A unit whose owner is dropped loses its place alone**: its buffer comes home by itself, so
@@ -1859,6 +2324,7 @@ pub fn a_dropped_unit_keeps_its_place_until_the_stop<'id, H, const G: usize, con
     H: Harness<'id, StationLayout<G, A>>,
 {
     let (running, _live) = run(harness, &mut rights);
+    let listening = listen(harness, &mut rights);
     let staging = <H::Port as ReceivePort<'id>>::STAGING;
     harness.land(&data_mpdu(40));
     let mut round = Round::open(harness.port(), NOW);
@@ -1879,9 +2345,12 @@ pub fn a_dropped_unit_keeps_its_place_until_the_stop<'id, H, const G: usize, con
         "nobody learned whose place that was"
     );
     stop(harness, &mut rights, running);
+    listening.rest(&mut rights);
     let (running, _live) = run(harness, &mut rights);
+    let listening = listen(harness, &mut rights);
     assert_eq!(places_free(harness), staging, "the stop freed the place");
     stop(harness, &mut rights, running);
+    listening.rest(&mut rights);
     retire_whole(harness, rights);
 }
 
@@ -1936,14 +2405,15 @@ pub fn a_unit_says_whether_its_key_is_still_there<'id, H, const G: usize, const 
         DecryptedAndIntegrityVerified as Present, VerifiedUnderAnEarlierKey as Earlier,
     };
     let (running, _live) = run(harness, &mut rights);
-    let mut data = rights.data.take().expect("the data's rights are home");
+    let mut data = listen(harness, &mut rights);
     let [pairwise] = data.pairwise;
     let mut key = KeyPlace::new(pairwise, None);
     let mut groups = Vec::from(data.groups);
     let mut group = GroupPlace::new(groups.remove(0));
     let peer = IndividualAddress::new(PEER).expect("one station's address");
-    let own = protected_mpdu(OWN, 0);
-    let to_all = protected_mpdu(Eui48::new([0xff; 6]), 1);
+    let own = protected_mpdu(OWN, CcmpKeyId::PAIRWISE);
+    let group_key = CcmpKeyId::new(1).expect("a group key's Key ID");
+    let to_all = protected_mpdu(Eui48::BROADCAST, group_key);
 
     install_key(harness.port(), &mut key, peer, 1);
     harness.begin_frame(&own);
@@ -1992,8 +2462,8 @@ pub fn a_unit_says_whether_its_key_is_still_there<'id, H, const G: usize, const 
         group.into_slot().expect("the group key's place is empty"),
     );
     data.groups = home(groups, "every group slot is back");
-    rights.data = Some(data);
     stop(harness, &mut rights, running);
+    data.rest(&mut rights);
 }
 
 /// **8. A round's port calls are bounded**: with a full ring, a round
@@ -2007,6 +2477,7 @@ pub fn a_round_services_the_ring_once<'id, H, const G: usize, const A: usize>(
     H: Harness<'id, StationLayout<G, A>>,
 {
     let (running, _live) = run(harness, &mut rights);
+    let listening = listen(harness, &mut rights);
     for _ in 0..places.saturating_add(2) {
         harness.land(&data_mpdu(20));
     }
@@ -2025,6 +2496,7 @@ pub fn a_round_services_the_ring_once<'id, H, const G: usize, const A: usize>(
         "a round services the ring once"
     );
     stop(harness, &mut rights, running);
+    listening.rest(&mut rights);
 }
 
 /// **6. A frame that is no frame goes back at its staging**: a unit that
@@ -2038,6 +2510,7 @@ pub fn an_unclassifiable_frame_goes_back_at_its_staging<'id, H, const G: usize, 
     H: Harness<'id, StationLayout<G, A>>,
 {
     let (running, _live) = run(harness, &mut rights);
+    let listening = listen(harness, &mut rights);
     // Protocol version 3: no frame of this standard.
     harness.land(&[0xff; 24]);
     harness.land(&data_mpdu(20));
@@ -2061,4 +2534,5 @@ pub fn an_unclassifiable_frame_goes_back_at_its_staging<'id, H, const G: usize, 
         "it keeps no place"
     );
     stop(harness, &mut rights, running);
+    listening.rest(&mut rights);
 }

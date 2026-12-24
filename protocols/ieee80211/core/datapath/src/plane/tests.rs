@@ -606,7 +606,7 @@ fn ended_unlinked(model: Installed<'_>) {
 /// The backoff the last publication's chain started with: with the tests'
 /// draws its window's whole CW.
 fn last_backoff(world: &World<'_>) -> u16 {
-    world.port.published().last().unwrap().backoff
+    world.port.published().last().unwrap().backoff.get()
 }
 
 fn window_moves(model: Installed<'_>) {
@@ -617,7 +617,7 @@ fn window_moves(model: Installed<'_>) {
     world.publish();
     let first = world.port.published().last().unwrap();
     assert_eq!(
-        (first.aifsn, first.backoff),
+        (first.aifsn.get(), first.backoff.get()),
         (3, 15),
         "the first start contends at ECWmin"
     );
@@ -653,7 +653,7 @@ fn edca_while_on_air(model: Installed<'_>) {
     // and the window is held inside the new bounds.
     world.plane.edca(best_effort_set(7, 2, 3));
     assert_eq!(
-        world.port.published().last().unwrap().aifsn,
+        world.port.published().last().unwrap().aifsn.get(),
         3,
         "the chain on the air keeps its contention"
     );
@@ -664,7 +664,7 @@ fn edca_while_on_air(model: Installed<'_>) {
     world.publish();
     let next = world.port.published().last().unwrap();
     assert_eq!(
-        (next.aifsn, next.backoff),
+        (next.aifsn.get(), next.backoff.get()),
         (7, 7),
         "the next start contends by the new set"
     );
@@ -723,7 +723,7 @@ fn edca_holds_the_window(model: Installed<'_>) {
     world.publish();
     let next = world.port.published().last().unwrap();
     assert_eq!(
-        (next.aifsn, next.backoff),
+        (next.aifsn.get(), next.backoff.get()),
         (7, 7),
         "held down to the new ECWmax"
     );
@@ -1555,7 +1555,7 @@ fn port_length_of_the_rate(model: Installed<'_>) {
 fn port_length_of_the_short_rate(model: Installed<'_>) {
     port_length(
         model,
-        oer_protocols_ieee80211_testing_model::MODEL_SHORT_AMPDU_MCS,
+        oer_protocols_ieee80211_testing_model::MODEL_SHORT_AMPDU_MCS.index(),
         2,
     );
 }

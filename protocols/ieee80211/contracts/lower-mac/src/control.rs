@@ -1,6 +1,10 @@
 //! Settings, keys and lifecycle of the lower-MAC port.
 
 use oer_portable_values_bounded::Set;
+use oer_protocols_ieee802_wire::{Eui48, Eui48Kind};
+use oer_protocols_ieee80211_wire::frame::ManagementSubtype;
+
+use crate::RxHead;
 
 oer_portable_values_bounded::members! {
     /// The role of a virtual interface, which decides the frames its address
@@ -41,6 +45,52 @@ impl ReceiveRule {
         .union(Self::OwnBssGroup.set())
         .union(Self::OwnBssBeacons.set())
         .union(Self::OwnControl.set());
+
+    /// The rules that admit a frame of `head` for the interface at `address`, of the BSS
+    /// `bssid` when it is in one: what a port narrows by, whatever superset its hardware passes.
+    pub fn admitting(head: &RxHead, address: Eui48, bssid: Option<Eui48>) -> ReceiveFilter {
+        let header = match head {
+            RxHead::Control(_) => return Self::OwnControl.set(),
+            RxHead::Frame(header) => header,
+        };
+        let own = header.receiver == address;
+        let of_our_bss = bssid.is_some_and(|bssid| {
+            // Of a data frame from its access point the BSSID is Address 2, of every other Address 3.
+            header.address3 == bssid || header.transmitter == bssid
+        });
+        let mut rules = ReceiveFilter::EMPTY;
+        if own {
+            rules = rules.union(Self::OwnUnicast.set());
+        }
+        let subtype = header
+            .control
+            .is_management_frame()
+            .then(|| header.control.management_subtype());
+        match subtype {
+            Some(ManagementSubtype::Beacon) => {
+                rules = rules.union(Self::OtherBssManagement.set());
+                if of_our_bss {
+                    rules = rules.union(Self::OwnBssBeacons.set());
+                }
+            }
+            Some(ManagementSubtype::ProbeResponse) => {
+                rules = rules.union(Self::OtherBssManagement.set());
+            }
+            Some(ManagementSubtype::ProbeRequest) => {
+                let to_us = own || header.receiver == Eui48::BROADCAST;
+                let about_us = header.address3 == address || header.address3 == Eui48::BROADCAST;
+                if to_us && about_us {
+                    rules = rules.union(Self::ProbeRequests.set());
+                }
+            }
+            _ => {
+                if of_our_bss && matches!(header.receiver.kind(), Eui48Kind::Group(_)) {
+                    rules = rules.union(Self::OwnBssGroup.set());
+                }
+            }
+        }
+        rules
+    }
 }
 
 /// Which received frames the backend delivers for one interface.

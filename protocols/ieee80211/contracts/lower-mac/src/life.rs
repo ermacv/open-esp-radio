@@ -390,7 +390,9 @@ pub trait RadioPort<'id>: PortBase<'id> {
 
     /// Whether every unit the network held is home, and every transmit buffer that was
     /// lent. A buffer comes back by the engine, which takes the network's answers in
-    /// every state of the data: whoever polls this lets it take them first.
+    /// every state of the data: whoever polls this lets it take them first. The units it
+    /// takes home are told to no round ([`Round::reclaimed`](crate::Round::reclaimed)): it is
+    /// asked as an installation is taken down, behind the last round.
     fn poll_units_home(
         &mut self,
         cx: &mut core::task::Context<'_>,

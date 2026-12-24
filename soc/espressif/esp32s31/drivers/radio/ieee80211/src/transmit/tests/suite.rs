@@ -7,6 +7,7 @@ use std::vec::Vec;
 use oer_ip_espressif_wifi_mac_block::TX_FCS_BYTES;
 use oer_ip_espressif_wifi_mac_block::registers::control_n::PlcpFormat;
 use oer_portable_time_values::Duration;
+use oer_portable_values_bounded::bits::{U8, U16};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     ByCategory, FrameSet, Joins, Laying, Ppdu, Publish, Published, TxPort,
 };
@@ -116,8 +117,8 @@ impl<M: MacPlacement> OverTheDevice<'_, '_, '_, M> {
             self.queues.take_on_air(queue);
             self.went.push(mpdus.clone());
             self.contended.push(Contended {
-                aifsn,
-                backoff,
+                aifsn: U8::new(aifsn).expect("an AIFSN is of four bits"),
+                backoff: U16::new(backoff).expect("a backoff is below 2^15"),
                 lifetime: lifetime(timeout),
             });
             let before = self.carried[queue.get() as usize].replace(Carried { format, mpdus });
@@ -199,8 +200,9 @@ impl<'a, 'm, 'id, M: MacPlacement> TxHarness<BYTES, FRAMES> for OverTheDevice<'a
         self.take();
         core::mem::take(&mut self.contended)
     }
-    fn hardware(&self, category: WmmAccessCategory) -> usize {
-        CATEGORY_QUEUES.at(category).get()
+    type Hardware = Index<TX_QUEUES>;
+    fn hardware(&self, category: WmmAccessCategory) -> Index<TX_QUEUES> {
+        *CATEGORY_QUEUES.at(category)
     }
     fn hold(&mut self, category: WmmAccessCategory) {
         *CATEGORY_QUEUES.at(category).slot(&mut self.airs) = AirDoes::Hold;
@@ -219,8 +221,8 @@ impl<'a, 'm, 'id, M: MacPlacement> TxHarness<BYTES, FRAMES> for OverTheDevice<'a
         self.take();
         core::mem::take(&mut self.went)
     }
-    fn chains_on(&self, hardware: usize) -> usize {
-        let queue = MacTxQueueIndex::ALL[hardware];
+    fn chains_on(&self, hardware: Index<TX_QUEUES>) -> usize {
+        let queue = hardware.read(&MacTxQueueIndex::ALL);
         usize::from(self.queues.is(queue) != QueueIs::Idle)
     }
     fn stop(&mut self) {

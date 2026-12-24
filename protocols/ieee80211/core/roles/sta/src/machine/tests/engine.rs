@@ -281,7 +281,7 @@ impl<'m> Meeting<'_, 'm> {
         let station = self
             .port
             .interface_state::<oer_protocols_ieee80211_contracts_lower_mac::Station>();
-        station.groups
+        station.groups.map(|key| key.is_some())
     }
 
     /// `frame` comes from the air.

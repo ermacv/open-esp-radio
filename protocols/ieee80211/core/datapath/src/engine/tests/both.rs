@@ -5,7 +5,7 @@
 use super::receive::{addba, beacon, data, meta, qos_data, tags};
 use super::*;
 use oer_protocols_ieee80211_contracts_lower_mac::TxEstimate;
-use oer_protocols_ieee80211_testing_model::StationAccessPointModel;
+use oer_protocols_ieee80211_testing_model::{InterfaceState, StationAccessPointModel};
 
 /// The radio's peers: the station's access point, then the clients, then the group.
 pub(super) const PEERS: usize = 4;
@@ -812,7 +812,9 @@ fn each_interface_contends_and_settles_by_its_own_set() {
         ends(engine, &mut around, Air::Ack);
         ends(engine, &mut around, Air::Ack);
         let published = around.port.published().iter();
-        let contended: Vec<_> = published.map(|went| (went.aifsn, went.backoff)).collect();
+        let contended: Vec<_> = published
+            .map(|went| (went.aifsn.get(), went.backoff.get()))
+            .collect();
         assert_eq!(went(&around), [1, 101, 1]);
         assert_eq!(contended, [(3, 15), (5, 31), (3, 31)]);
     });
@@ -869,8 +871,9 @@ fn an_interfaces_peers_share_its_own_banks() {
             let _ = engine.received(&mut around.turn());
         }
         let state = around.port.state();
-        assert_eq!(state.station.agreements, [true, true]);
-        assert_eq!(state.access_point.agreements, [true, false]);
+        let running = |of: &InterfaceState| of.agreements.map(|held| held.is_some());
+        assert_eq!(running(&state.station), [true, true]);
+        assert_eq!(running(&state.access_point), [true, false]);
     });
 }
 
@@ -1247,14 +1250,30 @@ fn each_interfaces_rule_is_set_at_its_own_address() {
         let own = |octets| Some(IndividualAddress::new(Eui48::new(octets)).unwrap());
         let receive = |around: &Around<'_, _>| {
             (
-                around.port.interface_state::<Station>().receive,
-                around.port.interface_state::<AccessPoint>().receive,
+                around
+                    .port
+                    .interface_state::<Station>()
+                    .receive
+                    .map(|rule| rule.address),
+                around
+                    .port
+                    .interface_state::<AccessPoint>()
+                    .receive
+                    .map(|rule| rule.address),
             )
         };
         let protection = |around: &Around<'_, _>| {
             (
-                around.port.interface_state::<Station>().protection,
-                around.port.interface_state::<AccessPoint>().protection,
+                around
+                    .port
+                    .interface_state::<Station>()
+                    .receive
+                    .map(|rule| rule.protection),
+                around
+                    .port
+                    .interface_state::<AccessPoint>()
+                    .receive
+                    .map(|rule| rule.protection),
             )
         };
         let sealed = InterfaceProtection::Ccmp128(Spp::NotNegotiated);

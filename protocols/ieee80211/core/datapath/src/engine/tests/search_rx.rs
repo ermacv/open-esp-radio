@@ -33,6 +33,8 @@ const DEPTH: usize = 24;
 pub(super) struct Bounds {
     /// Frames that arrive, of the mode's list ([`PLAIN`], [`AGREED`]).
     pub units: usize,
+    /// Frames, among them, that land without a round: the port's receive fact asks for it.
+    pub lies: usize,
     /// Lent units the network gives back.
     pub returns: usize,
     /// Stops of the data.
@@ -185,6 +187,8 @@ enum Kind {
 enum Move {
     /// The frame of this index of the mode's list arrives: the ring's signal.
     Arrives(usize),
+    /// The same, and no round follows yet: it lies in the ring, whose fact stands.
+    Lies(usize),
     /// A reorder gap times out.
     Gap,
     /// The network gives its lent unit at this index back.
@@ -242,6 +246,8 @@ enum Fact {
     WentPastAStranger,
     /// A retry of a delivered frame was refused.
     RetryRefused,
+    /// A frame lay in the ring as a step ended, and the round that the fact asked for took it.
+    LayAndWasTaken,
 }
 
 /// The link as the world's controller left it.
@@ -425,8 +431,8 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
     }
 
     /// The places of the units that wait for the network: held, not lent.
-    fn waiting_places(&self) -> Vec<u8> {
-        let lent: Vec<u8> = self
+    fn waiting_places(&self) -> Vec<Index<PLACES>> {
+        let lent: Vec<_> = self
             .around
             .net
             .lent
@@ -444,7 +450,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
     /// The places of the units that wait for the network, by the world's
     /// own count (see [`Self::waiting`]): a unit the reorder retains is not
     /// among them.
-    fn waiting_run(&self) -> Vec<u8> {
+    fn waiting_run(&self) -> Vec<Index<PLACES>> {
         let places = self.waiting_places();
         match self.agreement.agreed() {
             false => places,
@@ -513,6 +519,9 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         if self.left.units > 0 {
             moves.extend(self.sends().into_iter().map(Move::Arrives));
         }
+        if self.left.units > 0 && self.left.lies > 0 && !self.stopped {
+            moves.extend(self.sends().into_iter().map(Move::Lies));
+        }
         if self.left.gaps > 0 && self.retained() > 0 && !self.stopped {
             moves.push(Move::Gap);
         }
@@ -540,6 +549,52 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         moves
     }
 
+    /// The frame of `index` of the mode's list lands on the ring.
+    fn lands(&mut self, index: usize) {
+        self.left.units -= 1;
+        self.arrived.push(index);
+        let id = self.arrived.len() as u8;
+        let (kind, sequence) = self.kinds()[index];
+        if kind == Kind::Retry
+            && let Some(original) = self.arrived[..self.arrived.len() - 1]
+                .iter()
+                .rposition(|index| self.kinds()[*index].0 == Kind::Data)
+        {
+            self.retries.push((id, original as u8 + 1));
+        }
+        let mut meta = receive::meta();
+        let eapol = oer_protocols_ieee802_wire::EtherType::EAPOL.value();
+        let frame = match (kind, self.agreement) {
+            (Kind::Joined, _)
+            | (Kind::Data, Agreement::Tid0 | Agreement::CrowdedTid0 | Agreement::JoinedTid0) => {
+                receive::qos_data(sequence, id)
+            }
+            (Kind::Data, Agreement::Protected) => {
+                meta = receive::verified();
+                receive::ciphered(&receive::qos_data(sequence, id), sequence as u8 + 1)
+            }
+            (Kind::Data, Agreement::None | Agreement::Retried | Agreement::Crowded) => {
+                receive::data(u16::from(id), receive::IPV4, id)
+            }
+            (Kind::Retry, _) => {
+                let original = self.retries.last().map_or(0, |(_, of)| *of);
+                receive::retry(receive::data(u16::from(original), receive::IPV4, id))
+            }
+            (Kind::Recorded, _) => {
+                meta = receive::verified();
+                receive::ciphered(&receive::qos_data(AHEAD, id), sequence as u8 + 1)
+            }
+            (Kind::Stranger, _) => receive::as_eapol(receive::qos_data(AHEAD + 1, id)),
+            (Kind::Eapol, _) => receive::data(u16::from(id), eapol, id),
+            (Kind::Amsdu, _) => receive::amsdu_numbered(sequence, &[id, id]),
+            (Kind::Management, _) => receive::beacon(u16::from(id)),
+        };
+        match kind {
+            Kind::Joined => self.around.port.land_joined(&frame, meta),
+            _ => self.around.port.land(&frame, meta),
+        }
+    }
+
     fn apply(&mut self, action: Move) {
         let refused_before = self.refusals();
         let moved_before = self.windows_moved();
@@ -558,50 +613,13 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         let places_before = self.around.port.places_held();
         let rest = match action {
             Move::Arrives(index) => {
-                self.left.units -= 1;
-                self.arrived.push(index);
-                let id = self.arrived.len() as u8;
-                let (kind, sequence) = self.kinds()[index];
-                if kind == Kind::Retry
-                    && let Some(original) = self.arrived[..self.arrived.len() - 1]
-                        .iter()
-                        .rposition(|index| self.kinds()[*index].0 == Kind::Data)
-                {
-                    self.retries.push((id, original as u8 + 1));
-                }
-                let mut meta = receive::meta();
-                let eapol = oer_protocols_ieee802_wire::EtherType::EAPOL.value();
-                let frame = match (kind, self.agreement) {
-                    (Kind::Joined, _)
-                    | (
-                        Kind::Data,
-                        Agreement::Tid0 | Agreement::CrowdedTid0 | Agreement::JoinedTid0,
-                    ) => receive::qos_data(sequence, id),
-                    (Kind::Data, Agreement::Protected) => {
-                        meta = receive::verified();
-                        receive::ciphered(&receive::qos_data(sequence, id), sequence as u8 + 1)
-                    }
-                    (Kind::Data, Agreement::None | Agreement::Retried | Agreement::Crowded) => {
-                        receive::data(u16::from(id), receive::IPV4, id)
-                    }
-                    (Kind::Retry, _) => {
-                        let original = self.retries.last().map_or(0, |(_, of)| *of);
-                        receive::retry(receive::data(u16::from(original), receive::IPV4, id))
-                    }
-                    (Kind::Recorded, _) => {
-                        meta = receive::verified();
-                        receive::ciphered(&receive::qos_data(AHEAD, id), sequence as u8 + 1)
-                    }
-                    (Kind::Stranger, _) => receive::as_eapol(receive::qos_data(AHEAD + 1, id)),
-                    (Kind::Eapol, _) => receive::data(u16::from(id), eapol, id),
-                    (Kind::Amsdu, _) => receive::amsdu_numbered(sequence, &[id, id]),
-                    (Kind::Management, _) => receive::beacon(u16::from(id)),
-                };
-                match kind {
-                    Kind::Joined => self.around.port.land_joined(&frame, meta),
-                    _ => self.around.port.land(&frame, meta),
-                }
+                self.lands(index);
                 Some(self.engine.received(&mut self.around.turn()))
+            }
+            Move::Lies(index) => {
+                self.left.lies -= 1;
+                self.lands(index);
+                Some(self.owed)
             }
             Move::Returns(index) => {
                 self.left.returns -= 1;
@@ -763,6 +781,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             &waits_before,
             retained_before,
             delivered_before,
+            ring_before,
         );
         // P5: a round that finds a free place services the ring: a unit
         // the ring held at the step's start, or the one that landed, left
@@ -770,7 +789,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         let landed = usize::from(matches!(action, Move::Arrives(_)));
         let ring_in = ring_before + landed;
         if !self.stopped
-            && action != Move::Stop
+            && !matches!(action, Move::Stop | Move::Lies(_))
             && ring_in > 0
             && places_before < P
             && self.around.port.ring_len() >= ring_in
@@ -789,13 +808,17 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             self.problems
                 .push("P9 data of a held link was kept for the reorder");
         }
+        // What lay in the ring as the data stopped is of no interface any more, and is counted as
+        // any such frame.
+        let mut may_refuse = engine_refused_before;
+        may_refuse.foreign += u16::try_from(ring_before).unwrap_or(u16::MAX);
         self.check(
             action,
             refused_before,
             &waits_before,
             link_before,
             places_before,
-            engine_refused_before,
+            may_refuse,
         );
     }
 
@@ -807,6 +830,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         waits_before: &[(u8, u64)],
         retained_before: usize,
         delivered_before: usize,
+        ring_before: usize,
     ) {
         let now = self.refusals();
         let kind = |id: u8| self.kinds()[self.arrived[usize::from(id) - 1]].0;
@@ -847,6 +871,10 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             (Fact::WentPastARecordedOne, past(Kind::Recorded)),
             (Fact::WentPastAStranger, past(Kind::Stranger)),
             (Fact::RetryRefused, now.duplicate > before.duplicate),
+            (
+                Fact::LayAndWasTaken,
+                action == Move::Round && ring_before > self.around.port.ring_len(),
+            ),
         ];
         let reached = facts.into_iter().filter(|(_, is)| *is);
         self.reached.extend(reached.map(|(fact, _)| fact));
@@ -951,7 +979,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         waits_before: &[(u8, u64)],
         link_before: Link,
         places_before: usize,
-        engine_refused_before: RxRefusals,
+        may_refuse: RxRefusals,
     ) {
         let now = self.around.micros;
         let waiting = self.waiting();
@@ -1238,8 +1266,8 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         if self.stopped && accounted > self.arrived.len() {
             self.problems.push("a unit is in two places");
         }
-        // P13: a stop refuses nothing: what waited goes back unread.
-        if action == Move::Stop && self.engine.rx_refusals() != engine_refused_before {
+        // P13: a stop refuses nothing of what waited, which goes back unread.
+        if action == Move::Stop && self.engine.rx_refusals() != may_refuse {
             self.problems
                 .push("P13 the stop refused what waited instead of giving it back");
         }
@@ -1268,7 +1296,10 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                 self.problems
                     .push("P14 work is left and nothing wakes for it");
             }
+            // Asked at the step's own instant: a turn moves the clock, and the next unit's bound
+            // may be the very next microsecond.
             let before = self.key();
+            self.around.micros -= 1;
             let again = self.engine.received(&mut self.around.turn());
             if self.key() != before || again == Rest::Round {
                 self.problems.push("P14 work waits for a call nobody makes");
@@ -1457,6 +1488,7 @@ fn every_order_of_the_receive_sections_keeps_its_properties() {
     run::<SMALL_PLACES, SMALL_WINDOW>(
         Bounds {
             units: 4,
+            lies: 0,
             returns: 2,
             stops: 1,
             frees: 1,
@@ -1477,6 +1509,35 @@ fn every_order_of_the_receive_sections_keeps_its_properties() {
     );
 }
 
+/// The same where two of the frames land with no round behind them: they lie in the ring as the
+/// step ends, the port's receive fact stands, and the round that it asks for, or another
+/// section's, takes them.
+#[test]
+fn every_order_with_frames_left_in_the_ring_keeps_its_properties() {
+    run::<SMALL_PLACES, SMALL_WINDOW>(
+        Bounds {
+            units: 4,
+            lies: 2,
+            returns: 1,
+            stops: 1,
+            frees: 1,
+            gaps: 0,
+            holds: 1,
+            loans: 1,
+        },
+        Agreement::None,
+        SMALL_CEILING,
+        &[
+            Fact::LentCameBack,
+            Fact::WaitedAndWent,
+            Fact::RefusedLate,
+            Fact::StoppedOverAWait,
+            Fact::RefusedByTheHold,
+            Fact::LayAndWasTaken,
+        ],
+    );
+}
+
 /// The same under a receive agreement: the reorder's order, its gap, the
 /// place it keeps free, a hold.
 #[test]
@@ -1484,6 +1545,7 @@ fn every_order_under_a_receive_agreement_keeps_its_properties() {
     run::<SMALL_PLACES, SMALL_WINDOW>(
         Bounds {
             units: 4,
+            lies: 0,
             returns: 2,
             stops: 1,
             frees: 1,
@@ -1515,6 +1577,7 @@ fn every_order_with_a_strangers_frames_keeps_its_properties() {
     run::<SMALL_PLACES, SMALL_WINDOW>(
         Bounds {
             units: 5,
+            lies: 0,
             returns: 2,
             stops: 1,
             frees: 1,
@@ -1545,6 +1608,7 @@ fn every_order_with_retries_keeps_its_properties() {
     run::<SMALL_PLACES, SMALL_WINDOW>(
         Bounds {
             units: 5,
+            lies: 0,
             returns: 2,
             stops: 1,
             frees: 1,
@@ -1573,6 +1637,7 @@ fn every_order_with_every_place_taken_keeps_its_properties() {
     run::<SMALL_PLACES, SMALL_WINDOW>(
         Bounds {
             units: 5,
+            lies: 0,
             returns: 1,
             stops: 1,
             frees: 1,
@@ -1599,6 +1664,7 @@ fn every_order_with_every_place_taken_behind_a_hole_keeps_its_properties() {
     run::<SMALL_PLACES, SMALL_WINDOW>(
         Bounds {
             units: 5,
+            lies: 0,
             returns: 1,
             stops: 1,
             frees: 1,
@@ -1628,6 +1694,7 @@ fn every_order_with_joined_units_keeps_its_properties() {
     run::<SMALL_PLACES, SMALL_WINDOW>(
         Bounds {
             units: 5,
+            lies: 0,
             returns: 1,
             stops: 1,
             frees: 1,
