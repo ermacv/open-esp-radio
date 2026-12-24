@@ -406,7 +406,7 @@ fn a_newcomer_at_the_last_free_place_is_refused_and_the_place_stays_free() {
 #[test]
 fn a_held_clients_unit_leaves_at_the_head_and_the_others_go_in_order() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         around.net.lend_limit = 1;
         around.net.copy_room = 0;
@@ -455,9 +455,13 @@ fn a_held_clients_unit_leaves_at_the_head_and_the_others_go_in_order() {
     });
 }
 
-pub(super) fn refusals_ap<const PEERS: usize, const LENT: usize>(
-    engine: &mut ApEngine<'_, PEERS, LENT>,
-) -> RxRefusals {
+pub(super) fn refusals_ap<const CLIENTS: usize, const PEERS: usize, const LENT: usize>(
+    engine: &mut ApEngine<'_, CLIENTS, PEERS, LENT>,
+) -> RxRefusals
+where
+    AccessPointModel<CLIENTS>:
+        Queues<Queue = QueueId<PEERS>, Grant = Grant<ModelRoom, PEERS, MSDU>>,
+{
     ap_flowing(engine).refusals()
 }
 
@@ -653,7 +657,7 @@ fn a_stop_delivers_nothing_and_sends_back_what_waited() {
 #[test]
 fn an_access_points_client_data_goes_to_the_network() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         let mut to_ds = data(1, IPV4, 6);
         to_ds[1] = 0x01;
@@ -677,7 +681,7 @@ fn an_access_points_client_data_goes_to_the_network() {
 #[test]
 fn an_access_points_management_frame_is_told_with_its_clients_peer() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         let from = |client: [u8; 6], sequence: u16| {
             let mut request = beacon(sequence);
@@ -2470,7 +2474,7 @@ fn an_a_msdu_flag_turned_on_delivers_nothing() {
 #[test]
 fn an_access_points_clients_are_checked_each_by_itself() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         let from = |client: [u8; 6], tag: u8| {
             let mut frame = data(7, IPV4, tag);
@@ -2866,7 +2870,7 @@ fn eapol_in_fragments_goes_nowhere() {
 #[test]
 fn a_clients_msdu_in_fragments_is_its_own() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         let from = |client: [u8; 6], tag: u8| {
             let mut frame = data(7, IPV4, tag);
@@ -2945,7 +2949,7 @@ pub(super) fn ps_poll(association: u16, receiver: [u8; 6], transmitter: [u8; 6])
 }
 
 /// How client `peer` is, as its view says.
-fn power(engine: &mut ApEngine<'_, 2, 8>, peer: u8) -> StaPowerManagement {
+fn power(engine: &mut ApEngine<'_, 2, 3, 8>, peer: u8) -> StaPowerManagement {
     let mut flowing = ap_flowing(engine);
     let PeerPlace::Linked(linked) = flowing.client(Client::new(peer).unwrap()) else {
         panic!("the client is linked");
@@ -2962,7 +2966,7 @@ fn told_of(frames: &[Vec<u8>]) -> Vec<Heard> {
 /// of its clients once `frames` were read, each in its own round, and how each is then.
 fn heard_of(frames: &[Vec<u8>]) -> (Vec<Heard>, [StaPowerManagement; 2]) {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         for frame in frames {
             around.port.land(frame, meta());
@@ -3015,7 +3019,7 @@ fn a_clients_power_state_is_its_last_exchanges() {
 #[test]
 fn a_clients_state_is_told_before_its_frame() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         for control in [ACTION | PM, ACTION] {
             around.port.land(&uplink(control, CLIENT_A), meta());
@@ -3050,7 +3054,7 @@ fn a_frame_inside_an_exchange_or_for_another_says_nothing_of_power() {
 #[test]
 fn a_new_link_begins_with_a_client_that_listens() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         for anew in [false, true] {
             if anew {
@@ -3114,7 +3118,7 @@ fn data_without_a_link_is_a_strangers() {
     let expected = [Heard::Stranger(STRANGER); 3];
     assert_eq!(told_of(&frames), expected);
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         for peer in 0..2 {
             let mut flowing = ap_flowing(&mut *engine);
@@ -3137,9 +3141,9 @@ fn data_without_a_link_is_a_strangers() {
 #[test]
 fn a_client_was_last_heard_with_its_last_frame() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
-        let heard = |engine: &mut ApEngine<'_, 2, 8>, peer: u8| {
+        let heard = |engine: &mut ApEngine<'_, 2, 3, 8>, peer: u8| {
             let mut flowing = ap_flowing(engine);
             let PeerPlace::Linked(linked) = flowing.client(Client::new(peer).unwrap()) else {
                 panic!("the client is linked");
@@ -3173,7 +3177,7 @@ fn a_client_was_last_heard_with_its_last_frame() {
 #[test]
 fn a_new_link_is_heard_as_it_is_made() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         around.pass(5_000_000);
         let mut flowing = ap_flowing(&mut *engine);
@@ -3238,7 +3242,7 @@ pub(super) fn asks(client: [u8; 6], timeout: u16) -> Vec<u8> {
 
 /// What `peer` is owed, each sent: the Block Ack action and its status or
 /// reason.
-pub(super) fn owed(engine: &mut ApEngine<'_, 2, 8>, peer: u8) -> Vec<(u8, u16)> {
+pub(super) fn owed(engine: &mut ApEngine<'_, 2, 3, 8>, peer: u8) -> Vec<(u8, u16)> {
     let mut data = ap_flowing(engine);
     let PeerPlace::Linked(mut linked) = data.client(Client::new(peer).unwrap()) else {
         panic!("client {peer} is linked");
@@ -3265,10 +3269,10 @@ const TIMED_OUT: u16 = 39;
 /// An access point whose clients A and B each have an agreement of TID 0
 /// from 100, their responses sent.
 fn on_agreed_clients(
-    act: impl for<'e, 'id> FnOnce(&'e mut ApEngine<'id, 2, 8>, Around<'id, AccessPointModel<2>>),
+    act: impl for<'e, 'id> FnOnce(&'e mut ApEngine<'id, 2, 3, 8>, Around<'id, AccessPointModel<2>>),
 ) {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         for (peer, client) in [(0, CLIENT_A), (1, CLIENT_B)] {
             around.port.land(&asks(client, 0), meta());
@@ -3382,7 +3386,7 @@ fn what_a_delba_releases_goes_in_its_round() {
 #[test]
 fn an_idle_clients_agreement_ends_and_its_client_is_told() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         around.port.land(&asks(CLIENT_B, 1), meta());
         // TID 1 beside it, then the banks are taken.
@@ -3413,7 +3417,7 @@ fn an_idle_clients_agreement_ends_and_its_client_is_told() {
 #[test]
 fn a_client_without_qos_is_declined() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         unlink(engine, &mut around);
         let mut plain = client_link(CLIENT_A);
@@ -3460,7 +3464,7 @@ fn at_the_last_place_the_oldest_hole_of_all_clients_gives_way() {
 }
 
 /// Client A's link ends.
-fn unlink<'id>(engine: &mut ApEngine<'id, 2, 8>, around: &mut Around<'id, AccessPointModel<2>>) {
+fn unlink<'id>(engine: &mut ApEngine<'id, 2, 3, 8>, around: &mut Around<'id, AccessPointModel<2>>) {
     let mut flowing = ap_flowing(engine);
     let PeerPlace::Linked(peer) = flowing.client(Client::new(0).unwrap()) else {
         panic!("client A is linked");
@@ -3470,7 +3474,7 @@ fn unlink<'id>(engine: &mut ApEngine<'id, 2, 8>, around: &mut Around<'id, Access
 
 /// Client A's place is linked again by `link`.
 fn relink<'id>(
-    engine: &mut ApEngine<'id, 2, 8>,
+    engine: &mut ApEngine<'id, 2, 3, 8>,
     around: &mut Around<'id, AccessPointModel<2>>,
     link: NewLink<oer_protocols_ieee80211_testing_model::ModelLink>,
 ) {

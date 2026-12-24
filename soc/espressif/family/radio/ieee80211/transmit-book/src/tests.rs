@@ -204,9 +204,19 @@ const AIR: Air = Air {
     rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
 };
 
+/// The plan of a single that solicits no response.
+const UNSOLICITED: u8 = 9;
+
 /// How a chain of `ppdu` ended, the peer answering it as `acked` says.
 fn answered(ppdu: Ppdu<u8, u8>, Acked(report): Acked) -> Sent<u8, u8, (), (), ()> {
     match ppdu {
+        Ppdu::Single(plan @ UNSOLICITED) => Sent::Single {
+            plan,
+            outcome: TxOutcome::Ended(SingleEnd::Delivered {
+                air: AIR,
+                response: SingleResponse::Unsolicited,
+            }),
+        },
         Ppdu::Single(plan) => Sent::Single {
             plan,
             outcome: TxOutcome::Ended(if report.bitmap & 1 == 1 {
@@ -1910,6 +1920,9 @@ mod suite {
         fn link(&self) {}
         fn single(&self) -> u8 {
             1
+        }
+        fn unsolicited(&self) -> u8 {
+            UNSOLICITED
         }
         fn aggregate(&self) -> u8 {
             2

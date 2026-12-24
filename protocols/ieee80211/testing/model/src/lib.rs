@@ -46,7 +46,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
 use oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule;
 use oer_protocols_ieee80211_contracts_lower_mac::RemainingLifetime;
 use oer_protocols_ieee80211_contracts_lower_mac::Width;
-use oer_protocols_ieee80211_contracts_lower_mac::{RxCryptoStatus, RxEvidence};
+use oer_protocols_ieee80211_contracts_lower_mac::{RxCryptoStatus, RxEvidence, TxResponse};
 use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
 use std::collections::VecDeque;
@@ -1293,7 +1293,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             chain.is = ChainIs::Ended(match ppdu {
                 Ppdu::Single(plan) => Sent::Single {
                     plan,
-                    outcome: single_end(on_air, air),
+                    outcome: single_end(on_air, plan.response, air),
                 },
                 Ppdu::Aggregate(plan) => {
                     let frames = self.lists.of(chain.from).take(chain.count.get());
@@ -1447,9 +1447,16 @@ fn on_air_at(ppdu: &Ppdu<ModelSingle<'_>, ModelAggregate<'_>>) -> OnAirAir {
     }
 }
 
-/// One MPDU's end at `air`.
-fn single_end(on_air: OnAirAir, air: Air) -> SingleOutcome<(), ()> {
+/// One MPDU's end at `air`, which solicits `response`: one that solicits none went, whoever
+/// received it.
+fn single_end(on_air: OnAirAir, response: TxResponse, air: Air) -> SingleOutcome<(), ()> {
     match air {
+        Air::Ack | Air::NoAck if response == TxResponse::None => {
+            TxOutcome::Ended(SingleEnd::Delivered {
+                air: on_air,
+                response: SingleResponse::Unsolicited,
+            })
+        }
         Air::Timeout => TxOutcome::Indeterminate(IndeterminateCause::HardwareTimeout),
         Air::Ack => TxOutcome::Ended(SingleEnd::Delivered {
             air: on_air,

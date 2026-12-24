@@ -9,8 +9,8 @@ use oer_protocols_ieee80211_testing_model::{
 
 pub type Both<'id> = EngineOfBoth<
     'id,
-    ModelPort<'id, StationAccessPointModel<2>, MODEL_PLACES, Frame, QueueId<3>>,
-    3,
+    ModelPort<'id, StationAccessPointModel<2>, MODEL_PLACES, Frame, QueueId<4>>,
+    4,
     2,
     8,
     MODEL_GROUPS,

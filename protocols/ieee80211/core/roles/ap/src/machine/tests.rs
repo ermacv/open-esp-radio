@@ -172,7 +172,7 @@ struct Bench<'p> {
     waiting: Vec<usize>,
     /// The clients that sleep, as the holder of their data hears it.
     asleep: Vec<usize>,
-    group: BufferedTraffic,
+    group: GroupTraffic,
     /// When a client was last heard.
     heard: u64,
     did: Vec<String>,
@@ -274,7 +274,7 @@ impl<'p> Bench<'p> {
             group_number: 0,
             waiting: Vec::new(),
             asleep: Vec::new(),
-            group: BufferedTraffic::Clear,
+            group: GroupTraffic::Nothing,
             heard: 0,
             did: Vec::new(),
             frame: Vec::new(),

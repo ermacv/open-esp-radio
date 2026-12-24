@@ -54,10 +54,10 @@ fn key_for(client: [u8; 6], byte: u8) -> NewKey {
 
 /// The access point with both clients' links protected, no key installed.
 fn on_protected_clients(
-    act: impl for<'e, 'id> FnOnce(&'e mut ApEngine<'id, 2, 8>, Around<'id, AccessPointModel<2>>),
+    act: impl for<'e, 'id> FnOnce(&'e mut ApEngine<'id, 2, 3, 8>, Around<'id, AccessPointModel<2>>),
 ) {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 8);
         for (peer, client) in [(0, CLIENT_A), (1, CLIENT_B)] {
             let _ = linked!(engine, peer).unlink(&mut around.turn());
@@ -75,7 +75,7 @@ fn on_protected_clients(
 
 /// The same with a key of each client installed.
 fn on_keyed_clients(
-    act: impl for<'e, 'id> FnOnce(&'e mut ApEngine<'id, 2, 8>, Around<'id, AccessPointModel<2>>),
+    act: impl for<'e, 'id> FnOnce(&'e mut ApEngine<'id, 2, 3, 8>, Around<'id, AccessPointModel<2>>),
 ) {
     on_protected_clients(|engine, mut around| {
         for (peer, client) in [(0, CLIENT_A), (1, CLIENT_B)] {
@@ -96,7 +96,7 @@ fn packet_number(mpdu: &[u8]) -> u8 {
 }
 
 fn ends<'id>(
-    engine: &mut ApEngine<'id, 2, 8>,
+    engine: &mut ApEngine<'id, 2, 3, 8>,
     around: &mut Around<'id, AccessPointModel<2>>,
     category: WmmAccessCategory,
 ) {
@@ -366,5 +366,31 @@ fn a_poll_ends_with_the_key_its_msdu_went_under() {
         assert_eq!(around.port.published().len(), 1, "it waits for a poll");
         let _ = linked!(engine, 0).polled(&mut around.turn());
         assert_eq!(around.port.published().len(), 2);
+    });
+}
+
+/// A client fell asleep under its frame, whose miss is none of its attempts. Its number may
+/// have been seen all the same: when the key leaves and takes the frame with it, the number is
+/// not drawn again.
+#[test]
+fn a_number_a_sleeper_may_have_seen_is_not_drawn_again() {
+    on_keyed_clients(|engine, mut around| {
+        super::lists::transmissions(&mut around, 8);
+        around.net.offer(1, UP0, CLIENT_A);
+        let _ = engine.offered(&mut around.turn());
+        around.port.land(&uplink(0x1148, CLIENT_A), meta());
+        let _ = engine.received(&mut around.turn());
+        around.port.set_air(BEST_EFFORT, Air::NoAck);
+        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        around.port.set_air(BEST_EFFORT, Air::Hold);
+        let _ = key!(engine, 0, Installed).remove(&mut around.turn());
+        let _ = key!(engine, 0, Empty).install(key_for(CLIENT_A, 9), &mut around.turn());
+        around.net.offer(2, UP0, CLIENT_A);
+        around.port.land(&uplink(0x0148, CLIENT_A), meta());
+        let _ = engine.received(&mut around.turn());
+        let _ = engine.round(&mut around.turn());
+        let published = around.port.published().iter();
+        let numbers: Vec<u8> = published.map(|went| went.frames[0][22] >> 4).collect();
+        assert_eq!(numbers, [0, 1]);
     });
 }

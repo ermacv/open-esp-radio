@@ -17,7 +17,7 @@ const UP0: WmmUserPriority = WmmUserPriority::UP0;
 
 /// Client `peer`'s UP0 has a transmit agreement of `size`.
 fn agree<'id>(
-    engine: &mut ApEngine<'id, 2, 8>,
+    engine: &mut ApEngine<'id, 2, 3, 8>,
     around: &mut Around<'id, AccessPointModel<2>>,
     peer: u8,
     size: u16,
@@ -39,7 +39,7 @@ fn agree<'id>(
 /// Client `peer`, at `client`, is offered the MSDUs `ids` while it is held:
 /// released, they go together where they may.
 fn offer_together<'id>(
-    engine: &mut ApEngine<'id, 2, 8>,
+    engine: &mut ApEngine<'id, 2, 3, 8>,
     around: &mut Around<'id, AccessPointModel<2>>,
     (peer, client): (u8, [u8; 6]),
     ids: core::ops::RangeInclusive<u32>,
@@ -55,7 +55,7 @@ fn offer_together<'id>(
 /// The chain on the air in best effort ends as `air` says, and what goes
 /// after it is held on the air.
 fn ends<'id>(
-    engine: &mut ApEngine<'id, 2, 8>,
+    engine: &mut ApEngine<'id, 2, 3, 8>,
     around: &mut Around<'id, AccessPointModel<2>>,
     air: Air,
 ) {
@@ -81,7 +81,7 @@ fn addresses(mpdu: &[u8]) -> (&[u8], &[u8], &[u8]) {
 #[test]
 fn a_client_under_an_agreement_is_sent_an_aggregate_and_another_singles() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 8);
         agree(engine, &mut around, 0, 8);
         offer_together(engine, &mut around, (0, CLIENT_A), 1..=3);
@@ -106,7 +106,7 @@ fn a_client_under_an_agreement_is_sent_an_aggregate_and_another_singles() {
 #[test]
 fn a_clients_rates_are_asked_of_that_client() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 8);
         agree(engine, &mut around, 1, 8);
         offer_together(engine, &mut around, (1, CLIENT_B), 1..=2);
@@ -130,7 +130,7 @@ fn a_clients_rates_are_asked_of_that_client() {
 #[test]
 fn a_clients_miss_moves_its_own_window_alone() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 8);
         agree(engine, &mut around, 0, 8);
         agree(engine, &mut around, 1, 8);
@@ -162,7 +162,7 @@ fn a_clients_miss_moves_its_own_window_alone() {
 #[test]
 fn a_client_that_leaves_takes_nothing_of_the_others_agreement() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 8);
         agree(engine, &mut around, 0, 8);
         agree(engine, &mut around, 1, 8);
@@ -184,7 +184,7 @@ fn a_client_that_leaves_takes_nothing_of_the_others_agreement() {
 #[test]
 fn a_client_whose_agreement_ended_is_sent_singles() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 8);
         agree(engine, &mut around, 0, 8);
         agree(engine, &mut around, 1, 8);
@@ -204,7 +204,7 @@ fn a_client_whose_agreement_ended_is_sent_singles() {
 #[test]
 fn a_protected_clients_data_waits_while_it_has_no_key() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 8);
         let _ = linked!(engine, 0).unlink(&mut around.turn());
         let mut protected = client_link(CLIENT_A);

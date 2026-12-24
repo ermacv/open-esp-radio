@@ -6,13 +6,13 @@ use core::task::{Context, Waker};
 
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Channel, ChannelWidth, GateNow, LiveRunning, PortPools, RadioPort, RegulatedChannel,
-    Running as RadioRunning, StartPoll, StopFrom, StopPoll, StopRight, Stopped, SupportedChannel,
-    TransmitGate, TxQueue,
+    AccessPoint, Channel, ChannelWidth, GateNow, InterfaceRights, LiveRunning, PortPools,
+    RadioPort, RegulatedChannel, Running as RadioRunning, StartPoll, StopFrom, StopPoll, StopRight,
+    Stopped, SupportedChannel, TransmitGate, TxQueue,
 };
 use oer_protocols_ieee80211_testing_model::{
-    AccessPointModel, MODEL_PLACES, ModelCaps, ModelPort, ModelRights, ModelRoom, Served,
-    StationAccessPointModel, StationModel,
+    AccessPointModel, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, ModelCaps, ModelPort,
+    ModelRights, ModelRoom, Served, StationAccessPointModel, StationModel,
 };
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 
@@ -38,17 +38,42 @@ impl Queues for StationModel {
     type Grant = Grant<ModelRoom, 1, MSDU>;
 }
 
-impl<const PEERS: usize> Queues for AccessPointModel<PEERS> {
-    type Queue = QueueId<PEERS>;
-    type Grant = Grant<ModelRoom, PEERS, MSDU>;
+/// The queues of an access point's layout, or of both interfaces', of so many peers: their
+/// number is not computed of the clients' in a type.
+macro_rules! queues {
+    ($layout:ty, $peers:expr) => {
+        impl Queues for $layout {
+            type Queue = QueueId<{ $peers }>;
+            type Grant = Grant<ModelRoom, { $peers }, MSDU>;
+        }
+    };
 }
 
-/// Both interfaces, the access point of two clients: a number of peers is not computed of
-/// the clients' in a type.
-impl Queues for StationAccessPointModel<2> {
-    type Queue = QueueId<3>;
-    type Grant = Grant<ModelRoom, 3, MSDU>;
+/// The layout of an access point of `CLIENTS` clients, its rights by the engine's names.
+pub(crate) trait Clients<const CLIENTS: usize>: Queues {
+    fn rights(
+        rights: ModelRights<'_, Self>,
+    ) -> InterfaceRights<'_, AccessPoint, CLIENTS, MODEL_GROUPS, MODEL_AGREEMENTS>;
 }
+
+macro_rules! clients {
+    ($clients:expr) => {
+        queues!(AccessPointModel<{ $clients }>, $clients + 1);
+        impl Clients<{ $clients }> for AccessPointModel<{ $clients }> {
+            fn rights(
+                rights: ModelRights<'_, Self>,
+            ) -> InterfaceRights<'_, AccessPoint, { $clients }, MODEL_GROUPS, MODEL_AGREEMENTS>
+            {
+                rights
+            }
+        }
+    };
+}
+
+clients!(2);
+clients!(5);
+clients!(9);
+queues!(StationAccessPointModel<2>, 4);
 
 /// A model installation, its radio running and its gate open.
 pub(crate) struct Installed<'id> {
