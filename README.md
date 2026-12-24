@@ -54,6 +54,5 @@ Host `espflash` encodes and flashes images; no esp-* platform crate is linked.
 
 ## License
 
-MIT OR Apache-2.0, except the crates holding ESP-IDF ports, which are
-Apache-2.0 only; packages depending on one declare Apache-2.0 as their
-effective license in Cargo metadata; see [NOTICE](NOTICE) for attribution and third-party material.
+MIT OR Apache-2.0, the whole repository. [NOTICE](NOTICE) names the works of others that it
+holds something of.

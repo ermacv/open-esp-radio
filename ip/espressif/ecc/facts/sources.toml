@@ -7,7 +7,7 @@ description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned i
 
 [[sources]]
 id = "ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/ecc_mult_reg.h, sha256 ecd07755e33fe617237dc544c8d4699eeb493203b1dab76b4c37e8bd43f670f8, Apache-2.0: the register header whose offsets, field positions, access classes and defaults the registers take. It gives START as R/W/SC, RESET as WT, VERIFICATION_RESULT as RO/SS, INT_RAW as RO/WTC/SS and each memory as 48 bytes. ecc_mult_struct.h, sha256 4992edd38dcddef96240f8214ee69fbd0c4873078fa694a0de2574f5bee7f835, declares the reserved bits."
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/ecc_mult_reg.h, sha256 ecd07755e33fe617237dc544c8d4699eeb493203b1dab76b4c37e8bd43f670f8: the register header whose offsets, field positions, access classes and defaults the registers take. It gives START as R/W/SC, RESET as WT, VERIFICATION_RESULT as RO/SS, INT_RAW as RO/WTC/SS and each memory as 48 bytes. ecc_mult_struct.h, sha256 4992edd38dcddef96240f8214ee69fbd0c4873078fa694a0de2574f5bee7f835, declares the reserved bits."
 
 [[sources]]
 id = "TRM_S31_V02_ECC"

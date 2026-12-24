@@ -4,7 +4,7 @@
 //! (individually addressed Deauthentication). These are also carried by
 //! hostap's `wlantest/test_vectors.c` as 802.11-2012 M.6.4 and M.9.2.
 //!
-//! SOURCE: BSD-3-Clause hostap `d945ddd368085f255e68328f2d3b020ceea359af`
+//! SOURCE: hostap `d945ddd368085f255e68328f2d3b020ceea359af`
 //! (hostap_2_11), `wlantest/ccmp.c` and `src/crypto/aes-ccm.c`.
 //! https://w1.fi/cgit/hostap/tree/wlantest/ccmp.c?id=d945ddd368085f255e68328f2d3b020ceea359af
 //! QoS/4-address outputs were measured with that unmodified wlantest

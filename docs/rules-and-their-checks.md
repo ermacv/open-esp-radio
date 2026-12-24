@@ -149,9 +149,8 @@ fails it, and so does a stale entry.
 | Generated files | The build scripts' outputs, made at every build | build |
 | | The lint `iter_over_hash_type`: the same input gives the same bytes, so no result is made by walking a hashed container | build |
 | | What a change does to the PAC and the linker scripts: CI prints them for a pull request and for its base (`cargo registers generate --print`) and reports the difference | report |
-| Sources | `effective_licenses.rs`: the license of every crate an Apache consumer reaches | build |
-| | `links.rs`: code, facts and pages cite a run by its record's `id` and never a note outside the checkout | build |
-| | No vendor binary, disassembly or credential in git; facts only from unlicensed sources | review |
+| Sources | `links.rs`: code, facts and pages cite a run by its record's `id` and never a note outside the checkout | build |
+| | No vendor binary, disassembly or credential in git; from the works of others facts alone | review |
 | | That a vendor's operation which looks redundant carries its `REDUNDANT:` mark with its evidence and what is not known, and that a mark changes nothing | review |
 | | That a vendor's order kept though it looks arbitrary and costs our form carries its `VENDOR_ORDER:` mark with its evidence and what is not known, and that a mark changes nothing | review |
 | | That a `#[used]` names its outside reader in a comment above it beginning `USED-BY:`: `used_readers.rs` `every_used_attribute_names_its_outside_reader`; that the reader named is real and outside the image | build; review |

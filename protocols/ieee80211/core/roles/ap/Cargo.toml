@@ -3,7 +3,7 @@ name = "oer-protocols-ieee80211-core-roles-ap"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "Apache-2.0"
+license.workspace = true
 repository.workspace = true
 description = "Executor- and chip-independent Wi-Fi access-point control plane"
 

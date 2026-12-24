@@ -40,7 +40,7 @@ pub fn build(parent: Parent, root: &Path) -> Result<()> {
     if !compiler.status.success() {
         return Err("cannot inspect udhcpc compiler".into());
     }
-    let inputs = serde_json::json!({"source":URL,"source_sha256":SHA256,"version":"1.38.0","license":"GPL-2.0-only","config":std::str::from_utf8(&seed)?,"compiler":String::from_utf8(compiler.stdout)?,"builder_sha256":oer_os_files::sha256_bytes(include_bytes!("udhcpc.rs"))});
+    let inputs = serde_json::json!({"source":URL,"source_sha256":SHA256,"version":"1.38.0","config":std::str::from_utf8(&seed)?,"compiler":String::from_utf8(compiler.stdout)?,"builder_sha256":oer_os_files::sha256_bytes(include_bytes!("udhcpc.rs"))});
     let binary = out.join("busybox");
     let record = out.join("provenance.json");
     if let (Ok(bytes), Ok(old)) = (fs::read(&binary), fs::read(&record))

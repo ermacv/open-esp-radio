@@ -43,7 +43,7 @@ table, run through the public calls.
 | --- | --- |
 | Free | nothing |
 | Authenticated | the address, what it proved (nothing, or the password by SAE), its response, a deadline to associate |
-| Associating | the request's facts, the start (open, or the handshake), and how far the former link, its key and the response are |
+| Associating | the request's facts, the start (open, or the handshake), and how far the former link (a frame that tells of its end first, if its client answered no query), its key and the response are |
 | Handshaking | the handshake and where its present message stands; the pairwise key is written between Message 2 and Message 3; from Message 2 on, a WPA3 client's receiver of protected management frames |
 | Authorized | the key's place, what the link's holder and the application were told, when its silence is asked after; a WPA3 client's receiver and its SA Query |
 | Leaving | the cause and what is left: the frames that tell it, the link's end, the key's removal |
@@ -104,10 +104,19 @@ point.**
   its link, so the link ends after the last of these frames.
 - An association request comes open and in anybody's name. An authorized
   client is asked first by an SA Query, and the request is told status 30 and
-  when to come back. An answer keeps the client. Without one the next request
-  within `association` goes through, unless the client was heard under its key
-  meanwhile. The Request waits for a client that sleeps: its bit is set in the
-  TIM, and `polled` or `woke` lets it go.
+  when to come back. An answer keeps the client, and so does a data frame that
+  its key verified since the query began: the holder of its data is asked when
+  the query's time is up (`ApAsk::LastHeard`). Without either the next request
+  within `association` goes through, unless a management frame of the client is
+  opened under its key meanwhile; the client is told by a Disassociation under
+  its old key before that link ends.
+- The first Request goes at once: who sent an association request listens for
+  its answer. Those after it wait for a client that sleeps: its bit is set in the
+  TIM, and `polled` or `woke` lets them go. A query of which the client
+  acknowledged no Request says nothing of it and ends as if none had run: a
+  client that dozes hears none, and that it dozes or listens is one bit that
+  anybody can send. What remains, as in the standard's procedure, is somebody
+  who acknowledges in the client's place.
 - The access point sends no group-addressed management frame: the IGTK, which
   each client gets in its Message 3, protects none yet.
 
@@ -124,7 +133,8 @@ Each is signed at its site with the vendor's `SOURCE:`
   associated client never gives way, and one that proved itself by SAE gives
   way only to another one by SAE.
 - An SA Query without an answer ends no association; the vendor disassociates
-  the client.
+  the client. One that reached nobody is none: a departure from the standard's
+  letter too, which counts the time from the beginning.
 - A client that announces hash to element and proved itself by hunting and
   pecking is refused with status 1; the vendor's open part has no such check.
 
@@ -144,6 +154,9 @@ The core names none of them (`ApPolicyValues`). The vendor's:
 
 ## Limits
 
+- What the client's key verified is asked once, at the end of the query. Data of
+  the client that comes after it, and before the request that comes back, does
+  not close what the query opened; `association` bounds that time.
 - WPA2 clients' management frames are not protected: a management frame of
   theirs that says it is protected is dropped.
 - The group keys are not renewed while a run lasts, a client that leaves
