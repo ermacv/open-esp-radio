@@ -63,9 +63,10 @@ enum NextLink {
 }
 
 /// The first entry of `queue`'s part of the table and its entries: the parts
-/// do not meet, and one aggregate of a queue is in the hardware at a time, so
-/// the part's beginning is free where the vendor asks a bitmap for a free
-/// entry.
+/// of one limit do not meet, and one aggregate of a queue is in the hardware at
+/// a time, so the part's beginning is free where the vendor asks a bitmap for a
+/// free entry. Parts of two limits do meet, so every queue that is prepared at
+/// once has the same limit.
 ///
 /// SOURCE(esp32s31): complete
 /// `libpp[hal_he_common.o]::hal_he_get_mplen_addr_start`,
@@ -182,16 +183,6 @@ impl<'l> MacHeTbProgram<'l> {
     }
 }
 
-/// The queue's element of the eight control words, which lie in reverse.
-const fn control_element(queue: MacTxQueueIndex) -> Index<{ queue_control::COUNT }> {
-    match queue {
-        MacTxQueueIndex::Zero => Index::constant::<7>(),
-        MacTxQueueIndex::One => Index::constant::<6>(),
-        MacTxQueueIndex::Two => Index::constant::<5>(),
-        MacTxQueueIndex::Three => Index::constant::<4>(),
-    }
-}
-
 /// The queue by its own number, as its timer and its buffer status lie.
 const fn number(queue: MacTxQueueIndex) -> Index<{ control_n::COUNT }> {
     match queue {
@@ -205,6 +196,14 @@ const fn number(queue: MacTxQueueIndex) -> Index<{ control_n::COUNT }> {
 impl<P: Placement> Mac<P> {
     /// Let a queue's chain go as the answer to a Trigger.
     ///
+    /// The queue is idle, its PPDU programmed and not started: a program begins
+    /// with [`Self::clear_he_trigger_based_queue`], and
+    /// [`Self::start_chain_mac_tx`] clears the answer's bit too, so the queue
+    /// goes by contention from there. A PPDU with software's HE Control is none
+    /// that the vendor prepares (`libpp[hal_mac_tx.o]::mac_tx_set_hesig`).
+    /// Nothing calls this: no chain of the port goes as an answer, and without
+    /// it the MAC answers a Trigger with a QoS Null.
+    ///
     /// The queue's word is read once, before all: of it the vendor keeps one
     /// bit. The validity bit is the last edge and its publication. No read
     /// stands between the buffer status and it: the hardware changes that word
@@ -215,7 +214,7 @@ impl<P: Placement> Mac<P> {
     /// is software's alone.
     pub fn prepare_he_trigger_based_queue(&mut self, program: MacHeTbProgram<'_>) {
         let queue = program.queue;
-        let element = control_element(queue);
+        let element = queue.he_control();
         let kept = self
             .he_init_suffix
             .read_queue_control(element)
@@ -292,14 +291,18 @@ impl<P: Placement> Mac<P> {
         );
     }
 
-    /// The queue has returned to software: no Trigger takes it any more.
+    /// The queue's chain is no answer to a Trigger: before a program and a start,
+    /// and once a prepared queue has returned to software. That a Trigger which
+    /// the MAC has begun to answer no longer takes the queue is not shown.
     ///
     /// SOURCE(esp32s31): complete
     /// `libpp[hal_mac_tx.o]::hal_mac_tx_clr_mplen`, size `0x1aa`, whose one
-    /// write is this; its reads find the entries that its bitmap frees.
+    /// write is this; its reads find the entries that its bitmap frees. It asks
+    /// first whether the bit is set (+0x2e) and writes nothing where it is
+    /// clear.
     pub fn clear_he_trigger_based_queue(&mut self, queue: MacTxQueueIndex) {
         self.he_init_suffix
-            .modify_queue_control(control_element(queue), |w| {
+            .modify_queue_control(queue.he_control(), |w| {
                 w.clear_trigger_based_enable();
             });
     }

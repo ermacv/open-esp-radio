@@ -353,7 +353,7 @@ fn a_status_takes_the_detail_of_its_own_dictionary() {
 #[test]
 fn the_ordinary_queues_are_the_upper_half_of_the_he_ones() {
     assert_eq!(
-        MacTxQueueIndex::ALL.map(|queue| queue::he_queue_control(queue).get()),
+        MacTxQueueIndex::ALL.map(|queue| queue.he_control().get()),
         [7, 6, 5, 4]
     );
 }

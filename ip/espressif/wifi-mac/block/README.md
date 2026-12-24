@@ -26,6 +26,10 @@ file each under `src/mac/`:
 | `stop.rs` | the stop request without power save and its release |
 | `txrx_init.rs` | `mac_txrx_init`: its direct prefix, its three callbacks, its direct suffix |
 | `he_init.rs`, `he_init_suffix.rs` | `hal_he_init` before and after its power table; the Buffer Status Report's leaf; whether an answer may go in the extended range |
+| `he_association.rs` | a BSS with HE before its association, the association installed and removed |
+| `trigger.rs` | what the MAC does about a Trigger by itself: the uplink's two switches, the traffic identifiers it counts, whether an answer minds the channel, the narrow units; its counters and its last answer |
+| `trigger_queue.rs` | a queue whose chain goes as the answer to a Trigger, and the end of that |
+| `beamforming_report.rs` | the rate of a beamforming report and of the extended-range answers with it |
 | `last_rx_buffer.rs` | `mac_last_rxbuf_init` |
 | `transmit.rs`, `transmit/` | an ordinary queue: a PPDU's program in each format and its start, what ended, a completion with the BlockAck it captured, an abort, a detach, a queue's snapshot |
 | `transmit/quantities.rs` | a program's values, each its field's type |

@@ -69,7 +69,8 @@ impl<P: Placement> Mac<P> {
     }
 
     /// Whether the buffer status report and an answer to a Trigger count one
-    /// traffic identifier's frames.
+    /// traffic identifier's frames. The MAC answers a MU-BAR for an identifier
+    /// that is counted alone (`HW_WIFIMAC_TRIGGER_ANSWERS_20261224`).
     ///
     /// SOURCE(esp32s31): complete pinned
     /// `libpp.a[hal_mac_ctl.o]::hal_he_set_tid_bitmap` and
@@ -80,9 +81,8 @@ impl<P: Placement> Mac<P> {
         let control = &mut self.he_buffer_status;
         // REDUNDANT: the read before the change. The vendor takes the eight
         // bits from it and the word's others from its second read (+0x8 of
-        // both functions, then +0xc of the one and +0x12 of the other). That
-        // the hardware changes none of the eight between the two is not known,
-        // and so it stays.
+        // both functions, then +0xc of the one and +0x12 of the other). Whether
+        // the read has an effect of its own is not known, and so it stays.
         control.read_he_buffer_status_control();
         control.modify_he_buffer_status_control(|w| {
             match tid.get() {
@@ -112,12 +112,12 @@ impl<P: Placement> Mac<P> {
     }
 
     /// Whether an answer to a Trigger may go on a narrow resource unit while a
-    /// neighbor's network does not take one.
+    /// neighbor's network does not take one. Nothing calls it, here or at the
+    /// vendor's.
     ///
     /// SOURCE(esp32s31): complete pinned
     /// `libpp.a[hal_mac_ctl.o]::hal_he_disable_obss_narrow_bw_ru`, size `0x3e`:
-    /// a store of the bitmap, not read before, and two fresh-read RMWs. No code
-    /// of the vendor's calls it. The whole is its name's meaning; what a bit of
+    /// a store of the bitmap, not read before, and two fresh-read RMWs. The whole is its name's meaning; what a bit of
     /// the bitmap and of the five classes stands for is not established.
     pub fn set_he_obss_narrow_band_ru(&mut self, state: GlobalDisable) {
         let (bitmap, classes) = match state {

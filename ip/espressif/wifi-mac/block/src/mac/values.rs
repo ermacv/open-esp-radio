@@ -5,6 +5,7 @@ use oer_portable_values_bounded::{Index, bits::U32};
 
 use crate::registers::{
     control_n, dictionaries::Interface, entry_peer_control, multi_bssid_control, plcp1, pti,
+    queue_control,
 };
 
 oer_portable_values_bounded::members! {
@@ -49,6 +50,17 @@ impl MacTxQueueIndex {
 
     pub const fn get(self) -> u32 {
         self as u32
+    }
+
+    /// The queue's element of the eight HE control words, whose upper half is
+    /// the ordinary queues' in reverse.
+    pub(super) const fn he_control(self) -> Index<{ queue_control::COUNT }> {
+        match self {
+            Self::Zero => Index::constant::<7>(),
+            Self::One => Index::constant::<6>(),
+            Self::Two => Index::constant::<5>(),
+            Self::Three => Index::constant::<4>(),
+        }
     }
 
     /// The queue's element of the arrays of four: the banks lie in reverse.

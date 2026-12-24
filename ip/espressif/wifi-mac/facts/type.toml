@@ -52,7 +52,7 @@ sources = ["BLOB_LIBPP_HAL_MAC_SET_BSSID", "BLOB_LIBPP_RX_POLICY", "BLOB_LIBPP_H
 provenance = "observed"
 
 [review.entity."BSSID_HIGH%s.ASSOCIATION_ID"]
-sources = ["BLOB_LIBPP_HAL_RX_MISC_DEBUG"]
+sources = ["BLOB_LIBPP_HAL_RX_MISC_DEBUG", "HW_WIFIMAC_TRIGGER_ANSWERS_20261224"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -172,7 +172,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."BROADCAST_RU_LOW.ASSOCIATION_ID"]
-sources = ["BLOB_LIBPP_HAL_HE_SET_MMSS_AND_AID"]
+sources = ["BLOB_LIBPP_HAL_HE_SET_MMSS_AND_AID", "HW_WIFIMAC_TRIGGER_ANSWERS_20261224"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -1210,7 +1210,7 @@ sources = ["BLOB_LIBPP_PP_DEBUG_HW_STATISTICS"]
 provenance = "observed"
 
 [review.entity."RX_TRIGGER"]
-sources = ["BLOB_LIBPP_HAL_HE_TB_DIAGNOSTICS"]
+sources = ["BLOB_LIBPP_HAL_HE_TB_DIAGNOSTICS", "HW_WIFIMAC_TRIGGER_ANSWERS_20261224"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -1223,7 +1223,7 @@ provenance = "observed"
 sources = ["S31_MMIO_DECLARED_201043A0"]
 
 [review.entity."TB_TRANSMISSION"]
-sources = ["BLOB_LIBPP_HAL_HE_TB_DIAGNOSTICS"]
+sources = ["BLOB_LIBPP_HAL_HE_TB_DIAGNOSTICS", "HW_WIFIMAC_TRIGGER_ANSWERS_20261224"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -1237,7 +1237,7 @@ sources = ["BLOB_LIBPP_HAL_HE_TB_DIAGNOSTICS"]
 provenance = "observed"
 
 [review.entity."WORD_03A8_OPAQUE"]
-sources = ["S31_MMIO_USE_201043A8"]
+sources = ["S31_MMIO_USE_201043A8", "HW_WIFIMAC_TRIGGER_ANSWERS_20261224"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -3762,7 +3762,7 @@ sources = ["BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_
 sources = ["BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "BLOB_LIBNET80211_HE_TID_BITMAP", "HIL_OPEN_HE_BSR_TID_LIFECYCLE_2026_07_29", "HIL_OPEN_HE_TB_QUEUE_PUBLICATION_2026_07_30"]
 
 [review.entity."HE_BUFFER_STATUS_CONTROL.TRIGGER_BASED_TID_0_ENABLED"]
-sources = ["BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "BLOB_LIBNET80211_HE_TID_BITMAP", "HIL_OPEN_HE_BSR_TID_LIFECYCLE_2026_07_29", "HIL_OPEN_HE_TB_QUEUE_PUBLICATION_2026_07_30"]
+sources = ["BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "BLOB_LIBNET80211_HE_TID_BITMAP", "HIL_OPEN_HE_BSR_TID_LIFECYCLE_2026_07_29", "HIL_OPEN_HE_TB_QUEUE_PUBLICATION_2026_07_30", "HW_WIFIMAC_TRIGGER_ANSWERS_20261224"]
 
 [review.entity."HE_BUFFER_STATUS_CONTROL.TRIGGER_BASED_TID_1_ENABLED"]
 sources = ["BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "BLOB_LIBNET80211_HE_TID_BITMAP", "HIL_OPEN_HE_BSR_TID_LIFECYCLE_2026_07_29", "HIL_OPEN_HE_TB_QUEUE_PUBLICATION_2026_07_30"]
@@ -4068,7 +4068,7 @@ sources = ["BLOB_LIBPP_PP_DEBUG_HW_STATISTICS"]
 provenance = "observed"
 
 [review.entity."TRCTS"]
-sources = ["BLOB_LIBPP_PP_DEBUG_HW_STATISTICS"]
+sources = ["BLOB_LIBPP_PP_DEBUG_HW_STATISTICS", "HW_WIFIMAC_TRIGGER_ANSWERS_20261224"]
 provenance = "observed"
 
 [review.entity."TRCTS.VALUE"]
@@ -8781,7 +8781,7 @@ class = "read-only"
 [[registers]]
 name = "WORD_03A8_OPAQUE"
 offset = 0x3a8
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
+description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established. The hardware counts in it: in the low half each MU-BAR for this station whose traffic identifier is not among those that HE_BUFFER_STATUS_CONTROL enables, and the high half rose by one where a Trigger with carrier sense went without its answer."
 
 [[registers.fields]]
 name = "BITS_0_31_OPAQUE"
@@ -15591,7 +15591,7 @@ name = "HE_SCRATCH%s"
 offset = 0x15f0
 dim = { count = 120, stride = 0x4 }
 store-without-read = { sources = ["BLOB_HE_TRIGGER_QUEUE_AND_NARROW_RU_STORES_20261224"] }
-description = "Parent clears 120 consecutive words from 0x201055f0 through 0x201057cc. Complete dbg_read_tx_mplen reads the same aperture as the hardware TX MPDU-length link table and names bits 13:0 MPDU_LEN and bits 20:14 NEXT. Complete libpp[hal_mac_tx.o]::mac_tx_set_mplen stores the whole word without a read, bits 31:21 zero: the fourteen-bit DMA metadata length (plus four when metadata word one bit 28 is set), and the link to the next allocated entry; the terminal entry uses NEXT=0x7f."
+description = "Parent clears 120 consecutive words from 0x201055f0 through 0x201057cc. Complete dbg_read_tx_mplen reads the same aperture as the hardware TX MPDU-length link table and names bits 13:0 MPDU_LEN and bits 20:14 NEXT. Complete libpp[hal_mac_tx.o]::mac_tx_set_mplen stores the whole word without a read, bits 31:21 zero: the fourteen-bit DMA metadata length (plus four when bit 24 of metadata word one, HTC, is set), and the link to the next allocated entry; the terminal entry uses NEXT=0x7f."
 
 [[registers.fields]]
 name = "MPDU_LENGTH"
