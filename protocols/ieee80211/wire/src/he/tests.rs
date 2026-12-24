@@ -734,9 +734,10 @@ fn an_enabled_rts_threshold_keeps_its_units_and_spans_them_at_32_microseconds() 
 }
 
 /// The padding a peer asks for: its Nominal Packet Padding without PPE
-/// Thresholds, and with them 16 µs only for the 242-tone RU's PPET16 of
-/// none and PPET8 of zero, as the vendor's `ieee80211_parse_hecap` stores
-/// it.
+/// Thresholds, and with them 16 µs only for the 242-tone RU's PPET8 of
+/// none and PPET16 of zero, as the vendor's `ieee80211_parse_hecap` stores
+/// it. The thresholds stand behind the HE-MCS maps, of which a peer of 160 MHz has
+/// a pair more, and one of 80+80 MHz another (IEEE Std 802.11ax-2021, Table 9-322c).
 #[test]
 fn the_padding_follows_nominal_padding_or_the_ru242_ppe_exception() {
     let operation = [0xff, 0x07, 0x24, 0x04, 0x00, 0x01, 0x1b, 0xfc, 0xff];
@@ -747,10 +748,26 @@ fn the_padding_follows_nominal_padding_or_the_ru242_ppe_exception() {
     let padding = |capability: &[u8]| {
         parse_he_peer_state(capability, &operation).map(|state| state.packet_padding)
     };
-    // PPE Thresholds present: RU242 selected, PPET16 none and PPET8 zero.
+    // PPE Thresholds present: RU242 selected, PPET8 none and PPET16 zero.
     capability[24] = 0x08;
     capability[25] = 0x1c;
     assert_eq!(padding(&capability), Ok(HePacketPadding::Us16));
+    for (widths, maps) in [(0b0100, 4), (0b1000, 4), (0b1100, 8)] {
+        let mut wide = capability.to_vec();
+        wide[1] += maps;
+        wide[9] |= widths << 1;
+        assert_eq!(
+            padding(&wide[..wide.len()]),
+            Err(HeElementError::LengthMismatch)
+        );
+        // The maps themselves say what no thresholds could: every stream not supported.
+        wide.splice(24..24, std::iter::repeat_n(0xff, usize::from(maps)));
+        assert_eq!(padding(&wide), Ok(HePacketPadding::Us16), "{widths:#b}");
+        let short = usize::from(maps) + 25;
+        wide.truncate(short);
+        wide[1] = u8::try_from(short - 2).unwrap();
+        assert_eq!(padding(&wide), Err(HeElementError::TooShort), "{widths:#b}");
+    }
     capability[25] = 0x00;
     assert_eq!(padding(&capability), Ok(HePacketPadding::None));
     // Without PPE Thresholds the nominal code is read.

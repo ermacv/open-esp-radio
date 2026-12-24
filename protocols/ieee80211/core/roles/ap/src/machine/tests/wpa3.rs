@@ -418,6 +418,9 @@ fn a_forged_association_request_ends_with_the_client_s_answer() {
     );
     // 1 024 ms are 1 000 time units.
     assert_eq!(comeback(&bench.frame), 1_000);
+    // A response repeats the beacon's RSNXE (IEEE Std 802.11-2020, Tables 9-35 and 9-37).
+    let rsnxe = bench.frame.windows(3).filter(|octets| *octets == RSNXE3);
+    assert_eq!(rsnxe.count(), 1);
     bench.reply_ended();
     assert_eq!(bench.ended(Unacknowledged), "");
     // While it runs another request is told the time that is left, rounded

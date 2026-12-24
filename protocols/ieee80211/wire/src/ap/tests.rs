@@ -30,6 +30,7 @@ fn response(answer: ApAssociationAnswer) -> ApAssociationResponse<'static> {
         channel: Channel::ghz2_4(6, crate::channel::ChannelWidth::Mhz20).unwrap(),
         peer_ht: None,
         security: LinkProtection::Ccmp,
+        elements: crate::security::BssSecurityElements::OPEN,
         protection: ApBssProtection::default(),
     }
 }
@@ -77,13 +78,17 @@ fn the_elements_go_in_the_order_of_their_frames_table() {
     ));
     let ghz2_4 = Channel::ghz2_4(6, crate::channel::ChannelWidth::Mhz20).unwrap();
     let ghz5 = Channel::ghz5(36, crate::channel::ChannelWidth::Mhz20).unwrap();
+    let open = crate::security::BssSecurityElements::OPEN;
+    let sae = crate::security::test_elements::WPA3_PERSONAL;
     // The rates, the ERP, the Timeout Interval, the HT Capabilities and
-    // Operation, WMM.
-    for (answer, channel, order) in [
-        (accepted, ghz2_4, &[1, 50, 42, 45, 61, 221][..]),
-        (refused, ghz2_4, &[1, 50, 42, 45, 61, 221]),
-        (later, ghz2_4, &[1, 50, 42, 56, 45, 61, 221]),
-        (later, ghz5, &[1, 50, 56, 45, 61, 221]),
+    // Operation, the RSNXE of a BSS that advertises one, WMM.
+    for (answer, channel, elements_of, order) in [
+        (accepted, ghz2_4, open, &[1, 50, 42, 45, 61, 221][..]),
+        (refused, ghz2_4, open, &[1, 50, 42, 45, 61, 221]),
+        (later, ghz2_4, open, &[1, 50, 42, 56, 45, 61, 221]),
+        (later, ghz5, open, &[1, 50, 56, 45, 61, 221]),
+        (accepted, ghz2_4, sae, &[1, 50, 42, 45, 61, 244, 221]),
+        (later, ghz2_4, sae, &[1, 50, 42, 56, 45, 61, 244, 221]),
     ] {
         for kind in [
             ApAssociationKind::Association,
@@ -92,10 +97,16 @@ fn the_elements_go_in_the_order_of_their_frames_table() {
             let body = body(&ApAssociationResponse {
                 asked: asked(kind),
                 channel,
+                elements: elements_of,
                 ..response(answer)
             });
             let ids: std::vec::Vec<u8> = elements(&body).iter().map(|e| e[0]).collect();
             assert_eq!(ids, order);
+            // The very element that the beacon has.
+            let rsnxe = elements(&body)
+                .into_iter()
+                .find(|element| element[0] == 244);
+            assert_eq!(rsnxe.unwrap_or(&[]), elements_of.rsnxe());
         }
     }
 }
@@ -136,10 +147,14 @@ fn wmms_parameters_answer_wmms_element_alone() {
 fn a_refusal_for_now_names_its_comeback_time() {
     use crate::tsf::ComebackTime;
     let time = ComebackTime::new(1_000);
+    let longest = crate::security::BssSecurityElements::new(&[], &[244, 2, 0x20, 0]).unwrap();
     let mut frame = [0; AP_ASSOCIATION_RESPONSE_LEN];
-    let length = response(ApAssociationAnswer::Refused(
-        ApAssociationRefusal::ComeBack(time),
-    ))
+    let length = ApAssociationResponse {
+        elements: longest,
+        ..response(ApAssociationAnswer::Refused(
+            ApAssociationRefusal::ComeBack(time),
+        ))
+    }
     .write(&mut frame);
     assert_eq!(length.get(), AP_ASSOCIATION_RESPONSE_LEN);
     let read = crate::station::association::parse_association_response(

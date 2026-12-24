@@ -851,6 +851,7 @@ impl Members {
 struct ResponseFacts {
     channel: ApChannel,
     security: LinkProtection,
+    elements: BssSecurityElements,
     protection: ApBssProtection,
 }
 
@@ -878,6 +879,7 @@ impl ResponseFacts {
                 ClientFormat::Ht(ht) => Some(ht),
             },
             security: self.security,
+            elements: self.elements,
             protection: self.protection,
         }
         .write(desk.frame)
@@ -1453,6 +1455,7 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
         let facts = ResponseFacts {
             channel: network.channel,
             security: offered.link_protection(),
+            elements: offered.advertisement(),
             protection: members.protection(network.channel.get().width()),
         };
         let (group_keys, credential) = match serving {
@@ -1471,7 +1474,6 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
                 address,
                 facts,
                 group_keys,
-                elements: offered.advertisement(),
                 now,
                 owes,
             }));
@@ -1561,7 +1563,6 @@ struct ClientStep<'a, const CLIENTS: usize> {
     address: IndividualAddress,
     facts: ResponseFacts,
     group_keys: Option<GroupKeys<'a>>,
-    elements: BssSecurityElements,
     now: Instant,
     owes: Owes<'a>,
 }
@@ -1574,7 +1575,6 @@ fn client_step<const CLIENTS: usize>(step: ClientStep<'_, CLIENTS>) -> ApStep<'_
         address,
         facts,
         group_keys,
-        elements,
         now,
         owes,
     } = step;
@@ -1631,7 +1631,7 @@ fn client_step<const CLIENTS: usize>(step: ClientStep<'_, CLIENTS>) -> ApStep<'_
                 message,
                 sending,
                 group_keys,
-                elements,
+                elements: facts.elements,
                 policy,
                 now,
             }));

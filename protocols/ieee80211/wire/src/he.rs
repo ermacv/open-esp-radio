@@ -1114,13 +1114,19 @@ pub fn parse_he_peer_state(
     let packet_padding = if !phy.ppe_present() {
         HePacketPadding::from_nominal_code(phy.nominal_padding())?
     } else {
-        // The PPE Thresholds field follows the fixed prefix.
-        let [ppe0, ppe1, ..] = *thresholds else {
-            return Err(HeElementError::TooShort);
-        };
-        let ppe = PpeFields::from_bytes([ppe0, ppe1]);
-        let ppet8 = ppe.ppet8();
-        if ppe.ru0() && ppe.ppet16() == 7 && ppet8 == 0 {
+        // The PPE Thresholds field stands behind the HE-MCS maps, the first pair of which
+        // ends the fixed prefix.
+        let widths = MapsBeyond80::from_bytes([phy.channel_width_set().get()]);
+        let mut behind = oer_portable_values_wire::Reader::new(thresholds);
+        for present in [widths.mhz160(), widths.mhz80_80()] {
+            if present {
+                behind
+                    .take(HE_MCS_MAPS_LEN)
+                    .map_err(|_| HeElementError::TooShort)?;
+            }
+        }
+        let ppe = PpeFields::from_bytes(behind.read().map_err(|_| HeElementError::TooShort)?);
+        if ppe.ru0() && ppe.ppet8() == 7 && ppe.ppet16() == 0 {
             HePacketPadding::Us16
         } else {
             HePacketPadding::None
@@ -1342,11 +1348,26 @@ impl HeMcsMap {
         oer_portable_values_bounded::bits::U8::constant::<3>();
 }
 oer_portable_values_wire::bitfield! {
+    /// Which HE-MCS maps an HE Capabilities element has beyond those of 80 MHz: a receive and
+    /// a transmit map for each of these bits of its Supported Channel Width Set.
+    /// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.248.4, Table 9-322c.
+    struct MapsBeyond80[1] (little) {
+        mhz160, with_mhz160: bool = 2..3;
+        mhz80_80, with_mhz80_80: bool = 3..4;
+    }
+}
+
+/// Octets of a receive and a transmit HE-MCS map together.
+/// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.248.4, Figure 9-788d.
+const HE_MCS_MAPS_LEN: usize = 4;
+
+oer_portable_values_wire::bitfield! {
+    /// The first thresholds of a PPE Thresholds field: those of one stream in the smallest RU.
     /// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.248.5 (PPE Thresholds field).
     pub struct PpeFields[2] (little) {
         pub ru0, with_ru0: bool = 3..4;
-        pub ppet8, with_ppet8: u8 = 7..10;
-        pub ppet16, with_ppet16: u8 = 10..13;
+        pub ppet16, with_ppet16: u8 = 7..10;
+        pub ppet8, with_ppet8: u8 = 10..13;
     }
 }
 
