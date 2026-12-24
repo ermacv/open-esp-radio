@@ -136,6 +136,16 @@ enum GroupIndex {
 }
 
 impl GroupKeyId {
+    /// The identifier of a two-bit field, which names each.
+    pub const fn of(field: oer_portable_values_bounded::bits::U8<2>) -> Self {
+        Self(match field.get() {
+            0 => GroupIndex::Zero,
+            1 => GroupIndex::One,
+            2 => GroupIndex::Two,
+            _ => GroupIndex::Three,
+        })
+    }
+
     /// `key_id`, when it fits the GTK KDE's two-bit field.
     pub const fn new(key_id: u8) -> Option<Self> {
         match key_id {

@@ -54,11 +54,8 @@ fn a_new_key_epoch_starts_its_own_frontier_from_its_receive_sequence() {
     assert_eq!(old.highest(), pn(200));
     assert!(old.commit_immediate(pn(150)).is_err());
     let lanes = CcmpRxReplayState::from_receive_sequence([10, 0, 0, 0, 0, 0, 0, 0]).unwrap();
-    assert_eq!(lanes.highest(CcmpReplayLane::NonQos), pn(10));
-    assert_eq!(
-        lanes.highest(CcmpReplayLane::Tid(Tid::constant::<15>())),
-        pn(10)
-    );
+    assert_eq!(lanes.highest(Tid::constant::<0>()), pn(10));
+    assert_eq!(lanes.highest(Tid::constant::<15>()), pn(10));
 }
 
 #[test]
@@ -75,8 +72,8 @@ fn a_dropped_frontier_candidate_does_not_advance_it() {
 fn replay_admission_borrows_one_owner_and_cancel_does_not_advance_it() {
     let initial = CcmpPacketNumber::new(7).unwrap();
     let mut replay = CcmpRxReplayState::new(initial);
-    let tid0 = CcmpReplayLane::Tid(Tid::constant::<0>());
-    let tid7 = CcmpReplayLane::Tid(Tid::constant::<7>());
+    let tid0 = Tid::constant::<0>();
+    let tid7 = Tid::constant::<7>();
     let pn8 = CcmpPacketNumber::new(8).unwrap();
     let pn9 = CcmpPacketNumber::new(9).unwrap();
     let admission = replay.prepare(tid0, pn8).unwrap();
@@ -94,7 +91,7 @@ fn replay_admission_borrows_one_owner_and_cancel_does_not_advance_it() {
     ));
     replay.prepare(tid7, pn8).unwrap().commit();
     assert_eq!(replay.highest(tid7), pn8);
-    assert_eq!(replay.highest(CcmpReplayLane::NonQos), initial);
+    assert_eq!(replay.highest(Tid::constant::<1>()), initial);
     replay.commit_immediate(tid7, pn9).unwrap();
     assert_eq!(replay.highest(tid7), pn9);
     assert_eq!(
@@ -188,10 +185,7 @@ fn parse_and_check(bytes: &[u8]) {
         return;
     };
     for &[lane, low] in rest.as_chunks::<2>().0 {
-        let lane = match Tid::new(lane) {
-            None => CcmpReplayLane::NonQos,
-            Some(tid) => CcmpReplayLane::Tid(tid),
-        };
+        let lane = Tid::new(lane).unwrap_or(Tid::constant::<0>());
         let packet_number = CcmpPacketNumber::from_header_bytes([low, 0, 0, 0, 0, 0, 0, 0]);
         let _ = state.highest(lane);
         match state.prepare(lane, packet_number) {

@@ -12,7 +12,6 @@
 
 use super::*;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_wire::eapol::GtkTx;
 
 /// The negotiated group management cipher of an association that protects
 /// its management frames.
@@ -79,7 +78,6 @@ fn recorded_message3_authenticates_and_retains_its_gtk_wire_id() {
     let keys = parse_gtk_key_data(plain.as_slice(), &RSN_IE, &[], BIP).unwrap();
     assert_eq!(keys.gtk.key_id().get(), 1);
     assert_eq!(keys.gtk.key().as_bytes(), &GTK);
-    assert_eq!(keys.gtk.tx(), GtkTx::ReceiveOnly);
     assert_eq!(
         keys.igtk.unwrap().key_id(),
         oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four
@@ -98,10 +96,9 @@ fn recorded_message3_authenticates_and_retains_its_gtk_wire_id() {
         );
         assert_eq!(
             install.kind(),
-            crate::keys::RsnKeyKind::Group {
-                key_id: oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(raw_id).unwrap(),
-                tx: GtkTx::ReceiveOnly,
-            }
+            crate::keys::RsnKeyKind::Group(
+                oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(raw_id).unwrap()
+            )
         );
         assert_eq!(install.key().as_bytes(), &GTK);
     }

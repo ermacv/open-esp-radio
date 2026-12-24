@@ -92,8 +92,6 @@ use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     BankShare, RX_BLOCK_ACK_WINDOW, RxBlockAckReply, RxBlockAckStorage, RxBlockAckTypes, RxLane,
 };
-#[cfg(test)]
-use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpReplayLane;
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayState;
 use oer_protocols_ieee80211_core_upper_mac::duplicate::RxDuplicateFilter;
 pub use oer_protocols_ieee80211_core_upper_mac::fragmentation::FragmentContext;
@@ -193,6 +191,13 @@ pub trait Told<'id> {
         of: FrameOf<PEERS>,
         frame: &Received<'_, M>,
     );
+
+    /// A frame of `peer`'s to the group, verified under the installed key of `key_id`, was
+    /// taken while a key of another ID is installed too: once it is the newer one, the peer
+    /// sends under the other no more, and who does left the network (IEEE Std 802.11-2024,
+    /// 12.6.19). Told of each such frame, until one key is left. An access point's engine tells
+    /// none.
+    fn group_heard<const PEERS: usize>(&mut self, peer: Peer<PEERS>, key_id: GroupKeyId);
 
     /// What an access point hears of its clients, before the frame that says
     /// it goes its own way. A station's engine tells none.
@@ -2957,6 +2962,17 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
+    /// The access point used the key's packet numbers up to `used`: no frame of a lower one is
+    /// taken from now on. A counter never goes back (IEEE Std 802.11-2024, 6.5.14.1.4).
+    pub fn raise(mut self, used: CcmpPacketNumber) {
+        let key_id = self.key_id;
+        let groups = &mut self.engine.part_mut().groups;
+        let live = groups.iter_mut().filter_map(GroupPlace::live_mut);
+        for key in live.filter(|key| key.key_id == key_id) {
+            key.receive.raise(used);
+        }
+    }
+
     /// Remove the key at once: another key of its ID may be installed. Its group
     /// frames still in the ring, or on the air, are refused as they are read.
     pub fn remove<
@@ -3596,8 +3612,6 @@ where
 fn taken_lanes(receive: &CcmpRxReplayState) -> std::string::String {
     (0..16)
         .filter_map(Tid::new)
-        .map(CcmpReplayLane::Tid)
-        .chain([CcmpReplayLane::NonQos])
         .map(|lane| (lane, receive.highest(lane)))
         .filter(|(_, highest)| *highest != CcmpPacketNumber::ZERO)
         .map(|(lane, highest)| std::format!(" {lane:?}:{}", highest.value()))

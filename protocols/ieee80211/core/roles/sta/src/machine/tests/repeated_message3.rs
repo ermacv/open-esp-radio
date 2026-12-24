@@ -198,10 +198,12 @@ fn a_message3_repeated_before_its_keys_are_installed_is_answered_once() {
         assert_eq!(world.deliver(at(50), &message3, meta()), stale);
         world.run(at(50));
         assert_eq!(response_counters(&world, before), [3]);
-        // Its Message 4 was lost.
-        assert_eq!(world.deliver(at(51), &message3, meta()), Ok(()));
+        // Its Message 4 was lost: the access point counts on.
+        assert_eq!(world.deliver(at(51), &message3, meta()), stale);
+        let counted = retry_message3(&ptk, 4, 0x77);
+        assert_eq!(world.deliver(at(51), &counted, meta()), Ok(()));
         world.run(at(51));
-        assert_eq!(response_counters(&world, before), [3, 3]);
+        assert_eq!(response_counters(&world, before), [3, 4]);
         assert_eq!(world.groups(), [(1, 0x77)]);
     });
 }
@@ -444,28 +446,6 @@ fn authenticated_higher_m3_keeps_ptk_and_answers_with_matching_mac_protection() 
                 assert_eq!(rsn.supplicant.replay_counter().get(), 3);
             });
         }
-    }
-}
-
-#[test]
-fn exact_m3_reply_uses_the_incoming_mac_protection_even_with_an_installed_ptk() {
-    for protected in [false, true] {
-        installed(|mint| {
-            let (mut world, ptk) = wpa2_connected::<2>(mint);
-            let before = world.frames.len();
-            let frame = retry_message3(&ptk, 2, 0x99);
-            if protected {
-                world.receive_verified(at(50), &protected_received(frame, 901));
-            } else {
-                world.receive(at(50), &frame);
-            }
-            assert_eq!(world.frames.len(), before + 1);
-            assert_eq!(world.eapol.last(), Some(&(protected, protected)));
-            assert!(world.seen.iter().all(|event| !matches!(
-                event,
-                Seen::InstallPairwise(_) | Seen::InstallGroup(_) | Seen::RemoveKey
-            )));
-        });
     }
 }
 

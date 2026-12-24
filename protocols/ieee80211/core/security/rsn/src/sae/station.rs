@@ -18,7 +18,7 @@ use super::computation::{
     Asking, Claimed, Commits, ElementPart, KeysPart, OwnCommit, OwnPart, PeerCommit, Progress,
     SaeCredential, SaeFailure,
 };
-use super::{SaeError, SaeKeys};
+use super::{Likeness, SaeError, SaeKeys, likeness};
 
 /// The asker of a station's operations.
 pub struct StationAsker(());
@@ -131,10 +131,13 @@ impl SaeCommitted {
     /// # Errors
     ///
     /// It is the station's own, sent back ([`SaeError::Reflection`]), which
-    /// answers nothing; or a number is out of its range.
+    /// answers nothing. Else the exchange fails: one of its two values is the station's own
+    /// ([`SaeError::HalfReflected`]), or a number is out of its range.
     pub fn offered(&self, peer: SaeCommitValues) -> Result<SaeClaim, SaeError> {
-        if peer == self.own.values {
-            return Err(SaeError::Reflection);
+        match likeness(&peer, &self.own.values) {
+            Likeness::Another => {}
+            Likeness::Same => return Err(SaeError::Reflection),
+            Likeness::Half => return Err(SaeError::HalfReflected),
         }
         // The station offers one group: no other was refused before.
         Claimed::new(peer, &[]).map(SaeClaim)
