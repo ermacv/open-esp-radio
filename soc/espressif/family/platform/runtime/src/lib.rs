@@ -31,8 +31,8 @@
 //! [`Router`](oer_soc_espressif_family_interrupt_table::Router) it gets back and enables
 //! interrupts ([`Adopted::enable_interrupts`]). The chip HAL selects the
 //! chip through the platform port (`oer-soc-espressif-family-contracts-platform`), whose
-//! metadata names it to the build; the build generates the vector tables,
-//! every hart's line entries, each line's default handler and the interrupt
+//! metadata names it to the build; the build generates the vector tables'
+//! constructor, every hart's line entries and the interrupt
 //! table's lines from its facts (`oer-build-chip-facts`): its harts and CLIC
 //! lines. The hart geometry is the port's, and the image names its platform
 //! (the HAL's port type) once, in [`entry!`].
@@ -47,12 +47,6 @@
 pub mod adoption;
 #[doc(hidden)]
 pub mod boot_stage;
-#[cfg(target_arch = "riscv32")]
-#[expect(
-    unsafe_code,
-    reason = "the default trap handlers export linker-visible symbols"
-)]
-mod default_handlers;
 pub mod diagnostics;
 #[cfg(chip_vectors)]
 pub mod fatal;

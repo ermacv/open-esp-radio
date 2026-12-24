@@ -9,6 +9,8 @@ mod image;
 #[cfg(target_arch = "riscv32")]
 mod misses;
 #[cfg(target_arch = "riscv32")]
+mod stray;
+#[cfg(target_arch = "riscv32")]
 #[path = "../../esp32s31-case-c-sender/src/usb.rs"]
 mod usb;
 #[cfg(target_arch = "riscv32")]

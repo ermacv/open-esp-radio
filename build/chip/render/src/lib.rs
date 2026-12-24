@@ -926,7 +926,7 @@ mod tests {
             s31.harts as usize
         );
         assert_eq!(
-            tables.matches("Some(&crate::layout::").count(),
+            tables.matches("Some(entered(rows, ").count(),
             (s31.harts * (s31.lines - 1)) as usize
         );
         assert_eq!(
@@ -939,33 +939,15 @@ mod tests {
             assert!(markers.contains(&format!(
                 "safe static {symbol}: crate::stacks::VectorEntry;"
             )));
-            assert!(tables.contains(&format!("Some(&crate::layout::{symbol}),")));
+            assert!(tables.contains(&format!(
+                "Some(entered(rows, {hart}, {line}, &crate::layout::{symbol})),"
+            )));
         }
         // The same facts give the same text.
         let again = Vectors::of(&tracked("esp32s31")).expect("vectors");
         assert_eq!(
-            (
-                vectors::assembly(&again),
-                vectors::linker_defaults(
-                    &again,
-                    &oer_build_chip_facts::sections::family()
-                        .unwrap()
-                        .link
-                        .symbols
-                ),
-                vectors::rust(&again).ok()
-            ),
-            (
-                vectors::assembly(&s31),
-                vectors::linker_defaults(
-                    &s31,
-                    &oer_build_chip_facts::sections::family()
-                        .unwrap()
-                        .link
-                        .symbols
-                ),
-                vectors::rust(&s31).ok()
-            )
+            (vectors::assembly(&again), vectors::rust(&again).ok()),
+            (vectors::assembly(&s31), vectors::rust(&s31).ok())
         );
     }
 
@@ -988,21 +970,11 @@ mod tests {
                 .all(|line| line.starts_with("    ISR_ENTRY 0,"))
         );
         assert_eq!(entries(&chip).len(), 94);
-        for text in [
-            vectors::vector_markers(&one),
-            vectors::linker_defaults(
-                &one,
-                &oer_build_chip_facts::sections::family()
-                    .unwrap()
-                    .link
-                    .symbols,
-            ),
-        ] {
-            assert!(!text.contains("_h1_"), "{text}");
-            assert!(text.contains("_h0_l47"), "{text}");
-        }
+        let markers = vectors::vector_markers(&one);
+        assert!(!markers.contains("_h1_"), "{markers}");
+        assert!(markers.contains("_h0_l47"), "{markers}");
         let tables = vectors::vector_tables(&one).unwrap();
-        assert!(tables.contains("static MTVT: [VectorTable; 1]"));
+        assert!(tables.contains("type VectorTables = [VectorTable; 1]"));
         assert_eq!(tables.matches("VectorTable([None,").count(), 1);
         let pma = Pma::of(&tracked("esp32s31")).unwrap();
         assert!(!vectors::secondary_assembly(&one, &pma).contains("SECONDARY_ENTRY"));
@@ -1025,7 +997,7 @@ mod tests {
         assert!(
             vectors::vector_tables(&chip)
                 .unwrap()
-                .contains("static MTVT: [VectorTable; 2]")
+                .contains("type VectorTables = [VectorTable; 2]")
         );
         // A hart below the highest the image runs keeps its table's place,
         // with no word: hart 1 of three, with harts 0 and 2 run.
@@ -1035,9 +1007,9 @@ mod tests {
         let tables = vectors::vector_tables(&gap).unwrap();
         let rows: Vec<&str> = tables.split("VectorTable([None,").skip(1).collect();
         assert_eq!(rows.len(), 3);
-        assert!(rows[0].contains("_runtime_isr_h0_l1)"));
+        assert!(rows[0].contains("_runtime_isr_h0_l1))"));
         assert!(!rows[1].contains("Some("), "{}", rows[1]);
-        assert!(rows[2].contains("_runtime_isr_h2_l1)"));
+        assert!(rows[2].contains("_runtime_isr_h2_l1))"));
         assert!(vectors::secondary_rust(&gap).contains("_runtime_start_h2"));
         assert!(!vectors::secondary_rust(&gap).contains("_runtime_start_h1"));
         // A hart outside the chip, or no boot hart, is refused.
@@ -1046,7 +1018,7 @@ mod tests {
     }
 
     #[test]
-    fn every_line_of_synthetic_geometries_has_a_handler_and_coverage_review() {
+    fn every_line_of_synthetic_geometries_has_an_entry_and_a_coverage_review() {
         let mut vectors = Vectors::of(&tracked("esp32s31")).unwrap();
         vectors.lines = 4;
         vectors.slots = 8;
@@ -1054,13 +1026,6 @@ mod tests {
             vectors.harts = harts;
             vectors.boot_hart = harts - 1;
             vectors.used = (1 << harts) - 1;
-            let defaults = vectors::linker_defaults(
-                &vectors,
-                &oer_build_chip_facts::sections::family()
-                    .unwrap()
-                    .link
-                    .symbols,
-            );
             let coverage = stacks::coverage(
                 &vectors,
                 &oer_build_chip_facts::sections::family()
@@ -1075,8 +1040,8 @@ mod tests {
             let assembly = vectors::assembly(&vectors);
             syn::parse_file(&tables).expect("synthetic Rust table");
             assert_eq!(tables.matches("VectorTable([None,").count(), harts as usize);
-            // The table's unsafe attributes are constant in N, including generated instances.
-            assert_eq!(tables.matches("#[unsafe(").count(), 1);
+            // The image places the table: nothing here is unsafe.
+            assert!(!tables.contains("unsafe"));
             assert!(!markers.contains("unsafe"));
             // Secondary entries are instantiated for exactly the secondaries,
             // after the PMA program, and no longer park in the vector assembly.
@@ -1104,10 +1069,6 @@ mod tests {
             }
             for hart in 0..harts {
                 for line in 1..vectors.lines {
-                    assert!(defaults.contains(&format!(
-                        "PROVIDE({} = oer_unhandled_interrupt);",
-                        Vectors::handler(hart, line)
-                    )));
                     assert!(coverage.contains(&format!("{:?}", Vectors::entry(hart, line))));
                 }
                 assert_eq!(

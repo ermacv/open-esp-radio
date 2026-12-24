@@ -49,11 +49,13 @@ fn count(table: &[TableEntry], core: u32, level: u32, class: Class) -> usize {
 /// The entries of the image's build that break where their class may sit: two level
 /// tasks on one level and core, and any entry with a source on its core's
 /// task level. The table's macro refuses each at compile time; the image is
-/// checked again here.
+/// checked again here. The entry of the lines without a row has no source and may share
+/// any level.
 pub(super) fn misplaced(table: &[TableEntry]) -> Vec<String> {
     table
         .iter()
         .filter(|entry| entry.handler.is_some())
+        .filter(|entry| entry.kind != oer_build_image_stack::Kind::Unserved)
         .filter_map(|entry| {
             let (level, core) = (entry.level, entry.core);
             let tasks = count(table, core, level, Class::LevelTask);

@@ -62,6 +62,26 @@ fn an_entry_that_touches_the_interrupted_stack_first_is_refused() {
     assert!(error.to_string().contains("_runtime_isr_h0_l5"), "{error}");
 }
 
+#[test]
+fn a_line_s_entry_may_be_left_out_and_the_exception_s_may_not() {
+    let audit = |families: &[Symbols]| {
+        let bytes = entries(|_| SWAP);
+        let elf = oer_analysis_elf::Executable::read(&bytes).unwrap();
+        audit_stack_swap_entries(&elf, &elf.addresses(), families, crate::every_decoded())
+    };
+    let family = |name: &str, numbers| Symbols {
+        name: name.into(),
+        numbers,
+        hart: None,
+    };
+    audit(&[family("_runtime_isr_h1_l{n}", Some([1, 47]))]).unwrap();
+    let error = audit(&[family("_runtime_isr_unserved", None)]).unwrap_err();
+    assert!(
+        error.to_string().contains("lacks `_runtime_isr_unserved`"),
+        "{error}"
+    );
+}
+
 const SRAM: Region = match Region::new(0x2f00_0000, 0x1000) {
     Ok(region) => region,
     Err(_) => panic!("valid region"),

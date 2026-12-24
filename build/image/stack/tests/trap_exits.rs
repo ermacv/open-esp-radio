@@ -19,7 +19,7 @@ use oer_analysis_riscv_model::{Error, ErrorCode, Result};
 use oer_analysis_riscv_program::facts::ImageFacts;
 use oer_build_chip_facts::Vectors;
 use oer_build_chip_render::{sections, stacks, vectors};
-use oer_build_image_stack::{TrapEntry, exception_copies};
+use oer_build_image_stack::{Kind, TrapEntry, Vector, exception_copies, unserved_entries};
 use oer_portable_values_address_space::{Address, Image, Offset};
 
 /// The image address of a test's word.
@@ -64,8 +64,12 @@ fn s31() -> Vectors {
     chip("esp32s31")
 }
 
-/// A program that assembles `chip`'s generated vectors and `vectors`, with
-/// every line's handler and the exception handler defined.
+/// The one line of each hart that the fixture's interrupt table has no row for.
+const UNSERVED_LINE: u32 = 47;
+
+/// A program that assembles `chip`'s generated vectors and `vectors`, with a row for every
+/// line but [`UNSERVED_LINE`]: the handlers of the rows alone are defined, so that a line
+/// without one does not link unless its entry is left out.
 fn runtime(vectors: &str, chip: &Vectors) -> Vec<u8> {
     runtime_built(vectors, chip, false)
 }
@@ -184,6 +188,15 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
     let frames = oer_build_chip_render::exception_frames(&facts).unwrap();
     let harts = chip.harts;
     let slots = chip.slots;
+    let rows: String = (0..harts)
+        .flat_map(|hart| (1..chip.lines).map(move |line| (hart, line)))
+        .filter(|&(_, line)| line != UNSERVED_LINE)
+        .map(|(hart, line)| {
+            format!(
+                "Declared {{ present: true, binding: Binding {{ hart: {hart}, line: {line} }} }},\n"
+            )
+        })
+        .collect();
     let mtvec_alignment = chip.mtvec_alignment;
     let source = format!(
         r#"
@@ -193,6 +206,7 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
 
 extern crate self as oer_portable_machine_riscv;
 extern crate self as oer_portable_machine_mmio;
+extern crate self as oer_soc_espressif_family_interrupt_table;
 extern crate self as oer_soc_espressif_family_contracts_platform;
 // The platform port's constant, from the chip's facts.
 {frames}
@@ -217,6 +231,11 @@ mod layout {{
 mod vectors {{
     pub const MTVEC_ALIGNMENT_BYTES: usize = {mtvec_alignment};
 }}
+// What the generated constructor reads of an interrupt table's rows.
+pub mod __private {{
+    pub struct Binding {{ pub hart: u8, pub line: u8 }}
+    pub struct Declared {{ pub present: bool, pub binding: Binding }}
+}}
 mod stacks {{
     use crate::{{clic, machine::status, tcontrol, trigger}};
     const HARTS: usize = {harts};
@@ -224,6 +243,15 @@ mod stacks {{
     {record}
     {tables}
     {assembly}
+    use crate::__private::{{Binding, Declared}};
+    // As the runtime's `interrupt_table!` places it.
+    #[unsafe(export_name = "_runtime_mtvt")]
+    #[unsafe(link_section = ".trap.mtvt")]
+    static VECTORS: VectorTables = vector_tables(&[
+        // A row that the build leaves out is no row.
+        Declared {{ present: false, binding: Binding {{ hart: 0, line: {UNSERVED_LINE} }} }},
+        {rows}
+    ]);
 }}
 
 #[unsafe(no_mangle)]
@@ -233,6 +261,9 @@ pub extern "C" fn handler() {{}}
 pub extern "C" fn oer_exception_handler() -> ! {{
     loop {{}}
 }}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oer_unserved_interrupt() {{}}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn keep() {{}}
@@ -261,7 +292,7 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {{
         link.push(format!("--defsym={symbol}={value}"));
     }
     for hart in 0..chip.harts {
-        for line in 1..chip.lines {
+        for line in (1..chip.lines).filter(|&line| line != UNSERVED_LINE) {
             link.push(format!("--defsym={}=handler", Vectors::handler(hart, line)));
         }
     }
@@ -335,6 +366,7 @@ fn every_runtime_entry_returns_through_the_checked_exit() {
         let elf = runtime(VECTORS, &chip);
         let (vectors, exception) = checked(&elf).unwrap();
         let handler = address(&elf, "handler");
+        let unserved = address(&elf, Vectors::UNSERVED);
         let slots = chip.slots as usize;
         assert_eq!(vectors.len(), slots * chip.harts as usize, "{id}");
         for (slot, vector) in vectors.iter().enumerate() {
@@ -342,17 +374,48 @@ fn every_runtime_entry_returns_through_the_checked_exit() {
             match vector {
                 Some(vector) => {
                     assert!((1..chip.lines).contains(&line), "{id} slot {slot}");
-                    assert_eq!(
-                        (vector.frame, vector.handler),
-                        (Offset::new(96), at(handler))
-                    );
+                    let expected = if line == UNSERVED_LINE {
+                        assert_eq!(vector.entry, at(unserved), "one entry for every hart");
+                        at(address(&elf, "oer_unserved_interrupt"))
+                    } else {
+                        at(handler)
+                    };
+                    assert_eq!((vector.frame, vector.handler), (Offset::new(96), expected));
                 }
                 None => assert!(line == 0 || line >= chip.lines, "{id} slot {slot}"),
             }
         }
-        for entry in oer_build_chip_facts::roots::entry_symbols(&chip) {
-            address(&elf, &entry);
+        // The entry of a line without a row is not linked.
+        let linked = oer_analysis_elf::Executable::read(&elf).unwrap();
+        for (hart, line) in chip.entries() {
+            assert_eq!(
+                linked.address(&Vectors::entry(hart, line)).is_some(),
+                line != UNSERVED_LINE,
+                "hart {hart} line {line}"
+            );
         }
+        // Each hart has one entry of such lines, a member of the lowest level.
+        let vectors: Vec<Vector> = vectors
+            .into_iter()
+            .enumerate()
+            .filter_map(|(slot, entry)| {
+                Some(Vector {
+                    hart: u32::try_from(slot / slots).ok()?,
+                    line: u32::try_from(slot % slots).ok()?,
+                    entry: entry?,
+                })
+            })
+            .collect();
+        let entries = unserved_entries(&vectors, at(unserved));
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| (entry.core, entry.line, entry.level, entry.kind))
+                .collect::<Vec<_>>(),
+            (0..chip.harts)
+                .map(|hart| (hart, UNSERVED_LINE, 1, Kind::Unserved))
+                .collect::<Vec<_>>()
+        );
         assert_eq!(exception.frame, Offset::new(96));
         assert_eq!(
             exception_copies(&oer_analysis_elf::Executable::read(&elf).unwrap()).unwrap(),
@@ -377,7 +440,8 @@ fn every_traced_entry_records_ra_and_returns_through_the_checked_exit() {
         (chip.harts * (chip.lines - 1)) as usize,
         "every line but 0 of every hart"
     );
-    for vector in entries {
+    let unserved = at(address(&elf, Vectors::UNSERVED));
+    for vector in entries.iter().filter(|vector| vector.entry != unserved) {
         assert_eq!(
             (vector.frame, vector.handler),
             (Offset::new(96), at(handler))

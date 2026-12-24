@@ -1,13 +1,11 @@
-//! Generates the runtime's vector entries, vector tables, every line's
-//! default handler and the interrupt table's CPU lines from the facts of the
+//! Generates the runtime's vector entries, the constructor of an image's vector
+//! tables and the interrupt table's CPU lines from the facts of the
 //! chip the HAL selects through the platform port, whose build publishes its
 //! id as the port's `chip` metadata (`DEP_OER_SOC_ESPRESSIF_FAMILY_CONTRACTS_PLATFORM_CHIP`)
 //! (`oer_build_chip_render::vectors`):
 //! `vectors.rs`, `vector-tables.rs`, `vector-markers.rs`, `vectors.s`, the
-//! secondary harts' entries and roots (`secondary.s`, `secondary.rs`) and the linker script fragment
-//! `oer-staged-runtime-vectors.x`, which the runtime linker script includes
-//! from this build directory, a library search path of every image that
-//! links the runtime, and sets `chip_vectors`. Without a chip (host tests of
+//! secondary harts' entries and roots (`secondary.s`, `secondary.rs`), and sets
+//! `chip_vectors`. Without a chip (host tests of
 //! this package alone) it generates nothing.
 //!
 //! It also sets `isr_stack_guard` unless the image declines its interrupt
@@ -103,14 +101,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "vectors.s",
             oer_build_chip_render::vectors::assembly(&vectors),
         ),
-        (
-            "oer-staged-runtime-vectors.x",
-            oer_build_chip_render::vectors::linker_defaults(&vectors, &layout.link.symbols),
-        ),
     ] {
         std::fs::write(out.join(name), text)?;
     }
-    println!("cargo:rustc-link-search={}", out.display());
     println!("cargo::rustc-cfg=chip_vectors");
     Ok(())
 }

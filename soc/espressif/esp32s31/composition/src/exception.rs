@@ -184,7 +184,7 @@ fn observe(
         }
     }
     // The trap frame's cause: an interrupt reaches this hook only from a
-    // line the table never vectors.
+    // line that is not vectored, and the start leaves none.
     let mcause = frame.mcause as usize;
     let interrupt = mcause & (1 << 31) != 0;
     let line = interrupt.then(|| {

@@ -2,15 +2,15 @@
 
 //! The second hart, over the probe `esp32s31-hart-1`: tasks on two harts wake each
 //! other, the one's misses are served while the other polls, hart 1's runs end and begin
-//! again, two harts that trap at once leave one record, and a hart that hangs is noticed by the program. See the README.
+//! again, two harts that trap at once leave one record, a line without a handler is closed at its first interrupt, and a hart that hangs is noticed by the program. See the README.
 
 use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
 use oer_hil_host_link::CallError;
 use oer_hil_services_hart_1::{
-    Arbitration, Cross, Crossed, Hang, Looks, MOST_READS, Miss, Missed, Ran, Request, Runs, SILENT,
-    TrapBoth,
+    Arbitration, Cross, Crossed, Hang, Looks, MOST_READS, Miss, Missed, OPENED, Ran, Request, Runs,
+    SILENT, Stray, Strayed, TrapBoth, Which,
 };
 use oer_protocols_hil_protocol::{
     Service as _,
@@ -75,6 +75,10 @@ const CASES: &[Case] = &[
     Case {
         name: "ends-under-a-looking-hart",
         run: ends_under_a_looking_hart,
+    },
+    Case {
+        name: "a-line-without-a-handler",
+        run: a_line_without_a_handler,
     },
     Case {
         name: "both-harts-trap",
@@ -279,6 +283,37 @@ fn ends_under_a_looking_hart(cx: &mut Cx<'_>) -> Result<(), Failure> {
             looked.rounds, looked.slowest_micros
         )))
     }
+}
+
+/// The line that the probe opens, which its table has no row for.
+const STRAY_LINE: u8 = 30;
+
+fn a_line_without_a_handler(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    for hart in [Which::Hart0, Which::Hart1] {
+        // Twice: the hart that went on is entered again.
+        for _ in 0..2 {
+            let strayed = cx.call(Stray { hart }, ANSWER)?;
+            cx.measure(
+                format!("stray-{hart:?}").to_lowercase(),
+                serde_json::json!({
+                    "closed": strayed.closed,
+                    "line": strayed.line,
+                    "others": strayed.others,
+                }),
+            );
+            let expected = Strayed {
+                closed: OPENED,
+                line: STRAY_LINE,
+                others: 0,
+            };
+            if strayed != expected {
+                return Err(Failure::Fail(format!(
+                    "{hart:?}: expected {expected:?}, read {strayed:?}"
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// What one time left: the hart whose whole record the next start was told, and the cause that

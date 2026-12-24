@@ -359,7 +359,9 @@ fn interrupt_handlers(
 }
 
 /// Each named entry's first instruction swaps `sp` with `mscratch`
-/// (`csrrw sp, mscratch, sp`) before anything touches the interrupted stack.
+/// (`csrrw sp, mscratch, sp`) before anything touches the interrupted stack. An entry of a
+/// numbered family is a line's, which an image without a row for the line does not link: what
+/// the line's word names then is the roots' check (`roots::check`).
 fn audit_stack_swap_entries(
     elf: &oer_analysis_elf::Executable<'_>,
     symbols: &BTreeMap<&str, u64>,
@@ -368,10 +370,15 @@ fn audit_stack_swap_entries(
 ) -> Result<()> {
     use oer_analysis_riscv_decode::{Csr, CsrOp, Operand, Reg};
     use oer_portable_machine_riscv::machine::MSCRATCH;
-    for name in entries.iter().flat_map(Symbols::names) {
-        let address = *symbols
-            .get(name.as_str())
-            .ok_or_else(|| format!("the ELF lacks `{name}`"))?;
+    for (name, numbered) in entries.iter().flat_map(|family| {
+        let numbered = family.numbers.is_some();
+        family.names().into_iter().map(move |name| (name, numbered))
+    }) {
+        let address = match symbols.get(name.as_str()) {
+            Some(&address) => address,
+            None if numbered => continue,
+            None => return Err(format!("the ELF lacks `{name}`").into()),
+        };
         let section = elf
             .sections()
             .find(|section| section.executable && section.contains(address))

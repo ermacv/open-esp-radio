@@ -5,17 +5,19 @@
 //! The runtime owns both vector registers: `mtvec` names the exception entry
 //! `_start_trap` (CLIC mode) and `mtvt` the hart's table in
 //! `_runtime_mtvt`, `VECTOR_TABLE_WORDS` per hart, in SRAM; the build
-//! generates the tables and every hart's line entries from the chip facts,
-//! and `vectors.s` holds their common entry and exit. The word of line `n` holds
-//! `_runtime_isr_h<hart>_l<n>`, which swaps `sp` with `mscratch` before its
+//! generates every hart's line entries and the tables' constructor from the chip facts,
+//! the image makes its tables of them by its rows ([`interrupt_table!`](crate::interrupt_table)),
+//! and `vectors.s` holds the entries' common entry and exit. The word of line `n` of a row
+//! holds `_runtime_isr_h<hart>_l<n>`, which swaps `sp` with `mscratch` before its
 //! first memory access, saves the interrupted caller registers and
 //! `mstatus`, `mepc`, `mcause` and the CLIC threshold on the hart-local SRAM
 //! stack, admits nesting, calls the line's handler `__oer_interrupt_h<hart>_l<n>`
-//! directly (the interrupt table's entry, or `oer_unhandled_interrupt` for a
-//! line no entry binds) and leaves through `_runtime_isr_exit`, which
+//! directly and leaves through `_runtime_isr_exit`, which
 //! closes nesting, restores those CSRs from its frame and the original stack
 //! immediately before `mret` (`vectors.s`). Nested traps stay on the
-//! same SRAM stack; only the outermost trap swaps back to PSRAM.
+//! same SRAM stack; only the outermost trap swaps back to PSRAM. The word of every other
+//! line holds `_runtime_isr_unserved`, one for all: it closes the line, marks it in the
+//! platform's record and returns.
 //!
 //! No trap saves the floating-point registers, so every entry turns the FPU
 //! off (`mstatus.FS`) until its `mret`: a floating-point instruction in
@@ -295,8 +297,6 @@ pub fn interrupted_ra() -> Option<u32> {
         .map(|word| word.load(Ordering::Relaxed))
 }
 
-// The static and its assembly export share this module/codegen unit: an ELF
-// assembler cannot export a .set alias of a symbol defined in another unit.
 #[cfg(target_arch = "riscv32")]
 include!(concat!(env!("OUT_DIR"), "/vector-tables.rs"));
 
@@ -322,7 +322,6 @@ core::arch::global_asm!(
     .endm",
     include_str!(concat!(env!("OUT_DIR"), "/vectors.s")),
     include_str!("vectors.s"),
-    mtvt = sym MTVT,
     mtvec_alignment = const crate::vectors::MTVEC_ALIGNMENT_BYTES,
     #[cfg(oer_profile)]
     interrupted_ra = sym INTERRUPTED_RA,

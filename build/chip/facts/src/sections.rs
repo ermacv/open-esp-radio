@@ -299,8 +299,6 @@ pub struct EntryScript {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct LinkSymbols {
-    /// Each interrupt line's default handler, kept by the runtime's script.
-    pub unhandled_interrupt: String,
     /// The stage-two header's used-hart word.
     pub used_harts: String,
     /// The stage-two header's CRC word.

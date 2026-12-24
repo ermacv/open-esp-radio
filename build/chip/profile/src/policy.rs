@@ -1164,7 +1164,7 @@ mod tests {
             | RootKind::Handler { hart, .. }
             | RootKind::SecondaryEntry { hart }
             | RootKind::SecondaryFault { hart } => Some(hart),
-            RootKind::StageEntry | RootKind::ExceptionEntry => None,
+            RootKind::StageEntry | RootKind::ExceptionEntry | RootKind::UnservedEntry => None,
         };
         let of = |profile: &crate::Profile| -> BTreeSet<Option<u32>> {
             roots(&profile.facts, Stage::Runtime)

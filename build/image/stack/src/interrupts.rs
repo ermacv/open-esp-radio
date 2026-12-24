@@ -80,11 +80,13 @@ impl std::fmt::Display for Class {
 }
 
 /// What an entry binds: a source routed to its line, with the class its
-/// handler declares, or a level's task, whose line has no source.
+/// handler declares, or a level's task, whose line has no source; or the lines without a
+/// row, which no table names and one entry serves.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Kind {
     Routed { source: u32, class: Class },
     Task,
+    Unserved,
 }
 
 /// One entry of the tables: an interrupt table's binding or a level task.
@@ -106,6 +108,7 @@ impl TableEntry {
         match self.kind {
             Kind::Routed { class, .. } => class,
             Kind::Task => Class::LevelTask,
+            Kind::Unserved => Class::Hardware,
         }
     }
 }
@@ -117,8 +120,35 @@ impl std::fmt::Display for TableEntry {
         match self.kind {
             Kind::Routed { source, .. } => write!(out, "source {source}"),
             Kind::Task => write!(out, "the level task of line {}", self.line),
+            Kind::Unserved => out.write_str("the lines without a row"),
         }
     }
+}
+
+/// The level of a line without a row: the lowest, which the interrupt controller's owner
+/// writes to every line before the rows (`Router::install`).
+const UNSERVED_LEVEL: u32 = 1;
+
+/// For each hart of `vectors` with a line whose vector is `unserved`, the entry of the lines
+/// without a row, one member of its level: the first such line stands for all, which share
+/// the entry and the level.
+pub fn unserved_entries(vectors: &[crate::Vector], unserved: Address<Image>) -> Vec<TableEntry> {
+    let mut entries: Vec<TableEntry> = Vec::new();
+    for vector in vectors
+        .iter()
+        .filter(|vector| vector.entry.entry == unserved)
+    {
+        if entries.iter().all(|entry| entry.core != vector.hart) {
+            entries.push(TableEntry {
+                kind: Kind::Unserved,
+                line: vector.line,
+                level: UNSERVED_LEVEL,
+                core: vector.hart,
+                handler: Some(vector.entry.handler),
+            });
+        }
+    }
+    entries
 }
 
 /// The entries of the table `symbol` holds in `image`.

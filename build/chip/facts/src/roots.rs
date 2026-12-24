@@ -14,13 +14,15 @@ pub enum RootKind {
     StageEntry,
     /// The exception entry the stage's entry installs in `mtvec`.
     ExceptionEntry,
-    /// The entry of `line` on `hart`: word `hart * slots + line` of the
-    /// vector table.
+    /// The entry of `line` on `hart`, which has a row in the image's interrupt table: word
+    /// `hart * slots + line` of the vector table.
     VectorEntry { hart: u32, line: u32 },
-    /// The handler the entry of `line` on `hart` calls directly; the
-    /// interrupt table's handler of the entry bound to that line, else the
-    /// runtime's stop under that name.
+    /// The handler the entry of `line` on `hart` calls directly: the
+    /// interrupt table's handler of the entry bound to that line.
     Handler { hart: u32, line: u32 },
+    /// The entry of every line without a row, on every hart the image runs: each word of the
+    /// vector table that no [`Self::VectorEntry`] has.
+    UnservedEntry,
     /// The entry a secondary hart's ROM boot word names.
     SecondaryEntry { hart: u32 },
     /// The fault entry a secondary hart's entry installs in `mtvec`.
@@ -32,8 +34,9 @@ pub enum RootKind {
 pub enum Presence {
     /// Every image of its stage links it.
     Required,
-    /// An image links it with the code that installs it: a secondary hart's
-    /// entries, which an image that never starts the hart does not link.
+    /// An image links it with what installs it: a secondary hart's
+    /// entries, which an image that never starts the hart does not link, and the entry of a
+    /// line, which an image without a row for the line does not.
     Linked,
 }
 
@@ -57,21 +60,26 @@ pub enum Stage {
 
 impl Vectors {
     /// The roots of the generated entries: every line's entry and handler
-    /// on every hart, and every secondary hart's entry and fault entry.
+    /// on every hart, the entry of the lines without a row, and every secondary hart's entry
+    /// and fault entry.
     pub fn roots(&self) -> Vec<Root> {
-        let mut roots = Vec::new();
+        let mut roots = Vec::from([Root {
+            symbol: Self::UNSERVED.into(),
+            kind: RootKind::UnservedEntry,
+            presence: Presence::Required,
+        }]);
         for (hart, line) in self.entries() {
             roots.push(Root {
                 symbol: Self::entry(hart, line),
                 kind: RootKind::VectorEntry { hart, line },
-                presence: Presence::Required,
+                presence: Presence::Linked,
             });
         }
         for (hart, line) in self.entries() {
             roots.push(Root {
                 symbol: Self::handler(hart, line),
                 kind: RootKind::Handler { hart, line },
-                presence: Presence::Required,
+                presence: Presence::Linked,
             });
         }
         for hart in self.secondaries() {
@@ -231,12 +239,13 @@ mod tests {
                 [format!("_runtime_secondary_fault_h{hart}")]
             );
         }
+        assert_eq!(named(RootKind::UnservedEntry), [Vectors::UNSERVED]);
         // A secondary hart's entries are linked with the code that starts
-        // it; every other root is linked by every runtime image.
+        // it, a line's with its row; every other root is linked by every runtime image.
         for root in &roots {
-            let linked = matches!(
+            let linked = !matches!(
                 root.kind,
-                RootKind::SecondaryEntry { .. } | RootKind::SecondaryFault { .. }
+                RootKind::StageEntry | RootKind::ExceptionEntry | RootKind::UnservedEntry
             );
             assert_eq!(
                 root.presence,

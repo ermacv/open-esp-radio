@@ -107,7 +107,8 @@ fails it, and so does a stale entry.
 | Execution | The routes, triggers and levels written once: the router writes them in `install` alone, and no operation of a bound entry reaches them (the interrupt table's `router.rs`) | build |
 | | A handler says what it leaves: its type (`fn(&mut Part) -> Leaves`, the interrupt table's compile-fail cases) | build |
 | | That what it says is so, how often it looks again after its clear, and that it writes no enable of its block | review |
-| | One shared entry for the lines without a row | nothing |
+| | One shared entry for the lines without a row: each word of the vector tables is the entry of a row's line or that one (`build/image/checks`, `roots.rs`) | build |
+| | That it closes the line, marks it and returns (`hil/scenarios/hart-1`, `a-line-without-a-handler`) | a stand run |
 | | That no task of the radio awaits an answer of another hart | review |
 | | That what two harts write lies in SRAM, and that no hart polls a word of cached memory | nothing |
 | | The image's interrupt check (`cargo fw build`): each entry's class, strict code without a task poll or a waker call, placement in SRAM or ROM | build |

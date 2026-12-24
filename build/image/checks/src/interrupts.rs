@@ -12,7 +12,7 @@ use std::path::Path;
 
 use oer_build_image_stack::{
     Analysis, Class, Field, HartStack, Stacks, TableEntry, TableLayout, TaskLayout, Vector,
-    interrupt_entry, interrupt_table, level_task_table, trap_entry, vector_table,
+    interrupt_entry, interrupt_table, level_task_table, trap_entry, unserved_entries, vector_table,
 };
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -785,6 +785,12 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
             entry: interrupt_entry(&facts, entry, &mut control)?,
         });
     }
+    // The lines without a row share one entry, a member of the lowest level.
+    let unserved = image
+        .roots
+        .address(oer_build_chip_facts::roots::RootKind::UnservedEntry)
+        .ok_or("the runtime holds no declared entry of the lines without a row")?;
+    table.extend(unserved_entries(&vectors, unserved));
     let exception = trap_entry(
         &facts,
         image

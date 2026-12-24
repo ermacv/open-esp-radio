@@ -97,6 +97,7 @@ use image::ReadOnlyTables;
 pub use image::{Function, stack_sizes};
 pub use interrupts::{
     Class, Field, Kind, TableEntry, TableLayout, TaskLayout, interrupt_table, level_task_table,
+    unserved_entries,
 };
 pub use oer_analysis_riscv_analysis::TrapSemantics;
 use oer_analysis_riscv_analysis::{JumpTableSource, KnownJump, ProvenTables, RecognizedTables};

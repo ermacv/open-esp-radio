@@ -90,10 +90,6 @@ asked = "an end that a probe's host asks for: it is the case itself"
 # soc/espressif/family/platform/bootstrap/src/startup.rs
 "soc/espressif/family/platform/bootstrap/src/startup.rs:crate::startup::run:terminal-entry:run:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["configuration-boot"], leaves = "bootstrap" }
 
-# soc/espressif/family/platform/runtime/src/default_handlers.rs
-"soc/espressif/family/platform/runtime/src/default_handlers.rs:crate::default_handlers::oer_unhandled_interrupt:terminal-entry:oer_unhandled_interrupt:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot"], leaves = "exception-path" }
-"soc/espressif/family/platform/runtime/src/default_handlers.rs:crate::default_handlers::oer_unhandled_interrupt:panic-macro:panic:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "exception-path" }
-
 # soc/espressif/family/platform/runtime/src/fatal.rs
 "soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::fatal_halt:terminal-entry:fatal_halt:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
 "soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::fatal_halt:terminal-reference:reset_unclaimed:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
