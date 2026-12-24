@@ -8,7 +8,7 @@ use std::{vec, vec::Vec};
 
 use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_family_drivers_usb_serial_jtag::{
-    EndpointRegisters, Events, InterruptRegisters,
+    Bus, EndpointRegisters, Events, InterruptRegisters,
 };
 
 use super::{ConsoleRegisters, parts};
@@ -33,12 +33,14 @@ fn the_console_parts_read_what_the_block_shows() {
         .expect("host memory holds the blocks");
     let (endpoint, mut interrupt, _pads) = parts(registers);
     assert!(endpoint.has_room());
+    assert_eq!(endpoint.bus(), Bus::Stands);
     assert!(endpoint.has_data());
     assert_eq!(
         interrupt.take_events(),
         Events {
             in_empty: true,
-            out_received: true
+            out_received: true,
+            bus_reset: true,
         }
     );
 }
@@ -47,7 +49,7 @@ fn the_console_parts_read_what_the_block_shows() {
 fn the_handler_acknowledges_exactly_the_events_it_sampled() {
     let (mut words, mut events, mut pads) = (memory(0), memory(0), memory(0));
     // SOURCE: ESP-IDF 4d80c1b2 `usb_serial_jtag_reg.h`: `SERIAL_IN_EMPTY`
-    // bit 3, `SERIAL_OUT_RECV_PKT` bit 2; every other status bit set too.
+    // bit 3, `SERIAL_OUT_RECV_PKT` bit 2, `USB_BUS_RESET` bit 9; every other status bit set too.
     events[0xc / 4] = !(1 << 2);
     let (mut bus, mut phy) = clocks(0);
     let registers = ConsoleRegisters::host(&mut words, &mut events, &mut pads, &mut bus, &mut phy)
@@ -57,13 +59,14 @@ fn the_handler_acknowledges_exactly_the_events_it_sampled() {
         interrupt.take_events(),
         Events {
             in_empty: true,
-            out_received: false
+            out_received: false,
+            bus_reset: true,
         }
     );
     assert_eq!(
         events[0x14 / 4],
-        1 << 3,
-        "only the sampled event is cleared"
+        1 << 3 | 1 << 9,
+        "only the sampled events are cleared"
     );
 }
 
@@ -75,6 +78,7 @@ fn a_quiet_block_shows_no_room_no_data_and_no_event() {
         .expect("host memory holds the blocks");
     let (endpoint, mut interrupt, _pads) = parts(registers);
     assert!(!endpoint.has_room());
+    assert_eq!(endpoint.bus(), Bus::InReset);
     assert!(!endpoint.has_data());
     assert_eq!(interrupt.take_events(), Events::NONE);
     let _ = (endpoint, interrupt);

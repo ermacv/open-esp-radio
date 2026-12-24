@@ -7,7 +7,7 @@ use std::{
     vec::Vec,
 };
 
-use crate::{EndpointRegisters, Events, InterruptRegisters, PACKET};
+use crate::{Bus, EndpointRegisters, Events, InterruptRegisters, PACKET};
 
 /// The block's state, shared by the task's and the handler's registers.
 #[derive(Default)]
@@ -16,8 +16,12 @@ pub(crate) struct Block {
     pub(crate) fifo: Vec<u8>,
     /// Whether a handed-over packet waits for the host.
     pub(crate) in_flight: bool,
+    /// Whether the FIFO tells no room: from a hand-over until the host reads a packet.
+    full: bool,
     /// Packets the host read, a zero-length one empty.
     pub(crate) packets: Vec<Vec<u8>>,
+    /// Whether the host holds the bus in its reset.
+    pub(crate) in_reset: bool,
     /// Bytes waiting in the OUT FIFO.
     pub(crate) out: VecDeque<u8>,
     /// Pending events.
@@ -46,8 +50,22 @@ impl Block {
             let packet = core::mem::take(&mut self.fifo);
             self.packets.push(packet);
             self.in_flight = false;
+            self.full = false;
             self.events.in_empty = true;
         }
+    }
+
+    /// The host begins a reset of the bus: a packet in flight is gone, and so is what is
+    /// handed over until it ends. Its FIFO has no room until the host reads another, and only
+    /// the reset's beginning is an event.
+    ///
+    /// SOURCE: the register evidence `HW_S31_USB_BUS_RESET_TAKES_THE_PACKET_20261224`.
+    pub(crate) fn host_resets_the_bus(&mut self) {
+        self.in_reset = true;
+        self.in_flight = false;
+        self.fifo.clear();
+        self.out.clear();
+        self.events.bus_reset = true;
     }
 
     /// The host sends `bytes` as one packet.
@@ -62,20 +80,33 @@ pub(crate) struct Task(pub(crate) Shared);
 impl EndpointRegisters for Task {
     fn has_room(&self) -> bool {
         let block = self.0.lock();
-        !block.in_flight && block.fifo.len() < PACKET
+        !block.full && block.fifo.len() < PACKET
     }
 
     fn push(&mut self, byte: u8) {
         let mut block = self.0.lock();
         assert!(
-            !block.in_flight && block.fifo.len() < PACKET,
+            !block.full && block.fifo.len() < PACKET,
             "push without room"
         );
         block.fifo.push(byte);
     }
 
     fn send(&mut self) {
-        self.0.lock().in_flight = true;
+        let mut block = self.0.lock();
+        block.full = true;
+        block.in_flight = !block.in_reset;
+        if block.in_reset {
+            block.fifo.clear();
+        }
+    }
+
+    fn bus(&self) -> Bus {
+        if self.0.lock().in_reset {
+            Bus::InReset
+        } else {
+            Bus::Stands
+        }
     }
 
     fn has_data(&self) -> bool {

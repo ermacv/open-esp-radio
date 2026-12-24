@@ -51,43 +51,61 @@ pub struct Events {
     pub in_empty: bool,
     /// The OUT endpoint received a packet.
     pub out_received: bool,
+    /// The host reset the bus, as it finds the device anew: a packet that it had not read
+    /// is gone, and no other event tells it.
+    pub bus_reset: bool,
 }
 
 /// The signal's fact of [`Events::in_empty`].
 const IN_EMPTY: u32 = 1 << 0;
 /// The signal's fact of [`Events::out_received`].
 const OUT_RECEIVED: u32 = 1 << 1;
+/// The signal's fact of [`Events::bus_reset`].
+const BUS_RESET: u32 = 1 << 2;
 
 impl Events {
     /// No event.
     pub const NONE: Self = Self {
         in_empty: false,
         out_received: false,
+        bus_reset: false,
     };
 
     /// The events as the facts of the endpoint's signal.
     const fn facts(self) -> u32 {
         (if self.in_empty { IN_EMPTY } else { 0 })
             | (if self.out_received { OUT_RECEIVED } else { 0 })
+            | (if self.bus_reset { BUS_RESET } else { 0 })
     }
+}
+
+/// The bus as the block sees it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Bus {
+    /// The host holds it in its reset: what the IN FIFO is given meanwhile is taken too.
+    InReset,
+    Stands,
 }
 
 /// The task's registers of the block: the data FIFO, its configuration and
 /// the interrupt enables.
 pub trait EndpointRegisters {
     /// Whether the IN FIFO has room for a byte. After [`send`](Self::send)
-    /// it has none until the host read the packet.
+    /// it has none until the host read the packet, nor after a bus reset that took the packet,
+    /// until the host read another.
     fn has_room(&self) -> bool;
     /// Appends `byte` to the IN FIFO; called only while it has room.
     fn push(&mut self, byte: u8);
     /// Hands the IN FIFO's bytes to the host as one packet; with none, a
     /// zero-length packet. Never waits.
     fn send(&mut self);
+    /// What the host does with the bus now.
+    fn bus(&self) -> Bus;
     /// Whether the OUT FIFO holds a byte.
     fn has_data(&self) -> bool;
     /// Takes one byte from the OUT FIFO; called only while it holds one.
     fn pop(&mut self) -> u8;
-    /// Enables both console interrupts, keeping every other enable. Alone it lets
+    /// Enables the console's three interrupts, keeping every other enable. Alone it lets
     /// nobody in: the right to the handler's line does.
     fn enable_events(&mut self);
 }

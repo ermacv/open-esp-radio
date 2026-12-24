@@ -36,7 +36,7 @@ use oer_soc_espressif_esp32s31_pac::{
 pub use oer_soc_espressif_family_drivers_usb_serial_jtag::ownership::RetireError;
 use oer_soc_espressif_family_drivers_usb_serial_jtag::ownership::{Console, Ownership};
 use oer_soc_espressif_family_drivers_usb_serial_jtag::{
-    EndpointRegisters, Events, InterruptRegisters,
+    Bus, EndpointRegisters, Events, InterruptRegisters,
 };
 
 use crate::system::boot::{FASTEST_CPU, SLOWEST_CPU};
@@ -265,6 +265,15 @@ impl<P: Placement> EndpointRegisters for Endpoint<P> {
         self.0.trigger_ep1_conf_wr_done();
     }
 
+    fn bus(&self) -> Bus {
+        // The bit is set once the reset is released.
+        if self.0.read_bus_reset_st().usb_bus_reset_st() {
+            Bus::Stands
+        } else {
+            Bus::InReset
+        }
+    }
+
     fn has_data(&self) -> bool {
         self.0.read_ep1_conf().serial_out_ep_data_avail()
     }
@@ -277,7 +286,8 @@ impl<P: Placement> EndpointRegisters for Endpoint<P> {
         self.0.modify_int_ena(|enables| {
             enables
                 .set_serial_in_empty_int_ena()
-                .set_serial_out_recv_pkt_int_ena();
+                .set_serial_out_recv_pkt_int_ena()
+                .set_usb_bus_reset_int_ena();
         });
     }
 }
@@ -295,6 +305,10 @@ impl<P: Placement> EndpointRegisters for UsbEndpoint<P> {
         self.0.send();
     }
 
+    fn bus(&self) -> Bus {
+        self.0.bus()
+    }
+
     fn has_data(&self) -> bool {
         self.0.has_data()
     }
@@ -309,7 +323,7 @@ impl<P: Placement> EndpointRegisters for UsbEndpoint<P> {
 }
 
 impl<P: Placement> InterruptRegisters for UsbInterrupt<P> {
-    /// Sample the console's two events and acknowledge exactly those.
+    /// Sample the console's three events and acknowledge exactly those.
     ///
     /// SOURCE: ESP-IDF 4d80c1b2 `usb_serial_jtag_ll.h`
     /// (`usb_serial_jtag_ll_get_intsts_mask`, `usb_serial_jtag_ll_clr_intsts_mask`).
@@ -318,6 +332,7 @@ impl<P: Placement> InterruptRegisters for UsbInterrupt<P> {
         let events = Events {
             in_empty: status.serial_in_empty_int_st(),
             out_received: status.serial_out_recv_pkt_int_st(),
+            bus_reset: status.usb_bus_reset_int_st(),
         };
         if !status.is_clear() {
             self.0.acknowledge_usb_serial_jtag_interrupt(status);

@@ -38,7 +38,7 @@ Interrupt status words name their clear words in their type
 (`[[interrupt-pairs]]`): the modem power block's, the USB Serial/JTAG console's, the system timer's, and the Bluetooth
 interrupt status and NRT snapshot views that share their W1C clear banks.
 The policy's snapshots name only their status; the console's samples its
-two console events (`SERIAL_OUT_RECV_PKT`, `SERIAL_IN_EMPTY`).
+three console events (`SERIAL_OUT_RECV_PKT`, `SERIAL_IN_EMPTY`, `USB_BUS_RESET`).
 
 The policy holds no domain: a field's complete values are its type's, and
 narrow domains, array indices and split or transformed inputs are the HAL's.

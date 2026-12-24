@@ -4,7 +4,10 @@
 //! A write fills the IN FIFO while it has room, at most one packet, hands it
 //! to the host and waits until the host read it: a new IN-empty event after
 //! the hand-over and room in the FIFO. A write that ends on a full packet
-//! sends a zero-length packet after it, which ends the host's transfer. A
+//! sends a zero-length packet after it, which ends the host's transfer. A bus
+//! reset takes the packet that the host has not read, as it does where the
+//! host finds a device that wrote before it was there: the write hands over
+//! empty packets until the host reads one, and then that packet again. A
 //! read takes what the OUT FIFO holds and otherwise waits for the next
 //! packet. Events the task took but did not need yet stay in the endpoint,
 //! so dropping a pending read or write loses none.
@@ -15,7 +18,7 @@ use core::task::{Context, Poll};
 
 use oer_soc_espressif_family_interrupt_table::signal::{IrqSignal, SignalExecutor};
 
-use crate::{EndpointRegisters, IN_EMPTY, OUT_RECEIVED, PACKET};
+use crate::{BUS_RESET, Bus, EndpointRegisters, IN_EMPTY, OUT_RECEIVED, PACKET};
 
 #[cfg(test)]
 mod tests;
@@ -29,9 +32,17 @@ pub struct Endpoint<E: SignalExecutor, R> {
     facts: u32,
 }
 
+/// What became of a packet that the host was given.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HandedOver {
+    Read,
+    /// A bus reset took it.
+    Lost,
+}
+
 impl<E: SignalExecutor, R: EndpointRegisters> Endpoint<E, R> {
     /// The endpoint over `registers`, which the interrupt that raises
-    /// `signal` wakes: it enables both console interrupts.
+    /// `signal` wakes: it enables the console's interrupts.
     pub fn new(mut registers: R, signal: &'static IrqSignal<E>) -> Self {
         registers.enable_events();
         Self {
@@ -53,13 +64,14 @@ impl<E: SignalExecutor, R: EndpointRegisters> Endpoint<E, R> {
         .await;
     }
 
-    /// Waits for `fact`, then uses it up.
-    async fn wait(&mut self, fact: u32) {
+    /// Waits for one of `facts`, then uses up those that came.
+    async fn wait(&mut self, facts: u32) -> u32 {
         poll_fn(|cx| {
             loop {
-                if self.facts & fact != 0 {
-                    self.facts &= !fact;
-                    return Poll::Ready(());
+                let came = self.facts & facts;
+                if came != 0 {
+                    self.facts &= !came;
+                    return Poll::Ready(came);
                 }
                 match self.signal.poll_take(cx) {
                     Poll::Ready(Ok(facts)) => self.facts |= facts,
@@ -68,20 +80,50 @@ impl<E: SignalExecutor, R: EndpointRegisters> Endpoint<E, R> {
                 }
             }
         })
-        .await;
+        .await
     }
 
-    /// Hands the IN FIFO to the host and waits until the host read it.
-    async fn hand_over(&mut self) {
+    /// Hands the IN FIFO to the host and waits until the host read it or a bus reset took it,
+    /// one since [`Self::bus_stands`].
+    async fn hand_over(&mut self) -> HandedOver {
         // IN-empty is an event: only one after this hand-over completes it.
         self.take_facts().await;
         self.facts &= !IN_EMPTY;
         self.registers.send();
         loop {
-            self.wait(IN_EMPTY).await;
+            let came = self.wait(IN_EMPTY | BUS_RESET).await;
             // Room tells the host read the packet; the event alone may be
             // the one of an earlier packet that came late.
-            if self.registers.has_room() {
+            if came & IN_EMPTY != 0 && self.registers.has_room() {
+                return HandedOver::Read;
+            }
+            if came & BUS_RESET != 0 {
+                return HandedOver::Lost;
+            }
+        }
+    }
+
+    /// Waits until the host holds the bus in no reset, before the FIFO is given anything: from
+    /// here on a reset is an event. Its end is none, so the task asks each round of its
+    /// executor; a host holds it for some tens of milliseconds.
+    async fn bus_stands(&mut self) {
+        self.take_facts().await;
+        self.facts &= !BUS_RESET;
+        poll_fn(|cx| match self.registers.bus() {
+            Bus::InReset => again(cx),
+            Bus::Stands => Poll::Ready(()),
+        })
+        .await;
+    }
+
+    /// Hands over empty packets until the host reads one: it ends a transfer, and tells after
+    /// a bus reset that the host is there and the FIFO has room.
+    ///
+    /// SOURCE: the register evidence `HW_S31_USB_BUS_RESET_TAKES_THE_PACKET_20261224`.
+    async fn hand_over_empty(&mut self) {
+        loop {
+            self.bus_stands().await;
+            if self.hand_over().await == HandedOver::Read {
                 return;
             }
         }
@@ -93,9 +135,11 @@ impl<E: SignalExecutor, R: EndpointRegisters> Endpoint<E, R> {
         if bytes.is_empty() {
             return;
         }
-        let mut rest = bytes;
+        let mut unread = bytes;
         loop {
+            self.bus_stands().await;
             let mut packet = 0;
+            let mut rest = unread;
             while packet < PACKET
                 && self.registers.has_room()
                 && let Some((&byte, tail)) = rest.split_first()
@@ -104,11 +148,16 @@ impl<E: SignalExecutor, R: EndpointRegisters> Endpoint<E, R> {
                 rest = tail;
                 packet += 1;
             }
-            self.hand_over().await;
-            if rest.is_empty() {
+            if self.hand_over().await == HandedOver::Lost {
+                // The same packet goes again.
+                self.hand_over_empty().await;
+                continue;
+            }
+            unread = rest;
+            if unread.is_empty() {
                 if packet == PACKET {
                     // A full packet leaves the host's transfer open.
-                    self.hand_over().await;
+                    self.hand_over_empty().await;
                 }
                 return;
             }
@@ -151,7 +200,12 @@ impl<E: SignalExecutor, R: EndpointRegisters> Endpoint<E, R> {
 /// not `Send`, and what goes to a level's task or to another hart is. What is left is
 /// a combinator with a waker of its own on the endpoint's own executor, whose next
 /// poll by its task registers.
-fn elsewhere(cx: &Context<'_>) -> Poll<()> {
+fn elsewhere<T>(cx: &Context<'_>) -> Poll<T> {
+    again(cx)
+}
+
+/// The task is polled again in its executor's next round.
+fn again<T>(cx: &Context<'_>) -> Poll<T> {
     cx.waker().wake_by_ref();
     Poll::Pending
 }

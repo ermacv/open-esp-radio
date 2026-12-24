@@ -98,6 +98,10 @@ impl EndpointRegisters for Counting<'_> {
 
     fn send(&mut self) {}
 
+    fn bus(&self) -> crate::Bus {
+        crate::Bus::Stands
+    }
+
     fn has_data(&self) -> bool {
         false
     }

@@ -698,7 +698,7 @@ fn the_thin_renderer_renders_the_esp32s31_root_and_policy() {
     for item in [
         "pub fn write_i2c0_ctrl(",
         "pub fn sample_usb_serial_jtag_interrupt(&self)",
-        "pub const EVENTS: u32 = 0x0000000c;",
+        "pub const EVENTS: u32 = 0x0000020c;",
         "pub mod analog_i2c {",
         "pub const BBPLL: Block = Block::new(0x66);",
     ] {
