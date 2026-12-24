@@ -47,8 +47,9 @@ pub trait BootProfile: Sized {
     /// The PLLs' power in the PMU's active state, lent to the chip's CPU
     /// clock and PSRAM drivers.
     type Active;
-    /// The PSRAM's devices: those its driver is lent, and its MMU, which
-    /// the driver retires with its loan.
+    /// The PSRAM's devices, those its driver is lent and its MMU, which the driver
+    /// retires with its loan; and beside them what says this chip's supply level
+    /// ([`psram_supply`](Self::psram_supply)).
     type Psram;
     /// The level the PSRAM is supplied at.
     type PsramSupply;

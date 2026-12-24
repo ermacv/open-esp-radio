@@ -68,9 +68,11 @@ pub struct PsramSupplyLevel {
 }
 
 impl PsramSupplyLevel {
-    /// The voltage the regulator gives at this level: a reference of 0.5 V and a twentieth
-    /// more for each code up to 8, then a tenth for each, times one and a quarter for each
-    /// step of the multiplier.
+    /// The voltage this level names by the vendor's formula, which a regulator without an
+    /// error of its own gives: a reference of 0.5 V and a twentieth more for each code up to
+    /// 8, then a tenth for each, times one, and a quarter more for each step of the
+    /// multiplier. What a chip's regulator gives differs from it: its maker burns the pair
+    /// that gave 1.8 V on it.
     ///
     /// SOURCE: ESP-IDF 4d80c1b2
     /// `components/esp_hal_pmu/esp32s31/include/hal/ldo_ll.h:61-94`

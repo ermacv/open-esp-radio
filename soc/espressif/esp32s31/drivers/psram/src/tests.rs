@@ -642,6 +642,19 @@ fn the_memory_pll_is_powered_after_the_supply_s_settle_and_calibrated_before_the
     );
     let limited = *written(regions::pmu::REGION, supply).last().unwrap();
     assert!(!supplied.is_empty() && supplied.iter().all(|index| *index < limited));
+    // The level stands before the regulator gets its power: the reset's codes name 0.5 V.
+    let levelled = writes_at(&log, regions::pmu::REGION, supply)
+        .into_iter()
+        .filter(|(_, word)| {
+            let mut words = std::vec![0; regions::pmu::REGION.bytes() / 4];
+            words[supply.get() as usize / 4] = *word;
+            let ldo = PmuBootClock::host(&mut words).unwrap().read_ext_ldo_ctrl();
+            (ldo.ext_ldo_dref(), ldo.ext_ldo_mul()) == (crate::SUPPLY.dref, crate::SUPPLY.mul)
+        })
+        .map(|(index, _)| index)
+        .next()
+        .unwrap();
+    assert!(supplied.iter().all(|index| levelled < *index));
     let lifted = *when(regions::pmu::REGION, supply).last().unwrap();
     let bound = WAITS.supply_settle.bound().as_micros();
     let ties = offset!(oer_soc_espressif_esp32s31_pac::pmu::imm_hp_ck_power_1::OFFSET);

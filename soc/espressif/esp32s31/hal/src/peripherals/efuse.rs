@@ -77,7 +77,7 @@ impl SupplyFuseRegisters {
 }
 
 /// The level that gave 1.8 V on this chip as its maker measured it: a reference's code and
-/// a multiplier's.
+/// a multiplier's, as they are burnt. A code that was not burnt is zero.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MeasuredSupply {
     /// The reference's code.
@@ -88,7 +88,8 @@ pub struct MeasuredSupply {
 
 impl<P: Placement> SupplyFuseRegisters<P> {
     /// The measured level, or none: a chip that was not measured reads zero in both codes
-    /// (HW_S31_SUPPLY_FUSES_20261224), and the vendor takes the pair where neither is zero.
+    /// (HW_S31_SUPPLY_FUSES_20261224). A pair with one zero is given as it is; the vendor
+    /// takes a pair where neither is zero, and whether to take it is the reader's.
     ///
     /// SOURCE: ESP-IDF b30ad8ba
     /// `components/esp_hal_pmu/esp32s31/include/hal/ldo_ll.h` (`ldo_ll_voltage_to_dref_mul`),
@@ -96,7 +97,7 @@ impl<P: Placement> SupplyFuseRegisters<P> {
     pub fn measured(&self) -> Option<MeasuredSupply> {
         let word = self.0.read_rd_sys_part1_data4();
         let (reference, multiplier) = (word.spi_ldo_1v_dref(), word.spi_ldo_1v_mul());
-        (reference.get() != 0 && multiplier.get() != 0).then_some(MeasuredSupply {
+        (reference.get() != 0 || multiplier.get() != 0).then_some(MeasuredSupply {
             reference,
             multiplier,
         })

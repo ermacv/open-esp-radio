@@ -33,11 +33,12 @@ pub struct SupplyCodes {
 /// Which level the PSRAM is supplied at.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SupplyTaken {
-    /// The one computed for every chip: this chip was not measured.
+    /// The one computed for every chip: this chip carries no codes.
     Computed,
     /// The one the chip's maker measured.
     Measured(SupplyCodes),
-    /// The computed one: the measured codes give a voltage the PSRAM does not run at.
+    /// The computed one: the codes the chip carries are no measured level, for one of them
+    /// is zero or the voltage they name is none a maker would burn.
     Refused(SupplyCodes),
 }
 

@@ -1,4 +1,4 @@
-//! The eFuse identity over host memory.
+//! The eFuse's identity and the measured supply, over host memory.
 
 use std::{vec, vec::Vec};
 
@@ -30,7 +30,7 @@ fn the_identity_derives_each_interface_address_from_the_factory_mac() {
 }
 
 #[test]
-fn a_supply_is_measured_where_neither_code_is_zero() {
+fn a_supply_is_given_as_it_is_burnt_and_is_none_where_nothing_is() {
     let word = |reference: u32, multiplier: u32| {
         let mut words = memory(instances::efuse::SIZE, 0);
         words[part::OFFSET / 4] = U32::<{ part::SPI_LDO_1V_DREF_WIDTH }>::new(reference)
@@ -43,14 +43,14 @@ fn a_supply_is_measured_where_neither_code_is_zero() {
             .expect("host memory holds the block")
             .measured()
     };
-    assert_eq!(
-        word(7, 4),
-        Some(MeasuredSupply {
-            reference: U32::constant::<7>(),
-            multiplier: U32::constant::<4>(),
-        })
-    );
-    for (reference, multiplier) in [(0, 0), (7, 0), (0, 4)] {
-        assert_eq!(word(reference, multiplier), None);
+    assert_eq!(word(0, 0), None);
+    for (reference, multiplier) in [(7, 4), (7, 0), (0, 4)] {
+        assert_eq!(
+            word(reference, multiplier),
+            Some(MeasuredSupply {
+                reference: U32::new(reference).unwrap(),
+                multiplier: U32::new(multiplier).unwrap(),
+            })
+        );
     }
 }

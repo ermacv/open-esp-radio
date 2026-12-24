@@ -547,7 +547,7 @@ pub struct Bootstrap {
     pub active_power: ActivePower<oer_soc_espressif_esp32s31_ip_pmu_block::Plls>,
     /// The PSRAM's controller, command port, pads and MMU.
     pub psram: PsramParts,
-    /// The measured supply's word of the eFuse.
+    /// The eFuse's word with the PSRAM supply's level as the chip's maker measured it.
     pub supply_fuses: SupplyFuseRegisters,
     /// The L1 caches, which their driver takes.
     pub cache: L1Cache,

@@ -38,7 +38,7 @@ fn the_second_core_s_bus_is_opened_for_a_runtime_that_uses_it_alone() {
 }
 
 #[test]
-fn the_psram_is_supplied_as_the_chip_was_measured_within_its_range_and_as_computed_past_it() {
+fn the_psram_is_supplied_as_the_chip_was_measured_unless_its_codes_are_nonsense() {
     use oer_portable_values_bounded::bits::U32;
     use oer_soc_espressif_esp32s31_knowledge::supply::Microvolts;
     use oer_soc_espressif_family_boot::psram::{SupplyCodes, SupplyTaken};
@@ -55,10 +55,17 @@ fn the_psram_is_supplied_as_the_chip_was_measured_within_its_range_and_as_comput
         reference,
         multiplier,
     };
-    // The codes of two boards, then the pairs nearest to each end of 1.62 to 1.98 V.
-    for (reference, multiplier, millivolts) in
-        [(7, 4, 1_700), (3, 6, 1_625), (12, 1, 1_625), (12, 2, 1_950)]
-    {
+    // The codes of two boards; two pairs outside the PSRAM's own range by the formula,
+    // which a chip with an error of its own needs; then the pairs at 1.50 and 2.10 V.
+    for (reference, multiplier, millivolts) in [
+        (7, 4, 1_700),
+        (6, 4, 1_600),
+        (6, 6, 2_000),
+        (9, 2, 1_500),
+        (11, 1, 1_500),
+        (11, 3, 2_100),
+        (13, 2, 2_100),
+    ] {
         let (level, taken) = measured(u32::from(reference), u32::from(multiplier));
         assert_eq!(taken, SupplyTaken::Measured(codes(reference, multiplier)));
         assert_eq!(
@@ -67,8 +74,9 @@ fn the_psram_is_supplied_as_the_chip_was_measured_within_its_range_and_as_comput
         );
         assert_eq!(level.voltage(), Microvolts::from_millivolts(millivolts));
     }
-    // The next pair past each end, 1.60 and 2.00 V, and the least and the greatest there are.
-    for (reference, multiplier) in [(6, 4), (6, 6), (9, 4), (1, 1), (15, 7)] {
+    // The next pair past each end, 1.4875 and 2.125 V; the least and the greatest of two
+    // codes; and pairs with one code not burnt, the first of which names 1.60 V.
+    for (reference, multiplier) in [(7, 3), (7, 6), (1, 1), (15, 7), (15, 0), (7, 0), (0, 4)] {
         assert_eq!(
             measured(u32::from(reference), u32::from(multiplier)),
             (computed, SupplyTaken::Refused(codes(reference, multiplier)))
