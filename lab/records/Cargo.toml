@@ -10,6 +10,7 @@ description = "The records the stand's programs exchange and store: claims, read
 
 [dependencies]
 oer-lab-model = { path = "../model" }
+oer-protocols-ieee80211-wire = { path = "../../protocols/ieee80211/wire" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 

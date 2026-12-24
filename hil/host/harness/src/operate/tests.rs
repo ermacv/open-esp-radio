@@ -1,0 +1,170 @@
+//! An operation beside a case, over equipment that gives what it was told to.
+
+use std::time::Duration;
+
+use oer_hil_host_link::test_support::Device;
+
+use super::*;
+use crate::{
+    Case, Cx,
+    fakes::{After, FakeEquipment},
+};
+
+const LIMIT: Duration = Duration::from_secs(5);
+
+fn operation() -> Operation {
+    Operation::Detect
+}
+
+fn output(bytes: &[u8]) -> Event {
+    Event::Output(bytes.to_vec())
+}
+
+fn begin(equipment: &FakeEquipment) -> (Operating, Left) {
+    start(equipment, "case", "ear", operation()).unwrap()
+}
+
+fn reason(failure: Failure) -> String {
+    match failure {
+        Failure::Incomplete(reason) => reason,
+        Failure::Fail(reason) => panic!("the device is not at fault: {reason}"),
+    }
+}
+
+#[test]
+fn the_octets_are_in_the_file_while_the_case_goes_on() {
+    let equipment = FakeEquipment::new(vec![(
+        vec![output(b"head"), Event::Ready],
+        After::Stopped(Ok(7)),
+    )]);
+    let (ear, left) = begin(&equipment);
+    ear.ready(LIMIT).unwrap();
+    assert_eq!(equipment.octets("case-ear"), b"head");
+    assert_eq!(equipment.log(), ["start"]);
+    let given = ear.end(LIMIT).unwrap();
+    assert_eq!(
+        given,
+        Operated {
+            file: "case-ear".into(),
+            octets: 4,
+            result: 7.into(),
+        }
+    );
+    assert_eq!(
+        left.settle().unwrap(),
+        serde_json::json!({ "file": "case-ear", "octets": 4, "result": 7 })
+    );
+}
+
+#[test]
+fn an_operation_that_says_nothing_or_ends_first_is_not_ready() {
+    for (after, expected) in [
+        (After::Stopped(Ok(0)), "was not ready within 5s"),
+        (After::Itself(Ok(0)), "ended before it was ready"),
+        (After::Itself(Err("no radio")), "failed: no radio"),
+    ] {
+        let equipment = FakeEquipment::new(vec![(vec![output(b"x")], after)]);
+        let (ear, _left) = begin(&equipment);
+        let why = reason(ear.ready(LIMIT).unwrap_err());
+        assert!(why.contains(expected), "{why}");
+    }
+}
+
+#[test]
+fn octets_that_are_missing_stop_the_operation_and_fail_it() {
+    let events = |lost| vec![Event::Ready, output(b"head"), lost, output(b"tail")];
+    for (equipment, expected) in [
+        (
+            FakeEquipment::new(vec![(events(Event::Lost(9)), After::Stopped(Ok(7)))]),
+            "9 octets were lost",
+        ),
+        (
+            FakeEquipment::new(vec![(events(output(b"more")), After::Stopped(Ok(7)))]).with_room(6),
+            "case-ear was not written: no space",
+        ),
+    ] {
+        let (ear, left) = begin(&equipment);
+        ear.ready(LIMIT).unwrap();
+        // It ends without the case's word.
+        let told = left.settle().unwrap();
+        assert!(told["error"].as_str().unwrap().contains(expected), "{told}");
+        assert_eq!(equipment.log(), ["start", "stop", "end"]);
+        let why = reason(ear.end(LIMIT).unwrap_err());
+        assert!(why.contains(expected), "{why}");
+    }
+}
+
+/// Run `cases` on one device beside `equipment`.
+fn run(equipment: &FakeEquipment, cases: &[&Case]) -> crate::run::Run {
+    let (device, link) = Device::new(50);
+    std::thread::spawn(move || crate::tests::serve(device));
+    let board = crate::fakes::FakeBoard::new(Vec::new());
+    let mut dut = [crate::tests::dut(link, &board)];
+    let mut notes = Vec::new();
+    crate::run::cases(
+        &mut dut,
+        &crate::tests::SCENARIO,
+        cases,
+        equipment,
+        &mut Vec::new(),
+        &mut notes,
+    )
+}
+
+/// A case that forgets its operation, by a failure as well.
+fn leaves(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let ear = cx.operate("ear", operation())?;
+    ear.ready(LIMIT)?;
+    Err(Failure::Fail("the device answered wrong".to_owned()))
+}
+
+const LEAVES: Case = Case {
+    name: "leaves",
+    run: leaves,
+};
+const AGAIN: Case = Case {
+    name: "again",
+    run: leaves,
+};
+
+#[test]
+fn what_a_case_left_running_ends_before_the_next_begins() {
+    let one = || (vec![Event::Ready, output(b"heard")], After::Stopped(Ok(1)));
+    let equipment = FakeEquipment::new(vec![one(), one()]);
+    let run = run(&equipment, &[&LEAVES, &AGAIN]);
+    assert_eq!(
+        equipment.log(),
+        ["start", "stop", "end", "start", "stop", "end"]
+    );
+    // The case's own verdict stands, and its file is named.
+    let failed = crate::Verdict::Fail("the device answered wrong".to_owned());
+    assert!(run.outcomes.iter().all(|outcome| outcome.verdict == failed));
+    let kept = run
+        .measurements
+        .iter()
+        .map(|kept| (kept.case, kept.name.as_str(), kept.value["file"].as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        kept,
+        [
+            ("leaves", "operation/ear", Some("leaves-ear")),
+            ("again", "operation/ear", Some("again-ear")),
+        ]
+    );
+}
+
+#[test]
+fn no_case_begins_beside_an_operation_that_does_not_end() {
+    let equipment = FakeEquipment::new(vec![(vec![Event::Ready], After::Nothing)]);
+    let run = run(&equipment, &[&LEAVES, &AGAIN]);
+    let cases = run
+        .outcomes
+        .iter()
+        .map(|outcome| outcome.case)
+        .collect::<Vec<_>>();
+    assert_eq!(cases, [Some("leaves"), None]);
+    assert!(matches!(
+        &run.outcomes[1].verdict,
+        crate::Verdict::Incomplete(reason) if reason.contains("runs still")
+    ));
+}

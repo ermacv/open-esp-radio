@@ -16,6 +16,8 @@
 //! a strict measurement; two leases that both carry ranges are ordered by
 //! their ranges instead.
 
+use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
+
 use crate::claims::{AIR, Claim, Mode};
 
 const PREFIX: &str = "spectrum:";
@@ -71,6 +73,23 @@ impl Spectrum {
             need,
             emits,
         )
+    }
+
+    /// The 20 or 40 MHz of a 2.4 GHz Wi-Fi channel.
+    pub const fn wifi(channel: Ghz2_4Channel, need: Need, emits: Emits) -> Self {
+        let centre = khz(channel.center_frequency_mhz());
+        let half = khz(channel.bandwidth_mhz()) / 2;
+        Self {
+            low_khz: centre.saturating_sub(half),
+            high_khz: centre.saturating_add(half),
+            need,
+            emits,
+        }
+    }
+
+    /// Whether `inner` lies in this range, whatever either needs or sends.
+    pub fn holds(&self, inner: &Self) -> bool {
+        self.low_khz <= inner.low_khz && inner.high_khz <= self.high_khz
     }
 
     /// The claims of this range: the range and the coarse air claim.
@@ -148,10 +167,7 @@ impl Spectrum {
 
     /// Whether a lease holding this range may run work using `inner`.
     pub(crate) fn covers(&self, inner: &Self) -> bool {
-        self.low_khz <= inner.low_khz
-            && inner.high_khz <= self.high_khz
-            && self.need >= inner.need
-            && self.emits >= inner.emits
+        self.holds(inner) && self.need >= inner.need && self.emits >= inner.emits
     }
 }
 
@@ -188,6 +204,11 @@ impl Emits {
             Self::Noisy => "Noisy",
         }
     }
+}
+
+/// A frequency of a channel in kHz.
+const fn khz(mhz: u16) -> u64 {
+    (mhz as u64).saturating_mul(1_000)
 }
 
 /// `khz` in MHz, exact: the whole megahertz and, where a remainder is
@@ -289,6 +310,22 @@ mod tests {
             assert_eq!(need.name(), format!("{need:?}"));
             assert_eq!(emits.name(), format!("{emits:?}"));
         }
+    }
+
+    #[test]
+    fn a_wifi_channel_holds_its_halves_and_no_other_channel() {
+        use oer_protocols_ieee80211_wire::channel::ChannelWidth;
+        let on = |primary, width| {
+            let channel = Ghz2_4Channel::new(primary, width).unwrap();
+            Spectrum::wifi(channel, Need::Strict, Emits::Normal)
+        };
+        let wide = on(9, ChannelWidth::Mhz40Above);
+        assert_eq!((wide.low_khz, wide.high_khz), (2_442_000, 2_482_000));
+        assert!(wide.holds(&on(13, ChannelWidth::Mhz40Below)), "the same 40");
+        assert!(wide.holds(&on(9, ChannelWidth::Mhz20)));
+        assert!(wide.holds(&on(13, ChannelWidth::Mhz20)));
+        assert!(!wide.holds(&on(8, ChannelWidth::Mhz20)));
+        assert!(!on(13, ChannelWidth::Mhz20).holds(&wide));
     }
 
     #[test]

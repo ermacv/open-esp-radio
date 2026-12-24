@@ -1,6 +1,8 @@
 //! The build a run's images are made with, by role, and the groups of cases
 //! each build is for.
 
+use oer_lab_records::claims::{Claim, spectrum::Spectrum};
+
 use crate::{Case, Scenario};
 
 /// The build a group of cases is for.
@@ -16,11 +18,40 @@ pub enum Build {
     },
 }
 
+/// What a group's cases need of the stand beside the devices.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Need {
+    /// The resource of this name, by which the LAB service leases it, and nobody else beside
+    /// the run.
+    Exclusive(&'static str),
+    /// This range of the air, as the cases use it: what listens beside the run finds its
+    /// channel by it.
+    Air(Spectrum),
+}
+
+impl Need {
+    /// The resource that the stand file has to name; none for a range of the air.
+    pub(crate) const fn resource(self) -> Option<&'static str> {
+        match self {
+            Self::Exclusive(resource) => Some(resource),
+            Self::Air(_) => None,
+        }
+    }
+
+    pub(crate) fn claims(self) -> Vec<Claim> {
+        match self {
+            Self::Exclusive(resource) => vec![Claim::exclusive(resource)],
+            Self::Air(range) => range.claims().into(),
+        }
+    }
+}
+
 /// Cases for one build: a scenario says it once for the group.
 #[derive(Clone, Copy)]
 pub struct Group {
     pub build: Build,
     pub cases: &'static [Case],
+    pub needs: &'static [Need],
 }
 
 impl Group {
@@ -29,6 +60,7 @@ impl Group {
         Self {
             build: Build::Any,
             cases,
+            needs: &[],
         }
     }
 
@@ -41,7 +73,14 @@ impl Group {
         Self {
             build: Build::Role { role, features },
             cases,
+            needs: &[],
         }
+    }
+
+    /// These cases, which need `needs` of the stand: a run that holds one of them leases it,
+    /// and a run of other cases alone does not.
+    pub const fn leasing(self, needs: &'static [Need]) -> Self {
+        Self { needs, ..self }
     }
 }
 
@@ -189,6 +228,23 @@ pub(crate) fn select<'a>(
         .flat_map(|group| group.cases)
         .filter(|case| names.is_empty() || names.iter().any(|name| name == case.name))
         .collect())
+}
+
+/// What the groups of `selected` need of the stand, each once.
+pub(crate) fn needs(groups: &[Group], selected: &[&Case]) -> Vec<Need> {
+    let mut needs = Vec::new();
+    for group in groups {
+        let runs = group
+            .cases
+            .iter()
+            .any(|case| selected.iter().any(|selected| selected.name == case.name));
+        for need in group.needs.iter().filter(|_| runs) {
+            if !needs.contains(need) {
+                needs.push(*need);
+            }
+        }
+    }
+    needs
 }
 
 #[cfg(test)]

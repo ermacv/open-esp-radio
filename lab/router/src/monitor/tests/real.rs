@@ -275,6 +275,10 @@ impl Host for PipeHost {
             .ok_or_else(|| "started twice".to_owned())
     }
 
+    fn time(&mut self) -> Result<Duration> {
+        Ok(Duration::ZERO)
+    }
+
     fn remove(&mut self, name: &str) -> Result<()> {
         self.log.push(format!("remove {name}"));
         self.created = false;

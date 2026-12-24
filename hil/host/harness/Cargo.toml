@@ -23,6 +23,7 @@ oer-lab-model = { path = "../../../lab/model" }
 oer-lab-records = { path = "../../../lab/records" }
 oer-lab-client = { path = "../../../lab/client" }
 oer-os-clock = { path = "../../../os/clock" }
+oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-os-files = { path = "../../../os/files" }
 oer-os-process = { path = "../../../os/process" }
 oer-build-repository-checkout = { path = "../../../build/repository/checkout" }
@@ -31,7 +32,9 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-hil-host-link = { path = "../link", features = ["test-support"] }
+oer-os-clock = { path = "../../../os/clock", features = ["test-support"] }
 postcard-schema = { workspace = true, features = ["derive"] }
 
 [lints]

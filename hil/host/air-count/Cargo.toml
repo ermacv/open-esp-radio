@@ -1,0 +1,21 @@
+[package]
+name = "oer-hil-host-air-count"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The program `air`: the count of a monitor capture's file by hand, by the judge of the HIL scenarios"
+
+[[bin]]
+name = "air"
+path = "src/main.rs"
+
+[dependencies]
+oer-hil-host-air = { path = "../air" }
+oer-protocols-ieee802-wire = { path = "../../../protocols/ieee802/wire" }
+clap = { workspace = true, features = ["derive"] }
+
+[lints]
+workspace = true

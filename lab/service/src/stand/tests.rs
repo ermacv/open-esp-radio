@@ -46,8 +46,8 @@ fn a_stopped_operation_leaves_the_queue_without_its_turn() {
 }
 
 #[test]
-fn only_a_router_operation_needs_the_air() {
-    use oer_lab_records::router::RouterOperation;
+fn only_a_router_operation_that_sends_needs_the_air() {
+    use oer_lab_records::router::{CAPTURE_OCTETS, CaptureWidth, RouterOperation};
     let board = || "02:00:00:00:00:01".to_owned();
     let alone = [Claim::board(&board()), Claim::shared(ROUTER)];
     let router = Operation::Router {
@@ -55,8 +55,15 @@ fn only_a_router_operation_needs_the_air() {
     };
     assert!(air_refusal(&router, &alone).is_some());
     assert!(air_refusal(&router, &[Claim::shared(ROUTER), Claim::shared(AIR)]).is_none());
-    // A board's radio works only on its image's command.
+    // A capture only listens, and a board's radio works only on its image's command.
     for operation in [
+        Operation::Router {
+            request: RouterOperation::MonitorCapture {
+                channel: 13,
+                width: CaptureWidth::Ht20,
+                octets: CAPTURE_OCTETS,
+            },
+        },
         Operation::Flash {
             board: board(),
             bundle: "bundle".to_owned(),

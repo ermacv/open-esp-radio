@@ -17,8 +17,20 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::claims::Claim;
+
 /// The resource name of the lab router.
 pub const ROUTER: &str = "router";
+
+/// The stateful resources that `stand` names: every board, and its router where it has one.
+pub fn resources(stand: &oer_lab_model::Stand) -> Vec<String> {
+    stand
+        .boards
+        .iter()
+        .map(|board| Claim::board(&board.mac).resource)
+        .chain(stand.router.as_ref().map(|_| ROUTER.to_owned()))
+        .collect()
+}
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]

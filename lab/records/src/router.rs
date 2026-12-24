@@ -4,7 +4,7 @@
 //! profile's channel width and the access categories of the AP radio's
 //! airtime limits.
 
-use std::net::Ipv4Addr;
+use std::{net::Ipv4Addr, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
@@ -62,6 +62,17 @@ pub struct CaptureCounts {
     pub dropped: u64,
 }
 
+/// When a capture surely listened, by the clock of the router, which stamps its frames: each
+/// time since the epoch.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaptureListened {
+    /// Read after `tcpdump` said that it listens and before the client heard `Ready`.
+    pub from: Duration,
+    /// Read after the stop was asked: what came before it is whole.
+    pub until: Duration,
+}
+
 /// A capture that ended as asked and left nothing behind.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -73,7 +84,8 @@ pub struct CaptureReport {
     pub centre_mhz: u16,
     /// The octets kept of each frame.
     pub octets: u16,
-    /// How long it went on after its stop was asked: what came before the ask is whole.
+    pub listened: CaptureListened,
+    /// How long it went on after `listened.until`.
     pub went_on_ms: u64,
     pub bytes: u64,
     pub counts: CaptureCounts,
@@ -160,8 +172,8 @@ pub enum RouterOperation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mac: Option<String>,
     },
-    /// Capture `channel`, one the stand file's `[router]` allows, `width`
-    /// wide, the first `octets` of each frame, on a monitor interface the operation creates on the idle AP radio, until
+    /// Capture `channel`, `width` wide, which lies in a range of the air that a
+    /// lease claims (the run's that the router stands beside), the first `octets` of each frame, on a monitor interface the operation creates on the idle AP radio, until
     /// the operation stops, IPv6 off on it and only received packets
     /// captured (`tcpdump -Q in`: what the host's own stack sends through
     /// it is left out; copies mac80211 delivers of transmitted frames may

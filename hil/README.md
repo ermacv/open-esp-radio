@@ -14,6 +14,7 @@ A probe differs from a scenario only in what it is allowed to use. A probe may u
 | `probes/` | Images on the composition itself. A probe whose manifest declares `console = "hil"` serves its services through the same agent; the others still print console lines ending in `OER-RESULT:`. |
 | `services/` | Test-only service vocabularies: requests, responses and, where it is generic, the handler over a product contract. A product contract's vocabulary lives beside the contract. |
 | [`agent`](agent/README.md) | The HIL agent: what a probe or an image on `oer` serves besides its handlers. |
+| [`host/air`](host/air/README.md) | The judge of a monitor capture: what it heard of each transmitter, and what it did not hear. `host/air-count` is its program for a file by hand. |
 | `scenarios/<scenario>/` | One host program per scenario: its cases, its independent reference and its verdict, over `oer-hil-host-harness`. |
 
 | Image | Services |
@@ -45,7 +46,11 @@ other request.
 Equipment a scenario needs besides its boards belongs to the stand
 (`lab`). The harness leases a scenario's boards and, for one whose
 cases turn a radio on, the air (`Scenario::using_air`,
-`Scenario::using_air_exclusively`); it reaches no other equipment.
+`Scenario::using_air_exclusively`). What else a group's cases need, the
+group names (`Group::leasing`): a run that holds one of them leases it, and
+a run of other cases does not. A case reaches it by an operation of the LAB
+service that runs beside its devices (`Cx::operate`), whose octets go to a
+file beside the run's results. The harness itself knows no equipment.
 
 A case records measurements through `Cx::measure`: each is printed. Every
 run that opened its session writes
