@@ -802,7 +802,9 @@ fn a_density_other_than_the_profile_s_maps_nothing() {
     let run = run(&log, &memories, profile(16 * MIB));
     assert_eq!(
         run.answered,
-        Err(PsramStartFailure::DensityMismatch { found: 8 * MIB })
+        Err(PsramStartFailure::DensityMismatch {
+            found: Size::new(8 * MIB as usize).unwrap()
+        })
     );
     assert!(run.owner_returned, "the failure gives the owner back");
     assert!(synced(&log).is_empty());

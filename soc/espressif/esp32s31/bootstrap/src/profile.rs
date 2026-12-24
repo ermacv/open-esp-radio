@@ -422,7 +422,9 @@ pub fn psram_failure(
             BootFailure::Psram(PsramFailure::UnsupportedDensity(code))
         }
         PsramStartFailure::DensityMismatch { found } => {
-            BootFailure::Psram(PsramFailure::DensityMismatch { found })
+            BootFailure::Psram(PsramFailure::DensityMismatch {
+                found: found.to_u32(),
+            })
         }
         PsramStartFailure::Mapping(failure) => failure,
         PsramStartFailure::NotDropped(refused) => lines_refused(refused),

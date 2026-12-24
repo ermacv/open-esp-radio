@@ -32,6 +32,7 @@ use oer_soc_espressif_family_boot::{
 
 use crate::{
     MEMORY_PLL, NotMapped, PSRAM_CLOCK, PsramDevices, PsramProfile, PsramStartFailure, PsramWaits,
+    Size,
 };
 
 /// The divisor from the memory PLL to the PSRAM's clock: the PLL's rate a
@@ -331,6 +332,27 @@ where
     Ok(memory.into_memory())
 }
 
+/// The size of a die of `density`: every density the model names fits the window.
+const fn size_of_die(density: mr2::Density) -> Size {
+    macro_rules! size {
+        ($density:ident) => {
+            const {
+                match Size::new(density_bytes(mr2::Density::$density) as usize) {
+                    Ok(size) => size,
+                    Err(_) => panic!("a die's bytes fit the window"),
+                }
+            }
+        };
+    }
+    match density {
+        mr2::Density::Mib4 => size!(Mib4),
+        mr2::Density::Mib8 => size!(Mib8),
+        mr2::Density::Mib16 => size!(Mib16),
+        mr2::Density::Mib32 => size!(Mib32),
+        mr2::Density::Mib64 => size!(Mib64),
+    }
+}
+
 /// Steps 1 to 6.
 fn initialize<A, B, C, D, E, F, G, N, Q, K>(
     devices: PsramDevices<'_, A, B, C, D, E, F, G, N, Q>,
@@ -437,8 +459,8 @@ where
     let [mr2, _] = read_pair(port, mr2::ADDRESS, SPEED.mode_register_read, wait)?;
     let code = mr2::DENSITY.extract(mr2);
     let found = density(code).ok_or(PsramStartFailure::UnsupportedDensity(code))?;
-    let found = density_bytes(found);
-    if found != profile.size().to_u32() {
+    let found = size_of_die(found);
+    if found != profile.size() {
         return Err(PsramStartFailure::DensityMismatch { found });
     }
 

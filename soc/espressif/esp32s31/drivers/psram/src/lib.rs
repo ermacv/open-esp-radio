@@ -305,8 +305,8 @@ pub enum PsramStartFailure {
     Analog(Fault<WaitFailure>),
     /// MR2 holds a density code the model does not name.
     UnsupportedDensity(u8),
-    /// MR2's density, in bytes, differs from the profile's size.
-    DensityMismatch { found: u32 },
+    /// MR2's density differs from the profile's size.
+    DensityMismatch { found: Size },
     /// The mapping failed.
     Mapping(BootFailure),
     /// The data cache's engine does not take the mapped memory's lines.
