@@ -432,6 +432,7 @@ fn build_enforcement(package: &str, diagnostic: bool) -> Result<Enforced> {
                 Check::Stack,
                 Check::Copies,
                 Check::Futures,
+                Check::Polls,
             ]
             .into(),
         ))
@@ -507,7 +508,8 @@ mod tests {
                     Check::Interrupts,
                     Check::Stack,
                     Check::Copies,
-                    Check::Futures
+                    Check::Futures,
+                    Check::Polls
                 ]
                 .into()
             )

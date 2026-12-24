@@ -1,6 +1,6 @@
 //! Functions, compiler frame records and value-analysis observations of one
 //! static RV32 image.
-use crate::TransferKind;
+use crate::{LoadAddress, TransferKind};
 use oer_analysis_riscv_analysis::{
     FunctionInput, JumpTableSource, KnownJump, PreparedReferences, research_following_tables,
 };
@@ -263,6 +263,8 @@ pub(crate) struct Observation {
     pub site_depths: BTreeMap<Address<Image>, Offset>,
     /// The exact integer registers at each transfer the analysis reached.
     pub site_registers: BTreeMap<Address<Image>, [Option<u32>; 32]>,
+    /// What the analysis knows of the address each load reads, by site.
+    pub loads: BTreeMap<Address<Image>, LoadAddress>,
     pub predecessors: BTreeMap<Address<Image>, Vec<Address<Image>>>,
     /// The function's own control flow: each edge from an instruction to
     /// one inside the function, a call's excepted ([`FunctionFacts::edges`]).
@@ -350,6 +352,7 @@ struct Observer {
     unexpanded: Vec<Address<Image>>,
     site_depths: BTreeMap<Address<Image>, Offset>,
     site_registers: BTreeMap<Address<Image>, [Option<u32>; 32]>,
+    loads: BTreeMap<Address<Image>, LoadAddress>,
     transfers: Vec<(Address<Image>, Address<Image>, TransferKind)>,
     predecessors: BTreeMap<Address<Image>, Vec<Address<Image>>>,
     edges: Vec<(Address<Image>, Address<Image>)>,
@@ -433,6 +436,20 @@ impl FunctionSink for Observer {
                 reason: SemanticGapReason::ExpressionLimit,
                 ..
             } => self.expression_limited = true,
+            FunctionRecord::MemoryAccess {
+                offset,
+                access: MemoryKind::Load | MemoryKind::LoadReserved | MemoryKind::FloatLoad,
+                address,
+                ..
+            } => {
+                let site = widened(*offset);
+                let known = load_address(address);
+                let known = match self.loads.remove(&site) {
+                    Some(earlier) => earlier.or(known),
+                    None => known,
+                };
+                self.loads.insert(site, known);
+            }
             FunctionRecord::CallInputs { offset, registers } => {
                 if let Some(AbstractValue::EntryStack { offset: sp }) = registers.get(SP as usize) {
                     // The record's number, one step inside: the site's depth.
@@ -445,6 +462,34 @@ impl FunctionSink for Observer {
             _ => {}
         }
         Ok(())
+    }
+}
+
+/// What `address` says of the place a load reads.
+fn load_address(address: &AbstractValue) -> LoadAddress {
+    let exact = |address: u32| LoadAddress::Exact([Address::new(address)].into());
+    match address {
+        AbstractValue::Constant { value: address } | AbstractValue::ImageAddress { address } => {
+            exact(*address)
+        }
+        AbstractValue::EntryStack { .. } => LoadAddress::Stack,
+        AbstractValue::Alternatives { values } => values
+            .values()
+            .iter()
+            .map(|value| match value {
+                ValueAlternative::Constant { value: address }
+                | ValueAlternative::ImageAddress { address } => exact(*address),
+                ValueAlternative::EntryStack { .. } => LoadAddress::Stack,
+                ValueAlternative::Section { .. } | ValueAlternative::Symbol { .. } => {
+                    LoadAddress::Unread
+                }
+            })
+            .reduce(LoadAddress::or)
+            .unwrap_or(LoadAddress::Unread),
+        AbstractValue::Unknown
+        | AbstractValue::Expression { .. }
+        | AbstractValue::Section { .. }
+        | AbstractValue::Symbol { .. } => LoadAddress::Unread,
     }
 }
 
@@ -578,6 +623,7 @@ pub(crate) fn observing<R>(
             unexpanded: Vec::new(),
             site_depths: BTreeMap::new(),
             site_registers: BTreeMap::new(),
+            loads: BTreeMap::new(),
             transfers: Vec::new(),
             predecessors: BTreeMap::new(),
             edges: Vec::new(),
@@ -638,6 +684,7 @@ pub(crate) fn observing<R>(
             local_jumps,
             site_depths: observer.site_depths,
             site_registers: observer.site_registers,
+            loads: observer.loads,
             predecessors: observer.predecessors,
             edges: {
                 let mut edges = observer.edges;

@@ -29,6 +29,7 @@
 mod around;
 pub mod boot;
 pub mod build_log;
+mod cached_polls;
 pub mod cargo;
 pub mod compiler;
 pub mod console;
@@ -159,6 +160,7 @@ pub fn build(parent: oer_os_process::Parent, spec: &ImageSpec) -> Result<Built> 
     let panics = panic_budget::declared(parent, &spec.root, &spec.application.package)?;
     let hot = hot::declared(parent, &spec.root, &spec.application.package)?;
     let installed = installed_trap::declared(parent, &spec.root, &spec.application.package)?;
+    let cached_polls = cached_polls::declared(parent, &spec.root, &spec.application.package)?;
     let reviews = stack_reviews::declared(parent, &spec.root, &spec.application.package)?;
     // The bundle's output is this build's alone; the host's file system
     // holds it.
@@ -180,6 +182,7 @@ pub fn build(parent: oer_os_process::Parent, spec: &ImageSpec) -> Result<Built> 
             harts: &harts,
             stacks: &stacks,
             installed: &installed,
+            cached_polls: &cached_polls,
             reviews: &reviews,
             panics: &panics,
             hot,

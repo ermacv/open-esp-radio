@@ -21,6 +21,7 @@ pub(crate) fn cargo(
         harts,
         stacks,
         installed,
+        cached_polls,
         own_reviews,
         panics,
         hot,
@@ -194,6 +195,7 @@ pub(crate) fn cargo(
                     panics: Some(panics),
                     taken: values.taken("runtime", None)?,
                     installed,
+                    cached_polls,
                     clock,
                 },
             )

@@ -1,0 +1,226 @@
+//! Tests of the loops that read one address, over linked functions of a few
+//! instructions.
+
+use super::*;
+use crate::tests::{RET, Symbol, TEXT, analyze, at, call, executable};
+
+const A0: u32 = 10;
+const A1: u32 = 11;
+const A2: u32 = 12;
+const A3: u32 = 13;
+const SP: u32 = 2;
+
+/// `lw rd, offset(rs)`.
+fn load(rd: u32, offset: u32, rs: u32) -> u32 {
+    offset << 20 | rs << 15 | 0b010 << 12 | rd << 7 | 0b000_0011
+}
+
+/// `lr.w rd, (rs)`.
+fn reserve(rd: u32, rs: u32) -> u32 {
+    0b00010 << 27 | rs << 15 | 0b010 << 12 | rd << 7 | 0b010_1111
+}
+
+/// `sc.w rd, from, (rs)`.
+fn conditional(rd: u32, from: u32, rs: u32) -> u32 {
+    0b00011 << 27 | from << 20 | rs << 15 | 0b010 << 12 | rd << 7 | 0b010_1111
+}
+
+/// `addi rd, rs, value`.
+fn add(rd: u32, rs: u32, value: i32) -> u32 {
+    (value.cast_unsigned() & 0xfff) << 20 | rs << 15 | rd << 7 | 0b001_0011
+}
+
+/// `add rd, zero, rs`: the other encoding of `mv`.
+fn copy(rd: u32, rs: u32) -> u32 {
+    rs << 20 | rd << 7 | 0b011_0011
+}
+
+/// `lui rd, page`.
+fn upper(rd: u32, page: u32) -> u32 {
+    page << 12 | rd << 7 | 0b011_0111
+}
+
+const EQUAL: u32 = 0b000;
+const NOT_EQUAL: u32 = 0b001;
+
+/// The branch `kind` of `left` and `right` from the instruction `from` to `to`.
+fn branch(kind: u32, left: u32, right: u32, from: u32, to: u32) -> u32 {
+    let offset = to.wrapping_sub(from).wrapping_mul(4);
+    let bits = |low: u32, count: u32| (offset >> low) & ((1 << count) - 1);
+    bits(12, 1) << 31
+        | bits(5, 6) << 25
+        | right << 20
+        | left << 15
+        | kind << 12
+        | bits(1, 4) << 8
+        | bits(11, 1) << 7
+        | 0b110_0011
+}
+
+/// `csrr rd, mcycle`.
+fn cycles(rd: u32) -> u32 {
+    0xb00 << 20 | 0b010 << 12 | rd << 7 | 0b111_0011
+}
+
+const STORE: u32 = 0x0005_a023; // sw zero, 0(a1)
+const FENCE: u32 = 0x0ff0_000f;
+const PAUSE: u32 = 0x0100_000f;
+const WFI: u32 = 0x1050_0073;
+
+/// The loads of the function of `words` that read one address in a loop: each by its place
+/// among them.
+fn polls_of(words: &[u32]) -> Vec<(u32, LoadAddress, Turns)> {
+    let mut words = words.to_vec();
+    words.push(RET);
+    let end = TEXT + 4 * u32::try_from(words.len()).expect("a short function");
+    let elf = executable(&[
+        Symbol {
+            name: "wait",
+            words,
+            frame: None,
+        },
+        Symbol {
+            name: "called",
+            words: vec![RET],
+            frame: None,
+        },
+    ]);
+    let analysis = analyze(&elf, &[]).expect("the analysis");
+    assert!(analysis.functions.contains_key(&at(end)), "the callee");
+    analysis
+        .functions
+        .get(&at(TEXT))
+        .expect("the function")
+        .polls
+        .iter()
+        .map(|poll| {
+            (
+                (poll.site.get() - TEXT) / 4,
+                poll.address.clone(),
+                poll.turns,
+            )
+        })
+        .collect()
+}
+
+fn exact(address: u32) -> LoadAddress {
+    LoadAddress::Exact([at(address)].into())
+}
+
+#[test]
+fn a_load_and_a_branch_wait_at_the_address_that_the_values_give() {
+    let known = [
+        upper(A1, 0x5_0001),
+        load(A0, 0x10, A1),
+        branch(NOT_EQUAL, A0, 0, 2, 1),
+    ];
+    assert_eq!(polls_of(&known), [(1, exact(0x5000_1010), Turns::Wait)]);
+    // An argument's address is not told, and the function's own word is.
+    let argument = [load(A0, 0, A1), branch(NOT_EQUAL, A0, 0, 1, 0)];
+    assert_eq!(polls_of(&argument), [(0, LoadAddress::Unread, Turns::Wait)]);
+    let own = [load(A0, 0, SP), branch(NOT_EQUAL, A0, 0, 1, 0)];
+    assert_eq!(polls_of(&own), [(0, LoadAddress::Stack, Turns::Wait)]);
+    // The address is made anew at each turn.
+    let anew = [
+        upper(A1, 0x5_0001),
+        load(A0, 0x10, A1),
+        branch(NOT_EQUAL, A0, 0, 2, 0),
+    ];
+    assert_eq!(polls_of(&anew), [(1, exact(0x5000_1010), Turns::Wait)]);
+}
+
+#[test]
+fn a_store_a_fence_a_pause_a_wfi_or_a_call_on_the_way_ends_the_search() {
+    let call = call(TEXT + 4, TEXT + 4 * 4);
+    for between in [STORE, FENCE, PAUSE, WFI, call] {
+        let words = [load(A0, 0, A1), between, branch(NOT_EQUAL, A0, 0, 2, 0)];
+        assert_eq!(polls_of(&words), [], "{between:#010x}");
+    }
+    // One way round without it is enough.
+    let one_way = [
+        load(A0, 0, A1),
+        branch(EQUAL, A0, A2, 1, 0),
+        FENCE,
+        branch(NOT_EQUAL, A0, 0, 3, 0),
+    ];
+    assert_eq!(polls_of(&one_way).len(), 1);
+}
+
+#[test]
+fn a_register_that_moves_by_itself_counts_and_a_clock_does_not() {
+    let counted = [
+        load(A0, 0, A1),
+        add(A2, A2, -1),
+        branch(EQUAL, A0, 0, 2, 4),
+        branch(NOT_EQUAL, A2, 0, 3, 0),
+    ];
+    assert_eq!(polls_of(&counted), [(0, LoadAddress::Unread, Turns::Count)]);
+    let deadline = [
+        load(A0, 0, A1),
+        cycles(A2),
+        branch(EQUAL, A0, 0, 2, 4),
+        branch(NOT_EQUAL, A2, A3, 3, 0),
+    ];
+    assert_eq!(polls_of(&deadline), [(0, LoadAddress::Unread, Turns::Wait)]);
+}
+
+#[test]
+fn a_wait_inside_a_loop_that_counts_or_moves_the_address_is_found() {
+    let counted = [
+        load(A0, 0, A1),
+        branch(NOT_EQUAL, A0, 0, 1, 0),
+        add(A2, A2, -1),
+        branch(NOT_EQUAL, A2, 0, 3, 0),
+    ];
+    assert_eq!(polls_of(&counted), [(0, LoadAddress::Unread, Turns::Wait)]);
+    let moved = [
+        load(A0, 0, A1),
+        branch(NOT_EQUAL, A0, 0, 1, 0),
+        add(A1, A1, 4),
+        branch(NOT_EQUAL, A1, A2, 3, 0),
+    ];
+    assert_eq!(polls_of(&moved), [(0, LoadAddress::Unread, Turns::Wait)]);
+    // A walk alone reads another address at every turn, and so does a list's.
+    let walk = [
+        load(A0, 0, A1),
+        add(A1, A1, 4),
+        branch(NOT_EQUAL, A0, 0, 2, 0),
+    ];
+    assert_eq!(polls_of(&walk), []);
+    let list = [load(A1, 0, A1), branch(NOT_EQUAL, A1, 0, 1, 0)];
+    assert_eq!(polls_of(&list), []);
+}
+
+#[test]
+fn an_atomic_update_goes_round_only_on_a_change_and_a_lock_waits() {
+    for copied in [add(A2, A0, 0), copy(A2, A0)] {
+        let update = [
+            load(A0, 0, A1),
+            copied,
+            add(A3, A0, 1),
+            reserve(A0, A1),
+            branch(NOT_EQUAL, A0, A2, 4, 1),
+            conditional(A0, A3, A1),
+            branch(NOT_EQUAL, A0, 0, 6, 3),
+        ];
+        assert_eq!(polls_of(&update), [(3, LoadAddress::Unread, Turns::Change)]);
+    }
+    let lock = [
+        reserve(A0, A1),
+        branch(NOT_EQUAL, A0, 0, 1, 0),
+        conditional(A0, A3, A1),
+        branch(NOT_EQUAL, A0, 0, 3, 0),
+    ];
+    assert_eq!(polls_of(&lock), [(0, LoadAddress::Unread, Turns::Wait)]);
+    // Until the word changes: it stays while two reads agree.
+    let until = [copy(A2, A0), load(A0, 0, A1), branch(EQUAL, A0, A2, 2, 0)];
+    assert_eq!(polls_of(&until), [(1, LoadAddress::Unread, Turns::Wait)]);
+    // The copy is of the value made over, and says nothing of the word.
+    let other = [
+        copy(A2, A0),
+        load(A0, 0, A1),
+        add(A0, A0, 1),
+        branch(NOT_EQUAL, A0, A2, 3, 0),
+    ];
+    assert_eq!(polls_of(&other), [(1, LoadAddress::Unread, Turns::Wait)]);
+}

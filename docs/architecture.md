@@ -543,7 +543,7 @@ no other subsystem.
 
 Only the image pipeline builds images, for `cargo fw` and for a scenario's harness.
 `cargo fw build` must pass the checks of the interrupt stacks, the task stacks, large
-copies and what a future holds of its own; `cargo fw run` and the harness report every check. What a link refuses (a stack
+copies, what a future holds of its own and the loops that wait on cached memory; `cargo fw run` and the harness report every check. What a link refuses (a stack
 that it can size from nothing, strict code left in cached memory), the harts'
 containment and the bootstrap's placement are gates for all; sizes, frames and panics
 are always reports ([image build](../build/image/build/README.md)). Every command that touches a board

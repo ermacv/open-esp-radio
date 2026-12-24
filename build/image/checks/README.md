@@ -2,7 +2,8 @@
 
 `oer-build-image-checks` owns the image pipeline's frame, interrupt, stack, placement and
 post-link input checks. The chip profile and stack policy supply their
-contracts; `cargo fw build` enforces the checks `interrupts`, `stack`, `copies` and `futures`
+contracts; `cargo fw build` enforces the checks `interrupts`, `stack`, `copies`, `futures`
+and `polls`
 and reports the others: frames, panic inventories, `placement`. What a link refuses
 is a gate for every build: a runtime stack that it can size from nothing, and
 strict code left in cached memory ([linker](../linker/README.md)).
@@ -328,6 +329,30 @@ debug information gives the first twice, its type and its place with it (rustc
 1.97.1). An argument that a local hides is seen, since it is read from `Unresumed`. The
 second of two locals of one name is in no figure, and a future it holds reads as held by
 nobody: the text says of such a wait how many members it did not see.
+
+## Loops that wait on cached memory
+
+**`polls` (`polls.rs`; the loops are the stack analysis's, `polls::polls`).** A hart that
+loads one address behind the data cache again and again may keep the other hart's miss
+waiting for good (`ESP_IDF_ISSUE_19369_DCACHE_ARBITRATION`). The analysis finds each load
+that a loop of its function reaches again past no store, call, fence or `wfi`, at an
+address that stays, and what ends the loop. `pause`, which is
+`core::hint::spin_loop`, is a fence by its encoding. `runtime-polls.txt` lists them.
+
+| The loop | An address behind the cache | Its own stack, or one that is not read | An address in SRAM or of a device |
+| --- | --- | --- | --- |
+| waits: only what it reads, or the clock, ends it | refused | refused | lawful |
+| counts: a register moves by itself | refused | lawful, in the report | lawful |
+| settles: it ends once two reads agree, as an atomic update | lawful | lawful, in the report | lawful |
+
+A probe whose loop is the subject names the function,
+`[package.metadata.open-radio] cached-polls`; no other package may, and a name that no
+such loop answers to is refused.
+
+What the check does not see: a poll through a function that is not inlined, whose call ends
+the search; a loop that stores something at each turn too, of which no run has shown that the
+store lets the other hart in; a loop over an indirect jump the analysis did not follow; the
+ROM's loops.
 
 The S31 accesses flash and PSRAM through separate MSPI controllers: a flash
 operation does not disable the PSRAM cache. Placement follows this hardware

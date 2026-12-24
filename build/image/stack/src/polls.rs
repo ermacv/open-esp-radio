@@ -1,0 +1,463 @@
+//! The loops of a function's own instructions that read one address at every
+//! turn ([`polls`]): a hart that goes round one with no store, call, fence or
+//! `wfi` on the way loads that address again and again.
+//!
+//! A load belongs to one where a cycle of the function's graph leads from it
+//! back to it past no such instruction and past no write of its base
+//! register, or past none such alone where the value analysis knows its
+//! address. Whether the loop [waits](Turns::Wait) or [counts](Turns::Count)
+//! is asked of the registers it carries: one that moves by itself from turn
+//! to turn ends the loop whatever the load reads. What a load or a CSR gives
+//! moves nothing by itself, so a poll up to a deadline waits. An atomic update made of
+//! `lr` and `sc` does neither: it goes round only where the word [changed](Turns::Change)
+//! since the turn before read it, so a word that stands still is read twice.
+//!
+//! Not seen: a poll through a function that is not inlined, since its call
+//! ends the search, and a loop over an indirect jump the value analysis did
+//! not follow, which has no edge.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use oer_analysis_riscv_decode::{
+    AccessKind, Comparison, Extensions, Flow, Input, Instruction, IntegerOp, Memory, Reg, decode,
+};
+use oer_portable_values_address_space::{Address, Image};
+
+/// What the value analysis knows of the address one load reads.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum LoadAddress {
+    /// One of these, exactly.
+    Exact(BTreeSet<Address<Image>>),
+    /// In the function's own frame or above it.
+    Stack,
+    /// Nothing.
+    Unread,
+}
+
+impl LoadAddress {
+    /// What is known of a load that is told of twice.
+    pub(crate) fn or(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Exact(mut one), Self::Exact(other)) => {
+                one.extend(other);
+                Self::Exact(one)
+            }
+            (Self::Stack, Self::Stack) => Self::Stack,
+            _ => Self::Unread,
+        }
+    }
+}
+
+/// What ends a loop.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Turns {
+    /// Nothing of its own: what the load reads, or the clock.
+    Wait,
+    /// A register that moves by itself from turn to turn.
+    Count,
+    /// The first turn that reads what the one before read.
+    Change,
+}
+
+/// A load that reads one address at every turn of a loop.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Poll {
+    pub site: Address<Image>,
+    pub address: LoadAddress,
+    pub turns: Turns,
+}
+
+type Graph = BTreeMap<Address<Image>, BTreeSet<Address<Image>>>;
+
+/// The function's instructions, by address.
+type Code = BTreeMap<Address<Image>, Instruction>;
+
+/// The instructions of `bytes` from `start` on, but those the decoder refuses.
+fn code(bytes: &[u8], start: Address<Image>, set: Extensions) -> Code {
+    let mut code = Code::new();
+    let mut index = 0_usize;
+    while let Some(rest) = bytes.get(index..).filter(|rest| !rest.is_empty()) {
+        let Some(pc) = u32::try_from(index)
+            .ok()
+            .and_then(|index| start.get().checked_add(index))
+        else {
+            break;
+        };
+        let length = match decode(rest, set) {
+            Ok(decoded) => {
+                code.insert(Address::new(pc), decoded.instruction());
+                decoded.length()
+            }
+            Err(undecoded) => match undecoded.length() {
+                Some(length) => length,
+                None => break,
+            },
+        };
+        index = index.saturating_add(length.bytes());
+    }
+    code
+}
+
+/// Whether a hart that passes `instruction` does something else than go round
+/// and load: a store, a call, a trap, a fence (`pause` is one by its encoding)
+/// or a `wfi`.
+fn breaks(instruction: Instruction) -> bool {
+    let stores = match instruction.memory() {
+        Memory::None => false,
+        Memory::Access(access) => !matches!(
+            access.kind,
+            AccessKind::Load { .. } | AccessKind::LoadReserved { .. }
+        ),
+        Memory::Stack(_) => true,
+    };
+    let leaves = match instruction.flow() {
+        Flow::Next | Flow::Branch { .. } => false,
+        Flow::Jump { link, .. } => link.written().is_some(),
+        Flow::Return { .. } | Flow::TrapReturn(_) | Flow::Trap(_) => true,
+    };
+    stores
+        || leaves
+        || instruction.fence().is_some()
+        || matches!(instruction, Instruction::Zifencei | Instruction::Wfi)
+}
+
+/// The base of the integer or floating-point load `instruction` is.
+fn load_base(instruction: Instruction) -> Option<Reg> {
+    match instruction.memory() {
+        Memory::Access(access)
+            if matches!(
+                access.kind,
+                AccessKind::Load { .. } | AccessKind::LoadReserved { .. }
+            ) =>
+        {
+            Some(access.base)
+        }
+        _ => None,
+    }
+}
+
+/// Take out of both graphs, one the other turned round, every node that no loop passes:
+/// one that nothing leads to, or that leads to nothing.
+fn trim(forward: &mut Graph, backward: &mut Graph) {
+    let ends = |one: &Graph, other: &Graph| -> Vec<Address<Image>> {
+        one.keys()
+            .filter(|at| !other.contains_key(at))
+            .copied()
+            .collect()
+    };
+    let take = |from: &mut Graph, others: &mut Graph, at: Address<Image>| {
+        for to in from.remove(&at).unwrap_or_default() {
+            if let Some(rest) = others.get_mut(&to) {
+                rest.remove(&at);
+                if rest.is_empty() {
+                    others.remove(&to);
+                }
+            }
+        }
+    };
+    loop {
+        let first = ends(forward, backward);
+        let last = ends(backward, forward);
+        if first.is_empty() && last.is_empty() {
+            return;
+        }
+        for at in first {
+            take(forward, backward, at);
+        }
+        for at in last {
+            take(backward, forward, at);
+        }
+    }
+}
+
+/// The nodes `from` reaches in `graph` over at least one edge, past nodes that
+/// `open` lets through.
+fn reached(
+    graph: &Graph,
+    from: Address<Image>,
+    open: &impl Fn(Address<Image>) -> bool,
+) -> BTreeSet<Address<Image>> {
+    let mut seen = BTreeSet::new();
+    let mut work = vec![from];
+    while let Some(at) = work.pop() {
+        for &to in graph.get(&at).into_iter().flatten() {
+            if open(to) && seen.insert(to) {
+                work.push(to);
+            }
+        }
+    }
+    seen
+}
+
+/// The nodes on the cycles through `site` past open nodes alone; empty where
+/// there is none.
+fn cycle(
+    forward: &Graph,
+    backward: &Graph,
+    site: Address<Image>,
+    open: &impl Fn(Address<Image>) -> bool,
+) -> BTreeSet<Address<Image>> {
+    let ahead = reached(forward, site, open);
+    if !ahead.contains(&site) {
+        return BTreeSet::new();
+    }
+    let behind = reached(backward, site, open);
+    ahead.intersection(&behind).copied().collect()
+}
+
+fn writes(instruction: Instruction) -> impl Iterator<Item = Reg> {
+    instruction
+        .writes()
+        .integers()
+        .collect::<Vec<_>>()
+        .into_iter()
+}
+
+fn reads(instruction: Instruction) -> impl Iterator<Item = Reg> {
+    instruction
+        .reads()
+        .integers()
+        .collect::<Vec<_>>()
+        .into_iter()
+}
+
+/// The registers whose value at `site` a later turn of `part` still reads, written in
+/// `part`, and which move by themselves there: what a write of theirs is made of leads
+/// back to them past no load and no CSR.
+fn moving(
+    code: &Code,
+    forward: &Graph,
+    part: &BTreeSet<Address<Image>>,
+    site: Address<Image>,
+) -> BTreeSet<Reg> {
+    // The registers read from each node on before they are written, in the part.
+    let mut live: BTreeMap<Address<Image>, BTreeSet<Reg>> = BTreeMap::new();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &at in part.iter().rev() {
+            let Some(&instruction) = code.get(&at) else {
+                continue;
+            };
+            let mut registers: BTreeSet<Reg> = forward
+                .get(&at)
+                .into_iter()
+                .flatten()
+                .filter(|to| part.contains(to))
+                .filter_map(|to| live.get(to))
+                .flatten()
+                .copied()
+                .collect();
+            for register in writes(instruction) {
+                registers.remove(&register);
+            }
+            registers.extend(reads(instruction));
+            if live.get(&at) != Some(&registers) {
+                live.insert(at, registers);
+                changed = true;
+            }
+        }
+    }
+    // What each register's writes are made of.
+    let mut made: BTreeMap<Reg, BTreeSet<Reg>> = BTreeMap::new();
+    for instruction in part.iter().filter_map(|at| code.get(at)).copied() {
+        if instruction.memory() == Memory::None && instruction.csr().is_none() {
+            for register in writes(instruction) {
+                made.entry(register).or_default().extend(reads(instruction));
+            }
+        }
+    }
+    live.remove(&site)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|&register| {
+            let mut seen = BTreeSet::new();
+            let mut work = vec![register];
+            while let Some(at) = work.pop() {
+                for &from in made.get(&at).into_iter().flatten() {
+                    if from == register {
+                        return true;
+                    }
+                    if seen.insert(from) {
+                        work.push(from);
+                    }
+                }
+            }
+            false
+        })
+        .collect()
+}
+
+/// Whether `instruction` writes the value of `from` as it is: `mv` in either of its
+/// encodings.
+fn copies(instruction: Instruction, from: Reg) -> bool {
+    let (from, zero) = (Input::Register(from), Input::Register(Reg::ZERO));
+    instruction.value().single().is_some_and(|computation| {
+        computation.op == IntegerOp::Add
+            && [(from, Input::Immediate(0)), (from, zero), (zero, from)]
+                .contains(&(computation.left, computation.right))
+    })
+}
+
+/// Whether the loop `part` goes round only where its load at `site` read another value than
+/// in the turn before. Its instructions are one ring: the load, then a branch that stays in
+/// the ring while the value differs from a register, then that register's one write in the
+/// ring, a copy of the value.
+fn turns_on_a_change(
+    code: &Code,
+    forward: &Graph,
+    part: &BTreeSet<Address<Image>>,
+    site: Address<Image>,
+) -> bool {
+    let next = |at: Address<Image>| {
+        let mut inside = forward
+            .get(&at)
+            .into_iter()
+            .flatten()
+            .filter(|to| part.contains(to));
+        let first = inside.next().copied();
+        first.filter(|_| inside.next().is_none())
+    };
+    let Some(value) = code.get(&site).and_then(|&load| writes(load).next()) else {
+        return false;
+    };
+    // The register the value is compared with, once a branch did, and whether it took the
+    // value since.
+    let mut earlier = None;
+    let mut copied = false;
+    // Whether `value` still holds what the load read.
+    let mut held = true;
+    let mut at = site;
+    for _ in 0..part.len() {
+        let Some(to) = next(at) else {
+            return false;
+        };
+        at = to;
+        if at == site {
+            return copied;
+        }
+        let Some(&instruction) = code.get(&at) else {
+            return false;
+        };
+        if let Flow::Branch {
+            comparison,
+            left,
+            right,
+            offset,
+        } = instruction.flow()
+            && held
+            && earlier.is_none()
+            && (left == value) != (right == value)
+        {
+            let taken = Some(Address::new(at.get().wrapping_add(offset.as_u32()))) == next(at);
+            if matches!(
+                (comparison, taken),
+                (Comparison::NotEqual, true) | (Comparison::Equal, false)
+            ) {
+                earlier = Some(if left == value { right } else { left });
+            }
+        }
+        for register in writes(instruction) {
+            if Some(register) == earlier {
+                if copied || !held || !copies(instruction, value) {
+                    return false;
+                }
+                copied = true;
+            }
+            held &= register != value;
+        }
+    }
+    false
+}
+
+/// What ends the loops through `site` past the nodes `open` lets through, or nothing where
+/// there is none. The nodes that write a register which moves by itself are taken out until
+/// a loop is left in which none does, or no loop.
+fn turns(
+    code: &Code,
+    forward: &Graph,
+    backward: &Graph,
+    site: Address<Image>,
+    open: &impl Fn(Address<Image>) -> bool,
+) -> Option<Turns> {
+    let mut part = cycle(forward, backward, site, open);
+    if part.is_empty() {
+        return None;
+    }
+    loop {
+        let moving = moving(code, forward, &part, site);
+        if moving.is_empty() {
+            return Some(if turns_on_a_change(code, forward, &part, site) {
+                Turns::Change
+            } else {
+                Turns::Wait
+            });
+        }
+        let still = |at: Address<Image>| {
+            part.contains(&at)
+                && code
+                    .get(&at)
+                    .is_some_and(|&at| !writes(at).any(|register| moving.contains(&register)))
+        };
+        let inner = cycle(forward, backward, site, &still);
+        if inner.is_empty() || inner == part {
+            return Some(Turns::Count);
+        }
+        part = inner;
+    }
+}
+
+/// The loads of the function at `start` of `bytes`, whose graph is `edges`, that read one
+/// address at every turn of a loop past no store, call, fence or `wfi`; `addresses` is what
+/// the value analysis knows of each load.
+pub(crate) fn polls(
+    bytes: &[u8],
+    start: Address<Image>,
+    set: Extensions,
+    edges: &[(Address<Image>, Address<Image>)],
+    addresses: &BTreeMap<Address<Image>, LoadAddress>,
+) -> Vec<Poll> {
+    // No edge leads back: no loop.
+    if !edges.iter().any(|(from, to)| to <= from) {
+        return Vec::new();
+    }
+    let code = code(bytes, start, set);
+    let plain = |at: Address<Image>| code.get(&at).is_some_and(|&at| !breaks(at));
+    let mut forward = Graph::new();
+    let mut backward = Graph::new();
+    for &(from, to) in edges {
+        if plain(from) && plain(to) {
+            forward.entry(from).or_default().insert(to);
+            backward.entry(to).or_default().insert(from);
+        }
+    }
+    trim(&mut forward, &mut backward);
+    let mut polls = Vec::new();
+    for &site in forward.keys() {
+        let Some(base) = code.get(&site).and_then(|&at| load_base(at)) else {
+            continue;
+        };
+        let address = match addresses.get(&site) {
+            Some(known) => known.clone(),
+            None if base == Reg::SP => LoadAddress::Stack,
+            None => LoadAddress::Unread,
+        };
+        let one = matches!(&address, LoadAddress::Exact(at) if at.len() == 1);
+        let stays = |at: Address<Image>| {
+            one || code
+                .get(&at)
+                .is_some_and(|&at| !writes(at).any(|register| register == base))
+        };
+        if let Some(turns) = turns(&code, &forward, &backward, site, &stays) {
+            polls.push(Poll {
+                site,
+                address,
+                turns,
+            });
+        }
+    }
+    polls
+}
+
+#[cfg(test)]
+mod tests;

@@ -68,6 +68,7 @@ mod image;
 mod interrupts;
 pub mod jump_tables;
 mod loops;
+mod polls;
 pub mod profile;
 mod recursion;
 mod relocations;
@@ -101,6 +102,7 @@ pub use interrupts::{
 };
 pub use oer_analysis_riscv_analysis::TrapSemantics;
 use oer_analysis_riscv_analysis::{JumpTableSource, KnownJump, ProvenTables, RecognizedTables};
+pub use polls::{LoadAddress, Poll, Turns};
 pub use relocations::taken_addresses;
 pub use resolutions::{Fact, Place, Refused, Resolution, Resolutions, task_poll_sites};
 pub use sweep::{LevelDrop, Load, TableBase, TargetSource, Transfer, TransferKind};
@@ -215,6 +217,8 @@ pub struct FunctionFacts {
     /// included, a call into the function itself excluded. An indirect jump
     /// the analysis did not follow has no edge ([`loop_head`]).
     pub edges: Vec<(Address<Image>, Address<Image>)>,
+    /// The loads that read one address at every turn of a loop ([`polls`]).
+    pub polls: Vec<Poll>,
 }
 
 impl FunctionFacts {
@@ -1030,6 +1034,13 @@ fn function_facts(
                 .filter(|transfer| transfer.kind == TransferKind::Tail)
                 .count(),
     });
+    let polls = polls::polls(
+        image::function_bytes(elf.file(), &function)?,
+        function.address,
+        set::of_image(elf)?,
+        &observation.edges,
+        &observation.loads,
+    );
     Ok(FunctionFacts {
         function,
         frame,
@@ -1053,6 +1064,7 @@ fn function_facts(
         alternate_links: swept.alternate_links,
         alternate_return,
         keeps_sp: observation.keeps_sp,
+        polls,
         edges: observation.edges,
     })
 }

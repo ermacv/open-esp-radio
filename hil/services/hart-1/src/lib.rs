@@ -87,6 +87,17 @@ pub struct Missed {
     /// Where hart 1's word lies, and where hart 0's memory begins.
     pub polled: u32,
     pub walked: u32,
+    /// The memory of both.
+    pub lies: Lies,
+}
+
+/// Where the word that hart 1 polls and the memory that hart 0 reads lie.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Lies {
+    /// Behind the data cache, both.
+    Psram,
+    /// One of them not: the run asks nothing of the cache.
+    Elsewhere,
 }
 
 /// Hart 1's run is ended and begun again `rounds` times. In each it answers questions, asks

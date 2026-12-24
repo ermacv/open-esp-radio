@@ -392,6 +392,7 @@ impl Askings {
         misses::end_polling();
         let (polled_cycles, poll) = within(polling, timer, deadline).await?;
         let (polled, walked) = misses::places();
+        let lies = misses::lies();
         Ok((
             Missed {
                 reads: walk.reads,
@@ -401,6 +402,7 @@ impl Askings {
                 polled_cycles: polled_cycles.count(),
                 polled,
                 walked,
+                lies,
             },
             Self { down, job, poll },
         ))
