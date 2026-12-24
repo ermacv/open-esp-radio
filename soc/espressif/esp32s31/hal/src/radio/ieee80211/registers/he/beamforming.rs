@@ -102,7 +102,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     pub fn set_he_beamforming_report_profile(&mut self, profile: MacHeBeamformingReportProfile) {
         let rate = profile.normalized_rate;
         let mode = profile.signal_mode;
-        let report = &mut self.mac.wifi_mac_he_init_prefix;
+        let report = &mut self.mac.he_init_prefix;
         report.modify_bf_report_rate(|w| {
             w.set_qam16_rate(rate)
                 .set_qam16_signal_mode(mode)
@@ -132,7 +132,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// instruction-exact.
     pub fn set_he_ersu_ack_rate_profile(&mut self, profile: crate::types::MacHeErsuAckRate) {
         let encoded = u8::from(profile);
-        let ack = &mut self.mac.wifi_mac_he_init_suffix;
+        let ack = &mut self.mac.he_init_suffix;
         ack.modify_ersu_ack_rate(|w| {
             w.set_rate_0(encoded);
         });

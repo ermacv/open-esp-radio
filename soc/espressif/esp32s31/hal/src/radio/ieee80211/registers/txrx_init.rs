@@ -42,7 +42,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// offsets `0x08..0xd0`. Callback effects and the direct suffix remain
     /// outside this deliberately bounded operation.
     pub fn initialize_mac_txrx_prefix(&mut self) {
-        let init = &mut self.mac.wifi_mac_txrx_prefix;
+        let init = &mut self.mac.txrx_prefix;
 
         init.modify_txrx_prefix_feature_edges(|w| {
             w.set_bit_31_opaque()
@@ -117,7 +117,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     pub fn initialize_mac_txrx_callbacks(&mut self, delay_slot: MacDelaySlot) {
         let delay_slot = delay_slot.0;
 
-        let callbacks = &mut self.mac.wifi_mac_txrx_callbacks;
+        let callbacks = &mut self.mac.txrx_callbacks;
         callbacks.modify_delay_primary(|w| {
             w.set_rx_cck_delay(U32::constant::<0x3b9>());
         });
@@ -193,11 +193,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     ///
     /// SOURCE: complete pinned `libpp.a[hal_mac_ctl.o]::hal_he_set_bbrxhung_time`.
     pub(crate) fn set_mac_bb_rx_hang_time(&mut self) {
-        self.mac
-            .wifi_mac_txrx_callbacks
-            .modify_bb_rx_hang_control(|w| {
-                w.set_hang_time(U32::constant::<0x00f>());
-            });
+        self.mac.txrx_callbacks.modify_bb_rx_hang_control(|w| {
+            w.set_hang_time(U32::constant::<0x00f>());
+        });
     }
 
     /// Apply all nine direct RMW edges after the three HE callbacks.
@@ -208,14 +206,14 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// reset's (`RadioDomain::reset_wifi_mac_block`): the Bluetooth baseband
     /// writes that word too, and one context writes it.
     pub fn initialize_mac_txrx_suffix(&mut self, rx_dma: &mut WifiRxDmaRegisters<M>) {
-        let callbacks = &mut self.mac.wifi_mac_txrx_callbacks;
+        let callbacks = &mut self.mac.txrx_callbacks;
         callbacks.modify_bb_rx_hang_control(|w| {
             w.set_bit_31_opaque();
         });
         callbacks.modify_bb_rx_hang_control(|w| {
             w.set_bit_30_opaque();
         });
-        let init = &mut self.mac.wifi_mac_txrx_suffix;
+        let init = &mut self.mac.txrx_suffix;
         init.modify_default_image_a(|w| {
             w.set_bits_0_11_opaque(U32::constant::<0x0f0>());
         });

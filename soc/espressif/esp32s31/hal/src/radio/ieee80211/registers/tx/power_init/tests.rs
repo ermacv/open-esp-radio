@@ -205,7 +205,7 @@ fn cold_power_publication_fills_every_table_from_the_rate_powers() {
     memory.owners().registers.initialize_mac_tx_power(&table);
 
     let owners = memory.owners();
-    let init = &owners.registers.mac.wifi_mac_tx_power_init;
+    let init = &owners.registers.mac.tx_power_init;
     let tb0 = init.read_tb_power(element::<3>(0));
     assert_eq!(
         [tb0.power_0(), tb0.power_1(), tb0.power_2(), tb0.power_3()].map(|v| v.get()),
@@ -267,7 +267,7 @@ fn partial_ru_max_tx_power<M: MacPlacement>(
     registers: &WifiRadioRegisters<M>,
     selector: MacPartialRuPowerSelector,
 ) -> MacTxPowerIndex {
-    let init = &registers.mac.wifi_mac_tx_power_init;
+    let init = &registers.mac.tx_power_init;
     let value = match partial_ru_power_slot(selector) {
         PartialRuPowerSlot::Packed { word, lane } => {
             let register = init.read_tb_ru_power(word);

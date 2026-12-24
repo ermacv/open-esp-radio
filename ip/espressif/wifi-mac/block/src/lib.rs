@@ -21,3 +21,7 @@
 pub mod registers {
     include!(concat!(env!("OUT_DIR"), "/registers.rs"));
 }
+
+mod mac;
+
+pub use mac::Mac;

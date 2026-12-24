@@ -124,7 +124,7 @@ fn vendor_entry_zero_lives_in_the_last_bank_and_updates_bit_zero() {
         owners
             .registers
             .mac
-            .wifi_mac_block_ack
+            .block_ack
             .read_rx_block_ack_agreement_update()
             .ordinary_entry_update(),
         1
@@ -153,7 +153,7 @@ fn vendor_entry_seven_lives_in_the_first_bank_and_updates_bit_seven() {
         owners
             .registers
             .mac
-            .wifi_mac_block_ack
+            .block_ack
             .read_rx_block_ack_agreement_update()
             .ordinary_entry_update(),
         0x80
@@ -306,7 +306,7 @@ fn an_extra_softap_delete_clears_validity_and_the_staged_bitmap() {
         ]
     );
     let owners = words.owners();
-    let block = &owners.registers.mac.wifi_mac_block_ack;
+    let block = &owners.registers.mac.block_ack;
     let control = block.read_extra_softap_rx_block_ack_control();
     assert!(!control.valid());
     assert_eq!(control.index().get(), 1);
@@ -407,7 +407,7 @@ fn extra_softap_rx_block_ack_entry_snapshot<M: MacPlacement>(
     registers: &mut WifiRadioRegisters<M>,
     hardware_index: MacExtraSoftApRxBlockAckEntryIndex,
 ) -> ExtraSoftApRxBlockAckEntrySnapshot {
-    let block = &mut registers.mac.wifi_mac_block_ack;
+    let block = &mut registers.mac.block_ack;
     select_extra_softap_entry(block, extra_softap_index(hardware_index));
     set_extra_softap_latch(block, oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Latched);
 

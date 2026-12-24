@@ -35,14 +35,10 @@ fn the_table_takes_every_vendor_word_then_its_enable_edges() {
 
     let owners = memory.owners();
     let mac = &owners.registers.mac;
-    let control = mac.wifi_mac_last_rx_buffer.read_last_rx_buffer_control();
+    let control = mac.last_rx_buffer.read_last_rx_buffer_control();
     assert_eq!(control.bits_8_13_opaque().get(), 0x3f);
     assert_eq!(control.bits_1_6_opaque().get(), 0x3f);
-    assert!(
-        mac.wifi_mac_rx_csi_control
-            .read_rx_csi_control()
-            .bit_27_opaque()
-    );
+    assert!(mac.rx_csi_control.read_rx_csi_control().bit_27_opaque());
 }
 
 /// Each entry's whole-word step stores into that entry's `ENTRY_PARAMETER_B`:
@@ -61,16 +57,13 @@ fn each_whole_word_step_stores_its_own_entry_s_word() {
     for (entry, step) in steps {
         let before = HostWords::filled(0);
         let mut stepped = before.clone();
-        whole_word_step(
-            &mut stepped.owners().registers.mac.wifi_mac_last_rx_buffer,
-            step,
-        );
+        whole_word_step(&mut stepped.owners().registers.mac.last_rx_buffer, step);
         let mut field = before.clone();
         field
             .owners()
             .registers
             .mac
-            .wifi_mac_last_rx_buffer
+            .last_rx_buffer
             .write_entry_parameter_b(element::<6>(entry), |w| {
                 w.set_bits_0_11_opaque(oer_portable_values_bounded::bits::U32::constant::<1>());
             });

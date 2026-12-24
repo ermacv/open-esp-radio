@@ -22,12 +22,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// function of the vendor's that does, and no function of its libraries
     /// calls it. BLOB_LIBPP_HAL_INIT_PREFIX for its start.
     pub fn hold_mac_runtime(&mut self) {
-        self.mac
-            .wifi_mac_core_enable
-            .modify_core_enable_control(|w| {
-                w.set_bits_4_7_opaque(Bits4_7Opaque::Disabled);
-            });
-        self.mac.wifi_mac_core_enable.order(Fence::All);
+        self.mac.core_enable.modify_core_enable_control(|w| {
+            w.set_bits_4_7_opaque(Bits4_7Opaque::Disabled);
+        });
+        self.mac.core_enable.order(Fence::All);
         self.request_mac_channel_stop_without_power_save();
     }
 
@@ -35,12 +33,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// SOURCE: BLOB_LIBPP_HAL_ENABLE_MAC. Runtime orders this edge before
     /// BASE while MAC RX remains held until the later live-walker resume.
     pub fn prepare_mac_runtime(&mut self) {
-        self.mac
-            .wifi_mac_core_enable
-            .modify_core_enable_control(|w| {
-                w.set_bits_4_7_opaque(Bits4_7Opaque::Enabled);
-            });
-        self.mac.wifi_mac_core_enable.order(Fence::All);
+        self.mac.core_enable.modify_core_enable_control(|w| {
+            w.set_bits_4_7_opaque(Bits4_7Opaque::Enabled);
+        });
+        self.mac.core_enable.order(Fence::All);
     }
 }
 

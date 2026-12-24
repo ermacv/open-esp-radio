@@ -288,7 +288,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // mac_tx_set_tb enables the selected MU-EDCA timer before allocating
         // the first MPDU-length entry.
         self.mac
-            .wifi_mac_he_mu_edca_timer
+            .he_mu_edca_timer
             .modify_timer(element(queue.get()), |w| {
                 w.set_enable();
             });
@@ -302,7 +302,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // The setter preserves exactly bit two of the old CONF1 image and
         // constructs every other named field from the current frame/queue:
         // one store of every field, the unnamed ones zero.
-        let suffix = &mut self.mac.wifi_mac_he_init_suffix;
+        let suffix = &mut self.mac.he_init_suffix;
         let qos_null_to_translated_bss = suffix
             .read_queue_control(physical_queue)
             .qos_null_to_translated_bss();
@@ -321,7 +321,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             self.write_he_mpdu_length_link(reservation, link, *length);
         }
 
-        let status = &mut self.mac.wifi_mac_he_buffer_status;
+        let status = &mut self.mac.he_buffer_status;
         status.modify_software_bsr(element(queue.get()), |w| {
             w.set_value(queued);
         });
@@ -352,22 +352,21 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         (index, next): (MacHeTbLink, MacHeTbNextLink),
         length: MacHeMpduLength,
     ) {
-        self.mac
-            .wifi_mac_he_init_suffix
-            .modify_he_scratch(index, |w| {
-                w.set_mpdu_length(length.field()).set_next_link(match next {
-                    MacHeTbNextLink::Link(link) => U32::from(link),
-                    MacHeTbNextLink::End => {
-                        oer_ip_espressif_wifi_mac_block::registers::he_scratch::NextLink::End.into()
-                    }
-                });
+        self.mac.he_init_suffix.modify_he_scratch(index, |w| {
+            w.set_mpdu_length(length.field()).set_next_link(match next {
+                MacHeTbNextLink::Link(link) => U32::from(link),
+                MacHeTbNextLink::End => {
+                    oer_ip_espressif_wifi_mac_block::registers::he_scratch::NextLink::End.into()
+                }
             });
+        });
         if next == MacHeTbNextLink::End {
-            self.mac
-                .wifi_mac_tx_queue_vector
-                .modify_he_mpdu_length_tail(reservation_bank(reservation), |w| {
+            self.mac.tx_queue_vector.modify_he_mpdu_length_tail(
+                reservation_bank(reservation),
+                |w| {
                     w.set_link_index(U32::from(index));
-                });
+                },
+            );
         }
     }
 
@@ -377,7 +376,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// clears only `TB_ENA`; software-owned allocation bookkeeping is
     /// unnecessary for the deterministic disjoint reservation.
     pub fn clear_he_trigger_based_queue(&mut self, reservation: MacHeTbLinkReservation) {
-        self.mac.wifi_mac_he_init_suffix.modify_queue_control(
+        self.mac.he_init_suffix.modify_queue_control(
             trigger_queue_element(reservation.queue),
             |w| {
                 w.clear_trigger_based_enable();
@@ -398,18 +397,15 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         reservation: MacHeTbLinkReservation,
     ) -> MacHeTriggerTxQueueSnapshot {
         let queue = reservation.queue;
-        let suffix = &self.mac.wifi_mac_he_init_suffix;
+        let suffix = &self.mac.he_init_suffix;
         let queue_control = suffix.read_queue_control(trigger_queue_element(queue));
-        let timer = self
-            .mac
-            .wifi_mac_he_mu_edca_timer
-            .read_timer(element(queue.get()));
+        let timer = self.mac.he_mu_edca_timer.read_timer(element(queue.get()));
         let first = suffix.read_he_scratch(reservation.first);
         let tail = self
             .mac
-            .wifi_mac_tx_queue_vector
+            .tx_queue_vector
             .read_he_mpdu_length_tail(reservation_bank(reservation));
-        let status = &self.mac.wifi_mac_he_buffer_status;
+        let status = &self.mac.he_buffer_status;
         let bsr = status.read_software_bsr(element(queue.get()));
         let control = status.read_he_buffer_status_control();
 
@@ -446,7 +442,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         tid: MacHeTid,
         state: crate::types::MacHeTriggerBasedTid,
     ) {
-        let control = &mut self.mac.wifi_mac_he_buffer_status;
+        let control = &mut self.mac.he_buffer_status;
         let _initial = control.read_he_buffer_status_control();
         control.modify_he_buffer_status_control(|w| {
             match tid.value() {
@@ -472,11 +468,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         &mut self,
         care: crate::types::MacHeTbCareCcaAndNav,
     ) {
-        self.mac
-            .wifi_mac_he_init_suffix
-            .modify_ersu_and_vht_control(|w| {
-                w.set_tb_care_cca_and_nav(care);
-            });
+        self.mac.he_init_suffix.modify_ersu_and_vht_control(|w| {
+            w.set_tb_care_cca_and_nav(care);
+        });
     }
 
     /// Apply the complete OBSS narrow-band RU aggregate disable leaf.
@@ -487,7 +481,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// identities remain approximate. The bitmap's store sets its one
     /// field; the bits above it are kept.
     pub fn disable_he_obss_narrow_band_ru(&mut self) {
-        let registers = &mut self.mac.wifi_mac_he_obss_narrow_band_ru;
+        let registers = &mut self.mac.he_obss_narrow_band_ru;
         registers.modify_disable_bitmap(|w| {
             w.set_value(U32::constant::<0x000f_ffff>());
         });
@@ -502,7 +496,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Undo [`Self::disable_he_obss_narrow_band_ru`]: the same three
     /// stores with every value cleared.
     pub fn enable_he_obss_narrow_band_ru(&mut self) {
-        let registers = &mut self.mac.wifi_mac_he_obss_narrow_band_ru;
+        let registers = &mut self.mac.he_obss_narrow_band_ru;
         registers.modify_disable_bitmap(|w| {
             w.set_value(U32::constant::<0>());
         });

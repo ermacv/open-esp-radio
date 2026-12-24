@@ -22,7 +22,7 @@ fn low_rate_path_switches_all_three_edges() {
         .configure_phy_low_rate(crate::types::PhyLowRate::Enabled);
     {
         let owners = memory.owners();
-        let rate = &owners.registers.mac.wifi_phy_rate_oracle_wifi_bb_brx;
+        let rate = &owners.registers.baseband_rx;
         assert_eq!(
             rate.read_low_rate_primary_control().low_rate_enable_first(),
             crate::types::PhyLowRate::Enabled

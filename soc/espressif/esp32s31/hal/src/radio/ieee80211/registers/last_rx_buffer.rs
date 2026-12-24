@@ -91,7 +91,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// SOURCE: complete pinned
     /// `libpp.a[hal_mac.o]::mac_last_rxbuf_init`, size `0xd2`.
     pub fn initialize_mac_last_rx_buffer(&mut self) {
-        let table = &mut self.mac.wifi_mac_last_rx_buffer;
+        let table = &mut self.mac.last_rx_buffer;
         for (position, entry) in LAST_RX_BUFFER_ENTRIES.iter().enumerate() {
             let index = element::<6>(position);
             table.write_entry_control(index, |w| {
@@ -115,7 +115,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         table.modify_last_rx_buffer_control(|w| {
             w.set_bits_1_6_opaque(oer_portable_values_bounded::bits::U32::constant::<0x3f>());
         });
-        self.mac.wifi_mac_rx_csi_control.modify_rx_csi_control(|w| {
+        self.mac.rx_csi_control.modify_rx_csi_control(|w| {
             w.set_bit_27_opaque();
         });
     }

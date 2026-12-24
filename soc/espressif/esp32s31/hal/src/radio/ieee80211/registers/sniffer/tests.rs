@@ -26,7 +26,7 @@ fn promiscuous_receive_rewrites_only_the_sniffer_policy_and_misc_classes() {
     );
 
     let owners = words.owners();
-    let filter = &owners.registers.mac.wifi_mac_rx_filter;
+    let filter = &owners.registers.mac.rx_filter;
     let sniffer = filter.read_policy(Index::constant::<3>());
     assert_eq!(
         sniffer.auto_ack_disable(),
@@ -85,7 +85,7 @@ fn promiscuous_receive_opens_every_misc_packet_class() {
         ]
     );
     let owners = words.owners();
-    let filter = &owners.registers.mac.wifi_mac_rx_filter;
+    let filter = &owners.registers.mac.rx_filter;
     let misc = filter.read_misc_packet_policy();
     assert_eq!(misc.open_misc_packet_classes(), 0xff);
     assert_eq!(misc.bits_0_7_opaque(), 0);

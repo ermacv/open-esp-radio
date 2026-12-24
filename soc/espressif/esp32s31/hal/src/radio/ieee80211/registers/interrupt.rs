@@ -361,7 +361,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         &mut self,
     ) -> ConnectedStaWithoutPowerSavePrepared {
         self.mac
-            .wifi_mac_sta_beacon_filter
+            .sta_beacon_filter
             .modify_sta_beacon_filter_control(|w| {
                 w.clear_beacon_filter_enable()
                     .clear_broadcast_wakeup_enable()

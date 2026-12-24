@@ -164,7 +164,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// SOURCE: complete pinned `libpp.a[hal_mac.o]::hal_mac_set_bssid`.
     pub fn program_interface_bssid(&mut self, interface: MacInterface, bssid_address: [u8; 6]) {
         set_bssid(
-            &mut self.mac.wifi_mac_bssid_policy,
+            &mut self.mac.bssid_policy,
             interface_index(interface),
             bssid_address,
         );
@@ -176,9 +176,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// offsets `0x56..0x90`, and complete `hal_mac_rx_set_policy`.
     /// All 31 fresh-read RMW edges remain separate and in blob order.
     pub fn initialize_cold_receive_policy(&mut self) {
-        let filters = &mut self.mac.wifi_mac_rx_filter;
-        let bssids = &mut self.mac.wifi_mac_bssid_policy;
-        let interfaces = &mut self.interface;
+        let filters = &mut self.mac.rx_filter;
+        let bssids = &mut self.mac.bssid_policy;
+        let interfaces = &mut self.mac.interface_address;
 
         for (position, context) in COLD_RECEIVE_QUEUE_INTERFACES.into_iter().enumerate() {
             let queue = crate::radio::ieee80211::registers::element::<4>(position);
@@ -249,7 +249,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// inverse of monitor/scan admission. Role-neutral parking also disables
     /// both ordinary interface policies before the RX ring is stopped.
     pub fn disable_open_mac_promiscuous_receive(&mut self) {
-        let filters = &mut self.mac.wifi_mac_rx_filter;
+        let filters = &mut self.mac.rx_filter;
 
         // SOURCE: `libpp.a[hal_sniffer.o]::hal_sniffer_disable`, size 0x44.
         // Preserve all seven fresh-read RMW edges in blob order.
@@ -289,10 +289,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     pub fn apply_sta_policy_six(&mut self, bssid_address: [u8; 6], mode: MacStaPolicyMode) {
         // `ic_set_bssid(0, bssid)` delegates to the complete
         // `hal_mac_set_bssid` leaf.
-        set_bssid(&mut self.mac.wifi_mac_bssid_policy, STATION, bssid_address);
+        set_bssid(&mut self.mac.bssid_policy, STATION, bssid_address);
 
-        let filters = &mut self.mac.wifi_mac_rx_filter;
-        let bssids = &mut self.mac.wifi_mac_bssid_policy;
+        let filters = &mut self.mac.rx_filter;
+        let bssids = &mut self.mac.bssid_policy;
 
         // `ic_set_rx_policy(0, mode=0, control=1, management=1)`.
         // Keep every complete-leaf fresh-read RMW edge separate.
@@ -312,7 +312,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 oer_ip_espressif_wifi_mac_block::registers::bssid_high::AddressCheckEnable::Enabled,
             );
         });
-        self.interface
+        self.mac.interface_address
             .modify_address_high(interface_index(MacInterface::Station), |w| {
                 w.set_rx_policy_enable(
                     oer_ip_espressif_wifi_mac_block::registers::address_high::RxPolicyEnable::Enabled,
@@ -329,7 +329,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // `.L279`; `libpp.a[if_hwctrl.o]`
         // `ic_set_rx_policy_ubssid_check`; a station authentication capture on
         // hardware.
-        let filters = &mut self.mac.wifi_mac_rx_filter;
+        let filters = &mut self.mac.rx_filter;
         filters.modify_policy(STATION, |w| {
             w.set_receive_unicast_check_bssid();
         });
@@ -352,7 +352,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// reaches DMA only with the dump check clear.
     pub fn apply_sta_scan_policy(&mut self, bssid_address: [u8; 6]) {
         self.apply_sta_policy_six(bssid_address, MacStaPolicyMode::Mode2);
-        let filters = &mut self.mac.wifi_mac_rx_filter;
+        let filters = &mut self.mac.rx_filter;
         filters.modify_policy(STATION, |w| {
             w.clear_receive_unicast_check_bssid();
         });
@@ -440,8 +440,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         admission: ReceiveAdmission,
     ) {
         let soft_ap = interface == MacInterface::AccessPoint;
-        let filters = &mut self.mac.wifi_mac_rx_filter;
-        let bssids = &mut self.mac.wifi_mac_bssid_policy;
+        let filters = &mut self.mac.rx_filter;
+        let bssids = &mut self.mac.bssid_policy;
         filters.modify_policy(bank, |w| {
             w.clear_receive_management_not_check_bssid()
                 .clear_pass_beacon();
@@ -465,7 +465,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         bssids.modify_bssid_high(bank, |w| {
             w.set_address_check_enable(address_check);
         });
-        self.interface
+        self.mac
+            .interface_address
             .modify_address_high(interface_index(interface), |w| {
                 w.set_rx_policy_enable(rx_policy);
             });
@@ -473,7 +474,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
     /// `ic_set_rx_policy_ubssid_check(0, false)`.
     fn clear_sta_unicast_bssid_check(&mut self) {
-        let filters = &mut self.mac.wifi_mac_rx_filter;
+        let filters = &mut self.mac.rx_filter;
         filters.modify_policy(STATION, |w| {
             w.clear_receive_unicast_check_bssid();
         });

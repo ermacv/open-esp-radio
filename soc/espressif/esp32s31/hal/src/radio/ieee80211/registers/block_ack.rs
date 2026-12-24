@@ -281,7 +281,7 @@ macro_rules! tx_block_ack_words {
 impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Sample the three words copied by `hal_mac_tx_get_blockack`.
     pub fn read_tx_block_ack_payload(&self, queue: MacTxQueueIndex) -> TxBlockAckPayload {
-        let block = &self.mac.wifi_mac_block_ack;
+        let block = &self.mac.block_ack;
         let (control, starting_sequence, bitmap_low, bitmap_high) = match queue {
             MacTxQueueIndex::Zero => tx_block_ack_words!(
                 block,
@@ -331,7 +331,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         starting_sequence: MacRxBlockAckStartingSequence,
         window: MacRxBlockAckWindow,
     ) {
-        let block = &mut self.mac.wifi_mac_block_ack;
+        let block = &mut self.mac.block_ack;
         let entry = rx_block_ack_element(hardware_index);
         store_rx_block_ack_peer(block, entry, interface, peer, window);
         block.modify_rx_block_ack_entry_start_sequence_load(entry, |w| {
@@ -349,7 +349,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     ///
     /// SOURCE: complete `libpp[hal_ampdu.o]::hal_agreement_del_rx_ba`, size `0x72`.
     pub fn delete_rx_block_ack_entry(&mut self, hardware_index: MacRxBlockAckEntryIndex) {
-        let block = &mut self.mac.wifi_mac_block_ack;
+        let block = &mut self.mac.block_ack;
         let entry = rx_block_ack_element(hardware_index);
         block.modify_rx_block_ack_entry_control(entry, |w| {
             w.clear_valid();
@@ -377,7 +377,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         starting_sequence: MacRxBlockAckStartingSequence,
         window: MacRxBlockAckWindow,
     ) {
-        let block = &mut self.mac.wifi_mac_block_ack;
+        let block = &mut self.mac.block_ack;
         let entry = rx_block_ack_element(hardware_index);
         clear_rx_block_ack_entry_control(block, entry);
         block.modify_rx_block_ack_entry_start_sequence_load(entry, |w| {
@@ -410,7 +410,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         starting_sequence: MacRxBlockAckStartingSequence,
         window: MacRxBlockAckWindow,
     ) -> bool {
-        let block = &mut self.mac.wifi_mac_block_ack;
+        let block = &mut self.mac.block_ack;
         let index = extra_softap_index(hardware_index);
         let (peer_head, peer_tail) = peer_words(peer);
 
@@ -488,7 +488,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         starting_sequence: MacRxBlockAckStartingSequence,
         window: MacRxBlockAckWindow,
     ) {
-        let block = &mut self.mac.wifi_mac_block_ack;
+        let block = &mut self.mac.block_ack;
         select_extra_softap_entry(block, extra_softap_index(hardware_index));
         set_extra_softap_latch(block, oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Latched);
         let _ = block.read_extra_softap_rx_block_ack_control();
@@ -510,7 +510,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         &mut self,
         hardware_index: MacExtraSoftApRxBlockAckEntryIndex,
     ) {
-        let block = &mut self.mac.wifi_mac_block_ack;
+        let block = &mut self.mac.block_ack;
         select_extra_softap_entry(block, extra_softap_index(hardware_index));
         set_extra_softap_latch(block, oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Latched);
         let _ = block.read_extra_softap_rx_block_ack_control();
@@ -527,7 +527,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         &self,
         hardware_index: MacRxBlockAckEntryIndex,
     ) -> Option<RxBlockAckEntrySnapshot> {
-        let block = &self.mac.wifi_mac_block_ack;
+        let block = &self.mac.block_ack;
         let entry = rx_block_ack_element(hardware_index);
         let control = block.read_rx_block_ack_entry_control(entry);
         let [h0, h1, h2, h3] = block
@@ -580,7 +580,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         &self,
         queue: MacTxQueueIndex,
     ) -> TxBlockAckObservation {
-        let block = &self.mac.wifi_mac_block_ack;
+        let block = &self.mac.block_ack;
         let payload = self.read_tx_block_ack_payload(queue);
         let block_ack_received = match queue {
             MacTxQueueIndex::Zero => block
@@ -610,7 +610,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// two unqualified transmitter-address words remain evidence-only until
     /// their byte ordering is established and are not exposed by production.
     pub fn internal_tx_block_ack_snapshot(&self) -> InternalTxBlockAckSnapshot {
-        let block = &self.mac.wifi_mac_internal_tx_block_ack;
+        let block = &self.mac.internal_tx_block_ack;
         let control = block.read_control_sequence();
         InternalTxBlockAckSnapshot {
             bitmap: block_ack_bitmap(

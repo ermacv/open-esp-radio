@@ -20,7 +20,7 @@ fn prefix_admits_only_bar_and_ps_poll_on_queues_zero_and_one() {
     memory.owners().registers.initialize_mac_txrx_prefix();
 
     let owners = memory.owners();
-    let prefix = &owners.registers.mac.wifi_mac_txrx_prefix;
+    let prefix = &owners.registers.mac.txrx_prefix;
     for queue in 0..4 {
         let dump = prefix.read_rx_control_frame_dump(element(queue));
         let first_two = queue < 2;
@@ -53,7 +53,7 @@ fn callbacks_publish_the_delays_and_response_rate_tables() {
         .initialize_mac_txrx_callbacks(MacDelaySlot::from_random(7));
 
     let owners = memory.owners();
-    let callbacks = &owners.registers.mac.wifi_mac_txrx_callbacks;
+    let callbacks = &owners.registers.mac.txrx_callbacks;
     let primary = callbacks.read_delay_primary();
     assert_eq!(primary.rx_cck_delay().get(), 0x3b9);
     assert_eq!(primary.rx_ofdm_delay().get(), 0xf5 + 7);
@@ -119,9 +119,9 @@ fn suffix_stops_the_walker_and_publishes_its_own_words() {
         oer_ip_espressif_wifi_mac_block::registers::rx_control::WalkerEnable::Disabled
     );
     let mac = &owners.registers.mac;
-    let hang = mac.wifi_mac_txrx_callbacks.read_bb_rx_hang_control();
+    let hang = mac.txrx_callbacks.read_bb_rx_hang_control();
     assert!(hang.bit_30_opaque() && hang.bit_31_opaque());
-    let suffix = &mac.wifi_mac_txrx_suffix;
+    let suffix = &mac.txrx_suffix;
     assert_eq!(
         suffix.read_default_image_a().bits_0_11_opaque().get(),
         0x0f0

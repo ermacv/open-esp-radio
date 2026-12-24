@@ -17,7 +17,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // First complete reverse traversal: one fresh-read edge per word.
         for bank in (0..4).rev() {
             self.mac
-                .wifi_mac_tx_queue_vector
+                .tx_queue_vector
                 .modify_length_control(element(bank), |w| {
                     w.clear_txrx_queue_antenna_last()
                         .clear_txrx_queue_antenna_value()
@@ -26,7 +26,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         }
         for bank in (0..4).rev() {
             self.mac
-                .wifi_mac_antenna_init
+                .antenna_init
                 .modify_bank_control(element(bank), |w| {
                     w.set_bits_0_1_opaque(U32::constant::<0>())
                         .clear_bit_2_opaque();
@@ -36,7 +36,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // Second complete reverse traversal: the blob deliberately samples
         // each word again before every one of these three updates.
         for bank in (0..4).rev() {
-            let vectors = &mut self.mac.wifi_mac_tx_queue_vector;
+            let vectors = &mut self.mac.tx_queue_vector;
             vectors.modify_length_control(element(bank), |w| {
                 w.clear_tx_queue_antenna_last();
             });
@@ -48,7 +48,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             });
         }
         for bank in (0..4).rev() {
-            let init = &mut self.mac.wifi_mac_antenna_init;
+            let init = &mut self.mac.antenna_init;
             init.modify_bank_control(element(bank), |w| {
                 w.clear_bit_3_opaque();
             });
@@ -60,7 +60,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             });
         }
 
-        let init = &mut self.mac.wifi_mac_antenna_init;
+        let init = &mut self.mac.antenna_init;
         init.modify_common_control(|w| {
             w.set_bits_0_1_opaque(U32::constant::<0>())
                 .clear_bit_2_opaque();
