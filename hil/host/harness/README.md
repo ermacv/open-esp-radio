@@ -88,7 +88,9 @@ examined by its JTAG (`Operation::Examine`): each hart's `pc`, `mcause`,
 `mepc` and `mtval` or why it was not read, the reset cause, and `pc` and
 `mepc` named by the function of the run's runtime or bootstrap ELF that
 holds them. The record is printed and kept in the results file beside the
-case, as the measurement `<role>/no-hello`; the case stays incomplete. Then it prints the cleanup
+case, as the measurement `<role>/no-hello`; the case stays incomplete. The debugger that halts
+hart 0 switches the RTC watchdog off (OpenOCD's script for the S31), so after an examination a
+hart that hangs or locks stands until the board is reset. Then it prints the cleanup
 and the summary, and exits 0 when every case passed, 1 when one failed and 2 when one could
 not finish and none failed. A passing scenario whose cleanup was not clean
 exits 2; a recovery never turns a failure into a pass. The one file it

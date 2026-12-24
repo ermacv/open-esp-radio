@@ -8,8 +8,8 @@ use oer_protocols_hil_agent::base::Intake;
 use oer_protocols_hil_agent::console::{self, Writer};
 use oer_protocols_hil_agent::serve::{Run, Serve};
 use oer_protocols_hil_protocol::base::{
-    BootEvidence, End, ExceptionFault, ImageKeySet, PlatformPanic, ResetReason, TrapObservation,
-    TrapState,
+    BootEvidence, End, ExceptionFault, ImageKeySet, LockupException, PlatformPanic, ResetReason,
+    Stood, TrapObservation, TrapState,
 };
 use oer_soc_espressif_esp32s31_composition::{
     console::Console,
@@ -17,6 +17,7 @@ use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
     reset_causes::{HpcoreResetCause, ResetCause},
     start::{self, Last, PreviousException, Trapped},
+    stood,
 };
 
 /// What the console of an image is made of, all the image's: the writer's
@@ -121,6 +122,7 @@ impl oer_protocols_hil_agent::base::Platform for Platform<'_> {
             reset_reason: reset_reason(cause),
             raw_reset_reason: cause.code().to_u8(),
             raw_reset_reason_hart1: self.0.cause_of_hart1().code().to_u8(),
+            stood: self.0.stood.map(told),
             end: end(&self.0.end),
             starts: self.0.starts,
         }
@@ -129,6 +131,24 @@ impl oer_protocols_hil_agent::base::Platform for Platform<'_> {
     /// The image printed and cleared the previous boot's panic before the
     /// boot.
     fn boot_evidence_written(&self) {}
+}
+
+/// Where a hart stood, as the base module says it.
+fn told(stood: stood::Stood) -> Stood {
+    let exception = |one: stood::Exception| LockupException {
+        cause: one.cause,
+        mtval: one.value,
+        mepc: one.address,
+    };
+    match stood {
+        stood::Stood::Held => Stood::Held,
+        stood::Stood::Untold => Stood::Untold,
+        stood::Stood::At(address) => Stood::At(address),
+        stood::Stood::Locked(lockup) => Stood::Locked {
+            first: exception(lockup.first),
+            later: exception(lockup.later),
+        },
+    }
 }
 
 /// How the start before this one ended, as the base module says it.

@@ -7,12 +7,14 @@
 //! when it is ([`well`]); no library says it for one. What lies between the two is how
 //! many starts came in a row, this one among them.
 
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use oer_portable_memory_placement::retained::RetainedCell;
 use oer_portable_values_counter::Hertz;
-pub use oer_soc_espressif_family_contracts_layout::starts::Start;
+pub use oer_soc_espressif_family_contracts_layout::starts::{Start, Stood};
 use oer_soc_espressif_family_contracts_layout::{boot_stage::BootStage, starts};
+
+use crate::last::Before;
 
 oer_soc_espressif_family_contracts_layout::retained_static! {
     static WORDS: start words;
@@ -25,6 +27,12 @@ oer_soc_espressif_family_contracts_layout::zeroed_static! {
     /// This start's number, zero before the runtime entered. A fatal path reads it
     /// here, where nothing holds it.
     static THIS: AtomicU32 = zeroed in critical_bss "start_number";
+}
+
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// Whether a failure of this start is the second of a row: the last start failed by its
+    /// record, and neither that one nor this was well. A fatal path reads it.
+    static FAILS_AGAIN: AtomicBool = zeroed in critical_bss "start_fails_again";
 }
 
 /// Whether the retained memory had its supply since the last start.
@@ -47,7 +55,7 @@ fn held() -> starts::StartWords {
 }
 
 fn read(words: &RetainedCell<starts::StartWords>) -> starts::StartWords {
-    words.try_lock().map_or([0; 5], |words| {
+    words.try_lock().map_or([0; 7], |words| {
         oer_portable_machine_mmio::read_volatile(&*words)
     })
 }
@@ -67,13 +75,20 @@ fn rate(words: &RetainedCell<starts::StartWords>) -> Option<Hertz> {
     starts::slow_clock_hertz(read(words)).and_then(Hertz::new)
 }
 
+/// The program counter each hart had when it was reset into this start, by its number; zero
+/// where the chip kept none.
+pub fn stood() -> Stood {
+    starts::stood(held())
+}
+
 /// The stage the start before this one reached last; none where memory held none.
 pub(crate) fn found() -> Option<BootStage> {
     starts::found(held())
 }
 
 /// How many starts came in a row without a well one, this one among them. It is asked
-/// once a start.
+/// once a start, before the last one's record is printed: by both this start learns what a
+/// failure of its own ends in.
 ///
 /// The count begins anew at a power-on, where retained memory holds no word of it, and
 /// at the first number of all. There the records go too: they name starts of a count
@@ -84,7 +99,17 @@ pub fn count(supply: Supply) -> u32 {
     if this == Start::FIRST {
         crate::panic::forget();
     }
+    let failed = Before::of(&crate::last::end(), count) == Before::Failed;
+    FAILS_AGAIN.store(failed, Ordering::SeqCst);
     count
+}
+
+/// Ask the next start for the widest reset, where this one fails as the last did.
+#[cfg(target_arch = "riscv32")]
+pub(crate) fn failed() {
+    if FAILS_AGAIN.load(Ordering::SeqCst) {
+        crate::boot_stage::ask_wide_reset();
+    }
 }
 
 fn counted(this: Start, supply: Supply, well: &RetainedCell<[u32; 2]>) -> u32 {
@@ -103,6 +128,7 @@ fn counted(this: Start, supply: Supply, well: &RetainedCell<[u32; 2]>) -> u32 {
 /// This start is well: the next is the first of a new row.
 pub fn well() {
     write(&WELL, THIS.load(Ordering::SeqCst));
+    FAILS_AGAIN.store(false, Ordering::SeqCst);
 }
 
 fn write(well: &RetainedCell<[u32; 2]>, start: u32) {
@@ -140,16 +166,16 @@ mod tests {
     #[test]
     fn the_rate_is_what_the_bootstrap_measured_and_a_zero_or_a_torn_word_is_none() {
         oer_soc_espressif_family_contracts_layout::retained_static! {
-            static KEPT: [u32; 5];
+            static KEPT: [u32; 7];
         }
         let hold = |words| *KEPT.try_lock().unwrap() = words;
         assert_eq!(rate(&KEPT), None, "memory without a start");
-        let counted = starts::started([0; 5], None);
+        let counted = starts::started([0; 7], None, [0; 2]);
         hold(counted);
         assert_eq!(rate(&KEPT), None, "a start that measured none");
         hold(starts::measured(counted, 152_286));
         assert_eq!(rate(&KEPT).map(Hertz::get), Some(152_286));
-        KEPT.try_lock().unwrap()[3] ^= 1;
+        KEPT.try_lock().unwrap()[5] ^= 1;
         assert_eq!(rate(&KEPT), None, "a torn word");
         hold(starts::measured(counted, 0));
         assert_eq!(rate(&KEPT), None, "no clock runs at zero");

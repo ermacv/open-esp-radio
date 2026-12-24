@@ -25,7 +25,8 @@ pub enum Way {
     RefusedStart,
     /// By a CPU exception: an instruction that is none.
     Trapped,
-    /// By a CPU exception, and by another while the first is handled.
+    /// By a CPU exception as [`Way::Trapped`], and while it is handled by the load of
+    /// [`Way::Unmapped`] from the PSRAM's window.
     TrappedTwice,
     /// By a CPU exception inside an interrupt's handler.
     TrappedInAnInterrupt,

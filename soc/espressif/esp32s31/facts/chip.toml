@@ -153,12 +153,14 @@ debug-triggers = 4
 # - `ecall` and `ebreak` enter again. So no code that the exception's entry reaches has
 #   either, which the image check refuses.
 # - The lock resets the hart, alone and with the cause 0x1a, while the switch that the
-#   loader sets stands, which nothing of ours writes. Without it the hart stands locked
-#   until a watchdog.
+#   loader sets stands. The adoption takes it off, and from then on the hart stands locked
+#   until a watchdog. Either way the bus monitor keeps both exceptions until the RTC's
+#   domain is reset, and the ROM's saved counter is the later one's address.
 #
 # SOURCE: ESP32-S31 Technical Reference Manual, Pre-release, section 10.3.4; the ESP32-P4's,
 # version 1.0, section 2.13.5 "Core Lock-up" (the same core's lock and its two exceptions);
-# HW_S31_BOOT_LOCKUPS_20261026, HW_S31_NESTED_EXCEPTION_LOCKS_20261224.
+# HW_S31_BOOT_LOCKUPS_20261026, HW_S31_NESTED_EXCEPTION_LOCKS_20261224,
+# HW_S31_LOCKUP_RECORD_20261224.
 exception-frames = 1
 
 # A secondary hart starts only through the image's declared hart set and the

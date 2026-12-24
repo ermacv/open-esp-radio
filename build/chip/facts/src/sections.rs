@@ -78,6 +78,9 @@ pub enum LinkRegion {
     Psram,
     FlashXip,
     Stacks,
+    /// The words the mask ROM keeps for the bootstrap (`[rom] stood`): a chip whose ROM
+    /// keeps none has neither the region nor the outputs in it.
+    RomStood,
 }
 
 /// An owner's alignment of an address, by the fact that states it.
@@ -321,6 +324,8 @@ pub struct LinkRegions {
     pub runtime_psram: String,
     /// The bootstrap's flash window after the image segment's header.
     pub flash_xip: String,
+    /// The words the mask ROM keeps for the bootstrap.
+    pub rom_stood: String,
 }
 
 /// The family's `[link]`: the images' output sections in their scripts'

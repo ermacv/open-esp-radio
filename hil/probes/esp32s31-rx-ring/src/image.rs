@@ -370,11 +370,14 @@ fn main(
             )
         },
         InterruptTable,
-        |(hardware, table, _hart1)| {
+        |(hardware, table, hart1)| {
             let reset_causes =
                 oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
             // Before the records are printed and cleared.
-            let last = oer_soc_espressif_esp32s31_composition::start::Last::of(reset_causes);
+            let last = oer_soc_espressif_esp32s31_composition::start::Last::of(
+                reset_causes,
+                &hart1.monitor,
+            );
             crate::diagnostic::report_previous();
             (
                 table,

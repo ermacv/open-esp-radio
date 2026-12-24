@@ -110,6 +110,7 @@ fn answer(mut device: Device) {
                     reset_reason: ResetReason::Software,
                     raw_reset_reason: 12,
                     raw_reset_reason_hart1: 0,
+                    stood: [oer_protocols_hil_protocol::base::Stood::Held; 2],
                     end: End::Unrecorded,
                     starts: 1,
                 },

@@ -226,8 +226,8 @@ pub const ENTROPY: entropy::Profile<U32<5>, U32<9>> = entropy::Profile {
 };
 
 /// The RTC watchdog's timeout while the bootstrap runs: the reset follows
-/// this long after the bootstrap arms it, unless the hand-off disables it
-/// first. A value of the owner's policy.
+/// this long after the bootstrap arms it, and again after the hand-off feeds it,
+/// unless the runtime arms its own first. A value of the owner's policy.
 pub const RTC_WATCHDOG_TIMEOUT: Duration = Duration::from_secs(9);
 
 // The watchdog resets the chip only after the boot's deadline and the

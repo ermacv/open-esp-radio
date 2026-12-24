@@ -28,9 +28,35 @@ in `main`: the reason is recorded, the chip is reset, and the next boot prints i
 
 A program that hangs is reset by the RTC watchdog, some nine seconds after its last feed.
 First the harts' system alone, which keeps where hart 0 stood; four seconds later the whole
-chip, where the board did not start. A start whose last start failed, by a hang or by a fault
-that its record tells, has the wide reset at once (`reset_causes::hang_reset`): the narrow one
-leaves the PMU and the modem's power as they were, which may be what fails.
+chip, where the board did not start. A start whose last start failed has the wide reset at
+once (`reset_causes::hang_reset`): the narrow one leaves the PMU and the modem's power as they
+were, which may be what fails. A hang is always a failure; a fault that its record tells
+(a panic, an exception, a fault of the program, a refused start) is one only where that start
+had not called itself well. For the same reason a program that ends by such a fault is reset
+as wide where the last one ended so too, and neither was well: its record is written first,
+then the software's reset, and the bootstrap finds the request and has the watchdog reset the
+RTC's domain at once. Before the
+adoption the watchdog is the bootstrap's, fed as it handed the chip over: a program adopts
+within nine seconds of its entry.
+
+`Last::stood` tells where each hart stood: held, if the image runs nothing on it; untold,
+after a power-on or the wide reset; at an address; or **locked**, by an exception inside the
+handler of another. Of a lock-up the bus monitor keeps both exceptions, and keeps them until
+the RTC's domain is reset, so it is told where the hart's counter is the later one's address,
+and nowhere else (`stood`). What ends a lock-up:
+
+- **Of hart 0, the watchdog**, some nine seconds later. The adoption switches the hart's own
+  reset by a lock-up off for both harts, right after it armed the watchdog: that reset leaves
+  the other hart and the devices running into the start. The next start tells the lock-up,
+  unless this one's last start failed, whose wide reset takes it. Before the adoption the
+  loader's switch stands, and the hart is reset alone (cause `0x1a`).
+- **Of hart 1 while hart 0 runs on, nothing**: hart 0 feeds the watchdog, and
+  hart 1 stands. **It ends only where the program asks that hart**, hears no answer in time
+  and ends by its own word.
+- **Of hart 1 that had stopped hart 0** (an exception's handler does so first): the watchdog.
+  Its narrow reset leaves hart 0 stopped, its wide one ends in a start (cause `0x10`). That
+  start is told hart 1's first exception by the retained record, and no lock-up: the wide reset
+  took it.
 
 What a program does with a start that fails is its own: `Last` tells it how the last one
 ended (a panic, an exception, a refused start, a fault of the program, its own restart, a

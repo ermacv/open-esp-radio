@@ -8,6 +8,11 @@
 //! hart before the reset (`Platform::stop_the_world`, which gives no right
 //! to another owner's block), and the chip resets through the platform
 //! (`Platform::software_reset`).
+//!
+//! A start that fails after one that failed ends in the widest reset, since what fails may
+//! lie in what the software's reset leaves. The watchdog that makes it is another owner's
+//! here, so the path asks the next start for it, by the boot's stage word, and resets as
+//! ever. That start has the watchdog and makes the reset before it does anything else.
 
 #[cfg(target_arch = "riscv32")]
 use crate::last::Said;
@@ -177,6 +182,7 @@ fn end<P: Platform>(said: Said, report: impl FnOnce()) -> ! {
 #[cfg(target_arch = "riscv32")]
 pub(crate) fn reset_platform_once<P: Platform>(fatal: P::Fatal<'_>) {
     if crate::retained_fault::begin_reset() {
+        crate::starts::failed();
         let AwaitWatchdog { reason: _ } = P::software_reset(fatal);
     }
 }

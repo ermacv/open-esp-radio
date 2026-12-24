@@ -39,6 +39,7 @@ use oer_soc_espressif_esp32s31_drivers_watchdog::{
 };
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::{
+        bus_monitor::BusMonitor,
         reset_cause::ResetCauses,
         software_interrupt::{FromCpu0, FromCpu0Irq},
         system_timer::{self, SystimerComparators, SystimerCounter},
@@ -46,7 +47,7 @@ use oer_soc_espressif_esp32s31_hal::{
     },
     system::{
         cores::{Cores, StopError, StopTheWorld},
-        platform::{BOOT_HART, InterruptController, LineEnable, Port},
+        platform::{BOOT_HART, HARTS, Hart, InterruptController, LineEnable, Port},
         root::{Hardware, Hart1Parts, Root as ChipRoot},
     },
 };
@@ -58,11 +59,12 @@ use oer_soc_espressif_family_platform_executor::{
     task::PollToken,
 };
 use oer_soc_espressif_family_platform_runtime::{
-    Adopted, Entered, Handoff, adoption, diagnostics, fatal, last, panic, starts,
+    Adopted, Entered, Handoff, adoption, diagnostics, fatal, last, panic, stacks::isr_stack_bytes,
+    starts,
 };
 
 pub use oer_soc_espressif_family_platform_runtime::{
-    last::{End, Reason},
+    last::{Before, End, Reason},
     panic::{PanicDetails, PanicRecord},
     retained_fault::Claim,
     trap::{Beside, PreviousException, TrapFrame},
@@ -72,6 +74,7 @@ use crate::{
     Esp32s31, console, exception,
     reset_causes::{self, HpcoreResetCause, ResetCause},
     secondary::{self, Hart1, Hart1Failure, Second},
+    stood::{self, Lockup, Stood},
 };
 
 /// The program's first right to a place of its own.
@@ -141,6 +144,8 @@ pub type Trapped = (PreviousException, Option<exception::Observed>);
 pub struct Last {
     /// Why each hart left reset.
     pub causes: ResetCauses,
+    /// Where each hart stood when it was reset, by its number.
+    pub stood: [Stood; HARTS],
     /// How the start before this one ended.
     pub end: End<Trapped>,
     /// The starts since the last well one, this one among them: 1 is the first after a
@@ -149,11 +154,12 @@ pub struct Last {
 }
 
 impl Last {
-    /// The last start, for a program that takes its chip by hand. It is asked once,
-    /// before any record is printed.
-    pub fn of(causes: ResetCauses) -> Self {
+    /// The last start, for a program that takes its chip by hand, which has the bus
+    /// `monitor`. It is asked once, before any record is printed.
+    pub fn of(causes: ResetCauses, monitor: &BusMonitor) -> Self {
         Self {
             causes,
+            stood: stood(|hart| monitor.lockup(hart)),
             end: end(),
             starts: count(causes),
         }
@@ -167,8 +173,7 @@ impl Last {
     /// Why hart 1 left reset, whether the program runs it or not: with the boot hart's, it
     /// tells which of the two reset the chip.
     pub const fn cause_of_hart1(&self) -> ResetCause {
-        self.causes
-            .of(oer_soc_espressif_esp32s31_hal::system::platform::Hart::H1)
+        self.causes.of(Hart::H1)
     }
 }
 
@@ -177,6 +182,22 @@ fn end() -> End<Trapped> {
     last::end().with(|trap| {
         // One record holds both, so what was read is this trap's.
         (trap, exception::peek_previous())
+    })
+}
+
+/// Where each hart stood, by the counters the bootstrap handed on and the last `lockup` the
+/// bus monitor keeps of a hart. An image declares the harts it runs, and each has its
+/// interrupt stack.
+fn stood(lockup: impl Fn(Hart) -> Lockup) -> [Stood; HARTS] {
+    let counters = starts::stood();
+    let runs = oer_soc_espressif_family_contracts_platform::Hart::ALL
+        .map(|hart| isr_stack_bytes(hart) > 0);
+    Hart::ALL.map(|hart| {
+        if *hart.at(&runs) {
+            Stood::of(*hart.at(&counters), lockup(hart))
+        } else {
+            Stood::Held
+        }
     })
 }
 
@@ -210,9 +231,14 @@ impl<O> Chip<O> {
     pub fn last(&self) -> Last {
         Last {
             causes: self.causes,
+            stood: self.stood(),
             end: end(),
             starts: self.starts,
         }
+    }
+
+    fn stood(&self) -> [Stood; HARTS] {
+        stood(|hart| self.root.lockup(hart))
     }
 
     /// Take the ground over from the bootstrap: the watchdog armed, its clock compared,
@@ -249,14 +275,16 @@ impl<O> Chip<O> {
 
     fn ground<T: Table>(self, table: T) -> Result<Ground<T>, StartFault> {
         // Before the adoption prints the records and lets them go.
-        let hang = reset_causes::hang_reset(self.causes, &last::end());
-        let ((hardware, right, hart1), adopted) = adoption::run::<Esp32s31, _, _>(
+        let hang = reset_causes::hang_reset(self.causes, Before::of(&last::end(), self.starts));
+        let stood = self.stood();
+        let ((mut hardware, right, mut hart1), adopted) = adoption::run::<Esp32s31, _, _>(
             self.entered,
             self.root.into_runtime(),
             |parts| crate::arm_watchdogs(parts, hang),
             table,
             |parts| {
                 reset_causes::say(self.causes);
+                stood::say(&stood, |note| console::early(note).is_whole());
                 if let Some(record) = panic::peek_previous() {
                     // A record that was not written whole stays for the next boot.
                     let _unwritten = diagnostics::emit_previous_panic(whole, &record);
@@ -265,6 +293,16 @@ impl<O> Chip<O> {
             },
         )?
         .into_parts();
+        // From here on a hart that locks stands there, and the watchdog ends it: its own reset
+        // would leave the other hart and the devices running into a start.
+        hardware
+            .cores
+            .leave_lock_ups_to_the_watchdog()
+            .map_err(|_| StartFault::Named(name!("cores-not-free"; 32)))?;
+        // What the next start is told of this hart, by the loader's word already; what is
+        // relied on is written here.
+        hart1.monitor_clock.open();
+        hart1.monitor.record(BOOT_HART);
         exception::report_stack_guard();
         Ok((hardware, table.tokens(right), Hart0 { adopted }, hart1))
     }

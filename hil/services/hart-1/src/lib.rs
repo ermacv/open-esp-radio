@@ -3,7 +3,7 @@
 //! The HIL hart-1 service: the two harts of the device wake each other's tasks as often
 //! as the host asks, hart 0 reads past the data cache while hart 1 polls a word of the
 //! same memory, hart 1's runs end and begin again, both harts trap at one instant, a line
-//! without a handler raises an interrupt, and
+//! without a handler raises an interrupt, hart 1 locks with hart 0 stopped, and
 //! hart 1 stops answering when it is told to.
 
 use postcard_schema::Schema;
@@ -16,6 +16,7 @@ oer_protocols_hil_protocol::messages! {
     endpoint Looks = "hart-1/looks" => Looked;
     endpoint Stray = "hart-1/stray" => Strayed;
     endpoint TrapBoth = "hart-1/trap" => Trapping;
+    endpoint Lock = "hart-1/lock" => Locking;
     endpoint Hang = "hart-1/hang" => Hanging;
     topic Crossed = "hart-1/crossed";
     topic Missed = "hart-1/missed";
@@ -23,6 +24,7 @@ oer_protocols_hil_protocol::messages! {
     topic Looked = "hart-1/looked";
     topic Strayed = "hart-1/strayed";
     topic Trapping = "hart-1/trapping";
+    topic Locking = "hart-1/locking";
     topic Hanging = "hart-1/hanging";
 }
 
@@ -166,6 +168,15 @@ pub struct TrapBoth;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Trapping;
 
+/// Hart 1 traps, stops hart 0 as every exception's handler does, and traps again inside the
+/// handler, which locks it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Lock;
+
+/// It is told to: the device is gone a tenth of a second later.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Locking;
+
 /// Hart 1 keeps its executor for good.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Hang;
@@ -188,6 +199,7 @@ oer_protocols_hil_agent::service! {
         Looks(Looks) => command looks,
         Stray(Stray) => command stray,
         TrapBoth(TrapBoth) => command trap,
+        Lock(Lock) => command lock,
         Hang(Hang) => command hang,
     }
 }

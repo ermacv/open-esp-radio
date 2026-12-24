@@ -30,6 +30,8 @@ program of an image before may still write the retained memory. It then makes th
 initial bounded timer latch check, creates the common boot deadline and lets that
 core's last writes pass (`BootProfile::LP_CORE_SLEEP`), and only then reads the
 retained words and installs the console.
+Before that it looks whether the program that ended asked for the widest reset
+(`stage_word::asked`), and makes it at once (`BootProfile::reset_all`).
 It then selects LP-fast, contains secondary harts and initializes APM/TRNG,
 takes over watchdogs with RTC still armed, applies brownout policy, takes
 the L1 caches (`BootProfile::take_caches`: the chip's driver holds the caches'
@@ -85,7 +87,14 @@ on timer group zero's frequency counter, `ip/espressif/timg`, and its target wor
 `CalibrationClock` of `esp32s31/ip/hp-sys-clkrst`), called by the binding's
 `BootProfile::slow_clock`; the runner prints the rate, hands it on to the
 runtime beside the start's number (`stage_word::slow_clock`) and arms the RTC watchdog's
-hold from it. The driver's failure is the boot's
+hold from it. Its last write before the jump feeds that watchdog and leaves it armed
+(`BootProfile::hand_off_watchdogs`), so no step of a start runs without one: the runtime
+has the whole hold, nine seconds on the S31, until it arms its own.
+
+Where each hart stood when it was reset the mask ROM may keep (`BootProfile::stood`): the
+runner prints it (`OER_BOOT stood`) and hands it on with the start's number. The place is a
+fact of the ROM (`[rom] stood`), and a chip whose ROM keeps none has neither its region in the
+bootstrap's link nor the line. The driver's failure is the boot's
 (`BootFailure::Wait` or `BootFailure::SlowClock`).
 
 The S31 brownout is the chip's driver (`drivers/brownout` on the detector's

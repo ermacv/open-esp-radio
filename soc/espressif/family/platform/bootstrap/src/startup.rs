@@ -9,7 +9,7 @@ use oer_soc_espressif_family_boot::{
     mmu,
     wait::{Boot, BootBudget, BootDeadline, BootWait},
 };
-use oer_soc_espressif_family_contracts_layout::Layout;
+use oer_soc_espressif_family_contracts_layout::{Layout, starts::Stood};
 use oer_soc_espressif_family_contracts_platform::EarlyText;
 use oer_soc_espressif_family_drivers_system_timer::LatchStuck;
 
@@ -101,9 +101,16 @@ pub trait BootProfile: Sized {
     fn rest_radio_power(power: &mut Self::RadioPower, active: &mut Self::Active);
     /// Switch the analog bus on until the result ends.
     fn analog_on(bus: &mut Self::AnalogBus) -> Self::AnalogBusOn<'_>;
+    /// Where each hart stood at its last reset, as the mask ROM kept it: none of a chip
+    /// whose ROM keeps none.
+    fn stood() -> Stood;
     fn take_watchdogs(parts: Self::WatchdogParts) -> Self::Watchdogs;
-    /// The boot's last write before the jump: the RTC backstop disarmed.
+    /// The boot's last write before the jump: the RTC backstop fed. It stays armed, so the
+    /// runtime has its whole hold until it arms its own.
     fn hand_off_watchdogs(watchdogs: Self::ArmedWatchdogs);
+    /// Have the watchdog reset the chip as wide as it can, at once, and feed it no more: the
+    /// end of a start that found itself asked to.
+    fn reset_all(parts: Self::WatchdogParts, asked: crate::stage_word::WideResetAsked);
     /// Arm the RTC watchdog as the bootstrap's backstop, its hold counted
     /// on the slow clock measured at `rate`.
     ///
@@ -341,7 +348,13 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         let held = deadline.hold(B::LP_CORE_SLEEP);
         (deadline, held)
     });
-    let previous = crate::start::<B::Port>();
+    if let Some(asked) = crate::stage_word::asked() {
+        B::reset_all(watchdogs, asked);
+        loop {
+            oer_portable_machine_riscv::wait_for_interrupt();
+        }
+    }
+    let previous = crate::start::<B::Port>(B::stood());
     B::install_console(console);
     crate::started::<B::Port>(previous);
     checked::<B, _>(resources.pma.map_err(Into::into));

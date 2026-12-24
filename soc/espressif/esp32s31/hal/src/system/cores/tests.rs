@@ -111,6 +111,28 @@ fn the_owner_s_operations_borrow_the_words_until_a_fatal_path_holds_them() {
 }
 
 #[test]
+fn a_lock_up_s_reset_goes_off_for_both_harts_and_nothing_else_of_their_words() {
+    let mut memory = Memory::new(0);
+    memory.0[3].fill(u32::MAX);
+    {
+        let cell = memory.cell();
+        let resets =
+            |cell: &ClaimCell<HostRegisters<'_>>| operate(cell, |words| words.lock_up_resets());
+        assert_eq!(resets(&cell), Ok([true; 2]));
+        assert_eq!(operate(&cell, |words| words.clear_lock_up_resets()), Ok(()));
+        assert_eq!(resets(&cell), Ok([false; 2]));
+    }
+    let cleared: Vec<_> = memory.0[3]
+        .iter()
+        .filter(|word| **word != u32::MAX)
+        .map(|word| word.count_zeros())
+        .collect();
+    // Its own bit, and the request of the hart's reset, which reads back what was asked and is
+    // never asked again by a change of its neighbours.
+    assert_eq!(cleared, [2, 2], "of each hart's word");
+}
+
+#[test]
 fn the_first_fatal_hart_wins_and_the_other_hart_loses() {
     let mut memory = Memory::new(u32::MAX);
     let cell = memory.cell();

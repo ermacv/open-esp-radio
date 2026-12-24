@@ -18,7 +18,7 @@ use oer_portable_memory_placement::retained::RetainedCell;
 use oer_soc_espressif_family_boot::slow_clock::SlowClockRate;
 use oer_soc_espressif_family_contracts_layout::{
     boot_stage::BootStage,
-    starts::{self, Start},
+    starts::{self, Start, Stood},
 };
 
 oer_soc_espressif_family_contracts_layout::retained_static! {
@@ -52,6 +52,23 @@ impl Previous {
     }
 }
 
+/// The program before this start asked for the widest reset, and is answered: the word says
+/// [`BootStage::RuntimeEntered`] again.
+pub struct WideResetAsked(());
+
+/// Take the request of the program that ended before this start, if it made one. The start
+/// that takes it resets the chip and is no start of the count, so the next one reads that
+/// program's end as the last.
+pub fn asked() -> Option<WideResetAsked> {
+    match previous() {
+        Previous::Reached(BootStage::WideResetAsked) => {
+            reached(BootStage::RuntimeEntered);
+            Some(WideResetAsked(()))
+        }
+        Previous::Reached(_) | Previous::NoRecord | Previous::Unread => None,
+    }
+}
+
 /// The stage the previous boot left in the word.
 pub fn previous() -> Previous {
     match WORD.try_lock() {
@@ -61,16 +78,20 @@ pub fn previous() -> Previous {
     }
 }
 
-/// Count this start, which found `previous`: its number, for the bootstrap to print. It
+/// Count this start, which found `previous` and where each hart `stood`: its number, for the bootstrap to print. It
 /// comes as soon as nobody else writes this memory, once the core beside the harts is held:
 /// a boot that fails anywhere after it is counted.
-pub fn count(previous: Previous) -> Option<Start> {
+pub fn count(previous: Previous, stood: Stood) -> Option<Start> {
     let found = match previous {
         Previous::Reached(stage) => Some(stage),
         Previous::NoRecord | Previous::Unread => None,
     };
     let mut held = STARTS.try_lock()?;
-    let words = starts::started(oer_portable_machine_mmio::read_volatile(&*held), found);
+    let words = starts::started(
+        oer_portable_machine_mmio::read_volatile(&*held),
+        found,
+        stood,
+    );
     // Volatile: the words are read after a reset or by the runtime, never later here.
     oer_portable_machine_mmio::write_volatile(&mut *held, words);
     starts::number(words)
@@ -104,7 +125,7 @@ pub fn reached(stage: BootStage) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Previous, count, previous, reached};
+    use super::{Previous, asked, count, previous, reached};
     use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
 
     #[test]
@@ -115,6 +136,13 @@ mod tests {
         reached(BootStage::Handoff);
         assert_eq!(previous().name(), "HANDOFF");
         assert_eq!(Previous::NoRecord.name(), "none");
+        // In one test, since the word is one: a request is taken once, and leaves the end
+        // of the program that made it to be read.
+        assert!(asked().is_none());
+        reached(BootStage::WideResetAsked);
+        assert!(asked().is_some());
+        assert_eq!(previous(), Previous::Reached(BootStage::RuntimeEntered));
+        assert!(asked().is_none());
     }
 
     #[test]
@@ -124,9 +152,9 @@ mod tests {
         use oer_soc_espressif_family_boot::slow_clock::SlowClockRate;
         use oer_soc_espressif_family_contracts_layout::starts;
         oer_soc_espressif_family_contracts_layout::retained_static! {
-            static KEPT: [u32; 5];
+            static KEPT: [u32; 7];
         }
-        *KEPT.try_lock().unwrap() = starts::started([0; 5], Some(BootStage::Psram));
+        *KEPT.try_lock().unwrap() = starts::started([0; 7], Some(BootStage::Psram), [3, 4]);
         let rate = SlowClockRate::counted(
             Hertz::constant::<40_000_000>(),
             U32::<15>::constant::<1024>(),
@@ -138,6 +166,7 @@ mod tests {
         assert_eq!(starts::slow_clock_hertz(words), Some(152_286));
         assert_eq!(starts::number(words), Some(super::Start::FIRST));
         assert_eq!(starts::found(words), Some(BootStage::Psram));
+        assert_eq!(starts::stood(words), [3, 4]);
     }
 
     #[test]
@@ -147,7 +176,7 @@ mod tests {
             Previous::Reached(BootStage::Psram),
             Previous::Unread,
         ]
-        .map(|found| count(found).map(super::Start::get));
+        .map(|found| count(found, [0; 2]).map(super::Start::get));
         assert_eq!(numbers, [Some(1), Some(2), Some(3)]);
     }
 }

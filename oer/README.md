@@ -40,7 +40,10 @@ the one before, and refuses with one type, `StartFault`, for what no build can k
 the executor runs there is no level that could handle a failure, so `main` records it and
 resets the chip. `chip.last()` tells how the last start ended and how many came in a row
 since one that called itself well: what to do then is the program's policy. A program that
-runs ends by its own word alone, `restart_chip` or `program_fault`.
+runs ends by its own word alone, `restart_chip` or `program_fault`. The bootstrap hands the
+chip over with its watchdog armed and fed: `main` has nine seconds to `adopt`, which arms the
+program's own. Hart 0 alone feeds it: a program that runs hart 1 asks it now and then, since
+a hart 1 that hangs or locks is ended by nothing else.
 
 Three images begin so: [`formatted-text`](../examples/README.md),
 [`hil-aes`](../hil/images/aes/README.md) and [`hil-network`](../hil/images/network/README.md).

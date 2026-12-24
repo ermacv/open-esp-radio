@@ -10,7 +10,7 @@ use core::{
 
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_last_boot::{
-    self as service, End, Ending, FAULT, LOAD_ANSWERED, REFUSED, Request, SayWell, Way,
+    self as service, End, Ending, FAULT, LOAD_ANSWERED, REFUSED, Request, SayWell, Way, Window,
 };
 use oer_portable_memory_hand_over::{
     AtomicWaker, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
@@ -91,7 +91,9 @@ impl Observe for Twice {
         Controller::exception(claim, frame, stop, beside);
         // ORDERING: Relaxed: this hart stored it before the exception.
         if AGAIN.load(Ordering::Relaxed) {
-            oer_portable_machine_riscv::illegal_instruction()
+            // At an address, of a cause and with a value of its own, by which the record of a
+            // lock-up tells which of the two is the later.
+            crate::unmapped::load(Window::Psram);
         }
     }
 }

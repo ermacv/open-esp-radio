@@ -412,6 +412,16 @@ fn the_slow_clock_s_record_prints_its_rate_and_its_count() {
 }
 
 #[test]
+fn the_record_of_where_the_harts_stood_names_both() {
+    let mut bytes = Vec::new();
+    super::StoodRecord([0x2f00_31b2, 0]).write(|chunk| bytes.extend_from_slice(chunk));
+    assert_eq!(
+        std::string::String::from_utf8(bytes).expect("ASCII record"),
+        "OER_BOOT stood hart0=0x2f0031b2 hart1=0x00000000\r\n"
+    );
+}
+
+#[test]
 fn the_flash_timing_record_names_the_candidate_and_both_masks() {
     let mut bytes = Vec::new();
     super::FlashTimingRecord(oer_soc_espressif_family_boot::flash::FlashTiming {

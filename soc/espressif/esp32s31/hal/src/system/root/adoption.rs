@@ -116,6 +116,11 @@ pub struct Hart1Parts {
     pub line: FromCpu1,
     /// That line's part for its handler.
     pub irq: FromCpu1Irq,
+    /// The bus monitor, which keeps where each hart stood: hart 1's half is switched on after
+    /// its last reset.
+    pub monitor: crate::peripherals::bus_monitor::BusMonitor,
+    /// Its gate.
+    pub monitor_clock: crate::peripherals::bus_monitor::BusMonitorClock,
     /// The place of what the hart is handed at its bring-up.
     pub mail: Right<Hart1Mail>,
     /// The place of what crosses between a program and the hart.

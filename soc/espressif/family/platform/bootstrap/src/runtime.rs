@@ -13,6 +13,8 @@ use oer_portable_values_checksum::RecordCrc32;
 use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline};
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
+#[cfg(any(test, target_arch = "riscv32"))]
+use oer_soc_espressif_family_contracts_layout::starts::Stood;
 use oer_soc_espressif_family_contracts_layout::{
     Layout,
     stage_two::{CRC_OFFSET, Header as RuntimeHeader},
@@ -43,16 +45,20 @@ macro_rules! panic_handler {
 /// is not installed yet, so the previous stage is returned for
 /// [`started`] to print once it is.
 #[cfg(target_arch = "riscv32")]
-pub fn start<C: EarlyText>() -> Found {
+pub fn start<C: EarlyText>(stood: Stood) -> Found {
     let hart = oer_portable_machine_riscv::hart_id();
     if !oer_soc_espressif_family_contracts_layout::boot::may_boot(hart) {
         fail::<C>("OER_BOOT bootstrap=FAIL reason=not-boot-hart\r\n");
     }
     // The previous boot's word is read before this boot's first write.
     let previous = crate::stage_word::previous();
-    let start = crate::stage_word::count(previous);
+    let start = crate::stage_word::count(previous, stood);
     crate::stage_word::reached(BootStage::Start);
-    Found { previous, start }
+    Found {
+        previous,
+        start,
+        stood,
+    }
 }
 
 /// What a boot finds and counts before its console is installed.
@@ -61,10 +67,12 @@ pub fn start<C: EarlyText>() -> Found {
 pub struct Found {
     previous: crate::stage_word::Previous,
     start: Option<oer_soc_espressif_family_contracts_layout::starts::Start>,
+    stood: Stood,
 }
 
 /// Print `OER_BOOT bootstrap=START previous=<stage> start=<number>`, the stage the previous
-/// boot reached last as [`start`] read it, once the console is installed.
+/// boot reached last as [`start`] read it, and where each hart stood if one is known, once the
+/// console is installed.
 #[cfg(target_arch = "riscv32")]
 pub fn started<C: EarlyText>(found: Found) {
     print::<C>("OER_BOOT bootstrap=START previous=");
@@ -77,6 +85,29 @@ pub fn started<C: EarlyText>(found: Found) {
         },
     );
     print::<C>("\r\n");
+    if found.stood != [0; 2] {
+        StoodRecord(found.stood).write(|bytes| {
+            let _ = C::text(bytes);
+        });
+    }
+}
+
+/// `OER_BOOT stood hart0=0x<pc> hart1=0x<pc>`: where each hart stood when it was reset.
+#[cfg(any(test, target_arch = "riscv32"))]
+struct StoodRecord(Stood);
+
+#[cfg(any(test, target_arch = "riscv32"))]
+impl StoodRecord {
+    fn write(self, mut output: impl FnMut(&[u8])) {
+        output(b"OER_BOOT stood");
+        for (hart, pc) in [b" hart0=0x", b" hart1=0x"].into_iter().zip(self.0) {
+            output(hart);
+            let [high1, high0, low1, low0] = pc.to_be_bytes();
+            hex_u16(u16::from_be_bytes([high1, high0]), &mut output);
+            hex_u16(u16::from_be_bytes([low1, low0]), &mut output);
+        }
+        output(b"\r\n");
+    }
 }
 
 /// Record `stage` in the boot's stage word, then print its `OER_BOOT` line.
@@ -417,7 +448,7 @@ fn stage_in_blocks<'a, const BLOCK: usize>(
 /// Report `PASS handoff=stage2`, run the final boot writes and enter the
 /// published stage two with interrupts disabled. Never returns.
 ///
-/// `finish_boot` disables the RTC watchdog immediately before the jump;
+/// `finish_boot` feeds the RTC watchdog immediately before the jump and leaves it armed;
 /// all fallible boot work must already have completed.
 ///
 /// `ENTRY` is the stage-two entry the bootstrap's build knows (the entry word

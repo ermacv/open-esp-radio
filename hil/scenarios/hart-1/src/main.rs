@@ -2,19 +2,19 @@
 
 //! The second hart, over the probe `esp32s31-hart-1`: tasks on two harts wake each
 //! other, the one's misses are served while the other polls, hart 1's runs end and begin
-//! again, two harts that trap at once leave one record, a line without a handler is closed at its first interrupt, and a hart that hangs is noticed by the program. See the README.
+//! again, two harts that trap at once leave one record, a line without a handler is closed at its first interrupt, and a hart that hangs is noticed by the program, and one that locks with the other stopped by the watchdog. See the README.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
 use oer_hil_host_link::CallError;
 use oer_hil_services_hart_1::{
-    Arbitration, Cross, Crossed, Hang, Looks, MOST_READS, Miss, Missed, OPENED, Ran, Request, Runs,
-    SILENT, Stray, Strayed, TrapBoth, Which,
+    Arbitration, Cross, Crossed, Hang, Lock, Looks, MOST_READS, Miss, Missed, OPENED, Ran, Request,
+    Runs, SILENT, Stray, Strayed, TrapBoth, Which,
 };
 use oer_protocols_hil_protocol::{
     Service as _,
-    base::{BootEvidence, End, GetBootStatus, ResetReason},
+    base::{BootEvidence, End, GetBootStatus, ResetReason, Stood},
 };
 
 const SCENARIO: Scenario = Scenario::new("hart-1", "esp32s31-hart-1", &[Request::KEYS]);
@@ -56,6 +56,14 @@ const CAUSE: u32 = 0xfff;
 /// The cause that a hart reads whose own path reset the chip. The other hart reads `0x0c`, by
 /// which that path reset it before, or this too, where the chip's reset wrote over it.
 const RESET_THE_CHIP: u8 = 0x03;
+/// The RTC watchdog's reset of its whole domain, which alone has hart 0 go on after hart 1
+/// stopped it.
+const WATCHDOG_OF_ALL: u8 = 0x10;
+/// How long after the order the next start answers: the watchdog's first stage nine seconds
+/// after the last feed, which came up to a second before the order, its second four later,
+/// and a start of less than a second and a half.
+const BOTH_STAGES: core::ops::RangeInclusive<Duration> =
+    Duration::from_millis(11_900)..=Duration::from_millis(15_000);
 
 const CASES: &[Case] = &[
     Case {
@@ -81,6 +89,10 @@ const CASES: &[Case] = &[
     Case {
         name: "both-harts-trap",
         run: both_harts_trap,
+    },
+    Case {
+        name: "hart-1-stops-hart-0-and-locks",
+        run: hart_1_stops_hart_0_and_locks,
     },
     Case {
         name: "a-hart-that-hangs",
@@ -395,6 +407,57 @@ fn both_harts_trap(cx: &mut Cx<'_>) -> Result<(), Failure> {
     torn(&times)
 }
 
+/// Why the start after a lock-up of hart 1, which had stopped hart 0, was not told what it
+/// is; none where it was. The wide reset leaves the program's record alone: the chip's of the
+/// lock-up is gone, and so is where the harts stood.
+fn unlike_a_lock_up(told: &BootEvidence) -> Option<String> {
+    let trapped = matches!(
+        &told.end,
+        End::Exception(fault)
+            if fault.trap.hart == 1 && fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION
+    );
+    let lawful =
+        trapped && told.raw_reset_reason == WATCHDOG_OF_ALL && told.stood == [Stood::Untold; 2];
+    (!lawful).then(|| {
+        format!(
+            "expected hart 1's illegal instruction and the cause {WATCHDOG_OF_ALL:#04x}, and no \
+             word of where a hart stood; read {:#04x}, {:x?} and {:?}",
+            told.raw_reset_reason, told.stood, told.end
+        )
+    })
+}
+
+fn hart_1_stops_hart_0_and_locks(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    // The case before it ended by a recorded trap, after which a start has the wide reset
+    // alone. After the host's reset it has both stages.
+    cx.reset()?;
+    cx.call(Lock, ANSWER)?;
+    let ordered = Instant::now();
+    cx.leaves_its_boot(BOTH_STAGES.end().saturating_add(ANSWER))?;
+    cx.follow_restart()?;
+    let after = ordered.elapsed();
+    let told = cx.call(GetBootStatus, ANSWER)?;
+    cx.measure(
+        "told",
+        serde_json::json!({
+            "causes": [told.raw_reset_reason, told.raw_reset_reason_hart1],
+            "stood": format!("{:x?}", told.stood),
+            "end": format!("{:?}", told.end),
+            "after_ms": after.as_millis(),
+        }),
+    );
+    if let Some(why) = unlike_a_lock_up(&told) {
+        return Err(Failure::Fail(why));
+    }
+    if BOTH_STAGES.contains(&after) {
+        Ok(())
+    } else {
+        Err(Failure::Fail(format!(
+            "the next start answered after {after:?}, expected within {BOTH_STAGES:?}"
+        )))
+    }
+}
+
 fn a_hart_that_hangs(cx: &mut Cx<'_>) -> Result<(), Failure> {
     cx.call(Hang, ANSWER)?;
     cx.follow_restart()?;
@@ -403,17 +466,19 @@ fn a_hart_that_hangs(cx: &mut Cx<'_>) -> Result<(), Failure> {
         "told",
         serde_json::json!({
             "cause": told.raw_reset_reason,
+            "stood": format!("{:x?}", told.stood),
             "end": format!("{:?}", told.end),
         }),
     );
-    match &told.end {
-        End::Program { reason }
+    match (&told.end, told.stood) {
+        (End::Program { reason }, [Stood::At(_), Stood::At(_)])
             if reason.as_str() == SILENT && told.reset_reason == ResetReason::Software =>
         {
             Ok(())
         }
-        end => Err(Failure::Fail(format!(
-            "expected the program's end by {SILENT}, read {:?} and {end:?}",
+        (end, stood) => Err(Failure::Fail(format!(
+            "expected the program's end by {SILENT} and where each hart stood, read {:?}, \
+             {stood:x?} and {end:?}",
             told.reset_reason
         ))),
     }
@@ -422,6 +487,7 @@ fn a_hart_that_hangs(cx: &mut Cx<'_>) -> Result<(), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oer_protocols_hil_protocol::base::{ExceptionFault, TrapState};
 
     const RUN: Crossed = Crossed {
         to_hart0: 2 * ROUNDS,
@@ -493,6 +559,39 @@ mod tests {
                 panic!("no verdict");
             };
             assert!(why.contains(never), "{why}");
+        }
+    }
+
+    #[test]
+    fn a_lock_up_of_hart_1_passes_by_its_record_the_wide_reset_and_no_place_alone() {
+        let told = |hart, cause, stood| BootEvidence {
+            reset_reason: ResetReason::RtcWatchdog,
+            raw_reset_reason: cause,
+            raw_reset_reason_hart1: cause,
+            stood,
+            end: End::Exception(ExceptionFault {
+                trap: TrapState {
+                    hart,
+                    mcause: ILLEGAL_INSTRUCTION,
+                    mepc: 0,
+                    mtval: 0,
+                    ra: 0,
+                    sp: 0,
+                    mscratch: 0,
+                },
+                observed: None,
+            }),
+            starts: 2,
+        };
+        let untold = [Stood::Untold; 2];
+        assert_eq!(unlike_a_lock_up(&told(1, WATCHDOG_OF_ALL, untold)), None);
+        for other in [
+            told(0, WATCHDOG_OF_ALL, untold),
+            // The narrow reset, which leaves hart 0 stopped, or did so until now.
+            told(1, 0x09, untold),
+            told(1, WATCHDOG_OF_ALL, [Stood::At(4), Stood::Untold]),
+        ] {
+            assert!(unlike_a_lock_up(&other).is_some(), "{other:?} passes");
         }
     }
 

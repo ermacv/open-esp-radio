@@ -208,6 +208,9 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "soc/espressif/esp32s31/bootstrap/src/entry.rs:crate::bootstrap_main:terminal-entry:bootstrap_main:1" = { owner = "soc/espressif/esp32s31/bootstrap", classes = ["configuration-boot"], leaves = "bootstrap" }
 "soc/espressif/esp32s31/bootstrap/src/entry.rs:crate:terminal-binding:panic_handler:1" = { owner = "soc/espressif/esp32s31/bootstrap", classes = ["rust-panic"], leaves = "bootstrap" }
 
+# soc/espressif/esp32s31/bootstrap/src/profile/startup.rs
+"soc/espressif/esp32s31/bootstrap/src/profile/startup.rs:crate::profile::startup:retained-slot:retained_static:1" = { owner = "soc/espressif/esp32s31/bootstrap", classes = ["unexpected-hardware"], stays = "mechanism" }
+
 # hil/probes/esp32s31-case-c-sender/src/diagnostic.rs
 "hil/probes/esp32s31-case-c-sender/src/diagnostic.rs:crate::diagnostic:retained-slot:retained_static:1" = { owner = "hil/probes/esp32s31-case-c-sender", classes = ["configuration-boot", "cpu-exception", "rust-panic"], leaves = "radio-probes", stays = "hardware" }
 "hil/probes/esp32s31-case-c-sender/src/diagnostic.rs:crate::diagnostic::report_previous:terminal-reference:fatal_halt:1" = { owner = "hil/probes/esp32s31-case-c-sender", classes = ["cpu-exception", "rust-panic"], leaves = "radio-probes", stays = "hardware" }

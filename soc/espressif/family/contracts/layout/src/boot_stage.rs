@@ -13,7 +13,7 @@
 /// from what memory held without one (garbage after power-on).
 const TAG: u32 = 0xb007_0000;
 
-/// A stage of the boot, in the order a boot reaches them.
+/// A stage of the boot, in the order a boot reaches them; the last is a request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BootStage {
     /// The bootstrap started on the boot hart.
@@ -34,10 +34,14 @@ pub enum BootStage {
     Handoff,
     /// The runtime has entered.
     RuntimeEntered,
+    /// The program failed after one that failed too, and asks the next start for the widest
+    /// reset. That start puts [`Self::RuntimeEntered`] back, by which the one after it reads
+    /// this program's end, and is not counted.
+    WideResetAsked,
 }
 
 /// Every stage, in order.
-pub const STAGES: [BootStage; 9] = [
+pub const STAGES: [BootStage; 10] = [
     BootStage::Start,
     BootStage::Brownout,
     BootStage::Init,
@@ -47,6 +51,7 @@ pub const STAGES: [BootStage; 9] = [
     BootStage::FlashTuned,
     BootStage::Handoff,
     BootStage::RuntimeEntered,
+    BootStage::WideResetAsked,
 ];
 
 impl BootStage {
@@ -62,6 +67,7 @@ impl BootStage {
             Self::FlashTuned => 7,
             Self::Handoff => 8,
             Self::RuntimeEntered => 9,
+            Self::WideResetAsked => 10,
         }
     }
 
@@ -83,6 +89,7 @@ impl BootStage {
             Self::FlashTuned => "FLASH_TUNED",
             Self::Handoff => "HANDOFF",
             Self::RuntimeEntered => "RUNTIME",
+            Self::WideResetAsked => "WIDE_RESET_ASKED",
         }
     }
 
@@ -124,7 +131,7 @@ mod tests {
             0x0000_0001,
             0xb006_0001,
             0xb007_0000,
-            0xb007_000a,
+            0xb007_000b,
             0xb007_0101,
             0xdead_beef,
         ] {
@@ -145,7 +152,8 @@ mod tests {
                 "DESTINATION_CRC",
                 "FLASH_TUNED",
                 "HANDOFF",
-                "RUNTIME"
+                "RUNTIME",
+                "WIDE_RESET_ASKED"
             ]
         );
     }

@@ -663,6 +663,24 @@ impl Memory {
                 .into());
             }
         }
+        if let Some(rom) = rom
+            && let Some(stood) = rom.stood
+            && (!stood.origin().is_multiple_of(crate::Widths::WORD_BYTES)
+                || !stood.length().is_multiple_of(crate::Widths::WORD_BYTES)
+                || !rom.sram.iter().any(|range| {
+                    range.kept == Kept::Bootstrap
+                        && range.start <= stood.origin()
+                        && stood.end() <= range.end
+                }))
+        {
+            return Err(format!(
+                "`[rom] stood` {:#010x}..{:#010x} is words of a range the ROM keeps until stage \
+                 two starts",
+                stood.origin(),
+                stood.end()
+            )
+            .into());
+        }
         Ok(())
     }
 
@@ -992,6 +1010,9 @@ pub struct Rom {
     /// What the ROM uses of the internal SRAM, `start..end`, and while it
     /// keeps each range.
     pub sram: Vec<RomSram>,
+    /// Where it keeps the program counter each hart had at its last reset, a
+    /// word a hart; `None` for a ROM that keeps none.
+    pub stood: Option<Region>,
     /// The ROM as the first-stage loader.
     pub boot: RomBoot,
     /// How the ROM starts a secondary hart; `None` for a ROM of one hart.
