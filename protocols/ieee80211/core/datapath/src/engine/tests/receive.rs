@@ -2927,7 +2927,7 @@ const AWAKE: StaPowerManagement = StaPowerManagement::Active;
 
 /// A frame of `control` from `transmitter` to the access point: a header of
 /// three addresses, and an MSDU behind that of a data frame.
-fn uplink(control: u16, transmitter: [u8; 6]) -> Vec<u8> {
+pub(super) fn uplink(control: u16, transmitter: [u8; 6]) -> Vec<u8> {
     let mut frame = data(1, IPV4, 5);
     frame[..2].copy_from_slice(&control.to_le_bytes());
     frame[4..10].copy_from_slice(&ACCESS_POINT_ADDRESS);
@@ -2944,9 +2944,23 @@ pub(super) fn ps_poll(association: u16, receiver: [u8; 6], transmitter: [u8; 6])
     frame
 }
 
-/// The access point's engine with clients A and B linked, and what it told
-/// of its clients once `frames` were read, each in its own round.
+/// How client `peer` is, as its view says.
+fn power(engine: &mut ApEngine<'_, 2, 8>, peer: u8) -> StaPowerManagement {
+    let mut flowing = ap_flowing(engine);
+    let PeerPlace::Linked(linked) = flowing.client(Client::new(peer).unwrap()) else {
+        panic!("the client is linked");
+    };
+    linked.power()
+}
+
+/// What it told of its clients, as [`heard_of`].
 fn told_of(frames: &[Vec<u8>]) -> Vec<Heard> {
+    heard_of(frames).0
+}
+
+/// The access point's engine with clients A and B linked: what it told
+/// of its clients once `frames` were read, each in its own round, and how each is then.
+fn heard_of(frames: &[Vec<u8>]) -> (Vec<Heard>, [StaPowerManagement; 2]) {
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
@@ -2954,7 +2968,8 @@ fn told_of(frames: &[Vec<u8>]) -> Vec<Heard> {
             around.port.land(frame, meta());
             let _ = engine.received(&mut around.turn());
         }
-        around.told.clients
+        let powers = [0, 1].map(|peer| power(&mut *engine, peer));
+        (around.told.clients, powers)
     })
 }
 
@@ -2965,29 +2980,33 @@ const ACTION: u16 = 0x00d0;
 const PM: u16 = 0x1000;
 const MORE_FRAGMENTS: u16 = 0x0400;
 
-/// A client's power state is told with its first frame and as it changes,
-/// each client's by itself, from data, a Null and a management frame alike.
+/// A client listens from its link's making on, and its state is what its last exchange said,
+/// each client's by itself, from data, a Null and a management frame alike. Its waking is
+/// told, once.
 #[test]
-fn a_clients_power_state_is_told_as_it_changes() {
+fn a_clients_power_state_is_its_last_exchanges() {
     for kind in [DATA, NULL, ACTION] {
-        let told = told_of(&[
-            uplink(kind, CLIENT_A),
+        let frames = [
             uplink(kind, CLIENT_A),
             uplink(kind | PM, CLIENT_A),
             uplink(kind | PM, CLIENT_B),
             uplink(kind | PM, CLIENT_A),
             uplink(kind, CLIENT_A),
-        ]);
-        assert_eq!(
-            told,
-            [
-                Heard::Power(0, AWAKE),
-                Heard::Power(0, ASLEEP),
-                Heard::Power(1, ASLEEP),
-                Heard::Power(0, AWAKE),
-            ],
-            "{kind:04x}"
-        );
+            uplink(kind, CLIENT_A),
+        ];
+        let expected: [(&[Heard], _); 7] = [
+            (&[], [AWAKE, AWAKE]),
+            (&[], [AWAKE, AWAKE]),
+            (&[], [ASLEEP, AWAKE]),
+            (&[], [ASLEEP, ASLEEP]),
+            (&[], [ASLEEP, ASLEEP]),
+            (&[Heard::Woke(0)], [AWAKE, ASLEEP]),
+            (&[Heard::Woke(0)], [AWAKE, ASLEEP]),
+        ];
+        for (count, (told, powers)) in expected.into_iter().enumerate() {
+            let heard = heard_of(&frames[..count]);
+            assert_eq!(heard, (told.to_vec(), powers), "{kind:04x} {count}");
+        }
     }
 }
 
@@ -2998,11 +3017,13 @@ fn a_clients_state_is_told_before_its_frame() {
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
-        around.port.land(&uplink(ACTION | PM, CLIENT_A), meta());
-        let _ = engine.received(&mut around.turn());
-        assert_eq!(around.told.clients, [Heard::Power(0, ASLEEP)]);
-        assert_eq!(around.told.frames.len(), 1);
-        assert_eq!(around.told.frames_at_client, [0]);
+        for control in [ACTION | PM, ACTION] {
+            around.port.land(&uplink(control, CLIENT_A), meta());
+            let _ = engine.received(&mut around.turn());
+        }
+        assert_eq!(around.told.clients, [Heard::Woke(0)]);
+        assert_eq!(around.told.frames.len(), 2);
+        assert_eq!(around.told.frames_at_client, [1]);
     });
 }
 
@@ -3015,20 +3036,19 @@ fn a_frame_inside_an_exchange_or_for_another_says_nothing_of_power() {
     let mut other = uplink(DATA | PM, CLIENT_A);
     other[4..10].copy_from_slice(&DESTINATION);
     let from_ds = uplink(0x0208 | PM, CLIENT_A);
-    let told = told_of(&[
+    let heard = heard_of(&[
         uplink(DATA | PM | MORE_FRAGMENTS, CLIENT_A),
         group,
         other,
         from_ds,
-        uplink(DATA, CLIENT_A),
     ]);
-    assert_eq!(told, [Heard::Power(0, AWAKE)]);
+    assert_eq!(heard, (std::vec![], [AWAKE, AWAKE]));
 }
 
-/// A new link hears the client's state anew, whatever the last one said: the
-/// controller may keep another.
+/// A client listens upon its association, whatever its last link said (IEEE Std
+/// 802.11-2020, 11.2.3.2).
 #[test]
-fn a_new_link_hears_the_power_state_again() {
+fn a_new_link_begins_with_a_client_that_listens() {
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
@@ -3048,13 +3068,12 @@ fn a_new_link_hears_the_power_state_again() {
                     &mut around.turn(),
                 );
             }
+            assert_eq!(power(&mut *engine, 0), AWAKE);
             around.port.land(&uplink(NULL | PM, CLIENT_A), meta());
             let _ = engine.received(&mut around.turn());
+            assert_eq!(power(&mut *engine, 0), ASLEEP);
         }
-        assert_eq!(
-            around.told.clients,
-            [Heard::Power(0, ASLEEP), Heard::Power(0, ASLEEP)]
-        );
+        assert!(around.told.clients.is_empty());
     });
 }
 

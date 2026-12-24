@@ -4,8 +4,9 @@ Two harts whose tasks wake each other and whose loads share one data cache, and 
 that ends when its second hart does not answer. The scenario is [`hart-1`](../../scenarios/hart-1/README.md), the messages are
 the service `oer-hil-services-hart-1`.
 
-Hart 0 runs the HIL console, hart 1 its own executor, with its own timer, a comparator hart
-0's executor programs. Between them lie four exchanges
+Hart 0 runs the HIL console. Hart 1 is brought up by the image's start and lent its runs by
+the program: one that serves, with its own timer, a comparator hart 0's executor programs,
+until an order ends it. Between them lie four exchanges
 (`oer_portable_memory_hand_over::exchange`) in SRAM, whose ends wake each other's tasks by
 their wakers:
 
@@ -25,6 +26,11 @@ their wakers:
   fence. The data cache's arbitration is the image's or the random one, by the request; the
   image's is back before hart 1 is told to end. An interrupt's handler on hart 0 is part of
   the read it falls into.
+- **`hart-1/runs`** ends the run and begins the next so many times, each after questions
+  both ways. Hart 1 reads its own words before the first run opens a line and compares them
+  at the end of each, its lines closed.
+- **`hart-1/looks`** gives hart 1 so many runs that do nothing, and looks for the end of each
+  in a loop.
 - **`hart-1/hang`** has hart 1 loop without giving its executor back.
 
 Between the host's orders the program asks hart 1 something every 100 ms. No answer within

@@ -1061,6 +1061,12 @@ provenance = "observed"
 accuracy = "exact"
 completeness = "partial"
 
+[review.entity."SPI_FMEM_PMS%s_ADDR"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_C_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
+
+[review.entity."SPI_SMEM_PMS%s_ADDR"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_C_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
+
 [[registers]]
 name = "SPI_MEM_CMD"
 offset = 0x0
@@ -2567,7 +2573,7 @@ name = "SPI_FMEM_PMS%s_ADDR"
 offset = 0x110
 dim = { count = 4, stride = 0x4 }
 description = "SPI1 flash PMS section %s start address register"
-reset = { value = 0x0 }
+element-resets = [{ value = 0x0 }, { value = 0xffffff }, { value = 0x1ffffff }, { value = 0x2ffffff }]
 reserved = { mask = 0xe0000000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_C_REG_H"] }
 
 [[registers.fields]]
@@ -2639,7 +2645,7 @@ name = "SPI_SMEM_PMS%s_ADDR"
 offset = 0x140
 dim = { count = 4, stride = 0x4 }
 description = "SPI1 external RAM PMS section %s start address register"
-reset = { value = 0x0 }
+element-resets = [{ value = 0x0 }, { value = 0xffffff }, { value = 0x1ffffff }, { value = 0x2ffffff }]
 reserved = { mask = 0xe0000000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_C_REG_H"] }
 
 [[registers.fields]]

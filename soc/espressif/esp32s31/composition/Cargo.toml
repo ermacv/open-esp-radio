@@ -33,6 +33,7 @@ oer-soc-espressif-family-interrupt-table = { path = "../../family/interrupt-tabl
 oer-soc-espressif-family-contracts-platform = { path = "../../family/contracts/platform" }
 oer-portable-memory-hand-over = { path = "../../../../portable/memory/hand-over" }
 oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
+oer-soc-espressif-family-drivers-system-timer = { path = "../../family/drivers/system-timer" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
 oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
 static_cell.workspace = true

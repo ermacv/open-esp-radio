@@ -245,8 +245,7 @@ CAS election, `ClaimCell` quarantine, masked fatal proof and final system-reset
 trigger. Its containment port only clears ROM entries; the launch port
 (`drivers::cores::release`, boot word last, and `retire_boot_address`) is
 reached only through `Cores::start_secondary`, which consumes the runtime
-root's one-shot `LaunchPermit`; the released hart's grant moves out once
-(`Released::take_interrupts`). Confirmation counts at most 10,000 completed status reads, with a fence
+root's one-shot `LaunchPermit` and gives the hart's grant. Confirmation counts at most 10,000 completed status reads, with a fence
 before sampling and after success, and no peripheral takeover authority.
 
 `oer-soc-espressif-family-drivers-system-timer` owns latch settling and LO/HI/LO verification: 64
@@ -328,10 +327,12 @@ The sequence assigns no literal zero to analog69.04. SOURCE:
 
 ## Modem PLL and transmit queue facts
 
-Modem PLL source gating uses the pinned ESP-IDF 4d80c1b2 whole-word sequence:
-open `0x15 → 0x1d`, close `0x2d → 0x25`. Platform source-clock readback
-requires the open PLL image with the XTAL gate clear
-(`ESP_IDF_4D59230D_S31_MODEM_PLL_GATE`).
+The modem's clock changes its source in two whole-word stores of `MODEM_CONF`:
+to the PLL `0x05 → 0x1d`, to the crystal `0x0d → 0x25`. The first switches both
+sources off and leaves the selector, the second moves it and switches the target
+on, so the two never run together at the selector
+(`ESP_IDF_B30AD8BA_S31_MODEM_CLOCK_SOURCE`). The predicate of the open gate is
+`0x1d` (`ESP_IDF_4D59230D_S31_MODEM_PLL_GATE`).
 
 Ordinary legacy, HT and HE queue preparation sets CONTROL bit 22. The
 queue identity is `MacTxQueueIndex`, a closed four-value domain checked against

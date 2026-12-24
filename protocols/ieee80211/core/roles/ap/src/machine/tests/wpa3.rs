@@ -570,8 +570,7 @@ fn a_query_waits_for_a_client_that_sleeps() {
         bench.admit(&mut client, 0);
         bench.ap.tsf_started(at(bench.now));
         bench.steps();
-        bench.ap.power(place(0), StaPowerManagement::PowerSave);
-        assert_eq!(bench.steps(), "group Held, 0: link Held");
+        bench.sleeps(0);
         assert_eq!(
             bench.ap.polled(place(0), AssociationId::of_place(0)),
             ApPolled::Holder
@@ -609,7 +608,7 @@ fn a_query_waits_for_a_client_that_sleeps() {
                 ApPolled::Holder
             );
         } else {
-            bench.ap.power(place(0), StaPowerManagement::Active);
+            bench.wakes(0);
             let did = bench.steps();
             assert!(did.contains("0: protected query"), "{did}");
         }
@@ -623,8 +622,7 @@ fn a_query_that_never_went_ends_too() {
     let mut bench = serving(&mut slot);
     let mut client = Client::wpa3(1);
     bench.admit(&mut client, 0);
-    bench.ap.power(place(0), StaPowerManagement::PowerSave);
-    bench.steps();
+    bench.sleeps(0);
     bench.hear(&client.association());
     bench.reply_ended();
     let due = at(bench.now + 1_024_000);

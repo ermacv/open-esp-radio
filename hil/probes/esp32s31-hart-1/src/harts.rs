@@ -68,6 +68,12 @@ type Asks<Q, A> = Asking<'static, Q, A, Told, Told>;
 type InWork<Q, A> = Asked<'static, Q, A, Told, Told>;
 type Answers<Q, A> = Answering<'static, Q, A, Told, Told>;
 
+/// What an end of an exchange is asked: a question, or that its task ends with the run.
+pub enum Ask<Q> {
+    This(Q),
+    End,
+}
+
 /// What hart 1 does beside answering.
 pub enum Job {
     /// It asks hart 0 so many questions.
@@ -77,6 +83,7 @@ pub enum Job {
 }
 
 /// How a hart's questions went.
+#[derive(Default)]
 pub struct Run {
     /// The longest, from asked to answered.
     longest: Duration,
@@ -84,37 +91,43 @@ pub struct Run {
     wrong: u32,
 }
 
+/// Where hart 1's asking end is: a question spends it, and its answer gives it back.
+pub enum Up {
+    Here(Asks<Ask<u32>, u32>),
+    InWork,
+}
+
 /// The exchanges, in one place that both harts reach.
 pub struct Shared {
     /// Hart 0's questions.
-    down: Between<u32, u32>,
+    down: Between<Ask<u32>, u32>,
     /// Hart 1's.
-    up: Between<u32, u32>,
+    up: Between<Ask<u32>, u32>,
     /// What hart 1 does, and how it went once it has asked.
-    job: Between<Job, Run>,
+    job: Between<Ask<Job>, Run>,
     /// Hart 1 polls its word until it is zero, and says for how many cycles it did.
-    poll: Between<(), u64>,
+    poll: Between<Ask<()>, u64>,
 }
 
 /// Hart 0's ends.
 pub struct Ends0 {
     pub asking: Askings,
-    pub up: Answers<u32, u32>,
+    pub up: Answers<Ask<u32>, u32>,
 }
 
 /// What hart 0 asks by.
 pub struct Askings {
-    down: Asks<u32, u32>,
-    job: Asks<Job, Run>,
-    poll: Asks<(), u64>,
+    down: Asks<Ask<u32>, u32>,
+    job: Asks<Ask<Job>, Run>,
+    poll: Asks<Ask<()>, u64>,
 }
 
-/// Hart 1's ends.
+/// Hart 1's ends, which it is lent for each run.
 pub struct Ends1 {
-    pub down: Answers<u32, u32>,
-    pub job: Answers<Job, Run>,
-    pub up: Asks<u32, u32>,
-    pub poll: Answers<(), u64>,
+    pub down: Answers<Ask<u32>, u32>,
+    pub job: Answers<Ask<Job>, Run>,
+    pub up: Up,
+    pub poll: Answers<Ask<()>, u64>,
 }
 
 impl Shared {
@@ -145,31 +158,39 @@ impl Shared {
             Ends1 {
                 down: answers_down,
                 job: answers_job,
-                up: asks_up,
+                up: Up::Here(asks_up),
                 poll: answers_poll,
             },
         )
     }
 }
 
-/// Answer every question with its complement.
-pub async fn answer(mut end: Answers<u32, u32>) -> ! {
+/// Answer every question with its complement, until the end.
+pub async fn answer(end: &mut Answers<Ask<u32>, u32>) {
     loop {
-        let (question, reply) = end.next().await;
-        reply.answer(!question);
+        match end.next().await {
+            (Ask::This(question), reply) => {
+                reply.answer(!question);
+            }
+            (Ask::End, reply) => {
+                reply.answer(0);
+                return;
+            }
+        }
     }
 }
 
 /// Ask `rounds` questions, each after the answer of the one before.
-async fn ask(mut end: Asks<u32, u32>, rounds: u32, clock: &impl Clock) -> (Run, Asks<u32, u32>) {
-    let mut run = Run {
-        longest: Duration::ZERO,
-        wrong: 0,
-    };
+async fn ask(
+    mut end: Asks<Ask<u32>, u32>,
+    rounds: u32,
+    clock: &impl Clock,
+) -> (Run, Asks<Ask<u32>, u32>) {
+    let mut run = Run::default();
     for question in 0..rounds {
         let asked = clock.now();
         let answer;
-        (answer, end) = end.ask(question).answered().await;
+        (answer, end) = end.ask(Ask::This(question)).answered().await;
         if answer != !question {
             run.wrong = run.wrong.saturating_add(1);
         }
@@ -180,32 +201,53 @@ async fn ask(mut end: Asks<u32, u32>, rounds: u32, clock: &impl Clock) -> (Run, 
     (run, end)
 }
 
-/// Hart 1's part beside its answers. Before it asks, it waits by its own timer.
-pub async fn work(mut jobs: Answers<Job, Run>, mut up: Asks<u32, u32>, timer: impl Timer) -> ! {
+/// Hart 1's part beside its answers, until the end. Before it asks, it waits by its own
+/// timer.
+pub async fn work(jobs: &mut Answers<Ask<Job>, Run>, up: &mut Up, timer: impl Timer) {
     loop {
-        let (job, reply) = jobs.next().await;
-        match job {
-            Job::Ask(rounds) => {
+        match jobs.next().await {
+            (Ask::This(Job::Ask(rounds)), reply) => {
                 timer
                     .wait_until(timer.now().saturating_add(Duration::from_millis(1)))
                     .await;
-                let run;
-                (run, up) = ask(up, rounds, &timer).await;
+                // It is there: this task alone takes it, and gives it back below.
+                let mut run = Run::default();
+                if let Up::Here(end) = core::mem::replace(up, Up::InWork) {
+                    let back;
+                    (run, back) = ask(end, rounds, &timer).await;
+                    *up = Up::Here(back);
+                }
                 reply.answer(run);
             }
-            Job::Hang => loop {
-                // It reads the time and gives the hart to nobody.
-                let _ = timer.now();
-            },
+            (Ask::This(Job::Hang), _reply) => keep(&timer),
+            (Ask::End, reply) => {
+                reply.answer(Run::default());
+                return;
+            }
         }
     }
 }
 
-/// Hart 1 polls its word each time hart 0 asks, and gives its hart to nobody meanwhile.
-pub async fn poll(mut end: Answers<(), u64>) -> ! {
+/// Read the time, and give the hart to nobody.
+fn keep(clock: &impl Clock) -> ! {
     loop {
-        let ((), reply) = end.next().await;
-        reply.answer(misses::poll());
+        let _ = clock.now();
+    }
+}
+
+/// Hart 1 polls its word each time hart 0 asks, and gives its hart to nobody meanwhile;
+/// until the end.
+pub async fn poll(end: &mut Answers<Ask<()>, u64>) {
+    loop {
+        match end.next().await {
+            (Ask::This(()), reply) => {
+                reply.answer(misses::poll());
+            }
+            (Ask::End, reply) => {
+                reply.answer(0);
+                return;
+            }
+        }
     }
 }
 
@@ -244,7 +286,7 @@ impl Askings {
     /// No answer before `deadline`.
     pub async fn lives(self, timer: &impl Timer, deadline: Instant) -> Result<Self, Late> {
         let Self { down, job, poll } = self;
-        let (_, down) = within(down.ask(0), timer, deadline).await?;
+        let (_, down) = within(down.ask(Ask::This(0)), timer, deadline).await?;
         Ok(Self { down, job, poll })
     }
 
@@ -262,7 +304,7 @@ impl Askings {
         let Self { down, job, poll } = self;
         wakes.taken();
         let began = timer.now();
-        let asked = job.ask(Job::Ask(rounds));
+        let asked = job.ask(Ask::This(Job::Ask(rounds)));
         let (run0, down) = {
             let mut asking = pin!(ask(down, rounds, timer));
             let mut late = pin!(timer.wait_until(deadline));
@@ -303,7 +345,7 @@ impl Askings {
     ) -> Result<(Missed, Self), Late> {
         let Self { down, job, poll } = self;
         misses::begin_polling();
-        let polling = poll.ask(());
+        let polling = poll.ask(Ask::This(()));
         // Hart 1 is at its word long before this: a wake takes microseconds.
         timer
             .wait_until(timer.now().saturating_add(Duration::from_millis(1)))
@@ -333,17 +375,29 @@ impl Askings {
         ))
     }
 
+    /// Have every task of hart 1's run end.
+    ///
+    /// # Errors
+    /// One did not before `deadline`.
+    pub async fn end(self, timer: &impl Timer, deadline: Instant) -> Result<Self, Late> {
+        let Self { down, job, poll } = self;
+        let (_, down) = within(down.ask(Ask::End), timer, deadline).await?;
+        let (_, job) = within(job.ask(Ask::End), timer, deadline).await?;
+        let (_, poll) = within(poll.ask(Ask::End), timer, deadline).await?;
+        Ok(Self { down, job, poll })
+    }
+
     /// Have hart 1 keep itself, and ask it nothing by this end any more.
     pub fn hang(self) -> Hung {
         let Self { down, job, poll: _ } = self;
-        let _in_work = job.ask(Job::Hang);
+        let _in_work = job.ask(Ask::This(Job::Hang));
         Hung { down }
     }
 }
 
 /// What is left to ask by once hart 1 was told to hang.
 pub struct Hung {
-    down: Asks<u32, u32>,
+    down: Asks<Ask<u32>, u32>,
 }
 
 impl Hung {
@@ -352,12 +406,12 @@ impl Hung {
     /// # Errors
     /// No answer before `deadline`.
     pub async fn lives(self, timer: &impl Timer, deadline: Instant) -> Result<Self, Late> {
-        let (_, down) = within(self.down.ask(0), timer, deadline).await?;
+        let (_, down) = within(self.down.ask(Ask::This(0)), timer, deadline).await?;
         Ok(Self { down })
     }
 }
 
 /// What a report has room for.
-fn micros(time: Duration) -> u32 {
+pub fn micros(time: Duration) -> u32 {
     u32::try_from(time.as_micros()).unwrap_or(u32::MAX)
 }

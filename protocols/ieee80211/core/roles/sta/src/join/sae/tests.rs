@@ -123,10 +123,12 @@ fn a_full_exchange_yields_the_access_point_pmk() {
             panic!("authenticated");
         };
         assert_eq!(keys.pmkid, accepted.pmkid);
+        // Both sides have one PMK: what one commits to, the other finds in an RSN element.
+        const RSN: [u8; 4] = [0x30, 2, 1, 0];
         assert!(
             keys.pmk
-                .bind_association_security_ies(b"sae")
-                .matches(&accepted.pmk, b"sae")
+                .bind_association_security_ies(&RSN)
+                .matches(&accepted.pmk, &RSN)
         );
         over(&mut station);
     }

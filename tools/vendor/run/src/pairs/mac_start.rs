@@ -343,7 +343,8 @@ const ADDRESS_VALID: u32 = 0x0001_0000;
 /// 7. **Reads whose value nothing takes are left out**: the log's, which print
 ///    the word just written, and `hal_init_bf`'s of the baseband's `0x128`, whose
 ///    value it drops, and the last of [`word::READ_TWICE`], after its last write.
-///    SOURCE: the pinned `libpp.a`.
+///    SOURCE: the pinned `libpp.a`; the owner's word, 2026-12-24, for the two
+///    that are not the log's.
 /// 8. **The two interface addresses follow.** The vendor's `chip_enable` publishes
 ///    them after `hal_init` (`wifi_set_rx_policy(0)`).
 fn expected(vendor: &[Step]) -> Vec<Step> {

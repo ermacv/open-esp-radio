@@ -92,11 +92,11 @@ pub mod panic;
 pub mod placement;
 pub mod secondary;
 pub mod starts;
+#[cfg(chip_vectors)]
+pub use secondary::SecondaryHandoff;
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
 pub use secondary::launch;
 pub use secondary::{EarlyFault, LaunchFailure, LaunchWaits, Mailbox};
-#[cfg(chip_vectors)]
-pub use secondary::{Running, SecondaryHandoff};
 #[expect(
     unsafe_code,
     reason = "per-hart interrupt stacks and the trap entries switching onto them"
@@ -307,13 +307,30 @@ impl<
         oer_soc_espressif_family_interrupt_table::Router<C, H, T>,
         Hart<H>,
     ) {
-        #[expect(unsafe_code, reason = "the boot path admits the hart's interrupts")]
-        // SAFETY: the boot path of this hart, which took its one admission:
-        // nothing relies on the mask.
+        self.admit();
+        (self.router, self.admission.into_hart())
+    }
+
+    /// Run `body` with this hart's interrupts enabled, and mask them again as it ends: a
+    /// run on a hart that rests between two. The lines its table opened meanwhile are
+    /// their holders'.
+    #[cfg(target_arch = "riscv32")]
+    pub fn enabled<R>(&mut self, body: impl FnOnce(&Hart<H>) -> R) -> R {
+        self.admit();
+        let out = body(self.admission.hart());
+        oer_portable_machine_riscv::disable_interrupts();
+        out
+    }
+
+    /// Enable the hart's interrupts (`mstatus.MIE`).
+    #[cfg(target_arch = "riscv32")]
+    fn admit(&self) {
+        #[expect(unsafe_code, reason = "the hart's own code admits its interrupts")]
+        // SAFETY: the hart's code outside every handler, which holds its one interrupt
+        // context: nothing relies on the mask.
         unsafe {
             oer_portable_machine_riscv::enable_interrupts();
         }
-        (self.router, self.admission.into_hart())
     }
 }
 
@@ -419,7 +436,7 @@ macro_rules! entry {
     };
 }
 
-/// Secondary hart `$hart`'s root and launch mailbox, for an image that
+/// Secondary hart `$hart`'s root and launch mailbox, the place of the right `$right`, for an image that
 /// declares the hart (`[package.metadata.open-radio] harts`): the static
 /// `$mailbox` (a [`Mailbox`] of platform `$platform`'s interrupt grant and
 /// the image's parts `$parts`, in internal SRAM) that the boot hart passes to
@@ -431,17 +448,18 @@ macro_rules! entry {
 /// one of any other type does not compile.
 ///
 /// ```ignore
-/// oer_soc_espressif_family_platform_runtime::secondary_entry!(1, HART1: Port, Hart1Parts => hart1);
+/// oer_soc_espressif_family_platform_runtime::secondary_entry!(1, HART1 by Hart1Mail: Port, Hart1Parts => hart1);
 /// fn hart1(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! { … }
 /// ```
 #[macro_export]
 macro_rules! secondary_entry {
-    ($hart:literal, $mailbox:ident: $platform:ty, $parts:ty => $main:path) => {
+    ($hart:literal, $mailbox:ident by $right:ty: $platform:ty, $parts:ty => $main:path) => {
         /// The launch mailbox of the hart's owners, in internal SRAM.
         // The section is sound: this macro names it, and the image loads the
         // static's initializer there before a hart runs.
         #[unsafe(link_section = $crate::section!(".critical.data", concat!("secondary_mailbox_h", $hart)))]
         static $mailbox: $crate::secondary::Mailbox<
+            $right,
             <$platform as $crate::__port::SecondaryStart>::Interrupts,
             $parts,
         > = $crate::secondary::Mailbox::new();
@@ -456,7 +474,7 @@ macro_rules! secondary_entry {
                 fn main(handoff: $crate::SecondaryHandoff<$platform, $hart>, parts: $parts) -> ! {
                     $main(handoff, parts)
                 }
-                $crate::secondary::__root::<$platform, $hart, $parts, _>(&$mailbox, main)
+                $crate::secondary::__root::<$platform, $hart, $right, $parts, _>(&$mailbox, main)
             }
         };
     };

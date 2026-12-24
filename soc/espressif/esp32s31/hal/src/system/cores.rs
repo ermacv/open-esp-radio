@@ -59,6 +59,7 @@ use oer_soc_espressif_family_boot::drivers::cores::{
     self as driver, CoreState, STALL_POLLS, Stopped, Unconfirmed,
 };
 
+use crate::system::platform::Hart1Grant;
 use crate::system::platform::core_control::{CoreControlRegisters, Uart0ClockRegisters};
 pub use crate::system::platform::{BOOT_HART, HARTS, Hart, SecondaryHart};
 
@@ -66,7 +67,7 @@ mod launch;
 #[cfg(test)]
 mod tests;
 
-pub use launch::{LaunchPermit, Released, StartError};
+pub use launch::LaunchPermit;
 pub use oer_soc_espressif_family_contracts_platform::SecondaryEntry;
 
 /// Keeps a value on the hart that made it: not `Send`.
@@ -137,6 +138,17 @@ pub enum CoresError {
     Unconfirmed,
 }
 
+impl CoresError {
+    /// The step's code and its observations, for the retained record. The codes that are
+    /// missing named refusals that are gone: an older record may hold them.
+    pub const fn observations(self) -> [u32; 3] {
+        match self {
+            Self::Stopped => [2, 1, 0],
+            Self::Unconfirmed => [6, 0, 0],
+        }
+    }
+}
+
 /// The cores' owner: secondary status, park, stall and run requests. One exists per
 /// image: the installation of the words makes it, and the adoption gives it with the
 /// devices. It never leaves the boot hart (not `Send`).
@@ -177,37 +189,30 @@ impl Cores {
             .map_err(|Unconfirmed| CoresError::Unconfirmed)
     }
 
-    /// Start a held secondary hart in `entry`, the staged runtime's generated
-    /// entry of that hart, consuming the root's one-shot `permit`. In order:
-    /// the hart is held; the ROM takes its boot-word path, not the light-sleep wake
-    /// stub (`causes` and `LP_STORE8`); every connected route of its bank is
-    /// disconnected; then the hart is released, its boot word written last. The caller retires the boot word
+    /// Start hart 1 in `entry`, the staged runtime's generated entry of it, consuming the
+    /// root's one-shot `permit`: the ROM's wake stub word cleared, every route of the
+    /// hart's bank closed, then the hart released, its boot word written last. It gives
+    /// the hart's interrupt grant. The caller retires the boot word
     /// ([`Self::retire_boot_word`]) once the hart reports its entry.
     ///
     /// # Errors
-    ///
-    /// [`StartError`] with its observations. A refusal before the release
-    /// leaves the hart held and its boot word zero; the permit is consumed
-    /// either way, so its owners stay out of reach until reset.
+    /// A fatal path holds the words, or the hardware did not confirm the run within
+    /// [`STALL_POLLS`]: the hart has no clock and no boot word then.
     #[inline(never)]
     pub fn start_secondary(
         &mut self,
         permit: LaunchPermit,
-        causes: crate::peripherals::reset_cause::ResetCauses,
         entry: SecondaryEntry,
-    ) -> Result<Released, StartError> {
-        launch::start_with(&CORE_CONTROL, permit, causes, entry)
+    ) -> Result<Hart1Grant, CoresError> {
+        launch::start_with(&CORE_CONTROL, permit, entry)
     }
 
-    /// Clear a released hart's boot word and read it back as zero, so the ROM
-    /// cannot enter its entry a second time.
+    /// Clear the started hart's boot word, so the ROM cannot enter its entry a second time.
     ///
     /// # Errors
-    ///
-    /// [`StartError::BootWordKept`] with the value read back, or
-    /// [`StartError::Cores`] when the words are unavailable.
-    pub fn retire_boot_word(&mut self, released: &mut Released) -> Result<(), StartError> {
-        launch::retire_with(&CORE_CONTROL, released)
+    /// A fatal path holds the words.
+    pub fn retire_boot_word(&mut self) -> Result<(), CoresError> {
+        launch::retire_with(&CORE_CONTROL)
     }
 
     /// Let a secondary hart run and wait for the hardware to report it no longer
@@ -491,6 +496,10 @@ fn reset_with<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placeme
     hart: Hart,
 ) -> Result<(), StopError> {
     match cell.hold(key(hart), |words| {
+        // Nothing of ours touches a register of the caches from here on: a hart reset in the
+        // middle of a write-back may leave their sync engine busy, and an access of it then
+        // faults. SOURCE: ESP-IDF e221483ac59f, the S31's `system_internal.c`, which waits
+        // for the engine before the pulse.
         driver::prepare_reset(words, hart);
         words.order_accesses();
         words.request_system_reset();

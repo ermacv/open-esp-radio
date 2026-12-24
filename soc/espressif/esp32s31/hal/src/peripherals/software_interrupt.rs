@@ -115,12 +115,11 @@ software_interrupt!(
     read_hp_cpu_int_from_cpu_3, store_set_hp_cpu_int_from_cpu_3, store_clear_hp_cpu_int_from_cpu_3, hp_cpu_int_from_cpu_3
 );
 
-/// The four lines and their interrupt parts, split from the root.
+/// The lines a program is given and their interrupt parts, split from the root: hart 1's own
+/// goes with what that hart is brought up with (`Hart1Parts`).
 pub struct SoftwareInterrupts {
     pub line0: FromCpu0,
     pub irq0: FromCpu0Irq,
-    pub line1: FromCpu1,
-    pub irq1: FromCpu1Irq,
     pub line2: FromCpu2,
     pub irq2: FromCpu2Irq,
     pub line3: FromCpu3,
@@ -128,22 +127,19 @@ pub struct SoftwareInterrupts {
 }
 
 impl SoftwareInterrupts {
-    /// Split the root's four software interrupt partitions.
+    /// Split the root's software interrupt partitions; hart 1's own line goes with what
+    /// that hart is brought up with.
     pub(crate) fn new(
         zero: SoftwareInterrupt0Peripherals,
-        one: SoftwareInterrupt1Peripherals,
         two: SoftwareInterrupt2Peripherals,
         three: SoftwareInterrupt3Peripherals,
     ) -> Self {
         let (line0, irq0) = FromCpu0::new(zero);
-        let (line1, irq1) = FromCpu1::new(one);
         let (line2, irq2) = FromCpu2::new(two);
         let (line3, irq3) = FromCpu3::new(three);
         Self {
             line0,
             irq0,
-            line1,
-            irq1,
             line2,
             irq2,
             line3,

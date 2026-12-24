@@ -3,7 +3,7 @@
 
 use std::{vec, vec::Vec};
 
-use oer_portable_machine_mmio::{Host, SourceNumber};
+use oer_portable_machine_mmio::Host;
 use oer_portable_memory_placement::ClaimCell;
 
 use crate::system::platform::core_control::{
@@ -402,11 +402,8 @@ fn invalid_hart_reset_never_takes_over_a_borrowed_owner() {
 
 mod launch {
     use super::*;
-    use crate::peripherals::reset_cause::{
-        HpcoreResetCause, ResetCause, ResetCauseRegisters, ResetCauses,
-    };
     use crate::system::cores::launch::{LaunchPermit, retire_with, start_with};
-    use crate::system::cores::{SecondaryEntry, SecondaryHart, StartError};
+    use crate::system::cores::{SecondaryEntry, SecondaryHart};
 
     use oer_portable_values_bounded::Index;
     use oer_portable_values_bounded::bits::U32;
@@ -437,7 +434,7 @@ mod launch {
     }
 
     impl Permit {
-        /// No wake stub, `connected` sources routed to line 17.
+        /// `connected` sources routed to line 17.
         fn new(connected: &[usize]) -> Self {
             let mut permit = Self {
                 routes: vec![0; instances::interrupt_core1::SIZE / 4],
@@ -486,12 +483,6 @@ mod launch {
         }
     }
 
-    /// Reset causes `code` for every hart.
-    fn causes(code: u32) -> ResetCauses {
-        let mut words = vec![code << 1; instances::lp_aon_clkrst::SIZE / 4];
-        ResetCauses::read(ResetCauseRegisters::host(&mut words).expect("host words"))
-    }
-
     /// Core control with hart 1 parked, as containment leaves it, and its stall
     /// status reading not stalled.
     fn held() -> Memory {
@@ -511,42 +502,32 @@ mod launch {
     }
 
     #[test]
-    fn a_held_hart_is_released_into_its_entry_after_its_routes() {
-        let mut memory = held();
-        let cell = memory.cell();
-        let mut permit = Permit::new(&[3, 40]);
-        let mut released =
-            start_with(&cell, permit.permit(), causes(0x17), entry()).expect("a held hart starts");
-        assert_eq!(released.hart(), HART);
-        assert_eq!(released.disconnected(), (2, Some(SourceNumber::new(3))));
-        assert_eq!(boot_word(&cell), ENTRY, "the boot word names the entry");
-        assert_ne!(
-            hart_state(&cell),
-            CoreState::Held,
-            "clocks open, reset released"
-        );
-        assert_eq!(retire_with(&cell, &mut released), Ok(()));
-        assert_eq!(boot_word(&cell), 0, "the retired word reads back zero");
-        drop(released);
-        assert_eq!(permit.routed(), 0, "every route was disconnected");
-    }
-
-    #[test]
-    fn the_released_harts_grant_moves_out_once_and_builds_only_on_hart_1() {
-        let mut memory = held();
-        let cell = memory.cell();
-        let mut permit = Permit::new(&[]);
-        let mut released =
-            start_with(&cell, permit.permit(), causes(0x17), entry()).expect("a held hart starts");
-        let grant = released.take_interrupts().expect("the grant is there once");
-        assert!(
-            released.take_interrupts().is_none(),
-            "the grant moves out once"
-        );
-        // Only hart 1's proof makes its controller: hart 0's would reach
-        // its own CLIC through hart 1's parts, and does not type-check
-        // (`tests/ui/interrupt_grant_is_one_per_hart.rs`).
-        let _: crate::system::platform::interrupt_controller::InterruptGrant<_, 1, _, _> = grant;
+    fn a_held_hart_is_released_into_its_entry_after_its_routes_and_the_wake_stub() {
+        for left in [0, 0x2f00_2000, 0x2f00_2001] {
+            let mut memory = held();
+            let cell = memory.cell();
+            let mut permit = Permit::new(&[3, 40]);
+            // Whatever an earlier program left for the ROM's light-sleep path.
+            permit.lp_sys.fill(left);
+            let grant = start_with(&cell, permit.permit(), entry()).expect("a held hart starts");
+            assert_eq!(boot_word(&cell), ENTRY, "the boot word names the entry");
+            assert_ne!(
+                hart_state(&cell),
+                CoreState::Held,
+                "clocks open, reset released"
+            );
+            assert_eq!(retire_with(&cell), Ok(()));
+            assert_eq!(boot_word(&cell), 0, "the boot word is retired");
+            drop(grant);
+            assert_eq!(permit.routed(), 0, "every route was closed");
+            assert_eq!(
+                oer_soc_espressif_esp32s31_pac::lp_system_reg::LpWakeStub::host(&mut permit.lp_sys)
+                    .expect("host words")
+                    .read_lp_store8()
+                    .lp_scratch8(),
+                0
+            );
+        }
     }
 
     #[test]
@@ -554,14 +535,13 @@ mod launch {
         let mut memory = held();
         let cell = memory.cell();
         let mut permit = Permit::new(&[]);
-        let mut released =
-            start_with(&cell, permit.permit(), causes(0x17), entry()).expect("a held hart starts");
-        let controller = released
-            .take_interrupts()
-            .expect("the grant")
+        // Only hart 1's proof makes its controller: hart 0's would reach
+        // its own CLIC through hart 1's parts, and does not type-check
+        // (`tests/ui/interrupt_grant_is_one_per_hart.rs`).
+        let controller = start_with(&cell, permit.permit(), entry())
+            .expect("a held hart starts")
             .into_controller(oer_portable_machine_riscv::OnHart::host());
         drop(controller);
-        drop(released);
         let (_, config) =
             oer_soc_espressif_esp32s31_pac::clic::clic_host(&mut permit.clic).expect("host CLIC");
         assert_eq!(
@@ -570,66 +550,8 @@ mod launch {
         );
     }
 
-    fn refused(
-        memory: &mut Memory,
-        permit: &mut Permit,
-        causes: ResetCauses,
-        expected: StartError,
-    ) {
-        let cell = memory.cell();
-        let result = start_with(&cell, permit.permit(), causes, entry());
-        assert_eq!(result.err(), Some(expected));
-        assert_eq!(boot_word(&cell), 0, "a refusal writes no boot word");
-    }
-
     #[test]
-    fn a_hart_that_is_not_held_is_refused_and_stays_untouched() {
-        let mut memory = Memory::new(0);
-        memory.0[4].fill(0);
-        let mut permit = Permit::new(&[5]);
-        refused(
-            &mut memory,
-            &mut permit,
-            causes(0x17),
-            StartError::NotHeld {
-                state: CoreState::Released,
-            },
-        );
-        assert_eq!(permit.routed(), 1, "no route is touched");
-    }
-
-    #[test]
-    fn an_armed_wake_stub_after_a_power_down_reset_is_refused() {
-        for (cause, named) in [
-            (5, HpcoreResetCause::CorePmuPwrDown),
-            (6, HpcoreResetCause::CpuPmuPwrDown),
-        ] {
-            let mut memory = held();
-            let mut permit = Permit::new(&[7]);
-            permit.lp_sys.fill(0x2f00_2000);
-            refused(
-                &mut memory,
-                &mut permit,
-                causes(cause),
-                StartError::WakeStubArmed {
-                    cause: ResetCause::Named(named),
-                    store8: 0x2f00_2000,
-                },
-            );
-            assert_eq!(permit.routed(), 1, "no route is touched");
-        }
-        // Deep sleep (bit 0), an empty stub or another cause takes the boot word.
-        for (cause, store8) in [(5, 0x2f00_2001), (5, 0), (6, 3), (0x17, 0x2f00_2000)] {
-            let mut memory = held();
-            let cell = memory.cell();
-            let mut permit = Permit::new(&[]);
-            permit.lp_sys.fill(store8);
-            assert!(start_with(&cell, permit.permit(), causes(cause), entry()).is_ok());
-        }
-    }
-
-    #[test]
-    fn words_a_fatal_path_holds_refuse_before_any_write() {
+    fn words_a_fatal_path_holds_refuse_the_release() {
         let mut memory = held();
         let cell = memory.cell();
         assert!(
@@ -641,10 +563,9 @@ mod launch {
         );
         let mut permit = Permit::new(&[9]);
         assert_eq!(
-            start_with(&cell, permit.permit(), causes(0x17), entry()).err(),
-            Some(StartError::Cores(CoresError::Stopped))
+            start_with(&cell, permit.permit(), entry()).err(),
+            Some(CoresError::Stopped)
         );
-        assert_eq!(permit.routed(), 1);
     }
 }
 

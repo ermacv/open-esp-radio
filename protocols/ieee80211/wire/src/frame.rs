@@ -4,6 +4,7 @@
 
 use crate::qos::Tid;
 use crate::sequence::SequenceControl;
+use crate::station_beacon::BufferedTraffic;
 use oer_protocols_ieee802_wire::Eui48;
 
 /// The Frame Control field of a data or management frame of protocol
@@ -1045,9 +1046,26 @@ pub fn set_retry_bit(field: &mut [u8; 2]) {
         .to_bytes();
 }
 
+/// Say in an MPDU's encoded Frame Control `field` whether more waits for its receiver,
+/// preserving its other bits (IEEE Std 802.11-2020, 9.2.4.1.8).
+pub fn set_more_data(field: &mut [u8; 2], more: BufferedTraffic) {
+    *field = FrameControlFields::from_bytes(*field)
+        .with_more_data(more == BufferedTraffic::Buffered)
+        .to_bytes();
+}
+
 #[cfg(test)]
 mod retry_tests {
     use super::*;
+    #[test]
+    fn more_data_is_written_both_ways_and_preserves_the_other_fields() {
+        let mut field = [0x88, 0x5a];
+        set_more_data(&mut field, BufferedTraffic::Buffered);
+        assert_eq!(field, [0x88, 0x7a]);
+        set_more_data(&mut field, BufferedTraffic::Clear);
+        assert_eq!(field, [0x88, 0x5a]);
+    }
+
     #[test]
     fn marking_a_retry_preserves_the_other_frame_control_fields() {
         let mut field = [0x88, 0x01];

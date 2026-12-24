@@ -1,7 +1,7 @@
 error[E0624]: associated function `new` is private
-  --> tests/ui/secondary_start_consumes_the_root_permit.rs:21:19
+  --> tests/ui/secondary_start_consumes_the_root_permit.rs:20:19
    |
-21 |       LaunchPermit::new(peripherals, clic, observer, pending, enables) // ui-error: E0624
+20 |       LaunchPermit::new(peripherals, clic, observer, pending, enables) // ui-error: E0624
    |                     ^^^ private associated function
    |
   ::: src/system/cores/launch.rs
@@ -16,9 +16,9 @@ error[E0624]: associated function `new` is private
    | |_____________- private associated function defined here
 
 error[E0624]: method `release_reset` is private
-  --> tests/ui/secondary_start_consumes_the_root_permit.rs:26:15
+  --> tests/ui/secondary_start_consumes_the_root_permit.rs:25:15
    |
-26 |     registers.release_reset(hart); // ui-error: E0624
+25 |     registers.release_reset(hart); // ui-error: E0624
    |               ^^^^^^^^^^^^^ private method
    |
   ::: src/system/platform/core_control.rs
@@ -33,12 +33,12 @@ help: trait `LaunchRegisters` which provides `release_reset` is implemented but 
    |
 
 error[E0382]: use of moved value: `permit`
-  --> tests/ui/secondary_start_consumes_the_root_permit.rs:10:35
-   |
- 7 | pub fn start(cores: &mut Cores, permit: LaunchPermit, causes: ResetCauses, entry: SecondaryEntry) {
-   |                                 ------ move occurs because `permit` has type `LaunchPermit`, which does not implement the `Copy` trait
- 8 |     let _ = cores.start_secondary(permit, causes, entry);
-   |                                   ------ value moved here
- 9 |     #[cfg(all())]
-10 |     let _ = cores.start_secondary(permit, causes, entry); // ui-error: E0382
-   |                                   ^^^^^^ value used here after move
+ --> tests/ui/secondary_start_consumes_the_root_permit.rs:9:35
+  |
+6 | pub fn start(cores: &mut Cores, permit: LaunchPermit, entry: SecondaryEntry) {
+  |                                 ------ move occurs because `permit` has type `LaunchPermit`, which does not implement the `Copy` trait
+7 |     let _ = cores.start_secondary(permit, entry);
+  |                                   ------ value moved here
+8 |     #[cfg(all())]
+9 |     let _ = cores.start_secondary(permit, entry); // ui-error: E0382
+  |                                   ^^^^^^ value used here after move

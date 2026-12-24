@@ -33,7 +33,8 @@
 //! - [`DataPlace`], of an interface: [`RestedData::flows`]; [`FlowingData::access_point`] of a
 //!   station and [`FlowingData::client`] of an access point, [`FlowingData::gate`], [`FlowingData::stop`]; [`StoppedData::rest`];
 //! - [`PeerPlace`]: `FreePeer::link`; [`LinkedPeer::unlink`],
-//!   [`LinkedPeer::hold`], [`LinkedPeer::release`],
+//!   [`LinkedPeer::hold`], [`LinkedPeer::release`], an access point's client's
+//!   `LinkedPeer::polled`,
 //!   [`LinkedPeer::own_number`], [`LinkedPeer::naming`],
 //!   [`LinkedPeer::bar_owed`], [`LinkedPeer::tx_agreement_ended`];
 //! - [`NamePlace`]: [`UnnamedTids::name`]; [`DrainingTid::release`];
@@ -113,12 +114,12 @@ use crate::network::Said;
 use crate::numbers::LinkSpace;
 pub use crate::plane::NewLink;
 use crate::plane::{
-    AggregateRates, BssData, DataPlane, NotRenumbered, PlanRates, PpduPlan, Publishing, RateLesson,
-    Starting, TxWindow, Withdrawn, rest_chains, withdraw_queue,
+    AggregateRates, BssData, DataPlane, Form, Linked, NotRenumbered, PlanRates, PpduPlan,
+    Publishing, RateLesson, Starting, TxWindow, Withdrawn, rest_chains, withdraw_queue,
 };
-use crate::queues::{PeerSet, QueueId, QueueSet, TxQueues, rank};
+use crate::queues::{QueueId, QueueSet, TxQueues, rank};
 pub use crate::record::{AggregatePlan, EnginePort, EngineTx, Frame, SinglePlan};
-use crate::record::{free, publish_chosen};
+use crate::record::{Attempt, free, publish_chosen};
 
 pub use crate::network::{Answer, Grant, More, Network, Priorities, Receives, Sends};
 
@@ -244,10 +245,10 @@ pub enum FrameOf<const PEERS: usize> {
 /// ring gave.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ClientEvent<const PEERS: usize> {
-    /// The client said whether it listens: with its first frame, and as it
-    /// changes.
-    Power(Peer<PEERS>, StaPowerManagement),
-    /// The client asked for one frame, by the identifier it says is its own.
+    /// The client slept and listens again: its view says how it is ([`LinkedPeer::power`]).
+    Woke(Peer<PEERS>),
+    /// The client asked for one frame, by the identifier it says is its own. Whose turn it is
+    /// the controller says: its own frame's, or the data's ([`LinkedPeer::polled`]).
     Polled(Peer<PEERS>, AssociationId),
     /// Data or a PS-Poll came from an address that has no link.
     Stranger(IndividualAddress),
@@ -356,12 +357,41 @@ pub struct StationLink<K, L> {
     pub link: NewLink<L>,
 }
 
-/// What the controller was last told of a client's power state.
+/// Whether a client listens, as the last exchange that it began says (IEEE Std 802.11-2020,
+/// 11.2.3.2). It is written where the frame is heard, so nothing goes to a client after the
+/// frame that says it sleeps, and it is kept nowhere else: who needs it asks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PowerTold {
-    /// Nothing: no frame of the client's came on this link.
+enum Sleep {
+    /// It listens, as a client does from its association on. A station's access point always
+    /// does.
+    Awake,
+    Asleep {
+        since: Instant,
+        poll: Retrieval,
+    },
+}
+
+/// What a client that sleeps asked for by a PS-Poll: one MSDU a poll, and until that one was
+/// delivered or given up another poll asks for nothing (IEEE Std 802.11-2020, 11.2.3.6, g)).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Retrieval {
+    /// Nothing: no poll is open.
     Nothing,
-    Said(StaPowerManagement),
+    /// One MSDU, of the highest access category that has one. None went yet.
+    Owed,
+    /// The MSDU went, of this TID: it is on the air, or missed and goes again.
+    Sent(WmmUserPriority),
+}
+
+/// What of a peer's data goes now.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Goes {
+    Nothing,
+    All,
+    /// The next frame of the highest access category that has one: a sleeper's poll.
+    Next,
+    /// The head of this TID's list again, which answered a poll and missed.
+    Again(WmmUserPriority),
 }
 
 /// What the engine keeps of an installed group key, in the key's place.
@@ -467,8 +497,7 @@ struct Kept {
     accepted: RxDuplicateFilter,
     /// When a frame of it last came, or its link was made.
     heard: Instant,
-    /// What its frames said of its power state.
-    told: PowerTold,
+    sleep: Sleep,
 }
 
 /// The sooner of two rests: a round before any wake, else the earlier
@@ -1000,32 +1029,78 @@ where
     /// The queues that ask for a turn: their data goes, and something waits for one that may
     /// be lent a buffer, or a frame of it is being written or waits in the port.
     fn asking(&self, port: &P) -> QueueSet<PEERS> {
-        let going = self.parts.going();
-        let mut asking = self.parts.grantees(self.waiting(|peer| going.has(peer)));
-        for peer in Peer::every().filter(|peer| going.has(*peer)) {
-            for tid in WmmUserPriority::ALL {
-                let queue = QueueId::new(peer, tid);
-                let now = port.queue(queue);
-                if now.waiting().get() != 0 || now.lent.get() != 0 {
-                    asking.insert(queue);
-                }
+        let going = self.going(port);
+        let mut asking = self.parts.grantees(self.waiting(|queue| going.has(queue)));
+        for queue in going.each() {
+            if here(port, queue) != 0 {
+                asking.insert(queue);
             }
         }
         asking
     }
 
-    /// The queues something waits for, of the peers `goes` names: each priority the
+    /// The queues whose data goes: every one of a peer that listens, and of a client that
+    /// sleeps the one its poll is answered from.
+    fn going(&self, port: &P) -> QueueSet<PEERS> {
+        let mut going = QueueSet::EMPTY;
+        for peer in Peer::every() {
+            match self.parts.goes(peer) {
+                Goes::Nothing => {}
+                Goes::All => going.insert_all(peer),
+                Goes::Next => {
+                    if let Some(queue) = self.next_of(port, peer) {
+                        going.insert(queue);
+                    }
+                }
+                Goes::Again(tid) => going.insert(QueueId::new(peer, tid)),
+            }
+        }
+        going
+    }
+
+    /// The queue that answers `peer`'s poll: of the highest access category that has
+    /// anything, and there one whose frame is laid or being written (IEEE Std 802.11-2020,
+    /// 11.2.3.6, g)). `None` when nothing waits for it.
+    fn next_of(&self, port: &P, peer: Peer<PEERS>) -> Option<QueueId<PEERS>> {
+        let waiting = self
+            .parts
+            .grantees(self.waiting(|queue| queue.peer() == peer));
+        WmmUserPriority::ALL
+            .into_iter()
+            .map(|tid| QueueId::new(peer, tid))
+            .filter(|queue| waiting.has(*queue) || here(port, *queue) != 0)
+            .max_by_key(|queue| (rank(queue.tid()), here(port, *queue) != 0))
+    }
+
+    /// End each poll that nothing is left to answer: what was said to wait is gone, or the
+    /// frame that answered it was withdrawn. The client hears at the next beacon that nothing
+    /// waits (IEEE Std 802.11-2020, 11.2.3.7, c)).
+    fn end_polls(&mut self, port: &P) {
+        for peer in Peer::every() {
+            let answered = match self.parts.goes(peer) {
+                Goes::Nothing | Goes::All => continue,
+                Goes::Next => self.next_of(port, peer).is_none(),
+                Goes::Again(tid) => port.queue(QueueId::new(peer, tid)).laid.get() == 0,
+            };
+            if answered {
+                self.parts.poll_ended(peer);
+            }
+        }
+    }
+
+    /// The queues something waits for, of those `goes` names: each priority the
     /// network asked for goes the way admission control and its link give it now. One whose
     /// category is closed, and every lower one, has no queue: it waits until that opens,
     /// or ends by its age where it lies.
-    fn waiting(&self, goes: impl Fn(Peer<PEERS>) -> bool) -> QueueSet<PEERS> {
+    fn waiting(&self, goes: impl Fn(QueueId<PEERS>) -> bool) -> QueueSet<PEERS> {
         let mut waiting = QueueSet::EMPTY;
         for asked in self.queues.waits().each() {
             let peer = asked.peer();
-            if goes(peer)
-                && let Some(tid) = self.parts.tid(peer, asked.tid())
-            {
-                waiting.insert(QueueId::new(peer, tid));
+            if let Some(tid) = self.parts.tid(peer, asked.tid()) {
+                let queue = QueueId::new(peer, tid);
+                if goes(queue) {
+                    waiting.insert(queue);
+                }
             }
         }
         waiting
@@ -1208,12 +1283,12 @@ where
     fn grantable(
         &self,
         port: &P,
-        going: PeerSet<PEERS>,
+        going: QueueSet<PEERS>,
         queue: QueueId<PEERS>,
     ) -> Option<FrontLength> {
         let bars = |other: QueueId<PEERS>| {
             let past = || self.queues.had_less(queue, other) && free(port) > LENT;
-            going.has(other.peer()) && !past()
+            going.has(other) && !past()
         };
         self.parts.may_lend(port, bars, queue)
     }
@@ -1238,9 +1313,9 @@ where
         if self.gate.is() == GateIs::Closing {
             return Granting::Nothing;
         }
-        let going = self.parts.going();
+        let going = self.going(turn.port);
         let mut done = Granting::Nothing;
-        let mut among = self.parts.grantees(self.waiting(|peer| going.has(peer)));
+        let mut among = self.parts.grantees(self.waiting(|queue| going.has(queue)));
         while let Some(queue) = self.queues.least_air(among) {
             among.remove(queue);
             let priorities = self.asked_of(queue);
@@ -1262,7 +1337,7 @@ where
                     return done;
                 }
                 let Ok(room) = turn.port.lend(queue, front) else {
-                    if certain && give_up_held(turn.port, &mut self.parts, turn.events) {
+                    if certain && give_up_held(turn.port, &mut self.parts, going, turn.events) {
                         continue;
                     }
                     return done;
@@ -1284,7 +1359,8 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Publishing {
-        let going = self.parts.going();
+        self.end_polls(turn.port);
+        let going = self.going(turn.port);
         let GateNow::Open(gate) = self.gate.now() else {
             return Publishing::Nothing;
         };
@@ -1297,9 +1373,19 @@ where
         let events = &mut *turn.events;
         publish_chosen(
             turn.port,
-            |peer| going.has(peer),
+            |queue| going.has(queue),
             |among| queues.least_air(among),
-            |port, queue| parts.attempt(port, &gate, queue, &mut starting, events),
+            |port, queue| {
+                let form = match parts.goes(queue.peer()) {
+                    // The poll ended in this pass, with the frame given up.
+                    Goes::Nothing => return Attempt::Waits,
+                    Goes::All => Form::Fits,
+                    Goes::Next | Goes::Again(_) => {
+                        Form::Polled(more_than(queues, port, queue.peer(), 1))
+                    }
+                };
+                parts.attempt(port, &gate, queue, form, &mut starting, events)
+            },
         )
     }
 
@@ -1401,7 +1487,7 @@ where
             hold: Hold::Nothing,
             accepted: RxDuplicateFilter::new(),
             heard: turn.now,
-            told: PowerTold::Nothing,
+            sleep: Sleep::Awake,
         };
         let ampdu = turn.port.ampdu_capabilities();
         let station = link.data.header.receiver();
@@ -1870,10 +1956,10 @@ where
     >(
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
-        change: impl FnOnce(&mut Kept),
+        change: impl FnOnce(&mut Linked<P::Link<I>, Kept>),
     ) -> Rest {
-        if let Some(kept) = self.engine.kept_mut(self.peer) {
-            change(kept);
+        if let Some(linked) = self.engine.part_mut().plane.linked_mut(self.peer) {
+            change(linked);
         }
         self.engine.0.goes_on(turn)
     }
@@ -1890,7 +1976,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let now = turn.now;
-        self.change(turn, |kept| kept.carriage.hold(now))
+        self.change(turn, |linked| linked.kept.carriage.hold(now))
     }
 
     /// Let it go again.
@@ -1904,7 +1990,13 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        self.change(turn, |kept| kept.carriage = Carriage::Carrying)
+        let now = turn.now;
+        self.change(turn, |linked| {
+            if linked.kept.carriage != Carriage::Carrying {
+                linked.kept.carriage = Carriage::Carrying;
+                linked.goes_from(now);
+            }
+        })
     }
 
     /// The peer's name over the radio: the network's, the queues' and the rate policy's.
@@ -1916,17 +2008,7 @@ where
     /// the port, not on the air: what an access point's beacon says of a client
     /// that sleeps. It is read from the bits and the lists and kept beside none.
     pub fn buffered(&self, port: &P) -> BufferedTraffic {
-        let here = |tid: WmmUserPriority| {
-            let now = port.queue(self.peer.queue(tid).id());
-            now.waiting().get() != 0 || now.lent.get() != 0
-        };
-        if self.engine.0.queues.waits().of(self.peer.peer())
-            || WmmUserPriority::ALL.into_iter().any(here)
-        {
-            BufferedTraffic::Buffered
-        } else {
-            BufferedTraffic::Clear
-        }
+        more_than(&self.engine.0.queues, port, self.peer.peer(), 0)
     }
 
     /// The BlockAckReq owed for `tid`, to its window's head: the plane's
@@ -2893,14 +2975,99 @@ impl<
     }
 }
 
-/// No buffer is free: of the peers that are held the one held longest
+impl<
+    'id,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<access_point!()>,
+    const PEERS: usize,
+    const COUNT: usize,
+    const LENT: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const MSDU: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+    const WINDOW: usize,
+> LinkedPeer<'_, engine!(), access_point!()>
+where
+    P::Ack: Copy,
+    P::BlockAck: Copy,
+    P::Denial: Copy,
+{
+    /// Whether the client listens now, by the last exchange it began.
+    pub fn power(&self) -> StaPowerManagement {
+        match self.engine.part().sleep(self.peer) {
+            Sleep::Awake => StaPowerManagement::Active,
+            Sleep::Asleep { .. } => StaPowerManagement::PowerSave,
+        }
+    }
+
+    /// The client polled ([`ClientEvent::Polled`]), and no frame of its controller goes first:
+    /// one MSDU of it goes, of the highest access category that has one, as one MPDU that says
+    /// whether more waits, and again after a miss, within its plan. A poll asks for nothing
+    /// while the MSDU of an earlier one is on its way, of a client that listens or is held,
+    /// and when nothing waits.
+    pub fn polled<
+        N: Network<P::Room, P::Lent, PEERS, MSDU>,
+        R: Rates<'id, P::Caps>,
+        E: EventSink<DataEvent>,
+        C: Told<'id>,
+        D: BackoffSource,
+    >(
+        &mut self,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) -> Rest {
+        self.engine.part_mut().polled(self.peer, turn.now);
+        self.engine.0.intake(turn)
+    }
+}
+
+/// Whether anything waits for `peer` beside `without` frames that are laid: at the
+/// network, in a buffer being written, or in the port and not on the air.
+fn more_than<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    queues: &TxQueues<PEERS>,
+    port: &P,
+    peer: Peer<PEERS>,
+    without: usize,
+) -> BufferedTraffic
+where
+    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+{
+    let laid = WmmUserPriority::ALL
+        .into_iter()
+        .map(|tid| here(port, QueueId::new(peer, tid)))
+        .fold(0, usize::saturating_add);
+    if queues.waits().of(peer) || laid > without {
+        BufferedTraffic::Buffered
+    } else {
+        BufferedTraffic::Clear
+    }
+}
+
+/// The frames of `queue` that wait in the port, and the buffers lent for more.
+fn here<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    port: &P,
+    queue: QueueId<PEERS>,
+) -> usize
+where
+    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+{
+    let now = port.queue(queue);
+    now.waiting().get().saturating_add(now.lent.get())
+}
+
+/// No buffer is free: of the peers that are held or sleep the one that waits longest
 /// gives one, its oldest frame of the lowest access category it has laid.
 /// The frame is lost, as told; whether one was taken. Its TID's window moves past it.
 ///
 /// Of a queue whose chain is on the air none is taken: the chain's frames are older, and
 /// the window would pass them. Its end makes them ask again.
 ///
-/// A held peer's frames stay in the port, since their memory went home
+/// Nor is one taken of a queue in `going`, which a client's poll is answered from. Its other
+/// queues give theirs: the answer may wait for a buffer itself, and with every buffer the
+/// client's own nobody would ever be sent anything.
+///
+/// Such a peer's frames stay in the port, since their memory went home
 /// as they were laid: without this, enough sleepers would leave no buffer
 /// to anyone.
 ///
@@ -2919,6 +3086,7 @@ fn give_up_held<
 >(
     port: &mut P,
     parts: &mut S,
+    going: QueueSet<PEERS>,
     events: &mut E,
 ) -> bool
 where
@@ -2931,12 +3099,12 @@ where
             .map(move |tid| QueueId::new(peer, tid))
             .filter(|queue| {
                 let now = port.queue(*queue);
-                now.waiting().get() != 0 && now.out.get() == 0
+                !going.has(*queue) && now.waiting().get() != 0 && now.out.get() == 0
             })
             .min_by_key(|queue| rank(queue.tid()))
     };
     let longest = Peer::<PEERS>::every()
-        .filter_map(|peer| Some((parts.held_since(peer)?, laid(peer)?)))
+        .filter_map(|peer| Some((parts.waits_since(peer)?, laid(peer)?)))
         .min_by_key(|(since, _)| *since);
     let Some((_, queue)) = longest else {
         return false;
@@ -2970,8 +3138,11 @@ impl Kept {
         std::format!(
             "{:?} {:?} {:?} {:?}",
             // When it was heard last no section reads, and no search holds two peers, whose
-            // order would tell.
-            self.told,
+            // order would tell; nor has one two that sleep.
+            match self.sleep {
+                Sleep::Awake => None,
+                Sleep::Asleep { poll, .. } => Some(poll),
+            },
             self.carriage.is(),
             self.hold,
             // A filter that accepted nothing is as any other.

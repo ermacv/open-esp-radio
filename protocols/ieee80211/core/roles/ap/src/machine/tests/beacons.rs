@@ -61,14 +61,7 @@ fn the_tim_names_the_sleeping_clients_that_an_msdu_waits_for() {
     bench.ap.tsf_started(at(0));
     // (who sleeps, the bitmap's first octet).
     for (asleep, octet) in [(vec![], 0), (vec![0, 1], 0b0010), (vec![2], 0b1000)] {
-        for index in 0..CLIENTS {
-            let power = if asleep.contains(&index) {
-                StaPowerManagement::PowerSave
-            } else {
-                StaPowerManagement::Active
-            };
-            bench.ap.power(place(index), power);
-        }
+        bench.asleep = asleep;
         assert!(bench.steps().contains("beacon"));
         assert_eq!(tim(&bench), (0, octet));
         beacon_ended(&mut bench, ApFrameEnd::Unacknowledged);

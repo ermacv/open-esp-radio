@@ -18,7 +18,7 @@ record: the value the case left, four words, how it ended (returned, or
 trapped with `mcause`, `mepc` and `mtval`) and the interrupts it took.
 
 Hart 1 runs every case. It adopts its own interrupt context, binds the
-software line `FROM_CPU1` (its line 40, level 1) and looks for the boot hart's
+software line `FROM_CPU2` (its line 41, level 1) and looks for the boot hart's
 questions (`oer_portable_memory_hand_over::exchange`) in a loop, without an
 executor and with `mstatus.MIE` clear. The boot hart's owner asks the
 case and waits for the record by its executor's timer, 1 ms at a time, up
@@ -45,7 +45,7 @@ word; the host reads its interrupt bit and its exception code.
 | `zcmp-popret`, `zcmp-popretz` | a callee's `cm.popret {ra, s0}, 16`; `cm.popretz` over `a0` = `0x1234` |
 | `zcmp-mva01s`, `zcmp-mvsa01` | `cm.mva01s s0, s1`; `cm.mvsa01 s0, s1` |
 | `zifencei-fence.i` | `fence.i` |
-| `control-take` | `FROM_CPU1` raised, `MIE` set for two instructions: the interrupt ends the case |
+| `control-take` | `FROM_CPU2` raised, `MIE` set for two instructions: the interrupt ends the case |
 | `zcmp-push-masked` | the line raised, `MIE` = 0, `cm.push {ra, s0}, -16`, `mstatus` read, `cm.pop` |
 | `mtvt-low-bits` | at `MIE` = 0, `mtvt` read (the probe's table), written with bits 0 to 11 set, read back, written back and read again |
 

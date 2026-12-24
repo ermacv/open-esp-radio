@@ -431,6 +431,8 @@ fn observe_mac_interrupt_enable<P: Placement>(
         && enable.bits_9_10_opaque().get() == 0
         && !enable.sta_beacon_filter()
         && enable.bits_16_18_opaque().get() == 0
+        && !enable.bit_12_opaque()
+        && !enable.bit_13_opaque()
         && !enable.bit_20_opaque()
         && !enable.bit_22_opaque()
         && enable.bits_25_26_opaque().get() == 0
@@ -441,8 +443,6 @@ fn observe_mac_interrupt_enable<P: Placement>(
         enable.bit_6_opaque(),
         enable.tx_complete(),
         enable.watchdog(),
-        enable.bit_12_opaque(),
-        enable.bit_13_opaque(),
         (enable.rx_success()
             == oer_ip_espressif_wifi_mac_block::registers::enable::RxSuccess::Enabled),
         enable.tx_timeout(),

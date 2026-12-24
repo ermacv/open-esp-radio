@@ -59,8 +59,8 @@ use crate::names::{PeerOf, QueueOf};
 use crate::numbers::{LinkSpace, TxNumbers};
 use crate::queues::{QueueId, QueueSet};
 use crate::record::{
-    AggregatePlan, Attempt, Ended, EngineTx, Frame, LinkSerial, NextWindow, Settling, SinglePlan,
-    engaged, expired, publish_chosen, settle_one, withdraw_waiting,
+    AggregatePlan, Attempt, Ended, EngineTx, Frame, Holds, LinkSerial, NextWindow, Settling,
+    SinglePlan, engaged, expired, publish_chosen, settle_one, withdraw_waiting,
 };
 use core::marker::PhantomData;
 use oer_portable_records_contracts_events::{EventSink, report};
@@ -83,8 +83,10 @@ use oer_protocols_ieee80211_core_upper_mac::{
     rate_selection::{FrameRates, LinkGeneration, RateSelection},
 };
 use oer_protocols_ieee80211_wire::ampdu::AmpduLength;
+use oer_protocols_ieee80211_wire::frame::set_more_data;
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
+use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 use oer_protocols_ieee80211_wire::{
     ccmp::{CCMP_HEADER_LEN, CCMP_MIC_LEN, CcmpHeader, CcmpKeyId},
     data::{DataHeaderFields, DataHeaderTemplate, PeerQos},
@@ -376,9 +378,17 @@ pub(crate) struct Linked<L, X> {
     ampdu: AmpduCapabilities,
     /// The generation of the link, which each record of it carries.
     generation: LinkSerial,
+    /// When its data was let go last, after it waited: no frame's lifetime counts from
+    /// before ([`Frame::could_go`]).
+    let_go: Instant,
 }
 
 impl<L, X> Linked<L, X> {
+    /// The link's data goes from `now` on.
+    pub(crate) const fn goes_from(&mut self, now: Instant) {
+        self.let_go = now;
+    }
+
     /// The most frames `tid`'s next publication takes: the port's subframes
     /// under an agreement on an HT link, one without. The time an aggregate
     /// lasts at the rate it goes at may cut it shorter: what it leaves waits
@@ -392,6 +402,41 @@ impl<L, X> Linked<L, X> {
             more if more > MAX_AGGREGATE => MAX_AGGREGATE,
             most => most,
         }
+    }
+
+    /// Lend each frame that waits in `queue` to `write`, oldest first, with the link's template.
+    /// One without its buffer is lost, and the TID's window moves past it.
+    fn rewrite<'id, P, E, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        queue: QueueId<PEERS>,
+        port: &mut P,
+        events: &mut E,
+        mut write: impl FnMut(&DataHeaderTemplate, &mut [u8]),
+    ) -> Rewritten
+    where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+        E: EventSink<DataEvent>,
+    {
+        let header = &self.link.header;
+        // The oldest that still waits.
+        let mut oldest = None;
+        let mut rewritten = Rewritten::All;
+        port.rewrite(queue, |record, found| match found {
+            Waiting::Mpdu(mpdu) => {
+                oldest = oldest.or(Some(record.sequence));
+                write(header, mpdu);
+            }
+            Waiting::Lost => {
+                report(events, || DataEvent::DataLost(DataLoss::BufferLost));
+                rewritten = Rewritten::Lost;
+            }
+        });
+        if rewritten == Rewritten::Lost {
+            let tid = queue.tid();
+            let head = oldest.unwrap_or_else(|| self.numbers.next(tid));
+            self.passed(tid, head);
+        }
+        rewritten
     }
 
     /// Move `tid`'s window to `head`, never back, when `tid` has a window.
@@ -412,6 +457,14 @@ impl<L, X> Linked<L, X> {
             window.request = BlockAckReq::Owed;
         }
     }
+}
+
+/// Whether every frame that waited was there to be rewritten.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Rewritten {
+    All,
+    /// One had no buffer, and is lost.
+    Lost,
 }
 
 /// Why a frame the network wrote was not laid: it is lost, and its buffer is free.
@@ -585,6 +638,15 @@ fn single_with<A, E, D>(
     })
 }
 
+/// How much of a queue a publication takes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Form {
+    /// What its agreement lets: an aggregate, or one MPDU.
+    Fits,
+    /// One MPDU, to a client that sleeps and polled: whether more waits for it.
+    Polled(BufferedTraffic),
+}
+
 /// What a chain's start asks for: the time, its rates and its backoff.
 pub struct Starting<'a, R, D> {
     pub now: Instant,
@@ -706,12 +768,13 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
             key.push_str(&match peer {
                 Linkage::Unlinked => "|free".into(),
                 Linkage::Linked(linked) => std::format!(
-                    "|{:?} {:?} {:?} {:?} {:?} {}",
+                    "|{:?} {:?} {:?} {:?} {:?} {:?} {}",
                     linked.link,
                     linked.port,
                     linked.numbers.state_key(),
                     linked.ampdu,
                     linked.generation,
+                    linked.let_go,
                     kept(&linked.kept)
                 ),
             });
@@ -782,6 +845,8 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
             kept,
             ampdu,
             generation: self.generation,
+            // Nothing of it is laid: each frame's own time is later.
+            let_go: Instant::EPOCH,
         });
     }
 
@@ -881,31 +946,15 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
         let Some(linked) = self.linked_mut(queue.peer()) else {
             return Ok(());
         };
-        let header = &linked.link.header;
         let mut spent = Ok(());
-        // The oldest that still waits, and whether one was lost.
-        let mut oldest = None;
-        let mut lost = false;
-        port.rewrite(queue.id(), |record, found| match found {
-            Waiting::Mpdu(mpdu) => {
-                oldest = oldest.or(Some(record.sequence));
-                match numbers.allocate() {
-                    Ok(number) => {
-                        header.renumber(mpdu, CcmpHeader::new(number, CcmpKeyId::PAIRWISE));
-                    }
-                    Err(_) => spent = Err(NotRenumbered),
+        let _: Rewritten = linked.rewrite(queue.id(), port, events, |header, mpdu| {
+            match numbers.allocate() {
+                Ok(number) => {
+                    header.renumber(mpdu, CcmpHeader::new(number, CcmpKeyId::PAIRWISE));
                 }
-            }
-            Waiting::Lost => {
-                report(events, || DataEvent::DataLost(DataLoss::BufferLost));
-                lost = true;
+                Err(_) => spent = Err(NotRenumbered),
             }
         });
-        if lost {
-            let tid = queue.tid();
-            let head = oldest.unwrap_or_else(|| linked.numbers.next(tid));
-            linked.passed(tid, head);
-        }
         spent
     }
 
@@ -1121,13 +1170,16 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
         E: EventSink<DataEvent>,
         D: BackoffSource,
     {
+        let goes = |queue: QueueId<COUNT>| goes(queue.peer());
         publish_chosen(port, goes, choose, |port, queue| {
-            self.attempt(port, gate, QueueOf::alone(queue), &mut starting, events)
+            let queue = QueueOf::alone(queue);
+            self.attempt(port, gate, queue, Form::Fits, &mut starting, events)
         })
     }
 
-    /// Publish the frames at the head of `queue`, behind the open gate, or withdraw a head
-    /// that is not to go any more.
+    /// Publish the frames at the head of `queue` as `form` says, behind the open gate, or
+    /// withdraw a head that is not to go any more. A frame to a client that polled says
+    /// first whether more waits.
     pub(crate) fn attempt<
         'id,
         P,
@@ -1142,6 +1194,7 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
         port: &mut P,
         _gate: &OpenGate<'_, 'id>,
         queue: QueueOf<I, COUNT>,
+        form: Form,
         starting: &mut Starting<'_, R, D>,
         events: &mut E,
     ) -> Attempt
@@ -1151,6 +1204,18 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
         E: EventSink<DataEvent>,
         D: BackoffSource,
     {
+        if let (Form::Polled(more), Some(linked)) = (form, self.linked_mut(queue.peer())) {
+            // The head's alone is read: the others are written as they go.
+            let mut head = Some(more);
+            let rewritten = linked.rewrite(queue.id(), port, events, |_, mpdu| {
+                if let (Some(more), Some(field)) = (head.take(), mpdu.first_chunk_mut::<2>()) {
+                    set_more_data(field, more);
+                }
+            });
+            if rewritten == Rewritten::Lost {
+                return Attempt::Dropped;
+            }
+        }
         let Some(linked) = self.linked(queue.peer()) else {
             return Attempt::Waits;
         };
@@ -1162,6 +1227,7 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
             linked,
             queue: queue.id(),
             rates,
+            form,
             now,
             head: Head::Asked,
             contention: Contending {
@@ -1236,11 +1302,14 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
         }
     }
 
-    /// `peer`'s link, when `record` is of it and it still holds.
-    pub(crate) fn current(&self, peer: PeerOf<I, COUNT>, record: &Frame) -> Option<&PeerLink> {
+    /// What a settlement reads of `peer`'s link, when `record` is of it and it still holds.
+    pub(crate) fn current(&self, peer: PeerOf<I, COUNT>, record: &Frame) -> Option<Holds> {
         self.linked(peer)
             .filter(|linked| linked.generation == record.link)
-            .map(|linked| &linked.link)
+            .map(|linked| Holds {
+                retry: linked.link.retry,
+                let_go: linked.let_go,
+            })
     }
 
     /// A chain of `queue` ended so: the category's window and the TID's move.
@@ -1328,6 +1397,7 @@ struct Publication<'p, 'r, 'id, K, L, X, R, D, const PEERS: usize> {
     linked: &'p Linked<L, X>,
     queue: QueueId<PEERS>,
     rates: &'r mut R,
+    form: Form,
     now: Instant,
     head: Head,
     /// What a chain of the category contends by.
@@ -1359,20 +1429,21 @@ impl<K: Ieee80211Capabilities> Contending<'_, K> {
             .contention(self.category, self.window, draws.draw())
     }
 
-    /// The time the frames of a chain, `head` and then `rest`, have left
-    /// to live at `now`: the largest remaining lifetime among them, so that
+    /// The time the frames of a chain, `head` and then `rest`, of a link whose data was let go
+    /// at `let_go`, have left to live at `now`: the largest remaining lifetime among them, so that
     /// a port's cut of a chain waiting on its queue takes no frame before
     /// its own lifetime; a frame of a shorter one is dropped at the
     /// settlement.
     pub(crate) fn lifetime<'r>(
         self,
         now: Instant,
+        let_go: Instant,
         head: &'r Frame,
         rest: impl Iterator<Item = &'r Frame>,
     ) -> RemainingLifetime {
         let left = |frame: &Frame| {
-            self.edca
-                .remaining(self.category, now.saturating_duration_since(frame.admitted))
+            let age = now.saturating_duration_since(frame.could_go(let_go));
+            self.edca.remaining(self.category, age)
         };
         rest.fold(left(head), |most, frame| most.max(left(frame)))
     }
@@ -1430,7 +1501,8 @@ where
         head: &'f Frame,
         rest: impl Iterator<Item = &'f Frame>,
     ) -> RemainingLifetime {
-        self.contention.lifetime(self.now, head, rest)
+        let let_go = self.linked.let_go;
+        self.contention.lifetime(self.now, let_go, head, rest)
     }
 
     fn first(
@@ -1442,6 +1514,7 @@ where
         let (link, tid) = (&self.linked.link, queue.tid());
         if expired(
             head,
+            self.linked.let_go,
             self.now,
             bss.edca.msdu_lifetime(self.queue.category()),
         ) {
@@ -1455,6 +1528,10 @@ where
             oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold::Off,
         );
         policy.install_bss(bss.protection);
+        let next = match self.form {
+            Form::Fits => next,
+            Form::Polled(_) => None,
+        };
         // An aggregate under the TID's agreement on an HT link, when the
         // record after the head may stand in it, the rate selection gives
         // it a rate, and the two fit what it sends in its time; a single

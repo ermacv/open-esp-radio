@@ -685,6 +685,12 @@ type = "TSENS"
 base = 0x20818000
 extent = { size = 0x38 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L111", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
+clocks = [
+  { role = "peripheral", field = "LP_PERICLKRST.TSENS_CTRL.LP_TSENS_CLK_EN", sources = ["BLOB_LIBPHY_PHY_TSENS_READ_INIT", "HW_S31_WORDS_AT_BOOT_20261224"] },
+]
+resets = [
+  { role = "block", field = "LP_PERICLKRST.TSENS_CTRL.LP_TSENS_RST_EN", sources = ["IDF_S31_TSENS_POWER_LIFECYCLE"] },
+]
 
 [[instances]]
 name = "BUS_MONITOR"

@@ -37,6 +37,31 @@ fn association_security_binding_commits_to_every_byte_and_the_pmk() {
     assert!(!binding.matches(&other_pmk, &association_security_ies));
 }
 
+/// What a station adds to its Message 2 and we do not understand is passed over (IEEE Std
+/// 802.11-2020, 12.7.2); its RSN element and RSNXE are the association's, once each and in
+/// their order.
+#[test]
+fn association_security_binding_passes_over_other_key_data() {
+    const RSN: [u8; 4] = [0x30, 2, 1, 0];
+    const RSNXE: [u8; 3] = [0xf4, 1, 0x20];
+    const KDE: [u8; 9] = [0xdd, 7, 0x00, 0x0f, 0xac, 13, 1, 6, 0];
+    const OTHER: [u8; 3] = [0xf3, 1, 9];
+    let pmk = Pmk::from_bytes([0x11; 32]);
+    let binding = pmk.bind_association_security_ies(&[&RSN[..], &RSNXE].concat());
+    let matches = |elements: &[&[u8]]| binding.matches(&pmk, &elements.concat());
+
+    assert!(matches(&[&RSN, &KDE, &RSNXE]));
+    assert!(matches(&[&OTHER, &RSN, &RSNXE, &KDE]));
+    assert!(!matches(&[&RSN, &KDE]), "without its RSNXE");
+    assert!(!matches(&[&RSN, &RSNXE, &KDE, &RSNXE]), "one element twice");
+    assert!(!matches(&[&RSNXE, &KDE, &RSN]), "the other order");
+    assert!(
+        !matches(&[&RSN, &RSNXE, &[0xdd, 9, 0]]),
+        "a length past the end"
+    );
+    assert!(!matches(&[&KDE]));
+}
+
 #[test]
 fn association_security_binding_uses_its_domain_label() {
     // Expected value computed independently: HMAC-SHA1(PMK, label || u64be(len) || IEs)[..16].

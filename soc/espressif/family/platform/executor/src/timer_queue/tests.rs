@@ -113,3 +113,22 @@ fn self_wakes_keep_future_alarms_armed_and_fired_alarms_reconcile_the_queue() {
         "a later registration rearms normally"
     );
 }
+
+/// What a run that ended leaves: its tasks wake no more, and the alarm it had is switched
+/// off once.
+#[test]
+fn a_cleared_queue_wakes_nobody_and_gives_its_alarm_up() {
+    let mut queue = WakeQueue::new();
+    let mut woken = Woken::default();
+    queue.schedule_wake(200, 0, || 100, woken.wake());
+    queue.schedule_wake(300, 3, || 100, woken.wake());
+    assert_eq!(queue.alarm_deadline(Alarm::Quiet), Some(200));
+    queue.clear();
+    assert_eq!(queue.alarm_deadline(Alarm::Quiet), Some(u64::MAX));
+    assert_eq!(queue.alarm_deadline(Alarm::Quiet), None);
+    queue.dispatch_expired(1_000, woken.wake());
+    assert_eq!(woken.take(), []);
+    // The next run's first wait is as any queue's first.
+    queue.schedule_wake(1_100, 0, || 1_000, woken.wake());
+    assert_eq!(queue.alarm_deadline(Alarm::Quiet), Some(1_100));
+}

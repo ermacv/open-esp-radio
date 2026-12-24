@@ -131,8 +131,8 @@ impl BootProfile for S31 {
             .ok_or(oer_soc_espressif_family_boot::BootFailure::RtcWatchdogHold)?;
         Ok(watchdogs.arm(hold))
     }
-    fn take_caches(caches: &mut Self::Caches) -> &'static str {
-        cache::take(caches).word()
+    fn take_caches(caches: &mut Self::Caches, clock: &mut Self::Clock) -> &'static str {
+        cache::take(caches, &mut clock.clocks).word()
     }
     fn take_flash(
         flash: &mut Self::Flash,

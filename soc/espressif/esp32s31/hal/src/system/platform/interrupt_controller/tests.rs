@@ -405,7 +405,7 @@ fn the_router_silences_boot_leftovers_then_writes_its_rows_with_every_line_close
     }
     {
         let router = Router::<_, 0, _>::install(memory.controller(), InterruptTable);
-        let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
+        let (tokens, _) = oer_soc_espressif_family_interrupt_table::__tokens!();
         let _bound = router.bind(tokens.wake, WakeIrq);
     }
     // The CLIC holds the stored enable bytes once settled.

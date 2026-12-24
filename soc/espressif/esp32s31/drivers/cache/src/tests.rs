@@ -4,11 +4,13 @@ use std::{
 };
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{Answers, Direction, JournalBlock, JournalLog, Read, Write};
+use oer_portable_machine_model::{Answers, JournalBlock, JournalLog, Read, Write};
 use oer_soc_espressif_esp32s31_ip_cache_model::{
     self as model, Caches as Model, Completion, Core, Fetch, Flag,
 };
-use oer_soc_espressif_esp32s31_pac::cache::CacheBoot;
+use oer_soc_espressif_esp32s31_pac::{
+    cache::CacheBoot, hp_sys_clkrst::HpSysClkrstBootClock, instances,
+};
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_family_boot::wait::BootBudget;
 
@@ -71,27 +73,82 @@ const fn flags(core: Core) -> [(Flag, BootWait); 6] {
     ]
 }
 
-/// Whatever the loader left, and nothing of the word beside it.
+/// The keeper of the caches' clocks over `block`.
+fn keeper<A: Answers>(
+    log: &JournalLog<A>,
+    block: JournalBlock,
+) -> HpSysClkrstBootClock<Hooked<'_, JournalLog<A>>> {
+    HpSysClkrstBootClock::new(Block::hooked(log, block).expect("the journal holds the block"))
+}
+
+/// The clocks held open first, then each arbitration in its own field alone,
+/// then the three questions of autoload: whatever a loader left, and with none
+/// before us.
+///
+/// SOURCE: ESP_IDF_4D80C1B2_S31_CACHE_CLK_INIT (the clocks, before all else);
+/// ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION (2 for the instruction caches; the
+/// data cache's 0 is this driver's).
 #[test]
-fn a_take_writes_the_data_cache_s_arbitration_alone_where_autoload_is_off() {
-    for left in [CacheArbitration::Random, CacheArbitration::HoldUntilFetched] {
-        let (log, block) = journal(Completion::Never);
-        part(&log, block).modify_l1_dcache_ctrl(|w| {
-            w.set_l1_dcache_arbitration(left).set_l1_dcache_shut_dbus1();
+fn a_take_opens_the_clocks_then_writes_the_two_arbitrations() {
+    use oer_portable_machine_model::{AsWritten, compare_runs};
+    type Log = JournalLog<AsWritten>;
+    /// What stood in the words before the take.
+    #[derive(Clone, Copy, Debug)]
+    enum Left {
+        ByTheRom,
+        ByTheLoader,
+    }
+    let over = |log: &mut Log, left: Left, run: &dyn Fn(&Log, JournalBlock, JournalBlock)| {
+        let caches = log.block(regions::cache::REGION, 0);
+        let clocks = log.block(regions::hp_sys_clkrst::REGION, 0);
+        let log = &*log;
+        let mut words = CacheBoot::new(Block::hooked(log, caches).expect("held"));
+        words.modify_l1_dcache_ctrl(|w| {
+            w.set_l1_dcache_shut_dbus1();
         });
-        let before = log.accesses().len();
-        let mut cache = L1Cache::new(part(&log, block));
-        assert_eq!(take(&mut cache), CachesStart::Kept);
-        let written = log
-            .accesses()
-            .iter()
-            .skip(before)
-            .filter(|access| access.direction == Direction::Write)
-            .count();
-        assert_eq!(written, 1, "{left:?}");
-        let word = part(&log, block).read_l1_dcache_ctrl();
-        assert_eq!(word.l1_dcache_arbitration(), ARBITRATION);
-        assert!(word.l1_dcache_shut_dbus1());
+        if let Left::ByTheLoader = left {
+            words.modify_l1_icache_ctrl(|w| {
+                w.set_l1_icache_arbitration(CacheArbitration::Random);
+            });
+            words.modify_l1_dcache_ctrl(|w| {
+                w.set_l1_dcache_arbitration(CacheArbitration::Random);
+            });
+        }
+        run(log, caches, clocks);
+    };
+    for left in [Left::ByTheRom, Left::ByTheLoader] {
+        let parted = compare_runs(
+            || AsWritten,
+            |log| {
+                over(log, left, &|log, caches, clocks| {
+                    let words = CacheBoot::new(Block::hooked(log, caches).expect("held"));
+                    let mut keeper = BootClocks::new(keeper(log, clocks));
+                    let start = take(&mut L1Cache::new(words), &mut keeper);
+                    assert_eq!(start, CachesStart::Kept);
+                });
+            },
+            |log| {
+                over(log, left, &|log, caches, clocks| {
+                    keeper(log, clocks).modify_cache_ctrl0(|w| {
+                        w.set_reg_cpu_acache_cpu_clk_force_on()
+                            .set_reg_rom_acache_mem_clk_force_on()
+                            .set_reg_cpu_cache_cpu_clk_force_on()
+                            .set_reg_mspi_cache_sys_clk_force_on();
+                    });
+                    let mut words = CacheBoot::new(Block::hooked(log, caches).expect("held"));
+                    words.modify_l1_icache_ctrl(|w| {
+                        w.set_l1_icache_arbitration(CacheArbitration::Random);
+                    });
+                    words.modify_l1_dcache_ctrl(|w| {
+                        w.set_l1_dcache_arbitration(CacheArbitration::HoldUntilFetched);
+                    });
+                    let _ = words.read_l1_icache0_autoload_ctrl();
+                    let _ = words.read_l1_icache1_autoload_ctrl();
+                    let _ = words.read_l1_dcache_autoload_ctrl();
+                });
+            },
+        );
+        assert_eq!(parted, None, "{left:?}");
     }
 }
 
@@ -106,15 +163,17 @@ fn an_autoload_found_on_is_turned_off_and_stays_off_through_a_suspension() {
         w.set_l1_icache0_autoload_ena();
     });
     let mut cache = L1Cache::new(part(&log, block));
+    let mut memory = std::vec![0; instances::hp_sys_clkrst::SIZE / 4];
+    let mut keeper = BootClocks::new(HpSysClkrstBootClock::host(&mut memory).expect("held"));
     let clock = log.read_time();
     let deadline = BootDeadline::start(&clock, BUDGET);
-    assert_eq!(take(&mut cache), CachesStart::AutoloadStopped);
-    assert_eq!(take(&mut cache), CachesStart::Kept);
+    assert_eq!(take(&mut cache, &mut keeper), CachesStart::AutoloadStopped);
+    assert_eq!(take(&mut cache, &mut keeper), CachesStart::Kept);
     drop(
         suspend(cache.instruction_cache::<CORE_0>(), &SUSPEND, &deadline)
             .expect("every flag comes"),
     );
-    assert_eq!(take(&mut cache), CachesStart::Kept);
+    assert_eq!(take(&mut cache, &mut keeper), CachesStart::Kept);
 }
 
 #[test]

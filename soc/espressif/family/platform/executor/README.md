@@ -200,12 +200,13 @@ waits in the queue of the task that polls it, and `Time::clock` gives a
 waker that is not the executor's own, a join's for each of its children, is woken at
 once: it is polled in every round until its deadline and ends when it is due.
 An executor on another hart gets its comparator through `grant`, which
-borrows the same authority on the writer's hart, publishes the assignment
-and binds the comparator in the writer's bank, and returns an affine,
-`Send` `AlarmGrant<B, SWI, Entry>`; on the alarm entry's hart,
-`AlarmGrant::bind(&Hart<H>, router)` checks the entry's hart against `H` at
-compile time, binds the alarm by that hart's router, opens its line for good and gives the
-timer of its tasks. The alarm's
+borrows the same authority on the writer's hart, publishes the assignment,
+binds the comparator in the writer's bank and the alarm's entry among that hart's rows of
+the table, and returns an affine,
+`Send` `AlarmGrant<B, SWI, Entry>`: the right to the alarm's line. On the alarm entry's
+hart `AlarmGrant::open` checks the entry's hart at
+compile time and opens the line for as long as the `OpenAlarm` it gives lives, which lends
+the timers of that hart's tasks. The alarm's
 handler there acknowledges only its own bit; the writer remains the one
 writer of the SYSTIMER configuration. That executor's timer latency past a
 deadline adds, as stated parts and not measured numbers, the cross-hart
@@ -236,8 +237,14 @@ claims hardware.
 `init` and `ComparatorWriter::adopt` refuse a counter whose latch does not settle, with
 `Fault::CounterLatchStuck`; the image calls the fault's never-returning `reset`, which
 records it through the staged runtime's `fatal::reset_recording` on platform `P`. A binding
-refuses nothing, so `AlarmGrant::bind` does not, and
-`Executor::run` never returns.
+refuses nothing. `Executor::run` never returns: the hart's program ends with the chip's
+reset. `Executor::run_to_end` returns when each of its roots has finished, and leaves the
+executor's words as they were before: no hart its own, no task ready, no deadline kept or
+published, so that a waker that outlived its task marks a bit and raises nothing. It takes
+no set with static tasks, which do not end. `Executor::rest` is the idle of a hart that
+runs nothing: it lowers the hart's own line, looks for work and waits. `Raise` is the
+notify by that line, and `OwnLine` the line installed before its executor is made on its
+hart.
 
 Duplicate publication and missing comparator ownership are named faults. No task, handler, comparator or
 line owner is released on their terminal path. Four diagnostic words and the

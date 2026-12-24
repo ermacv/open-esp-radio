@@ -105,6 +105,16 @@ impl<P: Placement> L1Cache<P> {
         });
     }
 
+    /// Have each instruction cache pick by `arbitration`, as
+    /// [`arbitrate`](Self::arbitrate) the data cache.
+    ///
+    /// SOURCE(esp32s31): ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION.
+    pub fn arbitrate_instructions(&mut self, arbitration: CacheArbitration) {
+        self.words.modify_l1_icache_ctrl(|w| {
+            w.set_l1_icache_arbitration(arbitration);
+        });
+    }
+
     /// Whether autoload is on in any of the three caches. It writes nothing.
     pub fn autoload(&self) -> Autoload {
         let core_0 = self

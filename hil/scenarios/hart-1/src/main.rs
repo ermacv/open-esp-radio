@@ -1,15 +1,15 @@
 #![forbid(unsafe_code)]
 
 //! The second hart, over the probe `esp32s31-hart-1`: tasks on two harts wake each
-//! other, the one's misses are served while the other polls, and a hart that hangs is
-//! noticed by the program. See the README.
+//! other, the one's misses are served while the other polls, hart 1's runs end and begin
+//! again, and a hart that hangs is noticed by the program. See the README.
 
 use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
 use oer_hil_host_link::CallError;
 use oer_hil_services_hart_1::{
-    Arbitration, Cross, Crossed, Hang, MOST_READS, Miss, Missed, Request, SILENT,
+    Arbitration, Cross, Crossed, Hang, Looks, MOST_READS, Miss, Missed, Ran, Request, Runs, SILENT,
 };
 use oer_protocols_hil_protocol::{
     Service as _,
@@ -40,6 +40,11 @@ const WALKS: usize = 16;
 /// 19682), or its hart took an access fault after 65 535 cycles.
 const STARVED_NANOS: u64 = 20_000;
 
+/// The runs that end and begin again.
+const RESTARTS: u32 = 100;
+/// The runs whose end hart 0 looks for without rest.
+const LOOKS: u32 = 100_000;
+
 const CASES: &[Case] = &[
     Case {
         name: "wakes-cross",
@@ -48,6 +53,14 @@ const CASES: &[Case] = &[
     Case {
         name: "misses-beside-a-polling-hart",
         run: misses_beside_a_polling_hart,
+    },
+    Case {
+        name: "starts-ends-and-starts",
+        run: starts_ends_and_starts,
+    },
+    Case {
+        name: "ends-under-a-looking-hart",
+        run: ends_under_a_looking_hart,
     },
     Case {
         name: "a-hart-that-hangs",
@@ -196,6 +209,60 @@ fn misses_beside_a_polling_hart(cx: &mut Cx<'_>) -> Result<(), Failure> {
     safe.doubt().map_or(Ok(()), |why| Err(Failure::Fail(why)))
 }
 
+/// Why a run was not as the one before it; none where each was.
+fn another(ran: &Ran) -> Option<String> {
+    if ran.rounds != RESTARTS || ran.wrong > 0 || ran.set == 0 {
+        return Some(format!(
+            "{} of {RESTARTS} runs ended, {} answers were not their question's, {} words read",
+            ran.rounds, ran.wrong, ran.set
+        ));
+    }
+    (ran.differing > 0).then(|| {
+        format!(
+            "after {} runs hart 1's own words were not as before the first: {} words, the \
+             first at {}, {:#010x} before and {:#010x} after",
+            ran.differing, ran.words, ran.at, ran.was, ran.is
+        )
+    })
+}
+
+fn starts_ends_and_starts(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let ran = cx.call(Runs { rounds: RESTARTS }, ANSWER)?;
+    cx.measure(
+        "runs",
+        serde_json::json!({
+            "rounds": ran.rounds,
+            "wrong": ran.wrong,
+            "set": ran.set,
+            "differing": ran.differing,
+            "slowest_micros": ran.slowest_micros,
+            "took_micros": ran.took_micros,
+        }),
+    );
+    another(&ran).map_or(Ok(()), |why| Err(Failure::Fail(why)))
+}
+
+fn ends_under_a_looking_hart(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let looked = cx.call(Looks { rounds: LOOKS }, ANSWER)?;
+    cx.measure(
+        "looks",
+        serde_json::json!({
+            "rounds": looked.rounds,
+            "looks": looked.looks,
+            "slowest_micros": looked.slowest_micros,
+            "took_micros": looked.took_micros,
+        }),
+    );
+    if looked.rounds == LOOKS && looked.slowest_micros < LOST_MICROS {
+        Ok(())
+    } else {
+        Err(Failure::Fail(format!(
+            "{} of {LOOKS} runs ended, the longest after {} us",
+            looked.rounds, looked.slowest_micros
+        )))
+    }
+}
+
 fn a_hart_that_hangs(cx: &mut Cx<'_>) -> Result<(), Failure> {
     cx.call(Hang, ANSWER)?;
     cx.follow_restart()?;
@@ -260,6 +327,36 @@ mod tests {
         );
         let few = [Crossed { to_hart1: 1, ..RUN }; RUNS as usize];
         assert!(doubt(&sum(&few)).unwrap().contains("too few"));
+    }
+
+    #[test]
+    fn a_run_is_as_the_first_only_with_every_word_as_it_was() {
+        let ran = Ran {
+            rounds: RESTARTS,
+            wrong: 0,
+            set: 100,
+            differing: 0,
+            words: 0,
+            at: 0,
+            was: 0,
+            is: 0,
+            slowest_micros: 1_500,
+            took_micros: 150_000,
+        };
+        assert_eq!(another(&ran), None);
+        for other in [
+            Ran {
+                rounds: RESTARTS - 1,
+                ..ran
+            },
+            Ran { wrong: 1, ..ran },
+            Ran {
+                differing: 1,
+                ..ran
+            },
+        ] {
+            assert!(another(&other).is_some());
+        }
     }
 
     /// 320 cycles a microsecond.

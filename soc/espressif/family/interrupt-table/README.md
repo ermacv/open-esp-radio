@@ -126,7 +126,9 @@ a part bound twice
 and a `Line` made outside a binding fail too (the crate's compile-fail
 tests). Each entry ends with its `Class`: `Hardware` (capture, acknowledge,
 latch, raise a signal; strict code) or `Task` (a level's one task); the image gate
-checks each class's code.
+checks each class's code. A row written `Rest` is a `Hardware` entry too: a hart's own line,
+which wakes it where it rests between two runs and its executor while one runs. No program
+is given its token (`Rests`): the hart's bring-up binds it and opens it for good.
 
 The table is `INTERRUPT_TABLE`, a slice of `#[repr(C)]` `Binding`s exported
 as `__OER_INTERRUPT_TABLE` for the tools that read the image: source `u16` at
@@ -167,6 +169,9 @@ entry binds is routed on no bank:
   another table or another hart than the router's
   fails to compile, and nothing else refuses a binding. **A bound entry lives as
   long as the program**; what comes and goes is the right to its line;
+- `Rows` binds the entries of a hart from another: a bind writes no register, so it asks for
+  the bytes of that hart's lines and no controller. The rights are opened on their hart
+  alone;
 - a controller's sources and lines are its own values (`Controller::Source`
   and `Line`), one for each it has in its constants `SOURCES` and `LINES`,
   which the router takes by an entry's number at compile time: a write names
