@@ -46,7 +46,7 @@ enum Query {
     /// anybody can forge the request that starts one. It is hostapd's
     /// behaviour (`1d20147bd571ca6cc5d9d4a3ba1d5b17ec699d29`
     /// `src/ap/ieee802_11.c`, `check_sa_query`), but for the moment: hostapd
-    /// lets the request of any later day through. SOURCE: the vendor
+    /// lets the request of any later day through. SOURCE(esp32s31): the vendor
     /// disassociates the client at once (pinned
     /// `libnet80211.a[ieee80211_hostap.o]::ap_sa_query_timeout_process`
     /// +0x70).
@@ -137,7 +137,7 @@ impl Protection {
 
     /// An association request in the client's name was admitted.
     ///
-    /// SOURCE: status 30 and an SA Query, pinned
+    /// SOURCE(esp32s31): status 30 and an SA Query, pinned
     /// `libnet80211.a[ieee80211_hostap.o]::hostap_recv_mgmt` +0x96a..0x9f8.
     pub fn passage<R: RandomSource>(
         &mut self,

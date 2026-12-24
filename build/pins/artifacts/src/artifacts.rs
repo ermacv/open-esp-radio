@@ -263,6 +263,27 @@ pub struct Pinned {
     pub isa: Option<String>,
 }
 
+/// The id and the SHA-256 of each artifact that `manifest`, the pins' file of any day,
+/// gives one: what an older form of the file says besides is not read.
+///
+/// # Errors
+/// A text that is no TOML.
+pub fn hashes(manifest: &str) -> Result<Vec<(String, String)>> {
+    let table: toml::Table = toml::from_str(manifest)?;
+    let artifacts = table.get("artifact").and_then(toml::Value::as_array);
+    Ok(artifacts
+        .into_iter()
+        .flatten()
+        .filter_map(|artifact| {
+            let field = |key| {
+                let value = artifact.get(key).and_then(toml::Value::as_str);
+                value.map(str::to_owned)
+            };
+            Some((field("id")?, field("sha256")?))
+        })
+        .collect())
+}
+
 /// Every pinned artifact of `chip` at its verified path; fails when one is
 /// missing or differs, naming `cargo pins fetch` for fetched ones.
 /// Firmware outputs are skipped when unbuilt: they are not vendor sources.

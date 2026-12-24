@@ -80,7 +80,7 @@ impl<P: Placement> Mac<P> {
     /// Publish the BSSID of `interface` and let the MAC match it: matching off, the
     /// low word, the two high octets, matching on.
     ///
-    /// SOURCE: complete pinned `libpp.a[hal_mac.o]::hal_mac_set_bssid`, size `0x5a`.
+    /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::hal_mac_set_bssid`, size `0x5a`.
     pub fn publish_bssid(&mut self, interface: Interface, bssid: [u8; 6]) {
         let bank = interface_index(interface);
         let bssids = &mut self.bssid_policy;
@@ -103,7 +103,7 @@ impl<P: Placement> Mac<P> {
 
     /// Apply the complete four-queue cold policy transaction from `hal_init`.
     ///
-    /// SOURCE: complete pinned `libpp.a[hal_mac.o]::hal_init`,
+    /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::hal_init`,
     /// offsets `0x56..0x90`, and complete `hal_mac_rx_set_policy`.
     /// All 31 fresh-read RMW edges remain separate and in blob order.
     pub fn init_receive_policies(&mut self) {
@@ -164,7 +164,7 @@ impl<P: Placement> Mac<P> {
     /// The vendor scans without promiscuous reception, and ours may use it, so this
     /// transition ends it first.
     ///
-    /// SOURCE: complete `libnet80211.a::wifi_set_rx_policy`, case six, which the
+    /// SOURCE(esp32s31): complete `libnet80211.a::wifi_set_rx_policy`, case six, which the
     /// vendor runs right before its first Authentication frame.
     pub fn receive_as_station(&mut self, bssid: [u8; 6]) {
         self.close_promiscuous_receive();
@@ -174,7 +174,7 @@ impl<P: Placement> Mac<P> {
     /// The station's policy: its BSSID, its context admitted, the BSSID of a unicast
     /// frame checked.
     ///
-    /// SOURCE: `libnet80211.a[ieee80211_supplicant.o]::wifi_set_rx_policy`, case six
+    /// SOURCE(esp32s31): `libnet80211.a[ieee80211_supplicant.o]::wifi_set_rx_policy`, case six
     /// at `.L272` through `.L279`; a station's authentication captured on hardware
     /// has the filter `0x0001_c387`.
     fn set_station_policy(&mut self, bssid: [u8; 6], mode: StationPolicyMode) {
@@ -188,7 +188,7 @@ impl<P: Placement> Mac<P> {
     /// its BSSID is none the station holds. It covers a background scan away from
     /// its home channel too; the visit home keeps the check.
     ///
-    /// SOURCE: `libnet80211.a[ieee80211_scan.o]::scan_start_handler` calls
+    /// SOURCE(esp32s31): `libnet80211.a[ieee80211_scan.o]::scan_start_handler` calls
     /// `wifi_set_rx_policy(3)`, whose case runs `ic_set_rx_policy(0, 2, 1, 1)` and
     /// `ic_set_rx_policy_ubssid_check(0, false)`. A stand run confirmed that the
     /// Probe Response reaches memory only with the dump check clear.
@@ -200,7 +200,7 @@ impl<P: Placement> Mac<P> {
     /// The access point's address and BSSID, then its context admitted. Unlike the
     /// station's it touches no check of a unicast frame's BSSID.
     ///
-    /// SOURCE: complete `libnet80211.a::wifi_set_rx_policy`, case eight, executed
+    /// SOURCE(esp32s31): complete `libnet80211.a::wifi_set_rx_policy`, case eight, executed
     /// with `a0 = 8`: `ic_set_mac(1, ap)`, `ic_set_bssid(1, ap)` and
     /// `ic_set_rx_policy(1, 0, 1, 1)`.
     fn set_access_point_policy(&mut self, address: [u8; 6]) {
@@ -215,7 +215,7 @@ impl<P: Placement> Mac<P> {
 
     /// Set what one interface receives.
     ///
-    /// SOURCE: complete `libnet80211.a::wifi_set_rx_policy`, cases six, eight, two
+    /// SOURCE(esp32s31): complete `libnet80211.a::wifi_set_rx_policy`, cases six, eight, two
     /// (`ic_set_rx_policy(0, 0, 0, 0)`, then `ic_set_rx_policy_ubssid_check(0,
     /// false)`) and nine (`ic_set_rx_policy(1, 0, 0, 0)` alone).
     pub fn set_receive_policy(&mut self, policy: ReceivePolicy) {
@@ -235,7 +235,7 @@ impl<P: Placement> Mac<P> {
     /// Neither interface receives: what policy zero does after its two addresses.
     /// The station's check ends after the access point's context.
     ///
-    /// SOURCE: complete `libnet80211.a::wifi_set_rx_policy`, case zero:
+    /// SOURCE(esp32s31): complete `libnet80211.a::wifi_set_rx_policy`, case zero:
     /// `ic_set_rx_policy(0, 0, 0, 0)`, `ic_set_rx_policy(1, 0, 0, 0)`, then
     /// `ic_set_rx_policy_ubssid_check(0, false)`.
     pub fn disable_receive_policies(&mut self) {
@@ -261,7 +261,7 @@ impl<P: Placement> Mac<P> {
     /// RMW edges in blob order. `mode` is the vendor's 0 or 2; `admission` its last
     /// two arguments, which it always gives alike.
     ///
-    /// SOURCE: complete pinned `libpp.a[hal_mac.o]::hal_mac_rx_set_policy`.
+    /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::hal_mac_rx_set_policy`.
     fn set_receive_context(
         &mut self,
         interface: Interface,
@@ -295,7 +295,7 @@ impl<P: Placement> Mac<P> {
     /// `ic_set_rx_policy_ubssid_check(0, check)`: the receive check, then the dump
     /// check, as two ordered RMWs.
     ///
-    /// SOURCE: `libpp.a[if_hwctrl.o]::ic_set_rx_policy_ubssid_check` and
+    /// SOURCE(esp32s31): `libpp.a[if_hwctrl.o]::ic_set_rx_policy_ubssid_check` and
     /// `libpp.a[hal_mac.o]::hal_mac_set_rxq_policy`.
     fn check_station_unicast_bssid(&mut self, check: UnicastBssidCheck) {
         let station = interface_index(Interface::Station);

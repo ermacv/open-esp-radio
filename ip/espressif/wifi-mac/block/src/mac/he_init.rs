@@ -9,7 +9,7 @@ use crate::registers::{bf_report_rate, dictionaries, he_default_control};
 impl<P: Placement> Mac<P> {
     /// Apply the complete prefix through `hal_init_tb_tx`.
     ///
-    /// SOURCE: complete `libpp.a[hal_mac_ctl.o]` parent and leaves recorded
+    /// SOURCE(esp32s31): complete `libpp.a[hal_mac_ctl.o]` parent and leaves recorded
     /// as `BLOB_LIBPP_HAL_HE_INIT_PREFIX` (an older libpp), with the pinned
     /// library's differences `BLOB_LIBPP_HAL_HE_INIT_PIN_20261108`. The transaction is
     /// twenty-two fresh-read RMW edges. The leaf's final read of the shared
@@ -18,7 +18,7 @@ impl<P: Placement> Mac<P> {
     /// It stops immediately before the parent calls `hal_init_tx_pwr`.
     pub fn init_he_prefix(&mut self) {
         let options = &mut self.he_init_suffix;
-        // SOURCE: BLOB_LIBPP_HAL_HE_INIT_PIN_20261108, `hal_he_init`
+        // SOURCE(esp32s31): BLOB_LIBPP_HAL_HE_INIT_PIN_20261108, `hal_he_init`
         // +0x0e..0x18 clears bit 31, then +0x1a..0x24 clears bit 30 alone.
         // The older oracle (BLOB_LIBPP_HAL_HE_INIT_PREFIX) cleared bits 31:30
         // in the second edge.
@@ -42,7 +42,7 @@ impl<P: Placement> Mac<P> {
         init.modify_bf_timing_control(|w| {
             w.set_he_beam_ndp_time(0x71);
         });
-        // SOURCE: BLOB_LIBPP_HAL_HE_INIT_PIN_20261108, `hal_init_bf`
+        // SOURCE(esp32s31): BLOB_LIBPP_HAL_HE_INIT_PIN_20261108, `hal_init_bf`
         // +0x46..0x56 replaces bits 7:1 with 0x10 and keeps bit 0. The older
         // oracle (BLOB_LIBPP_HAL_HE_INIT_PREFIX) replaced the whole low byte.
         init.modify_bf_timing_control(|w| {

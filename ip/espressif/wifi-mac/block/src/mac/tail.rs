@@ -13,7 +13,7 @@ impl<P: Placement> Mac<P> {
     /// The vendor's publication of the station's interrupt mask before them is
     /// the bank's owner's, when it opens the bank.
     ///
-    /// SOURCE: complete pinned `libpp.a[hal_mac.o]::hal_init`, offsets
+    /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::hal_init`, offsets
     /// `0xcc..0x12a`.
     pub fn init_tail(&mut self) {
         // This is deliberately a repeated edge: mac_txrx_init already set the

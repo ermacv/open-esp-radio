@@ -3,7 +3,8 @@
 # that hold `unsafe` under Miri. The mutants of
 # a pull request's diff in the crates tested as a machine or on the register
 # journal run beside them, a report. The chip target, the image builds and their reports, and the
-# comparisons with the vendor's pinned code (`cargo vendor-run`), run once a
+# comparisons with the vendor's pinned code (`cargo vendor-run`) with the provenance of
+# the facts read from it (`cargo vendor-check check provenance`), run once a
 # day on `main` and by hand. A red result tells whoever broke it to fix it;
 # it holds nothing.
 name: ci
@@ -453,7 +454,10 @@ jobs:
       contents: read
       actions: read
     steps:
+      # The whole history: a fact may cite an artifact by a hash that an earlier pin had.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - name: The comparisons' pins
@@ -493,6 +497,13 @@ jobs:
           name: vendor-run
           path: target/vendor-run-all/
           if-no-files-found: warn
+      - name: The provenance of the recovered facts
+        # Every function and table of the vendor's that a fact cites is the one the fact
+        # was read from. Of every pinned artifact, and red where one is not.
+        if: ${{ !cancelled() }}
+        run: |
+          cargo pins fetch --chip esp32s31
+          cargo vendor-check check provenance --chip esp32s31
 
   mutants:
     # Mutation testing (tools/README.md, "Mutation testing"): on a pull

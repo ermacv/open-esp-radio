@@ -1188,7 +1188,7 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
     /// `client` asked for one frame by a PS-Poll, as the station of
     /// `association`.
     pub fn polled(&mut self, client: Index<CLIENTS>, association: AssociationId) -> ApPolled {
-        // SOURCE: pinned `libnet80211.a[ieee80211_hostap.o]::hostap_recv_ctl`
+        // SOURCE(esp32s31): pinned `libnet80211.a[ieee80211_hostap.o]::hostap_recv_ctl`
         // +0x70..+0xcc: a poll by another identifier is ignored.
         if association != AssociationId::of_place(client.to_u8()) {
             return ApPolled::NotIts;
@@ -1227,7 +1227,7 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
     /// A data frame came from `address`, which has no link: a client that
     /// does not know that it is none.
     ///
-    /// SOURCE: reasons 6 and 7, pinned
+    /// SOURCE(esp32s31): reasons 6 and 7, pinned
     /// `libnet80211.a[ieee80211_hostap.o]::hostap_input` +0x1f0..0x20a and
     /// +0x5e6..0x5fa.
     pub fn stranger(&mut self, address: IndividualAddress) -> ApReceived {
@@ -1330,7 +1330,7 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
             | ApManagementRequest::Disassociation { peer, .. }
                 if door.shielded(peer) =>
             {
-                // Neither does it start an SA Query. SOURCE: pinned
+                // Neither does it start an SA Query. SOURCE(esp32s31): pinned
                 // `libnet80211.a[ieee80211_hostap.o]::hostap_recv_mgmt`
                 // +0x11ee..0x1204.
                 ApReceived::Dropped(ApDrop::Unprotected)
@@ -1757,7 +1757,7 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> Door<'_, CLIENTS, EXCHANGES> 
                 // DEPARTURE: an associated client's Authentication changes
                 // nothing of it; its Association Request does. The frame is
                 // unprotected on every BSS, so it must not end an
-                // association by itself. SOURCE: the vendor ends it here
+                // association by itself. SOURCE(esp32s31): the vendor ends it here
                 // (pinned `libnet80211.a[ieee80211_hostap.o]::
                 // hostap_auth_open` +0xd8..0x114: the application is told
                 // that the client left).
@@ -1842,7 +1842,7 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> Door<'_, CLIENTS, EXCHANGES> 
 
     /// A management frame that says it is protected: opened under the key of
     /// its sender, or nothing. Whatever the port says of its integrity, it
-    /// has no key for these frames. SOURCE: pinned
+    /// has no key for these frames. SOURCE(esp32s31): pinned
     /// `libnet80211.a[ieee80211_hostap.o]::hostap_recv_mgmt` +0x1216 (the
     /// vendor opens them in software, by `ieee80211_ccmp_decrypt`).
     fn receive_protected<E: Aes128Engine>(
@@ -1910,7 +1910,7 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> Door<'_, CLIENTS, EXCHANGES> 
         random: &mut R,
     ) -> ApReceived {
         let Some(client) = client_of(self.places, address.get()) else {
-            // SOURCE: pinned `libnet80211.a[ieee80211_hostap.o]::
+            // SOURCE(esp32s31): pinned `libnet80211.a[ieee80211_hostap.o]::
             // hostap_recv_mgmt` +0x184..0x198: reason 9 to an address that
             // did not authenticate.
             return self.say(

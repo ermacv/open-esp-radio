@@ -176,7 +176,7 @@ pub trait LaunchRegisters: RuntimeRegisters {
 /// CLIC clock, release its global reset, fence, write the boot word and fence.
 /// The ROM's `main` path on the hart then jumps to `entry`.
 ///
-/// SOURCE: ESP-IDF fff9895c `components/esp_system/port/cpu_start.c:308-348`
+/// SOURCE(esp32s31): ESP-IDF fff9895c `components/esp_system/port/cpu_start.c:308-348`
 /// (`start_other_core`: unstall, clocks and reset, then
 /// `ets_set_appcpu_boot_addr`) and
 /// `components/hal/esp32s31/include/hal/cpu_utility_ll.h:40-76` (stall code

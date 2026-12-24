@@ -17,7 +17,7 @@ use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 
 /// Consecutive active Null failures after which the station stops retrying.
 ///
-/// SOURCE: `pm_tx_null_data_done_process` of the pinned `libpp.a[pm.o]` of
+/// SOURCE(esp32s31): `pm_tx_null_data_done_process` of the pinned `libpp.a[pm.o]` of
 /// espressif/esp32-wifi-lib `f856b5db`.
 pub const NULL_RETRY_LIMIT: u8 = 15;
 

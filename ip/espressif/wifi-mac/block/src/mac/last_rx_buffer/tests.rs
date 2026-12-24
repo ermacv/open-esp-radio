@@ -6,7 +6,7 @@ use crate::mac::tests::{same, stored};
 
 /// Entry by entry, its three words in the vendor's order.
 ///
-/// SOURCE: complete pinned `libpp.a[hal_mac.o]::mac_last_rxbuf_init`.
+/// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::mac_last_rxbuf_init`.
 const TABLE: [[u32; 3]; 6] = [
     [0x0002_3006, 0x0000_0608, 0x0000_ffff],
     [0x0002_3006, 0x0000_0808, 0x0000_ffff],

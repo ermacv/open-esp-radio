@@ -240,9 +240,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         crate::radio::ieee80211::registers::tx::queue::disable_he_rts_threshold(
             &mut self.mac.tx_queue_vector,
         );
-        // SOURCE: complete pinned `hal_he_set_ersu` (size `0x22`): clear
-        // bit 10 of `0x2010_4c7c` when ER-SU is disabled, else set it and
-        // tail-call `hal_he_set_ersu_ack_rate`, whose one store writes all
+        // SOURCE: complete pinned `libpp[hal_mac_ctl.o]::hal_he_set_ersu` (size
+        // `0x22`): clear bit 10 of `0x2010_4c7c` when ER-SU is disabled, else set it
+        // and tail-call `libpp[hal_mac_ctl.o]::hal_he_set_ersu_ack_rate`, whose one
+        // store writes all
         // four baseline ACK-rate bytes to 0x80 (every bit of the word).
         let init = &mut self.mac.he_init_suffix;
         init.modify_ersu_and_vht_control(|w| {

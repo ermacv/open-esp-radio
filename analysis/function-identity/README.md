@@ -1,7 +1,7 @@
 # oer-analysis-function-identity
 
-One function identity across binaries: what a function is
-(`fingerprint`) and which function of another revision or build it is
+One function identity across binaries: what a function
+or a data object is (`fingerprint`) and which function of another revision or build it is
 (`correspond`). Its readers are
 [`oer-tools-vendor-provenance`](../../tools/vendor/provenance/README.md) (the
 registry's fingerprints and `vendor-check diff`),
@@ -30,6 +30,12 @@ carries:
   `similarity_ppm` (longest common subsequence) and `shingles`;
 - `calls`: the named targets of its `call`, `jal`, `c.jal` and `c.j`
   relocations.
+
+An `Object` is a data object, a table, a constant or a variable, with its member, name
+and size and two fingerprints of the same kind: `content`, over its size, its bytes with
+the relocated bits cleared and the name-free shape of its relocations, and `named`, with
+the names they refer to. An archive stripped of its file statics keeps a static table by
+its section alone, which then names it (`oer-analysis-riscv-program::code::objects`).
 
 A test pins one function's fingerprint and `oer-analysis-elf` pins the
 relocation table: changing either changes the fingerprints registered by

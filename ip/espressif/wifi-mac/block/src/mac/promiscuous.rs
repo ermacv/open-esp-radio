@@ -54,7 +54,7 @@ impl<P: Placement> Mac<P> {
     /// The vendor's function writes nothing of the miscellaneous packets, and so
     /// does this.
     ///
-    /// SOURCE: complete pinned `libpp.a[hal_sniffer.o]::hal_sniffer_disable`,
+    /// SOURCE(esp32s31): complete pinned `libpp.a[hal_sniffer.o]::hal_sniffer_disable`,
     /// size `0x44`, whose seven fresh-read RMWs these are.
     pub fn close_promiscuous_receive(&mut self) {
         let filter = &mut self.rx_filter;

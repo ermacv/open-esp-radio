@@ -6,7 +6,7 @@
 //! identifier in those texts that names a function of a pinned vendor
 //! artifact is a reference. The chip's registry records, for each referenced
 //! function, the code fingerprint of the revision its facts were reviewed
-//! against. `cargo vendor-check check provenance` fails when a referenced function
+//! against; and for each referenced data object the fingerprint of its contents. `cargo vendor-check check provenance` fails when a referenced function
 //! changed, disappeared or is not registered, so a pin update cannot leave a
 //! recovered fact silently describing older code. After reviewing a changed
 //! function, `cargo vendor-check provenance --accept NAME` records its pinned
@@ -17,14 +17,18 @@
 //! A citation in the `artifact[member]::symbol` form
 //! (`libpp[pm.o]::pm_parse_beacon`, `rom[]::pm_tbtt_process`) cites only that
 //! copy, so a fact reviewed against one copy does not claim the others;
-//! naming a copy no pinned artifact defines is an error. A bare name cites
-//! the function's one pinned copy; a function several pinned artifacts
+//! naming a copy no pinned artifact defines is an error. So does
+//! `<SHA-256>::symbol`, by the hash a pin of the artifact has or had. A bare name cites
+//! the function's one pinned copy. Of a function several pinned artifacts
 //! define (the ROM's copy and a library's, which may handle the same
-//! register bits differently) must be cited by its copy, and a bare name of
-//! one is an error. Accepting a copy no citation names any longer removes its
+//! register bits differently) it cites the copy of the one file that its own text
+//! names ([`names`]), or, where it names none, the records of evidence that it cites by
+//! their ids or that stand beside it; where they name two of the copies' files or none
+//! it is an error. Accepting a copy no citation names any longer removes its
 //! registration.
 use crate::Result;
-use oer_analysis_function_identity::fingerprint::Function;
+use names::Names;
+use oer_analysis_function_identity::fingerprint::{Function, Object};
 use oer_build_pins_artifacts::artifacts::project::{self, Project};
 use oer_build_pins_artifacts::provenance::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,7 +42,7 @@ fn registry_path(root: &Path, chip: &str) -> Result<String> {
 /// Sources scanned for `SOURCE:` blocks: Rust files, with `#` comments TOML
 /// files, and Markdown, such as
 /// the recovered facts of each chip's `notes/`.
-const PRODUCTION: [&str; 4] = ["protocols", "portable", "soc", "firmware"];
+const PRODUCTION: [&str; 5] = ["portable", "ip", "protocols", "soc", "oer"];
 
 /// Whether `file` is generated data, which holds no recovered fact of its
 /// own: the fact files below `soc/<vendor>/<soc>/vendor/facts/`.
@@ -90,8 +94,26 @@ fn identifiers(text: &str, out: &mut BTreeSet<String>) {
     }
 }
 
+/// The symbol at the start of `text`: an identifier, with the number the compiler gave
+/// a static object after its point (`CSWTCH.31`).
+fn symbol_of(text: &str) -> &str {
+    let end =
+        |text: &str, part: fn(char) -> bool| text.find(|c: char| !part(c)).unwrap_or(text.len());
+    let name = end(text, |c| c.is_ascii_alphanumeric() || c == '_');
+    let number = text
+        .get(name..)
+        .and_then(|rest| rest.strip_prefix('.'))
+        .map_or(0, |rest| end(rest, |c| c.is_ascii_digit()));
+    let length = if number == 0 {
+        name
+    } else {
+        name.saturating_add(1).saturating_add(number)
+    };
+    text.get(..length).unwrap_or(text)
+}
+
 /// The `artifact[member]::symbol` forms of `text`, and the text without
-/// them. Only a form whose `artifact` is a pinned artifact id is a
+/// them. Only a form whose `artifact` is a pinned artifact, by its id or its file, is a
 /// qualified citation; the survey cites any other's symbol bare.
 fn qualified_citations(text: &str) -> (String, Vec<(String, String, String)>) {
     const MARK: &str = "]::";
@@ -107,15 +129,13 @@ fn qualified_citations(text: &str) -> (String, Vec<(String, String, String)>) {
             let artifact = head
                 .rsplit_once(|c: char| !artifact_name(c))
                 .map_or(head, |(_, artifact)| artifact);
-            let symbol = after
-                .split_once(|c: char| !identifier(c))
-                .map_or(after, |(symbol, _)| symbol);
+            let symbol = symbol_of(after);
             (!artifact.is_empty() && !symbol.is_empty() && !member.contains(char::is_whitespace))
                 .then(|| {
                     (
                         head.trim_end_matches(artifact_name),
                         (artifact.to_owned(), member.to_owned(), symbol.to_owned()),
-                        after.trim_start_matches(identifier),
+                        after.strip_prefix(symbol).unwrap_or(after),
                     )
                 })
         });
@@ -147,9 +167,18 @@ fn is_code_name(word: &str) -> bool {
         || word.chars().skip(1).any(|c| c.is_ascii_uppercase())
 }
 
-/// The chips with a vendor verification project, which a citation may name.
-fn citable_chips(root: &Path) -> Result<Vec<String>> {
-    project::projects(root)
+/// The chips that have facts here, which a citation may name: of one without a vendor
+/// verification project no copy is held, and its facts are no less its own.
+fn citable_chips(repo: &crate::files::Files<'_>) -> Vec<String> {
+    let chips: BTreeSet<&str> = repo
+        .below("soc")
+        .filter_map(|file| {
+            let mut parts = file.split('/').skip(2);
+            let chip = parts.next()?;
+            (parts.next()? == "facts" && chip != "family").then_some(chip)
+        })
+        .collect();
+    chips.into_iter().map(str::to_owned).collect()
 }
 
 /// Identifiers of every `SOURCE:` comment block under `directory` that cites
@@ -186,6 +215,19 @@ struct Scan<'a> {
     supported: &'a [String],
     /// Chips a citation may name.
     citable: &'a [String],
+    /// How a text names the chip's artifacts.
+    names: &'a Names,
+}
+
+/// The bare names of one text.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct Bare {
+    /// Where it was written.
+    at: String,
+    words: BTreeSet<String>,
+    /// The artifacts among which they are read: those its text names, or those the
+    /// sources beside it name where it names none.
+    files: BTreeSet<String>,
 }
 
 /// What a production scan found.
@@ -199,20 +241,46 @@ struct Found {
     problems: Vec<String>,
     /// Location and identifiers of every neutral block that names no chip.
     uncharted: Vec<(String, BTreeSet<String>)>,
-    /// Where each bare citation was written, with the identifiers it names.
-    bare_at: Vec<(String, BTreeSet<String>)>,
+    /// Each citation by an artifact's hash: where it was written, the artifact and the
+    /// function.
+    hashed_at: Vec<(String, String, String)>,
+    /// Each text's bare names.
+    bare_at: Vec<Bare>,
 }
 
 impl Found {
     /// Record the citations of `text`, written at `location`: its
-    /// `artifact[member]::symbol` copies and its bare identifiers.
-    fn cite(&mut self, location: &str, text: &str) {
-        let (bare, copies) = qualified_citations(text);
+    /// `artifact[member]::symbol` copies, those by an artifact's hash, and its bare
+    /// identifiers, read among the files that it names, or, if it names none, among those
+    /// of the records it cites and of the records `beside` it.
+    fn cite(&mut self, names: &Names, location: &str, text: &str, beside: &[String]) {
+        let (rest, hashed) = names.hashed(text);
+        for form in hashed {
+            match form.artifact {
+                Some(artifact) => {
+                    self.hashed_at
+                        .push((location.to_owned(), artifact, form.symbol.to_owned()));
+                }
+                None => self.problems.push(format!(
+                    "{location}: cites `{}` of the file {}, a hash that no pin had",
+                    form.symbol, form.hash
+                )),
+            }
+        }
+        let (bare, copies) = qualified_citations(&rest);
         let mut words = BTreeSet::new();
         identifiers(&bare, &mut words);
         self.words.extend(words.iter().cloned());
-        self.bare_at.push((location.to_owned(), words));
+        self.bare_at.push(Bare {
+            at: location.to_owned(),
+            words,
+            files: names.files(text, beside),
+        });
         for (artifact, member, symbol) in copies {
+            // An artifact may be named by its file: `libpp.a[pm.o]::f`.
+            let artifact = names
+                .artifact(&artifact)
+                .map_or(artifact.clone(), str::to_owned);
             self.qualified_at.push((
                 location.to_owned(),
                 artifact.clone(),
@@ -264,8 +332,10 @@ fn production_words(
             for block in blocks {
                 match attribute(&block, place, scan.chip, scan.citable) {
                     Attribution::Cited => found.cite(
+                        scan.names,
                         &format!("{}:{}", relative.display(), block.line),
                         &block.text,
+                        &[],
                     ),
                     Attribution::NotCited => {}
                     Attribution::Uncharted => {
@@ -287,13 +357,16 @@ fn production_words(
     Ok(())
 }
 
-/// Every function of every fetched vendor artifact of `chip`, by artifact,
-/// and the name of every symbol they define.
-#[expect(clippy::type_complexity, reason = "read once and split by the survey")]
-fn pinned_functions(
-    root: &Path,
-    chip: &str,
-) -> Result<(BTreeMap<String, (PathBuf, Vec<Function>)>, BTreeSet<String>)> {
+/// One fetched vendor artifact, read.
+struct Read {
+    path: PathBuf,
+    functions: Vec<Function>,
+    objects: Vec<Object>,
+}
+
+/// Every fetched vendor artifact of `chip`, by its id, and the name of every symbol they
+/// define.
+fn pinned_code(root: &Path, chip: &str) -> Result<(BTreeMap<String, Read>, BTreeSet<String>)> {
     let mut out = BTreeMap::new();
     let mut symbols = BTreeSet::new();
     for artifact in oer_build_pins_artifacts::artifacts::pinned(root, chip)? {
@@ -308,9 +381,47 @@ fn pinned_functions(
         let (functions, defined) =
             oer_analysis_function_identity::fingerprint::functions_and_symbols(&bytes)?;
         symbols.extend(defined);
-        out.insert(artifact.id, (artifact.path, functions));
+        out.insert(
+            artifact.id,
+            Read {
+                path: artifact.path,
+                functions,
+                objects: oer_analysis_function_identity::fingerprint::objects(&bytes)?,
+            },
+        );
     }
     Ok((out, symbols))
+}
+
+/// The name by which each data object of one artifact is cited: its own, without the
+/// number the compiler gave it where no other object of the artifact differs from it by
+/// the number alone. That number moves with whatever the compiler numbered before.
+fn cited_names(objects: &[Object]) -> Vec<(&Object, &str)> {
+    let stem = |object: &Object| -> usize {
+        let name = &object.name;
+        name.rsplit_once('.')
+            .filter(|(stem, number)| {
+                !stem.is_empty() && number.bytes().all(|digit| digit.is_ascii_digit())
+            })
+            .map_or(name.len(), |(stem, _)| stem.len())
+    };
+    let stemmed = |object: &'_ Object| object.name.get(..stem(object)).map(str::to_owned);
+    let mut counts: BTreeMap<Option<String>, usize> = BTreeMap::new();
+    for object in objects {
+        let count = counts.entry(stemmed(object)).or_default();
+        *count = count.saturating_add(1);
+    }
+    objects
+        .iter()
+        .map(|object| {
+            let alone = counts.get(&stemmed(object)) == Some(&1);
+            let name = alone
+                .then(|| object.name.get(..stem(object)))
+                .flatten()
+                .unwrap_or(&object.name);
+            (object, name)
+        })
+        .collect()
 }
 
 struct Survey {
@@ -326,11 +437,11 @@ struct Survey {
     qualified: BTreeMap<String, BTreeSet<(String, String)>>,
     /// Each qualified citation with where it was written.
     qualified_at: Vec<(String, String, String, String)>,
-    /// Where each bare citation was written, with the identifiers it names.
-    bare_at: Vec<(String, BTreeSet<String>)>,
+    /// Each text's bare names, but for those that the files it names settled.
+    bare_at: Vec<Bare>,
     /// Every cited identifier, whether or not it names a function.
     words: BTreeSet<String>,
-    pinned: BTreeMap<String, (PathBuf, Vec<Function>)>,
+    pinned: BTreeMap<String, Read>,
     /// Obfuscated vendor symbols the chip's vendor documents name that no
     /// pinned artifact defines.
     documents: Vec<String>,
@@ -342,46 +453,79 @@ fn survey(parent: oer_os_process::Parent, root: &Path, chip: &str) -> Result<Sur
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => vec![],
         Err(error) => return Err(error.into()),
     };
-    let (pinned, defined) = pinned_functions(root, chip)?;
+    let (pinned, defined) = pinned_code(root, chip)?;
     let mut current = BTreeMap::new();
-    for (artifact, (_, functions)) in &pinned {
-        for f in functions {
+    for (artifact, read) in &pinned {
+        for f in &read.functions {
             current.insert(
                 (artifact.clone(), f.member.clone(), f.name.clone()),
                 f.code.clone(),
             );
         }
+        for (object, name) in cited_names(&read.objects) {
+            // A function's own constants lie in a section of its name: the name is the
+            // function's, and the constants stand in the difference of two revisions.
+            current
+                .entry((artifact.clone(), object.member.clone(), name.to_owned()))
+                .or_insert_with(|| object.content.clone());
+        }
     }
     let supported = project::supported(root)?;
     let scanned = Project::new(root, chip)?;
-    let citable = citable_chips(root)?;
-    let mut found = Found::default();
     let repo = crate::files::Files::load(parent, &oer_os_files::Host, root)?;
+    let citable = citable_chips(&repo);
+    let file_of = |read: &Read| {
+        let name = read.path.file_name().and_then(|name| name.to_str());
+        name.unwrap_or_default().to_owned()
+    };
+    let files: Vec<(&String, String)> = pinned
+        .iter()
+        .map(|(id, read)| (id, file_of(read)))
+        .collect();
+    let mut names = Names::of(files.iter().map(|(id, file)| (id.as_str(), file.as_str())));
+    names.learn(&std::fs::read_to_string(root.join(scanned.artifacts()))?)?;
+    for text in names::history(parent, root, chip)? {
+        names.learn(&text)?;
+    }
+    let descriptions = oer_build_registers_model::descriptions(&oer_os_files::Host, root, chip)?;
+    for description in &descriptions {
+        if let Some(id) = &description.id {
+            names.record(id, &description.text);
+        }
+    }
+    let mut found = Found::default();
     for directory in PRODUCTION {
         production_words(
             &Scan {
                 chip: scanned.name(),
                 supported: &supported,
                 citable: &citable,
+                names: &names,
             },
             &repo,
             directory,
             &mut found,
         )?;
     }
-    for (file, text) in oer_build_registers_model::descriptions(&oer_os_files::Host, root, chip)? {
-        found.cite(&file.display().to_string(), &text);
+    for description in &descriptions {
+        found.cite(
+            &names,
+            &description.file.display().to_string(),
+            &description.text,
+            &description.sources,
+        );
     }
     let Found {
-        mut words,
+        words,
         qualified: forms,
         qualified_at: forms_at,
         problems: mut citations,
         uncharted,
+        hashed_at,
         mut bare_at,
     } = found;
-    // `libpp[pm.o]::f` names one copy; `libpp.a[pm.o]::f` or any other
-    // form whose artifact is no pinned id cites `f` bare.
+    // `libpp[pm.o]::f` names one copy; a form whose artifact is no pinned one cites `f`
+    // bare.
     let mut qualified: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
     for (symbol, copies) in forms {
         for (artifact, member) in copies {
@@ -390,8 +534,6 @@ fn survey(parent: oer_os_process::Parent, root: &Path, chip: &str) -> Result<Sur
                     .entry(symbol.clone())
                     .or_default()
                     .insert((artifact, member));
-            } else {
-                words.insert(symbol.clone());
             }
         }
     }
@@ -400,6 +542,28 @@ fn survey(parent: oer_os_process::Parent, root: &Path, chip: &str) -> Result<Sur
         |artifact| pinned.contains_key(artifact),
         &mut bare_at,
     );
+    let once: BTreeMap<&str, BTreeMap<&str, &str>> = pinned
+        .iter()
+        .map(|(id, read)| (id.as_str(), names::once(&read.functions)))
+        .collect();
+    for (at, artifact, symbol) in hashed_at {
+        let member = once
+            .get(artifact.as_str())
+            .and_then(|members| members.get(symbol.as_str()).copied());
+        match member {
+            Some(member) => {
+                qualified
+                    .entry(symbol)
+                    .or_default()
+                    .insert((artifact, member.to_owned()));
+            }
+            None => citations.push(format!(
+                "{at}: cites `{symbol}` of {artifact} by its hash, which defines it in no \
+                 member or in several; cite `{artifact}[member]::{symbol}`"
+            )),
+        }
+    }
+    settle(&mut bare_at, &current, &mut qualified);
 
     let known: BTreeSet<&str> = current
         .keys()
@@ -407,8 +571,9 @@ fn survey(parent: oer_os_process::Parent, root: &Path, chip: &str) -> Result<Sur
         .chain(registry.iter().map(|e| e.symbol.as_str()))
         .collect();
     citations.extend(uncharted_citations(&uncharted, &known));
-    let references = words
+    let references = bare_at
         .iter()
+        .flat_map(|bare| &bare.words)
         .filter(|w| known.contains(w.as_str()))
         .cloned()
         .collect();
@@ -431,6 +596,41 @@ fn survey(parent: oer_os_process::Parent, root: &Path, chip: &str) -> Result<Sur
     })
 }
 
+/// Settle the bare names of functions that several copies define by the files their text
+/// names: a name whose copies lie in one of those files alone, once, is a citation of
+/// that copy and no bare name any more.
+fn settle(
+    bare_at: &mut [Bare],
+    current: &BTreeMap<(String, String, String), String>,
+    qualified: &mut BTreeMap<String, BTreeSet<(String, String)>>,
+) {
+    let mut copies: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
+    for (artifact, member, symbol) in current.keys() {
+        copies.entry(symbol).or_default().push((artifact, member));
+    }
+    for bare in bare_at {
+        let files = &bare.files;
+        bare.words.retain(|word| {
+            let Some(copies) = copies.get(word.as_str()).filter(|copies| copies.len() > 1) else {
+                return true;
+            };
+            let mut named = copies
+                .iter()
+                .filter(|(artifact, _)| files.contains(*artifact));
+            match (named.next(), named.next()) {
+                (Some((artifact, member)), None) => {
+                    qualified
+                        .entry(word.clone())
+                        .or_default()
+                        .insert(((*artifact).to_owned(), (*member).to_owned()));
+                    false
+                }
+                _ => true,
+            }
+        });
+    }
+}
+
 impl Survey {
     /// Whether some citation names this copy: its bare name, or the copy.
     fn cites(&self, artifact: &str, member: &str, symbol: &str) -> bool {
@@ -446,7 +646,7 @@ impl Survey {
 fn document_symbols(
     root: &Path,
     chip: &str,
-    pinned: &BTreeMap<String, (PathBuf, Vec<Function>)>,
+    pinned: &BTreeMap<String, Read>,
     defined: &BTreeSet<String>,
 ) -> Result<Vec<String>> {
     let directory = root.join("docs/vendor").join(chip);
@@ -536,18 +736,22 @@ fn problems_of(survey: &Survey) -> Vec<String> {
 }
 
 /// The `artifact[member]::symbol` forms `forms_at` wrote whose artifact is
-/// pinned, as qualified citations; a form naming any other artifact (such as
-/// the file `libpp.a`) cites its symbol bare, into `bare_at`.
+/// pinned, as qualified citations; a form naming any other artifact cites its symbol
+/// bare, into `bare_at`.
 fn split_forms(
     forms_at: Vec<(String, String, String, String)>,
     pinned: impl Fn(&str) -> bool,
-    bare_at: &mut Vec<(String, BTreeSet<String>)>,
+    bare_at: &mut Vec<Bare>,
 ) -> Vec<(String, String, String, String)> {
     let (qualified, unpinned): (Vec<_>, Vec<_>) = forms_at
         .into_iter()
         .partition(|(_, artifact, _, _)| pinned(artifact));
     for (location, _, _, symbol) in unpinned {
-        bare_at.push((location, BTreeSet::from([symbol])));
+        bare_at.push(Bare {
+            at: location,
+            words: BTreeSet::from([symbol]),
+            files: BTreeSet::new(),
+        });
     }
     qualified
 }
@@ -563,11 +767,11 @@ fn ambiguous_citations(survey: &Survey) -> Vec<String> {
             .push(format!("{artifact}[{member}]::{symbol}"));
     }
     let mut problems = vec![];
-    for (location, words) in &survey.bare_at {
+    for Bare { at, words, .. } in &survey.bare_at {
         for word in words {
             if let Some(copies) = copies.get(word.as_str()).filter(|c| c.len() > 1) {
                 problems.push(format!(
-                    "{location}: cites `{word}` bare, but {} pinned copies define it ({}); \
+                    "{at}: cites `{word}` bare, but {} pinned copies define it ({}); \
                      cite the copy the fact was read from",
                     copies.len(),
                     copies.join(", ")
@@ -633,7 +837,7 @@ pub fn update(
     if rebuild {
         let mut baselines: BTreeMap<String, Vec<Function>> = BTreeMap::new();
         if let Some(directory) = &baseline {
-            for (artifact, (path, _)) in &survey.pinned {
+            for (artifact, Read { path, .. }) in &survey.pinned {
                 let Some(name) = path.file_name() else {
                     continue;
                 };
@@ -758,6 +962,7 @@ fn accepted_function(accepted: &str) -> (Option<(&str, &str)>, &str) {
 }
 
 mod docs;
+mod names;
 
 #[cfg(test)]
 mod tests;

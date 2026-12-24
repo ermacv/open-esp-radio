@@ -699,7 +699,7 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
                             AuthenticationTransaction::SAE_COMMIT,
                             StatusCode::UNSPECIFIED_FAILURE,
                         ),
-                        // SOURCE: pinned `libnet80211.a[ieee80211_hostap.o]::
+                        // SOURCE(esp32s31): pinned `libnet80211.a[ieee80211_hostap.o]::
                         // hostap_auth_open` +0x94..0xd4: 17 to an address
                         // the access point has no place for.
                         Refused::NoPlace => (

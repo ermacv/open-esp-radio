@@ -333,6 +333,8 @@ pub struct Section<'data> {
     pub executable: bool,
     /// `SHF_TLS`.
     pub tls: bool,
+    /// `SHF_STRINGS`: it holds texts that end in zero.
+    pub strings: bool,
     /// `SHT_NOBITS`: no bytes in the file.
     pub nobits: bool,
     /// What the section header says it holds.
@@ -371,6 +373,8 @@ pub struct LinkedSection<'data> {
     pub executable: bool,
     /// `SHF_TLS`.
     pub tls: bool,
+    /// `SHF_STRINGS`: it holds texts that end in zero.
+    pub strings: bool,
     /// `SHT_NOBITS`: no bytes in the file.
     pub nobits: bool,
     /// What the section header says it holds.
@@ -1212,6 +1216,7 @@ fn unplaced(section: LinkedSection<'_>) -> Section<'_> {
         writable: section.writable,
         executable: section.executable,
         tls: section.tls,
+        strings: section.strings,
         nobits: section.nobits,
         kind: section.kind,
         flags: section.flags,
@@ -1589,6 +1594,7 @@ fn section<'data>(
         writable: flags.writable(),
         executable: flags.executable(),
         tls: flags.tls(),
+        strings: flags.strings(),
         nobits,
         kind,
         flags: flags.0,

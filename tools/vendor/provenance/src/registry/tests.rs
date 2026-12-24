@@ -89,6 +89,7 @@ fn scan(fs: &Memory, chip: &str) -> (BTreeSet<String>, Vec<String>) {
             chip,
             supported: &supported,
             citable: &supported,
+            names: &Names::default(),
         },
         &crate::files::Files::from_dir(fs, Path::new(ROOT)).unwrap(),
         "",
@@ -146,6 +147,7 @@ fn an_untagged_neutral_block_fails_only_the_chips_it_cites() {
             chip: "chip-b",
             supported: &supported,
             citable: &supported,
+            names: &Names::default(),
         },
         &crate::files::Files::from_dir(&fs, Path::new(ROOT)).unwrap(),
         "",
@@ -348,10 +350,11 @@ fn two_copies(references: &[&str], qualified: &[(&str, &str)]) -> Survey {
         references: references.iter().map(|r| (*r).into()).collect(),
         qualified: copies,
         qualified_at,
-        bare_at: vec![(
-            "a.rs:1".into(),
-            references.iter().map(|r| (*r).into()).collect(),
-        )],
+        bare_at: vec![Bare {
+            at: "a.rs:1".into(),
+            words: references.iter().map(|r| (*r).into()).collect(),
+            files: BTreeSet::new(),
+        }],
         words: BTreeSet::new(),
         pinned: BTreeMap::new(),
         documents: vec![],
@@ -435,9 +438,138 @@ fn a_form_of_an_unpinned_artifact_cites_its_symbol_bare() {
     );
     assert_eq!(
         bare_at,
-        [(
-            "a.rs:2".to_owned(),
-            BTreeSet::from(["pm_tbtt_process".to_owned()])
-        )]
+        [Bare {
+            at: "a.rs:2".to_owned(),
+            words: BTreeSet::from(["pm_tbtt_process".to_owned()]),
+            files: BTreeSet::new(),
+        }]
     );
+}
+
+const OLD: &str = "00000000000000000000000000000000000000000000000000000000000000a1";
+const NOW: &str = "00000000000000000000000000000000000000000000000000000000000000a2";
+
+/// The names of a library with an earlier pin and today's, and of the ROM.
+fn names() -> Names {
+    let mut names = Names::of([("libpp", "libpp.a"), ("rom", "chip_rom.elf")]);
+    for hash in [OLD, NOW] {
+        let pin = format!("[[artifact]]\nid = \"libpp\"\nsha256 = \"{hash}\"\n");
+        names.learn(&pin).unwrap();
+    }
+    names
+}
+
+#[test]
+fn a_text_names_a_file_by_its_id_its_name_or_a_hash_that_some_pin_had() {
+    let names = names();
+    let named = |text: &str| names.named(text).into_iter().collect::<Vec<_>>().join(" ");
+    assert_eq!(named("esp32s31/libpp.a: two stores."), "libpp");
+    assert_eq!(named("libpp[lmac.o]::f"), "libpp");
+    assert_eq!(named(&format!("file {OLD}, again {NOW}")), "libpp");
+    assert_eq!(named("the ROM's copy; chip_rom.elf"), "rom");
+    assert_eq!(named("libpp and the ROM"), "libpp rom");
+    assert_eq!(named("libppx, aromatic"), "");
+}
+
+/// The form of the generated records of use: a file by its hash, then the function.
+#[test]
+fn a_function_after_a_hash_is_a_citation_of_that_file() {
+    let names = names();
+    let text = format!("libpp sha256 {OLD}::hal_f+0x10, then {NOW}::hal_g; a::b");
+    // An older day's id for a file that a newer one names keeps the newer name.
+    let mut names = names;
+    let dated = format!("[[artifact]]\nid = \"libpp-dated\"\nsha256 = \"{NOW}\"\n");
+    names.learn(&dated).unwrap();
+    let (bare, found) = names.hashed(&text);
+    let found: Vec<_> = found
+        .iter()
+        .map(|form| (form.artifact.as_deref(), form.symbol))
+        .collect();
+    assert_eq!(found, [(Some("libpp"), "hal_f"), (Some("libpp"), "hal_g")]);
+    assert!(!bare.contains("hal_f") && bare.contains("a::b"), "{bare}");
+    let unknown = OLD.replace('a', "b");
+    // A file names its artifact in the form with a member too.
+    let mut cited = Found::default();
+    cited.cite(&names, "a.rs:1", "`libpp.a[pm.o]::pm_on`", &[]);
+    assert_eq!(cited.qualified_at[0].1, "libpp");
+    let mut cited = Found::default();
+    cited.cite(&names, "e.toml", &format!("{unknown}::hal_f"), &[]);
+    assert_eq!(cited.problems.len(), 1, "{:?}", cited.problems);
+    assert!(cited.problems[0].contains("no pin had"));
+}
+
+/// The two rules of reading, and what they leave an error.
+#[test]
+fn a_bare_name_is_read_among_the_files_its_text_or_its_sources_name() {
+    let survey = two_copies(&[], &[]);
+    let mut names = names();
+    names.record("BLOB_TWO_LOADS", "libpp.a: two loads");
+    let read = |text: &str, beside: &str| {
+        let mut found = Found::default();
+        found.cite(&names, "e.toml", text, &[beside.to_owned()]);
+        let mut qualified = BTreeMap::new();
+        settle(&mut found.bare_at, &survey.current, &mut qualified);
+        let copies = qualified.remove("pm_parse_beacon").unwrap_or_default();
+        let left = found.bare_at[0].words.contains("pm_parse_beacon");
+        (
+            copies
+                .into_iter()
+                .map(|(artifact, _)| artifact)
+                .collect::<Vec<_>>(),
+            left,
+        )
+    };
+    let one = |artifact: &str| (vec![artifact.to_owned()], false);
+    assert_eq!(read("pm_parse_beacon of libpp.a", ""), one("libpp"));
+    assert_eq!(read("the ROM's pm_parse_beacon", ""), one("rom"));
+    // A description that names no file stands on its sources.
+    assert_eq!(
+        read("pm_parse_beacon reads it", "BLOB_TWO_LOADS"),
+        one("libpp")
+    );
+    assert_eq!(
+        read("the ROM's pm_parse_beacon", "BLOB_TWO_LOADS"),
+        one("rom")
+    );
+    assert_eq!(
+        read("pm_parse_beacon reads it (BLOB_TWO_LOADS)", ""),
+        one("libpp")
+    );
+    // Both or none: the citation has to say.
+    assert_eq!(
+        read("pm_parse_beacon of libpp.a and the ROM", ""),
+        (vec![], true)
+    );
+    assert_eq!(read("pm_parse_beacon", ""), (vec![], true));
+}
+
+/// A static table is cited by its name; the number the compiler gave it only where two
+/// tables of its file differ by it.
+#[test]
+fn an_object_is_cited_without_the_number_that_tells_it_from_none() {
+    let object = |name: &str| Object {
+        member: "wdev.o".into(),
+        name: name.into(),
+        size: oer_portable_values_address_space::Offset::new(4),
+        content: name.into(),
+        named: name.into(),
+    };
+    let objects = [
+        object("regs.5"),
+        object("CSWTCH.27"),
+        object("CSWTCH.31"),
+        object("state"),
+    ];
+    let cited: Vec<_> = cited_names(&objects)
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect();
+    assert_eq!(cited, ["regs", "CSWTCH.27", "CSWTCH.31", "state"]);
+    let (bare, copies) = qualified_citations("libpp[core.o]::CSWTCH.31, rom[]::state.");
+    let symbols: Vec<_> = copies
+        .iter()
+        .map(|(_, _, symbol)| symbol.as_str())
+        .collect();
+    assert_eq!(symbols, ["CSWTCH.31", "state"]);
+    assert!(!bare.contains("CSWTCH"), "{bare}");
 }

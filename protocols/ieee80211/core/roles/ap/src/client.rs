@@ -276,7 +276,7 @@ pub(crate) enum Farewell {
 impl Farewell {
     /// What a client that leaves for `cause` is told.
     ///
-    /// SOURCE: inactivity and the access point's stop are a Disassociation
+    /// SOURCE(esp32s31): inactivity and the access point's stop are a Disassociation
     /// (4 and 2) and then a Deauthentication (2), a handshake's end (15) and
     /// a late association (2) a Deauthentication alone: pinned
     /// `libnet80211.a[ieee80211_hostap.o]::hostap_handle_timer_process`
@@ -571,7 +571,7 @@ impl LastHeard<'_> {
     pub fn heard(self, at: Instant, now: Instant, policy: &ApPolicyValues) {
         let until = at.saturating_add(policy.inactivity);
         // Nothing asks a silent client whether it is there before it goes.
-        // SOURCE: pinned `libnet80211.a[ieee80211_hostap.o]::
+        // SOURCE(esp32s31): pinned `libnet80211.a[ieee80211_hostap.o]::
         // hostap_handle_timer_process` +0xec..0x150.
         *self.0 = if until <= now {
             Watch::Silent

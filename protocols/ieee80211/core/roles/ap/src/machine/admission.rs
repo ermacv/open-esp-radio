@@ -41,7 +41,7 @@ pub(super) enum Admission<'m, const EXCHANGES: usize> {
 /// Otherwise as many forged Authentications as there are places close the
 /// network for the time an association may take. For the same reason a client
 /// that proved itself by SAE, whose frames nobody forges, gives way to another
-/// one by SAE alone, and after every one by Open System. SOURCE: the vendor
+/// one by SAE alone, and after every one by Open System. SOURCE(esp32s31): the vendor
 /// refuses the newcomer while its node table is full (pinned
 /// `libnet80211.a[ieee80211_hostap.o]::hostap_auth_open` +0x94..0xd4) and
 /// keeps an unassociated node for 15 s (`hostap_handle_timer_process`

@@ -6,6 +6,18 @@ schema = 1
 
 [[function]]
 artifact = "libble_app"
+member = "adiList_1.o"
+symbol = "sym_adiList_3TI0ku8qjwnJIlnGksBl"
+code = "bebf0615b0f1e14cbaabe2a8200ad8bcee428a4f77f907c2dad1a69fe2bc9ab6"
+
+[[function]]
+artifact = "libble_app"
+member = "adiList_2.o"
+symbol = "sym_adiList_zexktMLJaACYk0E6D4c2"
+code = "ad561843386efffb5cf3e6978bc7f9c67c3c8d20ef2f11abfc406ecf5cfa9b62"
+
+[[function]]
+artifact = "libble_app"
 member = "base_3.o"
 symbol = "api_base_ll_dumpDebugStatus"
 code = "4283829f189d5f9d8b8052d130d29a42a4a85a6919e66470dfb31af6adb2f2f6"
@@ -18,15 +30,33 @@ code = "c8a351b5441bee246dad5dc25a994abf7d8f4f8310aa3fd60f798011dbdaf4f2"
 
 [[function]]
 artifact = "libble_app"
-member = "base_4.o"
-symbol = "brk_sym_base_uevmRkB8BjrlJh1c3VnZ"
-code = "f313b154865f0d18a11cefcab3f065e4a70eb8708409d815b695742c315cac84"
+member = "ble_11.o"
+symbol = "sym_ble_BguDLSXNfyp5kYZhDUVO"
+code = "0d8cd64855d88fe8b448a7829cc2f0fe241de3cfa2ffdf9e7b760200e9776e56"
 
 [[function]]
 artifact = "libble_app"
-member = "ble_1.o"
-symbol = "r_sym_ble_Ok6PLzc6qsIOuEzma5oM"
-code = "9c3656b3872b4592d7f5ff81341cbc18a6dda43efc92958691f6d0cf4cf8e4e6"
+member = "ble_11.o"
+symbol = "sym_ble_Qun3D1WqLBkiv6VJO9QH"
+code = "03240be964bcdaca1ac5592cada1c3aa0a3207cc8a04df3a15f16926c3c88735"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_11.o"
+symbol = "sym_ble_jTsz5U2HT48VJNttIDhy"
+code = "4ad3edad63e7ef7b83bad9779a5cf8234d80d28c8f7e4e4c222c4933f79905b3"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_13.o"
+symbol = "sym_ble_8RKB6iPTLqeNa1hjts5q"
+code = "d798a492d25cd2213a15e80a8ce42266291e9dbb603ac9ed4405a6c40f66d9f0"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_17.o"
+symbol = "sym_ble_zFrImCVEWAKzegfg0hbM"
+code = "7e0ffecc8ebdd3f9292db00dc584ce937de936fd54b6459af3e91f9a38582d28"
 
 [[function]]
 artifact = "libble_app"
@@ -37,20 +67,20 @@ code = "de67520442045fd5fac9da18d10ae447fb289208d2e6b22126eeb4d56a434f33"
 [[function]]
 artifact = "libble_app"
 member = "ble_2.o"
+symbol = "r_sym_ble_BU65xm0Suu1ZxafP2o1R"
+code = "e46fb8cf0fc1917882ec367a1b4f54eed595ef399e8cf3e4c3ab2ed1851c9894"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_2.o"
+symbol = "r_sym_ble_FIWq8aA22dyZEBUlBzzX"
+code = "219a0b9f63a06154c728873aedc454b219ad1ebc9fb67cc49687dd24196b6c6e"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_2.o"
 symbol = "r_sym_ble_GlcyfUkkhUzGUt8un0d8"
 code = "fd14b7f0315340e7f06e9a90ad5cc183559d195e429bd4ad4cd797659b6b1cc3"
-
-[[function]]
-artifact = "libble_app"
-member = "ble_2.o"
-symbol = "r_sym_ble_VTHfF9d12DSYglVnHRqM"
-code = "4d8c636bdecbe157b4b044e4e13b37f2b37b22fa153def11ebf6245a86edbb45"
-
-[[function]]
-artifact = "libble_app"
-member = "ble_2.o"
-symbol = "r_sym_ble_eNifqLwR78cnxeKb1y6t"
-code = "54ab0a06b50907e0ff03ef15605107f79c916e3d0cc3b1f241151249b97fad23"
 
 [[function]]
 artifact = "libble_app"
@@ -66,27 +96,21 @@ code = "ac7c65f6b080d02b4e64ed3c828a035835e49695c4da52955d4379a592e9272f"
 
 [[function]]
 artifact = "libble_app"
-member = "ble_28.o"
-symbol = "r_sym_ble_62UX9ux9YcuUoIf4gPAp"
-code = "d09f97d68f5e1342685f62254054f124ea61c94bf03cb50d7f962aee8e94c934"
-
-[[function]]
-artifact = "libble_app"
-member = "ble_28.o"
-symbol = "r_sym_ble_IXD9YD54AdqppMHisVZw"
-code = "41550c576f50914974a871e4d09b3066f2a89746187a726e52c36752cfcee003"
-
-[[function]]
-artifact = "libble_app"
-member = "ble_28.o"
-symbol = "r_sym_ble_JqbtnypGd2wyQym9wmK4"
-code = "87780f60596731be26de8e7064258a1582f71c49e1bc3d11398cc97583385b92"
+member = "ble_3.o"
+symbol = "r_sym_ble_NlrFwOoukimT9ZVi9DE9"
+code = "82b83f88935dbf8f8885086728d0624fd42377b690bc7a24f0a8aa40181ca309"
 
 [[function]]
 artifact = "libble_app"
 member = "ble_3.o"
 symbol = "r_sym_ble_bgOSnaHsEjrTC0mkupqH"
 code = "878070054023627dfcf00caf7b591b744dbab4a8b2f6ff8dd2d868bb9ddcb856"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_3.o"
+symbol = "r_sym_ble_eYACQLpxQkuXg27cewZX"
+code = "2f01772d2023da477ef2589652e770c5d749b5b134941906e057108f78a057fe"
 
 [[function]]
 artifact = "libble_app"
@@ -108,15 +132,57 @@ code = "c00750a1d3026c76199a35a3836cc5f7071811a4a24d1ff1bfdefba47a3cf291"
 
 [[function]]
 artifact = "libble_app"
+member = "ble_3.o"
+symbol = "r_sym_ble_ylR31pPDJz3Z2BiYbLv7"
+code = "4293d73bb40a8e11a4ae00b458ab7691152c9a87646fd3c9c9b7454202e4953e"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_35.o"
+symbol = "r_sym_ble_pzoiUAZUrqXUUY6RB1c3"
+code = "86a16abf4d41492b6e71d1b80c61d857a954224b4549b54f22bfe3734eadf666"
+
+[[function]]
+artifact = "libble_app"
 member = "ble_38.o"
 symbol = "r_sym_ble_K9RI7JxM1NMxwdTUJ82J"
 code = "503794cce50efed06f3b3316a15f0c4e8e31894e1ecb49b6f1aa130caa5d8b3b"
 
 [[function]]
 artifact = "libble_app"
+member = "ble_38.o"
+symbol = "r_sym_ble_i9ueDYrYDxBz0nBLKKMM"
+code = "2c00e1428fa2eecc3baff02fc7f1202280a6b08bfea00e403c5b2b8d8f04fc8a"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_4.o"
+symbol = "r_sym_ble_FZU452JXpwl3LtErzDPJ"
+code = "ea5ff7a093b6f0b5486a73f3ad43301fdd840535821d34e269854c98d7d75e18"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_4.o"
+symbol = "r_sym_ble_mIskG2GvbtwJXrhsY5EZ"
+code = "2682aefcaccf3ce5cfc80e1f67309b43942bf4ebf4e119a57ad996524a6d968b"
+
+[[function]]
+artifact = "libble_app"
 member = "ble_46.o"
 symbol = "sym_ble_J4xWLLnJTN2yd1WPJrtH"
 code = "e312ae6f8526900563e05e69e613004c5bccadfef5b18a76684906eb09c489bd"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_50.o"
+symbol = "r_sym_ble_2QzoYDX7bG02oj5kaq9A"
+code = "68c5aa3cc026c52243151b8e09cb63973ac75d6fd01c36b0fc0a5f55ee1d2c17"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_51.o"
+symbol = "r_ble_ll_iso_i2s_start_tx"
+code = "428abd642d0be0db6e33d01a2993c4e12495290f74ae3a21b56b57b351ccd789"
 
 [[function]]
 artifact = "libble_app"
@@ -127,8 +193,26 @@ code = "8be59777d4e04f807c25b09ebc76b8899bd8003d2cb2dc008c7a027d3ef0e60a"
 [[function]]
 artifact = "libble_app"
 member = "ble_51.o"
+symbol = "r_sym_ble_Gl4tfOumPur9GkcDoGkp"
+code = "02cffa795c89d931f5672ec62e9b5c377ad7241f7d4b708ee0d749efd781e8df"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_51.o"
+symbol = "r_sym_ble_eTftC0DlPBp1Pw1cJl9I"
+code = "de770f24cdb3a1481c52bfd3a433950d660e17314b07494f00c3b10274ff0a76"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_51.o"
 symbol = "r_sym_ble_izRwciSMhvv39tBPsJHF"
 code = "009802264029d72ce5a53582184e718bfa1680ae5706313914894c21fff2fda5"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_52.o"
+symbol = "r_sym_ble_05WbVoys6tQqUYKk2rt0"
+code = "e7db9573c35c3ff56f29c40e5e2784890939e05798a2ca9636b93c47d67e5fe0"
 
 [[function]]
 artifact = "libble_app"
@@ -139,8 +223,32 @@ code = "4afe0001067e32945c9930398d71911ecb563634b22a60f74cbc527a409141e6"
 [[function]]
 artifact = "libble_app"
 member = "ble_57.o"
+symbol = "r_sym_ble_FrHh4IZVGQlllUgJ5xXG"
+code = "6acc939411d7926c8dc7c10c44ca86cdc1a0c40b8fb6b2e545e0ce516df08603"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_57.o"
+symbol = "r_sym_ble_I9oCRwWpxw8zjJC7azA1"
+code = "28d6f0f5e09be342835a20d9b031ecd8880e4e4023ed2e83771aebb4808ecc62"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_57.o"
+symbol = "r_sym_ble_VRTTlpVhNDuCwBQtTSA6"
+code = "4119401f9d866464f12a7ee882047caaa8b690cfb1e32254c89c57aa98264725"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_57.o"
 symbol = "r_sym_ble_lSOP0PF29bmKTVrxV8AS"
 code = "e162e389c0097aab2d2c0cfbf149eb09174138946b492fb39fa72b107fced7d8"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_57.o"
+symbol = "r_sym_ble_q1cX8raqPof8iRQv6A3X"
+code = "3cd5133c9e17f850f73b722f8418ce6ff9db87e7ee6289af624c874e6f1544f3"
 
 [[function]]
 artifact = "libble_app"
@@ -163,26 +271,26 @@ code = "62b61bb36c82611087bd594b2c7489ee1887172c88492a6a004e6cfd1ad02cfe"
 [[function]]
 artifact = "libble_app"
 member = "ble_6.o"
+symbol = "r_sym_ble_CcSBujbD8nhmAY1yBT4T"
+code = "eae3e9884a28db2ae8881493f8884cbb49ffb4bfc0db902a0c955decb6f973ed"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_6.o"
+symbol = "r_sym_ble_IYA41eW9c6m45QdYupOB"
+code = "a41e0ba735ad8628873b94c6b399cbb9a28a633fa621471e0286dcc7982bbc46"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_6.o"
 symbol = "r_sym_ble_KkAldzIlkQuEkNQp1g6q"
 code = "7104b43906a8dcc015c2af15ccff601e2ea6637551da55a3b8ebdd18e136b149"
 
 [[function]]
 artifact = "libble_app"
 member = "ble_6.o"
-symbol = "r_sym_ble_M0sTWGzdUqAUyXoK849F"
-code = "03e9bd56a73d22b101d75d2eb14cb231ef4b949abec9ee79260c5d188937166e"
-
-[[function]]
-artifact = "libble_app"
-member = "ble_6.o"
 symbol = "r_sym_ble_aQLjUHo25zeoHGKf9dby"
 code = "f0c8b0893a7fbae878defa8958cb83c98cbdd1a68887010f74d5bb7846356ad8"
-
-[[function]]
-artifact = "libble_app"
-member = "ble_6.o"
-symbol = "r_sym_ble_aTsLUeVnygnblNndYYVB"
-code = "8bd46f9de52777ffb32310b7a5591ab0c674a69c6243892ee02aff03d454d892"
 
 [[function]]
 artifact = "libble_app"
@@ -198,9 +306,39 @@ code = "e7bc27904d6c85c20bbb2fe9ba09b45a6504d011f611fd9c1d5e5b69c89c76ef"
 
 [[function]]
 artifact = "libble_app"
+member = "ble_61.o"
+symbol = "r_sym_ble_0dvKuG3LHVZNyAwj7HpQ"
+code = "44be2a3f44d53738f9c680669fa5c1f0b593d0deee8d0054c4b3c2ed00edfed1"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_62.o"
+symbol = "r_sym_ble_3a97eetL3mDmW67wLd3o"
+code = "e538382ebd40aa38aa8186e54636424f11bf37cbd0a945a7863d41349a6709d4"
+
+[[function]]
+artifact = "libble_app"
 member = "ble_62.o"
 symbol = "r_sym_ble_69lxyAzOOeBfNkewk2l0"
 code = "b90b488ada01aef8169cc439869bd251a48363c4d335da4dd44cc59b12399d48"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_62.o"
+symbol = "r_sym_ble_CybO4oi9yntaJKwRI58R"
+code = "c6ad1dad3f1034972344bcb3d37e6cd96e5626e1763cf9751363d914605d730d"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_62.o"
+symbol = "r_sym_ble_Hja67yKHXnf531oCQ6t1"
+code = "c4b1c5b0d6252de8ae4365c85d3b5e0b4fa1cb8234be17a84d233a1a63ec5bf5"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_62.o"
+symbol = "r_sym_ble_I9ZxSceqXA3AE7Hy2Bnl"
+code = "f21c3950abea60087e5ea90b1b189590e3583c082a9fa09de1e693bb1639b086"
 
 [[function]]
 artifact = "libble_app"
@@ -211,8 +349,194 @@ code = "ae8db7ad34313f44e46dc0b4df2e81e07f19e9277519ded8ec979ef7aa7b8d1b"
 [[function]]
 artifact = "libble_app"
 member = "ble_62.o"
+symbol = "r_sym_ble_U08hxJdoBdvq4byjtVwq"
+code = "cf30fc34d77c15944ce518d96972838603d832b13d4638e2ba00291f621ae21d"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_62.o"
+symbol = "r_sym_ble_a549OJsdn8KazByjTrkw"
+code = "b13838e9afe3a9fd67b6a3d25411fea438b7da32b577b7303a46f0cf62f475df"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_62.o"
+symbol = "r_sym_ble_aiIds6eAEMKVUmcn59aA"
+code = "9ce813faad596ebe63742692f6239fcde66ed4fc05d7d048ed62bd13b03f293a"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_62.o"
+symbol = "r_sym_ble_d8WzbZ98CLVZ7bSLsM1Q"
+code = "7ca47dbf21f9a27c15eaa63db76e0c3e0838802f32966008929fa2627905def9"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_62.o"
+symbol = "r_sym_ble_i6RbJ0EHN50GbHbzu46i"
+code = "a8007c2b5e2383beb3d35a35d6305cf0bc00f46663b3611d9faa3b7c21f4f276"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_62.o"
+symbol = "r_sym_ble_nIHGEOR1UTuZaB1vMhhM"
+code = "037a0241f5c4244eb5e6f7531ba8bfa125e218b44d98467f4205e02c0ba540fb"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_62.o"
+symbol = "r_sym_ble_rZXRkBR2kMKjLg5qHwEA"
+code = "abe5b602b580b5e0684fcc77db6f67964cdb91825447786276a55645cbe793d4"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_62.o"
 symbol = "r_sym_ble_uW7fgxQeZKMshYSHpqwh"
 code = "63c190d75bcbdfbe15fb15ee2c765c2b86272ba3cd48dd0b46d16dcf42b30b55"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_64.o"
+symbol = "sym_ble_0QLTh7jLx8xIT9qMwPJP"
+code = "1ecfe0e6014e3807593ce263cba04e757edcb6edcfb850f006f79664bfa2daa1"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_64.o"
+symbol = "sym_ble_IQVAwoHbsKyj6BGjrm79"
+code = "02fafbf501ec4c13fc4bc02334c2d0ad4f397581dd9a495c8ae0dc0d6d41b720"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_64.o"
+symbol = "sym_ble_MkthWaX4VGNa4Chp7dJC"
+code = "c610c312c068c056f5e1c2c03b5d21546dea5c2eebfb3d8e40b5e2e7d8968205"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_64.o"
+symbol = "sym_ble_PALu4oSVliIONpfuIXvV"
+code = "d6f7a62daf5dce296d225107a9ca6d46fc8049495d146af11cda6ae274b55902"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_64.o"
+symbol = "sym_ble_maE3Ry5Fh49EhQNo5nzd"
+code = "4eadf71ec2b4018bb672d1048e27ff2b34ad5384b075cb4b00d93126290142e1"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_65.o"
+symbol = "sym_ble_4XaXjpmqvjOMHEb2H4Aw"
+code = "1a99bbd3ebd7babe759371e5d513efa898f22946cae55fc8a4f60f47a94d7e16"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_65.o"
+symbol = "sym_ble_5Ozq1JRXKuXKYKrsXiyS"
+code = "757e5529707cbc333cbeecd638c67558350dda94d2eea8cb4411e5a65eda74f8"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_65.o"
+symbol = "sym_ble_9zmfrmOznjR0NPJfJaiK"
+code = "23e38fe864bc117711b269e07ac2d9510bdcec1bdf416d729326d28ea26119e0"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_65.o"
+symbol = "sym_ble_DLHtwnIx8Pom8bVCEe7B"
+code = "9ae8e81862348f3a28cb0574fe471148c74864be2bddb65c2444dd035fb1b1f8"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_65.o"
+symbol = "sym_ble_GSuVwnxPoPzAkakD9HFl"
+code = "5c3747bdfc05dcea3b4f3e67dd0507e8bde18c6e46cd3456aea9992e9bf90ea5"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_65.o"
+symbol = "sym_ble_H2YnFWtQL1AZhlNAxiD6"
+code = "6be73cf27af95f18d3cdfe48e4040c6ea24bae4a39b7bd51efa7636412db0568"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_65.o"
+symbol = "sym_ble_KVubYGIdjh3TwTuKu1YW"
+code = "c0968c7706276d00551d7a5f3d8490e4a2805a1852c8f8b83eb5a2004f885c22"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_65.o"
+symbol = "sym_ble_N9WcfuoxriiTOKkSOy9w"
+code = "9c697512fe29716a9339ff510c15f8798e0c6bd8ab9d17b2709116de3845feb7"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_65.o"
+symbol = "sym_ble_PgK4or0iOibWDmbArwal"
+code = "8dc648f24257b1e688123c01fd272c193d364d994dc3a4baf73aadcb4658b6a1"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_65.o"
+symbol = "sym_ble_RLVLyTT9fe5VBSIexDJ5"
+code = "5ec9c5366aa0dc13d8101a06c929acf1e64fce58d8692a3631234c2c2f117f60"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_65.o"
+symbol = "sym_ble_fWQEObbCOK87Kp8qpiv6"
+code = "af553c5efa902f4f72fa7d7ff65c4ad0527e85bfdb0e6170e294c52d020f680d"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_65.o"
+symbol = "sym_ble_kEhHirlvaZ5czF3LfL3W"
+code = "78f8361940cd4e3f4acc246a95ca4ca9d707e350b197444670eba8a47613863a"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_65.o"
+symbol = "sym_ble_syxcBDWhfcgAWSbI6KCk"
+code = "8f1d46108c855dbe6138a0e843787282994a2f5e95c6c126cf4ecacca476d631"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_65.o"
+symbol = "sym_ble_t6WxXQeClpANnuLgOny2"
+code = "820020530cb4d0a3d01f708520fa1422b3605a996f4794eefa9661e0843c6dc5"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_65.o"
+symbol = "sym_ble_tYSMnhauLQcCjwR8077b"
+code = "704736ddf14121751ea379c078be27f9415d5f6c1390073d25147753abeea337"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_65.o"
+symbol = "sym_ble_vWsNppvWdSobw8uOXmUZ"
+code = "0cff4d45ea7c1d8377c6c450da9650c9a7054ace83dc56491cb26ee52ea84a6c"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_65.o"
+symbol = "sym_ble_z6CVSvucVWS2VeQEXHql"
+code = "e3f61b97ae9a6973787fe443508ae2af63d860142edd454790a618e1c95d81bd"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_66.o"
+symbol = "sym_ble_0wtBkddQkBRXe0aX1yV6"
+code = "3ef8ff9090eb0a837bc2f46213f7b46b8b91e075cf3a1fa3c5b96409641fc91c"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_66.o"
+symbol = "sym_ble_W7sEYRnZDvY2TTFJWfwm"
+code = "19d779e6973a03b5d07d8b02666fcbad8678f308af509e1b774df07a349020ea"
 
 [[function]]
 artifact = "libble_app"
@@ -253,6 +577,12 @@ code = "05eb69cfbf089f96f6078b6e550ef373fc7831377c2be250108ce9423147378a"
 [[function]]
 artifact = "libble_app"
 member = "ble_68.o"
+symbol = "r_sym_ble_Jcse7k9ztYevPpDbNxVL"
+code = "5901c9a6b40f5ed511e8647f24df339aa04be88e1a4b59f1af82d6cf38a4bcfc"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_68.o"
 symbol = "r_sym_ble_MYLyveve8Kxs7BxPBxOK"
 code = "9ae5d7967cc726a537e00090371f808b213175582e86eb4e6f33ae5b4921d45d"
 
@@ -288,15 +618,21 @@ code = "43e604f8c5017cc7444b7052587ea370ce0c08993a16f3992e75232898644fe2"
 
 [[function]]
 artifact = "libble_app"
-member = "ble_70.o"
-symbol = "r_sym_ble_4jTcHipi5k7xftmgAPTH"
-code = "5846dcc8b9ef27e3147be9a69482247aaaff5c8d710e11762dad76f725e91665"
+member = "ble_69.o"
+symbol = "r_sym_ble_0wJYOi1maT14CoxXAvPQ"
+code = "c4e523fd7f1e5d2feb3887f85ce16d4c419ee1ede8bf936f7abc94ff1aa48f80"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_69.o"
+symbol = "r_sym_ble_FP0qQtIrPdb7A8lmBaH3"
+code = "b5fbb42bab38d78f971f44f118234c92642f409b8082c15c34d7137393b26815"
 
 [[function]]
 artifact = "libble_app"
 member = "ble_70.o"
-symbol = "r_sym_ble_5YIHPyqYswSaQs7KMvEA"
-code = "92d34f4f3c3428ef7b8c7233ce83d29d916056d1e08ef16165562dcdcec48a49"
+symbol = "r_sym_ble_4jTcHipi5k7xftmgAPTH"
+code = "5846dcc8b9ef27e3147be9a69482247aaaff5c8d710e11762dad76f725e91665"
 
 [[function]]
 artifact = "libble_app"
@@ -309,6 +645,18 @@ artifact = "libble_app"
 member = "ble_70.o"
 symbol = "r_sym_ble_D7WjPzItc9OF8YS067Wq"
 code = "10c7c3f0548e398f69cd3d2d1627763e796edfe496609c69d4ec009d40a2d13c"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_70.o"
+symbol = "r_sym_ble_F5GRQVjvl0NEWFKuXXJk"
+code = "68a88f1b33e2bfc757ecacc81f2453d6cbc5ca2a656fae05e46a95d38d8a6588"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_70.o"
+symbol = "r_sym_ble_b03fT8LfL5c1XWVSrJLE"
+code = "2f64e7bdb5e92db69ec78fc7feaca72bc1d7b0bcef467a12692155154bd7e78c"
 
 [[function]]
 artifact = "libble_app"
@@ -331,20 +679,8 @@ code = "1ecd9134f8cbd7636d20564d5ca1e97a094ec7c353bf23bf685bb9899ee5b0e4"
 [[function]]
 artifact = "libble_app"
 member = "ble_70.o"
-symbol = "r_sym_ble_r39KCENxd4X4fI1qTGp9"
-code = "be1f6d722c3711cf919d4f62f688cfcecff056a846733fce359efa20a398d546"
-
-[[function]]
-artifact = "libble_app"
-member = "ble_70.o"
 symbol = "r_sym_ble_ragNLqDkbVnj7GUutTgs"
 code = "735587316250ba95ddc905d231a5ecb1423491711aaa447e9c9ace98f6ec477b"
-
-[[function]]
-artifact = "libble_app"
-member = "ble_74.o"
-symbol = "r_ble_controller_init"
-code = "2ab97ba57230c35d28e1227a1a62891a4c2c152548aa9952447c26d26cb8d418"
 
 [[function]]
 artifact = "libble_app"
@@ -360,57 +696,27 @@ code = "3392de95fa3d24a1e4209cef121335c55bf491bd05e03e976a32067ced76dddb"
 
 [[function]]
 artifact = "libble_app"
+member = "ble_75.o"
+symbol = "sym_ble_iXlZHOGiUKg9dURDVkWp"
+code = "2e1b744b9f53b1ee89c35552986b90945f911c3d42e163bb89a1d92bd6073397"
+
+[[function]]
+artifact = "libble_app"
+member = "ble_75.o"
+symbol = "sym_ble_xss4cVKBYR7fsD0QQWKv"
+code = "4fdffa7531b501e66be0514256c518263faa86763785f00fa654c17b6af5e263"
+
+[[function]]
+artifact = "libble_app"
 member = "ble_8.o"
 symbol = "r_sym_ble_vNVoB3u8sNalnntugADe"
 code = "a7ae8c382e9a8edcb0dc8e1dfd0af27f62b5b300993ecc03dee470ebae310f93"
 
 [[function]]
 artifact = "libble_app"
-member = "coexAdv.c.o_1.o"
-symbol = "r_sym_coexAdv_OyYkQW0rKTbKcPp0FJNt"
-code = "353d823f3ca101330948ca0cce6197859b7930c70b871557aa598bc4ac0e125f"
-
-[[function]]
-artifact = "libble_app"
-member = "coexAdv.c.o_1.o"
-symbol = "r_sym_coexAdv_pNmEzY32xPoYRR8VuoXP"
-code = "e7d7a5f6d5b631ed0df012cd61f928a7b954213e8d19c48b553b447608c0ff01"
-
-[[function]]
-artifact = "libble_app"
-member = "coexAdv.c.o_1.o"
-symbol = "r_sym_coexAdv_sLW7oGzvK2Nq64ivPWK2"
-code = "07b99aed26a8ade96a1f06b148bb7261a22d2f5fe461d7dd872eef92e64db9f0"
-
-[[function]]
-artifact = "libble_app"
-member = "coexConn.c.o_1.o"
-symbol = "r_sym_coexConn_BqYvJSQvD3IUJJyL5jD8"
-code = "504fb6e56a072f985ed3401feca7131153743e08b1afd41c9290e6996b7e7fb8"
-
-[[function]]
-artifact = "libble_app"
-member = "coexConn.c.o_1.o"
-symbol = "r_sym_coexConn_H75YiVgeEk0LdscxQrpJ"
-code = "925096192be33c0011999c76d9846a5e1b04d1652dac8064d685f17d135c7324"
-
-[[function]]
-artifact = "libble_app"
-member = "coexConn.c.o_1.o"
-symbol = "r_sym_coexConn_sQLo226BUyucqr2y4gOW"
-code = "ba0ae9acdd3e14ccec48a9d8aa11ec64cecd77a2922308148255463f1f9a1a44"
-
-[[function]]
-artifact = "libble_app"
-member = "coexHook.c.o_1.o"
-symbol = "r_sym_coexHook_QgUvVmt2sVpZ9D6zbl3P"
-code = "c8186efd4f906f9bc0ce288b297cbfd74f832624279b983f584aa3fd95c9e8f7"
-
-[[function]]
-artifact = "libble_app"
-member = "coexHook.c.o_1.o"
-symbol = "r_sym_coexHook_RqzHsepjtcxRQpoBqpK6"
-code = "a8b891ba63d7bc40a2ea22bb2a6ac15f07577754e7c6022e2eb8b01db7295e08"
+member = "coexIso.c.o_1.o"
+symbol = "r_sym_coexIso_1HVrwUmyroUWMzWL8txW"
+code = "7454b813aca715cff65e095d4dd89aba12509d78a7f780d4fc26e71593d2d9b3"
 
 [[function]]
 artifact = "libble_app"
@@ -426,30 +732,6 @@ code = "ef508920f7e5f27a32be1e4989807d2c28534b268db69b9547f994b83302c8ce"
 
 [[function]]
 artifact = "libble_app"
-member = "coexScan.c.o_1.o"
-symbol = "r_sym_coexScan_FGUQNnreeyQiPkw2qTYu"
-code = "4572678c027196f974dc86bee78a98528e2214d70c5f5e7a2ca11abd4b0c1e58"
-
-[[function]]
-artifact = "libble_app"
-member = "coexScan.c.o_1.o"
-symbol = "r_sym_coexScan_s7w1EV32meG8f6y0sPBq"
-code = "9bcdeba684225814ffdc6b39cfb4c3ba4b2e55f3383e7abe1090dda7f56a115a"
-
-[[function]]
-artifact = "libble_app"
-member = "coexScan.c.o_1.o"
-symbol = "r_sym_coexScan_wNFqQvVjWMhmRY8ZGk4o"
-code = "6e7b0738dc3e5f6878169df520ce0db23d77b9ebc5dd53aee696fb6a263a8064"
-
-[[function]]
-artifact = "libble_app"
-member = "coexStack.c.o_1.o"
-symbol = "brk_sym_coexStack_hzrw4DdhxAw5xAlGFEwI"
-code = "7180144dda8abd2c22ffb15efeadddf8394b4ed1ab17b23eade931131056ae1a"
-
-[[function]]
-artifact = "libble_app"
 member = "connSim_1.o"
 symbol = "sym_connSim_Dzx5u6gHUrhrEF6GLX1p"
 code = "26cc4efb861b72258843035ee714b4633921f28bac2c8f8c19737df2242a5372"
@@ -462,9 +744,15 @@ code = "5c9e4051c3448c70c233fe66f4bea3ae9fdd8ee78b74196258e0885eb2d812c6"
 
 [[function]]
 artifact = "libble_app"
-member = "dtm_2.o"
-symbol = "sym_dtm_ydFzYkQJZ1ArZKhfWxJ5"
-code = "3392de95fa3d24a1e4209cef121335c55bf491bd05e03e976a32067ced76dddb"
+member = "controller_1.o"
+symbol = "sym_controller_jqcSm1kAtUzAMoyGlaKq"
+code = "d717902507bb26c9c5f515f6720d6bc5c5c627b6597387ee89f34b5f736b4c3d"
+
+[[function]]
+artifact = "libble_app"
+member = "cteCal_1.o"
+symbol = "api_cteCal_hci_setCtrlState"
+code = "a23cb4fef008841e92924dc920299b0fd1d507c23d14c37c5898550c7f0639e1"
 
 [[function]]
 artifact = "libble_app"
@@ -499,12 +787,6 @@ code = "36ded198571cc816d54a2be662390177226b0c2f64e887f4c4ffd0c8ba869452"
 [[function]]
 artifact = "libble_app"
 member = "dtm_4.o"
-symbol = "sym_dtm_NsbldBIeGraE2wg0AVy7"
-code = "fdb66ae08765cf2e2ee14c768672967b4f25301ee23d4a4167a9517d036a4f08"
-
-[[function]]
-artifact = "libble_app"
-member = "dtm_4.o"
 symbol = "sym_dtm_ifYtgHeQ0rvhqeqBbpl1"
 code = "a41ede87c8d8ef8e8d2e7014e04bdfd68f254ae8d0efb18a07fcba71e5e747a0"
 
@@ -529,14 +811,44 @@ code = "91712f3bd3d00bf1f65c66be71090fbf6fcf815b51bcf415a538a300615030da"
 [[function]]
 artifact = "libble_app"
 member = "esp_1.o"
-symbol = "esp_ble_get_dtm_rx_rssi"
-code = "3392de95fa3d24a1e4209cef121335c55bf491bd05e03e976a32067ced76dddb"
+symbol = "esp_enable_ignore_wl_for_direct_adv"
+code = "ff6650f03d07565a32b1f2a9dba1c06bc3027822757b17fa293c1a933f809f79"
+
+[[function]]
+artifact = "libble_app"
+member = "gpio_1.o"
+symbol = "gpio_diag_init_ble"
+code = "3e3fc91d828acfba0e86ccd7d93f362e2f9d9e6d953547535bd425bcb4467cbd"
 
 [[function]]
 artifact = "libble_app"
 member = "internalTest_1.o"
 symbol = "api_internalTest_hci_procVsCmds"
 code = "a614a0ca5a9b13ff48761ff7553e1a48c6264922b8c6032f5c7de7406d5f86b0"
+
+[[function]]
+artifact = "libble_app"
+member = "iso_2.o"
+symbol = "brk_sym_iso_6SFIpEwXw1SsCdgfyN88"
+code = "f4fba27500f6b1e7a9a28ae0a0edf4e46e7bb75ff8ac56b183c718559d10719a"
+
+[[function]]
+artifact = "libble_app"
+member = "memMgmt_2.o"
+symbol = "r_sym_memMgmt_HzBmGkHAh4mavF5QJM0o"
+code = "9b0f76d36bcf2de2b77c7d91246c3123439884e37e990dab8c87903c31dcc8f1"
+
+[[function]]
+artifact = "libble_app"
+member = "memMgmt_2.o"
+symbol = "r_sym_memMgmt_aK0VC1dzUQ8JFQTeTI66"
+code = "41919285378416835a3dbbf707c09f81c58dec94afba288d7c175e78e7a9d1de"
+
+[[function]]
+artifact = "libble_app"
+member = "memMgmt_2.o"
+symbol = "r_sym_memMgmt_o8elWlcL1fxcPwWx5LoS"
+code = "4366058daf122f11654bbfa45d84fab6a6c9c4d7505cbf1796a5bcb4c679a8d4"
 
 [[function]]
 artifact = "libble_app"
@@ -553,6 +865,12 @@ code = "5d9c53995dade935b93f3f5764f10653101e1a693b6497d419e615e3fd6a6147"
 [[function]]
 artifact = "libble_app"
 member = "memMgmt_3.o"
+symbol = "r_sym_memMgmt_Y8TRmkkC6iS2xOKx4nb1"
+code = "59c27315bf9a73d7c0d6cfa943ec2d5b88d4fd563fff4cbd739d3f42bd4ac3a9"
+
+[[function]]
+artifact = "libble_app"
+member = "memMgmt_3.o"
 symbol = "r_sym_memMgmt_vqXcstfse8788iyCxlJf"
 code = "e22ec36e3fbf7c9fe5d4191ce3de067a20fe5466a530cedca21dfde27ac5f734"
 
@@ -561,6 +879,24 @@ artifact = "libble_app"
 member = "memMgmt_3.o"
 symbol = "r_sym_memMgmt_wH5HONweyQB0WZipVFDn"
 code = "8f266a4ec24702d6e5870e2a5a84f9858e58ce9ba98fba48f36be30ebca3687d"
+
+[[function]]
+artifact = "libble_app"
+member = "memMgmt_4.o"
+symbol = "r_sym_memMgmt_232y4Maqyh8DfDo3KxfV"
+code = "630fc6fcd73dc4c0683457be1cd8d621deea34fa25397ac72cb234aad48b44b2"
+
+[[function]]
+artifact = "libble_app"
+member = "memMgmt_4.o"
+symbol = "r_sym_memMgmt_fklZTFbPfOGtnTfZVgMq"
+code = "96ec8d800cc5d5e1d00edd0361565f4368ebb4587ceffa611f87aef6fd9c9f16"
+
+[[function]]
+artifact = "libble_app"
+member = "memMgmt_4.o"
+symbol = "r_sym_memMgmt_i12d5sbSaRnPvHCb07XD"
+code = "0266d55cb4fe147af5976e5ca637890f600b9a2b812367eeb11963c9164ff271"
 
 [[function]]
 artifact = "libble_app"
@@ -579,12 +915,6 @@ artifact = "libble_app"
 member = "nrtIsr_1.o"
 symbol = "r_sym_nrtIsr_kgxM2CJfVperrlVjmB4B"
 code = "bdf180c8caf45873776100fb407a40cc6f06e83d0660afa368c1b0fe6d4b60b6"
-
-[[function]]
-artifact = "libble_app"
-member = "resMgmt_1.o"
-symbol = "r_sym_resMgmt_zyxoWB9DZg2URcqF30NE"
-code = "edde10c75be9954a28d20a640117b503aa59eaa3bb3a5800feb74f309c0cbaf3"
 
 [[function]]
 artifact = "libble_app"
@@ -649,38 +979,98 @@ code = "fc226c782b49e83cec6c42121c7f4beb3667cb4b5118174172d9bf6f9f45dd38"
 [[function]]
 artifact = "libble_app"
 member = "sched_3.o"
-symbol = "r_sym_sched_4yOHdQa50AXnZAom3x3f"
-code = "ec88294141d3e53cb4bb237c6c650dd755585f5b8c9365808e17494ebca13866"
-
-[[function]]
-artifact = "libble_app"
-member = "sched_3.o"
-symbol = "r_sym_sched_GEBmwfVsspx61ARDIjlz"
-code = "e2e8744060194e94545af22853f4094fda7621c7a2389ba84eff8e5f0ed5a60f"
-
-[[function]]
-artifact = "libble_app"
-member = "sched_3.o"
 symbol = "r_sym_sched_hG0vjzWD9iloJ7W5NaCG"
 code = "840978ea43383411b65037b3827cd103b8a423907d308f98a880c0a92be60388"
 
 [[function]]
-artifact = "libble_app"
-member = "sched_3.o"
-symbol = "r_sym_sched_modWXEVwpjpaAKhsFBrP"
-code = "52dbabb2abb098bcc085181edc8eaea1e9d67a9329ccdbed34beebf64727bed5"
+artifact = "libbredr_app"
+member = "bredr_audio_reg_set_dft.c.o"
+symbol = "set_bredr_audio_reg_dft_value"
+code = "b45f324d1adb7b7ea3754f96d4ea2f9fc9322e15ece1bff23a599df11888a772"
 
 [[function]]
 artifact = "libbredr_app"
-member = "bt_coex_schm_adapter.c.o"
-symbol = "r_bt_coex_schm_calculate_afh_by_wifi_channel"
-code = "528b98ca294f797c8ffd3d6ffa2142288825a7acd7c962287beecc24144d572c"
+member = "bt_mac_reg_set_dft.c.o"
+symbol = "set_bt_mac_reg_dft_value"
+code = "47ff3cfcb91a48edeb584c78a23aa15743c7b3214998e41fbaef21e52b771eff"
 
 [[function]]
 artifact = "libbredr_app"
 member = "btdm_common_sched.c.o"
 symbol = "btdm_common_sched_bredr_on_sched_hw_list_done"
 code = "3392de95fa3d24a1e4209cef121335c55bf491bd05e03e976a32067ced76dddb"
+
+[[function]]
+artifact = "libbredr_app"
+member = "olc_acl.c.o"
+symbol = "olc_acl_init"
+code = "24fbbe71d74552356a48632fdf2665ba895a16527bff52714d93368bc85d7402"
+
+[[function]]
+artifact = "libbredr_app"
+member = "olc_acl.c.o"
+symbol = "olc_acl_remote_data_flow_ctrl"
+code = "5dca014700ced051dd8f620313ee9db48185f2c40bd68a6ae8869bf391aec594"
+
+[[function]]
+artifact = "libbredr_app"
+member = "olc_acl_tem.c.o"
+symbol = "olc_acl_test_mode_set"
+code = "50b0124251f224ed160c3fdf50b32996fd3a3ca5401d1ea6dfdec57d52e2c354"
+
+[[function]]
+artifact = "libbredr_app"
+member = "olc_acl_tem.c.o"
+symbol = "r_olc_acl_tem_restore_normal_config"
+code = "d4d508563b7d0eeda3f3b2a92e04c60ae5f5bdc1b967930c5aafd37a971612e7"
+
+[[function]]
+artifact = "libbredr_app"
+member = "olc_hal.c.o"
+symbol = "r_olc_hal_bredr_hw_deinit"
+code = "2a2f7d9e8fe6a1c672255261a34b579f39b9c7033bca8859023e314c542a059d"
+
+[[function]]
+artifact = "libbredr_app"
+member = "olc_hal.c.o"
+symbol = "r_olc_hal_bredr_hw_init"
+code = "0304618cb53e758ecf39c535258fd88934f1bbc6430f674fa5fd58189b509817"
+
+[[function]]
+artifact = "libbredr_app"
+member = "olc_intc.c.o"
+symbol = "r_olc_intc_deinit"
+code = "78681bb4917afc1cddb5d7571f54df0f4b050009245a5dde42dfee2a740c8b7f"
+
+[[function]]
+artifact = "libbredr_app"
+member = "olc_intc.c.o"
+symbol = "r_olc_intc_disable"
+code = "c0b0e472e170b603762104a6e2d96963704f46e31b3fdb577ed1e28f573adc41"
+
+[[function]]
+artifact = "libbredr_app"
+member = "olc_intc.c.o"
+symbol = "r_olc_intc_hal_exit_isr"
+code = "d0ec3deff5151dfe6a78eb755ead9122e4a5c9495d3f0b2bdb4378ee4d9c15e1"
+
+[[function]]
+artifact = "libbredr_app"
+member = "olc_intc.c.o"
+symbol = "r_olc_intc_init"
+code = "cdf99ec4d266b0a6e1179187fd2ea13e63a817ae4a58be393a9cfa09e91f1f69"
+
+[[function]]
+artifact = "libbredr_app"
+member = "olc_sync.c.o"
+symbol = "olc_sync_start"
+code = "7c480448d0771f0f5aa9761d75ced17b233441587a589dd36fb34e9118880ecf"
+
+[[function]]
+artifact = "libbredr_app"
+member = "olc_sync.c.o"
+symbol = "r_olc_sync_disable_audio_toggle_int"
+code = "e4a33efb1c19bdd9d79f2de7015a849ea142c53312dfca6d349f2687cadc7119"
 
 [[function]]
 artifact = "libbredr_app"
@@ -691,8 +1081,50 @@ code = "a34a58ebfca141a863426aba3c991653765b817a88cbdeba6b50d323df41502c"
 [[function]]
 artifact = "libbredr_app"
 member = "orca_bt_driver_common.c.o"
+symbol = "r_obd_capture_freq"
+code = "1d8d58ad8c18ebe2e2fd1e296eae6ac60bf3ad2b80537088a286a8abb3ff5537"
+
+[[function]]
+artifact = "libbredr_app"
+member = "orca_bt_driver_common.c.o"
+symbol = "r_obd_increase_btlc_timer"
+code = "8ad5c67fc1329a28873aa589c63816804f60ccaa7264da223def4b7a4257fc49"
+
+[[function]]
+artifact = "libbredr_app"
+member = "orca_bt_driver_common.c.o"
 symbol = "r_obd_update_btlc_timer"
 code = "f8892ebebc1b421a1cba539f0fec51fbcdd936bb5749c36d79805d2ae9aaa0f4"
+
+[[function]]
+artifact = "libbredr_app"
+member = "orca_bt_hal_audio.c.o"
+symbol = "r_obh_audio_rxmute_ctrl_set"
+code = "d5ccecf2ab7465aa7bf23390d318f542eeaed5557d1d21340404060820d8da63"
+
+[[function]]
+artifact = "libbredr_app"
+member = "orca_bt_hal_audio.c.o"
+symbol = "r_obh_audio_toggle_ctrl_set"
+code = "e083884df6c81cecb7ff69eba81a572765cf1a711da620d389a830ca6dd7b227"
+
+[[function]]
+artifact = "libbredr_app"
+member = "orca_bt_hal_audio.c.o"
+symbol = "r_obh_audio_toggle_offset_upd_set"
+code = "741f894adbc7dc8b4386b092596f0403f647dfeec97315d073a19e335000f38e"
+
+[[function]]
+artifact = "libbredr_app"
+member = "orca_bt_hal_audio.c.o"
+symbol = "r_obh_audio_txmute_ctrl_set"
+code = "04aa619784dd5e414dee8559888f6aadb4c844bf87dbf48fa15291d33bd2e331"
+
+[[function]]
+artifact = "libbredr_app"
+member = "orca_bt_hal_coex.c.o"
+symbol = "obh_extern_coex_pti_mode"
+code = "e831efa8a11c8a3343c02910f7a53e6a5df6eb296733c8e0e9a0346e2a916f7e"
 
 [[function]]
 artifact = "libbredr_app"
@@ -709,8 +1141,26 @@ code = "c51097b9a2c9907995030bedff150e8a427a2f7e7b24ccfdbf36254f851d90e6"
 [[function]]
 artifact = "libbredr_app"
 member = "orca_bt_hal_link.c.o"
+symbol = "r_obh_link_btlc_timer_cc_en"
+code = "beec1bfed5cddc94ba05ce8f6df6e8dc239f428656f89f8fe1658a97af6b4e96"
+
+[[function]]
+artifact = "libbredr_app"
+member = "orca_bt_hal_link.c.o"
 symbol = "r_obh_link_btlc_timer_cc_set"
 code = "5e4dacd967fd8ee23688945cbdb24085a7dff6c1917d3c5bcb928c9b275c758f"
+
+[[function]]
+artifact = "libbredr_app"
+member = "orca_bt_hal_link.c.o"
+symbol = "r_obh_link_btlc_timer_etm_get"
+code = "eab220d2d5e0dcbe3edc370a82454145eb2ab5aeb1dff5cc4fcab9898ccd8b11"
+
+[[function]]
+artifact = "libbredr_app"
+member = "orca_bt_hal_link.c.o"
+symbol = "r_obh_link_clkn_etm_get"
+code = "56ca701859160f200c6a34eebf34c799d5f5cda614db4bdfc35f6848ff37e5d0"
 
 [[function]]
 artifact = "libbredr_app"
@@ -727,8 +1177,26 @@ code = "a29e6e28d73c7679c3b49895054aa6a7d1bce5ec7b8d642b73a74a2029a663d4"
 [[function]]
 artifact = "libbredr_app"
 member = "orca_bt_hal_link.c.o"
+symbol = "r_obh_link_fcnt_etm_get"
+code = "4db0ad4ff343bfae18d489c774394a3da36a843590184c913cafd0cead11bdb2"
+
+[[function]]
+artifact = "libbredr_app"
+member = "orca_bt_hal_link.c.o"
+symbol = "r_obh_link_global_rxlink_curr_ptr_get"
+code = "04dd77acd78178bbe33dbd4a0da9a0ab482392b0cc14bf678873298f35507d9e"
+
+[[function]]
+artifact = "libbredr_app"
+member = "orca_bt_hal_link.c.o"
 symbol = "r_obh_link_global_rxlink_curr_ptr_set"
 code = "3d191cc78a4c0b350cca0c4b794338d0818e8d82fe8451c2994fbcdc6205b23b"
+
+[[function]]
+artifact = "libbredr_app"
+member = "orca_bt_hal_link.c.o"
+symbol = "r_obh_link_global_rxlink_next_ptr_get"
+code = "7287b68979cfa6ec4b2aca3104448af50b953eb6bafa3d8809b0db4171fd58c6"
 
 [[function]]
 artifact = "libbredr_app"
@@ -751,8 +1219,26 @@ code = "2c1a7a259268429dce898a6358c73a13374b87fb52d7719bb86237ac8746c260"
 [[function]]
 artifact = "libbredr_app"
 member = "orca_bt_hal_link.c.o"
+symbol = "r_obh_link_multi_link_other_ptr_get"
+code = "e611a0ab789be35b87477d3e7f62b3f54cc0983709f914a426a976a5d7296865"
+
+[[function]]
+artifact = "libbredr_app"
+member = "orca_bt_hal_link.c.o"
+symbol = "r_obh_link_multi_link_same_ptr_get"
+code = "b83220c830ed4894b64be2d0da5e3b4de3810782ba5e225b489003f87e600af8"
+
+[[function]]
+artifact = "libbredr_app"
+member = "orca_bt_hal_link.c.o"
 symbol = "r_obh_link_wdt_config"
 code = "d8ee46ecfaef9f9d66756afddae0bff77c4ed499e6cc5ec041db73c621ad0118"
+
+[[function]]
+artifact = "libbredr_app"
+member = "orca_bt_hal_mac.c.o"
+symbol = "r_obh_mac_local_acl_flow_ctrl_config"
+code = "0909e17d0906afbbb582dcee7560595a340ecc8688da8555f60b40024fedbfae"
 
 [[function]]
 artifact = "libbtbb"
@@ -765,6 +1251,54 @@ artifact = "libbtbb"
 member = "bt_bb_v2.o"
 symbol = "ble_tx_config_check"
 code = "72b0e5baa39f2c694b7d4c4a195fb2841b6aa96e762c9a8d657454f7c6bd041c"
+
+[[function]]
+artifact = "libbtbb"
+member = "bt_bb_v2.o"
+symbol = "bredr_set_tx_on_delay"
+code = "c553f9df0b4561d9a8e1116949e5ab9f486159c0d945441ea8002fdb4f513afe"
+
+[[function]]
+artifact = "libbtbb"
+member = "bt_bb_v2.o"
+symbol = "bredr_tx_cca_fifo_count"
+code = "aaf24e8cf142b020cc749361a4b3850be79bffef887f65d53024945b9d76b31a"
+
+[[function]]
+artifact = "libbtbb"
+member = "bt_bb_v2.o"
+symbol = "bredr_tx_cca_fifo_empty"
+code = "1fae87c827e8d2aa4b83bb15c872fc1a7656963acbb001be74f93b4ed4c99997"
+
+[[function]]
+artifact = "libbtbb"
+member = "bt_bb_v2.o"
+symbol = "bredr_tx_cca_fifo_full"
+code = "947b9fcd9e7b4d78637a9ff47c513ddca4e56df08a91fbcceb5b1fe33a1d4e37"
+
+[[function]]
+artifact = "libbtbb"
+member = "bt_bb_v2.o"
+symbol = "bredr_tx_cca_fifo_read"
+code = "ac14d37e71c0f037a3d64a0951173fe4df0bfaf46a32c6ef0957bf0f3b6f25e2"
+
+[[function]]
+artifact = "libbtbb"
+member = "bt_bb_v2.o"
+symbol = "bredr_tx_cca_fifo_reset"
+code = "361a1b4bacc4c4e6062de3f71aa0e4cd1a99efbda0b9bb7eb2dcc23ce9dd76f9"
+
+[[function]]
+artifact = "libbtbb"
+member = "bt_bb_v2.o"
+symbol = "bredr_tx_cca_period"
+code = "b91a6888a0f2b850b070c442114b28f7b72922c2091e11cf4d6357cf09249a45"
+
+[[function]]
+artifact = "libbtbb"
+member = "bt_bb_v2.o"
+symbol = "bredr_tx_cca_set"
+code = "68ca92ad29324c906cce4f1728f2e2b47053d02322894d0425309d16bfe07b65"
 
 [[function]]
 artifact = "libbtbb"
@@ -1021,6 +1555,12 @@ code = "23af0292bd0547032a097c086c9186bf89af5bd5395e8625f5fba6e92462a9d9"
 [[function]]
 artifact = "libbtbb"
 member = "bt_cte.o"
+symbol = "ble_bb_cte_set_agc_target_value"
+code = "8aadfa409a8d57fe5f255358836c5afbfabbc5499dd14d24da774a975f577ccc"
+
+[[function]]
+artifact = "libbtbb"
+member = "bt_cte.o"
 symbol = "ble_bb_cte_set_ant_map"
 code = "eb374c208ba703fa48c62b768c50bb8c0ab46220e84419f596efdcc3fb24d92d"
 
@@ -1033,6 +1573,42 @@ code = "7bdcd0d2883ba4dcfea60974fc0c45a175d9b39a4d527cd24d6b4e092050bd3e"
 [[function]]
 artifact = "libbtbb"
 member = "bt_cte.o"
+symbol = "ble_bb_cte_set_cte_iq_sel_1us"
+code = "2f67a605c425f10c62a57830eff709252bf8b6779831133cbbf0f4fa18d2af2a"
+
+[[function]]
+artifact = "libbtbb"
+member = "bt_cte.o"
+symbol = "ble_bb_cte_set_cte_samp_limit_samp"
+code = "84b285ebc75f9f030574a4e2bb80d74b13df0a40246dcda2e0aa692b54b75434"
+
+[[function]]
+artifact = "libbtbb"
+member = "bt_cte.o"
+symbol = "ble_bb_cte_set_cte_sqi_ready"
+code = "1000aa6d6cc7b178c5a82633f8ab737dc048987b0cf7cd47dfc0e0b39c3ae189"
+
+[[function]]
+artifact = "libbtbb"
+member = "bt_cte.o"
+symbol = "ble_bb_cte_set_cte_sqi_sel"
+code = "c0a15ff0242632874acd71c5e87eb00fb1f26d58d3aced9aab121b61a6806b74"
+
+[[function]]
+artifact = "libbtbb"
+member = "bt_cte.o"
+symbol = "ble_bb_cte_set_dc_shift_max"
+code = "017b4166d751d4e02656c9e717b2a53f871d9c129699243d1cb301151e13bea0"
+
+[[function]]
+artifact = "libbtbb"
+member = "bt_cte.o"
+symbol = "ble_bb_cte_set_nfstep_cte"
+code = "edea6f2dfe83761504108035c69eb69cf1878ce5c553661e500aa90bc52e84ff"
+
+[[function]]
+artifact = "libbtbb"
+member = "bt_cte.o"
 symbol = "ble_bb_get_agc_target_value"
 code = "52185e31bb900eec4c98ee5e1e07bb139694a1f2bfefc4908b3b05fa7b3b1952"
 
@@ -1041,6 +1617,12 @@ artifact = "libbtbb"
 member = "bt_cte.o"
 symbol = "ble_bb_set_agc_target_value"
 code = "2d07bedec16a5135972013654de88fa1a04ca23d60131adcfbd38b11ff503e2c"
+
+[[function]]
+artifact = "libbtbb"
+member = "bt_cte.o"
+symbol = "ble_cte_freq_adjust"
+code = "51af7e7aece56dcdb2dcda20a533fec4ad2cb78cbcae1c49d9017f425b87dfaa"
 
 [[function]]
 artifact = "libbtdm_common"
@@ -1111,12 +1693,6 @@ code = "811d0b41222fa01b0a1613282dfeebdc32d1362827b7b470e9ab2b1d8c0c190e"
 [[function]]
 artifact = "libbtdm_common"
 member = "18.o"
-symbol = "r_sym_bt_E8c5Eimm0z6kYe9v4wHr"
-code = "e02cedc933cc8350031456ca7e3a1020361ad5a44dfcb2d791b95ec94fb3340f"
-
-[[function]]
-artifact = "libbtdm_common"
-member = "18.o"
 symbol = "r_sym_bt_EabYtUaAIR05LXw3qZSA"
 code = "90de4c8ed742368d258a55bac404eff203672fcce6b29693bf74d91f9a6f13c8"
 
@@ -1177,12 +1753,6 @@ code = "d4853b1db04687791b1669f39c05ead1a60471e73239c164f76794bb1f541a76"
 [[function]]
 artifact = "libbtdm_common"
 member = "18.o"
-symbol = "r_sym_bt_YRnBzKlWCjsIbotqvNyS"
-code = "4a94fd8da584ab253c422d10a5c5fd49a6fa936fcfc6d95a332f26de6aa2dcd4"
-
-[[function]]
-artifact = "libbtdm_common"
-member = "18.o"
 symbol = "r_sym_bt_iFvwGI2tL5M1WM3fIkHq"
 code = "e0708cb0ce1ace04ac0b40170b1e85ab9ae13e231ce78fff7135a52556cf63fd"
 
@@ -1207,6 +1777,18 @@ code = "1812017e8c26ae7a74e8bc9f77233fd0ad463be32ac02b6ff792fcd4fa2cc4cf"
 [[function]]
 artifact = "libbtdm_common"
 member = "19.o"
+symbol = "r_sym_bt_05Oia0EAK6J8a04Uyfq2"
+code = "baacb61e7554287dc5e61ca70edbe7ab33246ab04ccdb825368703824d726319"
+
+[[function]]
+artifact = "libbtdm_common"
+member = "19.o"
+symbol = "r_sym_bt_0eozxYq5hbG5r38u4fdy"
+code = "5e312d857428079045c2aaba616a5c5683b73f3e31ef708b162bcca645c090ae"
+
+[[function]]
+artifact = "libbtdm_common"
+member = "19.o"
 symbol = "r_sym_bt_1Gbu522bM6JExNgRaco7"
 code = "804922aff264ab5fc65b20e1b0c88f6c0ec2784c11c8a620402e49a907fdd526"
 
@@ -1219,8 +1801,20 @@ code = "795205aac8a497696a30ff869f363c3f8c5952b413b2bf28926fb99a0f291dca"
 [[function]]
 artifact = "libbtdm_common"
 member = "19.o"
-symbol = "r_sym_bt_Ceh2khbCcopEBybBO6Z5"
-code = "dbeeb00fab7a4fdca15e1d6d0592474c9938e0c61f0fc0e4f535f78a8dfbcd36"
+symbol = "r_sym_bt_4rvxZOzOAXSWYF1EgDjY"
+code = "bfe128091de247f638a5ce33162bd5fa9d7e7b8e4d7c2a122d867b008861db9d"
+
+[[function]]
+artifact = "libbtdm_common"
+member = "19.o"
+symbol = "r_sym_bt_8vsaW1r7vBA6atycX0nr"
+code = "5130edafb6f7c4ac5d2a2dcf79b47f94f265bef07e258cb95b98d5079add6909"
+
+[[function]]
+artifact = "libbtdm_common"
+member = "19.o"
+symbol = "r_sym_bt_C0B6WsJES1DZlVd8Ki6D"
+code = "fb0abd5e4a31633a9aaaf3b5badc08dd7069843c8a5b6e0af0db48463c24cde2"
 
 [[function]]
 artifact = "libbtdm_common"
@@ -1231,14 +1825,14 @@ code = "ceb574e715ad902bd93d1aff7f35d5bde47d1f65e035f779392eb582b20c81c4"
 [[function]]
 artifact = "libbtdm_common"
 member = "19.o"
-symbol = "r_sym_bt_JHP69cMcA5vCzdaxdFgT"
-code = "8534ddf6e38a8046bc5699e57a2edf82a8ea04ac86161533abf4624b28aea981"
+symbol = "r_sym_bt_KrvfcwDw4eZoaTPVdFj5"
+code = "05fdae5c781bc04cadb4f43e22f84582a2e881406739b9606314e75d11f13289"
 
 [[function]]
 artifact = "libbtdm_common"
 member = "19.o"
-symbol = "r_sym_bt_KrvfcwDw4eZoaTPVdFj5"
-code = "05fdae5c781bc04cadb4f43e22f84582a2e881406739b9606314e75d11f13289"
+symbol = "r_sym_bt_NWi3dF5sWH7BJHkO8AlH"
+code = "c6c641edb999b4cac7e977d545ab782206210f576616616f4c5da4fda9bc4a74"
 
 [[function]]
 artifact = "libbtdm_common"
@@ -1249,14 +1843,38 @@ code = "7876f8e7d75c113c498a3530e2da455fbe8e3e2bd697867d84a25258e441fa20"
 [[function]]
 artifact = "libbtdm_common"
 member = "19.o"
-symbol = "r_sym_bt_cgaCegmpqnbaoszyOy3c"
-code = "ab9484e924c342aff8d5715a18d67ca1bab611d32bae0b4b0c0cdb8758b90c18"
+symbol = "r_sym_bt_baKevzrkdXpVxt0dGQWd"
+code = "9807bbe5dcec9396d5c072f0f42d9dc88c46bcacfb7d8e3be9b777bbf0e14d7a"
+
+[[function]]
+artifact = "libbtdm_common"
+member = "19.o"
+symbol = "r_sym_bt_eWPtqXHNjmAXFWXVrbNl"
+code = "6cd3811b9d8e27966c1bc65cd1bcc5bacf295a689c357c57bf8003e09dc46a19"
+
+[[function]]
+artifact = "libbtdm_common"
+member = "19.o"
+symbol = "r_sym_bt_p3Bpnx3z1Aic11OpE6oK"
+code = "373cc6076180608be7d32f8c7faf3776aae19b2463cac9d74cf25c49884d3b0b"
+
+[[function]]
+artifact = "libbtdm_common"
+member = "19.o"
+symbol = "r_sym_bt_pbhEvou1xoQkWh324aIj"
+code = "e4f0fa6104e1266b242b3a59516305feeb06586f6d17263a12d540474e3c6b49"
 
 [[function]]
 artifact = "libbtdm_common"
 member = "19.o"
 symbol = "r_sym_bt_zwu3w1OKSOTGoGdV7TSf"
 code = "51e95d01cf39ece5b1f021eccde5ec4d46e83f79804e8c9898b62f2ad32a0fde"
+
+[[function]]
+artifact = "libbtdm_common"
+member = "2.o"
+symbol = "r_sym_bt_OBoFn3bgoHEVQdNFtCsb"
+code = "6c3621ec6b7a2e7000c991edb2cea86005c5fdfa891701bba68de15e6f2c18d3"
 
 [[function]]
 artifact = "libbtdm_common"
@@ -1278,15 +1896,21 @@ code = "7b5f5ae58d24b48b7c56ae46d513eb58306210d7c4c85bfebdbda565abb2abf9"
 
 [[function]]
 artifact = "libbtdm_common"
-member = "4.o"
-symbol = "wr_btdm_coex_schm_status_bit_set"
-code = "ece4bf640ecd5992be03a2254b4fad07a317b954eba834d3777fac3b3588cf00"
+member = "7.o"
+symbol = "r_sym_bt_2o2xRqiFnTOgbLmvr3hZ"
+code = "affbc7b24676983f430d3c2288cc72f3fb8b7b4e89e246ea3e3dbd54caee1bef"
 
 [[function]]
 artifact = "libbtdm_common"
 member = "7.o"
 symbol = "r_sym_bt_BOhffsuJp3HZRA44ZYRn"
 code = "6ba5deee615577d802a5c6247f1c42ddb46ab8d60f61747a854fcf596ca14fbf"
+
+[[function]]
+artifact = "libbtdm_common"
+member = "7.o"
+symbol = "r_sym_bt_R9CEh2lOqbDmQQGs1gBe"
+code = "26cb5c8fda61898583dbc0262f67444ece6448821af9412a27846cdca3515548"
 
 [[function]]
 artifact = "libbtdm_common"
@@ -1299,6 +1923,24 @@ artifact = "libbtdm_common"
 member = "7.o"
 symbol = "r_sym_bt_aGdrujd2MUAzWYH75baR"
 code = "ff0f463360b21a56ccd3fd51a332feea452d091da568e36b32e691afed13f632"
+
+[[function]]
+artifact = "libbtdm_common"
+member = "7.o"
+symbol = "r_sym_bt_vJfrsAScC3Qj3QevwArc"
+code = "28d17a2b956f1cee4e81489214341e4959da3c876106630b705a8fbcba6e4c63"
+
+[[function]]
+artifact = "libbtdm_common"
+member = "8.o"
+symbol = "r_sym_bt_1KrVyC4xCx3TSzt0Ukgs"
+code = "b8141a266bd32f0a8fa0605428fdd821591c8e471ac5e43f4655859888b99486"
+
+[[function]]
+artifact = "libbtdm_common"
+member = "8.o"
+symbol = "r_sym_bt_2VbAPsx8lRNZdbVZTEOe"
+code = "62debafc25474a531029484d0b3c47dd65a2a37c1b4cac2e2d731429155a6e17"
 
 [[function]]
 artifact = "libbtdm_common"
@@ -1315,14 +1957,50 @@ code = "22ccb6c209afb464368407b384a63ea1e67730d722fc1c6b2647b82f04dd2327"
 [[function]]
 artifact = "libbtdm_common"
 member = "8.o"
+symbol = "r_sym_bt_9B6KnNyC18KphpwL4qDG"
+code = "8d3082b9c752165b4cdea8a88aa6270230b98ef99a7ad76130f0632a7627658b"
+
+[[function]]
+artifact = "libbtdm_common"
+member = "8.o"
+symbol = "r_sym_bt_Ak3CRkSbyZRhUlneqclG"
+code = "c46c241eb92f94978d185a13da3b8255af55b36c908a16d4ff37dff44abb967b"
+
+[[function]]
+artifact = "libbtdm_common"
+member = "8.o"
 symbol = "r_sym_bt_DOVkQWJHjeuid8jcS9Bq"
 code = "3ea3c802a7c1ff45443defd7b9e7f76adca64fb4f74bfb30065ca5622e57d7ef"
 
 [[function]]
 artifact = "libbtdm_common"
 member = "8.o"
+symbol = "r_sym_bt_MDZbajeLxsB0cvuBOREd"
+code = "9755ef0d837924894441801cd6f825eeef10690c30ccb223a2dd7bd2c34307d1"
+
+[[function]]
+artifact = "libbtdm_common"
+member = "8.o"
+symbol = "r_sym_bt_UOcOYUroJKPJVKNXoi0j"
+code = "2a991fb948c40fed9b9cc544cb54a6916750bc3c8c5cc93c531fb5b818147ddf"
+
+[[function]]
+artifact = "libbtdm_common"
+member = "8.o"
 symbol = "r_sym_bt_t4aeyhcVrKTNMSlq45XR"
 code = "fe9b77b276859fd5555da61bd7a17428b63721b26dc5eb32f270a72ab4984ddc"
+
+[[function]]
+artifact = "libbtdm_common"
+member = "9.o"
+symbol = "r_sym_bt_5Dfi2QIOt0scmslG0Tl3"
+code = "a242486381b834b6be8110c3dafa6f151b0cb7484e61f49cb677634d4f8af260"
+
+[[function]]
+artifact = "libbtdm_common"
+member = "9.o"
+symbol = "r_sym_bt_7xXk0h8UTGt2vo5FahqD"
+code = "35b519a1adf43513a148c6a4f018f3cd2573c12385a7251ee6b8a05269174874"
 
 [[function]]
 artifact = "libbtdm_common"
@@ -1351,6 +2029,12 @@ code = "d17518999b1dcd09594e3c69c9295f5ba8b8ff247b5226998eb1d7300411a31c"
 [[function]]
 artifact = "libbtdm_common"
 member = "9.o"
+symbol = "r_sym_bt_f0O4BjwUvyoDFI9I7XYU"
+code = "8f90c479ba70759651afee82af60541fbd41c07c6edaeaabe17a21765eede081"
+
+[[function]]
+artifact = "libbtdm_common"
+member = "9.o"
 symbol = "r_sym_bt_waDX0omCE7oLuPVSoPOK"
 code = "090a3909e35b4fa090e749f7cfbfcef663167d56ef1574812d95dd5c2c3edcd6"
 
@@ -1368,33 +2052,159 @@ code = "bd7f5e58dfb047d1f7255159e180e17eb72853654cce9e7a6e9eee46d2871670"
 
 [[function]]
 artifact = "libbttestmode"
+member = "ble_common_link.o"
+symbol = "ble_apb_test"
+code = "34317e2dc9d372e43cdbc8f03b331e1dcd2726c9ede77baa05e73fb45bdaeec3"
+
+[[function]]
+artifact = "libbttestmode"
+member = "ble_common_link.o"
+symbol = "ble_wait_rxend_int"
+code = "370b714e856708be434a67fc6bf8364e299219fcd7deae6fa5365eae582064aa"
+
+[[function]]
+artifact = "libbttestmode"
+member = "ble_common_link.o"
+symbol = "ble_wait_tl_end_int"
+code = "a8b4808e3b942599b1132727f725c4be5362e78176591eb169452ffeb0672cfa"
+
+[[function]]
+artifact = "libbttestmode"
+member = "ble_common_link.o"
+symbol = "capture_btlc_timer"
+code = "d512ed72702f611bda8a6e9ffaa8b7f136da07379493f91802e658490a5fa37a"
+
+[[function]]
+artifact = "libbttestmode"
+member = "ble_common_link.o"
+symbol = "link_apb_test"
+code = "62eff792cff7144ff6a60ba0e9db66ad22ae18b702c320cc2717d64d89dbd8c4"
+
+[[function]]
+artifact = "libbttestmode"
+member = "ble_common_link.o"
+symbol = "wait_link_end_int"
+code = "9923c271e0b2f1a7245ce7a9e8d8575381f1ec9d10cc02ca6f32ee2fafcc212d"
+
+[[function]]
+artifact = "libbttestmode"
+member = "ble_tx_rx_test.o"
+symbol = "ble_master_slave_rx_a_frame"
+code = "82a61765b72a1a9c8c0db04297673dd67e4dd63af2e69e95b54fa98685e9e22b"
+
+[[function]]
+artifact = "libbttestmode"
+member = "ble_tx_rx_test.o"
+symbol = "ble_radio_init"
+code = "bea1d4e0dbc5a2437c11f331aea908cae4443e1003510710b2eff8a0691bf317"
+
+[[function]]
+artifact = "libbttestmode"
+member = "ble_tx_rx_test.o"
+symbol = "ble_rx_check_status"
+code = "3012dd523b3ced8982de9bbf17eba6c179c2c08f732e4ff2ec6fcfd9e78abbe7"
+
+[[function]]
+artifact = "libbttestmode"
+member = "ble_tx_rx_test.o"
+symbol = "ble_select_phy_speed"
+code = "a3c6ed3ca04fe2ff9c1d78a1c901f313ed7eb4e8dacb674c10d4d4cb41495931"
+
+[[function]]
+artifact = "libbttestmode"
+member = "ble_tx_rx_test.o"
+symbol = "ble_tx_check_status"
+code = "d49474b31e1cef501266aa9a770fda35ae01ce256c4881ec11ef3326070abe75"
+
+[[function]]
+artifact = "libbttestmode"
+member = "ble_tx_rx_test.o"
+symbol = "ble_tx_continue"
+code = "a55215dc89b8d86b3056282b97b057d9b2c0843b3b8db540af37b2a1bca0f4f8"
+
+[[function]]
+artifact = "libbttestmode"
+member = "ble_tx_rx_test.o"
+symbol = "ble_whitening_enable"
+code = "95e03ac96b4e6d7e1d0402f850ab3034f3fc8c0f1320be471ff735caae386802"
+
+[[function]]
+artifact = "libbttestmode"
+member = "ble_tx_rx_test.o"
+symbol = "bt_lc_tx_on_delay"
+code = "a5446e893d7a2f7576aa9d6435150f9c11541c9ad7aee4bb72d28c81f8ee4e5b"
+
+[[function]]
+artifact = "libbttestmode"
+member = "bredr_basic_test.o"
+symbol = "bredr_rx"
+code = "ea35e0c36be65ffc5c7476c748699c430acbfb39d573b6c49a0593ac74bda9da"
+
+[[function]]
+artifact = "libbttestmode"
+member = "bredr_basic_test.o"
+symbol = "bredr_tx"
+code = "2cd7600a6f8da0a25af7db593d699b95d0863fafaa236818f824cc47699341ae"
+
+[[function]]
+artifact = "libbttestmode"
+member = "bredr_basic_test.o"
+symbol = "btlc_reg_init"
+code = "199f6a47b129f63e6fbf0e550e65526b332fbc0e576b4c50b644fed133af21c3"
+
+[[function]]
+artifact = "libbttestmode"
+member = "bredr_basic_test.o"
+symbol = "tx_pld_init"
+code = "d0c76f80e98cfb50c821a98e73206d3fa0f44cf064b335e989a734f9f79511a0"
+
+[[function]]
+artifact = "libbttestmode"
+member = "bt_rw_le_testmode_v9.o"
+symbol = "bt_pll_track_debug"
+code = "48c7b70ded42dffe7e54197ea92d263581003d78d93c447a49bcb613cd9b2324"
+
+[[function]]
+artifact = "libbttestmode"
+member = "bt_rw_le_testmode_v9.o"
+symbol = "bt_pll_track_start"
+code = "e7a6b2bf347594bae560339822c5dc64f82e2dceb998b2adf8a11422ff83ec44"
+
+[[function]]
+artifact = "libbttestmode"
+member = "bt_rw_le_testmode_v9.o"
+symbol = "bt_testmode_init"
+code = "5059b93d7589d27582995c3bf9c915fe6be3ec09e6e5c2556a26b047428866c2"
+
+[[function]]
+artifact = "libbttestmode"
+member = "bt_rw_le_testmode_v9.o"
+symbol = "rw_cca_fifo_print"
+code = "fb672dcb0ebb1e1da0697ce74c20d066870e01b41f24f72ec94c4758a37e0836"
+
+[[function]]
+artifact = "libbttestmode"
+member = "bt_rw_le_testmode_v9.o"
+symbol = "rw_evtv9_tx_fsm_print"
+code = "3156d49e420bcad02faac550224d04cc77f7734db55b2659a8805392db7c7987"
+
+[[function]]
+artifact = "libbttestmode"
 member = "zb_macinit_txrx.o"
 symbol = "ieee802154_mac_init"
 code = "511960e154e5d10790fb29ef2749103d642c43ab867354c9e7d96a42a0c5a935"
+
+[[function]]
+artifact = "libbttestmode"
+member = "zb_macinit_txrx.o"
+symbol = "zb_tx"
+code = "868a347eaec726d2320d4e917547a60642bf874592a77d2ca432814665ed4728"
 
 [[function]]
 artifact = "libcoexist"
 member = "coexist_api.o"
 symbol = "coex_pti_get"
 code = "3392de95fa3d24a1e4209cef121335c55bf491bd05e03e976a32067ced76dddb"
-
-[[function]]
-artifact = "libcoexist"
-member = "coexist_api.o"
-symbol = "esp_coex_ieee802154_coex_break_notify"
-code = "3392de95fa3d24a1e4209cef121335c55bf491bd05e03e976a32067ced76dddb"
-
-[[function]]
-artifact = "libcoexist"
-member = "coexist_api.o"
-symbol = "esp_coex_ieee802154_extcoex_rx_stage"
-code = "be7b9b2e5febaef3ef3f45b57489b02bd25fc0673a3c8be300be8a779b725bfc"
-
-[[function]]
-artifact = "libcoexist"
-member = "coexist_api.o"
-symbol = "esp_coex_ieee802154_extcoex_tx_stage"
-code = "be7b9b2e5febaef3ef3f45b57489b02bd25fc0673a3c8be300be8a779b725bfc"
 
 [[function]]
 artifact = "libcoexist"
@@ -1437,6 +2247,12 @@ artifact = "libcoexist"
 member = "coexist_core.o"
 symbol = "coex_core_timer_idx_get"
 code = "ecfc5b7c6d8e5c07280cfa7146072e2cc09c7bfb6dced21e3e5d56a9de813897"
+
+[[function]]
+artifact = "libcoexist"
+member = "coexist_core.o"
+symbol = "coex_pti_tab"
+code = "ac8980459bd09179c264df3d48708a7624c6a456d9b492c08067c61977ddcb51"
 
 [[function]]
 artifact = "libcoexist"
@@ -1489,32 +2305,8 @@ code = "e3db8a61a3e98a4380ea133911ea658f3508fd4fcab2d2f39eab8773ae0dc545"
 [[function]]
 artifact = "libcoexist"
 member = "coexist_hw.o"
-symbol = "hal_ieee802154_coex_break_notify"
-code = "be7b9b2e5febaef3ef3f45b57489b02bd25fc0673a3c8be300be8a779b725bfc"
-
-[[function]]
-artifact = "libcoexist"
-member = "coexist_hw.o"
-symbol = "hal_set_IEEE802154_ACK_pti"
-code = "2b9a2ca7d1c60ae65c10399d25c81f067d6f49cbece4cd748d20ef812fcd6b7f"
-
-[[function]]
-artifact = "libcoexist"
-member = "coexist_hw.o"
-symbol = "hal_set_IEEE802154_TXRX_pti"
-code = "6339da312b4b89894abea013e3999e432b3fa0ee9a5b322b651bacfe50e6e949"
-
-[[function]]
-artifact = "libcoexist"
-member = "coexist_hw.o"
 symbol = "hal_set_IEEE802154_pti_offset"
 code = "a9ddfa2fb0e2bd337d12a1495662cf0e871c26d4a5073f85a84563fb8f4ac655"
-
-[[function]]
-artifact = "libcoexist"
-member = "coexist_scheme.o"
-symbol = "coex_wifi_channel_set"
-code = "cabc0a1e044a5ce3d49ef11bf03b2b125d317ed9aa01b1c2b47d2195bc6a6716"
 
 [[function]]
 artifact = "libcoexist"
@@ -1591,6 +2383,12 @@ code = "6d1d3e74811f513c451f0439eac7b84f8c0cfd27e19d677087feaa6a289ded6d"
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211.o"
+symbol = "g_ic"
+code = "174b72ebdcfcab32770a289117dbebfbf055786c9e69f70c3c9c5fcd9fc0270a"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211.o"
 symbol = "ieee80211_is_robust_mgmt_frm"
 code = "5af8d19bf265dc215a47aba26e7f06300bf803a75bb07077fe28432b9bda3ee9"
 
@@ -1599,6 +2397,18 @@ artifact = "libnet80211"
 member = "ieee80211.o"
 symbol = "ieee80211_recv_sa_query_resp"
 code = "87434affc8653669f9e6430c74bfd45ed5dffe84edd9eaee9503c35ae5b9a11d"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211.o"
+symbol = "wifi_mode_set"
+code = "1ace4d23276f432c943ec4b61e1f1399c7bf797437c981275dc1f93a7c450608"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_action_vendor.o"
+symbol = "ieee80211_construct_action_vendor_spec"
+code = "892418579e01321a162b5b0a4cfc47ae305b389542cf571724e19ebfa84d17c2"
 
 [[function]]
 artifact = "libnet80211"
@@ -1615,6 +2425,18 @@ code = "d9124e337505e621ea7f22587d2a7d7f093b6534d7fb7c0f453f0986987c5291"
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_api.o"
+symbol = "esp_wifi_get_mode"
+code = "7f06f4d35f42e11fdcbaf7dc11434d1db8292c6b6911aeea76f7a7a937331148"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_api.o"
+symbol = "esp_wifi_init_internal"
+code = "215ff55702769c162176ee7a4c09e1b9105d436ed85643f683b7bc2842a42591"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_api.o"
 symbol = "esp_wifi_internal_get_partial_ru_max_tx_pwr"
 code = "6f07a9c3b824dd1da944e642003516b8413362caa317bf78563f5d9364320354"
 
@@ -1627,8 +2449,8 @@ code = "b0c66878d4340ffe71c93c455923f35a91b0ac52ba3e2798a0f4e6e98ba675df"
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_api.o"
-symbol = "esp_wifi_set_inactive_time"
-code = "7c050f1cea86a37301fc1ec15c17ab0e2d39602e251181b0b4309b5ebaa6a53a"
+symbol = "esp_wifi_set_promiscuous_ctrl_filter"
+code = "9c6ca8d35307688812599305357e63dfe89442e526d8621def7bc34c1401ce4a"
 
 [[function]]
 artifact = "libnet80211"
@@ -1639,8 +2461,20 @@ code = "5eeec31b06ef92db53dd9e2251302f4da1b63f41091973fcca3dc62bf564aa51"
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_crypto.o"
+symbol = "ieee80211_crypto_bip_encrypt"
+code = "b93f380ade7fa19e35de63ff77bdf1f8c4c1a00e392f6ee69032f579ce93fbc4"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_crypto.o"
 symbol = "ieee80211_crypto_encap"
 code = "7de583bfcf3f96f7ae53972aef94d6338368b2c956f748db18829ed2e834a0ab"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_crypto.o"
+symbol = "wpa_crypto_funcs"
+code = "60681308f7882075c6f48fb1bb3ef0ff0b7a2260cd8452ccaab1dc5b8eec0975"
 
 [[function]]
 artifact = "libnet80211"
@@ -1653,6 +2487,36 @@ artifact = "libnet80211"
 member = "ieee80211_crypto_ccmp.o"
 symbol = "ieee80211_ccmp_decrypt"
 code = "b1ff3f0521cf9d1eaed31429f790427e526d311684d1de83e0626b6c924f1c50"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_crypto_ccmp.o"
+symbol = "ieee80211_decrypt_espnow_pkt"
+code = "143f5fbe2a281b5c11bae5f089f8b8e86be1adc794738c44b3ff2dbbabdd046a"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_crypto_gcmp.o"
+symbol = "gcmp_encap"
+code = "697fc19b5fc7c6c1fbbedb461e8f45473e6985b4f0d751c32f655759ce911214"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_crypto_sms4.o"
+symbol = "sms4"
+code = "7290523a88e6a1717a451b5029079d1c3f43d05f4957c8dec34de25180e190ce"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_crypto_tkip.o"
+symbol = "tkip_encap"
+code = "450d08619be9c57dc836cd9f2aeda0177aa775cb9c157d7e144f64b7df3d0d0f"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_crypto_wep.o"
+symbol = "wep_encap"
+code = "d26500e7c6a8bce13e05bb1d1f11e1678786816859afa8a61115482ba9ad20ce"
 
 [[function]]
 artifact = "libnet80211"
@@ -1705,20 +2569,62 @@ code = "65546c346d5f5b2bb29e7189ce50ffa4fd6a226bac2650c8912c233903caaf31"
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_he.o"
-symbol = "sta_recv_ctl"
-code = "5dea52e0e3aa74d95f5d21f1d02ff36586e8c317571bfa6da6e938bb8b836439"
+symbol = "wifi_htc_omc_txcb"
+code = "af7f9d9a308d38672d490428cb6bbe50dcd62ffa17c57efce7f375a8d975063d"
 
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_he.o"
-symbol = "wifi_htc_omc_txcb"
-code = "af7f9d9a308d38672d490428cb6bbe50dcd62ffa17c57efce7f375a8d975063d"
+symbol = "wifi_process_bsscolor_collision"
+code = "74beb7128580675382ec5ea383c5f3ccee815d5f7953683f74dfa4abb4687fe2"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_hostap.o"
+symbol = "ap_sa_query_timeout_process"
+code = "7e83f80af90f82bb13e7df31bd1eadb438d64de518c259a5a873b9f1d67e772a"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_hostap.o"
+symbol = "ap_try_sa_query_process"
+code = "412973d1746523bc9d665d0dff84276e33b3683b8caa8c0968ae6a470cfe77f7"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_hostap.o"
+symbol = "hostap_auth_open"
+code = "cfdf93d43febf0a06c28f7213cb8dd210a99fa275acf7d9bcd4cd05ac1967669"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_hostap.o"
+symbol = "hostap_handle_timer_process"
+code = "bee7698501e9d19e961614b80e9c06e8e7aa480c2761a8a17999475458b1061b"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_hostap.o"
+symbol = "hostap_input"
+code = "6a58695733f3946052dcb3b6f4a85db8d69f4d733783485350c5736835b9b80b"
 
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_hostap.o"
 symbol = "hostap_recv_ctl"
 code = "08abfd6d5d9605c04d12f9b5479b1d441b711a6ae6be594f882a1051aa329aee"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_hostap.o"
+symbol = "hostap_recv_mgmt"
+code = "8bc787ab9b9dc2c097f79d683f372e2fe9f78cf65d14e7f89d564c4deb650406"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_hostap.o"
+symbol = "ieee80211_hostap_attach"
+code = "bd0a1dd65ee2fdb70cc803e9435f58de72dfe77c1be147fb511299bb68b9ae4a"
 
 [[function]]
 artifact = "libnet80211"
@@ -1734,9 +2640,33 @@ code = "08e58e288dfa641472c71e23e1f04e41fba7e52f58cfb55396d9c70dc7362043"
 
 [[function]]
 artifact = "libnet80211"
+member = "ieee80211_hostap.o"
+symbol = "wifi_softap_start"
+code = "b9487362de54be93c8b9bf5af493e21594ffbcb0d2f39edd97b9f9174396f173"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_hostap.o"
+symbol = "wifi_softap_stop"
+code = "588b0fa6d67f6d2ac5d136828d23d73843ba97225548409e98b532bcb4e62338"
+
+[[function]]
+artifact = "libnet80211"
 member = "ieee80211_ht.o"
 symbol = "ampdu_dispatch_upto"
 code = "b2c67a70a8a80c32281be7d93f3db690921a9777b7bd25fd25c642a31329cdbd"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_ht.o"
+symbol = "ampdu_process_multicast_address_qos_frame"
+code = "e78f05b10cd430191c8190f4e4d3ca30ff92972d87b30cab80d6b90c639b28c3"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_ht.o"
+symbol = "g_phy_cap_rx_stbc"
+code = "ba28b82db2f09773566fbcce96e869a4cb807517f1602734768d7dde792b4580"
 
 [[function]]
 artifact = "libnet80211"
@@ -1771,26 +2701,26 @@ code = "003dbc8c07e988a40a1fa8b8ae9799183d2e3eef135394c954ab771216ec0bc8"
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_ht.o"
+symbol = "ieee80211_ht_attach"
+code = "ef31115c0b6bbf5043e27f9af63e5a2652cab85769c522f96fb83562d9056ab1"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_ht.o"
 symbol = "ieee80211_process_bar_info"
 code = "8369399970397cd8f1467d63de3a4eaf86a6ab18df8b23727fc44065dfe2b9e5"
-
-[[function]]
-artifact = "libnet80211"
-member = "ieee80211_ht.o"
-symbol = "ieee80211_recv_bar"
-code = "fcef7440be640cbdb44c1acb7dabd151ce519b9a1d9dc86641362e489ec97a48"
-
-[[function]]
-artifact = "libnet80211"
-member = "ieee80211_ht.o"
-symbol = "ieee80211_update_channel"
-code = "87f4afb8a771959fbb19c00ad85367aa106a209995a9f4e144838e2d2ef03b19"
 
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_input.o"
 symbol = "ieee80211_parse_rsn"
 code = "17e65359f373432d452f37db4ca9bb61c91192516aef214d3576d89925df6124"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_ioctl.o"
+symbol = "g_wifi_menuconfig"
+code = "0e2e194e40360acbf7220e6647b163a1804f816372b1446e678bda05e082b148"
 
 [[function]]
 artifact = "libnet80211"
@@ -1813,14 +2743,110 @@ code = "97672a8a953a6491f31d23c90d5bb1a07712cc5eb64593b05cd8f0df63f8b7ee"
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_ioctl.o"
+symbol = "wifi_hw_start"
+code = "ae88cc4184199eacf14117390fdc5806f7206baf6342693618cb358170bab724"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_ioctl.o"
+symbol = "wifi_hw_stop"
+code = "09dca3190b3a31e125ed8ec11ecffcc016618dd5a88c8806e477f017893881ec"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_ioctl.o"
+symbol = "wifi_menuconfig_init"
+code = "ae9c70a32010dcb5b0cea96d5480c36e8060d8b3ab4d304d2451a7ebcaa54cb9"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_ioctl.o"
+symbol = "wifi_reset_mac"
+code = "4d4f5442fa12af75ef2e5812397498dc48790a1b212b83e057d734b17062b05a"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_ioctl.o"
+symbol = "wifi_set_max_tpw"
+code = "7eb973456d854bdc8dc36d2709972964db9806292186c59d46a0b8fd46586a43"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_ioctl.o"
 symbol = "wifi_set_partial_ru_max_txpwr_process"
 code = "39260153501e905439ca9bf6d6c7f81cd0f16eabdde67ffab99a60939d18ed68"
 
 [[function]]
 artifact = "libnet80211"
+member = "ieee80211_ioctl.o"
+symbol = "wifi_set_promis_ctrl_filter_process"
+code = "f8820874089ad49f8d20a33d9c4ee36c27ca24150a93c70ecaa5d8e0cbfe4235"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_ioctl.o"
+symbol = "wifi_set_promis_process"
+code = "2a31c3014cc914f76593ee7025a19e910ca8a5cc83e19614f333de180d9fef8a"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_ioctl.o"
+symbol = "wifi_start_process"
+code = "9e993a990b5f05c093ecda7dc9b95203f3fac62c7cbfe6efae83d0b808a85cd4"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_ioctl.o"
+symbol = "wpa_crypto_funcs_init"
+code = "e05af6b091a35fee349c048481758dad90263aedb275d74c56e88d001fba3914"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_mbssid.o"
+symbol = "sta_update_mbssid"
+code = "8ac6590238b216155bbd09af31e787585d35cc8eeff3237c08e3257ab7237a4e"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_mesh_quick.o"
+symbol = "g_mesh_is_started"
+code = "f64163ab0086627d81b4d9cbc5f423c32c385a1a11943ef621ecdf36021d0562"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_nan_common.o"
+symbol = "nan_disc_enable_rx"
+code = "dde5c083ce0ff51ddf02049e6b68d31e03d0ab96db611c5371c6d7dbcafb32d9"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_nan_common.o"
+symbol = "nan_get_clust_id"
+code = "72bd91bc7c336462b616c505075311aeadabd90f15e6567937fc981254de5a3e"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_nan_common.o"
+symbol = "nan_input"
+code = "d121232b578623caa7840e42f892834a244ffddb756fe526ec7842a527ce1ada"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_nan_common.o"
+symbol = "nan_start"
+code = "279e0758f66db75085cb2937cd9119638cd8b7aaeac8af7d6fa28636cd94dfc8"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_nan_common.o"
+symbol = "nan_update_tsf"
+code = "24d24db8fc834c55029438e5a5c4037d63f6e4471cdd1986b505d13b3d172831"
+
+[[function]]
+artifact = "libnet80211"
 member = "ieee80211_nvs.o"
-symbol = "wifi_nvs_get_sta_listen_interval"
-code = "1a95557e3e1be42b56860d59651e46b8f761479fabc7b5e2eaee85f94ba6c875"
+symbol = "g_wifi_nvs"
+code = "f9c573be3ae10e2df960e8a043e203be032aa602ef9331b8a31199f30f51fc3e"
 
 [[function]]
 artifact = "libnet80211"
@@ -1837,20 +2863,14 @@ code = "d6e8fcb55e23537b82acdab95baaf3bb6de91f1cb49cc0999477b122c822fc4e"
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_output.o"
-symbol = "ieee80211_alloc_tx_buf"
-code = "ee053cdf63bdd7fba8ad8596fc9033ea5b3d4d81b5b2ac36ecac3fc02699970c"
-
-[[function]]
-artifact = "libnet80211"
-member = "ieee80211_output.o"
 symbol = "ieee80211_assoc_req_construct"
 code = "a69000ec23d939e52ae62fab6d59b8d2146ee2a6daa478b2634a11c55d699dda"
 
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_output.o"
-symbol = "ieee80211_encap_amsdu"
-code = "63e3b39062cc2dc0ba6d1a499364f6bb7ea530dc5301a944c63fc40636780dde"
+symbol = "ieee80211_assoc_resp_construct"
+code = "66d6bc07f7834b7012a63d80ba88f3cc6d434fe2f4dc4ea11ed4d29b4200ba83"
 
 [[function]]
 artifact = "libnet80211"
@@ -1861,8 +2881,38 @@ code = "d94b327c795da2b81e7ca542efc8ca6f20f1b776f16820dbe944224e428ef7f5"
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_output.o"
-symbol = "ieee80211_recycle_cache_eb"
-code = "e4c6e50229a6ce3261f3b8ce298c92b0c2130abea7bc8c7eea831c269143341d"
+symbol = "ieee80211_mgmt_output"
+code = "c7c6056e1a0daef3243ecd540251432f6651858ba29f4f132ba47a96ba789b34"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_output.o"
+symbol = "ieee80211_output_process"
+code = "7a5fd9cf178052285424abf10b50fd99fab7fbfd2d50af1adb365f1f7de581a2"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_output.o"
+symbol = "ieee80211_send_mgmt"
+code = "f3eca92c93a3f454724dce591995005e307fb21114026b438fac511aa4f694c3"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_output.o"
+symbol = "ieee80211_send_probereq"
+code = "eede7e4b6fda3aae1f51171ab540d9b6296070aa728957fffceb259e6c263c38"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_output.o"
+symbol = "ieee80211_send_proberesp"
+code = "894584dd4cf63cf49a0a368d6b7c67ff0efe413e9ba8e48272c905ad004b3d0d"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_output.o"
+symbol = "ieee80211_send_setup"
+code = "c80f7f6cf27e62bf0e8266f881d989a70e2c839d62a2a7ae0193a52bd21585d7"
 
 [[function]]
 artifact = "libnet80211"
@@ -1879,14 +2929,8 @@ code = "0234f8d68873c148099922a91fe79504a83a4439dfdda558b9ad02a8ecd72696"
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_scan.o"
-symbol = "scan_next_channel"
-code = "a069d8fcd02d317f8cb01d09fe739c3b9703bf42ecde6a47e790bb264094d9ed"
-
-[[function]]
-artifact = "libnet80211"
-member = "ieee80211_scan.o"
-symbol = "scan_op_end"
-code = "2db0e8c44e34f06bf14dbdb4b3dc5458f539530d7cf7c03f79ae4437ba4f83ce"
+symbol = "scan_start_handler"
+code = "7f7e1f1efbf1887a33b05362e077e8c0b2ad37c221fdf96cda7c36b240641f54"
 
 [[function]]
 artifact = "libnet80211"
@@ -1962,6 +3006,42 @@ code = "54aa547f67604149b60b319d298604194d0f7f89cf5d5b58a7b7972169a15f89"
 
 [[function]]
 artifact = "libnet80211"
+member = "ieee80211_sta.o"
+symbol = "wifi_station_start"
+code = "827c7f9fd44062a957384f23074b849d58ac19f6a6d2089fe9fe9902b6eb3621"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_sta.o"
+symbol = "wifi_station_stop"
+code = "b90b0f64d55ec533fd26d2d036dd2d0bfb5578a4082dee40a81d96a10bfd9af9"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_supplicant.o"
+symbol = "esp_wifi_set_key_internal"
+code = "11a6682efdecd794e33d30ec4e904b993942aa09c6c75f69152cce7ade20cb59"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_supplicant.o"
+symbol = "esp_wifi_set_nan_key_internal"
+code = "f5db88a645b3e5e85e55164aa9a93c9d7e26a42d13bf303be8c2b6b115f24196"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_supplicant.o"
+symbol = "esp_wifi_set_sta_key_internal"
+code = "55e4b5bea2e948efc6bc709058ae330fadab01f3fe45aa57c84d27f4abd91009"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_supplicant.o"
+symbol = "esp_wifi_sta_pmf_enabled"
+code = "fec60697600339bb261ebc385522240a431a27e6dadb94c05a39ac43631c3ea4"
+
+[[function]]
+artifact = "libnet80211"
 member = "ieee80211_supplicant.o"
 symbol = "ieee80211_get_spp"
 code = "003d39a2e4b854dbd472454dbe010092f903cf36748a3911d055542d5f85fd18"
@@ -1969,8 +3049,20 @@ code = "003d39a2e4b854dbd472454dbe010092f903cf36748a3911d055542d5f85fd18"
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_supplicant.o"
+symbol = "ppInstallKey"
+code = "3955ae97c9ae74e241ab9f3837ceab72c186a3882ca6997cd929b3250e55d50e"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_supplicant.o"
 symbol = "wifi_set_rx_policy"
 code = "ff1bc042a8c4d6ff195f66ea1dd25bdff32663584fad342ef2ecd9eebe687fee"
+
+[[function]]
+artifact = "libnet80211"
+member = "wl_chm.o"
+symbol = "chm_set_current_channel"
+code = "16ce01c6e53a85905286a9909604fbdb8ddb3ae78714dda697f96ac95d745e5e"
 
 [[function]]
 artifact = "libnet80211"
@@ -1981,8 +3073,8 @@ code = "b17cfa401ed09fb627bed007cd1821785b892591df16d54af22857ac38a42fc5"
 [[function]]
 artifact = "libnet80211"
 member = "wl_cnx.o"
-symbol = "cnx_beacon_timeout_process"
-code = "388086afdea225cee37949322eed0fafa1acc69839fd61bb85361175f9e72159"
+symbol = "cnx_connect_op"
+code = "6cffb3d2c827a43ed859e488386022c1da725834372bdd0ebf7f889ced13d764"
 
 [[function]]
 artifact = "libnet80211"
@@ -1997,28 +3089,28 @@ symbol = "ic_set_sta"
 code = "d15f3e1c630ae2f30b90f7393bebcdb2485512803fc4ace145a1a09a8162c115"
 
 [[function]]
-artifact = "libnet80211"
-member = "wl_cnx.o"
-symbol = "mgd_probe_send_timeout_process"
-code = "92f7a98e1ee9052ba803e9626429fd09d6a02f42a402a623a07b7b8b2dee9a4a"
+artifact = "libphy"
+member = "phy_api.o"
+symbol = "bb_wdt_get_status"
+code = "3392de95fa3d24a1e4209cef121335c55bf491bd05e03e976a32067ced76dddb"
 
 [[function]]
-artifact = "libnet80211"
-member = "wl_cnx.o"
-symbol = "send_ap_probe"
-code = "0f34c89d04d60f42378d749e92218c0a4c6ef437e1902cd28b24b4134e295cb9"
-
-[[function]]
-artifact = "libnet80211"
-member = "wl_cnx.o"
-symbol = "sta_reset_beacon_timeout"
-code = "c10aa5e94d6858ddb0cfd83d248d60793e14c944e39be3306bce4b763a053458"
+artifact = "libphy"
+member = "phy_api.o"
+symbol = "bb_wdt_timeout_clear"
+code = "3392de95fa3d24a1e4209cef121335c55bf491bd05e03e976a32067ced76dddb"
 
 [[function]]
 artifact = "libphy"
 member = "phy_api.o"
 symbol = "phy_change_channel"
 code = "44be690963c760ba331522fdb1b38011da855989949d27f9be02869dd70e10b6"
+
+[[function]]
+artifact = "libphy"
+member = "phy_basic.o"
+symbol = "phy_chan14_mic_cfg_new"
+code = "8bd7ab16ceebb70314c3dad00f97e0b16508b7aa2ad67dfcf6e76c34ef53f0d2"
 
 [[function]]
 artifact = "libphy"
@@ -2040,15 +3132,81 @@ code = "c1f074d32a32ff9d88ff9d4b164b9d8db64636db0985d550949db92152120b35"
 
 [[function]]
 artifact = "libphy"
+member = "phy_feature.o"
+symbol = "phy_11p_set"
+code = "c3c729f10cd75fef3cfaa06dd5a9b811be146289f792a1230b16f6b24d6d4d80"
+
+[[function]]
+artifact = "libphy"
+member = "phy_feature.o"
+symbol = "phy_get_adc_rand"
+code = "597a2ef72fb5f80591c78441c9381aa412a8461e147840b647fad28c9fce778f"
+
+[[function]]
+artifact = "libphy"
+member = "phy_feature.o"
+symbol = "phy_set_most_tpw"
+code = "d229452f192c25785a311b47a327533d44de92a1fb8da5ccadb1faa0947458fc"
+
+[[function]]
+artifact = "libphy"
+member = "phy_feature.o"
+symbol = "phy_set_rate"
+code = "7b581ae5f98fbeae7b762b4fddd8c25e3d2737f0e531cfcef0f21e85b1920384"
+
+[[function]]
+artifact = "libphy"
 member = "phy_hw_freq.o"
-symbol = "phy_freq_i2c_data_write"
-code = "e1f43517e21e57a29d69b0a7bc9bdfeef6eebfac1edbfae57e84a6e0c7299ce1"
+symbol = "phy_bt_txpwr_freq"
+code = "b4b35c4370f15e64271b698f2480d7d1ff0767786999453cd92748b0a215efca"
+
+[[function]]
+artifact = "libphy"
+member = "phy_hw_freq.o"
+symbol = "phy_dis_hw_set_freq_new"
+code = "1997e82105abcf1c964b5ce42371db609b181c1102d46959da3b492e03810371"
+
+[[function]]
+artifact = "libphy"
+member = "phy_hw_freq.o"
+symbol = "phy_en_hw_set_freq_new"
+code = "332239debf4382bd8fd77b0102981dc7a302353aed65cbba8ad596cfbc8d3893"
+
+[[function]]
+artifact = "libphy"
+member = "phy_hw_freq.o"
+symbol = "phy_get_rf_freq_init"
+code = "0b306f8c3ef6c2fe3a4ed47fbcb105bbe396c302e4f84e93f536d240f0ad1d01"
+
+[[function]]
+artifact = "libphy"
+member = "phy_hw_freq.o"
+symbol = "phy_set_chan_freq_hw_init"
+code = "f3fd6afe116912636efba2c457a98687e3542247b46e9caa9b833bb7f1b3575f"
 
 [[function]]
 artifact = "libphy"
 member = "phy_i2c.o"
 symbol = "phy_get_i2c_hostid_new"
 code = "a8f886556cb6cbce00cca44c1318363bceb023def1f13bb9bf64f09268e74878"
+
+[[function]]
+artifact = "libphy"
+member = "phy_i2c.o"
+symbol = "phy_get_i2c_read_mask_new"
+code = "5449365c53276bb2a3a219851d9ac6206848612f9254bbe91f076fafa028d284"
+
+[[function]]
+artifact = "libphy"
+member = "phy_i2c.o"
+symbol = "phy_i2c_enter_critical"
+code = "be7b9b2e5febaef3ef3f45b57489b02bd25fc0673a3c8be300be8a779b725bfc"
+
+[[function]]
+artifact = "libphy"
+member = "phy_i2c.o"
+symbol = "phy_i2c_init1"
+code = "387e45053c5eb155f98002849b16fea14319f106101feee6cb59be1ad520159b"
 
 [[function]]
 artifact = "libphy"
@@ -2061,6 +3219,12 @@ artifact = "libphy"
 member = "phy_i2c.o"
 symbol = "phy_i2c_master_cmd_mem_init"
 code = "feed5fb32785f3bed9164acf042e0f9ddcc05d2258dbaf705159e0a5e4dd87c0"
+
+[[function]]
+artifact = "libphy"
+member = "phy_init.o"
+symbol = "g_phyFuns"
+code = "6ace8f5028612966fb97dae261719dba1bc01095d3e64cdbf7beccf66e7c2ea7"
 
 [[function]]
 artifact = "libphy"
@@ -2091,6 +3255,12 @@ artifact = "libphy"
 member = "phy_init.o"
 symbol = "phy_get_xtal_freq"
 code = "f433fde2d3dd3b61dd34f58f3c1ccb139d5020f64ad728b43c7e2e7371b5ca7f"
+
+[[function]]
+artifact = "libphy"
+member = "phy_init.o"
+symbol = "phy_param"
+code = "935ed45617e0c5fa0ca8322d2ae933dcf667d539db5d3a5dabeff5d8bd2479fc"
 
 [[function]]
 artifact = "libphy"
@@ -2167,6 +3337,24 @@ code = "7cc6bb871b94fd53474fcd9e5445620bc5a198a943e1c6a6fe91c00c1df10ad6"
 [[function]]
 artifact = "libphy"
 member = "phy_reg.o"
+symbol = "phy_force_txon"
+code = "625ea1f7663069aaea327174566adf7bf2ae8bb6f05baf729f8cdf1e60f55eeb"
+
+[[function]]
+artifact = "libphy"
+member = "phy_reg.o"
+symbol = "phy_force_txon_mode"
+code = "58b084e8ff5cb2e5d02b4046e9f7fb6a67518f443277c2f3534ac55a7ada2d28"
+
+[[function]]
+artifact = "libphy"
+member = "phy_reg.o"
+symbol = "phy_force_txrx_off_new"
+code = "f4d93371fc21df5c948c469642393f510008f8e0619aaa41518add21a9ea8f9e"
+
+[[function]]
+artifact = "libphy"
+member = "phy_reg.o"
 symbol = "phy_iccfr_en"
 code = "6c6ddf5aaf94a852bcac616239fee61c634a5669e42acddca85b5c7859333ade"
 
@@ -2209,8 +3397,38 @@ code = "03066d6e320d5d2bb571f7c4c235cfbf9b1f57e7043b4d75324e9d6cad53b943"
 [[function]]
 artifact = "libphy"
 member = "phy_rfpll.o"
+symbol = "phy_chip_set_chan_offset"
+code = "9f121d5bde3730265cd0e434ba3f5d016bbdbcf87f12e2261c4768ce3d73171e"
+
+[[function]]
+artifact = "libphy"
+member = "phy_rfpll.o"
+symbol = "phy_rfpll_cap_correct_track"
+code = "005e1944b5f7dde36a5853727f8321a20a6d06e4b91b95e65217682eb9c6192d"
+
+[[function]]
+artifact = "libphy"
+member = "phy_rfpll.o"
 symbol = "phy_rfpll_cap_init_cal_new"
 code = "2e6b5d3fcd2a47d7b432ff0bc06c18919843cbef838d8a922000bc0dba01afae"
+
+[[function]]
+artifact = "libphy"
+member = "phy_rfpll.o"
+symbol = "phy_rfpll_cap_init_cal_track"
+code = "4a05b6530a1bdf9cfaad4b5650e85b87bb273776fa6e511524f37df8741049c1"
+
+[[function]]
+artifact = "libphy"
+member = "phy_rfpll.o"
+symbol = "phy_set_chanfreq"
+code = "19624fd38acd2a9a36aaaa838c3eaa6c5d2e378ad2e3bc3085230cb99bcd6ee9"
+
+[[function]]
+artifact = "libphy"
+member = "phy_rfpll.o"
+symbol = "phy_set_channel_rfpll_freq_new"
+code = "642e3dd6c8d3dbe00bb1e5269c0dd237ba67d8c851d56df538e3df12be35182f"
 
 [[function]]
 artifact = "libphy"
@@ -2220,9 +3438,51 @@ code = "f01e57354d4409535b6d25c1ff47289d175ef935706882fa5abac96285862dac"
 
 [[function]]
 artifact = "libphy"
+member = "phy_rfpll.o"
+symbol = "phy_set_rfpll_freq_new"
+code = "182c4caa61d7607fca1373ad840ca78f414c4604644943a6b265b1882e377c3f"
+
+[[function]]
+artifact = "libphy"
+member = "phy_rx_cal.o"
+symbol = "phy_bt_rx_mx_dgain"
+code = "072ce0e537fba0efab86a1cc0689e00351e62046ba88dff20fd04c5a7b68c2e4"
+
+[[function]]
+artifact = "libphy"
 member = "phy_rx_cal.o"
 symbol = "phy_check_rx_sat"
 code = "c08a8492e58fb4dee8d2598c281648fa6fd155ce4d9ef8892d3a796c82e43a8d"
+
+[[function]]
+artifact = "libphy"
+member = "phy_rx_cal.o"
+symbol = "phy_pbus_rx_dco_cal_1step_new"
+code = "58dfdd59d88a3bae6f9787814dca0e66130fd7bc485ac18c6023b14d17f5647a"
+
+[[function]]
+artifact = "libphy"
+member = "phy_rx_cal.o"
+symbol = "phy_rxdc_fine_cal"
+code = "dac163cd847c9271f5f679fe93765a291b44b4c6495752656c585987a5d22ac8"
+
+[[function]]
+artifact = "libphy"
+member = "phy_rx_cal.o"
+symbol = "phy_set_lb_txiq_new"
+code = "8f682c90ee8f2270ed34bc699e357bce9e648449e6e60a30ee83c9f2a5a2feff"
+
+[[function]]
+artifact = "libphy"
+member = "phy_rx_cal.o"
+symbol = "phy_set_rx_gain_cal_dc_new"
+code = "bc68513203a88c80996d09efdb4837528c2590d402ee4385ee6125939399e84b"
+
+[[function]]
+artifact = "libphy"
+member = "phy_rx_cal.o"
+symbol = "phy_set_rx_gain_cal_iq_new"
+code = "cee5079c996a5c98ce1eebd48b6bb0fa54b186ee3cf0bf68655e75e92ebc5844"
 
 [[function]]
 artifact = "libphy"
@@ -2239,6 +3499,12 @@ code = "cc1150a67486e4dda929100d48fce6122174a4ae758d09c4f35e1487cf79d75d"
 [[function]]
 artifact = "libphy"
 member = "phy_rx_gain.o"
+symbol = "phy_rx_table_init"
+code = "4949986ff491f951a7b5f83e6f7c453e9ea82ff9acaf3b1dba305bd1728c00b6"
+
+[[function]]
+artifact = "libphy"
+member = "phy_rx_gain.o"
 symbol = "phy_rxiq_cal_init"
 code = "ca32107c01e0627d647b3439152603a0ab198021631ccf5eea582c7f8209cc5e"
 
@@ -2247,6 +3513,18 @@ artifact = "libphy"
 member = "phy_rx_gain.o"
 symbol = "phy_set_rx_gain_table"
 code = "3071cc75af53b35afc8c083870e67ecb4baa134ffcdeae27358990b18e19fcb6"
+
+[[function]]
+artifact = "libphy"
+member = "phy_rx_gain.o"
+symbol = "phy_wr_rx_gain_mem_new"
+code = "b8853560abed98c289a9c7361be63ff5a3086cee6765355484c22728927fbae0"
+
+[[function]]
+artifact = "libphy"
+member = "phy_track.o"
+symbol = "phy_acquire_grant_protect"
+code = "82000d0ef706de3f2cf011239d156fc30a0c41e0fc07e1d7e755f2e8f143def9"
 
 [[function]]
 artifact = "libphy"
@@ -2263,20 +3541,56 @@ code = "cd0cb6a1403d504235284fcf59a9341ebba7e58f2d5fc6094295f5117c59ba17"
 [[function]]
 artifact = "libphy"
 member = "phy_track.o"
+symbol = "phy_release_grant_protect"
+code = "82000d0ef706de3f2cf011239d156fc30a0c41e0fc07e1d7e755f2e8f143def9"
+
+[[function]]
+artifact = "libphy"
+member = "phy_track.o"
 symbol = "phy_rfpll_cap_track_new"
 code = "6cdb6b4be0aa03819e6deec1f622866c0ac088fce908d59c6a373077ae1ad57e"
 
 [[function]]
 artifact = "libphy"
+member = "phy_track.o"
+symbol = "phy_tx_i2c_track"
+code = "dd2965e4cf67c0844db8cff54e9620eaa64b10ba63acfc209c24d3ba6f1d7a6b"
+
+[[function]]
+artifact = "libphy"
+member = "phy_track.o"
+symbol = "phy_txpwr_cal_track_new"
+code = "dfff2f565c78af6778d8ac7d378d5fdf2702fbab32cca14c66354f79925440d0"
+
+[[function]]
+artifact = "libphy"
 member = "phy_tsens.o"
-symbol = "phy_get_tsens_value"
-code = "3392de95fa3d24a1e4209cef121335c55bf491bd05e03e976a32067ced76dddb"
+symbol = "phy_set_tsens_power"
+code = "509272eff4231b43172228fd3328c7089284cb2041f97bc6fa0cfcc50286f31c"
+
+[[function]]
+artifact = "libphy"
+member = "phy_tsens.o"
+symbol = "phy_set_tsens_range"
+code = "3b244fae48d75ecb3e22c7c894eb42f65577710cd401d16014bee0047ef47388"
 
 [[function]]
 artifact = "libphy"
 member = "phy_tsens.o"
 symbol = "phy_tsens_read_init"
 code = "0e1315963235546afa7de2ff4fe08f4d09f66b487f702b41708820a06b4eb916"
+
+[[function]]
+artifact = "libphy"
+member = "phy_tx_cal.o"
+symbol = "phy_bt_tx_pwctrl_init"
+code = "9b8c1792143acd0f89b81f8a1a3629df2e1ee90fa53da486b136014ff83bab9d"
+
+[[function]]
+artifact = "libphy"
+member = "phy_tx_cal.o"
+symbol = "phy_bt_txdc_cal_new"
+code = "df5354df190f28b4b260bb4067836df8da71d84ef5d8113706da403a8e5753dd"
 
 [[function]]
 artifact = "libphy"
@@ -2293,14 +3607,50 @@ code = "60874028704c8cadaaf293923adda597d3087d93a1a9aafa75469564169a90ad"
 [[function]]
 artifact = "libphy"
 member = "phy_tx_cal.o"
+symbol = "phy_tx_pwctrl_init_cal_new"
+code = "23ee9cdbac3c77b71652157199cc564c3a881a4a6663dd7c3191a2458472afed"
+
+[[function]]
+artifact = "libphy"
+member = "phy_tx_cal.o"
+symbol = "phy_txdc_cal_init"
+code = "ec04c8d4b0c9eb56c1fc1867fbb169f8f56850e66aa53b77304dc6b863ddafa5"
+
+[[function]]
+artifact = "libphy"
+member = "phy_tx_cal.o"
 symbol = "phy_txdc_cal_pwdet_init"
 code = "6c776ed44719786390bcde3b2e22e0a554fac6b134c51fa6f9d40cdba8f99f44"
+
+[[function]]
+artifact = "libphy"
+member = "phy_tx_cal.o"
+symbol = "phy_txdc_cal_pwdet_new"
+code = "6fe3b59b65e2884cdc3234f9a408c93e2a653d3260ee44299b14496694dd2abd"
+
+[[function]]
+artifact = "libphy"
+member = "phy_tx_cal.o"
+symbol = "phy_txiq_cal_init"
+code = "3f294bfbab862407cc91a454cf9ac90a6d5c7674aa6fbb19667ce85fba8f09b6"
+
+[[function]]
+artifact = "libphy"
+member = "phy_tx_gain.o"
+symbol = "phy_bt_get_tx_tab_new"
+code = "5449e684a89908265a2f2d7ff880a28efb0e1bebecccdf68797b0f6ea21aab98"
 
 [[function]]
 artifact = "libphy"
 member = "phy_tx_gain.o"
 symbol = "phy_bt_set_tx_gain_new"
 code = "9b7a80561fce0b804423eba1458a1681a15cb43d9840bf511eaaa8ce3a604051"
+
+[[function]]
+artifact = "libphy"
+member = "phy_tx_gain.o"
+symbol = "phy_bt_tx_gain_init"
+code = "a4d989013a64219c692fec65d5e78f2e01e20defd4fad6433812b93cf9e4ae49"
 
 [[function]]
 artifact = "libphy"
@@ -2313,6 +3663,30 @@ artifact = "libphy"
 member = "phy_tx_gain.o"
 symbol = "phy_set_tx_gain_mem_new"
 code = "d75a11ef71ac696d1ba38aa8a0080dfea597401c0354c8e739369a74af159628"
+
+[[function]]
+artifact = "libphy"
+member = "phy_tx_gain.o"
+symbol = "phy_wifi_get_tx_tab_new"
+code = "91af3c214e0ef347921599817cecff17dfcddbb179d6f116b6a1fac92a4b9a25"
+
+[[function]]
+artifact = "libphy"
+member = "phy_tx_gain.o"
+symbol = "phy_wifi_set_tx_gain_new"
+code = "ea83f68c83b91b02b5015982b3db2ead1aaad0b8eb5c3070dc6923b659b0a9d8"
+
+[[function]]
+artifact = "libpp"
+member = "esf_buf.o"
+symbol = "esf_buf_alloc_dynamic"
+code = "0115d09b5607df1bc77699be2a4388ee437e15694cc11206a3b2c787c1ce9ebc"
+
+[[function]]
+artifact = "libpp"
+member = "esf_buf.o"
+symbol = "g_eb_list_desc"
+code = "8ee273f4ceb8ee5f25b859e8b10e8e09103465fb31fc5a919a95da314ab43418"
 
 [[function]]
 artifact = "libpp"
@@ -2479,6 +3853,12 @@ code = "c051c333c7f3e96b27c4e9dedf64f1172536502664795e2a00d5fbce319448b8"
 [[function]]
 artifact = "libpp"
 member = "hal_crypto.o"
+symbol = "hal_crypto_get_key_entry"
+code = "1c51ca9681448b738c63ec3e637628a7ae7452d9a297cf5f7ff3d24a802d38d6"
+
+[[function]]
+artifact = "libpp"
+member = "hal_crypto.o"
 symbol = "hal_crypto_init"
 code = "d382183503d94403401c52d13a7f11de67edafc29827c8c3c8f6ddf56e259180"
 
@@ -2487,6 +3867,12 @@ artifact = "libpp"
 member = "hal_crypto.o"
 symbol = "hal_crypto_is_key_valid"
 code = "0c49788ff74d863aae2e4c27dacae0a1253be236c9462ca9e20692a8f258828c"
+
+[[function]]
+artifact = "libpp"
+member = "hal_crypto.o"
+symbol = "hal_crypto_mgmt_rx_enabled"
+code = "09dee2e962eebe3d3236e7475a18925bd3c59e11df865b6bcfcb91923243d1e5"
 
 [[function]]
 artifact = "libpp"
@@ -2517,6 +3903,18 @@ artifact = "libpp"
 member = "hal_debug.o"
 symbol = "dbg_dump_musigb_non_mimo"
 code = "9bd55079c70c9a4e861cb078d08b92888b8373adcca40b43a6023e3a1bca7ace"
+
+[[function]]
+artifact = "libpp"
+member = "hal_debug.o"
+symbol = "dbg_dump_rx_errors"
+code = "508085223fc23808c3236d35c31a716cbbaedd28e352364aea39cce48678295a"
+
+[[function]]
+artifact = "libpp"
+member = "hal_debug.o"
+symbol = "dbg_dump_rx_links"
+code = "524d8669b4263fdba0a04bbfd07458f3ad5ea1769803944a122ab666807105d2"
 
 [[function]]
 artifact = "libpp"
@@ -2629,6 +4027,12 @@ code = "04221f529f15111ccb83ebbbc29552803cc4038dd7480236e5e8d2cdf7cc0267"
 [[function]]
 artifact = "libpp"
 member = "hal_debug.o"
+symbol = "dbg_read_imrsp_power"
+code = "6f70b2dc8c5f647ddda23e3425cd13617764ac38bd143a36149b35f8617fbd32"
+
+[[function]]
+artifact = "libpp"
+member = "hal_debug.o"
 symbol = "dbg_read_internal_txba"
 code = "b04157ab9c6b1db7179f617de32d391f42a528d0d5581d4ee692f64aebe24d6b"
 
@@ -2725,6 +4129,12 @@ code = "e1f102be40fda2d866b192ea571f339594d2ee25c389ff7820a381c232256b72"
 [[function]]
 artifact = "libpp"
 member = "hal_debug.o"
+symbol = "esp_test_get_hw_rx_statistics"
+code = "d5094b02e3970a8d0a546b1b5f4f2d8f39c6c156907d02b7b803d8a8a819fd2d"
+
+[[function]]
+artifact = "libpp"
+member = "hal_debug.o"
 symbol = "esp_test_get_hw_tb_statistics"
 code = "cc57c19d15be486c401325bbf9fbcf002ff47ca02cce4e30277bd03a2711391c"
 
@@ -2755,8 +4165,32 @@ code = "76925336b440d21a2b2f5d081a070a14f3460800a19f98d465d7d3fd2209cb05"
 [[function]]
 artifact = "libpp"
 member = "hal_debug.o"
+symbol = "hal_bb_count_fixed_err_code"
+code = "7ed2dc4650421284f512853b68932e329aebe607a6ac46147b92966db01d953b"
+
+[[function]]
+artifact = "libpp"
+member = "hal_debug.o"
+symbol = "hal_get_dump_ctrl_frame_cfg"
+code = "bb3be8e99eb293a7c61d10a33b75aa5ac54ff05791890de66607f52767221d66"
+
+[[function]]
+artifact = "libpp"
+member = "hal_debug.o"
+symbol = "hal_set_dump_ctrl_frame_cfg"
+code = "7dc33bac0bc021b33bc06bea3a94aba26de5035ee32fa5f8a4c7fd52480aa384"
+
+[[function]]
+artifact = "libpp"
+member = "hal_debug.o"
 symbol = "print_isr_regs"
 code = "4bd3653b974f03e0c8da913df9e5558099f9afcacf0d3d7e27481ead4932127a"
+
+[[function]]
+artifact = "libpp"
+member = "hal_debug.o"
+symbol = "test_rx_ba_check"
+code = "9f8b4abeea4a48bca6738ebb91db22d1e116006fca000aa0f171ac8b40b6fee4"
 
 [[function]]
 artifact = "libpp"
@@ -2775,6 +4209,12 @@ artifact = "libpp"
 member = "hal_mac.o"
 symbol = "hal_beacon_ie_crc_get"
 code = "efdc69b77f1394bee542cfa104465c80e7c417b199907caf16392a2fddaa46eb"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac.o"
+symbol = "hal_deinit"
+code = "7c63e981b86bd2df932f421778fb698bfc708e1de999f1f9e1801f26707a4683"
 
 [[function]]
 artifact = "libpp"
@@ -2827,6 +4267,24 @@ code = "99c2b75d92f9a32661f7d31dc8aaf8c2894ca46b648ad5622d74ab84a59b86b0"
 [[function]]
 artifact = "libpp"
 member = "hal_mac.o"
+symbol = "hal_mac_deinit_twt_tx"
+code = "47329f8fcef4e717429cf19667960c98a8a48868e84d27ba0c2e22e7c7e37efa"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac.o"
+symbol = "hal_mac_disable_low_rate"
+code = "88f0dc34e5afa8a4c616aa190cabd66fc5959cad7670339a289ddddb025fabca"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac.o"
+symbol = "hal_mac_enable_low_rate"
+code = "5336e4d76789e78d847257f289239474f1d7ce2c6639e147d9a9bd0f606a4609"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac.o"
 symbol = "hal_mac_init"
 code = "226e774b4cd444e6407fefba97da06085146700ee50d9fd7d3a51fd9f031035f"
 
@@ -2847,6 +4305,18 @@ artifact = "libpp"
 member = "hal_mac.o"
 symbol = "hal_mac_interrupt_get_event"
 code = "fab0bc0f78a01425fd88835ea5b6444d099eb4ae145a54ec7968726720db2f8a"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac.o"
+symbol = "hal_mac_is_txq_enabled"
+code = "f43b6fefbd13d6634528c2cf07b515db27fd09034a769e98514183938694a6be"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac.o"
+symbol = "hal_mac_is_txq_valid"
+code = "ace30c9f7cba20396da2ff4b32d7e522b49e58b756cb8fd927f104d7d35924ad"
 
 [[function]]
 artifact = "libpp"
@@ -2881,6 +4351,18 @@ code = "09ec2106a43588178583374081dc1063ffab37f57254c2c872a2b8d1aac3ca0a"
 [[function]]
 artifact = "libpp"
 member = "hal_mac.o"
+symbol = "hal_mac_set_csi"
+code = "dda86c22afafd1665ce556d6d19129835ae68596906936386842055fe18b43e3"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac.o"
+symbol = "hal_mac_set_rx_beacon_memory_addr_map"
+code = "654158c5941ba98327afb4d823fbc96931bf8c2ae26aab1f7fe82f2391a32483"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac.o"
 symbol = "hal_mac_set_rxbuf_reload_use_hw_beacon_enable"
 code = "a2d0c74d23b2980583a34b0483a259f80c3832e8076b4ec563573216238086e9"
 
@@ -2893,20 +4375,32 @@ code = "26f1a9c7dbfbd6764b57a9f6705f75ff7831cf562967afe29e593792368d7a56"
 [[function]]
 artifact = "libpp"
 member = "hal_mac.o"
+symbol = "hal_mac_set_txq_invalid"
+code = "557c69331abe5a84aa3c55ea64a2e3dea58558b88aaf838cf300514766d0d9ed"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac.o"
+symbol = "hal_mac_tsf_get_time"
+code = "df2e2a22d385b9ebac7162410c77e227449f8b1515a9c725d8554008dfdaaf96"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac.o"
 symbol = "hal_mac_tsf_reset"
 code = "3e950e452a431480dd2474e79bad672c24eb6770c07c372d6312d2b5961d3569"
 
 [[function]]
 artifact = "libpp"
 member = "hal_mac.o"
-symbol = "hal_now"
-code = "287f8fce4ba9828a3ac5d239355e8c2c82b2d51def4229ff01e8406fad5d90e6"
+symbol = "hal_mac_tsf_set_time"
+code = "2f6858509a433119bee17146786c05cc467e9ed799f134e612f69f8e737bce6e"
 
 [[function]]
 artifact = "libpp"
 member = "hal_mac.o"
-symbol = "hal_random"
-code = "5b1db9d083d398ba853b5d97576516b86019ce466d8c9029b9672406ac80b607"
+symbol = "hal_rx_disable_bssid_check"
+code = "2b4ee1e9bfde679bac1e831dd0a7850db4ccaa22fe87e0c8f3917bbc40721834"
 
 [[function]]
 artifact = "libpp"
@@ -2931,6 +4425,12 @@ artifact = "libpp"
 member = "hal_mac.o"
 symbol = "mac_txrx_init"
 code = "69d31001abe775d0e74d62a2f713cb0f2455a54cc18b217bec8daf879f60fd06"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac_ctl.o"
+symbol = "hal_cca_set_snd20_cfg"
+code = "938e48e5b08a6963bd5ca8f560c7cb207d77501865a8d9f994971d09af7ddd42"
 
 [[function]]
 artifact = "libpp"
@@ -3121,6 +4621,12 @@ code = "a963804491aa2496314c99ae0672661ef71ac946ae0f61d1ade8549396676d39"
 [[function]]
 artifact = "libpp"
 member = "hal_mac_ctl.o"
+symbol = "hal_he_set_packet_padding_us"
+code = "dfa943dfa920f53caa3721b7c05d849c61fbe91c7af47929d404acb6f1fd9477"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac_ctl.o"
 symbol = "hal_he_set_power_save"
 code = "d6f467070bded9711fd3851ec8d399a9ea1e3a21a5f5725aec58e5209e336aef"
 
@@ -3187,6 +4693,24 @@ code = "c18f06f8ba4ac8a9b93918c325f693b72f84fead6891a07359f295536f784c66"
 [[function]]
 artifact = "libpp"
 member = "hal_mac_ctl.o"
+symbol = "hal_mac_color_clr_bitmap"
+code = "a44c6ef3bc57213df878263d348e10c774c72116a31d19707dcac9239340ab91"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac_ctl.o"
+symbol = "hal_mac_color_disable_collision_isr"
+code = "f595fb0818b8ecdb62a1ff227bdbc93cefc9255aa338c273463099d9e79a78e4"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac_ctl.o"
+symbol = "hal_mac_color_enable_collision_isr"
+code = "af6ab77af7ea6c12280002ffbcb33f63b4e94bb829dca1dd8fa5e2265cb64288"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac_ctl.o"
 symbol = "hal_mac_get_tb_max_pwr"
 code = "c508b9b857d45e703a15ec8a4094b1f488d4267f73b6ab5b6200a0c22d0b1976"
 
@@ -3195,6 +4719,18 @@ artifact = "libpp"
 member = "hal_mac_ctl.o"
 symbol = "hal_mac_interrupt_clr_bsscolor"
 code = "7e40f5e8b1d6cbe6691d54829e3593999333b396bc8250d952d3c2fa7e7a884b"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac_ctl.o"
+symbol = "hal_mac_interrupt_get_bsscolor"
+code = "92d5d2fca36f0b427f6938c4f3aa6cad25d714c30afbc47164cae3a3562227b1"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac_ctl.o"
+symbol = "hal_mac_rx_set_abort_frames_from_transbss"
+code = "65250c03150a9325b3c8f270ca6a921fe2c1b3dd35c4e1ec8fefd3ecef451bf8"
 
 [[function]]
 artifact = "libpp"
@@ -3222,6 +4758,24 @@ code = "a12bb45ed4761f55e3194d1b01cd2520ab9fadd26291c086084ed1c66a96895a"
 
 [[function]]
 artifact = "libpp"
+member = "hal_mac_ctl.o"
+symbol = "he_data_bits_per_sym"
+code = "cd4b9905faa09d1feb1413e79f21a3cbe2e887af6071f966d85aa0198fa230e1"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac_ctl.o"
+symbol = "he_preamble_su"
+code = "38ef3785253eb9b407ca4bcfbeb33f7c8ee66050b27ee90df36d217d60c65fa9"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac_ctl.o"
+symbol = "he_time_per_sym"
+code = "16ea4c74feefccf51a111b8c145a75180c68138cad9dafd77e8ba20a6b0a895a"
+
+[[function]]
+artifact = "libpp"
 member = "hal_mac_rx.o"
 symbol = "hal_mac_rx_get_end_info"
 code = "8020e76f51d53b7e2e9ce8fb19ddc1bd6f7db41cf080cda7182dd31d6ac2808f"
@@ -3231,12 +4785,6 @@ artifact = "libpp"
 member = "hal_mac_rx.o"
 symbol = "hal_mac_rx_get_end_state"
 code = "ee931ffe34e3f481d08ad02a99a397605a7c2c980286b777a5bd6883b930e0e9"
-
-[[function]]
-artifact = "libpp"
-member = "hal_mac_rx.o"
-symbol = "hal_mac_rx_get_last_dscr"
-code = "93fae01aadd70b9a11143df89559b4bf96677bee49ffb7ea5d7f68b14562c800"
 
 [[function]]
 artifact = "libpp"
@@ -3271,6 +4819,12 @@ code = "203bb51c44078c58da4705117029b2e23691e6845e18c45bbfba20e025a72ff8"
 [[function]]
 artifact = "libpp"
 member = "hal_mac_tx.o"
+symbol = "hal_mac_fill_hwtxop"
+code = "364d47c529aadb337bf6e7b32363ed3df06d0f70968489dc4a6b76c6e90c83cd"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac_tx.o"
 symbol = "hal_mac_get_txq_complete"
 code = "314e6c96d3bfa23c7df35404ee6a4c823addc5548979d5cd44018824a6d634c0"
 
@@ -3279,6 +4833,12 @@ artifact = "libpp"
 member = "hal_mac_tx.o"
 symbol = "hal_mac_get_txq_in_trig_flow_state"
 code = "363a9ae4535e8bbdaa307fcd9ebc628bc41164345056ce81ab403dec03f8ba7a"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac_tx.o"
+symbol = "hal_mac_get_txq_pmd"
+code = "191950a07b4237dbbe75401714639ab866bac0ed46d2cf212068ee5410624bb9"
 
 [[function]]
 artifact = "libpp"
@@ -3403,8 +4963,116 @@ code = "4840548d6fbe1378cf2c5ab9e5cfdf82bf421938141679f9bf18d1e8397ac3f6"
 [[function]]
 artifact = "libpp"
 member = "hal_pwr.o"
+symbol = "pwr_hal_clear_intr_status"
+code = "f2e170155d6b044aeac8aa7e2a9a815680e879336530cd523bf63b3eca314a9e"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_clear_mac_modem_beacon_miss_intr_filter"
+code = "f663eeb5efe396205a3c4c2807bbbca9db9cf956614f14dde688757840b064a9"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_clear_mac_modem_state_wakeup_protect_signal"
+code = "d64848825d26c73b5dfd05443df605d1580f3a33a7dc4e063985df71ef28178f"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_get_intr_raw_signal"
+code = "3b495752ef7f9a789c6786f40b0124368e8ae4a71d5b09bfb0a6fa563f79b859"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_get_intr_status"
+code = "0ab81309ab35f3e3a7dbb275f61a4a7f96726fa0edc21fedb58038091b272659"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_get_mac_modem_beacon_miss_limit_exceeded_status"
+code = "b4df4eed8c5d69d262c370f3e4906fd717ca975201640ef52b2ab749c2bd8a69"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_get_mac_modem_rx_beacon_location_state"
+code = "32aba2ddfcb9ad1e19804308022bfc53b2bc5502528f09c344151c32e325ff15"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_get_mac_modem_rx_beacon_valid_state"
+code = "c648bc1f8309abb0949ee7162a96fe9b54023155cb4f40031be1733260d1d2f9"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_get_mac_modem_state_sleep_limit_exceeded_status"
+code = "180c9ef26af62480913fa5dc8814352c1d50ea4d334c735ab1c42404e1e6c9ce"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_get_tbtt_target"
+code = "3ccf58df1ba9cee817f8751ada0fae39bdbb7de2ab68e10ef43e3660a1fe9438"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_reset_mac_beacon_memory_tag_start_offset"
+code = "e157ed407020d74a5973b62259e9c7bc2e7158c3cf9f9a194748c5d2b734c43d"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
 symbol = "pwr_hal_select_wifimac_regdma_link"
 code = "d73abad28ea76119d2e1b2069a6a554897d65da5ceaf9fb4e8152007008e9051"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_set_beacon_filter_abort_disable"
+code = "aa9a6d1d303a07f61e57823159247298b1a4dff2f7f71a3733be8368a5e6ceb1"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_set_beacon_filter_abort_enable"
+code = "7e1bfe41d9be69eb2783a95a0c93c0bc626b8b8b83a4eb94fa3444a95c66525e"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_set_beacon_filter_abort_length"
+code = "1fce7f8f1b1e063ce8e262451fc837aa88ed0a4e023ff06fa6657c6b4916855d"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_set_beacon_filter_enable"
+code = "db9465a8308add3b99e5f53abc936e694479003f5f1107875dc054f8d890e3d2"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_set_beacon_filter_force_dump_limit"
+code = "22643b8d02cd4567f3d888f86ac444c7f01c77b1ce514c12934e9d256adbb424"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_set_beacon_filter_soc_wakeup_and_intr_disable"
+code = "39dd19e8d3558718b45aa9a97d44201bbc683f0eab7747d3cf9fa99b628d0b5b"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_set_beacon_filter_soc_wakeup_and_intr_enable"
+code = "6cc5d0ea5f2616a34ae58d4d2e39fbf521514b37fcb561bfa3ad297841949d0a"
 
 [[function]]
 artifact = "libpp"
@@ -3417,6 +5085,36 @@ artifact = "libpp"
 member = "hal_pwr.o"
 symbol = "pwr_hal_set_lpclk_sync_enable"
 code = "342cb428227815aeb6fb77f75f9504366cbbf1797f5dccb3d4c99d86b1e77714"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_set_mac_beacon_memory_tag_disable"
+code = "b5b6b1e87c3a8e0477bebf17c8e1ee3cf1fa75f812af0c312af4b584a9ad4571"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_set_mac_beacon_memory_tag_enable"
+code = "55192a04878b7c0c343827581e9206b16405f6a2af492626b489695a3389b60e"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_set_mac_beacon_memory_tag_start_offset"
+code = "049d65dc3c6059fecb0fc0e760a7a5d71cb61645e3770aca2a16211dcd531264"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_set_mac_modem_beacon_miss_intr_disable"
+code = "7365e6e9124b6e00487eb5e677927b7eba44ec34ff47e0c5d5f7fbd40407e430"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_set_mac_modem_beacon_miss_intr_enable"
+code = "94f691f41f011f97e5e388799fea2818773183386bf9ac61cfce26cbc6958cfb"
 
 [[function]]
 artifact = "libpp"
@@ -3456,6 +5154,18 @@ code = "21e2472ef3127285b7a60e575999f19a3cbccd523a859c42c734c7962a665155"
 
 [[function]]
 artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_set_modem_state_interface"
+code = "b4fd4ca4139e790df0f6b47ebbd9a762f3231234b63ff13da98bf24da89ce8bf"
+
+[[function]]
+artifact = "libpp"
+member = "hal_pwr.o"
+symbol = "pwr_hal_set_modem_state_rxend_exit_code"
+code = "f25d5928b525be65605c5fe8e34bebff3680626dc300a3badc75a97f7156ce8c"
+
+[[function]]
+artifact = "libpp"
 member = "hal_sniffer.o"
 symbol = "hal_sniffer_disable"
 code = "4ed6dd367f9c1a64f0a58c18409c0faf62fa27f48cf187d2820c92ff3319427e"
@@ -3475,8 +5185,20 @@ code = "9b8c2189333458fb9a2bc937f217fbe92c6de6fbfb6db240e32d537fbc2e9f9e"
 [[function]]
 artifact = "libpp"
 member = "hal_sniffer.o"
+symbol = "hal_sniffer_rx_set_promis"
+code = "df02ebee263ef6525d3802be439657e42d267924a2772c3101930ded48cb3998"
+
+[[function]]
+artifact = "libpp"
+member = "hal_sniffer.o"
 symbol = "hal_sniffer_set_promis_misc_pkt"
 code = "297c98e4245186d1effaccbf7a4a3c43e95c4ce587c2a089fd918e822eb32547"
+
+[[function]]
+artifact = "libpp"
+member = "hal_test.o"
+symbol = "test_disable_edca_tx"
+code = "1422cce52c6903d1276ddafd89e84b29093a113ec22f6686b38641993e904d78"
 
 [[function]]
 artifact = "libpp"
@@ -3643,6 +5365,12 @@ code = "14cbe8d40167a062d9667ab81c3dd633c47310b975cac363da09375ac859cf1d"
 [[function]]
 artifact = "libpp"
 member = "hal_tsf.o"
+symbol = "tsf_hal_clear_mac_modem_rf_power_state"
+code = "c297a03ff220ebb79100d55731c72c30b6cf8a13b87fec9c0c6d26e8a33d9003"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
 symbol = "tsf_hal_get_counter_value"
 code = "ea4eadc33c739e440767f7cdea423320129e6851b4e64924ad5975a19fff242f"
 
@@ -3651,6 +5379,60 @@ artifact = "libpp"
 member = "hal_tsf.o"
 symbol = "tsf_hal_get_tbtt_interval"
 code = "411dff89f4341daa7414c436e37df4ffa6ea0b7483b136d1d3a7132d077537e0"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
+symbol = "tsf_hal_map_tbtt_target_to_rx_frame"
+code = "5aa1b662d238d68a8a3357920ce2cd28579e8868fbc4a7614d01d130cebe3f8a"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
+symbol = "tsf_hal_select_rx_start_default_tsf"
+code = "fa90e920fadc826122496a6c861b98edcc2835f14d5625aae6b2444963695cdf"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
+symbol = "tsf_hal_set_counter_value"
+code = "de477cc6fcf32bb6513ad02f62d7cd2b049080de8f287863f2a27727f2f47681"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
+symbol = "tsf_hal_set_modem_close_rf_delay_cycles"
+code = "bfc6230527315d95506d64285ffcfc9ebc6498b929e1121691bb83469ef2dade"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
+symbol = "tsf_hal_set_modem_timer_wakeup_early_time"
+code = "8763256ed0a02f29ff9269c16bdfa17526950a6043d1316beefe2f2858a2b507"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
+symbol = "tsf_hal_set_rx_beacon_fail_tsf_time_deviation_sync_disable"
+code = "c5599a3fe7c2bae7d90db5b452d468755c5bbeb6677fe7cb70ea58b694c723d6"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
+symbol = "tsf_hal_set_rx_beacon_success_tsf_time_deviation_sync_disable"
+code = "e501c1f9e042ea3536fa83febcd567eb69faf5771bf05908cdf4fa0b6bf2fb62"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
+symbol = "tsf_hal_set_rx_control_timestamp_use_tsf_disable"
+code = "3efdaf6a6a2504931635382a8ddd4b6412676d188e463ab3919b44d2fa564007"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
+symbol = "tsf_hal_set_rx_control_timestamp_use_tsf_enable"
+code = "b4f934834d54cfc56ae2f9ee77c0406eb60fb34596c4ca802c69ec5d9efa4780"
 
 [[function]]
 artifact = "libpp"
@@ -3673,6 +5455,12 @@ code = "7fde5cdc09de675dd9e71fcb73f58be12cf318508353cee1835df0dcf5ad5158"
 [[function]]
 artifact = "libpp"
 member = "hal_tsf.o"
+symbol = "tsf_hal_set_tbtt_interval"
+code = "c73cd6de8a51e4d4bbf2d9afe144e74b49876a7db7eb8db5f0e99e2aeacd6262"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
 symbol = "tsf_hal_set_tbtt_intr_disable"
 code = "ca18a5dedca2e943b2e19a19774ef0ccbd04cae47be873473f1921a2f7a5fc67"
 
@@ -3685,8 +5473,26 @@ code = "761ea9b8b1ce9ce15b707b64a8c55fb5e77ec1be045b5e9f769fcba2cd9ec4a5"
 [[function]]
 artifact = "libpp"
 member = "hal_tsf.o"
+symbol = "tsf_hal_set_tbtt_modem_wakeup_enable"
+code = "808eaa0efc1ede48f2d96f26e549d2f5b86feba86997988f32ecd47d657d4eff"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
+symbol = "tsf_hal_set_tbtt_rf_ctrl_enable"
+code = "053aaa882a3ed8a7780e467ccf14df8a3109415755b9fa86540ac0e4278940fa"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
 symbol = "tsf_hal_set_tbtt_rf_ctrl_wait_cycles"
 code = "956fecd8c2a2920249f37001e0dbc8276725e34a43ac7369009aa81483c1fed0"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
+symbol = "tsf_hal_set_tbtt_soc_wakeup_enable"
+code = "3de3450f1f94947c4d925ef797b1d2c523029b9660cce948a99f1f88c8fa028b"
 
 [[function]]
 artifact = "libpp"
@@ -3696,15 +5502,63 @@ code = "06f674d75744262a2132bb356ae9487f59efdefb466a842524c4ed2e61fe453b"
 
 [[function]]
 artifact = "libpp"
-member = "hal_utilities.o"
-symbol = "ru2str"
-code = "2c3dc3fd1626b411db4e1bf277cb2c58811ef84b93044221596771f3c90f744b"
+member = "hal_tsf.o"
+symbol = "tsf_hal_set_timer_enable"
+code = "41e31fbb4900166535b577efb441d061584826b0587e6c4968d64a55672ba38e"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
+symbol = "tsf_hal_set_timer_intr_enable"
+code = "3a71c5ea592bf5ee38db25235409337e4c0cd5e96e55112e6b200602ee03c45a"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
+symbol = "tsf_hal_set_timer_modem_wakeup_disable"
+code = "92cfb4ff61ee379a4f48e79dbd97efece41c07560cdeaab03662d3c7f8c28231"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
+symbol = "tsf_hal_set_timer_modem_wakeup_enable"
+code = "78700734cf1c69de17eee37acbf40e22bf3584a199a7b5b05106f00b594d6413"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
+symbol = "tsf_hal_set_timer_rf_ctrl_disable"
+code = "979fda8eaa7e74f78222769d8c814bffdee9c740dbe88d31017db53ed7a1f1d9"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
+symbol = "tsf_hal_set_timer_rf_ctrl_enable"
+code = "52fbdd653285df2b2f63331bf238e5e45fc03e74f054bbf436ebf2ceedf40d0e"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
+symbol = "tsf_hal_set_timer_soc_wakeup_enable"
+code = "4c4be9e14294dadae75e37c9f7ae3896d625160c4aadb1a534ce97ff65f84ff8"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
+symbol = "tsf_hal_set_timer_target"
+code = "3e1e2e8f9815ee109b1ed880f48f276c4f4812c1d899d6ddd20397de645cc3d0"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
+symbol = "tsf_hal_set_tsf_enable"
+code = "2f08556b10b46fdb4784f6324c2ebd2676c0897722b6d9c77338c42a215d7724"
 
 [[function]]
 artifact = "libpp"
 member = "hal_utilities.o"
-symbol = "rutype2str"
-code = "38860379bf27e75e1401f5eab4707448e0de1d6e41990847c0a1fd0874c39528"
+symbol = "ru2str"
+code = "2c3dc3fd1626b411db4e1bf277cb2c58811ef84b93044221596771f3c90f744b"
 
 [[function]]
 artifact = "libpp"
@@ -3715,20 +5569,38 @@ code = "b9bef00760425c975e20ec9a89e8c785d68688b243899f06064caac05f7921bc"
 [[function]]
 artifact = "libpp"
 member = "if_hwctrl.o"
+symbol = "bb_intr_handl"
+code = "df0ba076b84029741b18e8deef69eafb8cd3fe730f175bbebd4cbeba0c94e731"
+
+[[function]]
+artifact = "libpp"
+member = "if_hwctrl.o"
 symbol = "ic_add_rx_ba"
 code = "3368805868867d509a83ad5e1f12f8f650c557acc8babb16a134dcaf6385ba17"
 
 [[function]]
 artifact = "libpp"
 member = "if_hwctrl.o"
-symbol = "ic_get_he_rts_threshold_bytes"
-code = "b30a13c62fb33e594f84f1e83718b7a95d96f462c4b15bd8f2792c7a40d0751a"
+symbol = "ic_bb_check_noise_init"
+code = "23c50a6b66e72c77ad51b333bd0fca1ec6e266b1ffdd219b779fff43eb158c8a"
 
 [[function]]
 artifact = "libpp"
 member = "if_hwctrl.o"
-symbol = "ic_get_next_tbtt"
-code = "3392de95fa3d24a1e4209cef121335c55bf491bd05e03e976a32067ced76dddb"
+symbol = "ic_csi_set_config"
+code = "00a14c6aa23e411a583a099c6f6a8e979909f3ec4e1ff11bdd465a33af4114ca"
+
+[[function]]
+artifact = "libpp"
+member = "if_hwctrl.o"
+symbol = "ic_enable_sniffer"
+code = "2d8ffb734cd6d7ac6826bdbac9ff9aa499c7e282d33e73aa2c58dc5cea8a87eb"
+
+[[function]]
+artifact = "libpp"
+member = "if_hwctrl.o"
+symbol = "ic_get_he_rts_threshold_bytes"
+code = "b30a13c62fb33e594f84f1e83718b7a95d96f462c4b15bd8f2792c7a40d0751a"
 
 [[function]]
 artifact = "libpp"
@@ -3741,6 +5613,12 @@ artifact = "libpp"
 member = "if_hwctrl.o"
 symbol = "ic_mac_init"
 code = "92c9428cb78b655c7cf0ab15d6f004699630f351ac394a67c2cbb9cdcf090489"
+
+[[function]]
+artifact = "libpp"
+member = "if_hwctrl.o"
+symbol = "ic_reset_tbtt"
+code = "3392de95fa3d24a1e4209cef121335c55bf491bd05e03e976a32067ced76dddb"
 
 [[function]]
 artifact = "libpp"
@@ -3763,6 +5641,12 @@ code = "274db8e6faf8b53f6e67be75ffd48d65b670e605b14b77d2493d54a4345d01b7"
 [[function]]
 artifact = "libpp"
 member = "if_hwctrl.o"
+symbol = "ic_set_interrupt_handler"
+code = "82e2fa199c7543e3f13d430b3ce2f327266f01000894511f1a5bed09f850fd17"
+
+[[function]]
+artifact = "libpp"
+member = "if_hwctrl.o"
 symbol = "ic_set_key"
 code = "acb94bd31b3ada9188d94847544ff18e3b63b01ce8c07f67989294997eed7a31"
 
@@ -3771,6 +5655,12 @@ artifact = "libpp"
 member = "if_hwctrl.o"
 symbol = "ic_set_mac"
 code = "e0ebb2ce22443b93423a2aa10cfc227b75cd454381a5346e6a6867b4b764f14a"
+
+[[function]]
+artifact = "libpp"
+member = "if_hwctrl.o"
+symbol = "ic_set_promis_ctrl_filter"
+code = "3392de95fa3d24a1e4209cef121335c55bf491bd05e03e976a32067ced76dddb"
 
 [[function]]
 artifact = "libpp"
@@ -3799,8 +5689,8 @@ code = "6892eb7f2e0c17e9734dc7fa8ce20211172868b6466cf5a24445c59aa5c4c918"
 [[function]]
 artifact = "libpp"
 member = "if_hwctrl.o"
-symbol = "ic_update_listen_interval"
-code = "7caec59be316cd22dade694630367e34cfc664c6b72bc7974603cae37da3ea29"
+symbol = "ic_stop_hw_txq"
+code = "3392de95fa3d24a1e4209cef121335c55bf491bd05e03e976a32067ced76dddb"
 
 [[function]]
 artifact = "libpp"
@@ -3819,6 +5709,18 @@ artifact = "libpp"
 member = "lmac.o"
 symbol = "lmacAdjustTimestamp"
 code = "16da0bfb0e2577cd82545b420226d25cb9e06d035f86dd42a90eb450447734fd"
+
+[[function]]
+artifact = "libpp"
+member = "lmac.o"
+symbol = "lmacConfMib"
+code = "bc6a049d63bb712ae8c74af45f073bc9d1f7e98de05b467241fecd3f304fabe6"
+
+[[function]]
+artifact = "libpp"
+member = "lmac.o"
+symbol = "lmacDisableTransmit"
+code = "8d5b2dc500662327dc7ad6570da1dc69e9219120c27aa9b4dc2f626fe8beac04"
 
 [[function]]
 artifact = "libpp"
@@ -3871,14 +5773,14 @@ code = "4c12aa85ddef64720690f92b7680aae85979775ecffdc6906e1325988f422931"
 [[function]]
 artifact = "libpp"
 member = "lmac.o"
-symbol = "lmacProcessCtsTimeout"
-code = "ddfaf6f6e85bb683e621b8676fe5ba3a436c73aed9b234a544982981e82473df"
+symbol = "lmacProcessCollisions_task"
+code = "a5edf07bb4b31c3833c8cd76c86de6e857c3771b3a491241919470af27a50a96"
 
 [[function]]
 artifact = "libpp"
 member = "lmac.o"
-symbol = "lmacProcessLongFrameSuccess"
-code = "33695b711f364492ac4b32903b32e014ac597cd5b3492234fd6b1c1e4f05086c"
+symbol = "lmacProcessCtsTimeout"
+code = "ddfaf6f6e85bb683e621b8676fe5ba3a436c73aed9b234a544982981e82473df"
 
 [[function]]
 artifact = "libpp"
@@ -3889,8 +5791,14 @@ code = "a1e23b93da6f9da537ed8096c76da4eb17829d4a4feb934783e13e07bfb089e8"
 [[function]]
 artifact = "libpp"
 member = "lmac.o"
-symbol = "lmacProcessShortFrameSuccess"
-code = "508ce402780910891f907f2808f52cf42b596d9e56a06dc1f71c8dc353d51e3b"
+symbol = "lmacProcessModemStateRxBeacon"
+code = "33090dc67759467902c60336ff437b04557b56e413889992b6153ea446e06860"
+
+[[function]]
+artifact = "libpp"
+member = "lmac.o"
+symbol = "lmacProcessRxSucData"
+code = "0d30100d2c63bee14b3af24c43332dae8814979e887dd8bf76020ec7511d671f"
 
 [[function]]
 artifact = "libpp"
@@ -3931,6 +5839,12 @@ code = "ec7260bc2880e4e3e05749a0056467c02b65b6ecd9c9561f70d8ec1332899e37"
 [[function]]
 artifact = "libpp"
 member = "lmac.o"
+symbol = "lmacProcessTxTimeout"
+code = "c2ad5ca233145541e8ee1c8b7128331b26f25fc92d7ae3108fe06d0e1f2d38a8"
+
+[[function]]
+artifact = "libpp"
+member = "lmac.o"
 symbol = "lmacProcessTxopQComplete"
 code = "cbde0f1ade14f73b184be9f9bd87b265454bba5f3e5a478a8cbd33e3b561bbf4"
 
@@ -3943,14 +5857,20 @@ code = "92c011f797b379df062d10b35258e72cb9ffd0dfce105798d34c851ae6bc3446"
 [[function]]
 artifact = "libpp"
 member = "lmac.o"
-symbol = "lmacRetryTxFrame"
-code = "85f82ee391c1d8a5f9542a1153135f2173ed57dbabe6608d9df521283f2b538d"
+symbol = "lmacReleaseTxopQueue"
+code = "27272538f9e58c4a23f51bbc019b015ec03eaafbfa8e3e8624682477f8bd5d63"
 
 [[function]]
 artifact = "libpp"
 member = "lmac.o"
-symbol = "lmacSetAcParam"
-code = "c44542f84c9124d0cafdc2cbf9d4bade1d256f534fb610fe97a9eec1bbe1bb72"
+symbol = "lmacRequestTxopQueue"
+code = "e6d138556f49ac4dc8d3b9e9ce56a11ab09f572aba257629004fb109c582eaeb"
+
+[[function]]
+artifact = "libpp"
+member = "lmac.o"
+symbol = "lmacRetryTxFrame"
+code = "85f82ee391c1d8a5f9542a1153135f2173ed57dbabe6608d9df521283f2b538d"
 
 [[function]]
 artifact = "libpp"
@@ -3961,8 +5881,26 @@ code = "bea018c12ba72d68e92203d94d5293a061ab5f8683a29895d090616967c55962"
 [[function]]
 artifact = "libpp"
 member = "lmac.o"
+symbol = "lmacStopTransmit"
+code = "9e2ff8692fbb6ed196f467123067370d273f10c5f552a9121a9bb34a7b8ebc8a"
+
+[[function]]
+artifact = "libpp"
+member = "lmac.o"
 symbol = "lmacTxFrame"
 code = "ac249e3f4df06c66f39fb57d5c6ebd3cfe66895ac29268d811057b5d1d432d40"
+
+[[function]]
+artifact = "libpp"
+member = "lmac.o"
+symbol = "lmac_record_txtime"
+code = "3a03acbcc3a3612c8512598565321bac4adb177d58a7ca74c73e1cb74f2b915d"
+
+[[function]]
+artifact = "libpp"
+member = "lmac.o"
+symbol = "lmac_stop_hw_txq"
+code = "e71bfa5137c477a298d5cc3b809e1d18b260f762bb9ca4d084df49fe7b05fa20"
 
 [[function]]
 artifact = "libpp"
@@ -3973,8 +5911,8 @@ code = "93f098c8babefb300a9df9275540812a2bc6b2248557886314c285f2426f164a"
 [[function]]
 artifact = "libpp"
 member = "pm.o"
-symbol = "pm_attach"
-code = "3cc080f8c9c48dfdb8d4ed4281471c4a0dcb2897c1bfd0d06ecae9f36b2e112e"
+symbol = "is_off_channel"
+code = "d8104bf7a06cb718a640483a606199e53bb81c4dd6a9bd6a200fcca2049f5c98"
 
 [[function]]
 artifact = "libpp"
@@ -4003,26 +5941,20 @@ code = "1d73e2b676e1bfe2e3a8ac9a8755742d368d658634e35265951bb822b22cfee2"
 [[function]]
 artifact = "libpp"
 member = "pm.o"
-symbol = "pm_on_coex_schm_status_config"
-code = "7b4ec4e45df5261ab2067cb336bc5f3d2a1641836b3ffc8c6897b162de2c9a60"
+symbol = "pm_mac_enable_tsf_tbtt_modem_wakeup"
+code = "1f636e8bd9a36341acce950e4563dff1ceef04aad9902c470aa4e793e0d71fb4"
 
 [[function]]
 artifact = "libpp"
 member = "pm.o"
-symbol = "pm_on_coex_start"
-code = "9cd22e467d052cfa15a326431b7b3f171db31d67eae8a51301fd40c0ef48897f"
+symbol = "pm_mac_enable_tsf_tbtt_soc_wakeup"
+code = "a9a8c78d5c2854bcd96710e2d84853c5a6c46c47a753d5c7604132a1726bb101"
 
 [[function]]
 artifact = "libpp"
 member = "pm.o"
-symbol = "pm_on_probe_resp_rx"
-code = "6841958b66214cb8506c79233025440bd8d6f6df59d750c2d247a9a595cb105e"
-
-[[function]]
-artifact = "libpp"
-member = "pm.o"
-symbol = "pm_on_sample_beacon"
-code = "64af92279b59b3ff36fc1699282d85a3ffdaf8eb2b78aaf984ae662c816090e9"
+symbol = "pm_off_channel"
+code = "60b2abe97211bd445eeec8ace33036c43ae1e2998e14b2066c2467eaf58a8e3f"
 
 [[function]]
 artifact = "libpp"
@@ -4033,26 +5965,14 @@ code = "7aef2e82858b1bb222cfccd44fa716be5c285a620caf739799a072191d0726f0"
 [[function]]
 artifact = "libpp"
 member = "pm.o"
-symbol = "pm_parse_beacon"
-code = "ad4783404c9aed195e4a3f4809f84c0111d5c6fe8241d3761da457bd313f97ad"
+symbol = "pm_stop"
+code = "662d48389cd3261a1fabc6d37754fb91b411308f042144d22862a5eaabfb41bd"
 
 [[function]]
 artifact = "libpp"
 member = "pm.o"
-symbol = "pm_scale_listen_interval"
-code = "1d243f647e7fb94a055eef8a5ecc7d1eed22f30c0bffbaf3aac51be166a18993"
-
-[[function]]
-artifact = "libpp"
-member = "pm.o"
-symbol = "pm_start"
-code = "f1338e52532bb0273ed33c588148ca8557ddb530d312e788dc62e16ca4699a38"
-
-[[function]]
-artifact = "libpp"
-member = "pm.o"
-symbol = "pm_tbtt_process"
-code = "221da650e370dc945930247c4089ad0bcc8571ce7facf429784bab2e50c709a2"
+symbol = "pm_tx_null_data_done_process"
+code = "2ccd06c99fc4318e0a9bd43b6ec78cf885a326c45327831a27f71852b85a4d3a"
 
 [[function]]
 artifact = "libpp"
@@ -4099,14 +6019,26 @@ code = "8280c97c5ffd74de116b576140d2cb3da645da23fc8283aa3e46e937cecd7eda"
 [[function]]
 artifact = "libpp"
 member = "pm_coex.o"
-symbol = "pm_coex_update_rx_beacon_pti"
-code = "691a63dcd367cda33f4f8541075dda8bd69a481effcfa611d3b86a5f7fd705eb"
+symbol = "pm_get_null_max_tx_time"
+code = "d9bd7507f8e30b8f20237d2202519e790fe4b7b479621a68f70451b7c4bc1e99"
 
 [[function]]
 artifact = "libpp"
-member = "pm_coex.o"
-symbol = "pm_get_null_max_tx_time"
-code = "d9bd7507f8e30b8f20237d2202519e790fe4b7b479621a68f70451b7c4bc1e99"
+member = "pm_extend.o"
+symbol = "tbtt_adaptive_servo"
+code = "29ad3ca901e7a809bd9fb8a4bbb64ae14196eeda16e01cb740e5887f63118899"
+
+[[function]]
+artifact = "libpp"
+member = "pm_extend.o"
+symbol = "tbtt_adaptive_setup"
+code = "cb945109096b6c8bd291b70c9b593faca2c524c84115996d622f2b83224f3a67"
+
+[[function]]
+artifact = "libpp"
+member = "pm_twt.o"
+symbol = "pm_on_isr_sleep"
+code = "208e720d5a50f964235a609af066eccc1505afe18f977b07b43720f76310070c"
 
 [[function]]
 artifact = "libpp"
@@ -4135,8 +6067,8 @@ code = "a5cbe452f0370db3da6cb303b83833c4c6058f94c52112bcb8f9ddc149a084ce"
 [[function]]
 artifact = "libpp"
 member = "pp.o"
-symbol = "ppCalTxAMPDULength"
-code = "c0b0edd52a69ea0982b4e16dd443dbfa92039646d4e7c7b4b53d69d50e55e1ce"
+symbol = "ppCalTxopDur"
+code = "b57ce4f68dcb7693960843a7db40957a6a9b055c5fc950302e13757100a8c4a6"
 
 [[function]]
 artifact = "libpp"
@@ -4159,20 +6091,32 @@ code = "01386488d8e7dcbe6489c62cd812768a4a2b5e947d342861b4fa1fa78bf018d0"
 [[function]]
 artifact = "libpp"
 member = "pp.o"
+symbol = "ppProcTxSecFrame"
+code = "8a33a6138d0253cc01fdbd8df0a3654393d1ad2e94133d8aa41c9f0274a7d8e4"
+
+[[function]]
+artifact = "libpp"
+member = "pp.o"
 symbol = "ppProcessTxQ"
 code = "7c64459d3c9c4f13bac49564ebcea30032121c9e1716b9f86e486200536ca5f9"
 
 [[function]]
 artifact = "libpp"
 member = "pp.o"
-symbol = "ppReSendBar"
-code = "32d2982476c0357233a74f15d0404ded6bc5c2da1bdb1112ad93b84ff101d41b"
+symbol = "ppResortTxAMPDU"
+code = "c9ebafbfb0b2376729d34aa9a4eb9280e29c443c64147dac20df59221c005c16"
 
 [[function]]
 artifact = "libpp"
 member = "pp.o"
-symbol = "ppResortTxAMPDU"
-code = "c9ebafbfb0b2376729d34aa9a4eb9280e29c443c64147dac20df59221c005c16"
+symbol = "ppRxPkt"
+code = "b255119c0b8615b4bee76a84b5720f537022b9c7bfa58695c93200e3ed0fd6a3"
+
+[[function]]
+artifact = "libpp"
+member = "pp.o"
+symbol = "ppRxProtoProc"
+code = "452438808228358ecdf7157d036b6ee1d26b7c496491dd2c44544690fea641d6"
 
 [[function]]
 artifact = "libpp"
@@ -4189,20 +6133,26 @@ code = "0b87b1db81ba0ff56780eaecc7911a33d4d552b98fa23eec0785a2c501cdeb3a"
 [[function]]
 artifact = "libpp"
 member = "pp.o"
+symbol = "ppTxPkt"
+code = "c319b71035acb4f20b982797228a024aaa3f0b3e83f20fdc678684a97a75d041"
+
+[[function]]
+artifact = "libpp"
+member = "pp.o"
 symbol = "ppTxProtoProc"
 code = "6e7b2964f8efedf755d8234ed284b94c47b44b0d9ed2b7c9ed72333427f239b2"
 
 [[function]]
 artifact = "libpp"
 member = "pp.o"
-symbol = "ppTxqUpdateBitmap"
-code = "e9ecc5e52f91a32b03f4200666df470eabe6793025e3f9fed5d5fae618212c43"
+symbol = "pp_coex_tx_request"
+code = "d15f672747892b744c792e14b2decc1e719cb9a5085d2d642b5f714f09ea1972"
 
 [[function]]
 artifact = "libpp"
 member = "pp.o"
-symbol = "pp_coex_tx_request"
-code = "d15f672747892b744c792e14b2decc1e719cb9a5085d2d642b5f714f09ea1972"
+symbol = "pp_post"
+code = "5161d84875ff496618e031bafffc47e69cca6b3c1a8f5f215887989114366092"
 
 [[function]]
 artifact = "libpp"
@@ -4267,14 +6217,20 @@ code = "687b6998b90a614951a37cfd2dd890a119c6743139085e5ba1156e5f71b86bd1"
 [[function]]
 artifact = "libpp"
 member = "pp_he.o"
-symbol = "ppHEAMPDU2Normal"
-code = "04fc2185ec2ea484416d3b50bbb23086aa1d50e9f8d9c7da814e9f14a1d0dd1d"
+symbol = "ppRemoveHTC"
+code = "9c9abc74f986f857d703a873b88ac3fec421ee2265fb7198b21060e74e2c726b"
 
 [[function]]
 artifact = "libpp"
 member = "pp_he.o"
 symbol = "ppSelectTxFormat"
 code = "8a80b2fec22586d3e39180ec8e8f3356656bf38227c79f206e0fb5486694886c"
+
+[[function]]
+artifact = "libpp"
+member = "pp_he_ctrl.o"
+symbol = "bss_color_set_collision_detection"
+code = "f4e0ed57da871d9e1430cdd32d8283aabe317c12813062fb1ebbde46c2012f84"
 
 [[function]]
 artifact = "libpp"
@@ -4326,27 +6282,9 @@ code = "c93bcb8686043d6ee41e7c692c3370ddb25e6777a306de3bc4bd8fb8bf0bcbb2"
 
 [[function]]
 artifact = "libpp"
-member = "test_hal_rx_mu_sigb.o"
-symbol = "test_get_nonmumimo_common"
-code = "c3c39dbf747d4f795dd7765c4556b5c21a192d14e39a522105cfc670d149fe27"
-
-[[function]]
-artifact = "libpp"
-member = "test_hal_rx_mu_sigb.o"
-symbol = "test_rx_parse_mumimo_complete_sigb"
-code = "74653a8403cca953f245c51393796cc75d81b5cca92ed6fd4f3bcd5eaf27cd30"
-
-[[function]]
-artifact = "libpp"
-member = "test_hal_rx_mu_sigb.o"
-symbol = "test_rx_parse_nonmumimo_complete_sigb"
-code = "607574bbe3ecdd17527c5385d9bfb5292c9643dc31dcaafd5232cf7d5e5ff3f3"
-
-[[function]]
-artifact = "libpp"
 member = "trc.o"
-symbol = "he_get_min_subframe_len"
-code = "3380ee36bf75004b06d2598b38af170209d55bb0d377a2eb69f2d947aabbc3d7"
+symbol = "BasicOFDMSched"
+code = "489c6e0366be92e2b4c6787ad782c85c4565e08a1cd5b1e2fdc12df5332f7bdf"
 
 [[function]]
 artifact = "libpp"
@@ -4357,8 +6295,8 @@ code = "5710ea73266dba675d92b963ff061f765c1c162a72aa3acef078be10ecb1dbef"
 [[function]]
 artifact = "libpp"
 member = "trc.o"
-symbol = "he_get_min_subframe_len_static"
-code = "8be0e43fd3685bad58f42cbf74019557c360dac189bea64143d9cca642531864"
+symbol = "rc11BSchedTbl"
+code = "c1b271c2e922f2e7bc52828f2946b07c428c42a3e6e80787b24b023668e39155"
 
 [[function]]
 artifact = "libpp"
@@ -4381,14 +6319,20 @@ code = "50116399291c142b29228cae4e4c01de872b2c36066fef3afcb00142b0fc9c59"
 [[function]]
 artifact = "libpp"
 member = "trc.o"
-symbol = "rcGetSMPDURate"
-code = "263ae9942a725ad2b9b8654d2019117c5ab97075f9a20a8b1c968abd849ef6ad"
+symbol = "rcGetSched"
+code = "b6a05dcff114d7780af16b9a609d9ccce05817b44fa93c49660b4158364a4347"
 
 [[function]]
 artifact = "libpp"
 member = "trc.o"
-symbol = "rcGetSched"
-code = "b6a05dcff114d7780af16b9a609d9ccce05817b44fa93c49660b4158364a4347"
+symbol = "rcLoRaSchedTbl"
+code = "0e320cb34bebab5cfd4fbf80f2d438487488542c6d33bc87d74fcd55421fe95c"
+
+[[function]]
+artifact = "libpp"
+member = "trc.o"
+symbol = "rcP2P11GSchedTbl"
+code = "133a98238253f3e651b9e8bcdb17581ebcb15c58e06fefe1d19615949123883f"
 
 [[function]]
 artifact = "libpp"
@@ -4435,6 +6379,12 @@ code = "be0491a6fc7384bda54952e3033e4c6c6209d9e3102f6b04fc269a1847d3f1d6"
 [[function]]
 artifact = "libpp"
 member = "trc.o"
+symbol = "rc_get_trc"
+code = "9b6472fa6ef20647beec3721766af0bf4daa40e2ab8f2cad8af9ccf41bdbd971"
+
+[[function]]
+artifact = "libpp"
+member = "trc.o"
 symbol = "rx11AXRate2AMPDULimit"
 code = "b7800a76d0c456fde9703b2ce4ca50cc36e33719a591c333ce451656bf59bede"
 
@@ -4447,32 +6397,20 @@ code = "1e321c47ece18f68151d511d91590e8227900897aec51c1bc48a18d985819514"
 [[function]]
 artifact = "libpp"
 member = "trc.o"
-symbol = "rx11NRate2AMPDULimit"
-code = "b1cae6c8b0caf134b046cb5914760a5fb13d8938ce46c44092de1ac5c5de005e"
-
-[[function]]
-artifact = "libpp"
-member = "trc.o"
 symbol = "trc_init"
 code = "7e47b90f0b36b0c1fa8b02b1fd438007ebe6f5843504bacb8382563a62172241"
 
 [[function]]
 artifact = "libpp"
 member = "trc.o"
-symbol = "trc_isTxAmpduOperational"
-code = "9ee1c1f056bf7daa35ce19c5637dd190eac83e26d8de4edef3c5753ef3f97402"
+symbol = "trc_onAmpduOp"
+code = "5abdfb210771e4dbbfccdf364d373b569a2d888dc00b243a07d31daa01385c61"
 
 [[function]]
 artifact = "libpp"
 member = "trc.o"
 symbol = "trc_set_bf_report_rate"
 code = "d553a697bc3647209b03a133425af8893b0680f34c0c57dbb64b7160687899ea"
-
-[[function]]
-artifact = "libpp"
-member = "trc.o"
-symbol = "trc_tid_isTxAmpduOperational"
-code = "4e549d60c4e236b88fe9d2b88190e584829a7332b5587d7f2e7a3457556bf010"
 
 [[function]]
 artifact = "libpp"
@@ -4483,20 +6421,62 @@ code = "d8165045d9e692086ccff5047b9e6c1f79bd428391520ff253741c47825e5419"
 [[function]]
 artifact = "libpp"
 member = "wdev.o"
+symbol = "mac_regs_retention"
+code = "d15bc9b5b70e1be544a1be7e635f65f59422084ce0395ac31dcddc25a1975cfe"
+
+[[function]]
+artifact = "libpp"
+member = "wdev.o"
+symbol = "wDevCtrl"
+code = "cc297b1c1df7742ab36c649caecdad20a58e0c5b7281047f8649f7694a131c7c"
+
+[[function]]
+artifact = "libpp"
+member = "wdev.o"
+symbol = "wDev_AppendRxBlocks"
+code = "f462be0dee1176c3ba2284c2519361aa468a02553466bbed3e457f81a77cd033"
+
+[[function]]
+artifact = "libpp"
+member = "wdev.o"
+symbol = "wDev_BeaconMemory_Init"
+code = "40c99fe2ae5383bf4d25ab019b4cb2f132bed12c357934b0bcb7a09eb178ad8a"
+
+[[function]]
+artifact = "libpp"
+member = "wdev.o"
+symbol = "wDev_BeaconMemory_tag_apb_start"
+code = "8c89771ef57d1ad60ca8d1c66d869d75b157735b956d53f88fe9b44e5517469c"
+
+[[function]]
+artifact = "libpp"
+member = "wdev.o"
+symbol = "wDev_BeaconMemory_tag_start_offset"
+code = "4ee1439dcd47723b69b714d1b6ff8e58d07f4848f00db3025df2f95a719fd078"
+
+[[function]]
+artifact = "libpp"
+member = "wdev.o"
 symbol = "wDev_GetNoiseFloor"
 code = "775259e70c961484ef61b12a6c2d3eb67100fb3393bd102170dfc34cf165874b"
 
 [[function]]
 artifact = "libpp"
 member = "wdev.o"
-symbol = "wDev_Get_Next_TBTT"
-code = "38ad53d087bb0d15cfeda83076408dd54fb824d25e956a6cba58b90b33f989ba"
+symbol = "wDev_IndicateBeaconMemoryFrame"
+code = "74a97950490cc422f798ad57d47e7bf84c281315790af81f0bc1d4019dc382dd"
 
 [[function]]
 artifact = "libpp"
 member = "wdev.o"
 symbol = "wDev_Insert_KeyEntry"
 code = "34a3781cb7e3dcf19434712ba7cc39bcec2ea253b550e5863cfb951bbb32b917"
+
+[[function]]
+artifact = "libpp"
+member = "wdev.o"
+symbol = "wDev_ProcessBeaconMemoryRxSuc"
+code = "fa6ec244e648016f404f209dd64ea0b898c2941b322516b826e7f3bb7772e4db"
 
 [[function]]
 artifact = "libpp"
@@ -4513,8 +6493,20 @@ code = "97aea622fac41fc200a1d1b011448e49bde08963b2dc6406837227bb94f487a2"
 [[function]]
 artifact = "libpp"
 member = "wdev.o"
-symbol = "wDev_remove_KeyEntry"
-code = "9c4285ebd44f9f5738b1a5057562152e69fb0ad86f98c62f179c4f3ef5f81487"
+symbol = "wDev_Reset_TBTT"
+code = "880c39b5cf4b1aca6290c5809456706fcca6a426294c93c0f004c366dfb1dfa2"
+
+[[function]]
+artifact = "libpp"
+member = "wdev.o"
+symbol = "wDev_Rxbuf_Init"
+code = "4c822cf265029481bb63c50dcbb5958b90f2f349473f49bcfd8241ac39cce534"
+
+[[function]]
+artifact = "libpp"
+member = "wdev.o"
+symbol = "wdevProcessModemStateRxBeacon"
+code = "8ca4c01abde9c48041aac429b57511787f3fc3c92246cdbee3df5883ee9b9666"
 
 [[function]]
 artifact = "libpp"
@@ -4531,8 +6523,164 @@ code = "977a523d5e4a2f3993c60b2214919d0156dd88eac34a787bc586e7b6d4a2aa4d"
 [[function]]
 artifact = "libpp"
 member = "wdev.o"
+symbol = "wdev_is_mgmt_hwdecr_enabled"
+code = "3392de95fa3d24a1e4209cef121335c55bf491bd05e03e976a32067ced76dddb"
+
+[[function]]
+artifact = "libpp"
+member = "wdev.o"
+symbol = "wdev_mac_special_reg_store"
+code = "6a39c6ad8f2bb2a5aa61c031b224f46c2e8de936259e5b17f51e38d17b816422"
+
+[[function]]
+artifact = "libpp"
+member = "wdev.o"
 symbol = "wdev_process_tbtt"
 code = "101cd146279b40460a640dec5dbd08a3e81d22becf3437a1fdc0355cef22255e"
+
+[[function]]
+artifact = "libpp"
+member = "wdev.o"
+symbol = "wdev_record_rx_linked_list"
+code = "305c875534a08e33e9387034afffd2324f3801290fc44f316152ef08fa712f50"
+
+[[function]]
+artifact = "libpp"
+member = "wdev.o"
+symbol = "wdev_set_promis_ctrl_filter"
+code = "605f10a6036bf7f717553a4f90a80f424ee7c2f90cdc0b753ed13021f53f94c1"
+
+[[function]]
+artifact = "libpp"
+member = "wdev.o"
+symbol = "wdev_set_promis_ctrl_pkt"
+code = "7a5e17bf4b11c64ca0d69639ae26a0fde4ba68eb11b2e309fd2a1eaec49c77ac"
+
+[[function]]
+artifact = "libpp"
+member = "wdev.o"
+symbol = "wdev_set_promis_filter"
+code = "605f10a6036bf7f717553a4f90a80f424ee7c2f90cdc0b753ed13021f53f94c1"
+
+[[function]]
+artifact = "libpp"
+member = "wdev.o"
+symbol = "wdev_set_promis_misc_pkt"
+code = "e38a8400a9fd1fcfeb43fb51dac82388f95c5ee0b33a4cd296137098f098a050"
+
+[[function]]
+artifact = "librftest"
+member = "bb_common.o"
+symbol = "ack_rate_tab"
+code = "3ccc8829883daf195241c1adbe94b397b996debe073ec4f5ce0b8a60c29f419e"
+
+[[function]]
+artifact = "librftest"
+member = "bb_common.o"
+symbol = "auto_ack_test"
+code = "4cd3f22b59c2b184969f053c81d990eb61580eef7fc1fd5fb62155babe825f40"
+
+[[function]]
+artifact = "librftest"
+member = "bb_common.o"
+symbol = "beacon_print"
+code = "84b77db7086005e938640b8fe8ba66f350989c4afcee9c1ec5ecd3e3f8d3fc59"
+
+[[function]]
+artifact = "librftest"
+member = "bb_common.o"
+symbol = "do_rx_poll"
+code = "05673b55211992cd461ecae763d8bd77b470b5f66b8567c9e147faaf5a9b8739"
+
+[[function]]
+artifact = "librftest"
+member = "bb_common.o"
+symbol = "get_rxctrl_addr"
+code = "5f1e015cf7e8e9e1db806852b3ea788affe1824bef116899eaca95110825e1ef"
+
+[[function]]
+artifact = "librftest"
+member = "bb_common.o"
+symbol = "test_tx_frame"
+code = "6baa842c34551f383c51da443473a81fde2e5b1f2c02565f7c952c0b3718a398"
+
+[[function]]
+artifact = "librftest"
+member = "bb_common.o"
+symbol = "trig_tx_frame"
+code = "47d1e453b4c7625f51d8ebdb83e24261e58199802eb3dbd7501e0533e2588a8c"
+
+[[function]]
+artifact = "librftest"
+member = "bb_common.o"
+symbol = "tx_a_frame"
+code = "8543ab7268464e10499e7c0d188933dbbccad831d1bbf15f716afd30a3e6f36a"
+
+[[function]]
+artifact = "librftest"
+member = "bb_common.o"
+symbol = "tx_ack_init"
+code = "ce07a8b3870f037392b10b550a8b9c70335d26ca0c263e60dd9c4cc761d266e0"
+
+[[function]]
+artifact = "librftest"
+member = "bb_common.o"
+symbol = "tx_ack_start"
+code = "85e791bf7c17528968b28579c33eb4d5c1f09251d49a45177f9d4d838f8bd502"
+
+[[function]]
+artifact = "librftest"
+member = "bb_common.o"
+symbol = "tx_data_frame"
+code = "0f80663f1c6a8a0167c7016816a2e78438c4b0d5cee543572d4ea0703b9600e6"
+
+[[function]]
+artifact = "librftest"
+member = "mac_common.o"
+symbol = "BackOffCountGet"
+code = "210b6217d7aaeaa72e3afeb537cfec5ad4f8911e24c4527283e762d067498032"
+
+[[function]]
+artifact = "librftest"
+member = "mac_common.o"
+symbol = "ConfAddrGet"
+code = "3b81829fd5f82e9d2a654bae42f7122e7bfcc997c8c664609da3408db00f7ba2"
+
+[[function]]
+artifact = "librftest"
+member = "mac_common.o"
+symbol = "Plcp0AddrGet"
+code = "6c8aabbf688ea77deea0f77a9f8ee282a1d8b86c809ca545854a2259a6b0d631"
+
+[[function]]
+artifact = "librftest"
+member = "mac_common.o"
+symbol = "adctrig"
+code = "7f6d0dd9d46925116b97eb69111bfd172f6e77adf0926d81603e5cfd45d3f730"
+
+[[function]]
+artifact = "librftest"
+member = "mac_common.o"
+symbol = "fill_tx_frame"
+code = "33e0efe3d8f80af4f97ae26b60427235aa7b3b0239c07a08af2b96b01128aac5"
+
+[[function]]
+artifact = "librftest"
+member = "mac_common.o"
+symbol = "mac_init"
+code = "70d2d64405395b6026c83e3b4be8689e7cbb8b36c4be86d3db2e52881b7b75ca"
+
+[[function]]
+artifact = "librftest"
+member = "phy_test.o"
+symbol = "check_noise_floor"
+code = "47326ef3dee63f8dcc74e9b1d51bd5e78991ae57600a94c9583581a1bc59061d"
+
+[[function]]
+artifact = "librftest"
+member = "phy_test.o"
+symbol = "force_iq_set"
+code = "902d836ca86243fc09454193bd3a4313ff34f4c7c320340cf2688dfe42c9d313"
 
 [[function]]
 artifact = "librftest"
@@ -4543,8 +6691,44 @@ code = "867a79ebd1ab19e4da56fc4d93d9ed9701cfdf5b45bb406f3c398cc5e686086c"
 [[function]]
 artifact = "librftest"
 member = "phy_test.o"
+symbol = "force_tx_seed"
+code = "407bf8f4e08bc866c2af33c6fcdc4cdb32546a7e82db3b65435b6f643eada918"
+
+[[function]]
+artifact = "librftest"
+member = "phy_test.o"
 symbol = "get_rfrx_sat"
 code = "db096fd9ba28b9f70fa17e078f15e8a9c123b1b4b9a49fc263636bc5df7df73f"
+
+[[function]]
+artifact = "librftest"
+member = "phy_test.o"
+symbol = "phy_11ax_tx_mode"
+code = "7f763ff37757b036e969676d3f31c12baf6f9631934c53fde46fdc73bb546747"
+
+[[function]]
+artifact = "librftest"
+member = "phy_test.o"
+symbol = "phy_11p_set_1"
+code = "bbdd920fa5cf67807346e3ef85a769c60e0cf8badcc5aa66a8b1326c2bdd1f23"
+
+[[function]]
+artifact = "librftest"
+member = "phy_test.o"
+symbol = "phy_get_tx_rate"
+code = "a99d336f5cba3a9701e984065c8d1360e583bbc1917fdb58a17defce2ac715d0"
+
+[[function]]
+artifact = "librftest"
+member = "phy_test.o"
+symbol = "phy_iq_est_enable_new"
+code = "4b5af862cf2e3bd7d0bb41f3e55672d2920df560b5270834d2c7c75ebb9685db"
+
+[[function]]
+artifact = "librftest"
+member = "phy_test.o"
+symbol = "phy_peri_clk_enable_modem_on"
+code = "954e512a417023ca514f7b88b8936fd06971f695e8180bb43d813b6f9c98928e"
 
 [[function]]
 artifact = "librftest"
@@ -4573,14 +6757,272 @@ code = "5a13f8be99a86b16ceb02f9ec1e21c5d800f9f56a5b289c21a68699ff15344f1"
 [[function]]
 artifact = "librftest"
 member = "phy_test.o"
+symbol = "rx_spur_remove"
+code = "04585c1b4c67ecbe91608d79532c08f7ce7c96d5dcd36fc8d75a13073dde1eb9"
+
+[[function]]
+artifact = "librftest"
+member = "phy_test.o"
 symbol = "set_dump_mode"
 code = "4162772ca6cad3a8ff0ddce5b448e486a058d94539b1b67ec33d528b2776f513"
+
+[[function]]
+artifact = "librftest"
+member = "phy_test.o"
+symbol = "set_noise_floor"
+code = "5ffba541758066e40504e3b483ec9e1b5ade9d904e7515031672bfb98901bdf7"
+
+[[function]]
+artifact = "librftest"
+member = "phy_test.o"
+symbol = "set_txdc_dig"
+code = "768f4549512ccc98f262fb8ccfced8d9819b17c259d92c8aca5caa549f3e017d"
+
+[[function]]
+artifact = "librftest"
+member = "wifi.o"
+symbol = "FillTxPacket"
+code = "fc8bd44545a29cf8413bab1952dbafa1b85a1e896b97af02b6c0a5a7f4de6ce2"
+
+[[function]]
+artifact = "librftest"
+member = "wifi.o"
+symbol = "WifiTxStart"
+code = "38b92ac7df8d2543a5e46ae26b4f4b8d10ab0d5f0fcac35cd9ec94d47cc350d5"
+
+[[function]]
+artifact = "librftest"
+member = "wifi.o"
+symbol = "burnin_test_func"
+code = "eb9ba0c5c787607baf249503ed4600b3edfd5e0cf482bad756bde7e8e002ffef"
+
+[[function]]
+artifact = "librftest"
+member = "wifi.o"
+symbol = "get_rx_tone_pwr"
+code = "e89d4b476f9fa2c5d366a0463704070fc30da369ce72d0cb8dc5eb6ce01a2571"
+
+[[function]]
+artifact = "librftest"
+member = "wifi.o"
+symbol = "pa_reg_opt"
+code = "3392de95fa3d24a1e4209cef121335c55bf491bd05e03e976a32067ced76dddb"
+
+[[function]]
+artifact = "librftest"
+member = "wifi.o"
+symbol = "phy_dc_iq_est_test"
+code = "9ff8c3a7bc55a5e7f90efd4a6ff52d2ca98f74c2ac3ffdbabd5416bf0561f0b9"
+
+[[function]]
+artifact = "librftest"
+member = "wifi.o"
+symbol = "phy_enter_critical"
+code = "82000d0ef706de3f2cf011239d156fc30a0c41e0fc07e1d7e755f2e8f143def9"
+
+[[function]]
+artifact = "librftest"
+member = "wifi.o"
+symbol = "phy_exit_critical"
+code = "be7b9b2e5febaef3ef3f45b57489b02bd25fc0673a3c8be300be8a779b725bfc"
+
+[[function]]
+artifact = "librftest"
+member = "wifi.o"
+symbol = "remove_11b_4p8G_spur"
+code = "ff8648d9406ae42a5e80e9ec105f93c7f96d032826fbe16fb3a5cb6b5dafe7a3"
+
+[[function]]
+artifact = "librftest"
+member = "wifi.o"
+symbol = "rftest_open_clk"
+code = "a3e657f2125a191b70209c1968d2938f516910d223b84798c2f7af8fcd4e8fc4"
+
+[[function]]
+artifact = "librftest"
+member = "wifi.o"
+symbol = "rftest_optimize"
+code = "d1b53757c243b8c2d3c652012c5ccf1c823ca23fff415a0b65bd1217a8287e94"
+
+[[function]]
+artifact = "librftest"
+member = "wifi.o"
+symbol = "run_rftest_case"
+code = "d976dbea8c9071fa93138271ea6a5efc1630c8b3cbee9dde714e07ce381dbbc3"
 
 [[function]]
 artifact = "librftest"
 member = "wifi.o"
 symbol = "rx_init_gain"
 code = "1eb55ac03c531b947679973b6974d640540d2f1cf6e707cb769f227bde552a81"
+
+[[function]]
+artifact = "libsmartconfig"
+member = "sc_esptouch_v2.o"
+symbol = "CSWTCH"
+code = "dba6126287ba23dd8957e620ac4042453cb083bbb2e99ac432b8a3e38dd3eb5f"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "Cache_FLASH_MMU_Init"
+code = "dda7bc02c7c6341cdf6d66310507c1cfd324a05ae1370116ca2f1628f186b291"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "Cache_Freeze_L1_ICache0_Disable"
+code = "17e0d44645c4d8d21596678e4dc01647dfb33d75daa87e9cc30cdd4c7689c97a"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "Cache_Freeze_L1_ICache0_Enable"
+code = "771ef259538c6f7eaa9d51ba87c768a09c7cdafbdaebc832464ca45a90275f5c"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "Cache_Freeze_L1_ICache1_Disable"
+code = "f1e8d01f4a1688cccc2a198b8d24aa4e0a05d67523379bdd49aabab012d3c383"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "Cache_Freeze_L1_ICache1_Enable"
+code = "ba089d9764500e9f5acce9a0a5ff25d81f0c1d6c5df8617d5eafc7f37b01e580"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "Cache_Resume_L1_CORE0_ICache"
+code = "408873489865ec20249608ab193475a8d987751c03237708308320c808dca19d"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "Cache_Resume_L1_CORE1_ICache"
+code = "42e0592344a6663a5b97ed622cccdfd6bbcdc67c3c3266ffc7318cb9cfd57c0e"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "Cache_Suspend_L1_CORE0_ICache"
+code = "7c62e79373921981ec20d981c1c04bba72d8df026eba30d6ca3549ef5e081926"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "Cache_Suspend_L1_CORE0_ICache_Autoload"
+code = "df33ab006702e48eb354d796bbb6f53eaaeb026cd1cef97244c06f7058ea5ee3"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "Cache_Suspend_L1_CORE1_ICache"
+code = "079e0ed3c0c22a5f36240422fb3081f36229f21c9f0538469758383787a3da14"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "Cache_Suspend_L1_CORE1_ICache_Autoload"
+code = "b4cc5100d813d97646988a2edac4812cc0b0af3d84ab134a7bbba7f14be669b3"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "ROM_Boot_Cache_Init"
+code = "2dcf0bf7460dff27195fe8aa11e8ca8099933f57614bb517a8d8c49406284039"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "SPI_WakeUp"
+code = "33f0a321f7588b23e688b1a224917160acc7b9c802cc89ec328aad2062cbf234"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "SPI_init"
+code = "a2e4edc4b8f9ca9a452ec97dc51254dfe104c7defa9aef251eee55a4f1c4b781"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "SPI_read_data"
+code = "5f2264d0fc780f5d55a10c59c567906ced8732a611e61e02659df5d020821e8a"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "_esp_rom_spiflash_read"
+code = "42536fdbd1d2457de1a25fb840f8fee290d39654cd69400de5160af7a2db6cdd"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "esp_rom_spi_cmd_config"
+code = "31706fea8d84d63c8d72aeaef0b6cc3dd9d67c67c3ff4f26d83ad3d5a811589b"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "esp_rom_spi_reset_rw_mode"
+code = "c82a007f9031d46f69a1a31aeed2e582c576b5a9ad908c0a9e6dda1c71eb538f"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "esp_rom_spi_set_op_mode"
+code = "7a86713c0f1383e6d4eecf6a3e43054472221528095a4f12f374e9909d4f19c7"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "esp_rom_spi_set_rd_cmd_bit_len"
+code = "452bb6040d3261bfbebb99667e6d0589126450f35a008f9b498d6fb5b3f24bc3"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "esp_rom_spiflash_config_readmode"
+code = "c38bef07baedb7cd199bcf6b4892c54e251fb38bdbbe6ccd35cfd0926a54975b"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "ets_delay_us"
+code = "100a799cbf6f15b71881c936159a3706a9fd05515b9f84e26eb9e2944cc944ea"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "ets_set_appcpu_boot_addr"
+code = "9a70ca547814948cd2d2dafdc3d18269556588728051ddae5ea3cbf70032f1d7"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "g_coa_funcs_p"
+code = "cd2a11a2af55b6d6887a7071212bff97d23ce1b8bcea695838caa7bd76d32d28"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "g_osi_funcs_p"
+code = "cd2a11a2af55b6d6887a7071212bff97d23ce1b8bcea695838caa7bd76d32d28"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "g_saved_pc"
+code = "18fc7e061f134bd9ee68be298eaae057cc71e7a286dc3048c666483bb4691dca"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "g_shared_buffers"
+code = "2f2014e8c5ef03c2cbed00801a4009eba29e8275f8e783a0b3a38c30e45b1792"
 
 [[function]]
 artifact = "rom"
@@ -4605,6 +7047,24 @@ artifact = "rom"
 member = ""
 symbol = "hal_he_get_mplen_addr_start"
 code = "73c0ac68034bd0b0235901960c1046f6f7b8d6c9df618bfbe087d0453938096c"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "hal_he_set_ersu"
+code = "ea07c1cd20a98b1eb1dc5c50477b9dba0a1fa8cc264b73931ea1b6c775241c80"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "hal_mac_deinit"
+code = "91675a1373eba8932b86e26fed18dab3584cc9cecdbb4f41dd853d5cc7867d5c"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "hal_mac_get_txq_complete"
+code = "c75b16a05f4493b31753da4ab0b3b51d45b7e1d664f09e7c7a5d15edbed4e15f"
 
 [[function]]
 artifact = "rom"
@@ -4639,6 +7099,12 @@ code = "f04a682c0e8c16a9434706b5901f6bf6c7bff3144c18bca6bc1f115ced59c20e"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "hal_mac_txq_enable"
+code = "404068ef3fb0b887c1456b42ce62588f3e85a1c0f41de32567d9511dfb07d56c"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "hal_wdev_timer_set_target"
 code = "49909a8655cb02461d8dfdd7465ae713e3b5a53cfb10b59f3d0ed6d6918cea7a"
 
@@ -4651,26 +7117,20 @@ code = "d645301f184f019d3d1125ef934f0f72b1b729c3fa93a5156820b0034edc1d36"
 [[function]]
 artifact = "rom"
 member = ""
-symbol = "lmacProcessAckTimeout"
-code = "aa179f06ac773f7edc783176e0f0f90ab20cf3ebd3eaae0f26326d88c0eaa5c1"
+symbol = "he_max_apep_length"
+code = "6705080cf8a6d35235d48f3a12e157ebdd1340a1f5708076a9fafc2acab1ff95"
 
 [[function]]
 artifact = "rom"
 member = ""
-symbol = "lmacProcessCollision"
-code = "552e02541e1878baf445bdf83202d26eae6b463e5786a39884a069cc36a8c981"
+symbol = "ic_reset_extra_softap_rx_ba"
+code = "5dfc8d04658d185290774ebaec1fb6c4e9c354a220e73b7d5d7b0a9aa169ffe3"
 
 [[function]]
 artifact = "rom"
 member = ""
-symbol = "lmacProcessCtsTimeout"
-code = "f2a05612ba9f7cf0c4b741d7c54d25bb75f2cb86cc25eb38337d3d98514a9ac8"
-
-[[function]]
-artifact = "rom"
-member = ""
-symbol = "lmacProcessTxComplete"
-code = "83e1d892883146ed6e33f60be2d8fad9bfd63f1389495384ee50e5fb1ab61a5a"
+symbol = "lmacDisableTransmit"
+code = "167b76769e865b5d1f3e4c7d85a22b8ea75347386505b188f22d57ad67b9173d"
 
 [[function]]
 artifact = "rom"
@@ -4693,14 +7153,38 @@ code = "59f2d59e70ad3989971986a273f761a0da823416cece0f548aa5ef15a2099e17"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "mac_tx_set_plcp0"
+code = "c31b6dc40927375f7d14cc6427fc1f6e9982e1c17ecd0bf4ab57cce7f6571606"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "mac_tx_set_tb"
 code = "f224f8b4b07b2d42b07ab36047f6e987e168f49608563a2ca30bc8815f486b39"
 
 [[function]]
 artifact = "rom"
 member = ""
-symbol = "memset"
-code = "568f1d35e758ab82126426a68435e6740e2f192dcf667e24fcbe281a33fd9388"
+symbol = "mac_tx_set_txop_q"
+code = "b378c9ed3987451861b19f10bd500a3fc26246ac62125e84fd5649e14aca8cdc"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "mu_mimo_special_cfg_user_num_2"
+code = "7d8369c18022b770ba0ffed2a697427b852d967b9e23b966bfb9679c072a387f"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "our_instances"
+code = "5e2305c421db04dc157e5b478bed955757f4fdf35cfadb51c47c431088279efb"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "pTxRx"
+code = "cd2a11a2af55b6d6887a7071212bff97d23ce1b8bcea695838caa7bd76d32d28"
 
 [[function]]
 artifact = "rom"
@@ -4861,6 +7345,12 @@ code = "7f39ee32383eeb474410f9baa6a8ac9efe656305602a563187d721ce1737958f"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_chip_i2c_readReg"
+code = "2b9cc4e945e413c6bfffe688cc87bdedb6c4897d910d7c2d8384c401e51875b7"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_chip_i2c_readReg_org"
 code = "ae7e812c155be8535e849b6e4282bef028d55f63501e82d8d2e1ca0664d5534b"
 
@@ -4869,6 +7359,18 @@ artifact = "rom"
 member = ""
 symbol = "phy_chip_i2c_writeReg"
 code = "a4924b5380085916f4389e1d18925009ddb8c4e2b83f408a63574c604a5540e8"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_close_pa"
+code = "d04a8ba8b0b8340b0bfae85fed5615eb84984edcb860ce0005843a046000e300"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_code_to_temp"
+code = "6423b4c753b74165722b87240082f4803d7db70a363bb2af4bc3ef7b14d5f152"
 
 [[function]]
 artifact = "rom"
@@ -4893,6 +7395,12 @@ artifact = "rom"
 member = ""
 symbol = "phy_dc_iq_est"
 code = "7045815caac254e09520cf78b6ebc3ffd5f79ab3aee04be7f9e72ee8587dabac"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_dcode_cal_init"
+code = "92ac5d4f8b4c2d1cf72e21ad2b6ae30329cb30a141b1f859da567daaab0a6b85"
 
 [[function]]
 artifact = "rom"
@@ -4963,6 +7471,12 @@ code = "77932b5a83da49eb46ca3fad1319f9c00beb8a9603f1e8ff42cc10828f5ea711"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_fe_reg_update"
+code = "cde7ba2deb8f6fbbbafd9494d0e26369fed682fef13a2c25d2297eca1d93933b"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_fe_txrx_reset"
 code = "9fef42eaf830e8e91e638cad0eb3f9c86df37e1b6113ff76533361371f8c59bc"
 
@@ -4971,6 +7485,12 @@ artifact = "rom"
 member = ""
 symbol = "phy_fft_scale_force"
 code = "28be9c3055f6001376113c809e85a09c304ce790c2da5d13355fc7cc8c37d893"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_filter_dcap_set"
+code = "1115d882a97789db0fe26dc9906a33edfde97adf810916e81f96601548228208"
 
 [[function]]
 artifact = "rom"
@@ -5023,6 +7543,12 @@ code = "701e7a9db0890b78d71181562c326b76cd3e62fccaf2bcf9f552ceb3bd89c9c6"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_freq_i2c_write_set"
+code = "33de042a8b968602f00494c48814bf841c310d10f3b8827fc5596287a1410341"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_freq_module_resetn"
 code = "da398d993ba8117a32ab0b2493e0111243b965f889b555148f285bde043f4b2c"
 
@@ -5065,14 +7591,62 @@ code = "d744b995473c1620b0079326649590301a379db68f703f79df1eff6789df3e5f"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_get_freq_mem_addr"
+code = "14b1b2939445ecb52f085fd09695dc842e24b8a558191444ae148f5e8660a768"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_get_freq_mem_param"
+code = "ff7100582ce51628363d13571590491a95473ba34a3e39032d12dc1f25109431"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_get_i2c_mst0_mask"
+code = "fa710d37ed11d4c839824e61974db4b869afb222eb3689107823ea19ec517b43"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_get_max_pwr"
 code = "ce7d97f47df17fb5d2bff1647f6b442999efc16538244db2cbddccfb26cfea60"
 
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_get_most_tpw"
+code = "3cd0477cc3fa3ce86fc6241317082f459e5f832d8c10bc65ccc8d85dd709fdfb"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_get_noise_floor"
 code = "460ef68a6c8aaab8d4cc2f20c65662f6ea0401241c4f7b5a761649e1d679ae0b"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_get_power_atten"
+code = "127eedc015e1ae4f7290941ebde2e77bade3961940c2224797d1ed404d04ef8a"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_get_power_db"
+code = "57265321ed9c2c7bbcfe11415f1930c5dea8c1475127bf5a1f1b908f6127fa80"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_get_rc_dout"
+code = "2eb7621ffcdb4a154a1a31866bc024c9460f95533c9cb8042ea35877648801bd"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_get_rfcal_rxiq_data"
+code = "79cad9a6ce67dfe5d24b71b5b8626f76f159f83567c5c818c5c1b05f24251f43"
 
 [[function]]
 artifact = "rom"
@@ -5125,8 +7699,44 @@ code = "a2c8646e2fcc5be59d0c5423bb0c470bb85b345122e81c79f67c8efaa108a006"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_i2c_paral_read"
+code = "d2d94bf9d4ec23988c7aed4bdf7e6b3b264ace5dc0a8db6ecfc67981594a59c9"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_i2c_paral_set_mst0"
+code = "76f8c81c27323744dc7dd347d2ee9539c7e51f919f57325fdf4cd638e095ca29"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_i2c_paral_write"
+code = "27187d3c11ab652020fa1e1314f9606ebd0c915f17ba49df265e8b8f56e4998d"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_i2c_paral_write_num"
 code = "9cc6b957117675eec70a9a27fc3a96332b54a6599929826752fe3b561a340593"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_i2c_readReg"
+code = "07d5889809f40d95669512ddeb170b10e369094934d2558711683ab25d2f22d2"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_i2c_readReg_Mask"
+code = "71c519e7006f9b634d4342d634098e8d2608f7f2c679f5072b86dc543b721664"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_i2c_sar2_init_code"
+code = "3fca416c5b59eea5bc90522cde684032873e9f7c23306c3b57a95202b47a6c15"
 
 [[function]]
 artifact = "rom"
@@ -5173,6 +7783,12 @@ code = "b6fb3c065fc215d92783306c423179e44b361b1d9e4382fcdfa3b93d7ece2938"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_loopback_mode_en"
+code = "10efa34ca58f3789f29b8efc6a2157469d7e83a71641e19add51a935bb6a92b4"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_mac_enable_bb"
 code = "5149fef5c58934288c46edc44681ce5e613eb24540ff7731a1b6ff6dad18e82a"
 
@@ -5181,6 +7797,12 @@ artifact = "rom"
 member = ""
 symbol = "phy_mac_tx_chan_offset"
 code = "5c6d4567541bb2e1b9228813625792608f31bd1bdd29eb4fd821ef75db7d5cd2"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_mhz2ieee"
+code = "454713ca71496cdcd494cfbce5c4081240a1700fcc76503fbeae0f2724f9101a"
 
 [[function]]
 artifact = "rom"
@@ -5203,6 +7825,18 @@ code = "bd650b0330d3075e590f32ab8aac0a0b6d33f9820240cbe5d0f019a24caf1f00"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_param_addr"
+code = "f66492b16e9dedfffcb813acae85584ab330b4c6d4c3dba51561cf06d7cad728"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_pbus_clear_reg"
+code = "806b331a1f20b03d02ee270033349d89a3164f859bc292e0fa3461a36de18a67"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_pbus_force_mode"
 code = "05156c095f49828d2c056108df48d3c74b887c63f139a76aa0f39620f87f6009"
 
@@ -5221,8 +7855,50 @@ code = "082007999cc8656024f20a5945ab1468c5077aba6bd39e543fa5c5a4192d283c"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_pbus_rd_addr"
+code = "7569561443a8942cbb5d35a999a17ef37fc4bffccd40f0bdf59f491ef34763b5"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_pbus_rd_shift"
+code = "fc41e1460dc5292515ab80ac14a50223ba91d6940fa165f23afe295a51393a11"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_pbus_rx_dco_cal"
 code = "1f633571f9abd71deaa9d5ed3379a10dbb18c3579b76368ad1e2fc117560f7c1"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_pbus_set_dco"
+code = "58d47e81fb3b0e101934bc3c9208aa7e4e2c14798040ecee33ded66956a68e09"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_pll_cap_mem_update"
+code = "663375d10f9bb10031a1e3b1a9b5bf3932c0b683e7c8e309abf5138ba5fbc128"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_pll_dac_mem_update"
+code = "8c07ffb9650bd014c6533e999e9bff2d720539a9c4cf9cb67c5394599b5eddfe"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_pwdet_code_cal"
+code = "c9b7da4b23e219a09b22290d486eb042898c5a0def0393d830cd91108d7cdaab"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_pwdet_ref_code"
+code = "1eb659c68e73c8cc857651fe9c25def5919d00fe97cbfafc2b45ffcc7b305590"
 
 [[function]]
 artifact = "rom"
@@ -5235,6 +7911,12 @@ artifact = "rom"
 member = ""
 symbol = "phy_pwdet_sar2_init"
 code = "fec66e532ee853875e47cf61f5e192807191934ab853fc504907f7a11f8effd4"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_pwdet_tone_start"
+code = "d9c78e789357ffee959d45bd6de0cee9b685ce57809c02d4af41f80e2eac4f85"
 
 [[function]]
 artifact = "rom"
@@ -5257,8 +7939,20 @@ code = "4b15c1bc8c83d3cb9d28c9ef11b713a1c90434b03e8a208d4fe190cbbfc7524e"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_read_pll_cap"
+code = "4d70a5fa58e38c80eb2a500ff7fe7a852db6d2221b5a40dd312c1f6aff3f4ce6"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_read_rf_freq_mem"
 code = "289e64c0386aaa12fd2eac93dedf2ff1e98222dc6314701958a28c34a1f9aba2"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_read_sar_dout"
+code = "cd1a1c5982054a9d0ec60b4373dc45b387ca68fd950c832ec1ab0f02a8bfef9f"
 
 [[function]]
 artifact = "rom"
@@ -5269,8 +7963,44 @@ code = "da11d9f4b08f8f2d4fe8308dd520889b69de964cd0395ee5de50e2f844c85a60"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_reset_ckgen"
+code = "f2c10bda9bacef6eebb83e4432eb074a6db35c294406df7d5000bb944baa253a"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_restart_cal"
+code = "37acdd4b110713d7755f8ee7fc29abe8424836e6d6753cf5cd5fbda0ea49c3ef"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_rfcal_pwrctrl"
+code = "585f5a32712c579b88076d2d2a4ae97687cf0e9820aa2c30d3ab7c13b8d40708"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_rfcal_rxiq"
+code = "aae85e7d8d0599b750c95eac14f3e778524d122c211661960bf4fce7bcaf41e5"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_rfcal_txiq"
 code = "17b7b5fe00795857fb0f44d61951cae7cbea96cbd374a1645573fc097e242926"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_rfpll_chgp_cal"
+code = "b9ac496464b0d5b7e29cd369b0f6a6f0a72a9a607196f8679ed98a30b1ac9276"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_rfpll_set_freq"
+code = "04b64141ad7c4665e0ff39bb6eb893f1b012e3a6907adedee3864359f6604beb"
 
 [[function]]
 artifact = "rom"
@@ -5311,6 +8041,18 @@ code = "420370fed985d13a1b417e8ef8bac84c827bb5d8514c5676c7a670e66478dac9"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_rxdc_est_min"
+code = "0ea60e05dd893106a73a0bb50200c729b634d9a4d51e82861d5600f175249100"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_rxiq_cover_mg_mp"
+code = "9ae39d954cf00d0ed6c4617c50ca7b32345ace8ba221effc0afae93acf1e562c"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_rxiq_get_mis"
 code = "4420cb567f6cb03e497179337ec57106bde49bb146859043196ae48a53cdb7ad"
 
@@ -5329,6 +8071,12 @@ code = "b8a7ec3f45d356baf42dfccd05b8753155144f91e01aa3447fb6cebc20ee8b0c"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_set_bb_wdg"
+code = "c28a7d0a8a07de14a104770d74c9f131175f50bd2901185520ea33d729ed0783"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_set_cca"
 code = "9c46eff4d596fb8d680b6b53b72e005ea5e17a15cd7fea59b44193d6b8bc5543"
 
@@ -5341,8 +8089,38 @@ code = "39753e67615232b78e478c2e610c44ed1e91cb7eda56b9b77d6548f12b7ba348"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_set_chan_freq_sw_start"
+code = "e1a073104fb3cf480e4828e5fdde5d8aab20576039ade848beeec9ee21621de7"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_set_channel_dcode"
+code = "97fb8e788af2ef618343ad9e3ef51dbabca8af04231399c9e72e1700b5b3ac18"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_set_ext_dcode"
+code = "1b3066c1395719c2875b09b044e7085413323095d5e012310be14c4a6b9e5ef2"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_set_loopback_gain"
+code = "9f24e97a96eedca959da0c94d6abf4161099135ee4d6dc572de28656989a6dd1"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_set_pbus_mem"
 code = "55a48033d7599fd360a16a84bd1e3d6e229330550f602d87f3c11f925f11d8f2"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_set_pbus_reg"
+code = "afd5812c7dba2b3b389233c1db4455dae09f041a15bb337825aca2b7b7439112"
 
 [[function]]
 artifact = "rom"
@@ -5359,6 +8137,12 @@ code = "7ed1bfd841cb0ed814f0fe2cb6ccb6e39b7bbbeb2fc80194324a74c0952f3c8a"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_set_rx_sense"
+code = "eb2650943a28409504d31e86d8408b2528e4a68161105973e85d0cdc94d75483"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_set_rxclk_en"
 code = "fee40edec9311be66ad0c20661f635690dd47c824431e2c67cc1c6058b01ba50"
 
@@ -5367,6 +8151,18 @@ artifact = "rom"
 member = ""
 symbol = "phy_set_tsens_power_"
 code = "509272eff4231b43172228fd3328c7089284cb2041f97bc6fa0cfcc50286f31c"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_set_tx_gain_mem"
+code = "89e6f102bf4b7218c781bc8492554702d6214fbf3cc789309c2d489a343306f9"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_set_txcap_reg"
+code = "dd0d1c9f4a2c69a5510e7b83b206c45e74296fc84dc9cc4392880962e21ff4a4"
 
 [[function]]
 artifact = "rom"
@@ -5413,14 +8209,14 @@ code = "ec6eff4305546acb5763ed7f3a10f1bb8580668e0e6724fe94aa83e6f70fd2f6"
 [[function]]
 artifact = "rom"
 member = ""
-symbol = "phy_tsens_dac_cal"
-code = "e23505499ee667dc4648b0d61c2376557b79e3c006cfd3333f60aba9d71248f2"
+symbol = "phy_tsens_dac_to_index"
+code = "460aa952475ec58806e1fab93f625d580d6dcdd4f06581700f77c35acccbbe06"
 
 [[function]]
 artifact = "rom"
 member = ""
-symbol = "phy_tsens_dac_to_index"
-code = "460aa952475ec58806e1fab93f625d580d6dcdd4f06581700f77c35acccbbe06"
+symbol = "phy_tsens_temp_read"
+code = "cc4ebdc7f0bf1e18b9f76152888b7d54b673c9f5c7e59b39e6e4566c23c7bcef"
 
 [[function]]
 artifact = "rom"
@@ -5455,8 +8251,20 @@ code = "dae783325b9463aa36f7ef719a1436e675e41fa018127cbb6345197c60a7a402"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_txcal_work_mode"
+code = "adb0fa3cf388b92d82f13a44691602ebfebe1bf7978b8a0ff10caf2f00b402c6"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_txdc_cal"
 code = "a310c05d9d7c059bad26831407390bb1380a7ca8647e21f37e2ab88e15cf2e58"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_txiq_cover"
+code = "dd24b5f6c96a080a97594e4e6b7873aae78ce7b6b1417696d3683e3e1b62279a"
 
 [[function]]
 artifact = "rom"
@@ -5473,14 +8281,32 @@ code = "cf7bf87a28562f723cfe70460e1d0b430f33b7a204d1f6fd41b9ce4b0082288c"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_txtone_linear_pwr"
+code = "0baee40fb341ef4c12d7f440a4b67fd7e954ada0cc0b8b2edf4f018e51dd212f"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_vht_support"
 code = "345bb82525cbb8b4b3cf60f999ccc216c99ea178b905bed92f79de4e0826784a"
 
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_wait_freq_set_busy"
+code = "2681aed5640f39b54def21191d528dfb63e040a7acc2b6594e0f724d01956930"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_wait_i2c_sdm_stable"
 code = "d77d3daa2bdf1101ad365cf5d2fad4a0aee28483b9cf2bfdc6db1ea5a861a381"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_wait_rfpll_cal_end"
+code = "b2df95e46486cfddb0df45c97f23473695fd0ae8a78256b578cb6debe41739d3"
 
 [[function]]
 artifact = "rom"
@@ -5509,8 +8335,20 @@ code = "5f2b2f5c526751027299144888749190fcf7f64ca48e3f93349aa4ac3ae8a778"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_wifi_get_tx_gain"
+code = "87e8a5a81d5d026bad0b9e1f2a782677e4e753ba3cdc29a904417901a061e412"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_wifi_rifs_mode_en"
 code = "4eb9df53af01d6bb81e5dcba19513bff414a7562619763fbb0160ea2e4f7de86"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_wr_rf_freq_mem"
+code = "da25b42eabfa44eece09668bfca975563b5bb2791c34a177e63e47324a22f027"
 
 [[function]]
 artifact = "rom"
@@ -5533,6 +8371,18 @@ code = "67e605d5382158a598805ed102368b94b9199f9d6af32c390ee2d8df43768f4f"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_write_rfpll_sdm"
+code = "0d02a883de59bdf700b58f05a9c7e52f8c3d52e7ce4db0c7fb72aa2ee90e3132"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_xpd_rf"
+code = "7c3956395f7f6d3ed82713b24157e635f284c182dea3696a099786a8425fb514"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "pm_clear_wakeup_signal"
 code = "f1acb79b7a0ce22a05069e9ae7e9dd192b8e35f95c764cedffcfc769ad2f4d1d"
 
@@ -5551,8 +8401,104 @@ code = "ea31a60204d92f4fe1b99bfad5390f1cc5d85686bc672f11468ab2bd31192d2a"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "ppProcTxSecFrame"
+code = "49782e2fb7f44d0cd940ce04fc88c0c3bdf8e482feb8d7a0933b76a4abada58f"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "pp_wdev_funcs"
+code = "cd2a11a2af55b6d6887a7071212bff97d23ce1b8bcea695838caa7bd76d32d28"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "pwr_hal_set_beacon_filter_frame_crc_state"
 code = "6bfd2abf13e6f3f8b071407af54e8a6d0f5fdd6c82c8cda9dc8b02f6873e121d"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "riscv_pma_flash_boot_cfg"
+code = "27f552a6f2c436cf53931d439dfa1c3d2e26ec1e6e1cc099e272987ea1e788d8"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "riscv_pma_init_cfg"
+code = "184e120be88dd651c3b85180874faf412f0f4f2c870eb9d3d6faad074dea24ca"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "rom_cache_internal_table_ptr"
+code = "eb9935b56b8a7d74b6aaa64856bf6f44688f3abbd517ebede3c17504f9e8c707"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "rom_default_cache_internal_table"
+code = "cb205d81838180b72a63c9fe96b0647c22f9115f26f66719ad028e9d6d73ac53"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "rtc_get_reset_reason"
+code = "23716506b47854199f93a751c4b5125c4911edf6e285e0f1cfffe5bae60db8d7"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "s_ht_ampdu_density_us"
+code = "b6795708ae6c75e2ecacd188cf1ef357649d6f6cf7219e341c7b28eab7cec880"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "s_is_rsa"
+code = "ba28b82db2f09773566fbcce96e869a4cb807517f1602734768d7dde792b4580"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "s_phy_get_max_pwr"
+code = "014532482454305b629fa4cf2a5cd67bb281974db7241492e9a503c00720348e"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "sigb_common_ru_allocation"
+code = "9ee86b9d397ab388dbd536d09611c320c5ed893025f45ca4f254e03fee208e06"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "sigb_ru_allocation_user_num"
+code = "f919e2eb7a8eeaf50fd8d88d3895936a83dc0c3f2e56bdb01a7c39c1b19d40f9"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "software_reset"
+code = "16d03dc6eb471ddfb2042be644e7e1013257bdfc39f3d618949965bbbad0e119"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "spi_cache_mode_switch"
+code = "dd09aec65e78a10ca5bb0f141fffa996360462981932fb84e66c70b50e80799b"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "systimer_hal_get_counter_value"
+code = "c7d04e21085d127da6975ffabb2187892e684b07b6114bb6e02256699adccc39"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "systimer_hal_set_alarm_target"
+code = "c4794c60c07ca30d07d676b091196f610e4611b5d642d23bdd78d79071783bc1"
 
 [[function]]
 artifact = "rom"
@@ -5583,6 +8529,30 @@ artifact = "rom"
 member = ""
 symbol = "wDev_AppendRxBlocks"
 code = "e5fc4517bbfb5f84e4d6371aa39cbf6cd97b405583d025682867a2fdd55c3ec6"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "wDev_ProcessFiq"
+code = "2f937397921709f839cf9b604ae9c642a31b45e7251022892e4a343d207b70f6"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "wdevProcessRxSucDataAll"
+code = "b93bb6c7432c8b6fc4447ab569bb7e1499c902805833a40df052c9a8e615fd36"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "wdt_hal_config_stage"
+code = "5c138f9eb7230c82f3ec41646b08d8e70e6b0f501cefb875cfe813ab90cf06ea"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "wdt_hal_enable"
+code = "264154afbfbf5a2fdb838a9fecf1bb5d3ba772381cff85047e2dc679f1098a1f"
 
 [[function]]
 artifact = "rom"
