@@ -575,8 +575,9 @@ cost.
   that list is empty, whatever its category has on the air.
 
 **When no buffer is free**, an access point takes one from the client that is
-held or sleeps longest, unless a poll of it is open: the oldest frame of the lowest access category it has laid
-(`DataLoss::HeldTooLong`). A client that carries gets its buffer so, and never
+held or sleeps longest: the oldest frame of the lowest access category it has laid
+(`DataLoss::HeldTooLong`). While a poll of it is open the queue that answers gives none, and its
+others do: the answer may wait for a buffer itself. A client that carries gets its buffer so, and never
 at the price of another that carries. A sleeper gives one frame for one MSDU that is known to
 wait: the buffers a turn lends beside it, for what may wait too, are free ones alone. The
 window of the frame's TID moves past it, and its recipient is owed a BlockAckReq. So none is
