@@ -10,7 +10,7 @@ use oer_analysis_riscv_model::*;
 use oer_analysis_riscv_program::facts::ImageFacts;
 use oer_portable_machine_riscv::{clic, machine::float};
 use oer_portable_values_address_space::{Address, Displacement, Image, Offset};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The refusal of a Zcmt table jump at `pc` in a function's code: no
 /// image sets up `jvt`, and the analysis does not read its table.
@@ -282,6 +282,53 @@ fn fact(
     }
 }
 
+/// The constants that a straight stretch of code gives its registers: from a label, a
+/// call or the end of another path on, with the address of the first instruction that
+/// each rests on. It knows nothing of what came before the stretch, and so holds whatever
+/// the value analysis did of the rest of the function.
+#[derive(Clone, Copy)]
+struct Stretch([Option<(Address<Image>, u32)>; 32]);
+
+impl Stretch {
+    const EMPTY: Self = Self([None; 32]);
+
+    /// Past `instruction` at `pc`.
+    fn step(&mut self, instruction: &Instruction, pc: Address<Image>) {
+        let made = instruction.value().single().and_then(|computation| {
+            let whole = computation.constant(pc);
+            match (whole, computation.op, computation.left, computation.right) {
+                // `li` adds to the register that is always zero.
+                (Some(value), ..)
+                | (None, IntegerOp::Add, Input::Register(Reg::ZERO), Input::Immediate(value)) => {
+                    Some((pc, value))
+                }
+                (None, IntegerOp::Add, Input::Register(from), Input::Immediate(more)) => self
+                    .0
+                    .get(from.get())
+                    .copied()
+                    .flatten()
+                    .map(|(first, value)| (first, value.wrapping_add(more))),
+                _ => None,
+            }
+        });
+        for register in instruction.writes().integers() {
+            if let Some(slot) = self.0.get_mut(register.get()) {
+                *slot = made;
+            }
+        }
+        if !matches!(instruction.flow(), Flow::Next | Flow::Branch { .. }) {
+            // A callee keeps its own registers alone, and what follows another
+            // transfer is reached some other way.
+            *self = Self::EMPTY;
+        }
+    }
+
+    /// The argument registers `a0..a7`.
+    fn arguments(&self) -> [Option<(Address<Image>, u32)>; 8] {
+        core::array::from_fn(|argument| self.0.get(10 + argument).copied().flatten())
+    }
+}
+
 /// The direct branch and jump targets inside the function: where paths merge,
 /// so no register fact survives.
 fn merges(
@@ -441,6 +488,9 @@ pub(crate) struct Swept {
     /// Its returns (`ret`, `jr t0`, `cm.popret`), by site with the register
     /// each returns through.
     pub returns: Vec<(Address<Image>, u8)>,
+    /// The constants that the straight stretch of code before a direct transfer
+    /// gives the argument registers `a0..a7`, by site ([`Stretch`]).
+    pub stretch_arguments: BTreeMap<Address<Image>, [Option<u32>; 8]>,
     /// Whether any of its instructions writes `t0`.
     pub writes_t0: bool,
     /// The bytes an `andi sp, sp, -N` (`N` a power of two above 16) may
@@ -520,6 +570,8 @@ pub(crate) fn transfers(
     let merges = merges(bytes, function, end, set);
     let mut facts = [None::<Fact>; 32];
     let mut loads = [None::<Load>; 32];
+    let mut stretch = Stretch::EMPTY;
+    let mut stretched = Vec::new();
     let mut level_drops = Vec::new();
     let mut trap_state_writes = Vec::new();
     let mut float_sites = Vec::new();
@@ -535,6 +587,7 @@ pub(crate) fn transfers(
         if merges.contains(&pc) {
             facts = [None; 32];
             loads = [None; 32];
+            stretch = Stretch::EMPTY;
         }
         let (instruction, length) = match decode(&bytes[walk.index..], set) {
             Ok(decoded) => (decoded.instruction(), decoded.length()),
@@ -550,6 +603,7 @@ pub(crate) fn transfers(
                 previous = None;
                 facts = [None; 32];
                 loads = [None; 32];
+                stretch = Stretch::EMPTY;
                 continue;
             }
             Err(
@@ -573,6 +627,7 @@ pub(crate) fn transfers(
                 previous = None;
                 facts = [None; 32];
                 loads = [None; 32];
+                stretch = Stretch::EMPTY;
                 continue;
             }
         };
@@ -744,6 +799,13 @@ pub(crate) fn transfers(
             }
             Flow::Next | Flow::TrapReturn(_) | Flow::Trap(_) => {}
         }
+        if transfers
+            .last()
+            .is_some_and(|transfer| transfer.site == pc && transfer.target.is_some())
+        {
+            stretched.push((pc, stretch.arguments()));
+        }
+        stretch.step(&instruction, pc);
         previous = upper(&instruction, pc);
         let next = fact(&instruction, pc, &facts, image);
         let load = word_load(&instruction).map(|access| Load {
@@ -811,7 +873,24 @@ pub(crate) fn transfers(
             break;
         }
     }
+    // An entry of a jump table is a label too, which the pass above did not know: a
+    // constant made before it does not hold behind it.
+    let labels: BTreeSet<Address<Image>> = jumps
+        .iter()
+        .flat_map(|(_, entries)| entries.iter().copied())
+        .collect();
+    let stretch_arguments = stretched
+        .into_iter()
+        .map(|(site, arguments)| {
+            let arguments = arguments.map(|made| {
+                made.filter(|&(first, _)| labels.range(first..=site).all(|&label| label == first))
+                    .map(|(_, value)| value)
+            });
+            (site, arguments)
+        })
+        .collect();
     Ok(Swept {
+        stretch_arguments,
         transfers,
         jumps,
         tables,

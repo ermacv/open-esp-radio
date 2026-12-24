@@ -263,8 +263,11 @@ What the check does not see:
 - a copy the source writes element by element, where an element has padding, or
   by volatile accesses: a loop of loads and stores, never the compiler's own
   move. A value moved whole is a call from 36 bytes on, at both levels;
-- a size the value analysis does not know exactly: such a site is listed as
-  variable;
+- a size that neither the value analysis nor the straight stretch of code before
+  the copy gives (`FunctionFacts::stretch_arguments`): such a site is listed as
+  variable. The stretch gives the size behind an indirect jump that the analysis
+  did not follow, and at a tail jump. An entry of a jump table that was not read
+  either may lie inside a stretch unseen;
 - the bootstrap, whose copies are not reported.
 
 Beside the copy report, `runtime-futures.txt` lists the runtime's futures
