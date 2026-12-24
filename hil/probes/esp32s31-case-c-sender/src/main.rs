@@ -34,6 +34,11 @@ mod pair;
     reason = "the two probes share the radio module, each reading its own part: the receive phase is the receive ring's"
 )]
 mod radio;
+#[cfg(target_arch = "riscv32")]
+mod restart;
+/// The clock of the radio level's timer.
+#[cfg(target_arch = "riscv32")]
+pub(crate) type LevelClock = oer_portable_time_embassy::EmbassyClock;
 // The receive ring's seat word: the receiver reads it on the chip
 // (`#[path]`); the sender compiles it for its host tests alone.
 #[cfg(test)]

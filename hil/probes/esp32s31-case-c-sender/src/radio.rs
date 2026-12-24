@@ -10,13 +10,11 @@
 
 use core::mem::MaybeUninit;
 
-use oer_hil_services_radio_pair as service;
 use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerPair};
 use oer_portable_memory_dma::arena::Brand;
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_clock::Clock as _;
-use oer_portable_time_embassy::EmbassyClock;
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{
@@ -62,7 +60,8 @@ pub(crate) const CHANNEL: Ghz2_4Channel = match Ghz2_4Channel::new(13, ChannelWi
 pub(crate) type Radio = RadioDomain;
 /// The radio level's one timer: TIMG0 T0's deadline, read on the
 /// application's clock.
-pub(crate) type TaskTimer = oer_soc_espressif_family_platform_executor::LevelTimer<EmbassyClock>;
+pub(crate) type TaskTimer =
+    oer_soc_espressif_family_platform_executor::LevelTimer<crate::LevelClock>;
 /// The level's timer beside the settle counter at the adopted CPU
 /// rate: what the MAC's cold preparation takes.
 pub(crate) type RadioTimer<'t> = oer_soc_espressif_esp32s31_drivers_radio_phy::wait::PhyTimer<
@@ -303,13 +302,14 @@ pub(crate) struct Identity {
     pub(crate) ap: [u8; 6],
 }
 
-/// The port's questions of the session, in their task's place.
-pub(crate) struct Questions<N: 'static> {
+/// The port's questions of the session, in their task's place, with the session's own word `S` to
+/// it: a port that keeps that itself has taken it out ([`Questions::apart`]).
+pub(crate) struct Questions<N: 'static, S = StopNeeded> {
     pub(crate) mac: Question<NeedsMac, Lent, N>,
     pub(crate) channel: Question<Ghz2_4Channel, Tuned, N>,
     pub(crate) reset: Question<HaltedMac, Reset, N>,
     pub(crate) home: Question<MacAtRest, (), N>,
-    pub(crate) stop: StopNeeded,
+    pub(crate) stop: S,
 }
 
 type Question<Q, A, N> =
@@ -343,10 +343,26 @@ impl<N: QueueNotify> Questions<N> {
         }
     }
 
-    /// The port's start up to its core's opening: the MAC asked for, `seen` as
-    /// it was lent, its cold preparation (S5) with the walker's registers lent,
-    /// then the channel (S6). A failure gave the MAC back at rest: nothing of
-    /// it was started.
+    /// The questions, and the session's word that a stop is needed.
+    pub(crate) fn apart(self) -> (Questions<N, ()>, StopNeeded) {
+        let Self {
+            mac,
+            channel,
+            reset,
+            home,
+            stop,
+        } = self;
+        let questions = Questions {
+            mac,
+            channel,
+            reset,
+            home,
+            stop: (),
+        };
+        (questions, stop)
+    }
+
+    /// [`Questions::prepared`], what an ended run left of the session's word let go.
     pub(crate) async fn start(
         &mut self,
         walker: &mut WifiRxDmaRegisters,
@@ -355,6 +371,32 @@ impl<N: QueueNotify> Questions<N> {
         seen: impl FnOnce(&ResetMac),
     ) -> Result<(PreparedMac, StartWaits), Failure> {
         self.stop.begin();
+        self.prepared(walker, cold, timer, seen).await
+    }
+
+    /// Until the session needs a stop.
+    pub(crate) async fn stop_needed(&mut self) {
+        // The session pends this task's line at its raise, so its poll comes.
+        core::future::poll_fn(|_| match self.stop.take() {
+            Some(SessionAsks::Stop) => core::task::Poll::Ready(()),
+            None => core::task::Poll::Pending,
+        })
+        .await;
+    }
+}
+
+impl<N: QueueNotify, S> Questions<N, S> {
+    /// The port's start up to its core's opening: the MAC asked for, `seen` as
+    /// it was lent, its cold preparation (S5) with the walker's registers lent,
+    /// then the channel (S6). A failure gave the MAC back at rest: nothing of
+    /// it was started.
+    pub(crate) async fn prepared(
+        &mut self,
+        walker: &mut WifiRxDmaRegisters,
+        cold: &mut Cold,
+        timer: &RadioTimer<'_>,
+        seen: impl FnOnce(&ResetMac),
+    ) -> Result<(PreparedMac, StartWaits), Failure> {
         let began = timer.now();
         let mac = self
             .mac
@@ -384,16 +426,6 @@ impl<N: QueueNotify> Questions<N> {
         }
         let channel = micros_between(began, timer.now());
         Ok((prepared, StartWaits { lent, channel }))
-    }
-
-    /// Until the session needs a stop.
-    pub(crate) async fn stop_needed(&mut self) {
-        // The session pends this task's line at its raise, so its poll comes.
-        core::future::poll_fn(|_| match self.stop.take() {
-            Some(SessionAsks::Stop) => core::task::Poll::Ready(()),
-            None => core::task::Poll::Pending,
-        })
-        .await;
     }
 }
 
@@ -489,8 +521,9 @@ pub(crate) async fn stop_after_edge<
     const BYTES: usize,
     const R: usize,
     Q,
+    S,
 >(
-    questions: &mut Questions<N>,
+    questions: &mut Questions<N, S>,
     run: MacRun<'e, Q>,
     bank: &Masked<'_, MacInterruptEnable>,
     ring: Occupied<'p, RxRing<B, BYTES, R, WifiRxDmaRegisters>>,
@@ -555,52 +588,4 @@ pub(crate) const fn handover<Q, A, N: oer_portable_memory_hand_over::QueueNotify
         asked,
         oer_portable_memory_hand_over::AtomicWaker::new(),
     )
-}
-
-/// The owner's part of a restart, after the radio level's task answered
-/// the end: the end taken, a late pend of the still enabled line, the
-/// retirement, the control's pend while the line is disabled when asked,
-/// the second start with what the end gave back, and the task's polls
-/// counted after a settle of a millisecond each.
-pub(crate) async fn restart<H, S: 'static, K>(
-    line: &mut oer_soc_espressif_family_platform_executor::LevelLine<H, K>,
-    hart: &oer_portable_machine_riscv::OnHart<0>,
-    pend: impl Fn(&oer_portable_machine_riscv::OnHart<0>),
-    polls: &core::sync::atomic::AtomicU32,
-    disabled: service::DisabledPend,
-) -> service::LevelRestarted
-where
-    H: oer_soc_espressif_family_platform_executor::level::LevelHost<Start = S, Output = S>,
-    K: oer_soc_espressif_family_interrupt_table::TaskLineControl<0>,
-{
-    use core::sync::atomic::Ordering::Relaxed;
-    let (ended, start) = line.ended().await;
-    let before = polls.load(Relaxed);
-    // The line is still enabled: the entry finds the place ended.
-    pend(hart);
-    settle().await;
-    let late_polls = polls.load(Relaxed).wrapping_sub(before);
-    let resting = line.retire(ended, hart);
-    if let service::DisabledPend::With = disabled {
-        pend(hart);
-        settle().await;
-    }
-    let before = polls.load(Relaxed);
-    line.start(resting, start, hart);
-    settle().await;
-    service::LevelRestarted::Restarted {
-        late_polls,
-        start_polls: polls.load(Relaxed).wrapping_sub(before),
-    }
-}
-
-/// A millisecond on the application's clock.
-async fn settle() {
-    use oer_portable_time_contracts_clock::Timer as _;
-    if let Some(at) = EmbassyClock
-        .now()
-        .checked_add(oer_portable_time_values::Duration::from_millis(1))
-    {
-        EmbassyClock.wait_until(at).await;
-    }
 }

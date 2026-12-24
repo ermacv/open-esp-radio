@@ -614,7 +614,7 @@ impl oer_hil_agent::serve::Run<Owner> for SenderCommand {
                     return Err(Unanswered);
                 };
                 let pend = &owner.pend;
-                let restarted = crate::radio::restart(
+                let restarted = crate::restart::restart(
                     &mut owner.radio,
                     &owner.hart,
                     |hart| pend.from_task(hart),
