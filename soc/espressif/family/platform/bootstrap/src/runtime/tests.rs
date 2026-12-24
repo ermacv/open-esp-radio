@@ -23,7 +23,7 @@ fn staged_in_time<'a>(
         layout,
         payload,
         psram,
-        &BootDeadline::start(&boot, budget()),
+        &BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&boot, budget()),
         report,
     )
 }
@@ -54,7 +54,8 @@ fn a_deadline_passed_before_the_payload_s_checksum_stops_the_stage_before_it() {
     let psram = bytemuck::cast_slice_mut(&mut words);
     let clock: VirtualClock = VirtualClock::new();
     let boot = clock.lent();
-    let deadline = BootDeadline::start(&boot, budget());
+    let deadline =
+        BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&boot, budget());
     clock
         .advance(Duration::from_secs(1))
         .expect("the virtual clock advances");
@@ -78,7 +79,7 @@ fn the_copy_checks_the_deadline_before_every_block_and_stops_at_the_block_after_
     let ticking = Ticking(&clock);
     // Six checks fit: the start's read, the source checksum's four blocks
     // of sixteen bytes, and the copy's first block.
-    let deadline = BootDeadline::start(
+    let deadline = BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(
         &ticking,
         BootBudget::below(Duration::from_millis(6), Duration::from_secs(1)).expect("a budget"),
     );
@@ -99,7 +100,8 @@ fn a_stage_in_small_blocks_copies_what_one_block_copies() {
     let mut blocks = [0x5a5a_5a5a_u32; 256];
     let clock: VirtualClock = VirtualClock::new();
     let boot = clock.lent();
-    let deadline = BootDeadline::start(&boot, budget());
+    let deadline =
+        BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&boot, budget());
     let staged = stage_in_blocks::<PAYLOAD_BLOCK>(
         &LAYOUT,
         &payload,

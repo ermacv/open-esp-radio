@@ -109,7 +109,8 @@ fn launch(hart: &Hart) -> Result<(), LaunchFailure<u8>> {
     let clock = Ticking(VirtualClock::starting_at(Instant::EPOCH));
     let budget = BootBudget::below(Duration::from_millis(1), Duration::from_secs(9))
         .expect("below the watchdog");
-    let deadline = BootDeadline::start(&clock, budget);
+    let deadline =
+        BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, budget);
     run(
         hart,
         &deadline,
@@ -198,7 +199,8 @@ fn refused_releases_and_retirements_keep_their_platform_errors() {
     let clock = Ticking(VirtualClock::starting_at(Instant::EPOCH));
     let budget = BootBudget::below(Duration::from_millis(1), Duration::from_secs(9))
         .expect("below the watchdog");
-    let deadline = BootDeadline::start(&clock, budget);
+    let deadline =
+        BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, budget);
     let refused = run(
         &hart,
         &deadline,

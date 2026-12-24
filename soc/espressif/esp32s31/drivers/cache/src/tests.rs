@@ -166,7 +166,8 @@ fn an_autoload_found_on_is_turned_off_and_stays_off_through_a_suspension() {
     let mut memory = std::vec![0; instances::hp_sys_clkrst::SIZE / 4];
     let mut keeper = BootClocks::new(HpSysClkrstBootClock::host(&mut memory).expect("held"));
     let clock = log.read_time();
-    let deadline = BootDeadline::start(&clock, BUDGET);
+    let deadline =
+        BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, BUDGET);
     assert_eq!(take(&mut cache, &mut keeper), CachesStart::AutoloadStopped);
     assert_eq!(take(&mut cache, &mut keeper), CachesStart::Kept);
     drop(
@@ -182,7 +183,8 @@ fn a_suspension_lasts_until_its_guard_ends_and_leaves_the_other_core_s_bus() {
     let caches = &log.answers().caches;
     let mut cache = L1Cache::new(part(&log, block));
     let clock = log.read_time();
-    let deadline = BootDeadline::start(&clock, BUDGET);
+    let deadline =
+        BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, BUDGET);
     let suspended = suspend(cache.instruction_cache::<CORE_0>(), &SUSPEND, &deadline)
         .expect("every flag comes");
     assert_eq!(caches.fetch(Core::Zero), Fetch::Suspended);
@@ -202,7 +204,8 @@ fn a_flag_that_never_comes_ends_its_own_wait_and_opens_the_bus() {
         caches.silence(flag);
         let mut cache = L1Cache::new(part(&log, block));
         let clock = log.read_time();
-        let deadline = BootDeadline::start(&clock, BUDGET);
+        let deadline =
+            BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, BUDGET);
         let before = deadline.remaining();
         let failure = suspend(cache.instruction_cache::<CORE_0>(), &SUSPEND, &deadline)
             .err()
@@ -226,7 +229,8 @@ fn code_is_written_back_twice_then_dropped_from_the_instruction_caches() {
         let (log, block) = journal(completion);
         let mut cache = L1Cache::new(part(&log, block));
         let clock = log.read_time();
-        let deadline = BootDeadline::start(&clock, BUDGET);
+        let deadline =
+            BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, BUDGET);
         let lines = Lines::cover(0x4000_0010, 0x100).expect("a range of lines");
         publish(&mut cache, lines, SYNC, &deadline).expect("each command ends");
         let started = log.answers().started.borrow();
@@ -256,7 +260,8 @@ fn a_command_that_never_ends_is_a_named_timeout_and_nothing_follows() {
         log.answers().endless.set(endless);
         let mut cache = L1Cache::new(part(&log, block));
         let clock = log.read_time();
-        let deadline = BootDeadline::start(&clock, BUDGET);
+        let deadline =
+            BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, BUDGET);
         let lines = Lines::cover(0x4000_0000, 64).expect("one line");
         assert_eq!(
             publish(&mut cache, lines, SYNC, &deadline),
@@ -277,7 +282,8 @@ fn the_second_core_s_bus_is_opened_over_a_cache_at_rest() {
     assert_eq!(caches.fetch(Core::One), Fetch::Shut);
     let mut cache = L1Cache::new(part(&log, block));
     let clock = log.read_time();
-    let deadline = BootDeadline::start(&clock, BUDGET);
+    let deadline =
+        BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, BUDGET);
     open_second_core(&mut cache, &SUSPEND, &deadline).expect("every flag comes");
     assert_eq!(caches.fetch(Core::One), Fetch::Open);
     assert_eq!(caches.fetch(Core::Zero), Fetch::Open);
@@ -292,7 +298,8 @@ fn the_second_core_s_failed_wait_is_named_and_leaves_its_bus_open() {
         caches.silence(flag);
         let mut cache = L1Cache::new(part(&log, block));
         let clock = log.read_time();
-        let deadline = BootDeadline::start(&clock, BUDGET);
+        let deadline =
+            BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, BUDGET);
         assert_eq!(
             open_second_core(&mut cache, &SUSPEND, &deadline),
             Err(WaitFailure::TimedOut(wait.name()))

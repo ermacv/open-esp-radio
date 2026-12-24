@@ -461,7 +461,7 @@ pub struct BroughtUpPhy {
 }
 
 /// One kind of the waits of an operation: how many, the time they asked and
-/// the time they took, in microseconds. Each sum saturates.
+/// the time they took, in microseconds of the image's clock. Each sum saturates.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Wait {
     pub count: u32,
@@ -471,7 +471,8 @@ pub struct Wait {
 
 /// One kind of an operation's polls of readiness made with no wait before
 /// them: how many polls, the reads they made, how many ended ready, and
-/// the time they took in microseconds, each sum saturating; and the most
+/// the time they took in microseconds of the hart's cycle counter, another clock
+/// than a [`Wait`]'s, each sum saturating; and the most
 /// reads and the longest time of one poll.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct ReadinessPoll {
@@ -700,7 +701,7 @@ pub struct Conversions {
     /// Conversions that ended unready at their bound.
     pub not_ready: u32,
     /// The earliest and the latest a ready conversion was read, in
-    /// microseconds; zero when none was.
+    /// microseconds of the hart's cycle counter; zero when none was.
     pub earliest_micros: u32,
     pub latest_micros: u32,
     /// The most readiness observations one conversion made.
@@ -1908,8 +1909,9 @@ pub struct KeeperTimes {
     /// `RxSuccess`, to the start of the service that served it. A unit served
     /// before such an entry is not timed.
     pub wait_longest: u32,
-    /// The polls whose first statement followed a MAC handler's last one,
-    /// with the shortest and longest such gap.
+    /// The polls before which a MAC handler had an entry with a receive cause, with the
+    /// shortest and longest gap from the last statement of the last such entry to the
+    /// poll's first, whatever ran between.
     pub gaps: u32,
     pub gap_shortest: Option<u32>,
     pub gap_longest: u32,

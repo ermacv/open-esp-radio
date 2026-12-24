@@ -112,7 +112,7 @@ impl StaTxBlockAck {
         if policy.retry.attempts == 0 {
             return Err(StaTxBlockAckPolicyError::NoAttempts);
         }
-        if policy.inactivity == Duration::ZERO {
+        if policy.inactivity.is_zero() {
             return Err(StaTxBlockAckPolicyError::ZeroInactivity);
         }
         if policy.retry_members.attempts == 0 {

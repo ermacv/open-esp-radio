@@ -1419,6 +1419,9 @@ fn a_lease_takes_the_servers_t1_and_t2_when_they_are_in_order() {
     // Out of order, or past the end: the defaults.
     assert_eq!(times!(Some(900), Some(200)), (500, 875));
     assert_eq!(times!(Some(2000), None), (500, 875));
+    // One of them equal to the lease and the other not said: the defaults too.
+    assert_eq!(times!(Some(1000), None), (500, 875));
+    assert_eq!(times!(None, Some(1000)), (500, 875));
 }
 
 #[test]

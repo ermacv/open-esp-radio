@@ -68,8 +68,7 @@ fn keeper_future<'a>(
         let mut keeper =
             core::pin::pin!(port::keep(start.take(), |pend| KeeperRaise::new(own, pend)));
         core::future::poll_fn(|cx| {
-            let entered = oer_portable_machine_riscv::cycle32();
-            stamps::entered(entered);
+            let entered = stamps::entered(oer_portable_machine_riscv::cycle32);
             let polled = keeper.as_mut().poll(cx);
             stamps::polled(entered, oer_portable_machine_riscv::cycle32());
             polled
@@ -255,15 +254,20 @@ pub(crate) mod stamps {
         EXIT.set(at);
     }
 
-    /// The keeper's poll's first statement, at `at`: the gap from the
-    /// handler's last statement before it, if one is kept.
-    pub(crate) fn entered(at: Reading<HartCycles>) {
-        if let Some(exit) = EXIT.take() {
+    /// The keeper's poll's first statement, `now` its reading: the gap from the last
+    /// statement of the handler's last entry with a receive cause, if one is kept.
+    pub(crate) fn entered(now: impl FnOnce() -> Reading<HartCycles>) -> Reading<HartCycles> {
+        // The exit first: a handler that enters between the two leaves an exit for the next
+        // poll, and never one later than the reading.
+        let exit = EXIT.take();
+        let at = now();
+        if let Some(exit) = exit {
             GAPS.with(at.since(exit));
         }
         SERVICE.set(Ticks::ZERO);
         REBOUND.store(0, Relaxed);
         JOINED.store(0, Relaxed);
+        at
     }
 
     /// One service, from `began` to `ended`, with `spares` in the keeper's

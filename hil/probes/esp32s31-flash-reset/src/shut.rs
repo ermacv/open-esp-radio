@@ -33,7 +33,7 @@ use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline};
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_values_counter::Ticks;
 
-use crate::words::{Cycles, MICROSECOND, suspend};
+use crate::words::{Cycles, MICROSECOND, SinceBegun, suspend};
 
 /// A flash page's bytes.
 const PAGE_BYTES: u32 = 256;
@@ -311,7 +311,7 @@ fn load_shut(
     address: u32,
     record: &mut Record,
     opening: Opening,
-    deadline: &BootDeadline<'_, Cycles>,
+    deadline: &BootDeadline<'_, Cycles, SinceBegun>,
 ) -> Option<IbusAccess> {
     record.reached(ShutStep::Suspending);
     let resumed = match suspend(caches, deadline) {
@@ -381,7 +381,7 @@ fn compare(record: &mut Record) {
 fn drop_lines(
     caches: &mut L1Cache,
     address: u32,
-    deadline: &BootDeadline<'_, Cycles>,
+    deadline: &BootDeadline<'_, Cycles, SinceBegun>,
 ) -> Option<()> {
     let lines = FlashLines::cover(address, PAGE_BYTES).ok()?;
     cache::sync(caches.sync_engine(), lines, cache::SYNC, deadline)

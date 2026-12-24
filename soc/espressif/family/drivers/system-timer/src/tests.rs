@@ -5,7 +5,6 @@ use core::cell::Cell;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::{Duration, Instant};
-use oer_soc_espressif_family_boot::wait::BootInstant;
 
 use super::{CounterLatch, LATCH_SETTLE_POLLS, LatchStuck, READ_ROUNDS, Unverified, check, read};
 
@@ -253,90 +252,6 @@ fn a_latch_that_stays_invalid_never_certifies_its_old_count() {
     // The count is the copy before this read's strobe: a floor, never a
     // verified reading.
     assert_eq!(read(&latch), Err(Unverified { floor: 42 }));
-}
-
-/// This pre-deadline check must never read either value word.
-struct InitialLatch {
-    strobes: Cell<u32>,
-    polls: Cell<u32>,
-    valid_at: u32,
-}
-impl CounterLatch for InitialLatch {
-    fn update(&self) {
-        self.strobes.set(self.strobes.get() + 1);
-    }
-    fn valid(&self) -> bool {
-        let poll = self.polls.get() + 1;
-        self.polls.set(poll);
-        poll >= self.valid_at
-    }
-    fn high(&self) -> u32 {
-        panic!("the initial check only samples VALID");
-    }
-    fn low(&self) -> u32 {
-        panic!("the initial check only samples VALID");
-    }
-}
-#[test]
-fn the_named_pre_deadline_start_checks_exactly_the_settle_bound() {
-    use super::Monotonic;
-    for (valid_at, succeeds) in [
-        (1, true),
-        (LATCH_SETTLE_POLLS, true),
-        (LATCH_SETTLE_POLLS + 1, false),
-    ] {
-        let latch = InitialLatch {
-            strobes: Cell::new(0),
-            polls: Cell::new(0),
-            valid_at,
-        };
-        // Borrow the same owned fake so the test can inspect the refused start.
-        struct Borrowed<'a>(&'a InitialLatch);
-        impl CounterLatch for Borrowed<'_> {
-            fn update(&self) {
-                self.0.update();
-            }
-            fn valid(&self) -> bool {
-                self.0.valid()
-            }
-            fn high(&self) -> u32 {
-                self.0.high()
-            }
-            fn low(&self) -> u32 {
-                self.0.low()
-            }
-        }
-        let started = Monotonic::<_, 16>::start_initial_latch_check(Borrowed(&latch));
-        assert_eq!(started.is_ok(), succeeds);
-        assert_eq!(latch.strobes.get(), 1);
-        assert_eq!(latch.polls.get(), valid_at.min(LATCH_SETTLE_POLLS));
-        if let Ok(clock) = started {
-            let _counter = clock.into_counter();
-            assert_eq!(latch.strobes.get(), 1, "handoff does not relatch");
-        }
-    }
-}
-
-#[test]
-fn bootstrap_time_uses_the_same_reader_and_preserves_its_floor() {
-    use super::Monotonic;
-    let latch = Fake::new(1_000_000, 16, 2);
-    let clock = Monotonic::<_, 16>::start_initial_latch_check(latch).expect("settles");
-    let first = clock.now();
-    let second = clock.now();
-    assert!(first.as_micros() >= 1_000_000 / 16);
-    assert!(second >= first);
-    let latch = NeverValidAgain {
-        latched: 1_600,
-        ready: Cell::new(true),
-        first: Cell::new(true),
-    };
-    let clock = Monotonic::<_, 16>::start_initial_latch_check(latch).expect("first check settles");
-    assert_eq!(
-        clock.now(),
-        BootInstant::from_micros(100),
-        "same unverified floor and units"
-    );
 }
 
 #[test]

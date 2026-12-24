@@ -112,7 +112,8 @@ fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
         .expect("the budget lies below the watchdog");
     let wait = BootWait::new("analog", Duration::from_millis(1)).expect("a nonzero bound");
     let clock = Ticking(oer_portable_time_model::VirtualClock::new());
-    let deadline = BootDeadline::start(&clock, budget);
+    let deadline =
+        BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, budget);
     {
         let mut bus = AnalogBus::new(
             oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus::new(

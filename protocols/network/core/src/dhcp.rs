@@ -18,8 +18,6 @@
 //! No address conflict detection: an offered address is bound without an ARP
 //! probe (RFC 2131, 2.2 and 4.4.1; RFC 5227), and no DECLINE is ever sent.
 
-use core::num::NonZeroU64;
-
 use crate::Mtu;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Length;
@@ -317,7 +315,7 @@ impl Random {
     /// `wait` less up to a quarter of it: the draw's high half scales the
     /// quarter, so no 64-bit division runs.
     fn jitter(&mut self, wait: Duration) -> Duration {
-        let quarter = wait.divided(QUARTERS).record_micros();
+        let quarter = wait.divided::<4>().record_micros();
         let draw = u32::try_from(self.next() >> 32).unwrap_or(0);
         let less = u64::from(draw).saturating_mul(u64::from(quarter)) >> 32;
         wait.saturating_sub(Duration::from_micros(less))
@@ -928,10 +926,7 @@ fn times(length: Duration, t1: Option<Duration>, t2: Option<Duration>) -> (Durat
         (Some(t1), Some(t2)) if t1 < t2 && t2 < length => (t1, t2),
         (Some(t1), None) if t1 < length => {
             let gap = length.saturating_sub(t1);
-            (
-                t1,
-                t1.saturating_add(gap.divided(QUARTERS).saturating_mul(3)),
-            )
+            (t1, t1.saturating_add(gap.divided::<4>().saturating_mul(3)))
         }
         (None, Some(t2)) if !t2.is_zero() && t2 < length => {
             let t1 = if half_lease < t2 {
@@ -941,7 +936,7 @@ fn times(length: Duration, t1: Option<Duration>, t2: Option<Duration>) -> (Durat
             };
             (t1, t2)
         }
-        _ => (half_lease, length.divided(EIGHTHS).saturating_mul(7)),
+        _ => (half_lease, length.divided::<8>().saturating_mul(7)),
     }
 }
 
@@ -950,13 +945,8 @@ fn xid(random: &mut Random) -> u32 {
     u32::try_from(random.next() >> 32).unwrap_or(0)
 }
 
-/// The parts that a wait or a lease is cut into.
-const HALVES: NonZeroU64 = NonZeroU64::MIN.saturating_add(1);
-const QUARTERS: NonZeroU64 = NonZeroU64::MIN.saturating_add(3);
-const EIGHTHS: NonZeroU64 = NonZeroU64::MIN.saturating_add(7);
-
 const fn half(duration: Duration) -> Duration {
-    duration.divided(HALVES)
+    duration.divided::<2>()
 }
 
 /// One IPv4 address, an option of exactly four octets.

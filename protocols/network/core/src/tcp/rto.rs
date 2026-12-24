@@ -3,8 +3,6 @@
 //! SOURCE: RFC 6298, 2 (The Basic Algorithm), 3 (Taking RTT Samples) and 5
 //! (Managing the RTO Timer).
 
-use core::num::NonZeroU64;
-
 use oer_portable_time_values::Duration;
 
 /// (2.1): before a round trip was measured.
@@ -96,15 +94,15 @@ impl Rto {
         let measured = match self.measured {
             Measured::Nothing | Measured::LostSyn => Measured::RoundTrip {
                 smoothed: trip,
-                varies: trip.divided(HALVES),
+                varies: trip.divided::<2>(),
             },
             Measured::RoundTrip { smoothed, varies } => {
                 let off = smoothed.max(trip).saturating_sub(smoothed.min(trip));
                 Measured::RoundTrip {
                     // RTTVAR = 3/4 RTTVAR + 1/4 |SRTT - R'|, then
                     // SRTT = 7/8 SRTT + 1/8 R'.
-                    varies: mean(varies, 3, off, QUARTERS),
-                    smoothed: mean(smoothed, 7, trip, EIGHTHS),
+                    varies: mean::<4>(varies, off),
+                    smoothed: mean::<8>(smoothed, trip),
                 }
             }
         };
@@ -115,15 +113,12 @@ impl Rto {
     }
 }
 
-/// The parts RFC 6298, 2 cuts a trip into.
-const HALVES: NonZeroU64 = NonZeroU64::MIN.saturating_add(1);
-const QUARTERS: NonZeroU64 = NonZeroU64::MIN.saturating_add(3);
-const EIGHTHS: NonZeroU64 = NonZeroU64::MIN.saturating_add(7);
-
-/// `weight` parts of `old` and one of `new`, of `of` parts: both at most
+/// All parts of `old` but one, and that one of `new`, of `PARTS`: both at most
 /// [`MOST`], so nothing saturates.
-const fn mean(old: Duration, weight: u64, new: Duration, of: NonZeroU64) -> Duration {
-    old.saturating_mul(weight).saturating_add(new).divided(of)
+const fn mean<const PARTS: u64>(old: Duration, new: Duration) -> Duration {
+    old.saturating_mul(PARTS.saturating_sub(1))
+        .saturating_add(new)
+        .divided::<PARTS>()
 }
 
 #[cfg(test)]

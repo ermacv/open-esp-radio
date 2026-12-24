@@ -283,5 +283,16 @@ mod delays {
                 PollSpan::from_micros(7)
             )]
         );
+        // One that the second sample answers: its reads, its one hold and the start.
+        let mut samples = 0;
+        let Ok(sampled) = poll.tallied(&timer, Polled::RfpllLock, || {
+            samples += 1;
+            Ok::<_, core::convert::Infallible>((samples == 2).then_some(()))
+        });
+        assert_eq!(sampled.seen(), Seen::Ready);
+        assert_eq!(
+            kept.1.borrow().last(),
+            Some(&(Polled::RfpllLock, 2, Seen::Ready, PollSpan::from_micros(4)))
+        );
     }
 }

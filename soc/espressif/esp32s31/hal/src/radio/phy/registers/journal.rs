@@ -46,7 +46,8 @@ impl<'a, A: Answers, M: Copy> RadioPlacement for JournalPlacement<'a, A, M> {
     type Coexistence = crate::radio::modem::ownership::GrantTimerBlock<Journal<'a, A, M>>;
 }
 
-/// The memories of the blocks the PHY's parts stand over, one a block.
+/// The memories of the blocks the radio's parts stand over, the PHY's and the MAC's, one a
+/// block.
 #[derive(Clone, Copy, Debug)]
 pub struct RadioMemories {
     pub(crate) bt_bb: JournalBlock,

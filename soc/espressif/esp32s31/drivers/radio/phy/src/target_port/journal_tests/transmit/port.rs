@@ -419,6 +419,62 @@ fn the_gain_s_publication_is_bracketed_as_its_nesting_asks() {
     }
 }
 
+/// The observer is told every conversion of the search with what a watcher of its own sees of
+/// it, ready or not: the stand's case `tracked` judges by what the observer counts.
+#[test]
+fn an_observer_is_told_every_conversion_of_the_search() {
+    use crate::wait::{PollSpan, Seen};
+    /// What was told of each conversion.
+    #[derive(Default)]
+    struct Kept(std::vec::Vec<(PollSpan, u32, Seen)>);
+    impl crate::PhyObserver for Kept {
+        fn tx_sar_wait(&mut self, elapsed: PollSpan, observations: u32, ready: Seen) {
+            self.0.push((elapsed, observations, ready));
+        }
+    }
+    impl crate::tx::sar::Watch for Kept {
+        const WATCHES: bool = true;
+        fn conversion(&mut self, readiness: crate::tx::sar::Readiness) {
+            let crate::tx::sar::Readiness {
+                elapsed,
+                observations,
+                ready,
+            } = readiness;
+            self.0.push((elapsed, observations, ready));
+        }
+    }
+    fn searched(ready: Conversion, watch: &mut impl crate::tx::sar::Watch) {
+        let mut log = JournalLog::new(devices(ready, IDLE));
+        let _ended = on(&mut log, |timer, registers, record| {
+            let mut place = crate::tx::dc_offset::TxDc::with_power_detector_rows(TX_DC_PWDET.dco);
+            super::super::super::calibration::tx_dc_pwdet::<_, _>(
+                timer,
+                registers,
+                &mut place,
+                crate::tx::dc_power_detector::PhyTxDcPwdetMode::Wifi,
+                watch,
+                record,
+            )
+            .map(|_| ())
+        });
+    }
+    for (ready, seen) in [
+        (Conversion::After(3), Seen::Ready),
+        (Conversion::Never, Seen::NotReady),
+    ] {
+        let mut watched = Kept::default();
+        searched(ready, &mut watched);
+        let mut observer = Kept::default();
+        let slot = super::super::super::ObserverSlot::new(&mut observer);
+        searched(
+            ready,
+            &mut super::super::super::calibration::Conversions(&slot),
+        );
+        assert_eq!(observer.0, watched.0, "{ready:?}");
+        assert_eq!(watched.0.last().map(|told| told.2), Some(seen));
+    }
+}
+
 /// `phy_txdc_cal_pwdet_init`'s two fields around the procedure, ready
 /// or not: the level's set-up before the procedure's first access, its
 /// take-down after its last, on the failure's way out too. The two

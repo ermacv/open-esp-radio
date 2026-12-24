@@ -310,7 +310,8 @@ fn lent(range: MappedRange) -> &'static mut [Line] {
 fn run(log: &Log, memories: &Memories, profile: PsramProfile) -> Run {
     let ticking = log.read_time();
     let budget = BootBudget::below(Duration::from_millis(100), Duration::from_secs(9)).unwrap();
-    let deadline = BootDeadline::start(&ticking, budget);
+    let deadline =
+        BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&ticking, budget);
     let mut cache = L1Cache::new(CacheBoot::new(Block::hooked(log, memories.cache).unwrap()));
     let mut clocks = BootClocks::new(HpSysClkrstBootClock::new(
         Block::hooked(log, memories.clkrst).unwrap(),
@@ -1094,7 +1095,7 @@ fn a_transaction_s_polls_ask_each_refused_step_again_and_set_it_up_once() {
     let memory = log.block(regions::memspi3::REGION, 0);
     let mut port = PsramCommandPort::new(Memspi3Psram::new(Block::hooked(&log, memory).unwrap()));
     let clock = log.read_time();
-    let deadline = BootDeadline::start(
+    let deadline = BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(
         &clock,
         BootBudget::below(Duration::from_millis(100), Duration::from_secs(1)).unwrap(),
     );
@@ -1156,7 +1157,7 @@ fn the_idle_and_the_end_are_each_polled_from_their_own_start() {
     let memory = log.block(regions::memspi3::REGION, 0);
     let mut port = PsramCommandPort::new(Memspi3Psram::new(Block::hooked(&log, memory).unwrap()));
     let clock = log.read_time();
-    let deadline = BootDeadline::start(
+    let deadline = BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(
         &clock,
         BootBudget::below(Duration::from_millis(100), Duration::from_secs(1)).unwrap(),
     );
