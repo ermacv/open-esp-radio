@@ -95,13 +95,7 @@ fn bss(ssid: &Ssid, switch: Option<ChannelSwitch>) -> ApBss<'_> {
 }
 
 /// The beacon of `bss` at `tsf` for the clients of `places` and the group.
-fn beacon(
-    bss: &ApBss<'_>,
-    tsf: u64,
-    sequence: u16,
-    places: &[u8],
-    group: BufferedTraffic,
-) -> Vec<u8> {
+fn beacon(bss: &ApBss<'_>, tsf: u64, sequence: u16, places: &[u8], group: GroupTraffic) -> Vec<u8> {
     let dtim_period = DtimPeriod::new(2).unwrap();
     let mut waiting = ApWaiting::NONE;
     for place in places {
@@ -127,7 +121,7 @@ fn the_beacon_and_the_probe_response_are_the_recorded_ones() {
     let ssid = Ssid::new(b"ap").unwrap();
     let plain = bss(&ssid, None);
     assert_eq!(
-        beacon(&plain, 102_400, 4, &[0, 8], BufferedTraffic::Buffered),
+        beacon(&plain, 102_400, 4, &[0, 8], GroupTraffic::Waits),
         BEACON
     );
     let mut frame = [0; AP_FRAME_CAPACITY];
@@ -146,13 +140,7 @@ fn the_beacon_and_the_probe_response_are_the_recorded_ones() {
         2,
     );
     assert_eq!(
-        beacon(
-            &bss(&ssid, Some(switch)),
-            0,
-            6,
-            &[0],
-            BufferedTraffic::Clear
-        ),
+        beacon(&bss(&ssid, Some(switch)), 0, 6, &[0], GroupTraffic::Nothing),
         SWITCHING
     );
 }

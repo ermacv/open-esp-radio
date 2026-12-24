@@ -7,8 +7,8 @@ use super::*;
 use oer_protocols_ieee80211_contracts_lower_mac::TxEstimate;
 use oer_protocols_ieee80211_testing_model::StationAccessPointModel;
 
-/// The radio's peers: the station's access point, then the clients.
-pub(super) const PEERS: usize = 3;
+/// The radio's peers: the station's access point, then the clients, then the group.
+pub(super) const PEERS: usize = 4;
 /// Our own access point's address, which is not the station's.
 pub(super) const OWN: [u8; 6] = [2, 0, 0, 0, 0, 0x99];
 /// The network's names of the peers.
@@ -924,7 +924,7 @@ fn an_interface_alone_hears_what_is_its_own() {
     overheard[0] = 0x50;
     overheard[4..10].copy_from_slice(&CLIENT_B);
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         around.port.land(&beacon(1), meta());
         around.port.land(&overheard, meta());
@@ -1060,7 +1060,8 @@ fn the_radios_name_leads_to_the_interfaces_and_back() {
         for peer in Peer::<PEERS>::every() {
             let back = match BothEngine::<'_, 8, MODEL_PLACES, MODEL_WINDOW>::whose(peer) {
                 Whose::Station(_) => linked!(engine, up, |linked| linked.peer()),
-                Whose::AccessPoint(client) => {
+                Whose::AccessPoint(Member::Group) => names::group(),
+                Whose::AccessPoint(Member::Client(client)) => {
                     let mut data = flowing!(engine, access_point);
                     let PeerPlace::Linked(linked) = data.client(client) else {
                         panic!("the client is linked");
@@ -1080,10 +1081,10 @@ fn the_radios_name_leads_to_the_interfaces_and_back() {
 fn the_sizes_of_an_engine_of_one_interface_and_of_both() {
     use core::mem::size_of;
     type StationAlone = StationEngine<'static, 8>;
-    type ApAlone = ApEngine<'static, 2, 8>;
+    type ApAlone = ApEngine<'static, 2, 3, 8>;
     let (station, ap) = (
         size_of::<StationPart<'static>>(),
-        size_of::<ApPart<'static, 2>>(),
+        size_of::<ApPart<'static, 2, 3>>(),
     );
     let queues = size_of::<TxQueues<3>>() - size_of::<TxQueues<2>>();
     std::println!(
@@ -1094,4 +1095,54 @@ fn the_sizes_of_an_engine_of_one_interface_and_of_both() {
         size_of::<BothEngine<'static>>(),
     );
     assert!(size_of::<BothEngine<'static>>() <= size_of::<ApAlone>() + station + queues);
+}
+
+/// The group's window keeps back the clients of our access point alone: the station's frames
+/// are another BSS's, and take their turns with the group's.
+#[test]
+fn the_groups_window_leaves_the_station_its_turns() {
+    on_both(|engine, mut around| {
+        let link = NewGroupLink {
+            access_point: IndividualAddress::new(Eui48::new(OWN)).unwrap(),
+            protection: LinkProtection::Open,
+            port: ModelLink { key: None },
+            sequence: SequenceCounter::new(SequenceNumber::ZERO),
+            rate: around
+                .port
+                .rate(PhyRate::Legacy(LegacyRate::Ofdm6M))
+                .unwrap(),
+        };
+        {
+            let mut data = flowing!(engine, access_point);
+            let GroupPlaceNow::Free(free) = data.group::<MODEL_GROUPS>() else {
+                panic!("the group has no link");
+            };
+            let _ = free.link(link, &mut around.turn());
+        }
+        let mut asleep = super::receive::uplink(0x1148, CLIENT_A);
+        asleep[4..10].copy_from_slice(&OWN);
+        around.port.land(&asleep, meta());
+        let _ = engine.received(&mut around.turn());
+        for id in 21..24 {
+            around.net.offer(id, UP0, [0xff; 6]);
+        }
+        let _ = engine.offered(&mut around.turn());
+        assert!(went(&around).is_empty());
+        {
+            let mut data = flowing!(engine, access_point);
+            let GroupPlaceNow::Linked(mut group) = data.group::<MODEL_GROUPS>() else {
+                panic!("the group is linked");
+            };
+            let _ = group.after_beacon(&mut around.turn());
+        }
+        offer(engine, &mut around, CLIENT_B, 11..12);
+        offer(engine, &mut around, ACCESS_POINT_ADDRESS, 1..2);
+        for _ in 0..4 {
+            ends(engine, &mut around, Air::Ack);
+        }
+        let went = went(&around);
+        assert_eq!(went.last(), Some(&11), "a client waits for all of them");
+        let station = went.iter().position(|id| *id == 1).unwrap();
+        assert!(station < 3, "the station does not: {went:?}");
+    });
 }

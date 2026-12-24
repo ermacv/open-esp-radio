@@ -856,7 +856,7 @@ pub enum Attempt {
 pub(crate) fn publish_chosen<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
     port: &mut P,
     goes: impl Fn(QueueId<PEERS>) -> bool,
-    choose: impl Fn(QueueSet<PEERS>) -> Option<QueueId<PEERS>>,
+    choose: impl Fn(&QueueSet<PEERS>) -> Option<QueueId<PEERS>>,
     mut attempt: impl FnMut(&mut P, QueueId<PEERS>) -> Attempt,
 ) -> Publishing
 where
@@ -868,7 +868,7 @@ where
             continue;
         }
         let mut among = waiting(port, category, &goes);
-        while let Some(queue) = choose(among) {
+        while let Some(queue) = choose(&among) {
             match attempt(port, queue) {
                 Attempt::Went => {
                     went = Publishing::Went;

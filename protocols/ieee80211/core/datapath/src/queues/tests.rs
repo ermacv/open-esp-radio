@@ -47,10 +47,10 @@ fn a_grant_takes_the_bits_of_its_priorities_and_a_links_end_its_peers() {
         queues.wait(peer(number), asked);
     }
     queues.granted(peer(0), Priorities::EMPTY.with(BE).with(BE3).with(VI));
-    assert_eq!(queues.waits(), set([of(0, VO), of(1, BE)]));
+    assert_eq!(*queues.waits(), set([of(0, VO), of(1, BE)]));
     queues.wait(peer(0), BE);
     queues.left(peer(0));
-    assert_eq!(queues.waits(), set([of(1, BE)]));
+    assert_eq!(*queues.waits(), set([of(1, BE)]));
 }
 
 /// A set names its queues in the order of their peers and TIDs, and which peers have one.
@@ -67,10 +67,10 @@ fn a_set_names_its_queues_and_their_peers() {
 #[test]
 fn the_highest_category_among_those_that_may_go_is_chosen() {
     let queues = Station::new();
-    assert_eq!(queues.least_air(set([q(BE)])), Some(q(BE)));
-    assert_eq!(queues.least_air(set([q(BE), q(VI)])), Some(q(VI)));
-    assert_eq!(queues.least_air(set([q(BE), q(VI), q(VO)])), Some(q(VO)));
-    assert_eq!(queues.least_air(QueueSet::EMPTY), None);
+    assert_eq!(queues.least_air(&set([q(BE)])), Some(q(BE)));
+    assert_eq!(queues.least_air(&set([q(BE), q(VI)])), Some(q(VI)));
+    assert_eq!(queues.least_air(&set([q(BE), q(VI), q(VO)])), Some(q(VO)));
+    assert_eq!(queues.least_air(&QueueSet::EMPTY), None);
 }
 
 /// Within one access category the queue that had the least air goes next,
@@ -82,7 +82,7 @@ fn within_a_category_the_least_served_queue_goes_next() {
     let both = set([q(BE), q(BE3)]);
     let mut served = Vec::new();
     for _ in 0..4 {
-        let queue = queues.least_air(both).unwrap();
+        let queue = queues.least_air(&both).unwrap();
         served.push(queue);
         queues.charge(queue, estimated(1000));
     }
@@ -91,7 +91,7 @@ fn within_a_category_the_least_served_queue_goes_next() {
     queues.charge(q(BE3), estimated(5000));
     queues.charge(q(BE), TxEstimate::Unknown);
     assert_eq!(
-        queues.least_air(both),
+        queues.least_air(&both),
         Some(q(BE3)),
         "BE took 3000 + 5000 more"
     );
@@ -106,7 +106,7 @@ fn peers_share_the_air_and_several_tids_earn_a_peer_no_more() {
     let among = set([of(0, BE), of(0, BE3), of(1, BE)]);
     let mut turns = [0_u32; 2];
     for _ in 0..12 {
-        let queue = queues.least_air(among).unwrap();
+        let queue = queues.least_air(&among).unwrap();
         turns[usize::from(queue.peer().to_u8())] += 1;
         queues.charge(queue, estimated(1000));
     }
@@ -116,7 +116,7 @@ fn peers_share_the_air_and_several_tids_earn_a_peer_no_more() {
     let among = set([of(0, BE), of(1, BE)]);
     let mut air = [0_u32; 2];
     for _ in 0..9 {
-        let queue = queues.least_air(among).unwrap();
+        let queue = queues.least_air(&among).unwrap();
         let cost = if queue.peer().to_u8() == 0 {
             2000
         } else {
@@ -136,14 +136,14 @@ fn a_long_lone_queue_and_a_later_one_share_the_air() {
         let mut queues = Access::new();
         let alone = set([lone]);
         for _ in 0..64 {
-            queues.level(alone);
+            queues.level(&alone);
             queues.charge(lone, estimated(u32::MAX / 8));
         }
         let both = set([lone, later]);
         let mut served = Vec::new();
         for _ in 0..6 {
-            queues.level(both);
-            let queue = queues.least_air(both).unwrap();
+            queues.level(&both);
+            let queue = queues.least_air(&both).unwrap();
             served.push(queue);
             queues.charge(queue, estimated(1000));
         }
@@ -175,16 +175,16 @@ fn an_attempt_is_charged_to_its_queue_and_its_peer_and_an_unknown_one_the_deares
 fn who_comes_begins_level_with_the_least_served_of_those_that_stayed() {
     let mut queues = Access::new();
     let two = set([of(0, BE), of(1, BE)]);
-    queues.level(two);
+    queues.level(&two);
     queues.charge(of(0, BE), estimated(100));
     queues.charge(of(1, BE), estimated(70));
-    queues.level(set([of(0, BE), of(1, BE), of(2, BE)]));
+    queues.level(&set([of(0, BE), of(1, BE), of(2, BE)]));
     assert_eq!(accounts(&queues), [30, 0, 0], "2 had less: it is level");
     // 2 goes at once, and comes back owing its 50.
     queues.charge(of(2, BE), estimated(50));
-    queues.level(two);
+    queues.level(&two);
     queues.charge(of(1, BE), estimated(40));
-    queues.level(set([of(0, BE), of(1, BE), of(2, BE)]));
+    queues.level(&set([of(0, BE), of(1, BE), of(2, BE)]));
     assert_eq!(accounts(&queues), [0, 10, 20], "0 stayed with 30");
 }
 
@@ -193,10 +193,10 @@ fn who_comes_begins_level_with_the_least_served_of_those_that_stayed() {
 #[test]
 fn when_nobody_stayed_every_account_begins_anew() {
     let mut queues = Access::new();
-    queues.level(set([of(0, BE)]));
+    queues.level(&set([of(0, BE)]));
     queues.charge(of(0, BE), estimated(50_000));
-    queues.level(set([of(1, BE)]));
-    queues.level(set([of(0, BE), of(1, BE)]));
+    queues.level(&set([of(1, BE)]));
+    queues.level(&set([of(0, BE), of(1, BE)]));
     assert_eq!(accounts(&queues), [0, 0, 0]);
 }
 
@@ -207,15 +207,15 @@ fn each_category_is_levelled_by_itself() {
     let mut queues = Access::new();
     let before = set([of(0, VO), of(1, BE)]);
     for _ in 0..100 {
-        queues.level(before);
+        queues.level(&before);
         queues.charge(of(0, VO), estimated(10));
         queues.charge(of(1, BE), estimated(1000));
     }
     let after = set([of(0, VO), of(1, BE), of(2, BE)]);
-    queues.level(after);
+    queues.level(&after);
     assert_eq!(accounts(&queues), [0, 0, 0]);
     // The talker's own best effort comes level too.
-    queues.level(set([of(0, VO), of(0, BE), of(1, BE), of(2, BE)]));
+    queues.level(&set([of(0, VO), of(0, BE), of(1, BE), of(2, BE)]));
     assert!(!queues.had_less(of(0, BE), of(1, BE)));
 }
 
@@ -232,9 +232,9 @@ fn the_least_served_peer_goes_first_and_then_its_least_served_queue() {
     let among = set([of(0, BE), of(1, BE), of(1, BE3)]);
     queues.charge(of(0, BE), estimated(100));
     queues.charge(of(1, BE), estimated(30));
-    assert_eq!(queues.least_air(among), Some(of(1, BE3)));
+    assert_eq!(queues.least_air(&among), Some(of(1, BE3)));
     queues.charge(of(1, BE3), estimated(100));
-    assert_eq!(queues.least_air(among), Some(of(0, BE)), "peer 1 took 130");
+    assert_eq!(queues.least_air(&among), Some(of(0, BE)), "peer 1 took 130");
 }
 
 /// The counters hold a `u32` of microseconds: an estimate of `u32::MAX`
@@ -262,15 +262,15 @@ fn an_estimate_past_a_u32_is_charged_as_an_unknown_one() {
 fn a_new_link_pays_what_is_left_of_its_places_debt_once() {
     let mut queues = Access::new();
     let both = set([of(0, BE), of(1, BE)]);
-    queues.level(both);
+    queues.level(&both);
     queues.charge(of(0, BE), estimated(3000));
     queues.left(peer(0));
-    queues.level(set([of(1, BE)]));
+    queues.level(&set([of(1, BE)]));
     queues.charge(of(1, BE), estimated(1000));
     let mut served = Vec::new();
     for _ in 0..7 {
-        queues.level(both);
-        let queue = queues.least_air(both).unwrap();
+        queues.level(&both);
+        let queue = queues.least_air(&both).unwrap();
         served.push(queue.peer().to_u8());
         queues.charge(queue, estimated(1000));
     }

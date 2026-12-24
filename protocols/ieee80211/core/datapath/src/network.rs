@@ -59,9 +59,25 @@ pub trait Receives<L, const PEERS: usize> {
 /// peers and frames of at most `MSDU` octets behind their Ethernet header. No call of it
 /// refuses: a lane has a cell for every buffer that can be out.
 pub trait Sends<B, const PEERS: usize, const MSDU: usize> {
+    /// The most frames to a group that wait here for an access point's group; none of a
+    /// station's network, whose access point takes them.
+    ///
+    /// The composition gives it once, for the store. The engine reads it for the window after a
+    /// DTIM beacon, in which the group's frames go before the clients': all that waited goes,
+    /// so the window is as long as the store is deep ([`LinkedGroup::after_beacon`]).
+    ///
+    /// **It is a share of the air as well.** A full frame at 1 Mbit/s takes some 12.5 ms, and a
+    /// beacon interval has 102.4 ms. With a DTIM in every beacon each window may be full: four
+    /// frames take half of the interval, eight take all of it, and the clients get nothing. A
+    /// faster lowest basic rate and a longer DTIM period make the share less in proportion.
+    ///
+    /// [`LinkedGroup::after_beacon`]: crate::engine::LinkedGroup::after_beacon
+    const GROUP_FRAMES: u8;
+
     /// `peer` has a link from now on, to `station`: an access point's client, or the
-    /// station's access point, to which everything goes whatever its destination. The
-    /// network raises what waits for it.
+    /// station's access point, to which everything goes whatever its destination; or an
+    /// access point's group, whose `station` is the broadcast address and to which every
+    /// frame to a group address goes. The network raises what waits for it.
     fn linked(&mut self, peer: Peer<PEERS>, station: Eui48);
 
     /// `peer`'s link ended. What waits for it is the network's to end, and a frame

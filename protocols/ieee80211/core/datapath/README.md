@@ -5,8 +5,9 @@ code, has no runtime panic path and touches no port, frame buffer or clock of
 its own: every instant and every arena is its caller's. It holds today:
 
 - `engine`: an installation's engine: the radio, once, and its parts, an interface each
-  (`Part`): of one interface (`EngineOfOne`), or of a station and an access point beside each
-  other (`EngineOfBoth`; **Two interfaces**, below). The radio's are the queues of all peers with the accounts of the air,
+  (`Part`): of a station (`EngineOfStation`), of an access point (`EngineOfAccessPoint`), or of
+  both beside each other (`EngineOfBoth`; **Two interfaces**, below). An access point's group
+  is beside its part (`GroupPeer`; **An access point's group**, below). The radio's are the queues of all peers with the accounts of the air,
   the gate, the receive round with what waits for the network, the turn's budget and the
   buffers that are out. A part has all that has its role: its data's state, its peers and
   their links, its BSS, keys, groups, agreements and rule. The radio asks a part by one list
@@ -61,9 +62,10 @@ its own: every instant and every arena is its caller's. It holds today:
   key of its ID is installed (`EmptyGroupKey::install`, from the Key RSC), and
   is renewed by its removal (`InstalledGroupKey::remove`) and an
   installation; two keys of different IDs receive side by side. An access
-  point's group slots are held idle;
+  point's group slots are its group's, whose key it sends under;
 - `names`: a peer's two names, the radio's (`Peer`, by which the queues, the network and the
-  rate policy know it) and its interface's (`PeerOf`; an access point's is a `Client`);
+  rate policy know it) and its interface's (`PeerOf`; an access point's is a `Client`). The
+  group has the first alone;
 - `plane`: an interface's data transmission over the port's transmit book,
   a station's to its access point and an access point's to its clients by the
   same code (`DataPlane`). It has the one table of the interface's peers: all
@@ -248,6 +250,36 @@ another fact, whether the link has its keys, and what a sleeping client sends is
 - **The controller says whose frame answers a poll**, its own or the data's, so it
   is told of the poll and calls `polled` when the data's turn is.
 
+**An access point's group** is a peer of the radio and no client (`GroupPeer`). Its frames wait
+in the network's storage as a client's do, are lent buffers and take their turn of the air by the
+same rules. No name of a client is its, so it has no agreement, no pairwise key and no poll. The
+controller links it (`FlowingData::group`, `NewGroupLink`) with its rate, a basic one, and
+installs its key.
+
+| Event | Nobody sleeps | A client sleeps | A DTIM beacon announced it: its window |
+|---|---|---|---|
+| something waits for it | goes in its turn | one frame is laid ahead, the rest stays | goes at once, before any frame of a client |
+| a DTIM beacon went (`LinkedGroup::after_beacon`) | what waits goes | the window opens | it is as long again |
+| the last sleeper wakes or leaves | | all goes, its lifetime from now | the same |
+| a client's frame waits | goes in its turn | the same | waits for the window's end, a poll's answer too |
+
+- **It has one queue**, best effort, without QoS. A receiver keeps one replay counter for its
+  frames (IEEE Std 802.11-2020, 12.5.3.4.4, b)): of two queues the one that overtakes would
+  have the other's refused.
+- **The window ends** when all that waited at the beacon has gone (11.2.3.6, f)), which is at
+  most the network's store (`Sends::GROUP_FRAMES`) and the frame ahead. What came since waits
+  for the next DTIM beacon, and the last frame's More Data says so. The depth of the store is a
+  share of the air too: the figures stand at that constant.
+- **A frame goes once**, at the rate of the group's link. Nobody acknowledges it: the rate
+  policy is not asked and learns nothing.
+- **Its packet number is drawn as it goes**, with More Data (`TxPort::rewrite`). So the last
+  number drawn is the last sent, which Message 3 tells a client that joins
+  (`LinkedGroup::last_number`), and a frame that lies here then is above it.
+- **Its frame ahead is not given up** for another's data. A group that has no buffer at all, or
+  whose key left, does not keep the clients back in its window: their frames may have every buffer.
+- **A beacon says what the group's place is** (`LinkedGroup::traffic`): nothing, frames that
+  wait, or an open window, which the bit of the beacons behind the DTIM one stands for.
+
 **An access point forwards no EAPOL.** What a client is sent of EAPOL is the
 controller's alone: a frame of that EtherType the network wrote is refused
 (`IntakeRefusal::ForwardedEapol`), whoever it is for (Wi-Fi Alliance WPA3
@@ -312,8 +344,8 @@ linked peer only.
 (`Engine::station`, `Engine::access_point`), each with its own data's state, BSS, links, keys
 and agreements.
 
-- **A peer has one name over the radio**, the station's access point first and the clients
-  behind it, at most sixteen. An interface's view takes its own names alone: the station's
+- **A peer has one name over the radio**, the station's access point first, the clients
+  behind it and their group last. An interface's view takes its own names alone: the station's
   `FlowingData::access_point` takes none, the access point's `FlowingData::client` a `Client`
   of its count, so another's name does not build. A view gives the radio's name out
   (`LinkedPeer::peer`), and `Engine::whose` leads back.

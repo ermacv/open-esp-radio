@@ -13,7 +13,7 @@ const VOICE: WmmAccessCategory = WmmAccessCategory::Voice;
 const NULL: u16 = 0x0148;
 const PM: u16 = 0x1000;
 
-pub(super) type Two<'id> = ApEngine<'id, 2, 8>;
+pub(super) type Two<'id> = ApEngine<'id, 2, 3, 8>;
 pub(super) type Beside<'id> = Around<'id, AccessPointModel<2>>;
 
 /// The linked client of `$engine` at `$peer`.

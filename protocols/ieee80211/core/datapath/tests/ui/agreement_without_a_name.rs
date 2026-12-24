@@ -1,14 +1,13 @@
 #![no_std]
-use oer_protocols_ieee80211_contracts_lower_mac::Station;
 use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_datapath::engine::{
-    DataPlace, EngineOfOne, NamePlace, PeerPlace,
+    DataPlace, EngineOfStation, NamePlace, PeerPlace,
 };
 use oer_protocols_ieee80211_testing_model::{MODEL_AGREEMENTS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, MODEL_GROUPS, ModelPort, StationModel};
 
 pub type StationEngine<'id> =
-    EngineOfOne<'id, ModelPort<'id, StationModel, MODEL_PLACES, Frame, QueueId<1>>, Station, 1, 8, MODEL_GROUPS, MODEL_AGREEMENTS, 1500, MODEL_TX_BYTES, MODEL_TX_BUFFERS, 7>;
+    EngineOfStation<'id, ModelPort<'id, StationModel, MODEL_PLACES, Frame, QueueId<1>>, 8, MODEL_GROUPS, MODEL_AGREEMENTS, 1500, MODEL_TX_BYTES, MODEL_TX_BUFFERS, 7>;
 
 // A transmit agreement begins on the TID whose named number was told: a
 // linked peer, a TID not named and a TID whose number is not told yet offer

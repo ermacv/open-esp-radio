@@ -4,25 +4,26 @@
 //! [`Parts`] is what the radio asks of its parts, and nothing else crosses. A view of a part
 //! ([`FlowingData`](super::FlowingData) and what it lends) reaches the part itself.
 
+use super::group::{GROUP_CATEGORY, GROUP_TID, GroupPeer, Sleeper, WindowIs};
 use super::keys::{KeyAir, PeerKey};
 use super::receive::{Links, Receive, Section};
 use super::senders::{At, OwnAddresses, Senders};
 use super::{
-    Agreements, BackoffSource, BlockAckAction, Carriage, Carrying, DataEvent, DataPlane, Duration,
-    EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace, Hold, Instant,
-    InterfacePolicy, InterfaceRights, InterfaceRole, Kept, KeyIs, KeyWritten, LinkProtection,
-    NotLaid, NotRenumbered, PLACES, Peer, PlanRates, QueueId, RX_BLOCK_ACK_WINDOW, Receives,
-    Retrieval, RulePlace, RxBlockAckStorage, SequenceNumber, Sleep, Starting, Told, TxTypes,
-    VifRole, WmmUserPriority, here, withdraw_queue,
+    Agreements, BackoffSource, BlockAckAction, BufferedTraffic, Carriage, Carrying, DataEvent,
+    DataPlane, Duration, EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace,
+    Hold, Instant, InterfacePolicy, InterfaceRights, InterfaceRole, Kept, KeyIs, KeyWritten,
+    LinkProtection, NotLaid, NotRenumbered, PLACES, Peer, PlanRates, QueueId, RX_BLOCK_ACK_WINDOW,
+    Receives, Retrieval, RulePlace, RxBlockAckStorage, SequenceNumber, Sleep, Starting, Told,
+    TxTypes, VifRole, WmmUserPriority, here, more_than, withdraw_queue,
 };
-use crate::names::{PeerOf, QueueOf, Whose};
+use crate::names::{self, Member, PeerOf, QueueOf, Whose};
 use crate::plane::{Form, IntakeRefusal, PeerLink, transmissions};
-use crate::queues::QueueSet;
+use crate::queues::{QueueSet, TxQueues};
 use crate::record::{Attempt, Ended, Frame, Holds, Miss, NextWindow, settle_one};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, DataPlanePort, OpenGate, PortBase, Station, UnitHandle,
+    AccessPoint, DataPlanePort, OpenGate, PortBase, Station, Stopped, UnitHandle,
 };
 
 /// One interface of role `I` on the port `P`: `COUNT` peers, each with a pairwise key's place,
@@ -51,8 +52,8 @@ pub struct Part<
     /// peer's air.
     pub(super) keys: [PeerKey<'id, I>; COUNT],
     /// The group key places: a station's hold the keys it receives group
-    /// frames with, at most one of a key ID; an access point's stay empty
-    /// until step 16 installs its keys through the engine.
+    /// frames with, at most one of a key ID. An access point receives none from its group,
+    /// and has none here: its slots are the group's own ([`GroupPeer`]).
     pub(super) groups: [GroupPlace<'id, I, GroupKey>; GROUPS],
     /// The peers' receive agreements and the reorder.
     pub(super) agreements: Agreements<'id, I, P::Caps, COUNT, AGREEMENTS, WINDOW>,
@@ -226,7 +227,7 @@ pub trait Parts<
     /// The queues of `among` that buffers are granted for: whose TID is not named, whose
     /// link has its key when it is protected, and whose client has no answer to a poll on its
     /// way.
-    fn grantees(&self, among: QueueSet<PEERS>) -> QueueSet<PEERS>;
+    fn grantees(&self, among: &QueueSet<PEERS>) -> QueueSet<PEERS>;
 
     /// How long the front of `queue`'s next frame is, when a buffer may be lent for it
     /// ([`DataPlane::may_lend`]).
@@ -294,6 +295,29 @@ pub trait Parts<
         events: &mut E,
     ) -> Option<KeyWritten>;
 
+    /// Whether a client whose data goes sleeps: then the access point's group waits.
+    fn sleeper(&self) -> Sleeper {
+        Sleeper::None
+    }
+
+    /// The group's data waited for a sleeper, and goes from `now` on.
+    fn group_goes_from(&mut self, _now: Instant) {}
+
+    /// End the group's window, when what goes in it has gone ([`GroupPeer::end_window`]).
+    fn end_window(&mut self, _port: &P, _queues: &TxQueues<PEERS>) {}
+
+    /// The queues that wait for the group's: the clients', while its window is open and a frame
+    /// of it is on the air or may go.
+    fn behind(&self, _port: &P) -> QueueSet<PEERS> {
+        QueueSet::EMPTY
+    }
+
+    /// End the group's link ([`GroupPeer::unlink`]).
+    fn unlink_group<E: EventSink<DataEvent>>(&mut self, _port: &mut P, _events: &mut E) {}
+
+    /// The radio stopped: the group's places rest.
+    fn rest_group(&mut self, _stopped: &Stopped<'id>) {}
+
     /// Tell each draining TID whose list in the port is empty its number
     /// ([`Told::tid_named`]).
     fn tell_drained<C: Told<'id>>(&mut self, port: &P, told: &mut C);
@@ -340,136 +364,208 @@ pub trait Parts<
     fn deadline(&self) -> Option<Instant>;
 }
 
-/// The answer of the only part.
+/// The answer of a station alone, which has no group.
 macro_rules! alone {
-    ($parts:expr, $peer:expr, |$part:ident, $own:ident| $answer:expr) => {{
+    ($parts:expr, $peer:expr, |$part:ident, $own:ident| $answer:expr,
+        |$clients:ident, $group:ident| $of_group:expr) => {{
         let ($part,) = $parts;
-        let $own = PeerOf::<I, PEERS>::alone($peer);
+        let $own = PeerOf::<Station, 1>::alone($peer);
         $answer
+    }};
+}
+
+/// The answer of an access point alone: of the client that the peer is, or of the group.
+macro_rules! member {
+    ($parts:expr, $peer:expr, |$part:ident, $own:ident| $answer:expr,
+        |$clients:ident, $group:ident| $of_group:expr) => {{
+        let (access_point, group) = $parts;
+        match Member::<CLIENTS>::of($peer) {
+            Member::Client(client) => {
+                let ($part, $own) = (access_point, client);
+                $answer
+            }
+            Member::Group => {
+                let ($clients, $group) = (access_point, group);
+                $of_group
+            }
+        }
     }};
 }
 
 /// The answer of the part of [`Both`] that has the peer.
 macro_rules! whose {
-    ($parts:expr, $peer:expr, |$part:ident, $own:ident| $answer:expr) => {{
-        let (station, access_point) = $parts;
+    ($parts:expr, $peer:expr, |$part:ident, $own:ident| $answer:expr,
+        |$clients:ident, $group:ident| $of_group:expr) => {{
+        let (station, access_point, group) = $parts;
         match Whose::<CLIENTS>::of($peer) {
             Whose::Station(own) => {
                 let ($part, $own) = (station, own);
                 $answer
             }
-            Whose::AccessPoint(client) => {
+            Whose::AccessPoint(Member::Client(client)) => {
                 let ($part, $own) = (access_point, client);
                 $answer
+            }
+            Whose::AccessPoint(Member::Group) => {
+                let ($clients, $group) = (access_point, group);
+                $of_group
             }
         }
     }};
 }
 
 /// The questions of one peer or queue, answered by the part `$at` finds: the same for each
-/// tuple of parts. `$at!(parts, peer, |part, own| answer)` names the part, and the peer as it does.
+/// tuple of parts. `$at!(parts, peer, |part, own| answer, |clients, group| answer)` names the part
+/// and the peer as it does, or the group beside the part of its access point.
 macro_rules! of_one_part {
-    ($at:ident) => {
-        fn link_of(&self, peer: Peer<PEERS>) -> Option<&PeerLink> {
-            $at!(self, peer, |part, own| part.plane.link_of(own))
+    ($at:ident, $peers:tt) => {
+        fn link_of(&self, peer: Peer<$peers>) -> Option<&PeerLink> {
+            $at!(
+                self,
+                peer,
+                |part, own| part.plane.link_of(own),
+                |_ap, group| group.link_of()
+            )
         }
 
-        fn goes(&self, peer: Peer<PEERS>) -> Goes {
-            $at!(self, peer, |part, own| part.goes(own))
+        fn goes(&self, peer: Peer<$peers>) -> Goes {
+            $at!(self, peer, |part, own| part.goes(own), |ap, group| group
+                .goes(ap.sleeper()))
         }
 
-        fn poll_ended(&mut self, peer: Peer<PEERS>) {
-            $at!(self, peer, |part, own| part
-                .poll_is(own, Retrieval::Nothing));
+        fn poll_ended(&mut self, peer: Peer<$peers>) {
+            $at!(
+                self,
+                peer,
+                |part, own| part.poll_is(own, Retrieval::Nothing),
+                |_ap, _group| {}
+            );
         }
 
-        fn waits_since(&self, peer: Peer<PEERS>) -> Option<Instant> {
-            $at!(self, peer, |part, own| part.waits_since(own))
+        fn waits_since(&self, peer: Peer<$peers>) -> Option<Instant> {
+            $at!(
+                self,
+                peer,
+                |part, own| part.waits_since(own),
+                |_ap, _group| None
+            )
         }
 
-        fn tid(&self, peer: Peer<PEERS>, asked: WmmUserPriority) -> Option<WmmUserPriority> {
-            $at!(self, peer, |part, own| part.plane.tid(own, asked))
+        fn tid(&self, peer: Peer<$peers>, asked: WmmUserPriority) -> Option<WmmUserPriority> {
+            $at!(
+                self,
+                peer,
+                |part, own| part.plane.tid(own, asked),
+                |_ap, _group| Some(GROUP_TID)
+            )
         }
 
-        fn grantees(&self, mut among: QueueSet<PEERS>) -> QueueSet<PEERS> {
+        fn grantees(&self, among: &QueueSet<$peers>) -> QueueSet<$peers> {
+            let mut takes = QueueSet::EMPTY;
             for queue in among.each() {
-                if !$at!(self, queue.peer(), |part, own| part
-                    .takes_grants(own.queue(queue.tid())))
-                {
-                    among.remove(queue);
+                if $at!(
+                    self,
+                    queue.peer(),
+                    |part, own| part.takes_grants(own.queue(queue.tid())),
+                    |ap, group| group.goes(ap.sleeper()) != Goes::Nothing
+                ) {
+                    takes.insert(queue);
                 }
             }
-            among
+            takes
         }
 
         fn may_lend(
             &self,
             port: &P,
-            bars: impl Fn(QueueId<PEERS>) -> bool,
-            queue: QueueId<PEERS>,
+            bars: impl Fn(QueueId<$peers>) -> bool,
+            queue: QueueId<$peers>,
         ) -> Option<FrontLength> {
-            // A client that sleeps is sent one frame, so it is lent one buffer.
+            // A client that sleeps is sent one frame, so it is lent one buffer; one frame of the
+            // group lies ahead.
             if self.goes(queue.peer()) != Goes::All && here(port, queue) != 0 {
                 return None;
             }
-            $at!(self, queue.peer(), |part, own| part
-                .plane
-                .may_lend(port, bars, own.queue(queue.tid()))
-                .ok())
+            $at!(
+                self,
+                queue.peer(),
+                |part, own| part.plane.may_lend(port, bars, own.queue(queue.tid())).ok(),
+                |_ap, group| group.may_lend(port, bars, queue)
+            )
         }
 
         fn lay<const MSDU: usize>(
             &mut self,
             port: &mut P,
-            peer: Peer<PEERS>,
+            peer: Peer<$peers>,
             room: P::Room,
             payload: Length<MSDU>,
             now: Instant,
         ) -> Result<(), NotLaid<IntakeRefusal>> {
-            $at!(self, peer, |part, own| {
-                let Part { plane, keys, .. } = part;
-                plane.lay(port, own, room, payload, now, || {
-                    own.index().slot(keys).transmit()
-                })
-            })
+            $at!(
+                self,
+                peer,
+                |part, own| {
+                    let Part { plane, keys, .. } = part;
+                    plane.lay(port, own, room, payload, now, || {
+                        own.index().slot(keys).transmit()
+                    })
+                },
+                |_ap, group| group.lay(port, room, payload, now)
+            )
         }
 
-        fn gave_up(&mut self, queue: QueueId<PEERS>, sequence: SequenceNumber) {
-            $at!(self, queue.peer(), |part, own| {
-                part.plane.gave_up(own.queue(queue.tid()), sequence);
-            });
+        fn gave_up(&mut self, queue: QueueId<$peers>, sequence: SequenceNumber) {
+            $at!(
+                self,
+                queue.peer(),
+                |part, own| part.plane.gave_up(own.queue(queue.tid()), sequence),
+                |_ap, _group| {}
+            );
         }
 
         fn attempt<R, E, D>(
             &mut self,
             port: &mut P,
             gate: &OpenGate<'_, 'id>,
-            queue: QueueId<PEERS>,
+            queue: QueueId<$peers>,
             form: Form,
             starting: &mut Starting<'_, R, D>,
             events: &mut E,
         ) -> Attempt
         where
-            R: PlanRates<'id, P::Caps, PEERS>,
+            R: PlanRates<'id, P::Caps, $peers>,
             E: EventSink<DataEvent>,
             D: BackoffSource,
         {
-            $at!(self, queue.peer(), |part, own| {
-                let queue = own.queue(queue.tid());
-                let did = part
-                    .plane
-                    .attempt(port, gate, queue, form, starting, events);
-                match (form, &did) {
-                    (Form::Polled(_), Attempt::Went) => {
-                        part.poll_is(own, Retrieval::Sent(queue.tid()));
+            $at!(
+                self,
+                queue.peer(),
+                |part, own| {
+                    let queue = own.queue(queue.tid());
+                    let did = part
+                        .plane
+                        .attempt(port, gate, queue, form, starting, events);
+                    match (form, &did) {
+                        (Form::Alone(_), Attempt::Went) => {
+                            part.poll_is(own, Retrieval::Sent(queue.tid()));
+                        }
+                        // What answered the poll is given up; of one not answered yet the next
+                        // frame does.
+                        (Form::Alone(_), Attempt::Dropped) => part.answered(own, queue.tid()),
+                        (Form::Alone(_), Attempt::Busy | Attempt::Waits) | (Form::Fits, _) => {}
                     }
-                    // What answered the poll is given up; of one not answered yet the next
-                    // frame does.
-                    (Form::Polled(_), Attempt::Dropped) => part.answered(own, queue.tid()),
-                    (Form::Polled(_), Attempt::Busy | Attempt::Waits) | (Form::Fits, _) => {}
+                    did
+                },
+                |ap, group| {
+                    let more = match form {
+                        Form::Alone(more) => more,
+                        Form::Fits => BufferedTraffic::Clear,
+                    };
+                    let air = ap.plane.air(GROUP_CATEGORY);
+                    group.attempt(port, gate, air, (queue, more), starting, events)
                 }
-                did
-            })
+            )
         }
 
         fn completed<R, E>(
@@ -478,79 +574,282 @@ macro_rules! of_one_part {
             now: Instant,
             rates: &mut R,
             events: &mut E,
-        ) -> Option<Ended<P::Ack, P::BlockAck, P::Denial, PEERS>>
+        ) -> Option<Ended<P::Ack, P::BlockAck, P::Denial, $peers>>
         where
-            R: PlanRates<'id, P::Caps, PEERS>,
+            R: PlanRates<'id, P::Caps, $peers>,
             E: EventSink<DataEvent>,
         {
             let parts = &*self;
             let ended = settle_one(
                 port,
-                |queue| $at!(parts, queue.peer(), |part, _own| part.plane.settling(now)),
-                |queue, record| {
-                    $at!(parts, queue.peer(), |part, own| part
-                        .current(own.queue(queue.tid()), record))
+                |queue| {
+                    $at!(
+                        parts,
+                        queue.peer(),
+                        |part, _own| part.plane.settling(now),
+                        |ap, _group| ap.plane.settling(now)
+                    )
                 },
-                |queue| transmissions(rates, queue),
+                |queue, record| {
+                    $at!(
+                        parts,
+                        queue.peer(),
+                        |part, own| part.current(own.queue(queue.tid()), record),
+                        |_ap, group| group.current(record)
+                    )
+                },
+                |queue| {
+                    $at!(
+                        parts,
+                        queue.peer(),
+                        |_part, _own| transmissions(rates, queue),
+                        // It goes once, on the air or not.
+                        |_ap, _group| 0
+                    )
+                },
                 events,
             )?;
             let queue = ended.queue;
-            $at!(self, queue.peer(), |part, own| {
-                part.plane.settled(own.queue(queue.tid()), &ended);
-                // A single's window widens as its frame is kept, and then alone: else what
-                // answered a poll was delivered or given up.
-                if ended.window == NextWindow::Least {
-                    part.answered(own, queue.tid());
+            Some($at!(
+                self,
+                queue.peer(),
+                |part, own| {
+                    part.plane.settled(own.queue(queue.tid()), &ended);
+                    // A single's window widens as its frame is kept, and then alone: else what
+                    // answered a poll was delivered or given up.
+                    if ended.window == NextWindow::Least {
+                        part.answered(own, queue.tid());
+                    }
+                    ended
+                },
+                |ap, _group| {
+                    ap.plane.contended(GROUP_CATEGORY, ended.window);
+                    // Nobody answers a frame to the group: it teaches nothing.
+                    Ended {
+                        lesson: None,
+                        ..ended
+                    }
                 }
-            });
-            Some(ended)
+            ))
         }
 
         fn write_key<E: EventSink<DataEvent>>(
             &mut self,
-            peer: Peer<PEERS>,
+            peer: Peer<$peers>,
             port: &mut P,
             events: &mut E,
         ) -> Option<KeyWritten> {
-            $at!(self, peer, |part, own| part.write_key(own, port, events))
+            $at!(
+                self,
+                peer,
+                |part, own| part.write_key(own, port, events),
+                |ap, group| {
+                    if ap.data != Data::Flowing || !quiet(port, peer) {
+                        return None;
+                    }
+                    group.write_key(port)
+                }
+            )
         }
 
         fn verified<N, C: Told<'id>>(
             &mut self,
-            section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-            peer: Peer<PEERS>,
+            section: &mut Section<'_, '_, 'id, P, N, C, $peers>,
+            peer: Peer<$peers>,
             action: BlockAckAction,
         ) {
-            $at!(self, peer, |part, own| part
-                .links()
-                .verified(section, own, action));
+            $at!(
+                self,
+                peer,
+                |part, own| part.links().verified(section, own, action),
+                // Nobody is the group, so nobody signs for it.
+                |_ap, _group| {}
+            );
         }
     };
 }
 
+/// What the radio asks of a group beside the part of its access point.
+macro_rules! of_the_group {
+    ($parts:pat, $ap:ident, $group:ident) => {
+        fn sleeper(&self) -> Sleeper {
+            let $parts = self;
+            let _ = $group;
+            $ap.sleeper()
+        }
+
+        fn group_goes_from(&mut self, now: Instant) {
+            let $parts = self;
+            let _ = $ap;
+            $group.let_go(now);
+        }
+
+        fn end_window(&mut self, port: &P, queues: &TxQueues<PEERS>) {
+            let $parts = self;
+            let _ = $ap;
+            let queue = QueueId::new(names::group(), GROUP_TID);
+            $group.end_window(queue, port, more_than(queues, port, queue.peer(), 0));
+        }
+
+        fn behind(&self, port: &P) -> QueueSet<PEERS> {
+            let $parts = self;
+            let queue = QueueId::new(names::group(), GROUP_TID);
+            let mut behind = QueueSet::EMPTY;
+            // A group that has no buffer, or no key, lets the clients go: their frames may have
+            // every buffer, and a key comes when its controller brings one.
+            let on_air = port.queue(queue).out.get() != 0;
+            let may_go = here(port, queue) != 0 && $group.goes($ap.sleeper()) == Goes::First;
+            if $group.window() == WindowIs::Open && (on_air || may_go) {
+                for client in PeerOf::<AccessPoint, CLIENTS>::every() {
+                    behind.insert_all(client.peer());
+                }
+            }
+            behind
+        }
+
+        fn unlink_group<E: EventSink<DataEvent>>(&mut self, port: &mut P, events: &mut E) {
+            let $parts = self;
+            let _ = $ap;
+            $group.unlink(QueueId::new(names::group(), GROUP_TID), port, events);
+        }
+
+        fn rest_group(&mut self, stopped: &Stopped<'id>) {
+            let $parts = self;
+            let _ = $ap;
+            $group.rest(stopped);
+        }
+    };
+}
+
+/// The part of a radio that is a station.
+pub type StationParts<
+    'id,
+    P,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
+> = (Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>,);
+
+/// The parts of a radio that is an access point of `CLIENTS` clients: its interface, and its
+/// group, which has the group key slots.
+pub type AccessPointParts<
+    'id,
+    P,
+    const CLIENTS: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
+> = (
+    Part<'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW>,
+    GroupPeer<'id, P, GROUPS>,
+);
+
 impl<
     'id,
-    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    I: InterfaceRole,
-    const PEERS: usize,
+    P: EnginePort<'id, 1, BYTES, FRAMES>,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const WINDOW: usize,
     const BYTES: usize,
     const FRAMES: usize,
-> Parts<'id, P, PEERS, BYTES, FRAMES> for (Part<'id, P, I, PEERS, GROUPS, AGREEMENTS, WINDOW>,)
+> Parts<'id, P, 1, BYTES, FRAMES> for StationParts<'id, P, GROUPS, AGREEMENTS, WINDOW>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
-    type Whose = PeerOf<I, PEERS>;
+    type Whose = PeerOf<Station, 1>;
 
-    fn whose(peer: Peer<PEERS>) -> PeerOf<I, PEERS> {
+    fn whose(peer: Peer<1>) -> PeerOf<Station, 1> {
         PeerOf::alone(peer)
     }
 
-    of_one_part!(alone);
+    of_one_part!(alone, 1);
+
+    type Addresses = IndividualAddress;
+
+    fn addresses(&mut self, own: IndividualAddress) {
+        self.0.own = own;
+    }
+
+    fn tell_drained<C: Told<'id>>(&mut self, port: &P, told: &mut C) {
+        self.0.tell_drained(port, told);
+    }
+
+    fn tick<N, C: Told<'id>>(&mut self, section: &mut Section<'_, '_, 'id, P, N, C, 1>) {
+        self.0.tick(section);
+    }
+
+    fn sender(&self, receiver: Eui48, transmitter: Eui48) -> Option<(Peer<1>, Carrying)> {
+        self.0.sender(receiver, transmitter)
+    }
+
+    fn staged<N: Receives<P::Lent, 1>, C: Told<'id>>(
+        &mut self,
+        receive: &mut Receive<'id>,
+        section: &mut Section<'_, '_, 'id, P, N, C, 1>,
+        handle: UnitHandle<'id>,
+    ) -> LastPlace {
+        let part = &mut self.0;
+        let own = OwnAddresses::One(VifRole::Station, part.own);
+        match own.whose(&section.view(&handle)) {
+            Some(_) if part.data == Data::Flowing => {
+                receive.staged(section, part.links(), Length::ZERO, handle)
+            }
+            Some(_) | None => {
+                receive.foreign(section, handle);
+                LastPlace::Free
+            }
+        }
+    }
+
+    fn ready<N: Receives<P::Lent, 1>, C: Told<'id>>(
+        &mut self,
+        receive: &mut Receive<'id>,
+        section: &mut Section<'_, '_, 'id, P, N, C, 1>,
+    ) {
+        receive.ready(section, self.0.links(), Length::ZERO);
+    }
+
+    fn hole_gives_way(&mut self, now: Instant) {
+        self.0.hole_gives_way(now);
+    }
+
+    fn retained(&self) -> Length<PLACES> {
+        self.0.agreements.retained()
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        self.0.deadline()
+    }
+}
+
+impl<
+    'id,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    const PEERS: usize,
+    const CLIENTS: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const WINDOW: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+> Parts<'id, P, PEERS, BYTES, FRAMES>
+    for AccessPointParts<'id, P, CLIENTS, GROUPS, AGREEMENTS, WINDOW>
+where
+    P::Ack: Copy,
+    P::BlockAck: Copy,
+    P::Denial: Copy,
+{
+    type Whose = Member<CLIENTS>;
+
+    fn whose(peer: Peer<PEERS>) -> Member<CLIENTS> {
+        Member::of(peer)
+    }
+
+    of_one_part!(member, PEERS);
+
+    of_the_group!((access_point, group), access_point, group);
 
     type Addresses = IndividualAddress;
 
@@ -577,7 +876,7 @@ where
         handle: UnitHandle<'id>,
     ) -> LastPlace {
         let part = &mut self.0;
-        let own = OwnAddresses::One(I::ROLE, part.own);
+        let own = OwnAddresses::One(VifRole::AccessPoint, part.own);
         match own.whose(&section.view(&handle)) {
             Some(_) if part.data == Data::Flowing => {
                 receive.staged(section, part.links(), Length::ZERO, handle)
@@ -622,7 +921,8 @@ pub type Both<
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
 > = (
     Part<'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, WINDOW>,
-    Part<'id, P, AccessPoint, CLIENTS, GROUPS, AGREEMENTS, WINDOW>,
+    Part<'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW>,
+    GroupPeer<'id, P, GROUPS>,
 );
 
 /// Both are asked, the station first; a received frame is for one of them at most, as each
@@ -652,30 +952,32 @@ where
         Whose::of(peer)
     }
 
-    of_one_part!(whose);
+    of_one_part!(whose, PEERS);
+
+    of_the_group!((_station, access_point, group), access_point, group);
 
     type Addresses = BothAddresses;
 
     fn addresses(&mut self, addresses: BothAddresses) {
-        let (station, access_point) = self;
+        let (station, access_point, _) = self;
         station.own = addresses.station;
         access_point.own = addresses.access_point;
     }
 
     fn tell_drained<C: Told<'id>>(&mut self, port: &P, told: &mut C) {
-        let (station, access_point) = self;
+        let (station, access_point, _) = self;
         station.tell_drained(port, told);
         access_point.tell_drained(port, told);
     }
 
     fn tick<N, C: Told<'id>>(&mut self, section: &mut Section<'_, '_, 'id, P, N, C, PEERS>) {
-        let (station, access_point) = self;
+        let (station, access_point, _) = self;
         station.tick(section);
         access_point.tick(section);
     }
 
     fn sender(&self, receiver: Eui48, transmitter: Eui48) -> Option<(Peer<PEERS>, Carrying)> {
-        let (station, access_point) = self;
+        let (station, access_point, _) = self;
         station
             .sender(receiver, transmitter)
             .or_else(|| access_point.sender(receiver, transmitter))
@@ -687,7 +989,7 @@ where
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
         handle: UnitHandle<'id>,
     ) -> LastPlace {
-        let (station, access_point) = self;
+        let (station, access_point, _) = self;
         let own = OwnAddresses::Both(BothAddresses {
             station: station.own,
             access_point: access_point.own,
@@ -713,13 +1015,13 @@ where
         receive: &mut Receive<'id>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
     ) {
-        let (station, access_point) = self;
+        let (station, access_point, _) = self;
         receive.ready(section, station.links(), access_point.agreements.retained());
         receive.ready(section, access_point.links(), station.agreements.retained());
     }
 
     fn hole_gives_way(&mut self, now: Instant) {
-        let (station, access_point) = self;
+        let (station, access_point, _) = self;
         match (station.hole(), access_point.hole()) {
             (Some(first), Some(second)) if second < first => access_point.hole_gives_way(now),
             (None, Some(_)) => access_point.hole_gives_way(now),
@@ -729,7 +1031,7 @@ where
     }
 
     fn retained(&self) -> Length<PLACES> {
-        let (station, access_point) = self;
+        let (station, access_point, _) = self;
         super::receive::both(
             station.agreements.retained(),
             access_point.agreements.retained(),
@@ -737,7 +1039,7 @@ where
     }
 
     fn deadline(&self) -> Option<Instant> {
-        let (station, access_point) = self;
+        let (station, access_point, _) = self;
         let deadlines = [station.deadline(), access_point.deadline()];
         deadlines.into_iter().flatten().min()
     }
@@ -757,6 +1059,64 @@ impl<
 
     fn data(&self) -> Data {
         self.data
+    }
+}
+
+impl<
+    'id,
+    P: TxTypes + PortBase<'id>,
+    const CLIENTS: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const WINDOW: usize,
+> Has<Part<'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW>>
+    for AccessPointParts<'id, P, CLIENTS, GROUPS, AGREEMENTS, WINDOW>
+{
+    fn part(&self) -> &Part<'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW> {
+        &self.0
+    }
+
+    fn part_mut(&mut self) -> &mut Part<'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW> {
+        &mut self.0
+    }
+}
+
+impl<
+    'id,
+    P: TxTypes + PortBase<'id>,
+    const CLIENTS: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const WINDOW: usize,
+> Has<GroupPeer<'id, P, GROUPS>> for AccessPointParts<'id, P, CLIENTS, GROUPS, AGREEMENTS, WINDOW>
+{
+    fn part(&self) -> &GroupPeer<'id, P, GROUPS> {
+        &self.1
+    }
+
+    fn part_mut(&mut self) -> &mut GroupPeer<'id, P, GROUPS> {
+        &mut self.1
+    }
+}
+
+impl<
+    'id,
+    P: TxTypes + PortBase<'id>,
+    const CLIENTS: usize,
+    const STATION_GROUPS: usize,
+    const STATION_AGREEMENTS: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const WINDOW: usize,
+> Has<GroupPeer<'id, P, GROUPS>>
+    for Both<'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW>
+{
+    fn part(&self) -> &GroupPeer<'id, P, GROUPS> {
+        &self.2
+    }
+
+    fn part_mut(&mut self) -> &mut GroupPeer<'id, P, GROUPS> {
+        &mut self.2
     }
 }
 
@@ -802,14 +1162,14 @@ impl<
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const WINDOW: usize,
-> Has<Part<'id, P, AccessPoint, CLIENTS, GROUPS, AGREEMENTS, WINDOW>>
+> Has<Part<'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW>>
     for Both<'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW>
 {
-    fn part(&self) -> &Part<'id, P, AccessPoint, CLIENTS, GROUPS, AGREEMENTS, WINDOW> {
+    fn part(&self) -> &Part<'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW> {
         &self.1
     }
 
-    fn part_mut(&mut self) -> &mut Part<'id, P, AccessPoint, CLIENTS, GROUPS, AGREEMENTS, WINDOW> {
+    fn part_mut(&mut self) -> &mut Part<'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW> {
         &mut self.1
     }
 }
@@ -911,6 +1271,16 @@ impl<
         self.plane
             .linked(peer)
             .map_or(Sleep::Awake, |linked| linked.kept.sleep)
+    }
+
+    /// Whether a client whose data goes sleeps.
+    fn sleeper(&self) -> Sleeper {
+        let sleeps = PeerOf::every()
+            .filter_map(|peer| self.plane.linked(peer))
+            .any(|linked| {
+                linked.kept.carriage == Carriage::Carrying && linked.kept.sleep != Sleep::Awake
+            });
+        if sleeps { Sleeper::One } else { Sleeper::None }
     }
 
     /// The poll of `peer`, which sleeps, is `next`; of one that listens nothing changes.
