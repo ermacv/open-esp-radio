@@ -44,7 +44,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, OpenMa
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{WalkerEdge, WalkerEnabled};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::MacBusy;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{Chip, MacPlacement};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::{NoTransmit, TxQueues};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::TxQueues;
 use oer_soc_espressif_esp32s31_hal::system::owner::{MacPowerInterruptRegisters, RadioAccess};
 
 use crate::{BankEnable, Masked, Unmasked};
