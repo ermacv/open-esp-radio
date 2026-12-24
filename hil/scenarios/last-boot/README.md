@@ -14,11 +14,12 @@ row. The board's hub port has to cut its power.
 | the program restarts the chip | the restart | 1 |
 | it says it is well, then a fault | the fault | 1 |
 | a load from an unmapped page of the flash's window | the load gave a word | 2 |
-| a load from the PSRAM's window past the memory | the load gave a word | 3 |
+| a load from the PSRAM's window past the memory | a load access fault at that address | 3 |
 
-No hart hears of a load from a page that nothing maps: the program goes on with a word that
-nobody wrote. The two last steps hold that fact; a start that is told an exception there is a
-change of the hardware's set-up.
+The two loads end differently. The flash's window is one range of the hart's memory
+attributes, its unmapped pages with the mapped ones, and no hart hears of a load from a page
+that nothing maps: the program goes on with a word that nobody wrote. Above the PSRAM the
+attributes give no access, so there the load itself faults.
 
 Every step is measured before any is judged. A start that ends in the bootstrap is not made
 here: the host's tests of the retained words hold it.

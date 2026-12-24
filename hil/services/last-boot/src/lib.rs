@@ -39,9 +39,9 @@ pub enum Way {
 /// A window of the cached memory outside the chip.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Window {
-    /// The flash's, past the image.
+    /// The flash's, past the image: a hart may read all of this window.
     Flash,
-    /// The PSRAM's, past the memory the part holds.
+    /// The PSRAM's, past the memory the part holds, where a hart has no access.
     Psram,
 }
 

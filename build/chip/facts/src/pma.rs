@@ -13,7 +13,8 @@ use crate::{PmaAccess, PmaCsrs, PmaRange, PmaRegion, RegionAccess};
 /// `end`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PmaEntry {
-    /// The range's name, or `gap` for a range between two named ones.
+    /// The range's name, or `gap` for one that no range names: between two of them, or
+    /// from the last to the end of the address space.
     pub name: String,
     pub end: u32,
     pub config: u32,
@@ -76,8 +77,19 @@ pub const PMA_ADDRESS_INDEX: u32 = 0x100;
 
 impl Pma {
     /// The chain of `facts`: each range ascending and disjoint from the last,
-    /// a gap between two ranges an enabled entry without access, every bound
-    /// a multiple of the address granule, and at most the family's entries.
+    /// every gap, before one and after the last up to the end of the address space, an
+    /// enabled entry without access, every bound a multiple of the address granule, and
+    /// at most the family's entries.
+    ///
+    /// So what no range names has no access. An address that no entry matched would
+    /// have the hart's default instead, which is open: on the ESP32-S31 a load past the
+    /// PSRAM gave a word and no fault (HW_S31_UNMAPPED_LOAD_20261224), and above it lie
+    /// windows past the data cache. The last granule stays outside: an entry's address
+    /// is its exclusive end, and none can name the end of the space.
+    ///
+    /// SOURCE: ESP-IDF 4d80c1b2
+    /// `components/esp_hw_support/port/esp32s31/cpu_region_protect.c` ("End of address
+    /// space": the last entry, without access, at `UINT32_MAX`).
     pub fn of(facts: &Facts) -> Result<Self> {
         let missing = |what: &str| format!("{}: the PMA chain needs {what}", facts.id);
         let csrs = facts.pma.ok_or_else(|| missing("the family's `[pma]`"))?;
@@ -105,6 +117,11 @@ impl Pma {
             }
             config
         };
+        let gap = |end: u32| PmaEntry {
+            name: "gap".into(),
+            end,
+            config: configuration(PmaAccess::None, false),
+        };
         let mut entries = Vec::new();
         let mut previous = 0_u32;
         for range in ranges {
@@ -124,11 +141,7 @@ impl Pma {
                 .into());
             }
             if start > previous {
-                entries.push(PmaEntry {
-                    name: "gap".into(),
-                    end: start,
-                    config: configuration(PmaAccess::None, false),
-                });
+                entries.push(gap(start));
             }
             entries.push(PmaEntry {
                 name: range.name().into(),
@@ -136,6 +149,10 @@ impl Pma {
                 config: configuration(access, cached),
             });
             previous = end;
+        }
+        let top = u32::MAX & !granule.wrapping_sub(1);
+        if !entries.is_empty() && previous < top {
+            entries.push(gap(top));
         }
         if entries.is_empty() || entries.len() > usize::from(csrs.entries) {
             return Err(format!(
@@ -297,6 +314,37 @@ mod tests {
             assert_ne!(gap.config & csrs.enable, 0);
         }
         assert!(pma.entries.len() <= usize::from(csrs.entries));
+    }
+
+    /// What lies above the last range has no access, up to the last word, which no
+    /// top-of-range entry can name; a range that reaches there leaves no gap to close.
+    #[test]
+    fn the_chain_is_closed_to_the_end_of_the_address_space() {
+        let facts = tracked("esp32s31");
+        let pma = Pma::of(&facts).expect("S31 PMA chain");
+        let [.., last_range, close] = pma.entries.as_slice() else {
+            panic!("a range and its close");
+        };
+        assert_eq!(last_range.name, "psram");
+        assert_eq!((close.name.as_str(), close.end), ("gap", 0xffff_fffc));
+        let access = pma.csrs.read | pma.csrs.write | pma.csrs.execute;
+        assert_eq!(close.config & access, 0);
+        assert_ne!(close.config & pma.csrs.enable, 0);
+        let mut to_the_top = facts;
+        to_the_top
+            .pma_chain
+            .as_mut()
+            .unwrap()
+            .ranges
+            .push(PmaRange::Bounds(PmaBounds {
+                name: "top".into(),
+                start: 0xf000_0000,
+                end: 0xffff_fffc,
+                access: PmaAccess::Rw,
+                cached: false,
+            }));
+        let pma = Pma::of(&to_the_top).expect("a chain with a range at the top");
+        assert_eq!(pma.entries.last().unwrap().name, "top");
     }
 
     #[test]

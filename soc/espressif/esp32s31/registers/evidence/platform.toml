@@ -263,3 +263,8 @@ description = "SOURCE: ESP-IDF b30ad8ba (Apache-2.0) components/esp_hw_support/p
 id = "HW_S31_HARTS_SUPPLY_20261224"
 kind = "unattested-hil-observation"
 description = "SOURCE: s31-c rev0, tasks/747, 2026-12-24, three starts under OpenOCD, each after a power cycle. With 26 written to PMU.HP_ACTIVE_HP_REGULATOR0's code and its select 1, the word read 0xd0047180 at the program's main: HP_DBIAS_VOL and LP_DBIAS_VOL stay 24, their reset. At the bootstrap's entry the word read the same: the debugger's reset of the chip keeps what the start before wrote. One start more, after a power cycle, with the word's select cleared over JTAG at the bootstrap's entry (0xd0043180) and PMU.HP_SLEEP_LP_REGULATOR0 written too: at main 0xd0047180, the select 1, and 0xd0400000, code 26. The supplies themselves were not measured. Logs SHA-256 e0f0ef39744ae75f6eb82e9bb91eb686890392fc001aad65eaa135d08d5a4a66, bdefeca7eb9aaf7adfbd1ee5c4c7cea5604785ccf33df7a4d56ffc2b6261c9ee."
+
+[[sources]]
+id = "HW_S31_UNMAPPED_LOAD_20261224"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c rev0, tasks/744, 2026-12-24, hil/probes/esp32s31-last-boot at b1bffa4ac, twice through the scenario and once under OpenOCD, CACHE.L1_CACHE_ACS_FAIL_CTRL at 0x13. A load from the last 4 KiB of the flash's window (0x43fff5a8), which nothing maps, gives 0; one from the PSRAM's window past the part's 16 MB (0x53fff5a8), with the PMA chain ending at the PSRAM's top, gives 0x0addbad0. Neither raises an exception, and CACHE.L1_CACHE_ACS_FAIL_INT_RAW and the data cache's fail address stay 0: the cache counts no failed access. Logs SHA-256 e5b3223769627ae3110fdd19ecf51c35698789821e5cdb62e15c37e4e8231872, 7b9ce3504f0e33d3273bdd851e695fb2c32172a0d846be3a02f9fd7c5cbb0dfe."

@@ -71,8 +71,8 @@ bootstrap's own writes, and are not asked. The ROM `main` path enters the genera
 interrupts first, installs a stack-free fault stub, reports ENTERED and waits
 for the boot hart's ACK, which follows the boot word's retirement. It refuses any PMP
 entry, disables every PMA entry and
-programs `[pma-chain] ranges` as an ascending top-of-range chain with a
-read-back of each write, then installs `gp`, its PSRAM task stack and the FPU
+programs `[pma-chain] ranges` as an ascending top-of-range chain, closed without
+access to the end of the address space, with a read-back of each write, then installs `gp`, its PSRAM task stack and the FPU
 and calls `runtime_secondary_main_h1`, the image's root (`secondary_entry!`).
 Before its ACK the boot hart lays hart 1's grant and the image's parts into
 the image's SRAM mailbox; the root takes them, installs hart 1's interrupt
