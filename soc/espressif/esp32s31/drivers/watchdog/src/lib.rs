@@ -194,7 +194,7 @@ pub fn arm_runtime<A: Placement, B: Placement, C: Placement, D: Placement, E: Pl
     let group1 = group1.run_from_reset();
     main0.stop();
     main1.stop();
-    (group1, rtc.arm(RUNTIME_HOLD, STAGE0))
+    (group1, rtc.arm(RUNTIME_HOLD, WdtStg0::ResetSystem))
 }
 
 /// Feed `watchdog` now and then every `period` on `timer`, for good: the
