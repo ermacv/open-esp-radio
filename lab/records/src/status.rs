@@ -300,6 +300,19 @@ mod tests {
     }
 
     #[test]
+    fn a_duration_is_shown_by_its_two_largest_units() {
+        for (seconds, text) in [
+            (0, "0s"),
+            (45, "45s"),
+            (750, "12m30s"),
+            (900, "15m"),
+            (3900, "1h05m"),
+        ] {
+            assert_eq!(format_duration(Duration::from_secs(seconds)), text);
+        }
+    }
+
+    #[test]
     fn a_holder_past_its_estimate_is_shown_overdue() {
         let after = |elapsed| estimate(Duration::from_secs(elapsed), Duration::from_secs(300));
         assert_eq!(after(60), "estimated 5m");
