@@ -197,6 +197,41 @@ fn a_restart_whose_first_console_closes_continues_on_the_reopened_one() {
     assert_eq!(board.absent.get(), 0);
 }
 
+/// The program before the image asked for the reset of the whole chip, which its first start
+/// makes: the console opened with it closes, and the board is away for a while.
+#[test]
+fn an_opening_whose_console_closes_goes_on_with_the_boot_after_it() {
+    let board = FakeBoard::new(vec![rts(true, true)]);
+    board.image_up.set(true);
+    // The link of the opening itself, and the first one after it.
+    board.closing_links.set(2);
+    let link = board.connect().unwrap();
+    board.absent.set(2);
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), reopening(5));
+    assert_eq!(dut.opened().map(|boot| boot.boot_id), Ok(100));
+    assert_eq!((board.closing_links.get(), board.absent.get()), (0, 0));
+    assert_eq!(dut.last_boot(), Some(100));
+    assert_eq!(board.resets.get(), 0, "no reset of the board");
+    // A board that does not come back is given up at the bound.
+    let mut gone = Dut::new(
+        Some(board.connect().unwrap()),
+        &board,
+        IMAGE,
+        defaults(),
+        reopening(2),
+    );
+    board.closing_links.set(1);
+    gone.link = Some(board.connect().unwrap());
+    board.absent.set(9);
+    let refused = gone.opened();
+    assert!(
+        refused
+            .as_ref()
+            .is_err_and(|reason| reason.contains("after the opening")),
+        "{refused:?}"
+    );
+}
+
 /// A power cycle takes the device from USB for a while: the console is opened again
 /// until the new boot answers.
 #[test]

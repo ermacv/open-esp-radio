@@ -5,7 +5,7 @@
 use oer_portable_memory_hand_over::{LatchRaise, LatchTake};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MacInterruptMask;
 use oer_soc_espressif_family_contracts_platform::LevelTaskLine;
-use oer_soc_espressif_family_radio_ieee80211_receive_keeper::Ends;
+use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Ends, Spares};
 
 use crate::{
     BankEnable, Indication, KeeperEnd, KeeperOutcome, KeeperRecord, KeeperRing, KeeperStart,
@@ -14,16 +14,15 @@ use crate::{
 
 /// What the keeper's start takes beside the ring, while it is at rest.
 pub struct KeeperParts<
-    B: 'static,
+    S: Spares + 'static,
     P,
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
-    const SPARES: usize,
     const PLACES: usize,
 > {
-    /// The keeper's ends of the three queues.
-    pub ends: Ends<'static, 'static, B, L, LONGEST, DOWN, SPARES, PLACES>,
+    /// Where the spares rest, and the keeper's ends of the two queues.
+    pub ends: Ends<'static, 'static, S, L, LONGEST, DOWN, PLACES>,
     /// What the port orders.
     pub orders: LatchTake<Orders>,
     /// The keeper's indication.
@@ -37,34 +36,29 @@ pub struct KeeperParts<
 /// the ring.
 pub struct AtRest<
     K: LevelTaskLine,
-    B: 'static,
+    S: Spares + 'static,
     P,
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
-    const SPARES: usize,
     const PLACES: usize,
 > {
     resting: K::Resting,
-    keeper: KeeperParts<B, P, L, LONGEST, DOWN, SPARES, PLACES>,
+    keeper: KeeperParts<S, P, L, LONGEST, DOWN, PLACES>,
 }
 
 impl<
     K: LevelTaskLine,
-    B: 'static,
+    S: Spares + 'static,
     P,
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
-    const SPARES: usize,
     const PLACES: usize,
-> AtRest<K, B, P, L, LONGEST, DOWN, SPARES, PLACES>
+> AtRest<K, S, P, L, LONGEST, DOWN, PLACES>
 {
     /// The keeper at rest, as the composition's claim makes it once.
-    pub fn new(
-        resting: K::Resting,
-        keeper: KeeperParts<B, P, L, LONGEST, DOWN, SPARES, PLACES>,
-    ) -> Self {
+    pub fn new(resting: K::Resting, keeper: KeeperParts<S, P, L, LONGEST, DOWN, PLACES>) -> Self {
         Self { resting, keeper }
     }
 }
@@ -87,15 +81,14 @@ pub struct Stopped<
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
-    const SPARES: usize,
     const PLACES: usize,
 > where
-    R::Buffer: 'static,
+    R::Spares: 'static,
 {
     /// The bank, masked.
     pub bank: Masked<'e, E>,
     /// The keeper at rest.
-    pub at: AtRest<K, R::Buffer, P, L, LONGEST, DOWN, SPARES, PLACES>,
+    pub at: AtRest<K, R::Spares, P, L, LONGEST, DOWN, PLACES>,
     /// The ring, in its place.
     pub ring: R,
     /// The walker's edge.
@@ -110,29 +103,22 @@ pub struct Stopped<
 /// the latches. It stays in its owner's place.
 pub struct Receive<
     K: LevelTaskLine,
-    B: 'static,
+    S: Spares + 'static,
     const L: usize,
     const DOWN: usize,
-    const SPARES: usize,
     const PLACES: usize,
 > {
     line: K,
     /// The port's ends; the units down are its reader's to take and give
     /// back.
-    pub ends: PortEnds<B, L, DOWN, SPARES, PLACES>,
+    pub ends: PortEnds<S, L, DOWN, PLACES>,
 }
 
-impl<
-    K: LevelTaskLine,
-    B: 'static,
-    const L: usize,
-    const DOWN: usize,
-    const SPARES: usize,
-    const PLACES: usize,
-> Receive<K, B, L, DOWN, SPARES, PLACES>
+impl<K: LevelTaskLine, S: Spares + 'static, const L: usize, const DOWN: usize, const PLACES: usize>
+    Receive<K, S, L, DOWN, PLACES>
 {
     /// The port over its keeper's line and its ends.
-    pub fn new(line: K, ends: PortEnds<B, L, DOWN, SPARES, PLACES>) -> Self {
+    pub fn new(line: K, ends: PortEnds<S, L, DOWN, PLACES>) -> Self {
         Self { line, ends }
     }
 
@@ -149,12 +135,12 @@ impl<
     pub fn start<
         'e,
         E: BankEnable<Mask = MacInterruptMask>,
-        R: KeeperRing<Buffer = B>,
+        R: KeeperRing<Spares = S>,
         P,
         const LONGEST: usize,
     >(
         &mut self,
-        at: AtRest<K, B, P, L, LONGEST, DOWN, SPARES, PLACES>,
+        at: AtRest<K, S, P, L, LONGEST, DOWN, PLACES>,
         ring: R,
         walker: R::Enabled,
         (bank, seen): (Masked<'e, E>, &mut MacSeen),
@@ -162,7 +148,7 @@ impl<
         hart: &K::Hart,
     ) -> Running<'e, E>
     where
-        K: LevelTaskLine<Start = KeeperStart<R, P, L, LONGEST, DOWN, SPARES, PLACES>>,
+        K: LevelTaskLine<Start = KeeperStart<R, P, L, LONGEST, DOWN, PLACES>>,
     {
         let AtRest {
             resting,
@@ -196,15 +182,15 @@ impl<
     /// indication its life raised taken, since its outcome says it. Refuses
     /// nothing: what the keeper sent down before its end is still down, for
     /// its reader to give back.
-    pub async fn stop<'e, E: BankEnable, R: KeeperRing<Buffer = B>, P, const LONGEST: usize>(
+    pub async fn stop<'e, E: BankEnable, R: KeeperRing<Spares = S>, P, const LONGEST: usize>(
         &mut self,
         running: Running<'e, E>,
         hart: &K::Hart,
-    ) -> Stopped<'e, E, K, R, P, L, LONGEST, DOWN, SPARES, PLACES>
+    ) -> Stopped<'e, E, K, R, P, L, LONGEST, DOWN, PLACES>
     where
         K: LevelTaskLine<
-                Start = KeeperStart<R, P, L, LONGEST, DOWN, SPARES, PLACES>,
-                Output = KeeperEnd<R, P, L, LONGEST, DOWN, SPARES, PLACES>,
+                Start = KeeperStart<R, P, L, LONGEST, DOWN, PLACES>,
+                Output = KeeperEnd<R, P, L, LONGEST, DOWN, PLACES>,
             >,
     {
         let Running { unmasked } = running;

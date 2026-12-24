@@ -8463,7 +8463,7 @@ const CLAIMS: &[(&str, usize, &str)] = &[
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/receive.rs",
-        7,
+        6,
         BY_RADIO_PROBES,
     ),
     (
@@ -12533,6 +12533,10 @@ mod pac_authority {
     /// partitions over the register journal (a dev-dependency; its code
     /// names no PAC item).
     const BROWNOUT: &str = "soc/espressif/esp32s31/drivers/brownout";
+    /// The automatic voltage's driver: its tests place the regulators', the
+    /// voltage monitor's and its clocks' partitions over the register journal
+    /// (a dev-dependency; its code names no PAC item).
+    const AUTOMATIC_VOLTAGE: &str = "soc/espressif/esp32s31/drivers/automatic-voltage";
     /// The low-power clocks' driver: its tests place the counter's, its
     /// target word's and LP-fast's selector's partitions over the register
     /// journal (a dev-dependency; its code names no PAC item).
@@ -12592,7 +12596,15 @@ mod pac_authority {
                         )
                     ) || (matches!(
                         owner,
-                        CPU_CLOCK | BROWNOUT | LP_CLOCKS | CACHE | WATCHDOG | PSRAM | FLASH | ECC
+                        CPU_CLOCK
+                            | AUTOMATIC_VOLTAGE
+                            | BROWNOUT
+                            | LP_CLOCKS
+                            | CACHE
+                            | WATCHDOG
+                            | PSRAM
+                            | FLASH
+                            | ECC
                     ) && key == "dev-dependencies");
                     if name == PAC && !admitted {
                         found.push(format!("{owner}: direct PAC dependency"));

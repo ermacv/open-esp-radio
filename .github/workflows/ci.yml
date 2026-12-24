@@ -69,6 +69,8 @@ jobs:
           cargo test --locked -p oer-protocols-ieee80211-core-roles-sta
           # The waker's cell over the schedules that loom makes.
           cargo test --locked --release -p oer-portable-memory-waker --features loom
+          # The arena's handles at rest, the same.
+          cargo test --locked --release -p oer-portable-memory-dma --features loom --lib at_rest
       - name: Tests under each instrumentation cfg
         # The default members whose sources hold code under an
         # instrumentation class's cfg, tested once with it, each cfg in a

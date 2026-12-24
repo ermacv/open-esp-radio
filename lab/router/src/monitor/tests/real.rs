@@ -265,11 +265,11 @@ impl Host for PipeHost {
         Ok(())
     }
 
-    fn up(&mut self, _: &str, _: u8) -> Result<()> {
-        Ok(())
+    fn up(&mut self, _: &str, channel: Ghz2_4Channel) -> Result<Tuned> {
+        Ok(Tuned::On(channel))
     }
 
-    fn start(&mut self, _: &str) -> Result<PipeProcess> {
+    fn start(&mut self, _: &str, _: Kept) -> Result<PipeProcess> {
         self.process
             .take()
             .ok_or_else(|| "started twice".to_owned())
@@ -373,7 +373,7 @@ fn run<T: Send + 'static>(
 }
 
 struct Captured {
-    result: Result<Report>,
+    result: Result<CaptureReport>,
     sink: Sink,
     log: Log,
 }
@@ -419,7 +419,11 @@ fn capture_with_stderr(
         exit_ok,
         stderr,
         stderr_signal,
-        diagnostics: Diagnostics::default(),
+        diagnostics: Diagnostics {
+            text: "2 packets captured\n2 packets received by filter\n0 packets dropped by kernel\n"
+                .to_owned(),
+            error: None,
+        },
     };
     let log = Log::default();
     let mut host = PipeHost {
@@ -430,7 +434,7 @@ fn capture_with_stderr(
     let at = clock.clone();
     let guard = run(&clock, writer, move || {
         let mut sink = sink;
-        let result = capture(&mut host, 13, &mut sink, &at);
+        let result = capture(&mut host, super::on_13(), super::kept(), &mut sink, &at);
         drop(host);
         Captured { result, sink, log }
     });

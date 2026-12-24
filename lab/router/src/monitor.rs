@@ -5,9 +5,11 @@
 //! its name anywhere on the router, or any interface on the radio's PHY,
 //! refuses the start before anything is changed. Once the interface is
 //! created every ending goes through one teardown, whatever ended the run:
-//! a partial start (the interface, the process or its readiness refused),
+//! a partial start (the interface, its channel, the process or its readiness refused),
 //! a cancellation (which a client's disconnect is, to the service), a
-//! write error of the stream, or the process's own end. The teardown asks
+//! write error of the stream, or the process's own end. A cancelled capture goes on for
+//! [`AFTER_STOP`] first: `tcpdump` takes frames from the kernel in blocks, a block goes up when
+//! it is full or a second old, and the one open at its stop is lost. The teardown asks
 //! the process to stop; drains its stream to the end within a bound (after
 //! a cancellation into the sink, so the pcap's tail is kept; otherwise
 //! discarding and counting); waits for its exit within a bound; stops the
@@ -32,9 +34,12 @@ use std::time::Duration;
 mod stream;
 pub use stream::{Clock, HostClock, Next, Observer, ReaderEvent, STREAM_DEPTH, Stream, Wait};
 
-use serde::Serialize;
+use oer_lab_records::router::{CaptureCounts, CaptureReport, CaptureWidth};
 
-use crate::ssh::{Result, Stderr, read_stderr};
+use crate::{
+    channel::{ChannelWidth, Ghz2_4Channel, Tuned, describe, iw_width},
+    ssh::{Result, Stderr, read_stderr},
+};
 use std::{
     io::Read,
     sync::{Arc, Mutex, PoisonError},
@@ -47,6 +52,12 @@ pub const INTERFACE: &str = "oercap0";
 pub const READY: Duration = Duration::from_secs(10);
 /// How long the process may take to exit after the stop request.
 pub const EXIT: Duration = Duration::from_secs(10);
+/// How long a capture goes on after its stop was asked: longer than the second after which
+/// `tcpdump`'s kernel hands an open block up, so what came before the ask is in the stream.
+///
+/// SOURCE: the packet timeout of `tcpdump` 4.99, one second (`tcpdump.c`); on the stand's router a capture that was stopped at once had
+/// lost five to twelve frames of a quiet channel, 2026-12-24.
+pub const AFTER_STOP: Duration = Duration::from_millis(1_500);
 /// How long one look at the stream waits before the cancellation is read
 /// again.
 pub const POLL: Duration = Duration::from_millis(100);
@@ -60,6 +71,39 @@ pub struct Listing {
     pub on_radio: Vec<String>,
     /// Every interface on the router.
     pub all: Vec<String>,
+}
+
+/// How much of each frame a capture keeps: its first octets, radiotap's header among them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Kept(u16);
+
+impl Kept {
+    /// The first `octets`; none for fewer than hold the headers
+    /// ([`CAPTURE_OCTETS`](oer_lab_records::router::CAPTURE_OCTETS)).
+    pub const fn new(octets: u16) -> Option<Self> {
+        if octets < oer_lab_records::router::CAPTURE_OCTETS {
+            None
+        } else {
+            Some(Self(octets))
+        }
+    }
+}
+
+/// `width` with the side of its secondary channel.
+pub const fn width(width: CaptureWidth) -> ChannelWidth {
+    match width {
+        CaptureWidth::Ht20 => ChannelWidth::Mhz20,
+        CaptureWidth::Ht40Above => ChannelWidth::Mhz40Above,
+        CaptureWidth::Ht40Below => ChannelWidth::Mhz40Below,
+    }
+}
+
+const fn recorded(width: ChannelWidth) -> CaptureWidth {
+    match width {
+        ChannelWidth::Mhz20 => CaptureWidth::Ht20,
+        ChannelWidth::Mhz40Above => CaptureWidth::Ht40Above,
+        ChannelWidth::Mhz40Below => CaptureWidth::Ht40Below,
+    }
 }
 
 /// The capture process on the router.
@@ -141,10 +185,11 @@ pub trait Host {
     /// kernel then sends nothing of its own (an MLD report, a router
     /// solicitation) on it when it comes up.
     fn isolate(&mut self, name: &str) -> Result<()>;
-    /// Bring `name` up on `channel`.
-    fn up(&mut self, name: &str, channel: u8) -> Result<()>;
-    /// Start capturing what `name` receives as pcap with radiotap headers.
-    fn start(&mut self, name: &str) -> Result<Self::Process>;
+    /// Bring `name` up on `channel`, and read back what the radio took.
+    fn up(&mut self, name: &str, channel: Ghz2_4Channel) -> Result<Tuned>;
+    /// Start capturing what `name` receives as pcap with radiotap headers,
+    /// `kept` of each frame.
+    fn start(&mut self, name: &str, kept: Kept) -> Result<Self::Process>;
     fn remove(&mut self, name: &str) -> Result<()>;
 }
 
@@ -160,22 +205,11 @@ pub trait Sink {
 }
 
 /// Why the stream ended.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Ended {
     Cancelled,
     WriteError(String),
     ProcessEnded,
-}
-
-/// A capture that ended as asked and left nothing behind.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct Report {
-    pub interface: String,
-    pub channel: u8,
-    pub bytes: u64,
-    pub exit: String,
-    pub diagnostics: String,
 }
 
 /// What the drain after the stop request did.
@@ -342,18 +376,64 @@ fn teardown<H: Host, C: Clock>(
     }
 }
 
-/// Capture the radio's `channel` into `sink` until it cancels; every wait
-/// is bounded on `clock`.
+/// Let the stream go on into `sink` for [`AFTER_STOP`] after its stop was asked, `bytes` the
+/// octets taken: how it ended then.
+fn go_on<C: Clock>(
+    process: &mut impl Process,
+    sink: &mut impl Sink,
+    clock: &C,
+    bytes: &mut u64,
+) -> Ended {
+    let until = clock.after(clock.now(), AFTER_STOP);
+    while clock.now() < until {
+        match process.next(clock, until) {
+            Next::Bytes(chunk) => {
+                if let Err(error) = sink.write(&chunk) {
+                    return Ended::WriteError(error);
+                }
+                *bytes = bytes.saturating_add(chunk.len() as u64);
+            }
+            Next::Idle => {}
+            Next::Ended => return Ended::ProcessEnded,
+        }
+    }
+    Ended::Cancelled
+}
+
+/// The three counts that `tcpdump` prints at its end, from its `diagnostics`.
+fn counts(diagnostics: &str) -> Result<CaptureCounts> {
+    let count = |what: &str| {
+        diagnostics
+            .lines()
+            .find_map(|line| {
+                let (number, rest) = line.trim().split_once(' ')?;
+                let rest = rest.strip_prefix("packet")?;
+                (rest.strip_prefix('s').unwrap_or(rest).trim() == what)
+                    .then(|| number.parse::<u64>().ok())
+                    .flatten()
+            })
+            .ok_or_else(|| format!("tcpdump did not say how many frames were {what}"))
+    };
+    Ok(CaptureCounts {
+        captured: count("captured")?,
+        received: count("received by filter")?,
+        dropped: count("dropped by kernel")?,
+    })
+}
+
+/// Capture `kept` of each frame on the radio's `channel` into `sink` until it cancels; every
+/// wait is bounded on `clock`.
 ///
 /// # Errors
 /// A refused start before anything changed; otherwise the stream's ending
 /// together with every teardown step's result.
 pub fn capture<H: Host, S: Sink, C: Clock>(
     host: &mut H,
-    channel: u8,
+    channel: Ghz2_4Channel,
+    kept: Kept,
     sink: &mut S,
     clock: &C,
-) -> Result<Report> {
+) -> Result<CaptureReport> {
     let listing = host.listing()?;
     if listing.all.iter().any(|name| name == INTERFACE) {
         return Err(format!(
@@ -381,14 +461,26 @@ pub fn capture<H: Host, S: Sink, C: Clock>(
                 "IPv6 was not turned off on the monitor",
                 host.isolate(INTERFACE),
             ),
-            _ => ("the monitor did not come up", host.up(INTERFACE, channel)),
+            _ => (
+                "the monitor did not come up on its channel",
+                host.up(INTERFACE, channel).and_then(|on| {
+                    if on == Tuned::On(channel) {
+                        Ok(())
+                    } else {
+                        Err(format!(
+                            "asked for {}, the radio is {on:?}",
+                            describe(channel)
+                        ))
+                    }
+                }),
+            ),
         };
         if let Err(error) = done {
             let teardown = teardown(host, None, clock);
             return Err(format!("{refusal}: {error}; {}", teardown.describe()));
         }
     }
-    let mut process = match host.start(INTERFACE) {
+    let mut process = match host.start(INTERFACE, kept) {
         Ok(process) => process,
         Err(error) => {
             let teardown = teardown(host, None, clock);
@@ -422,6 +514,10 @@ pub fn capture<H: Host, S: Sink, C: Clock>(
             Next::Ended => break Ended::ProcessEnded,
         }
     };
+    let ended = match ended {
+        Ended::Cancelled => go_on(&mut process, sink, clock, &mut bytes),
+        ended => ended,
+    };
     // After a cancellation the tail goes on into the sink; after a write
     // error or the process's own end there is nothing to keep it for.
     let keep: Option<&mut dyn Sink> = match ended {
@@ -432,10 +528,15 @@ pub fn capture<H: Host, S: Sink, C: Clock>(
     let tail = teardown.drain.as_ref().map_or(0, |drain| drain.tail);
     let bytes = bytes.saturating_add(tail);
     match (&ended, teardown.clean(), &teardown.exit) {
-        (Ended::Cancelled, true, Some(Ok(exit))) => Ok(Report {
+        (Ended::Cancelled, true, Some(Ok(exit))) => Ok(CaptureReport {
             interface: INTERFACE.to_owned(),
-            channel,
+            channel: channel.primary(),
+            width: recorded(channel.width()),
+            centre_mhz: channel.center_frequency_mhz(),
+            octets: kept.0,
+            went_on_ms: u64::try_from(AFTER_STOP.as_millis()).unwrap_or(u64::MAX),
             bytes,
+            counts: counts(&teardown.diagnostics.text)?,
             exit: exit.clone(),
             diagnostics: teardown.diagnostics.text,
         }),
@@ -470,12 +571,24 @@ fn isolate_script(name: &str) -> Result<String> {
     ))
 }
 
-/// Bring the monitor `name` up, then tune it to `channel`.
-fn up_script(name: &str, channel: u8) -> Result<String> {
+/// Bring the monitor `name` up, tune it to `channel` at its width, and print the line of what
+/// the radio is on.
+fn up_script(name: &str, channel: Ghz2_4Channel) -> Result<String> {
     let name = crate::router::quote(name)?;
     Ok(format!(
-        "set -e\nip link set {name} up\niw dev {name} set channel {channel}\n"
+        "set -e\nip link set {name} up\niw dev {name} set channel {} {}\n\
+         iw dev {name} info | grep '^[[:space:]]*channel '\n",
+        channel.primary(),
+        iw_width(channel)
     ))
+}
+
+/// What the radio is on, of the line that [`up_script`] prints.
+fn tuned(line: &str) -> Result<Tuned> {
+    line.trim()
+        .strip_prefix("channel ")
+        .and_then(Tuned::read)
+        .ok_or_else(|| "the radio's channel line is unreadable".to_owned())
 }
 
 /// The capture's process: the shell prints its PID, which `exec` gives
@@ -493,10 +606,10 @@ fn up_script(name: &str, channel: u8) -> Result<String> {
 /// transmitted to its monitor interfaces with their TX status, as received
 /// packets of type `PACKET_OTHERHOST` (`net/mac80211/status.c`,
 /// `ieee80211_tx_monitor`), and those stay in the capture.
-fn capture_script(name: &str) -> Result<String> {
+fn capture_script(name: &str, Kept(octets): Kept) -> Result<String> {
     Ok(format!(
         "echo \"oer-capture-pid $$\" >&2\n\
-         exec tcpdump -i {} -Q in -y IEEE802_11_RADIO -s 0 -U -w -\n",
+         exec tcpdump -i {} -Q in -y IEEE802_11_RADIO -s {octets} -U -w -\n",
         crate::router::quote(name)?
     ))
 }
@@ -554,7 +667,8 @@ pub fn parse_listing(text: &str) -> Result<Listing> {
 /// The router over SSH.
 pub mod ssh {
     use super::{
-        Clock, Diagnostics, Host, Listing, Next, Process, StderrReader, Stream, Wait, parse_listing,
+        Clock, Diagnostics, Ghz2_4Channel, Host, Kept, Listing, Next, Process, StderrReader,
+        Stream, Tuned, Wait, parse_listing,
     };
     use crate::{
         router::quote,
@@ -598,13 +712,12 @@ pub mod ssh {
             Ok(())
         }
 
-        fn up(&mut self, name: &str, channel: u8) -> Result<()> {
-            self.ssh.run(&super::up_script(name, channel)?)?;
-            Ok(())
+        fn up(&mut self, name: &str, channel: Ghz2_4Channel) -> Result<Tuned> {
+            super::tuned(&self.ssh.run(&super::up_script(name, channel)?)?)
         }
 
-        fn start(&mut self, name: &str) -> Result<SshProcess> {
-            SshProcess::start(self.ssh.parallel(), &super::capture_script(name)?)
+        fn start(&mut self, name: &str, kept: Kept) -> Result<SshProcess> {
+            SshProcess::start(self.ssh.parallel(), &super::capture_script(name, kept)?)
         }
 
         fn remove(&mut self, name: &str) -> Result<()> {

@@ -1,11 +1,53 @@
 //! The capture's life over a fake router: each start, ending and teardown
-//! path, the order of its steps and the results each keeps. The fake
-//! process never waits; its clock never needs to move.
+//! path, the order of its steps and the results each keeps. Its clock moves
+//! by the waits alone: a look at a silent stream passes its whole time.
 
 use super::*;
-use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+    rc::Rc,
+};
 
 type Log = Rc<RefCell<Vec<String>>>;
+
+/// Milliseconds that pass where something waits for nothing.
+#[derive(Default)]
+struct Stepping(Cell<u64>);
+
+impl Clock for Stepping {
+    type Instant = u64;
+
+    fn now(&self) -> u64 {
+        self.0.get()
+    }
+
+    fn after(&self, from: u64, by: Duration) -> u64 {
+        from.saturating_add(u64::try_from(by.as_millis()).unwrap())
+    }
+
+    fn remaining(&self, until: u64) -> Duration {
+        Duration::from_millis(until.saturating_sub(self.0.get()))
+    }
+
+    fn recv<T>(&self, channel: &std::sync::mpsc::Receiver<T>, until: u64) -> Wait<T> {
+        match channel.try_recv() {
+            Ok(message) => Wait::Message(message),
+            Err(_) => {
+                self.0.set(self.0.get().max(until));
+                Wait::Timeout
+            }
+        }
+    }
+}
+
+fn on_13() -> Ghz2_4Channel {
+    Ghz2_4Channel::new(13, ChannelWidth::Mhz40Below).unwrap()
+}
+
+fn kept() -> Kept {
+    Kept::new(128).unwrap()
+}
 
 #[derive(Default)]
 struct Script {
@@ -14,6 +56,8 @@ struct Script {
     create_fails: bool,
     isolate_fails: bool,
     up_fails: bool,
+    /// What the radio took instead of what was asked.
+    took: Option<Tuned>,
     start_fails: bool,
     ready_fails: bool,
     stop_fails: bool,
@@ -23,6 +67,10 @@ struct Script {
     stays: bool,
     /// The stream's looks; `Ended` once they run out unless `idle_forever`.
     stream: Vec<Next>,
+    /// What comes at this time of the clock, if it runs so long.
+    late: Option<(u64, &'static [u8])>,
+    /// What its diagnostics lack.
+    uncounted: bool,
     idle_forever: bool,
 }
 
@@ -77,13 +125,18 @@ impl Host for FakeHost {
         failing(self.script.borrow().isolate_fails, "ipv6 off")
     }
 
-    fn up(&mut self, name: &str, channel: u8) -> Result<()> {
-        self.log.borrow_mut().push(format!("up {name} {channel}"));
-        failing(self.script.borrow().up_fails, "up")
+    fn up(&mut self, name: &str, channel: Ghz2_4Channel) -> Result<Tuned> {
+        self.log.borrow_mut().push(format!(
+            "up {name} {} {}",
+            channel.primary(),
+            iw_width(channel)
+        ));
+        failing(self.script.borrow().up_fails, "up")?;
+        Ok(self.script.borrow().took.unwrap_or(Tuned::On(channel)))
     }
 
-    fn start(&mut self, name: &str) -> Result<FakeProcess> {
-        self.log.borrow_mut().push(format!("start {name}"));
+    fn start(&mut self, name: &str, Kept(octets): Kept) -> Result<FakeProcess> {
+        self.log.borrow_mut().push(format!("start {name} {octets}"));
         failing(self.script.borrow().start_fails, "start")?;
         let stream = std::mem::take(&mut self.script.borrow_mut().stream).into();
         Ok(FakeProcess {
@@ -110,13 +163,28 @@ impl Process for FakeProcess {
         failing(self.script.borrow().ready_fails, "ready")
     }
 
-    fn next<C: Clock>(&mut self, _: &C, _: C::Instant) -> Next {
-        match self.stream.pop_front() {
-            Some(next) => next,
-            // Idle while it runs; a stopped process's stream ends.
-            None if self.script.borrow().idle_forever && !self.stopped => Next::Idle,
-            None => Next::Ended,
+    fn next<C: Clock>(&mut self, clock: &C, until: C::Instant) -> Next {
+        if let Some(next) = self.stream.pop_front() {
+            return next;
         }
+        // Idle while it runs; a stopped process's stream ends.
+        if !self.script.borrow().idle_forever || self.stopped {
+            return Next::Ended;
+        }
+        let (_none, silent) = std::sync::mpsc::channel::<()>();
+        let late = self.script.borrow_mut().late.take();
+        if let Some((after, bytes)) = late {
+            let comes = clock.after(clock.now(), Duration::from_millis(after));
+            if comes < until {
+                let _ = clock.recv(&silent, comes);
+                return Next::Bytes(bytes.to_vec());
+            }
+            // Not in this look.
+            let waited = clock.remaining(until).as_millis();
+            self.script.borrow_mut().late = Some((after - u64::try_from(waited).unwrap(), bytes));
+        }
+        let _ = clock.recv(&silent, until);
+        Next::Idle
     }
 
     fn stop(&mut self) -> Result<()> {
@@ -133,7 +201,13 @@ impl Process for FakeProcess {
 
     fn diagnostics(&mut self) -> Diagnostics {
         Diagnostics {
-            text: "listening on oercap0, link-type IEEE802_11_RADIO".into(),
+            text: if self.script.borrow().uncounted {
+                "listening on oercap0, link-type IEEE802_11_RADIO".into()
+            } else {
+                "listening on oercap0, link-type IEEE802_11_RADIO\n96 packets captured\n\
+                 108 packets received by filter\n1 packet dropped by kernel\n"
+                    .into()
+            },
             error: None,
         }
     }
@@ -216,23 +290,109 @@ fn a_cancelled_capture_streams_only_pcap_and_tears_down_in_order() {
         cancel_after: Some(2),
         ..sink()
     };
-    let report = capture(&mut host, 13, &mut sink, &clock::ManualClock::new()).unwrap();
+    let report = capture(&mut host, on_13(), kept(), &mut sink, &Stepping::default()).unwrap();
     assert_eq!(sink.bytes, b"pcap-headerrecord");
     assert_eq!(report.bytes, 17);
     // Ready once, after the readiness and before the first byte.
     assert_eq!(sink.readied, [0]);
     assert_eq!(report.interface, INTERFACE);
+    assert_eq!(
+        (report.channel, report.width, report.centre_mhz),
+        (13, CaptureWidth::Ht40Below, 2462)
+    );
+    assert_eq!((report.octets, report.went_on_ms), (128, 1_500));
+    assert_eq!(
+        report.counts,
+        CaptureCounts {
+            captured: 96,
+            received: 108,
+            dropped: 1
+        }
+    );
     assert!(report.diagnostics.contains("listening"));
     let mut expected = vec![
         "listing".to_owned(),
         "create phy0 oercap0".to_owned(),
         "ipv6 off oercap0".to_owned(),
-        "up oercap0 13".to_owned(),
-        "start oercap0".to_owned(),
+        "up oercap0 13 HT40-".to_owned(),
+        "start oercap0 128".to_owned(),
         "ready".to_owned(),
     ];
     expected.extend(TEARDOWN.iter().map(|step| (*step).to_owned()));
     assert_eq!(log_of(&log), expected);
+}
+
+/// What came before the ask goes up a second later at most, and the capture is there for it.
+#[test]
+fn a_capture_goes_on_for_a_second_and_a_half_after_its_stop_is_asked() {
+    for (comes, kept_bytes) in [(1_000, &b"block"[..]), (1_499, b"block"), (1_600, b"")] {
+        let (mut host, log) = fake(Script {
+            idle_forever: true,
+            late: Some((comes, b"block")),
+            ..Script::default()
+        });
+        let mut sink = FakeSink {
+            cancel_after: Some(0),
+            ..sink()
+        };
+        let clock = Stepping::default();
+        let report = capture(&mut host, on_13(), kept(), &mut sink, &clock).unwrap();
+        assert_eq!(sink.bytes, kept_bytes, "{comes}");
+        assert_eq!(report.bytes, kept_bytes.len() as u64);
+        assert_eq!(clock.now(), 1_500);
+        assert!(log_of(&log).ends_with(&TEARDOWN.map(str::to_owned)));
+    }
+}
+
+#[test]
+fn a_radio_that_took_another_channel_or_width_refuses_the_start() {
+    for took in [
+        Tuned::NoHt(Ghz2_4Channel::mhz20(13).unwrap()),
+        Tuned::On(Ghz2_4Channel::mhz20(13).unwrap()),
+        Tuned::On(Ghz2_4Channel::new(9, ChannelWidth::Mhz40Above).unwrap()),
+    ] {
+        let (mut host, log) = fake(Script {
+            took: Some(took),
+            ..Script::default()
+        });
+        let error = capture(
+            &mut host,
+            on_13(),
+            kept(),
+            &mut sink(),
+            &Stepping::default(),
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("channel 13, 40 MHz centred on 2462 MHz"),
+            "{error}"
+        );
+        // Nothing listened, and the interface is gone.
+        let log = log_of(&log);
+        assert!(!log.iter().any(|step| step.starts_with("start")));
+        assert!(log.ends_with(&["remove oercap0".to_owned(), "listing".to_owned()]));
+    }
+}
+
+#[test]
+fn a_capture_without_its_counts_says_nothing() {
+    let (mut host, _) = fake(Script {
+        idle_forever: true,
+        uncounted: true,
+        ..Script::default()
+    });
+    let mut sink = FakeSink {
+        cancel_after: Some(0),
+        ..sink()
+    };
+    let error = capture(&mut host, on_13(), kept(), &mut sink, &Stepping::default()).unwrap_err();
+    assert!(error.contains("how many frames were captured"), "{error}");
+}
+
+#[test]
+fn a_frame_keeps_its_headers() {
+    assert_eq!(Kept::new(127), None);
+    assert!(Kept::new(128).is_some());
 }
 
 #[test]
@@ -246,7 +406,7 @@ fn a_client_disconnect_before_any_byte_is_a_cancellation_with_the_same_teardown(
         ..sink()
     };
     assert_eq!(
-        capture(&mut host, 13, &mut sink, &clock::ManualClock::new())
+        capture(&mut host, on_13(), kept(), &mut sink, &Stepping::default())
             .unwrap()
             .bytes,
         0
@@ -260,7 +420,16 @@ fn an_existing_interface_of_its_name_is_never_taken_over() {
         existing: vec![INTERFACE.to_owned()],
         ..Script::default()
     });
-    assert!(capture(&mut host, 13, &mut sink(), &clock::ManualClock::new()).is_err());
+    assert!(
+        capture(
+            &mut host,
+            on_13(),
+            kept(),
+            &mut sink(),
+            &Stepping::default()
+        )
+        .is_err()
+    );
     assert_eq!(log_of(&log), ["listing"]);
 }
 
@@ -270,7 +439,14 @@ fn an_interface_already_on_the_radio_refuses_the_start() {
         on_radio: vec!["mon0".to_owned()],
         ..Script::default()
     });
-    let error = capture(&mut host, 13, &mut sink(), &clock::ManualClock::new()).unwrap_err();
+    let error = capture(
+        &mut host,
+        on_13(),
+        kept(),
+        &mut sink(),
+        &Stepping::default(),
+    )
+    .unwrap_err();
     assert!(error.contains("mon0"), "{error}");
     assert_eq!(log_of(&log), ["listing"]);
 }
@@ -280,7 +456,11 @@ fn a_refused_setup_step_removes_the_interface_and_starts_nothing() {
     // Each step before the process exists: the steps up to the refused
     // one, in order, then the interface's removal and its check; never a
     // process, never a readiness.
-    let steps = ["create phy0 oercap0", "ipv6 off oercap0", "up oercap0 13"];
+    let steps = [
+        "create phy0 oercap0",
+        "ipv6 off oercap0",
+        "up oercap0 13 HT40-",
+    ];
     for (refused, failure) in ["create failed", "ipv6 off failed", "up failed"]
         .into_iter()
         .enumerate()
@@ -292,7 +472,14 @@ fn a_refused_setup_step_removes_the_interface_and_starts_nothing() {
             ..Script::default()
         });
         let mut unready = sink();
-        let error = capture(&mut host, 13, &mut unready, &clock::ManualClock::new()).unwrap_err();
+        let error = capture(
+            &mut host,
+            on_13(),
+            kept(),
+            &mut unready,
+            &Stepping::default(),
+        )
+        .unwrap_err();
         assert!(
             error.contains(failure) && error.contains("interface removal: confirmed"),
             "{error}"
@@ -315,15 +502,15 @@ fn the_setup_turns_ipv6_off_before_the_monitor_comes_up_then_starts_tcpdump() {
         cancel_after: Some(0),
         ..sink()
     };
-    capture(&mut host, 13, &mut sink, &clock::ManualClock::new()).unwrap();
+    capture(&mut host, on_13(), kept(), &mut sink, &Stepping::default()).unwrap();
     assert_eq!(
         log_of(&log)[..6],
         [
             "listing",
             "create phy0 oercap0",
             "ipv6 off oercap0",
-            "up oercap0 13",
-            "start oercap0",
+            "up oercap0 13 HT40-",
+            "start oercap0 128",
             "ready"
         ]
     );
@@ -342,13 +529,14 @@ fn the_router_scripts_are_exactly_these() {
          [ \"$(cat /proc/sys/net/ipv6/conf/oercap0/disable_ipv6)\" = 1 ]\n"
     );
     assert_eq!(
-        up_script(INTERFACE, 13).unwrap(),
-        "set -e\nip link set oercap0 up\niw dev oercap0 set channel 13\n"
+        up_script(INTERFACE, on_13()).unwrap(),
+        "set -e\nip link set oercap0 up\niw dev oercap0 set channel 13 HT40-\n\
+         iw dev oercap0 info | grep '^[[:space:]]*channel '\n"
     );
     assert_eq!(
-        capture_script(INTERFACE).unwrap(),
+        capture_script(INTERFACE, kept()).unwrap(),
         "echo \"oer-capture-pid $$\" >&2\n\
-         exec tcpdump -i oercap0 -Q in -y IEEE802_11_RADIO -s 0 -U -w -\n"
+         exec tcpdump -i oercap0 -Q in -y IEEE802_11_RADIO -s 128 -U -w -\n"
     );
     // A name the shell would split is quoted, never spliced.
     assert!(
@@ -387,9 +575,15 @@ fn a_process_that_does_not_start_or_listen_is_stopped_and_its_interface_removed(
         ..Script::default()
     });
     assert!(
-        capture(&mut host, 13, &mut sink(), &clock::ManualClock::new())
-            .unwrap_err()
-            .contains("start failed")
+        capture(
+            &mut host,
+            on_13(),
+            kept(),
+            &mut sink(),
+            &Stepping::default()
+        )
+        .unwrap_err()
+        .contains("start failed")
     );
     assert!(log_of(&log).ends_with(&["remove oercap0".to_owned(), "listing".to_owned()]));
     let (mut host, log) = fake(Script {
@@ -398,9 +592,15 @@ fn a_process_that_does_not_start_or_listen_is_stopped_and_its_interface_removed(
     });
     let mut unready = sink();
     assert!(
-        capture(&mut host, 13, &mut unready, &clock::ManualClock::new())
-            .unwrap_err()
-            .contains("ready failed")
+        capture(
+            &mut host,
+            on_13(),
+            kept(),
+            &mut unready,
+            &Stepping::default()
+        )
+        .unwrap_err()
+        .contains("ready failed")
     );
     assert!(log_of(&log).ends_with(&TEARDOWN.map(str::to_owned)));
     // A capture that never listened is never reported ready.
@@ -418,7 +618,7 @@ fn a_write_error_ends_the_capture_through_the_teardown() {
         fail_at: Some(2),
         ..sink()
     };
-    let error = capture(&mut host, 13, &mut sink, &clock::ManualClock::new()).unwrap_err();
+    let error = capture(&mut host, on_13(), kept(), &mut sink, &Stepping::default()).unwrap_err();
     assert!(error.contains("the client is gone"), "{error}");
     assert_eq!(sink.bytes, b"pcap-header");
     assert!(log_of(&log).ends_with(&TEARDOWN.map(str::to_owned)));
@@ -430,7 +630,14 @@ fn a_process_that_ends_by_itself_is_an_error_and_still_torn_down() {
         stream: chunks(),
         ..Script::default()
     });
-    let error = capture(&mut host, 13, &mut sink(), &clock::ManualClock::new()).unwrap_err();
+    let error = capture(
+        &mut host,
+        on_13(),
+        kept(),
+        &mut sink(),
+        &Stepping::default(),
+    )
+    .unwrap_err();
     assert!(error.contains("ended by itself"), "{error}");
     assert!(log_of(&log).ends_with(&TEARDOWN.map(str::to_owned)));
 }
@@ -449,7 +656,7 @@ fn failed_teardown_steps_do_not_skip_the_next_and_every_cause_is_kept() {
         cancel_after: Some(0),
         ..sink()
     };
-    let error = capture(&mut host, 13, &mut sink, &clock::ManualClock::new()).unwrap_err();
+    let error = capture(&mut host, on_13(), kept(), &mut sink, &Stepping::default()).unwrap_err();
     for cause in [
         "stop failed",
         "wait failed",
@@ -472,7 +679,7 @@ fn a_removal_the_router_confirms_counts_even_if_its_command_complained() {
         cancel_after: Some(0),
         ..sink()
     };
-    assert!(capture(&mut host, 13, &mut sink, &clock::ManualClock::new()).is_ok());
+    assert!(capture(&mut host, on_13(), kept(), &mut sink, &Stepping::default()).is_ok());
 }
 
 #[test]
@@ -534,6 +741,14 @@ fn tcpdumps_recorded_stderr_names_its_process_and_its_readiness_unchanged() {
     let diagnostics = reader.join();
     assert_eq!(ready.try_recv(), Ok(()));
     assert_eq!(*pid.lock().unwrap(), Some(14183));
+    assert_eq!(
+        counts(&diagnostics.text),
+        Ok(CaptureCounts {
+            captured: 1,
+            received: 1,
+            dropped: 0
+        })
+    );
     // The diagnostics are the stderr as read, unchanged.
     assert_eq!(
         diagnostics,

@@ -10,7 +10,8 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   - It is started with the published ring in its place, its walker enabled
     by the port's start.
   - Each entry serves the ring once through `oer-soc-espressif-family-radio-ieee80211-receive-keeper`'s
-    three queues: units down, spares and long places up.
+    two queues, units down and long places up, and its spares from the set where
+    they rest.
   - It raises the port's task for what went down.
   - An anomaly of the walk raises one indication with no payload and ends
     its service: its end's outcome (`KeeperOutcome`) keeps it. After it the

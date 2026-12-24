@@ -35,16 +35,20 @@ Before that it looks whether the program that ended asked for the widest reset
 It then selects LP-fast, contains secondary harts and initializes APM/TRNG,
 takes over watchdogs with RTC still armed, applies brownout policy, takes
 the L1 caches (`BootProfile::take_caches`: the chip's driver holds the caches'
-clocks open and writes each cache's arbitration, on the S31 the vendor's for the
-instruction caches and the safe one for two harts for the data cache, and
-compares their autoload with off, its known state, and turns it off where one is on;
+clocks open and writes each cache's arbitration, on the S31 as the vendor's loader does,
+and compares their autoload with off, its known state, and turns it off where one is on;
 `OER_BOOT cache-autoload=<kept|autoload-stopped>` says which), takes
 the flash controllers (`BootProfile::take_flash`: the chip's flash driver
 compares the controllers' words with its set-up and the flash clock with the start's;
 under one suspended fetch, controllers that differ are reset and set up and
 a clock that differs is written, so the flash leaves any PLL before one is
 set up; `OER_BOOT flash-start=<kept|set-up> flash-clock=<kept|set-up>`
-says which), brings up the CPU PLL, chooses the level the PSRAM is supplied at
+says which), brings up the CPU PLL with the regulators of the harts and of the LP system
+at their known code first, gives those regulators to the voltage monitor's loop on a chip
+that carries its calibration (`BootProfile::automatic_voltage`;
+`OER_BOOT core-voltage=<fixed|automatic>` says which, with the codes and the count that the
+loop came to; the loop runs on for the runtime, its guard in the frame that the jump never
+leaves), chooses the level the PSRAM is supplied at
 (`BootProfile::psram_supply`;
 `OER_BOOT psram-supply=<computed|measured|refused>` says which, with the codes read
 where the chip carries any), brings up the PSRAM, puts the radio's power at its power-on value

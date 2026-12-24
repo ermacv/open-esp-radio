@@ -41,7 +41,9 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MacInterruptMask;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacPlacement;
 use oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEnable;
 use oer_soc_espressif_family_contracts_platform::LevelRun;
-use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place, Served, Stop};
+use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
+    Down, Ends, Place, Served, Spares, Stop,
+};
 use oer_soc_espressif_family_radio_ieee80211_receive_list::{Anomaly, RebindBlocked};
 
 pub mod link;
@@ -103,23 +105,17 @@ pub trait KeeperRing {
     type Enabled;
     /// The walker's edge, which the MAC's stop request takes.
     type Edge;
-    /// A buffer's handle.
-    type Buffer;
+    /// Where the spares of its buffers rest.
+    type Spares: Spares;
     /// A descriptor's control word, as an anomaly keeps it.
     type Control: Copy;
 
     /// The walker's edge.
     fn stop(&mut self, enabled: Self::Enabled) -> Self::Edge;
     /// One service of the ring over `ends`.
-    fn serve<
-        const L: usize,
-        const LONGEST: usize,
-        const DOWN: usize,
-        const SPARES: usize,
-        const PLACES: usize,
-    >(
+    fn serve<const L: usize, const LONGEST: usize, const DOWN: usize, const PLACES: usize>(
         &mut self,
-        ends: &mut Ends<'static, 'static, Self::Buffer, L, LONGEST, DOWN, SPARES, PLACES>,
+        ends: &mut Ends<'static, 'static, Self::Spares, L, LONGEST, DOWN, PLACES>,
     ) -> Service<Self::Control>;
 }
 
@@ -182,17 +178,16 @@ pub struct KeeperStart<
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
-    const SPARES: usize,
     const PLACES: usize,
 > where
-    R::Buffer: 'static,
+    R::Spares: 'static,
 {
     /// The published ring.
     pub ring: R,
     /// The proof its walker is enabled.
     pub walker: R::Enabled,
-    /// The keeper's ends of the three queues.
-    pub ends: Ends<'static, 'static, R::Buffer, L, LONGEST, DOWN, SPARES, PLACES>,
+    /// Where the spares rest, and the keeper's ends of the two queues.
+    pub ends: Ends<'static, 'static, R::Spares, L, LONGEST, DOWN, PLACES>,
     /// What the port orders.
     pub orders: LatchTake<Orders>,
     /// The keeper's indication.
@@ -209,17 +204,16 @@ pub struct KeeperEnd<
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
-    const SPARES: usize,
     const PLACES: usize,
 > where
-    R::Buffer: 'static,
+    R::Spares: 'static,
 {
     /// The ring, in its place.
     pub ring: R,
     /// The walker's edge.
     pub edge: R::Edge,
-    /// The keeper's ends of the three queues.
-    pub ends: Ends<'static, 'static, R::Buffer, L, LONGEST, DOWN, SPARES, PLACES>,
+    /// Where the spares rest, and the keeper's ends of the two queues.
+    pub ends: Ends<'static, 'static, R::Spares, L, LONGEST, DOWN, PLACES>,
     /// What the port orders.
     pub orders: LatchTake<Orders>,
     /// The keeper's indication.
@@ -246,14 +240,13 @@ pub async fn keep<
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
-    const SPARES: usize,
     const PLACES: usize,
 >(
-    start: KeeperStart<R, P, L, LONGEST, DOWN, SPARES, PLACES>,
+    start: KeeperStart<R, P, L, LONGEST, DOWN, PLACES>,
     raise: impl FnOnce(P) -> U,
-) -> KeeperEnd<R, P, L, LONGEST, DOWN, SPARES, PLACES>
+) -> KeeperEnd<R, P, L, LONGEST, DOWN, PLACES>
 where
-    R::Buffer: 'static,
+    R::Spares: 'static,
 {
     let KeeperStart {
         mut ring,
@@ -310,11 +303,10 @@ fn entry<
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
-    const SPARES: usize,
     const PLACES: usize,
 >(
     ring: &mut R,
-    ends: &mut Ends<'static, 'static, R::Buffer, L, LONGEST, DOWN, SPARES, PLACES>,
+    ends: &mut Ends<'static, 'static, R::Spares, L, LONGEST, DOWN, PLACES>,
     record: &mut KeeperRecord,
     raise: &U,
 ) -> Result<(), Anomaly<R::Control>> {
@@ -327,17 +319,11 @@ fn entry<
 }
 
 /// The port's ends of its keeper's queues and latches.
-pub struct PortEnds<
-    B: 'static,
-    const L: usize,
-    const DOWN: usize,
-    const SPARES: usize,
-    const PLACES: usize,
-> {
+pub struct PortEnds<S: Spares + 'static, const L: usize, const DOWN: usize, const PLACES: usize> {
     /// Units down.
-    pub down: AffineSpscReceiver<'static, Down<'static, B, L>, DOWN>,
-    /// Spares up.
-    pub spares: AffineSpscSender<'static, B, SPARES>,
+    pub down: AffineSpscReceiver<'static, Down<'static, S::Buffer, L>, DOWN>,
+    /// Where the spares rest.
+    pub spares: &'static S,
     /// Long places up.
     pub places: AffineSpscSender<'static, Place<'static, L>, PLACES>,
     /// The orders to the keeper.

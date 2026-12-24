@@ -87,6 +87,18 @@ It uses the early writer, which waits for room within its budget per line. Once 
 opened the console the early writer writes nothing and the line answers `false`; a fatal
 note finds the block held too, is kept, and is said by the next boot.
 
+## Memory that two harts share
+
+A program's own statics lie in the PSRAM, behind the data cache, unless it places them
+elsewhere. **On two harts nobody waits in a loop for a word there**: a flag that one hart
+sets and the other polls is such a loop. While a hart loads one cached address again and
+again, the other hart's access that the cache does not hold may stand for up to 1 ms, or end
+in an access fault at a good address. A hart waits for the other by a wake, whose mark lies
+in SRAM; what both write lies there too.
+
+SOURCE(esp32s31): ESP_IDF_ISSUE_19369_DCACHE_ARBITRATION. A case of ours that polls so on
+purpose did not show it (HW_S31_DCACHE_ARBITRATION_20261224).
+
 ## Interrupts (ESP32-S31)
 
 | Entry | Line | Level |

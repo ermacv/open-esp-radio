@@ -107,15 +107,22 @@ pub const SUSPEND: SuspendWaits = SuspendWaits {
 /// polls `SYNC_DONE` without a limit; the bound is ours.
 pub const SYNC: BootWait = wait!("cache-sync", Duration::from_millis(50));
 
-/// How the data cache picks among the buses that wait for it, in every image: round
-/// robin, a bus held until its fetch ends. The loader leaves it random, and in that and in
-/// the third way a hart that polls a word of the PSRAM may keep the other's misses waiting
-/// for good.
+/// How the data cache picks among the buses that wait for it, in every image: at random, as
+/// the vendor's loader sets it, written here whoever loaded the image.
+///
+/// It departs from the vendor's word of November 2026, which names round robin with the bus
+/// held ([`CacheArbitration::HoldUntilFetched`]) as the default to come: in every other mode a
+/// hart that loads one cacheable address again and again may keep the other hart's miss
+/// waiting for good. No hart of ours does so: none polls a word of cached memory. The one
+/// case that does it on purpose, `misses-beside-a-polling-hart` of `hart-1`, was served in
+/// both modes. The held bus would cost two harts that miss at once a quarter of their speed,
+/// 19 rounds over the PSRAM for 25, and pull their supply further down.
 ///
 /// SOURCE(esp32s31): ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION (the modes, and the loader's
 /// write), ESP_IDF_ISSUE_19369_DCACHE_ARBITRATION (the vendor's word on them),
-/// HW_S31_DCACHE_ARBITRATION_20261224 (0 and 2 beside a hart that polls: both served it).
-pub const ARBITRATION: CacheArbitration = CacheArbitration::HoldUntilFetched;
+/// HW_S31_DCACHE_ARBITRATION_20261224 (0 and 2 beside a hart that polls: both served it),
+/// HW_S31_DCACHE_ARBITRATION_PRICE_20261224 (what each mode costs one hart and two).
+pub const ARBITRATION: CacheArbitration = CacheArbitration::Random;
 
 /// How each instruction cache picks, in every image: at random, as the vendor's
 /// loader sets it. Each serves one hart, so the data cache's fault is not theirs.

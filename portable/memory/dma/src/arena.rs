@@ -27,7 +27,12 @@
 //!
 //! A dropped [`Handle`], or a lent buffer whose index nobody keeps, leaves
 //! its buffer out of the arena for good: the owners keep theirs. Nothing here is a pool: which buffer goes
-//! where, spares and pressure are the owners'.
+//! where, spares and pressure are the owners'. Handles that wait for their next owner, whoever that is,
+//! rest in a [`HandleSet`].
+
+mod at_rest;
+
+pub use at_rest::HandleSet;
 
 use core::{cell::UnsafeCell, marker::PhantomData};
 
@@ -101,7 +106,9 @@ pub struct ArenaPlace<B: Brand, const BYTES: usize> {
 // through an `Arena` built once from the place's one `&'static mut`, and a
 // buffer's bytes only through the one `Handle` of its index (neither `Copy`
 // nor `Clone`, made only by this module), shared for a `&Handle` and unique
-// for a `&mut Handle`; a lent buffer has no handle.
+// for a `&mut Handle`; a lent buffer has no handle, nor has one at rest, whose
+// bit in a `HandleSet` is the handle that was put there and is made one again by
+// whoever cleared it, with what was done before the put done for the taker.
 unsafe impl<B: Brand, const BYTES: usize> Sync for ArenaPlace<B, BYTES> {}
 
 impl<B: Brand, const BYTES: usize> DmaLayout for ArenaPlace<B, BYTES> {

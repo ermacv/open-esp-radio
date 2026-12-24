@@ -1926,7 +1926,7 @@ pub struct KeeperTimes {
     pub gaps: u32,
     pub gap_shortest: Option<u32>,
     pub gap_longest: u32,
-    /// The fewest spares in the keeper's queue at a service's start.
+    /// The fewest spares at rest at a service's start.
     pub least_spares: Option<u32>,
 }
 

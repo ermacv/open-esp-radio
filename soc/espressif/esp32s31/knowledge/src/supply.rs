@@ -1,4 +1,6 @@
-//! A voltage, and the voltages a device runs at.
+//! A voltage, the voltages a device runs at, and a distance between two regulators' codes.
+
+use oer_portable_values_bounded::bits::U32;
 
 /// A voltage in microvolts.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -37,9 +39,36 @@ impl SupplyRange {
     }
 }
 
+/// How far the LP system's regulator code lies from the harts', in codes, as the chip's
+/// maker measured it, by the sign that the maker burns.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CodeDistance {
+    /// Burnt without the sign's bit.
+    Plus(U32<4>),
+    /// Burnt with it.
+    Minus(U32<4>),
+}
+
+impl CodeDistance {
+    /// The codes with their sign: at most 15 either way.
+    pub const fn codes(self) -> i8 {
+        match self {
+            Self::Plus(codes) => codes.to_u8().cast_signed(),
+            Self::Minus(codes) => codes.to_u8().cast_signed().wrapping_neg(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_distance_has_the_sign_it_was_burnt_with() {
+        assert_eq!(CodeDistance::Plus(U32::constant::<15>()).codes(), 15);
+        assert_eq!(CodeDistance::Minus(U32::constant::<15>()).codes(), -15);
+        assert_eq!(CodeDistance::Minus(U32::constant::<0>()).codes(), 0);
+    }
 
     #[test]
     fn a_range_holds_both_its_ends_and_nothing_a_microvolt_past_them() {

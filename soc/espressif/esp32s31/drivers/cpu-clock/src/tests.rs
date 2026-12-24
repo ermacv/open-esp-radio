@@ -15,10 +15,10 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     BootClocks, BusDividers, CpuRoot, MemDivider,
 };
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, CpllDividers};
-use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls};
+use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, CoreSupply, Plls};
 use oer_soc_espressif_esp32s31_pac::{
     hp_alive_sys::HpAliveSysPllClock, hp_sys_clkrst::HpSysClkrstBootClock,
-    lp_aonclkrst::LpAonClkrstCpll, pmu::PmuActiveCkPower, pmu::PmuBootClock,
+    lp_aonclkrst::LpAonClkrstCpll, pmu::PmuActiveCkPower, pmu::PmuBootClock, pmu::PmuCoreSupply,
 };
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait, WaitFailure};
 
@@ -116,6 +116,8 @@ impl Run {
         assert!(part.read_hp_active_sysclk().hp_active_icg_sys_clock_en());
         assert!(part.read_hp_active_hp_sys_cntl().hp_active_c_channel());
         assert!(part.read_hp_active_bias().hp_active_xpd_bias());
+        drop(part);
+        let part = PmuCoreSupply::host(&mut words).expect("the copy holds the block");
         let harts = part.read_hp_active_hp_regulator0();
         assert_eq!(harts.hp_active_hp_regulator_dbias().get(), 26);
         assert!(harts.dig_regulator0_dbias_sel());
@@ -149,6 +151,8 @@ fn run(tree: ClockTree, found: Found) -> Run {
         let mut active = ActivePower::<Plls, _>::new(PmuActiveCkPower::new(
             Block::hooked(log, pmu).expect("held"),
         ));
+        let mut supply =
+            CoreSupply::new(PmuCoreSupply::new(Block::hooked(log, pmu).expect("held")));
         let other = CpllDividers {
             feedback: 15,
             reference: U32::constant::<2>(),
@@ -186,6 +190,7 @@ fn run(tree: ClockTree, found: Found) -> Run {
                 gates: &mut gates,
                 power: &mut power,
                 active: &mut active,
+                supply: &mut supply,
             },
             ROOT,
             DIVIDERS,

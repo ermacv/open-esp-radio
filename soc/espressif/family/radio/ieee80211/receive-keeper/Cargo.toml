@@ -6,10 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "The keeper of a receive walk: each unit rebound for a spare or joined into a long place, sent down one queue, with spares and places coming up their own"
+description = "The keeper of a receive walk: each unit rebound for a spare or joined into a long place, sent down one queue, its spares taken from where they rest and its places from a queue of their own"
 readme = "README.md"
 
 [dependencies]
+oer-portable-memory-dma = { path = "../../../../../../portable/memory/dma" }
 oer-portable-memory-hand-over = { path = "../../../../../../portable/memory/hand-over" }
 
 [lints]

@@ -1,12 +1,19 @@
-//! The eFuse's identity and the measured supply, over host memory.
+//! The eFuse's identity, the measured supply and the regulators' distance, over host
+//! memory.
 
 use std::{vec, vec::Vec};
 
-use oer_soc_espressif_esp32s31_pac::{efuse::rd_sys_part1_data4 as part, instances};
+use oer_soc_espressif_esp32s31_pac::{
+    efuse::{rd_mac_sys5, rd_sys_part1_data4 as part},
+    instances,
+};
 
 use oer_portable_values_bounded::bits::U32;
 
-use super::{EfuseRegisters, FactoryIdentity, Interface, MeasuredSupply, SupplyFuseRegisters};
+use super::{
+    CoreFuseRegisters, EfuseRegisters, FactoryIdentity, Interface, MeasuredSupply,
+    SupplyFuseRegisters,
+};
 
 /// Host memory of `bytes` bytes, each word `fill`.
 fn memory(bytes: usize, fill: u32) -> Vec<u32> {
@@ -27,6 +34,27 @@ fn the_identity_derives_each_interface_address_from_the_factory_mac() {
         identity.address(Interface::AccessPoint),
         [0x22, 0x33, 0x00, 0x11, 0x20, 0x33]
     );
+}
+
+#[test]
+fn the_codes_distance_is_none_on_a_chip_of_calibration_version_zero() {
+    // The version's minor and major, and the distance's five bits.
+    let read = |minor: u32, major: u32, burnt: u32| {
+        let mut words = memory(instances::efuse::SIZE, 0);
+        words[0x5c / 4] = minor << 26 | major << 29;
+        words[rd_mac_sys5::OFFSET / 4] = burnt << 7;
+        CoreFuseRegisters::host(&mut words)
+            .expect("host memory holds the block")
+            .code_distance()
+            .map(|distance| distance.codes())
+    };
+    // s31-a, s31-b and s31-c.
+    assert_eq!(read(0, 0, 0), None);
+    assert_eq!(read(1, 0, 22), Some(-6));
+    assert_eq!(read(1, 0, 21), Some(-5));
+    // The version alone says whether there is one.
+    assert_eq!(read(0, 0, 22), None);
+    assert_eq!(read(0, 1, 5), Some(5));
 }
 
 #[test]
