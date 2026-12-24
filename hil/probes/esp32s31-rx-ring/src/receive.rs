@@ -180,7 +180,8 @@ pub(crate) mod stamps {
     use oer_portable_machine_riscv::HartCycles;
     use oer_portable_values_counter::{Reading, Ticks};
 
-    use crate::cells::{Between, LongStamp, Longest, Stamp, Sum, held};
+    use crate::cells::{Between, Longest, Sum};
+    use crate::stamp::{LongStamp, Stamp, held};
 
     // The MAC handler's: its first entry since the last service, and the last
     // statement of its last entry with a receive cause.

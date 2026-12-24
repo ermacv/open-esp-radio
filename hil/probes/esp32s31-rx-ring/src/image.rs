@@ -178,7 +178,7 @@ static POLLS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new
 /// The alarm handler's entries and the cycle counter at the last: the
 /// probe's own record for the case of a wait through a pend.
 static ALARMS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-static ALARMED_AT: crate::cells::Stamp = crate::cells::Stamp::new();
+static ALARMED_AT: crate::stamp::Stamp = crate::stamp::Stamp::new();
 
 /// TIMG0 T0's handler: its alarm acknowledged, the radio task pended.
 pub fn radio_alarm(

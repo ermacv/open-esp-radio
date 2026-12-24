@@ -84,7 +84,7 @@ pub(crate) struct TurnRead {
 #[derive(Clone, Copy)]
 pub(crate) struct TakenDown {
     pub(crate) record: Option<service::TakeDownRecord>,
-    pub(crate) cycles: crate::cells::Cycles,
+    pub(crate) cycles: crate::stamp::Cycles,
     pub(crate) polls: u32,
     pub(crate) finished: bool,
 }
@@ -661,7 +661,7 @@ fn pair_up(kept: &mut Kept<'_>, phy: &mut Phy<'_, '_, '_>, sensor: &PoweredTempe
 /// guard gone.
 enum Taken {
     Done {
-        cycles: crate::cells::Cycles,
+        cycles: crate::stamp::Cycles,
         polls: u32,
         finished: bool,
     },
