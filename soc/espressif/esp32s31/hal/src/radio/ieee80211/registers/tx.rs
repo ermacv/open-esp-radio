@@ -5,6 +5,7 @@
 //! pointer setter, from a [`DmaRef`] the prepared DMA authority holds.
 
 use crate::layouts::{DmaRef, WifiTxDmaDescriptor};
+use oer_ip_espressif_wifi_mac_block::TxPowerEntry;
 use oer_portable_machine_mmio::Fence;
 
 use core::marker::PhantomData;
@@ -20,8 +21,6 @@ use crate::radio::ieee80211::registers::{
     MacHeBssColor, MacInterface, MacPlacement, MacPti, MacTxPtiCount, MacTxQueueIndex,
     WifiRadioRegisters,
 };
-
-use power_init::MacTxPowerEntry;
 
 mod quantities;
 pub use quantities::{
@@ -249,7 +248,7 @@ impl MacLegacyRate {
     }
 
     /// The power table's entry of the rate: its code's, which is below 16.
-    pub fn power_entry(self) -> MacTxPowerEntry {
+    pub fn power_entry(self) -> TxPowerEntry {
         const {
             let mut code = 16;
             while code < 32 {
@@ -261,7 +260,7 @@ impl MacLegacyRate {
                 code += 1;
             }
         }
-        MacTxPowerEntry::of_legacy(Index::of_number(U32::<4>::field::<0>(self.code().get())))
+        TxPowerEntry::of_legacy(Index::of_number(U32::<4>::field::<0>(self.code().get())))
     }
 
     /// The non-HT rate of a rate code; an unknown or HT code has none.
@@ -494,9 +493,9 @@ pub struct MacHtRate {
 
 impl MacHtRate {
     /// The power table's entry of the rate, either guard interval's:
-    /// 16 + MCS ([`MacTxPowerEntry`]).
-    pub fn power_entry(self) -> MacTxPowerEntry {
-        MacTxPowerEntry::of_mcs(match self.mcs {
+    /// 16 + MCS ([`TxPowerEntry`]).
+    pub fn power_entry(self) -> TxPowerEntry {
+        TxPowerEntry::of_mcs(match self.mcs {
             MacHtMcs::Mcs0 => Index::constant::<0>(),
             MacHtMcs::Mcs1 => Index::constant::<1>(),
             MacHtMcs::Mcs2 => Index::constant::<2>(),
@@ -606,9 +605,9 @@ pub struct MacHeRate {
 }
 
 impl MacHeRate {
-    /// The power table's entry of the rate: 16 + MCS ([`MacTxPowerEntry`]).
-    pub fn power_entry(self) -> MacTxPowerEntry {
-        MacTxPowerEntry::of_mcs(match self.mcs {
+    /// The power table's entry of the rate: 16 + MCS ([`TxPowerEntry`]).
+    pub fn power_entry(self) -> TxPowerEntry {
+        TxPowerEntry::of_mcs(match self.mcs {
             MacHeMcs::Mcs0 => Index::constant::<0>(),
             MacHeMcs::Mcs1 => Index::constant::<1>(),
             MacHeMcs::Mcs2 => Index::constant::<2>(),
@@ -1829,9 +1828,7 @@ struct Plcp1 {
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod model;
-pub mod power_init;
 pub mod queue;
-pub mod statistics;
 
 #[cfg(test)]
 mod start_tests;

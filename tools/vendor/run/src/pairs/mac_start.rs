@@ -16,6 +16,7 @@ use core::task::{Context, Poll, Waker};
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::{Contents, Segment};
+use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerPair};
 use oer_portable_machine_model::{Access, Direction, JournalLog, Region, Width};
 use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
@@ -23,8 +24,7 @@ use oer_soc_espressif_esp32s31_hal::radio::coex::CoexPti;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{
     MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy,
-    MacSlowClockCalibration, MacSlowClockCalibrationSource, MacTxPowerEntry, MacTxPowerPair,
-    MacTxPowerSource,
+    MacSlowClockCalibration, MacSlowClockCalibrationSource, MacTxPowerSource,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_mac_parts, words};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -234,9 +234,9 @@ impl MacSlowClockCalibrationSource for Platform {
     }
 }
 impl MacTxPowerSource for Platform {
-    fn mac_tx_power_pair(&mut self, entry: MacTxPowerEntry) -> MacTxPowerPair {
+    fn mac_tx_power_pair(&mut self, entry: TxPowerEntry) -> TxPowerPair {
         let rate = entry.index().to_u8();
-        MacTxPowerPair {
+        TxPowerPair {
             primary: rate.wrapping_add(PRIMARY).cast_signed(),
             alternate: rate.wrapping_add(ALTERNATE).cast_signed(),
         }

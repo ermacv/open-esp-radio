@@ -11,6 +11,7 @@
 use core::mem::MaybeUninit;
 
 use oer_hil_services_radio_pair as service;
+use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerPair};
 use oer_portable_memory_dma::arena::Brand;
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_placement::Occupied;
@@ -42,7 +43,6 @@ use oer_soc_espressif_esp32s31_hal::{
         tx_queue::TxQueues,
     },
     system::owner::{MacInterruptEnable, MacPowerInterruptRegisters, RadioAccess},
-    types::{MacTxPowerEntry, MacTxPowerPair},
 };
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_soc_espressif_esp32s31_platform_board as board;
@@ -204,7 +204,7 @@ impl MacSlowClockCalibrationSource for Sources {
 }
 
 impl MacTxPowerSource for Sources {
-    fn mac_tx_power_pair(&mut self, entry: MacTxPowerEntry) -> MacTxPowerPair {
+    fn mac_tx_power_pair(&mut self, entry: TxPowerEntry) -> TxPowerPair {
         // The MAC's per-rate table is built once, at the MAC's cold start,
         // before any channel is tuned, and no image tunes channel 14 with
         // its option on: no channel's cap applies. A caller that switches to
@@ -215,7 +215,7 @@ impl MacTxPowerSource for Sources {
             entry,
             oer_soc_espressif_esp32s31_drivers_radio_phy::PhyChannelPowerCap::None,
         );
-        MacTxPowerPair {
+        TxPowerPair {
             primary: pair.primary,
             alternate: pair.alternate,
         }

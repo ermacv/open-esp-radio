@@ -28,7 +28,7 @@ pub use self::cold::{
 
 use self::cold::handshake::run_cold_handshake;
 
-pub use crate::types::{MacInterruptMask, MacTxPowerEntry, MacTxPowerPair, MacTxPowerTable};
+pub use crate::types::MacInterruptMask;
 
 /// Station primary event mask, with TX queue collision disabled.
 ///
@@ -138,10 +138,10 @@ impl<M: MacPlacement> ResetMac<M> {
         registers.mac.init_he_prefix();
         // Complete hal_init_tx_pwr queries its calibrated PHY pairs before its
         // first MAC table write. The fixed Rust value owns that snapshot, of the
-        // entries that are read (`MacTxPowerEntry`); no MAC code retains a pointer
+        // entries that are read (`TxPowerEntry`); no MAC code retains a pointer
         // into PHY or vendor global state.
         let tx_power = query_tx_power_table(platform);
-        registers.initialize_mac_tx_power(&tx_power);
+        registers.mac.init_transmit_power(&tx_power);
         // The vendor's dbg_read_tx_power follows here
         // (`BLOB_LIBPP_DBG_READ_TX_POWER`): 25 more queries of the PHY, their
         // answers dropped. Its ROM reasserts fields of the PHY's that our PHY's

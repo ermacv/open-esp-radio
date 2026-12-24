@@ -17,6 +17,8 @@ mod receive_policy;
 mod receive_statistics;
 mod stop;
 mod tail;
+mod transmit_power;
+mod transmit_statistics;
 mod txrx_init;
 
 pub use coex_init::{ColdPriorities, Priorities, Pti};
@@ -28,6 +30,10 @@ pub use receive_statistics::{
     DecodeErrorStatistics, DecodeErrorStatisticsDelta, HangStatistics, HangStatisticsDelta,
     PrimaryStatistics, PrimaryStatisticsDelta, ReceiveStatistics,
 };
+pub use transmit_power::{
+    PartialRu, TX_POWER_ENTRY_COUNT, TxPowerEntry, TxPowerIndex, TxPowerPair, TxPowerTable,
+};
+pub use transmit_statistics::TransmitStatistics;
 pub use txrx_init::DelaySlot;
 
 macro_rules! divisions {

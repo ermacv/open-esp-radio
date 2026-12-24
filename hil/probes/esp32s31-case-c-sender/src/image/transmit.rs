@@ -17,6 +17,7 @@ use super::rates::{Caps, air};
 use super::{Duration, Failure, Timer, service, wait_micros};
 use crate::radio::Sources;
 use core::mem::MaybeUninit;
+use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_values_bounded::Index;
@@ -47,8 +48,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::query_tx_power_table
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Chip;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::MacTransmit;
 use oer_soc_espressif_esp32s31_hal::types::{
-    MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, MacSppMode, MacTxPowerTable,
-    MacTxQueueIndex,
+    MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, MacSppMode, MacTxQueueIndex,
 };
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, Chain, Port};
 use service::Rate;
@@ -206,7 +206,7 @@ oer_soc_espressif_esp32s31_hal::dma_static! {
 static INSTALLATION_PLACE: static_cell::StaticCell<MaybeUninit<Installation>> =
     static_cell::StaticCell::new();
 static BOOK_PLACE: static_cell::StaticCell<MaybeUninit<TxBook>> = static_cell::StaticCell::new();
-static POWERS: static_cell::StaticCell<MacTxPowerTable> = static_cell::StaticCell::new();
+static POWERS: static_cell::StaticCell<TxPowerTable> = static_cell::StaticCell::new();
 static LAID: static_cell::ConstStaticCell<Laid> = static_cell::ConstStaticCell::new(Laid(
     [const {
         Bytes {
@@ -354,7 +354,7 @@ pub(super) struct Sender<'p, 'id> {
     installation: Occupied<'static, Installation>,
     air: Occupied<'p, Air<'id>>,
     book: &'static mut TxBook,
-    powers: &'static MacTxPowerTable,
+    powers: &'static TxPowerTable,
     laid: &'static mut Laid,
     raised: Raised,
     /// What the comparisons found since the last [`Sender::changes`].
@@ -366,7 +366,7 @@ pub(super) struct Sender<'p, 'id> {
 pub(super) struct Claimed {
     installation: Occupied<'static, Installation>,
     book: &'static mut TxBook,
-    powers: &'static MacTxPowerTable,
+    powers: &'static TxPowerTable,
     laid: &'static mut Laid,
 }
 
@@ -1035,7 +1035,7 @@ impl ProbeRequest {
 
 impl<'id> Sender<'_, 'id> {
     /// The power table the MAC's cold start wrote.
-    pub(super) fn powers(&self) -> &'static MacTxPowerTable {
+    pub(super) fn powers(&self) -> &'static TxPowerTable {
         self.powers
     }
 

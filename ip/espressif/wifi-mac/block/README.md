@@ -27,6 +27,8 @@ file each under `src/mac/`:
 | `txrx_init.rs` | `mac_txrx_init`: its direct prefix, its three callbacks, its direct suffix |
 | `he_init.rs`, `he_init_suffix.rs` | `hal_he_init` before and after its power table; the Buffer Status Report's leaf; whether an answer may go in the extended range |
 | `last_rx_buffer.rs` | `mac_last_rxbuf_init` |
+| `transmit_power.rs` | the power table a queue's powers come from; the powers of the answers to a Trigger, by rate and by RU, and of the immediate responses |
+| `transmit_statistics.rs` | the transmit counters, and their differences |
 | `antenna_init.rs` | `hal_attenna_init` |
 | `tail.rs` | the MAC's edges of `hal_init`'s tail |
 | `coex_init.rs` | the cold priorities, and the three that a reader asks for |
