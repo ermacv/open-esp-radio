@@ -4,7 +4,7 @@ use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregatePpdu, ChainKey, Channel, ChannelWidth, Contention, Delivery,
-    EthernetAddresses, FrameSet, FrontLength, InterfaceRole, Joins, Laying, LayoutRights,
+    EthernetAddresses, FrameSet, FrontLength, GateNow, InterfaceRole, Joins, Laying, LayoutRights,
     PairwiseAt, PhyRate, PortPools, PortRates, Ppdu, Protection, Publish, Published, RadioPort,
     ReceiveRule, RegulatedChannel, Round, Running, RxMeta, Seal, Sent, Settlement, SingleEnd,
     SingleResponse, StartPoll, Station, StationReceive, StopFrom, StopPoll, StopRight,
@@ -23,11 +23,12 @@ use oer_protocols_ieee80211_wire::phy::{
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 
-const ANOMALIES: [Anomaly; 4] = [
+const ANOMALIES: [Anomaly; 5] = [
     Anomaly::MacFatal,
     Anomaly::CompletionStatus,
     Anomaly::WalkerLast,
     Anomaly::NoCompletion,
+    Anomaly::DetachStuck,
 ];
 
 /// The model port the cases run: its records are the suite's tags.
@@ -210,6 +211,15 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
         self.port
             .fail_start(oer_protocols_ieee80211_contracts_lower_mac::StartFailure::Bound);
     }
+    fn hold_life(&mut self) {
+        self.port.hold_life();
+    }
+    fn release_life(&mut self) {
+        self.port.release_life();
+    }
+    fn wait_until(&mut self, at: oer_portable_time_values::Instant) {
+        self.port.raise_at(at, Anomaly::NoCompletion);
+    }
     fn hold_air(&mut self) {
         for category in WmmAccessCategory::ALL {
             self.port.set_air(category, Air::Hold);
@@ -320,9 +330,119 @@ fn a_second_run_is_as_the_first_fails_when_a_stop_leaves_the_values() {
 #[test]
 fn the_indication_holds_until_the_stop() {
     installed(|mut model, rights| suite::the_indication_holds_until_the_stop(&mut model, rights));
+}
+
+#[test]
+#[should_panic(expected = "the stop that was asked is its answer")]
+fn the_indication_fails_when_it_stands_to_the_stops_end() {
     installed(|mut model, rights| {
-        model.port.hold_stop();
+        model.port.fault(Fault::IndicationToTheEnd);
         suite::the_indication_holds_until_the_stop(&mut model, rights);
+    });
+}
+
+#[test]
+#[should_panic(expected = "a stop ends within its bound")]
+fn a_run_fails_when_its_stop_never_ends() {
+    installed(|mut model, rights| {
+        model.port.fault(Fault::StopNeverEnds);
+        suite::every_right_is_in_exactly_one_place(&mut model, rights);
+    });
+}
+
+#[test]
+fn what_rises_wakes_whoever_polled_last() {
+    installed(|mut model, rights| {
+        suite::what_rises_wakes_whoever_polled_last(&mut model, rights);
+    });
+}
+
+#[test]
+#[should_panic(expected = "a unit that lands wakes whoever polled last")]
+fn what_rises_wakes_fails_when_the_port_wakes_nobody() {
+    installed(|mut model, rights| {
+        model.port.fault(Fault::WakesNobody);
+        suite::what_rises_wakes_whoever_polled_last(&mut model, rights);
+    });
+}
+
+#[test]
+fn a_start_a_move_and_a_stop_wake_before_they_go_on() {
+    installed(|mut model, rights| {
+        suite::a_start_a_move_and_a_stop_wake_before_they_go_on(&mut model, rights);
+    });
+}
+
+#[test]
+#[should_panic(expected = "a start wakes as it may go on")]
+fn a_start_fails_when_the_port_wakes_nobody() {
+    installed(|mut model, rights| {
+        model.port.fault(Fault::WakesNobody);
+        suite::a_start_a_move_and_a_stop_wake_before_they_go_on(&mut model, rights);
+    });
+}
+
+#[test]
+fn a_deadline_ends_as_it_comes() {
+    installed(|mut model, rights| suite::a_deadline_ends_as_it_comes(&mut model, rights));
+}
+
+#[test]
+#[should_panic(expected = "at its deadline the port says a fact")]
+fn a_deadline_fails_when_it_stays() {
+    installed(|mut model, rights| {
+        model.port.fault(Fault::DeadlineStays);
+        suite::a_deadline_ends_as_it_comes(&mut model, rights);
+    });
+}
+
+#[test]
+fn what_an_anomaly_leaves_is_given_or_quiet() {
+    installed(|mut model, rights| {
+        suite::what_an_anomaly_leaves_is_given_or_quiet(&mut model, rights);
+    });
+}
+
+#[test]
+#[should_panic(expected = "a receive fact that stands has a unit for its round")]
+fn what_an_anomaly_leaves_fails_when_the_place_that_saw_it_speaks() {
+    installed(|mut model, rights| {
+        model.port.fault(Fault::SeerSpeaks);
+        suite::what_an_anomaly_leaves_is_given_or_quiet(&mut model, rights);
+    });
+}
+
+/// The record of a run names the gate's opening and its closing, in their order.
+#[test]
+fn the_gates_opening_and_closing_are_in_the_record() {
+    installed(|mut model, mut rights| {
+        use suite::Harness as _;
+        let starting = model.port.start(
+            rights.stopped.take().expect("the radio is stopped"),
+            channel(6),
+            suite::NOW,
+        );
+        let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+        let Ok(StartPoll::Running(_running, live)) =
+            model.port.poll_start(starting, &mut cx, suite::NOW)
+        else {
+            panic!("the start runs the radio");
+        };
+        let gate = |model: &Model<'_>| -> Vec<Programmed> {
+            let gate = |step: &Programmed| matches!(step, Programmed::Gate(_));
+            model.record().into_iter().filter(gate).collect()
+        };
+        let GateNow::Shut(shut) = rights.gate.now() else {
+            panic!("the gate is shut");
+        };
+        let open = shut.open(&mut model.port, &live);
+        assert_eq!(gate(&model), [Programmed::Gate(true)]);
+        let closing = open.begin_close(&mut model.port, suite::NOW);
+        assert!(closing.poll(&mut model.port, suite::NOW).is_ok());
+        assert_eq!(
+            gate(&model),
+            [Programmed::Gate(true), Programmed::Gate(false)]
+        );
     });
 }
 
