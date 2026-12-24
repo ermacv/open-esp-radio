@@ -12,12 +12,13 @@ use oer_lab_arbiter::journal::Journal;
 use oer_lab_model::Stand;
 use oer_lab_records::{
     journal::{AirtimeChange, AirtimePhase, BoardEventKind},
-    router::{RouterAccessCategory, RouterChannelWidth, RouterOperation},
+    router::{CAPTURE_OCTETS, RouterAccessCategory, RouterChannelWidth, RouterOperation},
 };
 use oer_lab_router::{
+    channel::{Ghz2_4Channel, StationChannel},
     mac::Mac,
     monitor,
-    router::{ChannelWidth, Profile},
+    router::Profile,
     ssh::{Remote, Ssh},
     station::{
         self,
@@ -105,15 +106,14 @@ pub(crate) fn run(
                 &router.radio,
                 &router.ap_section,
                 &router.interface,
-                *channel,
+                match width {
+                    RouterChannelWidth::Ht20 => StationChannel::ht20(*channel),
+                    RouterChannelWidth::Ht40 => StationChannel::ht40(*channel),
+                    RouterChannelWidth::He20 => StationChannel::he20(*channel),
+                }?,
                 ssid,
                 passphrase,
-            )?
-            .width(match width {
-                RouterChannelWidth::Ht20 => ChannelWidth::Ht20,
-                RouterChannelWidth::Ht40 => ChannelWidth::Ht40,
-                RouterChannelWidth::He20 => ChannelWidth::He20,
-            });
+            )?;
             let profile = match forward_host {
                 Some(host) => profile.forwarding_host(*host),
                 None => profile,
@@ -207,18 +207,28 @@ pub(crate) fn run(
                 &mut |entry| record(journal, owner.clone(), entry),
             )?)
         }
-        RouterOperation::MonitorCapture { channel } => {
+        RouterOperation::MonitorCapture {
+            channel,
+            width,
+            octets,
+        } => {
             if !router.channels.contains(channel) {
                 return Err(format!(
                     "channel {channel} is not among the router's channels {:?} in the stand file",
                     router.channels
                 ));
             }
+            let on = Ghz2_4Channel::new(*channel, monitor::width(*width))
+                .map_err(|error| error.to_string())?;
+            let kept = monitor::Kept::new(*octets).ok_or_else(|| {
+                format!("{octets} octets of a frame do not hold its headers, {CAPTURE_OCTETS} do")
+            })?;
             let mut host = monitor::ssh::SshHost::new(router.ssh.parallel(), &router.radio);
             let mut sink = Capture { io };
             json(monitor::capture(
                 &mut host,
-                *channel,
+                on,
+                kept,
                 &mut sink,
                 &monitor::HostClock,
             )?)

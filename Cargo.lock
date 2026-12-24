@@ -2728,6 +2728,7 @@ dependencies = [
  "oer-lab-model",
  "oer-lab-records",
  "oer-os-process",
+ "oer-protocols-ieee80211-wire",
  "rustix",
  "serde",
  "serde_json",

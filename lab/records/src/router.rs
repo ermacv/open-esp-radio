@@ -33,6 +33,54 @@ pub enum RouterAccessCategory {
     Bk,
 }
 
+/// The width a capture listens at, and the side of the primary its secondary channel lies on.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CaptureWidth {
+    Ht20,
+    Ht40Above,
+    Ht40Below,
+}
+
+/// The octets of each frame that a capture keeps where nobody asks for more: radiotap, whose
+/// header was 86 octets at most, the longest MAC header with CCMP's, and the start of the body.
+pub const CAPTURE_OCTETS: u16 = 128;
+
+const fn capture_octets() -> u16 {
+    CAPTURE_OCTETS
+}
+
+/// What `tcpdump` counted of a capture.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaptureCounts {
+    /// The frames it wrote.
+    pub captured: u64,
+    /// The frames that its filter took, those among them that it was stopped before writing.
+    pub received: u64,
+    /// The frames that the kernel dropped, its buffer being full.
+    pub dropped: u64,
+}
+
+/// A capture that ended as asked and left nothing behind.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaptureReport {
+    pub interface: String,
+    /// The primary channel, the width and the centre, as the radio said them back.
+    pub channel: u8,
+    pub width: CaptureWidth,
+    pub centre_mhz: u16,
+    /// The octets kept of each frame.
+    pub octets: u16,
+    /// How long it went on after its stop was asked: what came before the ask is whole.
+    pub went_on_ms: u64,
+    pub bytes: u64,
+    pub counts: CaptureCounts,
+    pub exit: String,
+    pub diagnostics: String,
+}
+
 /// One operation on the lab router.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "router", rename_all = "kebab-case", deny_unknown_fields)]
@@ -112,8 +160,8 @@ pub enum RouterOperation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mac: Option<String>,
     },
-    /// Capture `channel`, one the stand file's `[router]` allows, on a
-    /// monitor interface the operation creates on the idle AP radio, until
+    /// Capture `channel`, one the stand file's `[router]` allows, `width`
+    /// wide, the first `octets` of each frame, on a monitor interface the operation creates on the idle AP radio, until
     /// the operation stops, IPv6 off on it and only received packets
     /// captured (`tcpdump -Q in`: what the host's own stack sends through
     /// it is left out; copies mac80211 delivers of transmitted frames may
@@ -122,9 +170,16 @@ pub enum RouterOperation {
     /// the capture. Once `tcpdump` listens the client hears `Ready`, apart
     /// from the bytes; a capture that never listens ends without it. Every
     /// ending stops `tcpdump`, waits for its exit and removes the
-    /// interface. Needs the router held exclusively. Result: the router's
-    /// `monitor::Report`.
-    MonitorCapture { channel: u8 },
+    /// interface. A stop is taken up a second and a half later, so that
+    /// each frame from before it is in the stream. A width that the radio
+    /// did not take refuses the start. Needs the router held exclusively.
+    /// Result: a [`CaptureReport`].
+    MonitorCapture {
+        channel: u8,
+        width: CaptureWidth,
+        #[serde(default = "capture_octets")]
+        octets: u16,
+    },
 }
 
 #[cfg(test)]
