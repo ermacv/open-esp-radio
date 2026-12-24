@@ -1,12 +1,14 @@
 //! What a station's controller gives its engine, in the order it gives it, and what each came to.
 //!
-//! A command comes with a ticket, one of each kind, and its end brings the ticket back: so a
-//! controller has one command of a kind on its way and no more, and no place here can be asked to
-//! hold two. A command is taken in every state of the data. That is its acceptance: behind it
+//! A command goes with the one ticket of its kind ([`StationTickets`]), and its end brings that
+//! ticket back: so a controller has one command of a kind on its way and no more, and no place here
+//! can be asked to hold two. A command is taken in every state of the data. That is its acceptance: behind it
 //! stands one end, also where nothing goes any more.
 //!
 //! The pump takes the commands from their lane ([`Engine::command`](super::Engine::command)) and
 //! gives the ends up ([`Engine::ended`](super::Engine::ended)) behind each section.
+
+use core::marker::PhantomData;
 
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Length;
@@ -15,6 +17,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
 use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
+use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CCMP_MIC_LEN, CcmpKeyId};
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
@@ -44,12 +47,21 @@ pub enum FrameClass {
 }
 
 impl FrameClass {
-    /// Where the frame lies in the port.
-    const fn lane(self) -> Lane {
-        match self {
-            Self::Eapol(priority, PeerQos::Qos) => Lane::Tid(priority),
-            Self::Eapol(priority, PeerQos::NonQos) => Lane::Own(priority.access_category()),
-            Self::Probe | Self::Management | Self::Null => Lane::Own(WmmAccessCategory::Voice),
+    /// Where the frame lies in the port, for a link whose peer is of `link`. What goes in one row
+    /// of packet numbers with data lies among that data: their receiver has one counter for it
+    /// (IEEE Std 802.11-2024, 12.5.2.4.4). For a peer with QoS that is a TID's, and for one
+    /// without it all of its data, which lies in one list.
+    const fn lane(self, link: Option<PeerQos>) -> Lane {
+        match (self, link) {
+            (Self::Eapol(priority, PeerQos::Qos), _) => Lane::Tid(priority),
+            (Self::Eapol(_, PeerQos::NonQos), Some(PeerQos::NonQos)) => {
+                Lane::Tid(WmmUserPriority::UP0)
+            }
+            // Data without QoS to a peer that has it is in none of its TIDs.
+            (Self::Eapol(priority, PeerQos::NonQos), Some(PeerQos::Qos) | None) => {
+                Lane::Own(priority.access_category())
+            }
+            (Self::Probe | Self::Management | Self::Null, _) => Lane::Own(WmmAccessCategory::Voice),
         }
     }
 
@@ -149,26 +161,98 @@ impl<B: FrameRoom> GivenFrame<B> {
 /// What becomes of a TID whose agreement was asked for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Agreed {
-    /// The peer granted a window of so many frames.
-    Window(u16),
+    /// The peer granted this window.
+    Window(BlockAckWindow),
     /// There is none, or it ended.
     Nothing,
 }
 
-/// A command of a station's controller.
-pub enum StationCommand<B> {
+/// The kinds of a station's commands: a ticket each, so its lane has as many cells.
+pub const STATION_COMMANDS: usize = 3;
+
+/// The kind of [`StationCommand::Frame`].
+pub enum Frames {}
+/// The kind of [`StationCommand::Ask`].
+pub enum Asks {}
+/// The kind of [`StationCommand::Agreement`].
+pub enum Windows {}
+
+/// The ticket `T` of a station's lane that commands of the kind `W` go with.
+///
+/// A lane has one of a kind: they are named from all of its tickets at once
+/// ([`StationTickets::of`]).
+pub struct TicketOf<W, T>(T, PhantomData<fn() -> W>);
+
+impl<W, T> TicketOf<W, T> {
+    const fn new(ticket: T) -> Self {
+        Self(ticket, PhantomData)
+    }
+}
+
+/// The tickets of a station's lane, a kind each.
+pub struct StationTickets<T> {
+    pub frame: TicketOf<Frames, T>,
+    pub ask: TicketOf<Asks, T>,
+    pub agreement: TicketOf<Windows, T>,
+}
+
+impl<T> StationTickets<T> {
+    /// Name every ticket of a lane.
+    pub fn of([frame, ask, agreement]: [T; STATION_COMMANDS]) -> Self {
+        Self {
+            frame: TicketOf::new(frame),
+            ask: TicketOf::new(ask),
+            agreement: TicketOf::new(agreement),
+        }
+    }
+
+    /// All of them again, for the lane's reunion.
+    pub fn into_lane(self) -> [T; STATION_COMMANDS] {
+        [self.frame.0, self.ask.0, self.agreement.0]
+    }
+}
+
+/// A command of a station's controller, with its ticket.
+pub enum StationCommand<T, B> {
     /// Send this frame.
-    Frame(GivenFrame<B>),
+    Frame(TicketOf<Frames, T>, GivenFrame<B>),
     /// Ask the access point for an agreement. The TID is sent nothing until its
     /// [`Self::Agreement`].
-    Ask(AgreementAsk),
+    Ask(TicketOf<Asks, T>, AgreementAsk),
     /// The negotiation of the TID ended so, or its agreement: its data goes on. It is said at every
     /// end of a negotiation, refused, unanswered and not delivered too.
+    Agreement(TicketOf<Windows, T>, WmmUserPriority, Agreed),
+}
+
+/// What of a command lies in a lane beside its ticket.
+pub enum StationWord<B> {
+    Frame(GivenFrame<B>),
+    Ask(AgreementAsk),
     Agreement(WmmUserPriority, Agreed),
 }
 
-/// The kinds of a station's commands: a ticket each, so its lane has as many cells.
-pub const STATION_COMMANDS: usize = 3;
+impl<T, B> StationCommand<T, B> {
+    /// The command parted, as it goes through a lane.
+    pub fn part(self) -> (T, StationWord<B>) {
+        match self {
+            Self::Frame(ticket, frame) => (ticket.0, StationWord::Frame(frame)),
+            Self::Ask(ticket, ask) => (ticket.0, StationWord::Ask(ask)),
+            Self::Agreement(ticket, tid, agreed) => (ticket.0, StationWord::Agreement(tid, agreed)),
+        }
+    }
+
+    /// The same behind the lane, which gives a ticket and a word out as they went in: the word says
+    /// of which kind the ticket is. It is the lane's alone to join what it parted.
+    pub fn join((ticket, word): (T, StationWord<B>)) -> Self {
+        match word {
+            StationWord::Frame(frame) => Self::Frame(TicketOf::new(ticket), frame),
+            StationWord::Ask(ask) => Self::Ask(TicketOf::new(ticket), ask),
+            StationWord::Agreement(tid, agreed) => {
+                Self::Agreement(TicketOf::new(ticket), tid, agreed)
+            }
+        }
+    }
+}
 
 /// Why a frame was not sent.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -203,22 +287,49 @@ impl From<Fate> for FrameEnd {
     }
 }
 
-/// The end of a command.
-pub enum StationEnd<B> {
+/// The end of a command, with its ticket.
+pub enum StationEnd<T, B> {
     /// The frame came to this, and here is a block for the next.
-    Frame(FrameEnd, B),
+    Frame(TicketOf<Frames, T>, FrameEnd, B),
     /// The request came to this.
-    Asked(FrameEnd),
+    Asked(TicketOf<Asks, T>, FrameEnd),
     /// It is so.
+    Agreed(TicketOf<Windows, T>),
+}
+
+/// What of an end lies in a lane beside its ticket.
+pub enum EndWord<B> {
+    Frame(FrameEnd, B),
+    Asked(FrameEnd),
     Agreed,
+}
+
+impl<T, B> StationEnd<T, B> {
+    /// The end parted, as [`StationCommand::part`].
+    pub fn part(self) -> (T, EndWord<B>) {
+        match self {
+            Self::Frame(ticket, end, block) => (ticket.0, EndWord::Frame(end, block)),
+            Self::Asked(ticket, end) => (ticket.0, EndWord::Asked(end)),
+            Self::Agreed(ticket) => (ticket.0, EndWord::Agreed),
+        }
+    }
+
+    /// The same behind the lane, as [`StationCommand::join`].
+    pub fn join((ticket, word): (T, EndWord<B>)) -> Self {
+        match word {
+            EndWord::Frame(end, block) => Self::Frame(TicketOf::new(ticket), end, block),
+            EndWord::Asked(end) => Self::Asked(TicketOf::new(ticket), end),
+            EndWord::Agreed => Self::Agreed(TicketOf::new(ticket)),
+        }
+    }
 }
 
 /// The commands of a station that were taken and have not ended, a place a kind: their tickets.
 /// What a command does lies with what it changes.
 pub struct StationLane<T, B> {
-    frame: FramePlace<T, B>,
-    ask: Place<T>,
-    agreement: Place<T>,
+    frame: FramePlace<TicketOf<Frames, T>, B>,
+    ask: Place<TicketOf<Asks, T>>,
+    agreement: Place<TicketOf<Windows, T>>,
 }
 
 enum Place<T> {
@@ -264,28 +375,22 @@ pub trait StationCommanded<
     const FRAMES: usize,
 >
 {
-    /// Take `command`, which came with `ticket`.
-    fn take(&mut self, ticket: T, command: StationCommand<P::Block>, port: &mut P, now: Instant);
+    /// Take `command`.
+    fn take(&mut self, command: StationCommand<T, P::Block>, port: &mut P, now: Instant);
 
     /// The next command that ended.
-    fn give(&mut self, port: &mut P) -> Option<(T, StationEnd<P::Block>)>;
+    fn give(&mut self, port: &mut P) -> Option<StationEnd<T, P::Block>>;
 }
 
 /// The station and the places of its commands, among the parts of a radio.
 macro_rules! commanded {
     (|$parts:ident| $station:expr, $lane:expr) => {
-        fn take(
-            &mut self,
-            ticket: T,
-            command: StationCommand<P::Block>,
-            port: &mut P,
-            now: Instant,
-        ) {
+        fn take(&mut self, command: StationCommand<T, P::Block>, port: &mut P, now: Instant) {
             let $parts = self;
-            $lane.take($station, ticket, command, port, now);
+            $lane.take($station, command, port, now);
         }
 
-        fn give(&mut self, port: &mut P) -> Option<(T, StationEnd<P::Block>)> {
+        fn give(&mut self, port: &mut P) -> Option<StationEnd<T, P::Block>> {
             let $parts = self;
             $lane.give($station, port)
         }
@@ -339,25 +444,24 @@ impl<T, B: FrameRoom> StationLane<T, B> {
     >(
         &mut self,
         part: &mut Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>,
-        ticket: T,
-        command: StationCommand<B>,
+        command: StationCommand<T, B>,
         port: &mut P,
         now: Instant,
     ) where
         P: EnginePort<'id, PEERS, BYTES, FRAMES> + TxTypes<Block = B>,
     {
         match command {
-            StationCommand::Frame(frame) => {
+            StationCommand::Frame(ticket, frame) => {
                 self.frame = match part.lay_given(port, frame, now) {
                     Ok(()) => FramePlace::Taken(ticket),
                     Err((why, block)) => FramePlace::Refused(ticket, why, block),
                 };
             }
-            StationCommand::Ask(ask) => {
+            StationCommand::Ask(ticket, ask) => {
                 part.ask(ask);
                 self.ask = Place::Taken(ticket);
             }
-            StationCommand::Agreement(tid, agreed) => {
+            StationCommand::Agreement(ticket, tid, agreed) => {
                 part.agreed(port, tid, agreed);
                 self.agreement = Place::Taken(ticket);
             }
@@ -377,24 +481,23 @@ impl<T, B: FrameRoom> StationLane<T, B> {
         &mut self,
         part: &mut Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>,
         port: &mut P,
-    ) -> Option<(T, StationEnd<B>)>
+    ) -> Option<StationEnd<T, B>>
     where
         P: EnginePort<'id, PEERS, BYTES, FRAMES> + TxTypes<Block = B>,
     {
         if let Some(ticket) = self.agreement.give() {
-            return Some((ticket, StationEnd::Agreed));
+            return Some(StationEnd::Agreed(ticket));
         }
         if let Asked::Ended(fate) = part.asked
             && let Some(ticket) = self.ask.give()
         {
             part.asked = Asked::Nothing;
-            return Some((ticket, StationEnd::Asked(fate.into())));
+            return Some(StationEnd::Asked(ticket, fate.into()));
         }
         match core::mem::replace(&mut self.frame, FramePlace::Free) {
             FramePlace::Free => None,
             FramePlace::Refused(ticket, why, block) => {
-                let end = FrameEnd::NotSent(why);
-                Some((ticket, StationEnd::Frame(end, block)))
+                Some(StationEnd::Frame(ticket, FrameEnd::NotSent(why), block))
             }
             FramePlace::Taken(ticket) => {
                 // Its end is told with a block for the next frame: without one free, behind a
@@ -403,7 +506,7 @@ impl<T, B: FrameRoom> StationLane<T, B> {
                     && let Ok(block) = port.lend_block()
                 {
                     part.given.read();
-                    return Some((ticket, StationEnd::Frame(fate.into(), block)));
+                    return Some(StationEnd::Frame(ticket, fate.into(), block));
                 }
                 self.frame = FramePlace::Taken(ticket);
                 None
@@ -450,7 +553,8 @@ where
             return Err((Unsent::Over, block));
         }
         let peer = PeerOf::ACCESS_POINT;
-        let lane = class.lane();
+        let link = self.plane.link_of(peer);
+        let lane = class.lane(link.map(|link| link.header.peer_qos()));
         let key = peer.index().slot(&mut self.keys);
         let place = key.at();
         let (link, sequence, drawn) = match (self.plane.numbered(peer), sealed, lane) {

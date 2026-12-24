@@ -111,11 +111,7 @@ fn a_finished_station_gives_its_permits_once_its_frame_ended() {
         assert!(permits(&mut world).is_none(), "the probe has the block");
         world.end_transmission(at(1), probe, FrameEnd::NotAcknowledged);
         let whole = permits(&mut world).expect("each came back");
-        assert_eq!(
-            (whole.frame.0, whole.ask, whole.agreement),
-            (Kind::Frame, Kind::Ask, Kind::Agreement)
-        );
-        assert_eq!(whole.frame.1.0.len(), BLOCK);
+        assert_eq!(whole.block.0.len(), BLOCK);
         assert!(permits(&mut world).is_none(), "once");
     });
 }

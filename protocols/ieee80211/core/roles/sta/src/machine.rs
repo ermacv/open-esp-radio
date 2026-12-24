@@ -289,7 +289,7 @@ pub enum StaInput<'id, T: StaTypes, K> {
     /// A deadline the station named passed.
     Tick,
     /// A command that the station gave ended, and its ticket came back.
-    Ended(T::Ticket, StationEnd<T::Block>),
+    Ended(StationEnd<T::Ticket, T::Block>),
     /// The same-step answer consumes the request's unique LeasePlace<'id, T::ArbiterPath>, either
     /// returning it on refusal or transferring its ownership into a Lease.
     Answer(Answer<'id, K, T::ArbiterPath>),
@@ -401,8 +401,8 @@ pub enum StaAction<'a, 'id, T: StaTypes, K> {
         /// Its key ID.
         key_id: GroupKeyId,
     },
-    /// Give the engine this command with this ticket ([`StaInput::Ended`] follows).
-    Command(T::Ticket, StationCommand<T::Block>),
+    /// Give the engine this command ([`StaInput::Ended`] follows).
+    Command(StationCommand<T::Ticket, T::Block>),
     /// Start an operation of the join's SAE exchange on the curve engine
     /// ([`StaInput::Computed`] follows). One is out at a time.
     Compute(Operation<'a, StationAsker>),
@@ -744,7 +744,7 @@ pub(crate) enum Told {
     /// One was asked for: its data rests.
     Rests,
     /// It has this window.
-    Window(u16),
+    Window(oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow),
 }
 
 // Written out: a derive would ask `K` itself to be `Copy`.
@@ -2448,7 +2448,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                 Told::Window(size) => Agreed::Window(size),
                 Told::Nothing | Told::Rests => Agreed::Nothing,
             };
-            return Some((ticket, StationCommand::Agreement(tid, agreed)));
+            return Some(StationCommand::Agreement(ticket, tid, agreed));
         }
         tx.settled();
         None
@@ -2638,8 +2638,8 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
             if let Some(link) = self.owe_link() {
                 return Some(StaAction::Link(link));
             }
-            if let Some((ticket, command)) = self.owe_agreement() {
-                return Some(StaAction::Command(ticket, command));
+            if let Some(command) = self.owe_agreement() {
+                return Some(StaAction::Command(command));
             }
             let (mut context, state) = self.transition();
             // The step is the call's own return place, read in place: an
@@ -2659,8 +2659,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                         return Some(StaAction::Link(link));
                     }
                     // A negotiation may have ended by its time in this call.
-                    let (ticket, command) = self.owe_agreement()?;
-                    return Some(StaAction::Command(ticket, command));
+                    return self.owe_agreement().map(StaAction::Command);
                 }
             }
         };
@@ -2697,7 +2696,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
             Owed::Upstream(fact) => StaAction::Upstream(fact),
             Owed::Configure(receive) => StaAction::Configure(receive),
             Owed::SetHe(he) => StaAction::SetHe(he),
-            Owed::Command((ticket, command)) => StaAction::Command(ticket, command),
+            Owed::Command(command) => StaAction::Command(command),
             Owed::Notify(notice) => StaAction::Notify(notice),
             Owed::Associated(peer) => StaAction::Associated(peer),
             // Owed only by a join whose exchange owes it, under a profile
@@ -2987,7 +2986,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         events: &mut impl EventSink<StaEvent>,
     ) {
         let done = match input {
-            StaInput::Ended(ticket, StationEnd::Frame(end, block)) => {
+            StaInput::Ended(StationEnd::Frame(ticket, end, block)) => {
                 // The block is the next frame's whatever the state.
                 let Some(tag) = self.courier.frame_ended(ticket, block) else {
                     return;
@@ -3003,7 +3002,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     end,
                 }
             }
-            StaInput::Ended(ticket, StationEnd::Asked(end)) => {
+            StaInput::Ended(StationEnd::Asked(ticket, end)) => {
                 if let Some((epoch, tid)) = self.courier.asked(ticket)
                     && Some(epoch) == *self.epoch
                     && end != FrameEnd::Delivered
@@ -3013,7 +3012,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 }
                 return;
             }
-            StaInput::Ended(ticket, StationEnd::Agreed) => {
+            StaInput::Ended(StationEnd::Agreed(ticket)) => {
                 self.courier.agreed(ticket);
                 return;
             }

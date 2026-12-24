@@ -33,7 +33,7 @@ pub(super) fn agree<'id>(
     let NamePlace::Named(named) = linked.naming() else {
         panic!("the TID's places hold nothing of it: its number is told at once");
     };
-    let _ = named.tx_agreement(size, &mut around.turn());
+    let _ = named.tx_agreement(granted(size), &mut around.turn());
 }
 
 /// Client `peer`, at `client`, is offered the MSDUs `ids` while it is held:

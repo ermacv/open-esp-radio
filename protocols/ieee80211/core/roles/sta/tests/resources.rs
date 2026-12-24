@@ -1,5 +1,6 @@
 use oer_protocols_ieee80211_contracts_lower_mac::*;
 use oer_protocols_ieee80211_core_arbiter::{AbsencePlace, LeasePlace};
+use oer_protocols_ieee80211_core_datapath::engine::{STATION_COMMANDS, StationTickets};
 use oer_protocols_ieee80211_core_roles_sta::machine::{
     StaConfig, StaTypes, Station, StationResources,
 };
@@ -82,9 +83,8 @@ fn construct<'p, 'id, const G: usize>(
             place,
             absence_place: absence,
             permits: oer_protocols_ieee80211_core_roles_sta::machine::StationPermits {
-                frame: ((), Block([0; 512])),
-                ask: (),
-                agreement: (),
+                tickets: StationTickets::of([(); STATION_COMMANDS]),
+                block: Block([0; 512]),
             },
         },
         oer_protocols_ieee80211_core_roles_sta::machine::GroupCapacity::new(),

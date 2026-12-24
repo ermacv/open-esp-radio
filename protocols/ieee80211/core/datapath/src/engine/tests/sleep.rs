@@ -112,7 +112,7 @@ fn agree<'id>(engine: &mut Two<'id>, around: &mut Beside<'id>, size: u16) {
     let NamePlace::Named(named) = linked.naming() else {
         panic!("nothing of the TID is laid");
     };
-    let _ = named.tx_agreement(size, &mut around.turn());
+    let _ = named.tx_agreement(granted(size), &mut around.turn());
 }
 
 /// Between the frame that says that a client sleeps and any other section nothing is asked of

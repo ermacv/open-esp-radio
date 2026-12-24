@@ -40,7 +40,7 @@ macro_rules! agrees {
         let NamePlace::Named(named) = $linked.naming() else {
             panic!("nothing of the TID is laid");
         };
-        let _ = named.tx_agreement($size, &mut $around.turn());
+        let _ = named.tx_agreement(granted($size), &mut $around.turn());
     }};
 }
 

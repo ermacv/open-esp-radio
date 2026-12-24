@@ -980,7 +980,7 @@ pub(super) fn agree<'id, const LENT: usize>(
     let NamePlace::Named(named) = peer.naming() else {
         panic!("the TID's places hold nothing of it: its number is told at once");
     };
-    let _ = named.tx_agreement(size, &mut around.turn());
+    let _ = named.tx_agreement(granted(size), &mut around.turn());
 }
 
 /// A station's engine flowing, its gate open, linked, aggregating at HT
@@ -1073,6 +1073,11 @@ pub(super) fn station_over<
         &mut around.turn(),
     );
     (engine, around, running, right)
+}
+
+/// The window of `size` MPDUs that a peer grants.
+fn granted(size: u16) -> BlockAckWindow {
+    BlockAckWindow::new(size).unwrap()
 }
 
 /// The station's MSDU lifetime in the tests: the longest a supported EDCA
@@ -2036,7 +2041,7 @@ fn the_addba_starting_sequence_is_the_first_data_mpdu_numbered_after_it() {
                 panic!("UP0's number was told");
             };
             assert_eq!(named.number(), SequenceNumber::ZERO);
-            let _ = named.tx_agreement(2, &mut around.turn());
+            let _ = named.tx_agreement(granted(2), &mut around.turn());
         });
         assert_eq!(around.port.published().len(), 1);
         // The first data MPDU after the name carries the named number.
@@ -2090,7 +2095,7 @@ fn a_named_tid_is_told_its_number_once_its_frames_in_the_book_have_gone() {
             let NamePlace::Named(named) = peer.naming() else {
                 panic!("UP0's number was told");
             };
-            let _ = named.tx_agreement(2, &mut around.turn());
+            let _ = named.tx_agreement(granted(2), &mut around.turn());
         });
         assert_eq!(around.port.published().len(), 3, "{}", shown(&around));
         assert_eq!(first_sequence(&around, 2), 2, "3 carries the told number");

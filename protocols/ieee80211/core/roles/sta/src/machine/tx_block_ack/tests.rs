@@ -1,4 +1,5 @@
 use super::*;
+use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
@@ -151,7 +152,10 @@ fn data_of_a_tid_negotiates_it_only_with_an_admitting_association() {
         "the response deadline"
     );
     assert!(tx.on_action(response(request.ask.dialog_token.value(), 6, 0, 16), at(3)));
-    assert_eq!(tx.stands(WmmUserPriority::UP6), Told::Window(16));
+    assert_eq!(
+        tx.stands(WmmUserPriority::UP6),
+        Told::Window(BlockAckWindow::constant::<16>())
+    );
     assert_eq!(
         tx.deadline(SendRoom::Free),
         Some(at(5_003)),

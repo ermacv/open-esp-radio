@@ -17,6 +17,7 @@ use oer_protocols_ieee80211_core_arbiter::{
     AccessPointCommand, AccessPointFact, Arbiter, ArbiterAction, ArbiterPolicy, NoReservation,
 };
 use oer_protocols_ieee80211_core_datapath::engine::GivenFrame;
+use oer_protocols_ieee80211_core_datapath::engine::{STATION_COMMANDS, StationTickets};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
 use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::extensions::wmm::{WmmParameterSet, parse_wmm_parameter_element};
@@ -102,14 +103,6 @@ fn engine_key() -> EngineKey {
     EngineKey::of_new_key(oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep::ONE)
 }
 
-/// The ticket of the station's commands of one kind.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Kind {
-    Frame,
-    Ask,
-    Agreement,
-}
-
 /// The block that the world's port lends: as long as the test says.
 #[derive(Debug)]
 struct Block(Vec<u8>);
@@ -127,12 +120,16 @@ impl FrameRoom for Block {
     }
 }
 
+/// The tickets of a lane that is the world's.
+fn tickets() -> StationTickets<()> {
+    StationTickets::of([(); STATION_COMMANDS])
+}
+
 /// What the world gives a station for its commands.
 fn permits<'id>() -> StationPermits<Types<'id>> {
     StationPermits {
-        frame: (Kind::Frame, Block(std::vec![0; BLOCK])),
-        ask: Kind::Ask,
-        agreement: Kind::Agreement,
+        tickets: tickets(),
+        block: Block(std::vec![0; BLOCK]),
     }
 }
 
@@ -142,7 +139,7 @@ struct Types<'id>(core::marker::PhantomData<fn(&'id ()) -> &'id ()>);
 impl<'id> StaTypes for Types<'id> {
     type ArbiterPath = TestArbiterPath<'id>;
     type ConfigurationPath = TestConfigurationPath<'id>;
-    type Ticket = Kind;
+    type Ticket = ();
     type Block = Block;
     type RxMeta = RxMeta;
 }
@@ -728,14 +725,14 @@ trait DataEngine {
     fn raise_group(&mut self, key_id: GroupKeyId, used: CcmpPacketNumber);
     fn remove_group(&mut self, now: Instant, key_id: GroupKeyId);
     /// Take one of the station's commands.
-    fn command(&mut self, now: Instant, ticket: Kind, command: StationCommand<Block>);
+    fn command(&mut self, now: Instant, command: StationCommand<(), Block>);
     fn told(&mut self) -> Option<EngineTold>;
 }
 
 /// What the data engine tells the station.
 enum EngineTold {
     KeyEnded(KeyWritten),
-    Ended(Kind, StationEnd<Block>),
+    Ended(StationEnd<(), Block>),
     GroupHeard(GroupKeyId),
     Frame(Vec<u8>, RxMeta),
 }
@@ -755,7 +752,7 @@ const GOING: (LegacyRate, Instant) = (
 macro_rules! given {
     ($world:ident, $now:expr, $what:expr) => {
         match poll!($world, $now) {
-            Some(StaAction::Command(Kind::Frame, StationCommand::Frame(frame))) => frame,
+            Some(StaAction::Command(StationCommand::Frame(_, frame))) => frame,
             _ => panic!($what),
         }
     };
@@ -766,8 +763,7 @@ impl<'id, const G: usize> World<'id, G> {
     fn out(&mut self, purpose: TxPurpose) -> GivenFrame<Block> {
         let order = management_order(GOING, FrameProtection::Unprotected);
         let (mut context, _) = self.station.transition();
-        let Ok((Kind::Frame, StationCommand::Frame(frame))) =
-            context.encode(purpose, order, |_| Some(24))
+        let Ok(StationCommand::Frame(_, frame)) = context.encode(purpose, order, |_| Some(24))
         else {
             panic!("the station has its block");
         };
@@ -806,24 +802,19 @@ impl<'id, const G: usize> World<'id, G> {
     }
 
     /// One command of the station's: the world records it, and holds a frame until its end.
-    fn commanded(&mut self, now: Instant, ticket: Kind, command: StationCommand<Block>) {
+    fn commanded(&mut self, now: Instant, command: StationCommand<(), Block>) {
         match command {
-            StationCommand::Frame(frame) => {
-                assert_eq!(ticket, Kind::Frame);
-                self.transmitted(frame);
-            }
-            StationCommand::Ask(ask) => {
-                assert_eq!(ticket, Kind::Ask);
+            StationCommand::Frame(_, frame) => self.transmitted(frame),
+            StationCommand::Ask(ticket, ask) => {
                 self.link_actions.push(LinkSeen::Ask(ask.tid.value()));
                 self.asks.push(ask);
                 let end = self.outcomes.pop_front().unwrap_or(FrameEnd::Delivered);
-                self.input(now, StaInput::Ended(ticket, StationEnd::Asked(end)));
+                self.input(now, StaInput::Ended(StationEnd::Asked(ticket, end)));
             }
-            StationCommand::Agreement(tid, agreed) => {
-                assert_eq!(ticket, Kind::Agreement);
+            StationCommand::Agreement(ticket, tid, agreed) => {
                 self.link_actions
                     .push(LinkSeen::Agreement(tid.value(), agreed));
-                self.input(now, StaInput::Ended(ticket, StationEnd::Agreed));
+                self.input(now, StaInput::Ended(StationEnd::Agreed(ticket)));
             }
         }
     }
@@ -905,11 +896,11 @@ impl<'id, const G: usize> World<'id, G> {
                     EngineTold::GroupHeard(key_id) => {
                         self.input(now, StaInput::GroupKeyHeard(key_id));
                     }
-                    EngineTold::Ended(ticket, end) => {
+                    EngineTold::Ended(end) => {
                         if let StationEnd::Frame(..) = &end {
                             self.submitted.clear();
                         }
-                        self.input(now, StaInput::Ended(ticket, end));
+                        self.input(now, StaInput::Ended(end));
                     }
                     // A frame the station refuses is counted by its error.
                     EngineTold::Frame(frame, meta) => {
@@ -1037,18 +1028,18 @@ impl<'id, const G: usize> World<'id, G> {
                         self.protection = protection;
                         assert!(!self.switches.raise(Switch::Configuring));
                     }
-                    StaAction::Command(ticket, command) => match &mut engine {
+                    StaAction::Command(command) => match &mut engine {
                         Some(engine) => {
                             let command = match command {
-                                StationCommand::Frame(mut frame) => {
+                                StationCommand::Frame(ticket, mut frame) => {
                                     self.frames.push(frame.mpdu().to_vec());
-                                    StationCommand::Frame(frame)
+                                    StationCommand::Frame(ticket, frame)
                                 }
                                 command => command,
                             };
-                            engine.command(now, ticket, command);
+                            engine.command(now, command);
                         }
-                        None => self.commanded(now, ticket, command),
+                        None => self.commanded(now, command),
                     },
                     StaAction::Notify(notice) => self.seen.push(Seen::Notify(notice)),
                     StaAction::CommandCompleted(terminal) => {
@@ -1229,8 +1220,8 @@ impl<'id, const G: usize> World<'id, G> {
 
     /// `frame` came to `end`: its block is the next frame's.
     fn end_transmission(&mut self, now: Instant, frame: GivenFrame<Block>, end: FrameEnd) {
-        let end = StationEnd::Frame(end, frame.into_block());
-        self.input(now, StaInput::Ended(Kind::Frame, end));
+        let end = StationEnd::Frame(tickets().frame, end, frame.into_block());
+        self.input(now, StaInput::Ended(end));
     }
 
     fn answer_authentication(&mut self, now: Instant, status: u16) {
@@ -3900,8 +3891,8 @@ fn every_encoder_waits_for_the_block_and_orders_its_frame() {
                         )
                         .ok(),
                 };
-                given.map(|(_, command)| match command {
-                    StationCommand::Frame(frame) => frame,
+                given.map(|command| match command {
+                    StationCommand::Frame(_, frame) => frame,
                     _ => panic!("a frame"),
                 })
             };
@@ -4813,7 +4804,7 @@ fn eapol_under_a_closed_voice_category_contends_as_video_in_tid_five() {
                 GOING,
                 TxPurpose::Connected(Sending::GroupResponse),
             );
-            let Ok((_, StationCommand::Frame(frame))) = given else {
+            let Ok(StationCommand::Frame(_, frame)) = given else {
                 panic!("EAPOL has a category");
             };
             assert_eq!(frame.order().class, FrameClass::Eapol(fifth, qos));
@@ -4822,7 +4813,7 @@ fn eapol_under_a_closed_voice_category_contends_as_video_in_tid_five() {
         let (mut context, _) = world.station.transition();
         let purpose = TxPurpose::HandshakeResponse;
         let given = context.encode_eapol(the_bssid(), voice, &[], GOING, purpose);
-        let Ok((_, StationCommand::Frame(open))) = given else {
+        let Ok(StationCommand::Frame(_, open)) = given else {
             panic!("EAPOL has a category");
         };
         assert_eq!(

@@ -1,7 +1,9 @@
 //! What the station's commands to its engine wait on: a ticket a kind, and the block of its next
 //! frame. Each is here, or with the engine until the command's end brings it back.
 
-use oer_protocols_ieee80211_core_datapath::engine::{FrameOrder, GivenFrame, StationCommand};
+use oer_protocols_ieee80211_core_datapath::engine::{
+    Asks, FrameOrder, Frames, GivenFrame, StationCommand, StationTickets, TicketOf, Windows,
+};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
@@ -12,12 +14,9 @@ use crate::epoch::LinkEpoch;
 /// composition gives them with its lane, and a finished station gives them back
 /// ([`StaFinalOutput::Permits`](super::StaFinalOutput::Permits)).
 pub struct StationPermits<T: StaTypes> {
-    /// A frame's, with the block that the port lent for it.
-    pub frame: (T::Ticket, T::Block),
-    /// Of the ask for an agreement.
-    pub ask: T::Ticket,
-    /// Of the word about an agreement.
-    pub agreement: T::Ticket,
+    pub tickets: StationTickets<T::Ticket>,
+    /// The block that the port lent for the first frame.
+    pub block: T::Block,
 }
 
 /// A ticket of one kind, and what the engine's command of that kind is for, `W`.
@@ -54,7 +53,7 @@ pub(super) type Asking = (LinkEpoch, WmmUserPriority);
 /// The station's frame.
 pub(super) enum Frame<T: StaTypes> {
     /// None is on its way: the block of the next.
-    Home(T::Ticket, T::Block),
+    Home(TicketOf<Frames, T::Ticket>, T::Block),
     /// This one is.
     Out(StaTxTag),
 }
@@ -64,8 +63,8 @@ pub(super) enum Courier<T: StaTypes> {
     /// The station runs, or finished with a command on its way.
     Holds {
         frame: Frame<T>,
-        ask: Permit<T::Ticket, Asking>,
-        agreement: Permit<T::Ticket, ()>,
+        ask: Permit<TicketOf<Asks, T::Ticket>, Asking>,
+        agreement: Permit<TicketOf<Windows, T::Ticket>, ()>,
     },
     /// A finished station gave its permits back.
     Empty,
@@ -74,12 +73,16 @@ pub(super) enum Courier<T: StaTypes> {
 impl<T: StaTypes> Courier<T> {
     pub(super) fn new(permits: StationPermits<T>) -> Self {
         let StationPermits {
-            frame: (ticket, block),
-            ask,
-            agreement,
+            tickets:
+                StationTickets {
+                    frame,
+                    ask,
+                    agreement,
+                },
+            block,
         } = permits;
         Self::Holds {
-            frame: Frame::Home(ticket, block),
+            frame: Frame::Home(frame, block),
             ask: Permit::Home(ask),
             agreement: Permit::Home(agreement),
         }
@@ -123,7 +126,7 @@ impl<T: StaTypes> Courier<T> {
         };
         match core::mem::replace(frame, Frame::Out(tag)) {
             Frame::Home(ticket, block) => match GivenFrame::encode(block, order, write) {
-                Ok(given) => Ok(Some((ticket, StationCommand::Frame(given)))),
+                Ok(given) => Ok(Some(StationCommand::Frame(ticket, given))),
                 Err(block) => {
                     *frame = Frame::Home(ticket, block);
                     Err(NotEncoded)
@@ -137,7 +140,11 @@ impl<T: StaTypes> Courier<T> {
     }
 
     /// The frame that was on its way ended, and its block came home: which it was.
-    pub(super) fn frame_ended(&mut self, ticket: T::Ticket, block: T::Block) -> Option<StaTxTag> {
+    pub(super) fn frame_ended(
+        &mut self,
+        ticket: TicketOf<Frames, T::Ticket>,
+        block: T::Block,
+    ) -> Option<StaTxTag> {
         let Self::Holds { frame, .. } = self else {
             return None;
         };
@@ -152,11 +159,11 @@ impl<T: StaTypes> Courier<T> {
         let Self::Holds { ask, .. } = self else {
             return None;
         };
-        Some((ask.take(whose)?, StationCommand::Ask(asked)))
+        Some(StationCommand::Ask(ask.take(whose)?, asked))
     }
 
     /// The ask that was on its way ended: whose it was.
-    pub(super) fn asked(&mut self, ticket: T::Ticket) -> Option<Asking> {
+    pub(super) fn asked(&mut self, ticket: TicketOf<Asks, T::Ticket>) -> Option<Asking> {
         match self {
             Self::Holds { ask, .. } => ask.back(ticket),
             Self::Empty => None,
@@ -164,14 +171,14 @@ impl<T: StaTypes> Courier<T> {
     }
 
     /// The ticket of a word about an agreement, when it is here.
-    pub(super) fn agreement(&mut self) -> Option<T::Ticket> {
+    pub(super) fn agreement(&mut self) -> Option<TicketOf<Windows, T::Ticket>> {
         match self {
             Self::Holds { agreement, .. } => agreement.take(()),
             Self::Empty => None,
         }
     }
 
-    pub(super) fn agreed(&mut self, ticket: T::Ticket) {
+    pub(super) fn agreed(&mut self, ticket: TicketOf<Windows, T::Ticket>) {
         if let Self::Holds { agreement, .. } = self {
             let _: Option<()> = agreement.back(ticket);
         }
@@ -181,13 +188,16 @@ impl<T: StaTypes> Courier<T> {
     pub(super) fn give(&mut self) -> Option<StationPermits<T>> {
         match core::mem::replace(self, Self::Empty) {
             Self::Holds {
-                frame: Frame::Home(ticket, block),
+                frame: Frame::Home(frame, block),
                 ask: Permit::Home(ask),
                 agreement: Permit::Home(agreement),
             } => Some(StationPermits {
-                frame: (ticket, block),
-                ask,
-                agreement,
+                tickets: StationTickets {
+                    frame,
+                    ask,
+                    agreement,
+                },
+                block,
             }),
             holds => {
                 *self = holds;
@@ -197,11 +207,8 @@ impl<T: StaTypes> Courier<T> {
     }
 }
 
-/// A command with its ticket.
-pub(super) type Command<T> = (
-    <T as StaTypes>::Ticket,
-    StationCommand<<T as StaTypes>::Block>,
-);
+/// A command of the station's.
+pub(super) type Command<T> = StationCommand<<T as StaTypes>::Ticket, <T as StaTypes>::Block>;
 
 /// The station could not encode a frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

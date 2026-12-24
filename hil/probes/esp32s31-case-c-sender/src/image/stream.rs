@@ -38,6 +38,7 @@ use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_core_upper_mac::management::unicast;
 use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
+use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, PeerQos};
 use oer_protocols_ieee80211_wire::he::{BssColor, HeTxopDurationRtsThreshold};
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
@@ -396,7 +397,10 @@ fn linked(to: &Addresses, request: &service::Stream) -> Result<Linked, service::
                 return Err(service::Refusal::NoSuchWindow);
             }
             (
-                Some(TxWindow::new(start, u16::from(window))),
+                Some(TxWindow::new(
+                    start,
+                    BlockAckWindow::new(u16::from(window)).ok_or(service::Refusal::NoSuchWindow)?,
+                )),
                 match spacing {
                     service::Spacing::NoRestriction => MinimumMpduStartSpacing::NoRestriction,
                     service::Spacing::Us16 => MinimumMpduStartSpacing::Us16,

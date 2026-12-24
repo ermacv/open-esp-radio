@@ -375,7 +375,7 @@ fn query_timeout_and_local_leave_keep_the_pairwise_key_until_protected_tx_return
                 }
                 assert_eq!(world.link.as_ref().unwrap().carrying, Carrying::Held);
                 // It goes under the link's key, which stays for it.
-                let Some(StaAction::Command(_, StationCommand::Frame(transmit))) = polled else {
+                let Some(StaAction::Command(StationCommand::Frame(_, transmit))) = polled else {
                     panic!("protected Deauthentication");
                 };
                 assert_eq!(transmit.order().sealed, FrameProtection::Protected);

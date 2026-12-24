@@ -208,7 +208,7 @@ fn frames_that_miss_leave_a_higher_category_a_whole_loan() {
             let NamePlace::Named(named) = linked.naming() else {
                 panic!("nothing of the TID is laid: its number is told at once");
             };
-            let _ = named.tx_agreement(8, &mut around.turn());
+            let _ = named.tx_agreement(granted(8), &mut around.turn());
         }
         for index in 0..VOICE {
             let first = 1 + 32 * u32::from(index);

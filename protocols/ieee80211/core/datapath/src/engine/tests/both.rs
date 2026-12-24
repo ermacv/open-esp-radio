@@ -472,7 +472,7 @@ fn a_sleeping_clients_frames_give_their_buffers_to_the_station() {
             let NamePlace::Named(named) = client.naming() else {
                 panic!("nothing of the TID is laid");
             };
-            let _ = named.tx_agreement(64, &mut around.turn());
+            let _ = named.tx_agreement(granted(64), &mut around.turn());
         });
         // A chain of another client holds the queue, so that its frames are laid and stay.
         offer(engine, &mut around, CLIENT_B, 90..91);
@@ -631,7 +631,7 @@ fn the_stop_of_one_interface_answers_for_the_other() {
             let NamePlace::Named(named) = client.naming() else {
                 panic!("nothing of the TID is laid");
             };
-            let _ = named.tx_agreement(64, &mut around.turn());
+            let _ = named.tx_agreement(granted(64), &mut around.turn());
         });
         for id in 100..110 {
             around.net.offer(id, UP0, CLIENT_A);

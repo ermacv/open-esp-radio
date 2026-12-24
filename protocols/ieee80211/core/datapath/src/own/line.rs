@@ -152,6 +152,13 @@ impl Line {
         }
     }
 
+    /// Where the frame waits; none that is over or on the air.
+    pub(crate) fn waits(&self) -> Option<Lane> {
+        self.lies()
+            .filter(|lying| lying.is == Is::Waiting)
+            .map(|lying| lying.lane)
+    }
+
     /// The frame that `id` names, while it lies there.
     pub(crate) fn of(&self, id: OwnId) -> Option<&Lying> {
         self.lies().filter(|lying| lying.id == id)
@@ -213,10 +220,18 @@ impl Line {
     pub(crate) fn leaves(&self, beside: &Self) -> Option<WmmAccessCategory> {
         let over = self.lies().filter(|lying| lying.is == Is::Over)?;
         let Lane::Own(category) = over.lane else {
-            // Among the data of a TID the publication finds it at the head.
             return None;
         };
         (!over.behind(beside)).then_some(category)
+    }
+
+    /// The TID among whose data the frame of the line lies, which is over.
+    pub(crate) fn over_behind(&self) -> Option<WmmUserPriority> {
+        let over = self.lies().filter(|lying| lying.is == Is::Over)?;
+        match over.lane {
+            Lane::Tid(tid) => Some(tid),
+            Lane::Own(_) => None,
+        }
     }
 
     /// The frame that waits is over when the one of `beside`, the other line, is and lies behind

@@ -269,8 +269,10 @@ impl<'id> World<'id> {
 
     fn agree(&mut self, tid: WmmUserPriority, size: u16) {
         let head = self.next(tid);
-        self.plane
-            .agreement(QueueOf::of_tid(tid), Some(TxWindow::new(head, size)));
+        self.plane.agreement(
+            QueueOf::of_tid(tid),
+            Some(TxWindow::new(head, BlockAckWindow::new(size).unwrap())),
+        );
     }
 
     /// The number `tid`'s next MPDU takes.
@@ -2073,7 +2075,7 @@ fn without_a_threshold_or_at_an_ht_rate_nothing_is_protected() {
 #[test]
 fn a_window_admits_its_size_and_reads_a_half_space_ahead_as_behind() {
     let number = |value| SequenceNumber::new(value).unwrap();
-    let window = TxWindow::new(number(4090), 8);
+    let window = TxWindow::new(number(4090), BlockAckWindow::constant::<8>());
     assert!(!window.ahead(number(4090)));
     assert!(!window.ahead(number(1)), "the window wraps: 4090 + 7");
     assert!(window.ahead(number(2)), "the first beyond the window");

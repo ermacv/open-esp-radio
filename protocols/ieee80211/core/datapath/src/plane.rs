@@ -84,6 +84,7 @@ use oer_protocols_ieee80211_core_upper_mac::{
     rate_selection::{FrameRates, LinkGeneration, RateSelection},
 };
 use oer_protocols_ieee80211_wire::ampdu::{AmpduLength, PsduOctets, SubframeDistance};
+use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::frame::set_more_data;
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
@@ -114,14 +115,14 @@ pub struct HtLimits {
 }
 
 /// A TID's operational transmit Block Ack window: the oldest sequence
-/// number it has not settled, its size, 1 to 64, and whether its
+/// number it has not settled, its size, and whether its
 /// recipient is owed a BlockAckReq to its head.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TxWindow {
     /// The window's head.
     pub head: SequenceNumber,
     /// The window's size.
-    pub size: u16,
+    pub size: BlockAckWindow,
     /// Whether the recipient's window lags this one.
     request: BlockAckReq,
 }
@@ -146,7 +147,7 @@ enum BlockAckReq {
 impl TxWindow {
     /// The window an agreement opens at `head`, `size` frames wide: its
     /// recipient starts at the same head and is owed nothing.
-    pub const fn new(head: SequenceNumber, size: u16) -> Self {
+    pub const fn new(head: SequenceNumber, size: BlockAckWindow) -> Self {
         Self {
             head,
             size,
@@ -167,7 +168,7 @@ impl TxWindow {
     /// b) and c)); the originator takes the same border.
     fn ahead(self, sequence: SequenceNumber) -> bool {
         let distance = self.head.forward_distance(sequence);
-        distance >= self.size && distance < SequenceNumber::HALF_SPACE
+        distance >= self.size.get() && distance < SequenceNumber::HALF_SPACE
     }
 }
 
@@ -980,6 +981,9 @@ pub enum Form {
     /// One MPDU, to a client that sleeps and polled, or to the group: whether more of theirs
     /// waits.
     Alone(BufferedTraffic),
+    /// The frame of the controller's, once it is the first that waits, and no data: of a link that
+    /// is held.
+    Given,
 }
 
 /// What a chain's start asks for: the time, its rates and its backoff.
@@ -1841,14 +1845,20 @@ where
     ) -> Option<Ppdu<SinglePlan<'id, K>, AggregatePlan<'id, K>>> {
         let (bss, queue) = (self.bss, self.queue);
         let (link, tid) = (&self.linked.link, queue.tid());
+        if self.form == Form::Given && matches!(head.what, What::Msdu(_)) {
+            return None;
+        }
         // A frame goes under the key whose packet number it has, or not at all: that the key
         // was replaced under it is no reason to go under another's place (IEEE Std 802.11-2020,
         // 12.5.3.3).
-        let sealed = match link.header.protection() {
-            LinkProtection::Open => head.number == PacketNumberOf::Nobody,
-            LinkProtection::Ccmp => self
-                .key
-                .is_some_and(|key| head.number == PacketNumberOf::Key(key)),
+        // A frame of the controller's says itself whether it is protected: the first handshake is
+        // not, on a link that is (12.7.6).
+        let given = matches!(head.what, What::Own(..));
+        let sealed = match (head.number, link.header.protection()) {
+            (PacketNumberOf::Nobody, LinkProtection::Open) => true,
+            (PacketNumberOf::Nobody, LinkProtection::Ccmp) => given,
+            (PacketNumberOf::Key(_), LinkProtection::Open) => false,
+            (PacketNumberOf::Key(key), LinkProtection::Ccmp) => self.key == Some(key),
         };
         if !sealed {
             self.head = Head::OfAnotherKey(head.sequence);
@@ -1883,7 +1893,7 @@ where
         policy.install_bss(bss.protection);
         let next = match self.form {
             Form::Fits => next,
-            Form::Alone(_) => None,
+            Form::Alone(_) | Form::Given => None,
         };
         // An aggregate under the TID's agreement on an HT link, when the
         // record after the head may stand in it, the rate selection gives

@@ -30,10 +30,12 @@ none; the installation machine, whose wakes are no signals, has its turn in ever
 waits. The installation machine's inputs are not in it:
 its caller joins them.
 
-`station` is the radio's end of a station's lane, a `Circulation` of a ticket a kind of command:
-`take_commands` gives the engine each command before a pass's turn over the data, and `give_ends`
-gives each one's end up with its ticket behind it. The other end is the station machine's, whose
-actions are the commands and whose inputs are the ends. What wakes either side is the composition's.
+`station` is a station's lane, a `Circulation` of a ticket a kind of command, and its two ends. The
+radio's (`RadioEnd`): `take_commands` gives the engine what lies in it, and `give_ends`
+gives each one's end up with its ticket behind it. The station's (`ControllerEnd`), whose
+composition names every ticket of the lane by its kind (`StationTickets`). A command goes through
+the lane parted from its ticket, and only here are the two joined
+again. What wakes either side is the composition's.
 
 Its tests run over the reference model. `tests/drive.rs`: a release's memory step waits for the
 network's units. `tests/engine.rs`, over the data engine: one source ready calls one section; a

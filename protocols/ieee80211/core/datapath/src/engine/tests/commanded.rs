@@ -1,7 +1,7 @@
 //! What a station's controller gives its engine: each command's one end, whatever ends it, and what
 //! a frame of the controller's does among those of the data and of the engine.
 
-use super::receive::{addba, meta, on_open, on_protected, protecting};
+use super::receive::{addba, meta, on_open, on_protected, protecting, protecting_over_qos};
 use super::*;
 use core::num::NonZeroU8;
 use oer_protocols_ieee80211_contracts_lower_mac::{FrameRoom, ManagementTxPlan};
@@ -64,7 +64,15 @@ pub(super) fn give<'id>(
     }) else {
         panic!("the frame fits its block");
     };
-    engine.command((), StationCommand::Frame(frame), &mut around.turn())
+    engine.command(
+        StationCommand::Frame(tickets().frame, frame),
+        &mut around.turn(),
+    )
+}
+
+/// The tickets of a lane that is the test's.
+pub(super) fn tickets() -> StationTickets<()> {
+    StationTickets::of([(); STATION_COMMANDS])
 }
 
 /// What the commands came to, in their order, and the block that came home.
@@ -73,14 +81,14 @@ fn ends<'id>(
     around: &mut Beside<'id>,
 ) -> (Vec<End>, Option<ModelBlock>) {
     let (mut ends, mut home) = (Vec::new(), None);
-    while let Some(((), end)) = engine.ended(&mut around.port) {
+    while let Some(end) = engine.ended::<()>(&mut around.port) {
         ends.push(match end {
-            StationEnd::Frame(end, block) => {
+            StationEnd::Frame(_, end, block) => {
                 home = Some(block);
                 End::Frame(end)
             }
-            StationEnd::Asked(end) => End::Asked(end),
-            StationEnd::Agreed => End::Agreed,
+            StationEnd::Asked(_, end) => End::Asked(end),
+            StationEnd::Agreed(_) => End::Agreed,
         });
     }
     (ends, home)
@@ -271,10 +279,10 @@ fn a_frame_that_cannot_go_ends_as_it_is_taken() {
             order(FrameClass::Management, OPEN),
             1,
         );
-        let ask = StationCommand::Ask(ask(UP0));
-        let _ = engine.command((), ask, &mut around.turn());
-        let nothing = StationCommand::Agreement(UP0, Agreed::Nothing);
-        let _ = engine.command((), nothing, &mut around.turn());
+        let ask = StationCommand::Ask(tickets().ask, ask(UP0));
+        let _ = engine.command(ask, &mut around.turn());
+        let nothing = StationCommand::Agreement(tickets().agreement, UP0, Agreed::Nothing);
+        let _ = engine.command(nothing, &mut around.turn());
         assert_eq!(
             ends(engine, &mut around).0,
             [
@@ -360,7 +368,10 @@ fn protected_management_goes_in_one_row_whoever_wrote_it() {
             order(FrameClass::Management, SEALED),
             1,
         );
-        let _ = engine.command((), StationCommand::Ask(ask(UP0)), &mut around.turn());
+        let _ = engine.command(
+            StationCommand::Ask(tickets().ask, ask(UP0)),
+            &mut around.turn(),
+        );
         answers(engine, &mut around, VOICE, Air::Ack);
         answers(engine, &mut around, VOICE, Air::Ack);
         let row: Vec<_> = sent(&around)
@@ -398,7 +409,10 @@ fn a_frame_passes_what_rests_with_a_held_link() {
         on_open(|engine, mut around| {
             shut(engine, &mut around);
             if asks {
-                let _ = engine.command((), StationCommand::Ask(ask(UP0)), &mut around.turn());
+                let _ = engine.command(
+                    StationCommand::Ask(tickets().ask, ask(UP0)),
+                    &mut around.turn(),
+                );
             } else {
                 around.port.land(&addba(0), meta());
                 let _ = engine.received(&mut around.turn());
@@ -442,7 +456,10 @@ fn a_request_names_the_number_that_the_next_data_has() {
             around.net.offer(id, UP0, DESTINATION);
         }
         let _ = engine.offered(&mut around.turn());
-        let _ = engine.command((), StationCommand::Ask(ask(UP0)), &mut around.turn());
+        let _ = engine.command(
+            StationCommand::Ask(tickets().ask, ask(UP0)),
+            &mut around.turn(),
+        );
         around.net.offer(3, UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         while !laid(&around).is_empty() {
@@ -462,8 +479,12 @@ fn a_request_names_the_number_that_the_next_data_has() {
             [End::Asked(FrameEnd::Delivered)]
         );
         assert_eq!(around.net.offered(), [3], "nobody has answered it");
-        let granted = StationCommand::Agreement(UP0, Agreed::Window(8));
-        let _ = engine.command((), granted, &mut around.turn());
+        let granted = StationCommand::Agreement(
+            tickets().agreement,
+            UP0,
+            Agreed::Window(BlockAckWindow::constant::<8>()),
+        );
+        let _ = engine.command(granted, &mut around.turn());
         assert_eq!(ends(engine, &mut around).0, [End::Agreed]);
         assert_eq!(
             first_sequence(&around, around.port.published().len() - 1),
@@ -480,7 +501,10 @@ fn a_tid_goes_on_after_a_negotiation_that_came_to_nothing() {
         on_open(|engine, mut around| {
             around.net.offer(1, UP0, DESTINATION);
             let _ = engine.offered(&mut around.turn());
-            let _ = engine.command((), StationCommand::Ask(ask(UP0)), &mut around.turn());
+            let _ = engine.command(
+                StationCommand::Ask(tickets().ask, ask(UP0)),
+                &mut around.turn(),
+            );
             around.net.offer(2, UP0, DESTINATION);
             if asked {
                 answers(engine, &mut around, BEST_EFFORT, Air::Ack);
@@ -491,8 +515,8 @@ fn a_tid_goes_on_after_a_negotiation_that_came_to_nothing() {
                 assert_eq!(came, [End::Asked(FrameEnd::NotAcknowledged)]);
                 assert_eq!(around.net.offered(), [2]);
             }
-            let nothing = StationCommand::Agreement(UP0, Agreed::Nothing);
-            let _ = engine.command((), nothing, &mut around.turn());
+            let nothing = StationCommand::Agreement(tickets().agreement, UP0, Agreed::Nothing);
+            let _ = engine.command(nothing, &mut around.turn());
             let mut came = vec![End::Agreed];
             if !asked {
                 came.push(End::Asked(FrameEnd::NotSent(Unsent::Over)));
@@ -580,7 +604,10 @@ fn eapol_given_up_moves_the_peers_window() {
 #[test]
 fn eapol_between_a_request_and_its_answer_is_passed() {
     on_protected(|engine, mut around| {
-        let _ = engine.command((), StationCommand::Ask(ask(UP6)), &mut around.turn());
+        let _ = engine.command(
+            StationCommand::Ask(tickets().ask, ask(UP6)),
+            &mut around.turn(),
+        );
         answers(engine, &mut around, VOICE, Air::Ack);
         assert_eq!(
             named_own(&take_own(&mut around)),
@@ -590,8 +617,12 @@ fn eapol_between_a_request_and_its_answer_is_passed() {
         let eapol = FrameClass::Eapol(UP6, PeerQos::Qos);
         let _ = give(engine, &mut around, block, order(eapol, SEALED), 0xee);
         answers(engine, &mut around, VOICE, Air::Ack);
-        let granted = StationCommand::Agreement(UP6, Agreed::Window(8));
-        let _ = engine.command((), granted, &mut around.turn());
+        let granted = StationCommand::Agreement(
+            tickets().agreement,
+            UP6,
+            Agreed::Window(BlockAckWindow::constant::<8>()),
+        );
+        let _ = engine.command(granted, &mut around.turn());
         assert_eq!(
             named_own(&take_own(&mut around)),
             [(ACCESS_POINT_ADDRESS, Own::Request(6, 1))]
@@ -627,4 +658,151 @@ fn a_block_is_kept_for_the_controller() {
         assert_eq!(came, [End::Frame(FrameEnd::Delivered)]);
         assert!(block.unwrap().octets().len() >= 24);
     });
+}
+
+/// The first handshake goes open over a link that is protected and held: its EAPOL goes behind its
+/// TID, and no data with it, until the link is let go. One behind data that a hold caught waits
+/// with it.
+#[test]
+fn eapol_goes_on_a_held_link_and_no_data_with_it() {
+    let eapol = order(FrameClass::Eapol(UP6, PeerQos::Qos), OPEN);
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<Station<'_>>::uninit();
+        let (engine, mut around) = protecting_over_qos(run, &mut slot);
+        linked(&mut *engine, |peer| {
+            let _ = peer.hold(&mut around.turn());
+        });
+        around.net.offer(1, UP6, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        let block = around.port.lend_block().unwrap();
+        let _ = give(engine, &mut around, block, eapol, 1);
+        assert_eq!(sent(&around).len(), 1);
+        assert_eq!(sent(&around)[0][1] & 0x40, 0, "open");
+        answers(engine, &mut around, VOICE, Air::Ack);
+        assert_eq!(
+            ends(engine, &mut around).0,
+            [End::Frame(FrameEnd::Delivered)]
+        );
+        assert_eq!(sent(&around).len(), 1);
+        linked(&mut *engine, |peer| {
+            let _ = peer.release(&mut around.turn());
+        });
+        assert_eq!(sent(&around).len(), 2);
+    });
+    on_open(|engine, mut around| {
+        shut(engine, &mut around);
+        around.net.offer(1, UP6, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        linked(&mut *engine, |peer| {
+            let _ = peer.hold(&mut around.turn());
+        });
+        let block = around.port.lend_block().unwrap();
+        let _ = give(engine, &mut around, block, eapol, 1);
+        let _ = open_gate!(station_flowing(&mut *engine), around);
+        assert!(sent(&around).is_empty(), "the data is before it");
+        linked(&mut *engine, |peer| {
+            let _ = peer.release(&mut around.turn());
+        });
+        answers(engine, &mut around, VOICE, Air::Ack);
+        answers(engine, &mut around, VOICE, Air::Ack);
+        assert_eq!(sent(&around).len(), 2);
+    });
+}
+
+/// EAPOL among the data of its TID ends by its time on a held link and behind a shut gate, alone
+/// there and behind data that waits, and the engine names that time. The data goes after it as
+/// ever, and nothing of the frame does.
+#[test]
+fn eapol_that_waits_ends_by_its_time_wherever_it_lies() {
+    for (held, data) in [(true, false), (false, false), (true, true), (false, true)] {
+        on_open(|engine, mut around| {
+            shut(engine, &mut around);
+            if data {
+                around.net.offer(1, UP6, DESTINATION);
+                let _ = engine.offered(&mut around.turn());
+            }
+            let mut eapol = order(FrameClass::Eapol(UP6, PeerQos::Qos), OPEN);
+            // Before the data's own time is over.
+            eapol.until = Instant::from_micros(100_000);
+            let block = around.port.lend_block().unwrap();
+            let _ = give(engine, &mut around, block, eapol, 1);
+            if held {
+                linked(&mut *engine, |peer| {
+                    let _ = peer.hold(&mut around.turn());
+                });
+                if data {
+                    let _ = open_gate!(station_flowing(&mut *engine), around);
+                }
+            }
+            assert_eq!(engine.deadline(), Some(eapol.until));
+            assert!(ends(engine, &mut around).0.is_empty());
+            around.micros = eapol.until.as_micros();
+            let _ = engine.due(&mut around.turn());
+            let (came, block) = ends(engine, &mut around);
+            assert_eq!(came, [End::Frame(FrameEnd::NotSent(Unsent::Over))]);
+            assert!(block.is_some());
+            assert_eq!(engine.deadline(), None);
+            if held {
+                linked(&mut *engine, |peer| {
+                    let _ = peer.release(&mut around.turn());
+                });
+            }
+            if !(held && data) {
+                let _ = open_gate!(station_flowing(&mut *engine), around);
+            }
+            answers(engine, &mut around, VOICE, Air::Ack);
+            let _ = engine.round(&mut around.turn());
+            assert_eq!(sent(&around).len(), usize::from(data));
+            assert!(laid(&around).is_empty());
+        });
+    }
+}
+
+/// All that goes to a peer without QoS under its key is one row of packet numbers to it, so EAPOL
+/// goes behind the data that was numbered before it, whatever its priority.
+#[test]
+fn eapol_goes_behind_the_data_of_a_peer_without_qos() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<Station<'_>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        link_without_qos(engine, &mut around);
+        let _ = install_key(&mut *engine, &mut around, 1);
+        for id in 1..=3 {
+            around.net.offer(id, UP0, DESTINATION);
+        }
+        let _ = engine.offered(&mut around.turn());
+        let eapol = order(FrameClass::Eapol(UP6, PeerQos::NonQos), SEALED);
+        let block = around.port.lend_block().unwrap();
+        let _ = give(engine, &mut around, block, eapol, 1);
+        for _ in 0..4 {
+            answers(engine, &mut around, BEST_EFFORT, Air::Ack);
+        }
+        let numbers: Vec<_> = sent(&around)
+            .iter()
+            .map(|mpdu| (numbered(mpdu).0, mpdu[24]))
+            .collect();
+        assert!(numbers.is_sorted(), "{numbers:?}");
+        assert_eq!(numbers.len(), 4);
+    });
+}
+
+/// The station's link is one under CCMP to an access point without QoS.
+pub(super) fn link_without_qos<'id>(engine: &mut Station<'id>, around: &mut Beside<'id>) {
+    let mut data = station_flowing(&mut *engine);
+    let PeerPlace::Linked(peer) = data.access_point() else {
+        panic!("the access point is linked");
+    };
+    let _ = peer.unlink(&mut around.turn());
+    let PeerPlace::Free(free) = data.access_point() else {
+        panic!("its link ended");
+    };
+    let mut link = station_link(2, HOUR);
+    let to = |address| IndividualAddress::new(Eui48::new(address)).unwrap();
+    link.link.data.header = DataHeaderTemplate::to_access_point(
+        OwnAddress::new(to(STATION)),
+        Bssid::new(to(ACCESS_POINT_ADDRESS)).unwrap(),
+        PeerQos::NonQos,
+        LinkProtection::Ccmp,
+    );
+    let _ = free.link(link, Carrying::Carrying, &mut around.turn());
 }

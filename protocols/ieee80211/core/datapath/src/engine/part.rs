@@ -249,6 +249,11 @@ pub trait Parts<
     /// What of `peer`'s data goes now.
     fn goes(&self, peer: Peer<PEERS>) -> Goes;
 
+    /// The queue behind whose data the station's controller has a frame that waits.
+    fn gives(&self) -> Option<QueueId<PEERS>> {
+        None
+    }
+
     /// `peer`'s poll was answered, or nothing is left to answer it with.
     fn poll_ended(&mut self, peer: Peer<PEERS>);
 
@@ -636,14 +641,15 @@ macro_rules! of_one_part {
                         // What answered the poll is given up; of one not answered yet the next
                         // frame does.
                         (Form::Alone(_), Attempt::Dropped) => part.answered(own, queue.tid()),
-                        (Form::Alone(_), Attempt::Busy | Attempt::Waits) | (Form::Fits, _) => {}
+                        (Form::Alone(_), Attempt::Busy | Attempt::Waits)
+                        | (Form::Fits | Form::Given, _) => {}
                     }
                     did
                 },
                 |ap, group| {
                     let more = match form {
                         Form::Alone(more) => more,
-                        Form::Fits => BufferedTraffic::Clear,
+                        Form::Fits | Form::Given => BufferedTraffic::Clear,
                     };
                     let air = ap.plane.air(GROUP_CATEGORY);
                     group.attempt(port, gate, air, (queue, more), starting, events)
@@ -858,6 +864,10 @@ where
     }
 
     of_one_part!(alone, 1);
+
+    fn gives(&self) -> Option<QueueId<1>> {
+        self.0.gives()
+    }
 
     fn write_own(&mut self, port: &mut P, now: Instant) {
         self.0.write_own(port, now);
@@ -1127,6 +1137,10 @@ where
     }
 
     of_one_part!(whose, PEERS);
+
+    fn gives(&self) -> Option<QueueId<PEERS>> {
+        self.0.gives()
+    }
 
     fn write_own(&mut self, port: &mut P, now: Instant) {
         self.0.write_own(port, now);
@@ -1798,10 +1812,36 @@ impl<
                 None => break,
             }
         }
+        self.ends_behind(port);
         if let Asked::Rests(peer, _) = self.asked
             && self.plane.linked(peer).is_none()
         {
             self.asked = Asked::Ended(Fate::Unsent);
+        }
+    }
+
+    /// The controller's frame among the data of a TID ends as it is over, whatever that data waits
+    /// for: a link that is held, a shut gate or the air. Alone there it leaves the port. Behind
+    /// data it is given up, since a list is withdrawn from its head: its record has no line any
+    /// more, and leaves unsent as it comes to the head.
+    fn ends_behind<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        port: &mut P,
+    ) where
+        P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    {
+        let Some(tid) = self.given.over_behind() else {
+            return;
+        };
+        let queue = PeerOf::of_index(Index::residue(0)).queue(tid);
+        let list = queue.id::<PEERS>().list();
+        if port.queue(list).laid.get() == 1
+            && let Some(record) = port.withdraw(list)
+        {
+            self.plane.gave_up(queue, record.sequence);
+            self.own_came(own::left(&record));
+        } else {
+            self.given.rest();
         }
     }
 
@@ -1841,6 +1881,16 @@ impl<
                 .queue(tid)
                 .id()
                 .list(),
+        }
+    }
+
+    /// The queue behind whose data the controller's frame waits, but while a key is being written.
+    fn gives<const PEERS: usize>(&self) -> Option<QueueId<PEERS>> {
+        let peer = PeerOf::<I, COUNT>::of_index(Index::residue(0));
+        let writes = peer.index().entry(&self.keys).is() == KeyIs::Writing;
+        match self.given.waits()? {
+            Lane::Tid(tid) if !writes => Some(peer.queue(tid).id()),
+            Lane::Tid(_) | Lane::Own(_) => None,
         }
     }
 

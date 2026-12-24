@@ -1,6 +1,7 @@
 use super::*;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_model::VirtualClock;
+use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::block_ack::frame::{
     BlockAckAction, encode_addba_request, parse_block_ack_action,
 };
@@ -88,11 +89,10 @@ fn the_engine_is_asked_for_a_negotiation_and_hears_its_agreement() {
             &mut world,
             crate::machine::tx_block_ack::tests::operational(),
         );
-        assert!(
-            world
-                .link_actions
-                .contains(&LinkSeen::Agreement(0, Agreed::Window(32)))
-        );
+        assert!(world.link_actions.contains(&LinkSeen::Agreement(
+            0,
+            Agreed::Window(BlockAckWindow::constant::<32>())
+        )));
     });
 }
 

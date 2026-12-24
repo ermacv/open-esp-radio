@@ -34,6 +34,7 @@ use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::{AggregatePlan, Frame, SinglePlan};
 use oer_protocols_ieee80211_testing_model::{MODEL_PLACES, ModelCaps, ModelPort, StationModel};
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
+use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::data::{
     DataHeaderTemplate, IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN, PeerQos,
 };
@@ -719,7 +720,13 @@ fn over_the_book(body: impl for<'b, 'g, 'id> FnOnce(Bench<'b, 'g, 'id>)) {
             let (bss, link) = link();
             let mut plane = DataPlane::new(bss);
             plane.link(OF_PEER.peer(), link, ());
-            plane.agreement(OF_PEER, Some(TxWindow::new(SequenceNumber::ZERO, 8)));
+            plane.agreement(
+                OF_PEER,
+                Some(TxWindow::new(
+                    SequenceNumber::ZERO,
+                    BlockAckWindow::constant::<8>(),
+                )),
+            );
             body(Bench {
                 plane,
                 tx,

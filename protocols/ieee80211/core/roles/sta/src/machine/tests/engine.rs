@@ -460,8 +460,8 @@ impl DataEngine for Meeting<'_, '_> {
         });
     }
 
-    fn command(&mut self, now: Instant, _ticket: Kind, command: StationCommand<Block>) {
-        let StationCommand::Frame(mut given) = command else {
+    fn command(&mut self, now: Instant, command: StationCommand<(), Block>) {
+        let StationCommand::Frame(ticket, mut given) = command else {
             panic!("the test's network has no agreements");
         };
         // The world's block is of no port: the frame goes in one of this port's.
@@ -475,17 +475,17 @@ impl DataEngine for Meeting<'_, '_> {
         }) else {
             panic!("it is as long");
         };
-        let command = StationCommand::Frame(frame);
-        let _ = self.engine.command((), command, &mut turn!(self, now));
+        let command = StationCommand::Frame(ticket, frame);
+        let _ = self.engine.command(command, &mut turn!(self, now));
         self.end_chains(now);
-        while let Some(((), end)) = self.engine.ended(&mut self.port) {
-            let StationEnd::Frame(end, block) = end else {
+        while let Some(end) = self.engine.ended(&mut self.port) {
+            let StationEnd::Frame(ticket, end, block) = end else {
                 panic!("a frame's");
             };
             self.port.block_unused(block);
             let home = self.blocks.pop_front().expect("one frame at a time");
-            let end = StationEnd::Frame(end, home);
-            self.told.0.push_back(EngineTold::Ended(Kind::Frame, end));
+            let end = StationEnd::Frame(ticket, end, home);
+            self.told.0.push_back(EngineTold::Ended(end));
         }
     }
 
@@ -744,6 +744,33 @@ fn a_protected_link_carries_the_handshake_then_data_under_its_key_alone() {
             world.hears(at(133), &retry_message3(&ptk, 2, 0x99), engine);
             assert_eq!(engine.went()[went..], [(6, true, 1)]);
             assert!(engine.losses.0.is_empty());
+        });
+    });
+}
+
+/// On a BSS with QoS Messages 2 and 4 go over the held link, in the open and as Data without QoS, and
+/// the data the network offered behind the release that Message 4 brings.
+#[test]
+fn a_handshake_goes_over_a_held_link_with_qos() {
+    meeting(|engine| {
+        installed(|mint| {
+            let mut world = World::with_security(mint, 3, personal());
+            engine.at_handover = std::vec![1];
+            let wmm = wmm_element(1, 3, 10);
+            let beacon = with_element(&wpa2_beacon(), &wmm);
+            let response = with_element(&association_response(0), &wmm);
+            world.join_over(0, engine, &beacon, &response);
+            let before = engine.port.published().len();
+            world.hears(at(32), &message1(), engine);
+            let ptk = handshake_keys();
+            world.hears(at(33), &retry_message3(&ptk, 2, 0x99), engine);
+            assert!(world.station.is_connected());
+            let went: Vec<_> = engine.port.published()[before..]
+                .iter()
+                .flat_map(|publication| &publication.frames)
+                .map(|frame| (frame[0], frame[1] & 0x40 != 0))
+                .collect();
+            assert_eq!(went, [(0x08, false), (0x08, false), (0x88, true)]);
         });
     });
 }

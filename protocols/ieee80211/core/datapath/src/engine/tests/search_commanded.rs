@@ -1,21 +1,24 @@
 //! Every order of a station's commands beside its data, its replies and the ends of its link and
-//! its data. The link has QoS, a key, and protected management frames.
+//! its data. The link has a key and protected management frames, and QoS or none.
 //!
 //! - `C1`: a command that was taken ends once, and its end comes: at the latest as the data stops
 //!   and the air is quiet;
-//! - `C2`: with the gate open every frame ends by its time and its peer's silence alone;
+//! - `C2`: every frame ends by its time and its peer's silence alone, whatever the gate and the
+//!   link do; with both of them open what was asked for does too;
 //! - `C3`: every buffer comes home;
 //! - `C4`: no Sequence Number is given twice in its space, and the frames of a space go in its
-//!   order; the packet numbers of the management frames rise;
+//!   order; the packet numbers rise in each row that their receiver has one counter for: the
+//!   management frames', a TID's, and all the data's of a peer without QoS;
 //! - `C5`: a TID that an agreement was asked for is sent no data of the network's until its word
 //!   comes;
 //! - `C6`: the engine names no moment that has passed;
 //! - `C7`: on a held link no frame of the engine's own goes, and the controller's do.
 
-use super::commanded::{ask, give, order};
+use super::commanded::{ask, give, link_without_qos, order, tickets};
 use super::receive::{protected_action, protecting_over_qos};
 use super::search_both::{Visit, search};
 use super::*;
+use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use std::vec;
 
@@ -63,6 +66,7 @@ struct Shape {
     is_asked: bool,
     shuts: bool,
     holds: bool,
+    qos: PeerQos,
 }
 
 struct World<'w, 'id> {
@@ -82,13 +86,15 @@ struct World<'w, 'id> {
     laid_before: Vec<u32>,
     /// The commands that were taken and have not ended.
     open: usize,
+    /// The frames among them.
+    frames: usize,
     free: usize,
     /// The time, which passes to a frame's last moment alone.
     clock: u64,
     read: usize,
-    /// The last Sequence Number and packet number of each row: the interface's, TID 6's, the
-    /// management frames' packet numbers.
-    rows: [Option<u16>; 3],
+    /// The last Sequence Number of the interface's space and of the data's, and the last packet
+    /// number of the management frames and of the data.
+    rows: [Option<u16>; 4],
     reached: Vec<Fact>,
     problems: Vec<&'static str>,
 }
@@ -110,15 +116,30 @@ enum Holding {
 
 impl World<'_, '_> {
     fn on_air(&self) -> bool {
-        self.around.port.air(VOICE) != HardwareIs::Free
+        [VOICE, self.category()]
+            .iter()
+            .any(|category| self.around.port.air(*category) != HardwareIs::Free)
     }
 
     fn lies(&self, list: TxList<1>) -> usize {
         self.around.port.queue(list).laid.get()
     }
 
+    /// The list of the data, and of EAPOL among it.
     fn eapols(&self) -> TxList<1> {
-        QueueId::of_tid(UP6).list()
+        QueueId::of_tid(match self.shape.qos {
+            PeerQos::Qos => UP6,
+            PeerQos::NonQos => WmmUserPriority::UP0,
+        })
+        .list()
+    }
+
+    /// The access category of that list.
+    fn category(&self) -> WmmAccessCategory {
+        match self.shape.qos {
+            PeerQos::Qos => VOICE,
+            PeerQos::NonQos => BEST_EFFORT,
+        }
     }
 
     fn moves(&self) -> Vec<Move> {
@@ -130,6 +151,7 @@ impl World<'_, '_> {
             is_asked,
             shuts,
             holds,
+            qos: _,
         } = self.shape;
         let mut moves = Vec::new();
         if management && self.block.is_some() && !self.management {
@@ -141,7 +163,7 @@ impl World<'_, '_> {
         match self.ask {
             Asking::Not if asks => moves.push(Move::Asks),
             Asking::Rests => moves.extend([
-                Move::Agrees(Agreed::Window(8)),
+                Move::Agrees(Agreed::Window(BlockAckWindow::constant::<8>())),
                 Move::Agrees(Agreed::Nothing),
             ]),
             Asking::Not | Asking::Told => {}
@@ -182,18 +204,23 @@ impl World<'_, '_> {
             _ => 100_000,
         });
         self.open += 1;
+        self.frames += 1;
         let _ = give(self.engine, &mut self.around, block, order, tag);
     }
 
-    fn commands(&mut self, command: StationCommand<ModelBlock>) {
+    fn commands(&mut self, command: StationCommand<(), ModelBlock>) {
         self.open += 1;
-        let _ = self.engine.command((), command, &mut self.around.turn());
+        let _ = self.engine.command(command, &mut self.around.turn());
     }
 
     fn air_ends(&mut self, air: Air) {
-        self.around.port.set_air(VOICE, air);
+        for category in [VOICE, self.category()] {
+            self.around.port.set_air(category, air);
+        }
         let _ = self.engine.transmitted(&mut self.around.turn());
-        self.around.port.set_air(VOICE, Air::Hold);
+        for category in [VOICE, self.category()] {
+            self.around.port.set_air(category, Air::Hold);
+        }
     }
 
     fn apply(&mut self, action: Move) {
@@ -210,7 +237,7 @@ impl World<'_, '_> {
             Move::GivesEapol => {
                 self.eapol = true;
                 let behind = self.lies(self.eapols()) != 0;
-                self.gives(FrameClass::Eapol(UP6, PeerQos::Qos), 0xee);
+                self.gives(FrameClass::Eapol(UP6, self.shape.qos), 0xee);
                 if behind && self.linked {
                     self.reached.push(Fact::EapolBehindData);
                 }
@@ -227,11 +254,11 @@ impl World<'_, '_> {
                 }
                 self.ask = Asking::Rests;
                 self.laid_before = laid(&self.around);
-                self.commands(StationCommand::Ask(ask(UP6)));
+                self.commands(StationCommand::Ask(tickets().ask, ask(UP6)));
             }
             Move::Agrees(agreed) => {
                 self.ask = Asking::Told;
-                self.commands(StationCommand::Agreement(UP6, agreed));
+                self.commands(StationCommand::Agreement(tickets().agreement, UP6, agreed));
             }
             Move::Offers => {
                 self.offered += 1;
@@ -298,13 +325,14 @@ impl World<'_, '_> {
 
     fn settles(&mut self) {
         while self.engine.round(&mut self.around.turn()) == Rest::Round {}
-        while let Some(((), end)) = self.engine.ended(&mut self.around.port) {
+        while let Some(end) = self.engine.ended::<()>(&mut self.around.port) {
             match self.open.checked_sub(1) {
                 Some(left) => self.open = left,
                 None => self.problems.push("C1 a command ends twice"),
             }
             match end {
-                StationEnd::Frame(end, block) => {
+                StationEnd::Frame(_, end, block) => {
+                    self.frames -= 1;
                     self.block = Some(block);
                     self.reached.extend(match end {
                         FrameEnd::Delivered => None,
@@ -312,7 +340,7 @@ impl World<'_, '_> {
                         FrameEnd::NotSent(_) => Some(Fact::NotSent),
                     });
                 }
-                StationEnd::Asked(_) | StationEnd::Agreed => {}
+                StationEnd::Asked(..) | StationEnd::Agreed(_) => {}
             }
         }
         self.check();
@@ -329,7 +357,7 @@ impl World<'_, '_> {
             .collect();
         self.read = self.around.port.published().len();
         for chain in chains {
-            if chain.len() > 1 && chain.iter().any(|mpdu| mpdu[26..29] == [0xee; 3]) {
+            if chain.len() > 1 && chain.iter().any(|mpdu| mpdu.ends_with(&[0xee; 3])) {
                 self.problems.push("C4 EAPOL went in an aggregate");
             }
             for mpdu in chain {
@@ -348,9 +376,10 @@ impl World<'_, '_> {
                 }
                 let number = u16::from_le_bytes([mpdu[22], mpdu[23]]) >> 4;
                 let data = mpdu[0] & 0x0c == 0x08;
+                let header = if mpdu[0] == 0x88 { 26 } else { 24 };
                 let mut rises = vec![(usize::from(data), number)];
-                if !data {
-                    rises.push((2, u16::from(mpdu[24])));
+                if mpdu[1] & 0x40 != 0 {
+                    rises.push((2 + usize::from(data), u16::from(mpdu[header])));
                 }
                 if data
                     && self.ask == Asking::Rests
@@ -369,28 +398,36 @@ impl World<'_, '_> {
         }
     }
 
+    /// The peer says nothing, and the time passes, as long as something is left to end so.
+    fn lets_end(&mut self) {
+        // An agreement is no frame's to wait for.
+        for _ in 0..64 {
+            if self.on_air() {
+                self.air_ends(Air::NoAck);
+            } else if self.engine.deadline().is_some() {
+                self.time_passes();
+            } else {
+                break;
+            }
+            self.settles();
+        }
+    }
+
     /// Let everything end, the peer silent and the time passing: what is left is a problem.
     fn drain(&mut self) {
+        self.lets_end();
+        if self.frames != 0 {
+            self.problems
+                .push("C2 a frame outlives its time and its peer's silence");
+        }
         if self.link == Holding::Held && self.linked {
             // What rests with the link ends behind its release.
             self.apply(Move::Releases);
+            self.lets_end();
         }
-        if !self.shut {
-            // An agreement is no frame's to wait for.
-            for _ in 0..64 {
-                if self.on_air() {
-                    self.air_ends(Air::NoAck);
-                } else if self.engine.deadline().is_some() {
-                    self.time_passes();
-                } else {
-                    break;
-                }
-                self.settles();
-            }
-            if self.open != 0 {
-                self.problems
-                    .push("C2 a frame outlives its time and its peer's silence");
-            }
+        if !self.shut && self.open != 0 {
+            self.problems
+                .push("C2 a command outlives its time and its peer's silence");
         }
         let _ = station_flowing(&mut *self.engine).stop(&mut self.around.turn());
         self.settles();
@@ -426,7 +463,15 @@ impl World<'_, '_> {
 fn replay(shape: Shape, path: &[Move]) -> Visit<Move, Fact> {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::uninit();
-        let (engine, mut around) = protecting_over_qos(run, &mut slot);
+        let (engine, mut around) = match shape.qos {
+            PeerQos::Qos => protecting_over_qos(run, &mut slot),
+            PeerQos::NonQos => {
+                let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+                link_without_qos(engine, &mut around);
+                let _ = install_key(&mut *engine, &mut around, 1);
+                (engine, around)
+            }
+        };
         around.micros = NOW;
         let block = around.port.lend_block().unwrap();
         let free = around.port.buffers_free().get();
@@ -445,10 +490,11 @@ fn replay(shape: Shape, path: &[Move]) -> Visit<Move, Fact> {
             link: Holding::NotYet,
             laid_before: Vec::new(),
             open: 0,
+            frames: 0,
             free,
             clock: NOW,
             read: 0,
-            rows: [None; 3],
+            rows: [None; 4],
             reached: Vec::new(),
             problems: Vec::new(),
         };
@@ -480,6 +526,7 @@ fn search_every_order_of_a_stations_frames() {
         is_asked: false,
         shuts: true,
         holds: false,
+        qos: PeerQos::Qos,
     };
     let must = [Fact::EapolBehindData, Fact::NotSent, Fact::NotAcknowledged];
     let replay = |path: &[Move]| replay(shape, path);
@@ -497,6 +544,7 @@ fn search_every_order_of_an_agreement_beside_eapol() {
         is_asked: false,
         shuts: false,
         holds: false,
+        qos: PeerQos::Qos,
     };
     let must = [
         Fact::EapolBehindData,
@@ -519,6 +567,7 @@ fn search_every_order_of_the_two_writers() {
         is_asked: true,
         shuts: true,
         holds: true,
+        qos: PeerQos::Qos,
     };
     let must = [
         Fact::TwoWritersLieInOneList,
@@ -529,4 +578,24 @@ fn search_every_order_of_the_two_writers() {
     ];
     let replay = |path: &[Move]| replay(shape, path);
     search("the two writers", 20_000, &must, replay);
+}
+
+/// EAPOL among data that a hold or a shut gate keeps, to a peer with QoS and to one without.
+#[test]
+fn search_every_order_of_eapol_that_waits() {
+    for qos in [PeerQos::Qos, PeerQos::NonQos] {
+        let shape = Shape {
+            management: false,
+            eapol: true,
+            asks: false,
+            offers: 2,
+            is_asked: false,
+            shuts: true,
+            holds: true,
+            qos,
+        };
+        let must = [Fact::EapolBehindData, Fact::NotSent, Fact::NotAcknowledged];
+        let replay = |path: &[Move]| replay(shape, path);
+        search("EAPOL that waits", 20_000, &must, replay);
+    }
 }

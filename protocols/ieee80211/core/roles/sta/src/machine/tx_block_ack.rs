@@ -244,7 +244,7 @@ impl StaTxBlockAck {
     /// What the engine is to hold of `tid`'s agreement.
     pub(crate) fn stands(&self, tid: WmmUserPriority) -> Told {
         match self.originator.operational(tid) {
-            Some(agreement) => Told::Window(agreement.window.get()),
+            Some(agreement) => Told::Window(agreement.window),
             None if self.originator.alarm(tid).is_some() => Told::Rests,
             None => Told::Nothing,
         }

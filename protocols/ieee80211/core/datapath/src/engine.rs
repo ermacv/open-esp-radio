@@ -97,6 +97,7 @@ use oer_protocols_ieee80211_core_upper_mac::duplicate::RxDuplicateFilter;
 pub use oer_protocols_ieee80211_core_upper_mac::fragmentation::FragmentContext;
 use oer_protocols_ieee80211_core_upper_mac::fragmentation::Fragments;
 use oer_protocols_ieee80211_wire::beacon::GroupTraffic;
+use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::management::AssociationId;
 #[cfg(test)]
@@ -1041,8 +1042,7 @@ where
         rest.and(places).and(self.intake(turn))
     }
 
-    /// A station's controller gives `command` with `ticket`: it is taken, and what it lets go
-    /// goes.
+    /// A station's controller gives `command`: it is taken, and what it lets go goes.
     pub fn command<
         T,
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
@@ -1052,20 +1052,19 @@ where
         D: BackoffSource,
     >(
         &mut self,
-        ticket: T,
-        command: StationCommand<P::Block>,
+        command: StationCommand<T, P::Block>,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest
     where
         S: StationCommanded<'id, P, T, PEERS, BYTES, FRAMES>,
     {
-        self.parts.take(ticket, command, turn.port, turn.now);
+        self.parts.take(command, turn.port, turn.now);
         self.intake(turn)
     }
 
     /// The next command of a station's controller that ended, with its ticket. A pump asks behind
     /// each section, until there is none.
-    pub fn ended<T>(&mut self, port: &mut P) -> Option<(T, StationEnd<P::Block>)>
+    pub fn ended<T>(&mut self, port: &mut P) -> Option<StationEnd<T, P::Block>>
     where
         S: StationCommanded<'id, P, T, PEERS, BYTES, FRAMES>,
     {
@@ -1543,7 +1542,12 @@ where
     ) -> Publishing {
         self.end_polls(turn.port);
         self.parts.end_window(turn.port, &self.queues);
-        let going = self.going_now(turn.port);
+        let mut going = self.going_now(turn.port);
+        // The controller's frame goes on a held link too: a handshake is what lets its data go.
+        let given = self.parts.gives();
+        if let Some(queue) = given {
+            going.insert(queue);
+        }
         let first = self.first();
         let GateNow::Open(gate) = self.gate.now() else {
             return Publishing::Nothing;
@@ -1563,6 +1567,7 @@ where
             |among| first_of(first, among, queues),
             |port, queue| {
                 let form = match parts.goes(queue.peer()) {
+                    Goes::Nothing if given == Some(queue) => Form::Given,
                     // The poll ended in this pass, with the frame given up.
                     Goes::Nothing | Goes::Ahead => return Attempt::Waits,
                     Goes::All => Form::Fits,
@@ -2427,7 +2432,7 @@ where
     }
 
     /// The named TID's transmit agreement is operational with a window of
-    /// `size`, 1 to 64. Its head is the number told: the ADDBA Request's
+    /// `size`. Its head is the number told: the ADDBA Request's
     /// Starting Sequence Number, which the peer counts from (IEEE Std
     /// 802.11-2020, 10.25.2). The name's hold ends.
     pub fn tx_agreement<
@@ -2438,7 +2443,7 @@ where
         D: BackoffSource,
     >(
         self,
-        size: u16,
+        size: BlockAckWindow,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let Self {
@@ -3831,8 +3836,9 @@ pub use part::{BothAddresses, Part, Parts};
 pub use receive::{AMSDU_MSDUS, CopyPermit, EthernetSpan, LendPermit, Room, RxRefusal, RxRefusals};
 use receive::{Receive, Ring, Rounded};
 pub use station::{
-    Agreed, FrameClass, FrameEnd, FrameOrder, GivenFrame, STATION_COMMANDS, StationCommand,
-    StationCommanded, StationEnd, StationLane, Unsent,
+    Agreed, Asks, EndWord, FrameClass, FrameEnd, FrameOrder, Frames, GivenFrame, STATION_COMMANDS,
+    StationCommand, StationCommanded, StationEnd, StationLane, StationTickets, StationWord,
+    TicketOf, Unsent, Windows,
 };
 
 #[cfg(test)]

@@ -656,8 +656,8 @@ and the frames for other peers find the list free. What was withdrawn is written
 of its own. An ADDBA Request does so on a link that rests, and else has its end, by its time too: its
 controller waits for one.
 
-**What a controller commands.** A station's controller gives its engine commands, each with a
-ticket: one of a kind is on its way at a time. A command is taken in every state of the data, and
+**What a controller commands.** A station's controller gives its engine commands, each with the
+one ticket of its kind (`StationTickets`), so one of a kind is on its way at a time. A command is taken in every state of the data, and
 from then on it has one end, which brings the ticket back.
 
 | Command | What it does | Its end |
@@ -670,11 +670,19 @@ from then on it has one end, which brings the ticket back.
   until when (`FrameOrder`). Of the class follow its access category, its answer and whose numbers
   it takes: EAPOL for a peer with QoS is Data of its TID, lies behind that TID's, goes alone and
   moves the TID's window as an MSDU does; every other frame takes the interface's own space.
+- **EAPOL to a peer without QoS lies behind all of its data**, whatever its priority: the peer has
+  one counter for the packet numbers of both (IEEE Std 802.11-2024, 12.5.2.4.4). In a list of its own
+  it would pass data with lower numbers, which the peer then drops.
+- **A frame goes on a held link**, EAPOL behind its TID too, once no data waits before it: no data
+  goes with it. It says itself whether it is protected, also on a link that is.
 - **Protected management frames of both writers go by one list**, so their packet numbers rise as
   they go: their receiver has one counter for all.
-- **A frame ends by its own time**, which `Engine::deadline` names while it waits: `Engine::due`
-  withdraws it, behind a shut gate too. One behind another in its list leaves with that one, and
-  one behind its TID's data as it comes to the head there.
+- **A frame ends by its own time**, which `Engine::deadline` names while it waits, wherever it lies:
+  on a held link, behind a shut gate and behind data that waits. `Engine::due` withdraws it. From
+  behind data it cannot be withdrawn: it is given up there, its end is told, and its buffer is free
+  as the data before it went. So whoever waits for a frame's end waits no longer than its `until`,
+  a station that leaves among them. `Ask` rests with a held link, and its end with it, since only
+  the link's end is waited for without a release; `Agreement` ends at once.
 - **A link's end** ends what waits of it. A frame on the air is told as its chain ends, after the
   link too.
 - **The block for the next frame** is kept from the network's loans from a frame's end on.

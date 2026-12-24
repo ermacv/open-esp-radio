@@ -8,23 +8,25 @@ use core::task::{Context, Waker};
 
 use oer_portable_memory_hand_over::{Circulating, Circulation, Ends, generation};
 use oer_portable_time_values::{Duration, Instant};
-use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, BackoffSource, Channel, ChannelWidth, KeyWritten, ManagementTxPlan, PortPools,
     PortRate, Received, RegulatedChannel, RetryPlan, RxMetadata, Signal, SupportedChannel, TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    ClientEvent, CopyPermit, EngineOfStation, EthernetSpan, FragmentContext, FrameClass, FrameEnd,
-    FrameOf, FrameOrder, GivenFrame, InterfacePolicy, LendPermit, Peer, Rates, ReceivePolicy, Rest,
-    Room, STATION_COMMANDS, StationCommand, StationEnd, Told, Turn, Unsent,
+    ClientEvent, CopyPermit, EndWord, EngineOfStation, EthernetSpan, FragmentContext, FrameClass,
+    FrameEnd, FrameOf, FrameOrder, GivenFrame, InterfacePolicy, LendPermit, Peer, Rates,
+    ReceivePolicy, Rest, Room, STATION_COMMANDS, StationCommand, StationEnd, StationTickets,
+    StationWord, Told, Turn, Unsent,
 };
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends};
 use oer_protocols_ieee80211_core_datapath::plane::{AggregateRates, BssData, PpduPlan, RateLesson};
 use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, BankShare};
-use oer_protocols_ieee80211_runtime::station::{RadioEnd, StationTicket, give_ends, take_commands};
+use oer_protocols_ieee80211_runtime::station::{
+    ControllerEnd, RadioEnd, StationTicket, give_ends, take_commands,
+};
 use oer_protocols_ieee80211_testing_model::{
     MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelBlock,
     ModelCaps, ModelLent, ModelPort, ModelRoom, StationModel,
@@ -138,7 +140,7 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
         .unwrap();
     let on = SupportedChannel::<ModelCaps>::new(permitted).unwrap();
     let mut circulation =
-        Circulation::<StationCommand<ModelBlock>, StationEnd<ModelBlock>, STATION_COMMANDS>::new();
+        Circulation::<StationWord<ModelBlock>, EndWord<ModelBlock>, STATION_COMMANDS>::new();
     let lane = &mut circulation;
     let test = pin!(branded(
         async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
@@ -146,15 +148,24 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
             let mut port = Port::new(install.key, on);
             generation(async |grant| {
                 let Circulating {
-                    mut send,
+                    send,
                     receive,
                     raise,
-                    mut take,
-                    tickets: [frame, ask, agreement],
+                    take,
+                    tickets,
                 } = lane.split(grant);
                 let mut radio = RadioEnd {
                     commands: receive,
                     ends: raise,
+                };
+                let StationTickets {
+                    frame,
+                    ask,
+                    agreement,
+                } = StationTickets::of(tickets);
+                let mut station = ControllerEnd {
+                    commands: send,
+                    ends: take,
                 };
                 let mut slot = MaybeUninit::uninit();
                 let engine = StationEngine::place(
@@ -187,17 +198,17 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                 let Ok(given) = GivenFrame::encode(block, order, |_| Some(24)) else {
                     panic!("a header fits");
                 };
-                send.send(frame, StationCommand::Frame(given));
-                send.send(
+                station.send(StationCommand::Frame(frame, given));
+                station.send(StationCommand::Ask(
                     ask,
-                    StationCommand::Ask(AgreementAsk {
+                    AgreementAsk {
                         tid: WmmUserPriority::UP0,
                         dialog_token: DialogToken::new(1),
                         window: BlockAckWindow::new(8).unwrap(),
                         amsdu: AmsduSupport::NotSupported,
                         timeout: TimeUnits::new(0),
-                    }),
-                );
+                    },
+                ));
                 assert_eq!(give_ends(engine, &mut radio, &mut port), Signal::Quiet);
                 let mut turn = Turn {
                     port: &mut port,
@@ -212,28 +223,31 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                 assert_eq!(rest, Rest::Event);
                 assert_eq!(give_ends(engine, &mut radio, &mut port), Signal::Raised);
                 assert_eq!(give_ends(engine, &mut radio, &mut port), Signal::Quiet);
-                let (ask, end) = take.take().unwrap();
-                assert_eq!(ask.index(), Index::residue(1));
-                assert!(matches!(
-                    end,
-                    StationEnd::Asked(FrameEnd::NotSent(Unsent::Over))
-                ));
-                let (frame, end) = take.take().unwrap();
-                assert_eq!(frame.index(), Index::residue(0));
-                let StationEnd::Frame(FrameEnd::NotSent(Unsent::Stopped), block) = end else {
+                let Some(StationEnd::Asked(ask, FrameEnd::NotSent(Unsent::Over))) = station.take()
+                else {
+                    panic!("nobody was asked");
+                };
+                let Some(StationEnd::Frame(frame, FrameEnd::NotSent(Unsent::Stopped), block)) =
+                    station.take()
+                else {
                     panic!("the data rests");
                 };
-                assert!(take.take().is_none());
+                assert!(station.take().is_none());
                 port.block_unused(block);
                 assert_eq!(port.buffers_free().get(), free);
                 let RadioEnd { commands, .. } = radio;
                 let _whole = Circulation::reunite(
                     Ends {
-                        send,
+                        send: station.commands,
                         receive: commands,
-                        take,
+                        take: station.ends,
                     },
-                    [frame, ask, agreement],
+                    StationTickets {
+                        frame,
+                        ask,
+                        agreement,
+                    }
+                    .into_lane(),
                 );
             })
             .await;
