@@ -8,7 +8,8 @@ use oer_portable_values_bounded::Index;
 
 use super::{Mac, interface_index};
 use crate::registers::{
-    address_high::RxPolicyEnable, bssid_high::AddressCheckEnable, dictionaries::Interface, policy,
+    address_high::RxPolicyEnable, bssid_high::AddressCheckEnable, bssid_low,
+    dictionaries::Interface, policy,
 };
 
 /// The interface of each receive policy at the cold start; the fourth has none.
@@ -88,11 +89,12 @@ impl<P: Placement> Mac<P> {
         bssids.modify_bssid_high(bank, |w| {
             w.set_address_check_enable(AddressCheckEnable::Disabled);
         });
-        // The vendor's whole-word store of the low word: its one field covers
-        // every bit.
-        bssids.modify_bssid_low(bank, |w| {
-            w.set_bytes_0_3(u32::from_le_bytes([b0, b1, b2, b3]));
-        });
+        bssids.store_bssid_low(
+            bank,
+            bssid_low::Whole {
+                bytes_0_3: u32::from_le_bytes([b0, b1, b2, b3]),
+            },
+        );
         bssids.modify_bssid_high(bank, |w| {
             w.set_bssid_high(u16::from_le_bytes([b4, b5]));
         });
