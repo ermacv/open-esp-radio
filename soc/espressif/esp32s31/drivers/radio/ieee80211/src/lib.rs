@@ -48,6 +48,7 @@ use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
 };
 use oer_soc_espressif_family_radio_ieee80211_receive_list::{Anomaly, RebindBlocked};
 
+pub mod he;
 pub mod life;
 pub mod link;
 mod mac;
@@ -58,6 +59,7 @@ pub mod run;
 pub mod server;
 pub mod staged;
 pub mod transmit;
+pub mod wifi;
 pub mod writes;
 pub use mac::{HandlerPend, MacEvents, MacRaise, MacSeen, mac_hand_over, wifi_interrupt};
 pub use port::{Receive, Running, Stopped};
@@ -115,6 +117,8 @@ pub trait KeeperRing {
     type Spares: Spares;
     /// A descriptor's control word, as an anomaly keeps it.
     type Control: Copy;
+    /// Its descriptors: the most units that may have landed and are not served.
+    const DESCRIPTORS: usize;
 
     /// The walker's edge.
     fn stop(&mut self, enabled: Self::Enabled) -> Self::Edge;

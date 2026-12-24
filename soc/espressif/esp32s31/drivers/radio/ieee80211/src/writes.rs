@@ -22,11 +22,12 @@
 //! station the ordinary bank whole, since the access point has a bank of its own.
 
 use oer_ip_espressif_wifi_mac_block::registers::entry_peer_control;
+use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, Length, bits::U32};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AgreementAt, ChainKey, Ieee80211Capabilities, InterfaceProtection, ReceiveFilter, ReceiveRule,
-    Receives, RxHead, StationReceive, SupportedBlockAck, VifRole,
+    Receives, RxCryptoStatus, RxHead, RxHeader, StationReceive, SupportedBlockAck, VifRole,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, security::Spp};
@@ -112,12 +113,52 @@ enum Rule {
     },
 }
 
+/// The longest that a frame runs on the air: 3 839 octets, the longest MPDU, at 1 Mb/s, and its
+/// long preamble and header, rounded up.
+///
+/// The hardware takes a key as a frame begins (`HW_RX_KEY_TAKEN_AS_THE_FRAME_BEGINS_20261223`), so
+/// one that began before a key's removal lands this long after it at the most.
+const LONGEST_FRAME: Duration = Duration::from_millis(31);
+
+/// Whether a frame that lies before the rounds may have been verified under a key that is gone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Keys {
+    /// None may: no key was removed since the port read its queue down to empty.
+    Settled,
+    /// A key was removed since the last round opened.
+    Removed,
+    /// One was, before this instant.
+    Since(Instant),
+}
+
+impl Keys {
+    /// A round opened at `now`.
+    fn opened(&mut self, now: Instant) {
+        if *self == Self::Removed {
+            *self = Self::Since(now);
+        }
+    }
+
+    /// The queue was read down to empty by the round that opened at `now`.
+    fn emptied(&mut self, now: Instant) {
+        if let Self::Since(removed) = *self
+            && now
+                .checked_duration_since(removed)
+                .is_some_and(|since| since > LONGEST_FRAME)
+        {
+            *self = Self::Settled;
+        }
+    }
+}
+
 /// What the MAC holds of one interface.
 #[derive(Clone, Copy, Debug)]
 struct Interface {
     rule: Rule,
     cipher: MacInterfaceCipher,
     keys: Length<KEYS>,
+    pairwise: Keys,
+    group: Keys,
 }
 
 impl Interface {
@@ -125,7 +166,17 @@ impl Interface {
         rule: Rule::Off,
         cipher: MacInterfaceCipher::Bypass,
         keys: Length::ZERO,
+        pairwise: Keys::Settled,
+        group: Keys::Settled,
     };
+
+    /// Whose removal is of the kind of `at`.
+    const fn removed(&mut self, at: ChainKey) -> &mut Keys {
+        match at {
+            ChainKey::Pairwise(_) => &mut self.pairwise,
+            ChainKey::Group(_) => &mut self.group,
+        }
+    }
 
     /// Whether the interface's rule asks for `head`.
     fn asks(&self, head: &RxHead) -> Asked {
@@ -204,6 +255,47 @@ impl LinkWrites {
         }
     }
 
+    /// A round opened at `now`.
+    pub fn round_opened(&mut self, now: Instant) {
+        for interface in [&mut self.station, &mut self.access_point] {
+            interface.pairwise.opened(now);
+            interface.group.opened(now);
+        }
+    }
+
+    /// The round that opened at `now` read the port's queue down to empty.
+    pub fn round_emptied(&mut self, now: Instant) {
+        for interface in [&mut self.station, &mut self.access_point] {
+            interface.pairwise.emptied(now);
+            interface.group.emptied(now);
+        }
+    }
+
+    /// What a checked MIC of the frame `header` says of the keys installed now: that a key of its
+    /// kind and its interface was removed lately is all that is known, and the frame is said to be
+    /// an earlier key's then, as the contract asks of a port that cannot tell. A key that is
+    /// installed where none was removed makes no frame doubtful: nothing was verified before it.
+    pub fn verified(&self, header: &RxHeader) -> RxCryptoStatus {
+        let group = IndividualAddress::new(header.receiver).is_none();
+        let of = |interface: &Interface| {
+            let addressed = match interface.rule {
+                Rule::Off => return Keys::Settled,
+                Rule::Set { address, bssid, .. } => {
+                    header.receiver == address || group && bssid == Some(header.transmitter)
+                }
+            };
+            match (addressed, group) {
+                (false, _) => Keys::Settled,
+                (true, true) => interface.group,
+                (true, false) => interface.pairwise,
+            }
+        };
+        match (of(&self.station), of(&self.access_point)) {
+            (Keys::Settled, Keys::Settled) => RxCryptoStatus::DecryptedAndIntegrityVerified,
+            _ => RxCryptoStatus::VerifiedUnderAnEarlierKey,
+        }
+    }
+
     /// Install `key`, a pairwise one of `peer`, at the empty place `at` of the interface of `role`.
     pub fn install_pairwise<M: MacPlacement>(
         &mut self,
@@ -258,6 +350,7 @@ impl LinkWrites {
         mac.clear_ccmp_entry(entries::entry(role, at));
         let interface = self.interface(role);
         interface.keys = interface.keys.decrement();
+        *interface.removed(at) = Keys::Removed;
         if interface.rule == Rule::Off {
             self.end_cipher(mac, role);
         }

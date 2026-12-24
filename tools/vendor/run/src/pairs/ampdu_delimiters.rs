@@ -335,11 +335,10 @@ fn link<'c, 'id>(
     with_mac(log, memories, |registers| {
         let mut mac = MacTransmit::over(registers);
         let mut device = TxDevice {
-            mac: TxMac::Runs(&mut mac),
+            mac: TxMac::Runs(&mut mac, &powers),
             parts: TxParts {
                 installation: &mut installation,
                 air: &mut air,
-                powers: &powers,
                 counter,
                 indication: &mut Unraised,
             },

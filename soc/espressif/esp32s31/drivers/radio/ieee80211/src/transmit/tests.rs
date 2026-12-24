@@ -45,14 +45,14 @@ use oer_protocols_ieee80211_contracts_lower_mac::owner::{AccessPoint, Station};
 use super::*;
 
 const COUNT: usize = 4;
-const BYTES: usize = 64;
+pub(crate) const BYTES: usize = 64;
 
 /// The chain value of these tests: a number the test chooses.
 type Chain = u8;
 
 /// A single's publication and an aggregate's.
-type Single<'id> = SinglePpdu<'id, ModelCaps>;
-type Burst<'id> = AggregatePpdu<'id, ModelCaps>;
+pub(crate) type Single<'id> = SinglePpdu<'id, ModelCaps>;
+pub(crate) type Burst<'id> = AggregatePpdu<'id, ModelCaps>;
 
 /// The port that checks the rates of these tests' publications.
 type RatePort<'id> = ModelPort<'id, StationModel, MODEL_PLACES, ()>;
@@ -82,8 +82,8 @@ fn protection(chain: Chain) -> Protection {
 }
 
 /// A single at `rate` that solicits `response`, chain `chain`'s.
-fn single<'id>(
-    port: &RatePort<'id>,
+pub(crate) fn single<'id>(
+    port: &impl PortRates<'id, Caps = ModelCaps>,
     rate: PhyRate,
     response: TxResponse,
     chain: Chain,
@@ -100,7 +100,7 @@ fn single<'id>(
 
 /// An aggregate at `rate` to a recipient of `spacing`, chain `chain`'s.
 fn burst<'id>(
-    port: &RatePort<'id>,
+    port: &impl PortRates<'id, Caps = ModelCaps>,
     rate: PhyRate,
     spacing: MinimumMpduStartSpacing,
     chain: Chain,
@@ -115,7 +115,7 @@ fn burst<'id>(
 }
 
 /// The key of the sealed frames here: the second client's, or for the station its own.
-const KEY: ChainKey = ChainKey::Pairwise(PairwiseAt::at(Index::<2>::constant::<1>()));
+pub(crate) const KEY: ChainKey = ChainKey::Pairwise(PairwiseAt::at(Index::<2>::constant::<1>()));
 
 /// What a frame is laid with that `key` seals, or none.
 fn sealed(key: Option<ChainKey>) -> Seal {
@@ -123,7 +123,7 @@ fn sealed(key: Option<ChainKey>) -> Seal {
 }
 
 /// The rate of the singles of these tests.
-const RATE: PhyRate = PhyRate::Legacy(LegacyRate::Ofdm6M);
+pub(crate) const RATE: PhyRate = PhyRate::Legacy(LegacyRate::Ofdm6M);
 
 /// The rate of their aggregates, 52 Mb/s.
 fn burst_rate() -> PhyRate {
@@ -214,11 +214,10 @@ impl<'m, 'id, M: MacPlacement> Bench<'_, 'm, 'id, M> {
     /// The device, lent for one call.
     fn device(&mut self) -> Lent<'_, 'm, 'id, M> {
         TxDevice {
-            mac: TxMac::Runs(&mut *self.mac),
+            mac: TxMac::Runs(&mut *self.mac, self.powers),
             parts: TxParts {
                 installation: &mut *self.installation,
                 air: &mut *self.air,
-                powers: self.powers,
                 counter: self.counter,
                 indication: &mut *self.raised,
             },
@@ -442,7 +441,7 @@ fn bench_over<'id, R>(
     .expect("each memory holds its block's window")
 }
 
-mod suite;
+pub(crate) mod suite;
 
 const QUEUE: Index<TX_QUEUES> = Index::constant::<0>();
 const FIRST: Index<COUNT> = Index::constant::<0>();

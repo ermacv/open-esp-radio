@@ -11,10 +11,12 @@
 //! It serves no ring and pends nobody: whoever composes the round says when units are down and
 //! learns from each step whether something went up.
 
+use core::marker::PhantomData;
+
 use oer_portable_memory_dma::arena::{Arena, Beyond, Brand, Handle, HandleSet, Held, Home, Loan};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    PLACES, PlaceSet, Rest, RxCryptoStatus, RxEvidence, RxHead, RxHeader, RxMeta, Staged,
+    PLACES, PlaceSet, Rest, RxCryptoStatus, RxEvidence, RxHead, RxHeader, RxMeta, Signal, Staged,
     StagedPlaces, Taken,
 };
 use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
@@ -139,6 +141,13 @@ struct Stage<B: Brand, const L: usize> {
     holds: Holds<B, L>,
 }
 
+/// The proof that no staging place is taken, by a unit, its reader or its loan. It borrows the
+/// places, so none is taken while it lives.
+#[derive(Clone, Copy, Debug)]
+pub struct PlacesHome<'s> {
+    of: PhantomData<&'s ()>,
+}
+
 /// The staging places of a port, `STAGING` of them, over the buffers of the brand that `H` is the
 /// home of. It stays where it is built.
 pub struct Staging<H: Home, const L: usize, const STAGING: usize> {
@@ -146,64 +155,18 @@ pub struct Staging<H: Home, const L: usize, const STAGING: usize> {
     returned: Returned,
 }
 
+impl<H: Home, const L: usize, const STAGING: usize> Default for Staging<H, L, STAGING> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
     /// The places, every one free.
-    ///
-    /// The arena's buffers are the ring's `RING`, one a staging place and `RESERVE` more, and the
-    /// queue down, of `DOWN` cells, has one for every spare and each of the `LONG` long places: so
-    /// no unit's way down is ever full, and a place is what a unit waits for. Another count does
-    /// not build.
-    ///
-    /// ```
-    /// # use oer_portable_memory_dma::arena::{HandleSet, Home};
-    /// # use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::staged::Staging;
-    /// # oer_portable_memory_dma::arena! {
-    /// #     Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 5, size 128, floor 64,
-    /// #         placed by oer_soc_espressif_esp32s31_hal::dma_static in block "doc_staged";
-    /// # }
-    /// # struct Port;
-    /// # static SET: HandleSet<Rx> = HandleSet::new();
-    /// # impl Home for Port {
-    /// #     type Brand = Rx;
-    /// #     const SET: &'static HandleSet<Rx> = &SET;
-    /// #     fn came() {}
-    /// # }
-    /// // Five buffers: two in the ring, two staging places, one more.
-    /// let _ = Staging::<Port, 192, 2>::new::<2, 1, 4, 1>();
-    /// ```
-    ///
-    /// ```compile_fail,E0080
-    /// # use oer_portable_memory_dma::arena::{HandleSet, Home};
-    /// # use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::staged::Staging;
-    /// # oer_portable_memory_dma::arena! {
-    /// #     Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 5, size 128, floor 64,
-    /// #         placed by oer_soc_espressif_esp32s31_hal::dma_static in block "doc_staged";
-    /// # }
-    /// # struct Port;
-    /// # static SET: HandleSet<Rx> = HandleSet::new();
-    /// # impl Home for Port {
-    /// #     type Brand = Rx;
-    /// #     const SET: &'static HandleSet<Rx> = &SET;
-    /// #     fn came() {}
-    /// # }
-    /// // A cell too few in the queue down.
-    /// let _ = Staging::<Port, 192, 2>::new::<2, 1, 3, 1>();
-    /// ```
-    pub const fn new<
-        const RING: usize,
-        const RESERVE: usize,
-        const DOWN: usize,
-        const LONG: usize,
-    >() -> Self {
+    pub const fn new() -> Self {
         const {
             if STAGING == 0 || STAGING > PLACES {
                 panic!("a round has a bit for each staging place");
-            }
-            if H::Brand::COUNT != RING + STAGING + RESERVE {
-                panic!("the arena is the ring, a buffer a staging place, and the reserve");
-            }
-            if DOWN < STAGING + RESERVE + LONG {
-                panic!("the queue down has a cell for every spare and every long place");
             }
             if H::Brand::FLOOR != HEADER {
                 panic!("a buffer's floor is the receive header");
@@ -223,6 +186,35 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
                 unread: 0,
                 unasked: 0,
             },
+        }
+    }
+
+    /// The proof that no place is taken: every unit is home.
+    ///
+    /// # Errors
+    ///
+    /// How many are.
+    pub fn home(&self) -> Result<PlacesHome<'_>, usize> {
+        let free = |stage: &&Stage<H::Brand, L>| matches!(stage.holds, Holds::Nothing);
+        match STAGING.saturating_sub(self.stages.iter().filter(free).count()) {
+            0 => Ok(PlacesHome { of: PhantomData }),
+            taken => Err(taken),
+        }
+    }
+
+    /// Whether a round has something to do before its queue is looked at: a buffer came home.
+    pub fn came_home(&self) -> Signal {
+        match H::SET.resting() {
+            0 => Signal::Quiet,
+            _ => Signal::Raised,
+        }
+    }
+
+    /// Whether a place is free for the next unit.
+    pub fn has_room(&self) -> Signal {
+        match self.free() {
+            Some(_) => Signal::Raised,
+            None => Signal::Quiet,
         }
     }
 
@@ -265,7 +257,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
 
     /// [`Self::stage`], the header of a unit in its buffer read by `header`: it lies below the
     /// floor, where the hardware alone writes.
-    fn stage_by<const BYTES: usize, const DOWN: usize, const LONG: usize>(
+    pub(crate) fn stage_by<const BYTES: usize, const DOWN: usize, const LONG: usize>(
         &mut self,
         arena: &Arena<H::Brand, BYTES>,
         ends: &PortEnds<HandleSet<H::Brand>, L, DOWN, LONG>,

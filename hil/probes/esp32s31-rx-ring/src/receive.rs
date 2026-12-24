@@ -136,6 +136,7 @@ impl port::KeeperRing for Stamped {
     type Edge = <PortRing as port::KeeperRing>::Edge;
     type Spares = <PortRing as port::KeeperRing>::Spares;
     type Control = <PortRing as port::KeeperRing>::Control;
+    const DESCRIPTORS: usize = <PortRing as port::KeeperRing>::DESCRIPTORS;
 
     fn stop(&mut self, enabled: Self::Enabled) -> Self::Edge {
         self.ring.stop(enabled)

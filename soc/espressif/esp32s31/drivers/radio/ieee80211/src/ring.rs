@@ -56,6 +56,7 @@ where
     type Edge = WalkerEdge;
     type Spares = HandleSet<B>;
     type Control = WifiRxDmaDescriptorControl;
+    const DESCRIPTORS: usize = N;
 
     fn stop(&mut self, enabled: WalkerEnabled) -> WalkerEdge {
         self.ring.stop_walker(enabled)

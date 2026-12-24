@@ -35,6 +35,18 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   the published ring, the acceptance point, then publishes the MAC bank's mask;
   its stop masks the bank, ends the service and brings home what was still down,
   unread. It refuses nothing.
+- **The port** (`wifi::Port`) is one type over the parts below for the installation's life, and what
+  the engine is given: the contract's `DataPlanePort`, `PortRates` and `TxPort`, for both roles, and
+  its task's `PortWake`. Its one state is the run: the MAC, its bank unmasked, the ring served. Whoever
+  starts the radio builds that and gives it whole (`start`), and has its parts back at the halt
+  (`halt`); the MAC at its block's reset, shown to it (`at_reset`), ends what the run left. The
+  contract's `RadioPort`, whose starts and stops are polled, is not implemented: the tests have one
+  of their own, over which the conformance suite runs. A stopped radio answers every call: a write
+  into its MAC is none.
+  A frame that the MAC opened is said to be an earlier key's from the removal of a key of its kind until
+  a round, 31 ms behind it, reads the queue down to empty.
+- **The HE state** (`he`) goes to the MAC as the vendor writes it. The padding by constellation and a
+  leave that takes the identifier back are not there.
 - **The port's life** (`life`) has two things. `Needs` joins the four that ask for a
   stop (the ring's server, the transmit device, the session, the MAC's fatal
   assertion) into the contract's one signal, which stands until its answer.

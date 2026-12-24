@@ -22,7 +22,7 @@ use super::*;
 const SIZE: usize = 128;
 const RING: usize = 2;
 const STAGING: usize = 2;
-const RESERVE: usize = 1;
+/// The ring's, one a staging place and one in reserve.
 const COUNT: usize = 5;
 const BYTES: usize = COUNT * SIZE;
 /// A long place: its header and a frame of 128 octets.
@@ -194,7 +194,7 @@ where
         let (down_tx, down) = Box::leak(Box::new(AffineSpscQueue::new())).split();
         let (places, _) = Box::leak(Box::new(AffineSpscQueue::new())).split();
         let bench = Self {
-            staging: Staging::new::<RING, RESERVE, DOWN, 1>(),
+            staging: Staging::new(),
             arena,
             ends: PortEnds {
                 down,

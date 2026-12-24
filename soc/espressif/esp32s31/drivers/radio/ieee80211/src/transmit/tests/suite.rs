@@ -23,12 +23,15 @@ use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, Chain, Port};
 use super::*;
 
 /// The suite's buffers: as many as its cases lay at most.
-const FRAMES: usize = 8;
+pub(crate) const FRAMES: usize = 8;
 
 /// Every frame of a chain.
 const EVERY: FrameSet = FrameSet::from_bits(u64::MAX);
 
-type Queue = WmmAccessCategory;
+pub(crate) type Queue = WmmAccessCategory;
+/// The suite's book.
+pub(crate) type SuiteBook =
+    Book<Queue, Record, TxRoom<FRAMES, BYTES>, TxLaid<BYTES>, FRAMES, TX_QUEUES, 4>;
 type SuiteDevice<'a, 'm, 'id, M> =
     TxDevice<'a, 'm, 'id, M, ModelCaps, Ticking, Raised, Chain<Queue>, FRAMES, BYTES>;
 type SuitePort<'a, 'm, 'id, M> =
@@ -49,13 +52,50 @@ struct Carried {
     mpdus: Vec<Vec<u8>>,
 }
 
-/// The book and the device under the suite. The air of a queue ends its chain as
-/// soon as the port is reached again.
-struct OverTheDevice<'a, 'm, 'id, M: MacPlacement> {
+/// What stands under the suite: a transmit side over this device.
+pub(crate) trait Seat<'id> {
+    /// The transmit side.
+    type Port: TxPort<Queue, Record, Single<'id>, Burst<'id>, BYTES, FRAMES>;
+    /// Who checks the rates of its publications.
+    type Rates: PortRates<'id, Caps = ModelCaps>;
+    fn port(&mut self) -> &mut Self::Port;
+    fn rates(&self) -> &Self::Rates;
+    /// The buffers as the hardware reads them, and the book of them.
+    fn laid(&self) -> (&TxInstallation<FRAMES, BYTES>, &SuiteBook);
+    /// The radio's stop ends what is on the air.
+    fn stop(&mut self);
+}
+
+/// The book and the device alone.
+struct TheDevice<'a, 'm, 'id, M: MacPlacement> {
     port: SuitePort<'a, 'm, 'id, M>,
     rates: &'a RatePort<'id>,
-    queues: &'a MacTransmitQueues<AsWritten>,
     reset: &'a ResetMac<M>,
+}
+
+impl<'a, 'm, 'id, M: MacPlacement> Seat<'id> for TheDevice<'a, 'm, 'id, M> {
+    type Port = SuitePort<'a, 'm, 'id, M>;
+    type Rates = RatePort<'id>;
+    fn port(&mut self) -> &mut Self::Port {
+        &mut self.port
+    }
+    fn rates(&self) -> &RatePort<'id> {
+        self.rates
+    }
+    fn laid(&self) -> (&TxInstallation<FRAMES, BYTES>, &SuiteBook) {
+        (&*self.port.device.parts.installation, &*self.port.book)
+    }
+    fn stop(&mut self) {
+        self.port.device.parts.air.ended_by_reset(self.reset);
+    }
+}
+
+/// A transmit side under the suite. The air of a queue ends its chain as
+/// soon as the port is reached again.
+pub(crate) struct OverTheDevice<'a, 'id, S: Seat<'id>, A> {
+    pub(crate) seat: S,
+    queues: &'a MacTransmitQueues<A>,
+    brand: core::marker::PhantomData<fn(&'id ()) -> &'id ()>,
     airs: [AirDoes; TX_QUEUES],
     /// The frames that the next aggregate's BlockAck acknowledges, if the suite
     /// named them.
@@ -76,12 +116,25 @@ fn lifetime(time_units: u16) -> RemainingLifetime {
         .remaining(WmmAccessCategory::BestEffort, Duration::ZERO)
 }
 
-impl<M: MacPlacement> OverTheDevice<'_, '_, '_, M> {
+impl<'a, 'id, S: Seat<'id>, A> OverTheDevice<'a, 'id, S, A> {
+    pub(crate) fn new(seat: S, queues: &'a MacTransmitQueues<A>) -> Self {
+        Self {
+            seat,
+            queues,
+            brand: core::marker::PhantomData,
+            airs: [AirDoes::Answers(EVERY); TX_QUEUES],
+            next: None,
+            carried: Default::default(),
+            went: Vec::new(),
+            contended: Vec::new(),
+        }
+    }
+
     /// The octets of the chain from the descriptor at `head`, as the hardware
     /// reads them: each frame as long as its entry says, without its FCS and, of a sealed
     /// one, the MIC, which the MAC writes.
     fn chain(&self, head: u32) -> Vec<Vec<u8>> {
-        let installation = &*self.port.device.parts.installation;
+        let (installation, book) = self.seat.laid();
         let first = Index::<FRAMES>::every()
             .find(|at| installation.head(*at).address().get() & 0xf_ffff == head)
             .expect("the queue's head is a descriptor of the installation");
@@ -92,7 +145,7 @@ impl<M: MacPlacement> OverTheDevice<'_, '_, '_, M> {
                 let mut entry = *installation.entry(at);
                 let length = WifiTxMetadataEntryMut::new(&mut entry).control().mpdu_len();
                 let length = usize::from(length) - TX_FCS_BYTES;
-                let room = self.port.book.memory(at).expect("a laid frame's buffer");
+                let room = book.memory(at).expect("a laid frame's buffer");
                 let mpdu = &room.bytes().mpdu[..length];
                 let mic = if mpdu[1] & 0x40 == 0 { 0 } else { CCMP_MIC_LEN };
                 mpdu[..length - mic].to_vec()
@@ -159,28 +212,28 @@ impl<M: MacPlacement> OverTheDevice<'_, '_, '_, M> {
     }
 }
 
-impl<'a, 'm, 'id, M: MacPlacement> TxHarness<BYTES, FRAMES> for OverTheDevice<'a, 'm, 'id, M> {
-    type Port = SuitePort<'a, 'm, 'id, M>;
+impl<'id, S: Seat<'id>, A> TxHarness<BYTES, FRAMES> for OverTheDevice<'_, 'id, S, A> {
+    type Port = S::Port;
     type Single = Single<'id>;
     type Aggregate = Burst<'id>;
     type Caps = ModelCaps;
 
     fn port(&mut self) -> &mut Self::Port {
         self.answered();
-        &mut self.port
+        self.seat.port()
     }
     fn single(&self) -> Single<'id> {
-        single(self.rates, RATE, TxResponse::Ack, 1)
+        single(self.seat.rates(), RATE, TxResponse::Ack, 1)
     }
     fn asking(&self) -> Single<'id> {
-        single(self.rates, RATE, TxResponse::BlockAck, 1)
+        single(self.seat.rates(), RATE, TxResponse::BlockAck, 1)
     }
     fn unsolicited(&self) -> Single<'id> {
-        single(self.rates, RATE, TxResponse::None, 1)
+        single(self.seat.rates(), RATE, TxResponse::None, 1)
     }
     fn aggregate(&self) -> Burst<'id> {
         burst(
-            self.rates,
+            self.seat.rates(),
             burst_rate(),
             MinimumMpduStartSpacing::NoRestriction,
             9,
@@ -227,7 +280,7 @@ impl<'a, 'm, 'id, M: MacPlacement> TxHarness<BYTES, FRAMES> for OverTheDevice<'a
     }
     fn stop(&mut self) {
         self.take();
-        self.port.device.parts.air.ended_by_reset(self.reset);
+        self.seat.stop();
         self.queues.reset();
         self.carried = Default::default();
     }
@@ -235,7 +288,11 @@ impl<'a, 'm, 'id, M: MacPlacement> TxHarness<BYTES, FRAMES> for OverTheDevice<'a
 
 /// `run` over the book and the device of [`FRAMES`] buffers, each category on its
 /// queue.
-fn over_the_device(run: impl FnOnce(&mut OverTheDevice<'_, '_, '_, Journal<'_>>)) {
+fn over_the_device(
+    run: impl for<'a, 'm, 'id> FnOnce(
+        &mut OverTheDevice<'a, 'id, TheDevice<'a, 'm, 'id, Journal<'_>>, AsWritten>,
+    ),
+) {
     let asked = core::pin::pin!(with_port(|rates| built(rates, run)));
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
     assert!(
@@ -250,7 +307,9 @@ fn over_the_device(run: impl FnOnce(&mut OverTheDevice<'_, '_, '_, Journal<'_>>)
 /// [`over_the_device`], its publications' rates `rates`'.
 fn built<'id>(
     rates: &RatePort<'id>,
-    run: impl FnOnce(&mut OverTheDevice<'_, '_, 'id, Journal<'_>>),
+    run: impl for<'a, 'm> FnOnce(
+        &mut OverTheDevice<'a, 'id, TheDevice<'a, 'm, 'id, Journal<'_>>, AsWritten>,
+    ),
 ) {
     let mut log = JournalLog::new(MacTransmitQueues::new(AsWritten));
     let memories = RadioMemories::new(&mut log, 0);
@@ -289,29 +348,23 @@ fn built<'id>(
         let counter = Ticking::default();
         let mut raised = Raised::default();
         let mut device = TxDevice {
-            mac: TxMac::Runs(&mut mac),
+            mac: TxMac::Runs(&mut mac, &powers),
             parts: TxParts {
                 installation: &mut installation,
                 air: &mut air,
-                powers: &powers,
                 counter: &counter,
                 indication: &mut raised,
             },
         };
-        run(&mut OverTheDevice {
+        let seat = TheDevice {
             port: Port {
                 book,
                 device: &mut device,
             },
             rates,
-            queues: log.answers(),
             reset: &reset,
-            airs: [AirDoes::Answers(EVERY); TX_QUEUES],
-            next: None,
-            carried: Default::default(),
-            went: Vec::new(),
-            contended: Vec::new(),
-        });
+        };
+        run(&mut OverTheDevice::new(seat, log.answers()));
         assert_eq!(raised.0, 0, "the model does nothing that it must not");
         TxAir::retire(air, &reset);
     })
