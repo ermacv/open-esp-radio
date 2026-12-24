@@ -546,11 +546,6 @@ pub(crate) fn interrupt_banks(
     )
 }
 
-/// The four ordinary EDCA transmit queues: logical queue `q` lives in the
-/// physical bank `3 - q` of the queue-control and queue-vector arrays.
-pub(crate) const ORDINARY_QUEUE_COUNT: u8 =
-    oer_ip_espressif_wifi_mac_block::registers::control_n::COUNT as u8;
-
 /// Element `position` of an `N`-element register array; `position` is below
 /// `N` by its caller's loop or table.
 pub(crate) const fn element<const N: usize>(position: usize) -> Index<N> {
@@ -566,7 +561,6 @@ pub mod block_ack;
 pub mod channel;
 pub mod coex;
 pub mod crypto;
-pub mod he;
 pub mod interrupt;
 pub mod phy_rate;
 pub mod rx;
@@ -578,15 +572,6 @@ pub mod tx_model;
 
 pub use block_ack::{InternalTxBlockAckSnapshot, RxBlockAckEntrySnapshot};
 pub use crypto::{MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, MacSppMode};
-pub use he::{
-    beamforming::{MacHeBeamformingReportProfile, MacHeBeamformingReportProfileError},
-    ofdma::{
-        MacHeMpduLength, MacHeTbLinkReservation, MacHeTbProgramError, MacHeTbTidLimit, MacHeTid,
-        MacHeTriggerTxQueueSnapshot,
-    },
-    peer::{MacHeAssociation, MacHePeerConfig},
-    tb::{MacHeTbStatistics, MacHeTbTxDiagnostics},
-};
 pub use interrupt::{
     ConnectedStaWithoutPowerSavePrepared, MacInterruptCause, MacInterruptEnableRegisters,
     MacInterruptEventRegisters, MacInterruptEvents, MacInterruptObservation,

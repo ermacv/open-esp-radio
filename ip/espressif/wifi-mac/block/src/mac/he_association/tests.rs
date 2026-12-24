@@ -1,0 +1,266 @@
+//! The HE20 association's connection, installation and removal.
+
+use oer_portable_machine_model::Read;
+use oer_portable_machine_model::offset;
+use oer_portable_values_bounded::{Index, bits::U32};
+
+use super::{
+    MacAssociationId, MacHeAssociation, MacHeDefaultPacketExtension, MacHePacketPadding,
+    MacHePeerConfig, MacMinimumMpduStartSpacing,
+};
+use crate::mac::MacHeBssColor;
+use crate::mac::tests::{Registers, same, same_answered};
+use crate::registers::{
+    ersu_and_vht_control::AutoAckAllowErsu,
+    multi_bssid_control::{self, BssColorEnable, PartialBssColorEnable},
+};
+
+const COLOR: U32<6> = U32::constant::<0x2a>();
+const ASSOCIATION: U32<11> = U32::constant::<0x123>();
+const SPACING: U32<3> = U32::constant::<5>();
+
+fn association() -> MacHeAssociation {
+    MacHeAssociation {
+        peer: MacHePeerConfig {
+            packet_padding: MacHePacketPadding::Us16,
+            default_packet_extension: MacHeDefaultPacketExtension::Us16,
+            bss_color: MacHeBssColor::from_bits(COLOR),
+            bss_color_enabled: BssColorEnable::Enabled,
+            partial_bss_color: PartialBssColorEnable::Enabled,
+            max_co_hosted_bssid_indicator: None,
+            extended_range_single_user: AutoAckAllowErsu::Allowed,
+        },
+        association_id: MacAssociationId::new(ASSOCIATION).expect("not zero"),
+        minimum_mpdu_start_spacing: MacMinimumMpduStartSpacing::code(SPACING),
+    }
+}
+
+/// Whether the BSS's color holds, then the color, then whether it is partial.
+fn colored(
+    mac: &mut Registers<'_>,
+    enabled: BssColorEnable,
+    color: U32<6>,
+    partial: PartialBssColorEnable,
+) {
+    let init = &mut mac.he_init_suffix;
+    init.modify_multi_bssid_control(|w| {
+        w.set_bss_color_enable(enabled);
+    });
+    init.modify_multi_bssid_control(|w| {
+        w.set_bss_color(color);
+    });
+    init.modify_multi_bssid_control(|w| {
+        w.set_partial_bss_color_enable(partial);
+    });
+}
+
+fn bitmap_cleared(mac: &mut Registers<'_>) {
+    mac.he_init_prefix.modify_rx_field_control(|w| {
+        w.set_color_bitmap_clear();
+    });
+}
+
+/// The five constellations' padding, the lowest first.
+fn padded(mac: &mut Registers<'_>, micros: U32<5>) {
+    let init = &mut mac.he_init_suffix;
+    init.modify_he_packet_padding(|w| {
+        w.set_bpsk_duration(micros);
+    });
+    init.modify_he_packet_padding(|w| {
+        w.set_qpsk_duration(micros);
+    });
+    init.modify_he_packet_padding(|w| {
+        w.set_qam16_duration(micros);
+    });
+    init.modify_he_packet_padding(|w| {
+        w.set_qam64_duration(micros);
+    });
+    init.modify_he_packet_padding(|w| {
+        w.set_qam256_duration(micros);
+    });
+}
+
+/// What an installation does after the co-hosted BSS; `second` is the second
+/// identifier whose resource units it takes.
+fn installed_after_the_co_hosted_bss(mac: &mut Registers<'_>, second: U32<11>) {
+    mac.disable_he_rts_threshold();
+    mac.set_extended_range_single_user(AutoAckAllowErsu::Allowed);
+    let policy = &mut mac.bssid_policy;
+    policy.modify_bssid_high(Index::constant::<0>(), |w| {
+        w.set_minimum_mpdu_start_spacing(SPACING);
+    });
+    policy.modify_bssid_high(Index::constant::<0>(), |w| {
+        w.set_association_id(ASSOCIATION);
+    });
+    let init = &mut mac.he_init_suffix;
+    init.modify_broadcast_ru_low(|w| {
+        w.set_association_id(ASSOCIATION);
+    });
+    init.read_multi_bssid_control();
+    mac.set_broadcast_resource_units(U32::ZERO, second);
+    padded(mac, U32::constant::<16>());
+    mac.init_buffer_status_report();
+}
+
+fn installed_before_the_co_hosted_bss(mac: &mut Registers<'_>) {
+    padded(mac, U32::constant::<16>());
+    colored(
+        mac,
+        BssColorEnable::Enabled,
+        COLOR,
+        PartialBssColorEnable::Enabled,
+    );
+    mac.he_init_suffix.modify_he_default_control(|w| {
+        w.set_default_pe_duration(U32::constant::<4>());
+    });
+}
+
+/// A color that does not hold is written as zero.
+#[test]
+fn a_connection_matches_the_bssid_and_takes_the_scan_s_color() {
+    for (enabled, color) in [
+        (BssColorEnable::Enabled, COLOR),
+        (BssColorEnable::Disabled, U32::ZERO),
+    ] {
+        same(
+            |mac| {
+                mac.connect_he_bss(
+                    MacHeBssColor::from_bits(COLOR),
+                    enabled,
+                    PartialBssColorEnable::Enabled,
+                );
+            },
+            |mac| {
+                let init = &mut mac.he_init_suffix;
+                init.modify_multi_bssid_control(|w| {
+                    w.set_he_bssid_enable();
+                });
+                init.modify_multi_bssid_control(|w| {
+                    w.set_bssid_select(U32::ZERO);
+                });
+                let power_save = &mut mac.rx_power_save;
+                power_save.modify_rx_power_save_control(|w| {
+                    w.set_intra_ppdu_ps_enable();
+                });
+                power_save.modify_rx_power_save_control(|w| {
+                    w.set_intra_ps_check_bss_color_enable();
+                });
+                bitmap_cleared(mac);
+                colored(mac, enabled, color, PartialBssColorEnable::Enabled);
+            },
+        );
+    }
+}
+
+/// A MAC of one BSSID, whatever its other bits.
+fn of_one_bssid(read: &Read) -> u32 {
+    if read.offset == offset!(multi_bssid_control::OFFSET) {
+        read.written() & !multi_bssid_control::MULTI_BSSID_ENABLE_MASK
+    } else {
+        read.written()
+    }
+}
+
+/// A MAC of several, whatever its other bits.
+fn of_several_bssids(read: &Read) -> u32 {
+    if read.offset == offset!(multi_bssid_control::OFFSET) {
+        read.written() | multi_bssid_control::MULTI_BSSID_ENABLE_MASK
+    } else {
+        read.written()
+    }
+}
+
+/// The co-hosted set's mask leaves out the bits that its members differ in.
+#[test]
+fn an_installation_goes_in_the_vendor_s_order_with_the_co_hosted_set_s_mask() {
+    for (indicator, mask) in [
+        (None, 0xff),
+        (Some(Index::constant::<0>()), 0xff),
+        (Some(Index::constant::<3>()), 0xf8),
+        (Some(Index::constant::<8>()), 0),
+    ] {
+        same_answered(
+            of_one_bssid,
+            |mac| {
+                let mut association = association();
+                association.peer.max_co_hosted_bssid_indicator = indicator;
+                mac.install_he_association(association);
+            },
+            |mac| {
+                installed_before_the_co_hosted_bss(mac);
+                let init = &mut mac.he_init_suffix;
+                init.read_multi_bssid_control();
+                init.modify_multi_bssid_control(|w| {
+                    w.assign_co_hosted_enable(indicator.is_some());
+                });
+                init.modify_multi_bssid_control(|w| {
+                    w.set_multi_bssid_mask(mask);
+                });
+                installed_after_the_co_hosted_bss(mac, U32::ZERO);
+            },
+        );
+    }
+}
+
+#[test]
+fn a_mac_of_several_bssids_keeps_its_co_hosted_fields() {
+    same_answered(
+        of_several_bssids,
+        |mac| {
+            let mut association = association();
+            association.peer.max_co_hosted_bssid_indicator = Some(Index::constant::<3>());
+            mac.install_he_association(association);
+        },
+        |mac| {
+            installed_before_the_co_hosted_bss(mac);
+            mac.he_init_suffix.read_multi_bssid_control();
+            installed_after_the_co_hosted_bss(mac, U32::constant::<0x7ff>());
+        },
+    );
+}
+
+#[test]
+fn a_removal_ends_the_bssid_s_match_and_the_color() {
+    same(
+        |mac| mac.clear_he_association(),
+        |mac| {
+            mac.he_init_suffix.modify_multi_bssid_control(|w| {
+                w.clear_he_bssid_enable();
+            });
+            bitmap_cleared(mac);
+            colored(
+                mac,
+                BssColorEnable::Disabled,
+                U32::ZERO,
+                PartialBssColorEnable::Disabled,
+            );
+        },
+    );
+}
+
+/// The one counts steps of four microseconds, the other microseconds.
+#[test]
+fn a_duration_is_its_register_s_count() {
+    use MacHeDefaultPacketExtension as Extension;
+    for (extension, steps) in [
+        (Extension::None, 0),
+        (Extension::Us4, 1),
+        (Extension::Us8, 2),
+        (Extension::Us12, 3),
+        (Extension::Us16, 4),
+    ] {
+        assert_eq!(extension.field().get(), steps);
+    }
+    for (padding, micros) in [
+        (MacHePacketPadding::None, 0),
+        (MacHePacketPadding::Us8, 8),
+        (MacHePacketPadding::Us16, 16),
+    ] {
+        assert_eq!(padding.field().get(), micros);
+    }
+}
+
+#[test]
+fn no_association_has_the_identifier_zero() {
+    assert_eq!(MacAssociationId::new(U32::ZERO), None);
+}

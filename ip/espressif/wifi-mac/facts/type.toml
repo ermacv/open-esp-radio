@@ -4203,12 +4203,17 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."DISABLE_BITMAP"]
-sources = ["BLOB_LIBPP_HAL_HE_OBSS_NARROW_BAND_RU"]
+sources = ["BLOB_HE_TRIGGER_QUEUE_AND_NARROW_RU_STORES_20261224", "HW_WIFIMAC_HE_WORDS_20261224"]
 provenance = "observed"
 
 [review.entity."DISABLE_BITMAP.VALUE"]
-sources = ["BLOB_LIBPP_HAL_HE_OBSS_NARROW_BAND_RU"]
+sources = ["BLOB_HE_TRIGGER_QUEUE_AND_NARROW_RU_STORES_20261224", "HW_WIFIMAC_HE_WORDS_20261224"]
 provenance = "observed"
+
+[review.entity."DISABLE_BITMAP.BITS_24_31_OPAQUE"]
+sources = ["BLOB_HE_TRIGGER_QUEUE_AND_NARROW_RU_STORES_20261224"]
+accuracy = "exact"
+completeness = "partial"
 
 [review.entity."HE_OBSS_NARROW_BAND_RU_CONTROL"]
 sources = ["BLOB_LIBPP_HAL_HE_OBSS_NARROW_BAND_RU"]
@@ -6471,6 +6476,11 @@ provenance = "observed"
 [review.entity."HE_SCRATCH%s.NEXT_LINK"]
 sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_DBG_READ_TX_MPLEN", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB"]
 provenance = "observed"
+
+[review.entity."HE_SCRATCH%s.BITS_21_31_OPAQUE"]
+sources = ["BLOB_HE_TRIGGER_QUEUE_AND_NARROW_RU_STORES_20261224"]
+accuracy = "exact"
+completeness = "partial"
 
 [review.entity."ENTRY_PEER_LOW%s"]
 sources = ["BLOB_LIBPP_HAL_CRYPTO"]
@@ -9162,7 +9172,7 @@ write-range = { min = 0x0, max = 0x1f }
 
 [[registers.fields]]
 name = "BPSK_SIGNAL_MODE"
-values = [{ name = "MODE_1", value = 1 }]
+values = { dictionary = "BF_REPORT_SIGNAL_MODE" }
 bits = "6:5"
 class = "plain"
 write-range = { min = 0x0, max = 0x3 }
@@ -9188,7 +9198,7 @@ write-range = { min = 0x0, max = 0x1f }
 
 [[registers.fields]]
 name = "QPSK_SIGNAL_MODE"
-values = [{ name = "MODE_1", value = 1 }]
+values = { dictionary = "BF_REPORT_SIGNAL_MODE" }
 bits = "15:14"
 class = "plain"
 write-range = { min = 0x0, max = 0x3 }
@@ -9214,7 +9224,7 @@ write-range = { min = 0x0, max = 0x1f }
 
 [[registers.fields]]
 name = "QAM16_SIGNAL_MODE"
-values = [{ name = "MODE_1", value = 1 }]
+values = { dictionary = "BF_REPORT_SIGNAL_MODE" }
 bits = "24:23"
 class = "plain"
 write-range = { min = 0x0, max = 0x3 }
@@ -11586,6 +11596,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "QUEUE_CONTROL%s"
 offset = 0xcf8
 dim = { count = 8, stride = 0x10 }
+store-without-read = { sources = ["BLOB_HE_TRIGGER_QUEUE_AND_NARROW_RU_STORES_20261224"] }
 description = "Canonical WDEVTXQ_CONF1. Eight physical queue words are addressed in reverse logical order: physical array index seven is logical queue zero. Complete multi-BSSID clear independently clears bit two. Complete blob and ROM libpp[hal_mac_tx.o]::mac_tx_set_tb and rom[]::mac_tx_set_tb construct the logical-queue-zero-through-three word from only the preserved bit two, TB_ENA, logical queue as MU-EDCA selection, first MPDU-link index and frame TID; all other bits are cleared. The legacy PPDU formatter clears bit 3 of physical entries four through seven, which is the same TB_ENA field rather than an independent PPDU-control register. An open ordinary-SU HE pre-port baseline read all eight logical queues with TB_ENA=0 and the decoded TID, MU-EDCA selection, MPDU-length-link and minimum-power fields zero; Trigger/TB hardware counters also remained zero."
 
 [[registers.fields]]
@@ -11921,13 +11932,13 @@ class = "read-only"
 name = "SOFTWARE_BSR%s"
 offset = 0xd78
 dim = { count = 8, stride = 0x8 }
-description = "WDEVTXQBSR_SW[0-7]. The debug decoder reads all eight low-twenty-bit values. Complete blob and ROM libpp[hal_mac_tx.o]::mac_tx_set_tb and rom[]::mac_tx_set_tb independently prove write semantics for logical queues zero through three: preserve bits 31:20 and replace VALUE with the sum of linked frame-state +0x22 halfwords before publishing the queue-ready bit. Complete dbg_read_tx_ppdu names that halfword msdu_len. Rev0 open HIL programmed 47104 for logical queue two with the exact ROM sequence, then observed VALUE zero immediately after validity became visible. Treat reads as live hardware state rather than durable software-write readback until a Trigger HIL resolves whether the value was consumed or rejected."
+description = "WDEVTXQBSR_SW[0-7]. The debug decoder reads all eight low-twenty-bit values. Complete blob and ROM libpp[hal_mac_tx.o]::mac_tx_set_tb and rom[]::mac_tx_set_tb independently prove write semantics for logical queues zero through three: preserve bits 31:20 and replace VALUE with the first linked frame-state's +0x22 halfword, once for each linked frame, before publishing the queue-ready bit. Complete dbg_read_tx_ppdu names that halfword msdu_len. Rev0 open HIL programmed 47104 for logical queue two with the exact ROM sequence, then observed VALUE zero immediately after validity became visible. Treat reads as live hardware state rather than durable software-write readback until a Trigger HIL resolves whether the value was consumed or rejected."
 
 [[registers.fields]]
 name = "VALUE"
 bits = "19:0"
 class = "plain"
-description = "Software BSR value. On the recovered Trigger-based TX path this is the low-twenty-bit sum of the original MSDU lengths from linked frame-state +0x22, not the encoded MPDU/PSDU lengths."
+description = "Software BSR value. On the recovered Trigger-based TX path this is the low twenty bits of the first linked frame-state's original MSDU length (+0x22) once for each linked frame, not the encoded MPDU/PSDU lengths."
 write-range = { min = 0x0, max = 0xfffff }
 
 [[registers.fields]]
@@ -12615,13 +12626,20 @@ description = "Observed source use; the individual hardware meaning is unknown."
 [[registers]]
 name = "DISABLE_BITMAP"
 offset = 0xe9c
-description = "Twenty-bit OBSS narrow-band RU disable bitmap written as 0xfffff when disabled and zero when enabled."
+store-without-read = { sources = ["BLOB_HE_TRIGGER_QUEUE_AND_NARROW_RU_STORES_20261224"] }
+description = "OBSS narrow-band RU disable bitmap: a store of the whole word, twenty-four ones when disabled and zero when enabled."
 
 [[registers.fields]]
 name = "VALUE"
-bits = "19:0"
+bits = "23:0"
 class = "plain"
-write-range = { min = 0x0, max = 0xfffff }
+write-range = { min = 0x0, max = 0xffffff }
+
+[[registers.fields]]
+name = "BITS_24_31_OPAQUE"
+bits = "31:24"
+class = "plain"
+description = "Observed as zero in the vendor's store of the whole word (libpp[hal_mac_ctl.o]::hal_he_disable_obss_narrow_bw_ru); the hardware meaning is unknown."
 
 [[registers]]
 name = "HE_OBSS_NARROW_BAND_RU_CONTROL"
@@ -15421,7 +15439,8 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "HE_SCRATCH%s"
 offset = 0x15f0
 dim = { count = 120, stride = 0x4 }
-description = "Parent clears 120 consecutive words from 0x201055f0 through 0x201057cc. Complete dbg_read_tx_mplen reads the same aperture as the hardware TX MPDU-length link table and names bits 13:0 MPDU_LEN and bits 20:14 NEXT. Complete libpp[hal_mac_tx.o]::mac_tx_set_mplen preserves bits 31:21, writes the fourteen-bit DMA metadata length (plus four when metadata word one bit 28 is set), and links contiguous allocated entries; the terminal entry uses NEXT=0x7f."
+store-without-read = { sources = ["BLOB_HE_TRIGGER_QUEUE_AND_NARROW_RU_STORES_20261224"] }
+description = "Parent clears 120 consecutive words from 0x201055f0 through 0x201057cc. Complete dbg_read_tx_mplen reads the same aperture as the hardware TX MPDU-length link table and names bits 13:0 MPDU_LEN and bits 20:14 NEXT. Complete libpp[hal_mac_tx.o]::mac_tx_set_mplen stores the whole word without a read, bits 31:21 zero: the fourteen-bit DMA metadata length (plus four when metadata word one bit 28 is set), and the link to the next allocated entry; the terminal entry uses NEXT=0x7f."
 
 [[registers.fields]]
 name = "MPDU_LENGTH"
@@ -15435,6 +15454,12 @@ values = [{ name = "END", value = 127 }]
 bits = "20:14"
 class = "plain"
 write-range = { min = 0x0, max = 0x7f }
+
+[[registers.fields]]
+name = "BITS_21_31_OPAQUE"
+bits = "31:21"
+class = "plain"
+description = "Observed as zero in the vendor's store of the whole word (libpp[hal_mac_tx.o]::mac_tx_set_mplen); the hardware meaning is unknown."
 
 [[registers]]
 name = "ENTRY_PEER_LOW%s"
@@ -15681,6 +15706,13 @@ description = "Whether CCMP authenticates the QoS A-MSDU-present bit for an inte
 width = 1
 values = [{ name = "UNAUTHENTICATED", value = 0x0, description = "The A-MSDU-present bit is not authenticated.", sources = ["BLOB_LIBPP_SPP_AMSDU"] }, { name = "AUTHENTICATED", value = 0x1, description = "The A-MSDU-present bit is authenticated (SPP A-MSDU).", sources = ["BLOB_LIBPP_SPP_AMSDU"] }]
 sources = ["BLOB_LIBPP_SPP_AMSDU"]
+
+[[dictionaries]]
+name = "BF_REPORT_SIGNAL_MODE"
+description = "What the rate of a beamforming report's profile counts in: hal_he_set_bf_report_rate publishes the same mode for its 16-QAM, QPSK and BPSK profiles."
+width = 2
+values = [{ name = "RATE_CODE", value = 0x0, description = "The rate is a code of the MAC's rate table, as PLCP1.RATE holds it.", sources = ["BLOB_BF_REPORT_SIGNAL_MODES_20261224"] }, { name = "MODE_1", value = 0x1, description = "The rate is an index of ten. The cold init's mode; its format is not established.", sources = ["BLOB_BF_REPORT_SIGNAL_MODES_20261224", "BLOB_LIBPP_HAL_HE_INIT_PREFIX"] }, { name = "MODE_2", value = 0x2, description = "The rate is an index of ten, the mode of the profile with DCM and extended range, so an HE format.", sources = ["BLOB_BF_REPORT_SIGNAL_MODES_20261224"] }]
+sources = ["BLOB_BF_REPORT_SIGNAL_MODES_20261224", "BLOB_LIBPP_HAL_HE_INIT_PREFIX"]
 
 [[dictionaries]]
 name = "BF_REPORT_DCM"
