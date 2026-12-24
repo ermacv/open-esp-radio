@@ -73,7 +73,7 @@ pub trait Single: Sized {
     type Exchange: Exchange<Buffer = Self::Buffer>;
 
     /// Its frame's bytes.
-    fn frame_len(&self) -> usize;
+    fn frame_len(&self) -> FrameBytes;
 
     /// Whether its buffer may leave for a spare: the proof, or what blocks it
     /// with the unit back. Nothing changes while it answers.
@@ -129,7 +129,7 @@ pub trait Chain: Sized {
 pub trait Fit<const L: usize> {
     /// The unit joined into `place` from its first octet, its header included:
     /// its bytes.
-    fn join(self, place: &mut [u8; L]) -> usize;
+    fn join(self, place: &mut [u8; L]) -> UnitBytes;
 }
 
 /// Where the spares rest between whoever gives one back and the keeper, which takes them. It
@@ -154,6 +154,39 @@ impl<B: Brand> Spares for HandleSet<B> {
 /// A long place: `L` bytes a chain is joined into, lent by its owner.
 pub type Place<'p, const L: usize> = &'p mut [u8; L];
 
+/// The octets of a frame behind its header, as the hardware wrote them: a word more than the frame
+/// itself at most.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FrameBytes(usize);
+
+impl FrameBytes {
+    /// `octets` of them.
+    pub const fn new(octets: usize) -> Self {
+        Self(octets)
+    }
+
+    /// Their number.
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
+/// The octets of a unit from its first: its header, then its frame's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UnitBytes(usize);
+
+impl UnitBytes {
+    /// `octets` of them.
+    pub const fn new(octets: usize) -> Self {
+        Self(octets)
+    }
+
+    /// Their number.
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
 /// What goes down: a frame with its bytes.
 #[derive(Debug, Eq, PartialEq)]
 pub enum Down<'p, B, const L: usize> {
@@ -162,7 +195,7 @@ pub enum Down<'p, B, const L: usize> {
         /// The buffer, CPU-held.
         buffer: B,
         /// Its frame's bytes.
-        len: usize,
+        len: FrameBytes,
     },
     /// A chain joined into a long place from its unit's first octet: its
     /// header, then its frame, as they lie in a rebound unit's buffer.
@@ -170,7 +203,7 @@ pub enum Down<'p, B, const L: usize> {
         /// The place.
         place: Place<'p, L>,
         /// Its unit's bytes, its header's included.
-        len: usize,
+        len: UnitBytes,
     },
 }
 
@@ -199,7 +232,7 @@ pub enum Down<'p, B, const L: usize> {
 /// # enum Never {}
 /// # impl oer_soc_espressif_family_radio_ieee80211_receive_keeper::Single for Never {
 /// #     type Buffer = u32; type Blocked = (); type Exchange = Never;
-/// #     fn frame_len(&self) -> usize { match *self {} }
+/// #     fn frame_len(&self) -> oer_soc_espressif_family_radio_ieee80211_receive_keeper::FrameBytes { match *self {} }
 /// #     fn exchange(self) -> Result<Never, ((), Self)> { match self {} }
 /// # }
 /// # impl oer_soc_espressif_family_radio_ieee80211_receive_keeper::Exchange for Never {
@@ -212,7 +245,7 @@ pub enum Down<'p, B, const L: usize> {
 /// #     fn discard(self) -> Result<(), ((), Self)> { match self {} }
 /// # }
 /// # impl<const L: usize> oer_soc_espressif_family_radio_ieee80211_receive_keeper::Fit<L> for Never {
-/// #     fn join(self, _: &mut [u8; L]) -> usize { match self {} }
+/// #     fn join(self, _: &mut [u8; L]) -> oer_soc_espressif_family_radio_ieee80211_receive_keeper::UnitBytes { match self {} }
 /// # }
 /// let mut down = AffineSpscQueue::<Down<'_, u32, 1_500>, 4>::new();
 /// let mut places = AffineSpscQueue::<Place<'_, 1_500>, 2>::new();

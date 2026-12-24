@@ -134,8 +134,8 @@ impl<'s> Single for FakeSingle<'s> {
     type Blocked = Reason;
     type Exchange = FakeExchange<'s>;
 
-    fn frame_len(&self) -> usize {
-        self.len
+    fn frame_len(&self) -> FrameBytes {
+        FrameBytes::new(self.len)
     }
 
     fn exchange(self) -> Result<FakeExchange<'s>, (Reason, Self)> {
@@ -187,12 +187,12 @@ impl<'s> Chain for FakeChain<'s> {
 }
 
 impl<const P: usize> Fit<P> for FakeFit<'_> {
-    fn join(self, place: &mut [u8; P]) -> usize {
+    fn join(self, place: &mut [u8; P]) -> UnitBytes {
         self.script.asked.push(Asked::Join);
         for byte in place.iter_mut().take(self.len) {
             *byte = 0xA5;
         }
-        self.len
+        UnitBytes::new(self.len)
     }
 }
 
@@ -223,7 +223,7 @@ fn run(
         down_tx
             .try_send(Down::Rebound {
                 buffer: u32::MAX,
-                len: 0,
+                len: FrameBytes::new(0),
             })
             .unwrap();
     }
@@ -243,8 +243,9 @@ fn run(
             Down::Rebound {
                 buffer: u32::MAX, ..
             } => {}
-            Down::Rebound { buffer, len } => came.push(Came::Rebound(buffer, len)),
+            Down::Rebound { buffer, len } => came.push(Came::Rebound(buffer, len.get())),
             Down::Joined { place, len } => {
+                let len = len.get();
                 assert!(place.iter().take(len).all(|&byte| byte == 0xA5));
                 came.push(Came::Joined(len));
             }

@@ -12,7 +12,7 @@ use core::task::{Context, Poll};
 
 use oer_portable_memory_hand_over::{AffineSpscQueue, AffineSpscSender, Latch, LatchRaise};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
-    Down, Ends, Place, Served, Spares, Stop,
+    Down, Ends, FrameBytes, Place, Served, Spares, Stop,
 };
 use oer_soc_espressif_family_radio_ieee80211_receive_list::Anomaly;
 
@@ -109,7 +109,7 @@ impl KeeperRing for Units {
             rebound += 1;
             permit.send(Down::Rebound {
                 buffer: spare,
-                len: 100,
+                len: FrameBytes::new(100),
             });
         };
         Service {
