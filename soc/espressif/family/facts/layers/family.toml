@@ -1008,12 +1008,15 @@ words = [
 # `PMA_NAPOT 0xC0000000`, `PMA_NONCACHEABLE` BIT(27), `PMA_L` BIT(29)); the
 # entry count is the sixteen `pmacfg0..15`/`pmaaddr0..15` the S31 rev0 hart 1
 # reads (HW_S31_HART1_ENTRY_20261031), whose disabled entries read
-# `0x08000000` (NONCACHEABLE alone).
+# `0x08000000` (NONCACHEABLE alone). The granule: a bound is a multiple of 128
+# bytes, for the address CSR keeps no lower bits
+# (HW_S31_PMA_GRANULE_20261224: 0x3fffffff written, 0x3fffffe0 read).
 [pma]
 cfg-csr = 0xbc0
 addr-csr = 0xbd0
 entries = 16
 address-shift = 2
+granule = 128
 enable = 0x00000001
 execute = 0x00000004
 write = 0x00000008

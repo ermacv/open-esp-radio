@@ -89,7 +89,8 @@ impl Pma {
     ///
     /// SOURCE: ESP-IDF 4d80c1b2
     /// `components/esp_hw_support/port/esp32s31/cpu_region_protect.c` ("End of address
-    /// space": the last entry, without access, at `UINT32_MAX`).
+    /// space": the last entry, without access, at `UINT32_MAX`, of which the CSR keeps
+    /// the granules).
     pub fn of(facts: &Facts) -> Result<Self> {
         let missing = |what: &str| format!("{}: the PMA chain needs {what}", facts.id);
         let csrs = facts.pma.ok_or_else(|| missing("the family's `[pma]`"))?;
@@ -99,9 +100,16 @@ impl Pma {
             .ok_or_else(|| missing("`[pma-chain]`"))?
             .ranges;
         let memory = facts.memory.as_ref().ok_or_else(|| missing("`[memory]`"))?;
-        let granule = 1_u32
-            .checked_shl(u32::from(csrs.address_shift))
-            .ok_or("the PMA address shift exceeds a word")?;
+        let granule = csrs.granule;
+        let named = granule
+            .checked_shr(u32::from(csrs.address_shift))
+            .is_some_and(|granule| granule > 0);
+        if !granule.is_power_of_two() || !named {
+            return Err(format!(
+                "`[pma] granule` {granule} is no power of two that the address CSR can name"
+            )
+            .into());
+        }
         let configuration = |access: PmaAccess, cached: bool| {
             let (read, write, execute) = access.bits();
             let mut config = csrs.top_of_range | csrs.enable;
@@ -316,7 +324,7 @@ mod tests {
         assert!(pma.entries.len() <= usize::from(csrs.entries));
     }
 
-    /// What lies above the last range has no access, up to the last word, which no
+    /// What lies above the last range has no access, up to the last granule, which no
     /// top-of-range entry can name; a range that reaches there leaves no gap to close.
     #[test]
     fn the_chain_is_closed_to_the_end_of_the_address_space() {
@@ -326,7 +334,7 @@ mod tests {
             panic!("a range and its close");
         };
         assert_eq!(last_range.name, "psram");
-        assert_eq!((close.name.as_str(), close.end), ("gap", 0xffff_fffc));
+        assert_eq!((close.name.as_str(), close.end), ("gap", 0xffff_ff80));
         let access = pma.csrs.read | pma.csrs.write | pma.csrs.execute;
         assert_eq!(close.config & access, 0);
         assert_ne!(close.config & pma.csrs.enable, 0);
@@ -339,7 +347,7 @@ mod tests {
             .push(PmaRange::Bounds(PmaBounds {
                 name: "top".into(),
                 start: 0xf000_0000,
-                end: 0xffff_fffc,
+                end: 0xffff_ff80,
                 access: PmaAccess::Rw,
                 cached: false,
             }));
@@ -367,6 +375,9 @@ mod tests {
         };
         assert!(edit(&|ranges| ranges.insert(0, bounds(0x2010_0001, 0x2010_0101))).is_err());
         assert!(edit(&|ranges| ranges.insert(1, bounds(0, 0x100))).is_err());
+        // A word is not enough: the CSR would keep another bound than was written.
+        assert!(edit(&|ranges| ranges.insert(0, bounds(0, 0x80))).is_ok());
+        assert!(edit(&|ranges| ranges.insert(0, bounds(0, 0x84))).is_err());
         assert!(
             edit(&|ranges| {
                 for step in 1..12 {
