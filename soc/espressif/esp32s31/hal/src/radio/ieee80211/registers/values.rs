@@ -8,6 +8,9 @@
 /// every interface field of the MAC takes.
 pub use oer_ip_espressif_wifi_mac_block::registers::dictionaries::Interface as MacInterface;
 
+/// A priority of the packet-traffic information, under the HAL's name.
+pub use oer_ip_espressif_wifi_mac_block::Pti as MacPti;
+
 /// The interface's selector in a TX queue's `PLCP1.BSSID_SELECT`, which the
 /// model leaves a number: the HAL writes the interface's own value there.
 ///
@@ -31,19 +34,6 @@ pub(crate) const fn interface_bssid_select(
         MacInterface::AccessPoint => oer_portable_values_bounded::bits::U32::constant::<1>(),
         MacInterface::Context2 => oer_portable_values_bounded::bits::U32::constant::<2>(),
         MacInterface::Context3 => oer_portable_values_bounded::bits::U32::constant::<3>(),
-    }
-}
-
-/// The interface's element of the four-entry interface register arrays.
-pub const fn interface_index(
-    interface: MacInterface,
-) -> oer_portable_values_bounded::Index<{ oer_ip_espressif_wifi_mac_block::registers::config::COUNT }>
-{
-    match interface {
-        MacInterface::Station => oer_portable_values_bounded::Index::constant::<0>(),
-        MacInterface::AccessPoint => oer_portable_values_bounded::Index::constant::<1>(),
-        MacInterface::Context2 => oer_portable_values_bounded::Index::constant::<2>(),
-        MacInterface::Context3 => oer_portable_values_bounded::Index::constant::<3>(),
     }
 }
 
@@ -149,59 +139,6 @@ impl WifiDescriptorAddressLow {
 
     /// Return the checked numeric value.
     pub const fn get(self) -> u32 {
-        self.0
-    }
-}
-
-/// One reviewed four-bit Wi-Fi packet-traffic-information value. Its scheduling policy remains outside the PAC.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct MacPti(
-    oer_portable_values_bounded::bits::U32<
-        { oer_ip_espressif_wifi_mac_block::registers::default_control::WIFI_DEFAULT_PTI_WIDTH },
-    >,
-);
-
-impl MacPti {
-    pub const MIN: u32 = 0x00000000;
-    pub const MAX: u32 =
-        oer_ip_espressif_wifi_mac_block::registers::default_control::WIFI_DEFAULT_PTI_MAX;
-
-    /// Preserve a shared coexistence priority in the MAC field. The entire
-    /// source domain must fit the generated field geometry at compile time.
-    pub fn from_coex(pti: oer_soc_espressif_family_radio_coex::CoexPti) -> Self {
-        // The field holds every number below sixteen, checked by the `From`
-        // where it is monomorphized.
-        Self(oer_portable_values_bounded::bits::U32::from(pti.index()))
-    }
-
-    /// Construct a value only when it lies in the reviewed inclusive range.
-    pub const fn new(value: u32) -> Option<Self> {
-        match oer_portable_values_bounded::bits::U32::new(value) {
-            Ok(bits) => Some(Self(bits)),
-            Err(_) => None,
-        }
-    }
-
-    /// The value of a 4-bit field, which the range holds whole.
-    pub const fn from_bits(
-        bits: oer_portable_values_bounded::bits::U32<
-            { oer_ip_espressif_wifi_mac_block::registers::default_control::WIFI_DEFAULT_PTI_WIDTH },
-        >,
-    ) -> Self {
-        Self(bits)
-    }
-
-    /// Return the checked numeric value.
-    pub const fn get(self) -> u32 {
-        self.0.get()
-    }
-
-    /// The priority as the four-bit PTI fields hold it.
-    pub const fn field(
-        self,
-    ) -> oer_portable_values_bounded::bits::U32<
-        { oer_ip_espressif_wifi_mac_block::registers::default_control::WIFI_DEFAULT_PTI_WIDTH },
-    > {
         self.0
     }
 }

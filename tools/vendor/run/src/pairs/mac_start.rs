@@ -346,7 +346,9 @@ const ADDRESS_VALID: u32 = 0x0001_0000;
 ///    SOURCE: the pinned `libpp.a`; the owner's word, 2026-12-24, for the two
 ///    that are not the log's.
 /// 8. **The two interface addresses follow.** The vendor's `chip_enable` publishes
-///    them after `hal_init` (`wifi_set_rx_policy(0)`).
+///    them after `hal_init` (`wifi_set_rx_policy(0)`). Its leaf,
+///    `hal_mac_set_addr`, run alone, stores the two words unread; ours reads each
+///    and keeps nothing of it.
 fn expected(vendor: &[Step]) -> Vec<Step> {
     let access = |step: &Step| match step {
         Step::Access(access) => Some(*access),

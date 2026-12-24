@@ -5,11 +5,11 @@
 //! Bluetooth, BLE or IEEE 802.15.4 PHY paths.
 
 pub use crate::types::{
-    MacCoexPrioritySnapshot, MacInterface, MacKeyInstallOutcome, MacPti, MacRoleReceivePolicy,
-    MacRxDecodeErrorStatistics, MacRxDecodeErrorStatisticsDelta, MacRxHangStatistics,
-    MacRxHangStatisticsDelta, MacRxPrimaryStatistics, MacRxPrimaryStatisticsDelta,
-    MacRxStatisticsSnapshot, MacStaApReceivePlan, MacStaPolicyMode, MacTxPowerTable, MacTxPtiCount,
-    MacTxPtiProgram, MacTxQueueIndex, MacTxStatisticsSnapshot, RxBlockAckEntrySnapshot,
+    MacInterface, MacKeyInstallOutcome, MacPti, MacRoleReceivePolicy, MacRxDecodeErrorStatistics,
+    MacRxDecodeErrorStatisticsDelta, MacRxHangStatistics, MacRxHangStatisticsDelta,
+    MacRxPrimaryStatistics, MacRxPrimaryStatisticsDelta, MacRxStatisticsSnapshot,
+    MacStaApReceivePlan, MacStaPolicyMode, MacTxPowerTable, MacTxPtiCount, MacTxPtiProgram,
+    MacTxQueueIndex, MacTxStatisticsSnapshot, RxBlockAckEntrySnapshot,
 };
 
 pub use crate::radio::ieee80211::registers::channel::MacActivity;
@@ -195,8 +195,7 @@ impl<'registers> WifiMacHal<'registers> {
     /// transaction. The typed interface selector prevents accidental bank
     /// aliasing while keeping register encoding private to the PAC.
     pub fn program_interface_address(&mut self, interface: MacInterface, address: [u8; 6]) {
-        self.pac_mut()
-            .program_receive_interface_address(interface, address);
+        self.pac_mut().mac.publish_address(interface, address);
     }
 
     /// Publish one interface BSSID through the complete register transaction.
@@ -264,8 +263,8 @@ impl<'registers> WifiMacHal<'registers> {
         self.pac().tx_statistics_snapshot()
     }
 
-    pub fn coex_priority_snapshot(&self) -> MacCoexPrioritySnapshot {
-        self.pac().mac_coex_priority_snapshot()
+    pub fn coex_priority_snapshot(&self) -> oer_ip_espressif_wifi_mac_block::Priorities {
+        self.pac().mac.priorities()
     }
 
     /// Apply the interface's association mode before its first key installation.
@@ -383,7 +382,7 @@ impl<'registers> WifiMacHal<'registers> {
 
     /// Initialize the reviewed HE buffer-status-report register state.
     pub fn initialize_he_buffer_status_report(&mut self) {
-        self.pac_mut().initialize_he_buffer_status_report();
+        self.pac_mut().mac.init_buffer_status_report();
     }
 
     /// Publish the reviewed HE beamforming report-rate register image.

@@ -565,26 +565,21 @@ mod values;
 pub mod block_ack;
 pub mod channel;
 pub mod coex;
-pub mod cold_start;
 pub mod crypto;
-pub mod hal_init_tail;
 pub mod he;
-pub mod interface_address;
 pub mod interrupt;
 pub mod phy_rate;
 pub mod rx;
+pub mod slow_clock;
 pub mod sniffer;
 pub mod softap_tsf;
 pub mod tsf;
 pub mod tx;
 
 pub use block_ack::{InternalTxBlockAckSnapshot, RxBlockAckEntrySnapshot, TxBlockAckPayload};
-pub use coex::init::MacCoexPrioritySnapshot;
 pub use crypto::{MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, MacSppMode};
-pub use hal_init_tail::MacRtcCalibration;
 pub use he::{
     beamforming::{MacHeBeamformingReportProfile, MacHeBeamformingReportProfileError},
-    init_suffix::MAC_MINIMUM_TX_POWER_DBM,
     ofdma::{
         MacHeMpduLength, MacHeTbLinkReservation, MacHeTbProgramError, MacHeTbTidLimit, MacHeTid,
         MacHeTriggerTxQueueSnapshot,
@@ -609,6 +604,7 @@ pub use rx::{
         MacRxStatisticsSnapshot,
     },
 };
+pub use slow_clock::MacRtcCalibration;
 pub use tsf::StaTbttSchedule;
 pub use tx::{
     FecCoding, GuardInterval, HtChannelWidth, MAC_TX_ABORT_SETTLE, MacAckSnr, MacAifsn, MacBackoff,

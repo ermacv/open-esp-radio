@@ -295,7 +295,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_high_value(U32::constant::<0>());
         });
         self.set_he_packet_padding(peer.packet_padding_duration);
-        self.initialize_he_buffer_status_report();
+        self.mac.init_buffer_status_report();
     }
 
     /// Remove the interface-zero HE association: HE BSSID matching off, the

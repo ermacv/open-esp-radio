@@ -5,11 +5,21 @@ use oer_portable_machine_mmio::Placement;
 use crate::registers;
 
 mod antenna_init;
+mod coex_init;
+mod cold_start;
 mod enable;
+mod he_init;
+mod he_init_suffix;
+mod interface_address;
 mod last_rx_buffer;
 mod stop;
+mod tail;
 mod txrx_init;
 
+pub use coex_init::{ColdPriorities, Priorities, Pti};
+pub use cold_start::ColdStart;
+pub use he_init_suffix::{MINIMUM_TX_POWER_DBM, MINIMUM_TX_POWER_HIGH, MINIMUM_TX_POWER_LOW};
+pub use interface_address::interface_index;
 pub use txrx_init::DelaySlot;
 
 macro_rules! divisions {

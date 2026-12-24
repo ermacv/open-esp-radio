@@ -1,6 +1,7 @@
 //! The cold MAC handshake.
 
-use crate::radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters};
+use oer_ip_espressif_wifi_mac_block::{ColdStart, Mac};
+use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::Duration;
 
@@ -42,17 +43,17 @@ pub struct MacColdStartOutcome {
 /// edge (mask and clear every MAC event) is the radio interrupt handler's:
 /// it keeps the MAC's banks masked between epochs and clears them when it
 /// activates one.
-pub(crate) async fn run_cold_handshake<M: MacPlacement, T: Timer>(
-    mac: &mut WifiRadioRegisters<M>,
+pub(crate) async fn run_cold_handshake<P: Placement, T: Timer>(
+    mac: &mut Mac<P>,
     timer: &T,
     deadline: Duration,
 ) -> Result<MacColdStartOutcome, MacColdStartError> {
-    mac.request_mac_cold_start();
+    mac.request_cold_start();
     let end = timer
         .deadline_after(deadline)
         .map_err(|_| MacColdStartError::TimerOverflow)?;
     let mut samples = 0_u32;
-    while !mac.sample_mac_cold_start_ready() {
+    while mac.cold_start() == ColdStart::Pending {
         samples = samples.saturating_add(1);
         if timer.now() >= end {
             return Err(MacColdStartError::HandshakeTimedOut { samples, deadline });

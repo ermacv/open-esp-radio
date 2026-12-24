@@ -2,9 +2,10 @@
 
 use crate::{
     radio::coex::{CoexEventId, CoexPti},
-    radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters},
     types::MacPti,
 };
+use oer_ip_espressif_wifi_mac_block::ColdPriorities;
+use oer_portable_values_bounded::bits::U32;
 
 /// The four OSI coexistence event numbers queried by complete cold init.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -54,10 +55,6 @@ const fn numbered<const NUMBER: u8>() -> CoexEventId {
 pub struct MacCoexPti(MacPti);
 
 impl MacCoexPti {
-    pub const fn value(self) -> u8 {
-        self.0.get() as u8
-    }
-
     const fn pti(self) -> MacPti {
         self.0
     }
@@ -65,69 +62,33 @@ impl MacCoexPti {
 
 impl From<CoexPti> for MacCoexPti {
     fn from(pti: CoexPti) -> Self {
-        Self(MacPti::from_coex(pti))
+        // The field holds every number below sixteen, checked by the `From`
+        // where it is monomorphized.
+        Self(MacPti::from_bits(U32::from(pti.index())))
     }
-}
-
-/// All callback samples consumed by the complete cold COEX setter graph.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacColdCoexPti {
-    rx_ack: MacCoexPti,
-    wifi_default: MacCoexPti,
-    tb: [MacCoexPti; 7],
-    beamforming: [MacCoexPti; 3],
-    multi_target: [MacCoexPti; 2],
 }
 
 pub trait MacCoexPtiSource {
     fn mac_coex_pti(&mut self, event: MacCoexEvent) -> MacCoexPti;
 }
 
-impl MacColdCoexPti {
-    /// Query the platform in the exact callback order of complete `hal_init`
-    /// and `hal_set_ofdma_sequence_pti`.
-    pub fn query<S: MacCoexPtiSource>(source: &mut S) -> Self {
-        let rx_ack = source.mac_coex_pti(MacCoexEvent::Event3);
-        let wifi_default = source.mac_coex_pti(MacCoexEvent::Event15);
-        let tb = [
-            source.mac_coex_pti(MacCoexEvent::Event1),
-            source.mac_coex_pti(MacCoexEvent::Event3),
-            source.mac_coex_pti(MacCoexEvent::Event3),
-            source.mac_coex_pti(MacCoexEvent::Event3),
-            source.mac_coex_pti(MacCoexEvent::Event1),
-            source.mac_coex_pti(MacCoexEvent::Event1),
-            source.mac_coex_pti(MacCoexEvent::Event1),
-        ];
-        let beamforming = [
-            source.mac_coex_pti(MacCoexEvent::Event1),
-            source.mac_coex_pti(MacCoexEvent::Event3),
-            source.mac_coex_pti(MacCoexEvent::Event3),
-        ];
-        let multi_target = [
-            source.mac_coex_pti(MacCoexEvent::Event10),
-            source.mac_coex_pti(MacCoexEvent::Event10),
-        ];
-        Self {
-            rx_ack,
-            wifi_default,
-            tb,
-            beamforming,
-            multi_target,
-        }
-    }
-}
-
-impl MacColdCoexPti {
-    /// The complete cold setter graph over `mac`.
-    pub(crate) fn program<M: MacPlacement>(self, mac: &mut WifiRadioRegisters<M>) {
-        mac.initialize_mac_coex(
-            self.rx_ack.pti(),
-            self.wifi_default.pti(),
-            self.tb.map(MacCoexPti::pti),
-            self.beamforming.map(MacCoexPti::pti),
-            self.multi_target[0].value(),
-            self.multi_target[1].pti(),
-        );
+/// Ask the platform for a cold MAC's priorities, in the exact callback order of
+/// complete `hal_init` and `hal_set_ofdma_sequence_pti`.
+pub fn query_cold_priorities<S: MacCoexPtiSource>(source: &mut S) -> ColdPriorities {
+    use MacCoexEvent::{Event1, Event3, Event10, Event15};
+    // An array's elements are asked for in their order.
+    let mut ask = |event| source.mac_coex_pti(event).pti();
+    let receive_ack = ask(Event3);
+    let default = ask(Event15);
+    let trigger_based = [Event1, Event3, Event3, Event3, Event1, Event1, Event1].map(&mut ask);
+    let beamforming = [Event1, Event3, Event3].map(&mut ask);
+    let multi_target = [Event10, Event10].map(&mut ask);
+    ColdPriorities {
+        receive_ack,
+        default,
+        trigger_based,
+        beamforming,
+        multi_target,
     }
 }
 

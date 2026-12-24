@@ -6,10 +6,9 @@
 
 /// The Wi-Fi MAC value types of the HAL's register operations.
 pub use crate::radio::ieee80211::registers::{
-    FecCoding, GuardInterval, HtChannelWidth, MAC_MINIMUM_TX_POWER_DBM, MAC_TX_ABORT_SETTLE,
-    MAC_TX_POWER_ENTRY_COUNT, MacAckSnr, MacAifsn, MacAssociationId, MacBackoff,
-    MacCcmpKeyIdentity, MacCoexPrioritySnapshot, MacCryptoInterface, MacDsssPreamble,
-    MacExtraSoftApRxBlockAckEntryIndex, MacHeApepLength, MacHeAssociation,
+    FecCoding, GuardInterval, HtChannelWidth, MAC_TX_ABORT_SETTLE, MAC_TX_POWER_ENTRY_COUNT,
+    MacAckSnr, MacAifsn, MacAssociationId, MacBackoff, MacCcmpKeyIdentity, MacCryptoInterface,
+    MacDsssPreamble, MacExtraSoftApRxBlockAckEntryIndex, MacHeApepLength, MacHeAssociation,
     MacHeBeamformingReportProfile, MacHeBeamformingReportProfileError, MacHeBssColor, MacHeDcm,
     MacHeDefaultPacketExtensionDuration, MacHeMcs, MacHeMpduLength, MacHePacketPaddingDuration,
     MacHePeerConfig, MacHeRate, MacHeSpatialReuse, MacHeTbLinkReservation, MacHeTbProgramError,

@@ -1,6 +1,6 @@
 //! Generated-PAC ownership for finite receive-policy transitions.
 
-use crate::radio::ieee80211::registers::interface_index;
+use oer_ip_espressif_wifi_mac_block::interface_index;
 use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::Index;
 
@@ -369,7 +369,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// `ic_set_rx_policy(1, 0, 1, 1)`. Unlike station policy six it does not
     /// call `ic_set_rx_policy_ubssid_check`.
     pub fn apply_ap_receive_policy(&mut self, access_point: [u8; 6]) {
-        self.program_receive_interface_address(MacInterface::AccessPoint, access_point);
+        self.mac
+            .publish_address(MacInterface::AccessPoint, access_point);
         // `ic_set_bssid(1, ap)` / complete `hal_mac_set_bssid`.
         self.program_interface_bssid(MacInterface::AccessPoint, access_point);
 
@@ -502,7 +503,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// ordering. This composition intentionally does not touch PHY channel or
     /// scheduler state.
     pub fn apply_sta_ap_receive_plan(&mut self, plan: MacStaApReceivePlan) {
-        self.program_receive_interface_address(MacInterface::Station, plan.station_address);
+        self.mac
+            .publish_address(MacInterface::Station, plan.station_address);
         self.apply_role_receive_policy(MacRoleReceivePolicy::Station {
             bssid: plan.station_bssid,
             mode: MacStaPolicyMode::Mode1,
