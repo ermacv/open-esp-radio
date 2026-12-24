@@ -81,8 +81,11 @@ fn by_ht(cx: &mut Cx<'_>, table: &mut Table) -> Result<(), Failure> {
     asked(cx, table, "H joined", HeAsk::Join { bssid: b })?;
     asks.random(cx, table, "H1")?;
     asks.own(cx, table, "H2")?;
-    asked(cx, table, "H forgotten", HeAsk::Forget)?;
-    asks.random(cx, table, "H3")
+    // The control, in the same boot: the frames of the rows above were heard.
+    let install = HeAsk::Install { aid: AID, bssid: b };
+    asked(cx, table, "H installed", install)?;
+    asks.own(cx, table, "H control")?;
+    asks.random(cx, table, "H control")
 }
 
 /// T, then L out of its association.
