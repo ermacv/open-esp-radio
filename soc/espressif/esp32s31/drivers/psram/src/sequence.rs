@@ -20,6 +20,7 @@ use oer_soc_espressif_esp32s31_ip_cache_block::{Discarded, Line, SyncEngine};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     ReferenceDivider, ReferenceDividers, Reset,
 };
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{read_field, write_field};
 use oer_soc_espressif_esp32s31_ip_memspi2_block::{self as memspi2, EntryIndex, PsramMmu};
 use oer_soc_espressif_esp32s31_ip_memspi3_block::{self as memspi3, Ended, PsramCommandPort};
 use oer_soc_espressif_esp32s31_ip_pmu_block::{CurrentLimit, PsramSupplyLevel};
@@ -88,7 +89,7 @@ const SUPPLY_MV: u32 = 1800;
 ///
 /// SOURCE: ESP-IDF 4d80c1b2
 /// `components/esp_hal_pmu/esp32s31/include/hal/ldo_ll.h:61-94`
-/// (`ldo_ll_voltage_to_dref_mul`, without eFuse calibration).
+/// (`ldo_ll_voltage_to_dref_mul`, before it asks the eFuse).
 pub(crate) const SUPPLY: PsramSupplyLevel = const {
     let mut best = u32::MAX;
     let mut level = (Index::<16>::constant::<0>(), Index::<8>::constant::<0>());
@@ -118,6 +119,20 @@ pub(crate) const SUPPLY: PsramSupplyLevel = const {
         mul: U32::affine::<1, 0, 8>(level.1),
     }
 };
+
+/// The supply's level: `fused`, the chip's own codes, where it carries both, and [`SUPPLY`]
+/// for a chip whose maker measured none.
+///
+/// SOURCE: ESP-IDF b30ad8ba
+/// `components/esp_hal_pmu/esp32s31/include/hal/ldo_ll.h` (`ldo_ll_voltage_to_dref_mul`: "the
+/// mul and dref value are calibrated and saved in the eFuse, load them when available").
+pub(crate) const fn supply_level(fused: PsramSupplyLevel) -> PsramSupplyLevel {
+    if fused.dref.get() == 0 || fused.mul.get() == 0 {
+        SUPPLY
+    } else {
+        fused
+    }
+}
 
 /// MR0's drive strength: code 0.
 ///
@@ -168,6 +183,36 @@ const ROW_BOUNDARY_CROSSING: Placed = const {
 
 /// MR8's width: x8 (same source as [`BURST_LENGTH`]).
 const X8: Placed = mr8::X16.place(mr8::X16::X8.code());
+
+/// The code of the memory PLL's feedback divider while its analog values change.
+///
+/// SOURCE: ESP-IDF b30ad8ba
+/// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:541`.
+const FEEDBACK_AT_SET_UP: U32<5> = U32::constant::<9>();
+
+/// The code of the memory PLL's feedback divider for [`MEMORY_PLL`]: the crystal's
+/// 40 MHz times the code and one, halved by the reference divider's reset.
+///
+/// SOURCE: ESP-IDF b30ad8ba
+/// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:547-549`.
+const FEEDBACK: U32<5> = const {
+    const CRYSTAL: u32 = 40_000_000;
+    const REFERENCE: u32 = 2;
+    const TIMES: u32 = match MEMORY_PLL.get().checked_mul(REFERENCE) {
+        Some(scaled) => match (scaled.checked_rem(CRYSTAL), scaled.checked_div(CRYSTAL)) {
+            (Some(0), Some(times)) => times,
+            _ => panic!("the memory PLL's rate is a multiple of the crystal's half"),
+        },
+        None => panic!("the scaled rate fits a word"),
+    };
+    match TIMES.checked_sub(1) {
+        Some(code) => match U32::new(code) {
+            Ok(code) => code,
+            Err(_) => panic!("the divider's field holds the code"),
+        },
+        None => panic!("a rate is nonzero"),
+    }
+};
 
 /// The memory PLL's 25-MHz and 50-MHz reference dividers (codes 19 and 9:
 /// divisors 20 and 10).
@@ -274,8 +319,8 @@ pub(crate) type Started<P> = Result<&'static mut [Line], NotMapped<PsramMmu<P>>>
 /// Steps 1 to 8: the PSRAM up and mapped, its memory made by `lend` from what
 /// the window shows and its lines dropped from the data cache, the MMU's
 /// owner ended.
-pub(crate) fn start<A, B, C, D, E, F, G, S, K, P>(
-    devices: PsramDevices<'_, A, B, C, D, E, F, G>,
+pub(crate) fn start<A, B, C, D, E, F, G, N, Q, S, K, P>(
+    devices: PsramDevices<'_, A, B, C, D, E, F, G, N, Q>,
     mmu: PsramMmu<P>,
     cache: SyncEngine<'_, S>,
     profile: PsramProfile,
@@ -291,6 +336,8 @@ where
     E: Placement,
     F: Placement,
     G: Placement,
+    N: Placement,
+    Q: Placement,
     S: Placement,
     K: Clock<Boot> + ?Sized,
     P: Placement,
@@ -344,8 +391,8 @@ where
 }
 
 /// Steps 1 to 6.
-fn initialize<A, B, C, D, E, F, G, K>(
-    devices: PsramDevices<'_, A, B, C, D, E, F, G>,
+fn initialize<A, B, C, D, E, F, G, N, Q, K>(
+    devices: PsramDevices<'_, A, B, C, D, E, F, G, N, Q>,
     profile: PsramProfile,
     waits: PsramWaits,
     deadline: &BootDeadline<'_, K>,
@@ -358,13 +405,18 @@ where
     E: Placement,
     F: Placement,
     G: Placement,
+    N: Placement,
+    Q: Placement,
     K: Clock<Boot> + ?Sized,
 {
     let PsramDevices {
         clocks,
         power,
         gates,
+        divider,
         active,
+        analog,
+        fused_supply,
         controller,
         port,
         pads,
@@ -376,7 +428,7 @@ where
     clocks.select_psram_memory_pll();
 
     power.limit_psram_supply_current(CurrentLimit::Limited);
-    power.set_psram_supply_level(SUPPLY);
+    power.set_psram_supply_level(supply_level(fused_supply));
     power.enable_psram_supply_detector();
     power.power_psram_supply();
     power.limit_psram_supply_current(CurrentLimit::Unlimited);
@@ -386,9 +438,49 @@ where
     power.tie_memory_pll();
     gates.open_mpll_500m();
     active.keep_memory_pll();
+    // The first calibration, which the PLL makes by itself as it gets its power.
     deadline.poll(waits.memory_pll_calibration, || {
         clocks.memory_pll_calibrated().then_some(())
     })?;
+    let mut analog = analog;
+    let values = profile.memory_pll_analog();
+    // A field is written over what its byte reads, and the bytes read 0 at first.
+    deadline
+        .poll(waits.memory_pll_analog, || {
+            let read = read_field(
+                analog.reborrow(),
+                values.reads,
+                deadline.bounded(waits.memory_pll_analog),
+            );
+            match read {
+                Ok(0) => None,
+                Ok(_) => Some(Ok(())),
+                Err(fault) => Some(Err(fault)),
+            }
+        })?
+        .map_err(PsramStartFailure::Analog)?;
+    let mut set = |value| {
+        write_field(
+            analog.reborrow(),
+            value,
+            deadline.bounded(waits.memory_pll_analog),
+        )
+        .map_err(PsramStartFailure::Analog)
+    };
+    set(values.capacitor)?;
+    set(values.enable)?;
+    divider.set_feedback(FEEDBACK_AT_SET_UP);
+    set(values.reference)?;
+    set(values.disable)?;
+    clocks.start_memory_pll_calibration();
+    divider.set_feedback(FEEDBACK);
+    // The vendor's wait. "Calibrated" stands from the first calibration on, through all that
+    // is written here, so whether the PLL calibrates again it does not say
+    // (HW_S31_MPLL_START_20261224).
+    deadline.poll(waits.memory_pll_calibration, || {
+        clocks.memory_pll_calibrated().then_some(())
+    })?;
+    clocks.stop_memory_pll_calibration();
     clocks.open_psram_function_clock();
 
     controller.set_clock(CONTROLLER_CLOCK);

@@ -14,9 +14,15 @@ mod clock;
 mod clock_tree;
 mod radio_power;
 mod soc;
+mod supply_fuses;
 
 pub use analog_clock::{AnalogBus, AnalogBusOn, AnalogMasterClock, AnalogMasterClockOn};
-pub use clock::{CPU_RATES, FASTEST_CPU, RuntimeCpuClock, SLOWEST_CPU, XTAL};
+pub use clock::{
+    CPU_RATES, FASTEST_CPU, MEMORY_PLL_DHREF, MEMORY_PLL_IR_CAL_ENX_CAP_CLEAR,
+    MEMORY_PLL_IR_CAL_ENX_CAP_SET, MEMORY_PLL_IR_CAL_EXT_CAP, MEMORY_PLL_IR_CAL_RSTB,
+    RuntimeCpuClock, SLOWEST_CPU, XTAL,
+};
+pub use supply_fuses::SupplyFuses;
 pub use clock_tree::BootClockTree;
 pub use oer_soc_espressif_family_boot::{
     BootFailure,
@@ -35,6 +41,8 @@ pub struct PsramParts {
     pub port: oer_soc_espressif_esp32s31_ip_memspi3_block::PsramCommandPort,
     pub pads: oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads,
     pub mmu: oer_soc_espressif_esp32s31_ip_memspi2_block::PsramMmu,
+    /// The chip's own codes of the PSRAM supply's level.
+    pub fuses: SupplyFuses,
 }
 
 /// The flash's two controllers as the root hands them to the bootstrap,

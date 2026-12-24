@@ -8,15 +8,16 @@
 //!
 //! 1. the controller's bus clock opened, its reset asserted and released,
 //!    the memory PLL selected as its source;
-//! 2. the PHY's supply: current limited, level set, detector on, powered,
-//!    current unlimited, then held for its settle;
+//! 2. the PHY's supply: current limited, its level set by the chip's own codes where its
+//!    eFuse has both and by the computed ones otherwise, detector on, powered, current
+//!    unlimited, then held for its settle;
 //! 3. the memory PLL: its references set, powered and kept in the PMU's
 //!    active state, its calibration's end waited for, then the controller's
-//!    function clock opened. The PLL calibrates by itself as it gets its power,
-//!    with its analog values as its reset leaves them (HW_S31_MPLL_START_20261224).
-//!    The vendor writes here, between the power and the wait, the calibration's
-//!    capacitor and the PLL's reference, and stops the calibration at its end: ours
-//!    leaves the three out;
+//!    function clock opened. The PLL calibrates by itself as it gets its power, with its
+//!    analog values as its reset leaves them, and its bytes read 0 for a while
+//!    (HW_S31_MPLL_START_20261224): so the vendor's values, the capacitor and the reference
+//!    with the divider about them, are written after that first calibration and once the
+//!    bytes read, and his start, wait and stop of the calibration follow them;
 //! 4. the controller's and the command port's bus clocks, the DLL, the
 //!    pads and the chip select's timing;
 //! 5. the mode registers: MR0 (read latency, fixed latency, drive
@@ -55,10 +56,12 @@ use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_ip_cache_block::{Lines, LinesRefused};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{Fault, FieldValue, Master, Request};
 use oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads;
+use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::MemoryPllDivider;
 use oer_soc_espressif_esp32s31_ip_memspi2_block::{self as memspi2, PsramController, PsramMmu};
 use oer_soc_espressif_esp32s31_ip_memspi3_block::PsramCommandPort;
-use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls};
+use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls, PsramSupplyLevel};
 use oer_soc_espressif_family_boot::{
     BootFailure,
     wait::{BootWait, WaitFailure},
@@ -109,11 +112,33 @@ pub const TRANSACTION_WAIT: BootWait = const {
     }
 };
 
+/// The memory PLL's analog values, in the order they are written, and the bit that says that
+/// its bytes read.
+///
+/// SOURCE: ESP-IDF b30ad8ba
+/// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:535-553`
+/// (`clk_ll_mpll_set_config`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MemoryPllAnalog {
+    /// A bit that is 1 in the PLL's bytes, and 0 while they do not read yet.
+    pub reads: PlacedField,
+    /// The calibration's capacitor code.
+    pub capacitor: FieldValue<Request>,
+    /// The capacitor's calibration enabled, before the divider and the reference change.
+    pub enable: FieldValue<Request>,
+    /// The reference.
+    pub reference: FieldValue<Request>,
+    /// The capacitor's calibration disabled again.
+    pub disable: FieldValue<Request>,
+}
+
 /// The board's octal PSRAM, at 250 MHz from the 500-MHz memory PLL.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PsramProfile {
     /// The PSRAM's size: the board's, which MR2's density must name.
     size: Size,
+    /// The memory PLL's analog values.
+    memory_pll_analog: MemoryPllAnalog,
 }
 
 impl PsramProfile {
@@ -122,16 +147,28 @@ impl PsramProfile {
         self.size
     }
 
-    /// The octal PSRAM of `size` bytes. Its supply, clocks and latencies are this
+    /// The memory PLL's analog values.
+    pub const fn memory_pll_analog(&self) -> MemoryPllAnalog {
+        self.memory_pll_analog
+    }
+
+    /// The octal PSRAM of `size` bytes, its memory PLL's analog values
+    /// `memory_pll_analog`. Its supply, clocks and latencies are this
     /// driver's ([`MEMORY_PLL`], [`PSRAM_CLOCK`]).
     ///
     /// # Errors
     ///
     /// No byte, or more than the data cache drops by one command: a board's
     /// profile is a constant, so such a size does not build.
-    pub const fn octal(size: Size) -> Result<Self, LinesRefused> {
+    pub const fn octal(
+        size: Size,
+        memory_pll_analog: MemoryPllAnalog,
+    ) -> Result<Self, LinesRefused> {
         match Lines::cover(memspi2::WINDOW_BASE, size.to_u32()) {
-            Ok(_) => Ok(Self { size }),
+            Ok(_) => Ok(Self {
+                size,
+                memory_pll_analog,
+            }),
             Err(refused) => Err(refused),
         }
     }
@@ -144,6 +181,8 @@ pub struct PsramWaits {
     pub supply_settle: BootWait,
     /// The end of the memory PLL's calibration.
     pub memory_pll_calibration: BootWait,
+    /// The memory PLL's bytes to read, and each wait of each of its analog transactions.
+    pub memory_pll_analog: BootWait,
     /// Each poll of a mode register transaction, the port idle and its
     /// end, each from its own start ([`TRANSACTION_WAIT`] the driver's).
     pub transaction: BootWait,
@@ -162,6 +201,8 @@ pub struct PsramDevices<
     E = memspi2::Placed,
     F = oer_soc_espressif_esp32s31_ip_memspi3_block::Placed,
     G = oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::Placed,
+    N = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Placed,
+    Q = oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::Placed,
 > where
     A: Placement,
     B: Placement,
@@ -170,6 +211,8 @@ pub struct PsramDevices<
     E: Placement,
     F: Placement,
     G: Placement,
+    N: Placement,
+    Q: Placement,
 {
     /// The controller's bus and function clocks, its reset and the memory
     /// PLL's references.
@@ -178,6 +221,12 @@ pub struct PsramDevices<
     pub power: &'a mut BootPower<B>,
     /// The memory PLL's 500-MHz clock gate.
     pub gates: &'a mut PllGates<C>,
+    /// The memory PLL's feedback divider.
+    pub divider: &'a mut MemoryPllDivider<Q>,
+    /// The analog bus's master, its clock on, for the memory PLL's analog values.
+    pub analog: Master<'a, N>,
+    /// The codes of the supply's level that the chip carries, both zero for none.
+    pub fused_supply: PsramSupplyLevel,
     /// The memory PLL's power in the PMU's active state.
     pub active: &'a mut ActivePower<Plls, D>,
     /// The cache's controller.
@@ -193,6 +242,8 @@ pub struct PsramDevices<
 pub enum PsramStartFailure {
     /// A named wait passed its bound or the boot's deadline.
     Wait(WaitFailure),
+    /// An analog transaction of the memory PLL did not end: the bus's fault.
+    Analog(Fault<WaitFailure>),
     /// MR2 holds a density code the model does not name.
     UnsupportedDensity(u8),
     /// MR2's density, in bytes, differs from the profile's size.

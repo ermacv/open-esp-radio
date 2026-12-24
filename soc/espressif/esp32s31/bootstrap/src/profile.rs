@@ -137,7 +137,8 @@ const _: () = {
     }
 };
 
-/// The board's PSRAM: the layout's PSRAM region's size (the module's).
+/// The board's PSRAM: the layout's PSRAM region's size (the module's), and the
+/// memory PLL's analog values the HAL names.
 pub const PSRAM: psram::PsramProfile = const {
     let size = match psram::Size::new(
         oer_soc_espressif_esp32s31_platform_layout::LAYOUT
@@ -147,7 +148,16 @@ pub const PSRAM: psram::PsramProfile = const {
         Ok(size) => size,
         Err(_) => panic!("the layout's PSRAM fits the PSRAM window"),
     };
-    match psram::PsramProfile::octal(size) {
+    match psram::PsramProfile::octal(
+        size,
+        psram::MemoryPllAnalog {
+            reads: boot::MEMORY_PLL_IR_CAL_RSTB,
+            capacitor: boot::MEMORY_PLL_IR_CAL_EXT_CAP,
+            enable: boot::MEMORY_PLL_IR_CAL_ENX_CAP_SET,
+            reference: boot::MEMORY_PLL_DHREF,
+            disable: boot::MEMORY_PLL_IR_CAL_ENX_CAP_CLEAR,
+        },
+    ) {
         Ok(profile) => profile,
         Err(_) => panic!("the PSRAM holds a cache line"),
     }
@@ -175,6 +185,15 @@ pub const PSRAM_WAITS: psram::PsramWaits = psram::PsramWaits {
             Err(_) => panic!("a boot wait has a nonzero bound"),
         }
     },
+    // Ours: how long the PLL's bytes read 0 after its power is not measured; the
+    // calibration's bound is kept for it, and for each wait of each transaction, which the
+    // vendor's `regi2c_write_mask` makes without a bound.
+    memory_pll_analog: const {
+        match BootWait::new("psram-mpll-analog", Duration::from_millis(1)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("a boot wait has a nonzero bound"),
+        }
+    },
     transaction: psram::TRANSACTION_WAIT,
     cache_sync: cache::SYNC,
 };
@@ -183,6 +202,7 @@ const _: () = {
     let budget = oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET;
     if !budget.admits(PSRAM_WAITS.supply_settle)
         || !budget.admits(PSRAM_WAITS.memory_pll_calibration)
+        || !budget.admits(PSRAM_WAITS.memory_pll_analog)
         || !budget.admits(PSRAM_WAITS.transaction)
     {
         panic!("the boot budget admits the PSRAM bring-up's waits");
@@ -371,6 +391,7 @@ pub fn psram_failure(
     use psram::PsramStartFailure;
     match failure {
         PsramStartFailure::Wait(wait) => BootFailure::Wait(wait),
+        PsramStartFailure::Analog(fault) => BootFailure::Wait(fault.exhausted),
         PsramStartFailure::UnsupportedDensity(code) => {
             BootFailure::Psram(PsramFailure::UnsupportedDensity(code))
         }

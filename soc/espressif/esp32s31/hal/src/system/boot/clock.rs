@@ -5,7 +5,9 @@
 #[cfg(any(target_arch = "riscv32", test))]
 use core::num::NonZeroU32;
 
+use oer_portable_bus_byte_registers::FieldValue;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{Request, routed_field};
 #[cfg(any(target_arch = "riscv32", test))]
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CpuRoot;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::CpllDivider;
@@ -158,6 +160,56 @@ fn cpu_rate(
         (Some(hz), false) => CpuRate::Integer(hz),
     }
 }
+
+/// A field of the memory PLL's analog block with its value, a constant of this module.
+macro_rules! memory_pll_field {
+    ($register:ident :: $field:ident = $value:literal) => {
+        const {
+            match routed_field(oer_soc_espressif_esp32s31_pac::analog_i2c::mpll::$register::$field)
+            {
+                Some(field) => match field.place($value) {
+                    Some(value) => value,
+                    None => panic!("the value fits the field"),
+                },
+                None => panic!("a host serves the memory PLL's block"),
+            }
+        }
+    };
+}
+
+/// The memory PLL's `I2C_MPLL_IR_CAL_EXT_CAP`, 3; the chip's own is 1
+/// (HW_S31_MPLL_START_20261224). It is taken only by a PLL with power. Its name
+/// says a capacitor's code for the calibration, and the vendor no more.
+///
+/// SOURCE: ESP-IDF b30ad8ba
+/// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:535-553`
+/// (`clk_ll_mpll_set_config`), which the values below come from too.
+pub const MEMORY_PLL_IR_CAL_EXT_CAP: FieldValue<Request> =
+    memory_pll_field!(ir_cal_ext_cap::IR_CAL_EXT_CAP = 3);
+
+/// The memory PLL's `I2C_MPLL_IR_CAL_ENX_CAP` set, while its divider and its
+/// reference change.
+pub const MEMORY_PLL_IR_CAL_ENX_CAP_SET: FieldValue<Request> =
+    memory_pll_field!(ir_cal_ext_cap::IR_CAL_ENX_CAP = 1);
+
+/// The memory PLL's `I2C_MPLL_IR_CAL_ENX_CAP` clear, as its reset leaves it.
+pub const MEMORY_PLL_IR_CAL_ENX_CAP_CLEAR: FieldValue<Request> =
+    memory_pll_field!(ir_cal_ext_cap::IR_CAL_ENX_CAP = 0);
+
+/// The memory PLL's reference `I2C_MPLL_DHREF`, 3; the chip's own is 1
+/// (HW_S31_MPLL_START_20261224).
+pub const MEMORY_PLL_DHREF: FieldValue<Request> = memory_pll_field!(dhref::DHREF = 3);
+
+/// The memory PLL's `I2C_MPLL_IR_CAL_RSTB`, which reads 1 once the PLL's bytes read: right
+/// after its power they read 0, and a field written over that clears its neighbours, this one
+/// among them (HW_S31_MPLL_START_20261224).
+pub const MEMORY_PLL_IR_CAL_RSTB: PlacedField = const {
+    match routed_field(oer_soc_espressif_esp32s31_pac::analog_i2c::mpll::ir_cal_ext_cap::IR_CAL_RSTB)
+    {
+        Some(field) => field,
+        None => panic!("a host serves the memory PLL's block"),
+    }
+};
 
 #[cfg(test)]
 mod frequency_tests {
