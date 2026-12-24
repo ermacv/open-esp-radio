@@ -3464,6 +3464,7 @@ dependencies = [
  "oer-portable-time-values",
  "oer-soc-espressif-esp32s31-ip-cache-block",
  "oer-soc-espressif-esp32s31-ip-cache-model",
+ "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-boot",

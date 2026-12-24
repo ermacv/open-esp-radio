@@ -198,6 +198,12 @@ provenance = "derived"
 sources = ["ESP_IDF_4D59230D_ESP_HAL_CACHE_ESP32S31_INCLUDE_HAL_MMU_LL_H_L325", "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_EXT_MEM_DEFS_H_L59", "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_EXT_MEM_DEFS_H_L63", "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_EXT_MEM_DEFS_H_L66", "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_EXT_MEM_DEFS_H_L76", "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_S_REG_H", "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_S_REG_H_L4192"]
 provenance = "derived"
 
+[review.entity."FMEM_PMS%s_ADDR"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_S_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
+
+[review.entity."SMEM_PMS%s_ADDR"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_S_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
+
 [[registers]]
 name = "CMD"
 offset = 0x0
@@ -1739,7 +1745,7 @@ name = "FMEM_PMS%s_ADDR"
 offset = 0x110
 dim = { count = 4, stride = 0x4 }
 description = "SPI1 flash PMS section 0 start address register"
-reset = { value = 0x0 }
+element-resets = [{ value = 0x0 }, { value = 0xffffff }, { value = 0x1ffffff }, { value = 0x2ffffff }]
 reserved = { mask = 0xe0000000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_S_REG_H"] }
 
 [[registers.fields]]
@@ -1811,7 +1817,7 @@ name = "SMEM_PMS%s_ADDR"
 offset = 0x140
 dim = { count = 4, stride = 0x4 }
 description = "SPI1 external RAM PMS section 0 start address register"
-reset = { value = 0x0 }
+element-resets = [{ value = 0x0 }, { value = 0xffffff }, { value = 0x1ffffff }, { value = 0x2ffffff }]
 reserved = { mask = 0xe0000000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_S_REG_H"] }
 
 [[registers.fields]]

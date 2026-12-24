@@ -15,6 +15,21 @@ accuracy = "exact"
 completeness = "complete"
 naming = "vendor"
 
+[review.entity."HP_ACTIVE_HP_REGULATOR0.DIG_DBIAS_INIT"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_PMU_REG_H", "ESP_IDF_B30AD8BA_S31_PVT_GEAR"]
+
+[review.entity."HP_ACTIVE_HP_REGULATOR0.LP_DBIAS_VOL"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_PMU_REG_H", "ESP_IDF_B30AD8BA_S31_PVT_GEAR"]
+
+[review.entity."HP_ACTIVE_HP_REGULATOR0.HP_DBIAS_VOL"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_PMU_REG_H", "ESP_IDF_B30AD8BA_S31_PVT_GEAR"]
+
+[review.entity."HP_ACTIVE_HP_REGULATOR0.DIG_REGULATOR0_DBIAS_SEL"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_PMU_REG_H", "ESP_IDF_B30AD8BA_S31_PVT_GEAR"]
+
+[review.entity."HP_SLEEP_LP_REGULATOR0"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_PMU_REG_H", "ESP_IDF_4D80C1B2_S31_ACTIVE_REGULATOR"]
+
 [review.entity."HP_ACTIVE_HP_CK_POWER.HP_ACTIVE_XPD_CPLL_I2C"]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_PMU_REG_H", "S31_PMU_HEADERS"]
 
@@ -613,25 +628,25 @@ reserved = { mask = 0x7, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_
 name = "DIG_DBIAS_INIT"
 bits = "3"
 class = "write-trigger"
-description = "need_des"
+description = "Copies the register's code of the output into the automatic voltage's (PVT)."
 
 [[registers.fields]]
 name = "LP_DBIAS_VOL"
 bits = "8:4"
 class = "read-only"
-description = "need_des"
+description = "The automatic voltage's (PVT) own code for the LP system. It drives the regulator only while DIG_REGULATOR0_DBIAS_SEL is 0."
 
 [[registers.fields]]
 name = "HP_DBIAS_VOL"
 bits = "13:9"
 class = "read-only"
-description = "need_des"
+description = "The automatic voltage's (PVT) own code for the harts' domain. It drives the regulator only while DIG_REGULATOR0_DBIAS_SEL is 0."
 
 [[registers.fields]]
 name = "DIG_REGULATOR0_DBIAS_SEL"
 bits = "14"
 class = "plain"
-description = "need_des"
+description = "Whose code drives the regulators: 1 the PMU registers', 0 the automatic voltage's (PVT)."
 
 [[registers.fields]]
 name = "HP_ACTIVE_HP_REGULATOR_SLP_CONNECT_EN"
@@ -1671,7 +1686,7 @@ description = "need_des"
 [[registers]]
 name = "HP_SLEEP_LP_REGULATOR0"
 offset = 0xc0
-description = "need_des"
+description = "The LP system's regulator in the LP system's active state, the state it has while the HP system runs and while it sleeps."
 reset = { value = 0xc6600000 }
 reserved = { mask = 0x1fffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_PMU_REG_H"] }
 

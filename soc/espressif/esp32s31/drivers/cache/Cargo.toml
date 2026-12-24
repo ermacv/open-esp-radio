@@ -9,6 +9,7 @@ description = "ESP32-S31 L1 caches at boot: autoload off, a core's instruction f
 
 [dependencies]
 oer-soc-espressif-esp32s31-ip-cache-block = { path = "../../ip/cache/block" }
+oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
 oer-soc-espressif-family-boot = { path = "../../../family/boot" }
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }

@@ -205,6 +205,7 @@ fn reset_reason(cause: ResetCause) -> ResetReason {
         HpcoreResetCause::CoreMwdt1 => ResetReason::MainWatchdog1,
         HpcoreResetCause::ChipPowerOn => ResetReason::PowerOn,
         HpcoreResetCause::SysBrownOut => ResetReason::Brownout,
+        HpcoreResetCause::SysPwrGlitch => ResetReason::PowerGlitch,
         HpcoreResetCause::CoreMwdt0 => ResetReason::MainWatchdog0,
         HpcoreResetCause::CoreRwdt | HpcoreResetCause::CpuRwdt | HpcoreResetCause::SysRwdt => {
             ResetReason::RtcWatchdog

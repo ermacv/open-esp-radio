@@ -18,6 +18,7 @@
 
 use oer_portable_machine_mmio::{At, Placement};
 use oer_portable_values_bounded::bits::U32;
+use oer_soc_espressif_esp32s31_ip_pmu_block::ACTIVE_OUTPUT;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::WatchdogPause,
     ownership::SleepPeripherals,
@@ -108,13 +109,6 @@ const POWER_WAIT_CYCLES: u64 = cycles(2, RC_FAST_HZ);
 /// SOURCE: `pmu_param.h:506-507,518-519` (`isolate_wait_time_us`,
 /// `reset_wait_time_us` 1).
 const CONTROL_WAIT_CYCLES: U32<8> = const { field(cycles(1, RC_FAST_HZ)) };
-
-/// The regulators' active output, kept while the crystal stays on.
-///
-/// SOURCE: `pmu_param.h:22-23` (`HP_CALI_DBIAS_DEFAULT`,
-/// `LP_CALI_DBIAS_DEFAULT` 26) and `pmu_sleep.c:229-234` (kept unless the
-/// crystal and the fast RC oscillator both power down).
-const ACTIVE_DBIAS: U32<5> = U32::constant::<26>();
 
 /// The PMU's wake-enable bit of the LP main timer.
 ///
@@ -305,6 +299,9 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
                 .set_hp_sleep_pd_cur(PowerDown::Powered)
                 .set_sleep();
         });
+        // Both regulators keep their active output while the crystal stays on.
+        // SOURCE: `pmu_sleep.c:229-234` (kept unless the crystal and the fast RC
+        // oscillator both power down).
         state.modify_hp_sleep_hp_regulator0(|w| {
             w.clear_hp_sleep_hp_regulator_slp_connect_en()
                 .clear_hp_sleep_hp_regulator_slp_mem_xpd()
@@ -312,7 +309,7 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
                 .set_hp_sleep_hp_regulator_xpd()
                 .set_hp_sleep_hp_regulator_slp_mem_dbias(U32::constant::<0>())
                 .set_hp_sleep_hp_regulator_slp_logic_dbias(U32::constant::<0>())
-                .set_hp_sleep_hp_regulator_dbias(ACTIVE_DBIAS);
+                .set_hp_sleep_hp_regulator_dbias(ACTIVE_OUTPUT);
         });
         state.modify_hp_sleep_hp_regulator1(|w| {
             w.set_hp_sleep_hp_regulator_drv_b(U32::constant::<0>());
@@ -342,7 +339,7 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
             w.clear_lp_sleep_lp_regulator_slp_xpd()
                 .set_lp_sleep_lp_regulator_xpd()
                 .set_lp_sleep_lp_regulator_slp_dbias(U32::constant::<0>())
-                .set_lp_sleep_lp_regulator_dbias(ACTIVE_DBIAS);
+                .set_lp_sleep_lp_regulator_dbias(ACTIVE_OUTPUT);
         });
         state.modify_lp_sleep_lp_regulator1(|w| {
             w.set_lp_sleep_lp_regulator_drv_b(U32::constant::<0>());

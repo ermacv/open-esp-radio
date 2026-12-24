@@ -5,9 +5,10 @@
 //! (`oer-soc-espressif-esp32s31-ip-cache-block`): the order of its operations and
 //! their waits, each a named boot wait under the boot's deadline.
 //!
-//! - **The take** ([`take`]): the data cache's arbitration is written
-//!   ([`ARBITRATION`]), whatever the loader left. Autoload off is the known state of the
-//!   three caches, compared once; one that is on is turned off in all three.
+//! - **The take** ([`take`]): the caches' clocks are held open, the vendor's
+//!   first step, and each cache's arbitration is written ([`ARBITRATION`],
+//!   [`INSTRUCTION_ARBITRATION`]), whatever the loader left. Autoload off is the
+//!   known state of the three caches, compared once; one that is on is turned off in all three.
 //!   Neither the ROM's suspension nor what runs under it meets a cache that
 //!   loads ahead by itself, so a suspension saves and restarts nothing.
 //! - **The suspension** ([`suspend`]): a core's instruction fetch stopped
@@ -50,6 +51,7 @@ use oer_soc_espressif_esp32s31_ip_cache_block::{
 pub use oer_soc_espressif_esp32s31_ip_cache_block::{
     CORE_0, CORE_1, CacheArbitration, InstructionCache, L1Cache, Lines, LinesRefused, Suspended,
 };
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 use oer_soc_espressif_family_boot::{
     WaitFailure,
     wait::{BootDeadline, BootWait},
@@ -108,12 +110,19 @@ pub const SYNC: BootWait = wait!("cache-sync", Duration::from_millis(50));
 /// How the data cache picks among the buses that wait for it, in every image: round
 /// robin, a bus held until its fetch ends. The loader leaves it random, and in that and in
 /// the third way a hart that polls a word of the PSRAM may keep the other's misses waiting
-/// for good. The instruction caches keep the loader's: theirs has no such fault.
+/// for good.
 ///
 /// SOURCE(esp32s31): ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION (the modes, and the loader's
 /// write), ESP_IDF_ISSUE_19369_DCACHE_ARBITRATION (the vendor's word on them),
 /// HW_S31_DCACHE_ARBITRATION_20261224 (0 and 2 beside a hart that polls: both served it).
 pub const ARBITRATION: CacheArbitration = CacheArbitration::HoldUntilFetched;
+
+/// How each instruction cache picks, in every image: at random, as the vendor's
+/// loader sets it. Each serves one hart, so the data cache's fault is not theirs.
+///
+/// SOURCE(esp32s31): ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION,
+/// HW_S31_WORDS_AT_BOOT_20261224 (what the loader leaves, and the ROM not).
+pub const INSTRUCTION_ARBITRATION: CacheArbitration = CacheArbitration::Random;
 
 /// How the caches were found.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -134,9 +143,21 @@ impl CachesStart {
     }
 }
 
-/// Take the caches: the data cache's arbitration by [`ARBITRATION`], and autoload off in
-/// all three.
-pub fn take<P: Placement>(cache: &mut L1Cache<P>) -> CachesStart {
+/// Take the caches: their clocks held open by `clocks`, the keeper of that
+/// word; the arbitration by [`INSTRUCTION_ARBITRATION`] and [`ARBITRATION`]; and
+/// autoload off in all three. The clocks come first, as in the vendor's
+/// `cache_hal_init`, whose loader set the same values before us: written here,
+/// they are ours whoever loaded the image.
+///
+/// One word of the caches stays as the ROM leaves it, for the ROM runs at every
+/// start: `L1_CACHE_ACS_FAIL_CTRL`, by which a failed access of a cache reaches
+/// the bus that asked (ROM_REV0_BOOT_CACHE_ACCESS_FAIL).
+pub fn take<P: Placement, K: Placement>(
+    cache: &mut L1Cache<P>,
+    clocks: &mut BootClocks<K>,
+) -> CachesStart {
+    clocks.hold_cache_clocks();
+    cache.arbitrate_instructions(INSTRUCTION_ARBITRATION);
     cache.arbitrate(ARBITRATION);
     match cache.autoload() {
         Autoload::Off => CachesStart::Kept,
