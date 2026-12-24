@@ -121,7 +121,8 @@ pub const SYNC: BootWait = wait!("cache-sync", Duration::from_millis(50));
 ///
 /// SOURCE(esp32s31): ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION (the modes, and the loader's
 /// write), ESP_IDF_ISSUE_19369_DCACHE_ARBITRATION (the vendor's word on them),
-/// HW_S31_DCACHE_ARBITRATION_20261224 (0 and 2 beside a hart that polls: both served it),
+/// HW_S31_DCACHE_ARBITRATION_20261224 and HW_S31_DCACHE_ARBITRATION_PSRAM_POLL_20261224 (0
+/// and 2 beside a hart that polls: both served it),
 /// HW_S31_DCACHE_ARBITRATION_PRICE_20261224 (what each mode costs one hart and two).
 pub const ARBITRATION: CacheArbitration = CacheArbitration::Random;
 
