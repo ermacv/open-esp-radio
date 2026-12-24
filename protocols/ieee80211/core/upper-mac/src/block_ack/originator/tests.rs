@@ -80,7 +80,7 @@ fn the_policy_s_tids_share_one_token_sequence_and_route_responses() {
                     16,
                 >(),
                 timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits::new(7),
-                amsdu: false,
+                amsdu: AmsduSupport::NotSupported,
             }),
         })
     );
@@ -89,7 +89,10 @@ fn the_policy_s_tids_share_one_token_sequence_and_route_responses() {
     assert!(matches!(
         originator.on_response_action(response(tid0.ask.dialog_token.value(), 0, 0, 16)),
         TxBlockAckResponseDisposition::Matched(TxBlockAckOriginatorResponse {
-            response: TxBlockAckResponse::Operational(OperationalTxBlockAck { amsdu: true, .. }),
+            response: TxBlockAckResponse::Operational(OperationalTxBlockAck {
+                amsdu: AmsduSupport::Supported,
+                ..
+            }),
             ..
         })
     ));

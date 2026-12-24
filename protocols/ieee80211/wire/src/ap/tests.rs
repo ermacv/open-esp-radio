@@ -388,7 +388,8 @@ fn sae_authentication_frames_cross_between_station_and_access_point() {
         body: &commit,
     }
     .encode(&mut request)
-    .unwrap();
+    .unwrap()
+    .len();
     assert_eq!(
         parse_ap_management_request(
             &TEST_ADVERTISEMENT,

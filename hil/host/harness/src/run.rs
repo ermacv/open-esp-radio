@@ -11,6 +11,7 @@ use oer_protocols_hil_protocol::base::{GetBootStatus, GetLinkHealth};
 
 use crate::dut::{Device, Dut};
 use crate::finish::{Cleanup, Ending};
+use crate::operate::Equipment;
 use crate::{Case, Cx, DeviceCx, Failure, Role, Scenario, keys};
 
 /// How long the running boot may take to say Hello.
@@ -84,10 +85,11 @@ pub(crate) fn cases(
     duts: &mut [Dut<'_>],
     scenario: &Scenario,
     cases: &[&Case],
+    equipment: &dyn Equipment,
     out: &mut impl Write,
     notes: &mut impl Write,
 ) -> Run {
-    let run = run_cases(duts, scenario, cases, out, notes);
+    let run = run_cases(duts, scenario, cases, equipment, out, notes);
     let roles = scenario.roles();
     for (dut, role) in duts.iter_mut().zip(roles) {
         print_notes(dut, roles, role, notes);
@@ -197,6 +199,7 @@ fn run_cases(
     duts: &mut [Dut<'_>],
     scenario: &Scenario,
     cases: &[&Case],
+    equipment: &dyn Equipment,
     out: &mut impl Write,
     notes: &mut impl Write,
 ) -> Run {
@@ -251,6 +254,7 @@ fn run_cases(
     let mut unconfirmed: Vec<Option<u32>> = vec![None; duts.len()];
     'cases: for case in cases {
         let mut lost: Vec<Option<u32>> = vec![None; duts.len()];
+        let mut unsettled = None;
         let pending = roles
             .iter()
             .zip(&unconfirmed)
@@ -279,12 +283,20 @@ fn run_cases(
             let (Some(first), others) = (devices.next(), devices.collect::<Vec<_>>()) else {
                 break 'cases;
             };
-            let mut cx = Cx::new(first, others);
+            let mut cx = Cx::new(case.name, first, others, equipment);
             let verdict = match (case.run)(&mut cx) {
                 Ok(()) => Verdict::Pass,
                 Err(Failure::Fail(reason)) => Verdict::Fail(reason),
                 Err(Failure::Incomplete(reason)) => Verdict::Incomplete(reason),
             };
+            // What the case left running ends before anything else begins.
+            for left in cx.left.drain(..) {
+                let name = format!("operation/{}", left.name);
+                match left.settle() {
+                    Ok(value) => cx.measurements.push((name, value)),
+                    Err(reason) => unsettled = Some(reason),
+                }
+            }
             measurements.extend(cx.measurements.drain(..).map(|(name, value)| Measurement {
                 case: case.name,
                 name,
@@ -368,6 +380,10 @@ fn run_cases(
             },
             out,
         );
+        if let Some(reason) = unsettled {
+            record(Outcome::stand(reason), out);
+            break;
+        }
         if oer_os_process::cancellation_requested() {
             record(Outcome::stand(LinkError::Cancelled.to_string()), out);
             break;

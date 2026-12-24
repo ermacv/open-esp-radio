@@ -182,10 +182,16 @@ the air, shared at least.
   intent under the lease's owner before anything is written, then the
   confirmed or unconfirmed result; an intent the journal refuses writes
   nothing, and an unconfirmed change is never retried. A station's own
-  limits end with the station. A monitor capture needs the router held
+  limits end with the station. Each of these needs a lease that holds the air,
+  for the router's radio sends; a monitor capture sends nothing and does not.
+  It listens only on a channel that lies in a range of the air which some lease
+  claims, its own or another's: the channel of the run that it stands beside. The
+  channels of the stand file are the access point's. It needs the router held
   exclusively: it streams one channel's pcap, at the width asked for, as the operation's output
   alone, until the operation stops, and tells its client `Ready` (a reply
-  apart from the bytes) once `tcpdump` listens (`oer-lab-router::monitor`); an
+  apart from the bytes) once `tcpdump` listens (`oer-lab-router::monitor`), and
+  its result names, by the router's clock that stamps the frames, from when
+  until when it surely listened; an
   output its client does not take ends it, and the bytes refused are
   reported lost. The service
   probes the equipment it reaches over SSH (the router, the air observer)

@@ -24,7 +24,6 @@ extern crate std;
 
 pub mod ftm;
 pub mod join;
-pub mod link;
 pub mod link_monitor;
 pub mod machine;
 pub mod power_save;

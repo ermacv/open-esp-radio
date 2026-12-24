@@ -129,7 +129,8 @@ fn association_request_contains_selected_rsn() {
         security: &wpa2_rsn(),
     }
     .encode(&mut output, &TEST_ASSOCIATION_CAPABILITIES)
-    .unwrap();
+    .unwrap()
+    .len();
     assert_eq!(&output[0..2], &[0, 0]);
     assert_eq!(&output[4..10], &BSSID);
     assert_eq!(&output[28..34], &[0, 4, b't', b'e', b's', b't']);
@@ -165,7 +166,8 @@ fn association_encoder_uses_the_explicit_local_profile() {
         security: &wpa2_rsn(),
     }
     .encode(&mut output, &capabilities)
-    .unwrap();
+    .unwrap()
+    .len();
 
     let elements = &output[length - 37..length];
     assert_eq!(&elements[..6], &[45, 26, 0, 0, 0, 1]);

@@ -21,6 +21,7 @@ use oer_protocols_hil_protocol::{
 use serde::{Deserialize, Serialize};
 
 use crate::dut::RECONNECT;
+use crate::fakes::NO_EQUIPMENT;
 use crate::{Case, Cleanup, Cx, Failure, Outcome, Scenario, Verdict, check, run};
 
 /// The timeout of a case's request: virtual, the link's clock moves only
@@ -44,7 +45,7 @@ impl Message for Told {
 }
 
 const SERVICE: &[Key] = &[Ask::KEY, Told::KEY];
-const SCENARIO: Scenario = Scenario::new("test", "test-image", &[SERVICE]);
+pub(crate) const SCENARIO: Scenario = Scenario::new("test", "test-image", &[SERVICE]);
 
 /// Run `cases` on the device behind `link`.
 fn run_cases(link: oer_hil_host_link::Link, cases: &[&Case]) -> Vec<Outcome> {
@@ -56,7 +57,23 @@ fn run_cases(link: oer_hil_host_link::Link, cases: &[&Case]) -> Vec<Outcome> {
         defaults(),
         RECONNECT,
     )];
-    run::cases(&mut dut, &SCENARIO, cases, &mut Vec::new(), &mut Vec::new()).outcomes
+    run::cases(
+        &mut dut,
+        &SCENARIO,
+        cases,
+        &NO_EQUIPMENT,
+        &mut Vec::new(),
+        &mut Vec::new(),
+    )
+    .outcomes
+}
+
+/// The device behind `link` of `board`, which runs the tests' image.
+pub(crate) fn dut<'a>(
+    link: oer_hil_host_link::Link,
+    board: &'a crate::fakes::FakeBoard,
+) -> crate::dut::Dut<'a> {
+    crate::dut::Dut::new(Some(link), board, IMAGE, defaults(), RECONNECT)
 }
 
 /// The identity of the image the tests built.
@@ -75,7 +92,7 @@ fn hello() -> Hello {
 }
 
 /// Say Hello and [`answer`].
-fn serve(mut device: Device) {
+pub(crate) fn serve(mut device: Device) {
     device.send(0, hello());
     answer(device);
 }
@@ -215,7 +232,14 @@ fn a_reboot_prints_how_the_previous_boot_ended() {
         RECONNECT,
     )];
     let mut out = Vec::new();
-    run::cases(&mut dut, &SCENARIO, &selected, &mut out, &mut Vec::new());
+    run::cases(
+        &mut dut,
+        &SCENARIO,
+        &selected,
+        &NO_EQUIPMENT,
+        &mut out,
+        &mut Vec::new(),
+    );
     let out = String::from_utf8(out).unwrap();
     assert!(
         out.contains("boot 000000000000000b: the previous boot ended with reset Software (raw 12), Unrecorded, the harts [Held, Held]; starts in a row: 1"),
@@ -567,6 +591,7 @@ fn a_case_s_measurements_reach_the_results_with_its_name_and_never_decide_it() {
         &mut dut,
         &SCENARIO,
         &[&case],
+        &NO_EQUIPMENT,
         &mut Vec::new(),
         &mut Vec::new(),
     );
@@ -686,6 +711,7 @@ fn a_case_reaches_each_device_by_its_role_and_an_unknown_or_unnamed_one_is_incom
         &mut duts,
         &PAIR,
         &selected,
+        &NO_EQUIPMENT,
         &mut Vec::new(),
         &mut Vec::new(),
     );
@@ -722,7 +748,14 @@ fn a_stand_that_gives_another_count_of_devices_runs_no_case() {
         name: "never",
         run: |cx| ask(4)(cx),
     };
-    let ran = run::cases(&mut duts, &PAIR, &[&case], &mut Vec::new(), &mut Vec::new());
+    let ran = run::cases(
+        &mut duts,
+        &PAIR,
+        &[&case],
+        &NO_EQUIPMENT,
+        &mut Vec::new(),
+        &mut Vec::new(),
+    );
     assert_eq!(verdicts(&ran.outcomes), [(None, 2)]);
 }
 
@@ -749,7 +782,15 @@ fn run_one(boot_id: u64, value: u8) -> (Vec<(Option<&'static str>, u8)>, String)
         RECONNECT,
     )];
     let mut out = Vec::new();
-    let outcomes = run::cases(&mut dut, &SCENARIO, &[&case], &mut out, &mut Vec::new()).outcomes;
+    let outcomes = run::cases(
+        &mut dut,
+        &SCENARIO,
+        &[&case],
+        &NO_EQUIPMENT,
+        &mut out,
+        &mut Vec::new(),
+    )
+    .outcomes;
     drop(dut);
     server.join().unwrap();
     (verdicts(&outcomes), String::from_utf8(out).unwrap())
@@ -876,7 +917,15 @@ fn run_resetting(case: Case) -> (Vec<(Option<&'static str>, u8)>, String, String
         RECONNECT,
     )];
     let (mut out, mut notes) = (Vec::new(), Vec::new());
-    let outcomes = run::cases(&mut dut, &SCENARIO, &[&case], &mut out, &mut notes).outcomes;
+    let outcomes = run::cases(
+        &mut dut,
+        &SCENARIO,
+        &[&case],
+        &NO_EQUIPMENT,
+        &mut out,
+        &mut notes,
+    )
+    .outcomes;
     drop(dut);
     server.join().unwrap();
     (
@@ -958,7 +1007,14 @@ fn the_examination_of_a_board_that_said_no_hello_is_kept_beside_the_case() {
         run: |cx| cx.reset().map(drop),
     };
     let (mut out, mut notes) = (Vec::new(), Vec::new());
-    let run = run::cases(&mut dut, &SCENARIO, &[&case], &mut out, &mut notes);
+    let run = run::cases(
+        &mut dut,
+        &SCENARIO,
+        &[&case],
+        &NO_EQUIPMENT,
+        &mut out,
+        &mut notes,
+    );
     drop(dut);
     server.join().unwrap();
     assert_eq!(board.examined.get(), 1);
@@ -1070,7 +1126,14 @@ fn run_profiled(
         },
     };
     let mut out = Vec::new();
-    let ran = run::cases(&mut dut, &SCENARIO, &[&case], &mut out, &mut Vec::new());
+    let ran = run::cases(
+        &mut dut,
+        &SCENARIO,
+        &[&case],
+        &NO_EQUIPMENT,
+        &mut out,
+        &mut Vec::new(),
+    );
     drop(dut);
     server.join().unwrap();
     (verdicts(&ran.outcomes), String::from_utf8(out).unwrap())

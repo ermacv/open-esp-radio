@@ -7,6 +7,9 @@
 //! its peer is on the air: such a chain was written under it. Another peer's
 //! chain goes under its own.
 
+use core::mem::MaybeUninit;
+
+use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     ChainKey, InterfaceRole, KeyNow, KeyPlace, KeyWritten, LinkCommands, NewPairwise, PairwiseSlot,
@@ -19,6 +22,20 @@ use oer_protocols_ieee80211_core_upper_mac::ccmp::{
 use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 
 use crate::numbers::{KeyNumbers, KeySerial};
+
+/// The place in which a pairwise key crosses to the engine, filled: a static of the composition.
+/// The engine holds the handle until the key is written, and never the key.
+pub type KeyRoom = Occupied<'static, NewKey>;
+/// The same, empty: the key in it was erased.
+pub type EmptyKeyRoom = &'static mut MaybeUninit<NewKey>;
+
+/// Erase the key that lies in `room`: the place is empty.
+pub(super) fn erased(mut room: KeyRoom) -> EmptyKeyRoom {
+    // Taking the value out leaves its octets: they are gone before.
+    room.key.erase();
+    let (_, empty) = room.vacate();
+    empty
+}
 
 /// A key the controller installs: the port's entry (its peer and the key) and how far its
 /// transmit packet numbers advance an MPDU.
@@ -43,12 +60,19 @@ struct Live {
     stay: Stay,
 }
 
+/// A key's place was written.
+pub struct Keyed {
+    pub(super) written: KeyWritten,
+    /// The place that the installed key crossed in.
+    pub(super) home: Option<EmptyKeyRoom>,
+}
+
 /// Whether an installed key leaves its place.
 enum Stay {
     Stays,
     /// It is removed once the peer's air is quiet, and this key, if any,
     /// installed after it.
-    Leaves(Option<NewKey>),
+    Leaves(Option<KeyRoom>),
 }
 
 /// What a peer's key place is, for its controller.
@@ -73,7 +97,7 @@ pub(super) enum KeyAir<'a> {
 
 /// A peer's pairwise key.
 pub(super) struct PeerKey<'id, I> {
-    place: KeyPlace<'id, I, Live, Option<NewKey>>,
+    place: KeyPlace<'id, I, Live, Option<KeyRoom>>,
     /// The last installation of the place.
     last: KeySerial,
 }
@@ -175,42 +199,61 @@ impl<'id, I: InterfaceRole> PeerKey<'id, I> {
     }
 
     /// The place holds `next` once the peer's air is quiet: a key that is
-    /// installed leaves first, one that waited does not come. It replaces what
-    /// was asked before.
-    pub(super) fn next(&mut self, next: Option<NewKey>) -> Asked {
+    /// installed leaves first, one that waited does not come, and its place is empty again. It
+    /// replaces what was asked before.
+    pub(super) fn next(&mut self, next: Option<KeyRoom>) -> (Asked, Option<EmptyKeyRoom>) {
         match self.place.now() {
-            KeyNow::Empty(waits) => match (waits.take(), next) {
-                (None, None) => Asked::Nothing,
-                (Some(_dropped), None) => Asked::Dropped,
-                (_, next) => {
-                    *waits = next;
-                    Asked::Waits
-                }
-            },
+            KeyNow::Empty(waits) => {
+                let dropped = waits.take().map(erased);
+                let asked = match (&dropped, &next) {
+                    (None, None) => Asked::Nothing,
+                    (Some(_), None) => Asked::Dropped,
+                    (_, Some(_)) => Asked::Waits,
+                };
+                *waits = next;
+                (asked, dropped)
+            }
             KeyNow::Installed(live) => {
-                live.stay = Stay::Leaves(next);
-                Asked::Waits
+                match core::mem::replace(&mut live.stay, Stay::Leaves(next)) {
+                    Stay::Leaves(Some(room)) => (Asked::Waits, Some(erased(room))),
+                    Stay::Leaves(None) | Stay::Stays => (Asked::Waits, None),
+                }
             }
         }
     }
 
+    /// The key that waits does not come: its place, empty. One that leaves for it leaves still.
+    pub(super) fn forget(&mut self) -> Option<EmptyKeyRoom> {
+        let waits = match self.place.now() {
+            KeyNow::Empty(waits) => waits,
+            KeyNow::Installed(Live {
+                stay: Stay::Leaves(waits),
+                ..
+            }) => waits,
+            KeyNow::Installed(Live {
+                stay: Stay::Stays, ..
+            }) => return None,
+        };
+        waits.take().map(erased)
+    }
+
     /// Write what waits through `port`, the peer's air being quiet: what was
-    /// written; `None` when nothing waits. A key that leaves for another is
-    /// two writes, what the ring held of the first read between them.
-    pub(super) fn write<P: LinkCommands<'id>>(&mut self, port: &mut P) -> Option<KeyWritten> {
+    /// written; `None` when nothing waits. A key
+    /// that leaves for another is two writes, what the ring held of the first read between them.
+    pub(super) fn write<P: LinkCommands<'id>>(&mut self, port: &mut P) -> Option<Keyed> {
         let Self { place, last } = self;
-        place.write(
+        let mut home = None;
+        let written = place.write(
             port,
             |waits| {
-                let NewKey { peer, key, step } = waits.as_ref()?;
+                let NewKey { peer, key, step } = waits.as_deref()?;
                 *last = last.next();
+                let (serial, step) = (*last, *step);
                 Some(NewPairwise {
                     peer: *peer,
                     key,
-                    // COPY: built here and moved into the place, some 150 octets an
-                    // installation, for the audit of copies and frames.
-                    live: Live {
-                        transmit: KeyNumbers::of_new_key(*last, *step),
+                    live: move || Live {
+                        transmit: KeyNumbers::of_new_key(serial, step),
                         // A new key was used for nothing yet: every lane
                         // begins at zero, the number no frame carries.
                         receive: CcmpRxReplayState::new(CcmpPacketNumber::ZERO),
@@ -219,18 +262,21 @@ impl<'id, I: InterfaceRole> PeerKey<'id, I> {
                     },
                 })
             },
+            |waits| home = waits.take().map(erased),
             |live| match &mut live.stay {
                 Stay::Stays => None,
                 Stay::Leaves(next) => Some(next.take()),
             },
-        )
+        )?;
+        Some(Keyed { written, home })
     }
 
     /// The radio stopped: the place rests empty, and a write that waited is
     /// dropped. The data's stop writes nothing here: stopped data writes no
     /// key and tells no key's end, the stop being the end of every key of the
     /// run, which the controller forgets at its own end of it; the port's key
-    /// stays installed until the radio's stop.
+    /// stays installed until the radio's stop. None waits: the data's stop gave the place of the
+    /// key that did back ([`Self::forget`]).
     pub(super) fn rest(&mut self, stopped: &Stopped<'id>) {
         self.place.rest(stopped, None);
     }

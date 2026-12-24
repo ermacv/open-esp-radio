@@ -188,10 +188,10 @@ fn bip(count: usize) {
     let mut frame = [0_u8; 26 + 18];
     frame[0] = 0xc0;
     frame[4] = 0xff;
-    let length = transmitter
-        .protect(&mut SoftwareAes128, &mut frame, 26)
+    transmitter
+        .protect(&mut SoftwareAes128, &mut frame)
         .unwrap();
-    let seed = frame[..length].to_vec();
+    let seed = frame.to_vec();
     inputs(&[&seed], count, 120, |bytes| {
         let mut receiver = BipReceiver::new(&igtk);
         let _ = receiver.verify(&mut SoftwareAes128, bytes);
@@ -274,7 +274,8 @@ fn sae_parsers(count: usize) {
             oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
             &mut plain,
         )
-        .unwrap();
+        .unwrap()
+        .len();
     let mut with_token = [0; 98 + 32 + 3];
     let token_length = peer
         .values()
@@ -283,7 +284,8 @@ fn sae_parsers(count: usize) {
             oer_protocols_ieee80211_wire::security::SaePwe::HashToElement,
             &mut with_token,
         )
-        .unwrap();
+        .unwrap()
+        .len();
     inputs(
         &[&plain[..length], &with_token[..token_length]],
         count,
@@ -324,7 +326,8 @@ fn sae_exchange(count: usize) {
             oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
             &mut commit,
         )
-        .unwrap();
+        .unwrap()
+        .len();
     inputs(&[&confirm, &commit[..length]], count, 120, |bytes| {
         let _ = keys.verify_peer_confirm(bytes);
         if let Ok(values) = SaeCommitValues::parse(

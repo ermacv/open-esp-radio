@@ -20,7 +20,7 @@ fn assert_scan_overflow(world: &mut World<'_>, now: Instant) {
     assert_eq!(world.arbiter.channel(), Some(channel(6)));
     assert!(world.station.absence.is_none());
     assert!(world.station.absence_place.is_some());
-    assert_eq!(world.station.configuration, Configuration::Idle);
+    assert!(world.station.courier.may_receive());
     assert!(matches!(world.station.lease, Held::Lease(_)));
     assert!(world.station.poll_deadline().is_none());
     assert!(poll!(world, now).is_none());
@@ -94,7 +94,7 @@ fn delayed_widen_terminal_overflow_restores_receive_before_scan_terminal() {
         assert_eq!(world.take(), [Seen::Configure("bss+scan")]);
         let late = Instant::from_micros(u64::MAX - 1);
         assert!(world.switches.take(Switch::Configuring));
-        world.input(late, StaInput::Configured);
+        world.input(late, configured());
         world.run(late);
         assert_eq!(world.take(), [Seen::Configure("bss")]);
         assert!(
@@ -103,7 +103,7 @@ fn delayed_widen_terminal_overflow_restores_receive_before_scan_terminal() {
         );
         assert!(world.station.poll_deadline().is_none());
         assert!(world.switches.take(Switch::Configuring));
-        world.input(late, StaInput::Configured);
+        world.input(late, configured());
         world.switches.off(Switch::HoldConfigured);
         world.run(late);
         assert_scan_overflow(&mut world, late);
@@ -192,7 +192,7 @@ fn handshake_deadline_overflow_finishes_connect_without_sending_eapol() {
             assert!(world.eapol.is_empty());
             assert!(matches!(world.station.state, State::Idle));
             assert!(world.station.place.is_some());
-            assert!(world.station.keys.clear());
+            assert!(world.no_keys());
             assert!(world.station.poll_deadline().is_none());
             assert!(poll!(world, late).is_none());
         });

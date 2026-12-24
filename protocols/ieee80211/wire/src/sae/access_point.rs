@@ -193,7 +193,9 @@ mod tests {
     fn commit_body() -> [u8; SAE_COMMIT_LEN] {
         let mut body = [0; SAE_COMMIT_LEN];
         assert_eq!(
-            VALUES.encode(None, SaePwe::HuntingAndPecking, &mut body),
+            VALUES
+                .encode(None, SaePwe::HuntingAndPecking, &mut body)
+                .map(|body| body.len()),
             Ok(SAE_COMMIT_LEN)
         );
         body
@@ -225,21 +227,24 @@ mod tests {
 
         let len = VALUES
             .encode(None, SaePwe::HuntingAndPecking, &mut body)
-            .unwrap();
+            .unwrap()
+            .len();
         let received = SaeReceivedCommit::parse(&body[..len], SaePwe::HuntingAndPecking).unwrap();
         assert_eq!(received.values, VALUES);
         assert_eq!(received.token, None);
 
         let len = VALUES
             .encode(Some(&token), SaePwe::HuntingAndPecking, &mut body)
-            .unwrap();
+            .unwrap()
+            .len();
         let received = SaeReceivedCommit::parse(&body[..len], SaePwe::HuntingAndPecking).unwrap();
         assert_eq!(received.values, VALUES);
         assert_eq!(received.token, Some(&token[..]));
 
         let len = VALUES
             .encode(Some(&token), SaePwe::HashToElement, &mut body)
-            .unwrap();
+            .unwrap()
+            .len();
         let received = SaeReceivedCommit::parse(&body[..len], SaePwe::HashToElement).unwrap();
         assert_eq!(received.values, VALUES);
         assert_eq!(received.token, Some(&token[..]));

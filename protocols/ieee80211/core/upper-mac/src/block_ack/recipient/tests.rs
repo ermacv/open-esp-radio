@@ -78,7 +78,7 @@ fn acceptance_is_bounded_by_the_frame_pool_and_preserves_dialog_and_amsdu() {
     );
     assert_eq!(response.dialog_token, DialogToken::new(17));
     assert_eq!(response.tid, Tid::constant::<3>());
-    assert!(response.amsdu);
+    assert_eq!(response.amsdu, AmsduSupport::Supported);
     assert!(matches!(
         oer_protocols_ieee80211_wire::block_ack::frame::parse_block_ack_action(
             &response.encode()
@@ -89,7 +89,7 @@ fn acceptance_is_bounded_by_the_frame_pool_and_preserves_dialog_and_amsdu() {
             parameters,
             ..
         }) if dialog_token == DialogToken::new(17)
-            && (parameters.tid(), parameters.buffer_size(), parameters.amsdu()) == (Tid::constant::<3>(), oer_protocols_ieee80211_wire::block_ack::frame::BufferSize::Window(oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>()), true)
+            && (parameters.tid(), parameters.buffer_size(), parameters.amsdu_support()) == (Tid::constant::<3>(), oer_protocols_ieee80211_wire::block_ack::frame::BufferSize::Window(oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>()), AmsduSupport::Supported)
     ));
 }
 
@@ -97,20 +97,24 @@ fn acceptance_is_bounded_by_the_frame_pool_and_preserves_dialog_and_amsdu() {
 fn amsdus_are_granted_only_when_requested_and_the_backend_delivers_them() {
     let clock = VirtualClock::new();
     let mut without = request(0, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0));
-    without.amsdu = Amsdu::NotPermitted;
+    without.amsdu = AmsduSupport::NotSupported;
     for (request, delivers, granted) in [
         (
             request(0, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0)),
             AmsduInAmpdu::Delivered,
-            true,
+            AmsduSupport::Supported,
         ),
         (
             request(0, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0)),
             AmsduInAmpdu::NotDelivered,
-            false,
+            AmsduSupport::NotSupported,
         ),
-        (without, AmsduInAmpdu::Delivered, false),
-        (without, AmsduInAmpdu::NotDelivered, false),
+        (without, AmsduInAmpdu::Delivered, AmsduSupport::NotSupported),
+        (
+            without,
+            AmsduInAmpdu::NotDelivered,
+            AmsduSupport::NotSupported,
+        ),
     ] {
         let negotiation =
             RxBlockAckNegotiation::<8>::request(request, delivers, clock.now()).unwrap();
@@ -120,7 +124,7 @@ fn amsdus_are_granted_only_when_requested_and_the_backend_delivers_them() {
             oer_protocols_ieee80211_wire::block_ack::frame::parse_block_ack_action(
                 &negotiation.response().encode()
             ),
-            Some(BlockAckAction::AddbaResponse { parameters, .. }) if parameters.amsdu() == granted
+            Some(BlockAckAction::AddbaResponse { parameters, .. }) if parameters.amsdu_support() == granted
         ));
         // A retried identical request repeats the same grant; the session
         // compares what was requested, not what was granted.

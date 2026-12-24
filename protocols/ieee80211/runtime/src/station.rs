@@ -15,7 +15,7 @@ use oer_portable_memory_hand_over::{
     CirculationRaise, CirculationReceive, CirculationSend, CirculationTake, Ticket,
 };
 use oer_portable_records_contracts_events::EventSink;
-use oer_protocols_ieee80211_contracts_lower_mac::{BackoffSource, Signal, TxTypes};
+use oer_protocols_ieee80211_contracts_lower_mac::{BackoffSource, PortBase, Signal, TxTypes};
 use oer_protocols_ieee80211_core_datapath::engine::{
     EndWord, Engine, Parts, Rates, Rest, STATION_COMMANDS, StationCommand, StationCommanded,
     StationEnd, StationWord, Told, Turn,
@@ -27,31 +27,33 @@ use oer_protocols_ieee80211_core_datapath::record::EnginePort;
 /// The ticket of a station's command.
 pub type StationTicket<'lane> = Ticket<'lane, STATION_COMMANDS>;
 
-/// The radio's two ends of a station's lane, over blocks `B`.
-pub struct RadioEnd<'place, 'lane, B> {
+/// The radio's two ends of a station's lane, over blocks `B` and a port of capabilities `K`.
+pub struct RadioEnd<'place, 'lane, B, K: 'static> {
     /// The commands.
-    pub commands: CirculationReceive<'place, 'lane, StationWord<B>, EndWord<B>, STATION_COMMANDS>,
+    pub commands:
+        CirculationReceive<'place, 'lane, StationWord<B, K>, EndWord<B, K>, STATION_COMMANDS>,
     /// Their ends.
-    pub ends: CirculationRaise<'place, 'lane, StationWord<B>, EndWord<B>, STATION_COMMANDS>,
+    pub ends: CirculationRaise<'place, 'lane, StationWord<B, K>, EndWord<B, K>, STATION_COMMANDS>,
 }
 
-/// The station's two ends of its lane, over blocks `B`.
-pub struct ControllerEnd<'place, 'lane, B> {
+/// The station's two ends of its lane, over blocks `B` and a port of capabilities `K`.
+pub struct ControllerEnd<'place, 'lane, B, K: 'static> {
     /// The commands.
-    pub commands: CirculationSend<'place, 'lane, StationWord<B>, EndWord<B>, STATION_COMMANDS>,
+    pub commands:
+        CirculationSend<'place, 'lane, StationWord<B, K>, EndWord<B, K>, STATION_COMMANDS>,
     /// Their ends.
-    pub ends: CirculationTake<'place, 'lane, StationWord<B>, EndWord<B>, STATION_COMMANDS>,
+    pub ends: CirculationTake<'place, 'lane, StationWord<B, K>, EndWord<B, K>, STATION_COMMANDS>,
 }
 
-impl<'lane, B> ControllerEnd<'_, 'lane, B> {
+impl<'lane, B, K> ControllerEnd<'_, 'lane, B, K> {
     /// Give `command` to the radio.
-    pub fn send(&mut self, command: StationCommand<StationTicket<'lane>, B>) {
+    pub fn send(&mut self, command: StationCommand<StationTicket<'lane>, B, K>) {
         let (ticket, word) = command.part();
         self.commands.send(ticket, word);
     }
 
     /// The next end that the radio gave.
-    pub fn take(&mut self) -> Option<StationEnd<StationTicket<'lane>, B>> {
+    pub fn take(&mut self) -> Option<StationEnd<StationTicket<'lane>, B, K>> {
         self.ends.take().map(StationEnd::join)
     }
 }
@@ -77,7 +79,7 @@ pub fn take_commands<
     const FRAMES: usize,
 >(
     engine: &mut Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
-    lane: &mut RadioEnd<'_, 'lane, <P as TxTypes>::Block>,
+    lane: &mut RadioEnd<'_, 'lane, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
     owed: Rest,
     turn: &mut Turn<'_, P, N, R, E, C, D>,
 ) -> Rest
@@ -86,8 +88,9 @@ where
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES>
-        + StationCommanded<'id, P, StationTicket<'lane>, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES>,
+    Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>:
+        StationCommanded<'id, P, StationTicket<'lane>, PEERS, MSDU, BYTES, FRAMES>,
     N: Network<P::Room, P::Lent, PEERS, MSDU>,
     R: Rates<'id, P::Caps>,
     E: EventSink<DataEvent>,
@@ -101,13 +104,31 @@ where
     rest
 }
 
-/// Give up the end of every command that ended: raised when there was one, which the station is
-/// to be woken for.
+/// What [`give_ends`] leaves.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[must_use]
+pub struct Given {
+    /// What is left for the data to do, with what was owed.
+    pub data: Rest,
+    /// Raised when an end was given, which the station is to be woken for.
+    pub station: Signal,
+}
+
+/// Do what follows the frames that ended, then give up the end of every command that ended. It is
+/// called behind each section of the data, since a key goes on once the air is quiet and what
+/// waits for it behind it.
+///
+/// Longest run: what follows one frame of the station's, and an end a kind of command.
 pub fn give_ends<
     'id,
     'lane,
     P,
     S,
+    N,
+    R,
+    E,
+    C,
+    D,
     const PEERS: usize,
     const LENT: usize,
     const MSDU: usize,
@@ -115,22 +136,30 @@ pub fn give_ends<
     const FRAMES: usize,
 >(
     engine: &mut Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
-    lane: &mut RadioEnd<'_, 'lane, <P as TxTypes>::Block>,
-    port: &mut P,
-) -> Signal
+    lane: &mut RadioEnd<'_, 'lane, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
+    owed: Rest,
+    turn: &mut Turn<'_, P, N, R, E, C, D>,
+) -> Given
 where
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES>
-        + StationCommanded<'id, P, StationTicket<'lane>, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES>,
+    Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>:
+        StationCommanded<'id, P, StationTicket<'lane>, PEERS, MSDU, BYTES, FRAMES>,
+    N: Network<P::Room, P::Lent, PEERS, MSDU>,
+    R: Rates<'id, P::Caps>,
+    E: EventSink<DataEvent>,
+    C: Told<'id>,
+    D: BackoffSource,
 {
-    let mut given = Signal::Quiet;
-    while let Some(end) = engine.ended(port) {
+    let data = owed.and(engine.follows(turn));
+    let mut station = Signal::Quiet;
+    while let Some(end) = engine.ended(turn.port) {
         let (ticket, word) = end.part();
         lane.ends.raise(ticket, word);
-        given = Signal::Raised;
+        station = Signal::Raised;
     }
-    given
+    Given { data, station }
 }

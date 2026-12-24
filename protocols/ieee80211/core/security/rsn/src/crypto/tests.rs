@@ -123,6 +123,7 @@ fn derives_known_ptk_and_builds_message_2() {
         crate::frames::SecureBit::Clear,
         &security_ies,
     )
+    .unwrap()
     .authenticate(&ptk, &mut SoftwareAes128)
     .unwrap();
     let parsed = EapolKeyFrame::parse(message.as_bytes()).unwrap();
@@ -137,6 +138,7 @@ fn derives_known_ptk_and_builds_message_2() {
         context.authenticator_address,
         oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(8),
     )
+    .unwrap()
     .authenticate(&ptk, &mut SoftwareAes128)
     .unwrap();
     let parsed4 = EapolKeyFrame::parse(message4.as_bytes()).unwrap();

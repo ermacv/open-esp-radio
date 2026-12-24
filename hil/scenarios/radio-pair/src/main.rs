@@ -221,6 +221,16 @@ const HT40: [Case; 1] = [Case {
     run: stream::short_ht40,
 }];
 
+/// The streams that the stand's router hears, each for the build of its like without an ear.
+const HEARD: [Case; 1] = [Case {
+    name: "heard-short",
+    run: heard::short,
+}];
+const HEARD_HT40: [Case; 1] = [Case {
+    name: "heard-short-ht40",
+    run: heard::short_ht40,
+}];
+
 /// One step that answers at once.
 pub(crate) const STEP: Duration = Duration::from_secs(5);
 /// The bring-up: the PHY's registration and calibration, the MAC's cold
@@ -333,6 +343,7 @@ static FIRST_COLD: Mutex<Option<Vec<service::Reading>>> = Mutex::new(None);
 
 mod figures;
 mod first_frame;
+mod heard;
 mod keyed;
 mod level_restart;
 mod level_wait;
@@ -354,11 +365,15 @@ const RESTORE: [Case; 1] = [Case {
 }];
 
 /// The scenario's cases by the build they are for.
-const GROUPS: [oer_hil_host_harness::Group; 6] = [
+const GROUPS: [oer_hil_host_harness::Group; 8] = [
     oer_hil_host_harness::Group::for_role(RECEIVER, &[], &CASES),
     oer_hil_host_harness::Group::for_role(RECEIVER, &["small-ring"], &SMALL_RING),
     oer_hil_host_harness::Group::for_role(RECEIVER, &["buffers-1664"], &DECIDED),
     oer_hil_host_harness::Group::for_role(RECEIVER, &["buffers-1664", "ht40"], &HT40),
+    oer_hil_host_harness::Group::for_role(RECEIVER, &["buffers-1664"], &HEARD)
+        .leasing(&heard::NEEDS),
+    oer_hil_host_harness::Group::for_role(RECEIVER, &["buffers-1664", "ht40"], &HEARD_HT40)
+        .leasing(&heard::NEEDS_HT40),
     oer_hil_host_harness::Group::for_role(SENDER, &["buffers-64"], &COUNT),
     oer_hil_host_harness::Group::for_role(RECEIVER, &["restore-fields"], &RESTORE),
 ];

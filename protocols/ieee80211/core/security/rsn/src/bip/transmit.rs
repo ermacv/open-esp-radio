@@ -56,26 +56,24 @@ impl BipTransmitter {
     pub fn protect<E: Aes128Engine>(
         &mut self,
         engine: &mut E,
-        frame: &mut [u8],
-        length: usize,
-    ) -> Result<usize, BipTransmitError<E::Stop>> {
+        protected: &mut [u8],
+    ) -> Result<(), BipTransmitError<E::Stop>> {
         let candidate = self
             .packet_numbers
             .prepare_next(core::num::NonZeroU8::MIN)
             .map_err(|_| BipTransmitError::Exhausted)?;
-        let protected = bip::protect(
+        bip::protect(
             engine,
             self.key_id,
             self.key.aes_key(),
             candidate.packet_number().0,
-            frame,
-            length,
+            protected,
         )
         .map_err(|error| match error {
             BipProtectError::InvalidFrame => BipTransmitError::InvalidFrame,
             BipProtectError::Engine(error) => BipTransmitError::Engine(error),
         })?;
         candidate.commit();
-        Ok(protected)
+        Ok(())
     }
 }

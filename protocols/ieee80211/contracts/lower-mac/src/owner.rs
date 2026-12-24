@@ -162,8 +162,8 @@ use crate::{
 };
 
 /// What a lower-MAC backend type supports, the same for every instance: the
-/// brand of its validated values.
-pub trait Ieee80211Capabilities {
+/// brand of its validated values. It names a type of backend, and borrows nothing.
+pub trait Ieee80211Capabilities: 'static {
     /// The backend's capabilities.
     const CAPS: LowerMacCapabilities;
 }

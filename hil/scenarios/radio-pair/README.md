@@ -91,6 +91,26 @@ an HE row all came in HE SU PPDUs whose HE-SIG-A1, as the receiver's MAC
 captured it, names the row's MCS, guard interval, HE-LTF and colour; and
 where the BSS asks an RTS, the receiver's MAC counted at least one a chain.
 
+The cases that a third radio hears: the stand's router listens beside the
+pair (`RouterOperation::MonitorCapture`), so a run that holds one of them
+leases the router too, and the range of the pair's channel, on which alone the
+service lets it listen; a run of the cases above does neither. The boards are
+brought up first; then the capture listens, the streams go, and it ends. The
+judge ([`oer-hil-host-air`](../../host/air/README.md)) counts it, and the
+measurement `air` keeps its table beside the boards' counts.
+
+| Case | Streams, build | The router listens |
+|---|---|---|
+| `heard-short` | `stream-short`'s, `--features receiver=buffers-1664` | on the pair's channel, 13 at 20 MHz |
+| `heard-short-ht40` | `stream-short-ht40`'s, and its build | on the pair's, 9 with 13 above, whose answers go at 20 MHz on 9 |
+
+Such a case fails where a stream of it fails, and where the air holds what
+the boards do not say: more frames than the sender laid, a rate or a length
+that no stream asked for. It is incomplete where the capture is no evidence:
+a frame dropped by the router's kernel, a record missing, a frame of a board
+at an end of the capture, one acknowledged and not heard, or fewer frames or
+answers than the sender counts as acknowledged.
+
 The case of the receiver built with `restore-fields`
 (`cargo hil run radio-pair --board receiver=s31-a --board sender=s31-b
 --features receiver=restore-fields`). The sender is flashed and asked

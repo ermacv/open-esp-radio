@@ -56,13 +56,13 @@ its own: every instant and every arena is its caller's. It holds today:
   in the place of the link's**, below). Each write ends in
   `Told::key_ended`. The interface's receive rule has its place beside them
   (**An interface's receive rule**, below). A station's group keys lie
-  in their slots' places with their receive frontiers
-  (`LinkedPeer::group_key`, by key ID): a key goes into an empty slot while no
-  key of its ID is installed (`EmptyGroupKey::install`, from the Key RSC), and
-  is renewed by its removal (`InstalledGroupKey::remove`) and an
-  installation; two keys of different IDs receive side by side, and each frame taken
-  meanwhile is told with its key (`Told::group_heard`), by which the controller removes the older.
-  A key told again with a higher packet number is raised to it (`InstalledGroupKey::raise`). An access
+  in their slots' places with their receive frontiers, and what its controller says of one
+  (`GroupWord`) changes them at once. **At most one key of an ID is installed**, since a frame names
+  its key by that alone: another of its ID takes its place, and where every place is taken the oldest
+  leaves. Else keys of different IDs receive side by side, so that what was sent under the last one
+  is still received, until a frame comes under a newer one: the round that takes it removes the older
+  (IEEE Std 802.11-2024, 12.6.19), since from then on only who left the network sends under them.
+  A key told again with a higher packet number is raised to it. An access
   point's group slots are its group's, whose key it sends under;
 - `names`: a peer's two names, the radio's (`Peer`, by which the queues, the network and the
   rate policy know it) and its interface's (`PeerOf`; an access point's is a `Client`). The
@@ -377,8 +377,7 @@ An access point's clients are checked so each under its own key, and a
 protected frame of one without a key is refused, `NoKey`. These checks are the
 only ones: the
 station's machine (`oer-protocols-ieee80211-core-roles-sta`) keeps none of its
-own, and asks for a group key's installation and removal by its key ID, as the
-engine offers them (`GroupKeyPlace`). It hands its link over at the association, held
+own. It has its link made at the association, held
 until its keys are confirmed, since the engine hears EAPOL and takes keys of a
 linked peer only.
 
@@ -643,7 +642,7 @@ through the caller's ACK evidence, and `Ended::cost` is what the attempt
 cost.
 **What the engine writes itself** is owed by a state of its own, a reply by the receive
 agreements and a BlockAckReq by the plane's window, and no controller hears of it; an ADDBA
-Request by its controller's `Ask`, whose end it is. An interface
+Request by its controller's `Ask`, and a Null by its `Is`, whose ends they are. An interface
 writes one frame at a time, its peers in turn, in a buffer lent for no queue
 (`TxPort::lend_block`): the network's loans always leave one (`OWN_BLOCKS`). It goes before the data
 of its access category: a management frame's is voice, a BlockAckReq's its TID's (10.2.3.2). It goes
@@ -661,7 +660,9 @@ an ADDBA Request as an MSDU of its category lives, and it teaches the rates noth
 So on a link that rests nothing of the engine's lies: a frame of the controller's, which goes there,
 and the frames for other peers find the list free. What was withdrawn is written anew, with a number
 of its own. An ADDBA Request does so on a link that rests, and else has its end, by its time too: its
-controller waits for one.
+controller waits for one. A Null goes on a link that rests, since it says why: that the station
+leaves goes behind all that is on the air, since a frame behind it would say that it is here
+(11.2.3.2).
 
 **What a controller commands.** A station's controller gives its engine commands, each with the
 one ticket of its kind (`StationTickets`), so one of a kind is on its way at a time. A command is taken in every state of the data, and
@@ -672,6 +673,24 @@ from then on it has one end, which brings the ticket back.
 | `Frame` | sends an MPDU that the controller encoded in a block of the port, in the clear and without its numbers | `Delivered`, `NotAcknowledged` or `NotSent` with why, and a block for the next |
 | `Ask` | the TID rests: it is lent no buffer. As the port holds nothing of it the engine writes the ADDBA Request, which names the TID's next number | the Request's |
 | `Agreement` | the TID rests no more, with a window from that number or with none. It is said at every end of a negotiation | at once |
+| `Link` | makes the link, held, or gives a made one another EDCA set | at once |
+| `Release` | the link's data goes | at once |
+| `Unlink` | ends the link | once none of its keys is installed or being written |
+| `Receive` | sets the interface's receive rule, and what is done with its protected frames | at once |
+| `He` | sets the interface's HE state | at once |
+| `Is` | the station leaves, or is back: the engine writes the Null that says so, and the link's data rests from the first word to the second, whatever becomes of either Null | the Null's |
+| `Stop` | lets a frame given before go, by its time at the latest; then ends the rule and the link, and withdraws what the engine owed | behind every other end, once the interface has no rule, no link, no key and nothing in the port or on the air |
+
+- **A key and a link's facts cross in a place** of the composition, a static whose handle goes with
+  the command (`KeyRoom`, `GroupRoom`, `LinkRoom`): no key and no block of facts lies in a lane. The
+  engine erases a key as it wrote it, and the place comes back empty with the end.
+- **A frame brings its keys** (`GivenFrame::behind`, `GivenFrame::then`): those that go before it are
+  written first, and it is laid once they are; those that follow it (`Then::Keys`) are written once it
+  is delivered. `Then::Release` lets the link's data go at its delivery, and `Then::Unlink` ends the
+  link behind it however it ends, the link's data resting from its taking on. The frame's end is told
+  behind all of that. Of a frame that is not laid the keys before it are written all the same, and
+  those after it are not. `Engine::follows` does what waited for the air; a pump asks it behind each
+  section.
 
 - **A frame says what it is** (`FrameClass`), who seals it, its rate and how often it goes, and
   until when (`FrameOrder`). Of the class follow its access category, its answer and whose numbers

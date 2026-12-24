@@ -1,0 +1,399 @@
+//! The count over frames made here, as the octets of a file.
+
+use std::time::Duration;
+
+use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+use oer_protocols_ieee80211_wire::phy::{DsssPreamble, LegacyRate, PhyRate};
+
+use crate::{Count, End, Listened, Rate, Refusal, Row, Station, Touch, judge, radiotap};
+
+const SENDER: [u8; 6] = [2, 0, 0, 0, 0, 1];
+const RECEIVER: [u8; 6] = [2, 0, 0, 0, 0, 2];
+const STRANGER: [u8; 6] = [2, 0, 0, 0, 0, 9];
+
+/// A file of records, each a millisecond after the one before it.
+struct File {
+    octets: Vec<u8>,
+    at: Duration,
+}
+
+/// How a frame came.
+#[derive(Clone, Copy)]
+enum Ppdu {
+    /// At 6 Mb/s.
+    Alone,
+    /// At HT 40 MHz MCS 7 with the short guard interval, in this A-MPDU.
+    In(u32),
+    /// The same, at this microsecond of the radio's clock.
+    At(u32, u64),
+}
+
+impl File {
+    fn new() -> Self {
+        // Little endian, microseconds, version 2.4, link type 127.
+        let mut octets = vec![0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0];
+        octets.extend([0; 8]);
+        octets.extend(65_535_u32.to_le_bytes());
+        octets.extend(127_u32.to_le_bytes());
+        Self {
+            octets,
+            at: Duration::from_secs(100),
+        }
+    }
+
+    /// `frame` as it came, `more` octets of it not kept.
+    fn heard(mut self, ppdu: Ppdu, frame: &[u8], more: u32) -> Self {
+        let mut kept = match ppdu {
+            // Flags, with the FCS at the end, and the rate of 6 Mb/s.
+            Ppdu::Alone => {
+                let mut header = vec![0, 0, 10, 0];
+                header.extend(0b110_u32.to_le_bytes());
+                header.extend([0x10, 12]);
+                header
+            }
+            // Flags, MCS and the A-MPDU's number, which stands on four octets, behind a second
+            // present word.
+            Ppdu::In(number) => {
+                let mut header = vec![0, 0, 24, 0];
+                header.extend((1_u32 << 31 | 1 << 1 | 1 << 19 | 1 << 20).to_le_bytes());
+                header.extend([0; 4]);
+                header.extend([0x10, 0b111, 0b101, 7]);
+                header.extend(number.to_le_bytes());
+                header.extend([0; 4]);
+                header
+            }
+            Ppdu::At(number, micros) => {
+                let mut header = vec![0, 0, 28, 0];
+                header.extend((1_u32 | 1 << 1 | 1 << 19 | 1 << 20).to_le_bytes());
+                header.extend(micros.to_le_bytes());
+                header.extend([0x10, 0b111, 0b101, 7]);
+                header.extend(number.to_le_bytes());
+                header.extend([0; 4]);
+                header
+            }
+        };
+        kept.extend(frame);
+        self.at += Duration::from_millis(1);
+        let length = u32::try_from(kept.len()).unwrap();
+        for word in [
+            u32::try_from(self.at.as_secs()).unwrap(),
+            self.at.subsec_micros(),
+            length,
+            length + more,
+        ] {
+            self.octets.extend(word.to_le_bytes());
+        }
+        self.octets.extend(kept);
+        self
+    }
+
+    /// Nothing for `time`.
+    fn after(mut self, time: Duration) -> Self {
+        self.at += time;
+        self
+    }
+
+    fn sent(self, ppdu: Ppdu, number: u16) -> Self {
+        self.heard(ppdu, &data(SENDER, number, false), 100)
+    }
+
+    fn again(self, ppdu: Ppdu, number: u16) -> Self {
+        self.heard(ppdu, &data(SENDER, number, true), 100)
+    }
+
+    fn acked(self) -> Self {
+        self.heard(Ppdu::Alone, &ack(SENDER), 0)
+    }
+
+    fn answered(self, from: u16, bits: u64) -> Self {
+        self.heard(Ppdu::Alone, &block_ack(from, bits), 0)
+    }
+
+    /// The sender's row.
+    fn row(&self) -> Row {
+        let table = judge(&self.octets, &stations()).unwrap();
+        table.station("sender").unwrap().clone()
+    }
+
+    /// The sender's frames, retries, acknowledged and unheard ones.
+    fn counts(&self) -> [u64; 4] {
+        let row = self.row();
+        [row.frames, row.retries, row.acknowledged, row.unheard]
+    }
+}
+
+fn stations() -> [Station; 2] {
+    [("sender", SENDER), ("receiver", RECEIVER)].map(|(name, address)| Station {
+        name: name.to_owned(),
+        address: IndividualAddress::new(Eui48::new(address)).unwrap(),
+    })
+}
+
+/// A QoS Data frame to the receiver, traffic identifier 0, an octet of its body and the FCS.
+fn data(from: [u8; 6], number: u16, retry: bool) -> Vec<u8> {
+    let mut frame = vec![0x88, if retry { 0x08 } else { 0 }, 0, 0];
+    frame.extend(RECEIVER);
+    frame.extend(from);
+    frame.extend(RECEIVER);
+    frame.extend((number << 4).to_le_bytes());
+    frame.extend([0, 0, 0xaa, 0, 0, 0, 0]);
+    frame
+}
+
+fn ack(to: [u8; 6]) -> Vec<u8> {
+    let mut frame = vec![0xd4, 0, 0, 0];
+    frame.extend(to);
+    frame.extend([0; 4]);
+    frame
+}
+
+/// The receiver's Compressed BlockAck for traffic identifier 0.
+fn block_ack(from: u16, bits: u64) -> Vec<u8> {
+    let mut frame = vec![0x94, 0, 0, 0];
+    frame.extend(SENDER);
+    frame.extend(RECEIVER);
+    frame.extend([0x05, 0]);
+    frame.extend((from << 4).to_le_bytes());
+    frame.extend(bits.to_le_bytes());
+    frame.extend([0; 4]);
+    frame
+}
+
+#[test]
+fn a_frame_heard_again_is_a_retry_and_no_other_frame() {
+    let file = File::new()
+        .sent(Ppdu::Alone, 7)
+        .again(Ppdu::Alone, 7)
+        .acked()
+        .sent(Ppdu::Alone, 8)
+        .acked();
+    assert_eq!(file.counts(), [2, 1, 2, 0]);
+    let row = file.row();
+    // 31 octets were kept, and a hundred not.
+    assert_eq!(row.lengths, [Count { of: 131, frames: 3 }]);
+    assert_eq!(
+        row.rates,
+        [Count {
+            of: Rate(LegacyRate::of_500_kbps(12, DsssPreamble::Long).map(PhyRate::Legacy)),
+            frames: 3
+        }]
+    );
+}
+
+#[test]
+fn an_ack_behind_no_frame_of_its_sender_is_for_one_that_was_not_heard() {
+    let alone = File::new().acked();
+    assert_eq!(alone.counts(), [0, 0, 0, 1]);
+    // The Ack of the frame before is not heard either, so the second one is of another frame.
+    let two = File::new().sent(Ppdu::Alone, 1).acked().acked();
+    assert_eq!(two.counts(), [1, 0, 1, 1]);
+    // A stranger's frame is not what it answers, nor one from long ago.
+    let between = File::new()
+        .sent(Ppdu::Alone, 1)
+        .heard(Ppdu::Alone, &data(STRANGER, 1, false), 0)
+        .acked();
+    assert_eq!(between.counts(), [1, 0, 0, 1]);
+    let late = File::new()
+        .sent(Ppdu::Alone, 1)
+        .after(Duration::from_millis(10))
+        .acked();
+    assert_eq!(late.counts(), [1, 0, 0, 1]);
+}
+
+#[test]
+fn an_ack_of_a_frame_without_data_counts_nowhere() {
+    let mut null = data(SENDER, 0, false);
+    null[0] = 0xc8;
+    let file = File::new().heard(Ppdu::Alone, &null, 0).acked();
+    assert_eq!(file.counts(), [0; 4]);
+    let mut management = data(SENDER, 0, false);
+    management[0] = 0xd0;
+    let file = File::new().heard(Ppdu::Alone, &management, 0).acked();
+    assert_eq!(file.counts(), [0; 4]);
+}
+
+#[test]
+fn a_block_ack_names_the_frames_that_were_not_heard() {
+    let whole = File::new()
+        .sent(Ppdu::In(1), 10)
+        .sent(Ppdu::In(1), 11)
+        .sent(Ppdu::In(1), 13)
+        .answered(10, 0b1111);
+    assert_eq!(whole.counts(), [3, 0, 3, 1]);
+    let row = whole.row();
+    assert_eq!((row.aggregates, row.longest), (1, 3));
+    assert_eq!(row.rates[0].of.to_string(), "HT40 MCS 7 400 ns");
+    // The next answer names the same ones and one more.
+    let next = whole.sent(Ppdu::In(2), 14).answered(10, 0b1_1111);
+    assert_eq!(next.counts(), [4, 0, 4, 1]);
+    assert_eq!(next.row().aggregates, 2);
+    // The one that was missed is heard as it comes again.
+    let heard = next.again(Ppdu::In(3), 12);
+    assert_eq!(heard.counts(), [5, 0, 5, 0]);
+}
+
+/// As the stand's router gives them: a number a microsecond, and eight frames of one octet
+/// within thirty of them; the next PPDU 430 behind. A frame of 1 131 octets takes 60 by itself.
+#[test]
+fn an_a_mpdu_is_told_by_the_time_between_its_frames_too() {
+    let mut file = File::new();
+    let frames = [(1, 0), (2, 3), (3, 6), (3, 6), (4, 9), (5, 439), (6, 442)];
+    for (sequence, (number, micros)) in (0..).zip(frames) {
+        file = file.sent(Ppdu::At(number, 1_000 + micros), sequence);
+    }
+    let row = file.row();
+    assert_eq!((row.frames, row.aggregates, row.longest), (7, 2, 5));
+    // An answer between two that lie as near is the end of the first.
+    let answered = File::new()
+        .sent(Ppdu::At(1, 0), 0)
+        .answered(0, 1)
+        .sent(Ppdu::At(2, 40), 1);
+    assert_eq!(answered.row().aggregates, 2);
+    let long = |file: File, number: u32, micros| {
+        let frame = data(SENDER, u16::try_from(number).unwrap(), false);
+        file.heard(Ppdu::At(number, micros), &frame, 1_100)
+    };
+    let file = long(long(File::new(), 1, 0), 2, 100);
+    assert_eq!(file.row().aggregates, 1);
+    let file = long(file, 3, 260);
+    assert_eq!(file.row().aggregates, 2);
+}
+
+#[test]
+fn a_frame_that_nobody_answers_is_not_acknowledged() {
+    let file = File::new()
+        .sent(Ppdu::In(1), 0)
+        .sent(Ppdu::In(1), 1)
+        .answered(0, 0b01);
+    assert_eq!(file.counts(), [2, 0, 1, 0]);
+}
+
+#[test]
+fn numbers_go_on_over_their_wrap() {
+    let mut file = File::new();
+    for number in [4_094, 4_095, 0, 1] {
+        file = file.sent(Ppdu::In(1), number);
+    }
+    // The window starts before the wrap and ends behind it, and one frame was missed there.
+    let file = file.answered(4_094, 0b1_1111);
+    assert_eq!(file.counts(), [4, 0, 4, 1]);
+    // A capture that begins at zero, whose first answer reaches behind it.
+    let file = File::new().sent(Ppdu::In(1), 0).answered(4_095, 0b11);
+    assert_eq!(file.counts(), [1, 0, 1, 1]);
+}
+
+#[test]
+fn a_transmitter_that_begins_its_numbers_anew_sends_other_frames() {
+    let file = File::new()
+        .sent(Ppdu::In(1), 0)
+        .sent(Ppdu::In(1), 1)
+        .answered(0, 0b11)
+        // A second stream: the same numbers, and no retries.
+        .sent(Ppdu::In(2), 0)
+        .sent(Ppdu::In(2), 1)
+        .answered(0, 0b11);
+    assert_eq!(file.counts(), [4, 0, 4, 0]);
+    // A retry past the frame's lifetime is of another one, whose first went unheard.
+    let file = File::new()
+        .sent(Ppdu::Alone, 5)
+        .after(Duration::from_secs(1))
+        .again(Ppdu::Alone, 5);
+    assert_eq!(file.counts(), [2, 0, 0, 0]);
+}
+
+#[test]
+fn a_damaged_frame_and_an_answer_of_another_kind_are_told_apart() {
+    let mut file = File::new().sent(Ppdu::Alone, 1);
+    let flags = file.octets.len() - data(SENDER, 1, false).len() - 2;
+    file.octets[flags] |= 0x40;
+    let mut multi_sta = block_ack(0, u64::MAX);
+    multi_sta[16] = 0x17;
+    let file = file.heard(Ppdu::Alone, &multi_sta, 0);
+    let table = judge(&file.octets, &stations()).unwrap();
+    assert_eq!((table.damaged, table.unread_answers), (1, 1));
+    assert_eq!(file.counts(), [0; 4]);
+    assert_eq!(table.records, 2);
+}
+
+#[test]
+fn a_file_that_is_cut_is_refused_with_the_record_it_ends_in() {
+    let file = File::new().sent(Ppdu::Alone, 1).sent(Ppdu::Alone, 2);
+    for lost in [1, 40] {
+        let cut = &file.octets[..file.octets.len() - lost];
+        assert_eq!(
+            judge(cut, &stations()).unwrap_err(),
+            Refusal::Cut { record: 1 }
+        );
+    }
+    assert_eq!(judge(&[1, 2], &stations()), Err(Refusal::NoPcap));
+    let mut ethernet = file.octets;
+    ethernet[20] = 1;
+    assert_eq!(judge(&ethernet, &stations()), Err(Refusal::LinkType(1)));
+}
+
+#[test]
+fn a_station_at_an_end_of_the_capture_is_named() {
+    let file = File::new()
+        .sent(Ppdu::Alone, 1)
+        .after(Duration::from_secs(5))
+        .sent(Ppdu::Alone, 2);
+    let table = judge(&file.octets, &stations()).unwrap();
+    let within = |from, until| {
+        table.within(Listened {
+            from: Duration::from_millis(from),
+            until: Duration::from_millis(until),
+        })
+    };
+    let touch = |end| {
+        Err(Touch {
+            station: "sender".to_owned(),
+            end,
+        })
+    };
+    assert_eq!(within(100_000, 106_000), Ok(()));
+    assert_eq!(within(100_001, 106_000), touch(End::Beginning));
+    assert_eq!(within(100_000, 105_002), touch(End::End));
+}
+
+/// The header of a frame of the stand's router, 2026-12-24: seven fields of the first word, HT
+/// 40 MHz MCS 7 with the short guard interval, its A-MPDU, a timestamp, and each antenna's.
+#[test]
+fn a_header_of_the_stand_s_router_reads() {
+    let mut octets = vec![
+        0x00, 0x00, 0x40, 0x00, 0x2b, 0x40, 0x58, 0xa0, 0x20, 0x08, 0x00, 0xa0, 0x20, 0x08, 0x00,
+        0x00, 0x7a, 0x19, 0x8a, 0x26, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xa8, 0x09, 0x80, 0x04,
+        0xea, 0x00, 0x00, 0x00, 0x07, 0x05, 0x07, 0x00, 0x00, 0x00, 0x3c, 0xd7, 0x31, 0x02, 0x00,
+        0x00, 0x00, 0x00, 0x7a, 0x19, 0x8a, 0x26, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01,
+        0xe6, 0x00, 0xe8, 0x01,
+    ];
+    octets.extend([0x88, 0]);
+    let read = radiotap::read(&octets).unwrap();
+    assert_eq!((read.header, read.frame), (64, &[0x88, 0][..]));
+    assert_eq!(read.fcs, radiotap::Fcs::Absent);
+    assert_eq!(read.aggregate, Some(0x0231_d73c));
+    let Some(PhyRate::Ht(rate)) = read.rate else {
+        panic!("{:?}", read.rate);
+    };
+    assert_eq!(
+        (rate.mcs().index(), rate.bandwidth().mhz(), rate.short_gi()),
+        (7, 40, true)
+    );
+    // Cut in its fields, or longer than the record.
+    assert_eq!(radiotap::read(&octets[..50]), None);
+}
+
+#[test]
+fn an_he_rate_reads_where_the_header_knows_it() {
+    // HE alone: MCS 9, one stream, 20 MHz, 2x HE-LTF and 1.6 us, BCC.
+    let mut octets = vec![0, 0, 20, 0];
+    octets.extend((1_u32 << 23).to_le_bytes());
+    for word in [1_u16 << 5 | 1 << 14, 1 << 1, 9 << 8, 0, 1 << 4 | 2 << 6, 1] {
+        octets.extend(word.to_le_bytes());
+    }
+    let rate = radiotap::read(&octets).unwrap().rate.unwrap();
+    // IEEE Std 802.11ax-2021, Table 27-62: MCS 9 over 242 tones, one stream, 1.6 us.
+    assert_eq!(rate.nominal_kbps(), 108_333);
+    // Its MCS is not said to be known.
+    octets[8] = 0;
+    assert_eq!(radiotap::read(&octets).unwrap().rate, None);
+}

@@ -82,12 +82,6 @@ impl<const N: usize> OwnedAssociationSecurityIes<N> {
         self.length.prefix(&self.bytes)
     }
 
-    /// The array and the admitted length of its elements: their bound is
-    /// the type's.
-    pub(crate) const fn bounded(&self) -> (&[u8; N], oer_portable_values_bounded::Length<N>) {
-        (&self.bytes, self.length)
-    }
-
     /// The RSN element and the RSNXE after it.
     fn split(&self) -> Result<(&[u8], &[u8]), RsnFrameError> {
         Element::split(self.as_bytes())

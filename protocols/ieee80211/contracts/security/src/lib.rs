@@ -37,6 +37,11 @@ impl Ccmp128Key {
         }
     }
 
+    /// Erase the material where it lies: for a holder whose place is another's next.
+    pub fn erase(&mut self) {
+        zeroize::Zeroize::zeroize(self);
+    }
+
     /// Lend material for hardware programming. The owner
     /// remains live while this view is borrowed.
     pub const fn as_bytes(&self) -> &[u8; 16] {

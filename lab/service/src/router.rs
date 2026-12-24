@@ -11,11 +11,12 @@ use std::{sync::atomic::Ordering, time::Duration};
 use oer_lab_arbiter::journal::Journal;
 use oer_lab_model::Stand;
 use oer_lab_records::{
+    claims::spectrum::{Emits, Need, Spectrum},
     journal::{AirtimeChange, AirtimePhase, BoardEventKind},
     router::{CAPTURE_OCTETS, RouterAccessCategory, RouterChannelWidth, RouterOperation},
 };
 use oer_lab_router::{
-    channel::{Ghz2_4Channel, StationChannel},
+    channel::{Ghz2_4Channel, StationChannel, describe},
     mac::Mac,
     monitor,
     router::Profile,
@@ -212,14 +213,9 @@ pub(crate) fn run(
             width,
             octets,
         } => {
-            if !router.channels.contains(channel) {
-                return Err(format!(
-                    "channel {channel} is not among the router's channels {:?} in the stand file",
-                    router.channels
-                ));
-            }
             let on = Ghz2_4Channel::new(*channel, monitor::width(*width))
                 .map_err(|error| error.to_string())?;
+            beside_a_run(on, &io.air)?;
             let kept = monitor::Kept::new(*octets).ok_or_else(|| {
                 format!("{octets} octets of a frame do not hold its headers, {CAPTURE_OCTETS} do")
             })?;
@@ -241,6 +237,24 @@ pub(crate) fn run(
                 station.map(|station| (router.interface.as_str(), station)),
             )?)
         }
+    }
+}
+
+/// The router listens where a run is, and nowhere else: `channel` lies in one of the ranges of
+/// the `air` that leases claim. Its own channels, which the stand file names, are its access
+/// point's.
+///
+/// # Errors
+/// No run holds that channel.
+fn beside_a_run(channel: Ghz2_4Channel, air: &[Spectrum]) -> Result<()> {
+    let listens = Spectrum::wifi(channel, Need::None, Emits::None);
+    if air.iter().any(|range| range.holds(&listens)) {
+        Ok(())
+    } else {
+        Err(format!(
+            "no lease claims {}: a capture listens on the channel of the run it stands beside",
+            describe(channel)
+        ))
     }
 }
 
@@ -474,6 +488,29 @@ fn phy_interfaces(listing: &str, index: u32) -> Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oer_lab_router::channel::ChannelWidth;
+
+    #[test]
+    fn the_router_listens_on_a_run_s_channel_and_on_no_other() {
+        let on = |primary, width| Ghz2_4Channel::new(primary, width).unwrap();
+        let wide = on(9, ChannelWidth::Mhz40Above);
+        let run = Spectrum::wifi(wide, Need::Strict, Emits::Normal);
+        for within in [
+            wide,
+            on(13, ChannelWidth::Mhz40Below),
+            on(9, ChannelWidth::Mhz20),
+        ] {
+            assert_eq!(beside_a_run(within, &[run]), Ok(()));
+        }
+        for (outside, air) in [
+            (wide, vec![]),
+            (on(1, ChannelWidth::Mhz20), vec![run]),
+            (on(8, ChannelWidth::Mhz40Above), vec![run]),
+        ] {
+            let refusal = beside_a_run(outside, &air).unwrap_err();
+            assert!(refusal.contains("no lease claims channel"), "{refusal}");
+        }
+    }
 
     #[test]
     fn the_end_state_needs_a_quiet_radio_and_restored_airtime_limits() {

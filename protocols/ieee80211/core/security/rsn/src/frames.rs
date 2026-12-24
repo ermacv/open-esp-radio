@@ -3,7 +3,7 @@
 use oer_protocols_ieee80211_wire::eapol::{KdeDataType, KeyInformation};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use crate::{Akm, EapolKeyFrame, Kck, Ptk, RSN_MIC_LEN, RsnInterface, RsnKeyConfirmationKey};
+use crate::{Akm, Kck, RSN_MIC_LEN};
 
 pub const RSN_IE_CAPACITY: usize = 64;
 pub const RSN_ASSOC_SECURITY_IES_CAPACITY: usize = 128;
@@ -13,6 +13,7 @@ pub const RSN_IGTK_LEN: usize = 16;
 /// IGTK packet number length.
 pub const RSN_IPN_LEN: usize = 6;
 pub const RSN_PLAIN_KEY_DATA_CAPACITY: usize = 128;
+#[cfg(any(test, feature = "test-support"))]
 pub const RSN_TX_EAPOL_CAPACITY: usize = 512;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -21,8 +22,6 @@ pub enum RsnFrameError {
     InvalidRsnIe,
     InvalidRsnxe,
     InvalidKeyId,
-    ZeroNonce,
-    EmptyKeyData,
     MalformedKeyData,
     UnsupportedKeyData,
     DuplicateRsnIe,
@@ -40,19 +39,23 @@ pub enum RsnFrameError {
     UnexpectedIgtk,
     RsnIeMismatch,
     RsnxeMismatch,
-    UnexpectedTransmitAction,
 }
 
 mod key_data;
 mod security_ies;
 mod transmit;
+#[cfg(any(test, feature = "test-support"))]
+mod tx_frame;
 
 pub use key_data::{
     Igtk, RsnGroupKeys, RsnGtk, RsnIgtk, RsnPlainKeyData, parse_group_gtk_key_data,
     parse_gtk_key_data,
 };
 pub use security_ies::{OwnedAssociationSecurityIes, OwnedRsnIe};
-pub use transmit::{RsnTxFrame, SecureBit};
+pub use transmit::{RsnSigned, RsnUnwritten, SecureBit};
+pub(crate) use transmit::{group_message2, message1, message2, message3, message4};
+#[cfg(any(test, feature = "test-support"))]
+pub use tx_frame::RsnTxFrame;
 
 #[cfg(test)]
 pub(crate) mod captured_m3;

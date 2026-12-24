@@ -4,15 +4,28 @@
 //! (`Device::unanswered`): the harness's own waits, at their production
 //! values, end there.
 
-use std::{cell::Cell, thread};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, VecDeque},
+    io::Write,
+    path::PathBuf,
+    sync::{Arc, Mutex, PoisonError, mpsc},
+    task::Waker,
+    thread,
+    time::Duration,
+};
 
 use oer_hil_host_link::{Link, test_support::Device};
+use oer_lab_client::{client::Event, protocol::Operation};
 use oer_lab_model::rom::{RecoveryStep, Rung};
+use oer_os_clock::WaitClock;
+use oer_portable_time_values::Instant;
 use oer_protocols_hil_protocol::base::{
     GetHello, GetLinkHealth, Hello, LinkHealth, RejectReason, Rejected,
 };
 
 use crate::finish::Board;
+use crate::operate::{Equipment, Started};
 
 pub(crate) const IMAGE: u32 = 0x5eed_0002;
 pub(crate) const ROM_LINE: &str = "rst:0x17 (CHIP_USB_UART_RESET),boot:0x5f (SPI_FAST_FLASH_BOOT)";
@@ -211,5 +224,254 @@ pub(crate) fn unmoved(step: Step) -> Step {
     Step {
         restarts: false,
         ..step
+    }
+}
+
+/// A stand without equipment: no case of the test runs an operation.
+pub(crate) const NO_EQUIPMENT: NoEquipment = NoEquipment;
+
+pub(crate) struct NoEquipment;
+
+impl Equipment for NoEquipment {
+    fn start(&self, _: Operation) -> Result<Started, String> {
+        Err("the stand has no equipment".to_owned())
+    }
+
+    fn file(&self, _: &str, _: &str) -> Result<(PathBuf, Box<dyn Write + Send>), String> {
+        Err("the stand has no files".to_owned())
+    }
+
+    fn clock(&self) -> Arc<dyn WaitClock> {
+        Arc::new(OperationTime::default())
+    }
+}
+
+/// What an operation does once its events are given.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum After {
+    /// It waits for its stop, and then ends with this result.
+    Stopped(Result<u8, &'static str>),
+    /// It ends with it at once.
+    Itself(Result<u8, &'static str>),
+    /// No stop ends it.
+    Nothing,
+}
+
+/// Equipment that runs the operations it was given, in their order, and keeps the files in
+/// memory. Its log says what came in which order.
+pub(crate) struct FakeEquipment {
+    operations: RefCell<VecDeque<(Vec<Event>, After)>>,
+    files: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+    log: Arc<Mutex<Vec<String>>>,
+    time: Arc<OperationTime>,
+    /// The octets that a file takes.
+    room: usize,
+    /// Its drop lets go the threads whose operations nothing ended.
+    held: Mutex<Vec<mpsc::Sender<()>>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl FakeEquipment {
+    pub(crate) fn new(operations: Vec<(Vec<Event>, After)>) -> Self {
+        Self {
+            operations: RefCell::new(operations.into()),
+            files: Arc::default(),
+            log: Arc::default(),
+            time: Arc::default(),
+            room: usize::MAX,
+            held: Mutex::default(),
+        }
+    }
+
+    pub(crate) fn with_room(self, room: usize) -> Self {
+        Self { room, ..self }
+    }
+
+    pub(crate) fn log(&self) -> Vec<String> {
+        lock(&self.log).clone()
+    }
+
+    pub(crate) fn octets(&self, file: &str) -> Vec<u8> {
+        lock(&self.files).get(file).cloned().unwrap_or_default()
+    }
+}
+
+struct FakeFile {
+    name: String,
+    room: usize,
+    files: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+}
+
+impl Write for FakeFile {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let mut files = lock(&self.files);
+        let kept = files.entry(self.name.clone()).or_default();
+        if kept.len() + bytes.len() > self.room {
+            return Err(std::io::Error::other("no space is left"));
+        }
+        kept.extend(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Equipment for FakeEquipment {
+    fn start(&self, _: Operation) -> Result<Started, String> {
+        let (events, after) = self
+            .operations
+            .borrow_mut()
+            .pop_front()
+            .ok_or("no operation is left")?;
+        lock(&self.log).push("start".to_owned());
+        self.time.begins();
+        let mut events = VecDeque::from(events);
+        let (stop, stopped) = mpsc::channel();
+        let (hold, released) = mpsc::channel();
+        lock(&self.held).push(hold);
+        let (log, time) = (Arc::clone(&self.log), Arc::clone(&self.time));
+        let (stop_log, stop_time) = (Arc::clone(&self.log), Arc::clone(&self.time));
+        Ok(Started {
+            events: Box::new(move || {
+                if let Some(event) = events.pop_front() {
+                    return event;
+                }
+                let result = match after {
+                    After::Itself(result) => result,
+                    After::Stopped(result) => {
+                        time.waits();
+                        // A stop that was let go never comes.
+                        stopped
+                            .recv()
+                            .map_or(Err("nobody can stop it"), |()| result)
+                    }
+                    After::Nothing => {
+                        time.waits();
+                        let _nobody = released.recv();
+                        Err("the equipment is gone")
+                    }
+                };
+                lock(&log).push("end".to_owned());
+                Event::Finished(result.map(Into::into).map_err(str::to_owned))
+            }),
+            stop: Arc::new(move || {
+                let mut log = lock(&stop_log);
+                if after != After::Nothing {
+                    stop_time.stops();
+                }
+                // Asked again after its end, it has nobody to tell.
+                if stop.send(()).is_ok() && log.last().is_none_or(|last| last != "end") {
+                    log.push("stop".to_owned());
+                }
+            }),
+        })
+    }
+
+    fn file(&self, case: &str, name: &str) -> Result<(PathBuf, Box<dyn Write + Send>), String> {
+        let name = format!("{case}-{name}");
+        Ok((
+            PathBuf::from(&name),
+            Box::new(FakeFile {
+                name,
+                room: self.room,
+                files: Arc::clone(&self.files),
+            }),
+        ))
+    }
+
+    fn clock(&self) -> Arc<dyn WaitClock> {
+        Arc::clone(&self.time) as Arc<dyn WaitClock>
+    }
+}
+
+/// Time that moves to a wait's deadline where the operation waited for gives nothing by itself,
+/// and stands still else. So a wait that would be endless ends at its limit.
+pub(crate) struct OperationTime(Mutex<Standing>);
+
+struct Standing {
+    now: Instant,
+    source: Source,
+    blocked: Vec<(Waker, Instant)>,
+}
+
+/// What the operation will still give by itself.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Source {
+    /// Its events, or its end.
+    Gives,
+    /// Nothing before its stop.
+    Waits,
+    /// Its end: its stop was asked, perhaps before it began to wait for it.
+    Stopped,
+}
+
+impl Default for OperationTime {
+    fn default() -> Self {
+        Self(Mutex::new(Standing {
+            now: Instant::EPOCH,
+            source: Source::Gives,
+            blocked: Vec::new(),
+        }))
+    }
+}
+
+impl OperationTime {
+    /// An operation begins.
+    fn begins(&self) {
+        lock(&self.0).source = Source::Gives;
+    }
+
+    /// Its stop was asked, which ends it.
+    fn stops(&self) {
+        lock(&self.0).source = Source::Stopped;
+    }
+
+    /// It has given its events: every wait for it comes to its limit.
+    fn waits(&self) {
+        let woken = {
+            let mut standing = lock(&self.0);
+            if standing.source == Source::Stopped {
+                return;
+            }
+            standing.source = Source::Waits;
+            let woken = std::mem::take(&mut standing.blocked);
+            standing.now = woken
+                .iter()
+                .fold(standing.now, |now, (_, deadline)| now.max(*deadline));
+            woken
+        };
+        for (waker, _) in woken {
+            waker.wake();
+        }
+    }
+}
+
+impl oer_portable_time_contracts_clock::Clock for OperationTime {
+    fn now(&self) -> Instant {
+        lock(&self.0).now
+    }
+}
+
+impl WaitClock for OperationTime {
+    fn wake_at(&self, deadline: Instant, waker: &Waker) -> Duration {
+        let mut standing = lock(&self.0);
+        if standing.source == Source::Waits {
+            standing.now = standing.now.max(deadline);
+            Duration::ZERO
+        } else {
+            standing.blocked.push((waker.clone(), deadline));
+            Duration::MAX
+        }
+    }
+
+    fn ended(&self, waker: &Waker) {
+        lock(&self.0)
+            .blocked
+            .retain(|(blocked, _)| !blocked.will_wake(waker));
     }
 }

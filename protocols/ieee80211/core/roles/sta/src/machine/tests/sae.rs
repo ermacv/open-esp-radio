@@ -218,11 +218,11 @@ fn handshake_message3(
 }
 
 /// An engine that refuses Message 4's MIC ends the handshake where the
-/// role ends every handshake: its installed keys are removed, no Message 4
+/// role ends every handshake: the engine is given no key, no Message 4
 /// goes and the station does not connect. SAE computes the MIC with
 /// AES-CMAC on the engine.
 #[test]
-fn a_refused_message4_mic_ends_the_handshake_and_removes_its_keys() {
+fn a_refused_message4_mic_ends_the_handshake_and_installs_nothing() {
     installed(|mint| {
         let mut world = World::with_security(mint, 3, personal());
         let beacon = advertised(Transition::SaeOnly, SaePwe::HuntingAndPecking);
@@ -231,14 +231,11 @@ fn a_refused_message4_mic_ends_the_handshake_and_removes_its_keys() {
         let pmk = keys.pmk.duplicate();
         let (_, message3) = handshake_message3(&mut world, &beacon, Akm::Sae, &pmk, 32);
         let eapol = world.eapol.len();
-        world.switches.on(Switch::HoldKeyInstalls);
-        world.receive(at(34), &eapol_frame(message3.as_bytes()));
-        // The pairwise key, then the group key: the engine refuses once
-        // both are in.
-        let pairwise = world.pending_installs.pop().unwrap();
-        world.switches.off(Switch::HoldKeyInstalls);
+        // Message 3's key data is unwrapped as it comes, and Message 4 is built in the next action.
+        world
+            .deliver(at(34), &eapol_frame(message3.as_bytes()), meta())
+            .unwrap();
         world.station.config.callbacks.blocks.refuse = true;
-        world.input(at(35), pairwise);
         world.run(at(36));
         world.station.config.callbacks.blocks.refuse = false;
         world.run(at(37));
@@ -250,8 +247,8 @@ fn a_refused_message4_mic_ends_the_handshake_and_removes_its_keys() {
                 .iter()
                 .filter(|event| **event == Seen::RemoveKey)
                 .count(),
-            2,
-            "the pairwise and the group key are removed"
+            0,
+            "the engine was given no key"
         );
         assert!(
             !world

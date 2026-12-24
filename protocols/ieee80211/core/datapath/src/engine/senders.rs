@@ -5,7 +5,8 @@
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    GroupPlace, Ieee80211Capabilities, InterfaceRole, Received, RxHead, VifRole,
+    GroupPlace, Ieee80211Capabilities, InterfaceRole, KeyStays, KeyWritten, LinkCommands, Received,
+    RxHead, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::RxAgreements;
 use oer_protocols_ieee80211_core_upper_mac::ccmp::{CcmpReplayFrontier, CcmpRxReplayState};
@@ -88,9 +89,25 @@ pub(super) enum KeyName {
 impl<'id, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>
     Sender<'_, 'id, I, COUNT, GROUPS>
 {
-    /// How many group keys are installed.
-    pub(super) fn group_keys(&self) -> usize {
-        self.groups.iter().filter_map(GroupPlace::live).count()
+    /// A frame came under the group key of `key_id`: those installed before it are removed. The
+    /// access point sends under this one now, and under theirs who left the network may (IEEE Std
+    /// 802.11-2024, 12.6.19).
+    pub(super) fn group_heard(&mut self, key_id: GroupKeyId, port: &mut impl LinkCommands<'id>) {
+        let mut keys = self.groups.iter().filter_map(GroupPlace::live);
+        let Some(heard) = keys.find(|key| key.key_id == key_id) else {
+            return;
+        };
+        let newer = heard.newer;
+        for group in self.groups.iter_mut() {
+            let leaves = |key: &mut GroupKey| {
+                if key.newer > newer {
+                    KeyStays::Leaves
+                } else {
+                    KeyStays::Stays
+                }
+            };
+            let _: Option<KeyWritten> = group.remove(port, leaves);
+        }
     }
 
     /// The frontier of its protected management frames; none without a key.

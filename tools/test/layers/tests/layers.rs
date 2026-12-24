@@ -11709,8 +11709,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs",
         "clippy::large_enum_variant",
-        4,
-        "one bounded EAPOL response is owned in place; the station has no allocator / phase payloads stay resident and are never passed through transitions by value / a message of the handshake waits in its step; the station has no allocator / an SAE exchange changes in the join's place, sized for it; the station has no allocator",
+        3,
+        "phase payloads stay resident and are never passed through transitions by value / an SAE exchange changes in the join's place, sized for it; the station has no allocator / one frame waits for its unwrap in place; the station has no allocator",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs",
@@ -11729,12 +11729,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::large_enum_variant",
         1,
         "the two affine frame places are bounded and owned in place without allocation",
-    ),
-    (
-        "protocols/ieee80211/core/security/rsn/src/frames/transmit.rs",
-        "clippy::too_many_arguments",
-        1,
-        "the fields of the one frame it writes",
     ),
     (
         "protocols/ieee80211/wire/src/data.rs",

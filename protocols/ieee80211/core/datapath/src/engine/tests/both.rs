@@ -1111,7 +1111,7 @@ fn the_sizes_of_an_engine_of_one_interface_and_of_both() {
         size_of::<ApAlone>(),
         size_of::<BothEngine<'static>>(),
     );
-    let lane = size_of::<StationLane<(), ModelBlock>>();
+    let lane = size_of::<StationLane<(), ModelBlock, ModelCaps>>();
     assert!(size_of::<BothEngine<'static>>() <= size_of::<ApAlone>() + station + lane + queues);
 }
 

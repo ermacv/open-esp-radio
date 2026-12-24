@@ -23,7 +23,7 @@ fn decodes_the_complete_blob_geometry_and_aid_membership() {
     let ndpa = HeNdpa::parse(&frame).unwrap();
 
     assert_eq!(ndpa.frame_control().to_bytes(), [0x54, 0x08]);
-    assert_eq!(ndpa.duration(), 0x1234);
+    assert_eq!(ndpa.duration().to_bytes(), [0x34, 0x12]);
     assert_eq!(ndpa.receiver_address(), RA);
     assert_eq!(ndpa.transmitter_address(), TA);
     // The general address view reads the same RA and TA, and requires both.
@@ -84,7 +84,7 @@ fn encodes_the_complete_vendor_he20_sounding_exchange_ndpa() {
     assert_eq!(u32::from_le_bytes(station.to_bytes()), 0x0820_001d);
 
     let encoding = HeNdpaEncoding {
-        duration: 100,
+        duration: crate::frame::Reservation::new(oer_portable_time_values::Duration::from_micros(100)).unwrap(),
         receiver_address: RA,
         transmitter_address: [0xdc, 0x15, 0xc8, 0x54, 0xbc, 0x1e],
         dialog_token: 0x37,
@@ -130,7 +130,7 @@ fn ndpa_encoder_rejects_every_unowned_boundary() {
     let reversed = valid.with_resource_unit_start_index(9).unwrap();
     assert_eq!(
         HeNdpaEncoding {
-            duration: 100,
+            duration: crate::frame::Reservation::new(oer_portable_time_values::Duration::from_micros(100)).unwrap(),
             receiver_address: RA,
             transmitter_address: TA,
             dialog_token: 1,
@@ -141,7 +141,7 @@ fn ndpa_encoder_rejects_every_unowned_boundary() {
     );
 
     let encoding = HeNdpaEncoding {
-        duration: 100,
+        duration: crate::frame::Reservation::new(oer_portable_time_values::Duration::from_micros(100)).unwrap(),
         receiver_address: RA,
         transmitter_address: TA,
         dialog_token: 64,

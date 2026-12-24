@@ -32,6 +32,7 @@ use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use super::*;
 use crate::client::Exchanging;
 use crate::profile::ApClientLimit;
+use oer_protocols_ieee80211_core_security_rsn::frames::RsnTxFrame;
 use oer_protocols_ieee80211_wire::{
     ap::profile::{LegacyRates, WmmParameters},
     extensions::wmm::WmmAcParameters,
@@ -630,7 +631,8 @@ impl Client {
         let length = commit
             .values()
             .encode(None, self.method, &mut body)
-            .unwrap();
+            .unwrap()
+            .len();
         let status = match self.method {
             SaePwe::HashToElement => 126,
             SaePwe::HuntingAndPecking => 0,
@@ -793,14 +795,17 @@ impl Client {
             &self.rsnxe,
         )
         .unwrap();
-        self.eapol(RsnTxFrame::message2_with_security_ies(
-            self.akm,
-            Eui48::new(AP),
-            oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(self.replay),
-            Nonce::new(self.nonce),
-            oer_protocols_ieee80211_core_security_rsn::frames::SecureBit::Clear,
-            &ies,
-        ))
+        self.eapol(
+            RsnTxFrame::message2_with_security_ies(
+                self.akm,
+                Eui48::new(AP),
+                oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(self.replay),
+                Nonce::new(self.nonce),
+                oer_protocols_ieee80211_core_security_rsn::frames::SecureBit::Clear,
+                &ies,
+            )
+            .unwrap(),
+        )
     }
 
     fn message2(&self) -> Vec<u8> {
@@ -813,11 +818,14 @@ impl Client {
     }
 
     fn message4_to(&self, counter: u64) -> Vec<u8> {
-        self.eapol(RsnTxFrame::message4(
-            self.akm,
-            Eui48::new(AP),
-            oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(counter),
-        ))
+        self.eapol(
+            RsnTxFrame::message4(
+                self.akm,
+                Eui48::new(AP),
+                oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(counter),
+            )
+            .unwrap(),
+        )
     }
 }
 

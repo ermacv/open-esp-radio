@@ -9,6 +9,7 @@ use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::status::StatusCode;
+use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 
 /// The largest originator window: what one BlockAck's bitmap answers for.
 pub const MAX_TX_BLOCK_ACK_WINDOW: u16 = 64;
@@ -30,10 +31,10 @@ pub enum TxBlockAckError {
 pub struct TxBlockAckConfig {
     pub tid: WmmUserPriority,
     pub window: BlockAckWindow,
-    pub timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits,
+    pub timeout: TimeUnits,
     /// How long a negotiation waits for the peer's ADDBA response.
     pub negotiation_timeout: Duration,
-    pub amsdu: bool,
+    pub amsdu: AmsduSupport,
 }
 
 impl TxBlockAckConfig {
@@ -75,7 +76,7 @@ pub struct AgreementAsk {
     pub window: BlockAckWindow,
     pub amsdu: AmsduSupport,
     /// After how long without a frame of it the agreement ends; zero for never.
-    pub timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits,
+    pub timeout: TimeUnits,
 }
 
 impl AgreementAsk {
@@ -105,8 +106,22 @@ pub struct AddbaRequest {
 pub struct OperationalTxBlockAck {
     pub tid: WmmUserPriority,
     pub window: BlockAckWindow,
-    pub timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits,
-    pub amsdu: bool,
+    pub timeout: TimeUnits,
+    pub amsdu: AmsduSupport,
+}
+
+impl OperationalTxBlockAck {
+    /// After how long without a frame of it the agreement ends: the peer's Block Ack Timeout, when
+    /// it named one, and no longer than `own`, the originator's policy.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.1.14 (Block Ack Timeout Value field: zero disables it) and
+    /// 11.5.4 (each side of an agreement has its inactivity timer).
+    pub fn idles(&self, own: Duration) -> Duration {
+        if self.timeout == TimeUnits::ZERO {
+            return own;
+        }
+        own.min(self.timeout.span::<oer_portable_time_values::Monotonic>())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -173,11 +188,7 @@ impl TxBlockAckSession {
                 tid: self.config.tid,
                 dialog_token,
                 window: self.config.window,
-                amsdu: if self.config.amsdu {
-                    AmsduSupport::Supported
-                } else {
-                    AmsduSupport::NotSupported
-                },
+                amsdu: self.config.amsdu,
                 timeout: self.config.timeout,
             },
             alarm: TxBlockAckAlarm {
@@ -226,7 +237,7 @@ impl TxBlockAckSession {
             parameters.tid(),
             parameters.policy()
                 == oer_protocols_ieee80211_wire::block_ack::frame::BlockAckPolicy::Immediate,
-            parameters.amsdu(),
+            parameters.amsdu_support(),
             parameters.buffer_size(),
         );
 
@@ -250,7 +261,10 @@ impl TxBlockAckSession {
             tid: self.config.tid,
             window,
             timeout,
-            amsdu: self.config.amsdu && amsdu,
+            amsdu: match self.config.amsdu {
+                AmsduSupport::Supported => amsdu,
+                AmsduSupport::NotSupported => AmsduSupport::NotSupported,
+            },
         };
         self.phase = TxBlockAckPhase::Operational(agreement);
         self.generation = next_generation(self.generation);

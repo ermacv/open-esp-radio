@@ -429,9 +429,10 @@ fn install_key<'id, P: LinkCommands<'id>, I: InterfaceRole>(
             Some(NewPairwise {
                 peer: *peer,
                 key,
-                live: (),
+                live: || (),
             })
         },
+        |_| {},
         |()| None,
     );
     assert_eq!(written, Some(KeyWritten::Installed), "the place was empty");
@@ -439,7 +440,12 @@ fn install_key<'id, P: LinkCommands<'id>, I: InterfaceRole>(
 
 /// Remove the pairwise key `place` holds.
 fn remove_key<'id, P: LinkCommands<'id>, I: InterfaceRole>(port: &mut P, place: &mut Key<'id, I>) {
-    let written = place.write(port, |_| None, |()| Some(None));
+    let written = place.write(
+        port,
+        |_| None::<NewPairwise<'_, fn()>>,
+        |_| {},
+        |()| Some(None),
+    );
     assert_eq!(written, Some(KeyWritten::Removed), "the key was installed");
 }
 
@@ -472,7 +478,7 @@ fn install_group_under<'id, P: LinkCommands<'id>, I: InterfaceRole>(
         key_id: oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(key_id)
             .expect("a group key's Key ID"),
         key,
-        live: (),
+        live: || (),
     };
     let written = place.write(port, || Some(new), |()| KeyStays::Stays);
     assert_eq!(written, Some(KeyWritten::Installed), "the place was empty");
@@ -483,7 +489,7 @@ fn remove_group<'id, P: LinkCommands<'id>, I: InterfaceRole>(
     port: &mut P,
     place: &mut GroupPlace<'id, I>,
 ) {
-    let written = place.write(port, || None, |()| KeyStays::Leaves);
+    let written = place.remove(port, |()| KeyStays::Leaves);
     assert_eq!(written, Some(KeyWritten::Removed), "the key was installed");
 }
 

@@ -1,19 +1,13 @@
 use super::*;
 use crate::sequence::seq;
-use oer_protocols_ieee802_wire::Eui48;
 
 const STATION: [u8; 6] = [2, 3, 4, 5, 6, 7];
 const BSSID: [u8; 6] = [0x20, 0x21, 0x22, 0x23, 0x24, 0x25];
 
 fn frame(power_management: StaPowerManagement) -> StaNullDataFrame {
     StaNullDataFrame {
-        station_address: crate::address::OwnAddress::new(
-            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(STATION)).unwrap(),
-        ),
-        bssid: crate::address::Bssid::new(
-            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap(),
-        )
-        .unwrap(),
+        station_address: Eui48::new(STATION),
+        bssid: Eui48::new(BSSID),
         sequence_number: seq(0x123),
         power_management,
     }
@@ -21,11 +15,7 @@ fn frame(power_management: StaPowerManagement) -> StaNullDataFrame {
 
 #[test]
 fn active_null_data_has_exact_to_ds_address_geometry() {
-    let mut output = [0xa5; STA_NULL_DATA_FRAME_LEN];
-    assert_eq!(
-        frame(StaPowerManagement::Active).encode(&mut output),
-        Ok(STA_NULL_DATA_FRAME_LEN)
-    );
+    let output = frame(StaPowerManagement::Active).to_bytes();
     assert_eq!(u16::from_le_bytes(output[0..2].try_into().unwrap()), 0x0148);
     assert_eq!(&output[2..4], &[0, 0]);
     assert_eq!(&output[4..10], &BSSID);
@@ -36,14 +26,8 @@ fn active_null_data_has_exact_to_ds_address_geometry() {
 
 #[test]
 fn power_save_changes_only_the_power_management_bit() {
-    let mut active = [0; STA_NULL_DATA_FRAME_LEN];
-    let mut sleeping = [0; STA_NULL_DATA_FRAME_LEN];
-    frame(StaPowerManagement::Active)
-        .encode(&mut active)
-        .unwrap();
-    frame(StaPowerManagement::PowerSave)
-        .encode(&mut sleeping)
-        .unwrap();
+    let mut active = frame(StaPowerManagement::Active).to_bytes();
+    let sleeping = frame(StaPowerManagement::PowerSave).to_bytes();
 
     assert_eq!(
         u16::from_le_bytes(sleeping[0..2].try_into().unwrap()),
@@ -51,33 +35,4 @@ fn power_save_changes_only_the_power_management_bit() {
     );
     active[1] |= 0x10;
     assert_eq!(sleeping, active);
-}
-
-#[test]
-fn validation_happens_before_output_is_mutated() {
-    let mut output = [0xa5; STA_NULL_DATA_FRAME_LEN];
-    let encoded = crate::address::Bssid::new(
-        oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([0; 6])).unwrap(),
-    )
-    .map(|bssid| {
-        StaNullDataFrame {
-            bssid,
-            ..frame(StaPowerManagement::PowerSave)
-        }
-        .encode(&mut output)
-    });
-    assert_eq!(encoded, None);
-    assert_eq!(output, [0xa5; STA_NULL_DATA_FRAME_LEN]);
-}
-
-#[test]
-fn short_output_reports_exact_required_length_without_mutation() {
-    let mut output = [0xa5; STA_NULL_DATA_FRAME_LEN - 1];
-    assert_eq!(
-        frame(StaPowerManagement::PowerSave).encode(&mut output),
-        Err(StationFrameError::OutputTooSmall {
-            required: STA_NULL_DATA_FRAME_LEN,
-        })
-    );
-    assert_eq!(output, [0xa5; STA_NULL_DATA_FRAME_LEN - 1]);
 }

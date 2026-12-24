@@ -1,0 +1,18 @@
+[package]
+name = "oer-hil-host-air"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "HIL host air: what a monitor capture heard of each transmitter, counted from its pcap with radiotap headers, and what it did not hear"
+
+[dependencies]
+oer-portable-values-wire = { path = "../../../portable/values/wire" }
+oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
+oer-protocols-ieee802-wire = { path = "../../../protocols/ieee802/wire" }
+serde = { workspace = true, features = ["derive"] }
+
+[lints]
+workspace = true

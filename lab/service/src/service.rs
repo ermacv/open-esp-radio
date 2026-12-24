@@ -31,7 +31,10 @@ use oer_lab_arbiter::{
     scheduler::{Due, Queued, Scheduler},
 };
 use oer_lab_records::{
-    claims::{Claim, covers, normalize},
+    claims::{
+        Claim, covers, normalize,
+        spectrum::{self, Spectrum},
+    },
     history::LeaseOutcome,
 };
 
@@ -94,6 +97,8 @@ pub struct OperationIo {
     pub stop: Arc<AtomicBool>,
     /// The owner of the lease the operation runs under, for the journal.
     pub owner: String,
+    /// The ranges of the air that the leases held at its start claim, its own among them.
+    pub air: Vec<Spectrum>,
 }
 
 /// An operation's input from its client. Each chunk taken returns the
@@ -1070,6 +1075,12 @@ impl Service {
         let Some(outbox) = inner.connections.get(&connection).cloned() else {
             return;
         };
+        let air = inner
+            .leases
+            .values()
+            .filter(|lease| lease.ending.is_none())
+            .flat_map(|lease| spectrum::ranges(&lease.claims))
+            .collect();
         let Some(lease) = inner.leases.get_mut(&lease_id) else {
             return;
         };
@@ -1115,6 +1126,7 @@ impl Service {
             },
             stop,
             owner,
+            air,
         };
         std::thread::spawn(move || {
             let mut result = service.shared.drivers.run(&operation, &claims, io);

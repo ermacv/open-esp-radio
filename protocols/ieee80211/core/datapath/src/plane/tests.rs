@@ -156,7 +156,7 @@ struct Outcome {
     /// settlement told them.
     counts: Option<(u8, u8, u8)>,
     /// Its holes, as it told them.
-    holes: Option<u64>,
+    holes: Option<FrameSet>,
     /// The losses it told.
     lost: Vec<DataLoss>,
 }
@@ -1152,7 +1152,7 @@ fn holes_of_first_transmissions(model: Installed<'_>) {
     }
     world.publish();
     world.block_ack(positions(&[0, 2]));
-    assert_eq!(world.settle().holes, Some(0b1010));
+    assert_eq!(world.settle().holes, Some(FrameSet::from_bits(0b1010)));
     // The retransmission's own hole is no position of the first aggregate.
     world.publish();
     world.block_ack(positions(&[0]));

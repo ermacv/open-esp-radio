@@ -787,7 +787,7 @@ where
                     dropped: tally.dropped,
                     holes: (tally.transmission == Transmission::First
                         && matches!(outcome, TxOutcome::Ended(AggregateEnd::Delivered { .. })))
-                    .then_some(tally.missed.bits()),
+                    .then_some(tally.missed),
                     rate: aggregate_rate(&outcome),
                 };
                 report(events, || DataEvent::AggregateSettled(settled));

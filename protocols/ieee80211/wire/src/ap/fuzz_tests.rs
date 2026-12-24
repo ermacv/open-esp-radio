@@ -45,7 +45,8 @@ fn management_seeds() -> Vec<Vec<u8>> {
         sequence_number: seq(1),
     }
     .encode(&mut frame)
-    .unwrap();
+    .unwrap()
+    .len();
     seeds.push(frame[..length].to_vec());
 
     let length = SaeAuthenticationFrame {
@@ -57,7 +58,8 @@ fn management_seeds() -> Vec<Vec<u8>> {
         body: &[0x13, 0, 0xaa, 0xbb],
     }
     .encode(&mut frame)
-    .unwrap();
+    .unwrap()
+    .len();
     seeds.push(frame[..length].to_vec());
 
     for body in [
@@ -73,7 +75,8 @@ fn management_seeds() -> Vec<Vec<u8>> {
             body,
         }
         .encode(&mut frame)
-        .unwrap();
+        .unwrap()
+        .len();
         seeds.push(frame[..length].to_vec());
     }
 

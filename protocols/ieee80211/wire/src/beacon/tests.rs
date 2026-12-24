@@ -2,6 +2,8 @@ use std::{vec, vec::Vec};
 
 use super::*;
 use crate::ap::profile::{ApChannelError, tests::TEST_ADVERTISEMENT};
+use oer_portable_values_bounded::Index;
+
 use crate::channel::{Channel, ChannelWidth, Ghz2_4Channel};
 use crate::channel_switch::{ChannelSwitchMode, OperatingClass, parse_channel_switch};
 use crate::ht::HtDuplicateMcs32;
@@ -40,7 +42,7 @@ fn beacon_at(bss: &ApBss<'_>, tsf: u64, group: GroupTraffic, waiting: &[u8]) -> 
     let dtim_period = DtimPeriod::new(2).unwrap();
     let mut places = ApWaiting::NONE;
     for place in waiting {
-        places.mark(*place);
+        places.mark(Index::new(usize::from(*place)).unwrap());
     }
     let mut output = [0xa5; AP_BEACON_CAPACITY];
     let length = bss.write_beacon(

@@ -44,7 +44,7 @@ pub struct OpenAuthenticationRequest {
 }
 
 impl OpenAuthenticationRequest {
-    pub fn encode(self, output: &mut [u8]) -> Result<usize, StationFrameError> {
+    pub fn encode(self, output: &mut [u8]) -> Result<&mut [u8], StationFrameError> {
         let header = management_header(
             OPEN_AUTHENTICATION_FRAME_CONTROL,
             self.bssid.get(),
@@ -124,7 +124,7 @@ pub struct StaManagementFrame<'a> {
 }
 
 impl StaManagementFrame<'_> {
-    pub fn encode(self, output: &mut [u8]) -> Result<usize, StationFrameError> {
+    pub fn encode(self, output: &mut [u8]) -> Result<&mut [u8], StationFrameError> {
         let header = management_header(
             self.subtype.frame_control(),
             self.bssid.get(),
@@ -157,7 +157,7 @@ pub struct StaProtectedManagementFrame<'a> {
 }
 
 impl StaProtectedManagementFrame<'_> {
-    pub fn encode(self, output: &mut [u8]) -> Result<usize, StationFrameError> {
+    pub fn encode(self, output: &mut [u8]) -> Result<&mut [u8], StationFrameError> {
         let header = management_header(
             self.subtype.frame_control().with_protected(true),
             self.bssid.get(),
@@ -183,7 +183,7 @@ pub struct SaeAuthenticationFrame<'a> {
 }
 
 impl SaeAuthenticationFrame<'_> {
-    pub fn encode(self, output: &mut [u8]) -> Result<usize, StationFrameError> {
+    pub fn encode(self, output: &mut [u8]) -> Result<&mut [u8], StationFrameError> {
         let header = management_header(
             OPEN_AUTHENTICATION_FRAME_CONTROL,
             self.bssid.get(),

@@ -10,7 +10,7 @@ fn a_finished_station_restarts_in_place_idle_and_connects_at_once() {
         let previous_epoch = world.station.epoch;
         let previous_lease = world.station.lease.id();
         // The service takes the link back before the station finishes.
-        world.return_link();
+        world.unlink();
         world.port_stopped();
         let mut arbiter = world.arbiter.finish(ArbiterEnd::Stopped);
         let mut places = world.station.finish(StaDisconnectReason::Requested);
@@ -46,7 +46,7 @@ fn a_finished_station_restarts_in_place_idle_and_connects_at_once() {
         world.run(at(50));
         assert_eq!(world.take(), []);
         assert!(world.link.is_none());
-        assert!(world.station.keys.clear());
+        assert!(world.no_keys());
         assert!(!world.station.he);
         assert!(matches!(world.station.state, State::Idle));
         world.command(at(53), 1000, StaCommand::Connect).unwrap();
@@ -100,7 +100,7 @@ fn a_finished_station_gives_its_permits_once_its_frame_ended() {
         let probe = world.submitted.pop().unwrap();
         world.port_stopped();
         let _places = world.station.finish(StaDisconnectReason::Requested);
-        fn permits<'id>(world: &mut World<'id>) -> Option<StationPermits<Types<'id>>> {
+        fn permits<'id>(world: &mut World<'id>) -> Option<StationPermits<Types<'id>, Caps>> {
             while let Some(output) = world.station.poll_output() {
                 if let StaFinalOutput::Permits(permits) = output {
                     return Some(permits);
@@ -122,20 +122,16 @@ fn a_finished_station_gives_its_permits_once_its_frame_ended() {
 fn a_removal_out_at_the_stop_has_no_end_and_the_restart_waits_for_none() {
     installed(|mint| {
         let (mut world, _) = wpa2_connected::<2>(mint);
-        world.switches.on(Switch::HoldPairwiseRemoval);
+        world.switches.on(Switch::HoldUnlinked);
         world.command(at(50), 2, StaCommand::Disconnect).unwrap();
         world.run(at(50));
-        assert_eq!(
-            world.pending_removals.len(),
-            1,
-            "the pairwise removal is out"
-        );
+        assert_eq!(world.unlinked.len(), 1, "the pairwise removal is out");
         let mut world = restarted(world);
-        world.switches.off(Switch::HoldPairwiseRemoval);
+        world.switches.off(Switch::HoldUnlinked);
         world.take();
         world.run(at(51));
         assert_eq!(world.take(), []);
-        assert!(world.station.keys.clear());
+        assert!(world.no_keys());
         assert!(matches!(world.station.state, State::Idle));
         world.command(at(52), 1000, StaCommand::Connect).unwrap();
     });

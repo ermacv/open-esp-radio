@@ -31,8 +31,9 @@ waits. The installation machine's inputs are not in it:
 its caller joins them.
 
 `station` is a station's lane, a `Circulation` of a ticket a kind of command, and its two ends. The
-radio's (`RadioEnd`): `take_commands` gives the engine what lies in it, and `give_ends`
-gives each one's end up with its ticket behind it. The station's (`ControllerEnd`), whose
+radio's (`RadioEnd`): `take_commands` gives the engine what lies in it, and `give_ends`, behind each
+section, lets it do what follows a frame that ended and
+gives each end up with its ticket. The station's (`ControllerEnd`), whose
 composition names every ticket of the lane by its kind (`StationTickets`). A command goes through
 the lane parted from its ticket, and only here are the two joined
 again. What wakes either side is the composition's.

@@ -1,17 +1,12 @@
-//! Bounded EAPOL transmission and typed handshake action encoding.
+//! The EAPOL-Key messages that are sent: what each says, and its octets and its MIC in the place
+//! that it goes from.
 
-use super::{
-    Akm, EapolKeyFrame, Kck, KeyInformation, OwnedAssociationSecurityIes, OwnedRsnIe, Ptk,
-    RSN_GTK_LEN, RSN_MIC_LEN, RSN_TX_EAPOL_CAPACITY, RsnFrameError, RsnInterface,
-    RsnKeyConfirmationKey,
-};
-use crate::{AkmKeys, authenticator::RsnApSuite};
+use super::{Akm, Kck, KeyInformation, RSN_GTK_LEN, RSN_MIC_LEN};
+use crate::AkmKeys;
 use oer_portable_crypto_contracts_engine::block::Aes128Engine;
-use oer_portable_values_bounded::Length;
-use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::eapol::{
-    EapolEncodeError, EapolKeyBuffer, EapolKeyFields, EapolKeyFixedFields, EapolProtocolVersion,
-    PMKID_KDE_LEN, pmkid_kde,
+    EapolEncodeError, EapolKeyFields, EapolKeyFixedFields, EapolProtocolVersion, Nonce,
+    ReplayCounter, set_key_mic,
 };
 
 /// The Key Length field these EAPOL-Key frames carry: `RSN_GTK_LEN`
@@ -61,142 +56,66 @@ impl SecureBit {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RsnTxFrame<const N: usize = RSN_TX_EAPOL_CAPACITY> {
-    interface: RsnInterface,
-    peer: Eui48,
-    packet: EapolKeyBuffer<N>,
-}
-
-impl<const N: usize> RsnTxFrame<N> {
-    pub fn message1(
-        akm: Akm,
-        peer: Eui48,
-        replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
-        authenticator_nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
-    ) -> Result<Self, RsnFrameError> {
-        Self::build(
-            RsnInterface::AccessPoint,
-            peer,
-            ACCESS_POINT_VERSION,
-            KeyInformation::EMPTY
-                .with_descriptor_version(akm.key_descriptor_version())
-                .with_pairwise(true)
-                .with_ack(true),
-            GTK_KEY_LENGTH,
-            replay_counter,
-            authenticator_nonce,
-            [0; 8],
-            &[],
-        )
-    }
-
-    /// Message 1 of a nonce the caller proved nonzero. An SAE association's
-    /// names its PMK by the PMKID KDE. It cannot refuse: its room in `N` is
-    /// checked when `N` is chosen.
-    pub(crate) fn authenticator_message1(
-        suite: RsnApSuite,
-        peer: Eui48,
-        replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
-        authenticator_nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
-    ) -> Self {
-        let fields = EapolKeyFixedFields {
+/// A Message 1. An SAE association's names its PMK by the PMKID KDE `key_data`.
+pub(crate) fn message1(
+    akm: Akm,
+    replay_counter: ReplayCounter,
+    authenticator_nonce: Nonce,
+    key_data: &[u8],
+) -> EapolKeyFields<'_> {
+    EapolKeyFields {
+        fixed: EapolKeyFixedFields {
             protocol_version: ACCESS_POINT_VERSION,
             key_information: KeyInformation::EMPTY
-                .with_descriptor_version(suite.akm().key_descriptor_version())
+                .with_descriptor_version(akm.key_descriptor_version())
                 .with_pairwise(true)
                 .with_ack(true),
             key_length: GTK_KEY_LENGTH,
             replay_counter,
             nonce: authenticator_nonce,
             key_rsc: [0; 8],
-        };
-        Self {
-            interface: RsnInterface::AccessPoint,
-            peer,
-            packet: match suite {
-                RsnApSuite::Psk => EapolKeyBuffer::encode_without_key_data(&fields),
-                // SOURCE: ESP-IDF `4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d`
-                // `components/wpa_supplicant/src/ap/wpa_auth.c`
-                // (`SM_STATE(WPA_PTK, PTKSTART)`: the PMKID KDE of an SAE
-                // association, and none of a PSK's).
-                RsnApSuite::Sae(pmkid) => EapolKeyBuffer::encode_with_bounded_key_data(
-                    &fields,
-                    &pmkid_kde(&pmkid),
-                    Length::constant::<PMKID_KDE_LEN>(),
-                ),
-            },
-        }
+        },
+        key_data,
     }
+}
 
-    pub fn message2<const R: usize>(
-        akm: Akm,
-        peer: Eui48,
-        replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
-        supplicant_nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
-        rsn_ie: &OwnedRsnIe<R>,
-    ) -> Result<Self, RsnFrameError> {
-        let security_ies = OwnedAssociationSecurityIes::<R>::try_copy(rsn_ie, &[])?;
-        Ok(Self::message2_with_security_ies(
-            akm,
-            peer,
+/// A Message 2 that repeats the association's `security_ies`.
+pub(crate) fn message2(
+    akm: Akm,
+    replay_counter: ReplayCounter,
+    supplicant_nonce: Nonce,
+    secure: SecureBit,
+    security_ies: &[u8],
+) -> EapolKeyFields<'_> {
+    EapolKeyFields {
+        fixed: EapolKeyFixedFields {
+            protocol_version: STATION_VERSION,
+            key_information: KeyInformation::EMPTY
+                .with_descriptor_version(akm.key_descriptor_version())
+                .with_pairwise(true)
+                .with_mic(true)
+                .with_secure(secure == SecureBit::Set),
+            key_length: 0,
             replay_counter,
-            supplicant_nonce,
-            SecureBit::Clear,
-            &security_ies,
-        ))
+            nonce: supplicant_nonce,
+            key_rsc: [0; 8],
+        },
+        key_data: security_ies,
     }
+}
 
-    /// Message 2 echoing the association's security IEs, its Secure bit
-    /// `secure`. It cannot refuse:
-    /// the IEs' bound is their type, and their room in `N` is checked when
-    /// `N` and `R` are chosen.
-    pub fn message2_with_security_ies<const R: usize>(
-        akm: Akm,
-        peer: Eui48,
-        replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
-        supplicant_nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
-        secure: SecureBit,
-        security_ies: &OwnedAssociationSecurityIes<R>,
-    ) -> Self {
-        let (bytes, length) = security_ies.bounded();
-        Self::station(
-            EapolKeyBuffer::encode_with_bounded_key_data(
-                &EapolKeyFixedFields {
-                    protocol_version: STATION_VERSION,
-                    key_information: KeyInformation::EMPTY
-                        .with_descriptor_version(akm.key_descriptor_version())
-                        .with_pairwise(true)
-                        .with_mic(true)
-                        .with_secure(secure == SecureBit::Set),
-                    key_length: 0,
-                    replay_counter,
-                    nonce: supplicant_nonce,
-                    key_rsc: [0; 8],
-                },
-                bytes,
-                length,
-            ),
-            peer,
-        )
-    }
-
-    pub fn message3(
-        akm: Akm,
-        peer: Eui48,
-        replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
-        authenticator_nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
-        key_rsc: [u8; 8],
-        encrypted_key_data: &[u8],
-    ) -> Result<Self, RsnFrameError> {
-        if encrypted_key_data.is_empty() {
-            return Err(RsnFrameError::EmptyKeyData);
-        }
-        Self::build(
-            RsnInterface::AccessPoint,
-            peer,
-            ACCESS_POINT_VERSION,
-            KeyInformation::EMPTY
+/// A Message 3 with the wrapped `key_data`.
+pub(crate) fn message3(
+    akm: Akm,
+    replay_counter: ReplayCounter,
+    authenticator_nonce: Nonce,
+    key_rsc: [u8; 8],
+    key_data: &[u8],
+) -> EapolKeyFields<'_> {
+    EapolKeyFields {
+        fixed: EapolKeyFixedFields {
+            protocol_version: ACCESS_POINT_VERSION,
+            key_information: KeyInformation::EMPTY
                 .with_descriptor_version(akm.key_descriptor_version())
                 .with_pairwise(true)
                 .with_install(true)
@@ -204,200 +123,91 @@ impl<const N: usize> RsnTxFrame<N> {
                 .with_mic(true)
                 .with_secure(true)
                 .with_encrypted_key_data(true),
-            GTK_KEY_LENGTH,
+            key_length: GTK_KEY_LENGTH,
             replay_counter,
-            authenticator_nonce,
+            nonce: authenticator_nonce,
             key_rsc,
-            encrypted_key_data,
-        )
+        },
+        key_data,
     }
+}
 
-    /// Message 4. It cannot refuse: it carries no Key Data.
-    pub fn message4(
-        akm: Akm,
-        peer: Eui48,
-        replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
-    ) -> Self {
-        Self::station(
-            EapolKeyBuffer::encode_without_key_data(&EapolKeyFixedFields {
-                protocol_version: STATION_VERSION,
-                key_information: KeyInformation::EMPTY
-                    .with_descriptor_version(akm.key_descriptor_version())
-                    .with_pairwise(true)
-                    .with_mic(true)
-                    .with_secure(true),
-                key_length: 0,
-                replay_counter,
-                nonce: oer_protocols_ieee80211_wire::eapol::Nonce::ZERO,
-                key_rsc: [0; 8],
-            }),
-            peer,
-        )
-    }
+/// A Message 4.
+pub(crate) fn message4(akm: Akm, replay_counter: ReplayCounter) -> EapolKeyFields<'static> {
+    let mut message = group_message2(akm, replay_counter);
+    message.fixed.key_information = message.fixed.key_information.with_pairwise(true);
+    message
+}
 
-    /// The station's response to one connected-state Group Message 1. It
-    /// cannot refuse: it carries no Key Data.
-    pub fn group_message2(
-        akm: Akm,
-        peer: Eui48,
-        replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
-    ) -> Self {
-        Self::station(
-            EapolKeyBuffer::encode_without_key_data(&EapolKeyFixedFields {
-                protocol_version: STATION_VERSION,
-                key_information: KeyInformation::EMPTY
-                    .with_descriptor_version(akm.key_descriptor_version())
-                    .with_mic(true)
-                    .with_secure(true),
-                key_length: 0,
-                replay_counter,
-                nonce: oer_protocols_ieee80211_wire::eapol::Nonce::ZERO,
-                key_rsc: [0; 8],
-            }),
-            peer,
-        )
-    }
-
-    /// A station's frame of `packet` to `peer`.
-    const fn station(packet: EapolKeyBuffer<N>, peer: Eui48) -> Self {
-        Self {
-            interface: RsnInterface::Station,
-            peer,
-            packet,
-        }
-    }
-
-    /// Build an authenticator Group Message 1 for protocol tests and the
-    /// future AP authenticator. The caller supplies RFC3394-wrapped GTK data.
-    pub fn group_message1(
-        akm: Akm,
-        peer: Eui48,
-        replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
-        key_rsc: [u8; 8],
-        encrypted_key_data: &[u8],
-    ) -> Result<Self, RsnFrameError> {
-        if encrypted_key_data.is_empty() {
-            return Err(RsnFrameError::EmptyKeyData);
-        }
-        Self::build(
-            RsnInterface::AccessPoint,
-            peer,
-            ACCESS_POINT_VERSION,
-            KeyInformation::EMPTY
+/// A Group Message 2.
+pub(crate) fn group_message2(akm: Akm, replay_counter: ReplayCounter) -> EapolKeyFields<'static> {
+    EapolKeyFields {
+        fixed: EapolKeyFixedFields {
+            protocol_version: STATION_VERSION,
+            key_information: KeyInformation::EMPTY
                 .with_descriptor_version(akm.key_descriptor_version())
-                .with_ack(true)
                 .with_mic(true)
-                .with_secure(true)
-                .with_encrypted_key_data(true),
-            GTK_KEY_LENGTH,
+                .with_secure(true),
+            key_length: 0,
             replay_counter,
-            oer_protocols_ieee80211_wire::eapol::Nonce::ZERO,
-            key_rsc,
-            encrypted_key_data,
-        )
+            nonce: Nonce::ZERO,
+            key_rsc: [0; 8],
+        },
+        key_data: &[],
     }
+}
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the fields of the one frame it writes"
-    )]
-    fn build(
-        interface: RsnInterface,
-        peer: Eui48,
-        protocol_version: EapolProtocolVersion,
-        key_info: KeyInformation,
-        key_length: u16,
-        replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
-        nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
-        key_rsc: [u8; 8],
-        key_data: &[u8],
-    ) -> Result<Self, RsnFrameError> {
-        if key_info.pairwise() && key_info.ack() && nonce.is_zero() {
-            return Err(RsnFrameError::ZeroNonce);
-        }
-        let packet = EapolKeyBuffer::encode(&EapolKeyFields {
-            fixed: EapolKeyFixedFields {
-                protocol_version,
-                key_information: key_info,
-                key_length,
-                replay_counter,
-                nonce,
-                key_rsc,
-            },
-            key_data,
-        })
-        .map_err(|error| match error {
-            EapolEncodeError::KeyDataTooLong | EapolEncodeError::BufferTooSmall { .. } => {
-                RsnFrameError::CapacityExceeded
-            }
-        })?;
-        Ok(Self {
-            interface,
-            peer,
-            packet,
-        })
+/// Why a message was not written; what the place holds then is no message.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RsnUnwritten<S> {
+    /// The place has no room for it, or its key data fits no message.
+    Encode(EapolEncodeError),
+    /// The AES engine refused its MIC.
+    Engine(S),
+}
+
+impl<S> From<EapolEncodeError> for RsnUnwritten<S> {
+    fn from(error: EapolEncodeError) -> Self {
+        Self::Encode(error)
     }
+}
 
-    pub const fn interface(&self) -> RsnInterface {
-        self.interface
-    }
+/// A message that is signed as it is written: what it says, and the key that signs it, which stays
+/// where it is.
+pub struct RsnSigned<'k> {
+    pub(crate) fields: EapolKeyFields<'k>,
+    pub(crate) akm: Akm,
+    pub(crate) kck: &'k Kck,
+}
 
-    pub const fn peer(&self) -> Eui48 {
-        self.peer
-    }
-
-    pub fn as_bytes(&self) -> &[u8] {
-        self.packet.as_bytes()
-    }
-
-    /// The place of the packet and its length there.
-    pub const fn bounded(&self) -> (&[u8; N], Length<N>) {
-        self.packet.bounded()
-    }
-
-    pub fn key_frame(
+impl RsnSigned<'_> {
+    /// Write the message into the front of `place` and sign it there, on `engine` where its suite
+    /// needs one: the message.
+    ///
+    /// # Errors
+    ///
+    /// The place has no room for it, or the engine refused.
+    pub fn write<'p, E: Aes128Engine>(
         &self,
-    ) -> Result<EapolKeyFrame<'_>, oer_protocols_ieee80211_wire::eapol::EapolParseError> {
-        EapolKeyFrame::parse(self.as_bytes())
-    }
-
-    /// Authenticate a supplicant or authenticator action with the pairwise
-    /// KCK. The builder always initializes the MIC field to zero; clearing it
-    /// here as well makes repeated authentication deterministic.
-    /// An AES-CMAC suite runs on `engine`; its refusal is the error.
-    pub fn authenticate<E: Aes128Engine>(
-        mut self,
-        ptk: &Ptk,
+        place: &'p mut [u8],
         engine: &mut E,
-    ) -> Result<Self, E::Stop> {
-        self.authenticate_with_kck(ptk.akm(), ptk.kck(), engine)?;
-        Ok(self)
+    ) -> Result<&'p mut [u8], RsnUnwritten<E::Stop>> {
+        let packet = self.fields.encode(place)?;
+        sign(packet, self.akm, self.kck, engine).map_err(RsnUnwritten::Engine)?;
+        Ok(packet)
     }
+}
 
-    pub(crate) fn authenticate_with_confirmation_key<E: Aes128Engine>(
-        mut self,
-        key: &RsnKeyConfirmationKey,
-        engine: &mut E,
-    ) -> Result<Self, E::Stop> {
-        self.authenticate_with_kck(key.akm(), key.kck(), engine)?;
-        Ok(self)
-    }
-
-    fn authenticate_with_kck<E: Aes128Engine>(
-        &mut self,
-        akm: Akm,
-        kck: &Kck,
-        engine: &mut E,
-    ) -> Result<(), E::Stop> {
-        self.set_mic(&[0; RSN_MIC_LEN]);
-        let mic = akm.mic(kck, engine, [self.as_bytes()])?;
-        self.set_mic(&mic);
-        Ok(())
-    }
-
-    fn set_mic(&mut self, mic: &[u8; RSN_MIC_LEN]) {
-        self.packet.set_mic(mic);
-    }
+/// Sign `packet`, whose Key MIC is zero, under `kck` of the suite `akm`.
+pub(super) fn sign<E: Aes128Engine>(
+    packet: &mut [u8],
+    akm: Akm,
+    kck: &Kck,
+    engine: &mut E,
+) -> Result<(), E::Stop> {
+    let mic: [u8; RSN_MIC_LEN] = akm.mic(kck, engine, [&*packet])?;
+    set_key_mic(packet, &mic);
+    Ok(())
 }
 
 #[cfg(test)]

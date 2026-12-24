@@ -165,7 +165,7 @@ const TRIGGER_FRAME_CONTROL: FrameControlFields = FrameControlFields::from_bytes
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BasicTriggerFrameEncoding {
-    pub duration: u16,
+    pub duration: crate::frame::Reservation,
     pub receiver_address: [u8; 6],
     pub transmitter_address: [u8; 6],
     pub common: TriggerCommonFields,
@@ -193,7 +193,7 @@ impl BasicTriggerFrameEncoding {
         let dependent = self.dependent.encode()?;
         let fields: [&[u8]; 7] = [
             &TRIGGER_FRAME_CONTROL.to_bytes(),
-            &crate::frame::DurationId::of(self.duration).to_bytes(),
+            &crate::frame::DurationId::reserving(self.duration).to_bytes(),
             &self.receiver_address,
             &self.transmitter_address,
             &common,
@@ -355,7 +355,7 @@ impl TriggerCommonInfo {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TriggerFrame<'a> {
     pub frame_control: FrameControlFields,
-    pub duration: u16,
+    pub duration: crate::frame::DurationId,
     pub receiver_address: [u8; 6],
     pub transmitter_address: [u8; 6],
     pub common: TriggerCommonInfo,
@@ -525,7 +525,7 @@ pub fn parse_trigger_frame(frame: &[u8]) -> Result<TriggerFrame<'_>, TriggerPars
     }
     Ok(TriggerFrame {
         frame_control,
-        duration: crate::frame::DurationId::from_bytes(duration).value(),
+        duration: crate::frame::DurationId::from_bytes(duration),
         receiver_address,
         transmitter_address,
         common: parse_trigger_common_info(common)?,

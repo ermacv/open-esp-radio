@@ -28,7 +28,7 @@ use oer_lab_model::{ResetStep, Stand, rom::ResetPath};
 use oer_lab_records::{
     claims::{AIR, Claim, covers},
     journal::ImageIdentity,
-    readiness::{Emission, ROUTER},
+    readiness::{Emission, ROUTER, resources},
 };
 
 use crate::service::{Drivers, OperationIo};
@@ -134,20 +134,6 @@ impl StandDrivers {
             journal,
             boards: Mutex::new(BTreeMap::new()),
         }
-    }
-
-    /// The stand's stateful resources: every board and, when the stand file
-    /// names one, the router.
-    pub fn resources(stand: &Stand) -> Vec<String> {
-        let mut resources = stand
-            .boards
-            .iter()
-            .map(|board| format!("board:{}", board.mac))
-            .collect::<Vec<_>>();
-        if stand.router.is_some() {
-            resources.push(ROUTER.to_owned());
-        }
-        resources
     }
 
     /// The user's receipts, in the drivers' file system.
@@ -424,7 +410,7 @@ impl Drivers for StandDrivers {
         // has no resource. One that cannot be looked at refuses.
         match self.fs.kind(&self.stand_file) {
             Ok(None) => Ok(Vec::new()),
-            Ok(Some(_)) => Ok(Self::resources(&self.stand()?)),
+            Ok(Some(_)) => Ok(resources(&self.stand()?)),
             Err(error) => Err(format!("{}: {error}", self.stand_file.display())),
         }
     }
@@ -736,9 +722,18 @@ impl<'a> IntoConsole for BoardIntoConsole<'a> {
 /// Why a lease holding `claims` may not run `operation`. A board's radio
 /// works only on its image's command, which the scenario that gives it
 /// claims the air for; a router operation turns the router's own radio on,
-/// so its lease must hold the air.
+/// so its lease must hold the air. A monitor capture alone sends nothing: its
+/// access point is down, and its one interface is a monitor with IPv6 off
+/// (`oer-lab-router`, `monitor`), so it may stand beside who holds the air.
 fn air_refusal(operation: &Operation, claims: &[Claim]) -> Option<String> {
-    (matches!(operation, Operation::Router { .. }) && !covers(claims, &[Claim::shared(AIR)]))
+    let Operation::Router { request } = operation else {
+        return None;
+    };
+    let silent = matches!(
+        request,
+        oer_lab_records::router::RouterOperation::MonitorCapture { .. }
+    );
+    (!silent && !covers(claims, &[Claim::shared(AIR)]))
         .then(|| "a router operation radiates: the lease must hold the air".to_owned())
 }
 

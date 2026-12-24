@@ -94,9 +94,6 @@ impl IndividualTwtFlowId {
     pub const fn field(self) -> oer_portable_values_bounded::bits::U8<3> {
         self.0.encoding()
     }
-    pub const fn index(self) -> usize {
-        self.get() as usize
-    }
     /// Select a cell of the exact eight-entry array by the closed identifier.
     pub const fn select<T>(self, entries: &[T; 8]) -> &T {
         let [a, b, c, d, e, f, g, h] = entries;
@@ -385,7 +382,7 @@ impl IndividualTwtSetup {
 
     /// Encode only after all inputs and output capacity have been validated.
     /// An error leaves `output` unchanged.
-    pub fn encode(self, output: &mut [u8]) -> Result<usize, TwtWireError> {
+    pub fn encode(self, output: &mut [u8]) -> Result<&mut [u8], TwtWireError> {
         self.validate()?;
         let available = output.len();
         let Some(target) = output.first_chunk_mut::<INDIVIDUAL_TWT_SETUP_BODY_LEN>() else {
@@ -426,7 +423,7 @@ impl IndividualTwtSetup {
             p11,
         ];
         *target = body;
-        Ok(INDIVIDUAL_TWT_SETUP_BODY_LEN)
+        Ok(target)
     }
 
     pub fn encode_body(self) -> Result<[u8; INDIVIDUAL_TWT_SETUP_BODY_LEN], TwtWireError> {
@@ -495,7 +492,7 @@ impl IndividualTwtTeardown {
         }
     }
 
-    pub fn encode(self, output: &mut [u8]) -> Result<usize, TwtWireError> {
+    pub fn encode(self, output: &mut [u8]) -> Result<&mut [u8], TwtWireError> {
         if self.all_flows && self.flow_id.get() != 0 {
             return Err(TwtWireError::NonzeroFlowForTeardownAll(self.flow_id.get()));
         }
@@ -514,7 +511,7 @@ impl IndividualTwtTeardown {
                 .to_bytes()[0],
         ];
         *target = body;
-        Ok(INDIVIDUAL_TWT_TEARDOWN_BODY_LEN)
+        Ok(target)
     }
 
     pub fn encode_body(self) -> Result<[u8; INDIVIDUAL_TWT_TEARDOWN_BODY_LEN], TwtWireError> {

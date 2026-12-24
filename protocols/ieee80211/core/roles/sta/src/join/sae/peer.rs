@@ -99,7 +99,11 @@ impl Eager {
             }
         };
         let mut commit = [0; SAE_COMMIT_LEN];
-        let length = committed.values().encode(None, pwe, &mut commit).unwrap();
+        let length = committed
+            .values()
+            .encode(None, pwe, &mut commit)
+            .unwrap()
+            .len();
         let claim = committed
             .offered(SaeCommitValues::parse(body, pwe).unwrap())
             .unwrap();

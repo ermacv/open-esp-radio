@@ -14,9 +14,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     PortRate, Received, RegulatedChannel, RetryPlan, RxMetadata, Signal, SupportedChannel, TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    ClientEvent, CopyPermit, EndWord, EngineOfStation, EthernetSpan, FragmentContext, FrameClass,
-    FrameEnd, FrameOf, FrameOrder, GivenFrame, InterfacePolicy, LendPermit, Peer, Rates,
-    ReceivePolicy, Rest, Room, STATION_COMMANDS, StationCommand, StationEnd, StationTickets,
+    ClientEvent, CopyPermit, EmptyKeyRoom, EndWord, EngineOfStation, EthernetSpan, FragmentContext,
+    FrameClass, FrameEnd, FrameOf, FrameOrder, GivenFrame, InterfacePolicy, LendPermit, Peer,
+    Rates, ReceivePolicy, Rest, Room, STATION_COMMANDS, StationCommand, StationEnd, StationTickets,
     StationWord, Told, Turn, Unsent,
 };
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends};
@@ -25,14 +25,13 @@ use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, BankShare};
 use oer_protocols_ieee80211_runtime::station::{
-    ControllerEnd, RadioEnd, StationTicket, give_ends, take_commands,
+    ControllerEnd, Given, RadioEnd, StationTicket, give_ends, take_commands,
 };
 use oer_protocols_ieee80211_testing_model::{
     MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelBlock,
     ModelCaps, ModelLent, ModelPort, ModelRoom, StationModel,
 };
 use oer_protocols_ieee80211_wire::block_ack::frame::{AmsduSupport, BlockAckWindow};
-use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::management::DialogToken;
@@ -110,9 +109,9 @@ impl<'id> Rates<'id, ModelCaps> for Nobody {
 impl<'id> Told<'id> for Nobody {
     fn gate_closed(&mut self) {}
     fn key_ended<const PEERS: usize>(&mut self, _: Peer<PEERS>, _: KeyWritten) {}
+    fn key_room<const PEERS: usize>(&mut self, _: Peer<PEERS>, _: EmptyKeyRoom) {}
     fn frame<M: RxMetadata, const PEERS: usize>(&mut self, _: FrameOf<PEERS>, _: &Received<'_, M>) {
     }
-    fn group_heard<const PEERS: usize>(&mut self, _: Peer<PEERS>, _: GroupKeyId) {}
     fn client<const PEERS: usize>(&mut self, _: ClientEvent<PEERS>) {}
     fn tid_named<const PEERS: usize>(
         &mut self,
@@ -139,8 +138,11 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
         ))
         .unwrap();
     let on = SupportedChannel::<ModelCaps>::new(permitted).unwrap();
-    let mut circulation =
-        Circulation::<StationWord<ModelBlock>, EndWord<ModelBlock>, STATION_COMMANDS>::new();
+    let mut circulation = Circulation::<
+        StationWord<ModelBlock, ModelCaps>,
+        EndWord<ModelBlock, ModelCaps>,
+        STATION_COMMANDS,
+    >::new();
     let lane = &mut circulation;
     let test = pin!(branded(
         async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
@@ -158,11 +160,7 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                     commands: receive,
                     ends: raise,
                 };
-                let StationTickets {
-                    frame,
-                    ask,
-                    agreement,
-                } = StationTickets::of(tickets);
+                let mut tickets = StationTickets::of(tickets);
                 let mut station = ControllerEnd {
                     commands: send,
                     ends: take,
@@ -195,12 +193,13 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                     until: Instant::from_micros(1_000),
                 };
                 let block = port.lend_block().unwrap();
-                let Ok(given) = GivenFrame::encode(block, order, |_| Some(24)) else {
+                let Ok(given) = GivenFrame::encode(block, order, |octets| octets.get_mut(..24))
+                else {
                     panic!("a header fits");
                 };
-                station.send(StationCommand::Frame(frame, given));
+                station.send(StationCommand::Frame(tickets.frame, given));
                 station.send(StationCommand::Ask(
-                    ask,
+                    tickets.ask,
                     AgreementAsk {
                         tid: WmmUserPriority::UP0,
                         dialog_token: DialogToken::new(1),
@@ -209,7 +208,6 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                         timeout: TimeUnits::new(0),
                     },
                 ));
-                assert_eq!(give_ends(engine, &mut radio, &mut port), Signal::Quiet);
                 let mut turn = Turn {
                     port: &mut port,
                     network: &mut Nobody,
@@ -219,15 +217,23 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                     draws: &mut Nobody,
                     now: Instant::from_micros(1),
                 };
+                let given = |station| Given {
+                    data: Rest::Event,
+                    station,
+                };
+                let ends = give_ends(engine, &mut radio, Rest::Event, &mut turn);
+                assert_eq!(ends, given(Signal::Quiet));
                 let rest = take_commands(engine, &mut radio, Rest::Event, &mut turn);
                 assert_eq!(rest, Rest::Event);
-                assert_eq!(give_ends(engine, &mut radio, &mut port), Signal::Raised);
-                assert_eq!(give_ends(engine, &mut radio, &mut port), Signal::Quiet);
+                let ends = give_ends(engine, &mut radio, rest, &mut turn);
+                assert_eq!(ends, given(Signal::Raised));
+                let ends = give_ends(engine, &mut radio, rest, &mut turn);
+                assert_eq!(ends, given(Signal::Quiet));
                 let Some(StationEnd::Asked(ask, FrameEnd::NotSent(Unsent::Over))) = station.take()
                 else {
                     panic!("nobody was asked");
                 };
-                let Some(StationEnd::Frame(frame, FrameEnd::NotSent(Unsent::Stopped), block)) =
+                let Some(StationEnd::Frame(frame, FrameEnd::NotSent(Unsent::Stopped), block, _)) =
                     station.take()
                 else {
                     panic!("the data rests");
@@ -235,6 +241,7 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                 assert!(station.take().is_none());
                 port.block_unused(block);
                 assert_eq!(port.buffers_free().get(), free);
+                (tickets.frame, tickets.ask) = (frame, ask);
                 let RadioEnd { commands, .. } = radio;
                 let _whole = Circulation::reunite(
                     Ends {
@@ -242,12 +249,7 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                         receive: commands,
                         take: station.ends,
                     },
-                    StationTickets {
-                        frame,
-                        ask,
-                        agreement,
-                    }
-                    .into_lane(),
+                    tickets.into_lane(),
                 );
             })
             .await;

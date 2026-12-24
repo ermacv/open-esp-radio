@@ -26,9 +26,9 @@ pub struct AggregateSettled {
     /// Members dropped: their lifetime or the policy's attempts ran out, an
     /// outcome ended them, or their memory was lost.
     pub dropped: u8,
-    /// The positions its BlockAck left unacknowledged, bit 0 the first
-    /// subframe on air: of a first transmission that got an answer.
-    pub holes: Option<u64>,
+    /// The frames of the chain that its BlockAck left unacknowledged: of a first transmission that
+    /// got an answer.
+    pub holes: Option<oer_protocols_ieee80211_contracts_lower_mac::FrameSet>,
     /// The rate its last transmission went at; `None` when none reached
     /// the air.
     pub rate: Option<oer_protocols_ieee80211_contracts_lower_mac::PhyRate>,

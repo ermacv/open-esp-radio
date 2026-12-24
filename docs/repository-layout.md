@@ -63,7 +63,7 @@ package gives the other a key to make it with, and nothing is `unsafe`
 | `lab/` | a laboratory: its boards, who uses them and since when, its hub, router, fixtures and ESP-IDF peers; see [lab](../lab/README.md). It asks nothing of who has no laboratory | the laboratory changes |
 | `tools/` | several of these at once: the everyday command, the comparison with the vendor, the checks of the repository; see [tools](../tools/README.md) | the repository's own life changes |
 | **On both** | | |
-| `hil/` | what is checked on hardware, both sides of a check side by side: images on `oer` (`images/`), probes on the composition itself (`probes/`), test-only service vocabularies (`services/`), the HIL agent that probes and images mount (`agent/`), one host program per scenario (`scenarios/`) and what they run by on the host (`host/`: the link, the harness and `cargo hil`) | we check something else |
+| `hil/` | what is checked on hardware, both sides of a check side by side: images on `oer` (`images/`), probes on the composition itself (`probes/`), test-only service vocabularies (`services/`), the HIL agent that probes and images mount (`agent/`), one host program per scenario (`scenarios/`) and what they run by on the host (`host/`: the link, the harness, the judge of a capture of the air and `cargo hil`) | we check something else |
 | `docs/` | cross-cutting documents; see the [index](README.md) | |
 
 The order: `portable`, `ip`, `protocols`, `soc`, `oer`, `examples`, `os`,
