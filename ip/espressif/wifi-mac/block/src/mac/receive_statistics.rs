@@ -142,8 +142,10 @@ pub struct DecodeErrorStatisticsDelta {
 
 impl DecodeErrorStatistics {
     pub fn wrapping_delta_since(self, earlier: Self) -> DecodeErrorStatisticsDelta {
-        const MASK: u16 = crate::registers::brx_error::COUNT_MAX as u16;
-        let delta = |current: u16, previous: u16| current.wrapping_sub(previous) & MASK;
+        // The difference as the counter's ten bits hold it.
+        let delta = |current: u16, previous: u16| {
+            count10(U32::field::<0>(current.wrapping_sub(previous).into()))
+        };
         DecodeErrorStatisticsDelta {
             brx_agc: delta(self.brx_agc, earlier.brx_agc),
             brx: delta(self.brx, earlier.brx),
@@ -301,7 +303,8 @@ impl<P: Placement> Mac<P> {
 fn cfo_scaled_40(accumulator: u16) -> i32 {
     // The halfword's two's-complement value, then the decoder's scale.
     let signed = i16::from_le_bytes(accumulator.to_le_bytes());
-    i32::from(signed) * 40
+    // A halfword by forty stays far inside the type.
+    i32::from(signed).saturating_mul(40)
 }
 
 #[cfg(test)]
