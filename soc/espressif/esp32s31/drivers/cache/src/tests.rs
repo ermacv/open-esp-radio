@@ -86,8 +86,8 @@ fn keeper<A: Answers>(
 /// before us.
 ///
 /// SOURCE: ESP_IDF_4D80C1B2_S31_CACHE_CLK_INIT (the clocks, before all else);
-/// ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION (2 for the instruction caches; the
-/// data cache's 0 is this driver's).
+/// ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION (2 for the instruction caches and for the
+/// data cache).
 #[test]
 fn a_take_opens_the_clocks_then_writes_the_two_arbitrations() {
     use oer_portable_machine_model::{AsWritten, compare_runs};
@@ -140,7 +140,7 @@ fn a_take_opens_the_clocks_then_writes_the_two_arbitrations() {
                         w.set_l1_icache_arbitration(CacheArbitration::Random);
                     });
                     words.modify_l1_dcache_ctrl(|w| {
-                        w.set_l1_dcache_arbitration(CacheArbitration::HoldUntilFetched);
+                        w.set_l1_dcache_arbitration(CacheArbitration::Random);
                     });
                     let _ = words.read_l1_icache0_autoload_ctrl();
                     let _ = words.read_l1_icache1_autoload_ctrl();

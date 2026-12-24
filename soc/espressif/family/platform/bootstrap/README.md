@@ -35,9 +35,8 @@ Before that it looks whether the program that ended asked for the widest reset
 It then selects LP-fast, contains secondary harts and initializes APM/TRNG,
 takes over watchdogs with RTC still armed, applies brownout policy, takes
 the L1 caches (`BootProfile::take_caches`: the chip's driver holds the caches'
-clocks open and writes each cache's arbitration, on the S31 the vendor's for the
-instruction caches and the safe one for two harts for the data cache, and
-compares their autoload with off, its known state, and turns it off where one is on;
+clocks open and writes each cache's arbitration, on the S31 as the vendor's loader does,
+and compares their autoload with off, its known state, and turns it off where one is on;
 `OER_BOOT cache-autoload=<kept|autoload-stopped>` says which), takes
 the flash controllers (`BootProfile::take_flash`: the chip's flash driver
 compares the controllers' words with its set-up and the flash clock with the start's;

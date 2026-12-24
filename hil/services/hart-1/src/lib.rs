@@ -55,10 +55,10 @@ pub struct Crossed {
 /// How the data cache picks among the buses that wait for it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Arbitration {
-    /// As every image has it: round robin, a bus held until its fetch ends.
-    Safe,
-    /// As the vendor's loader leaves it: random.
-    Random,
+    /// As every image has it.
+    Image,
+    /// Round robin, a bus held until its fetch ends: the one the vendor calls the safest.
+    Held,
 }
 
 /// Hart 0 reads one word of every line of a memory twice the data cache's size, so often
