@@ -1,7 +1,10 @@
 //! The finite Wi-Fi CCMP key-table transactions.
 
 use oer_ip_espressif_wifi_mac_block::MacKeyEntryIndex;
-use oer_ip_espressif_wifi_mac_block::registers::{CryptoControl, KeyTable};
+use oer_ip_espressif_wifi_mac_block::registers::{
+    CryptoControl, KeyTable, context2_crypto_control, interface_control, policy_control,
+    word_080c_opaque,
+};
 use oer_portable_machine_mmio::{Fence, Placement};
 use oer_portable_values_bounded::Index;
 
@@ -58,7 +61,7 @@ impl MacCryptoInterface {
 }
 
 /// The crypto interface-control element of an interface.
-const fn interface_control(interface: MacCryptoInterface) -> Index<3> {
+const fn control_of(interface: MacCryptoInterface) -> Index<3> {
     match interface {
         MacCryptoInterface::Station => Index::constant::<0>(),
         MacCryptoInterface::AccessPoint => Index::constant::<1>(),
@@ -166,42 +169,61 @@ fn publish_key_entry_validity<P: Placement>(
 #[derive(Clone, Copy)]
 struct InterfaceControl {
     bits_0_1: U32<2>,
-    bit_8: bool,
+    bit_8: U32<1>,
     spp_amsdu: MacSppMode,
-    bit_16: bool,
-    bit_17: bool,
+    /// The two are one value in every store of ours.
+    bits_16_17: U32<1>,
 }
 
-/// Store one interface-control word: the zero-based
-/// `mac_crypto_interface_control` / `mac_crypto_context2_control`
-/// transactions, WEP/SMS4 modes and bit 30 zero.
+/// Store one interface-control word whole, not read before.
+///
+/// SOURCE: `BLOB_COLD_START_WHOLE_STORES_20261224`; complete
+/// `libpp[hal_crypto.o]::hal_crypto_enable`, whose first store (+0x34) is of
+/// this word.
 fn store_interface_control<P: Placement>(
     control: &mut CryptoControl<P>,
     index: Index<3>,
     value: InterfaceControl,
 ) {
+    let InterfaceControl {
+        bits_0_1,
+        bit_8,
+        spp_amsdu,
+        bits_16_17,
+    } = value;
     // The three-word selector is partitioned into STA/AP and context two.
     // Only STA/AP have a vendor getter identifying management-RX bit 17.
     match Index::new(index.get()) {
-        Ok(sta_ap) => control.modify_interface_control(sta_ap, |w| {
-            w.set_bits_0_1_opaque(value.bits_0_1)
-                .assign_bit_8_opaque(value.bit_8)
-                .set_spp_amsdu(value.spp_amsdu)
-                .assign_bit_16_opaque(value.bit_16)
-                .assign_mgmt_rx_crypto_enabled(value.bit_17)
-                .clear_wep_mode()
-                .clear_bit_30_opaque()
-                .clear_sms4_mode();
-        }),
-        Err(_) => control.modify_context2_crypto_control(|w| {
-            w.set_bits_0_1_opaque(value.bits_0_1)
-                .assign_bit_8_opaque(value.bit_8)
-                .set_spp_amsdu(value.spp_amsdu)
-                .assign_bit_16_opaque(value.bit_16)
-                .assign_bit_17_opaque(value.bit_17)
-                .clear_wep_mode()
-                .clear_bit_30_opaque()
-                .clear_sms4_mode();
+        Ok(sta_ap) => control.store_interface_control(
+            sta_ap,
+            interface_control::Whole {
+                bits_0_1_opaque: bits_0_1,
+                bits_2_7_opaque: U32::ZERO,
+                bit_8_opaque: bit_8,
+                spp_amsdu,
+                bits_10_15_opaque: U32::ZERO,
+                bit_16_opaque: bits_16_17,
+                mgmt_rx_crypto_enabled: bits_16_17,
+                bits_18_27_opaque: U32::ZERO,
+                wep_mode: U32::ZERO,
+                bit_29_opaque: U32::ZERO,
+                bit_30_opaque: U32::ZERO,
+                sms4_mode: U32::ZERO,
+            },
+        ),
+        Err(_) => control.store_context2_crypto_control(context2_crypto_control::Whole {
+            bits_0_1_opaque: bits_0_1,
+            bits_2_7_opaque: U32::ZERO,
+            bit_8_opaque: bit_8,
+            spp_amsdu,
+            bits_10_15_opaque: U32::ZERO,
+            bit_16_opaque: bits_16_17,
+            bit_17_opaque: bits_16_17,
+            bits_18_27_opaque: U32::ZERO,
+            wep_mode: U32::ZERO,
+            bit_29_opaque: U32::ZERO,
+            bit_30_opaque: U32::ZERO,
+            sms4_mode: U32::ZERO,
         }),
     }
 }
@@ -304,10 +326,9 @@ fn enable_ccmp<P: Placement>(control: &mut CryptoControl<P>, index: Index<3>, sp
         index,
         InterfaceControl {
             bits_0_1: U32::constant::<3>(),
-            bit_8: true,
+            bit_8: U32::constant::<1>(),
             spp_amsdu: spp,
-            bit_16: true,
-            bit_17: true,
+            bits_16_17: U32::constant::<1>(),
         },
     );
     control.modify_policy_control(|w| {
@@ -333,27 +354,32 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Establish the common cold hardware-crypto bypass state.
     ///
     /// SOURCE: complete pinned
-    /// `libpp.a[hal_crypto.o]::hal_crypto_init`.
+    /// `libpp.a[hal_crypto.o]::hal_crypto_init`: five stores of whole words.
     pub fn initialize_mac_crypto_bypass(&mut self) {
         let control = &mut self.mac.crypto_control;
-        for (position, initial_flags) in [true, true, false].into_iter().enumerate() {
+        for (interface, bits_16_17) in [
+            (MacCryptoInterface::Station, U32::constant::<1>()),
+            (MacCryptoInterface::AccessPoint, U32::constant::<1>()),
+            (MacCryptoInterface::Context2, U32::ZERO),
+        ] {
             store_interface_control(
                 control,
-                element::<3>(position),
+                control_of(interface),
                 InterfaceControl {
-                    bits_0_1: U32::constant::<0>(),
-                    bit_8: false,
+                    bits_0_1: U32::ZERO,
+                    bit_8: U32::ZERO,
                     spp_amsdu: MacSppMode::Unauthenticated,
-                    bit_16: initial_flags,
-                    bit_17: initial_flags,
+                    bits_16_17,
                 },
             );
         }
-        control.modify_word_080c_opaque(|w| {
-            w.set_bits_0_31_opaque(0);
+        control.store_word_080c_opaque(word_080c_opaque::Whole {
+            bits_0_31_opaque: 0,
         });
-        control.modify_policy_control(|w| {
-            w.set_bits_6_21_opaque(0);
+        control.store_policy_control(policy_control::Whole {
+            bits_0_5_opaque: U32::ZERO,
+            bits_6_21_opaque: 0,
+            bits_22_31_opaque: U32::ZERO,
         });
     }
 
@@ -372,11 +398,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         interface: MacCryptoInterface,
         mode: MacSppMode,
     ) {
-        enable_ccmp(
-            &mut self.mac.crypto_control,
-            interface_control(interface),
-            mode,
-        );
+        enable_ccmp(&mut self.mac.crypto_control, control_of(interface), mode);
         self.mac.crypto_control.order(Fence::All);
     }
 
@@ -456,7 +478,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         };
         let position = index.get() as usize;
         let entry = key_entry(index);
-        let control_index = interface_control(interface);
+        let control_index = control_of(interface);
         let mut validity = key_entry_validity(&self.mac.crypto_control);
         let Some(valid) = validity.get_mut(position) else {
             return MacKeyInstallOutcome::Rejected;
