@@ -121,6 +121,8 @@ pub const PAIR: Pair<Case> = Pair {
         "g_he_max_apep_length_tab_ptr",
         super::Pointee::Object("he_max_apep_length"),
     )],
+    data: &[],
+    stack: |_| super::Unwritten::Refused,
     answers: Answers::Compared,
     cases: &CASES,
     fill: 0,

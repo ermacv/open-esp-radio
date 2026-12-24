@@ -21,7 +21,7 @@ use oer_analysis_journal_run::{
 };
 use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
 use oer_portable_machine_model::{Access, AsWritten, Entry, EntryIndex, JournalLog, RunDuration};
-use oer_portable_values_address_space::{Address, Image as Space};
+use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::Command;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::OnTheBus;
@@ -37,6 +37,7 @@ pub mod he_ampdu_length;
 pub mod mac_quiet;
 pub mod mac_start;
 pub mod mac_stop;
+pub mod mac_tx_program;
 pub mod open_i2c;
 mod rates;
 pub mod tsens;
@@ -228,15 +229,17 @@ pub const STATE_POINTER: &str = "phy_param_rom";
 const STATE_BLOCK: Address<Space> = Address::new(0xfffd_0000);
 const STATE_BYTES: usize = 64;
 
-/// `image` with its pointer `name`, a word of its data, at `to`.
+/// `image` with `value` in the word of its data at `offset` of the object
+/// `name`.
 ///
 /// # Errors
 ///
-/// The image names no such pointer in its data, or its memory cannot be
+/// The image names no such object in its data, or its memory cannot be
 /// placed again.
-fn pointed(mut image: Image, name: &str, to: Address<Space>) -> Result<Image, String> {
-    let pointer = image
+fn stored(mut image: Image, name: &str, offset: Offset, value: u32) -> Result<Image, String> {
+    let word = image
         .object(name)
+        .and_then(|object| object.checked_add(offset))
         .ok_or_else(|| format!("the image has no `{name}`"))?;
     let mut written = false;
     let segments: Vec<Segment> = image
@@ -244,14 +247,14 @@ fn pointed(mut image: Image, name: &str, to: Address<Space>) -> Result<Image, St
         .segments()
         .iter()
         .map(|segment| {
-            let at = pointer
+            let at = word
                 .checked_sub(segment.base())
                 .and_then(|offset| usize::try_from(offset.get()).ok());
             match (segment.contents(), at) {
                 (Contents::Data(bytes), Some(offset)) => {
                     let mut bytes = bytes.clone();
-                    if let Some(word) = bytes.get_mut(offset..offset.saturating_add(4)) {
-                        word.copy_from_slice(&to.get().to_le_bytes());
+                    if let Some(held) = bytes.get_mut(offset..offset.saturating_add(4)) {
+                        held.copy_from_slice(&value.to_le_bytes());
                         written = true;
                     }
                     Segment::new(segment.base(), Contents::Data(bytes))
@@ -275,7 +278,7 @@ fn pointed(mut image: Image, name: &str, to: Address<Space>) -> Result<Image, St
 ///
 /// The image names no `phy_param_rom`, or the block cannot be placed.
 pub fn with_state_block(image: Image) -> Result<Image, String> {
-    let mut image = pointed(image, STATE_POINTER, STATE_BLOCK)?;
+    let mut image = stored(image, STATE_POINTER, Offset::new(0), STATE_BLOCK.get())?;
     image
         .give(Segment::new(
             STATE_BLOCK,
@@ -322,6 +325,21 @@ pub struct Structures<C> {
     pub left: fn(&Memory) -> Vec<Step>,
 }
 
+/// The length of a structure a pair lays.
+const STRUCTURE_BYTES: usize = 256;
+
+/// A structure at `base`, zero but each of `written`, an offset and its
+/// octets.
+fn structure(base: Address<Space>, written: &[(usize, &[u8])]) -> Segment {
+    let mut bytes = vec![0; STRUCTURE_BYTES];
+    for &(offset, octets) in written {
+        for (to, from) in bytes.iter_mut().skip(offset).zip(octets) {
+            *to = *from;
+        }
+    }
+    Segment::new(base, Contents::Data(bytes))
+}
+
 /// What a pointer of the vendor's data points to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Pointee {
@@ -330,6 +348,26 @@ pub enum Pointee {
     /// A structure the pair gives ([`Pair::structures`]), by its address:
     /// what a part of the firmware outside the image provides.
     Given(Address<Space>),
+}
+
+/// A word of an object of the vendor's data.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Datum {
+    /// The object, by its symbol.
+    pub object: &'static str,
+    /// The word's place in it.
+    pub offset: Offset,
+    pub value: u32,
+}
+
+/// What an octet of the vendor's stack holds that nothing wrote.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Unwritten {
+    /// The run stops where the code reads one.
+    Refused,
+    /// This. A pair whose function reads such an octet and uses none of it runs
+    /// the case twice, with two octets: the same steps show it.
+    Holds(u8),
 }
 
 /// What of a function's answer a pair compares.
@@ -379,6 +417,11 @@ pub struct Pair<C: Copy + 'static> {
     /// symbol, with what the vendor's own start leaves it at; the `SOURCE:` is
     /// the pair's module's.
     pub pointers: &'static [(&'static str, Pointee)],
+    /// Each word of the vendor's data the function reads that is no pointer, as
+    /// another part of the firmware leaves it.
+    pub data: &'static [Datum],
+    /// What the vendor's stack holds where nothing wrote it, for a case.
+    pub stack: fn(C) -> Unwritten,
     /// Whether what the function answers is compared, after its other steps.
     pub answers: Answers,
     pub cases: &'static [C],
@@ -527,7 +570,13 @@ impl<C: Copy> Pair<C> {
                     .ok_or_else(|| format!("the image has no `{object}`"))?,
                 Pointee::Given(address) => *address,
             };
-            image = pointed(image, pointer, to)?;
+            image = stored(image, pointer, Offset::new(0), to.get())?;
+        }
+        for datum in self.data {
+            image = stored(image, datum.object, datum.offset, datum.value)?;
+        }
+        if let Unwritten::Holds(octet) = (self.stack)(case) {
+            image = image.with_unwritten_stack(octet);
         }
         if let Some(structures) = &self.structures {
             for segment in (structures.given)(case) {
@@ -626,11 +675,14 @@ pub enum Paired {
     /// `hal_deinit`, the words the vendor's stop takes back in the MAC's
     /// block, against what our stop writes of them.
     MacStop,
+    /// `hal_mac_tx_set_ppdu`, a queue's words of one PPDU, against the unit's
+    /// program in each format.
+    MacTxProgram,
 }
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::TsensReadInit,
@@ -641,6 +693,7 @@ impl Paired {
         Self::MacQuiet,
         Self::MacStart,
         Self::MacStop,
+        Self::MacTxProgram,
     ];
 
     /// The pair's name.
@@ -656,6 +709,7 @@ impl Paired {
             Self::MacQuiet => mac_quiet::PAIR.name,
             Self::MacStart => mac_start::PAIR.name,
             Self::MacStop => mac_stop::PAIR.name,
+            Self::MacTxProgram => mac_tx_program::PAIR.name,
         }
     }
 
@@ -672,6 +726,7 @@ impl Paired {
             Self::MacQuiet => mac_quiet::PAIR.vendor,
             Self::MacStart => mac_start::PAIR.vendor,
             Self::MacStop => mac_stop::PAIR.vendor,
+            Self::MacTxProgram => mac_tx_program::PAIR.vendor,
         }
     }
 
@@ -688,6 +743,7 @@ impl Paired {
             Self::MacQuiet => mac_quiet::PAIR.standing(),
             Self::MacStart => mac_start::PAIR.standing(),
             Self::MacStop => mac_stop::PAIR.standing(),
+            Self::MacTxProgram => mac_tx_program::PAIR.standing(),
         }
     }
 
@@ -704,6 +760,7 @@ impl Paired {
             Self::MacQuiet => mac_quiet::PAIR.differences.len(),
             Self::MacStart => mac_start::PAIR.differences.len(),
             Self::MacStop => mac_stop::PAIR.differences.len(),
+            Self::MacTxProgram => mac_tx_program::PAIR.differences.len(),
         }
     }
 
@@ -720,6 +777,7 @@ impl Paired {
             Self::MacQuiet => mac_quiet::PAIR.start,
             Self::MacStart => mac_start::PAIR.start,
             Self::MacStop => mac_stop::PAIR.start,
+            Self::MacTxProgram => mac_tx_program::PAIR.start,
         }
     }
 
@@ -766,6 +824,9 @@ impl Paired {
                 format!("{case:?}")
             }),
             Self::MacStop => report(&mac_stop::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::MacTxProgram => report(&mac_tx_program::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
         }

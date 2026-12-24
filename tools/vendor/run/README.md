@@ -197,6 +197,13 @@ names of its stated differences, and its expectation.
   function reads through, by its symbol, and what the vendor's own start
   leaves it at: an object of the image, by its symbol, or a structure the
   pair gives, by its address (`Pointee`).
+- **The data** (`Pair::data`): a word of the vendor's data that is no pointer
+  and that another part of the firmware fills, by its object's symbol, its place
+  there and its value.
+- **The stack** (`Pair::stack`): the run stops where the code reads an octet of
+  its stack that nothing wrote. Where the vendor's function reads such octets
+  and uses none, the case says what they hold, and the pair has the case twice,
+  with two octets: the same steps show it.
 - **A call through a table of functions** (the operating system's,
   `g_osi_funcs_p`) is answered by giving the table: its memory is a structure
   of the pair, its members' code another, two or three instructions each, and
@@ -242,12 +249,13 @@ where a pair is refused or the tool could not run.
 | `mac-quiet` | libpp's `hal_mac_deinit`, no target wake time running (answered) | `WifiMacHal::quiet` | the activity is not read before the request; the poll of the activity has a bound |
 | `mac-start` | libpp's `hal_init`, the operating system's table given | `ResetMac::prepare` | the walker is off first; the core is held; the bank, the receive buffers' words and two shared words are their owners'; whole stores keep unnamed bits; reads nothing takes are left out; the interface addresses follow |
 | `mac-stop` | libpp's `hal_deinit` | the stop's mask of the MAC's bank | five words are left to the block's reset, which ends every stop of ours; the bank's part is not cleared before the whole |
+| `mac-tx-program` | libpp's `hal_mac_tx_set_ppdu`, a frame's structures given: a non-HT PPDU, an HT and an HE A-MPDU, HE's with the stack's unwritten octets zeros and ones | the unit's `Mac::program_ppdu` | the BSS color is the program's, not read back |
 
-The MAC's three run in an image of their own: the pinned `libpp.a` linked over
+The MAC's four run in an image of their own: the pinned `libpp.a` linked over
 the ROM, the names only other libraries define at address zero, which no
 segment holds, so that a run that reached one would stop there. `mac-start` runs
 the library's `wdev_funcs_init` first, which fills the ROM's table of the MAC's
-functions; nothing runs before the other two.
+functions, and so does `mac-tx-program`; nothing runs before the other two.
 
 **In a whole run** the vendor's run marks each call of a pair's function
 (`Mark::PairedBegan`, `Mark::PairedEnded`), and the pair's expectation stands

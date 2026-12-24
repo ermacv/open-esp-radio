@@ -39,6 +39,8 @@ pub const PAIR: Pair<Cold> = Pair {
     arguments,
     structures: None,
     pointers: &[],
+    data: &[],
+    stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
     fill: 0,
