@@ -332,6 +332,29 @@ fn one_bit_up_ends_its_own_queue_alone() {
     }
 }
 
+/// Each of the four codes has its own octet, and the activity its own bits.
+#[test]
+fn a_queue_s_snapshot_names_its_codes_and_the_mac_s_activity() {
+    fn numbered(read: &Read) -> u32 {
+        read.offset.get().wrapping_mul(0x0101_0107) ^ 0x8421_0000
+    }
+    for queue in MacTxQueueIndex::ALL {
+        let snapshot = read_answered(numbered, |mac| mac.ordinary_tx_queue_snapshot(queue));
+        let (power, activity) = read_answered(numbered, |mac| {
+            (
+                mac.tx_queue_vector.read_power(queue.bank()),
+                mac.control.read_control().active_state(),
+            )
+        });
+        let codes = snapshot.power_codes;
+        assert_eq!(codes.data_primary.get(), power.data_primary());
+        assert_eq!(codes.data_alternate.get(), power.data_alternate());
+        assert_eq!(codes.rts_primary.get(), power.rts_primary());
+        assert_eq!(codes.rts_alternate.get(), power.rts_alternate());
+        assert_eq!(snapshot.mac_active_state, activity);
+    }
+}
+
 /// A counter of one cycle a microsecond that moves one at every sample,
 /// so a settle ends.
 #[derive(Default)]

@@ -14,6 +14,7 @@ use oer_portable_values_bounded::{Index, Set};
 use super::values::{MacHeBssColor, MacTxPtiCount, MacTxQueueIndex, interface_bssid_select};
 use super::{HangStatistics, Mac, Pti, TxPowerEntry};
 use crate::registers::{
+    control,
     control_n::{self, PlcpFormat},
     data_length,
     dictionaries::{FecCoding, GuardInterval, HtChannelWidth, Interface, TxCompletionStatus},
@@ -38,42 +39,29 @@ pub use quantities::{
     MacTxTimeout, TX_CCMP_MIC_BYTES, TX_FCS_BYTES, TX_TAIL_BYTES, TxMic, TxPsdu,
 };
 
-/// Read-only state of one ordinary hardware TX queue.
+/// The four power codes of an ordinary queue.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MacTxPowerCodes {
+    pub data_primary: MacTxPowerCode,
+    pub data_alternate: MacTxPowerCode,
+    pub rts_primary: MacTxPowerCode,
+    pub rts_alternate: MacTxPowerCode,
+}
+
+/// Read-only state of one ordinary hardware TX queue: a sequence of reads, not
+/// one capture.
 ///
-/// This projection deliberately keeps the queue's descriptor identity and
-/// publication/result state together. It is used at low-frequency role
-/// boundaries to distinguish a real publication from a stale completion;
-/// it grants no register mutation authority.
+/// Who holds the queue and what it raised stand together, so that a real
+/// publication is told from a stale completion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacOrdinaryTxQueueSnapshot {
-    pub descriptor_address_low: u32,
-    pub plcp_format: u8,
-    pub legacy_signal: u16,
-    pub rate: u8,
-    pub key_entry_index: u8,
-    pub bssid_select: u8,
-    pub vector_format: u8,
-    pub interface: Interface,
-    pub aifsn: u8,
-    pub contention_window: u16,
-    pub scheduler_priority: u8,
-    /// Signed calibrated data primary/alternate and RTS primary/alternate codes.
-    pub power_codes: [i8; 4],
-    pub cca_force: u8,
-    pub cca_aux_force: u8,
+    pub power_codes: MacTxPowerCodes,
     /// Shared MAC activity encoding sampled after the queue configuration.
     /// Vendor channel-stop code identifies TX/RX activity within this field;
     /// it does not define a transmit-start timestamp or a CCA/NAV state.
-    /// The snapshot is a sequence of reads, not an atomic hardware capture.
-    pub mac_active_state: u8,
+    pub mac_active_state: U32<{ control::ACTIVE_STATE_WIDTH }>,
     /// Cumulative hang counters sampled independently of queue/activity state.
     pub hang: HangStatistics,
-    /// Global wrapping 16-bit RX progress counters, sampled independently.
-    pub rx_mpdu_count: u16,
-    pub rx_signal_count: u16,
-    pub rx_end_count: u16,
-    pub rx_fcs_error_count: u16,
-    pub rx_abort_count: u16,
     pub ownership: MacTxQueueOwnership,
     pub pending: MacTxQueuePending,
 }
@@ -917,42 +905,18 @@ impl<P: Placement> Mac<P> {
     /// Sample one ordinary queue without acknowledging or changing it.
     pub fn ordinary_tx_queue_snapshot(&self, queue: MacTxQueueIndex) -> MacOrdinaryTxQueueSnapshot {
         let bank = queue.bank();
-        let control_bank = &self.tx_queue_control;
-        let control = control_bank.read_control_n(bank);
-        let config = control_bank.read_config(bank);
-        let vectors = &self.tx_queue_vector;
-        let plcp1 = vectors.read_plcp1(bank);
-        let power = vectors.read_power(bank);
+        let control = self.tx_queue_control.read_control_n(bank);
+        let power = self.tx_queue_vector.read_power(bank);
         let common = &self.tx_common;
-        let cca = common.read_cca_control();
-        let rx = &self.rx_statistics;
         MacOrdinaryTxQueueSnapshot {
-            descriptor_address_low: control.descriptor_address_low().get(),
-            plcp_format: control.plcp_format().to_u8(),
-            legacy_signal: plcp1.legacy_signal().to_u16(),
-            rate: plcp1.rate().to_u8(),
-            key_entry_index: plcp1.key_entry_index().to_u8(),
-            bssid_select: plcp1.bssid_select().to_u8(),
-            vector_format: plcp1.vector_format().to_u8(),
-            interface: config.interface(),
-            aifsn: config.aifsn().to_u8(),
-            contention_window: config.contention_window().to_u16(),
-            scheduler_priority: config.scheduler_priority().to_u8(),
-            power_codes: [
-                power.data_primary().cast_signed(),
-                power.data_alternate().cast_signed(),
-                power.rts_primary().cast_signed(),
-                power.rts_alternate().cast_signed(),
-            ],
-            cca_force: cca.force().to_u8(),
-            cca_aux_force: cca.phy_aux_force().to_u8(),
-            mac_active_state: self.control.read_control().active_state().to_u8(),
+            power_codes: MacTxPowerCodes {
+                data_primary: MacTxPowerCode::new(power.data_primary()),
+                data_alternate: MacTxPowerCode::new(power.data_alternate()),
+                rts_primary: MacTxPowerCode::new(power.rts_primary()),
+                rts_alternate: MacTxPowerCode::new(power.rts_alternate()),
+            },
+            mac_active_state: self.control.read_control().active_state(),
             hang: self.hang_statistics(),
-            rx_mpdu_count: rx.read_mpdu_and_cfo().mpdu_count(),
-            rx_signal_count: rx.read_signal_field().count(),
-            rx_end_count: rx.read_end().count(),
-            rx_fcs_error_count: rx.read_fcs_error().count(),
-            rx_abort_count: rx.read_abort().count(),
             ownership: match (control.enable(), control.valid()) {
                 (false, false) => MacTxQueueOwnership::Idle,
                 (true, false) => MacTxQueueOwnership::Enabled,

@@ -6,13 +6,9 @@
 
 /// The Wi-Fi MAC value types of the HAL's register operations.
 pub use crate::radio::ieee80211::registers::{
-    MacAssociationId, MacCcmpKeyIdentity, MacCryptoInterface, MacExtraSoftApRxBlockAckEntryIndex,
-    MacHeAssociation, MacHeBeamformingReportProfile, MacHeBeamformingReportProfileError,
-    MacHeDefaultPacketExtensionDuration, MacHeMpduLength, MacHePacketPaddingDuration,
-    MacHePeerConfig, MacHeTbLinkReservation, MacHeTbProgramError, MacHeTbStatistics,
-    MacHeTbTidLimit, MacHeTid, MacHeTriggerTxQueueSnapshot, MacInterface, MacInterruptCause,
-    MacInterruptEvents, MacInterruptMask, MacInterruptObservation, MacInterruptRawSnapshot,
-    MacInterruptSideEvent, MacInterruptSnapshot, MacKeyInstallOutcome, MacMinimumMpduStartSpacing,
+    MacCcmpKeyIdentity, MacCryptoInterface, MacExtraSoftApRxBlockAckEntryIndex, MacInterface,
+    MacInterruptCause, MacInterruptEvents, MacInterruptMask, MacInterruptObservation,
+    MacInterruptRawSnapshot, MacInterruptSideEvent, MacInterruptSnapshot, MacKeyInstallOutcome,
     MacPowerInterruptCause, MacPowerInterruptObservation, MacPowerInterruptSnapshot,
     MacRtcCalibration, MacRxBlockAckEntryIndex, MacRxBlockAckStartingSequence, MacRxBlockAckTid,
     MacRxBlockAckWindow, MacRxLane, MacSppMode, RxBlockAckEntrySnapshot, StaTbttSchedule,
@@ -24,23 +20,7 @@ pub use oer_ip_espressif_wifi_mac_block::{TX_POWER_ENTRY_COUNT, TxPowerEntry};
 
 /// The generated names of the Wi-Fi MAC's registers the HAL's public functions
 /// and fields take, under the HAL's own.
-pub use oer_ip_espressif_wifi_mac_block::registers::{
-    control::PowerSaveTxBlock as MacPowerSaveTxBlock,
-    dictionaries::{
-        BfReportDcm as MacHeBeamformingReportDcm, BfReportErsu as MacHeBeamformingReportErsu,
-        ErsuAckRate as MacHeErsuAckRate, TriggerBasedTid as MacHeTriggerBasedTid,
-    },
-    ersu_and_vht_control::{
-        AutoAckAllowErsu as MacHeAutoAckErsu, TbCareCcaAndNav as MacHeTbCareCcaAndNav,
-    },
-    he_default_control::{
-        UlMuDataDisable as MacHeUplinkMultiUserDataDisable,
-        UlMuDisable as MacHeUplinkMultiUserDisable,
-    },
-    multi_bssid_control::{
-        BssColorEnable as MacHeBssColorEnable, PartialBssColorEnable as MacHePartialBssColorEnable,
-    },
-};
+pub use oer_ip_espressif_wifi_mac_block::registers::control::PowerSaveTxBlock as MacPowerSaveTxBlock;
 
 /// The generated names the HAL's public functions and fields take, under
 /// the HAL's own names where the PAC's are generic.

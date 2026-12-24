@@ -8570,11 +8570,6 @@ const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
 /// what it holds. The list only shrinks.
 const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     (
-        "soc/espressif/esp32s31/hal/src/radio/ieee80211/registers/he/ofdma.rs::_initial",
-        1,
-        "correct: the vendor's separate first read of the word, kept for its effect (the method's SOURCE)",
-    ),
-    (
         "soc/espressif/esp32s31/hal/src/system/cores.rs::_clock",
         1,
         BY_EXCEPTION_PATH,
