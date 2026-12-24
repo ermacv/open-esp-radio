@@ -31,6 +31,15 @@ sram = [
     { name = "data", start = 0x2f07e600, end = 0x2f080000, kept = "bootstrap" },
 ]
 
+# Where the ROM keeps the program counter each hart had at its last reset: at its start it
+# takes the bus monitor's two recorded counters there, prints those that are not zero and has
+# the recorders go on, so the registers follow its own code from then.
+#
+# SOURCE: Blobray (`cargo blobray symbols --input rom=pin:esp32s31/rom`): `rom[]::g_saved_pc`
+# 0x2f07fff8, 8 bytes; the stand's HW_S31_SAVED_PC_OUTLIVES_A_SYSTEM_RESET_20261224 and
+# HW_S31_LOCKUP_RECORD_20261224.
+stood = { origin = 0x2f07fff8, length = 8 }
+
 # The ROM as the first-stage loader: where it reads the first image, in
 # which read mode, the header it parses and how the chip leaves its download
 # mode after a write. Its values are the SDK's statements about the ROM; the

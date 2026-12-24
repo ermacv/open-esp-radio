@@ -43,7 +43,7 @@ macro_rules! zeroed_static {
 /// value (`bytemuck::AnyBitPattern`), or the boot's stage word
 /// ([`boot_stage`](crate::boot_stage)) or its count of the starts
 /// ([`starts`](crate::starts)), which the links place at the chip's
-/// fixed addresses.
+/// fixed addresses, or the words the mask ROM keeps for the bootstrap.
 ///
 /// ```
 /// oer_soc_espressif_family_contracts_layout::retained_static! {
@@ -54,6 +54,10 @@ macro_rules! zeroed_static {
 /// }
 /// oer_soc_espressif_family_contracts_layout::retained_static! {
 ///     static STARTS: start words;
+/// }
+/// // The bootstrap's alone: the mask ROM's words of where each hart stood.
+/// oer_soc_espressif_family_contracts_layout::retained_static! {
+///     static STOOD: rom stood;
 /// }
 /// ```
 ///
@@ -73,6 +77,11 @@ macro_rules! retained_static {
     ($(#[$attribute:meta])* $vis:vis static $name:ident: start words;) => {
         $crate::retained_static! {
             @cell $(#[$attribute])* $vis static $name: $crate::starts::StartWords, ".retained.start_words", "start_words"
+        }
+    };
+    ($(#[$attribute:meta])* $vis:vis static $name:ident: rom stood;) => {
+        $crate::retained_static! {
+            @cell $(#[$attribute])* $vis static $name: $crate::starts::Stood, ".rom.stood", "rom_stood"
         }
     };
     (@cell $(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty, $section:tt, $held:tt) => {

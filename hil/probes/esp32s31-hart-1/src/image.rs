@@ -2,12 +2,17 @@
 //! 1 serves but where an order ends that run and begins others. The program asks it
 //! something each period, and ends by its own word when no answer came in time.
 
-use core::{convert::Infallible, mem::MaybeUninit, pin::pin, sync::atomic::AtomicU32};
+use core::{
+    convert::Infallible,
+    mem::MaybeUninit,
+    pin::pin,
+    sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
+};
 
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_hart_1::{
-    self as service, Cross, Crossed, Hang, Hanging, Looked, Looks, Miss, Missed, Ran, Request,
-    Runs, SILENT, STUCK, Stray, Strayed, TrapBoth, Trapping, Which,
+    self as service, Cross, Crossed, Hang, Hanging, Lock, Locking, Looked, Looks, Miss, Missed,
+    Ran, Request, Runs, SILENT, STUCK, Stray, Strayed, TrapBoth, Trapping, Which,
 };
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
@@ -22,7 +27,10 @@ use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
     second,
     secondary::{Hart1, Hart1Running, Hart1Tasks, OnHart1},
-    start::{Chip, First, Hart0Tasks, StartFault, Timer, program_fault},
+    start::{
+        Beside, Chip, Claim, First, Hart0Tasks, Observe, StartFault, Stopped, Timer, TrapFrame,
+        program_fault,
+    },
 };
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
 use oer_soc_espressif_esp32s31_hal::{
@@ -85,6 +93,7 @@ enum Order {
     Looks(u32),
     Stray(Which),
     Trap,
+    Lock,
     Hang,
 }
 
@@ -124,13 +133,33 @@ enum Does {
 oer_soc_espressif_esp32s31_composition::entry!(main);
 second!(Second: &'static mut Parts => second, table InterruptTable);
 
-fn main(chip: Chip) -> ! {
+placed_static! {
+    /// Whether the next exception's hook raises another.
+    static AGAIN: AtomicBool = AtomicBool::new(false), in critical_data "hart_1_again";
+}
+
+/// What this program does at its own exception: where it was asked, another inside the
+/// handler, which has stopped the other hart by then.
+struct Twice;
+
+impl Observe for Twice {
+    #[inline(always)]
+    fn exception(_: &Claim<'_>, _: &TrapFrame, _: Stopped<'_, '_>, _: &mut Beside<'_>) {
+        // ORDERING: Relaxed: hart 0 stored it before the question that has hart 1 trap, and
+        // the hand-over of a question orders what came before it.
+        if AGAIN.load(Relaxed) {
+            oer_portable_machine_riscv::illegal_instruction()
+        }
+    }
+}
+
+fn main(chip: Chip<Twice>) -> ! {
     let Err(fault) = start(chip);
     fault.record_and_reset()
 }
 
 /// Bring the probe up and run it for good.
-fn start(chip: Chip) -> Result<Infallible, StartFault> {
+fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     let last = chip.last();
     let (chip, irq, mut hart, hart1) = chip.adopt_both::<Second>(InterruptTable)?;
     let Interrupts {
@@ -401,6 +430,16 @@ impl Bench<'_> {
                         .await;
                     harts::trap(&self.timer, at)
                 }
+                Order::Lock => {
+                    // The answer goes out before it. Hart 0 waits, and is stopped so.
+                    let at = self.after(Duration::from_millis(100));
+                    // ORDERING: Relaxed: the question to hart 1 orders it, as the hook says.
+                    AGAIN.store(true, Relaxed);
+                    asking.trap(at);
+                    loop {
+                        self.timer.wait_until(self.after(PERIOD)).await;
+                    }
+                }
                 Order::Hang => break asking.hang(),
             }
         };
@@ -540,7 +579,10 @@ oer_protocols_hil_agent::image_keys! {
     KEYS = [Request]
 }
 
-const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image { keys: KEYS };
+const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
+    keys: KEYS,
+    well: oer_hil_agent::SaysWell::Agent,
+};
 
 /// What the console answers at once: nothing; every request is a command.
 struct Observing;
@@ -595,6 +637,11 @@ impl service::Commander for Ordering {
     async fn trap(&mut self, _: TrapBoth) -> Trapping {
         self.order.ready().await.send(Order::Trap);
         Trapping
+    }
+
+    async fn lock(&mut self, _: Lock) -> Locking {
+        self.order.ready().await.send(Order::Lock);
+        Locking
     }
 
     async fn hang(&mut self, _: Hang) -> Hanging {

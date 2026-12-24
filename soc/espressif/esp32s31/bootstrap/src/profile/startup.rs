@@ -12,6 +12,7 @@ use oer_soc_espressif_esp32s31_hal::{
     system::root::{Bootstrap, MainWatchdog0, Root},
 };
 use oer_soc_espressif_family_boot::boot_clock::BootClock;
+use oer_soc_espressif_family_contracts_layout::starts::Stood;
 use oer_soc_espressif_family_drivers_system_timer::LatchStuck;
 use oer_soc_espressif_family_platform_bootstrap::startup::{BootProfile, Owners, Tuning};
 
@@ -27,6 +28,11 @@ type ArmedWatchdogs =
 
 /// The S31 cold-start profile, at the default CPU clock.
 pub struct S31;
+
+oer_soc_espressif_family_contracts_layout::retained_static! {
+    /// The mask ROM's `g_saved_pc`, which it writes before any image runs.
+    static STOOD: rom stood;
+}
 
 impl BootProfile for S31 {
     type Port = oer_soc_espressif_esp32s31_hal::system::platform::Port;
@@ -130,8 +136,19 @@ impl BootProfile for S31 {
     fn analog_on(bus: &mut Self::AnalogBus) -> Self::AnalogBusOn<'_> {
         bus.on()
     }
+    fn stood() -> Stood {
+        STOOD.try_lock().map_or([0; 2], |stood| {
+            oer_portable_machine_mmio::read_volatile(&*stood)
+        })
+    }
     fn take_watchdogs((main0, rtc, super_watchdog): WatchdogParts) -> Watchdogs {
         watchdog::take_over(main0, rtc, super_watchdog)
+    }
+    fn reset_all(
+        (_main0, rtc, _super_watchdog): WatchdogParts,
+        _asked: oer_soc_espressif_family_platform_bootstrap::stage_word::WideResetAsked,
+    ) {
+        drop(watchdog::reset_all(rtc));
     }
     fn hand_off_watchdogs(watchdogs: ArmedWatchdogs) {
         watchdogs.hand_off();

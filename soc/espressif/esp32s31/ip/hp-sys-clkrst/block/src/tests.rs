@@ -294,3 +294,18 @@ mod calibration {
         );
     }
 }
+
+#[test]
+fn both_clocks_of_the_bus_monitor_open_beside_what_else_the_word_holds() {
+    use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::HpSysClkrstBusMonitor;
+    for (fill, kept) in [(0, false), (u32::MAX, true)] {
+        let mut memory = words(fill);
+        BusMonitorClock::new(HpSysClkrstBusMonitor::host(&mut memory).expect("the word")).open();
+        let word = HpSysClkrstBusMonitor::host(&mut memory)
+            .expect("the word")
+            .read_busmon_ctrl0();
+        assert!(word.reg_busmon_core0_clk_en() && word.reg_busmon_core1_clk_en());
+        assert_eq!(word.reg_busmon_core0_rst_en(), kept);
+        assert_eq!(word.reg_busmon_core1_clk_force_on(), kept);
+    }
+}

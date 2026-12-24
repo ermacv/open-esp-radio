@@ -8,6 +8,8 @@ pub use oer_soc_espressif_esp32s31_composition::platform::Entropy;
 pub use oer_soc_espressif_esp32s31_composition::start::{
     End, Last, Well, program_fault, restart_chip,
 };
+/// Where a hart stood when it was reset, which [`Last`] tells, and what locked it.
+pub use oer_soc_espressif_esp32s31_composition::stood::{Exception, Lockup, Stood};
 /// What `main` is given, and the steps of a start.
 pub use oer_soc_espressif_esp32s31_composition::{
     entry,

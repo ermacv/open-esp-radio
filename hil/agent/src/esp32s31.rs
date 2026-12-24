@@ -8,8 +8,8 @@ use oer_protocols_hil_agent::base::Intake;
 use oer_protocols_hil_agent::console::{self, Writer};
 use oer_protocols_hil_agent::serve::{Run, Serve};
 use oer_protocols_hil_protocol::base::{
-    BootEvidence, End, ExceptionFault, ImageKeySet, PlatformPanic, ResetReason, TrapObservation,
-    TrapState,
+    BootEvidence, End, ExceptionFault, ImageKeySet, LockupException, PlatformPanic, ResetReason,
+    Stood, TrapObservation, TrapState,
 };
 use oer_soc_espressif_esp32s31_composition::{
     console::Console,
@@ -17,6 +17,7 @@ use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
     reset_causes::{HpcoreResetCause, ResetCause},
     start::{self, Last, PreviousException, Trapped},
+    stood,
 };
 
 /// What the console of an image is made of, all the image's: the writer's
@@ -37,10 +38,22 @@ impl console::Immediate for EarlyUsb {
     }
 }
 
-/// What the image announces in its Hello: the keys of its services.
+/// What the image announces in its Hello, the keys of its services, and who says that it is
+/// well.
 #[derive(Clone, Copy)]
 pub struct Image {
     pub keys: ImageKeySet<'static>,
+    pub well: SaysWell,
+}
+
+/// Who says that a start of the image is well: a start that nobody calls so is one more of its
+/// row, and the second recorded failure of a row ends in the reset that takes the console away.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SaysWell {
+    /// The agent, with each request it answers: an image that serves the host is well.
+    Agent,
+    /// The image's own program, whose case is what comes of a row.
+    Program,
 }
 
 /// This boot's identity, by which the host tells one boot from another: two words of
@@ -92,7 +105,10 @@ where
         image.keys,
         oer_soc_espressif_family_platform_runtime::layout::payload_crc32(),
     );
-    let platform = Platform(last);
+    let platform = Platform {
+        last,
+        well: image.well,
+    };
     let Mount {
         writer,
         observer,
@@ -112,23 +128,48 @@ where
 }
 
 /// The boot evidence the base module serves, as the image read it.
-struct Platform<'a>(&'a Last);
+struct Platform<'a> {
+    last: &'a Last,
+    well: SaysWell,
+}
 
 impl oer_protocols_hil_agent::base::Platform for Platform<'_> {
     fn boot_evidence(&self) -> BootEvidence {
-        let cause = self.0.cause();
+        let cause = self.last.cause();
         BootEvidence {
             reset_reason: reset_reason(cause),
             raw_reset_reason: cause.code().to_u8(),
-            raw_reset_reason_hart1: self.0.cause_of_hart1().code().to_u8(),
-            end: end(&self.0.end),
-            starts: self.0.starts,
+            raw_reset_reason_hart1: self.last.cause_of_hart1().code().to_u8(),
+            stood: self.last.stood.map(told),
+            end: end(&self.last.end),
+            starts: self.last.starts,
         }
     }
 
-    /// The image printed and cleared the previous boot's panic before the
-    /// boot.
-    fn boot_evidence_written(&self) {}
+    fn answered(&self) {
+        match self.well {
+            SaysWell::Agent => oer_soc_espressif_family_platform_runtime::starts::well(),
+            SaysWell::Program => {}
+        }
+    }
+}
+
+/// Where a hart stood, as the base module says it.
+fn told(stood: stood::Stood) -> Stood {
+    let exception = |one: stood::Exception| LockupException {
+        cause: one.cause,
+        mtval: one.value,
+        mepc: one.address,
+    };
+    match stood {
+        stood::Stood::Held => Stood::Held,
+        stood::Stood::Untold => Stood::Untold,
+        stood::Stood::At(address) => Stood::At(address),
+        stood::Stood::Locked(lockup) => Stood::Locked {
+            first: exception(lockup.first),
+            later: exception(lockup.later),
+        },
+    }
 }
 
 /// How the start before this one ended, as the base module says it.

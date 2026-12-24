@@ -378,12 +378,18 @@ fn main(
             )
         },
         InterruptTable,
-        |(hardware, table, _hart1)| {
+        |(mut hardware, table, mut hart1)| {
             let reset_causes =
                 oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
             // Before the records are printed and cleared.
-            let last = oer_soc_espressif_esp32s31_composition::start::Last::of(reset_causes);
+            let last = oer_soc_espressif_esp32s31_composition::start::Last::of(
+                reset_causes,
+                hart1.permit.monitor(),
+            );
             crate::diagnostic::report_previous();
+            if hardware.cores.leave_lock_ups_to_the_watchdog().is_err() {
+                fail(oer_portable_records_diagnostics::name!("cores-not-free"; 32));
+            }
             (
                 table,
                 last,
@@ -1436,7 +1442,10 @@ oer_protocols_hil_agent::image_keys! {
 }
 
 /// What the receiver announces in its Hello.
-const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image { keys: KEYS };
+const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
+    keys: KEYS,
+    well: oer_hil_agent::SaysWell::Agent,
+};
 
 /// What the console's task keeps where it lies: the console's writer, and the
 /// cold snapshot, which `main` fills before the task starts.

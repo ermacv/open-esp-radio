@@ -18,6 +18,7 @@
 //! - [`usb_serial_jtag`]: the USB Serial/JTAG console.
 
 pub mod aes;
+pub mod bus_monitor;
 pub mod cache_counters;
 pub mod crypto_clocks;
 pub mod ecc;

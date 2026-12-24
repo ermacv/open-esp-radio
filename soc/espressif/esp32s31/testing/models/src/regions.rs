@@ -39,6 +39,7 @@ macro_rules! regions {
 
 regions! {
     bt_bb,
+    bus_monitor,
     cache,
     coex,
     ecc,

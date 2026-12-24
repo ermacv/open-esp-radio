@@ -413,6 +413,75 @@ fn the_slow_clock_s_record_prints_its_rate_and_its_count() {
     );
 }
 
+/// A line as it goes out, through the place it is put together in.
+fn line(write: impl FnOnce(&mut crate::line::Text)) -> std::string::String {
+    let mut text = crate::line::Text::new();
+    write(&mut text);
+    std::string::String::from_utf8(text.octets().to_vec()).expect("ASCII record")
+}
+
+#[test]
+fn the_record_of_where_the_harts_stood_names_the_image_s_alone() {
+    let stood = |stood, harts| {
+        let record = super::StoodRecord { stood, harts };
+        record
+            .is_known()
+            .then(|| line(|text| record.write(|octets| text.push(octets))))
+    };
+    assert_eq!(
+        stood([0x2f00_31b2, 0], 0b11).as_deref(),
+        Some("OER_BOOT stood hart0=0x2f0031b2 hart1=0x00000000\r\n")
+    );
+    // The ROM found one of its own for a hart that the image does not run.
+    assert_eq!(
+        stood([0x2f00_31b2, 0x2f80_8c66], 0b01).as_deref(),
+        Some("OER_BOOT stood hart0=0x2f0031b2\r\n")
+    );
+    assert_eq!(stood([0, 0x2f80_8c66], 0b01), None);
+    assert_eq!(stood([0, 0], 0b11), None);
+}
+
+/// Each of them with its largest values goes out whole: its end is there.
+#[test]
+fn the_longest_lines_fit_the_place_they_are_put_together_in() {
+    use oer_soc_espressif_family_boot::{BootFailure, PmaReadback};
+    let pma = line(|text| {
+        super::BootFailureRecord(BootFailure::Pma(PmaReadback {
+            index: u32::MAX,
+            written: u32::MAX,
+            read: u32::MAX,
+        }))
+        .write(|octets| text.push(octets));
+    });
+    let crc = line(|text| {
+        super::StageErrorRecord(StageError::SourceCrc {
+            expected: u32::MAX,
+            observed: 0x1234_abcd,
+        })
+        .write(|octets| text.push(octets));
+    });
+    assert!(crc.ends_with("reason=source-crc expected=ffffffff observed=1234abcd\r\n"));
+    assert!(pma.ends_with(" read=4294967295\r\n"), "{pma}");
+    let deadline = line(|text| {
+        super::StageErrorRecord(StageError::Deadline(WaitFailure::DeadlineExceeded(
+            "payload-destination-crc",
+        )))
+        .write(|octets| text.push(octets));
+    });
+    assert!(deadline.ends_with(" wait=payload-destination-crc\r\n"));
+}
+
+#[test]
+fn a_line_past_its_place_loses_its_end_alone() {
+    let long = line(|text| {
+        text.push(&[b'a'; 100]);
+        text.push(&[b'b'; 100]);
+        text.push(b"c");
+    });
+    assert_eq!(long.len(), 128);
+    assert!(long.ends_with('b'));
+}
+
 #[test]
 fn the_flash_timing_record_names_the_candidate_and_both_masks() {
     let mut bytes = Vec::new();

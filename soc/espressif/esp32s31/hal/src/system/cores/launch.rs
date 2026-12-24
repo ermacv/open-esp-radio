@@ -3,7 +3,8 @@
 //!
 //! The permit holds what nothing else may touch while the hart starts: hart
 //! 1's interrupt grant (its interrupt-matrix routes and its own CLIC's
-//! parts) and the retained wake-stub word the ROM consults on a secondary entry. Only
+//! parts), the retained wake-stub word the ROM consults on a secondary entry and the bus
+//! monitor, whose recorder of the hart its reset takes down. Only
 //! [`Root::into_runtime`](crate::system::root::Root::into_runtime) mints it, once.
 //! The start consumes it, and gives the hart's grant for the staged runtime to hand to
 //! the hart, which alone makes its controller from it.
@@ -25,6 +26,7 @@ use oer_soc_espressif_family_boot::drivers::cores::{self as driver, STALL_POLLS,
 use oer_soc_espressif_family_contracts_platform::SecondaryEntry;
 
 use super::{CoresError, Hart, SecondaryHart, operate};
+use crate::peripherals::bus_monitor::BusMonitor;
 use crate::system::platform::{
     Hart1Controller, Hart1Grant, Hart1Routes, HartLines, InterruptGrant, LineStores, RouteBank,
     core_control::CoreControlRegisters,
@@ -38,9 +40,11 @@ pub struct LaunchPermit<
     L: Placement = At<instances::LpSys>,
     K: Placement = At<instances::Clic>,
     G: LineStores<1> = HartLines<1>,
+    B: Placement = At<instances::BusMonitor>,
 > {
     interrupts: InterruptGrant<Hart1Routes<M>, 1, K, G>,
     wake_stub: LpWakeStub<L>,
+    monitor: BusMonitor<B>,
 }
 
 impl LaunchPermit {
@@ -52,6 +56,7 @@ impl LaunchPermit {
         clic_observer: ClicObserver,
         clic_pending: &'static ClicPending<1>,
         clic_enables: &'static ClicEnables<1>,
+        monitor: BusMonitor,
     ) -> Self {
         let SecondaryLaunchPeripherals {
             interrupt_core1,
@@ -65,7 +70,13 @@ impl LaunchPermit {
                 HartLines::new(clic_pending, clic_enables),
             ),
             wake_stub: lp_wake_stub,
+            monitor,
         }
+    }
+
+    /// The bus monitor, for the boot hart's part of it and for what it keeps.
+    pub const fn monitor(&mut self) -> &mut BusMonitor {
+        &mut self.monitor
     }
 
     /// Hart 1's pend lines, over the pending bytes its grant holds: the
@@ -101,14 +112,16 @@ pub(super) fn start_with<
     L: Placement,
     K: Placement,
     G: LineStores<1>,
+    B: Placement,
 >(
     cell: &ClaimCell<CoreControlRegisters<P, Q, R, S, T>, W>,
-    permit: LaunchPermit<M, L, K, G>,
+    permit: LaunchPermit<M, L, K, G, B>,
     entry: SecondaryEntry,
 ) -> Result<Hart1Grant<M, K, G>, CoresError> {
     let LaunchPermit {
         mut interrupts,
         mut wake_stub,
+        mut monitor,
     } = permit;
     // (1) The ROM takes its boot-word path, not the light-sleep wake stub: after cause 5
     // or 6 of HP core 0 it jumps to bits 31:2 of LP_STORE8 when bit 0 (deep sleep) is
@@ -130,9 +143,12 @@ pub(super) fn start_with<
         }
     }
     routes.order(Fence::All);
-    // (3) Release, the boot word last.
+    // (3) Release, the boot word last. Between the hart's reset and its first instruction of
+    // ours its recorder goes on, which that reset took down and nothing takes down again.
     operate(cell, |words| {
-        driver::release(words, HART, entry.address(), STALL_POLLS)
+        driver::release(words, HART, entry.address(), STALL_POLLS, || {
+            monitor.record(HART.hart());
+        })
     })?
     .map_err(|Unconfirmed| CoresError::Unconfirmed)?;
     Ok(interrupts)
@@ -159,10 +175,11 @@ impl<'a>
         oer_portable_machine_mmio::Host<'a>,
         oer_portable_machine_mmio::Host<'a>,
         crate::system::platform::interrupt_controller::HostLines<'a, 1>,
+        oer_portable_machine_mmio::Host<'a>,
     >
 {
     /// The permit over host memory: hart 1's route bank, LP_SYS,
-    /// hart 1's CLIC and its pending bytes (their own memory: a host block
+    /// hart 1's CLIC, its pending bytes and the bus monitor (their own memory: a host block
     /// borrows its memory alone).
     pub(super) fn host(
         routes: &'a mut [u32],
@@ -170,6 +187,7 @@ impl<'a>
         clic: &'a mut [u32],
         pending: &'a mut [u32],
         enables: &'a mut [u32],
+        monitor: &'a mut [u32],
     ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
         let (lines, config) = oer_soc_espressif_esp32s31_pac::clic::clic_host(clic)?;
         Ok(Self {
@@ -180,6 +198,9 @@ impl<'a>
                 crate::system::platform::interrupt_controller::HostLines::host(pending, enables)?,
             ),
             wake_stub: LpWakeStub::host(lp_sys)?,
+            monitor: BusMonitor::new(
+                oer_soc_espressif_esp32s31_pac::bus_monitor::BusMonitorHarts::host(monitor)?,
+            ),
         })
     }
 }

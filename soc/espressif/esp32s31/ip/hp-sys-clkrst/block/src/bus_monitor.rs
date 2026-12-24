@@ -1,0 +1,28 @@
+//! The bus monitor's gate of `HP_SYS_CLKRST`, over the PAC's `HpSysClkrstBusMonitor` part.
+
+use oer_portable_machine_mmio::{At, Placement};
+use oer_soc_espressif_esp32s31_pac::{hp_sys_clkrst::HpSysClkrstBusMonitor, instances};
+
+/// The bus monitor's clocks, one a hart.
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct BusMonitorClock<P: Placement = At<instances::HpSysClkrst>> {
+    word: HpSysClkrstBusMonitor<P>,
+}
+
+impl<P: Placement> BusMonitorClock<P> {
+    /// The device over its part.
+    pub const fn new(word: HpSysClkrstBusMonitor<P>) -> Self {
+        Self { word }
+    }
+
+    /// Open both clocks. They stay open: what the monitor keeps is read after a reset, and the
+    /// loader opens them at every start.
+    ///
+    /// SOURCE: the register evidence `ESP_IDF_4D80C1B2_S31_BUS_MONITOR_LOCKUP`.
+    pub fn open(&mut self) {
+        self.word.modify_busmon_ctrl0(|word| {
+            word.set_reg_busmon_core0_clk_en()
+                .set_reg_busmon_core1_clk_en();
+        });
+    }
+}
