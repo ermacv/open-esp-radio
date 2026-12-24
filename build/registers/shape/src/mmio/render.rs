@@ -911,6 +911,15 @@ impl<'m> TypePlan<'m> {
                     "a register that holds an address of its instance's memory is read, changed and written back alone",
                 ));
             }
+            // Its store names every field, so each must take a value.
+            if template.register.store_without_read.is_some()
+                && let Some(field) = template.fields.iter().find(|field| !field.setter())
+            {
+                return Err(Error::new(
+                    &format!("{entity}.{}", field.field.name),
+                    "a store without a read gives every field its value, and this one's is fixed",
+                ));
+            }
             templates.push(template);
         }
         templates.sort_by_key(|template| {
@@ -1572,6 +1581,9 @@ pub fn render_register_module(output: &mut String, template: &Template<'_>) {
     if let Some(stored) = &template.register.stored_whole {
         render_whole(output, template, stored);
     }
+    if let Some(store) = &template.register.store_without_read {
+        render_whole_without_read(output, template, &store.sources);
+    }
     if template.trigger_set() {
         output.push_str(
             "/// The write-trigger fields one write of the register sets together;\n\
@@ -1644,6 +1656,81 @@ fn render_whole(output: &mut String, template: &Template<'_>, stored: &StoredWho
              /// The fields in their places beside the bits `kept`.\n\
              #[inline]\npub(super) fn image(self, kept: u32) -> u32 {{\n{image}\n}}\n}}\n",
             stored.sources.join(", ")
+        ),
+    );
+}
+
+/// The value of a store that reads nothing: a struct of every field, so a
+/// store that leaves one out does not compile. A bit without named values is
+/// a number of one bit: several `bool`s side by side say nothing.
+fn render_whole_without_read(output: &mut String, template: &Template<'_>, sources: &[String]) {
+    let mut members = String::new();
+    let mut image = Vec::new();
+    for field in &template.fields {
+        let member = field.method();
+        let bit = bits(field.width) == 1 && field.setter == Setter::Native;
+        let (ty, positioned) = if bit {
+            (
+                format!("{BITS}U32<1>"),
+                format!("self.{member}.place::<{}>(0)", field.low.to_u32()),
+            )
+        } else {
+            (
+                field.write_type(None),
+                field.positioned_of(&format!("self.{member}")),
+            )
+        };
+        line(
+            &mut members,
+            format_args!("/// `{}`.\npub {member}: {ty},", field.field.name),
+        );
+        image.push(positioned);
+    }
+    // The address of an instance's memory names that memory.
+    let (derive, memory, of) = if template.of_instance() {
+        ("", "<M: oer_portable_memory_dma::DmaWindow>", "<M>")
+    } else {
+        ("#[derive(Clone, Copy, Debug, Eq, PartialEq)]\n", "", "")
+    };
+    line(
+        output,
+        format_args!(
+            "/// Every field of the register, for its store that reads nothing.\n\
+             ///\n/// SOURCE: {}.\n\
+             {derive}pub struct Whole{memory} {{\n{members}}}\n\n\
+             impl{memory} Whole{of} {{\n\
+             /// The fields in their places.\n\
+             #[inline]\npub(super) fn image(self) -> u32 {{\n{}\n}}\n}}\n",
+            sources.join(", "),
+            image.join(" | ")
+        ),
+    );
+}
+
+/// The store that reads nothing, beside the word's read-modify-write.
+fn render_store_without_read(body: &mut String, template: &Template<'_>, stem: &str, call: Call) {
+    if template.register.store_without_read.is_none() {
+        return;
+    }
+    let module = template.module();
+    let index = call.parameter();
+    let (memory, of, reach) = if template.of_instance() {
+        (
+            "<M: oer_portable_memory_dma::DmaWindow>",
+            "<M>",
+            "\nwhere P: oer_portable_machine_mmio::Reaches<M>",
+        )
+    } else {
+        ("", "", "")
+    };
+    line(
+        body,
+        format_args!(
+            "/// Store `{}` without reading it: every field as given.\n\
+             #[inline]\npub fn store_{stem}{memory}(&mut self{index}, fields: {module}::Whole{of}){reach} {{\n\
+             self.0.{};\n}}\n",
+            template.key,
+            call.write("fields.image()")
         ),
     );
 }
@@ -2404,6 +2491,10 @@ pub fn render_methods(
     }
     match mode {
         Mode::Read => Ok(()),
+        Mode::Shared if template.register.store_without_read.is_some() => Err(Error::new(
+            &template.key,
+            "a shared word is stored through `&self`, by the rule of its part",
+        )),
         Mode::Shared => render_shared(body, template, stem, call),
         Mode::Owned => render_owned(body, template, stem, call),
     }
@@ -2603,6 +2694,7 @@ fn render_owned(
             );
         }
     }
+    render_store_without_read(body, template, stem, call);
     if template.modified() && template.of_instance() {
         line(
             body,

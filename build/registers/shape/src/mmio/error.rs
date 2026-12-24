@@ -82,6 +82,8 @@ pub enum ErrorKind {
     ByteRegistersOnly(&'static str),
     #[error("stored whole: {0}")]
     StoredWhole(String),
+    #[error("store without a read: {0}")]
+    StoreWithoutRead(String),
     #[error("read-safe: {0}")]
     ReadSafe(String),
     #[error("view: {0}")]
