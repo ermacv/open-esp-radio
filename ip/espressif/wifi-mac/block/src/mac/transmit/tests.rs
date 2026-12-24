@@ -9,6 +9,7 @@ use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::{U8, U16};
+use oer_portable_values_counter::{Reading, Ticks};
 
 use super::start_tests::Memory;
 use super::*;
@@ -510,13 +511,14 @@ impl TickingClock {
 }
 
 impl SettleCounter for TickingClock {
-    fn cycles(&self, limit: SettleLimit) -> u32 {
-        limit.micros()
+    type Counter = Self;
+    fn cycles(&self, limit: SettleLimit) -> Ticks<Self> {
+        Ticks::new(limit.micros())
     }
-    fn sample(&self) -> u32 {
+    fn sample(&self) -> Reading<Self> {
         let reads = self.reads.get();
         self.reads.set(reads + 1);
-        reads
+        Reading::new(reads)
     }
 }
 

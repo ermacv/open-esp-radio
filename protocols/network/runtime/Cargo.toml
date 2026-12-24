@@ -16,6 +16,7 @@ embassy-futures = "0.1.2"
 oer-portable-records-contracts-events = { path = "../../../portable/records/contracts/events" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
+oer-portable-values-counter = { path = "../../../portable/values/counter" }
 oer-protocols-network-core = { path = "../core" }
 oer-protocols-network-contracts-ethernet = { path = "../contracts/ethernet" }
 oer-protocols-network-wire = { path = "../wire" }

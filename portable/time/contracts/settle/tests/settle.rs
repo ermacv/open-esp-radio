@@ -6,6 +6,7 @@ use oer_portable_time_contracts_settle::{
 };
 use oer_portable_time_model::VirtualCounter;
 use oer_portable_time_values::Duration;
+use oer_portable_values_counter::{Reading, Ticks};
 
 fn limit(micros: u64) -> SettleLimit {
     SettleLimit::new(Duration::from_micros(micros)).expect("a test limit is a valid settle limit")
@@ -66,7 +67,7 @@ fn concrete_and_erased_counters_keep_the_same_result_and_attempt_count() {
         let mut attempts = 0;
         let result = settle(wait, || {
             attempts += 1;
-            counter.advance(5);
+            counter.advance(Ticks::new(5));
             (Some(attempts) == ready_on).then_some(attempts)
         });
         (result, attempts)
@@ -85,7 +86,8 @@ fn concrete_and_erased_counters_keep_the_same_result_and_attempt_count() {
         let concrete: Settle<'_, VirtualCounter> = Settle::new(limit(10), &concrete_counter);
         let concrete_copy = concrete;
         let erased_counter = VirtualCounter::new(0, 0);
-        let erased: Settle<'_, dyn SettleCounter> = Settle::new(limit(10), &erased_counter);
+        let erased: Settle<'_, dyn SettleCounter<Counter = VirtualCounter>> =
+            Settle::new(limit(10), &erased_counter);
         let erased_copy = erased;
 
         assert_eq!(run(concrete, &concrete_counter, ready_on), expected);
@@ -105,7 +107,7 @@ fn an_interrupt_after_a_failed_attempt_still_gets_a_final_attempt() {
     let result = settle(Settle::new(limit(20), &counter), || {
         attempts += 1;
         if attempts == 1 {
-            counter.advance(30);
+            counter.advance(Ticks::new(30));
             None
         } else {
             Some(attempts)
@@ -118,7 +120,7 @@ fn an_interrupt_after_a_failed_attempt_still_gets_a_final_attempt() {
     let mut attempts = 0;
     let result: Result<(), _> = settle(Settle::new(limit(20), &counter), || {
         attempts += 1;
-        counter.advance(30);
+        counter.advance(Ticks::new(30));
         None
     });
     assert_eq!((result, attempts), (Err(Unsettled), 2));
@@ -128,14 +130,11 @@ fn an_interrupt_after_a_failed_attempt_still_gets_a_final_attempt() {
 fn a_hold_returns_once_its_whole_length_has_passed() {
     let counter = VirtualCounter::new(100, 1);
     hold(Settle::new(limit(20), &counter));
-    let after = counter.now();
+    let held = counter.now().since(Reading::new(100));
+    assert!(held >= Ticks::new(20), "returned before the hold's length");
     assert!(
-        after - 100 >= 20,
-        "returned at {after}, before the hold's length"
-    );
-    assert!(
-        after - 100 <= 24,
-        "held past its length and the samples around it: {after}"
+        held <= Ticks::new(24),
+        "held past its length and the samples around it: {held:?}"
     );
 }
 
@@ -144,11 +143,12 @@ fn the_counter_s_cycles_decide_the_length() {
     /// Three cycles a microsecond.
     struct Triple(VirtualCounter);
     impl SettleCounter for Triple {
-        fn cycles(&self, limit: SettleLimit) -> u32 {
-            limit.micros() * 3
+        type Counter = Self;
+        fn cycles(&self, limit: SettleLimit) -> Ticks<Self::Counter> {
+            Ticks::new(limit.micros() * 3)
         }
-        fn sample(&self) -> u32 {
-            self.0.sample()
+        fn sample(&self) -> Reading<Self::Counter> {
+            Reading::new(self.0.sample().count())
         }
     }
     let counter = Triple(VirtualCounter::new(0, 1));
@@ -164,8 +164,8 @@ fn the_counter_s_cycles_decide_the_length() {
 fn a_lent_counter_counts_as_its_owner() {
     fn run<K: SettleCounter>(
         counter: &K,
-        now: impl Fn() -> u32,
-    ) -> (Result<(), Unsettled>, u32, u32) {
+        now: impl Fn() -> Reading<VirtualCounter>,
+    ) -> (Result<(), Unsettled>, u32, Reading<VirtualCounter>) {
         let mut attempts = 0;
         let result = settle(Settle::new(limit(5), counter), || {
             attempts += 1;

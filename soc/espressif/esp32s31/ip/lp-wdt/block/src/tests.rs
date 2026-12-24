@@ -11,7 +11,7 @@ use oer_portable_machine_model::{
 };
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_pac::rtc_wdt::{
-    LpWdt, LpWdtSwd, config0, config1, feed, swd_config, swd_wprotect, wprotect,
+    LpWdt, LpWdtSwd, config0, config1, config2, feed, swd_config, swd_wprotect, wprotect,
 };
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
@@ -20,6 +20,7 @@ use super::*;
 const KEY: Offset = offset!(wprotect::OFFSET);
 const CONFIG0: Offset = offset!(config0::OFFSET);
 const CONFIG1: Offset = offset!(config1::OFFSET);
+const CONFIG2: Offset = offset!(config2::OFFSET);
 const FEED: Offset = offset!(feed::OFFSET);
 const SWD_KEY: Offset = offset!(swd_wprotect::OFFSET);
 const SWD_CONFIG: Offset = offset!(swd_config::OFFSET);
@@ -70,14 +71,14 @@ impl<const N: usize> Lock<N> {
 
 /// The block's two protections.
 struct Protection {
-    rtc: Lock<2>,
+    rtc: Lock<3>,
     swd: Lock<1>,
 }
 
 impl Protection {
     fn new(fill: u32) -> Self {
         Self {
-            rtc: Lock::new(KEY, [CONFIG0, CONFIG1], fill),
+            rtc: Lock::new(KEY, [CONFIG0, CONFIG1, CONFIG2], fill),
             swd: Lock::new(SWD_KEY, [SWD_CONFIG], fill),
         }
     }
@@ -115,10 +116,12 @@ fn rtc(log: &Log, memory: JournalBlock) -> LpWdt<oer_portable_machine_mmio::hook
 enum Step {
     Key(u32),
     Hold(u32),
-    /// A store of `CONFIG0`: stage 0's action, the enable and the flash
+    NextHold(u32),
+    /// A store of `CONFIG0`: both stages' actions, the enable and the flash
     /// boot protection as stored.
     Config {
         stage0: u32,
+        stage1: u32,
         enabled: bool,
         flash_boot: bool,
     },
@@ -137,14 +140,18 @@ fn steps(log: &Log) -> Vec<Step> {
                 Step::Key(word)
             } else if access.offset == CONFIG1 {
                 Step::Hold(word)
+            } else if access.offset == CONFIG2 {
+                Step::NextHold(word)
             } else if access.offset == CONFIG0 {
                 use config0::{
                     WDT_EN_START, WDT_EN_WIDTH, WDT_FLASHBOOT_MOD_EN_START,
-                    WDT_FLASHBOOT_MOD_EN_WIDTH, WDT_STG0_START, WDT_STG0_WIDTH,
+                    WDT_FLASHBOOT_MOD_EN_WIDTH, WDT_STG0_START, WDT_STG0_WIDTH, WDT_STG1_START,
+                    WDT_STG1_WIDTH,
                 };
                 use oer_portable_values_bounded::bits::U32;
                 Step::Config {
                     stage0: U32::<WDT_STG0_WIDTH>::field::<WDT_STG0_START>(word).get(),
+                    stage1: U32::<WDT_STG1_WIDTH>::field::<WDT_STG1_START>(word).get(),
                     enabled: U32::<WDT_EN_WIDTH>::field::<WDT_EN_START>(word).get() != 0,
                     flash_boot: U32::<WDT_FLASHBOOT_MOD_EN_WIDTH>::field::<
                         WDT_FLASHBOOT_MOD_EN_START,
@@ -175,10 +182,44 @@ const HOLD: Stage0Hold = match Stage0Hold::of(SlowTicks::new(1_365_795)) {
     None => panic!("the word carries it"),
 };
 
+const ONE: Stage0 = Stage0 {
+    hold: HOLD,
+    action: StageAction::ResetRtc,
+};
+
+const NEXT: Stage1 = Stage1 {
+    hold: match Stage1Hold::of(SlowTicks::new(544_001)) {
+        Some(hold) => hold,
+        None => panic!("the word carries it"),
+    },
+    action: StageAction::ResetRtc,
+};
+
+#[test]
+fn a_second_stage_has_its_hold_as_it_is_and_one_that_was_on_goes_off_without_it() {
+    let (log, memory) = journal(0);
+    let armed = RtcWatchdog::new(rtc(&log, memory)).arm(ONE, Some(NEXT));
+    assert_eq!(
+        steps(&log)[1..4],
+        [
+            Step::Hold(1_365_795 >> 1),
+            Step::NextHold(544_001),
+            Step::Config {
+                stage0: 4,
+                stage1: 4,
+                enabled: false,
+                flash_boot: false
+            },
+        ]
+    );
+    let _again = armed.disarm().arm(ONE, None);
+    assert_eq!(rtc(&log, memory).read_config0().wdt_stg1().get(), 0);
+}
+
 #[test]
 fn an_arm_writes_the_hold_and_the_action_before_the_feed_and_the_enable_last() {
     let (log, memory) = journal(0);
-    let _armed = RtcWatchdog::new(rtc(&log, memory)).arm(HOLD, WdtStg0::ResetRtc);
+    let _armed = RtcWatchdog::new(rtc(&log, memory)).arm(ONE, None);
     assert_eq!(
         steps(&log),
         [
@@ -186,12 +227,14 @@ fn an_arm_writes_the_hold_and_the_action_before_the_feed_and_the_enable_last() {
             Step::Hold(1_365_795 >> 1),
             Step::Config {
                 stage0: 4,
+                stage1: 0,
                 enabled: false,
                 flash_boot: false
             },
             Step::Feed,
             Step::Config {
                 stage0: 4,
+                stage1: 0,
                 enabled: true,
                 flash_boot: false
             },
@@ -203,13 +246,19 @@ fn an_arm_writes_the_hold_and_the_action_before_the_feed_and_the_enable_last() {
 #[test]
 fn a_disarm_clears_the_enable_and_the_protection_and_keeps_the_action() {
     let (log, memory) = journal(u32::MAX);
-    let armed = RtcWatchdog::new(rtc(&log, memory)).arm(HOLD, WdtStg0::ResetSystem);
+    let armed = RtcWatchdog::new(rtc(&log, memory)).arm(
+        Stage0 {
+            hold: HOLD,
+            action: StageAction::ResetSystem,
+        },
+        Some(NEXT),
+    );
     let _disarmed = armed.disarm();
     let words = rtc(&log, memory);
     let config = words.read_config0();
     assert!(!config.wdt_en());
     assert!(!config.wdt_flashboot_mod_en());
-    assert_eq!(config.wdt_stg0().get(), 3);
+    assert_eq!((config.wdt_stg0().get(), config.wdt_stg1().get()), (3, 4));
     assert_eq!(words.read_config1().wdt_stg0_hold(), 1_365_795 >> 1);
     assert_eq!(steps(&log).last(), Some(&Step::Key(0)));
 }
@@ -217,7 +266,7 @@ fn a_disarm_clears_the_enable_and_the_protection_and_keeps_the_action() {
 #[test]
 fn a_feed_lies_between_the_key_and_the_lock() {
     let (log, memory) = journal(0);
-    let mut armed = RtcWatchdog::new(rtc(&log, memory)).arm(HOLD, WdtStg0::ResetRtc);
+    let mut armed = RtcWatchdog::new(rtc(&log, memory)).arm(ONE, None);
     let armed_steps = steps(&log).len();
     armed.feed();
     assert_eq!(
@@ -270,6 +319,13 @@ fn a_store_without_the_key_is_lost() {
 
 #[test]
 fn a_hold_is_its_ticks_halved_and_one_the_word_cannot_carry_is_refused() {
+    // Stage 1's is not halved.
+    let most = u64::from(u32::MAX);
+    assert_eq!(
+        Stage1Hold::of(SlowTicks::new(most)),
+        Some(Stage1Hold(u32::MAX))
+    );
+    assert_eq!(Stage1Hold::of(SlowTicks::new(most + 1)), None);
     assert_eq!(Stage0Hold::of(SlowTicks::new(5)), Some(Stage0Hold(2)));
     assert_eq!(
         Stage0Hold::of(SlowTicks::new(u64::from(u32::MAX) * 2 + 1)),

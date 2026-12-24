@@ -24,6 +24,7 @@ oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contr
 oer-portable-bus-contracts-command-port = { path = "../../../../../portable/bus/contracts/command-port" }
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
+oer-portable-values-counter = { path = "../../../../../portable/values/counter" }
 
 [dev-dependencies]
 oer-soc-espressif-esp32s31-ip-cache-model = { path = "../../ip/cache/model" }

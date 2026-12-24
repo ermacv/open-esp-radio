@@ -30,7 +30,10 @@ use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::{EntryIndex, FlashController,
 use oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline};
 
-use crate::words::{CYCLES_A_MICROSECOND, Cycles, suspend};
+use oer_portable_machine_riscv::HartCycles;
+use oer_portable_values_counter::Ticks;
+
+use crate::words::{Cycles, MICROSECOND, suspend};
 
 /// A flash page's bytes.
 const PAGE_BYTES: u32 = 256;
@@ -46,7 +49,7 @@ const BUDGET: BootBudget = const {
 
 /// The settle of [`Opening::ReadBackAndSettle`]: 20 us, the longest a level
 /// is held by a spin.
-const SETTLE_CYCLES: u32 = 20 * CYCLES_A_MICROSECOND;
+const SETTLE: Ticks<HartCycles> = MICROSECOND.saturating_mul(20);
 
 /// The record's step before any: what a cleared record holds.
 const NO_STEP: u32 = 0;
@@ -280,14 +283,14 @@ impl Place {
 /// the hart's cycles they took. The words' stores are volatile: they lie in
 /// `words` before the step that names them.
 #[inline(always)]
-fn load(address: u32, words: &mut FlashPage) -> u32 {
+fn load(address: u32, words: &mut FlashPage) -> Ticks<HartCycles> {
     let start = oer_portable_machine_riscv::cycle32();
     let mut at = address;
     for word in words.iter_mut().flatten() {
         write_volatile(word, crate::window::read(at));
         at = at.wrapping_add(4);
     }
-    oer_portable_machine_riscv::cycle32().wrapping_sub(start)
+    oer_portable_machine_riscv::cycle32().since(start)
 }
 
 /// The second page's words by loads with core 0's instruction fetch
@@ -319,7 +322,7 @@ fn load_shut(
             );
             record.reached(ShutStep::Suspended);
             let cycles = load(address, &mut record.shut);
-            write_volatile(&mut record.shut_cycles, cycles);
+            write_volatile(&mut record.shut_cycles, cycles.count());
             record.reached(ShutStep::Loaded);
             compare(record);
             record.reached(ShutStep::Compared);
@@ -336,7 +339,7 @@ fn load_shut(
         Opening::ReadBack => {}
         Opening::ReadBackAndSettle => {
             let from = oer_portable_machine_riscv::cycle32();
-            while oer_portable_machine_riscv::cycle32().wrapping_sub(from) < SETTLE_CYCLES {}
+            while oer_portable_machine_riscv::cycle32().since(from) < SETTLE {}
         }
     }
     resumed.map(|()| opened)
@@ -451,16 +454,16 @@ fn reads(
     oer_portable_machine_riscv::interrupt_free(|| {
         map(controller, entry, place.first).ok_or(ShutFailure::Entry)?;
         drop_lines(caches, address, &deadline).ok_or(ShutFailure::Lines)?;
-        record.open_cycles = load(address, &mut record.open);
+        record.open_cycles = load(address, &mut record.open).count();
         map(controller, entry, place.second).ok_or(ShutFailure::Entry)?;
-        record.kept_cycles = load(address, &mut record.kept);
+        record.kept_cycles = load(address, &mut record.kept).count();
         drop_lines(caches, address, &deadline).ok_or(ShutFailure::Lines)?;
         let opened = load_shut(caches, address, record, opening, &deadline)
             .ok_or(ShutFailure::Suspension)?;
         record.after_opening = bus_code(opened);
         record.reached(ShutStep::Returned);
         drop_lines(caches, address, &deadline).ok_or(ShutFailure::Lines)?;
-        record.reopened_cycles = load(address, &mut record.reopened);
+        record.reopened_cycles = load(address, &mut record.reopened).count();
         record.reached(ShutStep::Ended);
         Ok(())
     })

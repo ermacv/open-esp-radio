@@ -36,7 +36,7 @@ fn the_adoption_gives_the_integer_rate_and_fails_an_unsupported_cpu_clock() {
             self.0
         }
     }
-    let rate = |hz| CpuHz::new(hz).expect("a test rate is nonzero");
+    let rate = |hz| oer_portable_values_counter::Hertz::new(hz).expect("a test rate is nonzero");
     for hz in [40_000_000, 160_000_000, 320_000_000] {
         assert_eq!(
             adopt_cpu_clock(&Clock(CpuRate::Integer(rate(hz)))),
@@ -56,7 +56,6 @@ fn the_adoption_gives_the_integer_rate_and_fails_an_unsupported_cpu_clock() {
         );
         assert_eq!(unsupported.reason(), reason);
     }
-    assert_eq!(CpuHz::new(0), None);
 }
 
 #[test]
@@ -66,6 +65,16 @@ fn the_cpu_clock_s_owner_is_sampled_in_place_and_rests_in_the_output() {
     let clock = owners.cpu_clock.id;
     let ready = initialize(owners, arm).ok();
     assert_eq!(ready.map(|ready| ready.cpu_clock.id), Some(clock));
+}
+
+/// Without a rate no hold is right: the refusal comes with the words of a reset installed,
+/// and nothing after it.
+#[test]
+fn without_the_slow_clock_s_rate_nothing_is_adopted() {
+    let log = Log::new();
+    let refused = initialize(log.owners(), |_| Err(NoSlowClock));
+    assert!(matches!(refused, Err(Unadopted::SlowClock(NoSlowClock))));
+    assert_eq!(log.operations(), [Op::Cores]);
 }
 
 #[test]
@@ -84,7 +93,9 @@ fn an_unsupported_cpu_clock_stops_the_adoption_with_its_watchdog_armed() {
         ..Log::new()
     };
     let failure = UnsupportedCpuClock::UnknownRate;
-    assert!(matches!(initialize(log.owners(), arm), Err(error) if error == failure));
+    assert!(
+        matches!(initialize(log.owners(), arm), Err(Unadopted::CpuClock(error)) if error == failure)
+    );
     assert_eq!(
         log.operations(),
         [Op::Cores, Op::Arm, Op::Cpu],

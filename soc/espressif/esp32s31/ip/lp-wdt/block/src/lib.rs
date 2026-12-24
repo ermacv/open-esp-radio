@@ -28,7 +28,7 @@
 extern crate std;
 
 use oer_portable_machine_mmio::{At, Placement};
-pub use oer_soc_espressif_esp32s31_pac::rtc_wdt::config0::WdtStg0;
+pub use oer_soc_espressif_esp32s31_pac::rtc_wdt::dictionaries::StageAction;
 use oer_soc_espressif_esp32s31_pac::{
     instances,
     rtc_wdt::{LpWdt, LpWdtSwd, swd_wprotect::SwdWkey, wprotect::WdtWkey},
@@ -72,6 +72,45 @@ impl Stage0Hold {
     }
 }
 
+/// Stage 1's hold: how long the watchdog waits after stage 0's action
+/// before stage 1's, in the slow clock's ticks. The hardware counts the word
+/// as it is: only stage 0's is doubled.
+///
+/// SOURCE: ESP-IDF 4d80c1b2 `rwdt_ll.h:125-128` (`config2 = timeout_ticks`);
+/// the register evidence `HW_S31_WATCHDOG_TWO_STAGES_20261224`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Stage1Hold(u32);
+
+impl Stage1Hold {
+    /// The hold of `ticks`, or `None` when the word cannot carry it.
+    pub const fn of(ticks: SlowTicks) -> Option<Self> {
+        let [low0, low1, low2, low3, high0, high1, high2, high3] = ticks.0.to_le_bytes();
+        if u32::from_le_bytes([high0, high1, high2, high3]) == 0 {
+            Some(Self(u32::from_le_bytes([low0, low1, low2, low3])))
+        } else {
+            None
+        }
+    }
+}
+
+/// Stage 0: its action follows its hold after the last feed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Stage0 {
+    pub hold: Stage0Hold,
+    pub action: StageAction,
+}
+
+/// Stage 1: its action follows its hold after stage 0's, unless the
+/// watchdog was fed or armed anew by then. A reset of the HP system leaves
+/// the watchdog counting, one of the RTC domain ends it.
+///
+/// SOURCE: the register evidence `HW_S31_WATCHDOG_TWO_STAGES_20261224`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Stage1 {
+    pub hold: Stage1Hold,
+    pub action: StageAction,
+}
+
 /// The RTC watchdog as found: armed or not, as the earlier stage or its
 /// own [`ArmedRtcWatchdog::disarm`] left it.
 #[must_use = "dropping a register owner permanently loses its register authority"]
@@ -79,8 +118,8 @@ pub struct RtcWatchdog<P: Placement = At<instances::LpWdt>> {
     words: LpWdt<P>,
 }
 
-/// The armed RTC watchdog: stage 0's action follows its hold after the
-/// last feed. Whoever owns it feeds it.
+/// The armed RTC watchdog: its stages follow the last feed. Whoever owns it
+/// feeds it.
 ///
 /// Its end does not disarm it: a watchdog's safe end is armed, and the
 /// paths of failure rest on it to reset the chip. Its take-down is
@@ -97,20 +136,27 @@ impl<P: Placement> RtcWatchdog<P> {
         Self { words }
     }
 
-    /// Arm the watchdog: the key, `hold`, stage 0's `action`, a feed, then
-    /// the enable with the flash boot protection cleared, and the lock. The
-    /// hold is in place before the feed and the enable comes last.
+    /// Arm the watchdog: the key, the holds, both stages' actions, a feed,
+    /// then the enable with the flash boot protection cleared, and the lock.
+    /// The holds are in place before the feed and the enable comes last.
+    /// Without a `second` stage, stage 1 is off, whatever it was.
     ///
     /// SOURCE: ESP-IDF 4d80c1b2 `bootloader_init.c:92-98`
     /// (`wdt_hal_config_stage(WDT_STAGE0, …)`, then `wdt_hal_enable`, which
     /// feeds and sets `WDT_EN`, `wdt_hal_iram.c`).
-    pub fn arm(mut self, hold: Stage0Hold, action: WdtStg0) -> ArmedRtcWatchdog<P> {
+    pub fn arm(mut self, first: Stage0, second: Option<Stage1>) -> ArmedRtcWatchdog<P> {
         self.unlock();
         self.words.modify_config1(|w| {
-            w.set_wdt_stg0_hold(hold.0);
+            w.set_wdt_stg0_hold(first.hold.0);
         });
+        if let Some(second) = second {
+            self.words.modify_config2(|w| {
+                w.set_wdt_stg1_hold(second.hold.0);
+            });
+        }
         self.words.modify_config0(|w| {
-            w.set_wdt_stg0(action);
+            w.set_wdt_stg0(first.action)
+                .set_wdt_stg1(second.map_or(StageAction::Off, |second| second.action));
         });
         self.words.trigger_feed_feed();
         self.words.modify_config0(|w| {

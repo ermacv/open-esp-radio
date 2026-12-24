@@ -486,13 +486,20 @@ impl<A: Answers> oer_portable_time_contracts_clock::Timer for AtEnd<'_, A> {
 }
 
 impl<A: Answers> oer_portable_time_contracts_settle::SettleCounter for AtEnd<'_, A> {
-    fn begin(&self, ask: oer_portable_time_contracts_settle::Ask) -> u32 {
+    type Counter = oer_portable_machine_model::RunSteps;
+    fn begin(
+        &self,
+        ask: oer_portable_time_contracts_settle::Ask,
+    ) -> oer_portable_values_counter::Ticks<Self::Counter> {
         self.0.begin(ask)
     }
-    fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
+    fn cycles(
+        &self,
+        limit: oer_portable_time_contracts_settle::SettleLimit,
+    ) -> oer_portable_values_counter::Ticks<Self::Counter> {
         self.0.cycles(limit)
     }
-    fn sample(&self) -> u32 {
+    fn sample(&self) -> oer_portable_values_counter::Reading<Self::Counter> {
         self.0.sample()
     }
 }
@@ -794,14 +801,21 @@ fn a_frequency_never_ready_ends_the_wake_after_its_take_downs() {
 struct Late<'t, 'l, A: Answers>(&'t RunCounter<'l, A>);
 
 impl<A: Answers> oer_portable_time_contracts_settle::SettleCounter for Late<'_, '_, A> {
-    fn begin(&self, ask: oer_portable_time_contracts_settle::Ask) -> u32 {
+    type Counter = oer_portable_machine_model::RunSteps;
+    fn begin(
+        &self,
+        ask: oer_portable_time_contracts_settle::Ask,
+    ) -> oer_portable_values_counter::Ticks<Self::Counter> {
         self.0.begin(ask)
     }
-    fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
+    fn cycles(
+        &self,
+        limit: oer_portable_time_contracts_settle::SettleLimit,
+    ) -> oer_portable_values_counter::Ticks<Self::Counter> {
         self.0.cycles(limit)
     }
 
-    fn sample(&self) -> u32 {
+    fn sample(&self) -> oer_portable_values_counter::Reading<Self::Counter> {
         self.0.sample()
     }
 }

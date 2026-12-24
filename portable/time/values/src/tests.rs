@@ -63,12 +63,25 @@ fn a_saturating_deadline_past_the_range_never_comes() {
     );
 }
 
-/// `oer-portable-time-values` is a dependency-free contract crate, with no feature
-/// that could add one.
+/// `oer-portable-time-values` depends on what its rate is of, a counter's ticks,
+/// which depends on nothing, and has no feature that could add more.
 #[test]
-fn the_crate_has_no_dependency_and_no_feature() {
-    let manifest: toml::Table = toml::from_str(include_str!("../Cargo.toml")).unwrap();
-    for table in ["dependencies", "build-dependencies", "target", "features"] {
-        assert!(manifest.get(table).is_none(), "`[{table}]`");
-    }
+fn the_crate_depends_on_a_counter_s_ticks_alone_and_has_no_feature() {
+    let depended = |manifest: &str| {
+        let manifest: toml::Table = toml::from_str(manifest).unwrap();
+        for table in ["build-dependencies", "target", "features"] {
+            assert!(manifest.get(table).is_none(), "`[{table}]`");
+        }
+        manifest
+            .get("dependencies")
+            .and_then(toml::Value::as_table)
+            .map_or_else(std::vec::Vec::new, |table| table.keys().cloned().collect())
+    };
+    assert_eq!(
+        depended(include_str!("../Cargo.toml")),
+        ["oer-portable-values-counter"]
+    );
+    let counter: &[std::string::String] =
+        &depended(include_str!("../../../values/counter/Cargo.toml"));
+    assert!(counter.is_empty(), "{counter:?}");
 }

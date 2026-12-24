@@ -24,6 +24,7 @@ use crate::session::{Ask, Told};
 use crate::usb;
 use core::mem::MaybeUninit;
 use oer_hil_services_radio_pair::{self as service, ReceiverCommand, ReceiverRequest, Refusal};
+use oer_portable_machine_riscv::HartCycles;
 use oer_portable_memory_dma::arena::{Arena, Handle};
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
 use oer_portable_records_diagnostics::{Name, name};
@@ -31,6 +32,7 @@ use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_contracts_settle::SettleCounter as _;
 use oer_portable_time_embassy::EmbassyClock;
 use oer_portable_time_values::{Duration, Instant};
+use oer_portable_values_counter::{Reading, Ticks};
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{Link, SessionLink};
@@ -176,17 +178,14 @@ static POLLS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new
 /// The alarm handler's entries and the cycle counter at the last: the
 /// probe's own record for the case of a wait through a pend.
 static ALARMS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-static ALARMED_AT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static ALARMED_AT: crate::cells::Stamp = crate::cells::Stamp::new();
 
 /// TIMG0 T0's handler: its alarm acknowledged, the radio task pended.
 pub fn radio_alarm(
     alarm: &mut RadioAlarmPart,
     here: oer_soc_espressif_family_interrupt_table::Here<'_, RadioAlarm>,
 ) -> oer_soc_espressif_family_interrupt_table::Leaves {
-    ALARMED_AT.store(
-        oer_portable_machine_riscv::cycle32(),
-        core::sync::atomic::Ordering::Relaxed,
-    );
+    ALARMED_AT.set(oer_portable_machine_riscv::cycle32());
     ALARMS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     if alarm.part.acknowledge().pending {
         alarm.pend.from_handler(&here);
@@ -219,7 +218,7 @@ static MAC_FATAL: static_cell::ConstStaticCell<AffineSpscQueue<u32, 1>> =
 /// first statement to its last: the probe's own record, taken by each
 /// window.
 static MAC_ENTRIES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-static MAC_LONGEST: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static MAC_LONGEST: crate::cells::Longest = crate::cells::Longest::new();
 /// The handler's entries whose STATUS sample held `RxSuccess`, and those
 /// whose sample held `Auxiliary` without it.
 static WITH_RECEIVE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
@@ -231,7 +230,7 @@ static AUXILIARY_ALONE: core::sync::atomic::AtomicU32 = core::sync::atomic::Atom
 /// `RxSuccess` stamps its first statement's cycles as a unit's cause.
 struct Causes<'a> {
     events: &'a mut MacInterruptEventRegisters,
-    entered: u32,
+    entered: Reading<HartCycles, u64>,
 }
 
 impl oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents for Causes<'_> {
@@ -301,7 +300,7 @@ pub fn wifi_interrupt(
     here: oer_soc_espressif_family_interrupt_table::Here<'_, WifiIrq>,
 ) -> oer_soc_espressif_family_interrupt_table::Leaves {
     use core::sync::atomic::Ordering::Relaxed;
-    let entered = oer_portable_machine_riscv::cycle32();
+    let entered = oer_portable_machine_riscv::cycle64();
     let leaves = oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi_interrupt(
         &mut Causes {
             events: &mut part.part,
@@ -312,7 +311,7 @@ pub fn wifi_interrupt(
     );
     MAC_ENTRIES.fetch_add(1, Relaxed);
     let left = oer_portable_machine_riscv::cycle32();
-    MAC_LONGEST.fetch_max(left.wrapping_sub(entered), Relaxed);
+    MAC_LONGEST.with(left.since(entered.low()));
     crate::receive::stamps::exit(left);
     leaves
 }
@@ -363,6 +362,13 @@ fn main(
     >(
         handoff,
         root.into_runtime(),
+        // One stage: the narrow reset was never made with a radio up.
+        |parts| {
+            oer_soc_espressif_esp32s31_composition::arm_watchdogs(
+                parts,
+                oer_soc_espressif_esp32s31_drivers_watchdog::HangReset::Rtc,
+            )
+        },
         InterruptTable,
         |(hardware, table, _hart1)| {
             let reset_causes =
@@ -482,12 +488,8 @@ fn main(
     // switches them off: `pads` lives to the end of `main`.
     // The adopted rate's cycles of one microsecond, for the hand-over's
     // answer.
-    let Some(micro) = oer_portable_time_contracts_settle::SettleLimit::new(
-        oer_portable_time_values::Duration::from_micros(1),
-    ) else {
-        fail(name!("settle-limit"; 32));
-    };
-    let cycles_per_micro = runtime_cycles.cycles(micro);
+    let cycles_per_micro =
+        runtime_cycles.cycles(oer_portable_time_contracts_settle::SettleLimit::constant::<1>());
     // The owner's cold snapshot, read before the radio is split between its
     // two tasks.
     let Some(HostPlace { writer, cold }) = HOST_PLACE.try_take() else {
@@ -767,7 +769,7 @@ impl TakeInterrupts for service::Interrupts {
     fn take_record(&mut self) {
         use core::sync::atomic::Ordering::Relaxed;
         self.entries = MAC_ENTRIES.swap(0, Relaxed);
-        self.longest_cycles = MAC_LONGEST.swap(0, Relaxed);
+        self.longest_cycles = MAC_LONGEST.take().count();
         self.with_receive = WITH_RECEIVE.swap(0, Relaxed);
         self.auxiliary_alone = AUXILIARY_ALONE.swap(0, Relaxed);
         self.auxiliary_to_receive = crate::receive::stamps::take_spans();
@@ -1268,8 +1270,7 @@ async fn level_wait(
 ) -> service::LevelWaited {
     use core::sync::atomic::Ordering::Relaxed;
     let cycles_per_micro =
-        oer_portable_time_contracts_settle::SettleLimit::new(Duration::from_micros(1))
-            .map_or(1, |micro| cycles.cycles(micro));
+        cycles.cycles(oer_portable_time_contracts_settle::SettleLimit::constant::<1>());
     let micros = u64::from(request.micros);
     let mut waits = heapless::Vec::new();
     let idle_before = idle_now();
@@ -1325,15 +1326,17 @@ async fn level_wait(
         let _ = waits.push(service::WaitSample {
             systimer_micros: u32::try_from(ended.saturating_duration_since(began).as_micros())
                 .unwrap_or(u32::MAX),
-            cycles: ended_cycles.wrapping_sub(began_cycles),
-            alarm_to_poll_cycles: ended_cycles.wrapping_sub(ALARMED_AT.load(Relaxed)),
+            cycles: ended_cycles.since(began_cycles).count(),
+            alarm_to_poll_cycles: ALARMED_AT
+                .take()
+                .map(|alarmed| ended_cycles.since(alarmed).count()),
             alarms: ALARMS.load(Relaxed).wrapping_sub(alarms),
         });
     }
     let idle_after = idle_now();
     service::LevelWaited::Waited {
         waits,
-        cycles_per_micro,
+        cycles_per_micro: cycles_per_micro.count(),
         idle: idle_before
             .zip(idle_after)
             .map(|(before, after)| service::IdleSpan {
@@ -1577,8 +1580,8 @@ pub(crate) enum Outcome {
 /// The radio level's task's readings of the hart's cycle counter for one
 /// hand-over: when it had taken the command, and when it answered.
 pub(crate) struct Marks {
-    taken: u32,
-    answering: u32,
+    taken: crate::cells::Handed,
+    answering: crate::cells::Handed,
 }
 
 impl oer_hil_agent::serve::Answer for Answer {
@@ -1632,7 +1635,7 @@ pub(crate) struct Owner {
     /// hand-over's two ends are on this hart.
     cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
     /// The adopted rate's cycles of one microsecond, rounded up.
-    cycles_per_micro: u32,
+    cycles_per_micro: Ticks<HartCycles>,
 }
 
 impl oer_hil_agent::serve::Run<Owner> for ReceiverCommand {
@@ -1720,11 +1723,12 @@ impl oer_hil_agent::serve::Run<Owner> for ReceiverCommand {
                 Answer::LevelRestarted(restarted)
             }
             Outcome::Marks(Marks { taken, answering }) => {
+                let (taken, answering) = (taken.reading(), answering.reading());
                 Answer::HandedOver(service::HandedOver::Spans {
-                    down: taken.wrapping_sub(asked),
-                    held: answering.wrapping_sub(taken),
-                    up: answered.wrapping_sub(answering),
-                    cycles_per_micro: owner.cycles_per_micro,
+                    down: taken.since(asked).count(),
+                    held: answering.since(taken).count(),
+                    up: answered.since(answering).count(),
+                    cycles_per_micro: owner.cycles_per_micro.count(),
                 })
             }
         };
@@ -1758,7 +1762,7 @@ impl Owner {
         match self.session.call(Ask::TakeDown(kind)).await {
             Told::TakenDown(taken) => service::TakenDown::Down {
                 record: taken.record,
-                cycles: taken.cycles,
+                cycles: taken.cycles.count(),
                 polls: taken.polls,
                 finished: taken.finished,
                 keeper,
@@ -2413,11 +2417,11 @@ async fn running<'x>(
         }
         let (request, id) = commands.next().await;
         // Taken: the command is this task's.
-        let taken = kept.cycles.sample();
+        let taken = crate::cells::Handed::of(kept.cycles.sample());
         commands = match request {
             ReceiverCommand::HandOver(_) => {
                 // A command that does no work: its answer is the two marks.
-                let answering = kept.cycles.sample();
+                let answering = crate::cells::Handed::of(kept.cycles.sample());
                 id.answer(Outcome::Marks(Marks { taken, answering }))
             }
             ReceiverCommand::Marks(request) => answer(id, || kept.marks.page(request.page)),
@@ -2585,7 +2589,7 @@ async fn moved(up: &mut RingUp<'_>, kept: &mut Kept<'_>) -> Result<service::Move
     let quiet = running
         .quiet_unsent(&kept.cycles)
         .map_err(|busy| (MOVE, 0x10 | u32::from(busy.activity.number())))?;
-    let quiet_cycles = kept.cycles.sample().wrapping_sub(asked);
+    let quiet_cycles = kept.cycles.sample().since(asked).count();
     let began = kept.timer.now();
     for (channel, index) in [(away, 2), (crate::radio::CHANNEL, 3)] {
         kept.questions

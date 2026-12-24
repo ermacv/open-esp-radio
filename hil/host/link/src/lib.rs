@@ -432,6 +432,29 @@ impl Link {
         self.shared.lock().boot_id()
     }
 
+    /// Wait up to `timeout` for the device to leave the boot `boot_id`: its line ends, or a
+    /// frame shows another boot. How long that took; none while it is there still.
+    ///
+    /// # Errors
+    /// The run is cancelled.
+    pub fn left(&self, boot_id: u64, timeout: Duration) -> Result<Option<Duration>, LinkError> {
+        let waiting = self.waiting();
+        let began = waiting.clock.now();
+        let deadline = began.saturating_add(span(timeout));
+        let mut state = self.shared.lock();
+        loop {
+            let now = waiting.clock.now();
+            if state.failure().is_some() || state.boot_id().is_some_and(|seen| seen != boot_id) {
+                let took = now.saturating_duration_since(began);
+                return Ok(Some(Duration::from_micros(took.as_micros())));
+            }
+            if now >= deadline {
+                return Ok(None);
+            }
+            state = self.wait_for(&waiting, state, deadline)?;
+        }
+    }
+
     /// What the link observed of the wire so far.
     pub fn health(&self) -> Health {
         self.shared.lock().health()

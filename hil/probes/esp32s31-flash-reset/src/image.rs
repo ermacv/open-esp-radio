@@ -150,7 +150,10 @@ impl service::Commander for Owner {
             return Pulsed::HeldOut(before.resets);
         }
         let (words, cycles) = crate::words::pulse(flash, &mut self.clocks);
-        Pulsed::Done { words, cycles }
+        Pulsed::Done {
+            words,
+            cycles: cycles.count(),
+        }
     }
 
     async fn take(&mut self, _: service::Take) -> Taken {
@@ -164,7 +167,7 @@ impl service::Commander for Owner {
             Some((first, second, cycles)) => Taken::Done {
                 first,
                 second,
-                cycles,
+                cycles: cycles.count(),
             },
             None => Taken::Failed,
         }

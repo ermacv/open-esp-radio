@@ -24,6 +24,7 @@ test-support = []
 oer-build-registers-shape = { path = "../../../../build/registers/shape" }
 
 [dev-dependencies]
+oer-portable-values-counter = { path = "../../../../portable/values/counter" }
 oer-portable-memory-dma = { path = "../../../../portable/memory/dma", features = ["test-support"] }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }

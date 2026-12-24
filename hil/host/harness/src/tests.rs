@@ -1142,13 +1142,8 @@ impl crate::dut::Device for Counting<'_> {
     fn power_cycle(&mut self) -> Result<oer_hil_host_link::Boot, String> {
         Err("the test cuts no power".to_owned())
     }
-    fn follow_restart(&mut self) -> Result<oer_hil_host_link::Boot, String> {
+    fn follow_restart(&mut self, _: u64) -> Result<oer_hil_host_link::Boot, String> {
         Err("the test restarts nothing".to_owned())
-    }
-    fn reopen_console(
-        &mut self,
-    ) -> Result<(oer_hil_host_link::Boot, usize), crate::dut::Reopening> {
-        Err(crate::dut::Reopening::NoRunningBoot)
     }
 }
 

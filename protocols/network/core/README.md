@@ -50,7 +50,7 @@ A stored datagram's data is then copied from its block into the slot and
 summed with it (`Checksum::copied`): the block's aligned words, all but at
 most three octets at each edge, are read once for their copy and their sum
 together, stored as whole words where block and slot lie at one offset in
-their words, and the edge octets are copied and summed apart; a producer's data is written by the producer into the slot
+their words, as a block's first octet and a frame's text do (`Placed`), and the edge octets are copied and summed apart; a producer's data is written by the producer into the slot
 itself and summed there. The UDP checksum goes into the headers last. No
 owner changes: the block stays the core's until the port's answer, and the
 slot stays the port's.
