@@ -51,14 +51,16 @@ use oer_soc_espressif_family_platform_executor::{Executor, LevelLine, LevelNotif
 /// it; the sender serves no frame of it, and the counters report its state.
 const RING: usize = 8;
 /// The longest unit the sender serves of its ring: none.
-const SERVED: usize = 0;
-const SIZE: usize = 256;
-const BUFFERS: usize = RING;
+const SERVED: usize = 1_600;
+const SIZE: usize = 1_664;
+/// MEASURE (`tasks/754`, H): as many spares.
+const SPARES: usize = 8;
+const BUFFERS: usize = RING + SPARES;
 const BYTES: usize = BUFFERS * SIZE;
 
 oer_portable_memory_dma::arena! {
     /// The sender's receive buffers.
-    pub(crate) SenderRx: window DmaWindow, count 8, size 256, floor 64,
+    pub(crate) SenderRx: window DmaWindow, count 16, size 1664, floor 64,
         placed by oer_soc_espressif_esp32s31_hal::dma_static
         in block "case_c_sender_rx";
 }
@@ -423,6 +425,9 @@ pub(crate) enum Answer {
     Bursted(service::Bursted),
     KeyedSent(service::KeyedSent),
     FrameSent(service::FrameSent),
+    HeIs(service::HeIs),
+    Relayed(service::Relayed),
+    Echoed(service::Echoed),
     Streamed(service::Streamed),
     QueueRan(service::QueueRan),
 }
@@ -505,6 +510,24 @@ impl From<service::FrameSent> for Answer {
     }
 }
 
+impl From<service::HeIs> for Answer {
+    fn from(answer: service::HeIs) -> Self {
+        Self::HeIs(answer)
+    }
+}
+
+impl From<service::Relayed> for Answer {
+    fn from(answer: service::Relayed) -> Self {
+        Self::Relayed(answer)
+    }
+}
+
+impl From<service::Echoed> for Answer {
+    fn from(answer: service::Echoed) -> Self {
+        Self::Echoed(answer)
+    }
+}
+
 impl From<service::KeyedSent> for Answer {
     fn from(answer: service::KeyedSent) -> Self {
         Self::KeyedSent(answer)
@@ -535,6 +558,9 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::SentOne(answer) => frame.write(answer),
             Self::KeyedSent(answer) => frame.write(answer),
             Self::FrameSent(answer) => frame.write(answer),
+            Self::HeIs(answer) => frame.write(answer),
+            Self::Relayed(answer) => frame.write(answer),
+            Self::Echoed(answer) => frame.write(answer),
             Self::Streamed(answer) => frame.write(answer),
             Self::QueueRan(answer) => frame.write(answer),
             Self::Bursted(answer) => frame.write(answer),
@@ -663,6 +689,7 @@ mod ccmp;
 mod installed;
 mod queues;
 mod rates;
+mod relay;
 mod stream;
 mod transmit;
 
@@ -814,6 +841,9 @@ fn refuse<'e>(identity: Reply<'e>, request: SenderCommand, refusal: Refusal) -> 
         SenderCommand::Single(_) => answer(identity, || service::SentOne::Refused(refusal)),
         SenderCommand::Burst(_) => answer(identity, || service::Bursted::Refused(refusal)),
         SenderCommand::SendFrame(_) => answer(identity, || service::FrameSent::Refused(refusal)),
+        SenderCommand::HeAsk(_) => answer(identity, || service::HeIs::Refused(refusal)),
+        SenderCommand::Relay(_) => answer(identity, || service::Relayed::Refused(refusal)),
+        SenderCommand::Echo(_) => answer(identity, || service::Echoed::Refused(refusal)),
         SenderCommand::Keyed(_) => answer(identity, || service::KeyedSent::Refused(refusal)),
         SenderCommand::Stream(_) => answer(identity, || {
             service::Streamed::of(service::StreamEnded::Refused(refusal))
@@ -920,6 +950,7 @@ struct Claims {
     table: RxTable<RING>,
     arena: Arena<SenderRx, BYTES>,
     ring: [Handle<SenderRx>; RING],
+    spares: relay::Spares,
     place: &'static mut MaybeUninit<RxRing<SenderRx, BYTES, RING, WifiRxDmaRegisters>>,
     transmit: transmit::Claimed,
     msdu: &'static mut stream::Msdu,
@@ -932,6 +963,7 @@ impl Claims {
         let table = RxTable::new(table);
         let (arena, mut fresh) = Arena::<SenderRx, BYTES>::claim().ok_or((phase::RING, 2))?;
         let ring: [Handle<SenderRx>; RING] = first_of(&mut fresh).ok_or((phase::RING, 3))?;
+        let spares: [Handle<SenderRx>; SPARES] = first_of(&mut fresh).ok_or((phase::RING, 4))?;
         let place = RING_PLACE
             .try_init(MaybeUninit::uninit())
             .ok_or((phase::RING, 5))?;
@@ -939,6 +971,7 @@ impl Claims {
             table,
             arena,
             ring,
+            spares: heapless::Vec::from_array(spares),
             place,
             transmit: transmit::claim(sources)?,
             msdu: stream::msdu()?,
@@ -984,6 +1017,7 @@ async fn serving<'e, 'id>(
         table,
         arena,
         ring,
+        mut spares,
         place,
         transmit: claimed,
         msdu,
@@ -1226,6 +1260,66 @@ async fn serving<'e, 'id>(
                     Err((phase, index)) => {
                         inbox = answer(id, || {
                             service::FrameSent::Failed(service::Failure { phase, index })
+                        });
+                        steps = Steps::Failed;
+                    }
+                }
+            }
+            SenderCommand::HeAsk(request) => {
+                let words = relay::he(run.open(), request);
+                inbox = answer(id, || service::HeIs::Words(words));
+            }
+            SenderCommand::Relay(request) => {
+                let Some(peer) = receiver else {
+                    inbox = answer(id, || service::Relayed::Refused(Refusal::NoReceiver));
+                    continue;
+                };
+                let mut own = relay::Own {
+                    ring: &mut ring,
+                    arena,
+                    spares: &mut spares,
+                    station,
+                    peer,
+                };
+                match apart!(relay::relay(
+                    &mut sender,
+                    run.open(),
+                    timer,
+                    &mut own,
+                    request
+                )) {
+                    Ok(counts) => inbox = answer(id, || service::Relayed::Done(counts)),
+                    Err((phase, index)) => {
+                        inbox = answer(id, || {
+                            service::Relayed::Failed(service::Failure { phase, index })
+                        });
+                        steps = Steps::Failed;
+                    }
+                }
+            }
+            SenderCommand::Echo(request) => {
+                let Some(peer) = receiver else {
+                    inbox = answer(id, || service::Echoed::Refused(Refusal::NoReceiver));
+                    continue;
+                };
+                let mut own = relay::Own {
+                    ring: &mut ring,
+                    arena,
+                    spares: &mut spares,
+                    station,
+                    peer,
+                };
+                match apart!(relay::echo(
+                    &mut sender,
+                    run.open(),
+                    timer,
+                    &mut own,
+                    request
+                )) {
+                    Ok(counts) => inbox = answer(id, || service::Echoed::Done(counts)),
+                    Err((phase, index)) => {
+                        inbox = answer(id, || {
+                            service::Echoed::Failed(service::Failure { phase, index })
                         });
                         steps = Steps::Failed;
                     }

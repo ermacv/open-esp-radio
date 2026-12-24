@@ -30,6 +30,7 @@ oer-portable-time-contracts-settle = { path = "../../../portable/time/contracts/
 oer-soc-espressif-family-interrupt-table = { path = "../../../soc/espressif/family/interrupt-table" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-portable-memory-dma = { path = "../../../portable/memory/dma" }
+oer-soc-espressif-family-radio-ieee80211-receive-list = { path = "../../../soc/espressif/family/radio/ieee80211/receive-list" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-soc-espressif-esp32s31-drivers-radio-session = { path = "../../../soc/espressif/esp32s31/drivers/radio/session" }
 oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../../../soc/espressif/esp32s31/drivers/watchdog" }

@@ -183,6 +183,35 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
         )
     }
 
+    /// MEASURE (`tasks/754`, H): [`Self::lend`], the address eight octets below the
+    /// floor, where a transmit entry before a frame at the floor begins.
+    pub fn lend_entry(&self, handle: Handle<B>) -> (BufferIndex<B>, DmaWindowAddress<B::Window>) {
+        let offset = buffer_offset::<B>(handle.index).wrapping_add(B::FLOOR as u32 - 8);
+        (
+            BufferIndex {
+                index: handle.index,
+                brand: PhantomData,
+            },
+            self.at.byte_within(offset),
+        )
+    }
+
+    /// MEASURE (`tasks/754`, H): `entry` written into the eight octets below the floor.
+    pub fn write_entry(&self, handle: &mut Handle<B>, entry: &[u8; 8]) {
+        let floor = self.cpu_start(handle.index, Span::FULL);
+        for (octet, back) in entry.iter().zip((1..=8).rev()) {
+            #[expect(
+                unsafe_code,
+                reason = "MEASURE: a held buffer's last octets below its floor"
+            )]
+            // SAFETY: the buffer is held by `handle`; its floor is past its first eight
+            // octets, all inside the place. The receive engine released it whole.
+            unsafe {
+                floor.wrapping_sub(back).write_volatile(*octet);
+            }
+        }
+    }
+
     /// The handle of a released buffer, with the release's span.
     pub fn reclaim(&self, released: Released<B>) -> Handle<B> {
         Handle {

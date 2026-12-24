@@ -577,6 +577,101 @@ impl<'id> Sender<'_, 'id> {
         )
     }
 
+    /// MEASURE (`tasks/754`, H): a sealed frame of `length` octets that lies at the floor of
+    /// `handle`'s buffer goes out of there. The transmit buffer it is laid in holds 0xee alone.
+    /// Answers its end, the buffer and whether the entry there is as it was written.
+    pub(super) async fn from_where_it_lies(
+        &mut self,
+        access: &mut OpenMac,
+        timer: &(impl Timer + SettleCounter),
+        (arena, mut handle): (super::Arena<super::SenderRx, { super::BYTES }>, Received),
+        (length, rate, number): (usize, Rate, u16),
+    ) -> Result<(service::FrameEnd, Received, bool), Failure> {
+        use oer_soc_espressif_esp32s31_hal::layouts::WifiTxDmaDescriptorBuffer;
+        let stage = TxStage {
+            rate: self
+                .radio
+                .rate(PhyRate::Legacy(air(rate)))
+                .ok_or((tx_phase::FRAME, 2))?
+                .in_bss(BssColor::ZERO),
+            protection: Protection::None,
+            response: TxResponse::Ack,
+        };
+        let length = Length::<BYTES>::new(length).map_err(|_| (tx_phase::FRAME, 0))?;
+        let [low, high] = number.to_le_bytes();
+        let mark = [0xee, 0x11, low, high];
+        self.with_port(access.transmit(), timer, |port| {
+            let mut room = port
+                .lend(LIST, Length::ZERO)
+                .map_err(|_| (tx_phase::FRAME, 1))?;
+            for (offset, cell) in room.octets().iter_mut().enumerate() {
+                *cell = mark.get(offset).copied().unwrap_or(0xee);
+            }
+            port.lay::<Station, ()>(room, |_, _| {
+                Ok(Laying {
+                    link: &TxLink::CCMP128,
+                    record: Record::default(),
+                    length,
+                })
+            })
+            .map_err(|_| (tx_phase::FRAME, 1))
+        })?;
+        let laid = Index::<BUFFERS>::every()
+            .into_iter()
+            .find(|at| {
+                self.book
+                    .memory(*at)
+                    .is_some_and(|room| room.bytes().mpdu.starts_with(&mark))
+            })
+            .ok_or((tx_phase::FRAME, 3))?;
+        let entry = *self.installation.entry(laid);
+        arena.write_entry(&mut handle, &entry);
+        let (index, address) = arena.lend_entry(handle);
+        let own = self
+            .installation
+            .aim(laid, WifiTxDmaDescriptorBuffer::ZERO.with_address(address));
+        let ended = self
+            .attempt(access, timer, number, (stage, Keep::Never, Compared::No))
+            .await?;
+        let same = *self.installation.entry(laid) == entry;
+        self.installation.aim(laid, own);
+        #[expect(
+            unsafe_code,
+            reason = "MEASURE: the transmit engine's end of a received buffer"
+        )]
+        // SAFETY: the chain ended and is settled, so the MAC reads the buffer no more, and the
+        // receive ring let it go before the frame was laid; it was lent once, above.
+        let released = unsafe {
+            oer_portable_memory_dma::arena::Released::assume(
+                index,
+                oer_portable_memory_dma::arena::Span::FULL,
+            )
+        };
+        Ok((ended, arena.reclaim(released), same))
+    }
+
+    /// MEASURE (`tasks/754`, H): one sealed QoS Data frame, its end.
+    pub(super) async fn sealed(
+        &mut self,
+        access: &mut OpenMac,
+        timer: &(impl Timer + SettleCounter),
+        (length, rate): (usize, Rate),
+        byte: impl Fn(usize) -> u8,
+    ) -> Result<service::FrameEnd, Failure> {
+        let frame = Frame {
+            number: 0,
+            length,
+            cipher: Cipher::Ccmp128,
+            plan: Plan {
+                rate,
+                response: TxResponse::Ack,
+            },
+            keep: Keep::Never,
+            bytes: Compared::No,
+        };
+        Ok(self.send(access, timer, frame, byte).await?.first)
+    }
+
     /// The anomalies the device raised since its start.
     pub(super) fn raised(&self) -> u32 {
         self.raised.0
@@ -612,6 +707,9 @@ impl<'id> Sender<'_, 'id> {
         TxAir::retire(air, mac);
     }
 }
+
+/// A received buffer, held.
+pub(super) type Received = oer_portable_memory_dma::arena::Handle<super::SenderRx>;
 
 /// The probe's settlement of one frame's chain: a frame to keep once is
 /// kept, marked Retry; every other leaves.

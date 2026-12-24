@@ -98,6 +98,10 @@ oer_protocols_hil_protocol::messages! {
     topic TsfIs = "radio-pair/tsf-is";
     endpoint HeAsk = "radio-pair/he-ask" => HeIs;
     topic HeIs = "radio-pair/he-is";
+    endpoint Relay = "radio-pair/relay" => Relayed;
+    topic Relayed = "radio-pair/relayed";
+    endpoint Echo = "radio-pair/echo" => Echoed;
+    topic Echoed = "radio-pair/echoed";
 }
 
 /// The most waits one [`LevelWait`] answers.
@@ -1449,6 +1453,127 @@ pub enum FrameAwaits {
     Nothing,
 }
 
+/// MEASURE (`tasks/754`, H): each of the peer's frames goes back to it out of the buffer that it
+/// came in, until `frames` came or `millis` are over.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Relay {
+    pub frames: u16,
+    pub millis: u32,
+    pub rate: Rate,
+    pub behind: Behind,
+    pub body: RelayedBody,
+}
+
+/// The twelve octets behind the frame, where the MIC and the FCS have their room.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Behind {
+    Zeroed,
+    Garbage,
+}
+
+/// Whether one octet of the body changes on its way: the control.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum RelayedBody {
+    AsItCame,
+    OneOctetChanged,
+}
+
+/// The answer to [`Relay`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Relayed {
+    Done(RelayCounts),
+    Failed(Failure),
+    Refused(Refusal),
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct RelayCounts {
+    /// The peer's frames of the asked length.
+    pub came: u16,
+    /// Of them, those whose `RX_STATE` was not zero: not sent back.
+    pub refused: u16,
+    /// The ends of those sent back.
+    pub acknowledged: u16,
+    pub otherwise: u16,
+    /// The transmit entry in the received buffer differed from the lent one after the end.
+    pub entries_other: u16,
+    /// What the ring held besides.
+    pub ring: RingCounts,
+}
+
+/// What a probe's own service of its ring saw besides the peer's frames.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct RingCounts {
+    pub foreign: u32,
+    pub chains: u32,
+    pub blocked: u32,
+    pub anomalies: u32,
+}
+
+/// MEASURE (`tasks/754`, H): `frames` sealed frames to the peer, one at a time, and what comes back
+/// of each within 40 ms.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Echo {
+    pub frames: u16,
+    pub rate: Rate,
+}
+
+/// The answer to [`Echo`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Echoed {
+    Done(EchoCounts),
+    Failed(Failure),
+    Refused(Refusal),
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct EchoCounts {
+    pub acknowledged: u16,
+    /// The frames that came back, by their number.
+    pub back: u16,
+    /// Of them, those whose `RX_STATE` was not zero, and the last such.
+    pub states_other: u16,
+    pub last_state: u32,
+    /// Those with an octet of the body other than sent, and how many octets in all.
+    pub bodies_other: u16,
+    pub octets_other: u32,
+    pub first_other: Option<OtherOctet>,
+    /// The octets the engine wrote of the last one.
+    pub written: u16,
+    /// The peer's frames with another number.
+    pub stale: u16,
+    pub ring: RingCounts,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct OtherOctet {
+    pub frame: u16,
+    pub offset: u16,
+    pub sent: u8,
+    pub found: u8,
+}
+
+/// The octets of a frame of [`Echo`] before its MIC: 26 of header, 8 of CCMP, 8 of LLC and SNAP
+/// and 1 500.
+pub const ECHO_OCTETS: usize = 26 + 8 + 8 + 1_500;
+/// Where its body begins: the frame's number, low octet first.
+pub const ECHO_BODY: usize = 26 + 8;
+
+/// The octet of frame `frame` at `offset`, past its header.
+pub const fn echo_octet(frame: u16, offset: usize) -> u8 {
+    let [low, high] = frame.to_le_bytes();
+    match offset {
+        ECHO_BODY => low,
+        35 => high,
+        _ => {
+            let mixed = (offset as u32)
+                .wrapping_mul(0x9e37_79b1)
+                .wrapping_add((frame as u32).wrapping_mul(0x85eb_ca6b));
+            (mixed >> 24) as u8
+        }
+    }
+}
+
 /// The receiver's HE state (`tasks/750`): asked for, then its words are read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum HeAsk {
@@ -2560,6 +2685,9 @@ oer_protocols_hil_agent::service! {
         QueueRun(QueueRun) => command queue_run,
         LevelRestart(LevelRestart) => command level_restart,
         SendFrame(SendFrame) => command send_frame,
+        HeAsk(HeAsk) => command he_ask,
+        Relay(Relay) => command relay,
+        Echo(Echo) => command echo,
     }
 }
 

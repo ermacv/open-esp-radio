@@ -2032,6 +2032,7 @@ dependencies = [
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
+ "oer-soc-espressif-family-radio-ieee80211-receive-list",
  "oer-soc-espressif-family-radio-ieee80211-transmit-book",
  "static_cell",
 ]

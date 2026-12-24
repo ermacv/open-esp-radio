@@ -272,6 +272,19 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
         TxPsdu::of(length, mic)
     }
 
+    /// MEASURE (`tasks/754`, H): the buffer word of `buffer`'s descriptor becomes `at`; answers the
+    /// word it had.
+    pub fn aim(
+        &mut self,
+        buffer: Index<N>,
+        at: WifiTxDmaDescriptorBuffer,
+    ) -> WifiTxDmaDescriptorBuffer {
+        let word = buffer.entry(self.descriptors).buffer();
+        let before = word.read();
+        word.write(at);
+        before
+    }
+
     /// Write `publication`'s fields into the entry of the frame in
     /// `buffer`, which no chain holds.
     pub fn publish(&mut self, buffer: Index<N>, publication: TxPublication) {

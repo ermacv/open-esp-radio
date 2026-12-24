@@ -10,14 +10,14 @@ use crate::first_frame::{fresh_receiver, fresh_sender, stop_receiver, target};
 use crate::{RECEIVER, SENDER, STEP, keep};
 
 /// The association identifier of the receiver.
-const AID: u16 = 0x123;
+pub(crate) const AID: u16 = 0x123;
 const TIMES: u16 = 200;
 /// Longer than the answer and its own.
 const GAP_MICROS: u32 = 2_000;
 
 /// A Trigger's kind (IEEE Std 802.11ax-2021, Table 9-29c).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Kind {
+pub(crate) enum Kind {
     Basic = 0,
     MuBar = 2,
     MuRts = 3,
@@ -26,7 +26,7 @@ enum Kind {
 
 /// Whether the answer minds the channel and the NAV (the CS Required subfield).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Sense {
+pub(crate) enum Sense {
     No,
     Required,
 }
@@ -37,7 +37,13 @@ enum Sense {
 const UL_LENGTH: u64 = 244;
 
 /// One Trigger for one user, without its FCS (IEEE Std 802.11ax-2021, 9.3.1.22).
-fn trigger(kind: Kind, aid: u16, sense: Sense, receiver: [u8; 6], sender: [u8; 6]) -> Vec<u8> {
+pub(crate) fn trigger(
+    kind: Kind,
+    aid: u16,
+    sense: Sense,
+    receiver: [u8; 6],
+    sender: [u8; 6],
+) -> Vec<u8> {
     let mut common = kind as u64;
     // RU 61 is the 242 tones of 20 MHz, bit 0 of the subfield zero (Table 9-29i); for an MU-RTS it
     // is the primary 20 MHz channel (9.3.1.22.5).
@@ -72,7 +78,7 @@ fn trigger(kind: Kind, aid: u16, sense: Sense, receiver: [u8; 6], sender: [u8; 6
     frame
 }
 
-fn he(cx: &mut Cx<'_>, ask: HeAsk) -> Result<HeWords, Failure> {
+pub(crate) fn he(cx: &mut Cx<'_>, ask: HeAsk) -> Result<HeWords, Failure> {
     match cx.device(RECEIVER)?.call(ask, STEP)? {
         HeIs::Words(words) => Ok(words),
         refused => Err(Failure::Fail(format!("{ask:?}: {refused:?}"))),
@@ -80,7 +86,7 @@ fn he(cx: &mut Cx<'_>, ask: HeAsk) -> Result<HeWords, Failure> {
 }
 
 /// What a counter's half gained.
-const fn gained(before: u32, after: u32, shift: u32) -> u16 {
+pub(crate) const fn gained(before: u32, after: u32, shift: u32) -> u16 {
     ((after >> shift) as u16).wrapping_sub((before >> shift) as u16)
 }
 
@@ -222,7 +228,7 @@ fn ends(
     Ok(())
 }
 
-fn state(table: &mut Vec<serde_json::Value>, name: &str, words: HeWords) {
+pub(crate) fn state(table: &mut Vec<serde_json::Value>, name: &str, words: HeWords) {
     let line = serde_json::json!({
         "state": name,
         "words": words.state.map(|word| format!("{word:08x}")),
