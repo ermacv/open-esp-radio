@@ -346,6 +346,9 @@ instance = "BLE"
 output = "EVENT"
 sources = ["SRC_BLOB"]
 
+[analog-i2c]
+read-select-shift = 2
+
 [[analog-i2c.instances]]
 name = "BBPLL"
 type = "BBPLL"
@@ -356,7 +359,7 @@ sources = ["SRC_HEADER"]
 profile = "phy"
 request-code = 0x66
 host = 0
-read-select = 0
+slave-bit = 5
 read-mask-bits = 32
 sources = ["SRC_HEADER"]
 
@@ -1212,7 +1215,21 @@ rejects!(
     ambiguous_route,
     "root.toml",
     "[[ram-regions]]",
-    "[[analog-i2c.instances.routes]]\nprofile = \"phy\"\nrequest-code = 0x66\nhost = 1\nread-select = 0\nread-mask-bits = 32\nsources = [\"SRC_HEADER\"]\n\n[[ram-regions]]",
+    "[[analog-i2c.instances.routes]]\nprofile = \"phy\"\nrequest-code = 0x66\nhost = 1\nslave-bit = 5\nread-mask-bits = 32\nsources = [\"SRC_HEADER\"]\n\n[[ram-regions]]",
+    ErrorKind::Route(_)
+);
+rejects!(
+    a_slave_s_bit_without_its_place_in_the_word,
+    "root.toml",
+    "read-select-shift = 2\n",
+    "",
+    ErrorKind::Route(_)
+);
+rejects!(
+    a_slave_s_bit_past_the_word,
+    "root.toml",
+    "slave-bit = 5",
+    "slave-bit = 14",
     ErrorKind::Route(_)
 );
 rejects!(

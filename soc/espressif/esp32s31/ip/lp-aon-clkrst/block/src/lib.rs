@@ -1,10 +1,12 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! Two devices of `LP_AON_CLKRST`, each over its PAC partition:
+//! Three devices of `LP_AON_CLKRST`, each over its PAC partition:
 //!
 //! - the CPU PLL's divider pair ([`CpllDivider`], `LpAonClkrstCpll`): the
 //!   word is handed over running; its owner compares and writes it;
+//! - the memory PLL's feedback divider ([`MemoryPllDivider`],
+//!   `LpAonClkrstMemoryPll`): the bootstrap writes it as it sets the PLL up;
 //! - LP-fast's source selector ([`LpFastClock`], `LpAonRadioClock`): the
 //!   bootstrap writes it once; the runtime's PHY holds the same partition
 //!   through its own root and reads it alone.
@@ -17,8 +19,11 @@ use oer_portable_values_bounded::bits::U32;
 pub use oer_soc_espressif_esp32s31_pac::lp_aonclkrst::root_clk_conf::FastClkSel as LpFastSource;
 use oer_soc_espressif_esp32s31_pac::{
     instances,
-    lp_aonclkrst::{LpAonClkrstCpll, LpAonRadioClock},
+    lp_aonclkrst::{LpAonClkrstCpll, LpAonClkrstMemoryPll, LpAonRadioClock},
 };
+
+/// The placement of the chip's own block.
+pub type Placed = At<instances::LpAonClkrst>;
 
 /// The CPU PLL's divider pair (`LP_AONCLKRST_CPLL_DIV`): its rate is the
 /// 40 MHz XTAL times the feedback divider over the reference divider.
@@ -59,6 +64,32 @@ impl<P: Placement> CpllDivider<P> {
         self.part.modify_cpll_div(|w| {
             w.set_cpll_fb_div(dividers.feedback)
                 .set_cpll_ref_div(dividers.reference);
+        });
+    }
+}
+
+/// The memory PLL's divider word (`LP_AONCLKRST_MSPI_DIV`): its rate is the 40 MHz
+/// crystal times the feedback code and one over the reference code and one. The
+/// reference keeps its reset, 1.
+///
+/// SOURCE: ESP-IDF b30ad8ba
+/// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:496-501`
+/// (`clk_ll_mpll_get_freq_mhz`); the reset: HW_S31_MPLL_START_20261224.
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct MemoryPllDivider<P: Placement = At<instances::LpAonClkrst>> {
+    part: LpAonClkrstMemoryPll<P>,
+}
+
+impl<P: Placement> MemoryPllDivider<P> {
+    /// The device over its partition.
+    pub const fn new(part: LpAonClkrstMemoryPll<P>) -> Self {
+        Self { part }
+    }
+
+    /// Write the feedback divider's code, every other field of the word kept.
+    pub fn set_feedback(&mut self, code: U32<5>) {
+        self.part.modify_mspi_div(|w| {
+            w.set_mspi_fb_div(code);
         });
     }
 }
@@ -107,6 +138,29 @@ mod tests {
         ] {
             divider.set_dividers(pair);
             assert_eq!(divider.dividers(), pair);
+        }
+    }
+
+    #[test]
+    fn the_memory_pll_s_feedback_is_written_and_every_other_field_kept() {
+        for fill in [0, u32::MAX] {
+            let mut words = vec![fill; instances::lp_aon_clkrst::SIZE / 4];
+            let before = words.clone();
+            MemoryPllDivider::new(
+                LpAonClkrstMemoryPll::host(&mut words).expect("host memory holds it"),
+            )
+            .set_feedback(U32::constant::<9>());
+            let word = LpAonClkrstMemoryPll::host(&mut words)
+                .expect("host memory holds it")
+                .read_mspi_div();
+            assert_eq!(word.mspi_fb_div(), U32::constant::<9>());
+            assert_eq!(
+                word.mspi_ref_div().get() != 0,
+                fill != 0,
+                "a neighbour is kept"
+            );
+            let changed = words.iter().zip(&before).filter(|(now, was)| now != was);
+            assert_eq!(changed.count(), 1, "one word written");
         }
     }
 

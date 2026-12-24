@@ -29,7 +29,9 @@ use oer_portable_memory_placement::{Occupied, Place, Program, Right, Rights};
 use oer_soc_espressif_esp32s31_ip_cache_block::L1Cache;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
-use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, LpFastClock};
+use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{
+    CpllDivider, LpFastClock, MemoryPllDivider,
+};
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, LpCore};
 use oer_soc_espressif_esp32s31_pac::{
     instances,
@@ -184,6 +186,7 @@ impl Root {
         let BootPeripherals {
             hp_sys_clkrst_boot_clock,
             lp_aon_clkrst_cpll,
+            lp_aon_clkrst_memory_pll,
             pmu_boot_clock,
             pmu_lp_core,
             hp_alive_sys_pll_clock,
@@ -240,6 +243,7 @@ impl Root {
             clock: crate::system::boot::BootClockTree {
                 clocks: BootClocks::new(hp_sys_clkrst_boot_clock),
                 divider: CpllDivider::new(lp_aon_clkrst_cpll),
+                memory_divider: MemoryPllDivider::new(lp_aon_clkrst_memory_pll),
                 gates: PllGates::new(hp_alive_sys_pll_clock),
                 power: BootPower::new(pmu_boot_clock),
             },
@@ -335,6 +339,9 @@ impl Root {
         let BootPeripherals {
             hp_sys_clkrst_boot_clock,
             lp_aon_clkrst_cpll,
+            // The memory PLL's divider: the bootstrap set it up for the memory this program
+            // runs from.
+            lp_aon_clkrst_memory_pll: _,
             // The PLLs' ties to the active state and the PSRAM's supply: the bootstrap
             // set them for the CPU's clock and the memory this program runs from.
             pmu_boot_clock: _,
