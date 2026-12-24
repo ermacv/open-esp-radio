@@ -295,26 +295,21 @@ impl Stretch {
     /// Past `instruction` at `pc`.
     fn step(&mut self, instruction: &Instruction, pc: Address<Image>) {
         let made = instruction.value().single().and_then(|computation| {
-            let whole = computation.constant(pc).or_else(|| {
-                match (computation.op, computation.left, computation.right) {
-                    // `li` adds to the register that is always zero.
-                    (IntegerOp::Add, Input::Register(Reg::ZERO), Input::Immediate(value)) => {
-                        Some(value)
-                    }
-                    _ => None,
+            let whole = computation.constant(pc);
+            match (whole, computation.op, computation.left, computation.right) {
+                // `li` adds to the register that is always zero.
+                (Some(value), ..)
+                | (None, IntegerOp::Add, Input::Register(Reg::ZERO), Input::Immediate(value)) => {
+                    Some((pc, value))
                 }
-            });
-            whole.map(|value| (pc, value)).or_else(|| {
-                match (computation.op, computation.left, computation.right) {
-                    (IntegerOp::Add, Input::Register(from), Input::Immediate(more)) => self
-                        .0
-                        .get(from.get())
-                        .copied()
-                        .flatten()
-                        .map(|(first, value)| (first, value.wrapping_add(more))),
-                    _ => None,
-                }
-            })
+                (None, IntegerOp::Add, Input::Register(from), Input::Immediate(more)) => self
+                    .0
+                    .get(from.get())
+                    .copied()
+                    .flatten()
+                    .map(|(first, value)| (first, value.wrapping_add(more))),
+                _ => None,
+            }
         });
         for register in instruction.writes().integers() {
             if let Some(slot) = self.0.get_mut(register.get()) {
