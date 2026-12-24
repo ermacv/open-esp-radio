@@ -1458,6 +1458,9 @@ pub enum HeAsk {
     Install { aid: u16, bssid: [u8; 6] },
     /// The association's removal, as the vendor's.
     Remove,
+    /// The identifier's two words cleared: what a leave would write beyond the
+    /// vendor's.
+    Forget,
     /// The buffer status and the answer count this identifier's frames.
     Tid(u8),
 }

@@ -1045,6 +1045,21 @@ fn he(
             }
         }
         service::HeAsk::Remove => hal.clear_he_association(),
+        service::HeAsk::Forget => {
+            #[expect(
+                unsafe_code,
+                reason = "MEASURE: no operation of the MAC's clears the identifier"
+            )]
+            // SAFETY: two plain words of `WIFI_MAC`, whose clock is on while the run
+            // is up; the radio level's one task alone changes them, and the bits
+            // beside the identifier keep what they held.
+            unsafe {
+                let high = core::ptr::with_exposed_provenance_mut::<u32>(0x2010_4004);
+                high.write_volatile(high.read_volatile() & !0x07ff_0000);
+                let own = core::ptr::with_exposed_provenance_mut::<u32>(0x2010_4038);
+                own.write_volatile(own.read_volatile() & !0x0000_07ff);
+            }
+        }
         service::HeAsk::Tid(tid) => {
             if let Ok(tid) = Index::new(usize::from(tid)) {
                 hal.set_he_trigger_based_tid(tid, TriggerBasedTid::Enabled);

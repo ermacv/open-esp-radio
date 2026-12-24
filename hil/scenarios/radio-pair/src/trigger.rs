@@ -336,6 +336,26 @@ pub(crate) fn trigger_case(
         }
     }
 
+    let opened = cx.device(RECEIVER)?.call(
+        service::Agreement::Open {
+            tid: 0,
+            start: 0,
+            window: 32,
+        },
+        STEP,
+    )?;
+    println!("an agreement: {opened:?}");
+    for sense in [Sense::No, Sense::Required] {
+        row(
+            cx,
+            table,
+            &format!("agreed MuBar, {sense:?}"),
+            &of(Kind::MuBar, AID, sense),
+            &[],
+        )?;
+    }
+    let _closed = cx.device(RECEIVER)?.call(service::Agreement::Close, STEP)?;
+
     let words = he(cx, HeAsk::Remove)?;
     state(table, "removed", words);
     for aid in [AID, 0, 2045] {
@@ -348,6 +368,17 @@ pub(crate) fn trigger_case(
                 &[],
             )?;
         }
+    }
+    let words = he(cx, HeAsk::Forget)?;
+    state(table, "forgotten", words);
+    for kind in every {
+        row(
+            cx,
+            table,
+            &format!("forgotten {kind:?}"),
+            &of(kind, AID, Sense::No),
+            &[],
+        )?;
     }
     stop_receiver(cx)
 }
