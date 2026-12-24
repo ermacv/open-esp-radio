@@ -438,16 +438,13 @@ fn the_transmit_capacitor_is_command_slot_one_to_txrf_register_2() {
 }
 
 #[test]
-fn the_software_boundary_reads_the_counter_then_the_number_control() {
-    // SOURCE: ROM_REV0_PHY_WAIT_I2C_SDM_STABLE: the counter's read is the
-    // MAC local time's one accessor.
+fn the_software_boundary_reads_the_number_control() {
     same_over_fills(
         |hardware| {
             super::observe_software_frequency_boundary(hardware);
         },
         |hardware| {
             let phy = crate::phy_pac_mut(hardware);
-            let _counter = phy.sample_sdm_deadline_counter();
             let _control = phy
                 .peripherals
                 .phy_frequency_channel_oracle

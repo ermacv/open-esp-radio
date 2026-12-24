@@ -35,7 +35,8 @@ use crate::{
 ///
 /// SOURCE: pinned libphy `phy_rf_init`: `ets_delay_us(10)` after
 /// `phy_open_i2c_xpd_new`.
-const POST_I2C_MICROS: u64 = 10;
+const POST_I2C: oer_portable_time_values::Duration =
+    oer_portable_time_values::Duration::from_micros(10);
 
 /// `phy_rf_init`, whole, over `state`'s record and its cold results' place.
 /// The place is written once, at the end, with the parameters and the
@@ -60,14 +61,7 @@ where
     // Both ends of the SDM's poll go on, as the vendor's does; the record
     // keeps a poll that did not see the value.
     open_i2c_xpd::<_>(timer, registers, record, WaitSite::ColdOpenI2c).await?;
-    delay::<_>(
-        timer,
-        Kind::Settle,
-        POST_I2C_MICROS,
-        record,
-        WaitSite::ColdOpenI2c,
-    )
-    .await?;
+    delay::<_>(timer, Kind::Settle, POST_I2C, record, WaitSite::ColdOpenI2c).await?;
     pbus_clear::<_>(timer, registers, record, WaitSite::ColdPbusClear)?;
     hal_i2c::configure_clock_selection(registers);
     i2c_configuration(

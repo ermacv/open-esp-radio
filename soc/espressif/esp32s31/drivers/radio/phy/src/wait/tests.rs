@@ -1,6 +1,5 @@
 mod delays {
     use core::{
-        cell::Cell,
         pin::pin,
         task::{Context, Poll, Waker},
     };
@@ -10,7 +9,10 @@ mod delays {
     use oer_portable_time_contracts_clock::Clock;
     use oer_portable_time_values::{Duration, Instant};
 
-    use super::super::{Kind, delay};
+    use super::super::{
+        Kind, PollSpan, Polled, Seen, delay,
+        poll::{BoundedPoll, Holds, Sampled},
+    };
     use crate::record::{ExhaustedWait, PhyRecord, Transaction, WaitSite};
 
     /// The site the cases' waits name.
@@ -25,7 +27,13 @@ mod delays {
         let mut record = PhyRecord::CLEAN;
         let clock: VirtualClock = VirtualClock::new();
         assert_eq!(
-            poll(pin!(delay(&clock, Kind::Settle, 20, &mut record, SITE))),
+            poll(pin!(delay(
+                &clock,
+                Kind::Settle,
+                Duration::from_micros(20),
+                &mut record,
+                SITE
+            ))),
             Poll::Ready(Ok(()))
         );
         // Spun at the first poll: its twenty microseconds passed on the
@@ -39,7 +47,13 @@ mod delays {
         let mut record = PhyRecord::CLEAN;
         for (kind, micros) in [(Kind::Settle, 21), (Kind::Completion, 1)] {
             let clock: VirtualClock = VirtualClock::starting_at(Instant::from_micros(100));
-            let mut wait = pin!(delay(&clock, kind, micros, &mut record, SITE));
+            let mut wait = pin!(delay(
+                &clock,
+                kind,
+                Duration::from_micros(micros),
+                &mut record,
+                SITE
+            ));
             clock.advance(Duration::from_micros(micros - 1)).unwrap();
             assert_eq!(poll(wait.as_mut()), Poll::Pending);
             assert_eq!(
@@ -58,7 +72,13 @@ mod delays {
         let mut record = PhyRecord::CLEAN;
         let clock: VirtualClock = VirtualClock::starting_at(Instant::from_micros(u64::MAX - 1));
         {
-            let mut wait = pin!(delay(&clock, Kind::Completion, 2, &mut record, SITE));
+            let mut wait = pin!(delay(
+                &clock,
+                Kind::Completion,
+                Duration::from_micros(2),
+                &mut record,
+                SITE
+            ));
             assert_eq!(
                 poll(wait.as_mut()),
                 Poll::Ready(Err(crate::fault::PhyFault))
@@ -75,25 +95,19 @@ mod delays {
         assert_eq!(record.count(), 1);
     }
 
-    /// A tally that keeps every wait it is told of.
+    /// A tally that keeps every wait and every poll it is told of.
     #[derive(Default)]
     struct Kept(
-        core::cell::RefCell<Vec<(super::super::Waited, u64, u64)>>,
-        core::cell::RefCell<Vec<(super::super::Polled, u32, super::super::Seen, u64)>>,
+        core::cell::RefCell<Vec<(super::super::Waited, Duration, Duration)>>,
+        core::cell::RefCell<Vec<(Polled, u32, Seen, PollSpan)>>,
     );
 
     impl super::super::WaitTally for Kept {
         const COUNTS: bool = true;
-        fn waited(&self, kind: super::super::Waited, asked: u64, taken: u64) {
+        fn waited(&self, kind: super::super::Waited, asked: Duration, taken: Duration) {
             self.0.borrow_mut().push((kind, asked, taken));
         }
-        fn polled(
-            &self,
-            kind: super::super::Polled,
-            reads: u32,
-            ready: super::super::Seen,
-            taken: u64,
-        ) {
+        fn polled(&self, kind: Polled, reads: u32, ready: Seen, taken: PollSpan) {
             self.1.borrow_mut().push((kind, reads, ready, taken));
         }
     }
@@ -106,11 +120,23 @@ mod delays {
         let kept = Kept::default();
         let timer = PhyTimer::counted(&clock, &clock, &kept);
         assert_eq!(
-            poll(pin!(delay(&timer, Kind::Settle, 20, &mut record, SITE))),
+            poll(pin!(delay(
+                &timer,
+                Kind::Settle,
+                Duration::from_micros(20),
+                &mut record,
+                SITE
+            ))),
             Poll::Ready(Ok(()))
         );
         for (kind, micros, late) in [(Kind::Settle, 21, 4), (Kind::Completion, 1, 2)] {
-            let mut wait = pin!(delay(&timer, kind, micros, &mut record, SITE));
+            let mut wait = pin!(delay(
+                &timer,
+                kind,
+                Duration::from_micros(micros),
+                &mut record,
+                SITE
+            ));
             assert_eq!(poll(wait.as_mut()), Poll::Pending);
             clock.advance(Duration::from_micros(micros + late)).unwrap();
             assert_eq!(poll(wait.as_mut()), Poll::Ready(Ok(())));
@@ -124,6 +150,11 @@ mod delays {
                 (Waited::SettleTimed, 21, 25),
                 (Waited::Completion, 1, 3),
             ]
+            .map(|(kind, asked, taken)| (
+                kind,
+                Duration::from_micros(asked),
+                Duration::from_micros(taken)
+            ))
         );
     }
 
@@ -134,79 +165,123 @@ mod delays {
         let kept = Kept::default();
         let timer = super::super::PhyTimer::counted(&clock, &clock, &kept);
         assert_eq!(
-            poll(pin!(delay(&timer, Kind::Completion, 2, &mut record, SITE))),
+            poll(pin!(delay(
+                &timer,
+                Kind::Completion,
+                Duration::from_micros(2),
+                &mut record,
+                SITE
+            ))),
             Poll::Ready(Err(crate::fault::PhyFault))
         );
         assert!(kept.0.borrow().is_empty());
     }
 
-    #[test]
-    fn a_counted_poll_names_its_kind_reads_readiness_and_time() {
-        use super::super::{PhyTimer, Polled, polled};
-        let clock: VirtualClock = VirtualClock::starting_at(Instant::from_micros(100));
-        let kept = Kept::default();
-        let timer = PhyTimer::counted(&clock, &clock, &kept);
-        let result = polled(
-            &timer,
-            Polled::PwdetReady,
-            || {
-                clock.advance(Duration::from_micros(7)).unwrap();
-                5_u32
-            },
-            |reads| Some((*reads, super::super::Seen::Ready)),
-        );
-        assert_eq!(result, 5, "the poll's own result comes back unchanged");
-        let unnamed = polled(&timer, Polled::DcIqReadiness, || 9_u32, |_| None);
-        assert_eq!(unnamed, 9);
-        polled(
-            &timer,
-            Polled::ToneSarReady,
-            || (),
-            |()| Some((1, super::super::Seen::NotReady)),
-        );
-        assert_eq!(
-            *kept.1.borrow(),
-            [
-                (Polled::PwdetReady, 5, super::super::Seen::Ready, 7),
-                (Polled::ToneSarReady, 1, super::super::Seen::NotReady, 0),
-            ],
-            "a poll whose result names no reads is not counted"
-        );
-        assert!(kept.0.borrow().is_empty(), "a poll is not a wait");
+    /// What a bounded poll does, in its order.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum Did {
+        Held,
+        Sampled,
     }
 
-    /// A clock whose every read is counted, under a tally that does not count.
-    struct Watched(Cell<u32>);
+    /// A poll of three samples with the hold at `holds`, its sample `answering` the
+    /// first to answer, if any: what it did and how it ended.
+    fn bounded(holds: Holds, answering: Option<u32>) -> (Vec<Did>, Sampled<u32>) {
+        let did = core::cell::RefCell::new(Vec::new());
+        let mut taken = 0;
+        let poll = BoundedPoll::constant::<3>(super::super::SETTLE_TWO_MICROS, holds);
+        let Ok(sampled) = poll.run_held(
+            |hold| {
+                assert_eq!(hold, super::super::SETTLE_TWO_MICROS);
+                did.borrow_mut().push(Did::Held);
+            },
+            || {
+                did.borrow_mut().push(Did::Sampled);
+                taken += 1;
+                Ok::<_, core::convert::Infallible>((Some(taken) == answering).then_some(taken))
+            },
+        );
+        // Whether a sample answers or not, the loop holds as long as the poll says
+        // where none does, and never longer.
+        let held = did.borrow().iter().filter(|did| **did == Did::Held).count();
+        let held = Duration::from_micros(2 * held as u64);
+        if sampled.answer.is_none() {
+            assert_eq!(held, poll.longest(), "{holds:?}");
+        } else {
+            assert!(held <= poll.longest(), "{holds:?}");
+        }
+        (did.into_inner(), sampled)
+    }
 
-    impl Clock for Watched {
-        fn now(&self) -> Instant {
-            self.0.set(self.0.get() + 1);
-            Instant::EPOCH
+    #[test]
+    fn a_bounded_poll_holds_where_it_says_and_as_long_as_it_says() {
+        use Did::{Held as H, Sampled as S};
+        let none = Sampled {
+            answer: None,
+            reads: 3,
+        };
+        let at = |sample| Sampled {
+            answer: Some(sample),
+            reads: sample,
+        };
+        for (holds, answering, did, ended) in [
+            (Holds::Before, None, std::vec![H, S, H, S, H, S], none),
+            (Holds::Before, Some(1), std::vec![H, S], at(1)),
+            (Holds::Before, Some(3), std::vec![H, S, H, S, H, S], at(3)),
+            (Holds::After, None, std::vec![S, H, S, H, S, H], none),
+            (Holds::After, Some(1), std::vec![S], at(1)),
+            (Holds::After, Some(3), std::vec![S, H, S, H, S], at(3)),
+            (Holds::Between, None, std::vec![S, H, S, H, S], none),
+            (Holds::Between, Some(1), std::vec![S], at(1)),
+            (Holds::Between, Some(3), std::vec![S, H, S, H, S], at(3)),
+        ] {
+            assert_eq!(
+                bounded(holds, answering),
+                (did, ended),
+                "{holds:?} {answering:?}"
+            );
         }
     }
 
-    impl super::super::WaitTally for Watched {
-        const COUNTS: bool = false;
-        fn waited(&self, _: super::super::Waited, _: u64, _: u64) {}
-        fn polled(&self, _: super::super::Polled, _: u32, _: super::super::Seen, _: u64) {}
+    #[test]
+    fn a_sample_s_failure_ends_a_bounded_poll_at_once_and_is_not_told() {
+        let clock: VirtualClock = VirtualClock::new();
+        let kept = Kept::default();
+        let timer = super::super::PhyTimer::counted(&clock, &clock, &kept);
+        let poll = BoundedPoll::constant::<3>(super::super::SETTLE_TWO_MICROS, Holds::After);
+        let mut samples = 0;
+        let ended = poll.tallied(&timer, Polled::RfpllLock, || {
+            samples += 1;
+            if samples == 2 {
+                Err("the bus")
+            } else {
+                Ok(None::<()>)
+            }
+        });
+        assert_eq!((ended, samples), (Err("the bus"), 2));
+        assert!(kept.1.borrow().is_empty());
     }
 
     #[test]
-    fn an_uncounted_poll_reads_no_clock() {
-        use super::super::{Polled, polled};
-        let clock = Watched(Cell::new(0));
-        let mut seen = false;
-        let result = polled(
-            &clock,
-            Polled::DcIqReadiness,
-            || 3_u8,
-            |_| {
-                seen = true;
-                Some((1, super::super::Seen::Ready))
-            },
+    fn a_bounded_poll_is_told_once_with_its_reads_and_its_time() {
+        let clock: VirtualClock = VirtualClock::new();
+        let kept = Kept::default();
+        let timer = super::super::PhyTimer::counted(&clock, &clock, &kept);
+        let poll = BoundedPoll::constant::<3>(super::super::SETTLE_TWO_MICROS, Holds::Between);
+        let Ok(sampled) = poll.tallied(&timer, Polled::FrequencyReady, || {
+            Ok::<_, core::convert::Infallible>(None::<()>)
+        });
+        assert_eq!(sampled.seen(), Seen::NotReady);
+        // Each sample of the counter is a microsecond: the poll's start, then three for each
+        // of the two holds (its start, one short of its limit, the one at it).
+        assert_eq!(
+            *kept.1.borrow(),
+            [(
+                Polled::FrequencyReady,
+                3,
+                Seen::NotReady,
+                PollSpan::from_micros(7)
+            )]
         );
-        assert_eq!(result, 3);
-        assert_eq!(clock.0.get(), 0);
-        assert!(!seen, "an uncounted poll does not ask what it read");
     }
 }

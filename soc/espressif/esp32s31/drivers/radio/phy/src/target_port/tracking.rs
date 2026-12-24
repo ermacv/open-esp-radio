@@ -35,7 +35,7 @@
 use core::convert::Infallible;
 
 use oer_soc_espressif_esp32s31_hal::{
-    system::owner::{PhyInitializationAccess, SharedPhyContext},
+    system::owner::{PhyInitializationAccess, SharedPhyAccess, SharedPhyContext},
     types::{BasebandMode, PhyBbpllCalibration, PhyForcedDigitalGain, PhyGainMemoryEntry},
 };
 
@@ -143,21 +143,38 @@ impl<R: PhyInitializationAccess> Level for BasebandOff<'_, R> {
     }
 }
 
-/// The hardware frequency control off: the baseband in its calibration
-/// mode, idle again at its take-down.
-struct HardwareFrequencyOff<'r, R> {
+/// `phy_dis_hw_set_freq_new`, whole but for its read of the MAC's microsecond
+/// counter: the baseband in its calibration mode, 2 µs, then the read of the frequency
+/// memory's number word. The vendor reads the counter before that word and drops the
+/// value: a stated difference of the pair `cargo vendor-run pair dis-hw-set-freq`.
+pub fn disable_hardware_frequency<K, R>(counter: &K, registers: &mut R)
+where
+    K: oer_portable_time_contracts_settle::SettleCounter + ?Sized,
+    R: SharedPhyAccess,
+{
+    use oer_soc_espressif_esp32s31_hal::radio::phy::frequency;
+    frequency::set_baseband_mode(registers, BasebandMode::Calibration);
+    crate::wait::short_settle(counter, crate::wait::SETTLE_TWO_MICROS);
+    frequency::observe_software_frequency_boundary(registers);
+}
+
+/// The hardware frequency control off ([`disable_hardware_frequency`]), idle again at its
+/// take-down.
+struct HardwareFrequencyOff<'k, 'r, K: ?Sized, R> {
+    counter: &'k K,
     registers: &'r mut R,
 }
 
-impl<R: SharedPhyContext> Level for HardwareFrequencyOff<'_, R> {
+impl<K, R> Level for HardwareFrequencyOff<'_, '_, K, R>
+where
+    K: oer_portable_time_contracts_settle::SettleCounter + ?Sized,
+    R: SharedPhyContext,
+{
     type SetUpFault = Infallible;
     type TakeDownFault = Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::frequency::set_baseband_mode(
-            self.registers,
-            BasebandMode::Calibration,
-        );
+        disable_hardware_frequency(self.counter, self.registers);
         Ok(())
     }
 
@@ -232,42 +249,41 @@ impl<R: SharedPhyContext> Level for BandwidthZero<'_, R> {
 /// control's 2 µs and the tracking's search; the grant, the memory's
 /// correction and the take-downs wait on nothing.
 #[cfg(test)]
-pub(crate) const RFPLL_BOUND: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        2 + crate::analog::rfpll::TRACK_CAP_BOUND.as_micros(),
-    );
+pub(crate) const RFPLL_BOUND: oer_portable_time_values::Duration = crate::wait::bound::total([
+    (1, crate::wait::SETTLE_TWO_MICROS.limit()),
+    (1, crate::analog::rfpll::TRACK_CAP_BOUND),
+]);
 
 /// The longest the TX power waits: its force and its release; the BBPLL
 /// calibration, the grant and the 32 records wait on nothing.
 #[cfg(test)]
 pub(crate) const TX_POWER_TRACKING_BOUND: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        2 * crate::analog::pbus::FORCE_TXRX_BOUND.as_micros(),
-    );
+    crate::wait::bound::total([(2, crate::analog::pbus::FORCE_TXRX_BOUND)]);
 
 /// The longest the common branch waits: its force and its release, the
 /// PBUS clear, the D-code, the RX gain and the channel's restore nested in
 /// its pair.
 #[cfg(test)]
 pub(crate) const COMMON_BRANCH_BOUND: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        2 * crate::analog::pbus::FORCE_TXRX_BOUND.as_micros()
-            + crate::analog::pbus::PBUS_CLEAR_BOUND.as_micros()
-            + crate::analog::dcode::DCODE_BOUND.as_micros()
-            + crate::rx::gain::RX_GAIN_BOUND.as_micros()
-            + super::channel::NESTED_STRETCH.as_micros(),
-    );
+    crate::wait::bound::total([
+        (2, crate::analog::pbus::FORCE_TXRX_BOUND),
+        (1, crate::analog::pbus::PBUS_CLEAR_BOUND),
+        (1, crate::analog::dcode::DCODE_BOUND),
+        (1, crate::rx::gain::RX_GAIN_BOUND),
+        (1, super::channel::NESTED_STRETCH),
+    ]);
 
 /// The longest the transmit branch waits: the hardware frequency control's
 /// 2 µs, its force and its release, the PBUS clear, the TX DC through the
 /// power detector and the gain pair's force again.
 #[cfg(test)]
 pub(crate) const TRANSMIT_BRANCH_BOUND: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        2 + 3 * crate::analog::pbus::FORCE_TXRX_BOUND.as_micros()
-            + crate::analog::pbus::PBUS_CLEAR_BOUND.as_micros()
-            + crate::tx::dc_power_detector::TX_DC_PWDET_BOUND.as_micros(),
-    );
+    crate::wait::bound::total([
+        (1, crate::wait::SETTLE_TWO_MICROS.limit()),
+        (3, crate::analog::pbus::FORCE_TXRX_BOUND),
+        (1, crate::analog::pbus::PBUS_CLEAR_BOUND),
+        (1, crate::tx::dc_power_detector::TX_DC_PWDET_BOUND),
+    ]);
 
 /// `phy_rfpll_cap_track_new` as one plain function: whether the capacitor's
 /// correction ran.
@@ -309,12 +325,8 @@ where
     let request = state.rfpll_tracking_request(channel);
     let protected = grant.protect();
     let corrected = within(
-        HardwareFrequencyOff { registers },
-        |frequency: &mut HardwareFrequencyOff<'_, R>| {
-            crate::wait::short_settle(counter, crate::wait::SETTLE_TWO_MICROS);
-            oer_soc_espressif_esp32s31_hal::radio::phy::frequency::observe_software_frequency_boundary(
-                frequency.registers,
-            );
+        HardwareFrequencyOff { counter, registers },
+        |frequency: &mut HardwareFrequencyOff<'_, '_, K, R>| {
             let search = crate::analog::rfpll::track_cap::<_>(
                 counter,
                 frequency.registers,
@@ -579,13 +591,10 @@ where
         |granted: &mut Compensated<'_, R>| {
             within(
                 HardwareFrequencyOff {
+                    counter,
                     registers: &mut *granted.registers,
                 },
-                |frequency: &mut HardwareFrequencyOff<'_, R>| {
-                    crate::wait::short_settle(counter, crate::wait::SETTLE_TWO_MICROS);
-                    oer_soc_espressif_esp32s31_hal::radio::phy::frequency::observe_software_frequency_boundary(
-                        frequency.registers,
-                    );
+                |frequency: &mut HardwareFrequencyOff<'_, '_, K, R>| {
                     within(
                         Forced::<_, _> {
                             counter,

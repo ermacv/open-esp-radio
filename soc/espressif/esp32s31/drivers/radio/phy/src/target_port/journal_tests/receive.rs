@@ -126,7 +126,7 @@ pub(super) fn vendor_enable<A: Answers>(
 
 /// The vendor's wait for the estimator: here `not_ready` samples not
 /// ready, each with the poll's hold of 1 µs, then the ready one when
-/// `ready`. The hold and the count are ours (`READINESS_SAMPLES`).
+/// `ready`. The hold and the count are ours (`READINESS_POLL`).
 ///
 /// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_iq_est_enable` spins on the
 /// ready bit).
@@ -1259,13 +1259,19 @@ mod crystal_duty {
 
     impl crate::wait::WaitTally for Departing<'_> {
         const COUNTS: bool = false;
-        fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
+        fn waited(
+            &self,
+            _kind: crate::wait::Waited,
+            _asked: oer_portable_time_values::Duration,
+            _taken: oer_portable_time_values::Duration,
+        ) {
+        }
         fn polled(
             &self,
             _kind: crate::wait::Polled,
             _reads: u32,
             _ready: crate::wait::Seen,
-            _taken: u64,
+            _taken: crate::wait::PollSpan,
         ) {
         }
         fn departed(&self, departure: crate::wait::Departure) {
@@ -1526,9 +1532,9 @@ mod crystal_duty {
         // frequency, the set-up's ten and the take-down's three force
         // tests, the RX DC offset, each candidate's settle and the
         // take-down's two settles.
-        use crate::wait::poll::OBSERVATION_MICROS;
-        let command = crate::analog::i2c::COMMAND_WAITS * OBSERVATION_MICROS;
-        let field = crate::analog::i2c::FIELD_WRITE_WAITS * OBSERVATION_MICROS;
+        let observation = crate::wait::poll::OBSERVATION.limit().as_micros();
+        let command = crate::analog::i2c::COMMAND_WAITS * observation;
+        let field = crate::analog::i2c::FIELD_WRITE_WAITS * observation;
         assert_eq!(
             crate::analog::crystal_duty::CRYSTAL_DUTY_BOUND.as_micros(),
             (1 + writes) * command
@@ -1537,7 +1543,7 @@ mod crystal_duty {
                 + 2 * (crate::analog::rfpll::SET_FREQUENCY_BOUND.as_micros()
                     + (10 + 3) * crate::analog::pbus::FORCE_TEST_BOUND.as_micros()
                     + crate::rx::dc_offset::RX_DCO_BOUND.as_micros()
-                    + 24 * crate::analog::crystal_duty::CANDIDATE_SETTLE_MICROS
+                    + 24 * 20
                     + 1
                     + 2)
         );
@@ -1598,9 +1604,7 @@ mod bounds {
     use super::*;
     use crate::{
         analog::{pbus::FORCE_TEST_BOUND, rfpll::journal_tests::SAMPLE_PAST},
-        calibration::estimator::{
-            DC_IQ_BOUND, ENABLE_SETTLE_MICROS, READINESS_HOLD_MICROS, READINESS_SAMPLES,
-        },
+        calibration::estimator::{DC_IQ_BOUND, READINESS_POLL},
     };
 
     /// What a run leaves: its result, the ready status's reads, the force
@@ -1640,7 +1644,7 @@ mod bounds {
     fn longest() -> PbusScript {
         PbusScript::Idle(HostIdle::AfterEachCommand(
             oer_portable_time_values::Duration::from_micros(
-                crate::wait::poll::OBSERVATION_MICROS + 1,
+                crate::wait::poll::OBSERVATION.limit().as_micros() + 1,
             ),
         ))
     }
@@ -1663,11 +1667,8 @@ mod bounds {
         );
         assert_eq!(run.result, Err(PhyFault));
         let samples = run.ready_reads;
-        assert_eq!(samples, u64::from(READINESS_SAMPLES));
-        assert_eq!(
-            DC_IQ_BOUND.as_micros(),
-            2 * ENABLE_SETTLE_MICROS + samples * READINESS_HOLD_MICROS
-        );
+        assert_eq!(samples, u64::from(READINESS_POLL.samples()));
+        assert_eq!(DC_IQ_BOUND.as_micros(), 2 + samples);
         assert!(
             run.micros <= DC_IQ_BOUND.as_micros() + (samples + 2) * SAMPLE_PAST,
             "{} µs",
@@ -1693,12 +1694,9 @@ mod bounds {
         );
         assert_eq!(run.result, Err(PhyFault));
         let samples = run.ready_reads;
-        assert_eq!(samples, u64::from(READINESS_SAMPLES));
+        assert_eq!(samples, u64::from(READINESS_POLL.samples()));
         let bound = crate::rx::signal_power::SIGNAL_POWER_BOUND.as_micros();
-        assert_eq!(
-            bound,
-            3 * ENABLE_SETTLE_MICROS + samples * READINESS_HOLD_MICROS
-        );
+        assert_eq!(bound, 3 + samples);
         assert!(
             run.micros <= bound + (samples + 3) * SAMPLE_PAST,
             "{} µs",

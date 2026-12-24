@@ -556,8 +556,8 @@ impl AnalogSpace for Rc {
 
     fn answer(&self, address: Address, now: oer_portable_machine_model::RunInstant) -> u8 {
         let field = analog_i2c::txrf::rc_calibration_result::RC_CALIBRATION_RESULT;
-        // SOURCE: `super::procedure::RC_DELAY_MICROS`, the vendor's 100 µs
-        // between the pulse and the result.
+        // SOURCE: rev0 ROM `phy_get_rc_dout`, its `ets_delay_us(100)` between the
+        // pulse and the result.
         let settled = self.pulse_at.get().is_some_and(|at| {
             now.checked_duration_since(at)
                 .is_some_and(|passed| passed.as_micros() >= 100)

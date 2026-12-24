@@ -1272,7 +1272,7 @@ mod bounds {
     /// tests idle at their window's last read.
     fn slow() -> PhyDevices<AsWritten, Space> {
         let mut devices = models(EstimatorScript {
-            ready: Readiness::After(crate::calibration::estimator::READINESS_SAMPLES - 1),
+            ready: Readiness::After(crate::calibration::estimator::READINESS_POLL.samples() - 1),
             accumulators: Accumulators::Constant([0, 0, 0x0200_0000]),
             ..estimating(0, Signal::InPairs(A, words(261, 2)))
         });

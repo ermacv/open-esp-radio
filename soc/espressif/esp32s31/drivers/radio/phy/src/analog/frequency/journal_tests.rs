@@ -51,7 +51,7 @@ use crate::{
     analog::{
         i2c::{Address, analog_i2c},
         rfpll::{
-            CAP_SEARCH_SAMPLES_PER_DIRECTION, LOCK_ATTEMPTS,
+            CAP_SEARCH_SAMPLES_PER_DIRECTION, LOCK_POLL,
             journal_tests::{
                 CAP_SETTLE_LONGEST, COMMAND_LONGEST, CountedSpace, LONGEST, Lock,
                 OBSERVATION_BOUND, SAMPLE_PAST, Synthesizer, bus_commands, longest_waits,
@@ -757,7 +757,7 @@ fn the_initialization_waits_at_most_its_bound() {
     // directions to their bound, over every host answer; a run ends done, or
     // at the command whose wait ran out with its record.
     let settles =
-        3 * (u64::from(LOCK_ATTEMPTS) + 2 * u64::from(CAP_SEARCH_SAMPLES_PER_DIRECTION) + 1);
+        3 * (u64::from(LOCK_POLL.samples()) + 2 * u64::from(CAP_SEARCH_SAMPLES_PER_DIRECTION) + 1);
     let mut done = 0;
     for idle in HostIdle::every_for(OBSERVATION_BOUND) {
         let run = initialize(synthesized(LONGEST, HostScript::Idle(idle)), CHANNEL_INIT);

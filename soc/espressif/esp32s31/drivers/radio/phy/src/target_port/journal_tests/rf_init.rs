@@ -167,7 +167,14 @@ async fn vendor_until_clear<A: Answers>(
     hal_i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
     i2c_configuration(timer, hardware, Configuration::BiasRegisters, record, I2C)?;
     open_i2c_xpd::<_>(timer, hardware, record, WaitSite::ColdOpenI2c).await?;
-    delay::<_>(timer, Kind::Settle, 10, record, WaitSite::ColdOpenI2c).await?;
+    delay::<_>(
+        timer,
+        Kind::Settle,
+        oer_portable_time_values::Duration::from_micros(10),
+        record,
+        WaitSite::ColdOpenI2c,
+    )
+    .await?;
     pbus_clear::<_>(timer, hardware, record, WaitSite::ColdPbusClear)
 }
 

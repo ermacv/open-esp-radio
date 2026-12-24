@@ -1,15 +1,14 @@
-//! The probe's cells of hart 0's cycle counter: where it stood, and the
-//! spans between, kept in atomics between the MAC handler, the keeper and the
+//! The probe's cells of hart 0's cycles: the spans between its stamps
+//! ([`crate::stamp`]), kept in atomics between the MAC handler, the keeper and the
 //! radio task. Every one of them runs on hart 0, so a reading put into a cell
 //! there is one of the counter that takes it out.
 
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use oer_portable_machine_riscv::HartCycles;
-use oer_portable_values_counter::{Reading, Ticks};
+use oer_portable_values_counter::Reading;
 
-/// A span of hart 0's cycles.
-pub(crate) type Cycles = Ticks<HartCycles>;
+use crate::stamp::Cycles;
 
 // ORDERING: Relaxed throughout: each word is the probe's diagnostic, written
 // and taken on one hart, a preemption apart; it publishes no data with it.
@@ -27,73 +26,6 @@ impl Handed {
     pub(crate) const fn reading(self) -> Reading<HartCycles> {
         Reading::new(self.0)
     }
-}
-
-/// Where the counter stood, or nothing. The lowest bit is set in a kept word,
-/// so that zero is nothing: a kept reading is a cycle late at most.
-pub(crate) struct Stamp(AtomicU32);
-
-impl Stamp {
-    pub(crate) const fn new() -> Self {
-        Self(AtomicU32::new(0))
-    }
-
-    /// Keep `at`, over what is kept.
-    pub(crate) fn set(&self, at: Reading<HartCycles>) {
-        self.0.store(at.count() | 1, Relaxed);
-    }
-
-    /// Keep `at`, if nothing is kept.
-    pub(crate) fn keep(&self, at: Reading<HartCycles>) {
-        let _kept = self.0.compare_exchange(0, at.count() | 1, Relaxed, Relaxed);
-    }
-
-    /// What is kept, and nothing after it.
-    pub(crate) fn take(&self) -> Option<Reading<HartCycles>> {
-        match self.0.swap(0, Relaxed) {
-            0 => None,
-            word => Some(Reading::new(word)),
-        }
-    }
-}
-
-/// Where the counter stood whole, or nothing: for a span that may outlast the
-/// 13.4 seconds of its low word. Two words, so one context alone may reach it.
-pub(crate) struct LongStamp {
-    low: Stamp,
-    high: AtomicU32,
-}
-
-impl LongStamp {
-    pub(crate) const fn new() -> Self {
-        Self {
-            low: Stamp::new(),
-            high: AtomicU32::new(0),
-        }
-    }
-
-    /// Keep `at`, if nothing is kept.
-    pub(crate) fn keep(&self, at: Reading<HartCycles, u64>) {
-        if self.low.0.load(Relaxed) == 0 {
-            self.low.set(at.low());
-            self.high.store(high(at), Relaxed);
-        }
-    }
-
-    /// What is kept, and nothing after it.
-    pub(crate) fn take(&self) -> Option<Reading<HartCycles, u64>> {
-        let low = self.low.take()?;
-        let high = self.high.load(Relaxed);
-        Some(Reading::new(
-            (u64::from(high) << u32::BITS) | u64::from(low.count()),
-        ))
-    }
-}
-
-/// The counter's high word.
-fn high(at: Reading<HartCycles, u64>) -> u32 {
-    let [.., a, b, c, d] = (at.count() >> u32::BITS).to_be_bytes();
-    u32::from_be_bytes([a, b, c, d])
 }
 
 /// The longest span since it was last taken, zero for none.

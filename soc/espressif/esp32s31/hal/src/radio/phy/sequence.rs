@@ -63,10 +63,6 @@ pub(crate) fn configure_bss_cbw<P: RadioPlacement>(
     );
     frequency::configure_bss_cbw_suffix(&mut parts.phy_frequency_channel_oracle, width);
 }
-pub(crate) fn observe_software_frequency_boundary<P: RadioPlacement>(phy: &RadioPhyRegisters<P>) {
-    let _ = phy.sample_sdm_deadline_counter();
-    frequency::observe_software_frequency_boundary(&phy.peripherals.phy_frequency_channel_oracle);
-}
 // SOURCE: ROM_REV0_PHY_POWER_DETECTOR.
 pub(crate) fn initialize_power_detector<P: RadioPlacement>(phy: &mut RadioPhyRegisters<P>) {
     bb::initialize_power_detector_registers(&mut phy.peripherals.phy_baseband_config_oracle);

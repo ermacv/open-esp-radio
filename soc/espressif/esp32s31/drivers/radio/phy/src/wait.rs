@@ -9,8 +9,10 @@ use core::future::Future;
 
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
-use oer_portable_time_values::Duration;
+use oer_portable_time_values::{DomainDuration, Duration};
 
+#[cfg(test)]
+pub(crate) mod bound;
 pub(crate) mod poll;
 
 #[cfg(test)]
@@ -24,20 +26,6 @@ pub enum Kind {
     /// Minimum settling interval after a hardware state change.
     Settle,
 }
-
-/// The longest settle that is spun where it is asked: a settle of up to
-/// this many microseconds is part of its hardware transaction and arms no
-/// timer; a longer one, and every completion, waits on the timer.
-///
-/// SOURCE: `oer_portable_time_contracts_settle::SettleLimit::MAX`, the 20 µs a settle may
-/// spin (CLAUDE.md, Execution: "a settle of up to 20 µs").
-pub const SPUN_SETTLE_MICROS: u32 = {
-    let micros = SettleLimit::MAX.as_micros();
-    if micros > u32::MAX as u64 {
-        panic!("a spun settle's length fits a u32");
-    }
-    oer_portable_values_bounded::bits::U32::<32>::field_u64::<0>(micros).get()
-};
 
 /// A short settle of `limit`, spun on `counter`: the vendor's blocking
 /// `ets_delay_us` inside one admitted hardware transaction.
@@ -108,15 +96,23 @@ impl Seen {
     }
 }
 
+/// The time a settle's counter tells ([`SettleCounter`]): of a chip's, the cycles of
+/// its hart. No instant or span of it compares with the image's time.
+pub enum SettleTime {}
+
+/// How long a poll took by the settle's counter, in whole microseconds, rounded
+/// down.
+pub type PollSpan = DomainDuration<SettleTime>;
+
 /// Where a timer's waits are counted: each wait's kind, the time it asked
-/// and the time it took, both in microseconds; and each poll of readiness
+/// and the time it took, by the image's clock; and each poll of readiness
 /// made with no wait: its kind, how many reads it made, whether it ended
-/// ready, and the time it took.
+/// ready, and the time it took, by the settle's counter.
 pub trait WaitTally {
     /// Whether this tally counts: one that does not reads no clock.
     const COUNTS: bool;
-    fn waited(&self, kind: Waited, asked_micros: u64, taken_micros: u64);
-    fn polled(&self, kind: Polled, reads: u32, ready: Seen, taken_micros: u64);
+    fn waited(&self, kind: Waited, asked: Duration, taken: Duration);
+    fn polled(&self, kind: Polled, reads: u32, ready: Seen, taken: PollSpan);
     /// A procedure whose departure from the vendor is of the kind "same
     /// result" begins or ends ([`Span`]): between its two edges a
     /// comparison with the vendor's run compares the result, not the
@@ -237,44 +233,19 @@ pub enum Edge {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Uncounted;
 
-/// Make one poll of readiness with no wait before it, and tell `timer`'s
-/// tally of it: the reads and readiness `seen` finds in its result, and
-/// the time it took. A poll whose result `seen` does not name is not
-/// counted; a tally that does not count reads no clock.
-pub fn polled<T, R>(
-    timer: &T,
-    kind: Polled,
-    poll: impl FnOnce() -> R,
-    seen: impl FnOnce(&R) -> Option<(u32, Seen)>,
-) -> R
-where
-    T: oer_portable_time_contracts_clock::Clock + WaitTally + ?Sized,
-{
-    if !T::COUNTS {
-        return poll();
-    }
-    let start = timer.now();
-    let result = poll();
-    if let Some((reads, ready)) = seen(&result) {
-        let taken = timer.now().saturating_duration_since(start).as_micros();
-        timer.polled(kind, reads, ready, taken);
-    }
-    result
-}
-
 impl WaitTally for Uncounted {
     const COUNTS: bool = false;
-    fn waited(&self, _kind: Waited, _asked_micros: u64, _taken_micros: u64) {}
-    fn polled(&self, _kind: Polled, _reads: u32, _ready: Seen, _taken_micros: u64) {}
+    fn waited(&self, _kind: Waited, _asked: Duration, _taken: Duration) {}
+    fn polled(&self, _kind: Polled, _reads: u32, _ready: Seen, _taken: PollSpan) {}
 }
 
 impl<W: WaitTally + ?Sized> WaitTally for &W {
     const COUNTS: bool = W::COUNTS;
-    fn waited(&self, kind: Waited, asked_micros: u64, taken_micros: u64) {
-        (**self).waited(kind, asked_micros, taken_micros);
+    fn waited(&self, kind: Waited, asked: Duration, taken: Duration) {
+        (**self).waited(kind, asked, taken);
     }
-    fn polled(&self, kind: Polled, reads: u32, ready: Seen, taken_micros: u64) {
-        (**self).polled(kind, reads, ready, taken_micros);
+    fn polled(&self, kind: Polled, reads: u32, ready: Seen, taken: PollSpan) {
+        (**self).polled(kind, reads, ready, taken);
     }
     fn span(&self, span: Span, edge: Edge) {
         (**self).span(span, edge);
@@ -327,11 +298,11 @@ impl<T: ?Sized, K, W> PhyTimer<'_, T, K, W> {
 
 impl<T: ?Sized, K, W: WaitTally> WaitTally for PhyTimer<'_, T, K, W> {
     const COUNTS: bool = W::COUNTS;
-    fn waited(&self, kind: Waited, asked_micros: u64, taken_micros: u64) {
-        self.tally.waited(kind, asked_micros, taken_micros);
+    fn waited(&self, kind: Waited, asked: Duration, taken: Duration) {
+        self.tally.waited(kind, asked, taken);
     }
-    fn polled(&self, kind: Polled, reads: u32, ready: Seen, taken_micros: u64) {
-        self.tally.polled(kind, reads, ready, taken_micros);
+    fn polled(&self, kind: Polled, reads: u32, ready: Seen, taken: PollSpan) {
+        self.tally.polled(kind, reads, ready, taken);
     }
     fn span(&self, span: Span, edge: Edge) {
         self.tally.span(span, edge);
@@ -378,24 +349,14 @@ pub(crate) const SETTLE_ONE_MICRO: SettleLimit = SettleLimit::constant::<1>();
 /// The vendor's two-microsecond settle.
 pub(crate) const SETTLE_TWO_MICROS: SettleLimit = SettleLimit::constant::<2>();
 
-/// The settle of a table's `micros`, if it is spun: not zero and at most
-/// [`SPUN_SETTLE_MICROS`].
-pub(crate) const fn short_limit(micros: u64) -> Option<SettleLimit> {
-    if micros == 0 || micros > SPUN_SETTLE_MICROS as u64 {
-        None
-    } else {
-        SettleLimit::new(Duration::from_micros(micros))
-    }
-}
-
-/// The settle of a wait of `kind` and `micros`, if it is a short settle,
-/// spun. Readiness retries keep their timer cadence at any
-/// size.
-const fn synchronous_settle(kind: Kind, micros: u64) -> Option<SettleLimit> {
-    if matches!(kind, Kind::Settle) {
-        short_limit(micros)
-    } else {
-        None
+/// The settle of a wait of `kind` and `length`, if it is a short settle, spun: one of
+/// up to [`SettleLimit::MAX`], which is part of its hardware transaction and arms no
+/// timer. A longer one waits on the timer, and so does a readiness retry of any length,
+/// which keeps its cadence.
+const fn synchronous_settle(kind: Kind, length: Duration) -> Option<SettleLimit> {
+    match kind {
+        Kind::Settle => SettleLimit::new(length),
+        Kind::Completion => None,
     }
 }
 
@@ -406,12 +367,12 @@ pub(crate) fn settle<T: Timer + SettleCounter + WaitTally + ?Sized>(timer: &T, l
     let start = T::COUNTS.then(|| timer.now());
     short_settle(timer, limit);
     if let Some(start) = start {
-        let taken = timer.now().saturating_duration_since(start).as_micros();
-        timer.waited(Waited::SettleSpun, u64::from(limit.micros()), taken);
+        let taken = timer.now().saturating_duration_since(start);
+        timer.waited(Waited::SettleSpun, limit.limit(), taken);
     }
 }
 
-/// Wait at least `micros` for `kind`.
+/// Wait at least `length` for `kind`.
 ///
 /// A short settle completes at its first poll, spun on
 /// `timer`'s counter; every other wait ends on `timer` at the deadline taken
@@ -425,15 +386,15 @@ pub(crate) fn settle<T: Timer + SettleCounter + WaitTally + ?Sized>(timer: &T, l
 pub fn delay<'a, T: Timer + SettleCounter + WaitTally + ?Sized>(
     timer: &'a T,
     kind: Kind,
-    micros: u64,
+    length: Duration,
     record: &'a mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> impl Future<Output = Result<(), crate::fault::PhyFault>> + 'a {
-    let settle = synchronous_settle(kind, micros);
+    let settle = synchronous_settle(kind, length);
     // A spun settle reads the clock only for a tally that counts.
     let start = (T::COUNTS || settle.is_none()).then(|| timer.now());
     let deadline = match (settle, start) {
-        (None, Some(start)) => Some(start.checked_add(Duration::from_micros(micros))),
+        (None, Some(start)) => Some(start.checked_add(length)),
         _ => None,
     };
     async move {
@@ -455,8 +416,8 @@ pub fn delay<'a, T: Timer + SettleCounter + WaitTally + ?Sized>(
             }
         };
         if let (true, Some(start)) = (T::COUNTS, start) {
-            let taken = timer.now().saturating_duration_since(start).as_micros();
-            timer.waited(waited, micros, taken);
+            let taken = timer.now().saturating_duration_since(start);
+            timer.waited(waited, length, taken);
         }
         Ok(())
     }

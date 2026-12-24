@@ -129,7 +129,6 @@ pub trait RadioPlacement: PhyPlacement {
     type Tsens: Placement;
     type I2c: Placement;
     type I2cRam: Placement;
-    type ModemPwr: Placement;
     type BtBb: Placement;
     type ModemDatadump: Placement;
     type Coex: Placement;
@@ -146,7 +145,6 @@ impl RadioPlacement for ChipPlacement {
     type Tsens = At<oer_soc_espressif_esp32s31_pac::instances::LpTsens>;
     type I2c = At<oer_soc_espressif_esp32s31_pac::instances::I2cAnaMst>;
     type I2cRam = At<oer_soc_espressif_esp32s31_pac::instances::I2cAnaMstMem>;
-    type ModemPwr = At<oer_soc_espressif_esp32s31_pac::instances::ModemPwr>;
     type BtBb = At<oer_soc_espressif_esp32s31_pac::instances::BtBb>;
     type ModemDatadump = At<oer_soc_espressif_esp32s31_pac::instances::ModemDatadump>;
     type Coex = At<oer_soc_espressif_esp32s31_pac::instances::Coex>;
@@ -163,7 +161,6 @@ impl<'a> RadioPlacement for HostPlacement<'a> {
     type Tsens = oer_portable_machine_mmio::Host<'a>;
     type I2c = oer_portable_machine_mmio::Host<'a>;
     type I2cRam = oer_portable_machine_mmio::Host<'a>;
-    type ModemPwr = oer_portable_machine_mmio::Host<'a>;
     type BtBb = oer_portable_machine_mmio::Host<'a>;
     type ModemDatadump = oer_portable_machine_mmio::Host<'a>;
     type Coex = oer_portable_machine_mmio::Host<'a>;
@@ -278,15 +275,12 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
 /// Shared PHY/modem ownership, assembled by the reset root.
 pub struct RadioPhyRegisters<P: RadioPlacement = ChipPlacement> {
     pub(crate) peripherals: RadioPhyParts<P>,
-    mac_local_time: crate::radio::ieee80211::registers::MacLocalTime<P::ModemPwr>,
 }
 
 impl RadioPhyRegisters {
-    /// Consume the generated ownership partition of the PHY, with a copy
-    /// of the MAC local-time read.
+    /// Consume the generated ownership partition of the PHY.
     pub(crate) fn new(
         parts: oer_soc_espressif_esp32s31_pac::ownership::RadioPhyPeripherals,
-        mac_local_time: crate::radio::ieee80211::registers::MacLocalTime,
     ) -> Self {
         Self {
             peripherals: RadioPhyParts {
@@ -339,15 +333,7 @@ impl RadioPhyRegisters {
                 phy_pbus: parts.phy_pbus,
                 phy_rx_dco_oracle: parts.phy_rx_dco_oracle,
             },
-            mac_local_time,
         }
-    }
-}
-
-impl<P: RadioPlacement> RadioPhyRegisters<P> {
-    /// Sample the microsecond counter used by the SDM stability deadline.
-    pub fn sample_sdm_deadline_counter(&self) -> u32 {
-        self.mac_local_time.now()
     }
 }
 

@@ -1536,7 +1536,7 @@ fn rfpll_due(state: &mut PhyState) {
 /// `phy_rfpll_cap_track_new` → `phy_rfpll_cap_correct_track` written out
 /// (SOURCE: libphy, Blobray `function-records`, pin `esp32s31/libphy`):
 /// the grant; `phy_dis_hw_set_freq_new` (the calibration mode, 2 µs, the
-/// boundary observed); `phy_rfpll_cap_init_cal_track` (its own order is
+/// number word read; its read of the MAC's counter left out); `phy_rfpll_cap_init_cal_track` (its own order is
 /// `analog::rfpll`'s tests'); for a non-zero delta
 /// `phy_pll_cap_mem_update`; `phy_en_hw_set_freq_new`; the grant
 /// released. The search's delta, or its fault after the two take-downs.
@@ -1870,7 +1870,7 @@ fn longest() -> PhyDevices<AsWritten> {
     models(|devices| {
         devices.fe.frequency = FrequencySynthesizer::with_readiness(
             0,
-            FrequencyReadiness::After(crate::analog::rfpll::FREQUENCY_READY_SAMPLES - 1),
+            FrequencyReadiness::After(crate::analog::rfpll::FREQUENCY_READY.samples() - 1),
         );
     })
 }

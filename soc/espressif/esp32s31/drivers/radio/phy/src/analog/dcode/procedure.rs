@@ -48,21 +48,25 @@ const DCODE_HIGH: RoutedField =
 /// The longest the clock generator's reset waits: its four field writes'
 /// waits, four each.
 #[cfg(test)]
-pub(crate) const RESET_CKGEN_BOUND: Duration = Duration::from_micros(
-    CKGEN.len() as u64
-        * crate::analog::i2c::FIELD_WRITE_WAITS
-        * crate::wait::poll::OBSERVATION_MICROS,
-);
+pub(crate) const RESET_CKGEN_BOUND: Duration = crate::wait::bound::total([(
+    CKGEN.len() as u64 * crate::analog::i2c::FIELD_WRITE_WAITS,
+    crate::wait::poll::OBSERVATION.limit(),
+)]);
 
 /// The longest a D-code calibration waits: a table frequency, the reset and
 /// the two reads' two waits each, for each of the four channels.
 #[cfg(test)]
-pub(crate) const DCODE_BOUND: Duration = Duration::from_micros(
-    CHANNELS.len() as u64
-        * (crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND.as_micros()
-            + RESET_CKGEN_BOUND.as_micros()
-            + 2 * crate::analog::i2c::COMMAND_WAITS * crate::wait::poll::OBSERVATION_MICROS),
-);
+pub(crate) const DCODE_BOUND: Duration = crate::wait::bound::total([
+    (
+        CHANNELS.len() as u64,
+        crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND,
+    ),
+    (CHANNELS.len() as u64, RESET_CKGEN_BOUND),
+    (
+        CHANNELS.len() as u64 * 2 * crate::analog::i2c::COMMAND_WAITS,
+        crate::wait::poll::OBSERVATION.limit(),
+    ),
+]);
 
 /// `phy_reset_ckgen`, whole: the two D-code sources selected off and the
 /// clock generator's reset pulsed, each a field write whose waits

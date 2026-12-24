@@ -5,7 +5,6 @@
 use crate::analog::pbus::ForceTest;
 use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 
-pub const PHY_RX_SATURATION_DELAY_MICROS: u32 = 5;
 pub const PHY_RX_SATURATION_SAMPLE_COUNT: u8 = 100;
 
 const PHY_RX_SATURATION_PBUS_COUNT: u8 = 11;
@@ -61,24 +60,23 @@ pub enum RxSaturation {
     Detected,
 }
 
+/// The vendor's delay between the force tests and the samples.
 const SATURATION_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
-    match oer_portable_time_contracts_settle::SettleLimit::new(
-        oer_portable_time_values::Duration::from_micros(PHY_RX_SATURATION_DELAY_MICROS as u64),
-    ) {
-        Some(limit) => limit,
-        None => panic!("the saturation's settle lies within the longest a settle may wait"),
-    };
+    oer_portable_time_contracts_settle::SettleLimit::constant::<5>();
 
 /// The longest [`rx_saturation`] spins: its eleven force tests, each at
 /// its longest, its settle and the work mode's two settles; the samples
 /// are reads.
 #[cfg(test)]
 pub(crate) const RX_SATURATION_BOUND: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        PHY_RX_SATURATION_PBUS_COUNT as u64 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros()
-            + PHY_RX_SATURATION_DELAY_MICROS as u64
-            + crate::analog::pbus::WORK_MODE_BOUND.as_micros(),
-    );
+    crate::wait::bound::total([
+        (
+            PHY_RX_SATURATION_PBUS_COUNT as u64,
+            crate::analog::pbus::FORCE_TEST_BOUND,
+        ),
+        (1, SATURATION_SETTLE.limit()),
+        (1, crate::analog::pbus::WORK_MODE_BOUND),
+    ]);
 
 /// PBUS in its debug mode, a level run by [`crate::scope::within`]: the
 /// debug mode its set-up, the work mode with its pulse its take-down;
@@ -160,8 +158,3 @@ pub(crate) fn rx_saturation<
         Ok(PhyRxSaturation { saturated_samples })
     })
 }
-
-// A settle the procedures spin lies within the spun limit.
-const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < PHY_RX_SATURATION_DELAY_MICROS as u64 {
-    panic!("the spun limit holds the saturation's settle");
-};

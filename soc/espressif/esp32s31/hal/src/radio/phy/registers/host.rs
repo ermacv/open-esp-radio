@@ -48,7 +48,6 @@ pub(crate) fn with_registers_memory<R>(
             )*
         };
     }
-    let mut local_time = vec![fill; instances::modem_pwr::SIZE.div_ceil(4)];
     parts! {
         memory;
         phy_agc_oracle_fe: fe::PhyAgcOracleFe,
@@ -90,8 +89,6 @@ pub(crate) fn with_registers_memory<R>(
         phy_pbus: fe::PhyPbus,
         phy_rx_dco_oracle: fe::PhyRxDcoOracle,
     }
-    let mac_local_time = crate::radio::ieee80211::registers::MacLocalTime::host(&mut local_time)
-        .expect("host memory holds the local-time counter");
     let mut registers = RadioPhyRegisters {
         peripherals: RadioPhyParts {
             phy_agc_oracle: AgcRegisters {
@@ -143,9 +140,7 @@ pub(crate) fn with_registers_memory<R>(
             phy_pbus,
             phy_rx_dco_oracle,
         },
-        mac_local_time,
     };
     let result = run(&mut registers);
-    memory.push(("mac_local_time", local_time));
     (result, memory)
 }

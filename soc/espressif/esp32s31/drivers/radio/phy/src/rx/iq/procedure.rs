@@ -70,9 +70,7 @@ pub(crate) const RX_IQ_ESTIMATE_BOUND: oer_portable_time_values::Duration =
 /// The longest [`rx_iq_cover`] spins: an estimate a pass.
 #[cfg(test)]
 pub(crate) const RX_IQ_COVER_BOUND: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        COVER_PASSES as u64 * RX_IQ_ESTIMATE_BOUND.as_micros(),
-    );
+    crate::wait::bound::total([(COVER_PASSES as u64, RX_IQ_ESTIMATE_BOUND)]);
 
 /// The longest [`rx_iq_rf_calibration`] spins: its cover.
 #[cfg(test)]
@@ -81,38 +79,46 @@ pub(crate) const RX_IQ_RF_CALIBRATION_BOUND: oer_portable_time_values::Duration 
 /// The longest [`rx_iq_data`] spins: every attempt's RF calibration.
 #[cfg(test)]
 pub(crate) const RX_IQ_DATA_BOUND: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        DATA_ATTEMPTS as u64 * RX_IQ_RF_CALIBRATION_BOUND.as_micros(),
-    );
+    crate::wait::bound::total([(DATA_ATTEMPTS as u64, RX_IQ_RF_CALIBRATION_BOUND)]);
 
 /// The longest [`rx_iq_gain`] spins: each pass's nine forces, its DC
 /// offset and its power estimate; the first's two D-code writes; the
 /// data.
 #[cfg(test)]
 pub(crate) const RX_IQ_GAIN_BOUND: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        GAIN_PASSES as u64
-            * (9 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros()
-                + crate::rx::dc_offset::RX_DCO_BOUND.as_micros()
-                + RX_IQ_ESTIMATE_BOUND.as_micros())
-            + 2 * crate::analog::i2c::COMMAND_WAITS * crate::wait::poll::OBSERVATION_MICROS
-            + RX_IQ_DATA_BOUND.as_micros(),
-    );
+    crate::wait::bound::total([
+        (
+            GAIN_PASSES as u64 * 9,
+            crate::analog::pbus::FORCE_TEST_BOUND,
+        ),
+        (GAIN_PASSES as u64, crate::rx::dc_offset::RX_DCO_BOUND),
+        (GAIN_PASSES as u64, RX_IQ_ESTIMATE_BOUND),
+        (
+            2 * crate::analog::i2c::COMMAND_WAITS,
+            crate::wait::poll::OBSERVATION.limit(),
+        ),
+        (1, RX_IQ_DATA_BOUND),
+    ]);
 
 /// The longest [`rx_iq_init`] spins: the frequency, the capacitance's
 /// write, the root's twelve forces, the loopback's two ends, the gain and
 /// the work mode's two settles.
 #[cfg(test)]
 pub(crate) const RX_IQ_INIT_BOUND: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        crate::analog::rfpll::SET_FREQUENCY_BOUND.as_micros()
-            + crate::analog::i2c::COMMAND_WAITS * crate::wait::poll::OBSERVATION_MICROS
-            + (crate::rx::gain_calibration::RX_ON.len() + ROOT_TX_OFF.len()) as u64
-                * crate::analog::pbus::FORCE_TEST_BOUND.as_micros()
-            + 2 * crate::tx::iq::TX_IQ_LOOPBACK_BOUND.as_micros()
-            + RX_IQ_GAIN_BOUND.as_micros()
-            + 3,
-    );
+    crate::wait::bound::total([
+        (1, crate::analog::rfpll::SET_FREQUENCY_BOUND),
+        (
+            crate::analog::i2c::COMMAND_WAITS,
+            crate::wait::poll::OBSERVATION.limit(),
+        ),
+        (
+            (crate::rx::gain_calibration::RX_ON.len() + ROOT_TX_OFF.len()) as u64,
+            crate::analog::pbus::FORCE_TEST_BOUND,
+        ),
+        (2, crate::tx::iq::TX_IQ_LOOPBACK_BOUND),
+        (1, RX_IQ_GAIN_BOUND),
+        (1, crate::analog::pbus::WORK_MODE_BOUND),
+    ]);
 
 /// One estimate, whole: the estimator's start with `control`, its
 /// readiness poll, `read` when it is ready, then its disable, which runs

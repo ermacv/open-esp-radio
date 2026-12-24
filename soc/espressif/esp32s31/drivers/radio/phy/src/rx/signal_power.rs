@@ -48,11 +48,10 @@ fn power(shift: u8, snapshot: PhySignalPowerAccumulatorSnapshot) -> i64 {
 /// followed by the disable's settle.
 #[cfg(test)]
 pub(crate) const SIGNAL_POWER_BOUND: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        3 * crate::calibration::estimator::ENABLE_SETTLE_MICROS
-            + crate::calibration::estimator::READINESS_SAMPLES as u64
-                * crate::calibration::estimator::READINESS_HOLD_MICROS,
-    );
+    crate::wait::bound::total([
+        (3, crate::calibration::estimator::ENABLE_SETTLE.limit()),
+        (1, crate::calibration::estimator::READINESS_POLL.longest()),
+    ]);
 
 /// One received signal's power, whole: rev0 ROM `phy_get_rx_sig_pwr`.
 /// Both PHY clocks on, the previous session's disable, the estimator's
