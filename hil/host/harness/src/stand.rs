@@ -30,6 +30,7 @@ use oer_lab_records::{
 
 use crate::finish::{self, Cleanup, Ending, Waits};
 use crate::operate::{Equipment, Started};
+use crate::record::{KeptElf, RESULTS, Records};
 use crate::{Need, Scenario};
 
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -75,8 +76,8 @@ pub(crate) struct SessionDevice {
     images: Vec<crate::examine::Image>,
     /// The chip the image is for.
     chip: String,
-    /// Its ELF files, by their names.
-    elfs: Vec<(&'static str, PathBuf)>,
+    /// Its ELF files, as the run's record keeps them.
+    elfs: Vec<KeptElf>,
 }
 
 impl SessionDevice {
@@ -85,8 +86,8 @@ impl SessionDevice {
         &self.chip
     }
 
-    /// The image's ELF files, by their names.
-    pub(crate) fn elfs(&self) -> &[(&'static str, PathBuf)] {
+    /// The image's ELF files, as the run's record keeps them.
+    pub(crate) fn elfs(&self) -> &[KeptElf] {
         &self.elfs
     }
 
@@ -126,21 +127,23 @@ impl SessionDevice {
     }
 }
 
-/// `bundle`'s runtime and bootstrap ELF files.
-fn elfs(bundle: &ImageBundle) -> Vec<(&'static str, PathBuf)> {
+/// `bundle`'s runtime and bootstrap ELF files, kept in `records`.
+fn elfs(bundle: &ImageBundle, records: &Records) -> Result<Vec<KeptElf>> {
     let mut files = vec![("runtime", bundle.runtime_elf())];
     files.extend(bundle.bootstrap_elf().map(|path| ("bootstrap", path)));
     files
+        .into_iter()
+        .map(|(label, path)| records.keep(&oer_os_files::Host, label, &path))
+        .collect()
 }
 
-/// The functions of `bundle`'s runtime and bootstrap ELF files: an
+/// The functions of an image's ELF files `elfs`: an
 /// examination names its addresses by them. A file that cannot be read
 /// leaves its image out, said on standard error; it decides nothing.
-fn images(bundle: &ImageBundle) -> Vec<crate::examine::Image> {
-    elfs(bundle)
-        .into_iter()
-        .filter_map(|(label, path)| {
-            match std::fs::read(&path)
+fn images(elfs: &[KeptElf]) -> Vec<crate::examine::Image> {
+    elfs.iter()
+        .filter_map(|KeptElf { label, path }| {
+            match std::fs::read(path)
                 .map_err(|error| error.to_string())
                 .and_then(|bytes| crate::examine::Image::of_elf(label, &bytes))
             {
@@ -203,6 +206,7 @@ impl Session {
         let (boards, owner) = resolve(&stand, scenario, selection, || {
             Ok(oer_lab_client::owner::from_environment()?.to_string())
         })?;
+        let records = Records::of_the_user()?;
         let mut bundles = Vec::with_capacity(boards.len());
         for (at, role) in scenario.roles().iter().enumerate() {
             let bundle = build(
@@ -219,7 +223,10 @@ impl Session {
                 .as_ref()
                 .map(|staged| staged.runtime_crc32)
                 .ok_or("the image is not staged: it has no identity to check")?;
-            bundles.push((bundle, built, image_crc32));
+            // Before the wait for the boards: another build of the image may
+            // come in it.
+            let elfs = elfs(&bundle, &records)?;
+            bundles.push((bundle, built, image_crc32, elfs));
         }
         let mut client = Client::open(parent, &format!("hil {}", scenario.name))?;
         let names = boards
@@ -246,7 +253,7 @@ impl Session {
         )?;
         let client = std::rc::Rc::new(Mutex::new(client));
         let mut devices = Vec::with_capacity(boards.len());
-        for ((board, role), (bundle, built, image_crc32)) in
+        for ((board, role), (bundle, built, image_crc32, elfs)) in
             boards.iter().zip(scenario.roles()).zip(bundles)
         {
             let stand_board = StandBoard {
@@ -264,12 +271,15 @@ impl Session {
                 layout_seed: bundle.layout_seed,
                 board: stand_board,
                 board_id: board.id.clone(),
-                images: images(&bundle),
+                images: images(&elfs),
                 chip: bundle.chip.clone(),
-                elfs: elfs(&bundle),
+                elfs,
             });
         }
-        let equipment = StandEquipment::new(std::rc::Rc::clone(&client), &root, scenario);
+        let equipment = StandEquipment {
+            client: std::rc::Rc::clone(&client),
+            run: records.run(scenario.name),
+        };
         Ok(Self {
             devices,
             equipment,
@@ -424,29 +434,16 @@ impl finish::Board for StandBoard {
 }
 
 /// The LAB service's operations under the run's lease, and the run's files:
-/// `target/hil/results/<scenario>-<time>` of the checkout and what each one
-/// adds to it. The time is in nanoseconds: two runs never share a file.
+/// its directory in the record ([`crate::record`]).
 pub(crate) struct StandEquipment {
     client: std::rc::Rc<Mutex<Client>>,
     run: PathBuf,
 }
 
 impl StandEquipment {
-    fn new(client: std::rc::Rc<Mutex<Client>>, root: &Path, scenario: &Scenario) -> Self {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_nanos());
-        Self {
-            client,
-            run: root
-                .join("target/hil/results")
-                .join(format!("{}-{nanos}", scenario.name)),
-        }
-    }
-
     /// The run's results file.
     pub(crate) fn results(&self) -> PathBuf {
-        self.run.with_added_extension("json")
+        self.run.join(RESULTS)
     }
 }
 
@@ -481,9 +478,7 @@ impl Equipment for StandEquipment {
         case: &str,
         name: &str,
     ) -> std::result::Result<(PathBuf, Box<dyn std::io::Write + Send>), String> {
-        let mut path = self.run.clone().into_os_string();
-        path.push(format!("-{case}-{name}"));
-        let path = PathBuf::from(path);
+        let path = self.run.join(format!("{case}-{name}"));
         let file = new_file(&path).map_err(|error| format!("{}: {error}", path.display()))?;
         Ok((path, Box::new(file)))
     }

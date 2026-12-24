@@ -550,6 +550,7 @@ fn the_results_of_a_run_name_no_case_left_out_by_its_build() {
             board: "s31-a".to_owned(),
             built: defaults(),
             layout_seed: None,
+            elfs: Vec::new(),
         }],
         &outcomes,
         &[],
@@ -614,6 +615,10 @@ fn a_case_s_measurements_reach_the_results_with_its_name_and_never_decide_it() {
             board: "s31-a".to_owned(),
             built,
             layout_seed: std::num::NonZeroU32::new(7),
+            elfs: vec![crate::record::KeptElf {
+                label: "runtime",
+                path: "/data/hil/images/ab.elf".into(),
+            }],
         }],
         &ran.outcomes,
         &ran.measurements,
@@ -637,6 +642,11 @@ fn a_case_s_measurements_reach_the_results_with_its_name_and_never_decide_it() {
         serde_json::json!([])
     );
     assert_eq!(results["devices"][0]["layout_seed"], 7);
+    // From the run's own directory.
+    assert_eq!(
+        results["devices"][0]["elf"],
+        serde_json::json!({ "runtime": "../../images/ab.elf" })
+    );
     assert_eq!(results["outcomes"][0]["verdict"], "fail");
     assert_eq!(results["measurements"][0]["case"], "load");
     assert_eq!(results["measurements"][0]["value"]["mbps"], 42.5);

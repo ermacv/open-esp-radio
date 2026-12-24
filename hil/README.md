@@ -53,9 +53,10 @@ service that runs beside its devices (`Cx::operate`), whose octets go to a
 file beside the run's results. The harness itself knows no equipment.
 
 A case records measurements through `Cx::measure`: each is printed. Every
-run that opened its session writes
-`target/hil/results/<scenario>-<time in ns>.json` after the lease is
-released. The file opens with the source its images were built from: `tree`
+run that opened its session writes its record,
+`$XDG_DATA_HOME/open-esp-radio/hil/runs/<scenario>-<time in ns>/results.json`,
+after the lease is released, and keeps the ELF files of its images beside the
+runs ([the record](host/harness/README.md#the-record)). The file opens with the source its images were built from: `tree`
 (`git rev-parse HEAD^{tree}` of the checkout) and `dirty` (the paths `git
 status --porcelain` names, empty for a clean checkout), both read before the
 build. Then come its outcomes and measurements, the cleanup and the verdict.

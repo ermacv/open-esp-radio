@@ -1,5 +1,6 @@
 //! `radio-pair-compare A B`: the words two runs of the radio pair differ
-//! in, from their results files (`target/hil/results/radio-pair-*.json`):
+//! in, from their results files (`hil/runs/radio-pair-*/results.json` of the
+//! user's data):
 //! a deaf boot's against a hearing boot's of the same image. Each
 //! measurement is compared by name; a snapshot's readings by item and index,
 //! every other value leaf by leaf. Exit 0 when the two agree, 1 when they

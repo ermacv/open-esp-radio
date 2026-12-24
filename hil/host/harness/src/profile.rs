@@ -166,14 +166,14 @@ fn sample(tick: &Tick) -> Sample {
 pub(crate) fn code(
     root: &std::path::Path,
     chip: &str,
-    elfs: &[(&'static str, std::path::PathBuf)],
+    elfs: &[crate::record::KeptElf],
 ) -> Result<Images, String> {
     let read = |path: &std::path::Path| {
         std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))
     };
     let mut files = Vec::new();
-    for (name, path) in elfs {
-        files.push((*name, read(path)?));
+    for elf in elfs {
+        files.push((elf.label, read(&elf.path)?));
     }
     match oer_build_pins_artifacts::artifacts::fetched(root, chip, "rom") {
         Ok(path) => files.push(("rom", read(&path)?)),
