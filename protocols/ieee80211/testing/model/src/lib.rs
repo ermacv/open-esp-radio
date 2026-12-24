@@ -1997,14 +1997,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
             .find(|chain| chain.from.category() == category);
         match chain {
             None => HardwareIs::Free,
-            Some(Chain {
-                is: ChainIs::Ended(_),
-                ..
-            }) => HardwareIs::Ended,
-            // The air the chain is on ends it at the port's next call
-            // unless it holds it.
-            Some(chain) if *self.airs.at(chain.on) == Air::Hold => HardwareIs::Sending,
-            Some(_) => HardwareIs::Ended,
+            Some(_) => HardwareIs::Out,
         }
     }
 

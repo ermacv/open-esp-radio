@@ -222,10 +222,9 @@ pub trait Settlement<R> {
 pub enum HardwareIs {
     /// No chain out: a publication may go.
     Free,
-    /// A chain is on the air.
-    Sending,
-    /// A chain ended: its settlement comes first.
-    Ended,
+    /// A chain is out until its settlement, whether the air has it still or has
+    /// ended it: only [`TxPort::settle`] asks the hardware for an end.
+    Out,
 }
 
 /// A logical queue now, read at once: the frames laid in its list and the

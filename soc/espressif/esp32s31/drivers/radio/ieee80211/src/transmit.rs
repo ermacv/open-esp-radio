@@ -57,9 +57,9 @@ use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, AggregateOutcome, AggregatePpdu, Air as AirTaken, BlockAckReport, CHAIN_FRAMES,
-    Contention, Ieee80211Capabilities, IndeterminateCause, InterfaceRole, PhyRate, Ppdu,
-    RemainingLifetime, Sent, SingleEnd, SingleOutcome, SinglePpdu, SingleResponse, TxOutcome,
+    AggregateEnd, AggregateOutcome, AggregatePpdu, Air as AirTaken, BlockAckReport, ByCategory,
+    CHAIN_FRAMES, Contention, Ieee80211Capabilities, IndeterminateCause, InterfaceRole, PhyRate,
+    Ppdu, RemainingLifetime, Sent, SingleEnd, SingleOutcome, SinglePpdu, SingleResponse, TxOutcome,
     TxResponse, VifRole,
 };
 use oer_protocols_ieee80211_wire::ampdu::AmpduLength;
@@ -83,6 +83,19 @@ mod tests;
 
 /// The hardware queues: the MAC's four ordinary queues.
 pub const TX_QUEUES: usize = 4;
+
+/// The hardware queue of each access category.
+///
+/// SOURCE(esp32s31): complete
+/// `libnet80211.a[ieee80211_sta.o]::ieee80211_wme_standard_ac_to_esp_ac`, whose
+/// four octets by the category's index are 2, 3, 1 and 0; complete
+/// `libpp[lmac.o]::lmacInit` gives the same queues these categories' contention.
+pub const CATEGORY_QUEUES: ByCategory<Index<TX_QUEUES>> = ByCategory {
+    best_effort: Index::constant::<2>(),
+    background: Index::constant::<3>(),
+    video: Index::constant::<1>(),
+    voice: Index::constant::<0>(),
+};
 
 /// The link of the interface `I`: whether the MAC protects its frames.
 ///

@@ -45,7 +45,9 @@ hardware queue carries, and the port's stop); their records are the
 suite's (`Record`: a tag and the attempts settlements wrote).
 `every_case` runs them all, each on the port as the last left it. The
 model port runs them, and the transmit book runs them over its device's
-model, with one hardware queue an access category and with one for all.
+model, with one hardware queue an access category and with one for all. The
+ESP32-S31's driver runs them over the book and its own device, on the journal of
+register accesses.
 
 | Case | What it checks |
 | --- | --- |
@@ -61,7 +63,7 @@ model, with one hardware queue an access category and with one for all.
 | `a_withdrawal_takes_the_oldest_that_waits` | The frame at the queue's front comes back by its record; the others stay in their order; an empty queue gives none |
 | `a_rewrite_lends_each_frame_that_waits_whatever_is_on_the_air` | A queue's frames behind its chain are lent oldest first with their records, of the length laid, and go as written; the chain's own are not lent; another queue's chain on the same hardware queue changes nothing |
 | `a_frame_that_solicits_nothing_ends_as_delivered` | A frame that solicits no response ends as delivered and unsolicited whatever the air answers; one that solicits an ACK and has none does not |
-| `a_read_counts_the_frames_and_names_the_air` | A queue's read counts its frames and the frames of its chain out, none when the chain out is another category's, and names its hardware queue's air: free, sending, ended; it changes nothing |
+| `a_read_counts_the_frames_and_names_the_air` | A queue's read counts its frames and the frames of its chain out, none when the chain out is another category's, and names its hardware queue's air: free, or out until the chain is settled; it changes nothing |
 | `a_stop_ends_the_air_and_drops_nothing` | After the stop the chain on the air has ended as aborted and settles once; every frame rests where it lay until it is withdrawn |
 | `an_unanswered_chain_acknowledges_nothing` | A chain the air does not answer settles with no frame acknowledged |
 
