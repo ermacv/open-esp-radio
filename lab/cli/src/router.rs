@@ -36,6 +36,9 @@ enum RouterCommand {
         /// Stop it so long after it is ready.
         #[arg(long)]
         seconds: Option<u64>,
+        /// Beside whoever holds the air.
+        #[arg(long)]
+        beside: bool,
     },
     /// Print the AP radio's airtime limits per access category and its
     /// total threshold as JSON, and with `--station` that station's own
@@ -85,7 +88,11 @@ pub(crate) fn router(owner: String, cli: RouterCli) -> Result<std::process::Exit
                 std::process::ExitCode::SUCCESS,
             ));
         }
-        RouterCommand::Op { output, seconds } => return op(owner, output, seconds),
+        RouterCommand::Op {
+            output,
+            seconds,
+            beside,
+        } => return op(owner, output, seconds, beside),
         RouterCommand::Airtime { station } => (
             RouterOperation::AirtimeLimits { mac: station },
             Claim::shared(ROUTER),
@@ -143,6 +150,7 @@ fn op(
     owner: String,
     output: Option<std::path::PathBuf>,
     seconds: Option<u64>,
+    beside: bool,
 ) -> Result<std::process::ExitCode> {
     use std::io::{Read as _, Write as _};
     let mut text = String::new();
@@ -151,7 +159,11 @@ fn op(
     let mut client = crate::service::lease(
         owner,
         String::from("stand router op"),
-        vec![Claim::exclusive(ROUTER), Claim::exclusive(AIR)],
+        if beside {
+            vec![Claim::exclusive(ROUTER)]
+        } else {
+            vec![Claim::exclusive(ROUTER), Claim::exclusive(AIR)]
+        },
     )?;
     let mut running = client.start(Operation::Router { request })?;
     let mut file = output.map(std::fs::File::create).transpose()?;
