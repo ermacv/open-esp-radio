@@ -238,7 +238,7 @@ impl Drivers for Fake {
             "air" => Ok(serde_json::json!(
                 io.air
                     .iter()
-                    .map(|range| (range.low_khz, range.high_khz))
+                    .map(|range| (range.span.low_khz(), range.span.high_khz()))
                     .collect::<Vec<_>>()
             )),
             "episodes" => {
@@ -359,7 +359,7 @@ fn a_client_of_protocol_5_is_refused_at_its_hello_before_any_operation() {
     // greets with protocol 5 and sends its requests at once: the service
     // refuses the hello and ends the connection, so nothing after it is
     // served.
-    assert_eq!(PROTOCOL, 9);
+    assert_eq!(PROTOCOL, 10);
     let fs = Arc::new(Memory::new());
     let fake = Fake::new();
     let service = open(&fs, &fake);
@@ -393,7 +393,7 @@ fn a_client_of_protocol_5_is_refused_at_its_hello_before_any_operation() {
         panic!("not refused");
     };
     assert!(
-        reason.contains("protocol 5") && reason.contains("service 9"),
+        reason.contains("protocol 5") && reason.contains("service 10"),
         "{reason}"
     );
     // The connection ends: its end, or a reset for the request the
@@ -422,15 +422,50 @@ fn an_operation_is_told_of_the_air_that_every_lease_claims() {
     };
     assert_eq!(air(), serde_json::json!([]));
     let mut runner = client(&service);
-    let range = Spectrum::ieee802154(15, Need::Strict, Emits::Normal);
+    let channel = oer_lab_router::channel::Ghz2_4Channel::mhz20(1).unwrap();
+    let range = Spectrum::wifi(channel, Need::Strict, Emits::Normal);
     let lease = LeaseRequest {
         claims: range.claims().into(),
         ..request("bob")
     };
     runner.acquire(lease, &mut |_| {}).unwrap();
-    assert_eq!(air(), serde_json::json!([[2_424_000, 2_426_000]]));
+    assert_eq!(air(), serde_json::json!([[2_402_000, 2_422_000]]));
     assert_eq!(runner.release(), oer_lab_client::client::Ended::Clean);
     assert_eq!(air(), serde_json::json!([]));
+}
+
+/// A range whose edges are exchanged would order its lease against no other.
+#[test]
+fn a_claim_that_names_no_range_of_the_air_is_refused() {
+    let fs = Arc::new(Memory::new());
+    let fake = Fake::new();
+    let service = open(&fs, &fake);
+    service.wait_until(ready);
+    let claims = |edges: &str| {
+        vec![
+            Claim::board(A),
+            Claim::shared(format!("spectrum:{edges}:strict:normal")),
+        ]
+    };
+    let mut runner = client(&service);
+    let lease = |edges| LeaseRequest {
+        claims: claims(edges),
+        ..request("bob")
+    };
+    let refusal = runner
+        .acquire(lease("2426000-2424000"), &mut |_| {})
+        .unwrap_err()
+        .to_string();
+    assert!(refusal.contains("2426000-2424000"), "{refusal}");
+    let granted = runner
+        .acquire(lease("2424000-2426000"), &mut |_| {})
+        .unwrap();
+    let mut joined = client(&service);
+    let refusal = joined
+        .join(&granted.token, claims("2426000-2424000"))
+        .unwrap_err()
+        .to_string();
+    assert!(refusal.contains("no range of the air"), "{refusal}");
 }
 
 #[test]
@@ -438,7 +473,7 @@ fn a_flash_of_this_protocol_reaches_the_drivers_as_its_client_sent_it() {
     // A flash names no way to the board: the service hands the request of a
     // client of this protocol to its drivers unchanged, which write over
     // USB, and answers what they answered.
-    assert_eq!(PROTOCOL, 9);
+    assert_eq!(PROTOCOL, 10);
     let fs = Arc::new(Memory::new());
     let fake = Fake::new();
     let service = open(&fs, &fake);

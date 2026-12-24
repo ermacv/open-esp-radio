@@ -11,7 +11,7 @@ use oer_hil_host_air::{Listened, Station, Table, judge};
 use oer_hil_host_harness::{Cx, Failure, Need, Operation};
 use oer_hil_services_radio_pair::{AmpduAir, Guard, HtAir, StreamPpdu, Width};
 use oer_lab_records::{
-    claims::spectrum::{self, Emits, Spectrum},
+    claims::spectrum::{self, Emits},
     readiness::ROUTER,
     router::{CAPTURE_OCTETS, CaptureReport, CaptureWidth, RouterOperation},
 };
@@ -54,11 +54,11 @@ pub(crate) const NEEDS_HT40: [Need; 2] = needs(ON_9_AND_13);
 const fn needs(channel: Ghz2_4Channel) -> [Need; 2] {
     [
         Need::Exclusive(ROUTER),
-        Need::Air(Spectrum::wifi(
+        Need::Air {
             channel,
-            spectrum::Need::Strict,
-            Emits::Normal,
-        )),
+            need: spectrum::Need::Strict,
+            emits: Emits::Normal,
+        },
     ]
 }
 

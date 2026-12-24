@@ -958,6 +958,10 @@ impl Service {
             });
             return;
         }
+        if let Some(refusal) = refuse_unreadable(&request.claims) {
+            outbox.push(&refusal);
+            return;
+        }
         // A tool that acts on a board now is told at once; a run waits.
         if request.scenarios.is_empty()
             && request.maintenance.is_none()
@@ -1029,6 +1033,10 @@ impl Service {
     /// must allow; the joined client gets a token of its own allowing
     /// `claims` only, so each level of delegation narrows.
     fn join(&self, connection: u64, token: &str, claims: &[Claim], outbox: &Outbox) {
+        if let Some(refusal) = refuse_unreadable(claims) {
+            outbox.push(&refusal);
+            return;
+        }
         let mut inner = lock(&self.shared.inner);
         let found = inner.leases.iter_mut().find_map(|(id, lease)| {
             if lease.ending.is_some() {
@@ -1655,6 +1663,13 @@ impl Service {
 }
 
 /// Running operation `id` of connection `connection`.
+/// A range of the air that cannot be read orders its lease against no other: it is refused here.
+fn refuse_unreadable(claims: &[Claim]) -> Option<Reply> {
+    spectrum::unreadable(claims).map(|claim| Reply::Refused {
+        reason: format!("`{}` names no range of the air", claim.resource),
+    })
+}
+
 fn running(inner: &Inner, connection: u64, id: u64) -> Option<&Running> {
     inner
         .leases

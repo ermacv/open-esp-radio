@@ -34,14 +34,15 @@ const ADVERTISEMENT: Advertisement = match Advertisement::new(
 };
 #[test]
 fn workload_is_finite_and_separates_single_fixed_and_rotating_sources() {
-    assert_eq!(request(0).unwrap().offset_us, 1_000_000);
+    assert_eq!(request(0).unwrap().offset, Duration::from_secs(1));
     assert_eq!(request(1).unwrap().source, request(200).unwrap().source);
     let rotating: std::collections::BTreeSet<_> = (201..REQUESTS)
         .map(|i| request(i).unwrap().source)
         .collect();
     assert_eq!(rotating.len(), 200);
     assert!(request(REQUESTS).is_none());
-    assert!(request(400).unwrap().offset_us < 7_000_000);
+    assert_eq!(request(2).unwrap().offset, Duration::from_millis(3_005));
+    assert_eq!(request(400).unwrap().offset, Duration::from_millis(6_995));
 }
 #[test]
 fn generated_frames_are_accepted_by_the_production_probe_parser() {
@@ -80,7 +81,9 @@ fn partial_submission_and_missed_pacing_are_not_success() {
         ..Default::default()
     };
     assert!(r.validate().is_ok());
-    r.maximum_lateness_us = MAX_LATENESS_US + 1;
+    r.maximum_lateness_us = 4_000;
+    assert!(r.validate().is_ok());
+    r.maximum_lateness_us = 4_001;
     assert!(r.validate().is_err());
     r.maximum_lateness_us = 0;
     r.submitted -= 1;

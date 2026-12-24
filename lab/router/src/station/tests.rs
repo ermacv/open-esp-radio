@@ -14,15 +14,23 @@ fn station_requires_the_target_and_all_association_flags() {
 fn leases_are_unique_for_the_exact_target_and_keep_expiration() {
     assert_eq!(parse_lease("").unwrap(), None);
     assert_eq!(
-        parse_lease("192.0.2.8 0")
-            .unwrap()
-            .unwrap()
-            .remaining_seconds,
-        0
+        parse_lease("192.0.2.8 0").unwrap().unwrap().remaining,
+        Remaining::For(Duration::ZERO)
     );
     assert_eq!(
         parse_lease("192.0.2.8 3600").unwrap().unwrap().address,
         Ipv4Addr::new(192, 0, 2, 8)
+    );
+    let endless = parse_lease("192.0.2.8 no-end").unwrap().unwrap();
+    assert_eq!(endless.remaining, Remaining::NoEnd);
+    assert_eq!(
+        serde_json::to_string(&endless).unwrap(),
+        r#"{"address":"192.0.2.8","remaining":"no-end"}"#
+    );
+    let ending = parse_lease("192.0.2.8 3600").unwrap().unwrap();
+    assert_eq!(
+        serde_json::to_string(&ending).unwrap(),
+        r#"{"address":"192.0.2.8","remaining":{"seconds":3600}}"#
     );
     for text in [
         "192.0.2.8 10\n192.0.2.9 20",
@@ -36,14 +44,48 @@ fn leases_are_unique_for_the_exact_target_and_keep_expiration() {
     }
 }
 
+/// The router whose one lease has no end: it answers what the script prints for an expiry of 0.
+struct Endless;
+
+impl Remote for Endless {
+    fn run(&mut self, script: &str) -> Result<String> {
+        let (_, printed) = script.split_once("if($1==0) print $3, \"").unwrap();
+        let (word, _) = printed.split_once('"').unwrap();
+        Ok(format!("192.0.2.8 {word}\n"))
+    }
+}
+
+#[test]
+fn a_lease_without_an_end_is_told_so_and_not_as_a_number() {
+    let target = Mac::parse("02:00:00:00:00:01").unwrap();
+    let told = lease(&mut Endless, target).unwrap().unwrap();
+    assert_eq!(told.remaining, Remaining::NoEnd);
+}
+
+#[test]
+fn a_series_says_its_interval_once_and_is_bounded_by_it() {
+    let address = Ipv4Addr::new(192, 0, 2, 8);
+    assert_eq!(
+        ping_script(address, EchoCount::Ten),
+        "LC_ALL=C ping -n -c 10 -i 1 -W 1 192.0.2.8"
+    );
+    assert_eq!(
+        series(EchoCount::Hundred, ECHO_SPARE),
+        Duration::from_secs(115)
+    );
+}
+
 #[test]
 fn native_ping_preserves_sequence_gaps_and_every_duplicate_rtt() {
     let ping = parse_ping(include_str!("fixtures/ping-iputils.txt")).unwrap();
-    assert_eq!((ping.sent, ping.received, ping.interval_ms), (4, 3, 1000));
+    assert_eq!(
+        (ping.sent, ping.received, ping.interval),
+        (4, 3, ECHO_INTERVAL)
+    );
     assert_eq!(
         ping.replies
             .iter()
-            .map(|reply| (reply.sequence, reply.rtt_us, reply.duplicate))
+            .map(|reply| (reply.sequence, reply.rtt.as_micros(), reply.duplicate))
             .collect::<Vec<_>>(),
         [
             (1, 123, false),
@@ -55,10 +97,10 @@ fn native_ping_preserves_sequence_gaps_and_every_duplicate_rtt() {
     assert_eq!(
         ping.rtt,
         Some(PingRtt {
-            min_us: 123,
-            avg_us: 125,
-            max_us: 128,
-            mdev_us: Some(2),
+            min: Duration::from_micros(123),
+            avg: Duration::from_micros(125),
+            max: Duration::from_micros(128),
+            mdev: Some(Duration::from_micros(2)),
         })
     );
 }
@@ -70,17 +112,17 @@ fn busybox_native_output_keeps_its_zero_based_sequences_and_absent_mdev() {
     assert_eq!(
         ping.replies
             .iter()
-            .map(|reply| (reply.sequence, reply.rtt_us, reply.duplicate))
+            .map(|reply| (reply.sequence, reply.rtt.as_micros(), reply.duplicate))
             .collect::<Vec<_>>(),
         [(0, 1234, false), (2, 2500, false), (2, 3000, true)]
     );
     assert_eq!(
         ping.rtt,
         Some(PingRtt {
-            min_us: 1234,
-            avg_us: 2244,
-            max_us: 3000,
-            mdev_us: None,
+            min: Duration::from_micros(1234),
+            avg: Duration::from_micros(2244),
+            max: Duration::from_micros(3000),
+            mdev: None,
         })
     );
 }
@@ -153,7 +195,7 @@ fn missing_or_invalid_ping_data_returns_typed_errors() {
 #[test]
 fn ping_decimal_times_are_exact_and_invalid_or_overflowing_values_are_errors() {
     for (text, value) in [("0", 0), ("1", 1000), ("12.3", 12300), ("0.001000", 1)] {
-        assert_eq!(ping_time_us(text), Ok(value));
+        assert_eq!(ping_time(text), Ok(Duration::from_micros(value)));
     }
     for text in [
         "-1",
@@ -165,10 +207,7 @@ fn ping_decimal_times_are_exact_and_invalid_or_overflowing_values_are_errors() {
         "0.0001",
         "18446744073709551615",
     ] {
-        assert_eq!(
-            ping_time_us(text),
-            Err(PingParseError::InvalidRoundTripTime)
-        );
+        assert_eq!(ping_time(text), Err(PingParseError::InvalidRoundTripTime));
     }
 }
 

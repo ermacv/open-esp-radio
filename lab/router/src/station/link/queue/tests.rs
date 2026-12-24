@@ -45,6 +45,11 @@ fn answer(
     )
 }
 
+/// The router's clock at `ms`.
+fn at(ms: u64) -> RouterInstant {
+    RouterInstant::from_micros(ms * 1_000)
+}
+
 /// A station `aqm` file of TID 0 and TID 7 rows.
 fn station(tid0: &str, tid7: &str) -> String {
     format!("{HEADER}\n0 2 {tid0} 0x6(RUN AMPDU NO-AMSDU)\n7 0 {tid7} 0x0(RUN)\n")
@@ -73,7 +78,7 @@ fn the_station_file_reads_every_column_by_its_header_with_its_unit_scope_and_tim
     assert_eq!((tid0.tid, tid0.ac), (0, Some(2)));
     assert_eq!(tid0.flags.as_deref(), Some("0x6(RUN AMPDU NO-AMSDU)"));
     let scope = Scope::StationTid { tid: 0 };
-    let observed = |value, counts| Some(Observed::new(value, counts, scope, 100_020));
+    let observed = |value, counts| Some(Observed::new(value, counts, scope, at(100_020)));
     assert_eq!(tid0.backlog_bytes, observed(1500, Counts::QueuedBytes));
     assert_eq!(tid0.backlog_packets, observed(1, Counts::QueuedPackets));
     assert_eq!(tid0.new_flows, observed(3, Counts::FlowActivations));
@@ -214,8 +219,8 @@ fn a_file_its_header_does_not_describe_refuses_the_observation() {
 
 #[test]
 fn the_clock_reads_hundredths_of_seconds() {
-    assert_eq!(parse_clock("508749.69").unwrap(), 508_749_690);
-    assert_eq!(parse_clock("0.05").unwrap(), 50);
+    assert_eq!(parse_clock("508749.69").unwrap(), at(508_749_690));
+    assert_eq!(parse_clock("0.05").unwrap(), at(50));
     for refused in ["", "12", "12.5", "12.500", "x.10", "1.x0"] {
         assert!(parse_clock(refused).is_err(), "{refused}");
     }

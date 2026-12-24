@@ -11,15 +11,15 @@ description = "The Linux fixture contract of the HIL stand: where the network he
 [dependencies]
 oer-os-files = { path = "../../os/files" }
 oer-os-process = { path = "../../os/process" }
+oer-portable-time-values = { path = "../../portable/time/values" }
+oer-protocols-ieee80211-wire = { path = "../../protocols/ieee80211/wire" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 
 [dev-dependencies]
 oer-portable-time-contracts-clock = { path = "../../portable/time/contracts/clock" }
-oer-protocols-ieee80211-wire = { path = "../../protocols/ieee80211/wire" }
 oer-protocols-ieee802-wire = { path = "../../protocols/ieee802/wire" }
-oer-portable-time-values = { path = "../../portable/time/values" }
 oer-portable-time-model = { path = "../../portable/time/model" }
 
 [lints]

@@ -170,16 +170,17 @@ mod tests {
 
     #[test]
     fn ranges_order_radio_use_between_new_leases_and_the_air_claim_for_old_ones() {
-        use crate::claims::spectrum::{BAND_2G4, BAND_5G, Emits, Need, Spectrum};
+        use crate::claims::spectrum::Spectrum;
         use Mode::{Exclusive, Shared};
-        let with = |board: &str, range: Spectrum| {
+        let with = |board: &str, range: &str| {
+            let range = Spectrum::parse(range).unwrap();
             let mut claims = vec![Claim::board(board)];
             claims.extend(range.claims());
             normalize(&claims)
         };
-        let calibration = with("a", Spectrum::new(BAND_2G4, Need::Strict, Emits::Normal));
-        let five = with("b", Spectrum::new(BAND_5G, Need::Tolerant, Emits::Normal));
-        let peer = with("d", Spectrum::ieee802154(15, Need::Tolerant, Emits::Normal));
+        let calibration = with("a", "spectrum:2400000-2483500:strict:normal");
+        let five = with("b", "spectrum:5150000-5895000:tolerant:normal");
+        let peer = with("d", "spectrum:2424000-2426000:tolerant:normal");
         assert!(
             !conflict(&calibration, &five),
             "disjoint bands run together"

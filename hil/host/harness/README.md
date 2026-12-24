@@ -22,7 +22,7 @@ role's image built with exactly those features); `main` then:
    it (`Scenario::using_air_exclusively`); of the stand's other equipment
    what the groups of the run's cases name (`Group::leasing`), all in one
    lease: a resource (`Need::Exclusive`), which is refused before the build
-   where the stand file does not name it, or the range of the air that the
+   where the stand file does not name it, or the channel that the
    cases use (`Need::Air`), by which another program's capture finds them;
 3. has the service write the image unless the board's receipt says it runs
    it; the service records the write in the board journal;

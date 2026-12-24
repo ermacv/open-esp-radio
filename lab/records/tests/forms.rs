@@ -17,9 +17,9 @@ use oer_lab_records::{
     owner::Owner,
     preempt::Preemption,
     readiness::{Emission, Readiness},
-    router::{CaptureWidth, RouterAccessCategory, RouterChannelWidth, RouterOperation},
+    router::{CaptureWidth, EchoCount, RouterAccessCategory, RouterChannelWidth, RouterOperation},
     station_link::{
-        Bitrate, RateFormat, StationLink, Survey,
+        Bitrate, RateFormat, RouterInstant, StationLink, Survey,
         queue::{
             Association, Balance, Change, Counts, Delta, Invalid, Kind, Observed, QueueWindow,
             RadioEntry, RadioQueues, Raw, Remainder, Scope, StationQueues, TidChange, TidQueue,
@@ -304,8 +304,11 @@ fn a_router_operation_is_tagged_by_its_name() {
             r#"{"router":"lease","mac":"02:00:00:00:00:01"}"#,
         ),
         (
-            RouterOperation::Ping { address, count: 3 },
-            r#"{"router":"ping","address":"10.0.0.1","count":3}"#,
+            RouterOperation::Ping {
+                address,
+                count: EchoCount::Ten,
+            },
+            r#"{"router":"ping","address":"10.0.0.1","count":10}"#,
         ),
         (
             RouterOperation::Deauthenticate { mac: mac() },
@@ -326,8 +329,11 @@ fn a_router_operation_is_tagged_by_its_name() {
             r#"{"router":"verify-network","before":"b"}"#,
         ),
         (
-            RouterOperation::CaptureEchoes { address, count: 2 },
-            r#"{"router":"capture-echoes","address":"10.0.0.1","count":2}"#,
+            RouterOperation::CaptureEchoes {
+                address,
+                count: EchoCount::Hundred,
+            },
+            r#"{"router":"capture-echoes","address":"10.0.0.1","count":100}"#,
         ),
         (
             RouterOperation::Departure { mac: mac() },
@@ -375,7 +381,7 @@ fn a_router_operation_is_tagged_by_its_name() {
 }
 
 fn observed(counts: Counts, scope: Scope) -> Observed {
-    Observed::new(12, counts, scope, 1000)
+    Observed::new(12, counts, scope, RouterInstant::from_micros(1_000_000))
 }
 
 #[test]

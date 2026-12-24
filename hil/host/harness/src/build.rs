@@ -1,7 +1,11 @@
 //! The build a run's images are made with, by role, and the groups of cases
 //! each build is for.
 
-use oer_lab_records::claims::{Claim, spectrum::Spectrum};
+use oer_lab_records::claims::{
+    Claim,
+    spectrum::{self, Emits, Spectrum},
+};
+use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 
 use crate::{Case, Scenario};
 
@@ -24,9 +28,13 @@ pub enum Need {
     /// The resource of this name, by which the LAB service leases it, and nobody else beside
     /// the run.
     Exclusive(&'static str),
-    /// This range of the air, as the cases use it: what listens beside the run finds its
+    /// The frequencies of this channel, as the cases use them: what listens beside the run finds its
     /// channel by it.
-    Air(Spectrum),
+    Air {
+        channel: Ghz2_4Channel,
+        need: spectrum::Need,
+        emits: Emits,
+    },
 }
 
 impl Need {
@@ -34,14 +42,18 @@ impl Need {
     pub(crate) const fn resource(self) -> Option<&'static str> {
         match self {
             Self::Exclusive(resource) => Some(resource),
-            Self::Air(_) => None,
+            Self::Air { .. } => None,
         }
     }
 
     pub(crate) fn claims(self) -> Vec<Claim> {
         match self {
             Self::Exclusive(resource) => vec![Claim::exclusive(resource)],
-            Self::Air(range) => range.claims().into(),
+            Self::Air {
+                channel,
+                need,
+                emits,
+            } => Spectrum::wifi(channel, need, emits).claims().into(),
         }
     }
 }

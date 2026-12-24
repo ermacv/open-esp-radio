@@ -17,7 +17,7 @@ use serde_json::json;
 
 /// The sampler's period, which the turns' own is no multiple of: ticks that
 /// ran in step with the turns would tell one place of them.
-const PERIOD_MICROS: u32 = 251;
+const PERIOD: Duration = Duration::from_micros(251);
 /// The turns of a run: some 4 000 samples.
 const TURNS: u16 = 20;
 /// How far a share may lie from the known one: 3 points.
@@ -33,7 +33,7 @@ const SCENARIO: Scenario = Scenario::new(
         Request::KEYS,
     ],
 )
-.profiled(PERIOD_MICROS);
+.profiled(PERIOD);
 
 const CASES: [Case; 2] = [
     Case {
@@ -127,9 +127,11 @@ fn cost(cx: &mut Cx<'_>) -> Result<(), Failure> {
 /// The nanoseconds a tick takes; `None` where the loop was no slower with it.
 fn nanos_a_tick(with: &Spun, without: &Spun) -> Option<u64> {
     let missing = without.rounds.checked_sub(with.rounds)?;
-    u64::from(missing)
-        .saturating_mul(u64::from(PERIOD_MICROS).saturating_mul(1000))
-        .checked_div(u64::from(without.rounds))
+    let nanos = PERIOD
+        .as_nanos()
+        .saturating_mul(missing.into())
+        .checked_div(without.rounds.into())?;
+    u64::try_from(nanos).ok()
 }
 
 #[cfg(test)]

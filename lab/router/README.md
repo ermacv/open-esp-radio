@@ -145,8 +145,8 @@ and the host refuses any line outside the allowlist. In order:
    config=$(uci show wireless) && printf '%s\n' "$config" | grep -E '^wireless\.[^.=]+=(wifi-device|wifi-iface)$|^wireless\.[^.=]+\.(device|mode|disabled|hidden|ssid|band|hwmode|channel|htmode|beacon_int|country|encryption|ieee80211ax|ieee80211r|ieee80211w|wpa_group_rekey)='
    ```
 
-3. The regulatory domain of the radio's UCI `country`, set and awaited up
-   to ten seconds: a freshly booted router keeps the world domain (`00`,
+3. The regulatory domain of the radio's UCI `country`, set and looked for
+   ten times, a second apart: a freshly booted router keeps the world domain (`00`,
    channels 12 and 13 `no IR`) until a radio starts with its country.
 
    ```sh
@@ -481,12 +481,12 @@ ended without an error, the interface is gone and `tcpdump`'s stderr was
 read whole (a read error, a bound or UTF-8 failure, or a panic of its
 reader fails the capture, keeping the prefix read). The pcap bytes go to
 the sink alone; `tcpdump`'s stderr goes into the report or the error.
-`station::lease` reads its DHCP address and lifetime from the isolated lease
-file. `station::stream::Capture::start_peer` observes peer-originated ICMP
+`station::lease` reads its DHCP address and what is left of its lifetime, or
+that it has no end, from the isolated lease file. `station::stream::Capture::start_peer` observes peer-originated ICMP
 requests and DUT replies; a complete capture requires every pair and clean
 capture statistics. The departure observer counts fresh hostapd events.
 `station::ping` returns native ping counts, every reply's sequence/RTT/duplicate
 marker and the reported RTT summary, parsed on the host without an `awk` filter.
 Only numeric observations are retained. Both iputils and BusyBox formats are
 accepted; missing RTT statistics stay absent and malformed observations return
-typed parse errors. Times use exact integer microseconds.
+typed parse errors. Times are exact to the microsecond.

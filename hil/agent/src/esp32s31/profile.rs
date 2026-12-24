@@ -25,8 +25,8 @@ impl<T: SamplerTimer, const N: usize> Service for Sampler<T, N> {
     type Idle = Idle<Timer<T>>;
     type Runs = Runs;
 
-    fn start(&mut self, idle: Self::Idle, period_micros: u32) -> Result<Runs, Self::Idle> {
-        match Period::new(Duration::from_micros(u64::from(period_micros))) {
+    fn start(&mut self, idle: Self::Idle, period: Duration) -> Result<Runs, Self::Idle> {
+        match Period::new(period) {
             Ok(period) => self.0.start(idle, period),
             Err(_) => Err(idle),
         }

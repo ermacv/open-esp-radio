@@ -116,8 +116,8 @@ pub enum AirtimePhase {
 #[serde(deny_unknown_fields)]
 pub struct AirtimeChange {
     pub ac: String,
-    pub before: [u32; 2],
-    pub after: [u32; 2],
+    pub before: [u64; 2],
+    pub after: [u64; 2],
 }
 
 impl std::fmt::Display for BoardEvent {

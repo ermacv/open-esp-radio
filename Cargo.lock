@@ -1948,6 +1948,7 @@ dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-address-space",
  "oer-protocols-hil-protocol",
+ "oer-protocols-ieee80211-wire",
  "postcard-schema",
  "serde",
  "serde_json",
@@ -2500,6 +2501,7 @@ name = "oer-hil-services-profile"
 version = "0.1.0"
 dependencies = [
  "heapless",
+ "oer-portable-time-values",
  "oer-protocols-hil-agent",
  "oer-protocols-hil-protocol",
  "postcard",
@@ -2741,7 +2743,10 @@ name = "oer-lab-records"
 version = "0.1.0"
 dependencies = [
  "oer-lab-model",
+ "oer-portable-time-values",
+ "oer-protocols-ieee80211-contracts-lower-mac",
  "oer-protocols-ieee80211-wire",
+ "oer-protocols-radio-regulatory",
  "serde",
  "serde_json",
 ]
@@ -2755,6 +2760,7 @@ dependencies = [
  "oer-lab-records",
  "oer-os-process",
  "oer-protocols-ieee80211-wire",
+ "oer-protocols-radio-regulatory",
  "rustix",
  "serde",
  "serde_json",

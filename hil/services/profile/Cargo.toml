@@ -10,6 +10,7 @@ readme = "README.md"
 description = "The HIL profile service: what a hart does with its time, asked while the image runs a case's command"
 
 [dependencies]
+oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol", default-features = false }
 heapless = { version = "0.9.3", features = ["serde"] }

@@ -32,12 +32,12 @@ fn all(values: [u64; 9]) -> Row {
 
 fn tid(tid: u8, row: Row, at_ms: u64) -> TidQueue {
     let scope = Scope::StationTid { tid };
-    let value = |at: usize| {
-        row.get(at)
+    let value = |column: usize| {
+        row.get(column)
             .copied()
             .flatten()
-            .zip(COLUMNS.get(at))
-            .map(|(value, counts)| Observed::new(value, *counts, scope, at_ms))
+            .zip(COLUMNS.get(column))
+            .map(|(value, counts)| Observed::new(value, *counts, scope, at(at_ms)))
     };
     TidQueue {
         tid,
@@ -54,6 +54,11 @@ fn tid(tid: u8, row: Row, at_ms: u64) -> TidQueue {
         flags: None,
         unknown: BTreeMap::new(),
     }
+}
+
+/// The router's clock at `ms`.
+fn at(ms: u64) -> RouterInstant {
+    RouterInstant::from_micros(ms * 1_000)
 }
 
 fn raw(at_ms: u64) -> Raw {
@@ -100,7 +105,7 @@ fn read(
                     (*name).to_owned(),
                     RadioEntry {
                         access: Some("R".to_owned()),
-                        value: Some(Observed::new(value, *counts, Scope::Radio, queues_ms)),
+                        value: Some(Observed::new(value, *counts, Scope::Radio, at(queues_ms))),
                     },
                 )
             })
