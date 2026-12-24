@@ -3,7 +3,7 @@
 
 use super::{Devices, LoopDistance, Waits, hold_baseband_pll, start};
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
+use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Region, Unmarked};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
@@ -52,12 +52,15 @@ enum Drive {
     Loop,
 }
 
+/// A switch: its region, its word's offset, its bit, and what its change is.
+type Switch = (Region, u32, u32, fn(bool) -> Did);
+
 /// The changes of the switches that the writes make, in order.
 fn told(log: &Log) -> Vec<Did> {
     let mut words = std::collections::BTreeMap::new();
     let mut told = Vec::new();
     // The switches by region, offset and bit.
-    let switches: [(_, u32, u32, fn(bool) -> Did); 7] = [
+    let switches: [Switch; 7] = [
         (regions::pmu::REGION, 0x34, 14, |on| {
             Did::Select(if on { Drive::Register } else { Drive::Loop })
         }),
@@ -128,7 +131,7 @@ fn run(budget: u64) -> (Log, Result<(), WaitFailure>) {
                 clock: &mut clock,
             },
             held,
-            LoopDistance::of(CodeDistance::new(true, U32::constant::<6>())),
+            LoopDistance::of(CodeDistance::Minus(U32::constant::<6>())),
             WAITS,
             &deadline,
         )

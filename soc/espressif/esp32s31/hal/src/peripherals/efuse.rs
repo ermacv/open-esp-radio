@@ -132,7 +132,11 @@ impl<P: Placement> CoreFuseRegisters<P> {
             .read_rd_mac_sys5()
             .lp_hp_dbias_vol_gap()
             .split::<4, 1>();
-        Some(CodeDistance::new(sign.get() != 0, codes))
+        Some(if sign.get() == 0 {
+            CodeDistance::Plus(codes)
+        } else {
+            CodeDistance::Minus(codes)
+        })
     }
 }
 

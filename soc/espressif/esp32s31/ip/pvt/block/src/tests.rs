@@ -27,11 +27,16 @@ fn the_loop_s_distance_is_eight_codes_less_than_the_measured_one_and_held_at_min
         (false, 8, false, 0),
         (false, 15, false, 7),
     ] {
-        let distance = LoopDistance::of(CodeDistance::new(negative, U32::new(codes).unwrap()));
+        let codes = U32::new(codes).unwrap();
+        let distance = LoopDistance::of(if negative {
+            CodeDistance::Minus(codes)
+        } else {
+            CodeDistance::Plus(codes)
+        });
         assert_eq!(
             (distance.negative, distance.codes.get()),
             (flag, loop_codes),
-            "{negative} {codes}"
+            "{negative} {codes:?}"
         );
     }
 }
@@ -51,10 +56,7 @@ fn a_block_set_up_and_running_has_the_words_of_the_vendor_s_program() {
     }
     let mut monitor = VoltageMonitor::new(PvtLoop::host(&mut words).expect("holds the block"));
     monitor.open();
-    monitor.set_up_loop(LoopDistance::of(CodeDistance::new(
-        true,
-        U32::constant::<6>(),
-    )));
+    monitor.set_up_loop(LoopDistance::of(CodeDistance::Minus(U32::constant::<6>())));
     monitor.start_loop();
     monitor.set_up_pump();
     monitor.start_pump();
