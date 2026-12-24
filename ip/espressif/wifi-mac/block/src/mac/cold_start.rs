@@ -16,7 +16,7 @@ pub enum ColdStart {
 impl<P: Placement> Mac<P> {
     /// Ask for the cold start.
     ///
-    /// SOURCE: complete pinned `libpp.a[hal_mac.o]::hal_init`, its first edge.
+    /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::hal_init`, its first edge.
     pub fn request_cold_start(&mut self) {
         self.cold_handshake.modify_cold_handshake_control(|w| {
             w.set_request();

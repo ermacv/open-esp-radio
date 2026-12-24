@@ -2,7 +2,7 @@ schema = 1
 
 [layout]
 name = "WIFI_BEACON_RX_DESCRIPTOR"
-description = "Project-assigned name. The twelve-byte descriptor at the start of the fixed 1-KiB beacon receive memory. wDev_BeaconMemory_Init initializes it through the CPU/APB view; wdevProcessModemStateRxBeacon copies it and substitutes the CPU buffer address before delivery. The two sourced bus views are not independently allocatable. No completion predicate, release protocol or general alias mapping is established."
+description = "Project-assigned name. The twelve-byte descriptor at the start of the fixed 1-KiB beacon receive memory. wDev_BeaconMemory_Init initializes it through the CPU/APB view; libpp[wdev.o]::wdevProcessModemStateRxBeacon copies it and substitutes the CPU buffer address before delivery. The two sourced bus views are not independently allocatable. No completion predicate, release protocol or general alias mapping is established."
 size = 12
 align = 4
 

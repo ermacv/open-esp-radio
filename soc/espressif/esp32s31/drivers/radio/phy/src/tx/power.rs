@@ -39,9 +39,9 @@ pub struct PhyTxTargetPowerPair {
 ///
 /// SOURCE: pinned `libphy.a`, `phy_chan14_mic_cfg_new`: with channel 14's
 /// option on (`phy_param[38]`), a switch to channel 14 calls
-/// `phy_set_most_tpw(phy_param[36])`, and `phy_param[36]` is 0x30 in the
+/// `libphy[phy_feature.o]::phy_set_most_tpw(phy_param[36])`, and `phy_param[36]` is 0x30 in the
 /// library's `.data`, written by nobody; any other channel calls
-/// `phy_set_most_tpw(phy_param[6])`. `phy_set_most_tpw` stores its argument
+/// `libphy[phy_feature.o]::phy_set_most_tpw(phy_param[6])`. `libphy[phy_feature.o]::phy_set_most_tpw` stores its argument
 /// into `phy_param[6]`, which the ROM's `phy_get_chan_target_power` reads as
 /// every rate's maximum (`phy_wifi_get_target_power`, `phy_get_most_tpw`;
 /// BLOB_LIBPHY_CHANNEL_14_BRANCH_20261212).

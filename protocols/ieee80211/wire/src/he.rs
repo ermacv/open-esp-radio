@@ -85,7 +85,7 @@ impl HeMuSigBMimoUser {
     }
 }
 
-// SOURCE[ROM_REV0_MU_MIMO_SPECIAL_CFG]: qualified ESP32-S31 rev0 ROM image,
+// SOURCE(esp32s31)[ROM_REV0_MU_MIMO_SPECIAL_CFG]: qualified ESP32-S31 rev0 ROM image,
 // symbols `mu_mimo_special_cfg_user_num_2` through `_8` at
 // 0x2f84fee8, 0x2f84fe80, 0x2f84fe28, 0x2f84fdf0, 0x2f84fdd0,
 // 0x2f84fdc0 and 0x2f84fdb8. Each configuration occupies the exact
@@ -242,7 +242,7 @@ impl HeMuSigBUser {
     }
 }
 
-// SOURCE[ROM_REV0_SIGB_COMMON_RU_ALLOCATION]:
+// SOURCE(esp32s31)[ROM_REV0_SIGB_COMMON_RU_ALLOCATION]:
 // qualified ESP32-S31 rev0 ROM image,
 // symbols `sigb_common_ru_allocation` at 0x2f84ff38 (144 bytes) and
 // `sigb_ru_allocation_user_num` at 0x2f84ffc8 (16 bytes). Each row is the

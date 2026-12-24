@@ -36,7 +36,7 @@
 //! tests run both harts' reads under seeded and alternating schedules, with
 //! queued and absorbed strobes.
 //!
-//! SOURCE: ESP-IDF 4d59230d `esp_hal_systimer/systimer_hal.c`
+//! SOURCE(esp32s31): ESP-IDF 4d59230d `esp_hal_systimer/systimer_hal.c`
 //! (`systimer_hal_get_counter_value`: update, wait for valid, LO/HI/LO) and
 //! esp-hal 1f646c5 `timer/systimer.rs` (`Unit::read_count`).
 

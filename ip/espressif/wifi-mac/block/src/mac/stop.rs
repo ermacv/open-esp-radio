@@ -9,7 +9,7 @@ impl<P: Placement> Mac<P> {
     /// Ask the MAC to stop, the complete `WIFI_PS_NONE` request: for a quiet
     /// around a channel's tune, and for the stop before the block's reset.
     ///
-    /// SOURCE: `BLOB_LIBPP_MAC_CHANNEL_SWITCH`, specifically complete
+    /// SOURCE(esp32s31): `BLOB_LIBPP_MAC_CHANNEL_SWITCH`, specifically complete
     /// `libpp[hal_mac.o]::hal_mac_deinit`, and the exact transcription retained in
     /// `PROMOTED_CHANNEL_SWITCH`. With the all-ones no-power-save retention
     /// mask the vendor leaf sets bit 12 and bits 23:16 in one RMW.

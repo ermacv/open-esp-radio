@@ -41,14 +41,22 @@ fn unit_facts(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<Vec<PathBu
         .collect())
 }
 
+/// One description of the register model or of a unit's facts.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Description {
+    /// Its file, relative to the repository's root.
+    pub file: PathBuf,
+    /// The `id` beside it: a source has one.
+    pub id: Option<String>,
+    pub text: String,
+    /// The ids of the sources beside it, on which it stands.
+    pub sources: Vec<String>,
+}
+
 /// Every `description` string of the TOML files at or below `chip`'s
-/// register model's paths and its units' facts that exist, in path order, with the file it is
-/// in, relative to `root`, in `fs`.
-pub fn descriptions(
-    fs: &dyn FileSystem,
-    root: &Path,
-    chip: &str,
-) -> Result<Vec<(PathBuf, String)>> {
+/// register model's paths and its units' facts that exist, in path order, with what
+/// stands beside it, in `fs`.
+pub fn descriptions(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<Vec<Description>> {
     let mut texts = Vec::new();
     for path in description_paths(chip)
         .into_iter()
@@ -70,7 +78,10 @@ pub fn descriptions(
             let mut found = Vec::new();
             item_descriptions(document.as_item(), &mut found);
             let relative = file.strip_prefix(root).unwrap_or(&file).to_path_buf();
-            texts.extend(found.into_iter().map(|text| (relative.clone(), text)));
+            texts.extend(found.into_iter().map(|found| Description {
+                file: relative.clone(),
+                ..found
+            }));
         }
     }
     Ok(texts)
@@ -95,24 +106,38 @@ fn toml_files(fs: &dyn FileSystem, directory: &Path, out: &mut Vec<PathBuf>) -> 
     Ok(())
 }
 
-fn item_descriptions(item: &toml_edit::Item, out: &mut Vec<String>) {
+/// The description of one table, by its values, if it has one.
+fn of_table<'t>(value: impl Fn(&str) -> Option<&'t toml_edit::Value>) -> Option<Description> {
+    let text = value("description")?.as_str()?.to_owned();
+    let words = value("sources").and_then(toml_edit::Value::as_array);
+    Some(Description {
+        file: PathBuf::new(),
+        id: value("id")
+            .and_then(toml_edit::Value::as_str)
+            .map(str::to_owned),
+        text,
+        sources: words
+            .into_iter()
+            .flatten()
+            .filter_map(toml_edit::Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+    })
+}
+
+fn table_descriptions(table: &toml_edit::Table, out: &mut Vec<Description>) {
+    out.extend(of_table(|key| table.get(key)?.as_value()));
+    for (_, item) in table.iter() {
+        item_descriptions(item, out);
+    }
+}
+
+fn item_descriptions(item: &toml_edit::Item, out: &mut Vec<Description>) {
     match item {
-        toml_edit::Item::Table(table) => {
-            for (key, item) in table.iter() {
-                match item.as_str() {
-                    Some(text) if key == "description" => out.push(text.to_owned()),
-                    _ => item_descriptions(item, out),
-                }
-            }
-        }
+        toml_edit::Item::Table(table) => table_descriptions(table, out),
         toml_edit::Item::ArrayOfTables(tables) => {
             for table in tables.iter() {
-                for (key, item) in table.iter() {
-                    match item.as_str() {
-                        Some(text) if key == "description" => out.push(text.to_owned()),
-                        _ => item_descriptions(item, out),
-                    }
-                }
+                table_descriptions(table, out);
             }
         }
         toml_edit::Item::Value(value) => value_descriptions(value, out),
@@ -120,14 +145,12 @@ fn item_descriptions(item: &toml_edit::Item, out: &mut Vec<String>) {
     }
 }
 
-fn value_descriptions(value: &toml_edit::Value, out: &mut Vec<String>) {
+fn value_descriptions(value: &toml_edit::Value, out: &mut Vec<Description>) {
     match value {
         toml_edit::Value::InlineTable(table) => {
-            for (key, value) in table.iter() {
-                match value.as_str() {
-                    Some(text) if key == "description" => out.push(text.to_owned()),
-                    _ => value_descriptions(value, out),
-                }
+            out.extend(of_table(|key| table.get(key)));
+            for (_, value) in table.iter() {
+                value_descriptions(value, out);
             }
         }
         toml_edit::Value::Array(values) => {
@@ -155,7 +178,7 @@ mod tests {
              [peripherals.registers.register]\nname = \"rcGetRate\"\n\
              [[peripherals.registers.register.fields]]\n\
              description = \"bt_bb_rx_dpo_set replaces this field\"\n\
-             values = [{ name = \"on\", description = \"inline phy_enable\" }]\n",
+             values = [{ name = \"on\", description = \"inline phy_enable\", sources = [\"x\"] }]\n",
         )
         .unwrap();
         // A file of another kind than TOML holds no description.
@@ -189,18 +212,31 @@ mod tests {
         let model = PathBuf::from("soc/espressif/chip/registers/types/radio/a.toml");
         let evidence = PathBuf::from("soc/espressif/chip/registers/evidence/e.toml");
         let definitions = PathBuf::from("soc/espressif/chip/registers/dictionaries.toml");
+        let found: Vec<_> = descriptions(&fs, root, "chip")
+            .unwrap()
+            .into_iter()
+            .map(|found| (found.file, found.text, found.id, found.sources))
+            .collect();
+        let plain = |file: &PathBuf, text: &str| (file.clone(), text.to_owned(), None, vec![]);
         assert_eq!(
-            descriptions(&fs, root, "chip").unwrap(),
+            found,
             [
-                (evidence, "libpp[pm.o]::pm_on".to_owned()),
-                (model.clone(), "complete bt_bb_v2_init_cmplx".to_owned()),
+                (
+                    evidence,
+                    "libpp[pm.o]::pm_on".to_owned(),
+                    Some("x".to_owned()),
+                    vec![]
+                ),
+                plain(&model, "complete bt_bb_v2_init_cmplx"),
+                plain(&model, "bt_bb_rx_dpo_set replaces this field"),
                 (
                     model.clone(),
-                    "bt_bb_rx_dpo_set replaces this field".to_owned()
+                    "inline phy_enable".to_owned(),
+                    None,
+                    vec!["x".to_owned()]
                 ),
-                (model, "inline phy_enable".to_owned()),
-                (definitions, "BIT(PMU_HP_ICG_MODEM_CODE_SLEEP)".to_owned()),
-                (unit, "a unit of rom_i2c_writeReg".to_owned()),
+                plain(&definitions, "BIT(PMU_HP_ICG_MODEM_CODE_SLEEP)"),
+                plain(&unit, "a unit of rom_i2c_writeReg"),
             ]
         );
     }

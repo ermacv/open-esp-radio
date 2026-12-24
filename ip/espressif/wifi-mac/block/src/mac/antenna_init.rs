@@ -8,7 +8,7 @@ use super::Mac;
 impl<P: Placement> Mac<P> {
     /// Apply all 34 fresh-read RMW edges of `hal_attenna_init`.
     ///
-    /// SOURCE: complete pinned `libpp.a[hal_mac_tx.o]`
+    /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac_tx.o]`
     /// `hal_attenna_init`, size `0x5e`. The vendor symbol's original spelling
     /// is intentional. Both array traversals run from `0x20105510` down to
     /// `0x201051ac` with a `0x7c` stride: the queue vectors' four

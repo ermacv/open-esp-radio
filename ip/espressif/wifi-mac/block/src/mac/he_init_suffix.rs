@@ -14,7 +14,7 @@ use crate::registers::{
 /// The MAC's minimum transmit power, in dBm, which the HE init programs and
 /// an HE station's Power Capability element advertises.
 ///
-/// SOURCE: complete pinned `libpp.a[hal_mac_tx.o]::hal_set_tx_min_pwr`,
+/// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac_tx.o]::hal_set_tx_min_pwr`,
 /// called with -11 by `libpp.a[hal_mac_ctl.o]::hal_he_init`; complete
 /// `libnet80211.a[ieee80211_he.o]::ieee80211_add_power_cap` writes the
 /// result of `hal_get_tx_min_pwr` as the element's minimum.
@@ -31,7 +31,7 @@ pub const MINIMUM_TX_POWER_HIGH: U32<2> =
 impl<P: Placement> Mac<P> {
     /// Clear software CTS requests during cold initialization, retaining RTS.
     ///
-    /// SOURCE: `hal_he_init` offsets 0xb6..0xec, four ordered queue RMWs.
+    /// SOURCE(esp32s31): `hal_he_init` offsets 0xb6..0xec, four ordered queue RMWs.
     fn clear_software_cts(&mut self) {
         // Physical protection words are traversed high-to-low.
         for physical in Index::<4>::every().into_iter().rev() {
@@ -43,7 +43,7 @@ impl<P: Placement> Mac<P> {
 
     /// Apply the complete HE Buffer Status Report initialization leaf.
     ///
-    /// SOURCE: complete pinned `libpp.a[hal_mac_ctl.o]`
+    /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac_ctl.o]`
     /// `hal_he_bsr_init`, size `0x50`. All eight fresh-read RMW edges and
     /// their order are preserved. This leaf is reached later by the vendor
     /// STA-node setup, not by `hal_he_init`; omitting that second lifecycle
@@ -81,7 +81,7 @@ impl<P: Placement> Mac<P> {
     /// `ER-SU-Disable` bit of the BSS's HE Operation allows. Where it may, the
     /// four rates of such an answer are written again, the ordinary ones.
     ///
-    /// SOURCE: complete pinned `libpp.a[hal_mac_ctl.o]::hal_he_set_ersu` and its
+    /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac_ctl.o]::hal_he_set_ersu` and its
     /// child `hal_he_set_ersu_ack_rate(0)`, whose four octets are four
     /// fresh-read RMWs and not one full-word write; `libnet80211.a
     /// [ieee80211_he.o]::ieee80211_parse_heopr`, whose format string names
@@ -113,7 +113,7 @@ impl<P: Placement> Mac<P> {
 
     /// Apply the complete hardware-visible `hal_he_init` suffix.
     ///
-    /// SOURCE: complete pinned `libpp.a[hal_mac_ctl.o]` parent and
+    /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac_ctl.o]` parent and
     /// reached leaves recorded as `BLOB_LIBPP_HAL_HE_INIT_SUFFIX`. The order
     /// below is 163 writes/RMWs plus both conditional multi-BSSID guard reads.
     /// It starts after the separate `dbg_read_tx_power` traversal. The
@@ -130,7 +130,7 @@ impl<P: Placement> Mac<P> {
             w.set_mpdu_length_offset(U32::constant::<0x17c>());
         });
 
-        // SOURCE: BLOB_LIBPP_HAL_HE_INIT_PIN_20261108, `hal_he_init`
+        // SOURCE(esp32s31): BLOB_LIBPP_HAL_HE_INIT_PIN_20261108, `hal_he_init`
         // +0xa0..0xb2: a whole zero word to each MPDU-length link word, in
         // ascending order (`clear_he_mpdu_length_links`). The older
         // oracle (BLOB_LIBPP_HAL_HE_INIT_SUFFIX) kept bits 31:21.

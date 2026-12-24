@@ -751,7 +751,7 @@ impl ApAssociationResponse<'_> {
     /// it writes the ERP element at `+0x1c0`, after the Extended Supported
     /// Rates (`+0x194`) and before the HT Capabilities (`+0x1fe`) and
     /// Operation (`+0x20a`), and WMM's after them (`+0x2a2`).
-    /// SOURCE: Wi-Fi Alliance WMM Specification 1.2.0, 2.2.7 (Association
+    /// SOURCE(esp32s31): Wi-Fi Alliance WMM Specification 1.2.0, 2.2.7 (Association
     /// Response), 2.2.9 (Reassociation Response) and 3.1.1 (the procedure at
     /// an access point). The vendor's does the same: the write at `+0x2a2` is
     /// under bit 1 of the node's flags (`+0x298`), which

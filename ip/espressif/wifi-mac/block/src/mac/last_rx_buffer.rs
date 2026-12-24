@@ -24,7 +24,7 @@ fn entry<P: Placement>(
 impl<P: Placement> Mac<P> {
     /// Publish all six table entries, then their three enable edges.
     ///
-    /// SOURCE: complete pinned `libpp.a[hal_mac.o]::mac_last_rxbuf_init`, size
+    /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::mac_last_rxbuf_init`, size
     /// `0xd2` (BLOB_LIBPP_MAC_LAST_RXBUF_INIT). The third word of entries zero
     /// to four is a whole one (`0x0000ffff` three times, then `0xffffffff`
     /// twice), the model's step of that entry; entry five's is the described
