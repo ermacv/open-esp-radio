@@ -9,6 +9,8 @@ publish = false
 description = "The ECC accelerator's facts on the stand: its times and answers against the host's own curve, its borders, a calculation cut in the middle, and AES beside it"
 
 [dependencies]
+oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
+oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
 oer-hil-host-harness = { path = "../../host/harness" }
 oer-hil-services-ecc-facts = { path = "../../services/ecc-facts" }

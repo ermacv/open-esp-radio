@@ -17,6 +17,8 @@ use oer_hil_services_ecc_facts::{
     End, Find, Found, Number, Operands, Operate, Operated, Operation, Parity, Point, Request,
     SoftwareWork, Source, Work,
 };
+use oer_portable_machine_riscv::HartCycles;
+use oer_portable_time_values::Ticks;
 use oer_protocols_hil_protocol::Service as _;
 use reference::{Draw, ONE, ORDER, PRIME, ZERO, minus_one, plus_one};
 use serde_json::{Value, json};
@@ -92,36 +94,39 @@ fn main() -> oer_hil_host_harness::Main {
     oer_hil_host_harness::main(&SCENARIO, &[oer_hil_host_harness::Group::any(&CASES)])
 }
 
+/// The device's cycles of one operation.
+type Cycles = Ticks<HartCycles>;
+
 /// The least, the greatest and the mean of a cell's cycles.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Spread {
     count: u32,
-    least: u32,
-    most: u32,
-    sum: u64,
+    least: Cycles,
+    most: Cycles,
+    sum: Ticks<HartCycles, u64>,
 }
 
 impl Spread {
     const EMPTY: Self = Self {
         count: 0,
-        least: u32::MAX,
-        most: 0,
-        sum: 0,
+        least: Ticks::MAX,
+        most: Ticks::ZERO,
+        sum: Ticks::ZERO,
     };
 
-    fn add(&mut self, cycles: u32) {
+    fn add(&mut self, cycles: Cycles) {
         self.count = self.count.saturating_add(1);
         self.least = self.least.min(cycles);
         self.most = self.most.max(cycles);
-        self.sum = self.sum.saturating_add(u64::from(cycles));
+        self.sum = self.sum.saturating_add(cycles.wide());
     }
 
     fn value(self) -> Value {
         json!({
             "count": self.count,
-            "least": self.least,
-            "most": self.most,
-            "mean": self.sum.checked_div(u64::from(self.count)),
+            "least": self.least.count(),
+            "most": self.most.count(),
+            "mean": self.sum.count().checked_div(u64::from(self.count)),
         })
     }
 }
@@ -286,7 +291,7 @@ fn times(cx: &mut Cx<'_>) -> Result<(), Failure> {
                         "{source_name}/{work_name}: {operands:?} gave {end:?}, not {expected:?}"
                     ),
                 )?;
-                spread.add(end.cycles);
+                spread.add(Ticks::new(end.cycles));
             }
             cx.measure(format!("times/{source_name}/{work_name}"), spread.value());
         }
@@ -445,7 +450,9 @@ fn software(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 SoftwareWork::Inverse => (reference::quotient(&ONE, &px), ZERO),
             };
             match cx.call(Compute { work, k, px, py }, ANSWER)? {
-                Computed::Ended { cycles, x, y } if (x, y) == expected => spread.add(cycles),
+                Computed::Ended { cycles, x, y } if (x, y) == expected => {
+                    spread.add(Ticks::new(cycles))
+                }
                 other => {
                     return Err(Failure::Fail(format!(
                         "software {name}: {other:?}, not {expected:?}"
@@ -474,7 +481,7 @@ fn root_by_multiplications(cx: &mut Cx<'_>) -> Result<(), Failure> {
                     multiplications,
                     root,
                 } if root == reference::root(&base) => {
-                    spread.add(cycles);
+                    spread.add(Ticks::new(cycles));
                     count = multiplications;
                 }
                 other => return Err(Failure::Fail(format!("root of {base:?}: {other:?}"))),
@@ -493,7 +500,7 @@ fn root_by_multiplications(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 end.memories.py == reference::quotient(&ONE, &base),
                 format!("inverse of {base:?}: {end:?}"),
             )?;
-            inverse.add(end.cycles);
+            inverse.add(Ticks::new(end.cycles));
         }
         cx.measure(
             format!("root/{name}"),
@@ -594,9 +601,9 @@ fn operated(
     cx: &mut Cx<'_>,
     source: Source,
     (operation, expected): (Operation, Option<Point>),
-) -> Result<u32, Failure> {
+) -> Result<Cycles, Failure> {
     match operate(cx, source, operation, None)? {
-        Operated::Ended { cycles, point } if point == expected => Ok(cycles),
+        Operated::Ended { cycles, point } if point == expected => Ok(Ticks::new(cycles)),
         other => Err(Failure::Fail(format!(
             "{operation:?} from {source:?}: {other:?}, not {expected:?}"
         ))),
