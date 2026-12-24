@@ -7,8 +7,8 @@
 use core::num::NonZeroU16;
 
 use oer_ip_espressif_wifi_mac_block::registers::{
-    control_n, data_length, dictionaries, he_su_signal_a1, ht_signal, length_control, plcp1,
-    protection, pti,
+    control_n, data_length, dictionaries, he_control, he_su_signal_a1, he_su_signal_a2_length,
+    ht_descriptor_counts, ht_signal, length_control, plcp1, power, protection, pti,
 };
 use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
 use oer_portable_values_bounded::bits::{U8, U16, U32};
@@ -142,16 +142,19 @@ fn begins(registers: &mut Registers<'_>, bank: Index<4>, format: control_n::Plcp
     control.modify_config(bank, |w| {
         w.set_timeout(U32::constant::<0x456>());
     });
-    control.modify_control_n(bank, |w| {
-        w.set_descriptor_address_low(head())
-            .set_bits_20_21_opaque(U32::constant::<2>())
-            .set_bit_22_opaque()
-            .clear_bit_23_opaque()
-            .set_plcp_format(format.into())
-            .set_bits_27_29_opaque(U32::constant::<0>())
-            .clear_valid()
-            .clear_enable();
-    });
+    control.store_control_n(
+        bank,
+        control_n::Whole {
+            descriptor_address_low: head(),
+            bits_20_21_opaque: U32::constant::<2>(),
+            bit_22_opaque: ONE,
+            bit_23_opaque: ZERO,
+            plcp_format: format.into(),
+            bits_27_29_opaque: U32::constant::<0>(),
+            valid: ZERO,
+            enable: ZERO,
+        },
+    );
     control.modify_protection(bank, |w| {
         w.set_software_rts(protection::SoftwareRts::None);
     });
@@ -167,33 +170,36 @@ fn length_word(
     rate: length_control::RtsRate,
     eof: U32<2>,
 ) {
-    registers
-        .mac
-        .tx_queue_vector
-        .modify_length_control(bank, |w| {
-            w.clear_txrx_queue_antenna_last()
-                .clear_txrx_queue_antenna_value()
-                .set_txrx_queue_antenna_enable()
-                .clear_tx_queue_antenna_last()
-                .clear_tx_queue_antenna_value()
-                .clear_tx_queue_antenna_enable()
-                .set_rts_rate(rate.into())
-                .set_bits_14_21_opaque(0)
-                .set_ht20_eof_count(eof)
-                .set_ht20_txop_count(U32::constant::<0>())
-                .set_txop_list_select(length_control::TxopListSelect::List0)
-                .set_bits_30_31_opaque(U32::constant::<0>());
-        });
+    registers.mac.tx_queue_vector.store_length_control(
+        bank,
+        length_control::Whole {
+            txrx_queue_antenna_last: ZERO,
+            txrx_queue_antenna_value: ZERO,
+            txrx_queue_antenna_enable: ONE,
+            tx_queue_antenna_last: ZERO,
+            tx_queue_antenna_value: ZERO,
+            tx_queue_antenna_enable: ZERO,
+            rts_rate: rate.into(),
+            bits_14_21_opaque: 0,
+            ht20_eof_count: eof,
+            ht20_txop_count: U32::constant::<0>(),
+            txop_list_select: length_control::TxopListSelect::List0,
+            bits_30_31_opaque: U32::constant::<0>(),
+        },
+    );
 }
 
 /// `POWER`, whole: the data's two codes and the control frame's.
-fn power(registers: &mut Registers<'_>, bank: Index<4>, primary: u8, alternate: u8) {
-    registers.mac.tx_queue_vector.modify_power(bank, |w| {
-        w.set_data_primary(primary)
-            .set_data_alternate(alternate)
-            .set_rts_primary(0x21)
-            .set_rts_alternate(0x22);
-    });
+fn powers(registers: &mut Registers<'_>, bank: Index<4>, primary: u8, alternate: u8) {
+    registers.mac.tx_queue_vector.store_power(
+        bank,
+        power::Whole {
+            data_primary: primary,
+            data_alternate: alternate,
+            rts_primary: 0x21,
+            rts_alternate: 0x22,
+        },
+    );
 }
 
 /// The non-HT PPDU, on queue zero, the arrays' last element: no signal field but
@@ -218,16 +224,19 @@ fn a_non_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
         |registers| {
             let bank = Index::constant::<3>();
             begins(registers, bank, control_n::PlcpFormat::AckResponse);
-            registers.mac.tx_queue_vector.modify_plcp1(bank, |w| {
-                w.set_legacy_signal(U32::constant::<0x123>())
-                    .set_rate(plcp1::Rate::Ofdm24m.into())
-                    .set_key_entry_index(U32::constant::<0x11>())
-                    .set_bssid_select(U32::constant::<0>())
-                    .set_vector_format(plcp1::VectorFormat::Legacy.into())
-                    .clear_high_control_28()
-                    .set_cbw40(dictionaries::HtChannelWidth::Mhz20)
-                    .set_high_control_31_30(U32::constant::<0>());
-            });
+            registers.mac.tx_queue_vector.store_plcp1(
+                bank,
+                plcp1::Whole {
+                    legacy_signal: U32::constant::<0x123>(),
+                    rate: plcp1::Rate::Ofdm24m.into(),
+                    key_entry_index: U32::constant::<0x11>(),
+                    bssid_select: U32::constant::<0>(),
+                    vector_format: plcp1::VectorFormat::Legacy.into(),
+                    high_control_28: ZERO,
+                    cbw40: dictionaries::HtChannelWidth::Mhz20,
+                    high_control_31_30: U32::constant::<0>(),
+                },
+            );
             registers
                 .mac
                 .he_init_suffix
@@ -250,7 +259,7 @@ fn a_non_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
                 .modify_length_control(bank, |w| {
                     w.set_ht20_txop_count(U32::constant::<0>());
                 });
-            power(registers, bank, 0x33, 0);
+            powers(registers, bank, 0x33, 0);
             ends(
                 registers,
                 bank,
@@ -289,16 +298,19 @@ fn an_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
         |registers| {
             let bank = Index::constant::<2>();
             begins(registers, bank, control_n::PlcpFormat::HtAmpdu);
-            registers.mac.tx_queue_vector.modify_plcp1(bank, |w| {
-                w.set_legacy_signal(U32::constant::<0>())
-                    .set_rate(plcp1::Rate::HtShortMcs5.into())
-                    .set_key_entry_index(U32::constant::<0x11>())
-                    .set_bssid_select(U32::constant::<1>())
-                    .set_vector_format(plcp1::VectorFormat::Ht.into())
-                    .clear_high_control_28()
-                    .set_cbw40(dictionaries::HtChannelWidth::Mhz40)
-                    .set_high_control_31_30(U32::constant::<0>());
-            });
+            registers.mac.tx_queue_vector.store_plcp1(
+                bank,
+                plcp1::Whole {
+                    legacy_signal: U32::constant::<0>(),
+                    rate: plcp1::Rate::HtShortMcs5.into(),
+                    key_entry_index: U32::constant::<0x11>(),
+                    bssid_select: U32::constant::<1>(),
+                    vector_format: plcp1::VectorFormat::Ht.into(),
+                    high_control_28: ZERO,
+                    cbw40: dictionaries::HtChannelWidth::Mhz40,
+                    high_control_31_30: U32::constant::<0>(),
+                },
+            );
             registers
                 .mac
                 .he_init_suffix
@@ -311,18 +323,21 @@ fn an_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
             });
             // SOURCE: complete `libpp[hal_mac_tx.o]::mac_tx_set_htsig`; the
             // fields, IEEE Std 802.11-2020, 19.3.9.4.3.
-            vectors.modify_ht_signal(bank, |w| {
-                w.set_mcs(ht_signal::Mcs::Mcs5.into())
-                    .set_cbw40(dictionaries::HtChannelWidth::Mhz40)
-                    .set_length(0x1234)
-                    .set_smoothing()
-                    .set_not_sounding(ht_signal::NotSounding::NotSounding)
-                    .set_required_one()
-                    .set_aggregation()
-                    .set_stbc(ht_signal::Stbc::None.into())
-                    .set_fec_coding(dictionaries::FecCoding::Bcc)
-                    .set_short_gi(dictionaries::GuardInterval::Short);
-            });
+            vectors.store_ht_signal(
+                bank,
+                ht_signal::Whole {
+                    mcs: ht_signal::Mcs::Mcs5.into(),
+                    cbw40: dictionaries::HtChannelWidth::Mhz40,
+                    length: 0x1234,
+                    smoothing: ONE,
+                    not_sounding: ht_signal::NotSounding::NotSounding,
+                    required_one: ONE,
+                    aggregation: ONE,
+                    stbc: ht_signal::Stbc::None.into(),
+                    fec_coding: dictionaries::FecCoding::Bcc,
+                    short_gi: dictionaries::GuardInterval::Short,
+                },
+            );
             vectors.modify_ht_descriptor_counts(bank, |w| {
                 w.set_descriptor_count_a(U32::constant::<4>());
             });
@@ -348,13 +363,17 @@ fn an_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
                 length_control::RtsRate::Ofdm12m,
                 U32::constant::<1>(),
             );
-            registers.mac.tx_queue_vector.modify_data_length(bank, |w| {
-                w.set_ht40_length(U32::constant::<0x1234>())
-                    .set_ht40_eof_count(U32::constant::<1>())
-                    .set_ht40_txop_count(U32::constant::<0>())
-                    .set_ht40_mcs(data_length::Ht40Mcs::Mcs5.into());
-            });
-            power(registers, bank, 0x31, 0x32);
+            registers.mac.tx_queue_vector.store_data_length(
+                bank,
+                data_length::Whole {
+                    ht40_length: U32::constant::<0x1234>(),
+                    ht40_eof_count: U32::constant::<1>(),
+                    ht40_txop_count: U32::constant::<0>(),
+                    ht40_mcs: data_length::Ht40Mcs::Mcs5.into(),
+                    bits_19_21_opaque: U32::ZERO,
+                },
+            );
+            powers(registers, bank, 0x31, 0x32);
             ends(
                 registers,
                 bank,
@@ -399,16 +418,19 @@ fn an_he_chain_starts_with_every_word_in_the_vendor_s_order() {
         |registers| {
             let bank = Index::constant::<0>();
             begins(registers, bank, control_n::PlcpFormat::HeAmpdu);
-            registers.mac.tx_queue_vector.modify_plcp1(bank, |w| {
-                w.set_legacy_signal(U32::constant::<0>())
-                    .set_rate(plcp1::Rate::HeMcs7.into())
-                    .set_key_entry_index(U32::constant::<0x11>())
-                    .set_bssid_select(U32::constant::<0>())
-                    .set_vector_format(plcp1::VectorFormat::He.into())
-                    .clear_high_control_28()
-                    .set_cbw40(dictionaries::HtChannelWidth::Mhz20)
-                    .set_high_control_31_30(U32::constant::<0>());
-            });
+            registers.mac.tx_queue_vector.store_plcp1(
+                bank,
+                plcp1::Whole {
+                    legacy_signal: U32::constant::<0>(),
+                    rate: plcp1::Rate::HeMcs7.into(),
+                    key_entry_index: U32::constant::<0x11>(),
+                    bssid_select: U32::constant::<0>(),
+                    vector_format: plcp1::VectorFormat::He.into(),
+                    high_control_28: ZERO,
+                    cbw40: dictionaries::HtChannelWidth::Mhz20,
+                    high_control_31_30: U32::constant::<0>(),
+                },
+            );
             registers
                 .mac
                 .he_init_suffix
@@ -421,39 +443,51 @@ fn an_he_chain_starts_with_every_word_in_the_vendor_s_order() {
             });
             // SOURCE: complete `libpp[hal_mac_tx.o]::mac_tx_set_hesig`; the
             // fields, IEEE Std 802.11ax-2021, 27.3.11.7.2.
-            vectors.modify_he_su_signal_a1(bank, |w| {
-                w.set_format(he_su_signal_a1::Format::HeSu)
-                    .set_beam_change()
-                    .set_uplink(he_su_signal_a1::Uplink::Uplink)
-                    .set_mcs(he_su_signal_a1::Mcs::Mcs7.into())
-                    .set_dcm()
-                    .set_bss_color(U32::constant::<0x15>())
-                    .set_vector_required_14()
-                    .set_spatial_reuse(U32::constant::<0xa>())
-                    .set_bandwidth(he_su_signal_a1::Bandwidth::Mhz20.into())
-                    .set_gi_ltf(he_su_signal_a1::GiLtf::FourLtf3200ns)
-                    .set_nsts_and_midamble_periodicity(
+            vectors.store_he_su_signal_a1(
+                bank,
+                he_su_signal_a1::Whole {
+                    format: he_su_signal_a1::Format::HeSu,
+                    beam_change: ONE,
+                    uplink: he_su_signal_a1::Uplink::Uplink,
+                    mcs: he_su_signal_a1::Mcs::Mcs7.into(),
+                    dcm: ONE,
+                    bss_color: U32::constant::<0x15>(),
+                    vector_required_14: ONE,
+                    spatial_reuse: U32::constant::<0xa>(),
+                    bandwidth: he_su_signal_a1::Bandwidth::Mhz20.into(),
+                    gi_ltf: he_su_signal_a1::GiLtf::FourLtf3200ns,
+                    nsts_and_midamble_periodicity:
                         he_su_signal_a1::NstsAndMidamblePeriodicity::OneStreamNoMidamble.into(),
-                    )
-                    .set_vector_required_high(U32::constant::<0x3f>());
-            });
-            vectors.modify_he_su_signal_a2_length(bank, |w| {
-                w.set_control_required_0()
-                    .set_fec_coding(dictionaries::FecCoding::Ldpc)
-                    .set_control_required_2()
-                    .set_bits_5_7_opaque(U32::constant::<0>())
-                    .set_control_required_8()
-                    .clear_descriptor_class_match()
-                    .set_apep_length(0x1234)
-                    .set_ampdu_length_valid()
-                    .clear_bit_27_opaque();
-            });
-            vectors.modify_ht_descriptor_counts(bank, |w| {
-                w.set_descriptor_count_a(U32::constant::<4>())
-                    .set_descriptor_count_b(U32::constant::<4>())
-                    .set_descriptor_count_a_copy(U32::constant::<4>())
-                    .clear_bit_21_opaque();
-            });
+                    vector_required_high: U32::constant::<0x3f>(),
+                },
+            );
+            vectors.store_he_su_signal_a2_length(
+                bank,
+                he_su_signal_a2_length::Whole {
+                    control_required_0: ONE,
+                    fec_coding: dictionaries::FecCoding::Ldpc,
+                    control_required_2: ONE,
+                    bits_5_7_opaque: U32::constant::<0>(),
+                    control_required_8: ONE,
+                    descriptor_class_match: ZERO,
+                    apep_length: 0x1234,
+                    ampdu_length_valid: ONE,
+                    bit_27_opaque: ZERO,
+                    bits_3_4_opaque: U32::ZERO,
+                    bit_9_opaque: ZERO,
+                    bits_29_31_opaque: U32::ZERO,
+                },
+            );
+            vectors.store_ht_descriptor_counts(
+                bank,
+                ht_descriptor_counts::Whole {
+                    descriptor_count_a: U32::constant::<4>(),
+                    descriptor_count_b: U32::constant::<4>(),
+                    descriptor_count_a_copy: U32::constant::<4>(),
+                    bit_21_opaque: ZERO,
+                    bits_22_31_opaque: U32::ZERO,
+                },
+            );
             // HE's lanes hold the length as it is asked; HT's have a least.
             registers.mac.tx_queue_control.modify_protection(bank, |w| {
                 w.set_minimum_mpdu_length_cbw20(U32::constant::<13>())
@@ -468,13 +502,11 @@ fn an_he_chain_starts_with_every_word_in_the_vendor_s_order() {
                 U32::constant::<1>(),
             );
             let vectors = &mut registers.mac.tx_queue_vector;
-            vectors.modify_he_control(bank, |w| {
-                w.set_value(0x1234_5678);
-            });
+            vectors.store_he_control(bank, he_control::Whole { value: 0x1234_5678 });
             vectors.modify_he_control_config(bank, |w| {
                 w.set_software_he_control_enable();
             });
-            power(registers, bank, 0x31, 0x32);
+            powers(registers, bank, 0x31, 0x32);
             ends(
                 registers,
                 bank,

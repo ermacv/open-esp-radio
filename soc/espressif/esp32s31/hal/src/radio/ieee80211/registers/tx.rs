@@ -11,7 +11,12 @@ use core::marker::PhantomData;
 
 use crate::types::{MacPlcpRate as PlcpRate, MacRtsRate as RtsRate};
 use oer_ip_espressif_wifi_mac_block::registers::{
-    control_n::PlcpFormat, length_control::TxopListSelect, plcp1::VectorFormat,
+    control_n::{self, PlcpFormat},
+    data_length, he_control, he_su_signal_a1, he_su_signal_a2_length, ht_descriptor_counts,
+    ht_signal,
+    length_control::{self, TxopListSelect},
+    plcp1::{self, VectorFormat},
+    power,
 };
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_bounded::{Index, Set};
@@ -988,6 +993,10 @@ impl MacTxEnds {
     }
 }
 
+/// A bit of a word stored whole.
+const ZERO: U32<1> = U32::ZERO;
+const ONE: U32<1> = U32::constant::<1>();
+
 impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Sample one ordinary queue without acknowledging or changing it.
     pub fn ordinary_tx_queue_snapshot(&self, queue: MacTxQueueIndex) -> MacOrdinaryTxQueueSnapshot {
@@ -1103,7 +1112,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         );
     }
 
-    /// The prepared CONTROL%s image of `mac_tx_set_plcp0`, stored from zero:
+    /// The prepared CONTROL%s image of `mac_tx_set_plcp0`, stored whole and not read before:
     /// the descriptor head's low address bits, the vendor's constant two
     /// and set bit 22, and the PLCP format; ENABLE, VALID and the other
     /// opaque lanes zero. The software RTS request is then cleared through
@@ -1116,35 +1125,37 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         descriptor_head: DmaRef<WifiTxDmaDescriptor>,
         plcp_format: PlcpFormat,
     ) {
-        self.mac
-            .tx_queue_control
-            .modify_control_n(queue::bank(queue), |w| {
-                w.set_descriptor_address_low(descriptor_head)
-                    .set_bits_20_21_opaque(U32::constant::<2>())
-                    .set_bit_22_opaque()
-                    .clear_bit_23_opaque()
-                    .set_plcp_format(plcp_format.into())
-                    .set_bits_27_29_opaque(U32::constant::<0>())
-                    .clear_valid()
-                    .clear_enable();
-            });
+        self.mac.tx_queue_control.store_control_n(
+            queue::bank(queue),
+            control_n::Whole {
+                descriptor_address_low: descriptor_head,
+                bits_20_21_opaque: U32::constant::<2>(),
+                bit_22_opaque: ONE,
+                bit_23_opaque: ZERO,
+                plcp_format: plcp_format.into(),
+                bits_27_29_opaque: U32::ZERO,
+                valid: ZERO,
+                enable: ZERO,
+            },
+        );
         queue::clear_software_rts(&mut self.mac.tx_queue_control, queue);
     }
 
-    /// The PLCP1%s image, stored from zero (`publish_mac_tx_plcp1_fields`).
+    /// The PLCP1%s image, stored whole (complete `mac_tx_set_plcp1`).
     fn publish_plcp1(&mut self, queue: MacTxQueueIndex, plcp1: Plcp1) {
-        self.mac
-            .tx_queue_vector
-            .modify_plcp1(queue::bank(queue), |w| {
-                w.set_legacy_signal(plcp1.legacy_signal)
-                    .set_rate(plcp1.rate.into())
-                    .set_key_entry_index(plcp1.key_entry_index)
-                    .set_bssid_select(super::values::interface_bssid_select(plcp1.interface))
-                    .set_vector_format(plcp1.vector_format.into())
-                    .clear_high_control_28()
-                    .set_cbw40(plcp1.channel_width)
-                    .set_high_control_31_30(U32::constant::<0>());
-            });
+        self.mac.tx_queue_vector.store_plcp1(
+            queue::bank(queue),
+            plcp1::Whole {
+                legacy_signal: plcp1.legacy_signal,
+                rate: plcp1.rate.into(),
+                key_entry_index: plcp1.key_entry_index,
+                bssid_select: super::values::interface_bssid_select(plcp1.interface),
+                vector_format: plcp1.vector_format.into(),
+                high_control_28: ZERO,
+                cbw40: plcp1.channel_width,
+                high_control_31_30: U32::ZERO,
+            },
+        );
     }
 
     /// Clear trigger-based transmission on the queue's HE queue control.
@@ -1165,8 +1176,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             });
     }
 
-    /// LENGTH_CONTROL%s stored from zero
-    /// (`publish_mac_tx_length_control_fields`): the TX/RX queue antenna
+    /// LENGTH_CONTROL%s stored whole (complete `mac_tx_set_len`): the TX/RX queue antenna
     /// enable, the control-frame rate and the HT20 EOF count.
     fn publish_length_control(
         &mut self,
@@ -1176,25 +1186,26 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             { oer_ip_espressif_wifi_mac_block::registers::length_control::HT20_EOF_COUNT_WIDTH },
         >,
     ) {
-        self.mac
-            .tx_queue_vector
-            .modify_length_control(queue::bank(queue), |w| {
-                w.clear_txrx_queue_antenna_last()
-                    .clear_txrx_queue_antenna_value()
-                    .set_txrx_queue_antenna_enable()
-                    .clear_tx_queue_antenna_last()
-                    .clear_tx_queue_antenna_value()
-                    .clear_tx_queue_antenna_enable()
-                    .set_rts_rate(rts_rate.into())
-                    .set_bits_14_21_opaque(0)
-                    .set_ht20_eof_count(ht20_eof_count)
-                    .set_ht20_txop_count(U32::constant::<0>())
-                    .set_txop_list_select(TxopListSelect::List0)
-                    .set_bits_30_31_opaque(U32::constant::<0>());
-            });
+        self.mac.tx_queue_vector.store_length_control(
+            queue::bank(queue),
+            length_control::Whole {
+                txrx_queue_antenna_last: ZERO,
+                txrx_queue_antenna_value: ZERO,
+                txrx_queue_antenna_enable: ONE,
+                tx_queue_antenna_last: ZERO,
+                tx_queue_antenna_value: ZERO,
+                tx_queue_antenna_enable: ZERO,
+                rts_rate: rts_rate.into(),
+                bits_14_21_opaque: 0,
+                ht20_eof_count,
+                ht20_txop_count: U32::ZERO,
+                txop_list_select: TxopListSelect::List0,
+                bits_30_31_opaque: U32::ZERO,
+            },
+        );
     }
 
-    /// POWER%s stored from zero (`publish_mac_tx_power_fields`).
+    /// POWER%s stored whole (complete `hal_mac_tx_set_ppdu`).
     fn publish_power(
         &mut self,
         queue: MacTxQueueIndex,
@@ -1202,14 +1213,15 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         data_alternate: MacTxPowerCode,
         control: MacTxControlFrame,
     ) {
-        self.mac
-            .tx_queue_vector
-            .modify_power(queue::bank(queue), |w| {
-                w.set_data_primary(data_primary.get())
-                    .set_data_alternate(data_alternate.get())
-                    .set_rts_primary(control.power_primary.get())
-                    .set_rts_alternate(control.power_alternate.get());
-            });
+        self.mac.tx_queue_vector.store_power(
+            queue::bank(queue),
+            power::Whole {
+                data_primary: data_primary.get(),
+                data_alternate: data_alternate.get(),
+                rts_primary: control.power_primary.get(),
+                rts_alternate: control.power_alternate.get(),
+            },
+        );
     }
 
     /// SOURCE: complete
@@ -1371,24 +1383,28 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.set_txop(queue, parameters.txop);
 
         // The bounded HT branch enters `mac_tx_set_htsig` here. It publishes
-        // HT-SIG (stored from zero, `publish_mac_tx_ht_signal_fields`), the
+        // HT-SIG (stored whole), the
         // three descriptor-count edges, the three negotiated minimum-MPDU
         // spacing edges and the two length words.
         let vectors = &mut self.mac.tx_queue_vector;
-        vectors.modify_ht_signal(bank, |w| {
-            w.set_mcs(parameters.rate.mcs.signal_mcs().into())
-                .set_cbw40(parameters.rate.channel_width)
-                .set_length(parameters.length.get())
-                .set_smoothing()
-                .set_not_sounding(
-                    oer_ip_espressif_wifi_mac_block::registers::ht_signal::NotSounding::NotSounding,
-                )
-                .set_required_one()
-                .assign_aggregation(matches!(parameters.format, MacHtTxFormat::Ampdu(_)))
-                .set_stbc(oer_ip_espressif_wifi_mac_block::registers::ht_signal::Stbc::None.into())
-                .set_fec_coding(FecCoding::Bcc)
-                .set_short_gi(parameters.rate.guard_interval);
-        });
+        vectors.store_ht_signal(
+            bank,
+            ht_signal::Whole {
+                mcs: parameters.rate.mcs.signal_mcs().into(),
+                cbw40: parameters.rate.channel_width,
+                length: parameters.length.get(),
+                smoothing: ONE,
+                not_sounding: ht_signal::NotSounding::NotSounding,
+                required_one: ONE,
+                aggregation: match parameters.format {
+                    MacHtTxFormat::SingleMpdu => ZERO,
+                    MacHtTxFormat::Ampdu(_) => ONE,
+                },
+                stbc: ht_signal::Stbc::None.into(),
+                fec_coding: FecCoding::Bcc,
+                short_gi: parameters.rate.guard_interval,
+            },
+        );
         let count = parameters.format.descriptor_count().field();
         vectors.modify_ht_descriptor_counts(bank, |w| {
             w.set_descriptor_count_a(count);
@@ -1417,13 +1433,17 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             MacHtTxFormat::Ampdu(_) => U32::constant::<1>(),
         };
         self.publish_length_control(queue, parameters.control.rate.rts_rate(), entry_class);
-        // DATA_LENGTH%s stored from zero (`publish_mac_tx_data_length_fields`).
-        self.mac.tx_queue_vector.modify_data_length(bank, |w| {
-            w.set_ht40_length(parameters.length.ht40_field())
-                .set_ht40_eof_count(entry_class)
-                .set_ht40_txop_count(U32::constant::<0>())
-                .set_ht40_mcs(parameters.rate.mcs.ht40_mcs().into());
-        });
+        // DATA_LENGTH%s stored whole (complete `mac_tx_set_len`).
+        self.mac.tx_queue_vector.store_data_length(
+            bank,
+            data_length::Whole {
+                ht40_length: parameters.length.ht40_field(),
+                bits_19_21_opaque: U32::ZERO,
+                ht40_eof_count: entry_class,
+                ht40_txop_count: U32::ZERO,
+                ht40_mcs: parameters.rate.mcs.ht40_mcs().into(),
+            },
+        );
         self.publish_power(
             queue,
             parameters.data_power_primary,
@@ -1500,51 +1520,65 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.set_txop(queue, crate::types::MacTxop::None);
 
         // SOURCE: complete libpp[hal_mac_tx.o]::mac_tx_set_hesig stores A1
-        // then A2/length (each from zero, `publish_mac_tx_he_signal_a1_fields`
-        // and `publish_mac_tx_he_signal_a2_fields`) before publishing the
-        // descriptor counts.
+        // then A2/length, each whole, before publishing the descriptor counts.
         let vectors = &mut self.mac.tx_queue_vector;
-        vectors.modify_he_su_signal_a1(bank, |w| {
-            w.set_format(oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Format::HeSu)
-                .set_beam_change()
-                .set_uplink(oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Uplink::Uplink)
-                .set_mcs(parameters.rate.mcs.signal_mcs().into())
-                .assign_dcm(parameters.rate.dcm.field())
-                .set_bss_color(parameters.bss_color.field())
-                .set_vector_required_14()
-                .set_spatial_reuse(parameters.spatial_reuse.field())
-                .set_bandwidth(oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Bandwidth::Mhz20.into())
-                .set_gi_ltf(parameters.rate.guard_interval_and_ltf)
-                .set_nsts_and_midamble_periodicity(oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::NstsAndMidamblePeriodicity::OneStreamNoMidamble.into())
-                .set_vector_required_high(U32::constant::<0x3f>());
-        });
-        vectors.modify_he_su_signal_a2_length(bank, |w| {
-            w.set_control_required_0()
-                .set_fec_coding(parameters.rate.fec_coding)
-                .set_control_required_2()
+        vectors.store_he_su_signal_a1(
+            bank,
+            he_su_signal_a1::Whole {
+                format: he_su_signal_a1::Format::HeSu,
+                beam_change: ONE,
+                uplink: he_su_signal_a1::Uplink::Uplink,
+                mcs: parameters.rate.mcs.signal_mcs().into(),
+                dcm: parameters.rate.dcm.field(),
+                bss_color: parameters.bss_color.field(),
+                vector_required_14: ONE,
+                spatial_reuse: parameters.spatial_reuse.field(),
+                bandwidth: he_su_signal_a1::Bandwidth::Mhz20.into(),
+                gi_ltf: parameters.rate.guard_interval_and_ltf,
+                nsts_and_midamble_periodicity:
+                    he_su_signal_a1::NstsAndMidamblePeriodicity::OneStreamNoMidamble.into(),
+                vector_required_high: U32::constant::<0x3f>(),
+            },
+        );
+        vectors.store_he_su_signal_a2_length(
+            bank,
+            he_su_signal_a2_length::Whole {
+                control_required_0: ONE,
+                fec_coding: parameters.rate.fec_coding,
+                control_required_2: ONE,
+                bits_3_4_opaque: U32::ZERO,
                 // SOURCE: BLOB_LIBPP_HE_SU_A2_METADATA_COPY_20261108. The
                 // vendor formatter copies TX metadata head bits 26:25 and 28
                 // here and keeps bit 8 set unless head bits 27:25 are 0b100;
                 // every ordinary vendor TX path clears those head bits, so an
                 // ordinary frame carries zero and bit 8. Their meaning is not
                 // established.
-                .set_bits_5_7_opaque(U32::constant::<0>())
-                .set_control_required_8()
-                .clear_descriptor_class_match()
-                .set_apep_length(parameters.apep_length.get())
-                .assign_ampdu_length_valid(matches!(parameters.format, MacHeTxFormat::Ampdu(_)))
-                .clear_bit_27_opaque();
-        });
+                bits_5_7_opaque: U32::ZERO,
+                control_required_8: ONE,
+                bit_9_opaque: ZERO,
+                descriptor_class_match: ZERO,
+                apep_length: parameters.apep_length.get(),
+                bit_27_opaque: ZERO,
+                ampdu_length_valid: match parameters.format {
+                    MacHeTxFormat::Smpdu => ZERO,
+                    MacHeTxFormat::Ampdu(_) => ONE,
+                },
+                bits_29_31_opaque: U32::ZERO,
+            },
+        );
         // Unlike HT's three fresh-read edges, the HE leaf writes all three
-        // descriptor counts as one register image, from zero
-        // (`publish_mac_tx_he_descriptor_counts`).
+        // descriptor counts in one store of the whole word.
         let count = parameters.format.descriptor_count().field();
-        vectors.modify_ht_descriptor_counts(bank, |w| {
-            w.set_descriptor_count_a(count)
-                .set_descriptor_count_b(count)
-                .set_descriptor_count_a_copy(count)
-                .clear_bit_21_opaque();
-        });
+        vectors.store_ht_descriptor_counts(
+            bank,
+            ht_descriptor_counts::Whole {
+                descriptor_count_a: count,
+                descriptor_count_b: count,
+                descriptor_count_a_copy: count,
+                bit_21_opaque: ZERO,
+                bits_22_31_opaque: U32::ZERO,
+            },
+        );
         // SOURCE: complete libpp[hal_mac_tx.o]::mac_tx_set_hesig then replaces the three finite
         // channel-width minimum-MPDU lanes and clears software CTS in one
         // fresh-read update that keeps only software RTS.
@@ -1575,9 +1609,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             .software_he_control
             .map_or((0, false), |image| (image, true));
         let vectors = &mut self.mac.tx_queue_vector;
-        vectors.modify_he_control(bank, |w| {
-            w.set_value(he_control);
-        });
+        vectors.store_he_control(bank, he_control::Whole { value: he_control });
         vectors.modify_he_control_config(bank, |w| {
             w.assign_software_he_control_enable(software_he_control_enabled);
         });
