@@ -37,8 +37,9 @@ const LOST_MICROS: u32 = 5_000;
 /// The runs of reads in each arbitration.
 const WALKS: usize = 16;
 /// A line of the PSRAM comes in about a microsecond, and an interrupt's handler may lie
-/// in a read. In the random arbitration a read waited up to a millisecond (esp-idf's issue
-/// 19682), or its hart took an access fault after 65 535 cycles.
+/// in a read. A starved read, which others saw in the arbitration that every image has,
+/// waited up to a millisecond (esp-idf's issue 19682), or its hart took an access fault
+/// after 65 535 cycles.
 const STARVED_NANOS: u64 = 20_000;
 
 /// The runs that end and begin again.
@@ -236,10 +237,10 @@ fn walks(cx: &mut Cx<'_>, arbitration: Arbitration) -> Result<Walks, Failure> {
 }
 
 fn misses_beside_a_polling_hart(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let safe = walks(cx, Arbitration::Safe)?;
-    // What the random one does is a record: it is no image's.
-    walks(cx, Arbitration::Random)?;
-    safe.doubt().map_or(Ok(()), |why| Err(Failure::Fail(why)))
+    let image = walks(cx, Arbitration::Image)?;
+    // What the held one does is a record, to compare with: it is no image's.
+    walks(cx, Arbitration::Held)?;
+    image.doubt().map_or(Ok(()), |why| Err(Failure::Fail(why)))
 }
 
 /// Why a run was not as the one before it; none where each was.
