@@ -2,6 +2,7 @@
 
 use std::boxed::Box;
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::vec::Vec;
 
@@ -10,7 +11,9 @@ use core::pin::Pin;
 use core::task::{Context, Poll};
 
 use oer_portable_memory_hand_over::{AffineSpscQueue, AffineSpscSender, Latch, LatchRaise};
-use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place, Served, Stop};
+use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
+    Down, Ends, Place, Served, Spares, Stop,
+};
 use oer_soc_espressif_family_radio_ieee80211_receive_list::Anomaly;
 
 use crate::{
@@ -41,6 +44,18 @@ type Log = Rc<RefCell<Vec<Event>>>;
 const L: usize = 64;
 const N: usize = 4;
 
+/// Spares that rest in the order in which they were given.
+#[derive(Default)]
+struct Pool(RefCell<VecDeque<u32>>);
+
+impl Spares for Pool {
+    type Buffer = u32;
+
+    fn pick(&self) -> Option<u32> {
+        self.0.borrow_mut().pop_front()
+    }
+}
+
 /// A ring that rebinds a unit for each spare it is given, up to `pending`
 /// units completed, or ends a service with an anomaly when told.
 struct Units {
@@ -55,7 +70,7 @@ struct Edge;
 impl KeeperRing for Units {
     type Enabled = Enabled;
     type Edge = Edge;
-    type Buffer = u32;
+    type Spares = Pool;
     type Control = u32;
 
     fn stop(&mut self, Enabled: Enabled) -> Edge {
@@ -63,15 +78,9 @@ impl KeeperRing for Units {
         Edge
     }
 
-    fn serve<
-        const PL: usize,
-        const LONGEST: usize,
-        const DOWN: usize,
-        const SPARES: usize,
-        const PLACES: usize,
-    >(
+    fn serve<const PL: usize, const LONGEST: usize, const DOWN: usize, const PLACES: usize>(
         &mut self,
-        ends: &mut Ends<'static, 'static, u32, PL, LONGEST, DOWN, SPARES, PLACES>,
+        ends: &mut Ends<'static, 'static, Pool, PL, LONGEST, DOWN, PLACES>,
     ) -> Service<u32> {
         self.log.borrow_mut().push(Event::Served);
         if *self.anomaly.borrow() {
@@ -93,7 +102,7 @@ impl KeeperRing for Units {
             let Ok(permit) = ends.down.try_reserve() else {
                 break Stop::DownFull;
             };
-            let Ok(spare) = ends.spares.try_receive() else {
+            let Some(spare) = ends.spares.pick() else {
                 break Stop::NoSpare;
             };
             *self.pending.borrow_mut() -= 1;
@@ -145,8 +154,8 @@ fn next_entry() -> impl core::future::Future<Output = ()> {
     })
 }
 
-type Start = KeeperStart<Units, Raises, L, L, N, N, 1>;
-type End = KeeperEnd<Units, Raises, L, L, N, N, 1>;
+type Start = KeeperStart<Units, Raises, L, L, N, 1>;
+type End = KeeperEnd<Units, Raises, L, L, N, 1>;
 
 struct Rest;
 struct Ended;
@@ -216,8 +225,8 @@ impl BankEnable for Enable {
     }
 }
 
-type Port = Receive<Line, u32, L, N, N, 1>;
-type Rested = AtRest<Line, u32, Raises, L, L, N, N, 1>;
+type Port = Receive<Line, Pool, L, N, 1>;
+type Rested = AtRest<Line, Pool, Raises, L, L, N, 1>;
 
 struct Fixture {
     port: Port,
@@ -232,20 +241,17 @@ struct Fixture {
     seen: MacSeen,
 }
 
-/// The port and its keeper at rest, its four spares up the queue.
+/// The port and its keeper at rest, its four spares at rest.
 fn fixture() -> Fixture {
     let log = Log::default();
     let down = Box::leak(Box::new(AffineSpscQueue::<Down<'static, u32, L>, N>::new()));
-    let spares = Box::leak(Box::new(AffineSpscQueue::<u32, N>::new()));
+    let spares: &'static Pool = Box::leak(Box::default());
     let places = Box::leak(Box::new(AffineSpscQueue::<Place<'static, L>, 1>::new()));
     let (order, orders) = Box::leak(Box::new(Latch::<Orders>::new())).split();
     let (indicated, indications) = Box::leak(Box::new(Latch::<Indication>::new())).split();
     let (down_tx, down_rx) = down.split();
-    let (spares_up, spares_rx) = spares.split();
     let (places_up, places_rx) = places.split();
-    for spare in 100..104_u32 {
-        assert!(spares_up.try_send(spare).is_ok());
-    }
+    spares.0.borrow_mut().extend(100..104);
     let (latched, seen_take) = Box::leak(Box::new(Latch::<MacInterruptSeenSet>::new())).split();
     let (fatal_raise, fatal_take) = Box::leak(Box::new(AffineSpscQueue::<u32, 1>::new())).split();
     let raises = Raises::default();
@@ -257,7 +263,7 @@ fn fixture() -> Fixture {
         },
         PortEnds {
             down: down_rx,
-            spares: spares_up,
+            spares,
             places: places_up,
             orders: order,
             indication: indications,
@@ -268,7 +274,7 @@ fn fixture() -> Fixture {
         KeeperParts {
             ends: Ends {
                 down: down_tx,
-                spares: spares_rx,
+                spares,
                 places: places_rx,
             },
             orders,
@@ -321,7 +327,7 @@ fn give_back(port: &Port) -> u32 {
         let Down::Rebound { buffer, .. } = down else {
             panic!("the ring of the tests joins nothing");
         };
-        assert!(port.ends.spares.try_send(buffer).is_ok());
+        port.ends.spares.0.borrow_mut().push_back(buffer);
         taken += 1;
     }
     taken

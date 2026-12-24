@@ -80,7 +80,6 @@ pub(crate) const RING: usize = 32;
 const SIZE: usize = <RingRx as oer_portable_memory_dma::arena::Brand>::SIZE;
 const FLOOR: usize = <RingRx as oer_portable_memory_dma::arena::Brand>::FLOOR;
 const BUFFERS: usize = <RingRx as oer_portable_memory_dma::arena::Brand>::COUNT;
-pub(crate) const SPARES: usize = BUFFERS - RING;
 pub(crate) const BYTES: usize = BUFFERS * SIZE;
 /// A long place: the longest unit joined, its header, then its frame with its
 /// FCS and padding.
@@ -1080,10 +1079,7 @@ async fn window(
                     }
                     take(&mut counts, marks.as_deref_mut(), (&header, frame), &seen);
                     tally(seen, &mut counts);
-                    if receive.ends.spares.try_send(buffer).is_err() {
-                        // A slot for every spare: not a case.
-                        return Err((phase::RECEIVE, 1));
-                    }
+                    receive.ends.spares.put(buffer);
                 }
                 keeper::Down::Joined { place, len } => {
                     counts.chains = counts.chains.saturating_add(1);
@@ -2094,7 +2090,7 @@ impl RingParts {
         let (arena, mut fresh) = Arena::<RingRx, BYTES>::claim().ok_or((phase::RING, 2))?;
         let handles: [Handle<RingRx>; RING] = first_of(&mut fresh).ok_or((phase::RING, 3))?;
         let (line, resting, pend) = keeper;
-        // Every spare up the keeper's queue, once an image.
+        // Every spare put to rest, once an image.
         let (receive, keeper, question) = crate::receive::claim(line, resting, pend, fresh)
             .map_err(|crate::receive::Unclaimed(index)| (phase::RING, 8 + index))?;
         let place = RING_PLACE
@@ -2167,9 +2163,9 @@ impl Kept<'_> {
         window(&mut service, millis, None, None, self.timer).await
     }
 
-    /// The spares up the keeper's queue.
+    /// The spares at rest.
     fn spares(&self) -> usize {
-        SPARES.saturating_sub(self.receive.ends.spares.free_capacity())
+        self.receive.ends.spares.resting()
     }
 }
 
@@ -2467,7 +2463,7 @@ struct Turning<'x> {
     keeper: service::KeeperRecord,
     /// The stop's time in microseconds, the MAC home.
     stopped: u32,
-    /// The ring's handles and the spares up the keeper's queue.
+    /// The ring's handles and the spares at rest.
     handles: usize,
     /// When the next run was asked for.
     asked: Instant,
@@ -2736,7 +2732,7 @@ async fn window_asked<'x>(
         Ok(counts) => answer(id, || service::Windowed::Counted {
             counts: counts.to_service(),
             signal: counts.signal,
-            // The spares up the keeper's queue.
+            // The spares at rest.
             spares: u8::try_from(kept.spares()).unwrap_or(u8::MAX),
             least_free: crate::receive::least_free(),
             rounds: counts.rounds,

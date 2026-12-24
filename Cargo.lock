@@ -2903,6 +2903,7 @@ name = "oer-portable-memory-dma"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "loom",
  "oer-portable-memory-placement",
  "oer-portable-values-bounded",
  "oer-tools-test-ui-cases",
@@ -4240,6 +4241,7 @@ dependencies = [
 name = "oer-soc-espressif-family-radio-ieee80211-receive-keeper"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-memory-dma",
  "oer-portable-memory-hand-over",
 ]
 
