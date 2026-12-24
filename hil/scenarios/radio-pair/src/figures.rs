@@ -61,7 +61,7 @@ pub(crate) fn mac(
 ) -> Result<(service::MacCounters, service::DecodeCounters), Failure> {
     match cx.device(RECEIVER)?.call(ReceiveCounters, STEP)? {
         Counters::Counted { mac, decode, .. } => Ok((mac, decode)),
-        other @ Counters::Refused(_) => {
+        other @ (Counters::AtRest { .. } | Counters::Refused(_)) => {
             Err(Failure::Fail(format!("receiver: counters: {other:?}")))
         }
     }
@@ -112,7 +112,7 @@ fn signal_record(signal: &service::Signal) -> serde_json::Value {
 }
 
 /// The receiver stopped: the keeper's record.
-fn stopped(cx: &mut Cx<'_>) -> Result<service::KeeperRecord, Failure> {
+pub(crate) fn stopped(cx: &mut Cx<'_>) -> Result<service::KeeperRecord, Failure> {
     match cx.device(RECEIVER)?.call(Stop, STEP)? {
         service::Stopped::Stopped {
             keeper: Some(keeper),

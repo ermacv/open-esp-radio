@@ -19,9 +19,10 @@ use oer_portable_memory_dma::{
 use oer_portable_memory_placement::{Occupied, zeroed::ZeroedStatic};
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_time_model::VirtualCounter;
+use oer_portable_values_bounded::Index;
 
 use oer_soc_espressif_family_radio_ieee80211_receive_list::{
-    Anomaly, LastLost, Offered, Raw, RawPointer, SingleUnit, Walk,
+    Anomaly, Cursor, LastLost, Offered, Pointer, SingleUnit, Stray, Walk,
 };
 
 use super::{
@@ -764,6 +765,7 @@ fn a_chain_is_copied_as_far_as_the_place_reaches_and_counted() {
             last,
             count,
         };
+        assert_eq!((count - 1) * SIZE + last.len(), length);
         let expected: Vec<u8> = (0..count).flat_map(written).take(length).collect();
         // Miri follows every octet, at some thousand times the cost: it takes
         // a few of the shorter rooms, and both sides of the frame's end.
@@ -937,17 +939,15 @@ fn the_standing_names_the_cursor_and_the_tail_as_read() {
     bench.cursor(Some(2), None);
     bench.cursor(Some(2), None);
     let seen = bench.ring.standing();
-    let at = |last, next| Raw { last, next };
-    assert_eq!(seen.cursor, at(RawPointer::At(2), RawPointer::Zero));
+    let at = |index| Pointer::At(Index::<RING>::new(index).unwrap());
+    let cursor = |last, next| Cursor { last, next };
+    assert_eq!(seen.cursor, cursor(at(2), Pointer::Zero));
     assert_eq!(seen.tail, RING - 2);
     assert!(!seen.tail_done && seen.unchanged);
     bench.cursor(Some(2), Some(RING - 1));
     bench.cursor(Some(3), Some(RING - 1));
     let moving = bench.ring.standing();
-    assert_eq!(
-        moving.cursor,
-        at(RawPointer::At(2), RawPointer::At(RING - 1))
-    );
+    assert_eq!(moving.cursor, cursor(at(2), at(RING - 1)));
     assert!(!moving.unchanged, "the cursor moved between the reads");
 }
 
@@ -961,9 +961,9 @@ fn the_standing_names_a_completed_tail_with_next_zero() {
     bench.cursor(Some(RING - 2), None);
     bench.cursor(Some(RING - 2), None);
     let seen = bench.ring.standing();
-    let stands = Raw {
-        last: RawPointer::At(RING - 2),
-        next: RawPointer::Zero,
+    let stands = Cursor {
+        last: Pointer::At(Index::new(RING - 2).unwrap()),
+        next: Pointer::Zero,
     };
     assert_eq!(seen.cursor, stands);
     assert_eq!(seen.tail, RING - 2);
@@ -972,10 +972,11 @@ fn the_standing_names_a_completed_tail_with_next_zero() {
 }
 
 brand!(foreign_last);
-/// A LAST past the ring's end and one between two of its descriptors, each
-/// told apart from the zero of a walker that has completed nothing.
+/// A cursor word past the ring's end and one between two of its descriptors,
+/// each told apart from the zero of a walker that has completed nothing, with
+/// the word as it was read.
 #[test]
-fn a_last_that_names_no_descriptor_is_the_ring_s_anomaly() {
+fn a_cursor_word_that_names_no_descriptor_is_the_ring_s_anomaly() {
     let clock = VirtualCounter::new(0, 0);
     let mut bench = bench::<foreign_last::Rx>();
     bench.cursor(None, Some(0));
@@ -986,13 +987,22 @@ fn a_last_that_names_no_descriptor_is_the_ring_s_anomaly() {
     let past = bench.descriptor_address(RING);
     let between = bench.descriptor_address(1) + 4;
     let next = bench.descriptor_address(1);
-    for (last, lost) in [(past, LastLost::Elsewhere), (between, LastLost::Elsewhere)] {
-        let order = bench.ring.list;
-        bench.ring.walker.cursors.push_back((last, next));
-        let served = serve(&mut bench.ring, &clock, |view| view.next_unit().is_none());
-        assert_eq!(served, Err((RingAnomaly::Last(lost), true)));
-        // The order as it was: each run begins at the same publication.
-        bench.ring.list = order;
+    for foreign in [past, between] {
+        let stray = Stray::new(foreign);
+        for (cursor, anomaly) in [
+            (
+                (foreign, next),
+                RingAnomaly::Last(LastLost::Elsewhere(stray)),
+            ),
+            ((0, foreign), RingAnomaly::Next(stray)),
+        ] {
+            let order = bench.ring.list;
+            bench.ring.walker.cursors.push_back(cursor);
+            let served = serve(&mut bench.ring, &clock, |view| view.next_unit().is_none());
+            assert_eq!(served, Err((anomaly, true)));
+            // The order as it was: each run begins at the same publication.
+            bench.ring.list = order;
+        }
     }
 }
 

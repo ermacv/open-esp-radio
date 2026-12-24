@@ -7076,8 +7076,8 @@ const TX_INSTALLATION_ATOMS: &str =
 /// it. The list only shrinks; under [`HAL_DECISION_FILE_ROOTS`] every
 /// production file has an entry of its own, so no new file joins there.
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
-    ("radio/ieee80211/dma/descriptor.rs", 236, BY_MAC_UNIT),
-    ("radio/ieee80211/dma/receive.rs", 749, BY_MAC_UNIT),
+    ("radio/ieee80211/dma/descriptor.rs", 235, BY_MAC_UNIT),
+    ("radio/ieee80211/dma/receive.rs", 748, BY_MAC_UNIT),
     (
         "radio/ieee80211/dma/transmit.rs",
         323,
@@ -11459,7 +11459,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "hil/services/radio-pair/src/lib.rs",
         "clippy::large_enum_variant",
-        5,
+        4,
         "a message: the image builds its answer once and publishes it",
     ),
     (

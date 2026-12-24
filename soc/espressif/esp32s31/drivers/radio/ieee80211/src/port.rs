@@ -107,8 +107,7 @@ pub struct Stopped<
 }
 
 /// The port's receive side: its keeper's line and its ends of the queues and
-/// the latches. Its own level's wait is its task's, made in its task's future,
-/// and given to the call that waits. It stays in its owner's place.
+/// the latches. It stays in its owner's place.
 pub struct Receive<
     K: LevelTaskLine,
     B: 'static,

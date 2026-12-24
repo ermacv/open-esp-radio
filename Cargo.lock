@@ -2208,6 +2208,7 @@ dependencies = [
  "oer-portable-machine-riscv",
  "oer-portable-memory-dma",
  "oer-portable-memory-hand-over",
+ "oer-portable-memory-hot",
  "oer-portable-memory-placement",
  "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
