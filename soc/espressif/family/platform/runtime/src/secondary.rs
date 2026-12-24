@@ -313,7 +313,7 @@ pub fn launch<P, C, H, N, T>(
 ) -> Result<(), LaunchFailure<P::StartError>>
 where
     P: oer_soc_espressif_family_contracts_platform::SecondaryStart,
-    C: Clock + ?Sized,
+    C: Clock<oer_soc_espressif_family_boot::wait::Boot> + ?Sized,
     T: Send,
     oer_portable_memory_placement::Right<N>: oer_portable_memory_placement::Single,
     H: Entry,
@@ -347,7 +347,7 @@ fn run<V, C, X, R, E>(
 ) -> Result<(), LaunchFailure<E>>
 where
     V: HandshakeView,
-    C: Clock + ?Sized,
+    C: Clock<oer_soc_espressif_family_boot::wait::Boot> + ?Sized,
 {
     let released = release(cores).map_err(LaunchFailure::Start)?;
     deadline

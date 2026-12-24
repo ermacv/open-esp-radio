@@ -1,8 +1,8 @@
 //! S31 profiles and cold-start platform binding, separate from HAL atoms.
 #![forbid(unsafe_code)]
-use oer_portable_time_values::Duration;
+use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_bounded::bits::U32;
-use oer_portable_values_counter::Hertz;
+use oer_portable_values_counter::{Hertz, Ticks};
 use oer_soc_espressif_esp32s31_drivers_brownout as brownout;
 use oer_soc_espressif_esp32s31_drivers_cache as cache;
 use oer_soc_espressif_esp32s31_drivers_flash as flash;
@@ -234,12 +234,12 @@ pub const RTC_WATCHDOG_TIMEOUT: Duration = Duration::from_secs(9);
 // failure line that reports it: the deadline's budget plus the longest an
 // early console record waits for room. A faster CPU waits shorter.
 const _: () = {
-    let deadline = oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET
-        .duration()
-        .as_micros();
-    let record = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::EARLY_RECORD_LONGEST
-        .as_micros();
-    if RTC_WATCHDOG_TIMEOUT.as_micros() <= deadline + record {
+    let deadline = oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET.duration();
+    let record = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::EARLY_RECORD_LONGEST;
+    if !deadline
+        .saturating_add(record)
+        .is_shorter_than(RTC_WATCHDOG_TIMEOUT)
+    {
         panic!("the RTC watchdog's timeout lies past the boot's deadline and its failure line");
     }
 };
@@ -279,8 +279,11 @@ pub const SLOW_CLOCK: slow::Profile = slow::Profile::new(
 );
 
 const _: () = {
-    let timeout_micros = SLOW_CLOCK.timeout().get() as u64 * 1_000_000 / XTAL.get() as u64;
-    if SLOW_CLOCK.count_wait().bound().as_micros() <= timeout_micros {
+    /// The crystal, whose cycles the count is of.
+    enum Crystal {}
+    let timeout =
+        CounterRate::<Crystal>::new(XTAL).time_up(Ticks::new(SLOW_CLOCK.timeout().get()).wide());
+    if !timeout.is_shorter_than(SLOW_CLOCK.count_wait().bound()) {
         panic!("the count's bound lies past the counter's own timeout");
     }
     if !oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET
@@ -299,7 +302,9 @@ const _: () = {
 /// # Errors
 ///
 /// The driver's failure, as the bootstrap reports it.
-pub fn measure_slow_clock<C: oer_portable_time_contracts_clock::Clock + ?Sized>(
+pub fn measure_slow_clock<
+    C: oer_portable_time_contracts_clock::Clock<oer_soc_espressif_family_boot::wait::Boot> + ?Sized,
+>(
     (counter, clock): &mut SlowClockDevices,
     deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, C>,
 ) -> Result<
@@ -353,7 +358,9 @@ pub const fn uses_second_core(harts: u32) -> bool {
 ///
 /// The threshold's write did not end: the boot's failure by its named
 /// wait.
-pub fn apply_brownout<C: oer_portable_time_contracts_clock::Clock + ?Sized>(
+pub fn apply_brownout<
+    C: oer_portable_time_contracts_clock::Clock<oer_soc_espressif_family_boot::wait::Boot> + ?Sized,
+>(
     detector: &mut brownout::BrownoutDetector,
     bus: &mut oer_soc_espressif_esp32s31_hal::system::boot::AnalogBusOn<'_>,
     deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, C>,

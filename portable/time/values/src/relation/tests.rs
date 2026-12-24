@@ -9,7 +9,7 @@ use std::{
 use super::{
     ClockRelation, Generation, GenerationSource, Projected, ProjectionError, RelationSample, Stamp,
 };
-use crate::{DomainDuration, DomainInstant, Duration, Instant, Monotonic};
+use crate::{DomainDuration, DomainInstant, Duration, Instant, Monotonic, PartsPerMillion};
 
 fn hash<T: Hash>(value: T) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -92,7 +92,7 @@ fn an_identical_relation_converts_exactly_both_ways_and_ignores_the_sample() {
 
 #[test]
 fn an_affine_relation_refuses_a_coordinate_of_another_generation() {
-    let relation = ClockRelation::<Port, Monotonic>::affine(1);
+    let relation = ClockRelation::<Port, Monotonic>::affine(PartsPerMillion::new(1));
     let sample = sample(1_000, 9_000, 2, 4);
     assert_eq!(sample.stamp(), stamp(1_000, 4));
     let at = DomainInstant::from_micros(1_500);
@@ -118,7 +118,7 @@ fn an_affine_relation_refuses_a_coordinate_of_another_generation() {
 
 #[test]
 fn an_affine_relation_projects_from_its_sample_with_a_drift_bound() {
-    let relation = ClockRelation::<Port, Monotonic>::affine(20);
+    let relation = ClockRelation::<Port, Monotonic>::affine(PartsPerMillion::new(20));
     let sample = sample(1_000_000, 5_000_000, 3, 7);
     let current = generation(0, 7);
     // One second after the sample: 20 ppm of it is 20 us.
@@ -157,7 +157,7 @@ fn an_affine_relation_projects_from_its_sample_with_a_drift_bound() {
 
 #[test]
 fn a_projection_outside_either_epoch_is_refused_never_clamped() {
-    let relation = ClockRelation::<Port, Monotonic>::affine(20);
+    let relation = ClockRelation::<Port, Monotonic>::affine(PartsPerMillion::new(20));
     let early = sample(10, 5, 0, 0);
     assert_eq!(
         relation.project(
@@ -190,7 +190,7 @@ fn a_projection_outside_either_epoch_is_refused_never_clamped() {
 
 #[test]
 fn one_projection_serves_a_relation_between_two_radio_domains() {
-    let relation = ClockRelation::<Other, Port>::affine(200);
+    let relation = ClockRelation::<Other, Port>::affine(PartsPerMillion::new(200));
     let mut source = GenerationSource::<Other, Port>::new(3);
     let sample = RelationSample {
         source: DomainInstant::<Other>::from_micros(1_000_000),
@@ -224,7 +224,7 @@ fn a_radio_span_converts_only_through_a_relation() {
             uncertainty: Duration::ZERO,
         })
     );
-    let affine = ClockRelation::<Port, Monotonic>::affine(30);
+    let affine = ClockRelation::<Port, Monotonic>::affine(PartsPerMillion::new(30));
     // 30 ppm over one second, and a part of a microsecond rounds up.
     assert_eq!(
         affine.project_span(span),
@@ -243,15 +243,18 @@ fn a_radio_span_converts_only_through_a_relation() {
 
 #[test]
 fn a_relation_is_its_rate() {
-    let relation = ClockRelation::<Port, Monotonic>::affine(20);
-    assert_eq!(relation, ClockRelation::affine(20));
-    for other in [ClockRelation::affine(21), ClockRelation::IDENTICAL] {
+    let relation = ClockRelation::<Port, Monotonic>::affine(PartsPerMillion::new(20));
+    assert_eq!(relation, ClockRelation::affine(PartsPerMillion::new(20)));
+    for other in [
+        ClockRelation::affine(PartsPerMillion::new(21)),
+        ClockRelation::IDENTICAL,
+    ] {
         assert_ne!(relation, other);
         assert_ne!(hash(relation), hash(other));
     }
     assert_eq!(
         format!("{relation:?}"),
-        "ClockRelation(Affine { drift_ppm: 20 })"
+        "ClockRelation(Affine { drift: PartsPerMillion(20) })"
     );
 }
 

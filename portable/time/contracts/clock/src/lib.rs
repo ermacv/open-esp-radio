@@ -13,7 +13,9 @@
 
 use core::future::Future;
 
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::{
+    Deadlines, DomainDuration, DomainInstant, Duration, Instant, Monotonic,
+};
 
 /// How far past [`Instant::EPOCH`] a [`Clock`] starts: 2^31 µs, about
 /// 35.8 minutes.
@@ -50,19 +52,37 @@ pub fn counted_at(instant: Instant) -> Option<Duration> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TimeOverflow;
 
-/// Reads the image's monotonic time.
+/// Reads the time of the domain `D`, whose instants are deadlines: the image's
+/// monotonic time, unless it says another.
+///
+/// A clock that counts from another epoch is of another domain, and its instants
+/// do not compare with the image's:
+///
+/// ```compile_fail,E0308
+/// use oer_portable_time_contracts_clock::Clock;
+/// use oer_portable_time_values::{Deadlines, Instant};
+///
+/// enum Boot {}
+/// impl Deadlines for Boot {}
+/// fn passed(clock: &impl Clock<Boot>, deadline: Instant) -> bool {
+///     clock.now() >= deadline
+/// }
+/// ```
 ///
 /// The image's clock and the default virtual clocks start
 /// [`CLOCK_EPOCH_OFFSET`] past [`Instant::EPOCH`]; a model clock may start
 /// where its test places it. Successive reads never decrease. The
 /// resolution is the clock's own; a clock states it where it is bound, and
 /// callers must not assume a read changes between two nearby calls.
-pub trait Clock {
+pub trait Clock<D: Deadlines = Monotonic> {
     /// The current instant.
-    fn now(&self) -> Instant;
+    fn now(&self) -> DomainInstant<D>;
 
     /// The instant `duration` from now, or [`TimeOverflow`].
-    fn deadline_after(&self, duration: Duration) -> Result<Instant, TimeOverflow> {
+    fn deadline_after(
+        &self,
+        duration: DomainDuration<D>,
+    ) -> Result<DomainInstant<D>, TimeOverflow> {
         self.now().checked_add(duration).ok_or(TimeOverflow)
     }
 }
@@ -87,8 +107,8 @@ pub trait Timer: Clock {
     }
 }
 
-impl<T: Clock + ?Sized> Clock for &T {
-    fn now(&self) -> Instant {
+impl<D: Deadlines, T: Clock<D> + ?Sized> Clock<D> for &T {
+    fn now(&self) -> DomainInstant<D> {
         (**self).now()
     }
 }

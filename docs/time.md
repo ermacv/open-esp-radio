@@ -9,8 +9,8 @@ facts about the Wi-Fi stamp are cataloged as
 
 ## Three kinds of time object
 
-- A **clock** reads "now" in its domain and nothing else: `oer_portable_time_contracts_clock::Clock`
-  for monotonic time. No port gives the clock of its radio domain.
+- A **clock** reads "now" in its domain and nothing else: `oer_portable_time_contracts_clock::Clock<D>`,
+  the image's monotonic time where it names no other. No port gives the clock of its radio domain.
 - A **stamp** is a value the hardware recorded when an event happened. It
   carries its domain and the generation of its clock relation
   (`oer_protocols_radio_contracts_installation::RadioStamp<D>`).
@@ -53,6 +53,7 @@ crosses the link.
 | Domain | Counted by | Type | Relation to monotonic time |
 | --- | --- | --- | --- |
 | Monotonic CPU time (`Monotonic`) | the system timer, as an image's executor reads it (`oer-soc-espressif-family-platform-executor`); the two radio probes read it through `oer-portable-time-embassy` | `oer_portable_time_values::Instant` | itself |
+| The boot's (`Boot`) | the system timer from its own zero, before the image has a clock | `oer_soc_espressif_family_boot::wait::BootInstant` | the image's lies 2^31 µs later on the same counter; nothing converts one to the other |
 | ESP32-S31 Wi-Fi MAC local time | the MAC's local time register (`MacLocalTime`) | `Ieee80211Stamp`, of a received frame (`RxMeta::timestamp`) | none in the code: no port says a frame's time yet |
 | An interface's TSF | the MAC's TSF of that interface | `TsfInstant` | an access point's: tied to the image's clock at its start, without a drift (`TsfLink` of `oer-protocols-ieee80211-core-roles-ap`); a station's: none in the code |
 | FTM | the exchange's timestamps | `FtmTimestampPs`, 48-bit picosecond wire values | none |
@@ -67,8 +68,9 @@ crosses the link.
   Raw microseconds establish no relation between clocks.
 - Arithmetic belongs to `oer-portable-time-values`: `DomainDuration<D>` spans add only
   to instants of the same domain. Checked operations return `None` outside
-  the represented range; nothing wraps, narrows or clamps, but for the
-  monotonic domain's explicit saturation for deadlines. `DomainWindow` is
+  the represented range; nothing wraps, narrows or clamps, but for the explicit
+  saturation of a domain whose instants are deadlines (`Deadlines`: the image's and
+  the boot's). `DomainWindow` is
   non-empty and half-open; touching windows do not overlap.
 - Time crosses domains only through `ClockRelation<A, B>` (identical, or
   affine within a drift bound), a `RelationSample<A, B>` of back-to-back

@@ -41,7 +41,7 @@ extern crate std;
 
 pub use oer_ip_espressif_timg_block::MainWatchdog;
 use oer_portable_machine_mmio::Placement;
-use oer_portable_time_values::Duration;
+use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_counter::Hertz;
 pub use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running,
@@ -109,46 +109,34 @@ impl Holds {
     /// [`RTC_WATCHDOG_BUDGET`] and [`NEXT_BUDGET`] at `rate`; `None` when a word cannot
     /// carry one.
     pub const fn at(rate: Hertz) -> Option<Self> {
-        let (Some(first), Some(next)) = (
+        match (
             stage0_hold(rate, RTC_WATCHDOG_BUDGET),
-            ticks(rate, NEXT_BUDGET),
-        ) else {
-            return None;
-        };
-        match Stage1Hold::of(next) {
-            Some(next) => Some(Self { first, next }),
-            None => None,
+            Stage1Hold::of(ticks(rate, NEXT_BUDGET)),
+        ) {
+            (Some(first), Some(next)) => Some(Self { first, next }),
+            (Some(_) | None, _) => None,
         }
     }
 }
-
-const MICROS_PER_SECOND: u64 = 1_000_000;
 
 /// Stage 0's hold for a reset `timeout` after the last feed, counted on a
 /// slow clock measured at `rate`: the timeout's ticks, rounded up. On a chip
 /// whose eFuse selects the longer delay the reset follows twice the
 /// timeout ([`Stage0Hold`]). `None` when the word cannot carry it.
 pub const fn stage0_hold(rate: Hertz, timeout: Duration) -> Option<Stage0Hold> {
-    match ticks(rate, timeout) {
-        Some(ticks) => Stage0Hold::of(ticks),
-        None => None,
-    }
+    Stage0Hold::of(ticks(rate, timeout))
 }
 
-/// The ticks of `timeout` on a slow clock at `rate`, rounded up; `None`
-/// where they pass what any hold's word carries.
-const fn ticks(rate: Hertz, timeout: Duration) -> Option<SlowTicks> {
-    // A product past 64 bits is past the word's 33 bits of ticks too.
-    let Some(product) = timeout.as_micros().checked_mul(rate.get() as u64) else {
-        return None;
-    };
-    let Some(rounded) = product.checked_add(MICROS_PER_SECOND - 1) else {
-        return None;
-    };
-    match rounded.checked_div(MICROS_PER_SECOND) {
-        Some(ticks) => Some(SlowTicks::new(ticks)),
-        None => None,
-    }
+/// The ticks of `timeout` on a slow clock at `rate`, rounded up. A span past 64 bits is held
+/// at them, and is past what any hold's word carries too.
+const fn ticks(rate: Hertz, timeout: Duration) -> SlowTicks {
+    /// The slow clock, whose ticks the words count.
+    enum SlowClock {}
+    SlowTicks::new(
+        CounterRate::<SlowClock>::new(rate)
+            .ticks_up(timeout)
+            .count(),
+    )
 }
 
 /// The bootstrap's watchdogs, timer group zero's main watchdog `M` stopped

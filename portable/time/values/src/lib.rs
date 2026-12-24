@@ -24,8 +24,8 @@
 //! Every domain counts microseconds in `u64`. Spans include every value from
 //! zero through `u64::MAX`; [`DomainWindow`] additionally requires a non-zero
 //! span and a representable exclusive endpoint. Checked arithmetic returns
-//! `None` when a result would leave the representable range, and window construction returns [`WindowError`]. The monotonic
-//! domain alone also has explicit saturation, for deadlines
+//! `None` when a result would leave the representable range, and window construction returns [`WindowError`]. A domain
+//! whose instants are deadlines ([`Deadlines`]), the monotonic one first, also has explicit saturation
 //! ([`Instant::saturating_add`], [`Instant::saturating_duration_since`],
 //! [`Duration::saturating_sub`]); no other domain's arithmetic saturates.
 
@@ -34,13 +34,13 @@ mod rate;
 mod relation;
 
 pub use domain::{
-    DomainDuration, DomainInstant, DomainWindow, Duration, Instant, Monotonic,
+    Deadlines, DomainDuration, DomainInstant, DomainWindow, Duration, Instant, Monotonic,
     NonZeroDomainDuration, WindowError,
 };
 pub use rate::CounterRate;
 pub use relation::{
-    ClockRelation, Generation, GenerationSource, Projected, ProjectionError, RelationRate,
-    RelationSample, Stamp,
+    ClockRelation, Generation, GenerationSource, PartsPerMillion, Projected, ProjectionError,
+    RelationRate, RelationSample, Stamp,
 };
 
 #[cfg(test)]

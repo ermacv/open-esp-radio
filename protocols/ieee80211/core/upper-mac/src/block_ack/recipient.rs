@@ -591,7 +591,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
 // cannot be epoch zero. The nonzero representation preserves that proof and
 // avoids a second machine word for each optional timer on RV32.
 fn gap_deadline(now: Instant, timeout: Duration) -> Result<NonZeroU64, RxBlockAckError> {
-    if timeout.as_micros() == 0 {
+    if timeout.is_zero() {
         return Err(RxBlockAckError::ZeroGapTimeout);
     }
     now.checked_add(timeout)

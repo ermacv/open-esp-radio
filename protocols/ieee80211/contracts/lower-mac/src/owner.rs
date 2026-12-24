@@ -521,8 +521,7 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
             record.wmm.aifsn.get() <= K::CAPS.edca_max_aifsn.get()
                 && record.wmm.ecw_max.get() <= K::CAPS.edca_max_cw_exponent.get()
                 && record.wmm.txop_limit.units() <= K::CAPS.edca_max_txop_limit.units()
-                && record.msdu_lifetime.as_micros()
-                    <= EdcaParameterSet::DEFAULT_MSDU_LIFETIME.as_micros()
+                && !EdcaParameterSet::DEFAULT_MSDU_LIFETIME.is_shorter_than(record.msdu_lifetime)
                 && record.wmm.ecw_min.get() <= record.wmm.ecw_max.get()
         }
         if !(valid::<K>(parameters, WmmAccessCategory::BestEffort)

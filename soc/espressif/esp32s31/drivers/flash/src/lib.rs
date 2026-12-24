@@ -58,7 +58,7 @@ use oer_soc_espressif_esp32s31_knowledge::{devices::FLASH_BOOT_MODE, memory::MMU
 use oer_soc_espressif_family_boot::{
     WaitFailure,
     flash::{FlashStart, Words},
-    wait::{BootDeadline, BootWait},
+    wait::{Boot, BootDeadline, BootWait},
 };
 
 mod mmu;
@@ -271,7 +271,7 @@ impl<P: Placement, Q: Placement, K: Placement> Difference<'_, P, Q, K> {
     ) -> Result<FlashStart, WaitFailure>
     where
         S: Placement,
-        C: Clock + ?Sized,
+        C: Clock<Boot> + ?Sized,
     {
         let Self {
             flash,

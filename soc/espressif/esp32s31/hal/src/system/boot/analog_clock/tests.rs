@@ -83,7 +83,7 @@ fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
             None => panic!("a host serves the block"),
         }
     };
-    use oer_portable_time_values::{Duration, Instant};
+    use oer_portable_time_values::Duration;
     use oer_soc_espressif_esp32s31_pac::{
         i2c_ana_mst::I2cAnaMst, i2c_ana_mst::dictionaries::ReadWrite,
         i2c_ana_mst_mem::PhyI2cCommandRam,
@@ -93,11 +93,15 @@ fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
     /// The boot's clock over the test's virtual time: each reading one
     /// microsecond on, so a wait that never ends meets its bound.
     struct Ticking(oer_portable_time_model::VirtualClock);
-    impl oer_portable_time_contracts_clock::Clock for Ticking {
-        fn now(&self) -> Instant {
-            self.0
+    impl oer_portable_time_contracts_clock::Clock<oer_soc_espressif_family_boot::wait::Boot>
+        for Ticking
+    {
+        fn now(&self) -> oer_soc_espressif_family_boot::wait::BootInstant {
+            let now = self
+                .0
                 .advance(Duration::from_micros(1))
-                .expect("the test's virtual time does not overflow")
+                .expect("the test's virtual time does not overflow");
+            oer_soc_espressif_family_boot::wait::BootInstant::from_micros(now.as_micros())
         }
     }
     let mut master = words(instances::i2c_ana_mst::SIZE, 0);

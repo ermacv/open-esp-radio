@@ -88,6 +88,23 @@ impl<D> DomainInstant<D> {
         }
     }
 
+    /// Whether it lies before `other`, in a const item too.
+    pub const fn is_before(self, other: Self) -> bool {
+        self.micros < other.micros
+    }
+
+    /// The earlier of the two, in a const item too.
+    #[must_use]
+    pub const fn earlier(self, other: Self) -> Self {
+        if other.is_before(self) { other } else { self }
+    }
+
+    /// How many whole `period`s of the domain's clock lie between its epoch and
+    /// this.
+    pub const fn periods(self, period: NonZeroDomainDuration<D>) -> u64 {
+        DomainDuration::from_micros(self.micros).whole(period)
+    }
+
     /// The span from `earlier` to `self`, or `None` when `earlier` is later.
     /// Equal instants yield a zero duration.
     ///
@@ -227,6 +244,84 @@ impl<D> DomainDuration<D> {
         self.micros
     }
 
+    /// Whether it is the empty span.
+    pub const fn is_zero(self) -> bool {
+        self.micros == 0
+    }
+
+    /// Whether it is shorter than `other`, in a const item too.
+    pub const fn is_shorter_than(self, other: Self) -> bool {
+        self.micros < other.micros
+    }
+
+    /// The shorter of the two, in a const item too.
+    #[must_use]
+    pub const fn lesser(self, other: Self) -> Self {
+        if other.is_shorter_than(self) {
+            other
+        } else {
+            self
+        }
+    }
+
+    /// The longer of the two, in a const item too.
+    #[must_use]
+    pub const fn greater(self, other: Self) -> Self {
+        if self.is_shorter_than(other) {
+            other
+        } else {
+            self
+        }
+    }
+
+    /// A part of it: divided by `parts`, rounded down.
+    #[must_use]
+    pub const fn divided(self, parts: NonZeroU64) -> Self {
+        match self.micros.checked_div(parts.get()) {
+            Some(micros) => Self::from_micros(micros),
+            None => Self::ZERO,
+        }
+    }
+
+    /// How many whole `period`s lie in it.
+    pub const fn whole(self, period: NonZeroDomainDuration<D>) -> u64 {
+        match self.micros.checked_div(period.micros.get()) {
+            Some(periods) => periods,
+            None => 0,
+        }
+    }
+
+    /// How many `period`s reach over it: the count rounded up, none over no time.
+    pub const fn covering(self, period: NonZeroDomainDuration<D>) -> u64 {
+        let whole = self.whole(period);
+        match self.micros.checked_rem(period.micros.get()) {
+            // One more than a quotient that left a rest is no more than the count of
+            // microseconds.
+            Some(1..) => whole.saturating_add(1),
+            _ => whole,
+        }
+    }
+
+    /// Its whole seconds, rounded down.
+    pub const fn whole_secs(self) -> u64 {
+        const SECOND: u64 = 1_000_000;
+        match self.micros.checked_div(SECOND) {
+            Some(seconds) => seconds,
+            None => 0,
+        }
+    }
+
+    /// Its microseconds as a record's word holds them: the greatest word for a
+    /// longer span, 71.6 minutes and more.
+    pub const fn record_micros(self) -> u32 {
+        let [a, b, c, d, high @ ..] = self.micros.to_le_bytes();
+        if u32::from_le_bytes(high) == 0 {
+            u32::from_le_bytes([a, b, c, d])
+        } else {
+            u32::MAX
+        }
+    }
+
     /// The sum, or `None` past `u64::MAX` microseconds.
     pub const fn checked_add(self, other: Self) -> Option<Self> {
         match self.micros.checked_add(other.micros) {
@@ -327,6 +422,23 @@ impl<D> NonZeroDomainDuration<D> {
         }
     }
 
+    /// The span of `MICROS` microseconds, checked where it is monomorphized: a zero
+    /// refuses to build.
+    ///
+    /// ```compile_fail,E0080
+    /// enum Radio {}
+    /// let none = oer_portable_time_values::NonZeroDomainDuration::<Radio>::constant::<0>();
+    /// # let _ = none;
+    /// ```
+    pub const fn constant<const MICROS: u64>() -> Self {
+        const {
+            match NonZeroU64::new(MICROS) {
+                Some(micros) => Self::from_micros(micros),
+                None => panic!("the span has a microsecond"),
+            }
+        }
+    }
+
     /// The span, or `None` when it is zero.
     pub const fn new(duration: DomainDuration<D>) -> Option<Self> {
         match NonZeroU64::new(duration.micros) {
@@ -411,8 +523,9 @@ pub type Instant = DomainInstant<Monotonic>;
 /// A non-negative span of monotonic time, in microseconds.
 pub type Duration = DomainDuration<Monotonic>;
 
-/// What only a deadline may use. The other domains' arithmetic never
-/// saturates:
+/// The domain of a clock whose instants are deadlines, held by the one that waits:
+/// its owner says so, and only such a domain's arithmetic saturates. The others'
+/// never does:
 ///
 /// ```compile_fail,E0599
 /// use oer_portable_time_values::{DomainDuration, DomainInstant};
@@ -421,11 +534,15 @@ pub type Duration = DomainDuration<Monotonic>;
 /// let start = DomainInstant::<Radio>::from_micros(10);
 /// let _ = start.saturating_add(DomainDuration::from_micros(20));
 /// ```
-impl DomainInstant<Monotonic> {
+pub trait Deadlines {}
+
+impl Deadlines for Monotonic {}
+
+impl<D: Deadlines> DomainInstant<D> {
     /// The deadline `duration` later, or the end of representable time when
     /// it lies past it: such a deadline never comes, and `u64` microseconds
     /// outlast any image. Use it for deadlines, never to measure time.
-    pub const fn saturating_add(self, duration: Duration) -> Self {
+    pub const fn saturating_add(self, duration: DomainDuration<D>) -> Self {
         Self::from_micros(self.micros.saturating_add(duration.micros))
     }
 
@@ -438,12 +555,24 @@ impl DomainInstant<Monotonic> {
     /// let start = DomainInstant::<Radio>::from_micros(10);
     /// let _ = start.saturating_duration_since(start);
     /// ```
-    pub const fn saturating_duration_since(self, earlier: Self) -> Duration {
-        Duration::from_micros(self.micros.saturating_sub(earlier.micros))
+    pub const fn saturating_duration_since(self, earlier: Self) -> DomainDuration<D> {
+        DomainDuration::from_micros(self.micros.saturating_sub(earlier.micros))
     }
 }
 
-impl DomainDuration<Monotonic> {
+impl<D: Deadlines> DomainDuration<D> {
+    /// The sum, or the longest span: of what a deadline is made of.
+    #[must_use]
+    pub const fn saturating_add(self, other: Self) -> Self {
+        Self::from_micros(self.micros.saturating_add(other.micros))
+    }
+
+    /// The span repeated `count` times, or the longest span.
+    #[must_use]
+    pub const fn saturating_mul(self, count: u64) -> Self {
+        Self::from_micros(self.micros.saturating_mul(count))
+    }
+
     /// The difference, zero when `other` is longer.
     ///
     /// ```compile_fail,E0599

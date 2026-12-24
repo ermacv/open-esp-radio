@@ -37,7 +37,7 @@ pub use oer_soc_espressif_esp32s31_ip_lp_ana_block::{
     BrownoutDetector, FlashAction, Level, Mode0Settings, ResetAction, ResetLevel, RfAction,
     THRESHOLD,
 };
-use oer_soc_espressif_family_boot::wait::{BootDeadline, BootWait, WaitFailure};
+use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline, BootWait, WaitFailure};
 
 #[cfg(test)]
 mod tests;
@@ -59,7 +59,7 @@ pub struct Profile {
 /// A wait of the threshold's write passed its bound or the boot's
 /// deadline: the bus's fault, with the byte it stopped at. The event is
 /// not armed.
-pub fn apply<P: Placement, Q: Placement, C: Clock + ?Sized>(
+pub fn apply<P: Placement, Q: Placement, C: Clock<Boot> + ?Sized>(
     detector: &mut BrownoutDetector<P>,
     master: Master<'_, Q>,
     profile: &Profile,

@@ -4093,6 +4093,7 @@ dependencies = [
  "oer-portable-time-contracts-clock",
  "oer-portable-time-model",
  "oer-portable-time-values",
+ "oer-soc-espressif-family-boot",
 ]
 
 [[package]]

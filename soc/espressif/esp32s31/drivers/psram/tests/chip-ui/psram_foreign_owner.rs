@@ -6,7 +6,7 @@ use oer_soc_espressif_family_boot::wait::BootDeadline;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_machine_mmio::Placement;
 
-pub fn loan<K: Clock + ?Sized, M: Placement>(
+pub fn loan<K: Clock<oer_soc_espressif_family_boot::wait::Boot> + ?Sized, M: Placement>(
     devices: PsramDevices<'_>,
     again: PsramDevices<'_>,
     foreign: PsramMmu<M>,

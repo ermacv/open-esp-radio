@@ -465,6 +465,6 @@ impl Hung {
 }
 
 /// What a report has room for.
-pub fn micros(time: Duration) -> u32 {
-    u32::try_from(time.as_micros()).unwrap_or(u32::MAX)
+pub const fn micros(time: Duration) -> u32 {
+    time.record_micros()
 }

@@ -163,7 +163,7 @@ impl TcpTerms {
     /// # Errors
     /// [`TcpTermsRefused`].
     pub const fn new(delayed_ack: Duration, time_wait: Duration) -> Result<Self, TcpTermsRefused> {
-        if delayed_ack.as_micros() >= 500_000 {
+        if !delayed_ack.is_shorter_than(Duration::from_millis(500)) {
             return Err(TcpTermsRefused::DelayedAck);
         }
         Ok(Self {

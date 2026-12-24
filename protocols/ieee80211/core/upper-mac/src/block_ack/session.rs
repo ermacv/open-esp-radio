@@ -42,7 +42,7 @@ impl TxBlockAckConfig {
         if self.window.get() > MAX_TX_BLOCK_ACK_WINDOW {
             return Err(TxBlockAckError::InvalidWindow(self.window));
         }
-        if self.negotiation_timeout.as_micros() == 0 {
+        if self.negotiation_timeout.is_zero() {
             return Err(TxBlockAckError::ZeroTimeout);
         }
         Ok(self)

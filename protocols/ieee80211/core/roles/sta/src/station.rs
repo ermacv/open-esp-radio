@@ -92,7 +92,10 @@ impl StaReconnectPolicy {
         if attempt_limit == 0 {
             return Err(StaReconnectPolicyError::ZeroAttemptLimit);
         }
-        if maximum_retry_backoff.get().as_micros() < initial_retry_backoff.get().as_micros() {
+        if maximum_retry_backoff
+            .get()
+            .is_shorter_than(initial_retry_backoff.get())
+        {
             return Err(StaReconnectPolicyError::RetryBackoffRange);
         }
         Ok(Self {
@@ -117,11 +120,8 @@ impl StaReconnectPolicy {
         let maximum = self.maximum_retry_backoff.get();
         let mut delay = self.initial_retry_backoff.get();
         let mut remaining = failed_attempt.saturating_sub(1);
-        while remaining != 0 && delay.as_micros() < maximum.as_micros() {
-            delay = match delay.checked_mul(2) {
-                Some(doubled) if doubled.as_micros() < maximum.as_micros() => doubled,
-                Some(_) | None => maximum,
-            };
+        while remaining != 0 && delay.is_shorter_than(maximum) {
+            delay = delay.saturating_mul(2).lesser(maximum);
             remaining = remaining.saturating_sub(1);
         }
         delay

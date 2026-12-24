@@ -51,9 +51,7 @@ impl Period {
     ///
     /// It lies outside.
     pub const fn new(period: Duration) -> Result<Self, PeriodRefused> {
-        if period.as_micros() < Self::LEAST.as_micros()
-            || period.as_micros() > Self::MOST.as_micros()
-        {
+        if period.is_shorter_than(Self::LEAST) || Self::MOST.is_shorter_than(period) {
             return Err(PeriodRefused);
         }
         Ok(Self(period))

@@ -10,7 +10,7 @@ use core::mem::size_of;
 use oer_portable_machine_mmio::{read_volatile, write_volatile};
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_values_checksum::RecordCrc32;
-use oer_soc_espressif_family_boot::wait::BootDeadline;
+use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline};
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
 use oer_soc_espressif_family_contracts_layout::{
@@ -324,7 +324,7 @@ impl<'a> Published<'a> {
 ///     layout: &Layout,
 ///     payload: &[u8],
 ///     psram: &mut [u8],
-///     deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, impl oer_portable_time_contracts_clock::Clock>,
+///     deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, impl oer_portable_time_contracts_clock::Clock<oer_soc_espressif_family_boot::wait::Boot>>,
 /// ) {
 ///     let staged = stage(layout, payload, psram, deadline, |_| {}).expect("valid image");
 ///     psram.fill(0);
@@ -335,7 +335,7 @@ pub fn stage<'a>(
     layout: &Layout,
     payload: &[u8],
     psram: &'a mut [u8],
-    deadline: &BootDeadline<'_, impl Clock>,
+    deadline: &BootDeadline<'_, impl Clock<Boot>>,
     report: impl FnMut(StageProgress),
 ) -> Result<Staged<'a>, StageError> {
     stage_in_blocks::<PAYLOAD_BLOCK>(layout, payload, psram, deadline, report)
@@ -352,7 +352,7 @@ fn stage_in_blocks<'a, const BLOCK: usize>(
     layout: &Layout,
     payload: &[u8],
     psram: &'a mut [u8],
-    deadline: &BootDeadline<'_, impl Clock>,
+    deadline: &BootDeadline<'_, impl Clock<Boot>>,
     mut report: impl FnMut(StageProgress),
 ) -> Result<Staged<'a>, StageError> {
     const {

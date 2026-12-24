@@ -9,7 +9,7 @@ use oer_portable_machine_mmio::Host;
 /// The devices with their first clocked in memory of the caller's.
 pub type Elsewhere<'a> = PsramDevices<'a, Host<'a>>;
 
-pub fn loan<K: Clock + ?Sized>(
+pub fn loan<K: Clock<oer_soc_espressif_family_boot::wait::Boot> + ?Sized>(
     devices: PsramDevices<'_>,
     elsewhere: Elsewhere<'_>,
     own: PsramMmu,

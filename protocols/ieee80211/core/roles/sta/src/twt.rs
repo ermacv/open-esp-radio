@@ -46,10 +46,10 @@ impl IndividualTwtRequesterConfig {
         setup_attempt_limit: u8,
         teardown_attempt_limit: u8,
     ) -> Result<Self, IndividualTwtRequesterConfigError> {
-        if response_timeout.as_micros() == 0 {
+        if response_timeout.is_zero() {
             return Err(IndividualTwtRequesterConfigError::ZeroResponseTimeout);
         }
-        if retry_interval.as_micros() == 0 {
+        if retry_interval.is_zero() {
             return Err(IndividualTwtRequesterConfigError::ZeroRetryInterval);
         }
         if setup_attempt_limit == 0 {

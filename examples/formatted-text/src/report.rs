@@ -29,7 +29,7 @@ impl<C, T: Timer> Source<C> for Uptime<'_, T> {
     fn read(&self) -> Reading<C> {
         let ran = self.timer.now().checked_duration_since(self.since);
         Reading::Running {
-            seconds: ran.map_or(0, |ran| ran.as_micros() / 1_000_000),
+            seconds: ran.map_or(0, Duration::whole_secs),
         }
     }
 }

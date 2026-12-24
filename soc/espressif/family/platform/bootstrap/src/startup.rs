@@ -7,7 +7,7 @@ use oer_soc_espressif_family_boot::{
     drivers::{access_control, cores, entropy},
     flash::{FlashStart, FlashTiming},
     mmu,
-    wait::{BootBudget, BootDeadline, BootWait},
+    wait::{Boot, BootBudget, BootDeadline, BootWait},
 };
 use oer_soc_espressif_family_contracts_layout::Layout;
 use oer_soc_espressif_family_contracts_platform::EarlyText;
@@ -20,7 +20,7 @@ pub trait BootProfile: Sized {
     type Root;
     type Console;
     type Timer;
-    type Monotonic: Clock;
+    type Monotonic: Clock<Boot>;
     type Soc: cores::Registers + access_control::Registers + entropy::Registers;
     /// The words of the radio's power, which a reset may keep.
     type RadioPower;

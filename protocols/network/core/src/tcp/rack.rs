@@ -7,6 +7,8 @@
 //! The peer has selective acknowledgements (4, requirement 1). Its timer is
 //! the connection's one ([`super::sending`]).
 
+use core::num::NonZeroU64;
+
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_network_wire::tcp::{SackBlock, SequenceNumber, Span, Way};
 
@@ -286,7 +288,7 @@ impl Rack {
         let Least::Trip { trip, .. } = self.least else {
             return Duration::ZERO;
         };
-        let quarter = Duration::from_micros(trip.as_micros() >> 2);
+        let quarter = trip.divided(const { NonZeroU64::MIN.saturating_add(3) });
         let window = quarter
             .checked_mul(u64::from(self.quarters))
             .unwrap_or(quarter);

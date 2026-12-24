@@ -13,7 +13,10 @@
 //! 3. the memory PLL: its references set, powered and kept in the PMU's
 //!    active state, its calibration's end waited for, then the controller's
 //!    function clock opened. The PLL calibrates by itself as it gets its power,
-//!    with its analog values as its reset leaves them (HW_S31_MPLL_START_20261224);
+//!    with its analog values as its reset leaves them (HW_S31_MPLL_START_20261224).
+//!    The vendor writes here, between the power and the wait, the calibration's
+//!    capacitor and the PLL's reference, and stops the calibration at its end: ours
+//!    leaves the three out;
 //! 4. the controller's and the command port's bus clocks, the DLL, the
 //!    pads and the chip select's timing;
 //! 5. the mode registers: MR0 (read latency, fixed latency, drive

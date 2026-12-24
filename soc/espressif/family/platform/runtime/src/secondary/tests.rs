@@ -14,13 +14,13 @@ use super::*;
 /// A clock that advances one microsecond at every reading.
 struct Ticking(VirtualClock);
 
-impl Clock for Ticking {
-    fn now(&self) -> Instant {
+impl Clock<oer_soc_espressif_family_boot::wait::Boot> for Ticking {
+    fn now(&self) -> oer_soc_espressif_family_boot::wait::BootInstant {
         let now = self.0.now();
         self.0
             .advance(Duration::from_micros(1))
             .expect("test time fits");
-        now
+        oer_soc_espressif_family_boot::wait::BootInstant::from_micros(now.as_micros())
     }
 }
 

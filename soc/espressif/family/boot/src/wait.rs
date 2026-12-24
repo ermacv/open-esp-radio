@@ -18,7 +18,24 @@
 //! than its bound alone would say.
 
 use oer_portable_time_contracts_clock::Clock;
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::{Deadlines, DomainDuration, DomainInstant, Duration};
+
+/// The time of the boot's clock: the system timer's from its own zero, before the
+/// image has a clock. Its instants lie 2^31 microseconds before the image's, so
+/// the two do not compare.
+#[derive(Debug)]
+pub enum Boot {}
+
+impl Deadlines for Boot {}
+
+/// An instant of the boot's clock.
+pub type BootInstant = DomainInstant<Boot>;
+
+/// A named bound on the boot's clock: a length its source gives, which the boot's
+/// clock counts as every other does.
+const fn on_the_boots(length: Duration) -> DomainDuration<Boot> {
+    DomainDuration::from_micros(length.as_micros())
+}
 
 /// The unit of the clock a boot wait reads: one microsecond, the least
 /// step its time can show.
@@ -35,7 +52,7 @@ impl BootWait {
     /// A wait named `name` (the `wait=` word of a failure line) bounded by
     /// `bound`. A zero bound is refused with the wait's name.
     pub const fn new(name: &'static str, bound: Duration) -> Result<Self, WaitFailure> {
-        if bound.as_micros() == 0 {
+        if bound.is_zero() {
             return Err(WaitFailure::ZeroBound(name));
         }
         Ok(Self { name, bound })
@@ -60,7 +77,7 @@ impl BootBudget {
     /// A budget of `budget`, or `None` unless it is nonzero and shorter than
     /// `watchdog`, the time the armed RTC watchdog leaves the boot.
     pub const fn below(budget: Duration, watchdog: Duration) -> Option<Self> {
-        if budget.as_micros() == 0 || budget.as_micros() >= watchdog.as_micros() {
+        if budget.is_zero() || !budget.is_shorter_than(watchdog) {
             None
         } else {
             Some(Self(budget))
@@ -75,7 +92,7 @@ impl BootBudget {
     /// Whether `wait` fits the budget at all; a chip checks its waits with
     /// it when it compiles.
     pub const fn admits(self, wait: BootWait) -> bool {
-        wait.bound.as_micros() <= self.0.as_micros()
+        !self.0.is_shorter_than(wait.bound)
     }
 }
 
@@ -110,12 +127,12 @@ impl WaitFailure {
 }
 
 /// The one deadline of the boot, measured on `C`.
-pub struct BootDeadline<'clock, C: Clock + ?Sized> {
+pub struct BootDeadline<'clock, C: Clock<Boot> + ?Sized> {
     clock: &'clock C,
-    end: Instant,
+    end: BootInstant,
 }
 
-impl<C: Clock + ?Sized> core::fmt::Debug for BootDeadline<'_, C> {
+impl<C: Clock<Boot> + ?Sized> core::fmt::Debug for BootDeadline<'_, C> {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         formatter
             .debug_struct("BootDeadline")
@@ -124,18 +141,19 @@ impl<C: Clock + ?Sized> core::fmt::Debug for BootDeadline<'_, C> {
     }
 }
 
-impl<'clock, C: Clock + ?Sized> BootDeadline<'clock, C> {
+impl<'clock, C: Clock<Boot> + ?Sized> BootDeadline<'clock, C> {
     /// Start the boot's deadline: `budget` from now on `clock`.
     pub fn start(clock: &'clock C, budget: BootBudget) -> Self {
         Self {
             clock,
-            end: clock.now().saturating_add(budget.duration()),
+            end: clock.now().saturating_add(on_the_boots(budget.duration())),
         }
     }
 
     /// The time left before the deadline.
     pub fn remaining(&self) -> Duration {
-        self.end.saturating_duration_since(self.clock.now())
+        let left = self.end.saturating_duration_since(self.clock.now());
+        Duration::from_micros(left.as_micros())
     }
 
     /// Repeat `attempt` until it yields a value, failing once `wait`'s bound
@@ -166,8 +184,8 @@ impl<'clock, C: Clock + ?Sized> BootDeadline<'clock, C> {
         let limit = self
             .clock
             .now()
-            .saturating_add(wait.bound)
-            .saturating_add(TICK);
+            .saturating_add(on_the_boots(wait.bound))
+            .saturating_add(on_the_boots(TICK));
         let mut state = state;
         loop {
             let now = self.clock.now();
@@ -215,7 +233,7 @@ impl<'clock, C: Clock + ?Sized> BootDeadline<'clock, C> {
     pub fn hold(&self, wait: BootWait) -> Result<(), WaitFailure> {
         let start = self.clock.now();
         let end = start
-            .checked_add(wait.bound)
+            .checked_add(on_the_boots(wait.bound))
             .ok_or(WaitFailure::DeadlineExceeded(wait.name))?;
         if end > self.end {
             return Err(WaitFailure::DeadlineExceeded(wait.name));
@@ -230,29 +248,29 @@ impl<'clock, C: Clock + ?Sized> BootDeadline<'clock, C> {
 /// One named wait under the boot's deadline, given by value to a device
 /// whose transaction waits several times: each use is one
 /// [`BootDeadline::poll`], its bound counted from its own start.
-pub struct BoundedWait<'deadline, 'clock, C: Clock + ?Sized> {
+pub struct BoundedWait<'deadline, 'clock, C: Clock<Boot> + ?Sized> {
     deadline: &'deadline BootDeadline<'clock, C>,
     wait: BootWait,
 }
 
-impl<C: Clock + ?Sized> Clone for BoundedWait<'_, '_, C> {
+impl<C: Clock<Boot> + ?Sized> Clone for BoundedWait<'_, '_, C> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<C: Clock + ?Sized> Copy for BoundedWait<'_, '_, C> {}
+impl<C: Clock<Boot> + ?Sized> Copy for BoundedWait<'_, '_, C> {}
 
 /// The boot's wait as a device's: each use one poll of this wait under the
 /// deadline, counted from its own start.
-impl<C: Clock + ?Sized> oer_portable_time_contracts_settle::Wait for BoundedWait<'_, '_, C> {
+impl<C: Clock<Boot> + ?Sized> oer_portable_time_contracts_settle::Wait for BoundedWait<'_, '_, C> {
     type Exhausted = WaitFailure;
     fn until_idle(self, mut idle: impl FnMut() -> bool) -> Result<(), WaitFailure> {
         self.poll(|| idle().then_some(()))
     }
 }
 
-impl<C: Clock + ?Sized> BoundedWait<'_, '_, C> {
+impl<C: Clock<Boot> + ?Sized> BoundedWait<'_, '_, C> {
     /// One wait: [`BootDeadline::poll`] of this wait, from now.
     ///
     /// # Errors

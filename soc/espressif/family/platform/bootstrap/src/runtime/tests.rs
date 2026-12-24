@@ -1,6 +1,6 @@
 use super::*;
 use oer_portable_time_model::VirtualClock;
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_family_boot::wait::{BootBudget, WaitFailure};
 use oer_soc_espressif_family_contracts_layout::{Region, stage_two};
 use std::vec::Vec;
@@ -18,11 +18,12 @@ fn staged_in_time<'a>(
     report: impl FnMut(StageProgress),
 ) -> Result<Staged<'a>, StageError> {
     let clock: VirtualClock = VirtualClock::new();
+    let boot = clock.lent();
     stage(
         layout,
         payload,
         psram,
-        &BootDeadline::start(&clock, budget()),
+        &BootDeadline::start(&boot, budget()),
         report,
     )
 }
@@ -36,11 +37,13 @@ fn crc(payload: &[u8]) -> u32 {
 /// deadline spends one.
 struct Ticking<'a>(&'a VirtualClock);
 
-impl Clock for Ticking<'_> {
-    fn now(&self) -> Instant {
-        self.0
+impl Clock<oer_soc_espressif_family_boot::wait::Boot> for Ticking<'_> {
+    fn now(&self) -> oer_soc_espressif_family_boot::wait::BootInstant {
+        let now = self
+            .0
             .advance(Duration::from_millis(1))
-            .expect("the test's virtual time does not overflow")
+            .expect("the test's virtual time does not overflow");
+        oer_soc_espressif_family_boot::wait::BootInstant::from_micros(now.as_micros())
     }
 }
 
@@ -50,7 +53,8 @@ fn a_deadline_passed_before_the_payload_s_checksum_stops_the_stage_before_it() {
     let mut words = [0x5a5a_5a5a_u32; 256];
     let psram = bytemuck::cast_slice_mut(&mut words);
     let clock: VirtualClock = VirtualClock::new();
-    let deadline = BootDeadline::start(&clock, budget());
+    let boot = clock.lent();
+    let deadline = BootDeadline::start(&boot, budget());
     clock
         .advance(Duration::from_secs(1))
         .expect("the virtual clock advances");
@@ -94,7 +98,8 @@ fn a_stage_in_small_blocks_copies_what_one_block_copies() {
     let mut whole = [0x5a5a_5a5a_u32; 256];
     let mut blocks = [0x5a5a_5a5a_u32; 256];
     let clock: VirtualClock = VirtualClock::new();
-    let deadline = BootDeadline::start(&clock, budget());
+    let boot = clock.lent();
+    let deadline = BootDeadline::start(&boot, budget());
     let staged = stage_in_blocks::<PAYLOAD_BLOCK>(
         &LAYOUT,
         &payload,

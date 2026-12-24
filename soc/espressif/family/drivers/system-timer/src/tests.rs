@@ -5,6 +5,7 @@ use core::cell::Cell;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::{Duration, Instant};
+use oer_soc_espressif_family_boot::wait::BootInstant;
 
 use super::{CounterLatch, LATCH_SETTLE_POLLS, LatchStuck, READ_ROUNDS, Unverified, check, read};
 
@@ -333,7 +334,7 @@ fn bootstrap_time_uses_the_same_reader_and_preserves_its_floor() {
     let clock = Monotonic::<_, 16>::start_initial_latch_check(latch).expect("first check settles");
     assert_eq!(
         clock.now(),
-        Instant::from_micros(100),
+        BootInstant::from_micros(100),
         "same unverified floor and units"
     );
 }

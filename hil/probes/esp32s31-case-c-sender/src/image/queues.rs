@@ -632,8 +632,7 @@ impl Frames {
                 .ok_or((PHASE, 4))?;
             for poll in 0_u32.. {
                 let now = timer.now();
-                let micros = u32::try_from(now.saturating_duration_since(began).as_micros())
-                    .unwrap_or(u32::MAX);
+                let micros = now.saturating_duration_since(began).record_micros();
                 let mut open = false;
                 let mut interrupt = None;
                 for running in core::iter::once(&mut lane).chain(&mut against) {

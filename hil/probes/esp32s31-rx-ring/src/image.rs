@@ -1324,8 +1324,7 @@ async fn level_wait(
         let ended_cycles = cycles.sample();
         let ended = timer.now();
         let _ = waits.push(service::WaitSample {
-            systimer_micros: u32::try_from(ended.saturating_duration_since(began).as_micros())
-                .unwrap_or(u32::MAX),
+            systimer_micros: ended.saturating_duration_since(began).record_micros(),
             cycles: ended_cycles.since(began_cycles).count(),
             alarm_to_poll_cycles: ALARMED_AT
                 .take()
@@ -1371,13 +1370,10 @@ async fn wait_micros(timer: &impl Timer, micros: u64) {
 
 /// The microseconds since `since`.
 fn micros_since(since: Instant) -> u32 {
-    u32::try_from(
-        EmbassyClock
-            .now()
-            .saturating_duration_since(since)
-            .as_micros(),
-    )
-    .unwrap_or(u32::MAX)
+    EmbassyClock
+        .now()
+        .saturating_duration_since(since)
+        .record_micros()
 }
 
 // ---------------------------------------------------------------- host

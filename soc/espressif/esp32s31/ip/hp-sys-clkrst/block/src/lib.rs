@@ -12,8 +12,8 @@
 //!   calibration;
 //! - the caches: their clocks held open;
 //! - the flash: its clock word;
-//! - the PSRAM: its controller's clocks and reset, and the memory PLL's
-//!   references.
+//! - the PSRAM: its controller's clocks and reset, the memory PLL's
+//!   references, and the end of that PLL's calibration, which it reads alone.
 //!
 //! A second device, [`CalibrationClock`], holds the word that selects the
 //! clock timer group zero's frequency counter counts; its user is the slow

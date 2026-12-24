@@ -405,7 +405,7 @@ pub(crate) fn micros_between(
     began: oer_portable_time_values::Instant,
     ended: oer_portable_time_values::Instant,
 ) -> u32 {
-    u32::try_from(ended.saturating_duration_since(began).as_micros()).unwrap_or(u32::MAX)
+    ended.saturating_duration_since(began).record_micros()
 }
 
 /// The station's receive policy under which a frame addressed to the
