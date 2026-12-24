@@ -3,7 +3,7 @@
 use std::{vec, vec::Vec};
 
 use oer_portable_time_model::VirtualCounter;
-use oer_portable_time_values::{Reading, Ticks};
+use oer_portable_values_counter::{Reading, Ticks};
 use oer_soc_espressif_esp32s31_pac::instances;
 
 use super::{Entropy, EntropyError, EntropyRegisters, READ_GAP};
@@ -116,11 +116,11 @@ fn a_read_sooner_than_the_gap_waits_it_out_and_a_later_one_does_not_wait() {
         fn cycles(
             &self,
             limit: oer_portable_time_contracts_settle::SettleLimit,
-        ) -> oer_portable_time_values::Ticks<Self::Counter> {
-            oer_portable_time_values::Ticks::new(limit.micros() * 100)
+        ) -> oer_portable_values_counter::Ticks<Self::Counter> {
+            oer_portable_values_counter::Ticks::new(limit.micros() * 100)
         }
-        fn sample(&self) -> oer_portable_time_values::Reading<Self::Counter> {
-            oer_portable_time_values::Reading::new(self.0.sample().count())
+        fn sample(&self) -> oer_portable_values_counter::Reading<Self::Counter> {
+            oer_portable_values_counter::Reading::new(self.0.sample().count())
         }
     }
     let gap = u32::try_from(READ_GAP.as_micros() * 100).expect("a test gap fits");

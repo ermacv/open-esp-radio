@@ -11,8 +11,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-use oer_portable_time_values::Ticks;
 use oer_portable_values_bounded::Index;
+use oer_portable_values_counter::Ticks;
 
 #[cfg(test)]
 mod tests;

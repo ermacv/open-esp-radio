@@ -1,17 +1,19 @@
+#![no_std]
+#![forbid(unsafe_code)]
+
 //! What a free-running counter says: a reading, a span between two readings,
-//! and the rate that makes a time of a span.
+//! and a frequency.
 //!
-//! A counter `C` is a type its owner declares, as a clock's domain is. It
-//! counts its own steps and no microseconds: a span of it is a time only by
-//! its rate ([`CounterRate`]), and two counters' readings or spans do not
-//! meet. A count crosses a function as one of these types; the bare number is
-//! the counter's register, or a field of a record.
+//! A counter `C` is a type its owner declares. It counts its own steps and no
+//! microseconds: a span of it is a time only by its rate
+//! (`oer-portable-time-values`'s `CounterRate`), and two counters' readings or
+//! spans do not meet. A count crosses a function as one of these types; the bare
+//! number is the counter's register, or a field of a record.
+
+#[cfg(test)]
+extern crate std;
 
 use core::{cmp::Ordering, fmt, marker::PhantomData, num::NonZeroU32};
-
-use crate::Duration;
-
-const MICROS_PER_SECOND: u64 = 1_000_000;
 
 /// Where the counter `C` stood, as its low `W` bits: `u32` or `u64`.
 ///
@@ -25,7 +27,7 @@ const MICROS_PER_SECOND: u64 = 1_000_000;
 /// itself is a type that is not `Send`, and then neither are its readings:
 ///
 /// ```compile_fail,E0277
-/// use oer_portable_time_values::Reading;
+/// use oer_portable_values_counter::Reading;
 ///
 /// struct Hart(core::marker::PhantomData<*const ()>);
 /// fn leaves<T: Send>(_: T) {}
@@ -35,7 +37,7 @@ const MICROS_PER_SECOND: u64 = 1_000_000;
 /// Its spans leave:
 ///
 /// ```
-/// use oer_portable_time_values::Reading;
+/// use oer_portable_values_counter::Reading;
 ///
 /// struct Hart(core::marker::PhantomData<*const ()>);
 /// fn leaves<T: Send>(_: T) {}
@@ -45,7 +47,7 @@ const MICROS_PER_SECOND: u64 = 1_000_000;
 /// A span is no reading:
 ///
 /// ```compile_fail,E0308
-/// use oer_portable_time_values::Reading;
+/// use oer_portable_values_counter::Reading;
 ///
 /// enum Counter {}
 /// let begun = Reading::<Counter>::new(7);
@@ -62,7 +64,7 @@ pub struct Reading<C, W = u32> {
 /// Spans of two counters do not meet:
 ///
 /// ```compile_fail,E0308
-/// use oer_portable_time_values::Ticks;
+/// use oer_portable_values_counter::Ticks;
 ///
 /// enum Fast {}
 /// enum Slow {}
@@ -194,15 +196,20 @@ macro_rules! width {
 width!(u32);
 width!(u64);
 
+/// The low and the high half of a 64-bit count.
+const fn halves(count: u64) -> (u32, u32) {
+    let [a, b, c, d, e, f, g, h] = count.to_le_bytes();
+    (
+        u32::from_le_bytes([a, b, c, d]),
+        u32::from_le_bytes([e, f, g, h]),
+    )
+}
+
 impl<C> Reading<C, u64> {
     /// Its low 32 bits, as the counter read at that width.
     #[must_use]
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "the low half is what is asked for"
-    )]
     pub const fn low(self) -> Reading<C> {
-        Reading::<C>::new(self.count as u32)
+        Reading::<C>::new(halves(self.count).0)
     }
 }
 
@@ -218,11 +225,10 @@ impl<C> Ticks<C, u64> {
     /// The same span at 32 bits, or `None` where it is longer: never its
     /// remainder told as the span.
     pub const fn narrow(self) -> Option<Ticks<C>> {
-        if self.count > u32::MAX as u64 {
-            return None;
+        match halves(self.count) {
+            (low, 0) => Some(Ticks::<C>::new(low)),
+            _ => None,
         }
-        #[expect(clippy::cast_possible_truncation, reason = "checked just above")]
-        Some(Ticks::<C>::new(self.count as u32))
     }
 }
 
@@ -280,7 +286,7 @@ impl Hertz {
     /// `HERTZ` cycles a second, checked where it is monomorphized.
     ///
     /// ```compile_fail,E0080
-    /// let still = oer_portable_time_values::Hertz::constant::<0>();
+    /// let still = oer_portable_values_counter::Hertz::constant::<0>();
     /// # let _ = still;
     /// ```
     pub const fn constant<const HERTZ: u32>() -> Self {
@@ -304,85 +310,6 @@ impl Hertz {
             Some(hertz) => Self::new(hertz),
             None => None,
         }
-    }
-}
-
-/// The rate of the counter `C`: what makes a time of its spans, and a span of
-/// a time. The rounding stands in each operation's name: a limit goes up, so
-/// that it is never shorter than asked, and a measurement down.
-#[repr(transparent)]
-pub struct CounterRate<C> {
-    hertz: Hertz,
-    counter: PhantomData<fn() -> C>,
-}
-
-impl<C> CounterRate<C> {
-    /// `C` counts at `hertz`: its adopter's word.
-    pub const fn new(hertz: Hertz) -> Self {
-        Self {
-            hertz,
-            counter: PhantomData,
-        }
-    }
-
-    /// The frequency.
-    pub const fn hertz(self) -> Hertz {
-        self.hertz
-    }
-
-    /// The steps of one microsecond, rounded up.
-    #[must_use]
-    pub const fn micro_up(self) -> Ticks<C> {
-        const MICROS: u32 = 1_000_000;
-        Ticks::<C>::new(self.hertz.get().div_ceil(MICROS))
-    }
-
-    /// The steps of `span`, rounded up and at most the width's.
-    #[must_use]
-    pub const fn ticks_up(self, span: Duration) -> Ticks<C, u64> {
-        let hertz = self.hertz.get() as u64;
-        let micros = span.as_micros();
-        // Whole seconds and the rest apart: the rest is below a million, so
-        // its product with a 32-bit rate fits.
-        let whole = (micros / MICROS_PER_SECOND).saturating_mul(hertz);
-        let rest = (micros % MICROS_PER_SECOND)
-            .saturating_mul(hertz)
-            .div_ceil(MICROS_PER_SECOND);
-        Ticks::<C, u64>::new(whole.saturating_add(rest))
-    }
-
-    /// The time of `span`, in microseconds rounded down.
-    #[must_use]
-    pub const fn time_down(self, span: Ticks<C, u64>) -> Duration {
-        let (seconds, rest) = self.split(span);
-        let Some(micros) = rest.checked_div(self.hertz.get() as u64) else {
-            return Duration::ZERO;
-        };
-        Duration::from_micros(seconds.saturating_add(micros))
-    }
-
-    /// The time of `span`, in microseconds rounded up.
-    #[must_use]
-    pub const fn time_up(self, span: Ticks<C, u64>) -> Duration {
-        let (seconds, rest) = self.split(span);
-        let hertz = self.hertz.0;
-        let micros = rest.div_ceil(hertz.get() as u64);
-        Duration::from_micros(seconds.saturating_add(micros))
-    }
-
-    /// The microseconds of the whole seconds of `span`, and a million times
-    /// the steps that are left: these are below the 32-bit rate, so it fits.
-    const fn split(self, span: Ticks<C, u64>) -> (u64, u64) {
-        let hertz = self.hertz.get() as u64;
-        let (Some(whole), Some(rest)) =
-            (span.count.checked_div(hertz), span.count.checked_rem(hertz))
-        else {
-            return (0, 0);
-        };
-        (
-            whole.saturating_mul(MICROS_PER_SECOND),
-            rest.saturating_mul(MICROS_PER_SECOND),
-        )
     }
 }
 
@@ -418,7 +345,6 @@ macro_rules! plain {
 plain!(Reading<C, W>, count);
 plain!(Ticks<C, W>, count);
 plain!(SignedTicks<C>, count);
-plain!(CounterRate<C>, hertz);
 
 impl<C, W: Default> Default for Ticks<C, W> {
     fn default() -> Self {
@@ -459,10 +385,6 @@ mod tests {
 
     enum Counter {}
 
-    fn rate(hertz: u32) -> CounterRate<Counter> {
-        CounterRate::new(Hertz::new(hertz).unwrap())
-    }
-
     #[test]
     fn a_span_goes_over_the_counter_s_wrap() {
         let begun = Reading::<Counter>::new(u32::MAX - 1);
@@ -486,36 +408,6 @@ mod tests {
             Some(Ticks::MAX)
         );
         assert_eq!(Ticks::<Counter>::MAX.wide().narrow(), Some(Ticks::MAX));
-    }
-
-    #[test]
-    fn a_limit_goes_up_and_a_measurement_down() {
-        // 100 MHz over 3: no whole number of steps a microsecond.
-        let rate = rate(33_333_333);
-        assert_eq!(rate.micro_up(), Ticks::new(34));
-        assert_eq!(rate.ticks_up(Duration::from_micros(1)), Ticks::new(34));
-        assert_eq!(rate.time_down(Ticks::new(34)), Duration::from_micros(1));
-        assert_eq!(rate.time_up(Ticks::new(34)), Duration::from_micros(2));
-        assert_eq!(rate.time_down(Ticks::new(33)), Duration::ZERO);
-        // A limit's steps last the limit, by its own rate.
-        for micros in [1, 2, 19, 999_999, 1_000_000, 1_000_001, 86_400_000_000] {
-            let limit = Duration::from_micros(micros);
-            assert!(rate.time_down(rate.ticks_up(limit)) >= limit);
-        }
-    }
-
-    #[test]
-    fn a_whole_rate_is_exact_both_ways_and_the_ends_are_held() {
-        let rate = rate(320_000_000);
-        let day = Duration::from_secs(86_400);
-        assert_eq!(rate.ticks_up(day), Ticks::new(86_400 * 320_000_000));
-        assert_eq!(rate.time_down(rate.ticks_up(day)), day);
-        assert_eq!(rate.time_up(rate.ticks_up(day)), day);
-        assert_eq!(rate.ticks_up(Duration::from_micros(u64::MAX)), Ticks::MAX);
-        assert_eq!(
-            super::tests::rate(1).time_down(Ticks::MAX),
-            Duration::from_micros(u64::MAX)
-        );
     }
 
     #[test]

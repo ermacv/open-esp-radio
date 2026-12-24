@@ -1,5 +1,5 @@
-use oer_portable_time_values::Hertz;
 use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_counter::Hertz;
 
 use crate::{BootFailure, SlowClockFailure, slow_clock::SlowClockRate};
 

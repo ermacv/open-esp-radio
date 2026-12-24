@@ -178,7 +178,7 @@ pub(crate) mod stamps {
     use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
     use oer_portable_machine_riscv::HartCycles;
-    use oer_portable_time_values::{Reading, Ticks};
+    use oer_portable_values_counter::{Reading, Ticks};
 
     use crate::cells::{Between, LongStamp, Longest, Stamp, Sum};
 

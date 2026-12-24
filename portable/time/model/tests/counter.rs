@@ -3,7 +3,8 @@
 
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 use oer_portable_time_model::VirtualCounter;
-use oer_portable_time_values::{Duration, Reading, Ticks};
+use oer_portable_time_values::Duration;
+use oer_portable_values_counter::{Reading, Ticks};
 
 #[test]
 fn a_sample_gives_the_value_then_steps_and_now_does_not_step() {

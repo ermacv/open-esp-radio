@@ -26,10 +26,10 @@ mod counters;
 pub enum DiagnosticsClock {}
 
 /// A span of [`DiagnosticsClock`].
-pub type Ticks = oer_portable_time_values::Ticks<DiagnosticsClock, u64>;
+pub type Ticks = oer_portable_values_counter::Ticks<DiagnosticsClock, u64>;
 
 /// Where [`DiagnosticsClock`] stood.
-pub type Reading = oer_portable_time_values::Reading<DiagnosticsClock, u64>;
+pub type Reading = oer_portable_values_counter::Reading<DiagnosticsClock, u64>;
 
 /// An image's diagnostics of its network service.
 pub trait Diagnostics {

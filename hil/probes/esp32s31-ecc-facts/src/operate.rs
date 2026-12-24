@@ -8,7 +8,8 @@ use oer_portable_crypto_contracts_engine::curve::{
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_contracts_settle::SettleCounter as _;
-use oer_portable_time_values::{Duration, Ticks};
+use oer_portable_time_values::Duration;
+use oer_portable_values_counter::Ticks;
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_composition::crypto::{EccEngine, EccStop, RawStatus};
 use oer_soc_espressif_esp32s31_composition::start::Timer;

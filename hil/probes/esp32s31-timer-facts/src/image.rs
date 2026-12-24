@@ -10,7 +10,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use oer_hil_services_timer_facts::{
     self as service, ACT_AFTER, AFTER_ALARM_AHEAD, APART_AHEAD, APART_LOW, Apart, Attempt,
     Calibrated, Case, Concurrent, EARLIER_BEFORE_STANDING, LATER_PAST_STANDING, LOOP_STEP, Looped,
-    MOST_ATTEMPTS, MOST_TRIALS, Mixed, New, Order, RATE_TICKS, REFERENCE_AHEAD, Ran, Rate, Reached,
+    MOST_ATTEMPTS, MOST_TRIALS, Mixed, New, Order, RATE_TICKS, REFERENCE_AHEAD, Ran, Reached,
     Refusal, Request, STANDING_AHEAD, SWEEP_NEW, Shot, Standing, Swept, TOLERANCE, Tally, Timed,
     WINDOW, WordsRead,
 };
@@ -18,7 +18,8 @@ use oer_portable_machine_riscv::HartCycles;
 use oer_portable_memory_placement::Place;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_contracts_settle::{SettleCounter as _, SettleLimit};
-use oer_portable_time_values::{Duration, SignedTicks};
+use oer_portable_time_values::Duration;
+use oer_portable_values_counter::SignedTicks;
 use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     platform::Entropy,
@@ -36,7 +37,7 @@ use oer_soc_espressif_family_contracts_platform::AlarmPart as _;
 use oer_soc_espressif_family_platform_executor::Root;
 
 use crate::comparators::{Counter, One, Two};
-use crate::trial::{Cycle, Cycles, Seen, before, classify, expected, narrow};
+use crate::trial::{Cycle, Cycles, Rate, Seen, before, classify, expected, narrow};
 use crate::usb;
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {

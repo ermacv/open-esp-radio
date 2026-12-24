@@ -29,7 +29,8 @@ use core::{
 
 use oer_portable_time_contracts_clock::{CLOCK_EPOCH_OFFSET, Clock, TimeOverflow, Timer};
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
-use oer_portable_time_values::{Duration, Instant, Reading, Ticks};
+use oer_portable_time_values::{Duration, Instant};
+use oer_portable_values_counter::{Reading, Ticks};
 
 /// A settle's counter on the host: one cycle a microsecond, each sample
 /// advancing it by `step` cycles; [`Self::advance`] moves it as an

@@ -1,4 +1,5 @@
-use oer_portable_time_values::{Duration, Hertz};
+use oer_portable_time_values::Duration;
+use oer_portable_values_counter::Hertz;
 
 use super::{
     BOOT_BUDGET, BOOTLOADER_RTC_WATCHDOG, ClockRates, CpuProfile, CpuRoot, FLASH_TIMING_CANDIDATES,

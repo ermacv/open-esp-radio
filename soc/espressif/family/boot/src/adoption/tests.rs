@@ -36,7 +36,7 @@ fn the_adoption_gives_the_integer_rate_and_fails_an_unsupported_cpu_clock() {
             self.0
         }
     }
-    let rate = |hz| oer_portable_time_values::Hertz::new(hz).expect("a test rate is nonzero");
+    let rate = |hz| oer_portable_values_counter::Hertz::new(hz).expect("a test rate is nonzero");
     for hz in [40_000_000, 160_000_000, 320_000_000] {
         assert_eq!(
             adopt_cpu_clock(&Clock(CpuRate::Integer(rate(hz)))),

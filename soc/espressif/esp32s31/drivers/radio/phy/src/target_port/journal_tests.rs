@@ -490,16 +490,16 @@ impl<A: Answers> oer_portable_time_contracts_settle::SettleCounter for AtEnd<'_,
     fn begin(
         &self,
         ask: oer_portable_time_contracts_settle::Ask,
-    ) -> oer_portable_time_values::Ticks<Self::Counter> {
+    ) -> oer_portable_values_counter::Ticks<Self::Counter> {
         self.0.begin(ask)
     }
     fn cycles(
         &self,
         limit: oer_portable_time_contracts_settle::SettleLimit,
-    ) -> oer_portable_time_values::Ticks<Self::Counter> {
+    ) -> oer_portable_values_counter::Ticks<Self::Counter> {
         self.0.cycles(limit)
     }
-    fn sample(&self) -> oer_portable_time_values::Reading<Self::Counter> {
+    fn sample(&self) -> oer_portable_values_counter::Reading<Self::Counter> {
         self.0.sample()
     }
 }
@@ -805,17 +805,17 @@ impl<A: Answers> oer_portable_time_contracts_settle::SettleCounter for Late<'_, 
     fn begin(
         &self,
         ask: oer_portable_time_contracts_settle::Ask,
-    ) -> oer_portable_time_values::Ticks<Self::Counter> {
+    ) -> oer_portable_values_counter::Ticks<Self::Counter> {
         self.0.begin(ask)
     }
     fn cycles(
         &self,
         limit: oer_portable_time_contracts_settle::SettleLimit,
-    ) -> oer_portable_time_values::Ticks<Self::Counter> {
+    ) -> oer_portable_values_counter::Ticks<Self::Counter> {
         self.0.cycles(limit)
     }
 
-    fn sample(&self) -> oer_portable_time_values::Reading<Self::Counter> {
+    fn sample(&self) -> oer_portable_values_counter::Reading<Self::Counter> {
         self.0.sample()
     }
 }

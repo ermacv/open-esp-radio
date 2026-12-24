@@ -20,7 +20,7 @@ use oer_hil_services_timer_facts::{
     Short, Shot, Spread, Standing, Sweep, Swept, TOLERANCE, Tally, Timed, Words, WordsRead,
 };
 use oer_portable_machine_riscv::HartCycles;
-use oer_portable_time_values::Ticks;
+use oer_portable_values_counter::Ticks;
 use oer_protocols_hil_protocol::Service as _;
 
 const SCENARIO: Scenario = Scenario::new("timer-facts", "esp32s31-timer-facts", &[Request::KEYS]);
@@ -87,7 +87,7 @@ fn signed(span: Ticks<HartCycles, u64>, quarters: i16) -> i64 {
     }
 }
 
-fn rate(cx: &mut Cx<'_>) -> Result<Rate, Failure> {
+fn rate(cx: &mut Cx<'_>) -> Result<Rate<HartCycles>, Failure> {
     match cx.call(Calibrate, ANSWER)? {
         Calibrated::Rate { ticks, cycles } => {
             cx.measure(

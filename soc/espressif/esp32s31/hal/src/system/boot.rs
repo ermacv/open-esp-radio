@@ -56,7 +56,7 @@ use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::InputTiming;
 
 use core::num::NonZeroU32;
 
-use oer_portable_time_values::Hertz;
+use oer_portable_values_counter::Hertz;
 
 #[cfg(test)]
 mod register_tests;

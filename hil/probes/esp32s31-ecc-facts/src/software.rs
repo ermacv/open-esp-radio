@@ -7,7 +7,7 @@
 
 use core::ops::{Add, Mul};
 use oer_portable_machine_riscv::HartCycles;
-use oer_portable_time_values::Reading;
+use oer_portable_values_counter::Reading;
 
 use oer_hil_services_ecc_facts::{Compute, Computed, Number, SoftwareWork};
 use p256::{

@@ -5,7 +5,8 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use oer_hil_services_profile_shares::{HANDLER_MICROS, Spin, Spun, THREAD_MICROS, TURN_MICROS};
 use oer_portable_machine_riscv::{HartCycles, cycle32, cycle64};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
-use oer_portable_time_values::{Duration, Ticks};
+use oer_portable_time_values::Duration;
+use oer_portable_values_counter::Ticks;
 use oer_soc_espressif_esp32s31_composition::start::Timer;
 use oer_soc_espressif_esp32s31_hal::peripherals::timg0_alarm::{
     AlarmDelay, Timg0AlarmInterrupt, Timg0AlarmProgram,

@@ -201,7 +201,7 @@ impl Port for RuntimePort {
         resources: RuntimeResources,
         cores: Cores,
         watchdogs: Watchdogs,
-        cpu: oer_portable_time_values::Hertz,
+        cpu: oer_portable_values_counter::Hertz,
         cpu_clock: crate::system::boot::RuntimeCpuClock,
     ) -> PlatformParts {
         let RuntimeResources {

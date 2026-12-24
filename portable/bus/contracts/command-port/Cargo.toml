@@ -9,7 +9,7 @@ description = "A transaction of a memory controller's command port: command, add
 readme = "README.md"
 
 [dependencies]
-oer-portable-time-values = { path = "../../../time/values" }
+oer-portable-values-counter = { path = "../../../values/counter" }
 oer-portable-values-bounded = { path = "../../../values/bounded" }
 
 [lints]

@@ -1,5 +1,5 @@
 use super::*;
-use oer_portable_time_values::Ticks;
+use oer_portable_values_counter::Ticks;
 
 #[test]
 fn a_command_holds_its_length_less_one_and_its_value() {

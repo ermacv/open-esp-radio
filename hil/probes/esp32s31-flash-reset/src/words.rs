@@ -7,8 +7,9 @@ use oer_hil_services_flash_reset::{
     TimingCali, Words,
 };
 use oer_portable_machine_riscv::HartCycles;
-use oer_portable_time_values::{CounterRate, Duration, Instant, Reading, Ticks};
+use oer_portable_time_values::{CounterRate, Duration, Instant};
 use oer_portable_values_bounded::Index;
+use oer_portable_values_counter::{Reading, Ticks};
 use oer_soc_espressif_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache, Suspended};
 use oer_soc_espressif_esp32s31_drivers_flash::{Flash, Found as Compared, IDLE_WAIT};
 use oer_soc_espressif_esp32s31_hal::system::boot::CPLL;

@@ -45,8 +45,9 @@
 extern crate std;
 
 use oer_portable_machine_mmio::Placement;
-use oer_portable_time_values::{CounterRate, Hertz};
+use oer_portable_time_values::CounterRate;
 use oer_portable_values_bounded::Length;
+use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_ip_cache_block::{Lines, LinesRefused};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;

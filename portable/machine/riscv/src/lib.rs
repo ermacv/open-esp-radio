@@ -117,7 +117,7 @@ pub use hart::{OnHart, OtherHart};
 ///
 /// ```compile_fail,E0277
 /// fn leaves<T: Send>(_: T) {}
-/// leaves(oer_portable_time_values::Reading::<oer_portable_machine_riscv::HartCycles>::new(0));
+/// leaves(oer_portable_values_counter::Reading::<oer_portable_machine_riscv::HartCycles>::new(0));
 /// ```
 ///
 /// SOURCE: RISC-V Privileged Architecture, "Hardware Performance Monitor":

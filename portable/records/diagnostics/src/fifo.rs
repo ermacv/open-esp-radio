@@ -13,7 +13,7 @@
 use core::convert::Infallible;
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use oer_portable_time_values::{Reading, Ticks};
+use oer_portable_values_counter::{Reading, Ticks};
 
 use crate::{Note, emit_note};
 

@@ -15,7 +15,8 @@ use oer_portable_memory_hand_over::{
     exchange::{Answering, Asked, Asking, Exchange, Given},
 };
 use oer_portable_time_contracts_clock::{Clock, Timer};
-use oer_portable_time_values::{Duration, Instant, Ticks};
+use oer_portable_time_values::{Duration, Instant};
+use oer_portable_values_counter::Ticks;
 use oer_soc_espressif_esp32s31_drivers_cache::{ARBITRATION, CacheArbitration, L1Cache};
 
 use crate::{misses, stray};

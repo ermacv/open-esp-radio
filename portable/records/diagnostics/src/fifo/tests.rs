@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::vec::Vec;
 
-use oer_portable_time_values::{Reading, Ticks};
+use oer_portable_values_counter::{Reading, Ticks};
 
 use super::{Fifo, FifoWriter, Lost, Patience};
 use crate::{Note, Record, Topic, decode, record::MAX_PAYLOAD};

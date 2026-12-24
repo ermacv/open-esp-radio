@@ -1347,7 +1347,7 @@ impl CycleSpans {
     };
 
     /// `span` counted.
-    pub const fn add<C>(&mut self, span: oer_portable_time_values::Ticks<C>) {
+    pub const fn add<C>(&mut self, span: oer_portable_values_counter::Ticks<C>) {
         let cycles = span.count();
         if self.count == 0 || cycles < self.least {
             self.least = cycles;

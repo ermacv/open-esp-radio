@@ -10,6 +10,7 @@ description = "The Espressif family cold-start runner, staged entry, PSRAM reloc
 [dependencies]
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
+oer-portable-values-counter = { path = "../../../../../portable/values/counter" }
 bytemuck = { version = "1.25.2", default-features = false }
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 oer-portable-values-checksum = { path = "../../../../../portable/values/checksum" }

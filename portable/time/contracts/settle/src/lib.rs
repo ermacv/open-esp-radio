@@ -12,7 +12,8 @@
 //! may make, and it counts against the step bound of its context. A wait of
 //! unknown length is a timer-woken step with a deadline instead.
 
-use oer_portable_time_values::{Duration, Reading, Ticks};
+use oer_portable_time_values::Duration;
+use oer_portable_values_counter::{Reading, Ticks};
 
 /// The longest a settle may wait: nonzero and at most [`Self::MAX`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

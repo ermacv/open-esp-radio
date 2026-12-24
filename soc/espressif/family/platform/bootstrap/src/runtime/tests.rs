@@ -387,7 +387,7 @@ fn the_used_harts_are_a_constant_of_the_payload() {
 #[test]
 fn the_slow_clock_s_record_prints_its_rate_and_its_count() {
     use oer_soc_espressif_family_boot::{BootFailure, SlowClockFailure, slow_clock::SlowClockRate};
-    let crystal = oer_portable_time_values::Hertz::new(40_000_000).expect("the crystal's rate");
+    let crystal = oer_portable_values_counter::Hertz::new(40_000_000).expect("the crystal's rate");
     let rate = SlowClockRate::counted(
         crystal,
         oer_portable_values_bounded::bits::U32::<15>::constant::<1024>(),

@@ -24,7 +24,8 @@ use core::marker::PhantomData;
 use crate::system::root::rights::ConsoleParts;
 use oer_portable_memory_placement::Right;
 use oer_portable_records_diagnostics::{Note, Patience, Written};
-use oer_portable_time_values::{CounterRate, Duration, Reading, Ticks};
+use oer_portable_time_values::{CounterRate, Duration};
+use oer_portable_values_counter::{Reading, Ticks};
 use oer_soc_espressif_esp32s31_pac::{
     cnnt_sys::UsbSerialJtagPhyClockReset,
     hp_sys_clkrst::UsbSerialJtagBusClock,

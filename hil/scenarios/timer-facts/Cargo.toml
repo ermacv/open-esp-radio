@@ -10,7 +10,7 @@ description = "SYSTIMER facts on the stand: a target loaded while its comparator
 
 [dependencies]
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
-oer-portable-time-values = { path = "../../../portable/time/values" }
+oer-portable-values-counter = { path = "../../../portable/values/counter" }
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
 oer-hil-host-harness = { path = "../../host/harness" }
 oer-hil-services-timer-facts = { path = "../../services/timer-facts" }

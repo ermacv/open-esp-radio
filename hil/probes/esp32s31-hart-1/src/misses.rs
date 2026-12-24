@@ -5,7 +5,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use oer_hil_services_hart_1::MOST_READS;
 use oer_portable_machine_riscv::{HartCycles, cycle32, cycle64, fence};
-use oer_portable_time_values::Ticks;
+use oer_portable_values_counter::Ticks;
 
 /// The words of a line of the data cache.
 const WORDS: usize = 16;

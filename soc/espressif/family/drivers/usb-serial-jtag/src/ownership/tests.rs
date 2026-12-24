@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::vec::Vec;
 
 use oer_portable_records_diagnostics::{Note, Patience, Written};
-use oer_portable_time_values::{Reading, Ticks};
+use oer_portable_values_counter::{Reading, Ticks};
 
 use super::{Console, Ownership, RetireError};
 use crate::EndpointRegisters;

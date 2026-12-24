@@ -4,7 +4,8 @@
 
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
-use oer_portable_time_values::{CounterRate, Hertz, Reading, Ticks};
+use oer_portable_time_values::CounterRate;
+use oer_portable_values_counter::{Hertz, Reading, Ticks};
 
 // A settle's longest limit counted at the fastest rate fits the counter's
 // width: the product in `cycles` is exact.

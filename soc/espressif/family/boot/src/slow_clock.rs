@@ -4,8 +4,8 @@
 
 use core::num::NonZeroU32;
 
-use oer_portable_time_values::Hertz;
 use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_counter::Hertz;
 
 /// A slow clock's measured rate: `crystal_cycles` of the crystal counted
 /// over `slow_cycles` of the slow clock, and the rate they give.

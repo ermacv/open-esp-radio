@@ -6,7 +6,7 @@
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use oer_portable_machine_riscv::HartCycles;
-use oer_portable_time_values::{Reading, Ticks};
+use oer_portable_values_counter::{Reading, Ticks};
 
 /// A span of hart 0's cycles.
 pub(crate) type Cycles = Ticks<HartCycles>;

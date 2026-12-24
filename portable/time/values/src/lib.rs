@@ -17,9 +17,9 @@
 //! - A [`ClockRelation`] states how the clocks of two domains advance, and is
 //!   the only way to carry time from one to the other. Raw microseconds of a
 //!   domain imply no relation to another's.
-//! - A free-running counter has no domain of microseconds: [`Reading`] is where
-//!   it stood, [`Ticks`] a span of its steps, and [`CounterRate`] alone makes a
-//!   time of a span.
+//! - A free-running counter has no domain of microseconds: what it says is
+//!   `oer-portable-values-counter`'s reading and ticks, and [`CounterRate`] alone
+//!   makes a time of them.
 //!
 //! Every domain counts microseconds in `u64`. Spans include every value from
 //! zero through `u64::MAX`; [`DomainWindow`] additionally requires a non-zero
@@ -29,15 +29,15 @@
 //! ([`Instant::saturating_add`], [`Instant::saturating_duration_since`],
 //! [`Duration::saturating_sub`]); no other domain's arithmetic saturates.
 
-mod counter;
 mod domain;
+mod rate;
 mod relation;
 
-pub use counter::{CounterRate, Hertz, Reading, SignedTicks, Ticks};
 pub use domain::{
     DomainDuration, DomainInstant, DomainWindow, Duration, Instant, Monotonic,
     NonZeroDomainDuration, WindowError,
 };
+pub use rate::CounterRate;
 pub use relation::{
     ClockRelation, Generation, GenerationSource, Projected, ProjectionError, RelationRate,
     RelationSample, Stamp,

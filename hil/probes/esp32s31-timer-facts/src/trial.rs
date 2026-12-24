@@ -2,12 +2,14 @@
 //! target counted from the reference alarm, a cycle against another as a
 //! signed offset, and the alarms a window saw.
 
-use oer_hil_services_timer_facts::Rate;
+use oer_hil_services_timer_facts as service;
 use oer_portable_machine_riscv::HartCycles;
-use oer_portable_time_values::{Reading, SignedTicks, Ticks};
+use oer_portable_values_counter::{Reading, SignedTicks, Ticks};
 
 /// Where the hart's cycle counter stood.
 pub(crate) type Cycle = Reading<HartCycles>;
+/// The boot's rate of it.
+pub(crate) type Rate = service::Rate<HartCycles>;
 /// A span of it.
 pub(crate) type Cycles = Ticks<HartCycles>;
 

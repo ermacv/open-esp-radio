@@ -30,7 +30,8 @@ impl Log {
             clock: VirtualClock::new(),
             events: RefCell::new(Vec::new()),
             cpu: adoption::CpuRate::Integer(
-                oer_portable_time_values::Hertz::new(160_000_000).expect("a test rate is nonzero"),
+                oer_portable_values_counter::Hertz::new(160_000_000)
+                    .expect("a test rate is nonzero"),
             ),
         }
     }
@@ -60,7 +61,7 @@ pub struct Part<'a> {
 }
 pub struct Fake<'a>(PhantomData<&'a ()>);
 pub struct Hardware<'a> {
-    pub cpu: oer_portable_time_values::Hertz,
+    pub cpu: oer_portable_values_counter::Hertz,
     /// The CPU clock's owner, at rest after its sample.
     pub cpu_clock: Part<'a>,
     pub resources: Part<'a>,
@@ -98,7 +99,7 @@ impl<'a> Port for Fake<'a> {
         resources: Part<'a>,
         cores: Part<'a>,
         watchdogs: Part<'a>,
-        cpu: oer_portable_time_values::Hertz,
+        cpu: oer_portable_values_counter::Hertz,
         cpu_clock: Part<'a>,
     ) -> Hardware<'a> {
         resources.log.push(Op::Finish);

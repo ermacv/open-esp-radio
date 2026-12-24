@@ -2,7 +2,7 @@
 //! the time bounds of measured direct observations.
 
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, SettleLimit, Unsettled};
-use oer_portable_time_values::{Reading, Ticks};
+use oer_portable_values_counter::{Reading, Ticks};
 
 use super::{Polled, WaitTally};
 
@@ -208,12 +208,12 @@ mod tests {
         fn cycles(
             &self,
             limit: oer_portable_time_contracts_settle::SettleLimit,
-        ) -> oer_portable_time_values::Ticks<Self::Counter> {
-            oer_portable_time_values::Ticks::new(limit.micros())
+        ) -> oer_portable_values_counter::Ticks<Self::Counter> {
+            oer_portable_values_counter::Ticks::new(limit.micros())
         }
-        fn sample(&self) -> oer_portable_time_values::Reading<Self::Counter> {
+        fn sample(&self) -> oer_portable_values_counter::Reading<Self::Counter> {
             self.0.borrow_mut().push("sample");
-            oer_portable_time_values::Reading::new(0)
+            oer_portable_values_counter::Reading::new(0)
         }
     }
 

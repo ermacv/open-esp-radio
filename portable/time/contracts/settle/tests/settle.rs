@@ -5,7 +5,8 @@ use oer_portable_time_contracts_settle::{
     Settle, SettleCounter, SettleLimit, Unsettled, hold, settle,
 };
 use oer_portable_time_model::VirtualCounter;
-use oer_portable_time_values::{Duration, Reading, Ticks};
+use oer_portable_time_values::Duration;
+use oer_portable_values_counter::{Reading, Ticks};
 
 fn limit(micros: u64) -> SettleLimit {
     SettleLimit::new(Duration::from_micros(micros)).expect("a test limit is a valid settle limit")

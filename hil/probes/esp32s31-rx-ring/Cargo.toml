@@ -37,6 +37,7 @@ oer-soc-espressif-family-contracts-platform = { path = "../../../soc/espressif/f
 oer-soc-espressif-family-drivers-usb-serial-jtag.workspace = true
 oer-portable-time-embassy = { path = "../../../portable/time/embassy" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
+oer-portable-values-counter = { path = "../../../portable/values/counter" }
 oer-portable-time-contracts-settle = { path = "../../../portable/time/contracts/settle" }
 oer-soc-espressif-family-interrupt-table = { path = "../../../soc/espressif/family/interrupt-table" }
 oer-portable-memory-dma = { path = "../../../portable/memory/dma" }

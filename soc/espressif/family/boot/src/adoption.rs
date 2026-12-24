@@ -1,7 +1,7 @@
 //! Adoption of an already initialized platform, without cold boot or a
 //! platform-runtime dependency. Isolated verifier sessions use this same API.
 
-use oer_portable_time_values::Hertz;
+use oer_portable_values_counter::Hertz;
 
 /// Read-only observation of the clock already driving the CPU: an integer
 /// rate, or what makes it one no settle can be counted on.

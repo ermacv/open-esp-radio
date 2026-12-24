@@ -9,7 +9,7 @@ publish = false
 description = "The HIL radio pair's services: the bring-up, the boot's snapshots and receive counters, the sender's rounds and the receiver's windows"
 
 [dependencies]
-oer-portable-time-values = { path = "../../../portable/time/values" }
+oer-portable-values-counter = { path = "../../../portable/values/counter" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol", default-features = false }
 heapless = { version = "0.9.3", features = ["serde"] }

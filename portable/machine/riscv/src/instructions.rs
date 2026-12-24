@@ -6,7 +6,7 @@
 //! Specification, Sdtrig (trigger selection, control and NAPOT store matching).
 use core::arch::asm;
 
-use oer_portable_time_values::Reading;
+use oer_portable_values_counter::Reading;
 
 use crate::HartCycles;
 

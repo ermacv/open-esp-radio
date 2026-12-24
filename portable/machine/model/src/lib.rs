@@ -715,7 +715,7 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
 /// What a wait asks as it begins stands in the record; a conversion does not.
 impl<A: Answers, M: Copy> SettleCounter for JournalLog<A, M> {
     type Counter = RunSteps;
-    fn begin(&self, ask: Ask) -> oer_portable_time_values::Ticks<Self::Counter> {
+    fn begin(&self, ask: Ask) -> oer_portable_values_counter::Ticks<Self::Counter> {
         let length = |limit: SettleLimit| RunDuration::from_micros(limit.limit().as_micros());
         self.stand(Between::Asked(match ask {
             Ask::Hold(limit) => Asked::Hold(length(limit)),
@@ -724,14 +724,14 @@ impl<A: Answers, M: Copy> SettleCounter for JournalLog<A, M> {
         self.cycles(ask.limit())
     }
 
-    fn cycles(&self, limit: SettleLimit) -> oer_portable_time_values::Ticks<Self::Counter> {
-        oer_portable_time_values::Ticks::new(limit.micros())
+    fn cycles(&self, limit: SettleLimit) -> oer_portable_values_counter::Ticks<Self::Counter> {
+        oer_portable_values_counter::Ticks::new(limit.micros())
     }
 
-    fn sample(&self) -> oer_portable_time_values::Reading<Self::Counter> {
+    fn sample(&self) -> oer_portable_values_counter::Reading<Self::Counter> {
         let now = self.time.now();
         self.time.advance(1);
-        oer_portable_time_values::Reading::new(now)
+        oer_portable_values_counter::Reading::new(now)
     }
 }
 

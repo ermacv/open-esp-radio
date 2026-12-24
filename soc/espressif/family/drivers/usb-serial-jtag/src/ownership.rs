@@ -29,7 +29,7 @@
 
 use oer_portable_memory_placement::{Asked, Claim, ClaimCell, Single};
 use oer_portable_records_diagnostics::{FifoWriter, Lost, Note, Patience, Written};
-use oer_portable_time_values::Reading;
+use oer_portable_values_counter::Reading;
 
 use crate::EndpointRegisters;
 

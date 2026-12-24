@@ -14,7 +14,7 @@ use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::CpllDivider;
 #[cfg(any(target_arch = "riscv32", test))]
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::CpllDividers;
 
-use oer_portable_time_values::Hertz;
+use oer_portable_values_counter::Hertz;
 
 use super::CpuProfile;
 

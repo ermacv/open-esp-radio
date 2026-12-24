@@ -38,15 +38,15 @@ impl Jumping {
 
 impl SettleCounter for Jumping {
     type Counter = Self;
-    fn cycles(&self, limit: SettleLimit) -> oer_portable_time_values::Ticks<Self::Counter> {
-        oer_portable_time_values::Ticks::new(limit.micros())
+    fn cycles(&self, limit: SettleLimit) -> oer_portable_values_counter::Ticks<Self::Counter> {
+        oer_portable_values_counter::Ticks::new(limit.micros())
     }
-    fn sample(&self) -> oer_portable_time_values::Reading<Self::Counter> {
+    fn sample(&self) -> oer_portable_values_counter::Reading<Self::Counter> {
         let sample = self.samples.get().wrapping_add(1);
         self.samples.set(sample);
         let step = if sample == self.at { 100 } else { 1 };
         self.now.set(self.now.get().wrapping_add(step));
-        oer_portable_time_values::Reading::new(self.now.get())
+        oer_portable_values_counter::Reading::new(self.now.get())
     }
 }
 
@@ -104,17 +104,17 @@ struct Told {
 
 impl SettleCounter for Told {
     type Counter = Self;
-    fn begin(&self, ask: Ask) -> oer_portable_time_values::Ticks<Self::Counter> {
+    fn begin(&self, ask: Ask) -> oer_portable_values_counter::Ticks<Self::Counter> {
         self.asked.set(Some(ask));
         self.begun.set(self.begun.get() + 1);
         self.cycles(ask.limit())
     }
-    fn cycles(&self, limit: SettleLimit) -> oer_portable_time_values::Ticks<Self::Counter> {
-        oer_portable_time_values::Ticks::new(limit.micros())
+    fn cycles(&self, limit: SettleLimit) -> oer_portable_values_counter::Ticks<Self::Counter> {
+        oer_portable_values_counter::Ticks::new(limit.micros())
     }
-    fn sample(&self) -> oer_portable_time_values::Reading<Self::Counter> {
+    fn sample(&self) -> oer_portable_values_counter::Reading<Self::Counter> {
         self.now.set(self.now.get() + 1);
-        oer_portable_time_values::Reading::new(self.now.get())
+        oer_portable_values_counter::Reading::new(self.now.get())
     }
 }
 

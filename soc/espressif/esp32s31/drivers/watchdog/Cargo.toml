@@ -15,6 +15,7 @@ oer-ip-espressif-timg-block = { path = "../../../../../ip/espressif/timg/block" 
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
+oer-portable-values-counter = { path = "../../../../../portable/values/counter" }
 
 [dev-dependencies]
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }

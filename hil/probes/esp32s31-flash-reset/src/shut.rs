@@ -31,7 +31,7 @@ use oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline};
 
 use oer_portable_machine_riscv::HartCycles;
-use oer_portable_time_values::Ticks;
+use oer_portable_values_counter::Ticks;
 
 use crate::words::{Cycles, MICROSECOND, suspend};
 

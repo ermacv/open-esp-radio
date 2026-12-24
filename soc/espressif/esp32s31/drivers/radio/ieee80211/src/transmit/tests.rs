@@ -159,13 +159,13 @@ struct Ticking(core::cell::Cell<u32>);
 
 impl SettleCounter for Ticking {
     type Counter = Self;
-    fn cycles(&self, limit: SettleLimit) -> oer_portable_time_values::Ticks<Self::Counter> {
-        oer_portable_time_values::Ticks::new(limit.micros())
+    fn cycles(&self, limit: SettleLimit) -> oer_portable_values_counter::Ticks<Self::Counter> {
+        oer_portable_values_counter::Ticks::new(limit.micros())
     }
-    fn sample(&self) -> oer_portable_time_values::Reading<Self::Counter> {
+    fn sample(&self) -> oer_portable_values_counter::Reading<Self::Counter> {
         let now = self.0.get();
         self.0.set(now.wrapping_add(1));
-        oer_portable_time_values::Reading::new(now)
+        oer_portable_values_counter::Reading::new(now)
     }
 }
 

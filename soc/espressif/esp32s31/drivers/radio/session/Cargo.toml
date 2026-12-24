@@ -14,6 +14,7 @@ oer-portable-time-contracts-clock = { path = "../../../../../../portable/time/co
 oer-portable-memory-hand-over = { path = "../../../../../../portable/memory/hand-over" }
 oer-portable-time-contracts-settle = { path = "../../../../../../portable/time/contracts/settle" }
 oer-portable-time-values = { path = "../../../../../../portable/time/values" }
+oer-portable-values-counter = { path = "../../../../../../portable/values/counter" }
 oer-protocols-ieee80211-wire = { path = "../../../../../../protocols/ieee80211/wire" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../hal" }
 oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../ieee80211" }

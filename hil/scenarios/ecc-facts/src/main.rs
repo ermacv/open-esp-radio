@@ -18,7 +18,7 @@ use oer_hil_services_ecc_facts::{
     SoftwareWork, Source, Work,
 };
 use oer_portable_machine_riscv::HartCycles;
-use oer_portable_time_values::Ticks;
+use oer_portable_values_counter::Ticks;
 use oer_protocols_hil_protocol::Service as _;
 use reference::{Draw, ONE, ORDER, PRIME, ZERO, minus_one, plus_one};
 use serde_json::{Value, json};
