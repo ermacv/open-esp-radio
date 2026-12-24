@@ -4,10 +4,13 @@
 //! its controller acts through, take that name alone, so a client's given to a station does
 //! not build.
 //!
-//! The station's one peer lies first among the radio's, an access point's clients last. From
-//! an interface's name to the radio's goes [`PeerOf::peer`]; back goes one function an
-//! installation, [`PeerOf::alone`] of one interface and [`Whose::of`] of both, each of
-//! which has an answer for every peer.
+//! An access point's group is a peer of the radio too: frames to it wait, are lent buffers and
+//! take their turn of the air as anybody's. It is no client, so no [`PeerOf`] names it.
+//!
+//! The station's one peer lies first among the radio's, then an access point's clients, and its
+//! group last. From an interface's name to the radio's goes [`PeerOf::peer`]; back goes one
+//! function an installation, [`PeerOf::alone`] of a station, [`Member::of`] of an access point
+//! and [`Whose::of`] of both, each of which has an answer for every peer.
 
 use core::marker::PhantomData;
 
@@ -56,27 +59,28 @@ impl<const CLIENTS: usize> Client<CLIENTS> {
 impl PeerOf<Station, 1> {
     /// A station's one peer: its access point.
     pub(crate) const ACCESS_POINT: Self = Self(Index::FIRST, PhantomData);
+
+    /// The peer `peer` is of an installation of a station alone.
+    pub const fn alone(peer: Peer<1>) -> Self {
+        Self(peer.index(), PhantomData)
+    }
 }
 
 impl<I: InterfaceRole, const COUNT: usize> PeerOf<I, COUNT> {
     /// Its name over a radio of `PEERS` peers.
     pub fn peer<const PEERS: usize>(self) -> Peer<PEERS> {
         let first = const {
-            if COUNT > PEERS {
-                panic!("an interface's peers are of the radio's");
-            }
             match I::ROLE {
-                VifRole::Station => 0,
-                VifRole::AccessPoint => PEERS - COUNT,
+                VifRole::Station if COUNT <= PEERS => 0,
+                // Behind the clients lies the group.
+                VifRole::AccessPoint if COUNT < PEERS => PEERS - COUNT - 1,
+                VifRole::Station | VifRole::AccessPoint => {
+                    panic!("an interface's peers are of the radio's")
+                }
             }
         };
         // Below `PEERS`: the index is below `COUNT`.
         Peer::of_index(Index::residue(self.0.get().wrapping_add(first)))
-    }
-
-    /// The peer `peer` is of an installation of this interface alone.
-    pub fn alone(peer: Peer<COUNT>) -> Self {
-        Self(peer.index(), PhantomData)
     }
 
     /// The peer at `index` of the interface's tables, its controller's too: an access point's
@@ -127,14 +131,14 @@ impl QueueOf<Station, 1> {
     pub const fn of_tid(tid: WmmUserPriority) -> Self {
         PeerOf::ACCESS_POINT.queue(tid)
     }
+
+    /// The queue `queue` is of an installation of a station alone.
+    pub const fn alone(queue: QueueId<1>) -> Self {
+        PeerOf::alone(queue.peer()).queue(queue.tid())
+    }
 }
 
 impl<I: InterfaceRole, const COUNT: usize> QueueOf<I, COUNT> {
-    /// The queue `queue` is of an installation of this interface alone.
-    pub fn alone(queue: QueueId<COUNT>) -> Self {
-        PeerOf::alone(queue.peer()).queue(queue.tid())
-    }
-
     pub const fn peer(self) -> PeerOf<I, COUNT> {
         self.peer
     }
@@ -153,27 +157,59 @@ impl<I: InterfaceRole, const COUNT: usize> QueueOf<I, COUNT> {
     }
 }
 
+/// Whom a peer of a radio is that is an access point of `CLIENTS` clients.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Member<const CLIENTS: usize> {
+    Client(Client<CLIENTS>),
+    /// The group: everybody who is associated.
+    Group,
+}
+
+impl<const CLIENTS: usize> Member<CLIENTS> {
+    /// Whom `peer` is.
+    pub fn of<const PEERS: usize>(peer: Peer<PEERS>) -> Self {
+        const {
+            if PEERS != CLIENTS + 1 {
+                panic!("the radio's peers are the clients and the group");
+            }
+        }
+        Self::behind(peer.to_u8())
+    }
+
+    /// Whom the peer is that has `before` of them before it.
+    const fn behind(before: u8) -> Self {
+        match Index::try_from_byte(before) {
+            Some(client) => Self::Client(PeerOf::of_index(client)),
+            None => Self::Group,
+        }
+    }
+}
+
+/// An access point's group over a radio of `PEERS` peers: the last of them.
+pub(crate) fn group<const PEERS: usize>() -> Peer<PEERS> {
+    Peer::of_index(Index::residue(PEERS.wrapping_sub(1)))
+}
+
 /// Whose a peer of a radio is that is a station and an access point of `CLIENTS` clients.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Whose<const CLIENTS: usize> {
     /// The station's.
     Station(PeerOf<Station, 1>),
-    /// The access point's: a client.
-    AccessPoint(Client<CLIENTS>),
+    /// The access point's: a client, or the group.
+    AccessPoint(Member<CLIENTS>),
 }
 
 impl<const CLIENTS: usize> Whose<CLIENTS> {
     /// Whose `peer` is.
     pub fn of<const PEERS: usize>(peer: Peer<PEERS>) -> Self {
         const {
-            if PEERS != CLIENTS + 1 {
-                panic!("the radio's peers are the station's one and the clients");
+            if PEERS != CLIENTS + 2 {
+                panic!("the radio's peers are the station's one, the clients and the group");
             }
         }
-        // Behind the station's peer lie the clients, `CLIENTS` of them.
-        match peer.index().get().checked_sub(1) {
+        match peer.to_u8().checked_sub(1) {
             None => Self::Station(PeerOf::ACCESS_POINT),
-            Some(client) => Self::AccessPoint(PeerOf::of_index(Index::residue(client))),
+            Some(before) => Self::AccessPoint(Member::behind(before)),
         }
     }
 }
@@ -184,19 +220,27 @@ mod tests {
 
     #[test]
     fn a_peers_two_names_lead_to_each_other() {
-        for peer in Peer::<4>::every() {
+        for peer in Peer::<5>::every() {
             let back = match Whose::<3>::of(peer) {
                 Whose::Station(own) => own.peer(),
-                Whose::AccessPoint(client) => client.peer(),
+                Whose::AccessPoint(Member::Client(client)) => client.peer(),
+                Whose::AccessPoint(Member::Group) => group(),
             };
             assert_eq!(back, peer);
         }
-        assert_eq!(
-            Whose::<3>::of(Peer::<4>::every().next().unwrap()),
-            Whose::Station(PeerOf::ACCESS_POINT)
-        );
+        for peer in Peer::<4>::every() {
+            let back = match Member::<3>::of(peer) {
+                Member::Client(client) => client.peer(),
+                Member::Group => group(),
+            };
+            assert_eq!(back, peer);
+        }
+        let mut peers = Peer::<5>::every();
+        let first = peers.next().unwrap();
+        assert_eq!(Whose::<3>::of(first), Whose::Station(PeerOf::ACCESS_POINT));
+        let last = peers.last().unwrap();
+        assert_eq!(Whose::<3>::of(last), Whose::AccessPoint(Member::Group));
         for client in Client::<4>::every() {
-            assert_eq!(Client::alone(client.peer()), client);
             assert_eq!(Client::of_index(client.index()), client);
         }
     }

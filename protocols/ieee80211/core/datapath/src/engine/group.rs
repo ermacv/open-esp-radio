@@ -1,0 +1,600 @@
+//! An access point's group: a peer of the radio that is everybody who is associated.
+//!
+//! Frames to it wait in the network's storage as a client's do, and are lent buffers and take
+//! their turn of the air by the same rules. What differs is of its kind:
+//!
+//! - **It has one queue**, best effort, and its frames go without QoS: a receiver keeps one
+//!   replay counter for all of them (IEEE Std 802.11-2020, 12.5.3.4.4, b)), so of two queues
+//!   the one that overtakes would have the other's frames refused.
+//! - **Nobody acknowledges it.** A frame goes on the air once, at the rate of the group's link.
+//!   One that the port ended before the air goes again. The rate policy is not asked and learns
+//!   nothing.
+//! - **It waits while any client sleeps** ([`Goes::Ahead`]), but for one frame, which is laid
+//!   ahead: no way to the network lies between the beacon and it. Its buffer is not given up for
+//!   another's data.
+//! - **It goes behind a DTIM beacon that announced it** (11.2.3.6, f)), before any frame of a
+//!   client ([`Goes::First`]), until a frame of it says that no more follows: whoever sleeps
+//!   listens no longer (11.2.3.7, e)).
+//! - **Its packet number is drawn as a frame is published**, with the bit that says whether more
+//!   follows. So no frame goes under the last number drawn or a lower one again: that is what
+//!   Message 3 tells a client that joins ([`LinkedGroup::last_number`]).
+
+use oer_portable_records_contracts_events::{EventSink, report};
+use oer_portable_time_values::Instant;
+use oer_portable_values_bounded::{Index, Length};
+use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    AccessPoint, ControlCommands, EmptyGroup, GroupNow, GroupPlace, GroupSlot, KeyWritten,
+    LiveGroup, NotLaid, OpenGate, PortBase, PortRate, Protection, RetryPlan, RetryStage, Stopped,
+    TxTypes,
+};
+use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
+use oer_protocols_ieee80211_core_upper_mac::ccmp::{CcmpPacketNumberStep, CcmpTxPacketNumber};
+use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
+use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpPacketNumber, GroupKeyId};
+use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
+use oer_protocols_ieee80211_wire::frame::{FrameProtection, set_more_data};
+use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
+use oer_protocols_ieee80211_wire::security::LinkProtection;
+use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
+
+use super::{
+    BackoffSource, DataEvent, DataLoss, EnginePort, EngineTx, FrontLength, Goes, Peer, Rest,
+    Starting, Told, Turn,
+};
+use crate::names;
+use crate::numbers::TxNumbers;
+use crate::plane::{
+    AggregateRates, Air, Form, IntakeRefusal, Linked, NewLink, PeerLink, PlanRates, PpduPlan,
+    Rewritten,
+};
+use crate::queues::QueueId;
+use crate::record::{Attempt, Frame, Holds, LinkSerial, withdraw_waiting};
+
+/// The user priority of the group's one queue.
+pub(super) const GROUP_TID: WmmUserPriority = WmmUserPriority::UP0;
+
+/// A link to an access point's group, as its controller makes it.
+pub struct NewGroupLink<'id, K, L> {
+    /// The access point's own address.
+    pub access_point: IndividualAddress,
+    pub protection: LinkProtection,
+    /// The port's link of its frames.
+    pub port: L,
+    /// The numbers of its frames.
+    pub sequence: SequenceCounter,
+    /// The rate each goes at, once: a basic rate, which every client receives (IEEE Std
+    /// 802.11-2020, 10.6.5.3).
+    pub rate: PortRate<'id, K>,
+}
+
+/// The group's peer: its link and its key.
+pub struct GroupPeer<'id, P: TxTypes + PortBase<'id>, const GROUPS: usize> {
+    link: GroupLink<'id, P>,
+    /// The generation of the last link made.
+    generation: LinkSerial,
+    /// The access point's group key slots. The first holds the key its frames go under; the
+    /// others have no use yet.
+    keys: [GroupPlace<'id, AccessPoint, TxKey>; GROUPS],
+}
+
+enum GroupLink<'id, P: TxTypes + PortBase<'id>> {
+    Unlinked,
+    Linked(LinkedOn<'id, P>),
+}
+
+impl<'id, P: TxTypes + PortBase<'id>> GroupLink<'id, P> {
+    /// The group's data goes from `now` on.
+    const fn goes_from(&mut self, now: Instant) {
+        if let Self::Linked(linked) = self {
+            linked.goes_from(now);
+        }
+    }
+}
+
+/// The linked group on the port `P`.
+type LinkedOn<'id, P> =
+    Linked<<P as TxTypes>::Link<AccessPoint>, Kept<'id, <P as PortBase<'id>>::Caps>>;
+
+/// What is kept of the linked group beside its link.
+struct Kept<'id, K> {
+    rate: PortRate<'id, K>,
+    window: Window,
+}
+
+/// Whether the group's frames go behind the last DTIM beacon.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Window {
+    Shut,
+    /// So many frames may go in it still: what waited at the beacon is no more, and nothing
+    /// follows a frame that said so.
+    Open {
+        left: u16,
+    },
+}
+
+/// What is kept of the installed key.
+struct TxKey {
+    key_id: GroupKeyId,
+    transmit: CcmpTxPacketNumber,
+    stay: Stay,
+}
+
+/// Whether the installed key leaves.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Stay {
+    Stays,
+    /// It is removed once no frame of the group is on the air.
+    Leaves,
+}
+
+/// What the group's key place is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum GroupKeyIs {
+    Empty,
+    Installed,
+    Leaving,
+}
+
+/// The rate of the group's link, as a plan of one transmission.
+struct Once<'id, K>(PortRate<'id, K>);
+
+impl<'id, K, const PEERS: usize> PlanRates<'id, K, PEERS> for Once<'id, K> {
+    fn single(&mut self, _plan: PpduPlan<PEERS>) -> RetryPlan<PortRate<'id, K>> {
+        RetryPlan::new(RetryStage {
+            rate: self.0,
+            transmissions: core::num::NonZeroU8::MIN,
+            protection: Protection::None,
+        })
+    }
+
+    fn aggregate(&mut self, _plan: PpduPlan<PEERS>) -> Option<AggregateRates<'id, K>> {
+        None
+    }
+}
+
+impl<'id, P: TxTypes + PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
+    /// The group without a link, of the interface's key `slots`.
+    pub(super) fn new(slots: [GroupSlot<'id, AccessPoint>; GROUPS]) -> Self {
+        Self {
+            link: GroupLink::Unlinked,
+            generation: LinkSerial::BEFORE_ANY,
+            keys: slots.map(GroupPlace::new),
+        }
+    }
+
+    const fn linked(&self) -> Option<&LinkedOn<'id, P>> {
+        match &self.link {
+            GroupLink::Linked(linked) => Some(linked),
+            GroupLink::Unlinked => None,
+        }
+    }
+
+    const fn linked_mut(&mut self) -> Option<&mut LinkedOn<'id, P>> {
+        match &mut self.link {
+            GroupLink::Linked(linked) => Some(linked),
+            GroupLink::Unlinked => None,
+        }
+    }
+
+    pub(super) fn link_of(&self) -> Option<&PeerLink> {
+        self.linked().map(|linked| &linked.link)
+    }
+
+    /// Link the group as `link` says.
+    pub(super) fn link(
+        &mut self,
+        link: NewGroupLink<'id, P::Caps, P::Link<AccessPoint>>,
+        ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities,
+    ) {
+        let NewGroupLink {
+            access_point,
+            protection,
+            port,
+            sequence,
+            rate,
+        } = link;
+        self.generation = self.generation.next();
+        let link = NewLink {
+            data: PeerLink {
+                header: DataHeaderTemplate::to_group(access_point, protection),
+                retry: None,
+                ht: None,
+                windows: [None; 8],
+                management: FrameProtection::Unprotected,
+            },
+            port,
+            numbers: TxNumbers::new(sequence, None),
+        };
+        let kept = Kept {
+            rate,
+            window: Window::Shut,
+        };
+        // COPY: built here and moved into its variant, some 150 octets once a run, for the
+        // audit of copies and frames.
+        self.link = GroupLink::Linked(Linked::new(link, ampdu, self.generation, kept));
+    }
+
+    /// The group's link ends: what waits of it in the port is withdrawn, and its key leaves
+    /// once its last frame is off the air.
+    pub(super) fn unlink<
+        E: EventSink<DataEvent>,
+        const PEERS: usize,
+        const BYTES: usize,
+        const FRAMES: usize,
+    >(
+        &mut self,
+        queue: QueueId<PEERS>,
+        port: &mut P,
+        events: &mut E,
+    ) where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+    {
+        self.link = GroupLink::Unlinked;
+        self.key_leaves();
+        withdraw_waiting(port, queue, events, |_| {});
+    }
+
+    /// What of the group's data goes, `sleeper` saying whether a client whose data goes
+    /// sleeps.
+    pub(super) fn goes(&self, sleeper: Sleeper) -> Goes {
+        let Some(linked) = self.linked() else {
+            return Goes::Nothing;
+        };
+        if linked.link.header.protection() == LinkProtection::Ccmp
+            && self.key_is() != GroupKeyIs::Installed
+        {
+            return Goes::Nothing;
+        }
+        match (linked.kept.window, sleeper) {
+            (Window::Open { left: 1.. }, _) => Goes::First,
+            (Window::Open { left: 0 } | Window::Shut, Sleeper::None) => Goes::All,
+            (Window::Open { left: 0 } | Window::Shut, Sleeper::One) => Goes::Ahead,
+        }
+    }
+
+    /// Whether what a DTIM beacon announced has not all gone.
+    pub(super) fn window(&self) -> WindowIs {
+        match self.linked().map(|linked| linked.kept.window) {
+            Some(Window::Open { .. }) => WindowIs::Open,
+            Some(Window::Shut) | None => WindowIs::Shut,
+        }
+    }
+
+    /// A DTIM beacon that announced the group went at `now`: `frames` go behind it, at most.
+    ///
+    /// A frame that was on its way already may have gone behind it too, and the port does not say
+    /// which went first. If it says that no more follows, it is the window's one: whoever sleeps
+    /// listens no longer than to it, and what waits goes behind the next beacon.
+    pub(super) fn open<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        queue: QueueId<PEERS>,
+        port: &P,
+        frames: u16,
+        now: Instant,
+    ) where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+    {
+        let on_its_way = port.queue(queue).out.get() != 0;
+        if let Some(linked) = self.linked_mut() {
+            let left = match linked.kept.window {
+                // So it said, of a window that is over or was none.
+                Window::Shut | Window::Open { left: 0 } if on_its_way => 0,
+                Window::Shut | Window::Open { .. } => frames,
+            };
+            linked.kept.window = Window::Open { left };
+            linked.goes_from(now);
+        }
+    }
+
+    /// The window ends once its last frame is off the air and no other may go or waits;
+    /// `waits` says whether one does, in the port or at the network.
+    pub(super) fn end_window<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        queue: QueueId<PEERS>,
+        port: &P,
+        waits: BufferedTraffic,
+    ) where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+    {
+        if let Some(linked) = self.linked_mut()
+            && let Window::Open { left } = linked.kept.window
+            && port.queue(queue).out.get() == 0
+            && (left == 0 || waits == BufferedTraffic::Clear)
+        {
+            linked.kept.window = Window::Shut;
+        }
+    }
+
+    /// The frame that was published did not reach the air, and lies here again. Whoever sleeps
+    /// has not heard it, so it goes in the window yet, though it was to be its last.
+    pub(super) fn kept(&mut self) {
+        if let Some(linked) = self.linked_mut()
+            && let Window::Open { left } = &mut linked.kept.window
+        {
+            *left = (*left).max(1);
+        }
+    }
+
+    /// The last client that slept listens, is held or left: what waited goes from `now` on.
+    pub(super) const fn let_go(&mut self, now: Instant) {
+        self.link.goes_from(now);
+    }
+
+    pub(super) fn may_lend<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &self,
+        port: &P,
+        bars: impl Fn(QueueId<PEERS>) -> bool,
+        queue: QueueId<PEERS>,
+    ) -> Option<FrontLength>
+    where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+    {
+        self.linked()?.may_lend(port, bars, queue).ok()
+    }
+
+    /// Lay the frame the network wrote in `room`. It has room for a packet number, which it is
+    /// given as it is published.
+    ///
+    /// # Errors
+    ///
+    /// The frame is lost: the group has no link, or the frame is to one device, which the
+    /// group's key would open to everybody.
+    pub(super) fn lay<
+        const MSDU: usize,
+        const PEERS: usize,
+        const BYTES: usize,
+        const FRAMES: usize,
+    >(
+        &mut self,
+        port: &mut P,
+        room: P::Room,
+        payload: Length<MSDU>,
+        now: Instant,
+    ) -> Result<(), NotLaid<IntakeRefusal>>
+    where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+    {
+        let Some(linked) = self.linked_mut() else {
+            return port.lay::<AccessPoint, _>(room, |_, _| Err(IntakeRefusal::NoLink));
+        };
+        linked.lay::<AccessPoint, _, MSDU, _, _, _>(port, room, payload, now, |_, ethernet| {
+            match IndividualAddress::new(ethernet.destination) {
+                Some(_) => Err(IntakeRefusal::NotToAGroup),
+                None => Ok(None),
+            }
+        })
+    }
+
+    /// Publish the group's oldest frame, `more` saying whether another waits: it draws its
+    /// packet number here.
+    ///
+    /// **What is left of the moment between.** The number is told to a client that joins from
+    /// here on ([`LinkedGroup::last_number`](super::LinkedGroup::last_number)). A frame that was
+    /// published and is not on the air yet is at or below that number, so the client refuses
+    /// this one frame, which nobody acknowledges anyway.
+    pub(super) fn attempt<E, D, R, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        port: &mut P,
+        _gate: &OpenGate<'_, 'id>,
+        air: Air<'_, P::Caps>,
+        (queue, more): (QueueId<PEERS>, BufferedTraffic),
+        starting: &mut Starting<'_, R, D>,
+        events: &mut E,
+    ) -> Attempt
+    where
+        P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+        E: EventSink<DataEvent>,
+        D: BackoffSource,
+    {
+        let Self { link, keys, .. } = self;
+        let GroupLink::Linked(linked) = link else {
+            return Attempt::Waits;
+        };
+        // The last frame of the window says that no more follows it, and one that says so is the
+        // last: whoever sleeps listens until then (IEEE Std 802.11-2020, 11.2.3.7, e)). What
+        // comes behind it waits for the next DTIM beacon.
+        let more = match linked.kept.window {
+            Window::Open { left: 2.. } => more,
+            Window::Open { .. } | Window::Shut => BufferedTraffic::Clear,
+        };
+        let ccmp = match linked.link.header.protection() {
+            LinkProtection::Open => None,
+            LinkProtection::Ccmp => {
+                let Some(key) = keys.iter_mut().find_map(GroupPlace::live_mut) else {
+                    return Attempt::Waits;
+                };
+                let Ok(number) = key.transmit.allocate() else {
+                    // It goes under no key any more.
+                    if port.withdraw(queue).is_some() {
+                        report(events, || DataEvent::DataLost(DataLoss::LeftBehind));
+                    }
+                    return Attempt::Dropped;
+                };
+                Some(CcmpHeader::new(number, key.key_id.key_id()))
+            }
+        };
+        let rewritten = linked.rewrite_head(queue, port, events, |header, mpdu| {
+            if let Some(ccmp) = ccmp {
+                header.renumber(mpdu, ccmp);
+            }
+            if let Some(field) = mpdu.first_chunk_mut::<2>() {
+                set_more_data(field, more);
+            }
+        });
+        if rewritten == Rewritten::Lost {
+            return Attempt::Dropped;
+        }
+        let mut starting = Starting {
+            now: starting.now,
+            rates: &mut Once(linked.kept.rate),
+            draws: &mut *starting.draws,
+        };
+        let did = linked.publish_head(port, air, queue, Form::Alone(more), &mut starting, events);
+        if let (Attempt::Went, Window::Open { left }) = (&did, &mut linked.kept.window) {
+            *left = match more {
+                BufferedTraffic::Buffered => left.saturating_sub(1),
+                BufferedTraffic::Clear => 0,
+            };
+        }
+        did
+    }
+
+    /// What a settlement reads of the link of `record`.
+    pub(super) fn current(&self, record: &Frame) -> Option<Holds> {
+        self.linked()?.current(record)
+    }
+
+    pub(super) fn key_is(&self) -> GroupKeyIs {
+        match self.keys.iter().find_map(GroupPlace::live) {
+            None => GroupKeyIs::Empty,
+            Some(key) => match key.stay {
+                Stay::Stays => GroupKeyIs::Installed,
+                Stay::Leaves => GroupKeyIs::Leaving,
+            },
+        }
+    }
+
+    /// The last packet number a frame drew under the installed key; zero before the first, and
+    /// without a key.
+    pub(super) fn last_number(&self) -> CcmpPacketNumber {
+        let key = self.keys.iter().find_map(GroupPlace::live);
+        key.map_or(CcmpPacketNumber::ZERO, |key| key.transmit.last())
+    }
+
+    /// The place of the key, by what it is.
+    pub(super) fn key_now<const PEERS: usize>(&mut self) -> GroupTxKeyPlace<'_, 'id, P, PEERS> {
+        match Index::<GROUPS>::FIRST.slot(&mut self.keys).now() {
+            GroupNow::Empty(slot) => GroupTxKeyPlace::Empty(EmptyGroupTxKey {
+                slot,
+                link: &mut self.link,
+                group: names::group(),
+            }),
+            GroupNow::Installed(mut key) => match key.live().map(|key| key.stay) {
+                Some(Stay::Leaves) => GroupTxKeyPlace::Leaving,
+                Some(Stay::Stays) | None => GroupTxKeyPlace::Installed(InstalledGroupTxKey { key }),
+            },
+        }
+    }
+
+    /// The installed key leaves, once no frame of the group is on the air.
+    pub(super) fn key_leaves(&mut self) {
+        if let Some(key) = self.keys.iter_mut().find_map(GroupPlace::live_mut) {
+            key.stay = Stay::Leaves;
+        }
+    }
+
+    /// Remove the key that leaves, the group's air being quiet: whether one did.
+    pub(super) fn write_key(&mut self, port: &mut P) -> Option<KeyWritten>
+    where
+        P: ControlCommands<'id>,
+    {
+        for place in &mut self.keys {
+            if place.live().is_some_and(|key| key.stay == Stay::Leaves)
+                && let GroupNow::Installed(live) = place.now()
+            {
+                live.remove(port, |_key| {});
+                return Some(KeyWritten::Removed);
+            }
+        }
+        None
+    }
+
+    /// The radio stopped: every key's place rests empty.
+    pub(super) fn rest(&mut self, stopped: &Stopped<'id>) {
+        for place in &mut self.keys {
+            place.rest(stopped, |_key| {});
+        }
+    }
+
+    /// The group's state, for the search that merges equal states.
+    #[cfg(test)]
+    pub(super) fn key(&self) -> std::string::String {
+        let key = self.keys.iter().find_map(GroupPlace::live);
+        std::format!(
+            "{:?} {:?}",
+            key.map(|key| (key.transmit.last(), key.stay)),
+            self.linked()
+                .map(|linked| (linked.kept.window, linked.numbers.state_key()[0]))
+        )
+    }
+}
+
+/// What the place of the group's key is now.
+pub enum GroupTxKeyPlace<'a, 'id, P: TxTypes + PortBase<'id>, const PEERS: usize> {
+    /// Empty: a key may be installed.
+    Empty(EmptyGroupTxKey<'a, 'id, P, PEERS>),
+    Installed(InstalledGroupTxKey<'a, 'id>),
+    /// The key leaves once the group's last frame is off the air ([`Told::key_ended`]).
+    Leaving,
+}
+
+/// The handle of the group key's empty place: the contract's proof of an empty slot, and the
+/// group's link, whose data it lets go.
+pub struct EmptyGroupTxKey<'a, 'id, P: TxTypes + PortBase<'id>, const PEERS: usize> {
+    slot: EmptyGroup<'a, 'id, AccessPoint, TxKey>,
+    link: &'a mut GroupLink<'id, P>,
+    /// The group's name, for what is told.
+    group: Peer<PEERS>,
+}
+
+impl<'id, P: TxTypes + PortBase<'id> + ControlCommands<'id>, const PEERS: usize>
+    EmptyGroupTxKey<'_, 'id, P, PEERS>
+{
+    /// Install `key` at once: its packet numbers begin anew, `step` apart. The group's data goes
+    /// from now on, what was laid under the last key too, whose age counts from here; the round
+    /// that sends it is owed.
+    pub fn install<N, R, E, C: Told<'id>, D>(
+        self,
+        (key_id, key): (GroupKeyId, &Ccmp128Key),
+        step: CcmpPacketNumberStep,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) -> Rest {
+        let Self { slot, link, group } = self;
+        let live = TxKey {
+            key_id,
+            transmit: CcmpTxPacketNumber::of_new_key(step),
+            stay: Stay::Stays,
+        };
+        slot.install(turn.port, key_id, key, live);
+        link.goes_from(turn.now);
+        turn.told.key_ended(group, KeyWritten::Installed);
+        Rest::Round
+    }
+}
+
+/// The handle of the place of the group's installed key.
+pub struct InstalledGroupTxKey<'a, 'id> {
+    key: LiveGroup<'a, 'id, AccessPoint, TxKey>,
+}
+
+impl InstalledGroupTxKey<'_, '_> {
+    /// Remove the key, once the group's last frame is off the air ([`Told::key_ended`]): the
+    /// round that may write it is owed. What is laid stays, and goes under the next key.
+    pub fn remove(mut self) -> Rest {
+        if let Some(key) = self.key.live() {
+            key.stay = Stay::Leaves;
+        }
+        Rest::Round
+    }
+}
+
+/// Whether a client whose data goes sleeps.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Sleeper {
+    None,
+    One,
+}
+
+/// Whether the group's window is open.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum WindowIs {
+    Shut,
+    Open,
+}
+
+/// The category of the group's one queue.
+pub(super) const GROUP_CATEGORY: WmmAccessCategory = GROUP_TID.access_category();
+
+/// The address the network knows the group by.
+pub(super) const GROUP_ADDRESS: Eui48 = Eui48::BROADCAST;

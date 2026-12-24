@@ -60,7 +60,7 @@ use oer_protocols_ieee80211_wire::ap::{
     write_ap_peer_disconnect, write_open_authentication_response, write_sae_authentication,
 };
 use oer_protocols_ieee80211_wire::beacon::{
-    AP_BEACON_CAPACITY, ApBeaconNow, ApBss, ApWaiting, DtimPeriod,
+    AP_BEACON_CAPACITY, ApBeaconNow, ApBss, ApWaiting, DtimPeriod, GroupTraffic,
 };
 use oer_protocols_ieee80211_wire::bip::IgtkKeyId;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpPacketNumber, GroupKeyId};
@@ -200,7 +200,7 @@ enum Tsf {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum BeaconAir {
     Quiet,
-    /// It announced group traffic or not.
+    /// Whether the group's frames go behind it.
     Out(BufferedTraffic),
 }
 
@@ -728,8 +728,8 @@ impl<'a> BeaconDue<'a> {
         }
     }
 
-    /// It is handed out at `now` and announces `group`: until when it is of
-    /// use, and the channel switch it carries.
+    /// It is handed out at `now`, and `group` says whether the group's frames go behind it:
+    /// until when it is of use, and the channel switch it carries.
     fn went(
         self,
         now: Instant,
@@ -2054,11 +2054,11 @@ fn eapol<'f>(header: &DecodedHeader<'f>) -> Option<&'f [u8]> {
 
 impl<'a, const CLIENTS: usize> AskWaiting<'a, CLIENTS> {
     /// `clients` says of each whether it sleeps and whether an MSDU waits for it, `group`
-    /// whether the group's does: the beacon that says so.
+    /// what of the group's has not gone: the beacon that says so.
     pub fn answer(
         self,
         clients: impl Fn(Index<CLIENTS>) -> (StaPowerManagement, BufferedTraffic),
-        group: BufferedTraffic,
+        group: GroupTraffic,
     ) -> ApAction<'a, CLIENTS> {
         let Self {
             desk,
@@ -2081,7 +2081,7 @@ impl<'a, const CLIENTS: usize> AskWaiting<'a, CLIENTS> {
         let dtim_count = network
             .dtim_period
             .count_at(network.beacon_interval, due.link.tsf(now));
-        let (until, switch) = due.went(now, network.beacon_interval, dtim_count.announced(group));
+        let (until, switch) = due.went(now, network.beacon_interval, dtim_count.opens(group));
         let sequence = desk.sequence.take();
         let length = network.bss(desk.config, security, switch).write_beacon(
             desk.frame,

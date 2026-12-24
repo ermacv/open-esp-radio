@@ -16,7 +16,8 @@ then `poll_action` is carried out until it answers `None`.
 `polled` answers who has the frame, the machine or the holder of the data,
 or that the client named an identifier that is not its own.
 What needs an answer at once is an `ApAsk`, resumed by its `answer`: which
-clients sleep and for whom an MSDU waits, the group key's last packet number,
+clients sleep, for whom an MSDU waits and what of the group's has not gone, the
+group key's last packet number,
 when a client was last heard, whether the client sleeps that a frame of the
 machine's goes to. The machine keeps no client's power state: the engine hears
 it, holds the client's data by it, and is asked.

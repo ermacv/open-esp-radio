@@ -60,6 +60,7 @@ model, with one hardware queue an access category and with one for all.
 | `a_kept_frame_stays_at_the_front_as_rewritten` | A frame a settlement keeps stays at its queue's front, ahead of a frame laid after, with its settlement's rewrite and nothing else changed |
 | `a_withdrawal_takes_the_oldest_that_waits` | The frame at the queue's front comes back by its record; the others stay in their order; an empty queue gives none |
 | `a_rewrite_lends_each_frame_that_waits_whatever_is_on_the_air` | A queue's frames behind its chain are lent oldest first with their records, of the length laid, and go as written; the chain's own are not lent; another queue's chain on the same hardware queue changes nothing |
+| `a_frame_that_solicits_nothing_ends_as_delivered` | A frame that solicits no response ends as delivered and unsolicited whatever the air answers; one that solicits an ACK and has none does not |
 | `a_read_counts_the_frames_and_names_the_air` | A queue's read counts its frames and the frames of its chain out, none when the chain out is another category's, and names its hardware queue's air: free, sending, ended; it changes nothing |
 | `a_stop_ends_the_air_and_drops_nothing` | After the stop the chain on the air has ended as aborted and settles once; every frame rests where it lay until it is withdrawn |
 | `an_unanswered_chain_acknowledges_nothing` | A chain the air does not answer settles with no frame acknowledged |

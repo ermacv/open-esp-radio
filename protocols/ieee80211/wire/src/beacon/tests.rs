@@ -36,7 +36,7 @@ pub(crate) fn bss(security: &BssSecurityElements) -> ApBss<'static> {
 }
 
 /// The beacon of `bss` at the TSF's `tsf` with a DTIM period of two.
-fn beacon_at(bss: &ApBss<'_>, tsf: u64, group: BufferedTraffic, waiting: &[u8]) -> Vec<u8> {
+fn beacon_at(bss: &ApBss<'_>, tsf: u64, group: GroupTraffic, waiting: &[u8]) -> Vec<u8> {
     let dtim_period = DtimPeriod::new(2).unwrap();
     let mut places = ApWaiting::NONE;
     for place in waiting {
@@ -59,7 +59,7 @@ fn beacon_at(bss: &ApBss<'_>, tsf: u64, group: BufferedTraffic, waiting: &[u8]) 
 
 /// The first beacon of `bss`, nothing waiting.
 pub(crate) fn written(bss: &ApBss<'_>) -> Vec<u8> {
-    beacon_at(bss, 0, BufferedTraffic::Clear, &[])
+    beacon_at(bss, 0, GroupTraffic::Nothing, &[])
 }
 
 /// The elements of a beacon or a probe response.
@@ -110,19 +110,22 @@ fn builds_the_bounded_wpa2_ht20_beacon() {
     assert_eq!(element(&beacon, 61).unwrap()[0], 6);
 }
 
-/// The DTIM Count counts down over the period by the TSF, and the group is
-/// announced where it is zero alone.
+/// The DTIM Count counts down over the period by the TSF. The group's frames are announced where
+/// it is zero, and behind it while what was announced has not all gone.
 #[test]
 fn the_access_point_s_tsf_drives_the_dtim_count_and_the_group_s_bit() {
-    use BufferedTraffic::{Buffered, Clear};
+    use GroupTraffic::{Going, Nothing, Waits};
     const INTERVAL: u64 = 100 * 1_024;
     let bss = bss(&BssSecurityElements::OPEN);
     for (tsf, group, tim) in [
-        (0, Buffered, [1, 2, 0, 0]),
-        (INTERVAL - 1, Buffered, [1, 2, 0, 0]),
-        (INTERVAL, Buffered, [0, 2, 1, 0]),
-        (2 * INTERVAL, Buffered, [1, 2, 0, 0]),
-        (3 * INTERVAL, Clear, [0, 2, 0, 0]),
+        // No DTIM beacon: what waits for the next one is not said, what goes yet is.
+        (0, Waits, [1, 2, 0, 0]),
+        (0, Going, [1, 2, 1, 0]),
+        (INTERVAL - 1, Waits, [1, 2, 0, 0]),
+        (INTERVAL, Waits, [0, 2, 1, 0]),
+        (INTERVAL, Going, [0, 2, 1, 0]),
+        (2 * INTERVAL, Waits, [1, 2, 0, 0]),
+        (3 * INTERVAL, Nothing, [0, 2, 0, 0]),
     ] {
         let beacon = beacon_at(&bss, tsf, group, &[]);
         assert_eq!(element(&beacon, 5).unwrap(), tim, "at {tsf}");
@@ -156,7 +159,7 @@ fn the_tim_is_the_canonical_bitmap_of_who_waits_and_what_follows_it_stays() {
         (&[254], 30, &[0x00, 0x80]),
         (&[255], 32, &[0x01]),
     ] {
-        let beacon = beacon_at(&bss, 0, BufferedTraffic::Clear, waiting);
+        let beacon = beacon_at(&bss, 0, GroupTraffic::Nothing, waiting);
         let mut tim = vec![1, 2, control];
         tim.extend_from_slice(bitmap);
         assert_eq!(element(&beacon, 5), Some(tim), "{waiting:?}");
@@ -315,7 +318,7 @@ fn a_probe_response_is_the_beacon_without_its_tim_to_one_peer_with_the_tsf() {
                 switch,
                 ..bss(&security)
             };
-            let beacon = beacon_at(&bss, 0, BufferedTraffic::Clear, &[3]);
+            let beacon = beacon_at(&bss, 0, GroupTraffic::Nothing, &[3]);
             let mut output = [0; AP_PROBE_RESPONSE_CAPACITY];
             let length = bss.write_probe_response(
                 &mut output,
@@ -413,7 +416,7 @@ fn the_longest_beacon_fills_its_capacity() {
         )),
         ..bss(&BssSecurityElements::OPEN)
     };
-    let beacon = beacon_at(&longest, 0, BufferedTraffic::Clear, &[0, 255]);
+    let beacon = beacon_at(&longest, 0, GroupTraffic::Nothing, &[0, 255]);
     assert_eq!(beacon.len(), AP_BEACON_CAPACITY);
     // An extended announcement is no longer.
     assert_eq!(

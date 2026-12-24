@@ -73,7 +73,7 @@ fn the_tim_names_the_sleeping_clients_that_an_msdu_waits_for() {
 fn the_group_goes_after_a_dtim_beacon_that_announced_it_and_went() {
     let mut slot = MaybeUninit::uninit();
     let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
-    bench.group = BufferedTraffic::Buffered;
+    bench.group = GroupTraffic::Waits;
     bench.ap.tsf_started(at(0));
     // Every second beacon is a DTIM one, the period's last.
     for (end, group, after) in [
@@ -89,12 +89,35 @@ fn the_group_goes_after_a_dtim_beacon_that_announced_it_and_went() {
     }
 }
 
+/// What a DTIM beacon announced has not all gone as the next beacon is due: that one, which is
+/// no DTIM, says so and opens no window, since the first goes on. The next DTIM beacon opens it
+/// anew.
+#[test]
+fn a_beacon_inside_the_groups_window_says_that_it_goes_on() {
+    let mut slot = MaybeUninit::uninit();
+    let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
+    bench.ap.tsf_started(at(0));
+    for (group, bit, after) in [
+        (GroupTraffic::Nothing, 0, ""),
+        (GroupTraffic::Waits, 1, "group after beacon"),
+        (GroupTraffic::Going, 1, ""),
+        (GroupTraffic::Going, 1, "group after beacon"),
+        (GroupTraffic::Waits, 0, ""),
+    ] {
+        bench.group = group;
+        assert_eq!(bench.steps(), "beacon");
+        assert_eq!(tim(&bench).0, bit, "{group:?}");
+        assert_eq!(beacon_ended(&mut bench, ApFrameEnd::Unacknowledged), after);
+        bench.now += INTERVAL;
+    }
+}
+
 /// A beacon on its way when the run ends says nothing to the next run.
 #[test]
 fn a_beacon_across_a_finished_run_opens_no_group_window() {
     let mut slot = MaybeUninit::uninit();
     let mut bench = Bench::serving(&mut slot, ApSecurity::Open, CLIENTS);
-    bench.group = BufferedTraffic::Buffered;
+    bench.group = GroupTraffic::Waits;
     bench.ap.tsf_started(at(0));
     bench.now = INTERVAL;
     assert_eq!(bench.steps(), "beacon");
