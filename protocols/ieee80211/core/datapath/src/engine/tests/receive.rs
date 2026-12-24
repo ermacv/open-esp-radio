@@ -3014,6 +3014,23 @@ fn a_clients_power_state_is_its_last_exchanges() {
     }
 }
 
+/// A frame that asks to join says nothing of whether its client sleeps, for anybody can send it:
+/// one that sleeps is not taken for awake, nor one that listens for asleep.
+#[test]
+fn a_request_to_join_says_nothing_of_power() {
+    const AUTHENTICATION: u16 = 0x00b0;
+    const ASSOCIATION: u16 = 0x0000;
+    const REASSOCIATION: u16 = 0x0020;
+    for kind in [AUTHENTICATION, ASSOCIATION, REASSOCIATION] {
+        let heard = heard_of(&[
+            uplink(NULL | PM, CLIENT_A),
+            uplink(kind, CLIENT_A),
+            uplink(kind | PM, CLIENT_B),
+        ]);
+        assert_eq!(heard, (std::vec![], [ASLEEP, AWAKE]), "{kind:04x}");
+    }
+}
+
 /// What a frame says of its client is told before the frame is handed on:
 /// the controller has the state as it reads it.
 #[test]

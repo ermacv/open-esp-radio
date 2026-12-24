@@ -229,7 +229,10 @@ every access point. The engine has the interface's own address from its making
 **A client that sleeps** (IEEE Std 802.11-2020, 11.2.3.6). Whether a client listens is
 the engine's state, written in the round that reads its frame, and nowhere else: by the Power
 Management bit of a data frame, a Null or a management frame that ends an exchange (no more
-fragments follow). A client listens from its association on. The controller's hold is
+fragments follow), but for an Authentication and a (Re)Association Request. In a management
+frame to an access point that its sender is not associated with the bit is reserved (9.2.4.1.7),
+and who asks to join says that it is not: such a frame in a sleeping client's name would send
+all that waits for it past it. A client listens from its association on. The controller's hold is
 another fact, whether the link has its keys, and what a sleeping client sends is received.
 
 | Event | It listens | It sleeps | It sleeps, and its poll is open |

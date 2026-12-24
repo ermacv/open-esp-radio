@@ -5,8 +5,8 @@
 //! management frames are protected is therefore asked, under its key, whether
 //! it holds its association still, and the request is told to come back
 //! ([`Protection::passage`]). An answer keeps the client, and so does a frame of
-//! it that its key verified meanwhile, and a question that never reached the
-//! air. Else the next request goes through.
+//! it that its key verified meanwhile, and a question that it did not hear.
+//! Else the next request goes through.
 
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_time_values::{Duration, Instant};
@@ -18,7 +18,7 @@ use oer_protocols_ieee80211_wire::management_protection::{SaQuery, SaQueryTransa
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 use oer_protocols_ieee80211_wire::tsf::ComebackTime;
 
-use super::{Air, ApFrameEnd};
+use super::{Air, ApFrameEnd, Reached};
 use crate::policy::ApPolicyValues;
 
 /// Where the SA Query Request that a procedure asks for stands.
@@ -28,18 +28,13 @@ enum Asking {
     Owed,
     /// The client sleeps: it goes when it wakes, or asks by a PS-Poll.
     Sleeps,
-    /// The client asked by a PS-Poll: it goes.
-    Polled,
+    /// It goes, whatever is known of the client's sleep: the client asked by a PS-Poll, or it
+    /// is the first of its procedure. Who sends an association request stays awake for the
+    /// answer to it (IEEE Std 802.11-2020, 11.2.3.2).
+    Goes,
     /// It is on its way: until its end no other is asked for.
     Out,
     Said,
-}
-
-/// Whether a Request of a procedure reached the air, so that its client could answer.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Aired {
-    No,
-    Yes,
 }
 
 /// What an association request of a protected client meets.
@@ -48,18 +43,17 @@ enum Query {
     Idle,
     /// One runs since the moment named.
     ///
-    /// DEPARTURE: a procedure of which no Request reached the air ends as if none had run, and
-    /// the next association request starts another. IEEE Std 802.11-2020, 11.3.5.3, e) 4) and
-    /// 11.3.5.5, e) 4) count its time from its beginning, whatever became of the Requests. But a
-    /// Request waits for a client that sleeps, and that it sleeps is said by one bit that anybody
-    /// can send: a client in active mode, which reads no TIM and never polls, would not be asked,
-    /// and two forged frames would end its association. A client that has lost it sends its
-    /// request with that bit clear, and is asked.
+    /// DEPARTURE: a procedure of which the client acknowledged no Request ends as if none had
+    /// run, and the next association request starts another. IEEE Std 802.11-2020, 11.3.5.3,
+    /// e) 4) and 11.3.5.5, e) 4) count its time from its beginning, whatever became of the
+    /// Requests. But a client that dozes hears none, and whether it dozes is said by one bit
+    /// that anybody can send: two forged association requests would end its association. A
+    /// client that has lost it listens, and acknowledges a Request, which takes no key.
     Running {
         query: RunningSaQuery,
         since: Instant,
         asking: Asking,
-        aired: Aired,
+        reached: Reached,
     },
     /// The one that began at this moment was not answered: the holder of the client's data is
     /// asked whether a frame of it was verified since. One was: the client is there, and the
@@ -71,9 +65,9 @@ enum Query {
     /// opened under its key, an association request goes through.
     ///
     /// DEPARTURE: an SA Query without an answer ends no association by
-    /// itself: the association request that follows it does. A client that
-    /// sleeps deeply, or is out of reach for a second, answers none, and
-    /// anybody can forge the request that starts one. It is hostapd's
+    /// itself: the association request that follows it does. The client's
+    /// answers may have been lost or come late, and anybody can forge the
+    /// request that starts one. It is hostapd's
     /// behaviour (`1d20147bd571ca6cc5d9d4a3ba1d5b17ec699d29`
     /// `src/ap/ieee802_11.c`, `check_sa_query`), but for the moment: hostapd
     /// lets the request of any later day through. SOURCE(esp32s31): the vendor
@@ -130,7 +124,7 @@ impl Protection {
                 query,
                 since,
                 asking,
-                aired,
+                reached,
             } => {
                 let ended = match asking {
                     Asking::Said => match query.step(now, &policy.sa_query) {
@@ -143,13 +137,13 @@ impl Protection {
                     },
                     // The Request that waits, or is on its way, is the latest: no
                     // other is asked for.
-                    Asking::Owed | Asking::Sleeps | Asking::Polled | Asking::Out => {
+                    Asking::Owed | Asking::Sleeps | Asking::Goes | Asking::Out => {
                         query.timeout() <= now
                     }
                 };
-                ended.then_some(match aired {
-                    Aired::Yes => Query::Unheard(*since),
-                    Aired::No => Query::Idle,
+                ended.then_some(match reached {
+                    Reached::Yes => Query::Unheard(*since),
+                    Reached::No => Query::Idle,
                 })
             }
             Query::Unanswered(until) => (*until <= now).then_some(Query::Idle),
@@ -176,16 +170,18 @@ impl Protection {
         }
     }
 
-    /// The client's frame ended: our Request, if it was the one, may have been heard unless it
-    /// did not go.
+    /// The client's frame ended: our Request, if it was the one, reached the client that
+    /// acknowledged it.
     pub fn frame_ended(&mut self, end: ApFrameEnd) {
-        if let Query::Running { asking, aired, .. } = &mut self.query
+        if let Query::Running {
+            asking, reached, ..
+        } = &mut self.query
             && *asking == Asking::Out
         {
             *asking = Asking::Said;
             match end {
-                ApFrameEnd::Acknowledged | ApFrameEnd::Unacknowledged => *aired = Aired::Yes,
-                ApFrameEnd::NotSent => {}
+                ApFrameEnd::Acknowledged => *reached = Reached::Yes,
+                ApFrameEnd::Unacknowledged | ApFrameEnd::NotSent => {}
             }
         }
     }
@@ -202,7 +198,7 @@ impl Protection {
             } => Some(query.next_deadline()),
             Query::Running {
                 query,
-                asking: Asking::Owed | Asking::Sleeps | Asking::Polled | Asking::Out,
+                asking: Asking::Owed | Asking::Sleeps | Asking::Goes | Asking::Out,
                 ..
             } => Some(query.timeout()),
             Query::Unanswered(until) => Some(*until),
@@ -235,8 +231,8 @@ impl Protection {
                     self.query = Query::Running {
                         query,
                         since: now,
-                        asking: Asking::Owed,
-                        aired: Aired::No,
+                        asking: Asking::Goes,
+                        reached: Reached::No,
                     };
                 }
                 policy.sa_query.timeout
@@ -266,7 +262,7 @@ impl Protection {
                 asking,
                 air,
             })),
-            Asking::Polled => {
+            Asking::Goes => {
                 let request = SendRequest {
                     transaction,
                     asking,
@@ -316,10 +312,10 @@ impl Protection {
     pub const fn polled(&mut self) -> BufferedTraffic {
         match &mut self.query {
             Query::Running {
-                asking: asking @ (Asking::Owed | Asking::Sleeps | Asking::Polled),
+                asking: asking @ (Asking::Owed | Asking::Sleeps | Asking::Goes),
                 ..
             } => {
-                *asking = Asking::Polled;
+                *asking = Asking::Goes;
                 BufferedTraffic::Buffered
             }
             Query::Running {
@@ -336,7 +332,7 @@ impl Protection {
     pub const fn waiting(&self) -> BufferedTraffic {
         match self.query {
             Query::Running {
-                asking: Asking::Owed | Asking::Sleeps | Asking::Polled,
+                asking: Asking::Owed | Asking::Sleeps | Asking::Goes,
                 ..
             } => BufferedTraffic::Buffered,
             Query::Running {
@@ -372,7 +368,7 @@ pub(crate) struct SendRequest<'p> {
 }
 
 impl<'p> SendRequest<'p> {
-    /// The client listens, or asked for it.
+    /// The client listens, or it goes all the same ([`Asking::Goes`]).
     pub const fn goes(self) -> SendSaQuery<'p> {
         SendSaQuery {
             query: SaQuery::Request {

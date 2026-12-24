@@ -110,10 +110,13 @@ point.**
   within `association` goes through, unless a management frame of the client is
   opened under its key meanwhile; the client is told by a Disassociation under
   its old key before that link ends.
-- The Request waits for a client that sleeps: its bit is set in the TIM, and
-  `polled` or `woke` lets it go. A query of which no Request reached the air
-  says nothing of its client and ends as if none had run: that a client sleeps
-  is one bit that anybody can send.
+- The first Request goes at once: who sent an association request listens for
+  its answer. Those after it wait for a client that sleeps: its bit is set in the
+  TIM, and `polled` or `woke` lets them go. A query of which the client
+  acknowledged no Request says nothing of it and ends as if none had run: a
+  client that dozes hears none, and that it dozes or listens is one bit that
+  anybody can send. What remains, as in the standard's procedure, is somebody
+  who acknowledges in the client's place.
 - The access point sends no group-addressed management frame: the IGTK, which
   each client gets in its Message 3, protects none yet.
 
@@ -130,7 +133,7 @@ Each is signed at its site with the vendor's `SOURCE:`
   associated client never gives way, and one that proved itself by SAE gives
   way only to another one by SAE.
 - An SA Query without an answer ends no association; the vendor disassociates
-  the client. One that asked nothing is none: a departure from the standard's
+  the client. One that reached nobody is none: a departure from the standard's
   letter too, which counts the time from the beginning.
 - A client that announces hash to element and proved itself by hunting and
   pecking is refused with status 1; the vendor's open part has no such check.

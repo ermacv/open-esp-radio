@@ -459,16 +459,24 @@ fn a_forged_association_request_ends_with_the_client_s_answer() {
     );
 }
 
-/// Ask `client`, bring its query to an end without an answer.
+/// Bring the query that `client` lost its association for to an end: it acknowledges each
+/// Request and answers none.
 fn unanswered(bench: &mut Bench<'_>, client: &mut Client) {
-    let request = client.association();
-    assert!(bench.hear(&request).ends_with("reply: association 30"));
+    asked(bench, &client.association(), Acknowledged);
+}
+
+/// Bring the query that `request` starts to an end without an answer, each Request of it ended
+/// by `end`.
+fn asked(bench: &mut Bench<'_>, request: &[u8], end: ApFrameEnd) {
+    let did = bench.hear(request);
+    assert!(did.starts_with("0: protected query"), "{did}");
+    assert!(did.ends_with("association 30"), "{did}");
     bench.reply_ended();
-    bench.ended(Unacknowledged);
+    bench.ended(end);
     for _ in 0..5 {
         bench.now = bench.ap.poll_deadline().unwrap().as_micros();
         assert!(bench.steps().starts_with("0: protected query"));
-        bench.ended(Unacknowledged);
+        bench.ended(end);
     }
     bench.now = bench.ap.poll_deadline().unwrap().as_micros();
     assert_eq!(bench.steps(), "", "the client is told nothing");
@@ -519,7 +527,7 @@ fn a_request_at_the_query_s_very_end_comes_back_at_once() {
     bench.now += 1;
     bench.hear(&client.association());
     bench.reply_ended();
-    bench.ended(Unacknowledged);
+    bench.ended(Acknowledged);
     bench.now += 1_024_000 - 1;
     // The next Request goes too, and is on its way at the end.
     let did = bench.hear(&client.association());
@@ -598,8 +606,8 @@ fn a_query_needs_a_random_number_and_the_refusal_does_not() {
     assert_eq!(bench.ap.poll_deadline(), inactivity);
 }
 
-/// A Request to a client that sleeps waits: its bit is in the TIM, and it
-/// goes when the client polls for it or wakes.
+/// The first Request goes to a client that sleeps too, for the one that asked listens. The next
+/// one waits: its bit is in the TIM, and it goes when the client polls for it or wakes.
 #[test]
 fn a_query_waits_for_a_client_that_sleeps() {
     for polls in [true, false] {
@@ -619,7 +627,11 @@ fn a_query_waits_for_a_client_that_sleeps() {
             bench.ap.polled(place(0), AssociationId::of_place(1)),
             ApPolled::NotIts
         );
-        assert_eq!(bench.hear(&client.association()), "reply: association 30");
+        let did = bench.hear(&client.association());
+        assert!(did.starts_with("0: protected query"), "{did}");
+        bench.ended(Unacknowledged);
+        bench.now += 200_000;
+        assert_eq!(bench.steps(), "", "the next one waits");
         // Our Response to its own does not wait.
         let request = client.sa_query(0, 9);
         assert_eq!(bench.hear(&request), "0: protected answer 9");
@@ -654,12 +666,12 @@ fn a_query_waits_for_a_client_that_sleeps() {
     }
 }
 
-/// Two forged frames, one that says the client sleeps and an association request, end no
-/// association, however often they come: the client, which is awake, was never asked. So it is
-/// with a Request that the port did not send. One that lost its association sends its request
-/// awake, is asked, and associates.
+/// Two forged association requests end no association of a client that dozes, however often they
+/// come, for it hears nothing: neither the first Request, after which the others wait, nor all of
+/// them, where a forged frame said that it listens. So it is with Requests that the port did not
+/// send. One that lost its association acknowledges them, answers none, and associates.
 #[test]
-fn forged_frames_end_no_association_of_a_client_that_was_not_asked() {
+fn forged_frames_end_no_association_of_a_client_that_did_not_hear_us() {
     for reassociates in [false, true] {
         let mut slot = MaybeUninit::uninit();
         let mut bench = serving(&mut slot);
@@ -674,27 +686,25 @@ fn forged_frames_end_no_association_of_a_client_that_was_not_asked() {
         }
         bench.sleeps(0);
         for _ in 0..3 {
+            let start = bench.now;
             let did = bench.hear(&request);
-            assert!(did.starts_with("reply:") && did.ends_with("association 30"));
+            assert!(did.starts_with("0: protected query"), "{did}");
+            assert!(did.ends_with("association 30"), "{did}");
             bench.reply_ended();
-            let due = at(bench.now + 1_024_000);
-            assert_eq!(bench.ap.poll_deadline(), Some(due));
-            bench.now = due.as_micros();
-            assert_eq!(bench.steps(), "");
-            assert_eq!(bench.state(0), "authorized");
+            assert_eq!(bench.ended(Unacknowledged), "");
+            for due in [start + 200_000, start + 1_024_000] {
+                assert_eq!(bench.ap.poll_deadline(), Some(at(due)));
+                bench.now = due;
+                assert_eq!(bench.steps(), "");
+                assert_eq!(bench.state(0), "authorized");
+            }
         }
         bench.wakes(0);
-        // The port refuses each Request.
-        assert!(bench.hear(&request).starts_with("0: protected query"));
-        bench.reply_ended();
-        for _ in 0..5 {
-            bench.ended(NotSent);
-            bench.now = bench.ap.poll_deadline().unwrap().as_micros();
-            assert!(bench.steps().starts_with("0: protected query"));
+        for end in [Unacknowledged, NotSent] {
+            for _ in 0..2 {
+                asked(&mut bench, &request, end);
+            }
         }
-        bench.ended(NotSent);
-        bench.now = bench.ap.poll_deadline().unwrap().as_micros();
-        assert_eq!(bench.steps(), "");
         unanswered(&mut bench, &mut client);
         assert_eq!(bench.hear(&request), "0: protected disassociation 2");
         assert_eq!(bench.state(0), "associating");
