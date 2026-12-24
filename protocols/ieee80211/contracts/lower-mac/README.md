@@ -209,7 +209,7 @@ engine's. The device writes the values and keeps none.
 | `settle(ended)` | the first chain that ended, of any hardware queue: `ended` makes the settlement from the logical queue and the chain as it went (`Sent`); each frame is asked of it in order (`Settlement::frame`), one that `Leaves` goes with its record and frees its buffer, one `Kept` stays at its queue's front, its record as the settlement wrote it, its MPDU marked by `retry` | the settlement, or `None` while no chain ended |
 | `rooms_out()` | reads, at once and changing nothing | how many buffers are lent and not come back, of every queue, the disowned ones among them |
 | `queue(queue)` | reads, at once and changing nothing | `QueueNow`: the buffers lent for it, the frames laid in its list, and the frames of the chain out of it (zero when the chain out is another queue's); `waiting` is the first less the second |
-| `air(category)` | reads, at once and changing nothing | the air of the category's hardware queue: `HardwareIs::Free`, `Sending`, `Ended` |
+| `air(category)` | reads, at once and changing nothing | the air of the category's hardware queue: `HardwareIs::Free`, or `Out` until the chain is settled |
 | `withdraw(queue)` | takes the oldest frame that waits in the list, behind the chain out of it, whatever is on the air; its buffer is free at once | its record, or `None`: no frame waits |
 | `rewrite(queue, write)` | lends each frame that waits in the list, behind the chain out of it, oldest first, to `write`: its record and its MPDU, of the length laid (`Waiting`); whatever is on the air. For frames that go on under another key | nothing: it is never refused |
 

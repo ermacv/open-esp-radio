@@ -31,6 +31,7 @@ oer-protocols-ieee80211-wire = { path = "../../../../../../protocols/ieee80211/w
 oer-soc-espressif-esp32s31-hal = { path = "../../../hal", features = ["test-support"] }
 oer-portable-time-values = { path = "../../../../../../portable/time/values" }
 oer-portable-values-counter = { path = "../../../../../../portable/values/counter" }
+oer-protocols-ieee80211-testing-conformance = { path = "../../../../../../protocols/ieee80211/testing/conformance" }
 oer-protocols-ieee80211-testing-model = { path = "../../../../../../protocols/ieee80211/testing/model" }
 oer-portable-machine-model = { path = "../../../../../../portable/machine/model" }
 oer-soc-espressif-family-interrupt-table = { path = "../../../../family/interrupt-table", features = ["test-support"] }

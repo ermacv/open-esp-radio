@@ -1808,8 +1808,8 @@ fn the_stop_ends_the_air_and_leaves_every_frame_in_its_list() {
         let air = TxPort::<Queue, Rec, u8, u8, BYTES, N>::air(port, queue.category);
         (now.laid.get(), air)
     };
-    assert_eq!(laid(&port, A), (3, HardwareIs::Ended));
-    assert_eq!(laid(&port, B), (2, HardwareIs::Ended), "B shares the queue");
+    assert_eq!(laid(&port, A), (3, HardwareIs::Out));
+    assert_eq!(laid(&port, B), (2, HardwareIs::Out), "B shares the queue");
     let mut outcome = None;
     let settled = port.settle(
         |queue, sent: SentOf<Port<'_, Queue, Rec, M<N, 1>, N, 1, QUEUES>, u8, u8>| {

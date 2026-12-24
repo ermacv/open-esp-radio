@@ -542,7 +542,7 @@ impl Bench<'_, '_, '_> {
             &mut (),
         );
         assert_eq!(went, Publishing::Went);
-        assert_eq!(self.tx.air(BEST_EFFORT), HardwareIs::Sending);
+        assert_eq!(self.tx.air(BEST_EFFORT), HardwareIs::Out);
         self.tx.book.device.sent.last().unwrap().clone()
     }
 

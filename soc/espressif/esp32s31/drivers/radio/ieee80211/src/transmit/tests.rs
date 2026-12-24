@@ -430,6 +430,8 @@ fn bench_over<'id, R>(
     .expect("each memory holds its block's window")
 }
 
+mod suite;
+
 const QUEUE: Index<TX_QUEUES> = Index::constant::<0>();
 const FIRST: Index<COUNT> = Index::constant::<0>();
 
