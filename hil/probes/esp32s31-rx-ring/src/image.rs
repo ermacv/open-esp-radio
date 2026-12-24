@@ -1165,8 +1165,11 @@ async fn window(
                     counts.singles = counts.singles.saturating_add(1);
                     let frame = arena.bytes(&buffer);
                     let seen = check(frame, len, station, sender);
-                    let to_us = frame.get(4..10) == Some(&station[..])
-                        && frame.get(10..16) == Some(&sender[..]);
+                    let to_us = (frame.get(4..10) == Some(&station[..])
+                        && frame.get(10..16) == Some(&sender[..]))
+                        // MEASURE: the reservation's receiver, and each control frame to the
+                        // sender but its acknowledgements.
+                        || frame.get(4..10) == Some(&[0x02, 0x6f, 0x65, 0x72, 0x00, 0x02][..]);
                     if let (true, Seen::Foreign, Some(marks)) = (to_us, &seen, marks.as_deref_mut())
                     {
                         let header = arena.floor(&buffer).copy::<FLOOR>();

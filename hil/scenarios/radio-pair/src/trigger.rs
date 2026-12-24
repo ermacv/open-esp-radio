@@ -3,7 +3,7 @@
 
 use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{
-    FrameAwaits, FrameCipher, FrameSent, HeAsk, HeIs, HeWords, SendFrame,
+    self as service, FrameAwaits, FrameCipher, FrameSent, HeAsk, HeIs, HeWords, SendFrame,
 };
 
 use crate::first_frame::{fresh_receiver, fresh_sender, stop_receiver, target};
@@ -124,6 +124,104 @@ fn row(
     Ok(())
 }
 
+/// What of a Duration written by the host reaches the air: the frame as the receiver holds it.
+fn durations(
+    cx: &mut Cx<'_>,
+    table: &mut Vec<serde_json::Value>,
+    sender: [u8; 6],
+    receiver: [u8; 6],
+) -> Result<(), Failure> {
+    const NOBODY: [u8; 6] = [0x02, 0x6f, 0x65, 0x72, 0x00, 0x02];
+    let to = |control: [u8; 2], first: [u8; 6], second: &[u8], rest: &[u8]| {
+        let mut frame = control.to_vec();
+        frame.extend(30_000_u16.to_le_bytes());
+        frame.extend(first);
+        frame.extend(second);
+        frame.extend(rest);
+        frame
+    };
+    // The null data frame's third address and Sequence Control; the RTS and the CTS have none.
+    let mut third = receiver.to_vec();
+    third.extend([0x10, 0x20]);
+    for (name, octets) in [
+        ("CTS to nobody", to([0xc4, 0], NOBODY, &[], &[])),
+        ("RTS to nobody", to([0xb4, 0], NOBODY, &sender, &[])),
+        ("Null to nobody", to([0x48, 0], NOBODY, &sender, &third)),
+        (
+            "Null to the receiver",
+            to([0x48, 0], receiver, &sender, &third),
+        ),
+        ("PS-Poll to nobody", to([0xa4, 0], NOBODY, &sender, &[])),
+    ] {
+        let posted = cx.device(RECEIVER)?.post(service::Window {
+            millis: 400,
+            record: service::Record::Counts,
+        })?;
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        let sent: FrameSent = cx.device(SENDER)?.call(
+            SendFrame {
+                octets: octets.iter().copied().collect(),
+                cipher: FrameCipher::AsItIs,
+                awaits: FrameAwaits::Nothing,
+                before: Default::default(),
+                times: 4,
+                gap_micros: GAP_MICROS,
+            },
+            STEP,
+        )?;
+        let _counted: service::Windowed = cx.device(RECEIVER)?.wait(posted, STEP)?;
+        let mut held = Vec::new();
+        for index in 0..service::CAPTURES as u8 {
+            match cx
+                .device(RECEIVER)?
+                .call(service::Captured { index }, STEP)?
+            {
+                service::CapturedIs::Frame(capture) => held.push(format!(
+                    "{:02x?} duration {}",
+                    &capture.octets[..2],
+                    u16::from_le_bytes([capture.octets[2], capture.octets[3]])
+                )),
+                _ => break,
+            }
+        }
+        let line =
+            serde_json::json!({ "duration": name, "sent": format!("{sent:?}"), "held": held });
+        println!("{line}");
+        table.push(line);
+    }
+    Ok(())
+}
+
+/// How the sender's MAC ends an MU-RTS after which it awaits an answer: with the receiver installed
+/// below, a CTS comes; here none does.
+fn ends(
+    cx: &mut Cx<'_>,
+    table: &mut Vec<serde_json::Value>,
+    of: &impl Fn(Kind, u16, Sense) -> Vec<u8>,
+) -> Result<(), Failure> {
+    for aid in [AID, AID + 1] {
+        let mut ends = Vec::new();
+        for _ in 0..6 {
+            let sent: FrameSent = cx.device(SENDER)?.call(
+                SendFrame {
+                    octets: of(Kind::MuRts, aid, Sense::No).iter().copied().collect(),
+                    cipher: FrameCipher::AsItIs,
+                    awaits: FrameAwaits::Ack,
+                    before: Default::default(),
+                    times: 1,
+                    gap_micros: 0,
+                },
+                STEP,
+            )?;
+            ends.push(format!("{sent:?}"));
+        }
+        let line = serde_json::json!({ "ends of MU-RTS": format!("{aid:#x}"), "ends": ends });
+        println!("{line}");
+        table.push(line);
+    }
+    Ok(())
+}
+
 fn state(table: &mut Vec<serde_json::Value>, name: &str, words: HeWords) {
     let line = serde_json::json!({
         "state": name,
@@ -147,6 +245,8 @@ pub(crate) fn trigger_case(
 
     let words = he(cx, HeAsk::Read)?;
     state(table, "after the start", words);
+    durations(cx, table, sender, receiver)?;
+    ends(cx, table, &of)?;
     for aid in [AID, 0, 2045] {
         for kind in every {
             row(
@@ -167,6 +267,7 @@ pub(crate) fn trigger_case(
         },
     )?;
     state(table, "installed", words);
+    ends(cx, table, &of)?;
     for kind in every {
         row(
             cx,
