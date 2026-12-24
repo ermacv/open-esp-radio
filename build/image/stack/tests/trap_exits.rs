@@ -124,7 +124,8 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
     let trap = include_str!("../../../../soc/espressif/family/platform/runtime/src/trap.rs")
         .split_once("\n/// Vectors of a hart's CLIC")
         .unwrap()
-        .0;
+        .0
+        .replace("#[cfg(chip_vectors)]", "");
     let layout_source =
         include_str!("../../../../soc/espressif/family/platform/runtime/src/layout.rs");
     let layout = layout_source
@@ -179,6 +180,8 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
             &format!("include!({:?})", sections.1),
         );
     let tables = vectors::vector_tables(chip).expect("vector tables");
+    let (facts, _) = oer_build_chip_facts::tracked::facts("esp32s31").unwrap();
+    let frames = oer_build_chip_render::exception_frames(&facts).unwrap();
     let harts = chip.harts;
     let slots = chip.slots;
     let mtvec_alignment = chip.mtvec_alignment;
@@ -190,6 +193,9 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
 
 extern crate self as oer_portable_machine_riscv;
 extern crate self as oer_portable_machine_mmio;
+extern crate self as oer_soc_espressif_family_contracts_platform;
+// The platform port's constant, from the chip's facts.
+{frames}
 #[allow(unused_attributes, reason = "oer-portable-machine-riscv's crate root is a fixture module")]
 #[path = {riscv:?}]
 mod architecture;

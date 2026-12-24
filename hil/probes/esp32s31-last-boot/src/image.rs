@@ -23,18 +23,20 @@ use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     platform::Entropy,
     start::{
-        Chip, Claim, Controller, First, Hart0Tasks, Observe, Recorded, StartFault, Stopped, Timer,
+        Beside, Chip, Claim, Controller, First, Hart0Tasks, Observe, StartFault, Stopped, Timer,
         TrapFrame, Well, program_fault, restart_chip,
     },
 };
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::{
-        software_interrupt::FromCpu0Irq, system_timer::SystimerAlarm0,
+        software_interrupt::{FromCpu0Irq, FromCpu2, FromCpu2Irq},
+        system_timer::SystimerAlarm0,
         usb_serial_jtag::ConsoleInterrupt,
     },
     system::cores::Cores,
 };
 use oer_soc_espressif_family_contracts_layout::starts::{checked, read};
+use oer_soc_espressif_family_interrupt_table::Leaves;
 use oer_soc_espressif_family_platform_executor::Root;
 
 use crate::usb;
@@ -47,6 +49,13 @@ oer_soc_espressif_family_interrupt_table::interrupt_table! {
     wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = SystimerAlarm0 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Hart0Tasks, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
+    /// The interrupt whose handler traps.
+    trap: TrapLine = FromCpu2Irq => trap_here, line 43, context app, hart 0, Hardware;
+}
+
+/// It traps: nothing else raises its line.
+fn trap_here(_: &mut FromCpu2Irq) -> Leaves {
+    oer_portable_machine_riscv::illegal_instruction()
 }
 
 oer_soc_espressif_family_contracts_layout::retained_static! {
@@ -79,9 +88,9 @@ impl Observe for Twice {
         claim: &Claim<'_>,
         frame: &TrapFrame,
         stop: Stopped<'_, '_>,
-        recorded: &mut Recorded<'_>,
+        beside: &mut Beside<'_>,
     ) {
-        Controller::exception(claim, frame, stop, recorded);
+        Controller::exception(claim, frame, stop, beside);
         // ORDERING: Relaxed: this hart stored it before the exception.
         if AGAIN.load(Ordering::Relaxed) {
             oer_portable_machine_riscv::illegal_instruction()
@@ -108,6 +117,7 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
         wake,
         console_usb,
         alarm,
+        trap,
     } = irq;
     let timer = chip.system_timer;
     let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm0)?;
@@ -139,8 +149,14 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     let host = pin!(async {
         serve.await;
     });
-    let end = pin!(async { end(asked, time.timer(), chip.cores).await });
     let lines = chip.software_interrupts;
+    // Its word outlives a software reset (`HW_S31_SOFTWARE_LINE_OUTLIVES_RESET_20261224`):
+    // raised by the last program, it would trap this one too.
+    lines.line2.lower();
+    hart.router()
+        .bind(trap, lines.irq2)
+        .open_for_good(&hart.on_hart());
+    let end = pin!(async { end(asked, time.timer(), chip.cores, lines.line2).await });
     hart.run(
         &time,
         chip.watchdogs.rtc,
@@ -195,6 +211,7 @@ async fn end(
     mut asked: WakingSpscReceiver<'static, Way, 1, Notify, Notify>,
     timer: Timer<'_>,
     cores: Cores,
+    trap: FromCpu2,
 ) -> ! {
     let way = loop {
         if let Some(way) = asked.try_receive() {
@@ -218,6 +235,9 @@ async fn end(
             AGAIN.store(true, Ordering::Relaxed);
             oer_portable_machine_riscv::illegal_instruction()
         }
+        Way::TrappedInAnInterrupt => loop {
+            trap.raise();
+        },
         Way::Starved => loop {
             // It reads the time and gives the hart to nobody: the watchdog ends it.
             let _ = timer.now();

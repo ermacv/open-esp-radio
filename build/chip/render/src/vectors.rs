@@ -71,7 +71,7 @@ pub fn secondary_rust(vectors: &Vectors) -> String {
     for hart in vectors.secondaries() {
         add_line!(
             text,
-            "impl crate::secondary::Entry for crate::secondary::SecondaryHart<{hart}> {{\n    const HART: u8 = {hart};\n    fn entry() -> oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry {{\n        // SAFETY: `{entry}` is the generated entry of hart {hart} in this\n        // module's assembly: it implements the ROM-entry and launch handshake\n        // contract of `SecondaryEntry::new` and runs only from internal SRAM.\n        unsafe {{\n            oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry::new::<{hart}>(\n                core::ptr::addr_of!({entry}) as usize as u32,\n            )\n        }}\n    }}\n}}",
+            "impl crate::secondary::Entry for crate::secondary::SecondaryHart<{hart}> {{\n    const HART: u8 = {hart};\n}}\nimpl crate::secondary::entered::Entered for crate::secondary::SecondaryHart<{hart}> {{\n    fn entry() -> oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry {{\n        // SAFETY: `{entry}` is the generated entry of hart {hart} in this\n        // module's assembly: it implements the ROM-entry and launch handshake\n        // contract of `SecondaryEntry::new` and runs only from internal SRAM.\n        unsafe {{\n            oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry::new::<{hart}>(\n                core::ptr::addr_of!({entry}) as usize as u32,\n            )\n        }}\n    }}\n}}",
             entry = Vectors::secondary_entry(hart),
         );
     }

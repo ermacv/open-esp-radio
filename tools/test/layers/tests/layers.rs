@@ -8603,11 +8603,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         BY_EXCEPTION_PATH,
     ),
     (
-        "soc/espressif/esp32s31/composition/src/exception.rs::_reported",
-        1,
-        BY_EXCEPTION_PATH,
-    ),
-    (
         "soc/espressif/esp32s31/composition/src/exception.rs::_written",
         1,
         BY_EXCEPTION_PATH,
@@ -8641,11 +8636,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "soc/espressif/family/platform/runtime/src/panic.rs::_reported",
         2,
         BY_EXCEPTION_PATH,
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/retained_fault.rs::_fits",
-        1,
-        "correct: what does not fit beside a record is absent, and the record tells so",
     ),
     (
         "soc/espressif/family/platform/runtime/src/secondary.rs::_never",

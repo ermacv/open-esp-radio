@@ -15,7 +15,8 @@ row. The board's hub port has to cut its power.
 | it says it is well, then a fault | the fault | 1 |
 | a load from an unmapped page of the flash's window | the load gave a word | 2 |
 | a load from the PSRAM's window past the memory | a load access fault at that address | 3 |
-| an illegal instruction, and another inside its handler | the first exception as above, a lock-up of the CPU | 4 |
+| an illegal instruction inside an interrupt's handler | the exception as above, on the interrupt stack | 4 |
+| an illegal instruction, and another inside its handler | the first exception as above, a lock-up of the CPU | 5 |
 
 The two loads end differently. The flash's window is one range of the hart's memory
 attributes, its unmapped pages with the mapped ones, and no hart hears of a load from a page

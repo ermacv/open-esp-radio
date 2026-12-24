@@ -599,10 +599,10 @@ fn main(
     )
 }
 
-fn fail<const B: usize>(reason: Name<B>) -> ! {
+fn fail(reason: Name<32>) -> ! {
     oer_soc_espressif_family_platform_runtime::fatal::boot_failure::<
         oer_soc_espressif_esp32s31_hal::system::platform::Port,
-    >(reason.as_str(), || {
+    >(reason, || {
         let _ = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::fatal_note(
             &oer_portable_records_diagnostics::Note::runtime_fail(reason),
         );
@@ -2672,6 +2672,7 @@ fn warm_reset(kind: service::WarmResetKind) -> ! {
         service::WarmResetKind::Software => {
             oer_soc_espressif_family_platform_runtime::fatal::reset_recording::<
                 oer_soc_espressif_esp32s31_hal::system::platform::Port,
+                _,
             >(|_, _| ())
         }
         service::WarmResetKind::Watchdog => loop {

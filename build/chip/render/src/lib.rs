@@ -542,6 +542,20 @@ pub fn debug_triggers(facts: &Facts) -> Result<String> {
     ))
 }
 
+/// The exception entries that stand at once on a hart's interrupt stack, from the interrupt
+/// contract: the runtime exports the number to the stack analysis.
+pub fn exception_frames(facts: &Facts) -> Result<String> {
+    let interrupts = facts
+        .interrupts
+        .as_ref()
+        .ok_or_else(|| format!("{}: the exception frames need `[interrupts]`", facts.id))?;
+    interrupts.validate()?;
+    Ok(format!(
+        "/// The exception entries that stand at once on a hart's interrupt stack, from the chip facts.\npub const EXCEPTION_FRAMES: u32 = {};\n",
+        interrupts.exception_frames
+    ))
+}
+
 /// The chip's checked HP-hart identities, shared by the PAC, HAL and vectors.
 pub fn hart_geometry(harts: u32, boot_hart: u32) -> Result<String> {
     if harts == 0 || harts > u32::from(u8::MAX) || boot_hart >= harts {

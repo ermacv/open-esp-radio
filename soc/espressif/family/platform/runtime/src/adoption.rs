@@ -29,7 +29,22 @@ pub trait Binding {
         interrupts: Self::Interrupts,
         hart: oer_portable_machine_riscv::OnHart<{ crate::DEFAULT_HART }>,
     ) -> Self::Controller;
+
+    /// Print what the image's hook read after the last start's `exception`, before the
+    /// runtime prints the exception itself. Octets that are none of the image's say nothing.
+    ///
+    /// # Errors
+    ///
+    /// A line was refused: the record stays, with what was read, for the next start.
+    fn report_beside(
+        exception: &crate::trap::PreviousException,
+        read: &[u8],
+    ) -> Result<(), Refused>;
 }
+
+/// The console did not take a line of a report whole, so what it reports stays.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Refused;
 
 /// A fully adopted runtime. Only the runner constructs one, after driver
 /// initialization and the interrupt context have both succeeded.
@@ -80,7 +95,7 @@ pub fn run<B: Binding, H, T: oer_soc_espressif_family_interrupt_table::Table>(
     before_adoption: impl FnOnce(B::Hardware) -> H,
 ) -> Result<Runtime<H, B::Controller, T>, Error> {
     complete::<B, _, _>(owners, before_adoption, |interrupts| {
-        entered.adopt(table, interrupts, B::controller)
+        entered.adopt(table, interrupts, B::controller, B::report_beside)
     })
 }
 

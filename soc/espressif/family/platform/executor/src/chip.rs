@@ -48,7 +48,7 @@ pub(crate) fn current_hart<B: Binding>() -> Hart {
             // no executor or register owner is released on this path.
             #[cfg(target_arch = "riscv32")]
             {
-                oer_soc_espressif_family_platform_runtime::fatal::reset_recording::<PortOf<B>>(
+                oer_soc_espressif_family_platform_runtime::fatal::reset_recording::<PortOf<B>, _>(
                     |_, _| (),
                 )
             }

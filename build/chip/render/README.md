@@ -78,8 +78,9 @@ it.
   each input section name an output places, `section!(".name")` or
   `section!(".name", "tail")` where the row takes `.name.*`, so that the
   code writes no name a row does not place.
-- `hart_geometry` and `debug_triggers`: the PAC's and the platform port's
-  checked hart identities and the debug triggers each hart has.
+- `hart_geometry`, `debug_triggers` and `exception_frames`: the PAC's and the platform
+  port's checked hart identities, the debug triggers each hart has and the exception entries
+  that stand on its interrupt stack at once.
 - `lp_fast_source`: the chip's `lp-fast-source` as a typed constant for
   `oer-soc-espressif-esp32s31-bootstrap`, in the HAL port's named source
   type; the encodings remain the register model's.

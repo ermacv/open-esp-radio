@@ -34,6 +34,9 @@ impl<'a> Binding for Chip<'a> {
     ) -> FakeController {
         interrupts
     }
+    fn report_beside(_: &crate::trap::PreviousException, _: &[u8]) -> Result<(), Refused> {
+        Ok(())
+    }
 }
 fn context(controller: FakeController) -> Adopted<FakeController, NoBindings> {
     Adopted {
@@ -134,7 +137,10 @@ fn early_reset_and_retained_output_survives_context_admission_failure() {
         context: 0,
         start: 0,
     };
-    previous.write(head, &[b"previous boot failure"]).unwrap();
+    previous.write_text(
+        head,
+        oer_portable_records_diagnostics::name!("previous boot failure"),
+    );
     let result = complete::<Chip<'_>, _, NoBindings>(
         log.owners(),
         |hardware| {

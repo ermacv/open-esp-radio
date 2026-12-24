@@ -94,9 +94,9 @@ fn a_refused_note_ends_the_report() {
         let report = report(7, 0, &interrupt(), |_| {
             let accept = count != refused;
             count += 1;
-            if accept { Ok(()) } else { Err(()) }
+            if accept { Ok(()) } else { Err(Refused) }
         });
-        assert_eq!((report, count), (Err(()), refused + 1));
+        assert_eq!((report, count), (Err(Refused), refused + 1));
     }
 }
 
