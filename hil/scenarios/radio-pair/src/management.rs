@@ -208,6 +208,10 @@ pub(crate) fn management(cx: &mut Cx<'_>) -> Result<(), Failure> {
                         Seal::ByTheMac => FrameCipher::EntryZero,
                         _ => FrameCipher::AsItIs,
                     },
+                    awaits: service::FrameAwaits::Ack,
+                    before: Default::default(),
+                    times: 1,
+                    gap_micros: 0,
                 },
                 STEP,
             )?;

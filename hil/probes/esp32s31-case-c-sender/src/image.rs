@@ -1198,8 +1198,31 @@ async fn serving<'e, 'id>(
                     inbox = answer(id, || service::FrameSent::Refused(Refusal::NoReceiver));
                     continue;
                 };
-                match apart!(sender.octets(run.open(), timer, &request, peer)) {
-                    Ok(end) => inbox = answer(id, || service::FrameSent::Sent(end)),
+                let (mut went, mut rest) = (0_u16, 0_u16);
+                let mut ended = apart!(sender.octets(run.open(), timer, &request, peer));
+                for _ in 1..request.times {
+                    match ended {
+                        Ok(service::FrameEnd::Acknowledged | service::FrameEnd::Sent) => {
+                            went = went.saturating_add(1);
+                        }
+                        Ok(_) => rest = rest.saturating_add(1),
+                        Err(_) => break,
+                    }
+                    wait_micros(timer, u64::from(request.gap_micros)).await;
+                    ended = apart!(sender.octets(run.open(), timer, &request, peer));
+                }
+                match ended {
+                    Ok(end) if request.times <= 1 => {
+                        inbox = answer(id, || service::FrameSent::Sent(end));
+                    }
+                    Ok(end) => {
+                        if let service::FrameEnd::Acknowledged | service::FrameEnd::Sent = end {
+                            went = went.saturating_add(1);
+                        } else {
+                            rest = rest.saturating_add(1);
+                        }
+                        inbox = answer(id, || service::FrameSent::Several { went, rest });
+                    }
                     Err((phase, index)) => {
                         inbox = answer(id, || {
                             service::FrameSent::Failed(service::Failure { phase, index })

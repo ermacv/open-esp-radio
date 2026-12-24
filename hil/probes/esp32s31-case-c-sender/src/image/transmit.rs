@@ -808,6 +808,25 @@ impl<'id> Sender<'_, 'id> {
                 Cipher::Ccmp128
             }
         };
+        if !request.before.is_empty() {
+            self.send(
+                access,
+                timer,
+                Frame {
+                    number: 0,
+                    length: request.before.len(),
+                    cipher: Cipher::Open,
+                    plan: Plan {
+                        rate: Rate::Ofdm6M,
+                        response: TxResponse::None,
+                    },
+                    keep: Keep::Never,
+                    bytes: Compared::No,
+                },
+                |offset| request.before.get(offset).copied().unwrap_or(0),
+            )
+            .await?;
+        }
         let ended = self
             .send(
                 access,
@@ -818,7 +837,10 @@ impl<'id> Sender<'_, 'id> {
                     cipher,
                     plan: Plan {
                         rate: Rate::Ofdm6M,
-                        response: TxResponse::Ack,
+                        response: match request.awaits {
+                            service::FrameAwaits::Ack => TxResponse::Ack,
+                            service::FrameAwaits::Nothing => TxResponse::None,
+                        },
                     },
                     keep: Keep::Never,
                     bytes: Compared::No,

@@ -408,7 +408,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         interface: MacCryptoInterface,
         opens: bool,
     ) -> bool {
-        let index = interface_control(interface);
+        let index = control_of(interface);
         if let Ok(at) = Index::new(index.get()) {
             self.mac.crypto_control.modify_interface_control(at, |w| {
                 w.assign_mgmt_rx_crypto_enabled(opens);

@@ -96,6 +96,8 @@ oer_protocols_hil_protocol::messages! {
     topic CapturedIs = "radio-pair/captured-is";
     endpoint TsfRead = "radio-pair/tsf-read" => TsfIs;
     topic TsfIs = "radio-pair/tsf-is";
+    endpoint HeAsk = "radio-pair/he-ask" => HeIs;
+    topic HeIs = "radio-pair/he-is";
 }
 
 /// The most waits one [`LevelWait`] answers.
@@ -1431,6 +1433,54 @@ pub const CAPTURES: usize = 8;
 pub struct SendFrame {
     pub octets: heapless::Vec<u8, FRAME_OCTETS>,
     pub cipher: FrameCipher,
+    /// Whether an acknowledgement is awaited.
+    pub awaits: FrameAwaits,
+    /// A frame that goes right before each, awaiting nothing; none where empty.
+    pub before: heapless::Vec<u8, 32>,
+    /// How often it goes, `gap_micros` apart.
+    pub times: u16,
+    pub gap_micros: u32,
+}
+
+/// What the sender's MAC awaits after the frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum FrameAwaits {
+    Ack,
+    Nothing,
+}
+
+/// The receiver's HE state (`tasks/750`): asked for, then its words are read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum HeAsk {
+    /// The words alone.
+    Read,
+    /// The association with `bssid` as its access point, its identifier `aid`.
+    Install { aid: u16, bssid: [u8; 6] },
+    /// The association's removal, as the vendor's.
+    Remove,
+    /// The buffer status and the answer count this identifier's frames.
+    Tid(u8),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum HeIs {
+    Words(HeWords),
+    Refused(Refusal),
+}
+
+/// Words of `WIFI_MAC`, by their offsets.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct HeWords {
+    /// 0x39c, 0x3a0, 0x3a4, 0x3a8: the Triggers and the answers.
+    pub counts: [u32; 4],
+    /// 0x4f4, 0x4f8, 0x4fc, 0x500: the last answer.
+    pub last: [u32; 4],
+    /// 0x020, 0xc78, 0xc7c, 0xc80, 0xc90, 0xc94, 0xdb8, 0xdbc, 0x004, 0x038, 0x03c, 0xc84.
+    pub state: [u32; 12],
+    /// The CTS and the acknowledgements the MAC sent.
+    pub tx_cts: u32,
+    pub track: u32,
+    pub trcts: u32,
 }
 
 /// How the sender's MAC takes the frame.
@@ -1445,6 +1495,11 @@ pub enum FrameCipher {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum FrameSent {
     Sent(FrameEnd),
+    /// Of several, those that went (or were acknowledged) and the rest.
+    Several {
+        went: u16,
+        rest: u16,
+    },
     Failed(Failure),
     Refused(Refusal),
 }
@@ -2535,6 +2590,7 @@ oer_protocols_hil_agent::service! {
         PairKey(PairKey) => command pair_key,
         Captured(Captured) => command captured,
         TsfRead(TsfRead) => command tsf_read,
+        HeAsk(HeAsk) => command he_ask,
     }
 }
 

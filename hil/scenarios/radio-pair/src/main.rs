@@ -34,7 +34,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 20] = [
+const CASES: [Case; 21] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -83,6 +83,10 @@ const CASES: [Case; 20] = [
     Case {
         name: "management",
         run: management::management,
+    },
+    Case {
+        name: "trigger",
+        run: trigger::case,
     },
     Case {
         name: "tsf",
@@ -353,6 +357,7 @@ mod silent;
 mod stream;
 mod take_down;
 mod tracked;
+mod trigger;
 mod whole_list;
 
 /// The case of the receiver built with `restore-fields`: the restore

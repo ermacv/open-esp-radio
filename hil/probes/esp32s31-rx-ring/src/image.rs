@@ -1000,6 +1000,80 @@ fn agreement(
     }
 }
 
+/// MEASURE (`tasks/750`): the HE state asked for, then the MAC's words.
+fn he(
+    access: &mut oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess,
+    request: service::HeAsk,
+) -> service::HeWords {
+    use oer_ip_espressif_wifi_mac_block::{
+        MacAssociationId, MacHeAssociation, MacHeBssColor, MacHeDefaultPacketExtension,
+        MacHePacketPadding, MacHePeerConfig, MacMinimumMpduStartSpacing,
+        registers::{
+            dictionaries::TriggerBasedTid,
+            ersu_and_vht_control::AutoAckAllowErsu,
+            multi_bssid_control::{BssColorEnable, PartialBssColorEnable},
+        },
+    };
+    use oer_portable_values_bounded::{Index, bits::U32};
+    let mut hal = access.wifi_mac_hal();
+    match request {
+        service::HeAsk::Read => {}
+        service::HeAsk::Install { aid, bssid } => {
+            let color = MacHeBssColor::from_bits(U32::constant::<0x15>());
+            hal.configure_station_receive_policy(bssid);
+            hal.connect_he_bss(
+                color,
+                BssColorEnable::Enabled,
+                PartialBssColorEnable::Disabled,
+            );
+            if let Some(association_id) = MacAssociationId::new(U32::field::<0>(u32::from(aid))) {
+                hal.install_he_association(MacHeAssociation {
+                    peer: MacHePeerConfig {
+                        packet_padding: MacHePacketPadding::Us16,
+                        default_packet_extension: MacHeDefaultPacketExtension::Us16,
+                        bss_color: color,
+                        bss_color_enabled: BssColorEnable::Enabled,
+                        partial_bss_color: PartialBssColorEnable::Disabled,
+                        max_co_hosted_bssid_indicator: None,
+                        extended_range_single_user: AutoAckAllowErsu::Allowed,
+                    },
+                    association_id,
+                    minimum_mpdu_start_spacing: MacMinimumMpduStartSpacing::code(
+                        U32::constant::<5>(),
+                    ),
+                });
+            }
+        }
+        service::HeAsk::Remove => hal.clear_he_association(),
+        service::HeAsk::Tid(tid) => {
+            if let Ok(tid) = Index::new(usize::from(tid)) {
+                hal.set_he_trigger_based_tid(tid, TriggerBasedTid::Enabled);
+            }
+        }
+    }
+    let sent = hal.transmit_statistics_snapshot();
+    #[expect(
+        unsafe_code,
+        reason = "MEASURE: the words are read whole, as the hardware holds them"
+    )]
+    // SAFETY: each is a readable word of `WIFI_MAC`, whose clock is on while the
+    // run is up; a volatile read of it changes nothing.
+    let word = |offset: usize| unsafe {
+        core::ptr::with_exposed_provenance::<u32>(0x2010_4000 + offset).read_volatile()
+    };
+    service::HeWords {
+        counts: [0x39c, 0x3a0, 0x3a4, 0x3a8].map(word),
+        last: [0x4f4, 0x4f8, 0x4fc, 0x500].map(word),
+        state: [
+            0x020, 0xc78, 0xc7c, 0xc80, 0xc90, 0xc94, 0xdb8, 0xdbc, 0x004, 0x038, 0x03c, 0xc84,
+        ]
+        .map(word),
+        tx_cts: sent.tx_cts,
+        track: sent.track,
+        trcts: sent.trcts,
+    }
+}
+
 /// The pair's key in entry zero for `sender`, or cleared.
 fn pair_key(
     access: &mut oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess,
@@ -1479,6 +1553,7 @@ pub(crate) enum Answer {
     PairKeyIs(service::PairKeyIs),
     CapturedIs(service::CapturedIs),
     TsfIs(service::TsfIs),
+    HeIs(service::HeIs),
 }
 
 impl From<service::Agreed> for Answer {
@@ -1496,6 +1571,12 @@ impl From<service::PairKeyIs> for Answer {
 impl From<service::CapturedIs> for Answer {
     fn from(answer: service::CapturedIs) -> Self {
         Self::CapturedIs(answer)
+    }
+}
+
+impl From<service::HeIs> for Answer {
+    fn from(answer: service::HeIs) -> Self {
+        Self::HeIs(answer)
     }
 }
 
@@ -1683,6 +1764,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::PairKeyIs(answer) => frame.write(answer),
             Self::CapturedIs(answer) => frame.write(answer),
             Self::TsfIs(answer) => frame.write(answer),
+            Self::HeIs(answer) => frame.write(answer),
         }
     }
 }
@@ -2071,6 +2153,7 @@ pub(crate) fn refused(request: ReceiverCommand, refusal: Refusal) -> Answer {
         ReceiverCommand::PairKey(_) => service::PairKeyIs::Refused(refusal).into(),
         ReceiverCommand::Captured(_) => service::CapturedIs::Refused(refusal).into(),
         ReceiverCommand::TsfRead(_) => service::TsfIs::Refused(refusal).into(),
+        ReceiverCommand::HeAsk(_) => service::HeIs::Refused(refusal).into(),
     }
 }
 
@@ -2511,6 +2594,10 @@ async fn running<'x>(
                     Some(capture) => service::CapturedIs::Frame(capture.clone()),
                     None => service::CapturedIs::Past(captured.len() as u8),
                 })
+            }
+            ReceiverCommand::HeAsk(request) => {
+                let words = he(up.run.access(), request);
+                answer(id, || service::HeIs::Words(words))
             }
             ReceiverCommand::TsfRead(request) => {
                 let mut hal = up.run.access().wifi_mac_hal();
