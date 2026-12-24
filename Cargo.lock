@@ -2572,6 +2572,8 @@ dependencies = [
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-memory-dma",
+ "oer-portable-time-contracts-settle",
+ "oer-portable-time-values",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
 ]

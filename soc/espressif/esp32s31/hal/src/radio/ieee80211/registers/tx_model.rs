@@ -22,6 +22,7 @@
 //!   VALID set whatever is written.
 
 use core::cell::Cell;
+use oer_ip_espressif_wifi_mac_block::MacTxQueueIndex;
 
 use alloc::vec;
 
@@ -30,12 +31,10 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     queue_state_clear,
 };
 use oer_portable_machine_model::{Answers, Read, Write, offset};
-use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::instances;
 
 use crate::layouts::DmaWindow;
-use crate::types::MacTxQueueIndex;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 /// The words of the block a copy holds: the block's window.
@@ -92,7 +91,7 @@ impl<A> MacTransmitQueues<A> {
     }
 
     fn queue(&self, queue: MacTxQueueIndex) -> &Queue {
-        bank(queue).entry(&self.queues)
+        queue.bank().entry(&self.queues)
     }
 
     /// Where `queue`'s chain stands.
@@ -307,11 +306,6 @@ fn each_queue(masks: [u32; 4]) -> impl Iterator<Item = (MacTxQueueIndex, u32)> {
     QUEUES.into_iter().zip(masks)
 }
 
-/// The control word's bank of `queue`.
-fn bank(queue: MacTxQueueIndex) -> Index<4> {
-    super::queue::bank(queue)
-}
-
 /// The queue whose control word lies at byte `at`, if one does.
 fn control_queue(at: u32) -> Option<MacTxQueueIndex> {
     QUEUES
@@ -322,7 +316,7 @@ fn control_queue(at: u32) -> Option<MacTxQueueIndex> {
 /// The queue whose primary result word lies at byte `at`, if one does.
 fn result_queue(at: u32) -> Option<MacTxQueueIndex> {
     QUEUES.into_iter().find(|queue| {
-        (primary::OFFSET + primary::STRIDE * bank(*queue).get()) / 4
+        (primary::OFFSET + primary::STRIDE * queue.bank().get()) / 4
             == usize::try_from(at / 4).unwrap_or(usize::MAX)
     })
 }
@@ -333,7 +327,7 @@ fn control_fields(queue: MacTxQueueIndex, word: u32) -> Option<(bool, bool)> {
     let mut words = vec![0; WIFI_MAC_WORDS];
     *words.get_mut(control_word(queue))? = word;
     let control = TxQueueControl::host(&mut words).ok()?;
-    let read = control.read_control_n(bank(queue));
+    let read = control.read_control_n(queue.bank());
     Some((read.enable(), read.valid()))
 }
 
@@ -342,7 +336,7 @@ fn with_control(queue: MacTxQueueIndex, word: u32, enable: bool, valid: bool) ->
     let mut words = vec![0; WIFI_MAC_WORDS];
     *words.get_mut(control_word(queue))? = word;
     TxQueueControl::host(&mut words).ok()?.modify_control_n(
-        bank(queue),
+        queue.bank(),
         |w: &mut control_n::W<DmaWindow>| {
             w.assign_enable(enable).assign_valid(valid);
         },
@@ -352,5 +346,5 @@ fn with_control(queue: MacTxQueueIndex, word: u32, enable: bool, valid: bool) ->
 
 /// The word index of `queue`'s control word in the block.
 fn control_word(queue: MacTxQueueIndex) -> usize {
-    (control_n::OFFSET + control_n::STRIDE * bank(queue).get()) / 4
+    (control_n::OFFSET + control_n::STRIDE * queue.bank().get()) / 4
 }

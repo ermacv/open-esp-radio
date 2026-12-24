@@ -88,7 +88,7 @@ protocol core, runtime or core-side policy. Only `Composition` assembles
 runtimes with backends.
 
 `portable/time/contracts/settle`, the one busy-wait a driver may make, is hardware code's: a
-chip's HAL, blocks, drivers and models, the family's `boot`, drivers and radio
+unit's block, a chip's HAL, blocks, drivers and models, the family's `boot`, drivers and radio
 crates, the probes and `portable/time/model` may depend on it, and so may a host
 tool (role `Tool`), which lends a settle counter to the hardware code it runs on
 the host (`tools/vendor/run`) and reaches no image; no other package does, a
