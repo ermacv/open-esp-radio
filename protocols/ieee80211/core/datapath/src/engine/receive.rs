@@ -79,7 +79,7 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 use super::part::{LastPlace, Parts};
 use super::senders::{Checks, KeyName, RxPeer, Sender, Senders};
-use super::{Agreements, Carrying, EnginePort, FrameOf, Peer, Told};
+use super::{Agreements, Carrying, ClientEvent, EnginePort, FrameOf, Peer, Told};
 use crate::names::PeerOf;
 use oer_protocols_ieee802_wire::IndividualAddress;
 
@@ -395,6 +395,16 @@ pub struct Section<'s, 'p, 'id, P: ReceivePort<'id>, N, C, const PEERS: usize> {
     network: &'s mut N,
     told: &'s mut C,
     now: Instant,
+    clients: Clients,
+}
+
+/// Whether a round owes its clients an intake.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Clients {
+    /// No client that slept listens again.
+    AsTheyWere,
+    /// One does, and what waited for it goes.
+    Woke,
 }
 
 impl<'s, 'p, 'id, P: DataPlanePort<'id>, N, C, const PEERS: usize>
@@ -410,6 +420,7 @@ impl<'s, 'p, 'id, P: DataPlanePort<'id>, N, C, const PEERS: usize>
             network,
             told,
             now,
+            clients: Clients::AsTheyWere,
         }
     }
 
@@ -603,6 +614,7 @@ impl<'id> Receive<'id> {
             // nothing that was released to the next.
             parts.ready(self, &mut section);
         }
+        let clients = section.clients;
         let rest = section.round.close();
         // The head's bound: the oldest waiting unit's moment and `late`.
         let bound = self.delivery.pressure.bound();
@@ -618,6 +630,10 @@ impl<'id> Receive<'id> {
             PortRest::Round => (Rest::Round, Ring::Holds),
             PortRest::At(at) => (Rest::Wake(soonest(Some(at), bound)), Ring::Holds),
             PortRest::Signal => (Rest::Wake(bound), Ring::Empty),
+        };
+        let rest = match clients {
+            Clients::AsTheyWere => rest,
+            Clients::Woke => Rest::Round,
         };
         Rounded { rest, staged, ring }
     }
@@ -657,6 +673,9 @@ impl<'id> Receive<'id> {
         let now = section.now;
         let view = section.round.unit(&handle);
         if let Some(event) = senders.heard::<_, PEERS>(&view, now) {
+            if let ClientEvent::Woke(_) = event {
+                section.clients = Clients::Woke;
+            }
             section.told.client(event);
         }
         match route(&view, &mut senders) {

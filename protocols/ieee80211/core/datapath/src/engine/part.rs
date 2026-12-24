@@ -9,16 +9,16 @@ use super::receive::{Links, Receive, Section};
 use super::senders::{At, OwnAddresses, Senders};
 use super::{
     Agreements, BackoffSource, BlockAckAction, Carriage, Carrying, DataEvent, DataPlane, Duration,
-    EnginePort, EngineTx, EventSink, FrontLength, GroupKey, GroupPlace, Hold, Instant,
+    EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace, Hold, Instant,
     InterfacePolicy, InterfaceRights, InterfaceRole, Kept, KeyIs, KeyWritten, LinkProtection,
     NotLaid, NotRenumbered, PLACES, Peer, PlanRates, QueueId, RX_BLOCK_ACK_WINDOW, Receives,
-    RulePlace, RxBlockAckStorage, SequenceNumber, Starting, Told, TxTypes, VifRole,
-    WmmUserPriority, withdraw_queue,
+    Retrieval, RulePlace, RxBlockAckStorage, SequenceNumber, Sleep, Starting, Told, TxTypes,
+    VifRole, WmmUserPriority, here, withdraw_queue,
 };
 use crate::names::{PeerOf, QueueOf, Whose};
-use crate::plane::{IntakeRefusal, PeerLink, transmissions};
-use crate::queues::{PeerSet, QueueSet};
-use crate::record::{Attempt, Ended, settle_one};
+use crate::plane::{Form, IntakeRefusal, PeerLink, transmissions};
+use crate::queues::QueueSet;
+use crate::record::{Attempt, Ended, NextWindow, settle_one};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -205,22 +205,26 @@ pub trait Parts<
     /// They are `addresses` from now on.
     fn addresses(&mut self, addresses: Self::Addresses);
 
-    /// The peers whose data goes: linked, not held, no write of their key
-    /// waiting for the air.
-    fn going(&self) -> PeerSet<PEERS>;
+    /// What of `peer`'s data goes now.
+    fn goes(&self, peer: Peer<PEERS>) -> Goes;
+
+    /// `peer`'s poll was answered, or nothing is left to answer it with.
+    fn poll_ended(&mut self, peer: Peer<PEERS>);
 
     /// `peer`'s link, when it has one.
     fn link_of(&self, peer: Peer<PEERS>) -> Option<&PeerLink>;
 
-    /// Since when `peer`'s link is held; `None` for one that carries, or none.
-    fn held_since(&self, peer: Peer<PEERS>) -> Option<Instant>;
+    /// Since when `peer`'s data waits, its link held or the client asleep; `None` for one
+    /// whose data goes, a poll's one frame too, or that has no link.
+    fn waits_since(&self, peer: Peer<PEERS>) -> Option<Instant>;
 
     /// The TID that what the network asked for goes by to `peer` now
     /// ([`DataPlane::tid`]).
     fn tid(&self, peer: Peer<PEERS>, asked: WmmUserPriority) -> Option<WmmUserPriority>;
 
-    /// The queues of `among` that buffers are granted for: whose TID is not named, and whose
-    /// link has its key when it is protected.
+    /// The queues of `among` that buffers are granted for: whose TID is not named, whose
+    /// link has its key when it is protected, and whose client has no answer to a poll on its
+    /// way.
     fn grantees(&self, among: QueueSet<PEERS>) -> QueueSet<PEERS>;
 
     /// How long the front of `queue`'s next frame is, when a buffer may be lent for it
@@ -251,12 +255,14 @@ pub trait Parts<
     fn gave_up(&mut self, queue: QueueId<PEERS>, sequence: SequenceNumber);
 
     /// Publish the frames at the head of `queue`, or withdraw a head that is not to go any
-    /// more ([`DataPlane::attempt`]).
+    /// more ([`DataPlane::attempt`]). What it does of a poll's answer the client's state
+    /// follows.
     fn attempt<R, E, D>(
         &mut self,
         port: &mut P,
         gate: &OpenGate<'_, 'id>,
         queue: QueueId<PEERS>,
+        form: Form,
         starting: &mut Starting<'_, R, D>,
         events: &mut E,
     ) -> Attempt
@@ -367,8 +373,17 @@ macro_rules! of_one_part {
             $at!(self, peer, |part, own| part.plane.link_of(own))
         }
 
-        fn held_since(&self, peer: Peer<PEERS>) -> Option<Instant> {
-            $at!(self, peer, |part, own| part.held_since(own))
+        fn goes(&self, peer: Peer<PEERS>) -> Goes {
+            $at!(self, peer, |part, own| part.goes(own))
+        }
+
+        fn poll_ended(&mut self, peer: Peer<PEERS>) {
+            $at!(self, peer, |part, own| part
+                .poll_is(own, Retrieval::Nothing));
+        }
+
+        fn waits_since(&self, peer: Peer<PEERS>) -> Option<Instant> {
+            $at!(self, peer, |part, own| part.waits_since(own))
         }
 
         fn tid(&self, peer: Peer<PEERS>, asked: WmmUserPriority) -> Option<WmmUserPriority> {
@@ -392,6 +407,10 @@ macro_rules! of_one_part {
             bars: impl Fn(QueueId<PEERS>) -> bool,
             queue: QueueId<PEERS>,
         ) -> Option<FrontLength> {
+            // A client that sleeps is sent one frame, so it is lent one buffer.
+            if self.goes(queue.peer()) != Goes::All && here(port, queue) != 0 {
+                return None;
+            }
             $at!(self, queue.peer(), |part, own| part
                 .plane
                 .may_lend(port, bars, own.queue(queue.tid()))
@@ -425,6 +444,7 @@ macro_rules! of_one_part {
             port: &mut P,
             gate: &OpenGate<'_, 'id>,
             queue: QueueId<PEERS>,
+            form: Form,
             starting: &mut Starting<'_, R, D>,
             events: &mut E,
         ) -> Attempt
@@ -435,7 +455,19 @@ macro_rules! of_one_part {
         {
             $at!(self, queue.peer(), |part, own| {
                 let queue = own.queue(queue.tid());
-                part.plane.attempt(port, gate, queue, starting, events)
+                let did = part
+                    .plane
+                    .attempt(port, gate, queue, form, starting, events);
+                match (form, &did) {
+                    (Form::Polled(_), Attempt::Went) => {
+                        part.poll_is(own, Retrieval::Sent(queue.tid()));
+                    }
+                    // What answered the poll is given up; of one not answered yet the next
+                    // frame does.
+                    (Form::Polled(_), Attempt::Dropped) => part.answered(own, queue.tid()),
+                    (Form::Polled(_), Attempt::Busy | Attempt::Waits) | (Form::Fits, _) => {}
+                }
+                did
             })
         }
 
@@ -463,9 +495,14 @@ macro_rules! of_one_part {
                 events,
             )?;
             let queue = ended.queue;
-            $at!(self, queue.peer(), |part, own| part
-                .plane
-                .settled(own.queue(queue.tid()), &ended));
+            $at!(self, queue.peer(), |part, own| {
+                part.plane.settled(own.queue(queue.tid()), &ended);
+                // A single's window widens as its frame is kept, and then alone: else what
+                // answered a poll was delivered or given up.
+                if ended.window == NextWindow::Least {
+                    part.answered(own, queue.tid());
+                }
+            });
             Some(ended)
         }
 
@@ -519,10 +556,6 @@ where
 
     fn addresses(&mut self, own: IndividualAddress) {
         self.0.own = own;
-    }
-
-    fn going(&self) -> PeerSet<PEERS> {
-        self.0.going(PeerSet::EMPTY)
     }
 
     fn tell_drained<C: Told<'id>>(&mut self, port: &P, told: &mut C) {
@@ -627,11 +660,6 @@ where
         let (station, access_point) = self;
         station.own = addresses.station;
         access_point.own = addresses.access_point;
-    }
-
-    fn going(&self) -> PeerSet<PEERS> {
-        let (station, access_point) = self;
-        access_point.going(station.going(PeerSet::EMPTY))
     }
 
     fn tell_drained<C: Told<'id>>(&mut self, port: &P, told: &mut C) {
@@ -878,26 +906,85 @@ impl<
         }
     }
 
-    /// Since when `peer`'s link is held.
-    fn held_since(&self, peer: PeerOf<I, COUNT>) -> Option<Instant> {
-        match self.plane.linked(peer)?.kept.carriage {
-            Carriage::Held { since } => Some(since),
-            Carriage::Carrying => None,
+    /// Whether `peer` listens; a peer without a link does.
+    pub(super) fn sleep(&self, peer: PeerOf<I, COUNT>) -> Sleep {
+        self.plane
+            .linked(peer)
+            .map_or(Sleep::Awake, |linked| linked.kept.sleep)
+    }
+
+    /// The poll of `peer`, which sleeps, is `next`; of one that listens nothing changes.
+    fn poll_is(&mut self, peer: PeerOf<I, COUNT>, next: Retrieval) {
+        if let Some(linked) = self.plane.linked_mut(peer)
+            && let Sleep::Asleep { poll, .. } = &mut linked.kept.sleep
+        {
+            *poll = next;
         }
     }
 
-    /// `going` with the interface's peers whose data goes: linked, not held, no write of
-    /// their key waiting for the air.
-    fn going<const PEERS: usize>(&self, mut going: PeerSet<PEERS>) -> PeerSet<PEERS> {
-        for peer in PeerOf::every() {
-            if let Some(linked) = self.plane.linked(peer)
-                && linked.kept.carriage == Carriage::Carrying
-                && peer.index().entry(&self.keys).is() != KeyIs::Writing
-            {
-                going.insert(peer.peer());
-            }
+    /// The MSDU of `tid` left: a poll that it answered is over.
+    fn answered(&mut self, peer: PeerOf<I, COUNT>, tid: WmmUserPriority) {
+        if let Some(linked) = self.plane.linked_mut(peer)
+            && let Sleep::Asleep { poll, .. } = &mut linked.kept.sleep
+            && *poll == Retrieval::Sent(tid)
+        {
+            *poll = Retrieval::Nothing;
         }
-        going
+    }
+
+    /// `peer` polled at `now`: one MSDU is owed, when it sleeps, its link carries and no other
+    /// is on its way.
+    pub(super) fn polled(&mut self, peer: PeerOf<I, COUNT>, now: Instant) {
+        if let Some(linked) = self.plane.linked_mut(peer)
+            && linked.kept.carriage == Carriage::Carrying
+            && let Sleep::Asleep {
+                poll: poll @ Retrieval::Nothing,
+                ..
+            } = &mut linked.kept.sleep
+        {
+            *poll = Retrieval::Owed;
+            linked.goes_from(now);
+        }
+    }
+
+    /// Since when `peer`'s data waits.
+    fn waits_since(&self, peer: PeerOf<I, COUNT>) -> Option<Instant> {
+        let kept = &self.plane.linked(peer)?.kept;
+        match (kept.carriage, kept.sleep) {
+            (Carriage::Held { since }, Sleep::Awake) => Some(since),
+            (Carriage::Held { since }, Sleep::Asleep { since: slept, .. }) => {
+                Some(since.min(slept))
+            }
+            (
+                Carriage::Carrying,
+                Sleep::Asleep {
+                    since,
+                    poll: Retrieval::Nothing,
+                },
+            ) => Some(since),
+            (Carriage::Carrying, _) => None,
+        }
+    }
+
+    /// What of `peer`'s data goes: nothing without a link, of one that is held, or while a
+    /// write of its key waits for the air.
+    fn goes(&self, peer: PeerOf<I, COUNT>) -> Goes {
+        let Some(linked) = self.plane.linked(peer) else {
+            return Goes::Nothing;
+        };
+        if linked.kept.carriage != Carriage::Carrying
+            || peer.index().entry(&self.keys).is() == KeyIs::Writing
+        {
+            return Goes::Nothing;
+        }
+        match linked.kept.sleep {
+            Sleep::Awake => Goes::All,
+            Sleep::Asleep { poll, .. } => match poll {
+                Retrieval::Nothing => Goes::Nothing,
+                Retrieval::Owed => Goes::Next,
+                Retrieval::Sent(tid) => Goes::Again(tid),
+            },
+        }
     }
 
     /// Whether `queue`'s intake waits for a number the controller names.
@@ -906,8 +993,8 @@ impl<
         linked.is_some_and(|linked| linked.kept.hold.tid() == Some(queue.tid()))
     }
 
-    /// Whether `queue` is one that buffers are granted for: its TID is not named, and a
-    /// protected link has its key.
+    /// Whether `queue` is one that buffers are granted for: its TID is not named, a
+    /// protected link has its key, and no answer to its client's poll is on its way.
     fn takes_grants(&self, queue: QueueOf<I, COUNT>) -> bool {
         let peer = queue.peer();
         // A TID that is named is lent nothing: its list empties.
@@ -915,7 +1002,7 @@ impl<
             link.header.protection() != LinkProtection::Ccmp
                 || peer.index().entry(&self.keys).is() == KeyIs::Installed
         });
-        !self.named(queue) && keyed
+        !self.named(queue) && keyed && !matches!(self.goes(peer), Goes::Again(_))
     }
 
     /// `peer`'s key that waits is written, once its air is quiet: a removal and the next key's

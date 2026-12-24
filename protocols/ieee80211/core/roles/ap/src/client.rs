@@ -34,13 +34,12 @@ use oer_protocols_ieee80211_wire::phy::{DsssPreamble, LegacyRate};
 use oer_protocols_ieee80211_wire::security::{LinkProtection, rsn::Akm};
 use oer_protocols_ieee80211_wire::sequence::SequenceControl;
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
-use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 use oer_protocols_ieee80211_wire::status::ReasonCode;
 
 use crate::policy::ApPolicyValues;
 
 pub(crate) mod protection;
-use protection::{Management, NoUse, Passage, Protection, SendSaQuery};
+use protection::{Management, NoUse, OwedSaQuery, Passage, Protection};
 
 /// The formats a client receives.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -58,13 +57,6 @@ pub struct ClientFacts {
     pub preamble: DsssPreamble,
     pub format: ClientFormat,
     pub qos: PeerQos,
-}
-
-/// Whether a link, or the group, carries data or holds it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Carriage {
-    Carrying,
-    Held,
 }
 
 /// Why a client's association ended.
@@ -177,7 +169,6 @@ pub(crate) struct Associating {
     pub peer: Peer,
     pub asked: ApAssociationAsked,
     pub facts: ClientFacts,
-    pub power: StaPowerManagement,
     pub start: Start,
     pub step: Accepting,
     pub until: Instant,
@@ -216,7 +207,6 @@ pub(crate) enum Shield {
 pub(crate) struct Handshaking {
     pub peer: Peer,
     pub facts: ClientFacts,
-    pub power: StaPowerManagement,
     pub handshake: RsnApHandshake,
     pub step: Exchanging,
     pub shield: Shield,
@@ -238,11 +228,14 @@ impl Handshaking {
     }
 }
 
-/// Whether the application was told of an authorized client.
+/// Who was told that a client is authorized.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Announced {
-    Owed,
-    Told,
+    /// Nobody: the holder of its link, made held, lets the data go first.
+    Nobody,
+    /// The link's holder. The application is next.
+    Holder,
+    Everyone,
 }
 
 /// When an authorized client's silence is asked after.
@@ -257,10 +250,7 @@ pub(crate) enum Watch {
 pub(crate) struct Authorized {
     pub peer: Peer,
     pub facts: ClientFacts,
-    pub power: StaPowerManagement,
     pub key: PortKey,
-    /// What the link's holder was last told.
-    pub carriage: Carriage,
     pub announced: Announced,
     pub watch: Watch,
     pub management: Management,
@@ -464,11 +454,11 @@ pub(crate) enum Owes<'p> {
     Message1(Message1<'p>, Sending<'p>),
     /// The group key's last packet number is asked first.
     Message3(Message3<'p>, Sending<'p>),
-    /// Let the link's data go or hold it: what its holder is told.
-    Carry(&'p mut Carriage, Carriage),
+    /// Let the link's data go.
+    Carry(Carry<'p>),
     Joined(Joined<'p>),
     /// An SA Query frame under the client's key.
-    SaQuery(SendSaQuery<'p>),
+    SaQuery(OwedSaQuery<'p>),
     LastHeard(LastHeard<'p>),
     EndLink(EndLink<'p>),
     Farewell(SayFarewell<'p>),
@@ -555,12 +545,21 @@ impl Sending<'_> {
     }
 }
 
+/// The holder of an authorized client's link lets its data go.
+pub(crate) struct Carry<'p>(&'p mut Announced);
+
+impl Carry<'_> {
+    pub const fn went(self) {
+        *self.0 = Announced::Holder;
+    }
+}
+
 /// The application is told of an authorized client.
 pub(crate) struct Joined<'p>(&'p mut Announced);
 
 impl Joined<'_> {
     pub const fn went(self) {
-        *self.0 = Announced::Told;
+        *self.0 = Announced::Everyone;
     }
 }
 
@@ -766,14 +765,11 @@ impl Place {
         start: Start,
         until: Instant,
     ) {
-        let (peer, power, step) = match &self.client {
+        let (peer, step) = match &self.client {
             Client::Free | Client::Leaving(_) | Client::Left(..) => return,
-            Client::Authenticated(client) => {
-                (client.peer, StaPowerManagement::Active, Accepting::Link)
-            }
+            Client::Authenticated(client) => (client.peer, Accepting::Link),
             Client::Associating(client) => (
                 client.peer,
-                client.power,
                 match client.step {
                     step @ (Accepting::EndLink(_) | Accepting::Clear(_) | Accepting::Link) => step,
                     // The link was made of the earlier request's facts.
@@ -782,18 +778,13 @@ impl Place {
                     }
                 },
             ),
-            Client::Handshaking(client) => {
-                (client.peer, client.power, Accepting::EndLink(client.key()))
-            }
-            Client::Authorized(client) => {
-                (client.peer, client.power, Accepting::EndLink(client.key))
-            }
+            Client::Handshaking(client) => (client.peer, Accepting::EndLink(client.key())),
+            Client::Authorized(client) => (client.peer, Accepting::EndLink(client.key)),
         };
         self.client = Client::Associating(Associating {
             peer,
             asked,
             facts,
-            power,
             start,
             step,
             until,
@@ -939,24 +930,18 @@ impl Place {
                 ) => None,
             },
             Client::Authorized(Authorized {
-                power,
-                carriage: ref mut told,
                 ref mut announced,
                 ref mut watch,
                 ref mut management,
                 ..
             }) => {
-                let carriage = match power {
-                    StaPowerManagement::Active => Carriage::Carrying,
-                    StaPowerManagement::PowerSave => Carriage::Held,
-                };
-                if *told != carriage {
-                    Some(Owes::Carry(told, carriage))
-                } else if *announced == Announced::Owed {
+                if *announced == Announced::Nobody {
+                    Some(Owes::Carry(Carry(announced)))
+                } else if *announced == Announced::Holder {
                     Some(Owes::Joined(Joined(announced)))
                 } else if let Management::Ccmp(protection) = management
                     && quiet
-                    && let Some(owed) = protection.owes(power, air)
+                    && let Some(owed) = protection.owes(air)
                 {
                     Some(Owes::SaQuery(owed))
                 } else {
@@ -1023,7 +1008,7 @@ impl Place {
                 if end == ApFrameEnd::Acknowledged {
                     // The client has its response: an RSN association starts
                     // its handshake, an open one is authorized.
-                    let (peer, facts, power) = (client.peer, client.facts, client.power);
+                    let (peer, facts) = (client.peer, client.facts);
                     // The start moves into the client's next state, and what
                     // is borrowed gives a value up only for another:
                     // `Start::Open` holds nothing and lies there until the
@@ -1032,7 +1017,6 @@ impl Place {
                         Start::Open => Client::Authorized(Authorized::new(
                             peer,
                             facts,
-                            power,
                             PortKey::None,
                             Management::Open,
                             now.saturating_add(policy.inactivity),
@@ -1040,7 +1024,6 @@ impl Place {
                         Start::Rsn(handshake) => Client::Handshaking(Handshaking {
                             peer,
                             facts,
-                            power,
                             handshake,
                             step: Exchanging::Begin,
                             shield: Shield::Open,
@@ -1109,7 +1092,6 @@ impl Place {
                 self.client = Client::Authorized(Authorized::new(
                     client.peer,
                     client.facts,
-                    client.power,
                     PortKey::Installed,
                     // The receiver, with the numbers it accepted, moves into
                     // the next state: as `Start::Open` above, `Shield::Open`
@@ -1153,13 +1135,14 @@ impl Place {
         }
     }
 
-    /// The client's last frame said `power`.
-    pub const fn power(&mut self, said: StaPowerManagement) {
-        match &mut self.client {
-            Client::Associating(Associating { power, .. })
-            | Client::Handshaking(Handshaking { power, .. })
-            | Client::Authorized(Authorized { power, .. }) => *power = said,
-            Client::Free | Client::Authenticated(_) | Client::Leaving(_) | Client::Left(..) => {}
+    /// The client woke: what of the machine's waited for it goes.
+    pub const fn woke(&mut self) {
+        if let Client::Authorized(Authorized {
+            management: Management::Ccmp(protection),
+            ..
+        }) = &mut self.client
+        {
+            protection.woke();
         }
     }
 
@@ -1271,7 +1254,6 @@ impl Authorized {
     const fn new(
         peer: Peer,
         facts: ClientFacts,
-        power: StaPowerManagement,
         key: PortKey,
         management: Management,
         until: Instant,
@@ -1279,11 +1261,8 @@ impl Authorized {
         Self {
             peer,
             facts,
-            power,
             key,
-            // The link was made held.
-            carriage: Carriage::Held,
-            announced: Announced::Owed,
+            announced: Announced::Nobody,
             watch: Watch::Until(until),
             management,
         }

@@ -15,7 +15,6 @@ use oer_protocols_ieee80211_core_security_rsn::sa_query::{
 };
 use oer_protocols_ieee80211_wire::management_protection::{SaQuery, SaQueryTransaction};
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
-use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 use oer_protocols_ieee80211_wire::tsf::ComebackTime;
 
 use super::Air;
@@ -24,9 +23,11 @@ use crate::policy::ApPolicyValues;
 /// Where the SA Query Request that a procedure asks for stands.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Asking {
-    /// It goes when the client is awake.
+    /// It goes, unless the client sleeps, which the holder of its data is asked first.
     Owed,
-    /// The client sleeps and asked by a PS-Poll: it goes.
+    /// The client sleeps: it goes when it wakes, or asks by a PS-Poll.
+    Sleeps,
+    /// The client asked by a PS-Poll: it goes.
     Polled,
     Said,
 }
@@ -106,7 +107,9 @@ impl Protection {
                 }
             }
             // The Request that waits is the latest: no other is asked for.
-            Query::Running(query, Asking::Owed | Asking::Polled) => query.timeout() <= now,
+            Query::Running(query, Asking::Owed | Asking::Sleeps | Asking::Polled) => {
+                query.timeout() <= now
+            }
             Query::Unanswered(until) => {
                 if *until <= now {
                     self.query = Query::Idle;
@@ -125,7 +128,9 @@ impl Protection {
         match &self.query {
             Query::Idle => None,
             Query::Running(query, Asking::Said) => Some(query.next_deadline()),
-            Query::Running(query, Asking::Owed | Asking::Polled) => Some(query.timeout()),
+            Query::Running(query, Asking::Owed | Asking::Sleeps | Asking::Polled) => {
+                Some(query.timeout())
+            }
             Query::Unanswered(until) => Some(*until),
         }
     }
@@ -159,33 +164,43 @@ impl Protection {
         Passage::ComesBack(ComebackTime::covering(left))
     }
 
-    /// The SA Query frame that is owed to a client of `power`, whose `air` is
+    /// The SA Query frame that is owed to the client, whose `air` is
     /// quiet. A Response does not wait for a client that sleeps: it asked just
     /// now.
-    pub const fn owes<'p>(
-        &'p mut self,
-        power: StaPowerManagement,
-        air: &'p mut Air,
-    ) -> Option<SendSaQuery<'p>> {
+    pub const fn owes<'p>(&'p mut self, air: &'p mut Air) -> Option<OwedSaQuery<'p>> {
         if let Owing::Owed(transaction) = self.response {
-            return Some(SendSaQuery {
+            return Some(OwedSaQuery::Goes(SendSaQuery {
                 query: SaQuery::Response { transaction },
                 part: Part::Theirs(&mut self.response),
                 air,
-            });
+            }));
         }
-        match (&mut self.query, power) {
-            (Query::Running(query, asking @ Asking::Polled), _)
-            | (Query::Running(query, asking @ Asking::Owed), StaPowerManagement::Active) => {
-                Some(SendSaQuery {
-                    query: SaQuery::Request {
-                        transaction: query.transaction(),
-                    },
-                    part: Part::Ours(asking),
+        let Query::Running(query, asking) = &mut self.query else {
+            return None;
+        };
+        let transaction = query.transaction();
+        match asking {
+            Asking::Owed => Some(OwedSaQuery::ToAListener(SendRequest {
+                transaction,
+                asking,
+                air,
+            })),
+            Asking::Polled => {
+                let request = SendRequest {
+                    transaction,
+                    asking,
                     air,
-                })
+                };
+                Some(OwedSaQuery::Goes(request.goes()))
             }
-            (Query::Idle | Query::Running(..) | Query::Unanswered(_), _) => None,
+            Asking::Sleeps | Asking::Said => None,
+        }
+    }
+
+    /// The client woke: our Request that waited for it goes.
+    pub const fn woke(&mut self) {
+        if let Query::Running(_, asking @ Asking::Sleeps) = &mut self.query {
+            *asking = Asking::Owed;
         }
     }
 
@@ -215,7 +230,7 @@ impl Protection {
     /// it.
     pub const fn polled(&mut self) -> BufferedTraffic {
         match &mut self.query {
-            Query::Running(_, asking @ (Asking::Owed | Asking::Polled)) => {
+            Query::Running(_, asking @ (Asking::Owed | Asking::Sleeps | Asking::Polled)) => {
                 *asking = Asking::Polled;
                 BufferedTraffic::Buffered
             }
@@ -228,7 +243,9 @@ impl Protection {
     /// Whether our Request waits for a client that sleeps.
     pub const fn waiting(&self) -> BufferedTraffic {
         match self.query {
-            Query::Running(_, Asking::Owed | Asking::Polled) => BufferedTraffic::Buffered,
+            Query::Running(_, Asking::Owed | Asking::Sleeps | Asking::Polled) => {
+                BufferedTraffic::Buffered
+            }
             Query::Running(_, Asking::Said) | Query::Idle | Query::Unanswered(_) => {
                 BufferedTraffic::Clear
             }
@@ -240,6 +257,38 @@ impl Protection {
         if let Query::Unanswered(_) = self.query {
             self.query = Query::Idle;
         }
+    }
+}
+
+/// An SA Query frame that is owed.
+pub(crate) enum OwedSaQuery<'p> {
+    Goes(SendSaQuery<'p>),
+    /// It goes to a client that listens, and waits for one that sleeps.
+    ToAListener(SendRequest<'p>),
+}
+
+/// Our Request, which waits for a client that sleeps.
+pub(crate) struct SendRequest<'p> {
+    transaction: SaQueryTransaction,
+    asking: &'p mut Asking,
+    air: &'p mut Air,
+}
+
+impl<'p> SendRequest<'p> {
+    /// The client listens, or asked for it.
+    pub const fn goes(self) -> SendSaQuery<'p> {
+        SendSaQuery {
+            query: SaQuery::Request {
+                transaction: self.transaction,
+            },
+            part: Part::Ours(self.asking),
+            air: self.air,
+        }
+    }
+
+    /// The client sleeps.
+    pub const fn waits(self) {
+        *self.asking = Asking::Sleeps;
     }
 }
 
