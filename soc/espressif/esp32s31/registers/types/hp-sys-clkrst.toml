@@ -714,6 +714,7 @@ reserved = { mask = 0xfffff000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_PVT0_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
@@ -738,6 +739,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_PVT0_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "11"
 class = "plain"
 description = "need_des"
@@ -787,6 +789,7 @@ description = "TOP power domian pvt clk en"
 
 [[registers.fields]]
 name = "REG_PVT0_PERI_GROUP3_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "6"
 class = "plain"
 description = "modem power domian pvt clk en"

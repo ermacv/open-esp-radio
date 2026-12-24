@@ -21,6 +21,8 @@ pub enum Line {
     Caches,
     Flash,
     CpuClock,
+    /// Whether the voltage monitor's loop drives the harts' regulator, and what it came to.
+    CoreVoltage,
     Init,
     PsramSupply,
     Psram,
@@ -33,7 +35,7 @@ pub enum Line {
 
 impl Line {
     /// Every line of a start.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Start,
         Self::Stood,
         Self::SlowClock,
@@ -41,6 +43,7 @@ impl Line {
         Self::Caches,
         Self::Flash,
         Self::CpuClock,
+        Self::CoreVoltage,
         Self::Init,
         Self::PsramSupply,
         Self::Psram,

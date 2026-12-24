@@ -1,0 +1,188 @@
+#![no_std]
+#![forbid(unsafe_code)]
+
+//! The automatic voltage: the voltage monitor's loop drives the regulators of the harts'
+//! domain and of the LP system, so that a slow die, a warm one and a cold one get the
+//! voltage they need, and no more.
+//!
+//! [`start`] gives the loop the drive and lets it run, and its guard,
+//! [`AutomaticVoltage`], is the loop running: its destructor gives the drive back to the
+//! PMU's register at its known code and stops the loop. A start that fails half way ends
+//! the same way.
+//!
+//! The loop's clocks come from the BBPLL, which stays on while it runs.
+//! [`hold_baseband_pll`] holds that PLL on purpose, and [`start`] asks for its proof.
+//!
+//! **While the harts run from a PLL.** The vendor stops the loop when the CPU goes to the
+//! crystal and before a sleep, and starts it after. No code here changes the CPU's clock
+//! behind the bootstrap; the light sleep does not take the loop down yet, and keeps the
+//! PLLs and every domain on.
+//!
+//! SOURCE: ESP_IDF_B30AD8BA_S31_PVT_LOOP; `HW_S31_VOLTAGE_MONITOR_20261224` (what the count
+//! and the codes read on three boards).
+
+#[cfg(test)]
+extern crate std;
+
+use oer_portable_machine_mmio::Placement;
+use oer_portable_time_contracts_clock::Clock;
+use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block as clkrst;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::VoltageMonitorClock;
+use oer_soc_espressif_esp32s31_ip_pmu_block as pmu;
+use oer_soc_espressif_esp32s31_ip_pmu_block::{
+    ActivePower, BootPower, CoreSupply, LoopCodes, Plls,
+};
+use oer_soc_espressif_esp32s31_ip_pvt_block as pvt;
+use oer_soc_espressif_esp32s31_ip_pvt_block::VoltageMonitor;
+pub use oer_soc_espressif_esp32s31_ip_pvt_block::{DelayCells, LoopDistance};
+use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline, BootWait, WaitFailure};
+
+#[cfg(test)]
+mod tests;
+
+/// The BBPLL is held on by this program, for its whole life.
+#[derive(Clone, Copy, Debug)]
+pub struct BasebandPllHeld(());
+
+/// Hold the BBPLL on: its ties, its clock's gate, and its power in the active state, to
+/// which a wake returns. An earlier stage left it running, and the console's clock comes
+/// from it too, so it is opened and never taken down.
+///
+/// SOURCE: ESP_IDF_B30AD8BA_S31_BBPLL_ENABLE.
+pub fn hold_baseband_pll<P, Q, R>(
+    power: &mut BootPower<P>,
+    gates: &mut PllGates<Q>,
+    active: &mut ActivePower<Plls, R>,
+) -> BasebandPllHeld
+where
+    P: Placement,
+    Q: Placement,
+    R: Placement,
+{
+    power.tie_baseband_pll();
+    gates.open_bbpll_480m();
+    active.keep_baseband_pll();
+    BasebandPllHeld(())
+}
+
+/// The devices the loop works through, lent as long as it runs.
+pub struct Devices<
+    'a,
+    P: Placement = pmu::Placed,
+    Q: Placement = pvt::Placed,
+    R: Placement = clkrst::Placed,
+> {
+    /// The regulators that the loop drives.
+    pub supply: &'a mut CoreSupply<P>,
+    /// The monitor, its loop and its charge pump.
+    pub monitor: &'a mut VoltageMonitor<Q>,
+    /// The monitor's clocks.
+    pub clock: &'a mut VoltageMonitorClock<R>,
+}
+
+/// The settles of the start, each the vendor's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Waits {
+    /// Behind the monitor's clock, behind the loop's set-up and behind the pump's.
+    pub settle: BootWait,
+    /// Behind the loop's start, before its pump.
+    pub loop_start: BootWait,
+    /// Behind the whole start: the loop has reached its codes.
+    pub reached: BootWait,
+}
+
+/// What the loop has come to, for a diagnostic record.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Reading {
+    /// The codes that drive the two regulators.
+    pub codes: LoopCodes,
+    /// The delay cells that the monitor counted last.
+    pub count: DelayCells,
+}
+
+/// The loop running, and the two regulators following it.
+///
+/// Its destructor is the stop, in this order: the register drives the regulators again, at
+/// its known code; the charge pump and the loop stop; the clocks close. It leaves one bit,
+/// the enable of monitor 0 ([`VoltageMonitor::open`]). It has no wait.
+///
+/// **A departure.** The vendor's stop leaves the regulators at the loop's last code. Ours
+/// gives them back before the loop stops, so that nothing runs at a code that no one moves.
+#[must_use = "letting it go stops the loop"]
+pub struct AutomaticVoltage<
+    'a,
+    P: Placement = pmu::Placed,
+    Q: Placement = pvt::Placed,
+    R: Placement = clkrst::Placed,
+> {
+    devices: Devices<'a, P, Q, R>,
+}
+
+impl<P: Placement, Q: Placement, R: Placement> AutomaticVoltage<'_, P, Q, R> {
+    /// The codes and the count now. Writes nothing.
+    pub fn read(&self) -> Reading {
+        Reading {
+            codes: self.devices.supply.loop_codes(),
+            count: self.devices.monitor.count(),
+        }
+    }
+}
+
+impl<P: Placement, Q: Placement, R: Placement> Drop for AutomaticVoltage<'_, P, Q, R> {
+    fn drop(&mut self) {
+        let Devices {
+            supply,
+            monitor,
+            clock,
+        } = &mut self.devices;
+        supply.supply_harts();
+        monitor.stop_pump();
+        monitor.stop_loop();
+        monitor.close();
+        clock.close();
+    }
+}
+
+/// Give the regulators to the loop and let it run, the LP system's code kept at `distance`
+/// from the harts'. The register drives them at its known code before the call
+/// ([`CoreSupply::supply_harts`]), and the loop starts from that code.
+///
+/// # Errors
+///
+/// [`WaitFailure`] where a settle would end past the boot's deadline: the loop is stopped
+/// and the register drives again.
+pub fn start<'a, P, Q, R, C>(
+    devices: Devices<'a, P, Q, R>,
+    _on: BasebandPllHeld,
+    distance: LoopDistance,
+    waits: Waits,
+    deadline: &BootDeadline<'_, C>,
+) -> Result<AutomaticVoltage<'a, P, Q, R>, WaitFailure>
+where
+    P: Placement,
+    Q: Placement,
+    R: Placement,
+    C: Clock<Boot> + ?Sized,
+{
+    // The guard first: every way out below is its stop.
+    let mut running = AutomaticVoltage { devices };
+    let Devices {
+        supply,
+        monitor,
+        clock,
+    } = &mut running.devices;
+    supply.hand_to_loop();
+    clock.open();
+    monitor.open();
+    deadline.hold(waits.settle)?;
+    monitor.set_up_loop(distance);
+    deadline.hold(waits.settle)?;
+    monitor.start_loop();
+    deadline.hold(waits.loop_start)?;
+    monitor.set_up_pump();
+    deadline.hold(waits.settle)?;
+    monitor.start_pump();
+    deadline.hold(waits.reached)?;
+    Ok(running)
+}

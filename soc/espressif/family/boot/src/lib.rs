@@ -23,7 +23,8 @@
 //!   entry read back;
 //! - [`flash`]: the flash's failure and what its take and its tuning found,
 //!   a chip driver's to report;
-//! - [`psram`]: the PSRAM's failure, a chip driver's to report.
+//! - [`psram`]: the PSRAM's failure, a chip driver's to report;
+//! - [`voltage`]: what drives the harts' regulator, a chip driver's to report.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -41,6 +42,7 @@ pub mod flash;
 pub mod mmu;
 pub mod psram;
 pub mod slow_clock;
+pub mod voltage;
 pub mod wait;
 
 #[cfg(test)]

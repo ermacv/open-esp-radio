@@ -6,8 +6,10 @@
 //! - [`BootPower`] (`PmuBootClock`): the PLLs' immediate ties and the PSRAM
 //!   PHY's supply, the bootstrap's;
 //! - [`ActivePower`] (`PmuActiveCkPower`): the active state's clock power, its
-//!   system clock, control and bias, and the supplies of the harts and of the LP system, in the bootstrap's stage ([`Plls`]) or the radio's
-//!   ([`Radio`]);
+//!   system clock, control and bias, in the bootstrap's stage ([`Plls`]) or the
+//!   radio's ([`Radio`]);
+//! - [`CoreSupply`] (`PmuCoreSupply`): the regulators of the harts' domain and of the
+//!   LP system in the active state;
 //! - [`LpCore`] (`PmuLpCore`): the third core's sleep, by which the bootstrap
 //!   holds it.
 //!
@@ -19,9 +21,11 @@ extern crate std;
 
 mod active;
 mod lp_core;
+mod supply;
 
-pub use active::{ACTIVE_OUTPUT, ActivePower, Plls, Radio};
+pub use active::{ActivePower, Plls, Radio};
 pub use lp_core::LpCore;
+pub use supply::{ACTIVE_OUTPUT, CoreSupply, LoopCodes};
 
 use oer_portable_machine_mmio::{At, Placement};
 use oer_portable_values_bounded::bits::U32;
@@ -40,6 +44,7 @@ pub type Placed = At<instances::Pmu>;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PllLane {
     Cpll,
+    Bbpll,
     Mpll,
 }
 
@@ -47,6 +52,7 @@ impl PllLane {
     const fn bit(self) -> U32<4> {
         match self {
             Self::Cpll => U32::constant::<0b0001>(),
+            Self::Bbpll => U32::constant::<0b0010>(),
             Self::Mpll => U32::constant::<0b1000>(),
         }
     }
@@ -114,6 +120,21 @@ impl<P: Placement> BootPower<P> {
     /// (`clk_ll_cpll_enable`).
     pub fn tie_cpu_pll(&mut self) {
         let lane = PllLane::Cpll.bit();
+        self.part.trigger_imm_hp_ck_power_1_tie_high_xpd_pll(lane);
+        self.part
+            .trigger_imm_hp_ck_power_1_tie_high_xpd_pll_i2c(lane);
+        self.part
+            .trigger_imm_hp_ck_power_1_tie_high_global_pll_icg(lane);
+    }
+
+    /// Tie the BBPLL's lane high: its power and its analog-I²C power, then its clock
+    /// gate. No boot user ties it low: the console's clock comes from it too, and an
+    /// earlier stage left it running.
+    ///
+    /// SOURCE: ESP_IDF_B30AD8BA_S31_BBPLL_ENABLE;
+    /// HW_S31_VOLTAGE_MONITOR_20261224 (it runs at our program's start).
+    pub fn tie_baseband_pll(&mut self) {
+        let lane = PllLane::Bbpll.bit();
         self.part.trigger_imm_hp_ck_power_1_tie_high_xpd_pll(lane);
         self.part
             .trigger_imm_hp_ck_power_1_tie_high_xpd_pll_i2c(lane);

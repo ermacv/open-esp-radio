@@ -1,0 +1,20 @@
+[package]
+name = "oer-soc-espressif-esp32s31-ip-pvt-block"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "ESP32-S31 IP block: the voltage monitor's words of PVT: its monitors, the loop that moves the regulators' codes, and its charge pump"
+
+[dependencies]
+oer-soc-espressif-esp32s31-knowledge = { path = "../../../knowledge" }
+oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
+oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
+
+[dev-dependencies]
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio", features = ["test-support"] }
+
+[lints]
+workspace = true
