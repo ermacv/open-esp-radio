@@ -57,11 +57,12 @@ use crate::engine::Peer;
 use crate::events::{DataEvent, DataLoss};
 use crate::names::{PeerOf, QueueOf};
 use crate::numbers::{Drawn, KeyNumbers, KeySerial, LinkSpace, TxNumbers};
-use crate::queues::{QueueId, QueueSet};
+use crate::own::Fate;
+use crate::queues::{QueueId, QueueSet, TxList};
 use crate::record::{
-    AggregatePlan, Attempt, Ended, EngineTx, Frame, Holds, LinkSerial, Miss, NextWindow,
-    PacketNumberOf, Settling, SinglePlan, Tries, engaged, expired, publish_chosen, settle_one,
-    withdraw_waiting,
+    AggregatePlan, Attempt, Ended, EngineTx, Frame, Holds, LinkSerial, Miss, NextWindow, OwnReads,
+    PacketNumberOf, Settled, Settling, SinglePlan, Tries, What, engaged, expired, publish_chosen,
+    settle_one, withdraw_waiting,
 };
 use core::marker::PhantomData;
 use oer_portable_records_contracts_events::{EventSink, report};
@@ -74,7 +75,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     EdcaParameterSet, FrontLength, Ieee80211Capabilities, InterfaceRole, Joins, Laying, NotLaid,
     OpenGate, PortRate, Ppdu, Protection, Publish, Published, RemainingLifetime, RetryPlan,
     RxMetadata, Seal, SingleEnd, SingleOutcome, SingleResponse, Station, SupportedEdca, TxOutcome,
-    TxQueue, TxResponse, VifRole, Waiting, WindowExponent,
+    TxResponse, VifRole, Waiting, WindowExponent,
 };
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceSpace;
 use oer_protocols_ieee80211_core_upper_mac::{
@@ -96,7 +97,7 @@ use oer_protocols_ieee80211_wire::{
 };
 
 /// The FCS every MPDU carries on the air (IEEE Std 802.11-2020, 9.2.4.8).
-const FCS_LEN: usize = 4;
+pub(crate) const FCS_LEN: usize = 4;
 
 /// The longest front of an MPDU: its MAC header, the CCMP header and
 /// LLC/SNAP.
@@ -128,7 +129,7 @@ pub struct TxWindow {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum BlockAckReq {
     /// The recipient moves with the window: its BlockAcks and the
-    /// BlockAckReqs sent moved it.
+    /// BlockAckReqs written moved it.
     Settled,
     /// The window passed a frame dropped under the agreement: the
     /// recipient waits for it until a BlockAckReq to the head moves it.
@@ -136,6 +137,9 @@ enum BlockAckReq {
     /// SOURCE: IEEE Std 802.11-2020, 10.25.6.4 (the originator sends a
     /// BlockAckReq when it discards an MPDU of the agreement's window).
     Owed,
+    /// One went to the head, and its recipient answered nothing: it is owed again once the
+    /// recipient answers a frame, and nobody is asked meanwhile who may be gone.
+    Unanswered,
 }
 
 impl TxWindow {
@@ -436,7 +440,7 @@ impl<X> Linked<X> {
         // next chain.
         let mut others = engaged(port, queue.category());
         others.remove(queue);
-        let now = port.queue(queue);
+        let now = port.queue(queue.list());
         let lent = now.lent.get();
         if others.each().any(bars)
             || now.waiting().get().saturating_add(lent) >= self.publication_size::<P::Caps>(tid)
@@ -489,6 +493,10 @@ impl<X> Linked<X> {
             }
         }
         port.lay::<I, _>(room, move |queue, octets| {
+            // What the engine writes itself is of nobody's TID.
+            let TxList::Data(queue) = queue else {
+                return Err(IntakeRefusal::NoLink);
+            };
             let tid = queue.tid();
             let header = self.link.header;
             if (header.peer_qos() == PeerQos::Qos) != self.numbers.qos() {
@@ -536,7 +544,7 @@ impl<X> Linked<X> {
                             .into(),
                     ),
                     admitted: now,
-                    tries: Tries::Never,
+                    what: What::Msdu(Tries::Never),
                 },
                 length: Length::clamped(mpdu),
             })
@@ -590,7 +598,7 @@ impl<X> Linked<X> {
             draws,
             brand: PhantomData,
         };
-        match port.publish(queue, &mut publication) {
+        match port.publish(queue.list(), &mut publication) {
             Published::Sent => return Attempt::Went,
             Published::Busy => return Attempt::Busy,
             Published::Lost(record) => {
@@ -609,7 +617,7 @@ impl<X> Linked<X> {
         // No chain of the category is out, so the head is the oldest that
         // waits, and every number of the TID before it left the port settled:
         // the one after it is the oldest the window can still wait for.
-        if port.withdraw(queue).is_some() {
+        if port.withdraw(queue.list()).is_some() {
             report(events, || DataEvent::DataLost(loss));
             self.passed(queue.tid(), sequence.wrapping_add(1));
         }
@@ -661,7 +669,7 @@ impl<X> Linked<X> {
         // The oldest that still waits.
         let mut oldest = None;
         let mut rewritten = Rewritten::All;
-        port.rewrite(queue, |record, found| match found {
+        port.rewrite(queue.list(), |record, found| match found {
             Waiting::Mpdu(mpdu) => {
                 oldest = oldest.or(Some(record.sequence));
                 write(header, record, mpdu);
@@ -696,6 +704,27 @@ impl<X> Linked<X> {
         if let Some(window) = self.advance(tid, head) {
             window.request = BlockAckReq::Owed;
         }
+    }
+
+    /// The BlockAckReq of `tid`'s window is `next` now; of a TID without an agreement none is.
+    fn request_is(&mut self, tid: WmmUserPriority, next: BlockAckReq) {
+        if let Some(window) = tid.select_mut(&mut self.link.windows) {
+            window.request = next;
+        }
+    }
+
+    /// The peer answered: a BlockAckReq that it had not is owed again.
+    fn answers(&mut self) {
+        for window in self.link.windows.iter_mut().flatten() {
+            if window.request == BlockAckReq::Unanswered {
+                window.request = BlockAckReq::Owed;
+            }
+        }
+    }
+
+    /// Its generation, which the records of its frames carry.
+    pub(crate) const fn serial(&self) -> LinkSerial {
+        self.generation
     }
 }
 
@@ -760,6 +789,9 @@ pub enum PpduKind {
     Single,
     /// An A-MPDU under the TID's agreement.
     Aggregate,
+    /// A single MPDU that the engine wrote itself, a management frame or a BlockAckReq: it goes
+    /// at a rate that every station of the BSS has.
+    Own,
 }
 
 /// The publication the plane plans: the caller's rate plan answers it in
@@ -773,11 +805,20 @@ pub struct PpduPlan<const PEERS: usize> {
 }
 
 impl<const PEERS: usize> PpduPlan<PEERS> {
+    /// Of a single MPDU of the network's data of `queue`.
+    pub(crate) const fn data(queue: QueueId<PEERS>) -> Self {
+        Self {
+            queue,
+            kind: PpduKind::Single,
+        }
+    }
+
     /// The rate record the plan's rate comes from.
     pub const fn frame_rates(&self) -> FrameRates {
         match self.kind {
             PpduKind::Single => FrameRates::Data,
             PpduKind::Aggregate => FrameRates::Aggregate,
+            PpduKind::Own => FrameRates::Control,
         }
     }
 }
@@ -1060,13 +1101,51 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize> DataPlan
             .map(|window| window.head)
     }
 
-    /// The BlockAckReq owed `queue`'s recipient went, to the window's head:
-    /// it is owed no more.
-    pub fn bar_sent(&mut self, queue: QueueOf<I, COUNT>) {
+    /// The BlockAckReq owed `queue`'s recipient was written, to the window's head.
+    pub(crate) fn bar_written(&mut self, queue: QueueOf<I, COUNT>) {
+        if let Some(linked) = self.linked_mut(queue.peer()) {
+            linked.request_is(queue.tid(), BlockAckReq::Settled);
+        }
+    }
+
+    /// The BlockAckReq that was written for `queue` came to `fate`. One that never went is
+    /// owed again, and one that nobody answered as soon as its peer answers anything; unless the
+    /// window moved since, whose BlockAckReq is owed already. Of an ended agreement none is.
+    pub(crate) fn request_ended(&mut self, queue: QueueOf<I, COUNT>, fate: Fate) {
+        let tid = queue.tid();
+        let next = match fate {
+            Fate::Answered => return,
+            Fate::Unanswered => BlockAckReq::Unanswered,
+            Fate::Unsent => BlockAckReq::Owed,
+        };
         if let Some(linked) = self.linked_mut(queue.peer())
-            && let Some(window) = queue.tid().select_mut(&mut linked.link.windows)
+            && tid
+                .select(&linked.link.windows)
+                .is_some_and(|window| window.request == BlockAckReq::Settled)
         {
-            window.request = BlockAckReq::Settled;
+            linked.request_is(tid, next);
+        }
+    }
+
+    /// The peer whose link is of the generation `serial`, while it holds.
+    pub(crate) fn of_serial(&self, serial: LinkSerial) -> Option<(PeerOf<I, COUNT>, &Linked<X>)> {
+        PeerOf::every().find_map(|peer| {
+            let linked = self.linked(peer)?;
+            (linked.generation == serial).then_some((peer, linked))
+        })
+    }
+
+    /// The BSS the interface's chains contend by.
+    pub(crate) const fn bss(&self) -> &BssData<K> {
+        &self.bss
+    }
+
+    /// The contention of the interface's next chain in `category`.
+    pub(crate) fn contending(&self, category: WmmAccessCategory) -> Contending<'_, K> {
+        Contending {
+            edca: &self.bss.edca,
+            category,
+            window: *self.windows.at(category),
         }
     }
 
@@ -1394,6 +1473,9 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize> DataPlan
             } else {
                 linked.passed(tid, head);
             }
+            if ended.delivered != 0 {
+                linked.answers();
+            }
         }
     }
 }
@@ -1461,25 +1543,28 @@ impl<K: Ieee80211Capabilities, X> DataPlane<K, X, Station, 1> {
             port,
             |_| self.settling(now),
             |queue, record| self.current(PeerOf::alone(queue.peer()), record),
-            |queue| transmissions(rates, queue),
+            |plan| transmissions(rates, plan),
+            OwnReads {
+                settling: |_| self.settling(now),
+                // Its caller writes nothing of its own.
+                plan: |_, _: &Frame| None,
+            },
             events,
         )?;
+        let Settled::Data(ended) = ended else {
+            return None;
+        };
         self.settled(QueueOf::alone(ended.queue), &ended);
         Some(ended)
     }
 }
 
-/// The transmissions of the plan `rates` gives a single MPDU of `queue` now.
+/// The transmissions that `rates` gives a single MPDU of `plan` now.
 pub(crate) fn transmissions<'id, K, R: PlanRates<'id, K, PEERS>, const PEERS: usize>(
     rates: &mut R,
-    queue: QueueId<PEERS>,
+    plan: PpduPlan<PEERS>,
 ) -> u16 {
-    rates
-        .single(PpduPlan {
-            queue,
-            kind: PpduKind::Single,
-        })
-        .transmissions()
+    rates.single(plan).transmissions()
 }
 
 /// The radio stopped, every chain on the air ended by its stop: each is
@@ -1501,7 +1586,11 @@ pub(crate) fn rest_chains<'id, P, E, const PEERS: usize, const BYTES: usize, con
             port,
             |_| Settling::Resting,
             |_: QueueId<PEERS>, _: &Frame| None,
-            |_: QueueId<PEERS>| 0,
+            |_: PpduPlan<PEERS>| 0,
+            OwnReads {
+                settling: |_| Settling::Resting,
+                plan: |_, _: &Frame| None,
+            },
             events,
         );
         if ended.is_none() {

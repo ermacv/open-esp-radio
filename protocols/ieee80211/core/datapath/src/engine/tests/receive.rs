@@ -12,7 +12,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_testing_model::AccessPointModel;
 use oer_protocols_ieee80211_testing_model::Programmed;
 use oer_protocols_ieee80211_testing_model::StationModel;
-use oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator;
+use oer_protocols_ieee80211_wire::block_ack::frame::{DelbaInitiator, parse_block_ack_action};
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
@@ -465,8 +465,7 @@ pub(super) fn refusals_ap<const CLIENTS: usize, const PEERS: usize, const LENT: 
     engine: &mut ApEngine<'_, CLIENTS, PEERS, LENT>,
 ) -> RxRefusals
 where
-    AccessPointModel<CLIENTS>:
-        Queues<Queue = QueueId<PEERS>, Grant = Grant<ModelRoom, PEERS, MSDU>>,
+    AccessPointModel<CLIENTS>: Queues<Queue = TxList<PEERS>, Grant = Grant<ModelRoom, PEERS, MSDU>>,
 {
     ap_flowing(engine).refusals()
 }
@@ -848,27 +847,21 @@ pub(super) fn agreed<'id>(
     around.port.land(&addba(starting), meta());
     let _ = engine.received(&mut around.turn());
     assert!(around.told.frames.is_empty(), "the agreements took it");
-    let _ = engine.round(&mut around.turn());
-    assert_eq!(around.told.replies, [0], "its response is owed once added");
-    linked(engine, |peer| {
-        let reply = peer.rx_reply().expect("the response is owed");
-        assert_eq!(reply.body()[1], 1, "an ADDBA Response");
-        reply.sent();
-        assert!(peer.rx_reply().is_none());
-    });
+    let went = own_frames!(engine, *around);
+    assert_eq!(named_own(&went), [(ACCESS_POINT_ADDRESS, Own::Response(0))]);
 }
 
 /// The access point's ADDBA Request is the agreements': its agreement is
-/// written through the port in the same step, and the controller is told
-/// its response is owed at once.
+/// written through the port in the same step, and its response goes with the round that is
+/// owed at once.
 #[test]
 fn an_addba_request_adds_its_agreement_at_once_and_owes_its_response() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.port.land(&addba(100), meta());
-        let _ = engine.received(&mut around.turn());
-        assert_eq!(around.told.replies, [0], "the response is owed at once");
+        let rest = engine.received(&mut around.turn());
+        assert_eq!(rest, Rest::Round, "the response is owed at once");
         assert_eq!(
             agreement_writes(&around),
             [(0, true)],
@@ -1236,11 +1229,9 @@ fn a_halt_with_an_agreement_running_rests_its_place_free_and_the_second_run_adds
         super::flow_again(&mut *engine, &mut around);
         around.port.land(&addba(200), meta());
         let _ = engine.received(&mut around.turn());
-        let _ = engine.round(&mut around.turn());
         assert_eq!(
-            around.told.replies,
-            [0, 0],
-            "its response is owed once added"
+            named_own(&own_frames!(engine, around)),
+            [(ACCESS_POINT_ADDRESS, Own::Response(0))]
         );
         assert_eq!(
             agreement_writes(&around),
@@ -1329,18 +1320,11 @@ fn architect_a_repeated_request_adds_one_agreement() {
         let _ = engine.received(&mut around.turn());
         around.port.land(&addba(100), meta());
         let _ = engine.received(&mut around.turn());
-        let mut replies = 0;
-        for _ in 0..8 {
-            let _ = engine.round(&mut around.turn());
-            linked(&mut *engine, |peer| {
-                while let Some(reply) = peer.rx_reply() {
-                    assert_eq!(reply.body()[1], 1, "an ADDBA Response");
-                    replies += 1;
-                    reply.sent();
-                }
-            });
-        }
-        assert_eq!(replies, 1, "one agreement of TID 0, one response");
+        assert_eq!(
+            named_own(&own_frames!(engine, around)),
+            [(ACCESS_POINT_ADDRESS, Own::Response(0))],
+            "one agreement of TID 0, one response"
+        );
     });
 }
 
@@ -1471,17 +1455,11 @@ fn protecting<'e, 'id>(
     (engine, around)
 }
 
-/// Hand the engine `body`, the Action the controller verified.
-fn verified_action<'id>(
-    engine: &mut StationEngine<'id, 8>,
-    around: &mut Around<'id, StationModel>,
-    body: &[u8],
-) {
-    let action = oer_protocols_ieee80211_wire::block_ack::frame::parse_block_ack_action(body)
-        .expect("a Block Ack Action");
-    linked(engine, |peer| {
-        let _ = peer.verified_action(action, &mut around.turn());
-    });
+/// The access point's protected Action of `body` and packet number `number`, which the port opened.
+fn protected_action(number: u8, body: &[u8]) -> Vec<u8> {
+    let mut sealed = std::vec![number, 0, 0, 0x20, 0, 0, 0, 0];
+    sealed.extend_from_slice(body);
+    action_frame(FrameProtection::Protected, &sealed)
 }
 
 /// On a link that protects its management frames an open ADDBA Request
@@ -1498,7 +1476,7 @@ fn an_open_addba_request_on_a_protected_link_is_the_controllers() {
             [(Some(0), addba(100))],
             "the port's evidence proves nothing of an open frame"
         );
-        assert_eq!(around.told.replies, []);
+        assert!(own_frames!(engine, around).is_empty());
         assert_eq!(agreement_writes(&around), []);
     });
 }
@@ -1511,7 +1489,11 @@ fn an_open_delba_on_a_protected_link_ends_no_agreement() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
         let (engine, mut around) = protecting(run, &mut slot);
-        verified_action(&mut *engine, &mut around, &addba(100)[24..]);
+        let _ = install_key(&mut *engine, &mut around, 1);
+        around
+            .port
+            .land(&protected_action(1, &addba(100)[24..]), verified());
+        let _ = engine.received(&mut around.turn());
         assert_eq!(agreement_writes(&around), [(0, true)]);
         let forged = action_frame(
             FrameProtection::Unprotected,
@@ -1526,11 +1508,10 @@ fn an_open_delba_on_a_protected_link_ends_no_agreement() {
 
 /// A protected Action's body begins with its CCMP header: packet number
 /// 0x0003 has the octets of a Block Ack category and an ADDBA Request, and
-/// 0x0203 those of a DELBA. On either link the frame goes whole to the
-/// controller, and no agreement reads it.
+/// 0x0203 those of a DELBA. No agreement reads them: the body behind the header is an SA Query's,
+/// and the frame goes whole to the controller.
 #[test]
 fn a_protected_actions_packet_number_is_no_block_ack_category() {
-    use oer_protocols_ieee80211_wire::block_ack::frame::parse_block_ack_action;
     for link in [FrameProtection::Protected, FrameProtection::Unprotected] {
         for number in [[3, 0], [3, 2]] {
             running::<StationModel, _>(|run| {
@@ -1539,51 +1520,130 @@ fn a_protected_actions_packet_number_is_no_block_ack_category() {
                     FrameProtection::Protected => protecting(run, &mut slot),
                     FrameProtection::Unprotected => station(run, &mut slot, 8, 2, HOUR),
                 };
-                // The CCMP header (PN0, PN1, reserved, key ID, PN2 to PN5),
-                // then ciphertext.
+                let _ = install_key(&mut *engine, &mut around, 1);
+                // The CCMP header (PN0, PN1, reserved, key ID, PN2 to PN5).
                 let mut body = std::vec![number[0], number[1], 0, 0x20, 0, 0, 0, 0];
-                body.extend_from_slice(&[0x5a; 17]);
+                body.extend_from_slice(&[8, 0, 1, 2]);
+                body.resize(25, 0);
                 assert!(
                     parse_block_ack_action(&body).is_some(),
                     "its octets read as a Block Ack Action"
                 );
                 let frame = action_frame(FrameProtection::Protected, &body);
-                around.port.land(&frame, meta());
+                around.port.land(&frame, verified());
                 let _ = engine.received(&mut around.turn());
                 assert_eq!(around.told.frames, [(Some(0), frame)]);
-                assert_eq!(around.told.replies, []);
                 assert_eq!(agreement_writes(&around), []);
+                assert!(own_frames!(engine, around).is_empty());
             });
         }
     }
 }
 
-/// The Action the controller verified is the agreements': the request adds
-/// its agreement and owes its response, and the DELBA ends it, the frame it
-/// retained delivered in the same step.
+/// A protected Action of the access point is the agreements' once the port says that it was
+/// verified: the request adds its agreement and is answered under the key, and the DELBA ends it,
+/// the frame it retained delivered in the same step.
 #[test]
 fn a_verified_action_is_taken_and_what_it_releases_is_delivered() {
-    use oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator;
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
         let (engine, mut around) = protecting(run, &mut slot);
-        verified_action(&mut *engine, &mut around, &addba(100)[24..]);
+        let _ = install_key(&mut *engine, &mut around, 1);
+        let asks = protected_action(1, &addba(100)[24..]);
+        around.port.land(&asks, verified());
+        assert_eq!(engine.received(&mut around.turn()), Rest::Round);
         assert_eq!(agreement_writes(&around), [(0, true)]);
-        assert_eq!(around.told.replies, [0], "its response is owed at once");
-        linked(&mut *engine, |peer| {
-            peer.rx_reply().expect("the response is owed").sent();
-        });
+        let went = own_frames!(engine, around);
+        assert_eq!(named_own(&went), [(ACCESS_POINT_ADDRESS, Own::Response(0))]);
+        // It is laid open behind the CCMP header of the key's first number, and the port seals it.
+        assert_eq!(went[0][1], 0x40);
+        assert_eq!(went[0][4..10], ACCESS_POINT_ADDRESS);
+        assert_eq!(went[0][10..16], STATION);
+        assert_eq!(went[0][16..22], ACCESS_POINT_ADDRESS);
+        assert_eq!(went[0][24..32], [1, 0, 0, 0x20, 0, 0, 0, 0]);
+        assert_eq!(went[0].len(), 24 + 8 + 9);
+        assert!(around.port.counts().sealed_well());
         // 100 is missing: 101 waits in the reorder.
-        around.port.land(&qos_data(101, 1), meta());
+        around
+            .port
+            .land(&ciphered(&qos_data(101, 1), 1), verified());
         let _ = engine.received(&mut around.turn());
         assert!(tags(&around).is_empty());
-        verified_action(
-            &mut *engine,
-            &mut around,
-            &delba(DelbaInitiator::Originator),
-        );
+        let ends = protected_action(2, &delba(DelbaInitiator::Originator));
+        around.port.land(&ends, verified());
+        let _ = engine.received(&mut around.turn());
         assert_eq!(agreement_writes(&around), [(0, true), (0, false)]);
         assert_eq!(tags(&around), [1], "what the agreement retained");
+        assert!(around.told.frames.is_empty(), "the controller read none");
+    });
+}
+
+/// A protected management frame counts under the pairwise key alone, from its first number on: a
+/// header that names another key, or that is none, a number that no frame has, and an address of a
+/// group, which such a frame never has, are refused before the counter moves.
+#[test]
+fn a_protected_management_frame_names_the_pairwise_key() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = protecting(run, &mut slot);
+        let _ = install_key(&mut *engine, &mut around, 1);
+        let query = protected_action(1, &[8, 0, 1, 2]);
+        for (at, octet) in [(27, 0x60), (27, 0), (26, 1), (24, 0), (4, 0xff)] {
+            let mut frame = query.clone();
+            frame[at] = octet;
+            around.port.land(&frame, verified());
+            let _ = engine.received(&mut around.turn());
+            assert!(around.told.frames.is_empty(), "octet {at} is {octet:#x}");
+        }
+        around.port.land(&query, verified());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(around.told.frames, [(Some(0), query)]);
+    });
+}
+
+/// A protected management frame is taken once, by a counter of its own: what is not above the last
+/// one is refused, also a frame that is the controller's; the counter of data is beside it; and a
+/// new key begins it anew. One that the port did not verify moves nothing.
+#[test]
+fn a_protected_management_frame_is_taken_once() {
+    let query = |number: u8| protected_action(number, &[8, 0, 1, 2]);
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = protecting(run, &mut slot);
+        around.port.land(&query(1), verified());
+        let _ = engine.received(&mut around.turn());
+        assert!(around.told.frames.is_empty(), "there is no key");
+        let _ = install_key(&mut *engine, &mut around, 1);
+        // The data's counter stands at 9.
+        around.port.land(&ciphered(&qos_data(1, 1), 9), verified());
+        for (number, said) in [
+            (9, meta()),
+            (5, verified()),
+            (5, verified()),
+            (4, verified()),
+            (6, verified()),
+        ] {
+            around.port.land(&query(number), said);
+        }
+        let _ = engine.received(&mut around.turn());
+        let _ = engine.round(&mut around.turn());
+        let _ = engine.received(&mut around.turn());
+        let told: Vec<u8> = around
+            .told
+            .frames
+            .iter()
+            .map(|(_, frame)| frame[24])
+            .collect();
+        assert_eq!(told, [5, 6]);
+        let refused = refusals(&mut *engine);
+        assert_eq!(
+            (refused.no_key, refused.unverified, refused.replayed),
+            (1, 1, 2)
+        );
+        super::renewal::renew(engine, &mut around);
+        around.port.land(&query(1), verified());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(around.told.frames.len(), 3);
     });
 }
 
@@ -3436,25 +3496,25 @@ pub(super) fn asks(client: [u8; 6], timeout: u16) -> Vec<u8> {
     frame
 }
 
-/// What `peer` is owed, each sent: the Block Ack action and its status or
-/// reason.
-pub(super) fn owed(engine: &mut ApEngine<'_, 2, 3, 8>, peer: u8) -> Vec<(u8, u16)> {
-    let mut data = ap_flowing(engine);
-    let PeerPlace::Linked(mut linked) = data.client(Client::new(peer).unwrap()) else {
-        panic!("client {peer} is linked");
-    };
-    let mut owed = Vec::new();
-    while let Some(reply) = linked.rx_reply() {
-        let body = reply.body();
-        let said = match body.len() {
-            9 => [body[3], body[4]],
-            6 => [body[4], body[5]],
-            other => panic!("a body of {other} octets"),
-        };
-        owed.push((body[1], u16::from_le_bytes(said)));
-        reply.sent();
-    }
-    owed
+/// What `client` is answered next: each frame's Block Ack action and its status or reason.
+pub(super) fn owed<'id>(
+    engine: &mut ApEngine<'id, 2, 3, 8>,
+    around: &mut Around<'id, AccessPointModel<2>>,
+    client: [u8; 6],
+) -> Vec<(u8, u16)> {
+    let went = own_frames!(engine, *around);
+    let to_it = went.iter().filter(|frame| frame[4..10] == client);
+    to_it
+        .map(|frame| {
+            let body = &frame[if frame[1] & 0x40 == 0 { 24 } else { 32 }..];
+            let said = match body.len() {
+                9 => [body[3], body[4]],
+                6 => [body[4], body[5]],
+                other => panic!("a body of {other} octets"),
+            };
+            (body[1], u16::from_le_bytes(said))
+        })
+        .collect()
 }
 
 const RESPONSE: u8 = 1;
@@ -3470,12 +3530,11 @@ fn on_agreed_clients(
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
-        for (peer, client) in [(0, CLIENT_A), (1, CLIENT_B)] {
+        for client in [CLIENT_A, CLIENT_B] {
             around.port.land(&asks(client, 0), meta());
             let _ = engine.received(&mut around.turn());
-            assert_eq!(owed(engine, peer), [(RESPONSE, 0)]);
+            assert_eq!(owed(engine, &mut around, client), [(RESPONSE, 0)]);
         }
-        assert_eq!(around.told.replies, [0, 1], "each told of its own");
         assert!(around.told.frames.is_empty(), "the agreements took them");
         act(engine, around);
     });
@@ -3597,14 +3656,20 @@ fn an_idle_clients_agreement_ends_and_its_client_is_told() {
             around.port.land(&of_tid(2, dialog), meta());
         }
         let _ = engine.received(&mut around.turn());
-        assert_eq!(around.told.replies, [1, 0, 0, 0]);
-        assert_eq!(owed(engine, 1), [(RESPONSE, 0)]);
-        assert_eq!(owed(engine, 0), [(RESPONSE, 0), (RESPONSE, DECLINED)]);
+        // The clients take turns.
+        let went = own_frames!(engine, around);
+        assert_eq!(
+            named_own(&went),
+            [
+                (CLIENT_B, Own::Response(0)),
+                (CLIENT_A, Own::Response(1)),
+                (CLIENT_A, Own::Response(2))
+            ]
+        );
+        assert_eq!(went[2][27..29], DECLINED.to_le_bytes());
         around.pass(1024);
-        let _ = engine.due(&mut around.turn());
-        assert_eq!(around.told.replies[4..], [1], "the DELBA is told too");
-        assert_eq!(owed(engine, 1), [(DELBA, TIMED_OUT)]);
-        assert_eq!(owed(engine, 0), []);
+        assert_eq!(engine.due(&mut around.turn()), Rest::Round);
+        assert_eq!(owed(engine, &mut around, CLIENT_B), [(DELBA, TIMED_OUT)]);
         assert_eq!(ap_writes(&around), [(0, true), (1, true), (0, false)]);
     });
 }
@@ -3626,7 +3691,7 @@ fn a_client_without_qos_is_declined() {
         relink(engine, &mut around, plain);
         around.port.land(&asks(CLIENT_A, 0), meta());
         let _ = engine.received(&mut around.turn());
-        assert_eq!(owed(engine, 0), [(RESPONSE, DECLINED)]);
+        assert_eq!(owed(engine, &mut around, CLIENT_A), [(RESPONSE, DECLINED)]);
         assert_eq!(ap_writes(&around), []);
     });
 }

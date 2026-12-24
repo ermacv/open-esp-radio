@@ -64,7 +64,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Delivery, EthernetAddresses, Facts, FrameRoom, FrameSet, FrontLength, GatePort, GroupAt,
     GroupSlot, HardwareIs, HeSu, Ieee80211Capabilities, IndeterminateCause, InstalledGroup,
     InstalledPairwise, InterfaceCounts, InterfaceLayout, InterfaceProtection, InterfaceRole, Joins,
-    Laying, Layout, LayoutRights, Lendable, LinkCommands, LiveRunning, LongestAmpdu,
+    Laying, LayingBlock, Layout, LayoutRights, Lendable, LinkCommands, LiveRunning, LongestAmpdu,
     LowerMacCapabilities, NoBuffer, NotLaid, OutsideTheUnit, PairwiseAt, PairwiseSlot, PortBase,
     PortKey, PortPools, PortRates, PortWake, Ppdu, Protection, Publish, Published, QueueNow,
     RadioLayout, RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving, RegulatedChannel,
@@ -76,6 +76,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Waiting,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
+use oer_protocols_ieee80211_wire::block_ack::frame::parse_compressed_block_ack_request;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId, GroupKeyId};
 use oer_protocols_ieee80211_wire::frame::DecodedHeader;
 use oer_protocols_ieee80211_wire::frame::sequence_control;
@@ -612,10 +613,36 @@ impl FrameRoom for ModelRoom {
     }
 }
 
-/// The buffers lent, each with its lending's serial and the queue it is for; for
-/// nobody once it was disowned.
+/// One of the model's buffers, lent for no queue.
+#[must_use = "a buffer that is let go is lost to its port until the installation's \
+              retirement, which waits for it and never ends"]
+#[derive(Debug)]
+pub struct ModelBlock(ModelRoom);
+
+impl FrameRoom for ModelBlock {
+    fn front(&self) -> FrontLength {
+        self.0.front()
+    }
+
+    fn octets(&mut self) -> &mut [u8] {
+        self.0.octets()
+    }
+}
+
+/// What a buffer is lent for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum LentFor<Q> {
+    /// This queue's next frame.
+    Queue(Q),
+    /// Nobody any more.
+    Nobody,
+    /// A frame that somebody encodes whole.
+    Block,
+}
+
+/// The buffers lent, each with its lending's serial.
 struct Lent<Q> {
-    out: Vec<(u32, Option<Q>)>,
+    out: Vec<(u32, LentFor<Q>)>,
     next: u32,
 }
 
@@ -624,7 +651,23 @@ impl<Q> Lent<Q> {
     /// among them.
     fn back(&mut self, room: &ModelRoom) -> Option<Q> {
         let at = self.out.iter().position(|(of, _)| *of == room.serial);
-        self.out.remove(at?).1
+        match self.out.remove(at?).1 {
+            LentFor::Queue(queue) => Some(queue),
+            LentFor::Nobody | LentFor::Block => None,
+        }
+    }
+
+    /// A buffer lent for `of`, whose frame has `front`.
+    fn lend(&mut self, of: LentFor<Q>, front: FrontLength) -> ModelRoom {
+        let serial = self.next;
+        self.next = serial.wrapping_add(1);
+        self.out.push((serial, of));
+        ModelRoom {
+            serial,
+            // The buffer as the last frame left it: the model's own octet.
+            octets: std::vec![LEFT_OCTET; MODEL_TX_BYTES],
+            front,
+        }
     }
 }
 
@@ -1168,6 +1211,11 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         &self.published
     }
 
+    /// The same, for a test that takes out what it has read.
+    pub fn published_mut(&mut self) -> &mut Vec<Publication> {
+        &mut self.published
+    }
+
     /// What the model was asked to program since the last start.
     pub fn record(&self) -> &[Programmed] {
         &self.record
@@ -1314,6 +1362,23 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         }
     }
 
+    /// The frame `mpdu` of `I` lies at the tail of `queue`: the seal it was laid with is
+    /// compared with its header.
+    fn lies<I: InterfaceRole>(&mut self, queue: Q, mpdu: Vec<u8>, (seal, record): (Seal, R)) {
+        let protected = mpdu.get(1).is_some_and(|control| control & 0x40 != 0);
+        if protected != (seal != Seal::Open) {
+            self.counts.unlike_seals = self.counts.unlike_seals.saturating_add(1);
+        }
+        let frame = Laid {
+            record,
+            mpdu,
+            role: I::ROLE,
+            seal,
+            buffer: BufferIs::Here,
+        };
+        self.lists.push(queue, frame);
+    }
+
     /// The frames laid, on every list.
     fn laid(&self) -> usize {
         self.lists.0.iter().map(|(_, list)| list.len()).sum()
@@ -1349,10 +1414,25 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             }
             let on_air = on_air_at(&ppdu);
             chain.is = ChainIs::Ended(match ppdu {
-                Ppdu::Single(plan) => Sent::Single {
-                    plan,
-                    outcome: single_end(on_air, plan.response, air),
-                },
+                Ppdu::Single(plan) => {
+                    let asked = self.lists.of(chain.from).next();
+                    // The bits of the window from its start, as the lever names an aggregate's
+                    // frames by their positions.
+                    let report = asked
+                        .filter(|_| plan.response == TxResponse::BlockAck)
+                        .and_then(|frame| parse_compressed_block_ack_request(&frame.mpdu))
+                        .map(|request| {
+                            let bits = self.acknowledge.take();
+                            BlockAckReport::new(
+                                request.starting_sequence,
+                                bits.map_or(u64::MAX, FrameSet::bits),
+                            )
+                        });
+                    Sent::Single {
+                        plan,
+                        outcome: single_end(on_air, plan.response, air, report),
+                    }
+                }
                 Ppdu::Aggregate(plan) => {
                     let frames = self.lists.of(chain.from).take(chain.count.get());
                     let report = block_ack(
@@ -1506,9 +1586,22 @@ fn on_air_at(ppdu: &Ppdu<ModelSingle<'_>, ModelAggregate<'_>>) -> OnAirAir {
 }
 
 /// One MPDU's end at `air`, which solicits `response`: one that solicits none went, whoever
-/// received it.
-fn single_end(on_air: OnAirAir, response: TxResponse, air: Air) -> SingleOutcome<(), ()> {
+/// received it. A BlockAckReq is answered by the BlockAck of `report`, and a frame that solicits
+/// one and is none by nobody.
+fn single_end(
+    on_air: OnAirAir,
+    response: TxResponse,
+    air: Air,
+    report: Option<BlockAckReport>,
+) -> SingleOutcome<(), ()> {
     match air {
+        Air::Ack if response == TxResponse::BlockAck => TxOutcome::Ended(match report {
+            Some(report) => SingleEnd::Delivered {
+                air: on_air,
+                response: SingleResponse::BlockAck { report, ack: () },
+            },
+            None => SingleEnd::AckTimeout(on_air),
+        }),
         Air::Ack | Air::NoAck if response == TxResponse::None => {
             TxOutcome::Ended(SingleEnd::Delivered {
                 air: on_air,
@@ -1818,6 +1911,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> TxTypes
     for ModelPort<'id, L, PLACES, R, Q>
 {
     type Room = ModelRoom;
+    type Block = ModelBlock;
     type Ack = ();
     type BlockAck = ();
     type Denial = ();
@@ -1829,18 +1923,39 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
 {
     fn lend(&mut self, queue: Q, front: FrontLength) -> Result<ModelRoom, NoBuffer> {
         self.call();
-        if self.laid().saturating_add(self.lent.out.len()) >= MODEL_TX_BUFFERS {
+        if self.buffers_free() == Length::ZERO {
             return Err(NoBuffer);
         }
-        let serial = self.lent.next;
-        self.lent.next = serial.wrapping_add(1);
-        self.lent.out.push((serial, Some(queue)));
-        Ok(ModelRoom {
-            serial,
-            // The buffer as the last frame left it: the model's own octet.
-            octets: std::vec![LEFT_OCTET; MODEL_TX_BYTES],
-            front,
-        })
+        Ok(self.lent.lend(LentFor::Queue(queue), front))
+    }
+
+    fn lend_block(&mut self) -> Result<ModelBlock, NoBuffer> {
+        self.call();
+        if self.buffers_free() == Length::ZERO {
+            return Err(NoBuffer);
+        }
+        let room = self.lent.lend(LentFor::Block, FrontLength::ZERO);
+        Ok(ModelBlock(room))
+    }
+
+    fn lay_block<I: InterfaceRole, T>(
+        &mut self,
+        queue: Q,
+        ModelBlock(mut room): ModelBlock,
+        length: Length<MODEL_TX_BYTES>,
+        write: impl FnOnce(&mut [u8]) -> Result<LayingBlock<R>, T>,
+    ) -> Result<(), T> {
+        self.call();
+        let _: Option<Q> = self.lent.back(&room);
+        room.octets.truncate(length.get());
+        let LayingBlock { seal, record } = write(&mut room.octets)?;
+        self.lies::<I>(queue, room.octets, (seal, record));
+        Ok(())
+    }
+
+    fn block_unused(&mut self, ModelBlock(room): ModelBlock) {
+        self.call();
+        let _: Option<Q> = self.lent.back(&room);
     }
 
     fn lay<I: InterfaceRole, T>(
@@ -1858,21 +1973,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
         } = write(queue, room.octets.get_mut(..front).unwrap_or_default())
             .map_err(NotLaid::Refused)?;
         room.octets.truncate(length.get());
-        let protected = room
-            .octets
-            .get(1)
-            .is_some_and(|control| control & 0x40 != 0);
-        if protected != (seal != Seal::Open) {
-            self.counts.unlike_seals = self.counts.unlike_seals.saturating_add(1);
-        }
-        let frame = Laid {
-            record,
-            mpdu: room.octets,
-            role: I::ROLE,
-            seal,
-            buffer: BufferIs::Here,
-        };
-        self.lists.push(queue, frame);
+        self.lies::<I>(queue, room.octets, (seal, record));
         Ok(())
     }
 
@@ -1882,7 +1983,13 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
     }
 
     fn rooms_out(&self) -> Length<MODEL_TX_BUFFERS> {
-        Length::clamped(self.lent.out.len())
+        let rooms = self.lent.out.iter().filter(|(_, of)| *of != LentFor::Block);
+        Length::clamped(rooms.count())
+    }
+
+    fn buffers_free(&self) -> Length<MODEL_TX_BUFFERS> {
+        let taken = self.laid().saturating_add(self.lent.out.len());
+        Length::clamped(MODEL_TX_BUFFERS.saturating_sub(taken))
     }
 
     fn disown(&mut self, queue: Q) {
@@ -1891,8 +1998,8 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
             return;
         }
         for (_, of) in &mut self.lent.out {
-            if *of == Some(queue) {
-                *of = None;
+            if *of == LentFor::Queue(queue) {
+                *of = LentFor::Nobody;
             }
         }
     }
@@ -2075,7 +2182,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
                 .lent
                 .out
                 .iter()
-                .filter(|(_, of)| *of == Some(queue))
+                .filter(|(_, of)| *of == LentFor::Queue(queue))
                 .fold(Length::ZERO, |lent, _| lent.increment()),
             out: chain.map_or(ChainLength::ZERO, |chain| chain.count),
         }

@@ -16,7 +16,7 @@ macro_rules! linked {
 const UP0: WmmUserPriority = WmmUserPriority::UP0;
 
 /// Client `peer`'s UP0 has a transmit agreement of `size`.
-fn agree<'id>(
+pub(super) fn agree<'id>(
     engine: &mut ApEngine<'id, 2, 3, 8>,
     around: &mut Around<'id, AccessPointModel<2>>,
     peer: u8,
@@ -139,7 +139,7 @@ fn a_clients_miss_moves_its_own_window_alone() {
         first_only(&mut around);
         ends(engine, &mut around, Air::Ack);
         assert_eq!(publication(&around, 1), [2, 3]);
-        assert_eq!(linked!(engine, 1).bar_owed(UP0), None);
+        assert!(take_own(&mut around).is_empty());
         // Past their lifetime they are given up.
         around.pass(AP_LIFETIME.as_micros());
         around.port.acknowledge(FrameSet::EMPTY);
@@ -147,12 +147,9 @@ fn a_clients_miss_moves_its_own_window_alone() {
         let expired = Event::Lost(DataLoss::Expired);
         assert_eq!(around.seen.0.iter().filter(|e| **e == expired).count(), 2);
         assert_eq!(
-            linked!(engine, 1).bar_owed(UP0),
-            Some(SequenceNumber::new(3).unwrap())
+            named_own(&own_frames!(engine, around)),
+            [(CLIENT_B, Own::Request(0, 3))]
         );
-        assert_eq!(linked!(engine, 0).bar_owed(UP0), None);
-        linked!(engine, 1).bar_sent(UP0);
-        assert_eq!(linked!(engine, 1).bar_owed(UP0), None);
     });
 }
 

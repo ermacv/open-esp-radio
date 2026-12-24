@@ -51,7 +51,6 @@ pub mod frames;
 mod kdf;
 pub mod keys;
 mod mac;
-pub mod management_ccmp;
 pub mod nonce;
 pub mod pmksa;
 pub mod sa_query;

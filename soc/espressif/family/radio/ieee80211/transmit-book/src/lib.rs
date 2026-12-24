@@ -51,9 +51,9 @@ use core::mem::MaybeUninit;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     ByCategory, CHAIN_FRAMES, ChainKey, ChainLength, Contention, Delivery, FrameRoom, FrontLength,
-    HardwareIs, Ieee80211Capabilities, InterfaceRole, Joins, Laying, NoBuffer, NotLaid, Ppdu,
-    Publish, Published, QueueNow, RemainingLifetime, Seal, Sent, SentOf, Settlement, TxPort,
-    TxQueuePlace, TxTypes, Waiting,
+    HardwareIs, Ieee80211Capabilities, InterfaceRole, Joins, Laying, LayingBlock, NoBuffer,
+    NotLaid, Ppdu, Publish, Published, QueueNow, RemainingLifetime, Seal, Sent, SentOf, Settlement,
+    TxPort, TxQueuePlace, TxTypes, Waiting,
 };
 use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
@@ -280,6 +280,8 @@ enum Buffer<Q, M> {
     Lent(Q),
     /// Out, for nobody: free as it comes back.
     Disowned,
+    /// Out, for a frame that somebody encodes whole, of no queue yet.
+    Block,
 }
 
 impl<Q, M> Buffer<Q, M> {
@@ -288,7 +290,7 @@ impl<Q, M> Buffer<Q, M> {
     const fn here(&mut self) -> Option<&mut M> {
         match self {
             Self::Here(memory) => Some(memory),
-            Self::Lent(_) | Self::Disowned => None,
+            Self::Lent(_) | Self::Disowned | Self::Block => None,
         }
     }
 }
@@ -311,6 +313,34 @@ impl<M: AsMut<[u8]>, const N: usize> FrameRoom for Room<M, N> {
     fn octets(&mut self) -> &mut [u8] {
         self.memory.as_mut()
     }
+}
+
+/// A buffer lent for no queue: its memory and which it is, two words over a device whose memory
+/// is a reference.
+#[must_use = "a buffer that is let go is lost to its port until the installation's \
+              retirement, which waits for it and never ends"]
+pub struct Block<M, const N: usize> {
+    memory: M,
+    at: Place<N>,
+}
+
+impl<M: AsMut<[u8]>, const N: usize> FrameRoom for Block<M, N> {
+    fn front(&self) -> FrontLength {
+        Length::ZERO
+    }
+
+    fn octets(&mut self) -> &mut [u8] {
+        self.memory.as_mut()
+    }
+}
+
+/// The first `count` of a buffer's `octets`, or as many as it has: what lies past them is let go.
+fn first(octets: &mut [u8], count: usize) -> &mut [u8] {
+    let mut octets = octets.iter_mut();
+    if let Some(last) = octets.len().saturating_sub(count).checked_sub(1) {
+        octets.nth_back(last);
+    }
+    octets.into_slice()
 }
 
 /// One of the engine's queues: its frames, and how many buffers are lent for it.
@@ -395,15 +425,45 @@ impl<
     pub fn memory(&self, at: Index<N>) -> Option<&M> {
         match at.entry(&self.buffers) {
             Buffer::Here(memory) => Some(memory),
-            Buffer::Lent(_) | Buffer::Disowned => None,
+            Buffer::Lent(_) | Buffer::Disowned | Buffer::Block => None,
         }
     }
 
-    /// The buffers whose memory is out: lent, of every queue and of nobody. A port's
-    /// retirement waits until there is none.
+    /// The buffers lent for a queue's frames and not come back, the disowned among them.
     pub fn rooms_out(&self) -> Length<N> {
-        let out = |buffer: &&Buffer<Q, M>| !matches!(buffer, Buffer::Here(_));
+        let out = |buffer: &&Buffer<Q, M>| matches!(buffer, Buffer::Lent(_) | Buffer::Disowned);
         Length::clamped(self.buffers.iter().filter(out).count())
+    }
+
+    /// The first free buffer is out, as `becomes` says: its memory and its place. `None`: none is
+    /// free.
+    fn take(&mut self, becomes: Buffer<Q, M>) -> Option<(M, Place<N>)> {
+        if self.free.length == 0 {
+            return None;
+        }
+        let place = self.free.head;
+        let at = place.at();
+        self.free.unlink(&mut self.links, None, at);
+        let buffer = at.slot(&mut self.buffers);
+        match core::mem::replace(buffer, becomes) {
+            Buffer::Here(memory) => Some((memory, place)),
+            // A buffer of the free list is here, as every list's is.
+            out @ (Buffer::Lent(_) | Buffer::Disowned | Buffer::Block) => {
+                *buffer = out;
+                None
+            }
+        }
+    }
+
+    /// The frame that lies in the buffer at `at`, of `memory`, is the last of the queue at
+    /// `queue`.
+    fn lies(&mut self, queue: Index<QUEUES>, at: Index<N>, memory: M, frame: (L, Seal, R)) {
+        let (laid, seal, record) = frame;
+        *at.slot(&mut self.buffers) = Buffer::Here(memory);
+        *at.slot(&mut self.laid) = laid;
+        *at.slot(&mut self.seals) = seal;
+        *at.slot(&mut self.records) = record;
+        queue.slot(&mut self.queues).list.push(&mut self.links, at);
     }
 
     /// The frames of the queue at `queue`, oldest first: their buffers and
@@ -466,6 +526,7 @@ impl<Q, R, D: DeviceTypes, const N: usize, const H: usize, const QUEUES: usize> 
     for Port<'_, Q, R, D, N, H, QUEUES>
 {
     type Room = Room<D::Memory, N>;
+    type Block = Block<D::Memory, N>;
     type Ack = D::Ack;
     type BlockAck = D::BlockAck;
     type Denial = D::Denial;
@@ -481,30 +542,45 @@ where
     D: Device<N, BYTES, H, Chain<Q>, S, A>,
 {
     fn lend(&mut self, queue: Q, front: FrontLength) -> Result<Self::Room, NoBuffer> {
-        let book = &mut *self.book;
-        if book.free.length == 0 {
-            return Err(NoBuffer);
-        }
-        let place = book.free.head;
-        let at = place.at();
-        book.free.unlink(&mut book.links, None, at);
-        let buffer = at.slot(&mut book.buffers);
-        match core::mem::replace(buffer, Buffer::Lent(queue)) {
-            Buffer::Here(memory) => {
-                let line = queue.place().slot(&mut book.queues);
-                line.lent = line.lent().increment().to_u8();
-                Ok(Room {
-                    memory,
-                    at: place,
-                    front: front.to_u8(),
-                })
+        let (memory, at) = self.book.take(Buffer::Lent(queue)).ok_or(NoBuffer)?;
+        let line = queue.place().slot(&mut self.book.queues);
+        line.lent = line.lent().increment().to_u8();
+        Ok(Room {
+            memory,
+            at,
+            front: front.to_u8(),
+        })
+    }
+
+    fn lend_block(&mut self) -> Result<Self::Block, NoBuffer> {
+        let (memory, at) = self.book.take(Buffer::Block).ok_or(NoBuffer)?;
+        Ok(Block { memory, at })
+    }
+
+    fn lay_block<I: InterfaceRole, T>(
+        &mut self,
+        queue: Q,
+        Block { mut memory, at }: Self::Block,
+        length: Length<BYTES>,
+        write: impl FnOnce(&mut [u8]) -> Result<LayingBlock<R>, T>,
+    ) -> Result<(), T> {
+        let at = at.at();
+        match write(first(memory.as_mut(), length.get())) {
+            Ok(LayingBlock { seal, record }) => {
+                let laid = self.device.lay::<I>(at, &mut memory, seal, length);
+                self.book
+                    .lies(queue.place(), at, memory, (laid, seal, record));
+                Ok(())
             }
-            // A buffer of the free list is here, as every list's is.
-            out @ (Buffer::Lent(_) | Buffer::Disowned) => {
-                *buffer = out;
-                Err(NoBuffer)
+            Err(refused) => {
+                self.book.give(at, memory);
+                Err(refused)
             }
         }
+    }
+
+    fn block_unused(&mut self, Block { memory, at }: Self::Block) {
+        self.book.give(at.at(), memory);
     }
 
     fn lay<I: InterfaceRole, T>(
@@ -524,12 +600,7 @@ where
             self.book.give(at, memory);
             return Err(NotLaid::Disowned);
         };
-        // The front's octets: what lies past them in the buffer is let go.
-        let mut octets = memory.as_mut().iter_mut();
-        if let Some(last) = octets.len().saturating_sub(front).checked_sub(1) {
-            octets.nth_back(last);
-        }
-        let octets = octets.into_slice();
+        let octets = first(memory.as_mut(), front);
         let Laying {
             seal,
             record,
@@ -542,13 +613,8 @@ where
             }
         };
         let laid = self.device.lay::<I>(at, &mut memory, seal, length);
-        let book = &mut *self.book;
-        *at.slot(&mut book.buffers) = Buffer::Here(memory);
-        *at.slot(&mut book.laid) = laid;
-        *at.slot(&mut book.seals) = seal;
-        *at.slot(&mut book.records) = record;
-        let line = queue.place().slot(&mut book.queues);
-        line.list.push(&mut book.links, at);
+        self.book
+            .lies(queue.place(), at, memory, (laid, seal, record));
         Ok(())
     }
 
@@ -560,6 +626,10 @@ where
 
     fn rooms_out(&self) -> Length<N> {
         self.book.rooms_out()
+    }
+
+    fn buffers_free(&self) -> Length<N> {
+        self.book.free.length()
     }
 
     fn disown(&mut self, queue: Q) {

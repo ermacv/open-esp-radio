@@ -73,7 +73,7 @@ use oer_protocols_ieee80211_wire::data::{
 use oer_protocols_ieee80211_wire::eapol::{GTK_KDE_LEN, IGTK_KDE_LEN};
 use oer_protocols_ieee80211_wire::frame::{DecodedHeader, FrameProtection};
 use oer_protocols_ieee80211_wire::management::{
-    AssociationId, AuthenticationTransaction, MANAGEMENT_HEADER_LEN, ReasonCodeField,
+    AssociationId, AuthenticationTransaction, ReasonCodeField,
 };
 use oer_protocols_ieee80211_wire::phy::DsssPreamble;
 use oer_protocols_ieee80211_wire::protection::{
@@ -143,11 +143,6 @@ const GROUP_KEY_ID: GroupKeyId = match GroupKeyId::new(1) {
     Some(id) => id,
     None => panic!("1 is a group key's identifier"),
 };
-
-/// The longest protected management frame that is opened: a disconnect of 26
-/// octets or an SA Query of 28 with 16 of protection, and what a client may
-/// add to its disconnect. A longer one is dropped as one that did not verify.
-const PROTECTED_CAPACITY: usize = 96;
 
 /// What the access point is, for every run.
 #[derive(Clone, Copy, Debug)]
@@ -1267,7 +1262,7 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
             return door.receive_eapol(now, &header, integrity, lent.aes);
         }
         if header.control().protected() {
-            return door.receive_protected(&header, lent.aes);
+            return door.receive_protected(&header, integrity);
         }
         let Some(request) = parse_ap_management_request(
             &door.config.advertisement,
@@ -1834,46 +1829,30 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> Door<'_, CLIENTS, EXCHANGES> 
     /// Whether the robust management frames of `address` are protected.
     fn shielded(&mut self, address: IndividualAddress) -> bool {
         client_of(self.places, address.get())
-            .is_some_and(|client| client.slot(self.places).client.receiver().is_some())
+            .is_some_and(|client| client.entry(self.places).client.shielded())
     }
 
-    /// A management frame that says it is protected: opened under the key of
-    /// its sender, or nothing. Whatever the port says of its integrity, it
-    /// has no key for these frames. SOURCE(esp32s31): pinned
-    /// `libnet80211.a[ieee80211_hostap.o]::hostap_recv_mgmt` +0x1366 (the
-    /// vendor opens them in software, by `ieee80211_ccmp_decrypt`).
-    fn receive_protected<E: Aes128Engine>(
+    /// A management frame that says it is protected: what the port opened under the key of
+    /// its sender, or nothing.
+    fn receive_protected(
         &mut self,
         header: &DecodedHeader<'_>,
-        aes: &mut E,
+        integrity: Integrity,
     ) -> ApReceived {
         let unverified = ApReceived::Dropped(ApDrop::Unverified);
         let Some(client) = client_of(self.places, header.transmitter()) else {
             return unverified;
         };
         let place = client.slot(self.places);
-        let Some(receiver) = place.client.receiver() else {
+        if !place.client.shielded() || integrity.management_body(header).is_none() {
             return unverified;
-        };
-        let frame = header.frame();
-        let mut opened = [0; PROTECTED_CAPACITY];
-        let Some(opened) = opened.get_mut(..frame.len()) else {
-            return unverified;
-        };
-        oer_portable_values_bounded::copy(opened, frame);
-        let Ok(body) = receiver.open(aes, opened) else {
-            return unverified;
-        };
-        // The clear frame: its headers and what followed them, no MIC.
-        let length = (MANAGEMENT_HEADER_LEN + CCMP_HEADER_LEN).saturating_add(body.len());
+        }
         place.heard_protected();
-        let request = opened.get(..length).and_then(|frame| {
-            parse_ap_management_request(
-                &self.config.advertisement,
-                frame,
-                self.config.address.get(),
-            )
-        });
+        let request = parse_ap_management_request(
+            &self.config.advertisement,
+            header.frame(),
+            self.config.address.get(),
+        );
         match request {
             Some(ApManagementRequest::Deauthentication { peer, .. }) => self.departed(peer),
             Some(ApManagementRequest::Disassociation { peer, .. }) => self.disassociated(peer),

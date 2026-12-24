@@ -6,15 +6,16 @@
 //! published, when it ends and when it is withdrawn. So the engine keeps
 //! no book of what it laid: what a frame needs at its end (its number, its
 //! link's generation, its length on the air, when it was admitted and how
-//! often it went) rides with it. Whose it is and of which TID its queue
-//! says, which is a peer's and a TID's ([`QueueId`]).
+//! often it went) rides with it. Whose it is and of which TID its list
+//! says ([`TxList`]); what the engine writes itself says so in its record.
 
 use crate::AggregateRetry;
 use crate::engine::Peer;
 use crate::events::{AggregateSettled, DataEvent, DataLoss};
 use crate::numbers::{Drawn, KeySerial};
-use crate::plane::{Publishing, RateLesson};
-use crate::queues::{QueueId, QueueSet};
+use crate::own::{OwnEnd, OwnEnded, OwnKind};
+use crate::plane::{PpduPlan, Publishing, RateLesson};
+use crate::queues::{QueueId, QueueSet, TxList};
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
@@ -22,13 +23,13 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, AggregatePpdu, ChainKey, DataPlanePort, Delivery, FrameSet,
     HardwareIs, Ieee80211Capabilities, PairwiseAt, PhyRate, PortBase, QueueNow, Sent, SentOf,
     Settlement, SingleEnd, SingleOutcome, SinglePpdu, SupportedEdca, TxEstimate, TxOutcome, TxPort,
-    TxQueue,
+    VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::acknowledges;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
 use oer_protocols_ieee80211_wire::ampdu::{AmpduLength, PsduOctets};
 use oer_protocols_ieee80211_wire::frame::{set_more_data, set_retry_bit};
-use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
+use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 
@@ -42,14 +43,14 @@ pub type SinglePlan<'id, K> = SinglePpdu<'id, K>;
 pub type AggregatePlan<'id, K> = AggregatePpdu<'id, K>;
 
 /// The transmit side of an engine's port: its capabilities and its book
-/// over buffers of `BYTES` octets, `FRAMES` of them, a logical queue a TID of
-/// each of its `PEERS`, the engine's record beside each frame and
+/// over buffers of `BYTES` octets, `FRAMES` of them, a list a TID of
+/// each of its `PEERS` and one an interface ([`TxList`]), the engine's record beside each frame and
 /// the engine's plans in each chain. The data plane lays, publishes,
 /// settles and withdraws through it alone.
 pub trait EngineTx<'id, const PEERS: usize, const BYTES: usize, const FRAMES: usize>:
     PortBase<'id>
     + TxPort<
-        QueueId<PEERS>,
+        TxList<PEERS>,
         Frame,
         SinglePlan<'id, <Self as PortBase<'id>>::Caps>,
         AggregatePlan<'id, <Self as PortBase<'id>>::Caps>,
@@ -64,7 +65,7 @@ impl<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>
 where
     P: PortBase<'id>
         + TxPort<
-            QueueId<PEERS>,
+            TxList<PEERS>,
             Frame,
             SinglePlan<'id, <P as PortBase<'id>>::Caps>,
             AggregatePlan<'id, <P as PortBase<'id>>::Caps>,
@@ -123,10 +124,30 @@ pub struct Frame {
     /// Its PSDU on the air as one MPDU: the MPDU, a protected one's CCMP
     /// MIC and the FCS.
     pub(crate) psdu: PsduOctets,
-    /// When its MSDU was admitted.
+    /// When its MSDU was admitted, or it was written.
     pub(crate) admitted: Instant,
-    /// What went of it on the air.
-    pub(crate) tries: Tries,
+    /// What it is, with what went of it on the air.
+    pub(crate) what: What,
+}
+
+/// What a frame is, with what went of it on the air.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum What {
+    /// The network's MSDU.
+    Msdu(Tries),
+    /// What the engine wrote itself, and its transmissions that may have reached its peer.
+    Own(OwnKind, u8),
+}
+
+impl What {
+    /// The same after one more transmission of a frame of the engine's own.
+    #[must_use]
+    pub(crate) const fn attempted(self) -> Self {
+        match self {
+            Self::Own(kind, attempts) => Self::Own(kind, attempts.saturating_add(1)),
+            Self::Msdu(tries) => Self::Msdu(tries),
+        }
+    }
 }
 
 /// Whose packet number a frame has.
@@ -168,17 +189,21 @@ impl Frame {
     /// Whether a transmission of it may have reached a receiver, as a
     /// single or in an aggregate.
     pub(crate) const fn reached_air(&self) -> bool {
-        matches!(self.tries, Tries::Maybe { .. })
+        match self.what {
+            What::Msdu(tries) => matches!(tries, Tries::Maybe { .. }),
+            What::Own(_, attempts) => attempts != 0,
+        }
     }
 
     /// Its attempts in aggregates, and as a single.
     pub(crate) const fn attempts(&self) -> (u8, u8) {
-        match self.tries {
-            Tries::Never => (0, 0),
-            Tries::Maybe {
+        match self.what {
+            What::Msdu(Tries::Never) => (0, 0),
+            What::Msdu(Tries::Maybe {
                 aggregates,
                 singles,
-            } => (aggregates, singles),
+            }) => (aggregates, singles),
+            What::Own(_, attempts) => (0, attempts),
         }
     }
 
@@ -201,7 +226,7 @@ impl Default for Frame {
             number: PacketNumberOf::Nobody,
             psdu: PsduOctets::ZERO,
             admitted: Instant::EPOCH,
-            tries: Tries::Never,
+            what: What::Msdu(Tries::Never),
         }
     }
 }
@@ -230,7 +255,7 @@ const fn reached<B, D>(outcome: &AggregateOutcome<B, D>) -> bool {
 
 /// Whether a single's end may have reached a receiver: its MPDU went on
 /// the air, or whether it went is not known.
-const fn single_reached<A, D>(outcome: &SingleOutcome<A, D>) -> bool {
+pub(crate) const fn single_reached<A, D>(outcome: &SingleOutcome<A, D>) -> bool {
     matches!(
         outcome,
         TxOutcome::Ended(
@@ -276,7 +301,7 @@ pub(crate) fn expired(record: &Frame, let_go: Instant, now: Instant, lifetime: D
 }
 
 /// When a chain's end is settled.
-pub(crate) enum Settling<'s, Caps> {
+pub enum Settling<'s, Caps> {
     /// While the data runs, at `now`: its frames' fates as the end tells
     /// them, every frame kept until its access category's MSDU lifetime in
     /// `edca`.
@@ -470,7 +495,7 @@ where
     Caps: Ieee80211Capabilities,
     E: EventSink<DataEvent>,
     C: Fn(QueueId<PEERS>, &Frame) -> Option<Holds>,
-    T: FnMut(QueueId<PEERS>) -> u16,
+    T: FnMut(PpduPlan<PEERS>) -> u16,
 {
     fn frame(&mut self, record: &mut Frame) -> Delivery {
         self.settled(record, BufferIs::Here)
@@ -513,7 +538,7 @@ where
     Caps: Ieee80211Capabilities,
     E: EventSink<DataEvent>,
     C: Fn(QueueId<PEERS>, &Frame) -> Option<Holds>,
-    T: FnMut(QueueId<PEERS>) -> u16,
+    T: FnMut(PpduPlan<PEERS>) -> u16,
 {
     /// The chain's next frame, whose buffer is `buffer`: whether it leaves.
     fn settled(&mut self, record: &mut Frame, buffer: BufferIs) -> Delivery {
@@ -569,10 +594,10 @@ where
                 Sent::Single { .. } => singles = singles.saturating_add(attempt),
                 Sent::Aggregate { .. } => aggregates = aggregates.saturating_add(attempt),
             }
-            record.tries = Tries::Maybe {
+            record.what = What::Msdu(Tries::Maybe {
                 aggregates,
                 singles,
-            };
+            });
         }
         let delivered = match &self.sent {
             Sent::Single { .. } => answered,
@@ -619,9 +644,9 @@ where
                 Some(DataLoss::Expired)
             }
             // A single's plan: its transmissions ran out.
-            Sent::Single { .. } => {
-                (u16::from(singles) >= (self.budget)(self.queue)).then_some(DataLoss::RetryLimit)
-            }
+            Sent::Single { .. } => (u16::from(singles)
+                >= (self.budget)(PpduPlan::data(self.queue)))
+            .then_some(DataLoss::RetryLimit),
             Sent::Aggregate { .. } => link
                 .retry
                 .is_none_or(|retry| aggregates >= retry.attempts)
@@ -751,9 +776,52 @@ where
 pub(crate) type SentPlans<'id, Caps, K, B, D> =
     Sent<SinglePlan<'id, Caps>, AggregatePlan<'id, Caps>, K, B, D>;
 
+/// A chain's end, of either kind of list.
+enum End<A, B> {
+    Data(A),
+    Own(B),
+}
+
+impl<A: Settlement<Frame>, B: Settlement<Frame>> Settlement<Frame> for End<A, B> {
+    fn frame(&mut self, record: &mut Frame) -> Delivery {
+        match self {
+            Self::Data(end) => end.frame(record),
+            Self::Own(end) => end.frame(record),
+        }
+    }
+
+    fn lost(&mut self, record: &mut Frame) {
+        match self {
+            Self::Data(end) => end.lost(record),
+            Self::Own(end) => end.lost(record),
+        }
+    }
+
+    fn retry(&mut self, record: &Frame, mpdu: &mut [u8]) {
+        match self {
+            Self::Data(end) => end.retry(record, mpdu),
+            Self::Own(end) => end.retry(record, mpdu),
+        }
+    }
+}
+
+/// What the end of a chain came to, of either kind of list.
+#[derive(Clone, Copy, Debug)]
+pub enum Settled<K, B, D, const PEERS: usize> {
+    Data(Ended<K, B, D, PEERS>),
+    Own(OwnEnded),
+}
+
+/// How a settlement reads what the engine wrote itself: how the interface of a role settles, and
+/// the plan of a record's peer, while its link holds.
+pub(crate) struct OwnReads<S, C> {
+    pub(crate) settling: S,
+    pub(crate) plan: C,
+}
+
 /// Settle the first chain the port ended, as `settling` says of its
 /// queue: its tally;
-/// `None` while no chain ended. `current` gives a record's
+/// `None` while no chain ended. What the engine wrote itself is settled as `own` says. `current` gives a record's
 /// link while that still holds; `budget` the transmissions a single's retry plan makes, as
 /// the policy gives it now (the plan is asked at each publication, and its
 /// end at the settlement, so both read the plan as it is then).
@@ -765,6 +833,8 @@ pub(crate) fn settle_one<
     C,
     T,
     E,
+    OS,
+    OC,
     const PEERS: usize,
     const BYTES: usize,
     const FRAMES: usize,
@@ -773,8 +843,9 @@ pub(crate) fn settle_one<
     settling: S,
     current: C,
     budget: T,
+    own: OwnReads<OS, OC>,
     events: &'e mut E,
-) -> Option<Ended<P::Ack, P::BlockAck, P::Denial, PEERS>>
+) -> Option<Settled<P::Ack, P::BlockAck, P::Denial, PEERS>>
 where
     P: EngineTx<'id, PEERS, BYTES, FRAMES>,
     P::Ack: Copy,
@@ -783,15 +854,38 @@ where
     P::Caps: 'e,
     S: FnOnce(QueueId<PEERS>) -> Settling<'e, P::Caps>,
     C: Fn(QueueId<PEERS>, &Frame) -> Option<Holds>,
-    T: FnMut(QueueId<PEERS>) -> u16,
+    T: FnMut(PpduPlan<PEERS>) -> u16,
+    OS: FnOnce(VifRole) -> Settling<'e, P::Caps>,
+    OC: Fn(VifRole, &Frame) -> Option<PpduPlan<PEERS>>,
     E: EventSink<DataEvent>,
 {
-    port.settle(
-        |queue, sent: SentOf<P, SinglePlan<'id, P::Caps>, AggregatePlan<'id, P::Caps>>| {
-            ChainEnd::new(queue, sent, settling(queue), current, budget, events)
+    let OwnReads {
+        settling: own_settling,
+        plan,
+    } = own;
+    let end = port.settle(
+        |list, sent: SentOf<P, SinglePlan<'id, P::Caps>, AggregatePlan<'id, P::Caps>>| match list {
+            TxList::Data(queue) => End::Data(ChainEnd::new(
+                queue,
+                sent,
+                settling(queue),
+                current,
+                budget,
+                events,
+            )),
+            TxList::Own(role, category) => End::Own(OwnEnd::new(
+                (role, category),
+                sent,
+                own_settling(role),
+                move |record: &Frame| plan(role, record),
+                budget,
+            )),
         },
-    )
-    .map(ChainEnd::ended)
+    )?;
+    Some(match end {
+        End::Data(end) => Settled::Data(end.ended()),
+        End::Own(end) => Settled::Own(end.ended()),
+    })
 }
 
 /// Withdraw every frame of `queue` that waits, each lost as left behind: at
@@ -814,7 +908,7 @@ pub(crate) fn withdraw_waiting<
     E: EventSink<DataEvent>,
 {
     for _ in 0..FRAMES {
-        let Some(record) = port.withdraw(queue) else {
+        let Some(record) = port.withdraw(queue.list()) else {
             return;
         };
         report(events, || DataEvent::DataLost(DataLoss::LeftBehind));
@@ -851,23 +945,6 @@ where
     )
 }
 
-/// The buffers of `port` that are free: neither laid, in a list or a chain, nor lent.
-pub(crate) fn free<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
-    port: &P,
-) -> usize
-where
-    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
-{
-    let laid = Peer::every().flat_map(|peer| {
-        let queues = WmmUserPriority::ALL.map(|tid| QueueId::new(peer, tid));
-        queues.map(|queue| port.queue(queue).laid.get())
-    });
-    laid.fold(
-        FRAMES.saturating_sub(port.rooms_out().get()),
-        usize::saturating_sub,
-    )
-}
-
 /// The queues of `category` that hold what `holds` asks, of those that `goes` names.
 fn of_category<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
     port: &P,
@@ -881,7 +958,7 @@ where
     let mut found = QueueSet::EMPTY;
     for peer in Peer::every() {
         for queue in QueueId::of_category(peer, category) {
-            if goes(queue) && holds(port.queue(queue)) {
+            if goes(queue) && holds(port.queue(queue.list())) {
                 found.insert(queue);
             }
         }
@@ -934,7 +1011,7 @@ where
                     if went == Publishing::Nothing {
                         went = Publishing::Dropped;
                     }
-                    if port.queue(queue).waiting().get() == 0 {
+                    if port.queue(queue.list()).waiting().get() == 0 {
                         among.remove(queue);
                     }
                 }

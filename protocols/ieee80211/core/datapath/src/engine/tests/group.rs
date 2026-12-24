@@ -397,6 +397,30 @@ fn a_poll_waits_for_the_groups_window() {
     });
 }
 
+/// What the engine writes to a client waits for the group's window as the client's data does.
+#[test]
+fn a_reply_waits_for_the_groups_window() {
+    on_group(|engine, mut around| {
+        sleeps(engine, &mut around, CLIENT_A);
+        offer(engine, &mut around, (ALL, UP0), 21..23);
+        beacon(engine, &mut around);
+        around
+            .port
+            .land(&super::receive::asks(CLIENT_B, 0), super::receive::meta());
+        let _ = engine.received(&mut around.turn());
+        let _ = engine.round(&mut around.turn());
+        assert!(take_own(&mut around).is_empty());
+        around.port.set_air(BEST_EFFORT, Air::Ack);
+        for _ in 0..3 {
+            let _ = engine.transmitted(&mut around.turn());
+        }
+        assert_eq!(
+            named_own(&take_own(&mut around)),
+            [(CLIENT_B, Own::Response(0))]
+        );
+    });
+}
+
 /// The frame that lies ahead for the group is everybody's: a client's data takes no buffer of
 /// it. With every buffer another's, the group's frame waits for one, and holds up nobody.
 #[test]
@@ -405,7 +429,7 @@ fn the_groups_frame_is_not_given_up_and_a_group_without_a_buffer_shuts_nobody_ou
         sleeps(engine, &mut around, CLIENT_A);
         offer(engine, &mut around, (ALL, UP0), 21..22);
         // Client B lays one frame a priority behind its chains, until no buffer is left.
-        let buffers = MODEL_TX_BUFFERS as u32;
+        let buffers = DATA_BUFFERS as u32;
         for id in 100..100 + 4 * buffers {
             let tid = WmmUserPriority::ALL[id as usize % 8];
             offer(engine, &mut around, (CLIENT_B, tid), id..id + 1);

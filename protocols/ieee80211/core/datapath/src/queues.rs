@@ -11,7 +11,7 @@
 //! its queue and its peer. A transmission of one queue is the quantum.
 
 use oer_portable_values_bounded::Index;
-use oer_protocols_ieee80211_contracts_lower_mac::{TxEstimate, TxQueue, TxQueuePlace};
+use oer_protocols_ieee80211_contracts_lower_mac::{TxEstimate, TxQueue, TxQueuePlace, VifRole};
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 
 use crate::engine::Peer;
@@ -42,6 +42,16 @@ impl<const PEERS: usize> QueueId<PEERS> {
 
     pub const fn tid(self) -> WmmUserPriority {
         self.tid
+    }
+
+    /// Its list in the port.
+    pub const fn list(self) -> TxList<PEERS> {
+        TxList::Data(self)
+    }
+
+    /// Its access category, whose hardware queue its chains go from.
+    pub(crate) fn category(self) -> WmmAccessCategory {
+        self.tid.access_category()
     }
 
     /// `peer`'s queues of `category`.
@@ -75,26 +85,59 @@ impl<const PEERS: usize> QueueId<PEERS> {
     }
 }
 
-/// The port's lists are the engine's queues: a frame waits behind its peer's
-/// of its TID alone.
-impl<const PEERS: usize> TxQueue for QueueId<PEERS> {
-    fn category(self) -> WmmAccessCategory {
-        self.tid.access_category()
+/// A list of the port: what waits in one line for the air.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TxList<const PEERS: usize> {
+    /// The data of a peer's TID, which waits behind that of its queue alone.
+    Data(QueueId<PEERS>),
+    /// What the engine writes itself in the name of its interface of this role, whoever it is
+    /// for, that contends in this access category.
+    Own(VifRole, WmmAccessCategory),
+}
+
+impl<const PEERS: usize> TxList<PEERS> {
+    /// The lists of `PEERS` peers: a TID's each, and one an interface and access category behind
+    /// them.
+    pub const COUNT: usize = QueueId::<PEERS>::COUNT + 2 * WmmAccessCategory::ALL.len();
+
+    /// The engine's own of the interface of `role`.
+    pub(crate) fn own(role: VifRole) -> impl Iterator<Item = Self> {
+        WmmAccessCategory::ALL
+            .into_iter()
+            .map(move |category| Self::Own(role, category))
     }
 }
 
-impl<const PEERS: usize, const QUEUES: usize> TxQueuePlace<QUEUES> for QueueId<PEERS> {
-    fn place(self) -> Index<QUEUES> {
+impl<const PEERS: usize> TxQueue for TxList<PEERS> {
+    fn category(self) -> WmmAccessCategory {
+        match self {
+            Self::Data(queue) => queue.tid.access_category(),
+            Self::Own(_, category) => category,
+        }
+    }
+}
+
+impl<const PEERS: usize, const LISTS: usize> TxQueuePlace<LISTS> for TxList<PEERS> {
+    fn place(self) -> Index<LISTS> {
         const {
-            if QUEUES != PEERS * TIDS {
-                panic!("a list a peer and TID");
+            if LISTS != Self::COUNT {
+                panic!("a list a peer and TID, and one an interface and category");
             }
         };
-        Index::residue(
-            usize::from(self.peer.to_u8())
+        let behind = QueueId::<PEERS>::COUNT;
+        Index::residue(match self {
+            Self::Data(queue) => usize::from(queue.peer.to_u8())
                 .wrapping_mul(TIDS)
-                .wrapping_add(self.tid_index().get()),
-        )
+                .wrapping_add(queue.tid_index().get()),
+            Self::Own(role, category) => {
+                let interface = match role {
+                    VifRole::Station => 0,
+                    VifRole::AccessPoint => WmmAccessCategory::ALL.len(),
+                };
+                let category = category.select(const { &[0, 1, 2, 3] });
+                behind.wrapping_add(interface).wrapping_add(*category)
+            }
+        })
     }
 }
 

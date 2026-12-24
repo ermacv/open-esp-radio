@@ -711,6 +711,12 @@ impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES, MODEL_TX_BUFFERS> for TxMod
     fn single(&self) -> Self::Single {
         single(&self.port)
     }
+    fn asking(&self) -> Self::Single {
+        TxStage {
+            response: TxResponse::BlockAck,
+            ..single(&self.port)
+        }
+    }
     fn unsolicited(&self) -> Self::Single {
         TxStage {
             response: TxResponse::None,

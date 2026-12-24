@@ -22,7 +22,7 @@
 //! ([`RxBlockAckStorage::receive`]).
 //!
 //! A reply has a place for each peer and TID, so none is queued and none is
-//! refused for want of room ([`RxBlockAckStorage::next_reply`]).
+//! refused for want of room ([`RxBlockAckStorage::replies`]).
 
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_values_bounded::{Index, Length};
@@ -383,6 +383,9 @@ pub enum RxBlockAckReply {
 }
 
 impl RxBlockAckReply {
+    /// The octets of the longest: a response's.
+    pub const LONGEST: usize = ADDBA_ACTION_BODY_LEN;
+
     /// The body to send.
     pub const fn body(&self) -> &[u8] {
         match self {
@@ -582,7 +585,7 @@ impl<
 
     /// Take one Block Ack Action of a receive agreement, `from` its peer:
     /// the agreement it adds or ends is written through `port` at once. The
-    /// answer says whether a reply is owed ([`Self::next_reply`]): a request
+    /// answer says whether a reply is owed ([`Self::replies`]): a request
     /// is always answered.
     #[inline(never)]
     pub fn offer(
@@ -781,11 +784,14 @@ impl<
         lane.tid.select_mut(lane.peer.slot(&mut self.replies))
     }
 
-    /// The next reply `peer` is owed, and of which lane, until
+    /// The replies `peer` is owed, by their TIDs, each with its lane, until
     /// [`Self::sent`] retires it.
-    pub fn next_reply(&self, peer: Index<PEERS>) -> Option<(RxLane<PEERS>, RxBlockAckReply)> {
+    pub fn replies(
+        &self,
+        peer: Index<PEERS>,
+    ) -> impl Iterator<Item = (RxLane<PEERS>, RxBlockAckReply)> {
         let replies = peer.entry(&self.replies);
-        (0..=u8::MAX).map_while(Tid::new).find_map(|tid| {
+        (0..=u8::MAX).map_while(Tid::new).filter_map(move |tid| {
             let lane = RxLane { peer, tid };
             let response = |response: AddbaResponse| RxBlockAckReply::Response(response.encode());
             let reply = match tid.select(replies) {
@@ -810,16 +816,25 @@ impl<
         *self.reply(lane) = Owed::Nothing;
     }
 
+    /// The DELBA that was owed to `lane` never went: it is owed again, unless the peer asked anew
+    /// meanwhile.
+    pub fn unsent_delba(&mut self, lane: RxLane<PEERS>) {
+        let owed = *self.reply(lane);
+        if owed == Owed::Nothing && self.bank(lane).is_none() {
+            *self.reply(lane) = Owed::Delba;
+        }
+    }
+
     /// Expire inactive agreements, each ended through `port` with a DELBA,
-    /// and reorder gaps. `owed` is told each peer a DELBA is owed to.
+    /// and reorder gaps. Whether a peer is owed one.
     #[inline(never)]
     pub fn tick(
         &mut self,
         port: &mut impl LinkCommands<'id, Caps = T::Caps>,
         now: Instant,
-        mut owed: impl FnMut(Index<PEERS>),
         events: &mut impl EventSink<RxBlockAckEvent<PEERS>>,
-    ) {
+    ) -> RxReplyOwed {
+        let mut owed = RxReplyOwed::Nothing;
         for index in 0..BANKS {
             let Some(active) = self.banks.get_mut(index).and_then(active_mut) else {
                 continue;
@@ -840,8 +855,9 @@ impl<
                 }
             };
             self.stop(index, reason, port, events);
-            owed(lane.peer);
+            owed = RxReplyOwed::Owed;
         }
+        owed
     }
 
     /// Take a whole MPDU, which its caller checked and which came as

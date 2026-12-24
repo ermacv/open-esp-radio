@@ -2,11 +2,8 @@
 //! client's data both ways, is written in the client's own air, and leaves
 //! with the client's link.
 
-use super::receive::{
-    IPV4, addba, asks, ciphered, data, from_client, meta, owed, refusals_ap, tags, uplink, verified,
-};
+use super::receive::{IPV4, asks, ciphered, data, meta, refusals_ap, tags, uplink, verified};
 use super::*;
-use oer_protocols_ieee80211_wire::block_ack::frame::parse_block_ack_action;
 
 const UP0: WmmUserPriority = WmmUserPriority::UP0;
 const UP5: WmmUserPriority = WmmUserPriority::UP5;
@@ -31,6 +28,8 @@ macro_rules! key {
     };
 }
 
+pub(super) use {key, linked};
+
 /// A link of `client`, whose data and management are protected.
 fn protected_link(client: [u8; 6]) -> NewLink {
     let mut link = client_link(client);
@@ -44,7 +43,7 @@ fn protected_link(client: [u8; 6]) -> NewLink {
     link
 }
 
-fn key_for(client: [u8; 6], byte: u8) -> NewKey {
+pub(super) fn key_for(client: [u8; 6], byte: u8) -> NewKey {
     NewKey {
         peer: IndividualAddress::new(Eui48::new(client)).unwrap(),
         ..new_key(byte)
@@ -73,7 +72,7 @@ fn on_protected_clients(
 }
 
 /// The same with a key of each client installed.
-fn on_keyed_clients(
+pub(super) fn on_keyed_clients(
     act: impl for<'e, 'id> FnOnce(&'e mut ApEngine<'id, 2, 3, 8>, Around<'id, AccessPointModel<2>>),
 ) {
     on_protected_clients(|engine, mut around| {
@@ -324,19 +323,27 @@ fn a_clients_frame_to_somebody_else_is_not_the_access_points() {
 }
 
 /// A client that protects its management frames: an open Action changes no
-/// agreement and goes to the controller, which hands back what it verified.
+/// agreement and goes to the controller, and a protected one is answered under the client's own
+/// key.
 #[test]
-fn a_protecting_clients_action_is_the_controllers_to_verify() {
+fn a_protecting_clients_action_is_answered_when_it_was_verified() {
     on_keyed_clients(|engine, mut around| {
         around.port.land(&asks(CLIENT_A, 0), meta());
         let _ = engine.received(&mut around.turn());
-        assert!(owed(engine, 0).is_empty(), "nothing is answered");
+        assert!(
+            own_frames!(engine, around).is_empty(),
+            "nothing is answered"
+        );
         assert_eq!(around.told.frames.len(), 1, "the controller read it");
-        let request = from_client(CLIENT_A, addba(100));
-        let action = parse_block_ack_action(&request[24..]).unwrap();
-        let _ = linked!(engine, 1).verified_action(action, &mut around.turn());
-        assert!(owed(engine, 0).is_empty());
-        assert_eq!(owed(engine, 1).len(), 1, "the client's it was verified of");
+        around
+            .port
+            .land(&ciphered(&asks(CLIENT_B, 0), 1), verified());
+        let _ = engine.received(&mut around.turn());
+        let went = own_frames!(engine, around);
+        assert_eq!(named_own(&went), [(CLIENT_B, Own::Response(0))]);
+        assert_eq!(went[0][1], 0x40);
+        assert!(around.port.counts().sealed_well());
+        assert_eq!(around.told.frames.len(), 1);
     });
 }
 

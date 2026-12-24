@@ -15,10 +15,14 @@ fn losses(around: &Around<'_, StationModel>) -> usize {
     around.seen.0.iter().filter(|event| **event == LOST).count()
 }
 
-fn owed<'id>(engine: &mut StationEngine<'id, 8>) -> Option<u16> {
-    let mut owed = None;
-    linked(engine, |peer| owed = peer.bar_owed(UP0));
-    owed.map(SequenceNumber::get)
+/// The numbers of the BlockAckReqs that went.
+fn owed(around: &mut Around<'_, StationModel>) -> Vec<u16> {
+    let went = named_own(&take_own(around)).into_iter();
+    went.map(|(_, frame)| match frame {
+        Own::Request(0, start) => start,
+        other => panic!("{other:?}"),
+    })
+    .collect()
 }
 
 /// The renewed key's numbers go to the frames that are still there, without a gap,
@@ -29,14 +33,15 @@ fn a_renewal_writes_what_is_there_and_tells_what_is_not() {
         on_an_aggregate(|engine, mut around| {
             around.net.offer(6, UP0, DESTINATION);
             let _ = engine.offered(&mut around.turn());
-            around.port.stray(QueueId::of_tid(UP0), stray);
+            around.port.stray(QueueId::of_tid(UP0).list(), stray);
             renew(engine, &mut around);
             assert_eq!(losses(&around), 0, "the key waits for the air");
             ends(engine, &mut around, Air::Ack);
             assert_eq!(losses(&around), 1);
-            assert_eq!(last_sent(&around), [(head, 1, false, Some(goes))]);
             // The window waits for no number of a frame that is gone.
-            assert_eq!(owed(engine), Some(head));
+            assert_eq!(owed(&mut around), [head]);
+            ends(engine, &mut around, Air::Ack);
+            assert_eq!(last_sent(&around), [(head, 1, false, Some(goes))]);
         });
     }
 }
@@ -45,12 +50,12 @@ fn a_renewal_writes_what_is_there_and_tells_what_is_not() {
 #[test]
 fn a_renewal_that_finds_nothing_moves_the_window_to_the_next_number() {
     on_an_aggregate(|engine, mut around| {
-        around.port.stray(QueueId::of_tid(UP0), 4);
+        around.port.stray(QueueId::of_tid(UP0).list(), 4);
         renew(engine, &mut around);
         ends(engine, &mut around, Air::Ack);
         assert_eq!(losses(&around), 1);
+        assert_eq!(owed(&mut around), [5]);
         assert_eq!(around.port.published().len(), 1);
-        assert_eq!(owed(engine), Some(5));
     });
 }
 
@@ -59,19 +64,20 @@ fn a_renewal_that_finds_nothing_moves_the_window_to_the_next_number() {
 #[test]
 fn a_frame_that_would_be_kept_without_its_buffer_is_dropped() {
     on_an_aggregate(|engine, mut around| {
-        around.port.stray(QueueId::of_tid(UP0), 0);
+        around.port.stray(QueueId::of_tid(UP0).list(), 0);
         ends(engine, &mut around, Air::NoAck);
         assert_eq!(losses(&around), 1);
+        assert_eq!(owed(&mut around), [1], "it goes before the data");
+        ends(engine, &mut around, Air::Ack);
         let sent: Vec<_> = last_sent(&around).iter().map(|sent| sent.3).collect();
         assert_eq!(sent, [Some(2), Some(3), Some(4), Some(5)]);
-        assert_eq!(owed(engine), Some(1));
     });
     // One that was acknowledged was delivered, whatever became of its buffer.
     on_an_aggregate(|engine, mut around| {
-        around.port.stray(QueueId::of_tid(UP0), 0);
+        around.port.stray(QueueId::of_tid(UP0).list(), 0);
         ends(engine, &mut around, Air::Ack);
         assert_eq!(losses(&around), 0);
-        assert_eq!(owed(engine), None);
+        assert_eq!(owed(&mut around), []);
     });
 }
 
@@ -82,11 +88,12 @@ fn a_head_without_its_buffer_gives_its_turn_to_the_next() {
     on_an_aggregate(|engine, mut around| {
         around.net.offer(6, UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
-        around.port.stray(QueueId::of_tid(UP0), 4);
+        around.port.stray(QueueId::of_tid(UP0).list(), 4);
         ends(engine, &mut around, Air::Ack);
         assert_eq!(losses(&around), 1);
         assert_eq!(last_sent(&around), [(5, 6, false, Some(6))]);
-        assert_eq!(owed(engine), Some(5));
+        ends(engine, &mut around, Air::Ack);
+        assert_eq!(owed(&mut around), [5]);
     });
 }
 
@@ -98,7 +105,7 @@ fn a_frame_that_waits_for_a_buffer_draws_no_packet_number() {
         let held: Vec<_> = (0..MODEL_TX_BUFFERS)
             .map(|_| {
                 let queue = QueueId::of_tid(WmmUserPriority::UP1);
-                let lent = around.port.lend(queue, FrontLength::ZERO);
+                let lent = around.port.lend(queue.list(), FrontLength::ZERO);
                 lent.expect("a buffer is free")
             })
             .collect();

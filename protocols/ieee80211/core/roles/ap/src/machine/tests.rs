@@ -10,7 +10,6 @@ use oer_portable_crypto_contracts_engine::block::EngineStopped;
 use oer_portable_crypto_contracts_engine::random::RandomRefused;
 use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_portable_time_values::Duration;
-use oer_protocols_ieee80211_core_security_cipher::ccmp_mpdu::CcmpAssociation;
 use oer_protocols_ieee80211_core_security_rsn::{
     OwnedEapolFrame, Pmk, Ptk, PtkContext,
     frames::{OwnedAssociationSecurityIes, OwnedRsnIe},
@@ -27,7 +26,7 @@ use oer_protocols_ieee80211_core_security_rsn::{
 use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId};
 use oer_protocols_ieee80211_wire::eapol::Nonce;
 use oer_protocols_ieee80211_wire::sae::SaeCommitValues;
-use oer_protocols_ieee80211_wire::security::{Spp, rsn::Akm};
+use oer_protocols_ieee80211_wire::security::rsn::Akm;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 
 use super::*;
@@ -407,7 +406,14 @@ impl<'p> Bench<'p> {
 
     /// Take an open `frame`: what the machine did.
     fn hear(&mut self, frame: &[u8]) -> String {
-        self.take(frame, Integrity::Unverified);
+        // The port gives no protected management frame that it did not verify.
+        let protected = frame[0] & 0x0c == 0 && frame[1] & 0x40 != 0;
+        let integrity = if protected {
+            Integrity::DecryptedAndVerified
+        } else {
+            Integrity::Unverified
+        };
+        self.take(frame, integrity);
         self.steps()
     }
 
@@ -666,22 +672,16 @@ impl Client {
     }
 
     /// A management frame of `subtype` under its pairwise key and the next
-    /// packet number.
+    /// packet number, as the port gives it: opened, its CCMP header before it.
     fn protected(&mut self, subtype: u8, body: &[u8]) -> Vec<u8> {
         self.packet += 1;
-        self.protected_at(self.packet, subtype, body)
-    }
-
-    fn protected_at(&mut self, packet: u64, subtype: u8, body: &[u8]) -> Vec<u8> {
-        let header = CcmpHeader::new(CcmpPacketNumber::new(packet).unwrap(), CcmpKeyId::PAIRWISE);
-        let mut inner = header.encode().to_vec();
+        let number = CcmpPacketNumber::new(self.packet).unwrap();
+        let mut inner = CcmpHeader::new(number, CcmpKeyId::PAIRWISE)
+            .encode()
+            .to_vec();
         inner.extend_from_slice(body);
-        inner.extend_from_slice(&[0; 8]);
         let mut frame = self.management(subtype, &inner);
         frame[1] |= 0x40;
-        CcmpAssociation::new(Spp::NotNegotiated)
-            .seal(&mut SoftwareAes128, &self.ptk().install_key(), &mut frame)
-            .unwrap();
         frame
     }
 

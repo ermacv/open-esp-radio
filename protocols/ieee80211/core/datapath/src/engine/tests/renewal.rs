@@ -227,13 +227,15 @@ fn a_frame_that_the_rewrite_did_not_reach_goes_under_no_key() {
         assert_eq!(new, around.port.pairwise_installed());
         assert!(mpdu_of(&around, 5).is_some(), "it waits, as it was laid");
         ends(engine, &mut around, Air::Ack);
-        assert_eq!(around.port.published().len(), 2, "nothing of it goes");
+        assert_eq!(around.port.published().len(), 3, "nothing of it goes");
         assert!(mpdu_of(&around, 5).is_none());
         assert_eq!(lost(&around), 1);
         assert!(around.port.counts().sealed_well());
-        linked(&mut *engine, |peer| {
-            assert_eq!(peer.bar_owed(UP0).map(SequenceNumber::get), Some(5));
-        });
+        assert_eq!(
+            named_own(&take_own(&mut around)),
+            [(ACCESS_POINT_ADDRESS, Own::Request(0, 5))]
+        );
+        ends(engine, &mut around, Air::Ack);
         // The next MSDU goes on under the new key.
         around.net.offer(6, UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
@@ -278,7 +280,7 @@ fn the_rest_of_an_aggregate_goes_under_the_new_key_with_its_old_sequence_numbers
                 .any(|event| matches!(event, Event::Lost(_))),
             "nothing is lost"
         );
-        linked(&mut *engine, |peer| assert_eq!(peer.bar_owed(UP0), None));
+        assert!(take_own(&mut around).is_empty());
         // The next MSDU goes on from both counters.
         ends(engine, &mut around, Air::Ack);
         around.net.offer(6, UP0, DESTINATION);
@@ -323,9 +325,10 @@ fn an_access_points_delba_in_the_midst_of_a_renewal_ends_its_agreement() {
                 ],
             );
             assert_eq!(tags(&around), [1, 3, 5]);
-            linked(&mut *engine, |peer| {
-                assert!(peer.rx_reply().is_none(), "a DELBA is not answered");
-            });
+            assert!(
+                own_frames!(engine, around).is_empty(),
+                "a DELBA is not answered"
+            );
         });
     }
 }
@@ -363,7 +366,6 @@ fn a_transmit_agreement_ended_in_the_midst_of_a_renewal_leaves_its_rest_to_singl
 #[test]
 fn a_removal_without_a_next_key_ends_the_agreements() {
     on_an_aggregate(|engine, mut around| {
-        around.told.replies.clear();
         agreed(&mut *engine, &mut around, 100);
         hears(engine, &mut around, &[ciphered(&qos_data(101, 1), 200)]);
         let _ = remove_key(&mut *engine, &mut around);
@@ -378,6 +380,7 @@ fn a_removal_without_a_next_key_ends_the_agreements() {
             .iter()
             .filter(|event| **event == Event::Lost(DataLoss::LeftBehind));
         assert_eq!(lost.count(), 3);
+        assert_eq!(take_own(&mut around).len(), 1);
         assert_eq!(around.port.published().len(), 1);
     });
 }

@@ -96,14 +96,7 @@ pub(crate) fn eapol<'f>(
     crypto: RxEvidence<RxCryptoStatus>,
     protection: LinkProtection,
 ) -> Result<impl Iterator<Item = Result<Eapol<'f>, RxDropReason>> + 'f, RxDropReason> {
-    let integrity = match crypto {
-        RxEvidence::HardwareObserved(RxCryptoStatus::DecryptedAndIntegrityVerified)
-        | RxEvidence::ProtocolValidated(RxCryptoStatus::DecryptedAndIntegrityVerified) => {
-            Integrity::DecryptedAndVerified
-        }
-        _ => Integrity::Unverified,
-    };
-    let admitted = AdmittedData::admit(header, own, bssid, integrity)?;
+    let admitted = AdmittedData::admit(header, own, bssid, Integrity::of(crypto))?;
     let protected = admitted.protected();
     let open_to_anybody = protection == LinkProtection::Ccmp && !protected;
     Ok(admitted.msdus()?.map(move |parts| {

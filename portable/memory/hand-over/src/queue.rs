@@ -268,14 +268,16 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
         // - A permit: `vacant_slot`'s Acquire load of the consumer's cursor
         //   saw the cell's prior read complete, and the producer stays
         //   borrowed by the permit until this write.
-        // - A circulation's ticket (`circulation.rs`): the queue's brand is
-        //   one grant's, unique to this queue, and the grant's split minted
-        //   `DEPTH` tickets, each a value's in the queue or outside it. The
-        //   sender holds one, so among the `DEPTH` cells written before this
-        //   one some ticket went twice, and its second send came after its
-        //   receive, which came after the receive of the cell written
-        //   `DEPTH` sends ago, this one: that read happened before this
-        //   write. The sender's end is the producer's sole one.
+        // - A circulation's ticket (`circulation.rs`): its brand is one
+        //   grant's, unique to the circulation, and the grant's split minted
+        //   `DEPTH` tickets. A ticket has one holder, so it is a value's in
+        //   this queue, one of its two, or outside it. The sender holds one, so
+        //   among the `DEPTH` cells written before this one some ticket went
+        //   twice, and its second send came after its receive from this queue,
+        //   which came after the receive of the cell written `DEPTH` sends
+        //   ago, this one: that read happened before this write. What carried
+        //   the ticket from the receive to this sender, the other queue, orders
+        //   the two. The sender's end is the producer's sole one.
         // - An exchange's turn (`exchange.rs`): its place has one cell, and the
         //   end that writes it exists only once the value before was received:
         //   the asking end comes back with the answer to its last question,
@@ -410,7 +412,7 @@ mod circulation;
 
 pub use circulation::{
     Circulating, Circulation, CirculationRaise, CirculationReceive, CirculationSend,
-    CirculationTake, Ends, Grant, Ticket, Tickets, Whole, generation,
+    CirculationTake, Ends, Grant, Ticket, Whole, generation,
 };
 
 #[cfg(test)]

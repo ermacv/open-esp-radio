@@ -82,6 +82,8 @@ its own: every instant and every arena is its caller's. It holds today:
   (`Sends`, below);
 - `queues`: for whom the network has something to send (a bit a peer and a user
   priority), and whose turn it is by the air each took (`TxQueues`, below). It holds no work;
+- `own`: what the engine writes itself, an interface's replies and BlockAckReqs (**What the engine
+  writes itself**, below): their writing, their publication and their end;
 - `events`: what the plane reports (`DataEvent`: a lost MSDU or MPDU with
   its reason, `DataLost`, and how an aggregate settled, `AggregateSettled`)
   to the `&mut impl EventSink<DataEvent>` its caller lends `completed`,
@@ -166,6 +168,11 @@ this order, and each refusal has its count (`RxRefusal`):
 | the reorder, when an agreement orders the frame | `Reorder` | the agreement |
 | as it leaves the reorder: the packet number taken, the Sequence Control kept for the filter | `Replayed` | the key's installation; the link |
 
+A protected management frame to us alone passes the first check and one counter of its own, of
+all that the peer sends (IEEE Std 802.11-2024, 12.5.2.4.4), which is taken as the frame is read: the
+controller gets it opened behind its CCMP header, once, and reads the port's evidence of it. One
+to a group is protected by its MIC element, and its controller checks it.
+
 A frame's Sequence Number is not authenticated, so the look before the
 reorder keeps a recorded frame from moving an agreement's window. An
 unprotected EAPOL frame of a protected link can be anybody's: it goes from
@@ -238,7 +245,7 @@ met at a publication, a settlement or a renewal it is told as lost
 - a data frame or a PS-Poll of an address that has no link.
 
 When a client was last heard is asked, not told (`LinkedPeer::last_heard`), and the answer has
-two instants: of any of these frames, and of a data frame that the client's key verified and
+two instants: of any of these frames, and of a frame that the client's key verified and
 whose packet number was new; before the first, of the link's making. But for the second none of
 this is authenticated:
 CCMP does not cover the Power Management bit, and a Null and a PS-Poll are not
@@ -422,14 +429,11 @@ declined, and its peer sends without aggregation. Each agreement is granted
 the whole window: the units all of them retain, of both interfaces, are one pool, the
 port's staging places with what is lent and what waits.
 
-An open ADDBA Request or originator's DELBA of a linked peer is the
-agreements', read in the round, on a link that does not protect its
-management frames. On one that does (`PeerLink::management`, which the
-station's handover says) every Action goes to the controller, which verifies
-it and hands it back (`LinkedPeer::verified_action`): an open one there
-proves nothing, and a protected one is not parsed, since its body begins with
-its CCMP header. It is so for a client as
-for an access point. An
+An ADDBA Request and an originator's DELBA of a linked peer are the
+agreements', read in the round: a protected one that the port verified, and an open one on a link
+that does not protect its management frames. On one that does (`PeerLink::management`, which the
+controller's handover says) an open Action proves nothing: it goes to the controller, which
+changes no agreement for it. It is so for a client as for an access point. An
 ADDBA Response and a recipient's DELBA are of a transmit agreement and are
 the controller's on every link.
 
@@ -438,9 +442,8 @@ once (the data goes on); a request under another dialog ends the old
 agreement and adds the new one in one step, with no DELBA. **Every request is
 answered**: a reply has a place for each peer and TID, where an ADDBA Response
 or a DELBA lies until it is sent, and a newer request of the TID is answered
-in place of what was owed before. The controller is told of each as it comes
-to be owed (`Told::reply_owed`, with the peer), sends what that linked
-peer's `rx_reply` holds and says `sent`.
+in place of what was owed before. The section that owes one answers `Rest::Round`, and the
+engine writes it in that round.
 
 A data unit under an agreement goes through the reorder, which retains it
 behind a hole. A BlockAckReq of the peer moves the window; the gap's timer
@@ -462,8 +465,9 @@ the radio's stop.
 An interface's data transmission over the port's transmit book
 (`TxPort`, bound as `EngineTx`: the port's capabilities and its book of
 `FRAMES` buffers of `BYTES` octets, a list for each queue of the engine (a
-peer and a TID, `QueueId`), the engine's `Frame` record beside each frame,
-which names neither: its list does). The plane holds no frame
+peer and a TID, `QueueId`) and one an interface and access category for what the engine writes
+itself (`TxList`), the engine's `Frame` record beside each frame,
+which names no queue: its list does). The plane holds no frame
 and no book of frames: the port carries each record and gives it back
 where it asks of it, at a publication, a settlement and a withdrawal.
 The plane keeps two things apart:
@@ -621,14 +625,29 @@ reached a receiver: a member that leaves the aggregates starts its single
 plan at the first stage. A kept frame
 is marked Retry once a transmission of it reached the air; a CTS timeout
 before its MPDU leaves it as it was. A drop under an agreement moves its
-window and owes a BlockAckReq. The debt lies in the window (`TxWindow`,
-owed or settled), marked by the one function that moves a window past a
+window and owes a BlockAckReq. The debt lies in the window (`TxWindow`), marked by the one
+function that moves a window past a
 dropped frame, which a settlement, a withdrawal at publication and a key
-change (`DataPlane::rehead`) call; the controller asks it (`LinkedPeer::bar_owed`) and says it
-went (`LinkedPeer::bar_sent`). The
+change (`DataPlane::rehead`) call; the engine writes it. The
 end's `RateLesson` teaches the rate selection, a single MPDU's response
 through the caller's ACK evidence, and `Ended::cost` is what the attempt
 cost.
+**What the engine writes itself** (`own`) is owed by a state of its own, a reply by the receive
+agreements and a BlockAckReq by the plane's window, and no controller hears of it. An interface
+writes one frame at a time, its peers in turn, in a buffer lent for no queue
+(`TxPort::lend_block`): the network's loans always leave one (`OWN_BLOCKS`). It goes before the data
+of its access category: a management frame's is voice, a BlockAckReq's its TID's (10.2.3.2). Its
+rate is the policy's for `PpduKind::Own`, and it teaches none and is charged to no account.
+
+| | ADDBA Response | DELBA | BlockAckReq |
+|---|---|---|---|
+| is written | at once, also to a client that sleeps: who asks listens | when the client listens | when the link's data goes |
+| on a link that protects management frames | under the pairwise key, with a packet number of its data's; it waits for the key | the same | open |
+| nobody answers it, its plan spent | is over: who asked asks again | is over | is owed again once the recipient answers any frame |
+| it never went: its lifetime, or its key's end | is over | is owed again | is owed again |
+| the key is replaced as it waits | takes the new key's next number | the same | |
+| the link ends as it waits | is withdrawn | the same | the same |
+
 **A frame waits behind its own peer's of its own TID alone.** So:
 
 - the frames of a link that is held, or of a client that sleeps, stay in their lists, and

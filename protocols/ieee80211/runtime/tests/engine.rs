@@ -32,7 +32,7 @@ use oer_protocols_ieee80211_core_datapath::numbers::TxNumbers;
 use oer_protocols_ieee80211_core_datapath::plane::{
     AggregateRates, BssData, PeerLink, PpduPlan, RateLesson,
 };
-use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
+use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_installation::{
     End, Ended, Input, Live, Network, Order, Permit, Request, Tell, Waited,
@@ -54,7 +54,7 @@ use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 
-type Port<'id> = ModelPort<'id, StationModel, MODEL_PLACES, Frame, QueueId<1>>;
+type Port<'id> = ModelPort<'id, StationModel, MODEL_PLACES, Frame, TxList<1>>;
 const WINDOW: usize = MODEL_PLACES - 1;
 const MSDU: usize = MODEL_TX_BYTES - DataHeaderTemplate::MAX_PREFIX_LEN;
 type StationEngine<'id> = EngineOfStation<
@@ -236,7 +236,6 @@ impl<'id> Told<'id> for Controller {
         self.gates += 1;
     }
     fn key_ended<const PEERS: usize>(&mut self, _peer: Peer<PEERS>, _end: KeyWritten) {}
-    fn reply_owed<const PEERS: usize>(&mut self, _peer: Peer<PEERS>) {}
     fn group_heard<const PEERS: usize>(
         &mut self,
         _peer: Peer<PEERS>,

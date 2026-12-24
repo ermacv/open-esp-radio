@@ -311,14 +311,17 @@ impl<const BANKS: usize, const FRAMES: usize, const WINDOW: usize> Bench<BANKS, 
 
     /// The peers a tick at this instant says are owed a DELBA.
     fn tick(&mut self) -> Vec<u8> {
-        let mut told = Vec::new();
-        self.store.tick(
-            &mut self.port,
-            now(self.at),
-            |peer| told.push(peer.to_u8()),
-            &mut self.events,
-        );
-        told
+        let owed = self
+            .store
+            .tick(&mut self.port, now(self.at), &mut self.events);
+        let delba = |of: &u8| {
+            let mut replies = self.store.replies(peer(*of));
+            replies.any(|(_, reply)| matches!(reply, RxBlockAckReply::Delba(_)))
+        };
+        match owed {
+            RxReplyOwed::Owed => (0..3).filter(delba).collect(),
+            RxReplyOwed::Nothing => Vec::new(),
+        }
     }
 
     fn end(&mut self, of: u8) {
@@ -328,7 +331,10 @@ impl<const BANKS: usize, const FRAMES: usize, const WINDOW: usize> Bench<BANKS, 
     /// What `of` is owed, by TID, each taken as sent.
     fn replies(&mut self, of: u8) -> Vec<(u8, Said)> {
         let mut said = Vec::new();
-        while let Some((lane, reply)) = self.store.next_reply(peer(of)) {
+        while let Some((lane, reply)) = {
+            let mut replies = self.store.replies(peer(of));
+            replies.next()
+        } {
             assert_eq!(lane.peer, peer(of));
             let what = match parse_block_ack_action(reply.body()).unwrap() {
                 BlockAckAction::AddbaResponse {

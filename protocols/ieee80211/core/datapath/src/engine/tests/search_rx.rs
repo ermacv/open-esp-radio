@@ -290,12 +290,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         if agreement.agreed() {
             around.port.land(&receive::addba(0), receive::meta());
             let _ = engine.received(&mut around.turn());
-            let _ = engine.round(&mut around.turn());
-            linked(&mut *engine, |peer| {
-                if let Some(reply) = peer.rx_reply() {
-                    reply.sent();
-                }
-            });
+            drop(own_frames!(engine, around));
         }
         Self {
             engine,

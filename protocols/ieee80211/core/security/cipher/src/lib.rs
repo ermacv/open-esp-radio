@@ -12,4 +12,3 @@ pub mod bip;
 mod ccm;
 pub mod ccmp_mpdu;
 pub mod key_data;
-pub mod management_ccmp;

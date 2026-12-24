@@ -4,6 +4,7 @@ use super::*;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use static_assertions::assert_not_impl_any;
+use std::vec;
 use std::vec::Vec;
 
 /// Run a scope's body, which awaits nothing but its own work, to its end.
@@ -26,7 +27,7 @@ fn indices<const DEPTH: usize>(tickets: &[Ticket<'_, DEPTH>]) -> Vec<usize> {
 /// value, then the receiver takes them all back, in order.
 #[test]
 fn the_queue_fills_to_its_depth_by_the_tickets_and_gives_them_back_in_order() {
-    let mut place = Circulation::<u16, 4>::new();
+    let mut place = Circulation::<u16, (), 4>::new();
     run(generation(async |grant| {
         let Circulating {
             mut send,
@@ -62,7 +63,7 @@ fn the_queue_fills_to_its_depth_by_the_tickets_and_gives_them_back_in_order() {
 /// written only after its read.
 #[test]
 fn the_receiver_waits_first_and_the_cells_are_reused_round_after_round() {
-    let mut place = Circulation::<u32, 3>::new();
+    let mut place = Circulation::<u32, (), 3>::new();
     run(generation(async |grant| {
         let Circulating {
             mut send,
@@ -96,29 +97,31 @@ fn the_receiver_waits_first_and_the_cells_are_reused_round_after_round() {
     }));
 }
 
-/// A raise and a take give back the same tickets: those raised, by their
-/// index, and nothing else; a take after a take holds nothing.
+/// A raise and a take give back the same tickets, each with its end and in the
+/// order they were raised, and nothing else.
 #[test]
-fn a_raise_and_a_take_give_back_the_tickets_raised() {
-    let mut place = Circulation::<(), 5>::new();
+fn each_ticket_comes_up_with_its_end_in_the_order_they_were_raised() {
+    let mut place = Circulation::<(), char, 5>::new();
     run(generation(async |grant| {
         let Circulating {
             send,
             receive,
-            raise,
+            mut raise,
             mut take,
             tickets,
         } = place.split(grant);
         let [zero, one, two, three, four] = tickets;
-        raise.raise(three);
-        raise.raise(one);
-        let first: Vec<_> = take.take().collect();
-        assert_eq!(indices(&first), [1, 3]);
-        assert_eq!(take.take().count(), 0);
-        raise.raise(four);
-        raise.raise(zero);
-        let second: Vec<_> = take.take().collect();
-        assert_eq!(indices(&second), [0, 4]);
+        raise.raise(three, 'c');
+        raise.raise(one, 'a');
+        let first: Vec<_> = core::iter::from_fn(|| take.take()).collect();
+        assert!(take.take().is_none());
+        raise.raise(four, 'd');
+        raise.raise(zero, 'z');
+        let second: Vec<_> = core::iter::from_fn(|| take.take()).collect();
+        let (first, ends): (Vec<_>, Vec<_>) = first.into_iter().unzip();
+        assert_eq!((indices(&first), ends), (vec![3, 1], vec!['c', 'a']));
+        let (second, ends): (Vec<_>, Vec<_>) = second.into_iter().unzip();
+        assert_eq!((indices(&second), ends), (vec![4, 0], vec!['d', 'z']));
         let mut all: Vec<_> = first.into_iter().chain(second).collect();
         all.push(two);
         all.sort_by_key(|ticket| ticket.index().get());
@@ -134,21 +137,21 @@ fn a_raise_and_a_take_give_back_the_tickets_raised() {
 }
 
 /// A circulation whose ends were dropped with values in the queue and bits
-/// in the latch: the next split drops them, and its tickets count from
+/// in the queue up: the next split drops them, and its tickets count from
 /// empty.
 #[test]
 fn a_split_after_a_circulation_without_its_reunion_starts_empty() {
-    let mut place = Circulation::<u8, 2>::new();
+    let mut place = Circulation::<u8, u8, 2>::new();
     run(generation(async |grant| {
         let Circulating {
             mut send,
-            raise,
+            mut raise,
             tickets,
             ..
         } = place.split(grant);
         let [first, second] = tickets;
         send.send(first, 7);
-        raise.raise(second);
+        raise.raise(second, 9);
     }));
     run(generation(async |grant| {
         let Circulating {
@@ -159,7 +162,7 @@ fn a_split_after_a_circulation_without_its_reunion_starts_empty() {
             ..
         } = place.split(grant);
         assert!(receive.receive().is_none());
-        assert_eq!(take.take().count(), 0);
+        assert!(take.take().is_none());
         for ticket in tickets {
             send.send(ticket, 1);
         }
@@ -168,28 +171,33 @@ fn a_split_after_a_circulation_without_its_reunion_starts_empty() {
 }
 
 /// The two ends of the down queue on two threads: the tickets go round
-/// between them by the queue and the latch, and every value arrives once,
+/// between them by the two queues, and every value arrives once,
 /// in order.
 #[test]
 fn tickets_go_round_between_two_threads() {
     /// How many times a thread looks before the test fails.
     const LOOKS: usize = 10_000_000;
-    let mut place = Circulation::<u32, 4>::new();
+    let mut place = Circulation::<u32, u32, 4>::new();
     run(generation(async |grant| {
         let Circulating {
             mut send,
             mut receive,
-            raise,
+            mut raise,
             mut take,
             tickets,
         } = place.split(grant);
         std::thread::scope(|scope| {
             scope.spawn(move || {
                 let mut free: Vec<_> = tickets.into_iter().collect();
+                let mut ended = 0;
                 for value in 0..256_u32 {
                     let mut looks = 0;
                     while free.is_empty() {
-                        free.extend(take.take());
+                        while let Some((ticket, end)) = take.take() {
+                            assert_eq!(end, ended, "each end once, in order");
+                            ended += 1;
+                            free.push(ticket);
+                        }
                         looks += 1;
                         assert!(looks < LOOKS, "no ticket came up for {value}");
                         std::thread::yield_now();
@@ -209,7 +217,7 @@ fn tickets_go_round_between_two_threads() {
                         std::thread::yield_now();
                     };
                     assert_eq!(value, expected);
-                    raise.raise(ticket);
+                    raise.raise(ticket, value);
                 }
             });
         });

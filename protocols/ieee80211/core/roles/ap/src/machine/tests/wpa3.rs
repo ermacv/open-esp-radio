@@ -166,21 +166,12 @@ fn a_protected_end_is_taken_when_it_verifies_and_only_then() {
                 bench.hear(&frame)
             },
         );
-        for integrity in [Integrity::Unverified, Integrity::DecryptedAndVerified] {
-            check("a forged end", ["="; 8], |bench, client| {
-                known(client);
-                let mut frame = client.protected(subtype, &[3, 0]);
-                frame[33] ^= 1;
-                let received = bench.take(&frame, integrity);
-                assert_eq!(received, ApReceived::Dropped(ApDrop::Unverified));
-                bench.steps()
-            });
-        }
-        check("an end under another key", ["="; 8], |bench, client| {
+        check("an end that was not verified", ["="; 8], |bench, client| {
             known(client);
-            client.pmk = Pmk::from_bytes([1; 32]);
             let frame = client.protected(subtype, &[3, 0]);
-            bench.hear(&frame)
+            let received = bench.take(&frame, Integrity::Unverified);
+            assert_eq!(received, ApReceived::Dropped(ApDrop::Unverified));
+            bench.steps()
         });
     }
 }
@@ -205,36 +196,6 @@ fn an_sa_query_request_is_answered_by_an_authorized_client_s_key_alone() {
         let frame = client.sa_query(1, 513);
         bench.hear(&frame)
     });
-}
-
-/// A replay of a verified frame, and a frame of a number behind it, are
-/// dropped, across the handshake's end too.
-#[test]
-fn a_replayed_frame_is_dropped() {
-    let mut slot = MaybeUninit::uninit();
-    let mut bench = serving(&mut slot);
-    let mut client = Client::wpa3(1);
-    super::table::bring(&mut bench, &mut client, "m3");
-    let unverified = ApReceived::Dropped(ApDrop::Unverified);
-    // It verifies and asks nothing that is served yet.
-    let early = client.sa_query(0, 1);
-    assert_eq!(
-        bench.take(&early, Integrity::Unverified),
-        ApReceived::Dropped(ApDrop::State)
-    );
-    bench.hear(&client.message4());
-    assert_eq!(bench.take(&early, Integrity::Unverified), unverified);
-    let frame = client.sa_query(0, 2);
-    assert_eq!(bench.hear(&frame), "0: protected answer 2");
-    bench.ended(Acknowledged);
-    for replay in [frame, client.protected_at(1, 12, &[3, 0])] {
-        assert_eq!(bench.take(&replay, Integrity::Unverified), unverified);
-    }
-    assert_eq!(bench.steps(), "");
-    // A longer one than is opened is dropped too.
-    let long = client.protected(12, &[3; 80]);
-    assert_eq!(bench.take(&long, Integrity::Unverified), unverified);
-    assert_eq!(bench.state(0), "authorized");
 }
 
 #[test]
@@ -442,7 +403,7 @@ fn a_forged_association_request_ends_with_the_client_s_answer() {
     // An answer to a Request of another procedure ends nothing.
     let other = client.sa_query(1, 9255);
     assert_eq!(
-        bench.take(&other, Integrity::Unverified),
+        bench.take(&other, Integrity::DecryptedAndVerified),
         ApReceived::Dropped(ApDrop::State)
     );
     let answer = client.sa_query(1, 9253);
@@ -581,7 +542,7 @@ fn an_unanswered_query_opens_nothing_for_long() {
         } else {
             // An answer that comes late.
             let late = client.sa_query(1, 1);
-            bench.take(&late, Integrity::Unverified);
+            bench.take(&late, Integrity::DecryptedAndVerified);
         }
         assert!(
             bench

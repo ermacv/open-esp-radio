@@ -12,8 +12,8 @@
 //!   one reader.
 //! - [`Question`]: one question and its answer of words; the permit to ask
 //!   comes back only with the answer.
-//! - [`Circulation`]: a memory's tickets, down by a queue with a value and
-//!   up by a latch; neither end refuses, by the brand of a [`Grant`].
+//! - [`Circulation`]: tickets, down by a queue with a value and up by another
+//!   with an end; neither end refuses, by the brand of a [`Grant`].
 //! - [`WakingSpscQueue`]: the queue whose ends wait, each told by a notify.
 //! - [`exchange`]: a question and its answer over two such places.
 
@@ -36,8 +36,7 @@ pub use question::{AnswerPermit, Answerer, Ask, Asked, Asker, Question};
 pub use queue::{
     AffineSpscQueue, AffineSpscReceiver, AffineSpscSendPermit, AffineSpscSender,
     AffineSpscTryReceiveError, AffineSpscTrySendError, Circulating, Circulation, CirculationRaise,
-    CirculationReceive, CirculationSend, CirculationTake, Ends, Grant, Ticket, Tickets, Whole,
-    generation,
+    CirculationReceive, CirculationSend, CirculationTake, Ends, Grant, Ticket, Whole, generation,
 };
 pub use waking::{
     NotifyCell, QueueNotify, WakingSpscQueue, WakingSpscReceiver, WakingSpscSendPermit,

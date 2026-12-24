@@ -13,7 +13,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Stopped,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
-use oer_protocols_ieee80211_core_upper_mac::ccmp::{CcmpPacketNumberStep, CcmpRxReplayState};
+use oer_protocols_ieee80211_core_upper_mac::ccmp::{
+    CcmpPacketNumberStep, CcmpReplayFrontier, CcmpRxReplayState,
+};
 use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 
 use crate::numbers::{KeyNumbers, KeySerial};
@@ -35,6 +37,9 @@ struct Live {
     /// The highest packet number taken as received, a lane a TID (IEEE Std
     /// 802.11-2020, 12.5.3.4.4).
     receive: CcmpRxReplayState,
+    /// The highest of the peer's individually addressed management frames, which are counted
+    /// apart from its data, all in one (IEEE Std 802.11-2024, 12.5.2.4.4).
+    management: CcmpReplayFrontier,
     stay: Stay,
 }
 
@@ -153,6 +158,22 @@ impl<'id, I: InterfaceRole> PeerKey<'id, I> {
         }
     }
 
+    /// The same of the peer's protected management frames.
+    pub(super) const fn management(&mut self) -> Option<&mut CcmpReplayFrontier> {
+        match self.place.now() {
+            KeyNow::Installed(Live {
+                management,
+                stay: Stay::Stays,
+                ..
+            }) => Some(management),
+            KeyNow::Empty(_)
+            | KeyNow::Installed(Live {
+                stay: Stay::Leaves(_),
+                ..
+            }) => None,
+        }
+    }
+
     /// The place holds `next` once the peer's air is quiet: a key that is
     /// installed leaves first, one that waited does not come. It replaces what
     /// was asked before.
@@ -193,6 +214,7 @@ impl<'id, I: InterfaceRole> PeerKey<'id, I> {
                         // A new key was used for nothing yet: every lane
                         // begins at zero, the number no frame carries.
                         receive: CcmpRxReplayState::new(CcmpPacketNumber::ZERO),
+                        management: CcmpReplayFrontier::new(CcmpPacketNumber::ZERO),
                         stay: Stay::Stays,
                     },
                 })
@@ -219,13 +241,14 @@ impl<'id, I: InterfaceRole> PeerKey<'id, I> {
         match self.place.seen() {
             KeyNow::Empty(waits) => std::format!("empty {}", waits.is_some()),
             KeyNow::Installed(live) => std::format!(
-                "installed {}{}",
+                "installed {}{} {:?}",
                 match &live.stay {
                     Stay::Stays => "stays",
                     Stay::Leaves(None) => "leaves",
                     Stay::Leaves(Some(_)) => "renewed",
                 },
-                super::taken_lanes(&live.receive)
+                super::taken_lanes(&live.receive),
+                live.management.highest()
             ),
         }
     }

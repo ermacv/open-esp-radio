@@ -171,6 +171,9 @@ impl<'a, 'm, 'id, M: MacPlacement> TxHarness<BYTES, FRAMES> for OverTheDevice<'a
     fn single(&self) -> Single<'id> {
         single(self.rates, RATE, TxResponse::Ack, 1)
     }
+    fn asking(&self) -> Single<'id> {
+        single(self.rates, RATE, TxResponse::BlockAck, 1)
+    }
     fn unsolicited(&self) -> Single<'id> {
         single(self.rates, RATE, TxResponse::None, 1)
     }

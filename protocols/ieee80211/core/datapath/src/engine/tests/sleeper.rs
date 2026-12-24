@@ -65,8 +65,8 @@ fn asleep<'id>(
 fn asleep_on_every_buffer<'id>(engine: &mut BothEngine<'id>, around: &mut Around<'id, Layout>) {
     linked!(engine, 0, |mut client| agrees!(client, 64, around));
     offer(engine, around, CLIENT_B, 90..91);
-    offer(engine, around, CLIENT_A, 100..99 + MODEL_TX_BUFFERS as u32);
-    assert_eq!(laid(around).len(), MODEL_TX_BUFFERS);
+    offer(engine, around, CLIENT_A, 100..99 + DATA_BUFFERS as u32);
+    assert_eq!(laid(around).len(), DATA_BUFFERS);
     let mut asleep = super::receive::uplink(0x1148, CLIENT_A);
     asleep[4..10].copy_from_slice(&OWN);
     around.port.land(&asleep, super::receive::meta());
@@ -88,17 +88,18 @@ fn a_window_goes_past_the_frames_given_up_for_their_buffers() {
         const WINDOW: u32 = 8;
         asleep(engine, &mut around, 8, 100..100 + WINDOW);
         linked!(engine, up, |mut peer| agrees!(peer, 64, around));
-        let buffers = MODEL_TX_BUFFERS as u32;
+        let buffers = DATA_BUFFERS as u32;
         offer(engine, &mut around, ACCESS_POINT_ADDRESS, 1..1 + buffers);
         assert_eq!(held_too_long(&around), WINDOW as usize);
         linked!(engine, 0, |mut client| {
             let _ = client.release(&mut around.turn());
-            assert_eq!(
-                client.bar_owed(UP0),
-                SequenceNumber::new(WINDOW as u16),
-                "the window's head is the next number"
-            );
         });
+        ends(engine, &mut around, Air::Ack);
+        assert_eq!(
+            named_own(&take_own(&mut around)),
+            [(CLIENT_A, Own::Request(0, WINDOW as u16))],
+            "the window's head is the next number"
+        );
         offer(engine, &mut around, CLIENT_A, 120..121);
         for _ in 0..4 {
             ends(engine, &mut around, Air::Ack);
@@ -114,7 +115,7 @@ fn a_window_goes_past_the_frames_given_up_for_their_buffers() {
 fn a_chain_on_the_air_keeps_the_frames_behind_it() {
     on_both(|engine, mut around| {
         linked!(engine, 0, |mut client| agrees!(client, 64, around));
-        let buffers = MODEL_TX_BUFFERS as u32;
+        let buffers = DATA_BUFFERS as u32;
         offer(engine, &mut around, CLIENT_A, 100..101);
         offer(engine, &mut around, CLIENT_A, 101..100 + buffers);
         assert_eq!(went(&around), [100]);
@@ -136,9 +137,9 @@ fn a_chain_on_the_air_keeps_the_frames_behind_it() {
 fn a_sleeping_client_loses_a_frame_an_msdu() {
     for (agrees, waiting) in [(false, 1), (true, 1), (true, 6)] {
         on_both(|engine, mut around| {
-            let buffers = MODEL_TX_BUFFERS as u32;
+            let buffers = DATA_BUFFERS as u32;
             asleep(engine, &mut around, 64, 100..100 + buffers);
-            assert_eq!(laid(&around).len(), MODEL_TX_BUFFERS);
+            assert_eq!(laid(&around).len(), DATA_BUFFERS);
             if agrees {
                 linked!(engine, up, |mut peer| agrees!(peer, 64, around));
             }

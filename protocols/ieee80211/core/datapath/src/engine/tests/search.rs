@@ -21,7 +21,9 @@
 //! payloads carry.
 
 use super::*;
+use crate::names::QueueOf;
 use oer_protocols_ieee80211_contracts_lower_mac::ChainLength;
+use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceSpace;
 use oer_protocols_ieee80211_testing_model::StationModel;
 use oer_protocols_ieee80211_testing_model::Went;
 use std::string::String;
@@ -86,6 +88,8 @@ enum Ask {
 enum Fact {
     /// An aggregate went under an agreement.
     AnAggregateWent,
+    /// A BlockAckReq moved the recipient's window.
+    AskedToMove,
     /// An agreement's window was full, and an MSDU waited for it at the network.
     TheWindowWasFull,
     /// Of an aggregate some frames were acknowledged, and one that was not stayed.
@@ -210,6 +214,10 @@ struct World<'w, 'id> {
     owed: Rest,
     stop: Stop,
     /// A close asked, no `gate_closed` yet.
+    /// A BlockAckReq went in this step.
+    asked_to_move: bool,
+    /// The chain on the air is a BlockAckReq.
+    asking: bool,
     closing: Awaited,
     /// The gate's closings told ended so far.
     gates_told: u32,
@@ -294,6 +302,8 @@ impl<'w, 'id> World<'w, 'id> {
             checked: 0,
             link_from: (0, 0),
             closing: Awaited::No,
+            asked_to_move: false,
+            asking: false,
             gates_told: 0,
             keying: Awaited::No,
             key: KeyTold::Empty,
@@ -396,12 +406,9 @@ impl<'w, 'id> World<'w, 'id> {
             moves.push(Move::Ended(Answer::Ack));
             if self.left.losses > 0 {
                 moves.push(Move::Ended(Answer::NoAck));
-                let aggregate = self
-                    .around
-                    .port
-                    .published()
-                    .last()
-                    .is_some_and(|went| went.single == Went::Aggregate);
+                let last = self.around.port.published().last();
+                let aggregate =
+                    !self.asking && last.is_some_and(|went| went.single == Went::Aggregate);
                 if aggregate {
                     moves.push(Move::Ended(Answer::First));
                     moves.push(Move::Ended(Answer::AllButFirst));
@@ -541,6 +548,7 @@ impl<'w, 'id> World<'w, 'id> {
                 *written = mpdu_of(&self.around, id);
             }
         }
+        self.check_own(&before);
         self.reach(&before, step);
         self.check_step(&before, step);
         self.check(rest);
@@ -554,6 +562,62 @@ impl<'w, 'id> World<'w, 'id> {
                 self.problems.push("a closing's end told but at its end");
             }
             self.closing = Awaited::No;
+        }
+    }
+
+    /// What the engine wrote itself in this step is taken out: a BlockAckReq of an agreement that
+    /// stands, to a number behind which no frame of the TID lies. And none is owed that a call is
+    /// still to be made for.
+    fn check_own(&mut self, before: &Before) {
+        let own = named_own(&take_own(&mut self.around));
+        if !own.is_empty() {
+            self.asking = true;
+        } else if !self.on_air() || self.around.port.published().len() != before.published {
+            self.asking = false;
+        } else {
+            // The chain on the air is the one that was.
+        }
+        for (_, frame) in own {
+            let Own::Request(tid, start) = frame else {
+                self.problems.push("a reply went to nobody's request");
+                continue;
+            };
+            let Some(tid) = TIDS.iter().position(|of| of.value() == tid) else {
+                self.problems
+                    .push("a BlockAckReq of a TID nobody offered went");
+                continue;
+            };
+            if !self.agreed[tid] {
+                self.problems
+                    .push("a BlockAckReq went without an agreement");
+            }
+            self.asked_to_move = true;
+            let start = SequenceNumber::new(start).unwrap();
+            let skips = laid(&self.around)
+                .into_iter()
+                .filter(|id| self.tids[*id as usize - 1] == tid)
+                .filter_map(|id| mpdu_of(&self.around, id))
+                .any(|mpdu| {
+                    let control =
+                        oer_protocols_ieee80211_wire::sequence::SequenceControl::from_bytes([
+                            mpdu[22], mpdu[23],
+                        ]);
+                    SequenceNumber::from_sequence_control(control).precedes(start)
+                });
+            if skips {
+                self.problems
+                    .push("a BlockAckReq passes a frame that is to go yet");
+            }
+        }
+        let part = &self.engine.parts.0;
+        let owed = TIDS
+            .iter()
+            .any(|tid| part.plane.bar_owed(QueueOf::of_tid(*tid)).is_some());
+        let lies =
+            TxList::own(VifRole::Station).any(|list| self.around.port.queue(list).laid.get() != 0);
+        if owed && !lies && self.engine.parts.goes(crate::engine::ACCESS_POINT) == Goes::All {
+            self.problems
+                .push("a BlockAckReq is owed, and nobody writes it");
         }
     }
 
@@ -583,6 +647,7 @@ impl<'w, 'id> World<'w, 'id> {
         let wrote = laid.iter().any(|id| before.offered.contains(id));
         let facts = [
             (Fact::AnAggregateWent, aggregate),
+            (Fact::AskedToMove, core::mem::take(&mut self.asked_to_move)),
             (Fact::TheWindowWasFull, full),
             (Fact::PartOfAnAggregateStayed, partly && stayed),
             (
@@ -654,7 +719,7 @@ impl<'w, 'id> World<'w, 'id> {
             .filter(|id| quiet && self.aired_of(*id) > 0)
             .collect();
         let single = match self.around.port.published().last() {
-            Some(went) if !quiet && went.single == Went::Single => {
+            Some(went) if !quiet && !self.asking && went.single == Went::Single => {
                 went.frames.first().and_then(|mpdu| named(mpdu))
             }
             _ => None,
@@ -989,7 +1054,7 @@ impl<'w, 'id> World<'w, 'id> {
         // The frames of the chain at the stop, on the air or ended and not settled.
         let chained = self.around.port.air(BEST_EFFORT) != HardwareIs::Free;
         let aired = match self.around.port.published().last() {
-            Some(went) if chained => went.frames.len(),
+            Some(went) if chained && !self.asking => went.frames.len(),
             _ => 0,
         };
         let DataPlace::Flowing(flowing) = self.engine.data() else {
@@ -1329,7 +1394,8 @@ const ORDINARY_CEILING: usize = 200_000;
 const NAMED_CEILING: usize = 3_000_000;
 
 /// What each search beside a network that answers at once must reach.
-const EVERY: [Fact; 11] = [
+const EVERY: [Fact; 12] = [
+    Fact::AskedToMove,
     Fact::AnAggregateWent,
     Fact::TheWindowWasFull,
     Fact::PartOfAnAggregateStayed,

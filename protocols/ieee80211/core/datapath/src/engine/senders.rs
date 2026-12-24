@@ -8,7 +8,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     GroupPlace, Ieee80211Capabilities, InterfaceRole, Received, RxHead, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::RxAgreements;
-use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayState;
+use oer_protocols_ieee80211_core_upper_mac::ccmp::{CcmpReplayFrontier, CcmpRxReplayState};
 use oer_protocols_ieee80211_core_upper_mac::duplicate::RxDuplicateFilter;
 use oer_protocols_ieee80211_wire::ap::PsPoll;
 use oer_protocols_ieee80211_wire::block_ack::frame::parse_compressed_block_ack_request;
@@ -91,6 +91,11 @@ impl<'id, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>
     /// How many group keys are installed.
     pub(super) fn group_keys(&self) -> usize {
         self.groups.iter().filter_map(GroupPlace::live).count()
+    }
+
+    /// The frontier of its protected management frames; none without a key.
+    pub(super) const fn management(&mut self) -> Option<&mut CcmpReplayFrontier> {
+        self.pairwise.management()
     }
 
     /// What is remembered, for a frame `under` a key.
@@ -275,11 +280,6 @@ where
             pairwise: peer.index().slot(self.keys),
             groups: self.groups,
         })
-    }
-
-    /// The linked `peer`, as a frame of it would say.
-    pub(super) fn peer(&self, peer: PeerOf<I, COUNT>) -> Option<RxPeer<I, COUNT>> {
-        rx_peer(peer, self.plane.linked(peer)?, self.at.own()?)
     }
 
     /// What a frame says of a client, beside its own way: a station has none.

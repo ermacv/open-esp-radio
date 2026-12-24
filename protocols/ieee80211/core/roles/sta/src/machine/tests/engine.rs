@@ -19,7 +19,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 use oer_protocols_ieee80211_core_datapath::events::DataEvent;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
 use oer_protocols_ieee80211_core_datapath::plane::{AggregateRates, BssData, PpduPlan, RateLesson};
-use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
+use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_testing_model::{
@@ -29,7 +29,7 @@ use oer_protocols_ieee80211_testing_model::{
 use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 use std::collections::VecDeque;
 
-type Port<'m> = ModelPort<'m, StationModel, MODEL_PLACES, Frame, QueueId<1>>;
+type Port<'m> = ModelPort<'m, StationModel, MODEL_PLACES, Frame, TxList<1>>;
 type StationEngine<'m> = EngineOfStation<
     'm,
     Port<'m>,
@@ -194,7 +194,6 @@ impl<'m> Told<'m> for Controller {
     fn key_ended<const PEERS: usize>(&mut self, _peer: At<PEERS>, end: KeyWritten) {
         self.0.push_back(EngineTold::KeyEnded(end));
     }
-    fn reply_owed<const PEERS: usize>(&mut self, _peer: At<PEERS>) {}
     fn group_heard<const PEERS: usize>(&mut self, _peer: At<PEERS>, key_id: GroupKeyId) {
         self.0.push_back(EngineTold::GroupHeard(key_id));
     }

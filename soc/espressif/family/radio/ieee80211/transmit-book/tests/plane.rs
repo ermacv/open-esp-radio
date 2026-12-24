@@ -17,9 +17,9 @@ use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, Air as AirOfEnd, AmpduRate, BackoffDraw, BackoffSource, BlockAckReport,
     ByCategory, ChainKey, Channel, ChannelWidth, Contention, EdcaParameterSet, FrameRoom,
-    FrontLength, GateNow, HardwareIs, Ieee80211Capabilities, InterfaceRole, Laying, NoBuffer,
-    NotLaid, OpenGate, PairwiseAt, PhyRate, PortBase, PortPools, PortRate, PortRates, Ppdu,
-    Protection, Publish, Published, QueueNow, RadioPort, RegulatedChannel, RemainingLifetime,
+    FrontLength, GateNow, HardwareIs, Ieee80211Capabilities, InterfaceRole, Laying, LayingBlock,
+    NoBuffer, NotLaid, OpenGate, PairwiseAt, PhyRate, PortBase, PortPools, PortRate, PortRates,
+    Ppdu, Protection, Publish, Published, QueueNow, RadioPort, RegulatedChannel, RemainingLifetime,
     RetryPlan, RetryStage, Seal, Sent, SentOf, Settlement, SingleEnd, SingleResponse, StartPoll,
     Station, SupportedChannel, SupportedEdca, TxOutcome, TxPort, TxTypes, Waiting,
 };
@@ -31,7 +31,7 @@ use oer_protocols_ieee80211_core_datapath::plane::{
     AggregateRates, BssData, DataPlane, Form, HtLimits, NewLink, Order, PeerLink, PlanRates,
     PpduPlan, Publishing, Starting, TxWindow,
 };
-use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
+use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::{AggregatePlan, Frame, SinglePlan};
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_testing_model::{MODEL_PLACES, ModelCaps, ModelPort, StationModel};
@@ -50,8 +50,8 @@ use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
-    AirIs, Book, Chain, Device, DeviceTypes, Ended as ChainEnded, Free, Linked, Port as BookPort,
-    Room, Settled as ChainSettled,
+    AirIs, Block, Book, Chain, Device, DeviceTypes, Ended as ChainEnded, Free, Linked,
+    Port as BookPort, Room, Settled as ChainSettled,
 };
 
 const STATION: Eui48 = Eui48::new([2, 0, 0, 0, 0, 1]);
@@ -61,7 +61,7 @@ const PAYLOAD: usize = 100;
 const BE: WmmUserPriority = WmmUserPriority::UP0;
 const BEST_EFFORT: WmmAccessCategory = WmmAccessCategory::BestEffort;
 /// The queue of every frame here.
-const QUEUE: QueueId<1> = QueueId::of_tid(BE);
+const QUEUE: TxList<1> = QueueId::of_tid(BE).list();
 /// The same, as the plane names it.
 const OF_PEER: QueueOf<Station, 1> = QueueOf::of_tid(BE);
 /// What goes of a peer whose link is open.
@@ -101,7 +101,7 @@ fn retried(frame: &[u8]) -> bool {
 const BUFFERS: usize = 8;
 const BYTES: usize = 256;
 /// The engine's queues: a TID each.
-const TIDS: usize = 8;
+const TIDS: usize = TxList::<1>::COUNT;
 /// A hardware queue an access category.
 const QUEUES: usize = 4;
 
@@ -333,12 +333,12 @@ type Plans<'id> = (SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>);
 /// The device's model carrying the book's value of a chain of the plane's
 /// plans.
 type Chips<'id> =
-    Model<Chain<QueueId<1>>, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>>;
+    Model<Chain<TxList<1>>, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>>;
 
 /// The plane's transmit side: the book and the device lent together, with
 /// the capabilities and the layout of the model's installation.
 struct Transmit<'a, 'id> {
-    book: BookPort<'a, QueueId<1>, Frame, Chips<'id>, BUFFERS, QUEUES, TIDS>,
+    book: BookPort<'a, TxList<1>, Frame, Chips<'id>, BUFFERS, QUEUES, TIDS>,
     brand: PhantomData<Plans<'id>>,
 }
 
@@ -349,6 +349,7 @@ impl<'id> PortBase<'id> for Transmit<'_, 'id> {
 
 impl TxTypes for Transmit<'_, '_> {
     type Room = Room<Vec<u8>, BUFFERS>;
+    type Block = Block<Vec<u8>, BUFFERS>;
     type Ack = ();
     type BlockAck = ();
     type Denial = ();
@@ -356,7 +357,7 @@ impl TxTypes for Transmit<'_, '_> {
 
 impl<'id>
     TxPort<
-        QueueId<1>,
+        TxList<1>,
         Frame,
         SinglePlan<'id, ModelCaps>,
         AggregatePlan<'id, ModelCaps>,
@@ -364,7 +365,7 @@ impl<'id>
         BUFFERS,
     > for Transmit<'_, 'id>
 {
-    fn lend(&mut self, queue: QueueId<1>, front: FrontLength) -> Result<Self::Room, NoBuffer> {
+    fn lend(&mut self, queue: TxList<1>, front: FrontLength) -> Result<Self::Room, NoBuffer> {
         TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::lend(
             &mut self.book,
             queue,
@@ -375,7 +376,7 @@ impl<'id>
     fn lay<I: InterfaceRole, T>(
         &mut self,
         room: Self::Room,
-        write: impl FnOnce(QueueId<1>, &mut [u8]) -> Result<Laying<Frame, BYTES>, T>,
+        write: impl FnOnce(TxList<1>, &mut [u8]) -> Result<Laying<Frame, BYTES>, T>,
     ) -> Result<(), NotLaid<T>> {
         TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::lay::<I, T>(
             &mut self.book,
@@ -391,9 +392,58 @@ impl<'id>
         );
     }
 
+    fn lend_block(&mut self) -> Result<Self::Block, NoBuffer> {
+        TxPort::<
+            TxList<1>,
+            Frame,
+            SinglePlan<'id, ModelCaps>,
+            AggregatePlan<'id, ModelCaps>,
+            BYTES,
+            BUFFERS,
+        >::lend_block(&mut self.book)
+    }
+
+    fn lay_block<I: InterfaceRole, T>(
+        &mut self,
+        queue: TxList<1>,
+        block: Self::Block,
+        length: Length<BYTES>,
+        write: impl FnOnce(&mut [u8]) -> Result<LayingBlock<Frame>, T>,
+    ) -> Result<(), T> {
+        TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::lay_block::<I, T>(
+            &mut self.book,
+            queue,
+            block,
+            length,
+            write,
+        )
+    }
+
+    fn block_unused(&mut self, block: Self::Block) {
+        TxPort::<
+            TxList<1>,
+            Frame,
+            SinglePlan<'id, ModelCaps>,
+            AggregatePlan<'id, ModelCaps>,
+            BYTES,
+            BUFFERS,
+        >::block_unused(&mut self.book, block);
+    }
+
+    fn buffers_free(&self) -> Length<BUFFERS> {
+        TxPort::<
+            TxList<1>,
+            Frame,
+            SinglePlan<'id, ModelCaps>,
+            AggregatePlan<'id, ModelCaps>,
+            BYTES,
+            BUFFERS,
+        >::buffers_free(&self.book)
+    }
+
     fn rooms_out(&self) -> Length<BUFFERS> {
         TxPort::<
-            QueueId<1>,
+            TxList<1>,
             Frame,
             SinglePlan<'id, ModelCaps>,
             AggregatePlan<'id, ModelCaps>,
@@ -402,7 +452,7 @@ impl<'id>
         >::rooms_out(&self.book)
     }
 
-    fn disown(&mut self, queue: QueueId<1>) {
+    fn disown(&mut self, queue: TxList<1>) {
         TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::disown(
             &mut self.book,
             queue,
@@ -411,7 +461,7 @@ impl<'id>
 
     fn publish<K: Ieee80211Capabilities>(
         &mut self,
-        queue: QueueId<1>,
+        queue: TxList<1>,
         publication: &mut impl Publish<
             Frame,
             SinglePlan<'id, ModelCaps>,
@@ -425,14 +475,14 @@ impl<'id>
     fn settle<T: Settlement<Frame>>(
         &mut self,
         ended: impl FnOnce(
-            QueueId<1>,
+            TxList<1>,
             SentOf<Self, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>>,
         ) -> T,
     ) -> Option<T> {
         self.book.settle(ended)
     }
 
-    fn queue(&self, queue: QueueId<1>) -> QueueNow<BUFFERS> {
+    fn queue(&self, queue: TxList<1>) -> QueueNow<BUFFERS> {
         TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::queue(
             &self.book,
             queue,
@@ -441,7 +491,7 @@ impl<'id>
 
     fn air(&self, category: WmmAccessCategory) -> HardwareIs {
         TxPort::<
-            QueueId<1>,
+            TxList<1>,
             _,
             SinglePlan<'id, ModelCaps>,
             AggregatePlan<'id, ModelCaps>,
@@ -450,14 +500,14 @@ impl<'id>
         >::air(&self.book, category)
     }
 
-    fn withdraw(&mut self, queue: QueueId<1>) -> Option<Frame> {
+    fn withdraw(&mut self, queue: TxList<1>) -> Option<Frame> {
         TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::withdraw(
             &mut self.book,
             queue,
         )
     }
 
-    fn rewrite(&mut self, queue: QueueId<1>, write: impl FnMut(&mut Frame, Waiting<'_>)) {
+    fn rewrite(&mut self, queue: TxList<1>, write: impl FnMut(&mut Frame, Waiting<'_>)) {
         TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::rewrite(
             &mut self.book,
             queue,
@@ -564,7 +614,7 @@ impl Bench<'_, '_, '_> {
         let ended = self
             .plane
             .completed(&mut self.tx, now, &mut self.rates, &mut told);
-        assert_eq!(ended.map(|ended| ended.queue), Some(QUEUE));
+        assert_eq!(ended.map(|ended| ended.queue), Some(QueueId::of_tid(BE)));
         assert_eq!(self.tx.air(BEST_EFFORT), HardwareIs::Free);
         told.0
     }
@@ -624,7 +674,7 @@ fn over_the_book(body: impl for<'b, 'g, 'id> FnOnce(Bench<'b, 'g, 'id>)) {
     let future = core::pin::pin!(branded(
         async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
             let install = mint.into_pools();
-            let mut port = ModelPort::<'_, StationModel, MODEL_PLACES, Frame, QueueId<1>>::new(
+            let mut port = ModelPort::<'_, StationModel, MODEL_PLACES, Frame, TxList<1>>::new(
                 install.key,
                 channel,
             );
@@ -655,7 +705,7 @@ fn over_the_book(body: impl for<'b, 'g, 'id> FnOnce(Bench<'b, 'g, 'id>)) {
             };
             let mut place = MaybeUninit::uninit();
             let hardware = ByCategory::from_fn(queue_of);
-            let book = Book::<QueueId<1>, Frame, Vec<u8>, (), BUFFERS, QUEUES, TIDS>::place(
+            let book = Book::<TxList<1>, Frame, Vec<u8>, (), BUFFERS, QUEUES, TIDS>::place(
                 &mut place, hardware,
             );
             for at in Index::<BUFFERS>::every() {

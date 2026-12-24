@@ -63,11 +63,6 @@ pub(crate) enum TxBlockAckOwed {
     Delba { tid: WmmUserPriority },
     /// An ADDBA Request negotiating `tid`, which the caller begins.
     Negotiate { tid: WmmUserPriority },
-    /// A BlockAckReq moving the recipient's window of `tid` to `start`.
-    Request {
-        tid: WmmUserPriority,
-        start: oer_protocols_ieee80211_wire::sequence::SequenceNumber,
-    },
 }
 
 /// The station's transmit Block Ack originator and its per-association state.
@@ -80,11 +75,6 @@ pub struct StaTxBlockAck {
     traffic: [Option<Instant>; TX_BLOCK_ACK_MAX_TIDS],
     /// TIDs whose ended agreement owes the access point a DELBA, one bit each.
     delba: u8,
-    /// Where each TID's owed BlockAckReq moves the recipient's window.
-    request:
-        [Option<oer_protocols_ieee80211_wire::sequence::SequenceNumber>; TX_BLOCK_ACK_MAX_TIDS],
-    /// The last head the data plane named for each TID's BlockAckReq.
-    heads: [Option<oer_protocols_ieee80211_wire::sequence::SequenceNumber>; TX_BLOCK_ACK_MAX_TIDS],
     /// The current association admits agreements: an HT access point of a QoS BSS.
     admitted: BlockAckAdmission,
     /// The earliest instant the agreements' timing (a response deadline, an
@@ -152,8 +142,6 @@ impl StaTxBlockAck {
             retry_members: policy.retry_members,
             traffic: [None; TX_BLOCK_ACK_MAX_TIDS],
             delba: 0,
-            request: [None; TX_BLOCK_ACK_MAX_TIDS],
-            heads: [None; TX_BLOCK_ACK_MAX_TIDS],
             admitted: BlockAckAdmission::Refused,
             timing: None,
             pending: None,
@@ -168,8 +156,6 @@ impl StaTxBlockAck {
         self.originator.stop_all();
         self.traffic = [None; TX_BLOCK_ACK_MAX_TIDS];
         self.delba = 0;
-        self.request = [None; TX_BLOCK_ACK_MAX_TIDS];
-        self.heads = [None; TX_BLOCK_ACK_MAX_TIDS];
         self.admitted = admitted;
         self.changed = true;
         self.retime();
@@ -203,41 +189,6 @@ impl StaTxBlockAck {
             .into_iter()
             .flatten()
             .min()
-    }
-
-    /// The data plane moved `tid`'s window to `head` past a frame it
-    /// dropped: the recipient owes a BlockAckReq to move its own there, and
-    /// one that goes unanswered is owed again at that head.
-    pub(crate) fn request(
-        &mut self,
-        tid: WmmUserPriority,
-        head: oer_protocols_ieee80211_wire::sequence::SequenceNumber,
-    ) {
-        if (self.admitted == BlockAckAdmission::Refused)
-            || self.originator.operational(tid).is_none()
-        {
-            return;
-        }
-        *tid.select_mut(&mut self.request) = Some(head);
-        *tid.select_mut(&mut self.heads) = Some(head);
-    }
-
-    /// The BlockAckReq of `tid` went to the port.
-    pub(crate) fn request_sent(&mut self, tid: WmmUserPriority) {
-        *tid.select_mut(&mut self.request) = None;
-    }
-
-    /// The BlockAckReq of `tid` went unanswered: it is owed again at the
-    /// last head the data plane named while the agreement lives.
-    pub(crate) fn request_unanswered(&mut self, tid: WmmUserPriority) {
-        let head = self
-            .originator
-            .operational(tid)
-            .and_then(|_| *tid.select(&self.heads));
-        let request = tid.select_mut(&mut self.request);
-        if request.is_none() {
-            *request = head;
-        }
     }
 
     /// Data of `tid` came at `now`: an idle TID negotiates, a live one stays
@@ -281,15 +232,12 @@ impl StaTxBlockAck {
     }
 
     /// Whether [`Self::poll`] at `now` may change the agreements or owe the
-    /// access point a frame: their timing is due, a BlockAckReq or a DELBA
+    /// access point a frame: their timing is due, a DELBA
     /// is owed, or a negotiation is due. `false` is the common turn's cheap
     /// answer: nothing to scan.
     pub(crate) fn may_owe(&self, now: Instant) -> bool {
         let due = |at: Option<Instant>| at.is_some_and(|at| now >= at);
-        due(self.timing)
-            || due(self.pending)
-            || self.delba != 0
-            || self.request.iter().any(Option::is_some)
+        due(self.timing) || due(self.pending) || self.delba != 0
     }
 
     /// The operational agreement of `tid`.
@@ -324,14 +272,6 @@ impl StaTxBlockAck {
         }
         if room == SendRoom::Blocked {
             return None;
-        }
-        for tid in ALL_TIDS {
-            if let Some(start) = *tid.select(&self.request) {
-                if self.originator.operational(tid).is_some() {
-                    return Some(TxBlockAckOwed::Request { tid, start });
-                }
-                self.request_sent(tid);
-            }
         }
         if let Some(tid) = ALL_TIDS.into_iter().find(|tid| self.delba & bit(*tid) != 0) {
             return Some(TxBlockAckOwed::Delba { tid });
@@ -424,7 +364,7 @@ impl StaTxBlockAck {
     pub(crate) fn deadline(&self, room: SendRoom) -> Option<Instant> {
         let due = if room == SendRoom::Blocked {
             None
-        } else if self.delba != 0 || self.request.iter().any(Option::is_some) {
+        } else if self.delba != 0 {
             Some(Instant::EPOCH)
         } else {
             self.pending

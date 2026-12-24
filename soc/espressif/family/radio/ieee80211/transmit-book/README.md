@@ -22,8 +22,10 @@ The book implements the engine's side of the port contract
   queue's tail, so a queue's order is that of its lays; what the device answers of the
   lay stays with the frame, which goes to the device with it at each link;
 - **unused** and **disown**: a buffer that comes back unused, or that was disowned
-  while it was out, is free; **rooms_out** counts those that are out, whoever they were
-  lent for;
+  while it was out, is free; **rooms_out** counts those that are out for a queue's frames, whoever
+  they were lent for;
+- **lend_block**, **lay_block** and **block_unused** do the same for a buffer that is lent for no
+  queue (`Block`): the lay names it;
 - **publish** asks the engine's publication of the head's record which
   PPDU it begins and, for an aggregate, of each next record whether it
   joins. A chain is of one seal: the book compares it, once for every device, and a frame of

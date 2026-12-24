@@ -43,8 +43,7 @@ place: the restarted station is idle, as the first run, and takes a Connect
 at once.
 
 The station keeps no diagnostic counters and holds no sink. The calls that
-can lose or drop something (`Station::input`, `receive`, `poll_action` and
-`try_block_ack_reply`) take the caller's `&mut impl EventSink<StaEvent>`.
+can lose or drop something (`Station::input`, `receive` and `poll_action`) take the caller's `&mut impl EventSink<StaEvent>`.
 They report an RSN
 input dropped without a returned error (`RsnInputDropped`: key data that did
 not unwrap, fit or install, or a refused unwrap result) and each beacon or
@@ -176,12 +175,11 @@ refusal, cannot end the retry or arm the retry's response timer. RX may still
 complete the current exchange before its frame's end arrives.
 
 Open links and pre-key authentication use MAC's disconnect parser. A PMF
-handshake retains a software management CCMP receiver when it installs its
-pairwise key. The IGTK becomes active at the group installation terminal;
-connected state owns both receivers and their independent PN/IPN frontiers.
-Only authenticated management from the selected BSSID can disconnect that
-link. Hardware integrity metadata alone grants no authority. A repeated M3
-retains the pairwise frontier, and reinstalling the same IGTK keeps its IPN.
+association takes a frame to the station alone by the port's evidence (`Integrity`): the MAC opened
+it under the pairwise key, and the data engine let its packet number through once. A frame to the
+group is verified here, by its MIC element: the IGTK becomes active at the group installation
+terminal, and its IPN frontier is the connected state's. Only authenticated management from the
+selected BSSID can disconnect that link. Reinstalling the same IGTK keeps its IPN.
 The owner and its software secrets end with the association.
 
 An unprotected class-2/3 disconnect to the station alone, and none to everybody (IEEE Std
@@ -201,10 +199,9 @@ Module map:
 
 - `machine`: the station, the types of its values (`StaTypes`) and its host slice tests
   beside the real arbiter;
-- `machine::block_ack`: the machine validates association addresses and PMF
-  before handing over Block Ack management (`PendingRxBlockAck`), and sends
-  replies as its connected station's frames (`RxBlockAckReply`); the recipient
-  agreements themselves are `oer-protocols-ieee80211-core-upper-mac`'s `block_ack::banks`;
+- `machine::block_ack`: which open Block Ack Action is the access point's to the station, and
+  whether the association admits agreements. Only those of a transmit agreement are the
+  station's: the data engine takes the others and answers them;
 - `machine::tx_block_ack`: the station's transmit agreements
   (`StaTxBlockAck`), one `TxBlockAckOriginator` of the eight TIDs that the
   composition builds from its `StaTxBlockAckPolicy` and hands over in
@@ -221,10 +218,7 @@ Module map:
   policy's inactivity ends with the station's DELBA (reason 39), and new
   data negotiates again. Each change of an operational agreement goes to
   the link's holder (`LinkAction::Agreement`), whose window the data plane
-  keeps from its starting sequence on; `Station::tx_block_ack_request` owes
-  the BlockAckReq the plane names
-  after a drop, owed again at that head when it goes unanswered. Other
-  Block Ack actions stay with the receive agreements;
+  keeps from its starting sequence on, with the BlockAckReqs that move it;
 - `receive`: what the station takes of the air: a management frame, and the
   EAPOL packets of a data frame of its access point. Any other data is the
   data engine's, and so are the checks of a frame's packet number and of a

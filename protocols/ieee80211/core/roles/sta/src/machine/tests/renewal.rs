@@ -2,7 +2,6 @@
 //! four-way handshake (IEEE Std 802.11-2020, 12.7.6).
 use super::repeated_message3::response_counters;
 use super::*;
-use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_security_rsn::{Ptk, PtkContext, frames::RsnTxFrame};
 use oer_protocols_ieee80211_wire::eapol::ReplayCounter;
 use oer_protocols_ieee80211_wire::security::rsn::Akm;
@@ -383,11 +382,11 @@ fn a_newer_renewal_replaces_one_whose_message_4_was_not_delivered() {
     });
 }
 
-/// The connected station takes a protected Deauthentication under the key in
-/// use alone: after a renewal one under the old key is nobody's.
+/// The connected station takes a protected Deauthentication that the port verified, before a renewal
+/// of the key and after it, and no other: one under the old key comes unverified.
 #[test]
-fn a_deauthentication_under_the_old_key_does_not_end_a_renewed_connection() {
-    for renews in [false, true] {
+fn a_deauthentication_ends_a_renewed_connection_only_when_it_was_verified() {
+    for (renews, verified) in [(false, false), (false, true), (true, false), (true, true)] {
         installed(|mint| {
             let (mut world, _, _) = super::management::connected(mint);
             if renews {
@@ -404,33 +403,13 @@ fn a_deauthentication_under_the_old_key_does_not_end_a_renewed_connection() {
                 );
             }
             assert!(world.station.is_connected());
-            world.receive(at(60), &super::management::protected_deauthentication());
-            assert_eq!(world.station.is_connected(), renews);
+            let frame = super::management::protected_deauthentication();
+            if verified {
+                world.receive_verified(at(60), &frame);
+            } else {
+                world.receive(at(60), &frame);
+            }
+            assert_eq!(world.station.is_connected(), !verified);
         });
     }
-}
-
-/// Protected management frames are taken under the new key from the renewal on,
-/// and under the old one no more.
-#[test]
-fn protected_management_frames_follow_the_renewed_key() {
-    let mut management =
-        ManagementProtection::new(Ccmp128Key::new(new_keys().temporal_key().as_bytes()));
-    let deauthentication = super::management::protected_deauthentication();
-    let heard = |management: &mut ManagementProtection| {
-        management
-            .receive(
-                &mut SoftwareAes128,
-                &deauthentication,
-                OwnAddress::new(IndividualAddress::new(Eui48::new(LOCAL)).unwrap()),
-                Bssid::new(IndividualAddress::new(Eui48::new(BSSID)).unwrap()).unwrap(),
-            )
-            .is_some()
-    };
-    let old = keys_of(ANONCE);
-    assert!(!heard(&mut management));
-    management.renew(Ccmp128Key::new(old.temporal_key().as_bytes()));
-    assert!(heard(&mut management));
-    management.renew(Ccmp128Key::new(new_keys().temporal_key().as_bytes()));
-    assert!(!heard(&mut management));
 }

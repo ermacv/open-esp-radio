@@ -4,6 +4,8 @@
 //! Received bytes reach this module; nothing here panics on them.
 
 use oer_protocols_ieee802_wire::Eui48Kind;
+use oer_protocols_ieee80211_contracts_lower_mac::{RxCryptoStatus, RxEvidence};
+use oer_protocols_ieee80211_wire::ccmp::CCMP_HEADER_LEN;
 use oer_protocols_ieee80211_wire::{
     address::{Bssid, OwnAddress},
     ccmp::CcmpHeader,
@@ -31,6 +33,35 @@ pub enum RxDropReason {
 pub enum Integrity {
     Unverified,
     DecryptedAndVerified,
+}
+
+impl Integrity {
+    /// What the port's evidence `crypto` of a protected frame says.
+    pub const fn of(crypto: RxEvidence<RxCryptoStatus>) -> Self {
+        match crypto {
+            RxEvidence::HardwareObserved(status) | RxEvidence::ProtocolValidated(status) => {
+                match status {
+                    RxCryptoStatus::DecryptedAndIntegrityVerified => Self::DecryptedAndVerified,
+                    RxCryptoStatus::Unprotected | RxCryptoStatus::VerifiedUnderAnEarlierKey => {
+                        Self::Unverified
+                    }
+                }
+            }
+            RxEvidence::Unavailable => Self::Unverified,
+        }
+    }
+
+    /// The body of the protected management frame of `header`, behind the CCMP header that the
+    /// port keeps; `None` for a frame that is not protected or that the port did not verify. That it
+    /// is no replay is the data engine's word, which gives no other.
+    pub fn management_body<'f>(self, header: &DecodedHeader<'f>) -> Option<&'f [u8]> {
+        match self {
+            Self::DecryptedAndVerified if header.control().protected() => {
+                header.body().get(CCMP_HEADER_LEN..)
+            }
+            Self::DecryptedAndVerified | Self::Unverified => None,
+        }
+    }
 }
 
 /// A data MPDU admitted once, before demultiplexing its MSDUs by EtherType.

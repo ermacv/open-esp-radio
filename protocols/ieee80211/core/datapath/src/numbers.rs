@@ -136,6 +136,11 @@ impl TxNumbers {
         }
     }
 
+    /// Take the next number of the link's own space: a management frame's.
+    pub(crate) fn station(&mut self) -> SequenceNumber {
+        self.station.take()
+    }
+
     /// Take the next Sequence Number of `space`; `None` for a TID of a
     /// non-QoS BSS.
     pub fn take(&mut self, space: LinkSpace) -> Option<SequenceNumber> {
