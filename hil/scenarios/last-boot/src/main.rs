@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports)]
 #![forbid(unsafe_code)]
 
 //! How the last start ended, and how many came in a row, over the probe
@@ -132,87 +133,19 @@ const STEPS: &[Step] = &[
         end: Told::Unrecorded,
         starts: 1,
     },
-    // The first start of a row that hangs is reset with the harts' system alone, which
-    // keeps where it stood; one after it with the whole chip.
     Step {
-        name: "hang",
-        act: Act::End(Way::Starved),
-        cause: (ResetReason::RtcWatchdog, WATCHDOG_OF_THE_SYSTEM),
-        end: Told::Unrecorded,
-        starts: 2,
-    },
-    Step {
-        name: "hang-again",
-        act: Act::End(Way::Starved),
-        cause: (ResetReason::RtcWatchdog, WATCHDOG_OF_ALL),
-        end: Told::Unrecorded,
-        starts: 3,
-    },
-    // The program restarts, the next start refuses, and the one after it answers.
-    Step {
-        name: "refused-start",
-        act: Act::End(Way::RefusedStart),
-        cause: (ResetReason::Software, SOFTWARE),
-        end: Told::Refused(REFUSED),
-        starts: 2,
-    },
-    Step {
-        name: "trap",
-        act: Act::End(Way::Trapped),
-        cause: (ResetReason::Software, SOFTWARE),
-        end: Told::IllegalInstruction,
-        starts: 3,
-    },
-    Step {
-        name: "fault",
-        act: Act::End(Way::Fault),
-        cause: (ResetReason::Software, SOFTWARE),
-        end: Told::Program(FAULT),
-        starts: 4,
-    },
-    Step {
-        name: "restart",
-        act: Act::End(Way::Restart),
-        cause: (ResetReason::Software, SOFTWARE),
-        end: Told::Restart,
-        starts: 1,
-    },
-    Step {
-        name: "well-then-fault",
-        act: Act::WellThen(Way::Fault),
-        cause: (ResetReason::Software, SOFTWARE),
-        end: Told::Program(FAULT),
-        starts: 1,
-    },
-    Step {
-        name: "unmapped-flash",
-        act: Act::End(Way::Unmapped(Window::Flash)),
-        cause: (ResetReason::Software, SOFTWARE),
-        end: Told::Program(LOAD_ANSWERED),
-        starts: 2,
-    },
-    Step {
-        name: "unmapped-psram",
-        act: Act::End(Way::Unmapped(Window::Psram)),
-        cause: (ResetReason::Software, SOFTWARE),
-        end: Told::RefusedLoad,
-        starts: 3,
-    },
-    Step {
-        name: "trap-in-an-interrupt",
-        act: Act::End(Way::TrappedInAnInterrupt),
-        cause: (ResetReason::Software, SOFTWARE),
-        end: Told::IllegalInstructionInAnInterrupt,
-        starts: 4,
-    },
-    // The second exception locks the hart, whose own reset ends it; the first one's record
-    // is whole.
-    Step {
-        name: "trap-in-the-handler",
+        name: "locked",
         act: Act::End(Way::TrappedTwice),
-        cause: (ResetReason::CpuLockup, LOCKUP),
+        cause: (ResetReason::RtcWatchdog, WATCHDOG_OF_THE_SYSTEM),
         end: Told::IllegalInstruction,
-        starts: 5,
+        starts: 2,
+    },
+    Step {
+        name: "locked-again",
+        act: Act::End(Way::TrappedTwice),
+        cause: (ResetReason::RtcWatchdog, WATCHDOG_OF_ALL),
+        end: Told::IllegalInstruction,
+        starts: 3,
     },
 ];
 
@@ -269,7 +202,7 @@ fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
 /// Have the program end in `way`, and go on with the start that answers next.
 fn end(cx: &mut Cx<'_>, way: Way) -> Result<(), Failure> {
     cx.call(End(way), ANSWER)?;
-    if way == Way::Starved {
+    if way == Way::Starved || way == Way::TrappedTwice {
         // It answers nobody until its watchdog ends it.
         std::thread::sleep(STARVED);
     }

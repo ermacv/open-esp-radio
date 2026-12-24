@@ -106,10 +106,26 @@ fn main(chip: Chip<Twice>) -> ! {
 /// Bring the probe up and run it for good, or refuse as the last program was asked.
 fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     let saved = {
-        // SAFETY: `rom[]::g_saved_pc`, two words that lie in SRAM above everything that this
-        // image and its bootstrap place; nobody writes them now.
+        // SAFETY: two words of SRAM that nobody writes now, the bus monitor's record of a
+        // lock-up, which is read only, and each hart's reset control, whose bit 31 lets a
+        // lock-up reset it: no memory rests on them, and their owner is not made yet.
         #[allow(unsafe_code)]
-        unsafe { core::ptr::read_volatile(0x2f07_fff8 as *const [u32; 2]) }
+        unsafe {
+            let read = |at: usize| (at as *const u32).read_volatile();
+            let mut words = [0_u32; 20];
+            for (at, word) in words.iter_mut().enumerate() {
+                *word = match at {
+                    0..2 => read(0x2f07_fff8 + 4 * at),
+                    2..10 => read(0x2d00_2068 + 4 * (at - 2)),
+                    10..18 => read(0x2d00_20f0 + 4 * (at - 10)),
+                    _ => read(0x2070_103c + 4 * (at - 18)),
+                };
+            }
+            for control in [0x2070_103c, 0x2070_1040] {
+                (control as *mut u32).write_volatile(read(control) & !(1 << 31));
+            }
+            words
+        }
     };
     let last = chip.last();
     let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
@@ -194,7 +210,7 @@ impl service::Observer for Observing {}
 struct Asking {
     ask: WakingSpscSender<'static, Way, 1, Notify, Notify>,
     well: Well,
-    saved: [u32; 2],
+    saved: [u32; 20],
 }
 
 impl service::Commander for Asking {

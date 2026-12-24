@@ -72,7 +72,7 @@ pub struct AskSaved;
 
 /// The two words of `g_saved_pc`, as the program found them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Saved(pub [u32; 2]);
+pub struct Saved(pub [u32; 20]);
 
 /// Say that this start is well.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
