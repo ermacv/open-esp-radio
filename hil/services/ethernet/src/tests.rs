@@ -6,38 +6,39 @@ use std::vec::Vec;
 
 use super::*;
 
-/// A wire with room for `room` frames of the host's.
-#[derive(Default)]
+/// A wire with places for `room` frames of the host's.
 struct Queues {
     room: usize,
+    coming: Frame,
     given: Vec<Vec<u8>>,
     waiting: VecDeque<Frame>,
 }
 
 impl Wire for Queues {
-    fn give(&mut self, frame: &Frame) -> Handed {
-        if self.given.len() == self.room {
-            return Handed::Full;
-        }
-        self.given.push(frame.octets().to_vec());
-        Handed::Taken
+    fn coming(&mut self) -> Option<&mut Frame> {
+        (self.given.len() < self.room).then_some(&mut self.coming)
     }
 
-    fn take(&mut self, place: &mut Frame) -> Came {
-        match self.waiting.pop_front() {
-            Some(frame) => {
-                *place = frame;
-                Came::Frame
-            }
-            None => Came::Nothing,
-        }
+    fn give(&mut self) {
+        self.given.push(self.coming.octets().to_vec());
+        self.coming.clear();
+    }
+
+    fn going(&mut self) -> Option<&Frame> {
+        self.waiting.front()
+    }
+
+    fn taken(&mut self) {
+        self.waiting.pop_front();
     }
 }
 
 fn carrier(room: usize) -> Carrier<Queues> {
     Carrier::new(Queues {
         room,
-        ..Queues::default()
+        coming: Frame::EMPTY,
+        given: Vec::new(),
+        waiting: VecDeque::new(),
     })
 }
 
@@ -98,25 +99,27 @@ fn a_frame_of_the_device_s_is_taken_in_parts_and_in_order() {
     assert_eq!(carrier.take(Take), Taken(None));
 }
 
-/// A wire without room refuses the last part, and takes the same one later: the
-/// frame is given once.
+/// A wire without a place refuses a frame at its first part, and takes the whole frame later.
 #[test]
-fn a_full_wire_takes_the_last_part_again() {
+fn a_full_wire_refuses_the_first_part_and_takes_the_frame_later() {
     let mut carrier = carrier(0);
     let frame = octets(700);
     let [first, last] = parts(&frame).collect::<Vec<_>>().try_into().unwrap();
-    assert_eq!(carrier.give(Give(first)), Given::Taken);
     for _ in 0..2 {
-        assert_eq!(carrier.give(Give(last.clone())), Given::Full);
+        assert_eq!(carrier.give(Give(first.clone())), Given::Full);
     }
+    // No part of a frame came, so what follows one does not either.
+    assert_eq!(carrier.give(Give(last.clone())), Given::Gap { before: 0 });
     carrier.wire.room = 1;
-    assert_eq!(carrier.give(Give(last)), Given::Taken);
+    for part in [first, last] {
+        assert_eq!(carrier.give(Give(part)), Given::Taken);
+    }
     assert_eq!(carrier.wire.given, [frame]);
 }
 
 #[test]
 fn a_part_out_of_its_place_is_refused_and_a_first_one_begins_anew() {
-    let mut carrier = carrier(1);
+    let mut carrier = carrier(2);
     let [first, second, third] = parts(&octets(MAX_FRAME))
         .collect::<Vec<_>>()
         .try_into()
