@@ -70,10 +70,15 @@ impl LpCore {
     /// ascend below 32.
     pub fn check(&self, memory: Option<&Memory>) -> Result<()> {
         crate::Widths::of(&self.isa)?;
-        if self.memory == RegionName::Retained
-            && memory.and_then(|memory| memory.retained).is_none()
+        if memory
+            .and_then(|memory| memory.region(self.memory))
+            .is_none()
         {
-            return Err("`[lp-core] memory` names `retained`, which `[memory]` lacks".into());
+            return Err(format!(
+                "`[lp-core] memory` names `{}`, which `[memory]` does not map",
+                self.memory
+            )
+            .into());
         }
         let ascend = self.interrupts.is_sorted_by(|one, next| one < next);
         if !ascend || self.interrupts.last().is_none_or(|last| *last >= 32) {

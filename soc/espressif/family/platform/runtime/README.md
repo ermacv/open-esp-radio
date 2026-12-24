@@ -186,7 +186,7 @@ and it is that record which tells the end. Each word is checked by itself and ha
 
 | Word | Writer | Where |
 | --- | --- | --- |
-| this start's number, and the stage found | the bootstrap, as its first act | right below the boot's stage word ([`starts`](../../contracts/layout/src/starts.rs)) |
+| this start's number, and the stage found | the bootstrap, once it holds the core beside the harts | right below the boot's stage word ([`starts`](../../contracts/layout/src/starts.rs)) |
 | the boot's stage | the bootstrap, then the runtime | the chip's fixed address |
 | the last start that was well | the runtime (`starts`) | its retained records |
 

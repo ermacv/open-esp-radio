@@ -129,8 +129,13 @@ pub struct SleepRegisters<
     timer: RtcTimerWake<T>,
 }
 
-/// What the PMU and the LP timer hold of the last sleep request: read after
-/// a reset that keeps the RTC domain, it tells whether that sleep woke.
+/// What the PMU and the LP timer hold of the last sleep request.
+///
+/// After a reset it does not tell what woke the harts: the bootstrap holds the core beside
+/// them at every start, and by the vendor's account the PMU clears the cause of both with
+/// that core's request to sleep. Who needs it there reads it before that and hands it on.
+///
+/// SOURCE: ESP_IDF_4D80C1B2_S31_LP_CORE_STOP.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SleepRecord {
     /// The PMU's wake-cause word.
