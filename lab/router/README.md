@@ -61,7 +61,7 @@ wireless_interface = "phy0-ap0"
 radio = "radio0"             # the UCI wifi-device section
 ap_section = "default_radio0" # the UCI wifi-iface section of the stand AP
 phys = ["legacy", "ht20"]    # the AP modes its radio supports
-channels = [6]               # the channels a run may choose, 1 to 13
+channels = [6]               # the channels a run may choose for its AP, 1 to 13
 
 [access_point]               # HIL: the board's own AP the station joins
 channels = [6]               # the channels and widths a run may choose
@@ -448,7 +448,8 @@ more: the headers, whatever the frame's length. A cancelled capture goes on
 for a second and a half, since `tcpdump` takes frames from the kernel in
 blocks that go up when they are full or a second old, and loses the one that
 is open at its stop. So what came before the ask is in the stream; its report
-says how long it went on, the channel, width and centre as the radio said
+says from when until when it surely listened, by the router's own clock
+(`ucode`), which stamps the frames, how long it went on, the channel, width and centre as the radio said
 them, and the three counts of `tcpdump` as numbers. A capture without its
 counts fails. Once `tcpdump` says it listens (its stderr's `tcpdump: listening
 on …` line) the sink hears the readiness, before the stream's bytes after

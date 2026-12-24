@@ -19,7 +19,11 @@ role's image built with exactly those features); `main` then:
    ([lab/service](../../../lab/service/README.md)), which runs every
    operation on it; the air, shared, only for a scenario whose cases turn a
    radio on (`Scenario::using_air`), exclusively for one whose cases measure
-   it (`Scenario::using_air_exclusively`); no other equipment of the stand;
+   it (`Scenario::using_air_exclusively`); of the stand's other equipment
+   what the groups of the run's cases name (`Group::leasing`), all in one
+   lease: a resource (`Need::Exclusive`), which is refused before the build
+   where the stand file does not name it, or the range of the air that the
+   cases use (`Need::Air`), by which another program's capture finds them;
 3. has the service write the image unless the board's receipt says it runs
    it; the service records the write in the board journal;
 4. opens the board's console with a reset and starts the link on it: the
@@ -59,6 +63,7 @@ A case talks to the device through `Cx`:
 | --- | --- |
 | `call`, `request` | A request's typed response; `call` turns errors into the case's failure, `request` returns them as they came |
 | `reset` | A new boot of the same image through the first rung of the board's ladder and a reopened console; a first rung that fails is the failure by its name, with the rung's own error saying whether the board was touched, and no other is tried; the boot seen last, also before a failed reset, is no reset |
+| `operate` | An operation of the LAB service beside the case (`Operating`), under the run's lease: `ready` waits until it says that it is, `end` stops it and gives its file, the count of its octets and its result, each wait with the limit that the case names. Dropping it asks for its stop alone. A thread writes its octets to `<results>-<case>-<name>` as they come; one that is lost or not written stops the operation and fails it, and the case is incomplete. The runner awaits the end of every operation before the next case begins, up to a minute, and keeps its file and result as the measurement `operation/<name>`; one that runs still ends the run |
 | `leaves_its_boot`, `follow_restart` | How long after the call the device left the boot the case is on, by the loss of its console or another boot's frame on it; then the new boot, known by its number and not by the console, which some resets leave open |
 
 **`--profile[=MICROS]`** prints, for each case and device, which functions its
@@ -95,8 +100,8 @@ hart 0 switches the RTC watchdog off (OpenOCD's script for the S31), so after an
 hart that hangs or locks stands until the board is reset. Then it prints the cleanup
 and the summary, and exits 0 when every case passed, 1 when one failed and 2 when one could
 not finish and none failed. A passing scenario whose cleanup was not clean
-exits 2; a recovery never turns a failure into a pass. The one file it
-writes is the results file of step 6.
+exits 2; a recovery never turns a failure into a pass. The files it writes
+are the results file of step 6 and those of the operations beside it.
 
 `main` first lowers the program's heap to `TOOL_DATA_BYTES`
 (`oer_os_process::heap`): the images are built and checked in its

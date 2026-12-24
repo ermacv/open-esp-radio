@@ -12,6 +12,10 @@ description = "The HIL radio pair: the receive ring's cases R1 to R4 over case C
 [dependencies]
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
 oer-hil-host-harness = { path = "../../host/harness" }
+oer-hil-host-air = { path = "../../host/air" }
+oer-lab-records = { path = "../../../lab/records" }
+oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
+oer-protocols-ieee802-wire = { path = "../../../protocols/ieee802/wire" }
 oer-hil-services-radio-pair = { path = "../../services/radio-pair" }
 oer-portable-values-wire = { path = "../../../portable/values/wire" }
 serde_json = "1.0"

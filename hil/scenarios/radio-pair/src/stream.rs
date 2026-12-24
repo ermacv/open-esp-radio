@@ -17,7 +17,7 @@ use oer_hil_services_radio_pair::{
 
 use crate::figures::mac;
 use crate::first_frame::{fresh_receiver, fresh_sender, stop_receiver, target};
-use crate::{RECEIVER, SENDER, STEP, keep, within};
+use crate::{Addresses, RECEIVER, SENDER, STEP, keep, within};
 
 /// The window of every agreement, the sender's and the receiver's.
 const WINDOW: u8 = 64;
@@ -41,9 +41,9 @@ const SEQUENCES: u16 = 4_096;
 const OF_100: u16 = 66;
 
 /// One stream and the most frames its aggregates go with.
-struct Row {
+pub(crate) struct Row {
     name: &'static str,
-    stream: Stream,
+    pub(crate) stream: Stream,
     largest: u8,
 }
 
@@ -125,41 +125,69 @@ pub(crate) fn loads(cx: &mut Cx<'_>) -> Result<(), Failure> {
     )
 }
 
-/// MSDUs of one octet at 20 MHz: for a recipient without a minimum spacing
-/// and for one of 16 us, at the slowest rate and at the fastest.
-pub(crate) fn short(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let row = |name, spacing, mcs, guard| Row {
+/// A stream of 160 MSDUs of one octet at HT.
+const fn of_one_octet(name: &'static str, spacing: Spacing, rate: HtAir) -> Row {
+    Row {
         name,
-        stream: stream(160, 1, aggregates(spacing, mcs, guard, Width::Mhz20)),
+        stream: stream(
+            160,
+            1,
+            aggregates(spacing, rate.mcs, rate.guard, rate.width),
+        ),
         largest: MOST,
-    };
-    rows(
-        cx,
-        "stream-short",
-        &[
-            row("mcs7-short-none", Spacing::NoRestriction, 7, Guard::Short),
-            row("mcs0-long-16us", Spacing::Us16, 0, Guard::Long),
-            row("mcs7-short-16us", Spacing::Us16, 7, Guard::Short),
-        ],
-    )
+    }
 }
 
+/// `mcs` with `guard` and `width`.
+const fn ht(mcs: u8, guard: Guard, width: Width) -> HtAir {
+    HtAir { mcs, guard, width }
+}
+
+/// MSDUs of one octet at 20 MHz: for a recipient without a minimum spacing
+/// and for one of 16 us, at the slowest rate and at the fastest.
+pub(crate) const SHORT: [Row; 3] = [
+    of_one_octet(
+        "mcs7-short-none",
+        Spacing::NoRestriction,
+        ht(7, Guard::Short, Width::Mhz20),
+    ),
+    of_one_octet(
+        "mcs0-long-16us",
+        Spacing::Us16,
+        ht(0, Guard::Long, Width::Mhz20),
+    ),
+    of_one_octet(
+        "mcs7-short-16us",
+        Spacing::Us16,
+        ht(7, Guard::Short, Width::Mhz20),
+    ),
+];
+
 /// The same at 40 MHz's fastest rates, on boards built for it.
+pub(crate) const SHORT_HT40: [Row; 3] = [
+    of_one_octet(
+        "mcs7-short-none",
+        Spacing::NoRestriction,
+        ht(7, Guard::Short, Width::Mhz40),
+    ),
+    of_one_octet(
+        "mcs7-long-16us",
+        Spacing::Us16,
+        ht(7, Guard::Long, Width::Mhz40),
+    ),
+    of_one_octet(
+        "mcs7-short-16us",
+        Spacing::Us16,
+        ht(7, Guard::Short, Width::Mhz40),
+    ),
+];
+
+pub(crate) fn short(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    rows(cx, "stream-short", &SHORT)
+}
+
 pub(crate) fn short_ht40(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let row = |name, spacing, guard| Row {
-        name,
-        stream: stream(160, 1, aggregates(spacing, 7, guard, Width::Mhz40)),
-        largest: MOST,
-    };
-    rows(
-        cx,
-        "stream-short-ht40",
-        &[
-            row("mcs7-short-none", Spacing::NoRestriction, Guard::Short),
-            row("mcs7-long-16us", Spacing::Us16, Guard::Long),
-            row("mcs7-short-16us", Spacing::Us16, Guard::Short),
-        ],
-    )
+    rows(cx, "stream-short-ht40", &SHORT_HT40)
 }
 
 /// Full frames at MCS 3 in video, whose TXOP of 3 008 us holds six of them
@@ -649,8 +677,8 @@ fn evidence(stream: &Stream, units: &StreamUnits) -> Option<String> {
 
 /// What the receiver told of a stream.
 #[derive(serde::Serialize)]
-struct Received {
-    stream: StreamUnits,
+pub(crate) struct Received {
+    pub(crate) stream: StreamUnits,
     /// The RTS its MAC counted over the stream.
     rts: u16,
     /// The addressed frames its MAC refused for want of a buffer
@@ -666,10 +694,35 @@ struct Received {
 /// Every row on one boot of both boards, each kept as a record; the case
 /// fails with every row's reasons.
 fn rows(cx: &mut Cx<'_>, case: &str, rows: &[Row]) -> Result<(), Failure> {
+    brought_up(cx)?;
+    let (_ran, failed) = each(cx, case, rows)?;
+    stop_receiver(cx)?;
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(failed.join("; ")))
+    }
+}
+
+/// The addresses of the two boards, each on a boot of its own, the receiver the sender's target.
+pub(crate) fn brought_up(cx: &mut Cx<'_>) -> Result<Addresses, Failure> {
     let sender = fresh_sender(cx, None)?;
-    let station = fresh_receiver(cx, sender)?;
-    target(cx, station)?;
-    let mut failed = Vec::new();
+    let receiver = fresh_receiver(cx, sender)?;
+    target(cx, receiver)?;
+    Ok(Addresses { receiver, sender })
+}
+
+/// What both boards told of one stream.
+pub(crate) type Ran = (Streamed, Received);
+
+/// Every row, each kept as a record of `case`: what the boards told of each, and the reasons
+/// of those that failed.
+pub(crate) fn each(
+    cx: &mut Cx<'_>,
+    case: &str,
+    rows: &[Row],
+) -> Result<(Vec<Ran>, Vec<String>), Failure> {
+    let (mut ran, mut failed) = (Vec::new(), Vec::new());
     for row in rows {
         let (sent, received) = run(cx, &row.stream)?;
         let reasons = verdict(row, &sent, &received);
@@ -689,13 +742,9 @@ fn rows(cx: &mut Cx<'_>, case: &str, rows: &[Row]) -> Result<(), Failure> {
                 .into_iter()
                 .map(|reason| format!("{}: {reason}", row.name)),
         );
+        ran.push((sent, received));
     }
-    stop_receiver(cx)?;
-    if failed.is_empty() {
-        Ok(())
-    } else {
-        Err(Failure::Fail(failed.join("; ")))
-    }
+    Ok((ran, failed))
 }
 
 /// `stream` sent through a window of the receiver, under an agreement when

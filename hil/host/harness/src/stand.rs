@@ -28,8 +28,9 @@ use oer_lab_records::{
     journal::ImageIdentity,
 };
 
-use crate::Scenario;
 use crate::finish::{self, Cleanup, Ending, Waits};
+use crate::operate::{Equipment, Started};
+use crate::{Need, Scenario};
 
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -47,11 +48,14 @@ pub(crate) struct Choice {
     pub(crate) layout_seed: Option<NonZeroU32>,
 }
 
-/// What the command line names of the stand: each role's board.
+/// What a run takes of the stand: each role's board, as the command line names it, and what
+/// its cases need.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Selection {
     /// `role=board`, or a bare board for a scenario of one device.
     pub(crate) boards: Vec<String>,
+    /// What the run's cases need beside the boards.
+    pub(crate) needs: Vec<Need>,
 }
 
 /// One device under test of the session. Declared in drop order: the link
@@ -152,6 +156,7 @@ fn images(bundle: &ImageBundle) -> Vec<crate::examine::Image> {
 
 pub(crate) struct Session {
     devices: Vec<SessionDevice>,
+    equipment: StandEquipment,
     /// The lease's client, which every board of the session shares.
     client: std::rc::Rc<Mutex<Client>>,
     /// The checkout the scenario runs in.
@@ -233,7 +238,7 @@ impl Session {
                 work: format!("hil {}", scenario.name),
                 scenarios: vec![scenario.name.to_owned()],
                 run: None,
-                claims: claims(&macs, scenario),
+                claims: claims(&macs, scenario, &selection.needs),
                 maintenance: None,
                 divisible: false,
             },
@@ -264,8 +269,10 @@ impl Session {
                 elfs: elfs(&bundle),
             });
         }
+        let equipment = StandEquipment::new(std::rc::Rc::clone(&client), &root, scenario);
         Ok(Self {
             devices,
+            equipment,
             client,
             root,
             source,
@@ -282,8 +289,18 @@ impl Session {
         &self.source
     }
 
+    /// The equipment that the lease holds, and the run's files.
+    pub(crate) fn equipment(&self) -> &StandEquipment {
+        &self.equipment
+    }
+
     /// The devices under test, in the scenario's order of roles.
-    pub(crate) fn devices(&mut self) -> &mut [SessionDevice] {
+    pub(crate) fn devices(&self) -> &[SessionDevice] {
+        &self.devices
+    }
+
+    /// The same, to take their links.
+    pub(crate) fn devices_mut(&mut self) -> &mut [SessionDevice] {
         &mut self.devices
     }
 
@@ -406,10 +423,84 @@ impl finish::Board for StandBoard {
     }
 }
 
+/// The LAB service's operations under the run's lease, and the run's files:
+/// `target/hil/results/<scenario>-<time>` of the checkout and what each one
+/// adds to it. The time is in nanoseconds: two runs never share a file.
+pub(crate) struct StandEquipment {
+    client: std::rc::Rc<Mutex<Client>>,
+    run: PathBuf,
+}
+
+impl StandEquipment {
+    fn new(client: std::rc::Rc<Mutex<Client>>, root: &Path, scenario: &Scenario) -> Self {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        Self {
+            client,
+            run: root
+                .join("target/hil/results")
+                .join(format!("{}-{nanos}", scenario.name)),
+        }
+    }
+
+    /// The run's results file.
+    pub(crate) fn results(&self) -> PathBuf {
+        self.run.with_added_extension("json")
+    }
+}
+
+/// The new file `path`, its directory made where it is missing.
+pub(crate) fn new_file(path: &Path) -> std::io::Result<std::fs::File> {
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory)?;
+    }
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+}
+
+impl Equipment for StandEquipment {
+    fn start(&self, operation: Operation) -> std::result::Result<Started, String> {
+        let mut running = self
+            .client
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .start(operation)?;
+        let input = running.input();
+        Ok(Started {
+            events: Box::new(move || running.event()),
+            // An error is the service gone, whose operations end with it.
+            stop: std::sync::Arc::new(move || drop(input.cancel())),
+        })
+    }
+
+    fn file(
+        &self,
+        case: &str,
+        name: &str,
+    ) -> std::result::Result<(PathBuf, Box<dyn std::io::Write + Send>), String> {
+        let mut path = self.run.clone().into_os_string();
+        path.push(format!("-{case}-{name}"));
+        let path = PathBuf::from(path);
+        let file = new_file(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        Ok((path, Box::new(file)))
+    }
+
+    fn clock(&self) -> std::sync::Arc<dyn oer_os_clock::WaitClock> {
+        std::sync::Arc::new(oer_os_clock::HostClock::new())
+    }
+}
+
 /// What a run of `scenario` on the boards with `macs` leases: the boards,
-/// and the air as the scenario uses it.
-fn claims(macs: &[String], scenario: &Scenario) -> Vec<Claim> {
-    let mut claims = macs.iter().map(|mac| Claim::board(mac)).collect::<Vec<_>>();
+/// what its cases need, and the air as the scenario uses it.
+fn claims(macs: &[String], scenario: &Scenario, needs: &[Need]) -> Vec<Claim> {
+    let mut claims = macs
+        .iter()
+        .map(|mac| Claim::board(mac))
+        .chain(needs.iter().flat_map(|need| need.claims()))
+        .collect::<Vec<_>>();
     if let Some(mode) = scenario.air {
         claims.push(Claim {
             resource: AIR.to_owned(),
@@ -463,6 +554,17 @@ fn resolve(
     owner: impl FnOnce() -> Result<String>,
 ) -> Result<Resolved> {
     let roles = scenario.roles();
+    let resources = oer_lab_records::readiness::resources(stand);
+    if let Some(missing) = selection
+        .needs
+        .iter()
+        .filter_map(|need| need.resource())
+        .find(|need| !resources.iter().any(|resource| resource == need))
+    {
+        return Err(
+            format!("the stand file names no `{missing}`, which the run's cases need").into(),
+        );
+    }
     let named = |selector: &str| {
         stand
             .board(selector)
@@ -559,6 +661,7 @@ mod tests {
     fn selecting(boards: &[&str]) -> Selection {
         Selection {
             boards: boards.iter().map(|board| (*board).to_owned()).collect(),
+            needs: Vec::new(),
         }
     }
 
@@ -630,34 +733,49 @@ mod tests {
         }
     }
 
+    /// Before anything is built: the owner is not asked for yet.
+    #[test]
+    fn a_need_the_stand_file_does_not_name_is_refused() {
+        let selection = Selection {
+            needs: vec![Need::Exclusive("router")],
+            ..selecting(&[])
+        };
+        let error = resolve(&stand_with(1), &ONE, &selection, || {
+            panic!("the owner is asked for a run that cannot be")
+        })
+        .unwrap_err();
+        assert!(error.to_string().contains("names no `router`"), "{error}");
+    }
+
     #[test]
     fn a_run_leases_the_air_only_for_a_scenario_that_turns_a_radio_on() {
         let mac = "02:00:00:00:00:01";
         let macs = [mac.to_owned()];
         let quiet = Scenario::new("aes", "hil-aes", &[]);
-        assert_eq!(claims(&macs, &quiet), [Claim::board(mac)]);
+        assert_eq!(claims(&macs, &quiet, &[]), [Claim::board(mac)]);
         assert_eq!(
-            claims(&macs, &quiet.using_air()),
+            claims(&macs, &quiet.using_air(), &[]),
             [Claim::board(mac), Claim::shared(AIR)]
         );
         assert_eq!(
-            claims(&macs, &quiet.using_air_exclusively()),
+            claims(&macs, &quiet.using_air_exclusively(), &[]),
             [Claim::board(mac), Claim::exclusive(AIR)]
         );
     }
 
     #[test]
-    fn a_pair_leases_both_boards_and_the_air() {
+    fn a_pair_leases_both_boards_what_its_cases_need_and_the_air() {
         let macs = [
             "02:00:00:00:00:01".to_owned(),
             "02:00:00:00:00:02".to_owned(),
         ];
         let pair = PAIR.using_air_exclusively();
         assert_eq!(
-            claims(&macs, &pair),
+            claims(&macs, &pair, &[Need::Exclusive("router")]),
             [
                 Claim::board("02:00:00:00:00:01"),
                 Claim::board("02:00:00:00:00:02"),
+                Claim::exclusive("router"),
                 Claim::exclusive(AIR)
             ]
         );

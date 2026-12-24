@@ -60,6 +60,8 @@ struct Script {
     took: Option<Tuned>,
     start_fails: bool,
     ready_fails: bool,
+    /// Which reading of the router's clock fails, counted from one.
+    untimed: Option<u64>,
     stop_fails: bool,
     exit_fails: bool,
     remove_fails: bool,
@@ -77,6 +79,8 @@ struct Script {
 struct FakeHost {
     script: Rc<RefCell<Script>>,
     created: bool,
+    /// The readings of its clock, each a second behind the one before.
+    times: u64,
     log: Log,
 }
 
@@ -145,6 +149,13 @@ impl Host for FakeHost {
             stopped: false,
             log: self.log.clone(),
         })
+    }
+
+    fn time(&mut self) -> Result<Duration> {
+        self.log.borrow_mut().push("time".into());
+        self.times += 1;
+        failing(self.script.borrow().untimed == Some(self.times), "time")?;
+        Ok(Duration::from_secs(self.times))
     }
 
     fn remove(&mut self, name: &str) -> Result<()> {
@@ -259,6 +270,7 @@ fn fake(script: Script) -> (FakeHost, Log) {
         FakeHost {
             script: Rc::new(RefCell::new(script)),
             created: false,
+            times: 0,
             log: log.clone(),
         },
         log,
@@ -310,6 +322,13 @@ fn a_cancelled_capture_streams_only_pcap_and_tears_down_in_order() {
         }
     );
     assert!(report.diagnostics.contains("listening"));
+    assert_eq!(
+        report.listened,
+        CaptureListened {
+            from: Duration::from_secs(1),
+            until: Duration::from_secs(2),
+        }
+    );
     let mut expected = vec![
         "listing".to_owned(),
         "create phy0 oercap0".to_owned(),
@@ -317,6 +336,8 @@ fn a_cancelled_capture_streams_only_pcap_and_tears_down_in_order() {
         "up oercap0 13 HT40-".to_owned(),
         "start oercap0 128".to_owned(),
         "ready".to_owned(),
+        "time".to_owned(),
+        "time".to_owned(),
     ];
     expected.extend(TEARDOWN.iter().map(|step| (*step).to_owned()));
     assert_eq!(log_of(&log), expected);
@@ -387,6 +408,38 @@ fn a_capture_without_its_counts_says_nothing() {
     };
     let error = capture(&mut host, on_13(), kept(), &mut sink, &Stepping::default()).unwrap_err();
     assert!(error.contains("how many frames were captured"), "{error}");
+}
+
+/// A capture that cannot say when it listened is no evidence of what was not sent.
+#[test]
+fn a_clock_that_is_not_read_ends_the_capture_with_its_teardown() {
+    for (reading, readied) in [(1, 0), (2, 1)] {
+        let (mut host, log) = fake(Script {
+            idle_forever: true,
+            untimed: Some(reading),
+            ..Script::default()
+        });
+        let mut sink = FakeSink {
+            cancel_after: Some(0),
+            ..sink()
+        };
+        let error =
+            capture(&mut host, on_13(), kept(), &mut sink, &Stepping::default()).unwrap_err();
+        assert!(error.contains("clock was not read: time failed"), "{error}");
+        assert_eq!(sink.readied.len(), readied);
+        assert!(log_of(&log).ends_with(&TEARDOWN.map(str::to_owned)));
+    }
+}
+
+#[test]
+fn the_router_s_time_reads_to_its_nanoseconds() {
+    assert_eq!(
+        time("1798139608 65360766\n"),
+        Ok(Duration::new(1_798_139_608, 65_360_766))
+    );
+    for line in ["", "1798139608", "1798139608 1000000000", "a 1"] {
+        assert!(time(line).is_err(), "{line}");
+    }
 }
 
 #[test]

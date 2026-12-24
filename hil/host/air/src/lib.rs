@@ -1,0 +1,24 @@
+#![forbid(unsafe_code)]
+
+//! What a monitor capture heard, a transmitter at a time, and what it did not hear.
+//!
+//! A count of the air is set against a count of a driver. So a capture is evidence only where
+//! it says how much it missed. The kernel's drops are `tcpdump`'s to count; the two ends of a
+//! capture are [`Table::within`]'s; and a frame that the listener's radio missed is told by the
+//! transmitter's own peer: an acknowledgement, or a bit of a BlockAck, for a frame that the
+//! capture does not hold ([`Row::unheard`]).
+//!
+//! It knows two formats, the capture's ([`pcap`], [`radiotap`]) and the frames of the standard
+//! (`oer-protocols-ieee80211-wire`), and no equipment, address or scenario: the run gives them.
+
+mod block_ack;
+mod pcap;
+mod radiotap;
+mod sequence;
+mod tally;
+
+pub use pcap::Refusal;
+pub use tally::{Count, End, Listened, Rate, Row, Station, Table, Touch, judge};
+
+#[cfg(test)]
+mod tests;

@@ -1894,6 +1894,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-host-air"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-values-wire",
+ "oer-protocols-ieee802-wire",
+ "oer-protocols-ieee80211-wire",
+ "serde",
+]
+
+[[package]]
+name = "oer-hil-host-air-count"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "oer-hil-host-air",
+ "oer-protocols-ieee802-wire",
+]
+
+[[package]]
 name = "oer-hil-host-cli"
 version = "0.1.0"
 dependencies = [
@@ -1925,6 +1944,8 @@ dependencies = [
  "oer-os-clock",
  "oer-os-files",
  "oer-os-process",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-values",
  "oer-portable-values-address-space",
  "oer-protocols-hil-protocol",
  "postcard-schema",
@@ -2369,10 +2390,14 @@ dependencies = [
 name = "oer-hil-scenarios-radio-pair"
 version = "0.1.0"
 dependencies = [
+ "oer-hil-host-air",
  "oer-hil-host-harness",
  "oer-hil-services-radio-pair",
+ "oer-lab-records",
  "oer-portable-values-wire",
  "oer-protocols-hil-protocol",
+ "oer-protocols-ieee802-wire",
+ "oer-protocols-ieee80211-wire",
  "serde",
  "serde_json",
 ]
@@ -2716,6 +2741,7 @@ name = "oer-lab-records"
 version = "0.1.0"
 dependencies = [
  "oer-lab-model",
+ "oer-protocols-ieee80211-wire",
  "serde",
  "serde_json",
 ]

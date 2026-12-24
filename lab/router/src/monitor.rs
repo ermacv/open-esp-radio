@@ -34,7 +34,7 @@ use std::time::Duration;
 mod stream;
 pub use stream::{Clock, HostClock, Next, Observer, ReaderEvent, STREAM_DEPTH, Stream, Wait};
 
-use oer_lab_records::router::{CaptureCounts, CaptureReport, CaptureWidth};
+use oer_lab_records::router::{CaptureCounts, CaptureListened, CaptureReport, CaptureWidth};
 
 use crate::{
     channel::{ChannelWidth, Ghz2_4Channel, Tuned, describe, iw_width},
@@ -190,6 +190,8 @@ pub trait Host {
     /// Start capturing what `name` receives as pcap with radiotap headers,
     /// `kept` of each frame.
     fn start(&mut self, name: &str, kept: Kept) -> Result<Self::Process>;
+    /// The time of the router's clock, which stamps the frames, since the epoch.
+    fn time(&mut self) -> Result<Duration>;
     fn remove(&mut self, name: &str) -> Result<()>;
 }
 
@@ -210,6 +212,8 @@ pub enum Ended {
     Cancelled,
     WriteError(String),
     ProcessEnded,
+    /// The router's clock was not read at the stop.
+    Untimed(String),
 }
 
 /// What the drain after the stop request did.
@@ -497,6 +501,16 @@ pub fn capture<H: Host, S: Sink, C: Clock>(
             teardown.describe()
         ));
     }
+    let from = match host.time() {
+        Ok(from) => from,
+        Err(error) => {
+            let teardown = teardown(host, Some((&mut process, None)), clock);
+            return Err(format!(
+                "the router's clock was not read: {error}; {}",
+                teardown.describe()
+            ));
+        }
+    };
     sink.ready();
     let mut bytes = 0u64;
     let ended = loop {
@@ -514,15 +528,22 @@ pub fn capture<H: Host, S: Sink, C: Clock>(
             Next::Ended => break Ended::ProcessEnded,
         }
     };
+    let mut until = from;
     let ended = match ended {
-        Ended::Cancelled => go_on(&mut process, sink, clock, &mut bytes),
+        Ended::Cancelled => match host.time() {
+            Ok(time) => {
+                until = time;
+                go_on(&mut process, sink, clock, &mut bytes)
+            }
+            Err(error) => Ended::Untimed(error),
+        },
         ended => ended,
     };
     // After a cancellation the tail goes on into the sink; after a write
     // error or the process's own end there is nothing to keep it for.
     let keep: Option<&mut dyn Sink> = match ended {
         Ended::Cancelled => Some(sink),
-        Ended::WriteError(_) | Ended::ProcessEnded => None,
+        Ended::WriteError(_) | Ended::ProcessEnded | Ended::Untimed(_) => None,
     };
     let teardown = teardown(host, Some((&mut process, keep)), clock);
     let tail = teardown.drain.as_ref().map_or(0, |drain| drain.tail);
@@ -534,6 +555,7 @@ pub fn capture<H: Host, S: Sink, C: Clock>(
             width: recorded(channel.width()),
             centre_mhz: channel.center_frequency_mhz(),
             octets: kept.0,
+            listened: CaptureListened { from, until },
             went_on_ms: u64::try_from(AFTER_STOP.as_millis()).unwrap_or(u64::MAX),
             bytes,
             counts: counts(&teardown.diagnostics.text)?,
@@ -546,6 +568,7 @@ pub fn capture<H: Host, S: Sink, C: Clock>(
                 Ended::Cancelled => "cancelled".to_owned(),
                 Ended::WriteError(error) => format!("the stream's write failed: {error}"),
                 Ended::ProcessEnded => "the capture process ended by itself".to_owned(),
+                Ended::Untimed(error) => format!("the router's clock was not read: {error}"),
             },
             teardown.describe()
         )),
@@ -614,6 +637,23 @@ fn capture_script(name: &str, Kept(octets): Kept) -> Result<String> {
     ))
 }
 
+/// Print the router's time since the epoch, seconds and nanoseconds: its `date` knows whole
+/// seconds alone.
+const TIME_SCRIPT: &str = "ucode -e 'let now = clock(); print(now[0], \" \", now[1], \"\\n\")'\n";
+
+/// The time that [`TIME_SCRIPT`] prints.
+fn time(line: &str) -> Result<Duration> {
+    line.trim()
+        .split_once(' ')
+        .and_then(|(seconds, nanos)| {
+            Some(Duration::new(
+                seconds.parse().ok()?,
+                nanos.parse().ok().filter(|nanos| *nanos < 1_000_000_000)?,
+            ))
+        })
+        .ok_or_else(|| "the router's time is unreadable".to_owned())
+}
+
 /// Whether a trimmed stderr line of `tcpdump` says it listens: tcpdump
 /// 4.99 writes `tcpdump: listening on <interface>, link-type …` (its
 /// program name first); the bare form is accepted too.
@@ -674,7 +714,10 @@ pub mod ssh {
         router::quote,
         ssh::{Remote, Result, Ssh},
     };
-    use std::sync::{Arc, Mutex, PoisonError, mpsc};
+    use std::{
+        sync::{Arc, Mutex, PoisonError, mpsc},
+        time::Duration,
+    };
 
     /// The router's `radio` (its UCI `wifi-device` section) over `ssh`.
     pub struct SshHost {
@@ -718,6 +761,10 @@ pub mod ssh {
 
         fn start(&mut self, name: &str, kept: Kept) -> Result<SshProcess> {
             SshProcess::start(self.ssh.parallel(), &super::capture_script(name, kept)?)
+        }
+
+        fn time(&mut self) -> Result<Duration> {
+            super::time(&self.ssh.run(super::TIME_SCRIPT)?)
         }
 
         fn remove(&mut self, name: &str) -> Result<()> {

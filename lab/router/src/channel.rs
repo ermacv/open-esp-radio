@@ -144,7 +144,7 @@ impl Tuned {
 }
 
 /// `channel` for a line of text: its number, its width and where it is centred.
-pub(crate) fn describe(channel: Ghz2_4Channel) -> String {
+pub fn describe(channel: Ghz2_4Channel) -> String {
     format!(
         "channel {}, {} MHz centred on {} MHz",
         channel.primary(),

@@ -10,8 +10,9 @@
 //! runs the cases and releases the stand: the link first, then the board,
 //! then the lease, also on an error or a cancellation.
 //!
-//! The harness knows no scenario or service. The one file it writes is the
-//! run's results file (`target/hil/results/`), after the lease is released.
+//! The harness knows no scenario, service or equipment. The files it writes are the
+//! run's (`target/hil/results/`): the octets of each operation that a case runs beside its
+//! devices ([`Cx::operate`]), as they come, and the results, after the lease is released.
 //! A case talks to the device through [`Cx`] and decides its own verdict;
 //! the harness prints each case's outcome as it is known, the device's
 //! diagnostic lines and, after the cases, the link's counters that tell of
@@ -42,15 +43,18 @@ mod examine;
 mod fakes;
 mod finish;
 mod keys;
+mod operate;
 mod profile;
 mod run;
 mod source;
 mod stand;
 
-pub use build::{Build, Group};
+pub use build::{Build, Group, Need};
 pub use finish::Cleanup;
 pub use oer_analysis_profile::{Permille, Table};
 pub use oer_build_image_bundle::BuildChoice;
+pub use oer_lab_client::protocol::Operation;
+pub use operate::{Operated, Operating};
 pub use run::{Outcome, Verdict};
 
 /// What a scenario's `main` returns: this process as the scenario's tool,
@@ -208,6 +212,10 @@ pub struct Cx<'a> {
     others: Vec<DeviceCx<'a>>,
     /// What the case measured, in the order it measured it.
     measurements: Vec<(String, serde_json::Value)>,
+    case: &'static str,
+    equipment: &'a dyn operate::Equipment,
+    /// The operations the case began, whose ends the runner awaits.
+    left: Vec<operate::Left>,
 }
 
 /// A forwarded operation in a scenario of several devices: the case names
@@ -230,12 +238,38 @@ pub struct DeviceCx<'a> {
 }
 
 impl<'a> Cx<'a> {
-    fn new(first: DeviceCx<'a>, others: Vec<DeviceCx<'a>>) -> Self {
+    fn new(
+        case: &'static str,
+        first: DeviceCx<'a>,
+        others: Vec<DeviceCx<'a>>,
+        equipment: &'a dyn operate::Equipment,
+    ) -> Self {
         Self {
             first,
             others,
             measurements: Vec::new(),
+            case,
+            equipment,
+            left: Vec::new(),
         }
+    }
+
+    /// Run `operation` on the stand's equipment beside the case, which calls it `name`: the
+    /// file of its octets, beside the run's results, ends with that name, and the results tell
+    /// the file and the operation's result. The case's group leases what it needs
+    /// ([`Group::leasing`]).
+    ///
+    /// It runs until its guard ends it or is dropped; its end is awaited before the next case.
+    ///
+    /// # Errors
+    /// The file or the operation was not begun: the case is incomplete.
+    pub fn operate(&mut self, name: &str, operation: Operation) -> Result<Operating, Failure> {
+        let (operating, left) = operate::start(self.equipment, self.case, name, operation)
+            .map_err(|error| {
+                Failure::Incomplete(format!("the operation `{name}` was not begun: {error}"))
+            })?;
+        self.left.push(left);
+        Ok(operating)
     }
 
     /// The device under test of `role`; an unknown role leaves the case
@@ -632,23 +666,25 @@ fn scenario_main(
     };
     let selection = stand::Selection {
         boards: arguments.boards.clone(),
+        needs: build::needs(groups, &selected),
     };
     let (outcomes, cleanup) = match stand::Session::open(parent, scenario, &selection, &choice) {
         Ok(mut session) => {
             let links = session
-                .devices()
+                .devices_mut()
                 .iter_mut()
                 .map(stand::SessionDevice::take_link)
                 .collect::<Vec<_>>();
             let (run, links) = {
-                let root = session.root().to_owned();
-                let devices: &[stand::SessionDevice] = session.devices();
+                let session: &stand::Session = &session;
+                let root = session.root();
+                let devices = session.devices();
                 // The code of each device, whose functions a profile names.
                 let codes = devices
                     .iter()
                     .map(|device| {
                         profiled?;
-                        profile::code(&root, device.chip(), device.elfs())
+                        profile::code(root, device.chip(), device.elfs())
                             .inspect_err(|error| eprintln!("hil: no profile: {error}"))
                             .ok()
                     })
@@ -677,6 +713,7 @@ fn scenario_main(
                     &mut duts,
                     scenario,
                     &selected,
+                    session.equipment(),
                     &mut out,
                     &mut std::io::stderr(),
                 );
@@ -697,7 +734,7 @@ fn scenario_main(
                 })
                 .collect::<Vec<_>>();
             ran = Some((
-                session.root().to_owned(),
+                session.equipment().results(),
                 session.source().clone(),
                 boards,
                 run.measurements,
@@ -713,7 +750,7 @@ fn scenario_main(
         }
     };
     let verdict = run::summary(scenario, &outcomes, cleanup.as_ref(), &mut out);
-    if let Some((root, source, boards, measurements)) = ran {
+    if let Some((path, source, boards, measurements)) = ran {
         let mut results = run::results(&source, scenario, &boards, &outcomes, &measurements);
         results.rest.insert(
             "cleanup".to_owned(),
@@ -725,7 +762,7 @@ fn scenario_main(
         results
             .rest
             .insert("verdict".to_owned(), verdict_name(&verdict).into());
-        write_results(&root, scenario, &results);
+        write_results(&path, &results);
     }
     ExitCode::from(verdict.exit_code())
 }
@@ -738,26 +775,13 @@ fn verdict_name(verdict: &Verdict) -> &'static str {
     }
 }
 
-/// Write `results` to `target/hil/results/<scenario>-<time>.json` of the
-/// checkout `root` and print where; a file that cannot be written is
-/// reported, never the run's verdict. The time is in nanoseconds: two runs
-/// never share a file.
-fn write_results(root: &std::path::Path, scenario: &Scenario, results: &run::ResultsFile) {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos());
-    let directory = root.join("target/hil/results");
-    let path = directory.join(format!("{}-{nanos}.json", scenario.name));
-    let written = std::fs::create_dir_all(&directory).and_then(|()| {
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .and_then(|mut file| {
-                use std::io::Write as _;
-                serde_json::to_writer_pretty(&mut file, results)?;
-                writeln!(file)
-            })
+/// Write `results` to the run's results file `path` and print where; a file
+/// that cannot be written is reported, never the run's verdict.
+fn write_results(path: &std::path::Path, results: &run::ResultsFile) {
+    let written = stand::new_file(path).and_then(|mut file| {
+        use std::io::Write as _;
+        serde_json::to_writer_pretty(&mut file, results)?;
+        writeln!(file)
     });
     match written {
         Ok(()) => println!("results: {}", path.display()),

@@ -148,3 +148,28 @@ fn a_case_name_in_two_groups_is_refused_naming_both() {
     assert!(refused.contains("receiver without features"), "{refused}");
     assert!(refused.contains("receiver=small-ring"), "{refused}");
 }
+
+/// The router is taken for the cases that listen, and for no other run of the scenario.
+#[test]
+fn a_run_needs_what_the_groups_of_its_cases_need() {
+    const AIR: &[Case] = &[Case {
+        name: "heard",
+        run: pass,
+    }];
+    const ROUTER: Need = Need::Exclusive("router");
+    let groups = [
+        Group::for_role("receiver", &[], SIXTEEN),
+        Group::for_role("receiver", &[], AIR).leasing(&[ROUTER]),
+    ];
+    let plain = features(&[]).unwrap();
+    let need = |names: &[&str]| {
+        let names = names
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect::<Vec<_>>();
+        needs(&groups, &select(&PAIR, &groups, &plain, &names).unwrap())
+    };
+    assert_eq!(need(&["case-c"]), []);
+    assert_eq!(need(&["heard"]), [ROUTER]);
+    assert_eq!(need(&[]), [ROUTER]);
+}
