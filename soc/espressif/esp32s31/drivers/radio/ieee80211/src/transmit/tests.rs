@@ -430,6 +430,8 @@ fn bench_over<'id, R>(
     .expect("each memory holds its block's window")
 }
 
+mod suite;
+
 const QUEUE: Index<TX_QUEUES> = Index::constant::<0>();
 const FIRST: Index<COUNT> = Index::constant::<0>();
 
@@ -997,7 +999,7 @@ fn assert_programmed<'id, M: MacPlacement>(
     let program = program::aggregate(
         &burst(bench.port, burst_rate(), SPACING, chain),
         Ampdu {
-            octets,
+            octets: PsduOctets::new(octets),
             count: MacTxDescriptorCount::of_head_and(rest),
         },
         settings(contention, lifetime, interface),

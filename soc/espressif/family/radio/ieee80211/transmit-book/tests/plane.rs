@@ -542,7 +542,7 @@ impl Bench<'_, '_, '_> {
             &mut (),
         );
         assert_eq!(went, Publishing::Went);
-        assert_eq!(self.tx.air(BEST_EFFORT), HardwareIs::Sending);
+        assert_eq!(self.tx.air(BEST_EFFORT), HardwareIs::Out);
         self.tx.book.device.sent.last().unwrap().clone()
     }
 
@@ -590,7 +590,7 @@ fn link() -> (BssData<ModelCaps>, NewLink<()>) {
             retry: Some(AggregateRetry { attempts: 3 }),
             ht: Some(HtLimits {
                 spacing: MinimumMpduStartSpacing::NoRestriction,
-                max_length: 65_535,
+                max_length: oer_protocols_ieee80211_wire::ampdu::PsduOctets::new(65_535),
             }),
             windows: [None; 8],
             management: FrameProtection::Unprotected,

@@ -3649,6 +3649,7 @@ dependencies = [
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-protocols-ieee80211-contracts-lower-mac",
+ "oer-protocols-ieee80211-testing-conformance",
  "oer-protocols-ieee80211-testing-model",
  "oer-protocols-ieee80211-wire",
  "oer-soc-espressif-esp32s31-hal",

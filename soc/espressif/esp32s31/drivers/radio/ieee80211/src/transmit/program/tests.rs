@@ -117,7 +117,7 @@ fn aggregate_at(rate: PhyRate, protection: Protection) -> MacTxProgram {
             protection,
         };
         let ampdu = Ampdu {
-            octets: 1_000,
+            octets: PsduOctets::new(1_000),
             count: THREE,
         };
         aggregate(&ppdu, ampdu, SETTINGS, &powers())
@@ -188,7 +188,8 @@ fn an_he_aggregate_holds_its_count_its_octets_and_its_minimum() {
         let rate = port.ampdu_rate(port.rate(PhyRate::He(rate)).unwrap());
         rate.unwrap()
             .minimum_subframe(MinimumMpduStartSpacing::Us8)
-            .octets()
+            .distance()
+            .get()
     });
     assert!(minimum > 0, "the spacing has octets at every rate");
     assert_eq!(

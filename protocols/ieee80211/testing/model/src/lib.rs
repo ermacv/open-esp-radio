@@ -64,14 +64,14 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Facts, FrameRoom, FrameSet, FrontLength, GatePort, GroupSlot, HardwareIs, HeSu,
     Ieee80211Capabilities, IndeterminateCause, InstalledGroup, InstalledPairwise, InterfaceLayout,
     InterfaceRole, Joins, Laying, Layout, LayoutRights, Lendable, LinkCommands, LiveRunning,
-    LowerMacCapabilities, NoBuffer, NotLaid, OutsideTheUnit, PairwiseSlot, PortBase, PortKey,
-    PortPools, PortRates, PortWake, Ppdu, Protection, Publish, Published, QueueNow, RadioLayout,
-    RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving, RegulatedChannel, Rest, Retired,
-    RetuneFailure, RetunePoll, Retuning, RingUnits, Running, RxHead, RxMeta, Sent, SentOf,
-    Settlement, Signal, SingleEnd, SingleOutcome, SinglePhy, SinglePpdu, SingleResponse, Staged,
-    StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station, StationHe, StopFrom,
-    StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, TxOutcome, TxPort,
-    TxQueue, TxTypes, UnitsHome, ValueCommand, VifRole, Waiting,
+    LongestAmpdu, LowerMacCapabilities, NoBuffer, NotLaid, OutsideTheUnit, PairwiseSlot, PortBase,
+    PortKey, PortPools, PortRates, PortWake, Ppdu, Protection, Publish, Published, QueueNow,
+    RadioLayout, RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving, RegulatedChannel,
+    Rest, Retired, RetuneFailure, RetunePoll, Retuning, RingUnits, Running, RxHead, RxMeta, Sent,
+    SentOf, Settlement, Signal, SingleEnd, SingleOutcome, SinglePhy, SinglePpdu, SingleResponse,
+    Staged, StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station, StationHe,
+    StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel,
+    TxOutcome, TxPort, TxQueue, TxTypes, UnitsHome, ValueCommand, VifRole, Waiting,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId, GroupKeyId};
@@ -88,7 +88,7 @@ use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
 pub const MODEL_MAX_MPDU: usize = 2304;
 
 /// The A-MPDU length the model sends at every HT and HE rate but one.
-pub const MODEL_AMPDU_LENGTH: u32 = 6_500;
+pub const MODEL_AMPDU_LENGTH: LongestAmpdu = LongestAmpdu::constant::<6_500>();
 
 /// The one rate the model aggregates less at: HT MCS 7 at 20 MHz with the
 /// long guard interval, where one frame of the longest MPDU fits and two
@@ -100,22 +100,22 @@ const _: () = if MODEL_SHORT_AMPDU_MCS != 7 {
 };
 
 /// The A-MPDU length at [`MODEL_SHORT_AMPDU_MCS`].
-pub const MODEL_SHORT_AMPDU_LENGTH: u32 = 3_000;
+pub const MODEL_SHORT_AMPDU_LENGTH: LongestAmpdu = LongestAmpdu::constant::<3_000>();
 
 /// The model's A-MPDU lengths.
 pub static MODEL_AMPDU_LENGTHS: AmpduLengthTable = {
-    let mut ht = [[[MODEL_AMPDU_LENGTH; 32]; 2]; 2];
+    let mut ht = [[[Some(MODEL_AMPDU_LENGTH); 32]; 2]; 2];
     let [[[_, _, _, _, _, _, _, seven, ..], _], _] = &mut ht;
-    *seven = MODEL_SHORT_AMPDU_LENGTH;
+    *seven = Some(MODEL_SHORT_AMPDU_LENGTH);
     AmpduLengthTable {
         ht,
-        he: [[[MODEL_AMPDU_LENGTH; 12]; 3]; 4],
+        he: [[[Some(MODEL_AMPDU_LENGTH); 12]; 3]; 4],
     }
 };
 
 /// What the model aggregates.
 const MODEL_AMPDU: AmpduCapabilities = AmpduCapabilities {
-    max_subframes: MODEL_MAX_SUBFRAMES as u16,
+    max_subframes: MODEL_MAX_SUBFRAMES,
     formats: PhyFormat::Ht.set().union(PhyFormat::He.set()),
     max_length: &MODEL_AMPDU_LENGTHS,
 };
@@ -165,7 +165,7 @@ impl Ieee80211Capabilities for ModelCaps {
 }
 
 /// The subframes of one aggregate the model sends.
-pub const MODEL_MAX_SUBFRAMES: u8 = 32;
+pub const MODEL_MAX_SUBFRAMES: ChainLength = ChainLength::constant::<32>();
 /// The model's staging places.
 ///
 /// A port has at most the contract's places, a bit each of a round's sets: one of
@@ -2038,14 +2038,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
             .find(|chain| chain.from.category() == category);
         match chain {
             None => HardwareIs::Free,
-            Some(Chain {
-                is: ChainIs::Ended(_),
-                ..
-            }) => HardwareIs::Ended,
-            // The air the chain is on ends it at the port's next call
-            // unless it holds it.
-            Some(chain) if *self.airs.at(chain.on) == Air::Hold => HardwareIs::Sending,
-            Some(_) => HardwareIs::Ended,
+            Some(_) => HardwareIs::Out,
         }
     }
 

@@ -14,6 +14,11 @@
 //! - [`MacTransmitQueues::end`] raises the queue's completion; its result
 //!   word (the status and its detail) reads as the test gives it
 //!   ([`MacTransmitQueues::end_with`]), zero (success) otherwise.
+//! - An end gives the queue the BlockAck that the test let the MAC capture
+//!   ([`MacTransmitQueues::capture`]), or none, for its captured words and their
+//!   bit.
+//! - A publication is kept with what the queue's words held as it was made
+//!   ([`MacTransmitQueues::started`]).
 //! - `COMPLETE_CLEAR` reads clear while completions are raised: this alone
 //!   comes from a run (`HW_WIFIMAC_TX_COMPLETE_CLEAR_READS_ZERO_20261221`).
 //! - Every write that clears a queue's ENABLE is counted
@@ -21,14 +26,20 @@
 //! - A queue the test sticks ([`MacTransmitQueues::stick`]) reads ENABLE and
 //!   VALID set whatever is written.
 
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 use oer_ip_espressif_wifi_mac_block::MacTxQueueIndex;
 
-use alloc::vec;
+use alloc::{vec, vec::Vec};
 
 use oer_ip_espressif_wifi_mac_block::registers::{
-    TxQueueControl, complete_clear, complete_state, control_n, primary, queue_state,
-    queue_state_clear,
+    TxQueueControl, complete_clear, complete_state, config, control_n, primary, queue_state,
+    queue_state_clear, tx_block_ack_bitmap_high_q0, tx_block_ack_bitmap_high_q1,
+    tx_block_ack_bitmap_high_q2, tx_block_ack_bitmap_high_q3, tx_block_ack_bitmap_low_q0,
+    tx_block_ack_bitmap_low_q1, tx_block_ack_bitmap_low_q2, tx_block_ack_bitmap_low_q3,
+    tx_block_ack_control_sequence_q0, tx_block_ack_control_sequence_q1,
+    tx_block_ack_control_sequence_q2, tx_block_ack_control_sequence_q3,
+    tx_block_ack_transmitter_address_high_q0, tx_block_ack_transmitter_address_high_q1,
+    tx_block_ack_transmitter_address_high_q2, tx_block_ack_transmitter_address_high_q3,
 };
 use oer_portable_machine_model::{Answers, Read, Write, offset};
 use oer_portable_values_bounded::bits::U32;
@@ -54,6 +65,32 @@ pub enum QueueIs {
     Ended,
 }
 
+/// A publication as its queue's words held it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Started {
+    /// The queue.
+    pub queue: MacTxQueueIndex,
+    /// The low twenty bits of the head descriptor's address.
+    pub head: u32,
+    /// What the PPDU awaits, a code of [`control_n::PlcpFormat`].
+    pub format: U32<{ control_n::PLCP_FORMAT_WIDTH }>,
+    /// The AIFSN, in slots.
+    pub aifsn: u8,
+    /// The backoff, in slots.
+    pub backoff: u16,
+    /// The time after which the hardware takes the chain back, in TU.
+    pub timeout: u16,
+}
+
+/// A BlockAck that the MAC captured for a queue.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Captured {
+    /// The sequence number of its window's first frame.
+    pub start: u16,
+    /// The frames it acknowledges, from the first.
+    pub bitmap: u64,
+}
+
 /// One queue as the model holds it.
 #[derive(Debug, Default)]
 struct Queue {
@@ -70,6 +107,11 @@ struct Queue {
     disables: Cell<usize>,
     /// The status and detail of the last end, in their fields' places.
     result: Cell<u32>,
+    /// `CONFIG` as it was last written.
+    config: Cell<u32>,
+    /// The BlockAck of the next end, then that of the last.
+    next: Cell<Option<Captured>>,
+    captured: Cell<Option<Captured>>,
 }
 
 /// The MAC's four transmit queues, routed by `WIFI_MAC`, over `rest`, the
@@ -77,6 +119,7 @@ struct Queue {
 #[derive(Debug)]
 pub struct MacTransmitQueues<A> {
     queues: [Queue; 4],
+    started: RefCell<Vec<Started>>,
     /// The answers of the words no model owns.
     pub rest: A,
 }
@@ -86,6 +129,7 @@ impl<A> MacTransmitQueues<A> {
     pub fn new(rest: A) -> Self {
         Self {
             queues: Default::default(),
+            started: RefCell::default(),
             rest,
         }
     }
@@ -102,6 +146,16 @@ impl<A> MacTransmitQueues<A> {
     /// How many times `queue` was published.
     pub fn publications(&self, queue: MacTxQueueIndex) -> usize {
         self.queue(queue).publications.get()
+    }
+
+    /// The publications of every queue since the last call, in their order.
+    pub fn started(&self) -> Vec<Started> {
+        self.started.take()
+    }
+
+    /// The next end of `queue`'s chain comes with the BlockAck `captured`.
+    pub fn capture(&self, queue: MacTxQueueIndex, captured: Captured) {
+        self.queue(queue).next.set(Some(captured));
     }
 
     /// How many writes cleared `queue`'s ENABLE.
@@ -135,6 +189,7 @@ impl<A> MacTransmitQueues<A> {
         if queue.is.get() == QueueIs::OnAir {
             queue.is.set(QueueIs::Ended);
             queue.completion.set(true);
+            queue.captured.set(queue.next.take());
             queue.result.set(
                 (status.get() << primary::STATUS_START) | (detail.get() << primary::DETAIL_START),
             );
@@ -144,6 +199,16 @@ impl<A> MacTransmitQueues<A> {
     /// `queue`'s timeout edge rises.
     pub fn time_out(&self, queue: MacTxQueueIndex) {
         self.queue(queue).timeout.set(true);
+    }
+
+    /// The MAC's reset: no queue has a chain and none has an end raised.
+    pub fn reset(&self) {
+        for queue in &self.queues {
+            queue.is.set(QueueIs::Idle);
+            queue.completion.set(false);
+            queue.timeout.set(false);
+            queue.next.set(None);
+        }
     }
 
     /// `queue` reads ENABLE and VALID set from now on, whatever is written.
@@ -170,6 +235,10 @@ impl<A> MacTransmitQueues<A> {
             }
             return;
         }
+        if let Some(queue) = queue_at(write.offset.get(), config::OFFSET, config::STRIDE) {
+            self.queue(queue).config.set(write.word);
+            return;
+        }
         let Some(queue) = control_queue(write.offset.get()) else {
             return;
         };
@@ -185,6 +254,9 @@ impl<A> MacTransmitQueues<A> {
             (QueueIs::Idle, true, true) => {
                 held.publications
                     .set(held.publications.get().saturating_add(1));
+                self.started
+                    .borrow_mut()
+                    .extend(publication(queue, write.word, held.config.get()));
                 QueueIs::Published
             }
             // Invalidated before the air took it: the hardware sends nothing.
@@ -215,6 +287,9 @@ impl<A> MacTransmitQueues<A> {
             let fields = primary::STATUS_MASK | primary::DETAIL_MASK;
             return Some(read.written() & !fields | self.queue(queue).result.get());
         }
+        if let Some(answer) = self.captured(read) {
+            return Some(answer);
+        }
         let queue = control_queue(read.offset.get())?;
         let held = self.queue(queue);
         let (enable, valid) = if held.stuck.get() {
@@ -224,6 +299,40 @@ impl<A> MacTransmitQueues<A> {
             (enable, held.is.get() == QueueIs::Published)
         };
         with_control(queue, read.written(), enable, valid)
+    }
+
+    /// The answer of `read` if it is of a queue's captured BlockAck.
+    fn captured(&self, read: &Read) -> Option<u32> {
+        let (queue, word) = QUEUES
+            .into_iter()
+            .zip(CAPTURED)
+            .find_map(|(queue, words)| {
+                words
+                    .into_iter()
+                    .find(|(offset, _)| {
+                        offset / 4 == usize::try_from(read.offset.get() / 4).unwrap_or(usize::MAX)
+                    })
+                    .map(|(_, word)| (queue, word))
+            })?;
+        let captured = self.queue(queue).captured.get();
+        let Captured { start, bitmap } = captured.unwrap_or(Captured {
+            start: 0,
+            bitmap: 0,
+        });
+        Some(match word {
+            CapturedWord::Sequence { mask, start: place } => {
+                read.written() & !mask | u32::from(start) << place & mask
+            }
+            CapturedWord::BitmapLow => u32::try_from(bitmap & u64::from(u32::MAX)).ok()?,
+            CapturedWord::BitmapHigh => u32::try_from(bitmap >> 32).ok()?,
+            CapturedWord::Received { mask } => {
+                if captured.is_some() {
+                    read.written() | mask
+                } else {
+                    read.written() & !mask
+                }
+            }
+        })
     }
 
     /// The read-only bits of each queue in `masks`, set where `raised`
@@ -306,20 +415,102 @@ fn each_queue(masks: [u32; 4]) -> impl Iterator<Item = (MacTxQueueIndex, u32)> {
     QUEUES.into_iter().zip(masks)
 }
 
+/// The queue whose word of an array of four, `stride` octets apart from `first`,
+/// lies at byte `at`, if one does.
+fn queue_at(at: u32, first: usize, stride: usize) -> Option<MacTxQueueIndex> {
+    QUEUES.into_iter().find(|queue| {
+        (first + stride * queue.bank().get()) / 4 == usize::try_from(at / 4).unwrap_or(usize::MAX)
+    })
+}
+
 /// The queue whose control word lies at byte `at`, if one does.
 fn control_queue(at: u32) -> Option<MacTxQueueIndex> {
-    QUEUES
-        .into_iter()
-        .find(|queue| control_word(*queue) == usize::try_from(at / 4).unwrap_or(usize::MAX))
+    queue_at(at, control_n::OFFSET, control_n::STRIDE)
 }
 
 /// The queue whose primary result word lies at byte `at`, if one does.
 fn result_queue(at: u32) -> Option<MacTxQueueIndex> {
-    QUEUES.into_iter().find(|queue| {
-        (primary::OFFSET + primary::STRIDE * queue.bank().get()) / 4
-            == usize::try_from(at / 4).unwrap_or(usize::MAX)
+    queue_at(at, primary::OFFSET, primary::STRIDE)
+}
+
+/// What `queue`'s publication by the control word `control` started, `config` its
+/// other word: both read through the PAC's part over a copy of the block.
+fn publication(queue: MacTxQueueIndex, control: u32, config: u32) -> Option<Started> {
+    let mut words = vec![0; WIFI_MAC_WORDS];
+    *words.get_mut(control_word(queue))? = control;
+    *words.get_mut((config::OFFSET + config::STRIDE * queue.bank().get()) / 4)? = config;
+    let part = TxQueueControl::host(&mut words).ok()?;
+    let config = part.read_config(queue.bank());
+    let control = part.read_control_n(queue.bank());
+    Some(Started {
+        queue,
+        head: control.descriptor_address_low().get(),
+        format: control.plcp_format(),
+        aifsn: u8::try_from(config.aifsn().get()).ok()?,
+        backoff: u16::try_from(config.contention_window().get()).ok()?,
+        timeout: u16::try_from(config.timeout().get()).ok()?,
     })
 }
+
+/// What a word of a queue's captured BlockAck holds of it.
+#[derive(Clone, Copy)]
+enum CapturedWord {
+    Sequence { mask: u32, start: u32 },
+    BitmapLow,
+    BitmapHigh,
+    Received { mask: u32 },
+}
+
+/// Each queue's four words by their offsets.
+const CAPTURED: [[(usize, CapturedWord); 4]; 4] = {
+    macro_rules! words {
+        ($sequence:ident, $low:ident, $high:ident, $address:ident) => {
+            [
+                (
+                    $sequence::OFFSET,
+                    CapturedWord::Sequence {
+                        mask: $sequence::STARTING_SEQUENCE_MASK,
+                        start: $sequence::STARTING_SEQUENCE_START,
+                    },
+                ),
+                ($low::OFFSET, CapturedWord::BitmapLow),
+                ($high::OFFSET, CapturedWord::BitmapHigh),
+                (
+                    $address::OFFSET,
+                    CapturedWord::Received {
+                        mask: $address::BLOCK_ACK_RECEIVED_MASK,
+                    },
+                ),
+            ]
+        };
+    }
+    [
+        words!(
+            tx_block_ack_control_sequence_q0,
+            tx_block_ack_bitmap_low_q0,
+            tx_block_ack_bitmap_high_q0,
+            tx_block_ack_transmitter_address_high_q0
+        ),
+        words!(
+            tx_block_ack_control_sequence_q1,
+            tx_block_ack_bitmap_low_q1,
+            tx_block_ack_bitmap_high_q1,
+            tx_block_ack_transmitter_address_high_q1
+        ),
+        words!(
+            tx_block_ack_control_sequence_q2,
+            tx_block_ack_bitmap_low_q2,
+            tx_block_ack_bitmap_high_q2,
+            tx_block_ack_transmitter_address_high_q2
+        ),
+        words!(
+            tx_block_ack_control_sequence_q3,
+            tx_block_ack_bitmap_low_q3,
+            tx_block_ack_bitmap_high_q3,
+            tx_block_ack_transmitter_address_high_q3
+        ),
+    ]
+};
 
 /// ENABLE and VALID of `queue`'s control word `word`, read through the
 /// PAC's part over a copy of the block.

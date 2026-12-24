@@ -689,7 +689,7 @@ pub(super) fn fixed<'id, L: Queues, const P: usize>(
 fn ht_limits() -> HtLimits {
     HtLimits {
         spacing: oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::NoRestriction,
-        max_length: 65_535,
+        max_length: oer_protocols_ieee80211_wire::ampdu::PsduOctets::new(65_535),
     }
 }
 
@@ -3038,7 +3038,8 @@ fn engine_refusal(
     frames: usize,
 ) -> Option<&'static str> {
     let most = oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::new(most);
-    super::engine_refusal(staging, window, most, lent, frames)
+    let subframes = ChainLength::constant::<1>();
+    super::engine_refusal(staging, window, most, subframes, lent, frames)
 }
 
 #[test]
@@ -3057,6 +3058,16 @@ fn an_engines_window_is_refused_exactly_at_its_bounds() {
     assert_eq!(refusal(64, 32, 32), None);
     // A port that runs no agreement.
     assert_eq!(refusal(64, 1, 0), Some(capability));
+}
+
+/// A port that says that it sends no subframe has nothing to publish.
+#[test]
+fn a_port_of_no_subframe_is_refused() {
+    let window = oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::new(64);
+    let of = |subframes| super::engine_refusal(PLACES, 16, window, subframes, 1, 1);
+    let refused = Some("a port's A-MPDU has one subframe at least");
+    assert_eq!(of(ChainLength::ZERO), refused);
+    assert_eq!(of(ChainLength::constant::<1>()), None);
 }
 
 #[test]

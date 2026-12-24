@@ -592,7 +592,9 @@ chain of its category is on the air while it publishes.
 An aggregate's time is the lower of its PPDU's own longest
 (`PhyRate::max_txtime`) and what the category's TXOP limit leaves of the
 exchange around it: its BlockAck a SIFS after it, at the lowest mandatory
-rate, and the control exchange that protects it (`cost::aggregate_air`). A
+rate, and the control exchange that protects it (`cost::aggregate_air`). The PPDU is within that time
+at 20 MHz, whatever width its rate has (`PhyRate::at_20_mhz`): where the second channel is busy
+the MAC may send it so, and the aggregate is made before that is known. A
 limit of zero bounds nothing. The limit is the plane's alone: it is read of
 the set in force as the aggregate is published and never crosses the port.
 A single MPDU is not cut by the limit: nothing here fragments it.

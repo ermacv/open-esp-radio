@@ -28,10 +28,10 @@ use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee80211_contracts_lower_mac::owner::Station;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Backoff, BackoffDraw, ByCategory, Contention, Delivery, EdcaParameterSet, FrameRoom,
-    IndeterminateCause, Joins, Laying, PhyRate, PortRates, Ppdu, Protection, Publish, Published,
-    RemainingLifetime, Sent, Settlement, SingleEnd, SingleOutcome, SingleResponse, SupportedEdca,
-    TxOutcome, TxPort, TxResponse, TxStage,
+    Backoff, BackoffDraw, ByCategory, ChainLength, Contention, Delivery, EdcaParameterSet,
+    FrameRoom, IndeterminateCause, Joins, Laying, PhyRate, PortRates, Ppdu, Protection, Publish,
+    Published, RemainingLifetime, Sent, Settlement, SingleEnd, SingleOutcome, SingleResponse,
+    SupportedEdca, TxOutcome, TxPort, TxResponse, TxStage,
 };
 use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_core_datapath::record;
@@ -66,7 +66,7 @@ pub(super) const BYTES: usize = 26 + 8 + 8 + FRAME + 2;
 /// at a time.
 pub(super) const BUFFERS: usize = if cfg!(feature = "buffers-64") { 64 } else { 8 };
 /// The most frames a stream's aggregate goes with: every buffer.
-pub(super) const MOST_SUBFRAMES: u16 = BUFFERS as u16;
+pub(super) const MOST_SUBFRAMES: ChainLength = ChainLength::constant::<BUFFERS>();
 /// The time a frame has to leave, in TU: past it the hardware's timeout
 /// ends a frame the air did not take, and the burst goes on.
 const LIFETIME_TU: u16 = 20;
