@@ -16,6 +16,7 @@ oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/c
 oer-portable-time-values = { path = "../../../portable/time/values" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics", "zeroable_maybe_uninit"] }
 embassy-futures = "0.1.2"
+heapless = "0.9.3"
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 oer = { path = "../../../oer", features = ["console", "network"] }

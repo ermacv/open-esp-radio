@@ -1971,6 +1971,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "embassy-futures",
+ "heapless",
  "oer",
  "oer-hil-agent",
  "oer-hil-scenarios-network",
@@ -3416,6 +3417,7 @@ dependencies = [
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
+ "oer-portable-values-counter",
  "oer-soc-espressif-esp32s31-drivers-brownout",
  "oer-soc-espressif-esp32s31-drivers-cache",
  "oer-soc-espressif-esp32s31-drivers-cpu-clock",

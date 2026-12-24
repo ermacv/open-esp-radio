@@ -11,8 +11,11 @@
 //!
 //! Beside it the bootstrap counts the starts
 //! ([`oer_soc_espressif_family_contracts_layout::starts`]): the number it raises and
-//! the stage it found are its own words, which the runtime reads.
+//! the stage it found are its own words, which the runtime reads, and so is the slow
+//! clock's rate that it measured.
 
+use oer_portable_memory_placement::retained::RetainedCell;
+use oer_soc_espressif_family_boot::slow_clock::SlowClockRate;
 use oer_soc_espressif_family_contracts_layout::{
     boot_stage::BootStage,
     starts::{self, Start},
@@ -73,6 +76,22 @@ pub fn count(previous: Previous) -> Option<Start> {
     starts::number(words)
 }
 
+/// Hand the slow clock's measured `rate` on to the runtime.
+pub fn slow_clock(rate: SlowClockRate) {
+    hand_on(&STARTS, rate);
+}
+
+fn hand_on(starts: &RetainedCell<starts::StartWords>, rate: SlowClockRate) {
+    if let Some(mut held) = starts.try_lock() {
+        let words = starts::measured(
+            oer_portable_machine_mmio::read_volatile(&*held),
+            rate.rate().get(),
+        );
+        // Volatile: the runtime reads the words, nothing here does.
+        oer_portable_machine_mmio::write_volatile(&mut *held, words);
+    }
+}
+
 /// Write `stage` into the word. A held cell, which the bootstrap's one hart
 /// never leaves, skips the write.
 pub fn reached(stage: BootStage) {
@@ -96,6 +115,29 @@ mod tests {
         reached(BootStage::Handoff);
         assert_eq!(previous().name(), "HANDOFF");
         assert_eq!(Previous::NoRecord.name(), "none");
+    }
+
+    #[test]
+    fn the_measured_rate_goes_beside_the_start_s_number() {
+        use oer_portable_values_bounded::bits::U32;
+        use oer_portable_values_counter::Hertz;
+        use oer_soc_espressif_family_boot::slow_clock::SlowClockRate;
+        use oer_soc_espressif_family_contracts_layout::starts;
+        oer_soc_espressif_family_contracts_layout::retained_static! {
+            static KEPT: [u32; 5];
+        }
+        *KEPT.try_lock().unwrap() = starts::started([0; 5], Some(BootStage::Psram));
+        let rate = SlowClockRate::counted(
+            Hertz::constant::<40_000_000>(),
+            U32::<15>::constant::<1024>(),
+            U32::<25>::constant::<268_966>(),
+        )
+        .unwrap();
+        super::hand_on(&KEPT, rate);
+        let words = *KEPT.try_lock().unwrap();
+        assert_eq!(starts::slow_clock_hertz(words), Some(152_286));
+        assert_eq!(starts::number(words), Some(super::Start::FIRST));
+        assert_eq!(starts::found(words), Some(BootStage::Psram));
     }
 
     #[test]

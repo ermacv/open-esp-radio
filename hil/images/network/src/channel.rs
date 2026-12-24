@@ -5,9 +5,7 @@
 //! its two ends. An end stays with the future that polls it (`!Send`): its waits wake
 //! that one task.
 
-use core::future::Future;
 use core::marker::PhantomData;
-use core::pin::pin;
 use core::task::{Context, Poll};
 
 use oer_portable_memory_hand_over::{
@@ -98,12 +96,6 @@ impl<O, I, const N: usize, W: QueueNotify, P: QueueNotify> End<O, I, N, W, P> {
     /// more than this end: [`Self::receive`] waits for it alone.
     pub fn poll_receive_ready(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         self.receive.poll_ready(cx)
-    }
-
-    /// Ready if there is room to send; if not, `cx` hears of it. As
-    /// [`Self::poll_receive_ready`], for who waits for more.
-    pub fn poll_send_ready(&mut self, cx: &mut Context<'_>) -> Poll<()> {
-        pin!(self.send.ready()).poll(cx).map(drop)
     }
 }
 

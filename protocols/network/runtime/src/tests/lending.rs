@@ -184,6 +184,41 @@ fn a_slow_lending_socket_leaves_the_copying_socket_and_control_their_own() {
     });
 }
 
+/// The table of `docs/network.md`: a lent datagram is read where the port has it, and one that
+/// the port copied for its form lies in a block.
+#[test]
+fn a_lent_datagram_is_not_copied_and_one_the_port_copied_once_more() {
+    use super::copies::{blocks, mark};
+    for (holds, copies) in [
+        (Holding::Lendable, 0),
+        (Holding::Copied(CopyReason::Format), 1),
+    ] {
+        with_local_network(|right| {
+            let (mut service, copying, mut lending, wire, stop) = lending(right, 4, 1);
+            let clock = Box::leak(Box::new(VirtualClock::new()));
+            let drive = async {
+                holding(&wire, holds);
+                arrive(&wire, LENDING, &mark());
+                match lending.receive().await.unwrap() {
+                    Received::Lent(mut lent) => assert_eq!(lent.data().unwrap(), mark()),
+                    Received::Copied(copied) => {
+                        assert_eq!(copied.block.octets(), mark());
+                        lending.socket().release(copied.block).unwrap();
+                    }
+                    Received::Undelivered(word) => panic!("a word came: {word:?}"),
+                }
+                settle().await;
+                stop.try_send(()).ok().unwrap();
+            };
+            run_tasks(clock, service.run(clock, &mut ()), drive);
+            let mut ended = service.retire();
+            // The port's buffer, and the blocks.
+            assert_eq!(1 + blocks(&mut ended.retired.pool, &mark()), 1 + copies);
+            drop(copying);
+        });
+    }
+}
+
 #[test]
 fn a_returned_buffer_frees_its_credit_for_the_next_datagram() {
     with_local_network(|right| {

@@ -48,15 +48,6 @@ impl MacTxQueueIndex {
         }
     }
 
-    pub const fn from_bits(bits: U32<2>) -> Self {
-        match bits.get() {
-            0 => Self::Zero,
-            1 => Self::One,
-            2 => Self::Two,
-            _ => Self::Three,
-        }
-    }
-
     pub const fn get(self) -> u32 {
         self as u32
     }
@@ -80,11 +71,6 @@ impl MacTxQueueIndex {
             Self::Two => Index::constant::<1>(),
             Self::Three => Index::constant::<0>(),
         }
-    }
-}
-impl From<MacTxQueueIndex> for usize {
-    fn from(queue: MacTxQueueIndex) -> Self {
-        queue as usize
     }
 }
 const _: () = {
@@ -112,11 +98,6 @@ impl MacTxPtiCount {
     /// The value of a 12-bit field, which the range holds whole.
     pub const fn from_bits(bits: U32<{ pti::COUNT_WIDTH }>) -> Self {
         Self(bits)
-    }
-
-    /// Return the checked numeric value.
-    pub const fn get(self) -> u32 {
-        self.0.get()
     }
 
     /// The count as the PTI word's `COUNT` field holds it.
@@ -175,11 +156,6 @@ impl MacHeBssColor {
         Self(bits)
     }
 
-    /// Return the checked numeric value.
-    pub const fn get(self) -> u32 {
-        self.0.get()
-    }
-
     /// The value as its register field.
     pub const fn field(self) -> U32<{ multi_bssid_control::BSS_COLOR_WIDTH }> {
         self.0
@@ -187,7 +163,7 @@ impl MacHeBssColor {
 }
 
 /// The interface's selector in a TX queue's `PLCP1.BSSID_SELECT`, which the
-/// model leaves a number: the HAL writes the interface's own value there.
+/// model leaves a number: a frame's program writes the interface's own value there.
 ///
 /// SOURCE(esp32s31): `libpp[hal_mac_tx.o]::mac_tx_set_plcp1+0x38..0x46` (pinned
 /// `esp32-wifi-lib@f856b5db`, `libpp.a` SHA-256 `4b9cd74b…`) stores bits
@@ -196,7 +172,7 @@ impl MacHeBssColor {
 /// `libpp[hal_debug.o]::dbg_read_key_entry` prints bits 24:23 as
 /// `bssid_sel`. The vendor's station frames carry zero there
 /// (`HIL_VENDOR_HE20_MCS0_DCM_RAW_2026_07_29`, PLCP1 `0x0401a000`). That
-/// the selector is the interface's value for every interface is the HAL's
+/// the selector is the interface's value for every interface is this unit's
 /// reading, not a vendor record: no capture of an access point's frame
 /// establishes selector one.
 pub(crate) const fn interface_bssid_select(

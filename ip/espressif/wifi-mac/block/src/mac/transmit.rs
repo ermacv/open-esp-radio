@@ -17,22 +17,25 @@ use crate::registers::{
     control,
     control_n::{self, PlcpFormat},
     data_length,
-    dictionaries::{FecCoding, GuardInterval, HtChannelWidth, Interface, TxCompletionStatus},
+    dictionaries::{
+        FecCoding, GuardInterval, HtChannelWidth, Interface, RtsErrorDetail, TxCompletionStatus,
+        TxErrorDetail,
+    },
     he_control,
     he_su_signal_a1::{self, GiLtf},
     he_su_signal_a2_length, ht_descriptor_counts, ht_signal,
     layouts::WifiTxDmaDescriptor,
     length_control::{self, RtsRate, TxopListSelect},
     plcp1::{self, Rate as PlcpRate, VectorFormat},
-    power, protection,
+    power, primary, protection,
     pti::Txop,
+    tx_block_ack_control_sequence_q0,
 };
 
 mod block_ack;
 mod quantities;
 mod queue;
 
-pub use block_ack::TX_BLOCK_ACK_BITMAP_BITS;
 pub use quantities::{
     MacAifsn, MacBackoff, MacHeApepLength, MacHeDcm, MacHeSpatialReuse, MacHtLength,
     MacLegacyLength, MacMinimumMpduLength, MacTxDescriptorCount, MacTxKey, MacTxPowerCode,
@@ -362,7 +365,7 @@ pub struct MacLegacyTxParameters {
     pub queue: MacTxQueueSettings,
 }
 
-/// HAL-owned register program for one bounded legacy PPDU.
+/// The register program of one bounded legacy PPDU.
 ///
 /// All register images are private. Higher layers can retain and inspect the
 /// semantic values through accessors, but cannot publish or test raw PLCP
@@ -499,7 +502,7 @@ pub struct MacHtTxParameters {
     pub queue: MacTxQueueSettings,
 }
 
-/// HAL-owned register program for one bounded HT PPDU.
+/// The register program of one bounded HT PPDU.
 ///
 /// Whole queue-vector words and their field geometry remain private. Higher
 /// layers select only protocol-semantic values and bind them to a prepared DMA
@@ -621,7 +624,7 @@ pub struct MacHeTxParameters {
     pub queue: MacTxQueueSettings,
 }
 
-/// HAL-owned transaction for one bounded HE SU PPDU.
+/// The register program of one bounded HE SU PPDU.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacHeTxProgram {
     parameters: MacHeTxParameters,
@@ -642,32 +645,66 @@ pub enum MacTxFlow {
     TriggerBased,
 }
 
-/// A completion's top-level status as the queue's result word holds it.
+/// A completion's detail, by the dictionary that its status chooses.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MacTxDetail<D> {
+    /// A detail the register model names.
+    Named(D),
+    /// One it does not name, which each status's own handler of the vendor
+    /// takes in its own way.
+    Unnamed(U32<{ primary::DETAIL_WIDTH }>),
+}
+
+/// How a queue's transmission ended, as its result word says it: the status,
+/// and the detail of a status that has a dictionary for it.
+///
+/// SOURCE(esp32s31): `BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221`,
+/// `BLOB_LMAC_TX_COMPLETE_DETAIL_DISPATCH_20261221`: the vendor reads the
+/// detail of these two statuses alone.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MacTxCompletionStatus {
-    /// A status the register model names.
-    Named(TxCompletionStatus),
+    /// The frame exchange succeeded.
+    Success,
+    /// The protection exchange failed.
+    RtsError(MacTxDetail<RtsErrorDetail>),
+    /// No CTS answered the protection frame.
+    CtsTimeout,
+    /// The transmission failed.
+    TxError(MacTxDetail<TxErrorDetail>),
+    /// No acknowledgement answered the frame.
+    AckTimeout,
     /// A status the model does not name: 3 or above 5, which end in the
-    /// vendor's assertion (SOURCE(esp32s31): the dictionary's
-    /// `BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221`). The hardware must
-    /// not give it; the bits are kept for the diagnostic record.
-    Unnamed(U32<4>),
+    /// vendor's assertion. The hardware must not give it; the bits are kept
+    /// for the diagnostic record.
+    Unnamed {
+        status: U32<{ primary::STATUS_WIDTH }>,
+        detail: U32<{ primary::DETAIL_WIDTH }>,
+    },
 }
 
 impl MacTxCompletionStatus {
-    /// The status the result word's bits name.
-    const fn observed(bits: U32<4>) -> Self {
-        match TxCompletionStatus::from_bits(bits) {
-            Some(status) => Self::Named(status),
-            None => Self::Unnamed(bits),
-        }
-    }
-
-    /// The bits the result word held.
-    pub const fn bits(self) -> U32<4> {
-        match self {
-            Self::Named(status) => status.bits(),
-            Self::Unnamed(bits) => bits,
+    /// What the result word's two fields say.
+    const fn observed(
+        status: U32<{ primary::STATUS_WIDTH }>,
+        detail: U32<{ primary::DETAIL_WIDTH }>,
+    ) -> Self {
+        match TxCompletionStatus::from_bits(status) {
+            Some(TxCompletionStatus::Success) => Self::Success,
+            Some(TxCompletionStatus::RtsError) => {
+                Self::RtsError(match RtsErrorDetail::from_bits(detail) {
+                    Some(named) => MacTxDetail::Named(named),
+                    None => MacTxDetail::Unnamed(detail),
+                })
+            }
+            Some(TxCompletionStatus::CtsTimeout) => Self::CtsTimeout,
+            Some(TxCompletionStatus::TxError) => {
+                Self::TxError(match TxErrorDetail::from_bits(detail) {
+                    Some(named) => MacTxDetail::Named(named),
+                    None => MacTxDetail::Unnamed(detail),
+                })
+            }
+            Some(TxCompletionStatus::AckTimeout) => Self::AckTimeout,
+            None => Self::Unnamed { status, detail },
         }
     }
 }
@@ -693,11 +730,10 @@ impl MacAckSnr {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacTxCompletionObservation {
     status: MacTxCompletionStatus,
-    detail: u8,
     /// This queue completed as part of a hardware Trigger-based transmit flow.
     ///
     /// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::hal_mac_get_txq_in_trig_flow_state` and
-    /// `libpp[lmac.o]::lmacProcessTxComplete`. The HAL returns
+    /// `libpp[lmac.o]::lmacProcessTxComplete`. The first returns
     /// `QUEUE_STATE[31:24]` as one bitmap; the completion dispatcher selects
     /// the completed queue's bit.
     flow: MacTxFlow,
@@ -710,10 +746,6 @@ pub struct MacTxCompletionObservation {
 impl MacTxCompletionObservation {
     pub const fn status(self) -> MacTxCompletionStatus {
         self.status
-    }
-
-    pub const fn detail(self) -> u8 {
-        self.detail
     }
 
     /// Whether the queue completed within a hardware Trigger-based flow.
@@ -742,10 +774,9 @@ impl MacTxCompletionObservation {
 
     /// Construct a semantic completion supplied by a native hardware model.
     #[cfg(any(test, feature = "test-support"))]
-    pub const fn new_model(status: MacTxCompletionStatus, detail: u8) -> Self {
+    pub const fn new_model(status: MacTxCompletionStatus) -> Self {
         Self {
             status,
-            detail,
             flow: MacTxFlow::Ordinary,
             trigger_based_packet_count: 0,
             last_transmission: MacTxFlow::Ordinary,
@@ -761,59 +792,23 @@ impl MacTxCompletionObservation {
     }
 }
 
-/// TX completion and BlockAck sampled before acknowledging the completion
-/// edge for one A-MPDU.
+/// The BlockAck that a completed queue captured.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacHtAmpduCompletionObservation {
-    tx: MacTxCompletionObservation,
-    block_ack_control: u8,
-    block_ack_starting_sequence: u16,
-    block_ack_bitmap: u64,
-    /// Hardware says the completed PPDU received a BlockAck response.
-    ///
-    /// This is independent of the ordinary TX status. The bitmap registers
-    /// are not cleared at every completion and therefore must not be trusted
-    /// when this result bit is clear.
-    block_ack_received: bool,
+pub struct MacTxBlockAck {
+    /// The Starting Sequence Number.
+    pub starting_sequence: U32<{ tx_block_ack_control_sequence_q0::STARTING_SEQUENCE_WIDTH }>,
+    /// The bitmap, its first MPDU in the lowest bit.
+    pub bitmap: u64,
 }
 
-impl MacHtAmpduCompletionObservation {
-    pub const fn tx(self) -> MacTxCompletionObservation {
-        self.tx
-    }
-
-    pub const fn block_ack_control(self) -> u8 {
-        self.block_ack_control
-    }
-
-    pub const fn block_ack_starting_sequence(self) -> u16 {
-        self.block_ack_starting_sequence
-    }
-
-    pub const fn block_ack_bitmap(self) -> u64 {
-        self.block_ack_bitmap
-    }
-
-    pub const fn block_ack_received(self) -> bool {
-        self.block_ack_received
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub const fn new_model(
-        tx: MacTxCompletionObservation,
-        block_ack_control: u8,
-        block_ack_starting_sequence: u16,
-        block_ack_bitmap: u64,
-        block_ack_received: bool,
-    ) -> Self {
-        Self {
-            tx,
-            block_ack_control,
-            block_ack_starting_sequence,
-            block_ack_bitmap,
-            block_ack_received,
-        }
-    }
+/// The completion of a PPDU that asks for a BlockAck, taken with it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MacTxBlockAckCompletion {
+    pub tx: MacTxCompletionObservation,
+    /// None where the MAC says that none came: its words then hold an earlier
+    /// one's, since no completion clears them. The transmission's own status
+    /// does not say it.
+    pub block_ack: Option<MacTxBlockAck>,
 }
 
 /// The fixed settle of a queue's abort, between forcing CCA and the
@@ -1487,11 +1482,11 @@ impl<P: Placement> Mac<P> {
             MacTxFlow::Ordinary
         };
         let (status, detail) = if matches!(last_transmission, MacTxFlow::TriggerBased) {
-            (alternate.status(), alternate.detail())
+            (alternate.status(), U32::from(alternate.detail()))
         } else {
-            (primary.status(), primary.detail())
+            (primary.status(), U32::from(primary.detail()))
         };
-        let status = MacTxCompletionStatus::observed(status);
+        let status = MacTxCompletionStatus::observed(status, detail);
         let common = &mut self.tx_common;
         let flow = if queue::queue_in_trigger_flow(common, queue) {
             MacTxFlow::TriggerBased
@@ -1502,7 +1497,6 @@ impl<P: Placement> Mac<P> {
         common.order(Fence::All);
         MacTxCompletionObservation {
             status,
-            detail,
             flow,
             trigger_based_packet_count,
             last_transmission,
@@ -1515,21 +1509,15 @@ impl<P: Placement> Mac<P> {
     /// acknowledging its TX-complete edge.
     ///
     /// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::hal_mac_tx_get_blockack` and the recovered event-23 completion order.
-    /// The three BlockAck words belong to the completed queue and must be read
+    /// The BlockAck words belong to the completed queue and must be read
     /// while that completion edge still owns the result registers.
     pub fn take_mac_block_ack_completion(
         &mut self,
         completed: MacTxCompleted,
-    ) -> MacHtAmpduCompletionObservation {
-        let block_ack = self.read_tx_block_ack_observation(completed.queue);
+    ) -> MacTxBlockAckCompletion {
+        let block_ack = self.captured_block_ack(completed.queue);
         let tx = self.take_mac_tx_completion(completed);
-        MacHtAmpduCompletionObservation {
-            tx,
-            block_ack_control: block_ack.control,
-            block_ack_starting_sequence: block_ack.starting_sequence,
-            block_ack_bitmap: block_ack.bitmap,
-            block_ack_received: block_ack.block_ack_received,
-        }
+        MacTxBlockAckCompletion { tx, block_ack }
     }
 
     /// Abort the queue read `timed_out` by the vendor's sequence, in one step: force CCA to
@@ -1615,8 +1603,7 @@ impl<P: Placement> Mac<P> {
     /// Program `queue` for the chain at `head` and start it: the timeout,
     /// the PPDU's vector words, EDCA and protection, then ENABLE|VALID, each
     /// side fenced. Nothing is read: the caller's own state is the proof the
-    /// queue holds no chain
-    /// ([`MacTransmit::start_chain_tx`](crate::radio::ieee80211::tx_queue::MacTransmit::start_chain_tx)).
+    /// queue holds no chain.
     ///
     /// SOURCE(esp32s31): the recovered `libpp[lmac.o]::lmacSetTxFrame` parent's order
     /// (`hal_mac_tx_config_timeout`, `hal_mac_tx_set_ppdu`, the EDCA and
@@ -1659,8 +1646,7 @@ impl<P: Placement> Mac<P> {
     /// hardware must not do; the queue keeps its chain.
     ///
     /// SOURCE(esp32s31): `libpp[lmac.o]::lmacProcessTxopQComplete`'s disable after a
-    /// completion; the read of the two bits is this HAL's observation of the
-    /// disable.
+    /// completion; the vendor does not read the two bits after it.
     pub fn detach_completed_mac_tx<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,

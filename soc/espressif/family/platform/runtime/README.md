@@ -47,7 +47,7 @@ one grant, so one controller and one router.
 `entry!` supplies that entry, the image's single panic handler and the common
 CPU-exception handler. The image
 passes the HAL reset root's unstarted runtime partition to `adoption::run`,
-with its composition binding, interrupt table, board mapping adapter and
+with its composition binding, the chip's arming of its watchdogs, interrupt table, board mapping adapter and
 previous-fault reporter. The runner calls `oer-soc-espressif-family-boot::adoption::initialize`
 for CPU-rate/clock adoption, console/core/debug installation, runtime watchdog
 arming and interrupt-owner publication. Isolated verifiers call that same driver
@@ -191,12 +191,16 @@ and it is that record which tells the end. Each word is checked by itself and ha
 | Word | Writer | Where |
 | --- | --- | --- |
 | this start's number, and the stage found | the bootstrap, once it holds the core beside the harts | right below the boot's stage word ([`starts`](../../contracts/layout/src/starts.rs)) |
+| the slow clock's rate, which this start measured | the bootstrap, once it measured it; it clears the last start's as it counts | beside the number |
 | the boot's stage | the bootstrap, then the runtime | the chip's fixed address |
 | the last start that was well | the runtime (`starts`) | its retained records |
 
 - **The number** goes up by one a start, whatever it ends by. Where memory holds none it
   begins at one, and the runtime lets go every record: they name starts of a count that is
   gone.
+- **The rate** (`starts::slow_clock`) is what the watchdogs' holds are counted at. Without
+  one the adoption refuses (`slow-clock-rate-unknown`) before it arms them, once the chip
+  can be reset.
 - **How many in a row** (`starts::count`) is the distance to the last well start. A
   program says when it is well (`starts::well`); no library does. A power-on and a
   program's own restart begin a new row.
@@ -225,14 +229,15 @@ It is less than [the policy](../../../../../docs/architecture.md#fatal-decisions
 - An architectural ID outside the facts' harts is `InvalidHart { raw }`, never another
   hart. The path records the raw ID, seals the free control owners and requests the
   reset; it takes no lent or held owner.
-- A stage-two boot failure keeps its reason before any output and resets with the watchdog
-  preserved. The bootstrap's halt is a path of its own.
+- A stage-two boot failure keeps its reason before any output and resets the chip. The
+  watchdog is armed by then, but where the slow clock's rate was missing: that refusal comes
+  first, and has the software's reset alone. The bootstrap's halt is a path of its own.
 - The panic handler keeps a message without parameters (`PanicMessage::as_str()`) and marks
   one with parameters without rendering it.
 - `NOLOAD` prevents an initialization at startup and promises no retention.
   `HW1_S31_RESET_20261026` (the register evidence) observes a probe's record surviving
   `SYS_SW_RST`, and `HW_S31_LP_RAM_OUTLIVES_RTC_WATCHDOG_20261223` the count of the starts
-  surviving the watchdog's `ResetRtc`; nothing is established for the super watchdog,
+  surviving the watchdog's reset of the RTC domain; nothing is established for the super watchdog,
   a brownout or a loss of power. A checksum validates stored words, not their atomicity
   when the power fails.
 
