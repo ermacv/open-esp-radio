@@ -18,19 +18,17 @@
 //!
 //! Every step is a register read through a typed accessor or a bounded
 //! copy, without allocation, waiting or a panic path, so the hook stays a
-//! short leaf of the fatal path. The next boot's [`report_previous`] prints
-//! them before the runtime prints the record and clears it.
+//! short leaf of the fatal path. The next boot prints them inside the runtime's one report
+//! of the record ([`report_beside`]), which clears both only when every line was taken.
 
 #[cfg(any(test, target_arch = "riscv32"))]
 use oer_portable_records_diagnostics::Note;
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_interrupt_table::SourceNumber;
+#[cfg(any(test, target_arch = "riscv32"))]
+use oer_soc_espressif_family_platform_runtime::adoption::Refused;
 #[cfg(target_arch = "riscv32")]
-use oer_soc_espressif_family_platform_runtime::{
-    retained_fault::{Claim, Recorded},
-    starts::Start,
-    trap,
-};
+use oer_soc_espressif_family_platform_runtime::{retained_fault::Claim, starts::Start, trap};
 
 pub use oer_soc_espressif_esp32s31_hal::system::platform::interrupt_controller::SOURCE_WORDS;
 const _: () = if SOURCE_WORDS * 32 > u16::MAX as usize + 1 {
@@ -156,9 +154,9 @@ pub fn capture(
         &oer_soc_espressif_esp32s31_hal::system::cores::StopTheWorld<'_>,
         oer_soc_espressif_esp32s31_hal::system::cores::StopError,
     >,
-    recorded: &mut Recorded<'_>,
+    beside: &mut trap::Beside<'_>,
 ) {
-    recorded.supplement(&[bytemuck::bytes_of(&observe(frame, stop).payload())]);
+    beside.supplement(&observe(frame, stop).payload());
 }
 
 #[cfg(target_arch = "riscv32")]
@@ -186,7 +184,7 @@ fn observe(
         }
     }
     // The trap frame's cause: an interrupt reaches this hook only from a
-    // line the table never vectors.
+    // line that is not vectored, and the start leaves none.
     let mcause = frame.mcause as usize;
     let interrupt = mcause & (1 << 31) != 0;
     let line = interrupt.then(|| {
@@ -244,20 +242,25 @@ pub fn peek_previous() -> Option<Observed> {
     trap::peek_previous(|_, supplement| supplement.and_then(Observed::of))?
 }
 
-/// Print the previous boot's observations early at boot, before the runtime prints the
-/// exception they follow and clears both.
+/// Print what the hook read after `trap`, which ended the last start: the runtime's report
+/// of the exception asks it, and clears the record only when every line of both was taken.
+/// Octets that are no observations of ours say nothing.
+///
+/// # Errors
+///
+/// A line was refused.
 #[cfg(target_arch = "riscv32")]
-pub fn report_previous() {
-    let _reported = trap::peek_previous(|trap, supplement| {
-        let observed = supplement.and_then(Observed::of)?;
-        let start = trap.start.map_or(0, Start::get);
-        Some(report(start, trap.mepc, &observed, |note| {
-            crate::console::early(note)
-                .is_whole()
-                .then_some(())
-                .ok_or(())
-        }))
-    });
+pub(crate) fn report_beside(trap: &trap::PreviousException, read: &[u8]) -> Result<(), Refused> {
+    let Some(observed) = Observed::of(read) else {
+        return Ok(());
+    };
+    let start = trap.start.map_or(0, Start::get);
+    report(start, trap.mepc, &observed, |note| {
+        crate::console::early(note)
+            .is_whole()
+            .then_some(())
+            .ok_or(Refused)
+    })
 }
 
 /// Print the task stack's watchpoint, which the runtime's handoff armed on
@@ -281,8 +284,8 @@ fn report(
     start: u32,
     mepc: u32,
     observed: &Observed,
-    mut emit: impl FnMut(&Note<'_>) -> Result<(), ()>,
-) -> Result<(), ()> {
+    mut emit: impl FnMut(&Note<'_>) -> Result<(), Refused>,
+) -> Result<(), Refused> {
     // Names the trap, by its start and `mepc`, that the other notes follow.
     emit(&Note::fatal_trap_vectors(
         start,

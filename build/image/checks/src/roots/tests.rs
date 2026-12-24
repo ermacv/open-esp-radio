@@ -7,6 +7,7 @@ const HANDLER: u32 = 0x400;
 const SECONDARY: u32 = 0x500;
 const FAULT: u32 = 0x600;
 const STARTER: u32 = 0x700;
+const UNSERVED: u32 = 0x380;
 const SLOTS: u32 = 4;
 
 fn root(symbol: &str, kind: RootKind, presence: Presence) -> Root {
@@ -26,12 +27,24 @@ fn roots() -> Vec<Root> {
         root(
             "stub",
             RootKind::VectorEntry { hart: 0, line: 1 },
-            Presence::Required,
+            Presence::Linked,
         ),
         root(
             "handler",
             RootKind::Handler { hart: 0, line: 1 },
-            Presence::Required,
+            Presence::Linked,
+        ),
+        root("unserved", RootKind::UnservedEntry, Presence::Required),
+        // Line 2 has no row: neither is linked.
+        root(
+            "stub2",
+            RootKind::VectorEntry { hart: 0, line: 2 },
+            Presence::Linked,
+        ),
+        root(
+            "handler2",
+            RootKind::Handler { hart: 0, line: 2 },
+            Presence::Linked,
         ),
         root(
             "secondary",
@@ -54,6 +67,7 @@ fn installed() -> View {
         ("trap", TRAP),
         ("stub", STUB),
         ("handler", HANDLER),
+        ("unserved", UNSERVED),
         ("secondary", SECONDARY),
         ("fault", FAULT),
         ("starter", STARTER),
@@ -73,8 +87,9 @@ fn installed() -> View {
             (at(STARTER + 12), at(SECONDARY)),
             (at(SECONDARY + 16), at(FAULT)),
         ]),
-        // Hart 0's line 1 holds the stub (with the CLIC mode bit).
-        vector_words: Vec::from([0, STUB | 1, 0, 0, 0, 0, 0, 0]),
+        // Hart 0's line 1 holds the stub (with the CLIC mode bit), its line 2 the entry of
+        // the lines without a row.
+        vector_words: Vec::from([0, STUB | 1, UNSERVED, 0, 0, 0, 0, 0]),
         uses: Vec::new(),
         objects: BTreeMap::new(),
     }
@@ -89,7 +104,8 @@ fn refusal(view: &View, roots: &[Root], bounds: &[String]) -> String {
 #[test]
 fn every_root_installed_where_its_kind_says_is_checked_with_its_address() {
     let checks = check(&installed(), &roots(), &["bound".into()], SLOTS).expect("checked");
-    assert_eq!(checks.roots.len(), roots().len());
+    assert_eq!(checks.roots.len(), roots().len() - 2);
+    assert_eq!(checks.address(RootKind::UnservedEntry), Some(at(UNSERVED)));
     assert_eq!(checks.address(RootKind::ExceptionEntry), Some(at(TRAP)));
     assert_eq!(
         checks.address(RootKind::Handler { hart: 0, line: 1 }),
@@ -140,11 +156,29 @@ fn a_secondary_harts_entries_are_linked_together_or_not_at_all() {
     view.functions.remove("secondary");
     view.functions.remove("fault");
     let checks = check(&view, &roots(), &[], SLOTS).expect("checked");
-    assert_eq!(checks.roots.len(), roots().len() - 2);
+    assert_eq!(checks.roots.len(), roots().len() - 4);
     // One without the other refuses.
     let mut view = installed();
     view.functions.remove("fault");
     assert!(refusal(&view, &roots(), &[]).contains("`fault` is missing beside its hart's entry"));
+}
+
+#[test]
+fn a_line_without_a_row_is_entered_by_the_one_entry_of_such_lines() {
+    // Its word names nothing, or another function.
+    for word in [0, HANDLER] {
+        let mut view = installed();
+        view.vector_words[2] = word;
+        assert!(refusal(&view, &roots(), &[]).contains("`unserved`"));
+    }
+    // A row's handler without its line's entry, and an entry without its handler.
+    let mut view = installed();
+    view.functions
+        .insert("handler2".into(), (at(FAULT), at(FAULT + 0x40)));
+    assert!(refusal(&view, &roots(), &[]).contains("`stub2` is missing beside its handler"));
+    let mut view = installed();
+    view.functions.remove("handler");
+    assert!(refusal(&view, &roots(), &[]).contains("`handler` is missing beside its line's entry"));
 }
 
 #[test]

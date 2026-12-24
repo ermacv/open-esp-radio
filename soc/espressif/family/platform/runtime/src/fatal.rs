@@ -12,7 +12,9 @@
 #[cfg(target_arch = "riscv32")]
 use crate::last::Said;
 #[cfg(target_arch = "riscv32")]
-use crate::retained_fault::{Ends, Taken};
+use crate::retained_fault::{Ends, Taken, holding};
+#[cfg(target_arch = "riscv32")]
+use oer_portable_records_diagnostics::Name;
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_contracts_platform::{AwaitWatchdog, InvalidHart, Platform};
 
@@ -31,7 +33,7 @@ pub fn fatal_halt<P: Platform>(
             Err(taken) => return reset_unclaimed::<P>(fatal, taken),
         };
         if P::fatal_hart(&fatal).is_err() {
-            reset_claimed_with::<P>(fatal, &claim, |_, _| ());
+            reset_claimed_with::<P, _>(fatal, &claim, |_, _| ());
         } else {
             fatal_path(&claim, fatal);
         }
@@ -41,43 +43,43 @@ pub fn fatal_halt<P: Platform>(
 /// Reset the chip from a fatal path that records its state first: mask this
 /// hart's interrupts for good, stop the other hart
 /// (`Platform::stop_the_world`) and give `record` the stop, or why there is
-/// none, then reset as [`reset`] does. Under the stop the image's router
+/// none, then reset as [`reset`] does, with what `record` gives held until then. Under the stop the image's router
 /// writes no more, so a record reads the interrupt controller as the hardware
 /// holds it.
 #[cfg(target_arch = "riscv32")]
-pub fn reset_recording<P: Platform>(
+pub fn reset_recording<P: Platform, R>(
     record: impl for<'a, 'b> FnOnce(
         &crate::retained_fault::Claim<'_>,
         Result<&'b P::Stop<'a>, P::StopError>,
-    ),
+    ) -> R,
 ) -> ! {
-    P::fatal(|fatal| reset_recording_with::<P>(fatal, record))
+    P::fatal(|fatal| reset_recording_with::<P, _>(fatal, record))
 }
 
 #[cfg(target_arch = "riscv32")]
-fn reset_recording_with<P: Platform>(
+fn reset_recording_with<P: Platform, R>(
     fatal: P::Fatal<'_>,
     record: impl for<'a, 'b> FnOnce(
         &crate::retained_fault::Claim<'_>,
         Result<&'b P::Stop<'a>, P::StopError>,
-    ),
+    ) -> R,
 ) {
     let claim = match crate::retained_fault::claim(Ends::Reset) {
         Ok(claim) => claim,
         Err(taken) => return reset_unclaimed::<P>(fatal, taken),
     };
-    reset_claimed_with::<P>(fatal, &claim, record);
+    reset_claimed_with::<P, _>(fatal, &claim, record);
 }
 
 #[cfg(target_arch = "riscv32")]
-pub(crate) fn reset_claimed<P: Platform>(
+pub(crate) fn reset_claimed<P: Platform, R>(
     claim: &crate::retained_fault::Claim<'_>,
     record: impl for<'a, 'b> FnOnce(
         &crate::retained_fault::Claim<'_>,
         Result<&'b P::Stop<'a>, P::StopError>,
-    ),
+    ) -> R,
 ) -> ! {
-    P::fatal(|fatal| reset_claimed_with::<P>(fatal, claim, record))
+    P::fatal(|fatal| reset_claimed_with::<P, _>(fatal, claim, record))
 }
 
 /// The end of a path that did not get this boot's terminal. One that the other hart's
@@ -91,21 +93,22 @@ pub(crate) fn reset_unclaimed<P: Platform>(fatal: P::Fatal<'_>, taken: Taken) {
     }
 }
 
+/// `record`'s own record is held until the reset, with whatever else it gives.
 #[cfg(target_arch = "riscv32")]
-pub(crate) fn reset_claimed_with<P: Platform>(
+pub(crate) fn reset_claimed_with<P: Platform, R>(
     fatal: P::Fatal<'_>,
     claim: &crate::retained_fault::Claim<'_>,
     record: impl for<'a, 'b> FnOnce(
         &crate::retained_fault::Claim<'_>,
         Result<&'b P::Stop<'a>, P::StopError>,
-    ),
+    ) -> R,
 ) {
     let hart = P::fatal_hart(&fatal);
     let reset = || {
         let stop = P::stop_the_world(&fatal);
-        record(claim, stop.as_ref().map_err(|error| *error));
+        let recorded = record(claim, stop.as_ref().map_err(|error| *error));
         drop(stop);
-        reset_platform_once::<P>(fatal);
+        holding(recorded, || reset_platform_once::<P>(fatal));
     };
     match hart {
         Ok(_) => reset(),
@@ -122,21 +125,21 @@ pub(crate) fn reset_claimed_with<P: Platform>(
 /// watchdogs resets the chip.
 #[cfg(target_arch = "riscv32")]
 pub fn reset<P: Platform>() -> ! {
-    reset_recording::<P>(|_, _stop| ())
+    reset_recording::<P, _>(|_, _stop| ())
 }
 
 /// End a start that refused for `reason`: record it before any console output or the
 /// peer's stop, let `report` say it, then reset the chip. The platform's reset preserves the armed watchdog;
 /// an unavailable reset owner leaves that hardware protection in charge.
 #[cfg(target_arch = "riscv32")]
-pub fn boot_failure<P: Platform>(reason: &str, report: impl FnOnce()) -> ! {
+pub fn boot_failure<P: Platform>(reason: Name<32>, report: impl FnOnce()) -> ! {
     end::<P>(Said::Refused(reason), report)
 }
 
 /// End a running program by a fault of its own, `reason`: as [`boot_failure`], and told
 /// apart from it by the next start.
 #[cfg(target_arch = "riscv32")]
-pub fn program_fault<P: Platform>(reason: &str, report: impl FnOnce()) -> ! {
+pub fn program_fault<P: Platform>(reason: Name<32>, report: impl FnOnce()) -> ! {
     end::<P>(Said::Program(reason), report)
 }
 
@@ -149,16 +152,20 @@ pub fn restart_chip<P: Platform>() -> ! {
 }
 
 #[cfg(target_arch = "riscv32")]
-fn end<P: Platform>(said: Said<'_>, report: impl FnOnce()) -> ! {
+fn end<P: Platform>(said: Said, report: impl FnOnce()) -> ! {
     P::fatal(|fatal| {
         let claim = match crate::retained_fault::claim(Ends::Reset) {
             Ok(claim) => claim,
             Err(taken) => return reset_unclaimed::<P>(fatal, taken),
         };
         let (head, text) = said.record(oer_portable_machine_riscv::hart_id() as u32);
-        claim.record(&crate::panic::SLOT, head, &[text]);
-        report();
-        reset_claimed_with::<P>(fatal, &claim, |_, _| ());
+        let recorded = claim.record_by(&crate::panic::SLOT, head, |slot, head| {
+            slot.write_text(head, text);
+        });
+        holding(recorded, || {
+            report();
+            reset_claimed_with::<P, _>(fatal, &claim, |_, _| ());
+        });
     })
 }
 

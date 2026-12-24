@@ -5,6 +5,10 @@ use crate::retained_fault::Claim;
 use crate::{retained_fault, starts::Start};
 pub use fault::FaultReason;
 const INVALID_HART: u32 = 2;
+use crate::{
+    adoption::Refused,
+    trap::{PreviousException, previous_exception},
+};
 #[cfg(any(test, target_arch = "riscv32"))]
 use oer_portable_records_diagnostics::fault::{Class, Head};
 use oer_portable_records_diagnostics::fault::{Domain, Record, View};
@@ -190,29 +194,44 @@ pub fn clear_previous(record: &PanicRecord) {
 }
 
 #[cfg(target_arch = "riscv32")]
-pub(crate) fn report_previous_fault<P: oer_soc_espressif_family_contracts_platform::EarlyText>() {
+pub(crate) fn report_previous_fault<P: oer_soc_espressif_family_contracts_platform::EarlyText>(
+    beside: impl FnOnce(&PreviousException, &[u8]) -> Result<(), Refused>,
+) {
     if let Some(mut slot) = retained_fault::peek(&SLOT) {
-        report_fault_early::<P>(&mut slot);
+        report_fault_early(
+            &mut slot,
+            |bytes| P::text(bytes).then_some(()).ok_or(()),
+            beside,
+        );
     }
 }
-fn report_fault_early<P: oer_soc_espressif_family_contracts_platform::EarlyText>(
+
+/// Print the record that lies in `slot` by `whole`, with what an exception's hook read after
+/// it, which `beside` prints, and clear it once every line of both was taken: a line that is
+/// refused keeps both.
+fn report_fault_early(
     slot: &mut Record,
+    mut whole: impl FnMut(&[u8]) -> Result<(), ()>,
+    beside: impl FnOnce(&PreviousException, &[u8]) -> Result<(), Refused>,
 ) {
-    let whole = |bytes: &[u8]| P::text(bytes).then_some(()).ok_or(());
     let _reported = slot.report(|view| {
-        report_end(view, whole)?;
+        report_end(view, &mut whole, beside)?;
         // Which start it ended: one that is not the last is of an older one, whose
         // record was never printed whole.
         oer_portable_records_diagnostics::emit_note(
             &oer_portable_records_diagnostics::Note::fatal_start(view.hart, view.start),
-            whole,
+            &mut whole,
         )
     });
 }
 
 /// Print what a record holds, but its start. A panic is not printed here: its frame is
 /// the image's to number ([`diagnostics`](crate::diagnostics)).
-fn report_end(view: View<'_>, whole: impl Fn(&[u8]) -> Result<(), ()>) -> Result<(), ()> {
+fn report_end(
+    view: View<'_>,
+    mut whole: impl FnMut(&[u8]) -> Result<(), ()>,
+    beside: impl FnOnce(&PreviousException, &[u8]) -> Result<(), Refused>,
+) -> Result<(), ()> {
     let is = |domain: Domain| view.domain == domain as u32;
     if is(Domain::InvalidHart) {
         if view.reason != INVALID_HART || !view.payload.is_empty() {
@@ -227,6 +246,9 @@ fn report_end(view: View<'_>, whole: impl Fn(&[u8]) -> Result<(), ()>) -> Result
         );
     }
     if is(Domain::CpuException) {
+        if let (Some(exception), Some(read)) = (previous_exception(&view), view.supplement) {
+            beside(&exception, read).map_err(|Refused| ())?;
+        }
         return crate::trap::report_exception(view, whole);
     }
     let said: Option<&[u8]> = if is(Domain::Boot) {
@@ -254,8 +276,7 @@ pub(crate) fn with_invalid_hart_record<R>(
     raw: u32,
     reset: impl FnOnce() -> R,
 ) -> R {
-    claim.record(&SLOT, invalid_hart(raw), &[]);
-    reset()
+    retained_fault::holding(claim.record(&SLOT, invalid_hart(raw), &[]), reset)
 }
 
 /// The head of an invalid hart's record, which has no words.
@@ -289,9 +310,9 @@ pub fn reset_fault<P: oer_soc_espressif_family_contracts_platform::Platform>(
     reason: FaultReason,
     observations: [u32; 4],
 ) -> ! {
-    crate::fatal::reset_recording::<P>(|claim, _| {
+    crate::fatal::reset_recording::<P, _>(|claim, _| {
         let head = named(reason, oer_portable_machine_riscv::hart_id() as u32);
-        claim.record(&SLOT, head, &[bytemuck::cast_slice(&observations)]);
+        claim.record(&SLOT, head, &observations)
     })
 }
 
@@ -320,6 +341,10 @@ fn write_named_fault<E>(
     emit(b"\n")
 }
 
+/// The octets of a panic's record, checked against a record's as the program is built.
+#[cfg(any(test, target_arch = "riscv32"))]
+const PANIC: usize = size_of::<Payload>();
+
 /// Give `write` the head and the parts of a panic's record, laid as [`Payload`] reads them.
 /// `interrupted` is the instruction an interrupt's handler that panicked had interrupted.
 #[cfg(any(test, target_arch = "riscv32"))]
@@ -329,17 +354,9 @@ fn with_panic_record<R>(
     details: &PanicDetails<'_>,
     write: impl FnOnce(Head, &[&[u8]]) -> R,
 ) -> R {
-    /// What stands past a text shorter than its place.
-    const PAST: [u8; MAX_TEXT] = [0; MAX_TEXT];
-    const MAX_TEXT: usize = if FILE_BYTES > MESSAGE_BYTES {
-        FILE_BYTES
-    } else {
-        MESSAGE_BYTES
-    };
-    let past = |text: &[u8], bytes: usize| {
-        PAST.get(..bytes.saturating_sub(text.len()))
-            .unwrap_or(&PAST)
-    };
+    /// What stands past a file's name shorter than its place; past the message the record
+    /// is zero by itself.
+    const PAST: [u8; FILE_BYTES] = [0; FILE_BYTES];
     let file = file_tail(details.file);
     let message = details.message.map(message_head);
     let words = [
@@ -366,9 +383,8 @@ fn with_panic_record<R>(
         &[
             bytemuck::cast_slice(&words),
             file,
-            past(file, FILE_BYTES),
+            PAST.get(file.len()..).unwrap_or(&[]),
             message,
-            past(message, MESSAGE_BYTES),
         ],
     )
 }
@@ -388,6 +404,7 @@ pub fn handle<'i, P: oer_soc_espressif_family_contracts_platform::Platform>(
             let claim = retained_fault::claim(retained_fault::Ends::Reset)?;
             let hart = oer_portable_machine_riscv::hart_id();
             if oer_soc_espressif_family_contracts_platform::Hart::new(hart as u32).is_err() {
+                // The reset's path records it.
                 return Ok((
                     claim,
                     PanicDetails {
@@ -396,6 +413,7 @@ pub fn handle<'i, P: oer_soc_espressif_family_contracts_platform::Platform>(
                         column: 0,
                         message: Some("InvalidHart"),
                     },
+                    None,
                 ));
             }
             let in_interrupt = crate::stacks::on_interrupt_stack(
@@ -420,20 +438,23 @@ pub fn handle<'i, P: oer_soc_espressif_family_contracts_platform::Platform>(
                     message: info.message().as_str(),
                 }
             };
-            with_panic_record(
+            let recorded = with_panic_record(
                 hart as u32,
                 in_interrupt.then(|| oer_portable_machine_riscv::read_mepc() as u32),
                 &details,
                 |head, parts| {
-                    claim.record(&SLOT, head, parts);
+                    claim.record_by(&SLOT, head, |slot, head| slot.write::<PANIC>(head, parts))
                 },
             );
-            Ok((claim, details))
+            Ok((claim, details, Some(recorded)))
         },
     );
     match recorded {
-        Ok((claim, details)) => {
-            crate::fatal::reset_claimed::<P>(&claim, |claim, stop| hook(claim, &details, stop))
+        Ok((claim, details, recorded)) => {
+            crate::fatal::reset_claimed::<P, _>(&claim, |claim, stop| {
+                hook(claim, &details, stop);
+                recorded
+            })
         }
         Err(taken) => P::fatal(|fatal| crate::fatal::reset_unclaimed::<P>(fatal, taken)),
     }
@@ -465,58 +486,83 @@ fn message_head(message: &str) -> &[u8] {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use oer_portable_records_diagnostics::fault::Whole;
 
     /// The record of a panic of `hart` outside an interrupt, made in start `start`.
     pub(crate) fn record(hart: u32, start: u32, details: &PanicDetails<'_>) -> Record {
         let mut slot = Record::EMPTY;
         with_panic_record(hart, None, details, |head, parts| {
-            slot.write(Head { start, ..head }, parts)
-        })
-        .unwrap();
+            slot.write::<PANIC>(Head { start, ..head }, parts);
+        });
         slot
-    }
-
-    /// An early writer that refuses every record, as before the console's
-    /// parts are installed, while another record holds it, or after a
-    /// dropped tail.
-    struct Refusing;
-    impl oer_soc_espressif_family_contracts_platform::EarlyText for Refusing {
-        fn text(_: &[u8]) -> bool {
-            false
-        }
-    }
-
-    /// An early writer whose every record went out whole.
-    struct Whole;
-    impl oer_soc_espressif_family_contracts_platform::EarlyText for Whole {
-        fn text(_: &[u8]) -> bool {
-            true
-        }
     }
 
     fn committed(reason: FaultReason, observations: [u32; 4]) -> Record {
         let mut slot = Record::EMPTY;
-        slot.write_words(named(reason, 0), &observations);
+        let _ = Whole::write(&mut slot, named(reason, 0), &observations);
         slot
     }
 
     fn panicked(interrupted: Option<u32>, details: &PanicDetails<'_>) -> Record {
         let mut slot = Record::EMPTY;
         with_panic_record(0, interrupted, details, |head, parts| {
-            slot.write(head, parts)
-        })
-        .unwrap();
+            slot.write::<PANIC>(head, parts);
+        });
         slot
     }
 
     #[test]
     fn a_named_fault_survives_a_refused_report_and_clears_after_a_whole_one() {
         let mut slot = committed(FaultReason::SecondaryEarlyFault, [2, 3, 0, 1]);
-        report_fault_early::<Refusing>(&mut slot);
+        let none = |_: &PreviousException, _: &[u8]| panic!("no exception");
+        report_fault_early(&mut slot, |_| Err(()), none);
         let view = slot.peek().expect("a refused report keeps the record");
         assert_eq!(view.reason, FaultReason::SecondaryEarlyFault as u32);
-        report_fault_early::<Whole>(&mut slot);
+        report_fault_early(&mut slot, |_| Ok(()), none);
         assert!(slot.peek().is_err(), "a whole report clears it");
+    }
+
+    /// Whichever line the console refuses, of the record or of what the hook read, both stay
+    /// for the next boot, and the report of every line clears both.
+    #[test]
+    fn a_refused_line_keeps_the_exception_and_what_its_hook_read() {
+        const READ: [u8; 4] = [1, 2, 3, 4];
+        const OF_HOOK: usize = 3;
+        let mut slot = crate::trap::tests::record(1, 7);
+        let mut beside = Whole::write(&mut slot, crate::trap::tests::head(1, 7), &[0; 25]);
+        beside.supplement(&READ);
+        drop(beside);
+        // The report of all lines but one, and whether it cleared the record.
+        let mut lines = |refused: usize| {
+            let at = core::cell::Cell::new(0);
+            let line = || {
+                at.set(at.get() + 1);
+                if at.get() == refused { Err(()) } else { Ok(()) }
+            };
+            report_fault_early(
+                &mut slot,
+                |_| line(),
+                |exception, read| {
+                    assert_eq!((exception.hart, exception.start), (1, Start::new(7)));
+                    assert_eq!(read, READ);
+                    (0..OF_HOOK).try_for_each(|_| line()).map_err(|()| Refused)
+                },
+            );
+            let kept = slot.peek().ok().map(|view| view.supplement == Some(&READ));
+            (at.get(), kept)
+        };
+        let mut refused = 1;
+        loop {
+            match lines(refused) {
+                (at, Some(whole)) => assert!(whole && at == refused, "line {refused}"),
+                (at, None) => {
+                    assert_eq!(at + 1, refused, "every line was taken");
+                    break;
+                }
+            }
+            refused += 1;
+        }
+        assert!(refused > OF_HOOK + 1, "the hook's lines and the record's");
     }
 
     #[test]
@@ -544,7 +590,7 @@ pub(crate) mod tests {
     #[test]
     fn invalid_hart_keeps_its_full_raw_observation_and_registered_reason() {
         let mut record = Record::EMPTY;
-        record.write(invalid_hart(u32::MAX), &[]).unwrap();
+        record.write::<0>(invalid_hart(u32::MAX), &[]);
         let view = record.peek().unwrap();
         assert_eq!(view.class, Class::HardwareImpossible);
         assert_eq!(view.domain, Domain::InvalidHart as u32);

@@ -6,7 +6,7 @@ rust-version.workspace = true
 license = "Apache-2.0"
 repository.workspace = true
 publish = false
-description = "The ESP32-S31 side of an image's platform over the Espressif staged runtime and executor: the executor's chip binding and the chip's retained fault records"
+description = "The ESP32-S31 side of an image's platform over the Espressif staged runtime and executor: the executor's chip binding, the program's start and what an exception's hook reads"
 
 [features]
 

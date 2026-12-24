@@ -175,6 +175,7 @@ pub(crate) fn part(
         matches!(
             root.kind,
             oer_build_chip_facts::roots::RootKind::ExceptionEntry
+                | oer_build_chip_facts::roots::RootKind::UnservedEntry
                 | oer_build_chip_facts::roots::RootKind::VectorEntry { .. }
                 | oer_build_chip_facts::roots::RootKind::Handler { .. }
         )

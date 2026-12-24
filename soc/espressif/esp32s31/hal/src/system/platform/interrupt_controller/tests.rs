@@ -327,8 +327,8 @@ fn a_wired_and_a_disabled_line_are_as_written_and_keep_their_pending_byte_and_mo
     let clic = memory.clic();
     assert!(
         !clic.read_ie(line(30)).ie()
-            && clic.read_attr(line(30)).shv() == clic::attr::Shv::NonVectored
-            && clic.read_ctl(line(30)).ctl() == 0
+            && clic.read_attr(line(30)).shv() == clic::attr::Shv::Vectored
+            && clic.read_ctl(line(30)).ctl() == Control::level::<1, LEVEL_BITS>().byte()
     );
     assert!(clic.read_ip(line(30)).ip(), "the pending byte stays");
     assert_eq!(
@@ -416,7 +416,12 @@ fn the_router_silences_boot_leftovers_then_writes_its_rows_with_every_line_close
     }
     for number in 0..LINES.count {
         let (enabled, level) = memory.line_state(number);
-        assert!(!enabled && (level == 0 || number == 20), "line {number}");
+        let expected = if number == 20 {
+            Control::level::<3, LEVEL_BITS>()
+        } else {
+            Control::level::<1, LEVEL_BITS>()
+        };
+        assert!(!enabled && level == expected.byte(), "line {number}");
     }
     let clic = memory.clic();
     let attributes = clic.read_attr(line(20));
@@ -489,9 +494,9 @@ fn a_wiring_enables_nothing_and_a_take_down_disables_first() {
         control: level,
     };
     let disabled = LineStep::AttributesAndLevel {
-        vectoring: clic::attr::Shv::NonVectored,
+        vectoring: clic::attr::Shv::Vectored,
         trigger: clic::attr::Trig::PositiveLevel,
-        control: Control::DISABLED,
+        control: Control::level::<1, LEVEL_BITS>(),
     };
     assert_eq!(line_steps(LineWrite::Routed(level)), [Some(wired), None]);
     assert_eq!(
@@ -619,4 +624,13 @@ fn a_right_and_a_take_down_store_the_enable_images_in_their_line_s_byte_alone() 
     memory.enables.fill(0xa4a4_a4a4);
     memory.controller().disable(clic_line(20));
     assert_eq!(changed(&memory), [0x00], "the same byte by the take-down");
+}
+
+#[test]
+fn every_unserved_line_is_told_once_and_no_other() {
+    let unserved = super::Unserved::new();
+    for number in [0, 31, 32, 47, 31] {
+        unserved.mark(line(number));
+    }
+    assert_eq!(unserved.lines().collect::<Vec<_>>(), [0, 31, 32, 47]);
 }

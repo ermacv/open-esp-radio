@@ -53,7 +53,9 @@ mod geometry {
     include!(concat!(env!("OUT_DIR"), "/geometry.rs"));
 }
 #[cfg(chip_geometry)]
-pub use geometry::{BOOT_HART, DEBUG_TRIGGERS, HARTS, Hart, InvalidHart, SecondaryHart};
+pub use geometry::{
+    BOOT_HART, DEBUG_TRIGGERS, EXCEPTION_FRAMES, HARTS, Hart, InvalidHart, SecondaryHart,
+};
 
 /// The early console writer: what a record writes before any driver owns
 /// the console.
@@ -162,6 +164,11 @@ pub trait Platform: EarlyText + 'static {
     /// [`Self::StopError`] when the stop could not be taken or confirmed;
     /// the path records and resets all the same.
     fn stop_the_world<'a>(fatal: &Self::Fatal<'a>) -> Result<Self::Stop<'a>, Self::StopError>;
+
+    /// Close the line whose interrupt the code runs in, and mark it in the platform's
+    /// diagnostic record: the answer to an interrupt of a line that the image's table has no
+    /// row for. The line stays closed.
+    fn close_unserved();
 
     /// Reset the chip from `fatal`'s path. It returns only when the reset
     /// could not be prepared and is left to the armed watchdog.

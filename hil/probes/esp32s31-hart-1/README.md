@@ -14,7 +14,7 @@ their wakers:
 |---|---|---|
 | `down` | hart 0 | hart 1, each question with its complement |
 | `up` | hart 1 | hart 0, the same |
-| `job` | hart 0: ask so many questions, trap at an instant, or keep the hart for good | hart 1, how its questions went |
+| `job` | hart 0: ask so many questions, open a line without a row, trap at an instant, or keep the hart for good | hart 1, how its questions went |
 | `poll` | hart 0: poll a word until it is zero | hart 1, for how many cycles it did |
 
 - **`hart-1/cross`** has both harts ask each other so many questions at once, each after the
@@ -31,6 +31,9 @@ their wakers:
   at the end of each, its lines closed.
 - **`hart-1/looks`** gives hart 1 so many runs that do nothing, and looks for the end of each
   in a loop.
+- **`hart-1/stray`** routes a software interrupt that stands to line 30 of a hart, which the
+  table has no row for, and opens the line twice, by a second claim of its enable byte. It
+  answers whether the line was found closed, and which lines the hart has marked.
 - **`hart-1/trap`** has both harts execute an illegal instruction at one instant, 20 ms after
   the order.
 - **`hart-1/hang`** has hart 1 loop without giving its executor back.

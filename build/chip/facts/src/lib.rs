@@ -1206,6 +1206,7 @@ pub(crate) mod tests {
                 "_start_trap",
                 "_runtime_isr_h0_l{n}",
                 "_runtime_isr_h1_l{n}",
+                "_runtime_isr_unserved",
                 "_runtime_isr_exit",
                 "_runtime_mtvt",
                 "__rustc::rust_begin_unwind",
@@ -1235,7 +1236,7 @@ pub(crate) mod tests {
                 "__runtime_isr_stack_hart1_top"
             ]
         );
-        assert_eq!(s31.stack_swap.len(), 3);
+        assert_eq!(s31.stack_swap.len(), 4);
 
         let error = facts(&format!(
             "{CHIP}[placement]\nname = 'p'\n\

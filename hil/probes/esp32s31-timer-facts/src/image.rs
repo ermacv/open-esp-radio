@@ -38,9 +38,7 @@ use crate::comparators::{One, Ticks, Two};
 use crate::trial::{Rate, Seen, before, classify, offset};
 use crate::usb;
 
-oer_soc_espressif_family_interrupt_table::interrupt_table! {
-    lines: oer_soc_espressif_family_platform_runtime::interrupts::LINES,
-    handler_attributes: [];
+oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
     contexts { app: 1; }
     wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;

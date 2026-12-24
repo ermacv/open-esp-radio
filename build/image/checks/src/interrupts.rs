@@ -12,7 +12,7 @@ use std::path::Path;
 
 use oer_build_image_stack::{
     Analysis, Class, Field, HartStack, Stacks, TableEntry, TableLayout, TaskLayout, Vector,
-    interrupt_entry, interrupt_table, level_task_table, trap_entry, vector_table,
+    interrupt_entry, interrupt_table, level_task_table, trap_entry, unserved_entries, vector_table,
 };
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -88,6 +88,9 @@ pub struct InterruptStacks {
     /// Cached data the strict code of each level references: reported, not
     /// gated.
     pub strict_data: Vec<CachedData>,
+    /// The `ecall`s and `ebreak`s of the exception's path, by function and site: each enters
+    /// the handler again, which the bound does not count.
+    pub enters_again: Vec<(Address<Space>, Address<Space>)>,
 }
 
 /// What the code every interrupt level reaches (its handlers and what they
@@ -201,6 +204,16 @@ impl InterruptStacks {
         if let Some((function, site)) = self.handler_code.float.first() {
             return Err(format!(
                 "interrupt context runs floating point at {site:#010x} in {}, with the FPU off",
+                self.name(*function)
+            )
+            .into());
+        }
+        // The bound counts the chip's exception frames, which an `ecall` or an `ebreak` in
+        // the handler adds to.
+        if let Some((function, site)) = self.enters_again.first() {
+            return Err(format!(
+                "the exception's path has an `ecall` or an `ebreak` at {site:#010x} in {}, which \
+                 enters the handler again",
                 self.name(*function)
             )
             .into());
@@ -772,6 +785,12 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
             entry: interrupt_entry(&facts, entry, &mut control)?,
         });
     }
+    // The lines without a row share one entry, a member of the lowest level.
+    let unserved = image
+        .roots
+        .address(oer_build_chip_facts::roots::RootKind::UnservedEntry)
+        .ok_or("the runtime holds no declared entry of the lines without a row")?;
+    table.extend(unserved_entries(&vectors, unserved));
     let exception = trap_entry(
         &facts,
         image
@@ -873,6 +892,19 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         ));
     }
     let misplaced = classes::misplaced(&table);
+    let enters_again = code_placement
+        .contexts
+        .iter()
+        .filter(|context| context.class.is_none())
+        .flat_map(|context| &context.strict)
+        .filter_map(|function| analysis.functions.get(function))
+        .flat_map(|facts| {
+            facts
+                .calls_to_trap
+                .iter()
+                .map(|&site| (facts.function.address, site))
+        })
+        .collect();
     let terminal_data = terminal_data(
         &ImageCode {
             elf: &oer_analysis_elf::Executable::read(elf)?,
@@ -912,6 +944,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         misplaced,
         hardware,
         strict_data,
+        enters_again,
     })
 }
 
@@ -1321,6 +1354,7 @@ pub(crate) mod tests {
             misplaced: Vec::new(),
             hardware: Vec::new(),
             strict_data: Vec::new(),
+            enters_again: Vec::new(),
         }
     }
 
@@ -1444,6 +1478,7 @@ pub(crate) mod tests {
             level_drops: Vec::new(),
             trap_state_writes: Vec::new(),
             float_sites: Vec::new(),
+            calls_to_trap: Vec::new(),
             holes: Vec::new(),
             alternate_links: Vec::new(),
             alternate_return: None,
@@ -1881,6 +1916,18 @@ pub(crate) mod tests {
         stacks.handler_code.float = vec![(Address::new(0x2f00_1000), Address::new(0x2f00_1004))];
         let error = stacks.check(Required::Diagnostic).unwrap_err().to_string();
         assert!(error.contains("floating point at 0x2f001004"), "{error}");
+    }
+
+    #[test]
+    fn an_exception_s_path_that_enters_the_handler_again_fails() {
+        let mut stacks = partial(1000);
+        stacks.harts[0].bytes = Some(Offset::new(1000));
+        assert!(stacks.check(Required::Product).is_ok());
+        stacks.enters_again = vec![(Address::new(0x2f00_1000), Address::new(0x2f00_1004))];
+        for required in [Required::Product, Required::Diagnostic] {
+            let error = stacks.check(required).unwrap_err().to_string();
+            assert!(error.contains("`ebreak` at 0x2f001004"), "{error}");
+        }
     }
 
     #[test]

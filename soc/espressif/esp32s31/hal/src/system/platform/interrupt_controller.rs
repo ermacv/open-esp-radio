@@ -94,11 +94,12 @@ const LINES: [Line; clic::ip::COUNT] = {
     }
     lines
 };
-use crate::system::root::rights::{PendingSources, RouteObserver};
+use crate::system::root::rights::{PendingSources, RouteObserver, UnservedLines};
 use oer_portable_machine_riscv::clic::{Control, LevelBits};
 use oer_portable_memory_placement::{ClaimCell, OnceValue, Right};
 
 use crate::system::cores::{StopTheWorld, key};
+use core::sync::atomic::{AtomicU32, Ordering};
 use oer_portable_machine_mmio::{At, Placement, SourceNumber};
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
@@ -141,6 +142,9 @@ pub(crate) struct MatrixParts {
         oer_soc_espressif_esp32s31_pac::interrupt_core::InterruptCore1Status,
     pub(crate) pending_right: Right<PendingSources>,
     pub(crate) observer_right: Right<RouteObserver>,
+    pub(crate) unserved_right: Right<UnservedLines>,
+    /// Hart 1's enable bytes, for the entry of its lines without a row alone.
+    pub(crate) clic_enables1: &'static ClicEnables<1>,
 }
 
 /// Every hart's read-only pending sources, published once at partition split.
@@ -153,6 +157,82 @@ pub fn is_pending(hart: crate::system::platform::Hart, source: SourceNumber) -> 
     PENDING
         .get()
         .is_some_and(|pending| pending.is_pending(hart, source))
+}
+
+/// Each hart's enable bytes, for the entry of its lines without a row.
+#[cfg_attr(
+    not(target_arch = "riscv32"),
+    expect(dead_code, reason = "an interrupt's entry alone stores them")
+)]
+struct Enables(&'static ClicEnables<0>, &'static ClicEnables<1>);
+
+static ENABLES: OnceValue<Enables, Right<UnservedLines>> = OnceValue::new();
+
+/// The lines of one hart that raised an interrupt though the image's table has no row for
+/// them, one bit a line.
+struct Unserved([AtomicU32; LINE_WORDS]);
+/// The words of a bit a line.
+const LINE_WORDS: usize = clic::ip::COUNT.wrapping_add(31) / 32;
+
+impl Unserved {
+    const fn new() -> Self {
+        Self([const { AtomicU32::new(0) }; LINE_WORDS])
+    }
+
+    /// Mark `line`.
+    #[cfg(any(test, target_arch = "riscv32"))]
+    #[inline(always)]
+    fn mark(&self, line: Index<{ clic::ip::COUNT }>) {
+        if let Some(word) = self.0.get(line.get() / 32) {
+            // ORDERING: Relaxed: a bit says itself alone.
+            word.fetch_or(1 << (line.get() % 32), Ordering::Relaxed);
+        }
+    }
+
+    fn lines(&self) -> impl Iterator<Item = u8> + '_ {
+        (0_u8..clic::ip::COUNT as u8).filter(|line| {
+            self.0.get(usize::from(*line / 32)).is_some_and(|word| {
+                // ORDERING: Relaxed: as in `mark`.
+                word.load(Ordering::Relaxed) & 1 << (line % 32) != 0
+            })
+        })
+    }
+}
+
+static UNSERVED: [Unserved; crate::system::platform::HARTS] =
+    [const { Unserved::new() }; crate::system::platform::HARTS];
+
+/// Close the line of this hart whose interrupt the code runs in, and mark it for
+/// [`unserved`]: what the one entry of the lines without a row does. The line stays closed,
+/// since no code has a right to it. Outside an interrupt it does nothing.
+#[cfg(target_arch = "riscv32")]
+#[inline(always)]
+pub fn close_unserved() {
+    use oer_portable_machine_riscv::{clic::line_of_cause, read_mcause};
+    let Some(Ok(line)) = line_of_cause(read_mcause()).map(Index::new) else {
+        return;
+    };
+    // The root published them before a hart unmasked its first interrupt.
+    let Some(Enables(hart0, hart1)) = ENABLES.get() else {
+        return;
+    };
+    let hart = if let Ok(hart) = OnHart::<0>::check() {
+        hart0.disable_line(line, &hart);
+        crate::system::platform::Hart::H0
+    } else if let Ok(hart) = OnHart::<1>::check() {
+        hart1.disable_line(line, &hart);
+        crate::system::platform::Hart::H1
+    } else {
+        return;
+    };
+    hart.at(&UNSERVED).mark(line);
+}
+
+/// The lines of `hart` that raised an interrupt since the chip's reset though the image's
+/// table has no row for them: what no hardware of ours must do. Each was closed at its first
+/// entry. For the diagnostics of whoever asks.
+pub fn unserved(hart: crate::system::platform::Hart) -> impl Iterator<Item = u8> {
+    hart.at(&UNSERVED).lines()
 }
 
 trait PendingStatus {
@@ -214,9 +294,12 @@ impl InterruptBlocks {
             interrupt_core0_observer,
             pending_right,
             observer_right,
+            unserved_right,
+            clic_enables1,
             ..
         } = peripherals;
         PENDING.fill(pending_right, pending);
+        ENABLES.fill(unserved_right, Enables(clic_enables, clic_enables1));
         set_level_bits(&mut clic_observer);
         OBSERVER.fill(
             observer_right,
@@ -924,8 +1007,9 @@ enum LineStep {
 }
 
 /// A line's wiring and take-down, one byte a step, in order. The take-down: the enable
-/// off first, whatever it was, then the attributes and the level of a disabled line (not
-/// vectored, level byte 0). The wiring, of a line that is off: the attributes (vectored,
+/// off first, whatever it was, then the attributes and the level of a line without a row:
+/// vectored as every line, so that the hart's table alone says who is entered, and of the
+/// lowest level, so that it holds off no handler. The wiring, of a line that is off: the attributes (vectored,
 /// the trigger) and the level. It leaves the line off, whose enable byte is its right's
 /// holder's, so a line is never enabled with another level or trigger than its row's.
 ///
@@ -960,9 +1044,9 @@ fn line_steps(write: LineWrite) -> [Option<LineStep>; 2] {
         LineWrite::Disable => [
             Some(LineStep::EnableOff),
             Some(LineStep::AttributesAndLevel {
-                vectoring: clic::attr::Shv::NonVectored,
+                vectoring: clic::attr::Shv::Vectored,
                 trigger: ROUTED_TRIGGER,
-                control: Control::DISABLED,
+                control: Control::level::<1, { facts::LEVEL_BITS }>(),
             }),
         ],
     }

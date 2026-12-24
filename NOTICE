@@ -137,12 +137,9 @@ Reference test data (vector facts only; no implementation code ported):
 7. esp-hal
 ----------
 
-Source:    https://github.com/esp-rs/esp-hal, ld/riscv/hal-defaults.x
+Source:    https://github.com/esp-rs/esp-hal
 Copyright: the esp-rs contributors
 License:   MIT OR Apache-2.0
-
-build/chip/render/src/vectors.rs (`linker_defaults`) repeats its
-PROVIDE(interruptN = DefaultHandler) symbol interface.
 
 From the pinned fork https://github.com/ermacv/esp-hal at
 1f646c5af4f4ca2774f493783581237fea2379dc, ported and modified by Vladislav

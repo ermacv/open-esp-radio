@@ -58,9 +58,9 @@ task-core = [2, 1]
 task-handler = 4
 # Each hart's table of 64 words, the word of line n at 4n; each line's
 # entry calls the line's handler directly and returns through the checked
-# exit. The staged runtime's build generates the entries, the tables and the
-# default handler of every line from these facts; `vectors.s` holds the
-# common entry and exit.
+# exit. The staged runtime's build generates the entries and the tables'
+# constructor from these facts; `vectors.s` holds the common entry and exit, and the
+# one entry of the lines that an image's interrupt table has no row for.
 vector-table-symbol = "_runtime_mtvt"
 vector-table-hart-slots = 64
 # The vector table's base (`mtvt`) and the exception entry `mtvec` names in
@@ -265,15 +265,14 @@ at-boot = "refused"
 # An entry's directives: its architecture, its entry symbol, the symbols it
 # keeps without a reference in the image and the scripts it includes from
 # its search path (the image's `image.x` and `link.x`, the module's
-# `module.x`, the staged runtime's generated line defaults).
+# `module.x`).
 [link.runtime]
 arch = "riscv"
 entry = "_runtime_start"
-# The trap's and the vectors' targets the image does not call beside each
-# line's default stop (`[link.symbols] unhandled-interrupt`, kept first):
-# the exception handler and the vector table (`mtvt`).
-externs = ["oer_exception_handler", "_runtime_mtvt"]
-includes = ["oer-staged-runtime-vectors.x", "module.x", "image.x", "link.x"]
+# The trap's and the vectors' targets the image does not call: the exception
+# handler, the handler of the lines without a row and the vector table (`mtvt`).
+externs = ["oer_exception_handler", "oer_unserved_interrupt", "_runtime_mtvt"]
+includes = ["module.x", "image.x", "link.x"]
 # The bootstrap copies stage two into PSRAM whole; the runtime's entry copies
 # each copied span from there.
 load = "psram"
@@ -287,9 +286,6 @@ includes = ["module.x"]
 # The symbols the scripts define or keep and the hand-written code names:
 # one name for both sides.
 [link.symbols]
-# Each interrupt line's default handler, the runtime's stop
-# (soc/espressif/family/platform/runtime), unless the image's table defines it.
-unhandled-interrupt = "oer_unhandled_interrupt"
 # The stage-two header's used-hart word: a bit a hart with a task stack.
 used-harts = "__runtime_used_harts"
 # The stage-two header's CRC word, which the runtime reads
@@ -907,7 +903,9 @@ range = [
 ]
 symbol = [
     { name = "_start_trap", bytes = 4, region = "sram", presence = "required" },
-    { name = "_runtime_isr_h{hart}_l{n}", per-line = true, bytes = 4, region = "sram", per-hart = true, presence = "required" },
+    # The entry of a line with a row in the image's interrupt table, and the one of the others.
+    { name = "_runtime_isr_h{hart}_l{n}", per-line = true, bytes = 4, region = "sram", per-hart = true, presence = "optional" },
+    { name = "_runtime_isr_unserved", bytes = 4, region = "sram", presence = "required" },
     { name = "_runtime_isr_exit", bytes = 4, region = "sram", presence = "required" },
     # Each hart's 64-word vector table (`vector-table-hart-slots`).
     { name = "_runtime_mtvt", bytes-per-hart = 256, region = "sram", presence = "required" },
@@ -919,6 +917,7 @@ interrupt-handlers = ["sram", "rom"]
 section = [{ prefix = ".critical", region = "sram" }, { prefix = ".strict", region = "sram" }]
 stack-swap = [
     { name = "_start_trap" },
+    { name = "_runtime_isr_unserved" },
     { name = "_runtime_isr_h{hart}_l{n}", per-line = true, per-hart = true },
 ]
 

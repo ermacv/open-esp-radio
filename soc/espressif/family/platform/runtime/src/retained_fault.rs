@@ -13,7 +13,7 @@
 //! registers may be the same, an earlier one.
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use oer_portable_memory_placement::retained::{RetainedCell, RetainedGuard};
-use oer_portable_records_diagnostics::fault::{Error, Head, Record};
+use oer_portable_records_diagnostics::fault::{Head, Record, Whole};
 
 use crate::starts::Start;
 
@@ -97,11 +97,6 @@ impl Election {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CommitError {
-    Held,
-    Record(Error),
-}
 pub struct Claim<'a> {
     _election: &'a Election,
     start: Option<Start>,
@@ -113,41 +108,85 @@ impl Claim<'_> {
         self.start
     }
 
-    /// Write a record of this terminal into `cell`, in place: `head`, whose start this
-    /// names, and `parts`. The path that records goes on to its end either way.
-    pub fn record<'c>(
+    /// Write a record of `words` into `cell`, in place: `head`, whose start this names. The
+    /// path that records goes on to its end either way, and holds what this gives until then.
+    pub fn record<'c, const WORDS: usize>(
         &self,
         cell: &'c RetainedCell<Record>,
         head: Head,
-        parts: &[&[u8]],
-    ) -> Recorded<'c> {
-        let Some(mut slot) = cell.try_lock() else {
-            return Recorded::Refused(CommitError::Held);
-        };
-        let start = self.start.map_or(0, Start::get);
-        match slot.write(Head { start, ..head }, parts) {
-            Ok(()) => Recorded::Written(slot),
-            Err(error) => Recorded::Refused(CommitError::Record(error)),
+        words: &[u32; WORDS],
+    ) -> Recorded<'c, WORDS> {
+        Recorded {
+            place: match cell.try_lock() {
+                Some(slot) => Place::Written(Whole::write(slot, self.numbered(head), words)),
+                None => Place::Read,
+            },
         }
     }
+
+    /// As [`Self::record`], of whatever `write` writes for the head it is given: a panic's
+    /// texts, or the name of an end.
+    #[cfg(any(test, target_arch = "riscv32"))]
+    pub(crate) fn record_by<'c>(
+        &self,
+        cell: &'c RetainedCell<Record>,
+        head: Head,
+        write: impl FnOnce(&mut Record, Head),
+    ) -> Held<'c> {
+        Held {
+            _slot: cell.try_lock().map(|mut slot| {
+                write(&mut slot, self.numbered(head));
+                slot
+            }),
+        }
+    }
+
+    fn numbered(&self, head: Head) -> Head {
+        Head {
+            start: self.start.map_or(0, Start::get),
+            ..head
+        }
+    }
+}
+
+/// A record of `WORDS` words, held where it lies, or nothing where a reader held its cell.
+#[must_use = "a record let go may be written over or cleared before the reset"]
+pub struct Recorded<'c, const WORDS: usize> {
+    place: Place<Whole<RetainedGuard<'c, Record>, WORDS>>,
 }
 
 /// What became of a record.
-pub enum Recorded<'c> {
-    /// It lies whole in its cell, which this holds.
-    Written(RetainedGuard<'c, Record>),
-    /// A reader held the cell, or the parts are longer than a record.
-    Refused(CommitError),
+enum Place<W> {
+    Written(W),
+    /// A reader held its cell.
+    Read,
 }
 
-impl Recorded<'_> {
+impl<const WORDS: usize> Recorded<'_, WORDS> {
     /// Write what was read after the record beside it; without the record it has no place.
-    pub fn supplement(&mut self, parts: &[&[u8]]) {
-        if let Self::Written(slot) = self {
-            // One that does not fit is absent, and the record stands.
-            let _fits = slot.supplement(parts);
+    /// That it fits there is checked as the program is built.
+    pub fn supplement<T: bytemuck::NoUninit>(&mut self, read: &T) {
+        match &mut self.place {
+            Place::Written(place) => place.supplement(read),
+            Place::Read => {}
         }
     }
+}
+
+/// A record that takes nothing beside it, held where it lies.
+#[cfg(any(test, target_arch = "riscv32"))]
+#[must_use = "a record let go may be written over or cleared before the reset"]
+pub(crate) struct Held<'c> {
+    _slot: Option<RetainedGuard<'c, Record>>,
+}
+
+/// Go to the path's `end` with `record` held: nothing of this boot writes over it, and no
+/// hook clears it.
+#[cfg(any(test, target_arch = "riscv32"))]
+pub(crate) fn holding<G, R>(record: G, end: impl FnOnce() -> R) -> R {
+    let out = end();
+    drop(record);
+    out
 }
 
 pub fn peek(cell: &RetainedCell<Record>) -> Option<RetainedGuard<'_, Record>> {
@@ -233,24 +272,24 @@ mod tests {
         let boot = Election::new();
         let claim = boot.claim(0, Ends::Reset, Start::new(41)).unwrap();
         for cell in [&FIRST, &SECOND] {
-            let mut recorded = claim.record(cell, head, &[&[1]]);
+            let mut recorded = claim.record(cell, head, &[1]);
             assert!(
                 peek(cell).is_none(),
                 "what is written after it goes beside it"
             );
-            recorded.supplement(&[&[2]]);
-            drop(recorded);
+            recorded.supplement(&2_u8);
+            holding(recorded, || {
+                assert!(peek(cell).is_none(), "nothing clears it before the end");
+            });
             let slot = peek(cell).unwrap();
             let view = slot.peek().unwrap();
-            assert_eq!((view.start, view.payload), (41, &[1][..]));
+            assert_eq!((view.start, view.payload), (41, &[1, 0, 0, 0][..]));
             assert_eq!(view.supplement, Some(&[2][..]));
         }
         assert_eq!(claim.start(), Start::new(41));
+        // A reader holds the cell: the record is not written, and what lay there stays.
         let reader = peek(&FIRST).unwrap();
-        assert!(matches!(
-            claim.record(&FIRST, head, &[]),
-            Recorded::Refused(CommitError::Held)
-        ));
-        assert_eq!(reader.peek().unwrap().payload, &[1]);
+        claim.record(&FIRST, head, &[]).supplement(&3_u8);
+        assert_eq!(reader.peek().unwrap().payload, &[1, 0, 0, 0]);
     }
 }

@@ -4,11 +4,12 @@
 traps, vector tables, interrupt stacks and
 retained panic/fatal reporting. Chip access uses the platform port selected
 by the image's `entry!` parameter. Build-time chip facts generate the
-vectors, stack symbols and default handlers. The line entries, the vector
-tables' words and the secondary entries are generated only for the harts the
+vectors and stack symbols. The line entries, the vector
+tables' constructor and the secondary entries are generated only for the harts the
 image runs: the image pipeline passes its used-hart word as
 `OPEN_RADIO_USED_HARTS` (absent, every hart of the chip), `_runtime_mtvt`
-holds a table for each hart up to the highest of them, and `launch` of a hart
+holds a table for each hart up to the highest of them, which `interrupt_table!` places
+where the image declares its rows, and `launch` of a hart
 the image does not declare does not compile.
 
 `_runtime_start` initializes application data and SRAM interrupt/DMA sections,
@@ -110,8 +111,10 @@ The exception entry captures `mcause`, `mepc` and `mtval` in the existing
 96-byte frame before Rust/platform work. It writes the record in its slot before the
 other hart's stop and the image's hook, then resets. What the hook reads goes beside the
 record, as its supplement, and never touches it. A second exception inside the handler does
-not enter it: the hart locks and is reset alone (`HW_S31_NESTED_EXCEPTION_LOCKS_20261224`),
-and the record stays. So one exception frame counts in an interrupt stack's bound. An
+not enter it: the hart locks, and while the switch that the loader sets stands it is reset
+alone; the record stays. So as many exception frames count in an interrupt stack's bound as
+the chip's facts say (`exception-frames`, one on the S31), and the image check refuses the
+two instructions that enter again, `ecall` and `ebreak`, on the exception's path. An
 exception inside a panic's path or a named end's finds its own hart's claim and resets.
 These guarantees require intact SRAM, trap entry and local mask code;
 capture and retention remain best effort.
@@ -167,7 +170,8 @@ previous-layout decoder.
 
 `panic::peek_previous` only reads: it returns a retained panic and writes or
 clears nothing. Every other retained fault is reported by `adoption::run`
-after the console's parts are installed. The diagnostics renderers clear an
+after the console's parts are installed, an exception with what its hook read beside it in
+one report: a line that is refused, of either, keeps both. The diagnostics renderers clear an
 ordinary panic only after whole output of its exact snapshot; named faults and
 image reporters likewise clear only after their complete output went out whole
 (`oer_portable_records_diagnostics::Written::Whole`: the FIFO took every byte and sending

@@ -97,6 +97,7 @@ use image::ReadOnlyTables;
 pub use image::{Function, stack_sizes};
 pub use interrupts::{
     Class, Field, Kind, TableEntry, TableLayout, TaskLayout, interrupt_table, level_task_table,
+    unserved_entries,
 };
 pub use oer_analysis_riscv_analysis::TrapSemantics;
 use oer_analysis_riscv_analysis::{JumpTableSource, KnownJump, ProvenTables, RecognizedTables};
@@ -184,6 +185,8 @@ pub struct FunctionFacts {
     pub trap_state_writes: Vec<(Address<Image>, u16)>,
     /// Floating-point instructions and floating-point CSR accesses, by site.
     pub float_sites: Vec<Address<Image>>,
+    /// `ecall` and `ebreak`, by site.
+    pub calls_to_trap: Vec<Address<Image>>,
     /// What the analysis could not follow in the function's own code, by
     /// site, besides its unresolved transfers: an encoding the decoder
     /// refuses ([`Reason::Undecoded`]) or a jump through `t0` that is
@@ -1040,6 +1043,7 @@ fn function_facts(
         level_drops: swept.level_drops,
         trap_state_writes: swept.trap_state_writes,
         float_sites: swept.float_sites,
+        calls_to_trap: swept.calls_to_trap,
         holes,
         alternate_links: swept.alternate_links,
         alternate_return,

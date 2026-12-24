@@ -62,10 +62,7 @@ Every address, size and header constant of a script is a fact, written
 with the fact and the file it comes from; nothing enters a link as a
 `--defsym`.
 Stage two's entry leaves the bootstrap's SRAM stack for its PSRAM task stack
-before it copies or clears anything in SRAM. The runtime script includes
-`oer-staged-runtime-vectors.x`, every line's default handler, which the
-staged runtime's build generates from the chip facts into its build
-directory, a library search path of every image that links it. Stage two has
+before it copies or clears anything in SRAM. Stage two has
 one placement: code and data in PSRAM; the task stacks in the region the chip's
 `[memory] stacks` names (the S31's: PSRAM); interrupt entries,
 per-hart interrupt stacks, hot code, critical state and DMA state in

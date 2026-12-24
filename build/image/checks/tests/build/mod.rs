@@ -119,10 +119,6 @@ pub fn runtime_link(
     let mut entry = scripts.runtime;
     let mut held_parts = Vec::new();
     for (name, text) in [
-        (
-            "oer-staged-runtime-vectors.x",
-            oer_build_chip_render::vectors::linker_defaults(&vectors, &rows.link.symbols),
-        ),
         ("module.x", scripts.module),
         (parts::IMAGE, parts::image(facts, &rows, hot).unwrap()),
         (parts::LINK, parts::link(facts, &rows, data).unwrap()),

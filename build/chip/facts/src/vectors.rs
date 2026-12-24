@@ -116,8 +116,12 @@ impl Vectors {
         format!("_runtime_isr_h{hart}_l{line}")
     }
 
+    /// The entry of every line, on every hart, that the image's interrupt table has no row
+    /// for.
+    pub const UNSERVED: &'static str = "_runtime_isr_unserved";
+
     /// The handler the entry of `line` on `hart` calls: the interrupt table's
-    /// handler of the entry bound to that line, else the runtime's stop.
+    /// handler of the entry bound to that line.
     pub fn handler(hart: u32, line: u32) -> String {
         format!("__oer_interrupt_h{hart}_l{line}")
     }

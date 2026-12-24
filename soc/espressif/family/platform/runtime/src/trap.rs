@@ -52,12 +52,11 @@ const _: () = {
     }
 };
 
-/// The exception frames that stand on a hart's interrupt stack at once: one. A second
-/// exception inside the handler does not enter it: the hart locks, and is reset alone.
-/// The stack analyser reads the assembly-exported value of this constant.
-///
-/// SOURCE(esp32s31): HW_S31_NESTED_EXCEPTION_LOCKS_20261224.
-pub const MAX_EXCEPTION_FRAMES: u32 = 1;
+/// The exception frames that stand on a hart's interrupt stack at once, the chip's fact
+/// (`exception-frames`). The stack analyser reads the assembly-exported value of this
+/// constant.
+#[cfg(chip_vectors)]
+pub const MAX_EXCEPTION_FRAMES: u32 = oer_soc_espressif_family_contracts_platform::EXCEPTION_FRAMES;
 
 /// Vectors of a hart's CLIC vector table (MTVT) that hold an entry.
 #[cfg(chip_vectors)]
@@ -117,7 +116,7 @@ pub fn current_hart_vector_slot(vector: usize) -> Option<u32> {
 }
 
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
-use crate::retained_fault::{Claim, Ends, Recorded};
+use crate::retained_fault::{Claim, Ends};
 use crate::starts::Start;
 #[cfg(any(test, all(target_arch = "riscv32", chip_vectors)))]
 use oer_portable_records_diagnostics::fault::Head;
@@ -127,6 +126,9 @@ use oer_portable_records_diagnostics::fault::{Class, Domain, View};
 const CPU_EXCEPTION: u32 = 1;
 /// The exception record's words: the frame and `mscratch`.
 const EXCEPTION_WORDS: usize = 25;
+
+/// The place beside an exception's record, which its hook is lent.
+pub type Beside<'c> = crate::retained_fault::Recorded<'c, EXCEPTION_WORDS>;
 
 /// The record of an exception on `hart`: its head and its words.
 #[cfg(any(test, all(target_arch = "riscv32", chip_vectors)))]
@@ -184,7 +186,7 @@ pub fn handle<P: oer_soc_espressif_family_contracts_platform::Platform>(
         &Claim<'_>,
         &TrapFrame,
         Result<&'b P::Stop<'a>, P::StopError>,
-        &mut Recorded<'_>,
+        &mut Beside<'_>,
     ),
 ) -> ! {
     P::fatal(|fatal| {
@@ -192,16 +194,17 @@ pub fn handle<P: oer_soc_espressif_family_contracts_platform::Platform>(
             Ok(claim) => claim,
             Err(taken) => return crate::fatal::reset_unclaimed::<P>(fatal, taken),
         };
-        let mut recorded = {
+        let mut recorded: Beside<'_> = {
             let (head, words) = exception_record(
                 frame,
                 oer_portable_machine_riscv::hart_id() as u32,
                 oer_portable_machine_riscv::read_mscratch() as u32,
             );
-            claim.record(&crate::panic::SLOT, head, &[bytemuck::cast_slice(&words)])
+            claim.record(&crate::panic::SLOT, head, &words)
         };
-        crate::fatal::reset_claimed_with::<P>(fatal, &claim, |claim, stop| {
+        crate::fatal::reset_claimed_with::<P, _>(fatal, &claim, |claim, stop| {
             hook(claim, frame, stop, &mut recorded);
+            recorded
         });
     })
 }
@@ -273,13 +276,18 @@ pub(crate) fn report_exception(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use oer_portable_records_diagnostics::fault::Record;
+    use oer_portable_records_diagnostics::fault::{Record, Whole};
     /// The record of `frame()` on `hart`, made in start `start`.
     pub(crate) fn record(hart: u32, start: u32) -> Record {
-        let (head, words) = exception_record(&frame(), hart, 0x4ff12340);
+        let (_, words) = exception_record(&frame(), hart, 0x4ff12340);
         let mut record = Record::EMPTY;
-        record.write_words(Head { start, ..head }, &words);
+        let _ = Whole::write(&mut record, head(hart, start), &words);
         record
+    }
+    /// Its head.
+    pub(crate) fn head(hart: u32, start: u32) -> Head {
+        let (head, _) = exception_record(&frame(), hart, 0);
+        Head { start, ..head }
     }
     pub(crate) fn frame() -> TrapFrame {
         TrapFrame {
@@ -375,7 +383,7 @@ pub(crate) mod tests {
             context: 0,
             start: 0,
         };
-        panic.write(head, &[&[7]]).unwrap();
+        panic.write::<1>(head, &[&[7]]);
         assert_eq!(previous_exception(&panic.peek().unwrap()), None);
     }
 }

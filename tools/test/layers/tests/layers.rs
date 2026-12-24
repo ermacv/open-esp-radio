@@ -8604,11 +8604,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         BY_EXCEPTION_PATH,
     ),
     (
-        "soc/espressif/esp32s31/composition/src/exception.rs::_reported",
-        1,
-        BY_EXCEPTION_PATH,
-    ),
-    (
         "soc/espressif/esp32s31/composition/src/exception.rs::_written",
         1,
         BY_EXCEPTION_PATH,
@@ -8642,11 +8637,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "soc/espressif/family/platform/runtime/src/panic.rs::_reported",
         2,
         BY_EXCEPTION_PATH,
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/retained_fault.rs::_fits",
-        1,
-        "correct: what does not fit beside a record is absent, and the record tells so",
     ),
     (
         "soc/espressif/family/platform/runtime/src/secondary.rs::_never",
@@ -10998,6 +10988,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "soc/espressif/esp32s31/hal/src/system/platform/interrupt_controller.rs",
+        "dead_code",
+        1,
+        "an interrupt's entry alone stores them",
+    ),
+    (
+        "soc/espressif/esp32s31/hal/src/system/platform/interrupt_controller.rs",
         "unsafe_code",
         2,
         "a task line's stores are its trait's contract",
@@ -11255,12 +11251,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_UNOWNED_ROWS,
     ),
     (
-        "soc/espressif/family/platform/runtime/src/default_handlers.rs",
-        "clippy::panic",
-        1,
-        "fail-stop: an interrupt without a handler is an image defect; the panic handler records it",
-    ),
-    (
         "soc/espressif/family/platform/runtime/src/layout.rs",
         "unsafe_code",
         1,
@@ -11281,8 +11271,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/runtime/src/lib.rs",
         "unsafe_code",
-        6,
-        "per-hart interrupt stacks and the trap entries switching onto them / terminal election is placed in boot-initialized SRAM / the boot path admits the hart's interrupts / the default trap handlers export linker-visible symbols / the stage-two reset entry is assembly / volatile reads of the installed vector table",
+        5,
+        "per-hart interrupt stacks and the trap entries switching onto them / terminal election is placed in boot-initialized SRAM / the boot path admits the hart's interrupts / the stage-two reset entry is assembly / volatile reads of the installed vector table",
     ),
     (
         "soc/espressif/family/platform/runtime/src/lib.rs",
@@ -11451,6 +11441,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::arithmetic_side_effects",
         1,
         BY_RADIO_PROBES,
+    ),
+    (
+        "hil/probes/esp32s31-hart-1/src/stray.rs",
+        "clippy::disallowed_methods",
+        1,
+        "the probe's second claim of a line and a source that no code has a right to",
+    ),
+    (
+        "hil/probes/esp32s31-hart-1/src/stray.rs",
+        "unsafe_code",
+        1,
+        "the probe's second claim of a line and a source that no code has a right to",
     ),
     (
         "hil/probes/esp32s31-hart-1/src/words.rs",

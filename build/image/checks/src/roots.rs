@@ -240,6 +240,13 @@ pub fn check(view: &View, roots: &[Root], bounds: &[String], slots: u32) -> Resu
             .find(|root| root.kind == kind)
             .and_then(|root| view.functions.get(&root.symbol).copied())
     };
+    let word = |hart: u32, line: u32| {
+        hart.checked_mul(slots)
+            .and_then(|slot| slot.checked_add(line))
+            .and_then(|slot| view.vector_words.get(usize::try_from(slot).ok()?))
+            // The table's word, its low bit cleared, is the entry.
+            .map(|&word| Address::new(word & !1))
+    };
     let mut failures = Vec::new();
     let mut checked = Vec::new();
     for root in roots {
@@ -266,6 +273,21 @@ pub fn check(view: &View, roots: &[Root], bounds: &[String], slots: u32) -> Resu
                         ));
                     }
                 }
+                // A line's entry and the handler of its row are linked together or not at
+                // all: a row whose line has no entry is entered by nobody.
+                (Presence::Linked, RootKind::VectorEntry { hart, line }) => {
+                    if range(RootKind::Handler { hart, line }).is_some() {
+                        failures.push(format!("`{}` is missing beside its handler", root.symbol));
+                    }
+                }
+                (Presence::Linked, RootKind::Handler { hart, line }) => {
+                    if range(RootKind::VectorEntry { hart, line }).is_some() {
+                        failures.push(format!(
+                            "`{}` is missing beside its line's entry",
+                            root.symbol
+                        ));
+                    }
+                }
                 (Presence::Linked, _) => {}
             }
             continue;
@@ -275,12 +297,14 @@ pub fn check(view: &View, roots: &[Root], bounds: &[String], slots: u32) -> Resu
             RootKind::ExceptionEntry => {
                 range(RootKind::StageEntry).is_some_and(|within| view.makes(address, Some(within)))
             }
-            RootKind::VectorEntry { hart, line } => hart
-                .checked_mul(slots)
-                .and_then(|slot| slot.checked_add(line))
-                .and_then(|slot| view.vector_words.get(usize::try_from(slot).ok()?))
-                // The table's word, its low bit cleared, is the entry.
-                .is_some_and(|&word| Address::new(word & !1) == address),
+            RootKind::VectorEntry { hart, line } => word(hart, line) == Some(address),
+            // The word of every line without an entry of its own.
+            RootKind::UnservedEntry => roots.iter().all(|other| match other.kind {
+                RootKind::VectorEntry { hart, line } => {
+                    view.functions.contains_key(&other.symbol) || word(hart, line) == Some(address)
+                }
+                _ => true,
+            }),
             RootKind::Handler { hart, line } => range(RootKind::VectorEntry { hart, line })
                 .is_some_and(|within| view.makes(address, Some(within))),
             RootKind::SecondaryEntry { .. } => view.makes(address, None),

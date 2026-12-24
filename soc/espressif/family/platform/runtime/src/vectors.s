@@ -2,14 +2,16 @@
     // hart and CPU line in the hart's vector table (`mtvt`), and their one
     // checked exit. The runtime's build generates, from the chip facts' lines
     // and harts, the macros `RUNTIME_ISR_ENTRIES` (an `ISR_ENTRY hart, line`
-    // for every line but 0 of every hart), plus typed Rust vector tables.
+    // for every line but 0 of every hart), plus the constructor of the typed Rust vector
+    // tables. An image's table names the entries of its rows alone and the one entry
+    // `_runtime_isr_unserved` for every other line; each entry has a section of its own, so
+    // that the link leaves out those nobody names.
     // This text holds what every assembly entry shares and invokes the macro.
     // `stacks.rs` assembles, before the generated text and this one, the
     // macro `RECORD_RA hart`: in a trace build it stores the interrupted `ra`
     // into the hart's word of the SRAM static `INTERRUPTED_RA` through `t1`;
     // otherwise its body is empty and the entries are unchanged. It assembles
     // them with the operands:
-    //   {mtvt}             sym of the immutable Rust MTVT static
     //   {frame_bytes}      size_of!(TrapFrame)
     //   frame_* operands   offset_of!(TrapFrame, field), named for its field
     //   {fs}               mstatus.FS
@@ -39,11 +41,6 @@
     .option push
     .option norelax
     .option norvc
-
-    // The static is defined in the same codegen unit as this export.
-    .global _runtime_mtvt
-    .type _runtime_mtvt, @object
-    .set _runtime_mtvt, {mtvt}
 
     // Absolute stack-analysis metadata: no storage or hardware address.
     .global _runtime_exception_frames
@@ -163,8 +160,8 @@ _runtime_stack_bootstrap:
     .endm
 
     // Exceptions enter at mtvec's base (CLIC mode: `[interrupts]
-    // mtvec-alignment-bytes`), as does an interrupt of a non-vectored line,
-    // which the table never configures. The handler records the fault and
+    // mtvec-alignment-bytes`), as does an interrupt of a non-vectored line:
+    // the start leaves none. The handler records the fault and
     // never returns.
     .balign {mtvec_alignment}
     .global _start_trap
@@ -184,6 +181,7 @@ _start_trap:
     // exception entry leaves them off: a store into the interrupt stack's
     // guard trapped to it, and its own frame lies below that guard.
     .macro ISR_ENTRY hart, line
+    .pushsection .trap.runtime.isr_h\hart\()_l\line, "ax", @progbits
     .balign 4
     .global _runtime_isr_h\hart\()_l\line
     .type _runtime_isr_h\hart\()_l\line, @function
@@ -198,9 +196,28 @@ _runtime_isr_h\hart\()_l\line:
     call __oer_interrupt_h\hart\()_l\line
     j _runtime_isr_exit
     .size _runtime_isr_h\hart\()_l\line, . - _runtime_isr_h\hart\()_l\line
+    .popsection
     .endm
 
     RUNTIME_ISR_ENTRIES
+
+    // The one entry of every line the image's table has no row for, on every hart. No code
+    // has a right to such a line, so it is closed: an interrupt of it is what no hardware
+    // of ours must do. Its handler closes the line and marks it, and the interrupted code
+    // goes on. It admits no nesting: it is a few stores long. It records no `ra`: the
+    // record's reader runs in an entry of its own.
+    .balign 4
+    .global _runtime_isr_unserved
+    .type _runtime_isr_unserved, @function
+_runtime_isr_unserved:
+    TRAP_ENTER
+    csrr t1, {tcontrol}
+    srli t1, t1, {mpte_shift}
+    andi t1, t1, {mte}
+    csrs {tcontrol}, t1
+    call oer_unserved_interrupt
+    j _runtime_isr_exit
+    .size _runtime_isr_unserved, . - _runtime_isr_unserved
 
     .balign 4
     .global _runtime_isr_exit

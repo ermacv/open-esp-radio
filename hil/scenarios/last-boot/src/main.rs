@@ -36,6 +36,8 @@ fn main() -> oer_hil_host_harness::Main {
 /// `mcause`'s exception code, its lower twelve bits under the CLIC, and the codes of an
 /// illegal instruction and of a load access fault (RISC-V Privileged ISA, `mcause`).
 const CAUSE: u32 = 0xfff;
+/// Where the interrupt stacks lie: the internal memory, which has no task's stack.
+const INTERRUPT_STACKS: core::ops::Range<u32> = 0x2f00_0000..0x2f08_0000;
 const ILLEGAL_INSTRUCTION: u32 = 2;
 const LOAD_ACCESS_FAULT: u32 = 5;
 /// The bits of an address that [`LOADED_AT`] gives.
@@ -67,6 +69,8 @@ enum Told {
     Refused(&'static str),
     /// An exception on an instruction that is none, with what was read after it.
     IllegalInstruction,
+    /// The same on an interrupt stack.
+    IllegalInstructionInAnInterrupt,
     /// An access fault of the load from an unmapped page, by its address.
     RefusedLoad,
     Program(&'static str),
@@ -82,7 +86,11 @@ impl Told {
             base::End::Exception(fault)
                 if fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION && fault.observed.is_some() =>
             {
-                Self::IllegalInstruction
+                if INTERRUPT_STACKS.contains(&fault.trap.sp) {
+                    Self::IllegalInstructionInAnInterrupt
+                } else {
+                    Self::IllegalInstruction
+                }
             }
             base::End::Exception(fault)
                 if fault.trap.mcause & CAUSE == LOAD_ACCESS_FAULT
@@ -171,6 +179,14 @@ const STEPS: &[Step] = &[
         end: Told::RefusedLoad,
         starts: 3,
     },
+    // The handler's interrupt stack lies in the internal memory, the tasks' in the PSRAM.
+    Step {
+        name: "trap-in-an-interrupt",
+        act: Act::End(Way::TrappedInAnInterrupt),
+        cause: ResetReason::Software,
+        end: Told::IllegalInstructionInAnInterrupt,
+        starts: 4,
+    },
     // The second exception locks the hart, whose own reset ends it; the first one's record
     // is whole.
     Step {
@@ -178,7 +194,7 @@ const STEPS: &[Step] = &[
         act: Act::End(Way::TrappedTwice),
         cause: ResetReason::CpuLockup,
         end: Told::IllegalInstruction,
-        starts: 4,
+        starts: 5,
     },
 ];
 

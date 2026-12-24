@@ -53,9 +53,9 @@ it.
   (`RUNTIME_ISR_ENTRIES` around the hand-written entry and exit of `vectors.s`),
   every secondary hart's entry instantiation (`SECONDARY_ENTRY`, after the
   `[pma-chain] ranges` program `pma::assembly` renders from the model's `Pma`) and its minted `SecondaryEntry` (the root it tail-calls is the
-  image's, `secondary_entry!`), every line's default handler (the linker
-  fragment `oer-staged-runtime-vectors.x`, which the runtime's build writes
-  and its entry script includes) and the interrupt table's
+  image's, `secondary_entry!`), the constructor of an image's vector tables, which gives a
+  line its own entry where the image's interrupt table has a row for it and the one entry
+  `_runtime_isr_unserved` where it has none, and the interrupt table's
   `LINES`, from the chip's harts and CLIC lines; `Vectors::used_by` narrows
   the entries, the tables and the secondaries to the harts an image runs.
 - `stacks`: from the same geometry, the runtime's marker tables and exact vector coverage
@@ -78,8 +78,9 @@ it.
   each input section name an output places, `section!(".name")` or
   `section!(".name", "tail")` where the row takes `.name.*`, so that the
   code writes no name a row does not place.
-- `hart_geometry` and `debug_triggers`: the PAC's and the platform port's
-  checked hart identities and the debug triggers each hart has.
+- `hart_geometry`, `debug_triggers` and `exception_frames`: the PAC's and the platform
+  port's checked hart identities, the debug triggers each hart has and the exception entries
+  that stand on its interrupt stack at once.
 - `lp_fast_source`: the chip's `lp-fast-source` as a typed constant for
   `oer-soc-espressif-esp32s31-bootstrap`, in the HAL port's named source
   type; the encodings remain the register model's.

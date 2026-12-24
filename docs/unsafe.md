@@ -349,6 +349,9 @@ The runtime owns the image's entry, its traps and its stacks.
 - `entry!` and `secondary_entry!` write the functions the assembly calls, each
   inside a constant's block: the symbol is exported, and no code can name or call
   it. A macro is the only way to them, and to their section or their symbol.
+- The runtime's `interrupt_table!` places the harts' vector tables: the symbol and the
+  section are the macro's own words, and the value is of a type that the generated
+  constructor alone makes, so a word names an entry of the runtime's assembly or nothing.
 - The boot's entry begins the program's rights as its first statement: it is called
   once, so the series begins once, and the first right is the proof of the hand-over.
   The PAC gives the chip for it. The bootstrap's own series begins the same way.
