@@ -200,7 +200,7 @@ fn disable_wifi_baseband(port: &mut impl BasebandClockPort) {
 }
 #[cfg(test)]
 mod tests {
-    use oer_portable_machine_mmio::{Block, hook::Hooked};
+    use oer_portable_machine_mmio::Block;
     use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
     use oer_soc_espressif_esp32s31_pac::instances;
     use oer_soc_espressif_esp32s31_testing_models::regions::hp_sys_clkrst::REGION;
@@ -216,17 +216,24 @@ mod tests {
         crystal_gate: bool,
     }
 
-    /// Every store `run` makes over a word of `fill`, in its order. The modem's
+    /// The source a change goes to.
+    #[derive(Clone, Copy)]
+    enum To {
+        Pll,
+        Crystal,
+    }
+
+    /// Every store of the change to `to` over a word of `fill`, in its order. The modem's
     /// bus stays clocked and out of its reset through each.
-    fn stores(
-        fill: u32,
-        run: fn(&mut HpSysClkrstRadio<Hooked<'_, JournalLog<AsWritten>>>),
-    ) -> std::vec::Vec<Stored> {
+    fn stores(fill: u32, to: To) -> std::vec::Vec<Stored> {
         let mut log = JournalLog::new(AsWritten);
         let memory = log.block(REGION, fill);
-        run(&mut HpSysClkrstRadio::new(
-            Block::hooked(&log, memory).expect("the memory holds the part"),
-        ));
+        let mut clkrst =
+            HpSysClkrstRadio::new(Block::hooked(&log, memory).expect("the memory holds the part"));
+        match to {
+            To::Pll => open_pll_source_gate(&mut clkrst),
+            To::Crystal => close_pll_source_gate(&mut clkrst),
+        }
         log.accesses()
             .into_iter()
             .filter(|access| access.direction == Direction::Write)
@@ -258,12 +265,12 @@ mod tests {
     fn the_modem_s_clock_has_no_source_before_its_selector_moves() {
         for fill in [0, u32::MAX] {
             assert_eq!(
-                stores(fill, |clkrst| open_pll_source_gate(clkrst)),
+                stores(fill, To::Pll),
                 [stored(false, false, false), stored(true, true, false)],
                 "to the PLL, over {fill:#x}"
             );
             assert_eq!(
-                stores(fill, |clkrst| close_pll_source_gate(clkrst)),
+                stores(fill, To::Crystal),
                 [stored(true, false, false), stored(false, false, true)],
                 "to the crystal, over {fill:#x}"
             );
