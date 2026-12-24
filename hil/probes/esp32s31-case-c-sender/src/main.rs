@@ -12,11 +12,15 @@
 //! peer it learns, on the receive ring's atoms over the radio domain the
 //! probe holds itself. See the README.
 
+#[cfg(target_arch = "riscv32")]
+mod apart;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "the receiver's half is esp32s31-rx-ring's")
 )]
 mod case_c;
+#[cfg(target_arch = "riscv32")]
+mod channel;
 #[cfg(target_arch = "riscv32")]
 mod diagnostic;
 #[cfg(target_arch = "riscv32")]
@@ -26,8 +30,9 @@ mod image;
 #[cfg(any(test, target_arch = "riscv32"))]
 mod lanes;
 #[cfg(target_arch = "riscv32")]
-mod pair;
+mod own_run;
 #[cfg(target_arch = "riscv32")]
+mod pair;
 #[cfg(target_arch = "riscv32")]
 #[expect(
     dead_code,

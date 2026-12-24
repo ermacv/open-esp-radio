@@ -170,6 +170,10 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["rust-panic"], leaves = "exception-path" }
 "hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["unexpected-hardware"], stays = "mechanism" }
 
+# hil/probes/esp32s31-port/src/image.rs
+"hil/probes/esp32s31-port/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-port", classes = ["rust-panic"], leaves = "exception-path" }
+"hil/probes/esp32s31-port/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-port", classes = ["unexpected-hardware"], stays = "mechanism" }
+
 # hil/probes/esp32s31-profile-shares/src/image.rs
 "hil/probes/esp32s31-profile-shares/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-profile-shares", classes = ["rust-panic"], leaves = "exception-path" }
 "hil/probes/esp32s31-profile-shares/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-profile-shares", classes = ["unexpected-hardware"], stays = "mechanism" }

@@ -4,10 +4,12 @@
 //! (`hil/scenarios/radio-pair`) asks for over the HIL protocol: the
 //! receiver's address the host names (`target`), then case C's rounds
 //! (`amsdu`) or cell E's (`ccmp`).
+use crate::apart::apart;
+use crate::own_run::{Done, Stopped, phase, stop_after_edge};
 use crate::pair;
 use crate::radio::{
-    Cold, Failure, Identity, PortParts, Questions, RadioTimer, SessionParts, TaskTimer, apart,
-    begin, phase, split, stop_after_edge,
+    Cold, Failure, Identity, PortParts, Questions, RadioTimer, SessionParts, TaskTimer, begin,
+    split,
 };
 use crate::usb;
 use core::future::Future as _;
@@ -805,7 +807,7 @@ fn first_of<T, const N: usize>(items: impl Iterator<Item = T>) -> Option<[T; N]>
 /// The permit of one command's result: the radio level's task names no
 /// part of the HIL agent, only the service's request and answer types as
 /// data.
-type Reply<'e> = crate::radio::Done<'e, SenderCommand, Outcome, RadioNotify>;
+type Reply<'e> = Done<'e, SenderCommand, Outcome, RadioNotify>;
 
 /// Gives a command's result, and the radio level's end back for the next one.
 ///
@@ -1401,12 +1403,18 @@ async fn serving<'e, 'id>(
     };
     let bank = oer_soc_espressif_esp32s31_drivers_radio_ieee80211::Masked::take(&mut mac_irq);
     let edge = ring.stop_walker(enabled);
-    let mut down = stop_after_edge(questions, run, &bank, ring, edge, cycles).await;
-    sender.retire(&mut down.mac, timer);
+    // The sender starts its ring once a boot: its parts go with this frame.
+    let Stopped {
+        mut mac,
+        parts: _parts,
+        place: _place,
+        power,
+    } = stop_after_edge(questions, run, &bank, ring, edge, cycles).await;
+    sender.retire(&mut mac, timer);
     // Both banks' guards end while the MAC's block is clocked: Wi-Fi goes off
     // once the MAC is home.
-    drop((bank, down.power));
-    questions.home.call(down.mac.into()).await;
+    drop((bank, power));
+    questions.home.call(mac.into()).await;
     let micros = EmbassyClock
         .now()
         .saturating_duration_since(began)

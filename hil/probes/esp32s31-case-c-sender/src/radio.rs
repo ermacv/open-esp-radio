@@ -15,10 +15,10 @@ use oer_portable_memory_dma::arena::Brand;
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_clock::Clock as _;
-use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
+use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{
-    Lent, NeedsMac, NoRadio, PortLink, Reset, SessionAsks, StopNeeded, TuneFailed, Tuned,
+    Lent, NeedsMac, NoRadio, PortLink, Reset, StopNeeded, TuneFailed, Tuned,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{Masked, run::PowerEvents};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
@@ -31,7 +31,7 @@ use oer_soc_espressif_esp32s31_hal::{
     radio::domain::RadioDomain,
     radio::ieee80211::{
         client::{HaltedMac, MacAtRest, OpenMac, PreparedMac, ResetMac, WifiOff},
-        dma::receive::{RxRing, RxRingParts, WalkerEdge, WalkerEnabled},
+        dma::receive::{RxRing, RxRingParts, WalkerEnabled},
         init::{
             MAC_COLD_HANDSHAKE_DEADLINE, MacCoexEvent, MacCoexPti, MacCoexPtiSource,
             MacColdStartConfig, MacDelayEntropy, MacSlowClockCalibration,
@@ -45,18 +45,6 @@ use oer_soc_espressif_esp32s31_hal::{
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_soc_espressif_esp32s31_platform_board as board;
 
-/// Both boards' channel with `ht40`: 9 and 13, the primary 9.
-#[cfg(feature = "ht40")]
-pub(crate) const CHANNEL: Ghz2_4Channel = match Ghz2_4Channel::new(9, ChannelWidth::Mhz40Above) {
-    Ok(channel) => channel,
-    Err(_) => panic!("channel 9 with 13 above it is a 2.4-GHz channel"),
-};
-/// The stand's busy channel, 20 MHz.
-#[cfg(not(feature = "ht40"))]
-pub(crate) const CHANNEL: Ghz2_4Channel = match Ghz2_4Channel::new(13, ChannelWidth::Mhz20) {
-    Ok(channel) => channel,
-    Err(_) => panic!("channel 13 at 20 MHz is a 2.4-GHz channel"),
-};
 pub(crate) type Radio = RadioDomain;
 /// The radio level's one timer: TIMG0 T0's deadline, read on the
 /// application's clock.
@@ -70,11 +58,6 @@ pub(crate) type RadioTimer<'t> = oer_soc_espressif_esp32s31_drivers_radio_phy::w
     oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
 >;
 
-/// `micros` as a counter's `u32`, saturating.
-pub(crate) fn saturated(micros: u64) -> u32 {
-    u32::try_from(micros).unwrap_or(u32::MAX)
-}
-
 /// A failure: its phase and its index.
 pub(crate) type Failure = (u32, u32);
 
@@ -84,8 +67,6 @@ pub(crate) mod phase {
     pub const MAINTAIN: u32 = 6;
     pub const CHANNEL: u32 = 8;
     pub const MAC_COLD: u32 = 10;
-    pub const RING: u32 = 11;
-    pub const RECEIVE: u32 = 12;
     /// The session's wake of RF.
     pub const WAKE: u32 = 14;
     pub const CEILING: u32 = 19;
@@ -218,26 +199,6 @@ impl MacTxPowerSource for Sources {
     }
 }
 
-/// Await `$future` pinned in place, polled by [`poll_apart`] in a frame of
-/// its own: inlined into one poll, its temporaries would lie beside the
-/// PHY's deepest calls on the radio executor's interrupt stack.
-macro_rules! apart {
-    ($future:expr) => {{
-        let mut future = core::pin::pin!($future);
-        core::future::poll_fn(|context| $crate::radio::poll_apart(future.as_mut(), context)).await
-    }};
-}
-pub(crate) use apart;
-
-/// Poll `future` in this function's frame, never inlined into its caller's.
-#[inline(never)]
-pub(crate) fn poll_apart<F: core::future::Future>(
-    future: core::pin::Pin<&mut F>,
-    context: &mut core::task::Context<'_>,
-) -> core::task::Poll<F::Output> {
-    future.poll(context)
-}
-
 /// What each cold start of the MAC takes.
 pub(crate) struct Cold {
     pub(crate) sources: Sources,
@@ -255,14 +216,15 @@ impl Cold {
                 domain
                     .permit(
                         oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel::from(
-                            CHANNEL,
+                            crate::channel::CHANNEL,
                         ),
                     )
                     .ok()
             })
             .map(|permitted| {
                 permitted.tx_ceiling(board::wifi_power_limits(
-                    i32::from(PhyTxTargetPowerProfile::PRODUCTION.highest_quarter_dbm()) * 25,
+                    i32::from(PhyTxTargetPowerProfile::PRODUCTION.highest_quarter_dbm())
+                        .saturating_mul(25),
                     Some(1000),
                 ))
             })
@@ -361,28 +323,6 @@ impl<N: QueueNotify> Questions<N> {
         };
         (questions, stop)
     }
-
-    /// [`Questions::prepared`], what an ended run left of the session's word let go.
-    pub(crate) async fn start(
-        &mut self,
-        walker: &mut WifiRxDmaRegisters,
-        cold: &mut Cold,
-        timer: &RadioTimer<'_>,
-        seen: impl FnOnce(&ResetMac),
-    ) -> Result<(PreparedMac, StartWaits), Failure> {
-        self.stop.begin();
-        self.prepared(walker, cold, timer, seen).await
-    }
-
-    /// Until the session needs a stop.
-    pub(crate) async fn stop_needed(&mut self) {
-        // The session pends this task's line at its raise, so its poll comes.
-        core::future::poll_fn(|_| match self.stop.take() {
-            Some(SessionAsks::Stop) => core::task::Poll::Ready(()),
-            None => core::task::Poll::Pending,
-        })
-        .await;
-    }
 }
 
 impl<N: QueueNotify, S> Questions<N, S> {
@@ -420,7 +360,7 @@ impl<N: QueueNotify, S> Questions<N, S> {
             }
         };
         let began = timer.now();
-        if let Err(TuneFailed) = self.channel.call(CHANNEL).await {
+        if let Err(TuneFailed) = self.channel.call(crate::channel::CHANNEL).await {
             self.home.call(prepared.into()).await;
             return Err((phase::CHANNEL, 1));
         }
@@ -496,54 +436,6 @@ where
     (run, ring, enabled)
 }
 
-/// What a stop gives back.
-pub(crate) struct Stopped<'p, 'e, B: Brand<Window = DmaWindow>, const BYTES: usize, const N: usize>
-{
-    /// The MAC at its reset: the transmit half's retirement borrows it, then
-    /// the next cold preparation takes it, or it goes back at rest.
-    pub(crate) mac: ResetMac,
-    /// The ring's parts, every handle back.
-    pub(crate) parts: RxRingParts<B, BYTES, N, WifiRxDmaRegisters>,
-    /// The ring's place, empty.
-    pub(crate) place: &'p mut MaybeUninit<RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
-    /// The power bank, masked.
-    pub(crate) power: PowerMasked<'e>,
-}
-
-/// The stop after the MAC bank's mask and the walker's edge: the run's halt, the
-/// reset of its block, asked of the session, over which the ring is released.
-/// The MAC stays the port's, reset, until it is sent home.
-pub(crate) async fn stop_after_edge<
-    'p,
-    'e,
-    B,
-    N: QueueNotify,
-    const BYTES: usize,
-    const R: usize,
-    Q,
-    S,
->(
-    questions: &mut Questions<N, S>,
-    run: MacRun<'e, Q>,
-    bank: &Masked<'_, MacInterruptEnable>,
-    ring: Occupied<'p, RxRing<B, BYTES, R, WifiRxDmaRegisters>>,
-    edge: WalkerEdge,
-    cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
-) -> Stopped<'p, 'e, B, BYTES, R>
-where
-    B: Brand<Window = DmaWindow>,
-{
-    let (halted, power) = run.halt(bank, edge, &cycles);
-    let mac = questions.reset.call(halted).await;
-    let (parts, place) = RxRing::release(ring, &mac);
-    Stopped {
-        mac,
-        parts,
-        place,
-        power,
-    }
-}
-
 /// The radio's private hand-over between its owner, a task of the
 /// application's level, and the radio level's task: `portable/memory/hand-over`'s
 /// exchange, one command in work at a time and its one result. The radio's
@@ -568,17 +460,6 @@ pub(crate) type Work<Q, A, N> = oer_portable_memory_hand_over::exchange::Answeri
     N,
     oer_portable_memory_hand_over::AtomicWaker,
 >;
-/// The radio level's end while it owes one command's result: answering gives
-/// the end back.
-pub(crate) type Done<'e, Q, A, N> = oer_portable_memory_hand_over::exchange::Reply<
-    'e,
-    'static,
-    Q,
-    A,
-    N,
-    oer_portable_memory_hand_over::AtomicWaker,
->;
-
 /// The hand-over whose radio level's end is notified by `asked`, its line's
 /// pend.
 pub(crate) const fn handover<Q, A, N: oer_portable_memory_hand_over::QueueNotify>(
