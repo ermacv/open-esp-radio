@@ -64,11 +64,43 @@ impl SettleLimit {
     }
 }
 
+/// What a wait asks of its counter as it begins.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Ask {
+    /// A length to pass whatever the hardware does ([`hold`]).
+    Hold(SettleLimit),
+    /// At most a length: the wait ends sooner with its attempt's value
+    /// ([`settle`]).
+    Poll(SettleLimit),
+}
+
+impl Ask {
+    /// The length asked for.
+    pub const fn limit(self) -> SettleLimit {
+        match self {
+            Self::Hold(limit) | Self::Poll(limit) => limit,
+        }
+    }
+}
+
 /// The counter a settle is counted on: the cycles of a limit, and one
 /// wrapping sample. Its samples run at the rate the cycles are counted in,
 /// and a settle starts and ends on one counter.
 pub trait SettleCounter {
-    /// The cycles of `limit`, rounded up: a settle is at least its limit.
+    /// A wait begins and asks `ask`: the cycles of its limit, as
+    /// [`cycles`](Self::cycles) counts them. Its samples follow.
+    ///
+    /// [`settle`] and [`hold`] alone call it, once a wait. A counter that is
+    /// told what begins may do more than count: a timer may sleep through a
+    /// hold, which reads nothing until its end, where a poll has to look
+    /// again. One that only counts, as a chip's does, leaves it as it is; one
+    /// that lends another's count passes it on.
+    #[inline]
+    fn begin(&self, ask: Ask) -> u32 {
+        self.cycles(ask.limit())
+    }
+    /// The cycles of `limit`, rounded up: a settle is at least its limit. A
+    /// conversion: no wait begins by it.
     fn cycles(&self, limit: SettleLimit) -> u32;
     /// One sample of the counter; it wraps.
     fn sample(&self) -> u32;
@@ -76,6 +108,10 @@ pub trait SettleCounter {
 
 /// A lent counter counts as its owner's.
 impl<K: SettleCounter + ?Sized> SettleCounter for &K {
+    #[inline]
+    fn begin(&self, ask: Ask) -> u32 {
+        (**self).begin(ask)
+    }
     fn cycles(&self, limit: SettleLimit) -> u32 {
         (**self).cycles(limit)
     }
@@ -129,15 +165,24 @@ pub struct Unsettled;
 /// first sample: what ran before it is not counted against it.
 pub fn settle<K: SettleCounter + ?Sized, T>(
     settle: Settle<'_, K>,
+    attempt: impl FnMut() -> Option<T>,
+) -> Result<T, Unsettled> {
+    until(settle.counter, Ask::Poll(settle.limit), attempt)
+}
+
+/// The one loop of a wait that asks `ask` of `counter`.
+fn until<K: SettleCounter + ?Sized, T>(
+    counter: &K,
+    ask: Ask,
     mut attempt: impl FnMut() -> Option<T>,
 ) -> Result<T, Unsettled> {
-    let cycles = settle.counter.cycles(settle.limit);
-    let start = settle.counter.sample();
+    let cycles = counter.begin(ask);
+    let start = counter.sample();
     loop {
         // Sample before the attempt: the attempt that follows a passed
         // limit is the last one. A wrapping difference stays exact over a
         // settle's few thousand cycles.
-        let passed = settle.counter.sample().wrapping_sub(start) >= cycles;
+        let passed = counter.sample().wrapping_sub(start) >= cycles;
         if let Some(value) = attempt() {
             return Ok(value);
         }
@@ -151,7 +196,9 @@ pub fn settle<K: SettleCounter + ?Sized, T>(
 /// that never yields. It returns once the limit has passed on the settle's
 /// counter.
 pub fn hold<K: SettleCounter + ?Sized>(length: Settle<'_, K>) {
-    let Err(Unsettled) = settle(length, || None::<core::convert::Infallible>);
+    let Err(Unsettled) = until(length.counter, Ask::Hold(length.limit), || {
+        None::<core::convert::Infallible>
+    });
 }
 
 /// A wait of the hardware, used once: its limit is counted from its own

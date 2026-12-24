@@ -16,11 +16,11 @@
 
 use oer_analysis_journal_run::{
     image::Image,
-    planes::{self, Asked, Mark, Planed, Time, Viewed},
-    report, run,
+    planes::{self, Mark, Planed, Time, Viewed},
+    run,
 };
 use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
-use oer_portable_machine_model::{Access, AsWritten, Entry, EntryIndex, JournalLog};
+use oer_portable_machine_model::{Access, AsWritten, Entry, EntryIndex, JournalLog, RunDuration};
 use oer_portable_values_address_space::{Address, Image as Space};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::Command;
@@ -102,9 +102,10 @@ impl Step {
                     "wait {}+{:#05x}, bound {:?}, {ended:?}",
                     word.region.name(),
                     word.offset,
-                    bound.map(Asked::as_micros)
+                    bound.map(RunDuration::as_micros)
                 ),
-                Time::Unplaced(mark) => format!("mark {}", report::shown(mark)),
+                Time::Unended(bound) => format!("poll within {} µs", bound.as_micros()),
+                Time::Unplaced(mark) => format!("mark {mark:?}"),
             },
             Self::Left { of, octet } => format!("left {of} = {octet}"),
             Self::Answer(value) => format!("answer {value}"),
@@ -133,7 +134,7 @@ impl Bus {
                 Entry::Access(_) => {
                     bus.others.insert(at);
                 }
-                Entry::Mark(OnTheBus::Mark(_)) | Entry::Fence(_) => {}
+                Entry::Mark(OnTheBus::Mark(_)) | Entry::Fence(_) | Entry::Asked(_) => {}
             }
         }
         bus

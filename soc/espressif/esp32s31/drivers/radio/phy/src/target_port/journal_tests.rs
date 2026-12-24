@@ -25,53 +25,9 @@ use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 
 use super::radio_lifecycle;
-use oer_portable_time_model::VirtualCounter;
 
-use crate::journal_runs::{self as runs, Mark, Marking};
+use crate::journal_runs::{self as runs, RunCounter};
 use crate::{PhyConfig, PhyState};
-
-/// The transmit tests' timer (they move onto [`Marking`] with
-/// their own migration): a timer over a run's time: each sample of its settle counter moves it
-/// a microsecond, and its waits end at once at their deadline, the time
-/// moved to it.
-struct Stepping<'t>(&'t VirtualCounter);
-
-impl oer_portable_time_contracts_clock::Clock for Stepping<'_> {
-    fn now(&self) -> Instant {
-        Instant::from_micros(u64::from(self.0.now()))
-    }
-}
-
-impl oer_portable_time_contracts_clock::Timer for Stepping<'_> {
-    fn wait_until(&self, at: Instant) -> impl Future<Output = ()> {
-        let ahead = at.as_micros().saturating_sub(u64::from(self.0.now()));
-        self.0
-            .advance(u32::try_from(ahead).expect("a test's wait fits the run's time"));
-        core::future::ready(())
-    }
-}
-
-impl oer_portable_time_contracts_settle::SettleCounter for Stepping<'_> {
-    fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
-        limit.micros()
-    }
-    fn sample(&self) -> u32 {
-        self.0.sample()
-    }
-}
-
-impl crate::wait::WaitTally for Stepping<'_> {
-    const COUNTS: bool = false;
-    fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
-    fn polled(
-        &self,
-        _kind: crate::wait::Polled,
-        _reads: u32,
-        _ready: crate::wait::Seen,
-        _taken: u64,
-    ) {
-    }
-}
 
 /// Poll `future` to its end.
 fn run<F: Future>(future: F) -> F::Output {
@@ -95,10 +51,10 @@ struct Outcomes {
 /// Run today's close (the temperature observation, `phy_close_rf`, the
 /// sensor's release) and wake (`phy_wakeup_init`) in the order the owner's
 /// guards run them, over the chip's blocks added to `log`.
-fn close_and_wake<A: Answers>(log: &mut JournalLog<A, Mark>) -> Outcomes {
+fn close_and_wake<A: Answers>(log: &mut JournalLog<A>) -> Outcomes {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let timer = Marking::new(log);
+    let timer = RunCounter::new(log);
     let mut state = PhyState::new(PhyConfig::production());
     with_sensed_hardware(log, memories, |hardware| {
         let closed = radio_lifecycle::observe_temperature_with_hal(&timer, hardware, &mut state)
@@ -121,10 +77,10 @@ fn close_and_wake<A: Answers>(log: &mut JournalLog<A, Mark>) -> Outcomes {
 }
 
 /// Today's wake alone, over the chip's blocks added to `log`.
-fn wake<A: Answers>(log: &mut JournalLog<A, Mark>) {
+fn wake<A: Answers>(log: &mut JournalLog<A>) {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let timer = Marking::new(log);
+    let timer = RunCounter::new(log);
     let mut state = PhyState::new(PhyConfig::production());
     let woken = with_sensed_hardware(log, memories, |hardware| {
         run(radio_lifecycle::execute_rf_wake_with_hal(
@@ -191,7 +147,7 @@ fn with_frequency(mut devices: Devices, ready: FrequencyReadiness) -> Devices {
 
 #[test]
 fn todays_close_and_wake_run_end_to_end_on_the_journal() {
-    let mut log = JournalLog::marked(ready_at_once());
+    let mut log = JournalLog::new(ready_at_once());
     let outcomes = close_and_wake(&mut log);
     assert_eq!(
         outcomes,
@@ -219,10 +175,10 @@ fn two_runs_of_the_same_path_over_the_same_answers_make_the_same_journal() {
 
 #[test]
 fn the_comparison_names_the_first_access_where_two_paths_part() {
-    let mut log = JournalLog::marked(ready_at_once());
+    let mut log = JournalLog::new(ready_at_once());
     close_and_wake(&mut log);
     let close_first = log.entries();
-    let mut log = JournalLog::marked(ready_at_once());
+    let mut log = JournalLog::new(ready_at_once());
     wake(&mut log);
     let wake_first = log.entries();
     let difference = compare_runs(
@@ -241,24 +197,24 @@ fn the_comparison_names_the_first_access_where_two_paths_part() {
     assert_eq!(difference.second, wake_first.first().copied());
 }
 
-/// Run `body` over the chip's blocks added to `log`, with a stepping timer.
+/// Run `body` over the chip's blocks added to `log`, on the run's counter.
 fn on<A: Answers, R>(
-    log: &mut JournalLog<A, Mark>,
+    log: &mut JournalLog<A>,
     body: impl FnOnce(
-        &Marking<'_, A>,
+        &RunCounter<'_, A>,
         &mut oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware<
             '_,
             oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement<
                 '_,
                 A,
-                Mark,
+                oer_portable_machine_model::Unmarked,
             >,
         >,
     ) -> R,
 ) -> R {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let timer = Marking::new(log);
+    let timer = RunCounter::new(log);
     with_sensed_hardware(log, memories, |hardware| body(&timer, hardware))
         .expect("each memory holds its block's window")
 }
@@ -297,7 +253,7 @@ fn the_close_observes_the_temperature_through_its_procedure() {
 /// the PMU's immediate ties written zero inside `phy_xpd_rf_new`.
 ///
 /// SOURCE: BLOB_LIBPHY_PHY_CLOSE_RF, BLOB_LIBPHY_PHY_XPD_RF_NEW_20260907.
-fn vendor_close<A: Answers>(log: &mut JournalLog<A, Mark>) {
+fn vendor_close<A: Answers>(log: &mut JournalLog<A>) {
     use oer_soc_espressif_esp32s31_hal::{
         radio::phy::{agc, analog_i2c as rf, clock, frequency, i2c},
         types::{PhyBbpllCalibration, PhyFrequencyControl},
@@ -363,7 +319,7 @@ fn the_close_s_order_is_the_vendor_s() {
 /// its result, the commands (the control-word writes, here the reset's
 /// pulses) the master saw and the record.
 fn master_reset(idle: HostIdle) -> (Result<(), super::PhyFault>, usize, crate::record::PhyRecord) {
-    let mut log = JournalLog::marked(PhyDevices::with_analog(
+    let mut log = JournalLog::new(PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
         AnalogMaster::new(HostScript::Idle(idle), AnalogAsWritten::new(0)),
@@ -479,7 +435,7 @@ fn the_wake_s_master_reset_takes_host_0_then_host_1() {
 /// control word's channel index is the channel's.
 #[test]
 fn the_wake_restores_the_state_s_channel() {
-    let mut log = JournalLog::marked(ready_at_once());
+    let mut log = JournalLog::new(ready_at_once());
     wake(&mut log);
     let channel = crate::channel::REGISTRATION_CHANNEL;
     assert_eq!(
@@ -490,7 +446,7 @@ fn the_wake_restores_the_state_s_channel() {
 
 /// Today's wake alone over `devices`, its result.
 fn woken(devices: Devices) -> Result<(), super::PhyFault> {
-    let mut log = JournalLog::marked(devices);
+    let mut log = JournalLog::new(devices);
     let mut state = PhyState::new(PhyConfig::production());
     on(&mut log, |timer, hardware| {
         run(radio_lifecycle::execute_rf_wake_with_hal(
@@ -515,7 +471,7 @@ fn the_wake_s_frequency_wait_reads_again_within_its_deadline() {
 }
 
 /// A timer at the end of its range: every deadline after it overflows.
-struct AtEnd<'t, A: Answers>(Marking<'t, A>);
+struct AtEnd<'t, A: Answers>(RunCounter<'t, A>);
 
 impl<A: Answers> oer_portable_time_contracts_clock::Clock for AtEnd<'_, A> {
     fn now(&self) -> Instant {
@@ -530,6 +486,9 @@ impl<A: Answers> oer_portable_time_contracts_clock::Timer for AtEnd<'_, A> {
 }
 
 impl<A: Answers> oer_portable_time_contracts_settle::SettleCounter for AtEnd<'_, A> {
+    fn begin(&self, ask: oer_portable_time_contracts_settle::Ask) -> u32 {
+        self.0.begin(ask)
+    }
     fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
         self.0.cycles(limit)
     }
@@ -558,7 +517,7 @@ impl<A: Answers> crate::wait::WaitTally for AtEnd<'_, A> {
 #[test]
 fn the_wake_s_second_i2c_stage_reads_no_timer() {
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::{OnTheBus, ReadWrite, bus_view};
-    let mut log = JournalLog::marked(with_frequency(
+    let mut log = JournalLog::new(with_frequency(
         PhyDevices::with_analog(
             PbusScript::Idle(HostIdle::AtFirstRead),
             WifiBaseband::Enabled,
@@ -577,7 +536,7 @@ fn the_wake_s_second_i2c_stage_reads_no_timer() {
     let memories = RadioMemories::new(&mut log, 0);
     let woken = {
         let log = &log;
-        let timer = AtEnd(Marking::new(log));
+        let timer = AtEnd(RunCounter::new(log));
         with_sensed_hardware(log, memories, |hardware| {
             run(radio_lifecycle::execute_rf_wake_with_hal(
                 &timer,
@@ -622,7 +581,7 @@ type Place = (
 );
 
 /// The places of `log`'s accesses, in order.
-fn places<A: Answers>(log: &JournalLog<A, Mark>) -> std::vec::Vec<Place> {
+fn places<A: Answers>(log: &JournalLog<A>) -> std::vec::Vec<Place> {
     log.accesses()
         .iter()
         .map(|access| {
@@ -643,7 +602,7 @@ fn wake_take_downs() -> std::vec::Vec<Place> {
         radio::phy::{frequency, i2c},
         types::{BasebandMode, PhyBbpllCalibration, PhyFrequencyControl},
     };
-    let mut log = JournalLog::marked(ready_at_once());
+    let mut log = JournalLog::new(ready_at_once());
     on(&mut log, |timer, hardware| {
         frequency::set_hardware_control(hardware, PhyFrequencyControl::Hardware);
         i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
@@ -664,7 +623,7 @@ fn wake_set_ups() -> std::vec::Vec<Place> {
         radio::phy::frequency,
         types::{BasebandMode, PhyFrequencyControl},
     };
-    let mut log = JournalLog::marked(ready_at_once());
+    let mut log = JournalLog::new(ready_at_once());
     on(&mut log, |timer, hardware| {
         frequency::set_baseband_mode(hardware, BasebandMode::Calibration);
         crate::analog::pbus::force_txrx::<_>(timer, hardware, crate::analog::pbus::ForceTxRx::Hold);
@@ -680,7 +639,7 @@ fn wake_set_ups() -> std::vec::Vec<Place> {
 #[test]
 fn the_wake_writes_the_tx_capacitance_as_txcap_reg_then_as_txcap_reset() {
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::{OnTheBus, ReadWrite, bus_view};
-    let mut log = JournalLog::marked(ready_at_once());
+    let mut log = JournalLog::new(ready_at_once());
     let state = PhyState::new(PhyConfig::production());
     let capacitance = state.tx_results().capacitance().capacitance;
     wake(&mut log);
@@ -712,7 +671,7 @@ fn the_wake_writes_the_tx_capacitance_as_txcap_reg_then_as_txcap_reset() {
 /// take-downs last, in the vendor's order.
 #[test]
 fn the_wake_opens_its_three_levels_first_and_closes_them_last() {
-    let mut log = JournalLog::marked(ready_at_once());
+    let mut log = JournalLog::new(ready_at_once());
     wake(&mut log);
     let all = places(&log);
     assert!(all.starts_with(&wake_set_ups()), "the set-ups first");
@@ -726,7 +685,7 @@ fn the_wake_opens_its_three_levels_first_and_closes_them_last() {
 #[test]
 fn the_wake_holds_two_microseconds_after_the_frequency_leaves_the_hardware() {
     let set_ups = wake_set_ups().len();
-    let mut log = JournalLog::marked(ready_at_once());
+    let mut log = JournalLog::new(ready_at_once());
     wake(&mut log);
     let entries = log.entries();
     let mut accesses = 0;
@@ -751,7 +710,11 @@ fn the_wake_holds_two_microseconds_after_the_frequency_leaves_the_hardware() {
     };
     assert_eq!(
         between,
-        [oer_portable_machine_model::Entry::Mark(Mark::Settle(2))],
+        [oer_portable_machine_model::Entry::Asked(
+            oer_portable_machine_model::Asked::Hold(
+                oer_portable_machine_model::RunDuration::from_micros(2)
+            )
+        )],
         "one hold of 2 µs between the set-ups and the master's reset"
     );
 }
@@ -762,7 +725,7 @@ fn the_wake_holds_two_microseconds_after_the_frequency_leaves_the_hardware() {
 /// fault.
 #[test]
 fn a_close_whose_bus_is_stuck_makes_its_other_writes_and_keeps_the_fault() {
-    let off_the_bus = |log: &JournalLog<Devices, Mark>| -> std::vec::Vec<Place> {
+    let off_the_bus = |log: &JournalLog<Devices>| -> std::vec::Vec<Place> {
         places(log)
             .into_iter()
             .filter(|(region, _, direction)| {
@@ -772,7 +735,7 @@ fn a_close_whose_bus_is_stuck_makes_its_other_writes_and_keeps_the_fault() {
             .collect()
     };
     let close = |devices: Devices| {
-        let mut log = JournalLog::marked(devices);
+        let mut log = JournalLog::new(devices);
         let mut record = crate::record::PhyRecord::CLEAN;
         let closed = on(&mut log, |timer, hardware| {
             radio_lifecycle::execute_rf_close_with_hal::<_>(timer, hardware, &mut record)
@@ -804,7 +767,7 @@ fn a_close_whose_bus_is_stuck_makes_its_other_writes_and_keeps_the_fault() {
 /// three take-downs.
 #[test]
 fn a_frequency_never_ready_ends_the_wake_after_its_take_downs() {
-    let mut log = JournalLog::marked(frequency_ready(FrequencyReadiness::Never));
+    let mut log = JournalLog::new(frequency_ready(FrequencyReadiness::Never));
     let mut state = PhyState::new(PhyConfig::production());
     let woken = on(&mut log, |timer, hardware| {
         run(radio_lifecycle::execute_rf_wake_with_hal(
@@ -828,9 +791,12 @@ fn a_frequency_never_ready_ends_the_wake_after_its_take_downs() {
 
 /// The journal's timer read ten microseconds before the end of the
 /// timer's range: a deadline of more is refused.
-struct Late<'t, 'l, A: Answers>(&'t Marking<'l, A>);
+struct Late<'t, 'l, A: Answers>(&'t RunCounter<'l, A>);
 
 impl<A: Answers> oer_portable_time_contracts_settle::SettleCounter for Late<'_, '_, A> {
+    fn begin(&self, ask: oer_portable_time_contracts_settle::Ask) -> u32 {
+        self.0.begin(ask)
+    }
     fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
         self.0.cycles(limit)
     }
@@ -869,7 +835,7 @@ impl<A: Answers> crate::wait::WaitTally for Late<'_, '_, A> {
 /// take-downs, and the record keeps the refusal at the wake's site.
 #[test]
 fn a_refused_readiness_deadline_ends_the_wake_and_is_in_the_record() {
-    let mut log = JournalLog::marked(frequency_ready(FrequencyReadiness::Never));
+    let mut log = JournalLog::new(frequency_ready(FrequencyReadiness::Never));
     let mut state = PhyState::new(PhyConfig::production());
     let woken = on(&mut log, |timer, hardware| {
         run(radio_lifecycle::execute_rf_wake_with_hal(
@@ -903,7 +869,7 @@ fn every_bus_wait_of_the_wake_that_runs_out_is_kept_in_the_record() {
     let mut sites = std::vec::Vec::new();
     let mut woke = false;
     for from in 0..400 {
-        let mut log = JournalLog::marked(with_frequency(
+        let mut log = JournalLog::new(with_frequency(
             PhyDevices::with_analog(
                 PbusScript::Idle(HostIdle::AtFirstRead),
                 WifiBaseband::Enabled,
@@ -919,7 +885,7 @@ fn every_bus_wait_of_the_wake_that_runs_out_is_kept_in_the_record() {
         let memories = RadioMemories::new(&mut log, 0);
         let woken = {
             let log = &log;
-            let timer = Marking::new(log);
+            let timer = RunCounter::new(log);
             with_sensed_hardware(log, memories, |hardware| {
                 run(radio_lifecycle::execute_rf_wake_with_hal(
                     &timer,
@@ -991,7 +957,7 @@ mod analog_bus {
     use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
     use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 
-    use super::{Address, Mark, Marking, analog_i2c};
+    use super::{Address, RunCounter, analog_i2c};
     use crate::wait::poll::observation_settle;
 
     /// The byte an analog read is answered with.
@@ -1064,7 +1030,7 @@ mod analog_bus {
         // A read on the bus is answered the analog byte.
         assert_eq!(
             on_the_bus(
-                &mut JournalLog::marked(answers(HostIdle::AtFirstRead)),
+                &mut JournalLog::new(answers(HostIdle::AtFirstRead)),
                 Case::ReadByte
             ),
             Ok(Some(ANSWERED))
@@ -1109,7 +1075,7 @@ mod analog_bus {
         fn on_the_bus<P: oer_portable_machine_mmio::Placement, A: Answers>(
             self,
             master: bus::Master<'_, P>,
-            settle: oer_portable_time_contracts_settle::Settle<'_, Marking<'_, A>>,
+            settle: oer_portable_time_contracts_settle::Settle<'_, RunCounter<'_, A>>,
         ) -> Result<Option<u8>, Fault<Unsettled>> {
             match self {
                 Self::ReadByte => read_byte(master, BYTE, settle).map(Some),
@@ -1120,12 +1086,12 @@ mod analog_bus {
     /// The bus's transaction of `case` over the PHY's master, in the PHY's
     /// observation settle.
     fn on_the_bus<A: Answers>(
-        log: &mut JournalLog<A, Mark>,
+        log: &mut JournalLog<A>,
         case: Case,
     ) -> Result<Option<u8>, Fault<Unsettled>> {
         let memories = RadioMemories::new(log, 0);
         let log = &*log;
-        let timer = Marking::new(log);
+        let timer = RunCounter::new(log);
         with_sensed_hardware(log, memories, |hardware| {
             case.on_the_bus(analog_master(hardware), observation_settle(&timer))
         })
@@ -1139,7 +1105,7 @@ mod analog_bus {
             for idle in HostIdle::every_for(oer_portable_time_values::Duration::from_micros(
                 u64::from(SETTLE_ATTEMPTS),
             )) {
-                let mut log = JournalLog::marked(answers(idle));
+                let mut log = JournalLog::new(answers(idle));
                 let outcome = on_the_bus(&mut log, case);
                 let left = End::of(&log.answers().analog);
                 match outcome {
@@ -1174,9 +1140,9 @@ mod analog_bus {
         for idle in [17, 22].map(|micros| {
             HostIdle::AfterEachCommand(oer_portable_time_values::Duration::from_micros(micros))
         }) {
-            let mut log = JournalLog::marked(answers(idle));
+            let mut log = JournalLog::new(answers(idle));
             let memories = RadioMemories::new(&mut log, 0);
-            let timer = Marking::new(&log);
+            let timer = RunCounter::new(&log);
             let mut record = PhyRecord::CLEAN;
             let written = with_sensed_hardware(&log, memories, |hardware| {
                 crate::analog::i2c::write_field(

@@ -8,8 +8,7 @@ use std::vec::Vec;
 use oer_ip_espressif_timg_block::registers::{Calibration, rtccalicfg, rtccalicfg1, rtccalicfg2};
 use oer_portable_machine_mmio::Block;
 use oer_portable_machine_model::{Answers, Direction, JournalLog, Read, Unmarked, Write, offset};
-use oer_portable_time_contracts_settle::SettleCounter;
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::{
     HpSysClkrstTimg0Calibration, timergrp0_tgrt_ctrl0,
@@ -187,15 +186,6 @@ impl Answers for Counter {
     }
 }
 
-/// The boot's clock over the run's time: each reading one microsecond on.
-struct Ticking<'t>(&'t oer_portable_time_model::VirtualCounter);
-
-impl Clock for Ticking<'_> {
-    fn now(&self) -> Instant {
-        Instant::from_micros(u64::from(self.0.sample()))
-    }
-}
-
 type Log = JournalLog<Counter, Unmarked>;
 
 /// The measurement on a journal answered by `counter`, the target's word
@@ -212,7 +202,7 @@ fn run(counter: Counter, target: u32) -> (Log, Result<SlowClockRate, MeasureFail
         };
         let mut counter = FrequencyCounter::new(Calibration::new(timg0));
         let mut clock = CalibrationClock::new(HpSysClkrstTimg0Calibration::new(clkrst));
-        let ticking = Ticking(log.time());
+        let ticking = log.read_time();
         let budget = BootBudget::below(Duration::from_secs(1), Duration::from_secs(9))
             .expect("the budget lies below the watchdog");
         let deadline = BootDeadline::start(&ticking, budget);

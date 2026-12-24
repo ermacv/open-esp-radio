@@ -33,7 +33,7 @@ use crate::{
         rfpll::journal_tests::{COMMAND_LONGEST, OBSERVATION_BOUND, SAMPLE_PAST},
     },
     fault::PhyFault,
-    journal_runs::{Mark, Marking, poll},
+    journal_runs::{RunCounter, poll},
     record::{PhyRecord, Transaction, WaitSite},
 };
 
@@ -103,7 +103,7 @@ fn read(devices: Devices) -> Run {
     let result = {
         let log = &log;
         with_sensed_hardware(log, memories, |hardware| {
-            temperature(log.time(), hardware, &mut record, SITE)
+            temperature(&log, hardware, &mut record, SITE)
         })
         .expect("each memory holds its block's window")
     };
@@ -115,7 +115,8 @@ fn read(devices: Devices) -> Run {
     }
 }
 
-type Hardware<'h, 'a> = SensedHardware<'h, JournalPlacement<'a, Devices, Mark>>;
+type Hardware<'h, 'a> =
+    SensedHardware<'h, JournalPlacement<'a, Devices, oer_portable_machine_model::Unmarked>>;
 
 /// One step of the vendor's read, as an expectation writes it.
 #[derive(Clone, Copy, Debug)]
@@ -133,7 +134,7 @@ enum Step {
 const OBSERVATION: u64 = 20;
 
 /// `steps` as the HAL's operations, to the first that the bus refuses.
-fn vendor(counter: &Marking<'_, Devices>, hardware: &mut Hardware<'_, '_>, steps: &[Step]) {
+fn vendor(counter: &RunCounter<'_, Devices>, hardware: &mut Hardware<'_, '_>, steps: &[Step]) {
     let field = routed_field(DAC).expect("a host serves the block");
     for &step in steps {
         let done = match step {
@@ -169,26 +170,27 @@ fn vendor(counter: &Marking<'_, Devices>, hardware: &mut Hardware<'_, '_>, steps
 /// fresh models of `make`, make the same bus commands, direct accesses,
 /// settles and waits in the same order.
 fn same_order(make: impl Fn() -> Devices, steps: &[Step]) {
-    let marked = |log: &mut JournalLog<Devices, Mark>,
-                  body: &dyn Fn(&Marking<'_, Devices>, &mut Hardware<'_, '_>)| {
-        let memories = RadioMemories::new(log, 0);
-        let log = &*log;
-        let counter = Marking::new(log);
-        with_sensed_hardware(log, memories, |hardware| body(&counter, hardware))
-            .expect("each memory holds its block's window");
-    };
+    let journalled =
+        |log: &mut JournalLog<Devices>,
+         body: &dyn Fn(&RunCounter<'_, Devices>, &mut Hardware<'_, '_>)| {
+            let memories = RadioMemories::new(log, 0);
+            let log = &*log;
+            let counter = RunCounter::new(log);
+            with_sensed_hardware(log, memories, |hardware| body(&counter, hardware))
+                .expect("each memory holds its block's window");
+        };
     assert_eq!(
         compare_runs_by(
             make,
             bus_view,
             |log| {
-                marked(log, &|counter, hardware| {
+                journalled(log, &|counter, hardware| {
                     // The result is the other tests' subject; here the order.
                     let mut record = PhyRecord::CLEAN;
                     let _result = temperature(counter, hardware, &mut record, SITE);
                 })
             },
-            |log| marked(log, &|counter, hardware| vendor(counter, hardware, steps)),
+            |log| journalled(log, &|counter, hardware| vendor(counter, hardware, steps)),
         ),
         None,
         "{steps:?}"

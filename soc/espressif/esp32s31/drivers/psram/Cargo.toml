@@ -33,7 +33,6 @@ oer-ip-ap-memory-octal-psram-model = { path = "../../../../../ip/ap-memory/octal
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
 oer-portable-values-address-space = { path = "../../../../../portable/values/address-space" }
-oer-portable-time-model = { path = "../../../../../portable/time/model" }
 oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
 oer-tools-test-ui-cases = { path = "../../../../../tools/test/ui-cases" }
 tempfile = "=3.27.0"

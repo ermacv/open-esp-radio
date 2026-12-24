@@ -59,9 +59,10 @@ run called.
 The host's time is a convention on both sides; what both codes state
 exactly is what they ask of it.
 
-- **Ours:** a settle's sample moves the journal's time one microsecond. The
-  counter marks each settle the code begins, each poll that begins
-  (`WaitTally::poll_began`) and each poll that ends (`WaitTally::polled`).
+- **Ours:** the code is lent the journal's own time, which records each hold,
+  each bounded poll and each timer's wait it asks for, where it asks; a
+  settle's sample moves it one microsecond. The counter marks each poll that
+  ends, with its reads and whether it was ready (`WaitTally::polled`).
 - **The vendor's:** a load the machine names a repeat of one that changed
   nothing (`Repeat::Unchanged`), of the word the last read recorded, is a
   sample of a wait: it moves the time one microsecond before it reads, the
@@ -425,7 +426,7 @@ writes before it. Each entry is the procedure of the write after it (a
 read before a write is its procedure's; what follows a procedure's last
 write is the next one's), so the split is exact on writes and close on
 the rest. Each procedure prints each side's writes, reads, our polls
-begun (`Mark::PollBegan`, each a measurement our counter waits for),
+(`Mark::Polled`, each a measurement our counter waits for),
 each side's reads of the words our side polls anywhere in the entry (the
 vendor's measurements, where the models answer ready at the first read),
 the waits and samples the view places, and the holds by length with their

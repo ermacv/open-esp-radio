@@ -85,14 +85,9 @@ impl<K: SettleCounter + WaitTally + ?Sized> oer_portable_time_contracts_settle::
 }
 
 /// A poll's start on `counter`, the sample its time is counted from: read
-/// only by a tally that counts, which is told the poll begins.
+/// only for a tally that counts.
 pub(crate) fn poll_started<K: SettleCounter + WaitTally + ?Sized>(counter: &K) -> u32 {
-    if K::COUNTS {
-        counter.poll_began();
-        counter.sample()
-    } else {
-        0
-    }
+    if K::COUNTS { counter.sample() } else { 0 }
 }
 
 /// A poll of `kind` ended after `reads`, ready or not, reported once to the
@@ -222,13 +217,10 @@ mod tests {
         fn polled(&self, _: Polled, _: u32, _: super::super::Seen, _: u64) {
             self.0.borrow_mut().push("polled");
         }
-        fn poll_began(&self) {
-            self.0.borrow_mut().push("began");
-        }
     }
 
     #[test]
-    fn a_counting_tally_is_told_a_poll_begins_before_its_first_sample() {
+    fn a_counting_tally_is_told_a_poll_once_at_its_end() {
         let told = Told(core::cell::RefCell::new(std::vec::Vec::new()));
         let started = poll_started(&told);
         poll_ended(
@@ -238,10 +230,6 @@ mod tests {
             1,
             super::super::Seen::Ready,
         );
-        assert_eq!(*told.0.borrow(), ["began", "sample", "sample", "polled"]);
-        // Through a reference, as a procedure lends its counter.
-        let by_reference = Told(core::cell::RefCell::new(std::vec::Vec::new()));
-        poll_started(&&by_reference);
-        assert_eq!(*by_reference.0.borrow(), ["began", "sample"]);
+        assert_eq!(*told.0.borrow(), ["sample", "sample", "polled"]);
     }
 }

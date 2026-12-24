@@ -6,8 +6,6 @@
 //! vendor's procedure does, written out here.
 
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
-use oer_portable_time_model::VirtualCounter;
-use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_hal::{
     radio::phy::registers::journal::JournalPlacement,
@@ -27,44 +25,13 @@ use oer_soc_espressif_esp32s31_testing_models::phy::pbus::Pbus;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 
-use crate::journal_runs::{self as runs, marked, poll, same, settle, vendor_force};
+use crate::journal_runs::{self as runs, journalled, poll, same, settle, vendor_force};
 use crate::{
     analog::pbus::{PbusPath, PbusPoint, Selector},
     calibration::estimator::PhyDcIqEstimateRequest,
     fault::PhyFault,
     record::{ExhaustedWait, PhyRecord, Transaction, WaitSite},
 };
-
-/// A counter over a run's time: each sample moves it a microsecond.
-struct Ticking<'t>(&'t VirtualCounter);
-
-impl oer_portable_time_contracts_settle::SettleCounter for Ticking<'_> {
-    fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
-        limit.micros()
-    }
-    fn sample(&self) -> u32 {
-        self.0.sample()
-    }
-}
-
-impl oer_portable_time_contracts_clock::Clock for Ticking<'_> {
-    fn now(&self) -> Instant {
-        Instant::from_micros(u64::from(self.0.now()))
-    }
-}
-
-impl crate::wait::WaitTally for Ticking<'_> {
-    const COUNTS: bool = false;
-    fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
-    fn polled(
-        &self,
-        _kind: crate::wait::Polled,
-        _reads: u32,
-        _ready: crate::wait::Seen,
-        _taken: u64,
-    ) {
-    }
-}
 
 type Hardware<'a, 'b, A> =
     SensedHardware<'a, JournalPlacement<'b, A, oer_portable_machine_model::Unmarked>>;
@@ -73,16 +40,15 @@ type Hardware<'a, 'b, A> =
 /// left beside its result.
 fn on<A: Answers, T>(
     log: &mut JournalLog<A>,
-    run: impl FnOnce(&Ticking<'_>, &mut Hardware<'_, '_, A>, &mut PhyRecord) -> T,
+    run: impl FnOnce(&JournalLog<A>, &mut Hardware<'_, '_, A>, &mut PhyRecord) -> T,
 ) -> (T, PhyRecord) {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let counter = Ticking(log.time());
     let mut record = PhyRecord::CLEAN;
     let result = with_sensed_hardware(log, memories, |hardware| {
         // TSENS is held from the cold RF-init's acquisition on, as the
         // leaves run under it.
-        run(&counter, hardware, &mut record)
+        run(log, hardware, &mut record)
     })
     .expect("each memory holds its block's window");
     (result, record)
@@ -99,8 +65,8 @@ fn body(ends: crate::journal_runs::Ends) -> Result<(), PhyFault> {
 /// The device models of the receive leaves' runs.
 type Devices = PhyDevices<AsWritten>;
 
-/// The chip's blocks over the models, marked.
-type Marked<'h, 'a, A = Devices> = runs::Marked<'h, 'a, A>;
+/// The chip's blocks over the models.
+type Journalled<'h, 'a, A = Devices> = runs::Journalled<'h, 'a, A>;
 
 /// The accumulators and the signal words the runs read.
 const DC: [i32; 3] = [0x1234, -0x0567, 0x0089_abcd];
@@ -144,8 +110,8 @@ fn devices(estimator: EstimatorScript) -> Devices {
 ///
 /// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_iq_est_enable`).
 pub(super) fn vendor_enable<A: Answers>(
-    counter: &runs::Marking<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    counter: &runs::RunCounter<'_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     control: u16,
 ) {
     use oer_soc_espressif_esp32s31_hal::{
@@ -165,8 +131,8 @@ pub(super) fn vendor_enable<A: Answers>(
 /// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_iq_est_enable` spins on the
 /// ready bit).
 pub(super) fn vendor_poll<A: Answers>(
-    counter: &runs::Marking<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    counter: &runs::RunCounter<'_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     not_ready: u32,
     ready: crate::wait::Seen,
 ) {
@@ -185,8 +151,8 @@ pub(super) fn vendor_poll<A: Answers>(
 ///
 /// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_iq_est_disable`).
 pub(super) fn vendor_disable<A: Answers>(
-    counter: &runs::Marking<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    counter: &runs::RunCounter<'_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
 ) {
     use oer_soc_espressif_esp32s31_hal::{
         radio::phy::iq_estimator as estimator,
@@ -203,8 +169,8 @@ pub(super) fn vendor_disable<A: Answers>(
 ///
 /// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_dc_iq_est`).
 fn vendor_estimate<A: Answers>(
-    counter: &runs::Marking<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    counter: &runs::RunCounter<'_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     control: u16,
     not_ready: u32,
     ready: crate::wait::Seen,
@@ -222,8 +188,8 @@ fn vendor_estimate<A: Answers>(
 /// The vendor's force tests of `forces` in order, the one counted `stuck`
 /// (from 0) running out and ending them: whether all ended.
 fn vendor_forces<A: Answers>(
-    counter: &runs::Marking<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    counter: &runs::RunCounter<'_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     forces: &[(Selector, PbusPath, u16)],
     stuck: Option<usize>,
 ) -> bool {
@@ -323,8 +289,8 @@ fn the_dc_iq_estimate_is_the_vendor_s() {
 ///
 /// SOURCE: ROM_REV0_PHY_RX_DCO_CAL, BLOB_LIBPHY_PHY_XTAL_DUTY_CAL.
 fn vendor_rx_dco<A: Answers>(
-    counter: &runs::Marking<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    counter: &runs::RunCounter<'_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     initial: [u16; 2],
     rounds: &[[u16; 2]],
     stuck: Option<usize>,
@@ -337,7 +303,7 @@ fn vendor_rx_dco<A: Answers>(
     rx_dco::clear_control(hardware);
     let _ = read_result(hardware, PbusPoint::new(Bb, Second));
     let mut forces = 0_usize;
-    let mut force = |counter, hardware: &mut Marked<'_, '_, A>, selector, path, value| {
+    let mut force = |counter, hardware: &mut Journalled<'_, '_, A>, selector, path, value| {
         let failed = vendor_force(counter, hardware, selector, path, value).is_err();
         assert_eq!(failed, stuck == Some(forces), "force {forces}");
         forces += 1;
@@ -516,14 +482,14 @@ mod rx_dc_offset {
                 // One unit of the estimate: its shift and its control plus
                 // one.
                 let accumulator = offset * ((0x0fa0 + 1) << 6);
-                let mut log = JournalLog::marked(devices_with(
+                let mut log = JournalLog::new(devices_with(
                     Pbus::with_bb_results(
                         PbusScript::Idle(HostIdle::AtFirstRead),
                         Some([0, (1 << population) - 1]),
                     ),
                     constant([accumulator, -accumulator, 0x40]),
                 ));
-                let (result, _) = marked(&mut log, |counter, hardware, record| {
+                let (result, _) = journalled(&mut log, |counter, hardware, record| {
                     crate::rx::dc_offset::rx_dco::<_>(
                         counter,
                         hardware,
@@ -1005,8 +971,8 @@ mod crystal_duty {
     const OBSERVATION: u64 = 20;
 
     fn duty_write<A: Answers>(
-        counter: &runs::Marking<'_, A>,
-        hardware: &mut Marked<'_, '_, A>,
+        counter: &runs::RunCounter<'_, A>,
+        hardware: &mut Journalled<'_, '_, A>,
         duty: u8,
     ) {
         use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
@@ -1021,7 +987,10 @@ mod crystal_duty {
         .expect("the bus is idle");
     }
 
-    fn path_off<A: Answers>(counter: &runs::Marking<'_, A>, hardware: &mut Marked<'_, '_, A>) {
+    fn path_off<A: Answers>(
+        counter: &runs::RunCounter<'_, A>,
+        hardware: &mut Journalled<'_, '_, A>,
+    ) {
         use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
         use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
         use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
@@ -1043,8 +1012,8 @@ mod crystal_duty {
     ///
     /// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_get_rx_sig_pwr`).
     fn vendor_power<A: Answers>(
-        counter: &runs::Marking<'_, A>,
-        hardware: &mut Marked<'_, '_, A>,
+        counter: &runs::RunCounter<'_, A>,
+        hardware: &mut Journalled<'_, '_, A>,
         not_ready: u32,
     ) {
         use oer_soc_espressif_esp32s31_hal::{
@@ -1092,8 +1061,8 @@ mod crystal_duty {
     /// A pass's take-down: the tone off, both clocks off, three force
     /// tests (each running out when `stuck`), the work mode.
     fn take_down<A: Answers>(
-        counter: &runs::Marking<'_, A>,
-        hardware: &mut Marked<'_, '_, A>,
+        counter: &runs::RunCounter<'_, A>,
+        hardware: &mut Journalled<'_, '_, A>,
         stuck: crate::journal_runs::Ends,
     ) {
         use oer_soc_espressif_esp32s31_hal::{
@@ -1137,8 +1106,8 @@ mod crystal_duty {
         reason = "the vendor run's inputs, each a test's"
     )]
     fn vendor<A: Answers>(
-        counter: &runs::Marking<'_, A>,
-        hardware: &mut Marked<'_, '_, A>,
+        counter: &runs::RunCounter<'_, A>,
+        hardware: &mut Journalled<'_, '_, A>,
         initial: u8,
         not_ready: u32,
         measurements: u32,
@@ -1270,11 +1239,14 @@ mod crystal_duty {
     }
 
     impl oer_portable_time_contracts_settle::SettleCounter for Departing<'_> {
+        fn begin(&self, ask: oer_portable_time_contracts_settle::Ask) -> u32 {
+            self.log.begin(ask)
+        }
         fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
-            limit.micros()
+            self.log.cycles(limit)
         }
         fn sample(&self) -> u32 {
-            self.log.time().sample()
+            self.log.sample()
         }
     }
 
@@ -1636,12 +1608,12 @@ mod bounds {
     /// `run` over `devices`.
     fn timed<T>(
         devices: Devices,
-        run: impl FnOnce(&Ticking<'_>, &mut Hardware<'_, '_, Devices>, &mut PhyRecord) -> T,
+        run: impl FnOnce(&JournalLog<Devices>, &mut Hardware<'_, '_, Devices>, &mut PhyRecord) -> T,
     ) -> Timed<T> {
         let mut log = JournalLog::new(devices);
         let ((result, micros), _) = on(&mut log, |counter, registers, record| {
             let result = run(counter, registers, record);
-            (result, u64::from(counter.0.now()))
+            (result, u64::from(counter.time().now()))
         });
         Timed {
             result,

@@ -114,7 +114,7 @@ pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
     power_detector::trigger_sar(registers);
     crate::wait::short_settle(counter, crate::wait::SETTLE_TWO_MICROS);
     // The poll begins here: the settle before it is its hold, not its
-    // bound, and a counting tally is told so (`poll_started`).
+    // bound.
     let started = if K::COUNTS {
         crate::wait::poll::poll_started(counter)
     } else if W::WATCHES {

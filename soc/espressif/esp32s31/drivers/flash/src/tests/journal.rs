@@ -15,10 +15,9 @@ use std::{boxed::Box, vec, vec::Vec};
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{
-    Access as Entry, Answers, Direction, JournalBlock, JournalLog, Read, Region, Width, Write,
-    offset,
+    Access as Entry, Answers, Direction, JournalBlock, JournalLog, Read, ReadTime, Region, Width,
+    Write, offset,
 };
-use oer_portable_time_model::VirtualClock;
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_cache_block::{CORE_0, L1Cache, Suspended};
@@ -56,7 +55,7 @@ use crate::{
     TuningWaits, WINDOW, read,
 };
 
-use super::{FLASH, Ticking, budget, wait};
+use super::{FLASH, budget, wait};
 
 const SPI0: Region = regions::spi0::REGION;
 const SPI1: Region = regions::spi1::REGION;
@@ -432,7 +431,7 @@ impl Board {
     /// The word at `offset` of `memory` as a read finds it now, unrecorded.
     fn word(&self, memory: JournalBlock, offset: usize) -> u32 {
         let offset = Offset::of_usize(offset).expect("a block's offset");
-        self.log.sample(memory, offset, Width::Word)
+        self.log.sample_at(memory, offset, Width::Word)
     }
 
     fn spi0_view(&self) -> Spi0Flash<Placed<'_>> {
@@ -559,11 +558,10 @@ impl Board {
         operation: impl FnOnce(
             &mut Flash<Placed<'_>, Placed<'_>>,
             &mut BootClocks<Placed<'_>>,
-            &BootDeadline<'_, Ticking<'_>>,
+            &BootDeadline<'_, ReadTime<'_>>,
         ) -> T,
     ) -> T {
-        let virtual_clock = VirtualClock::new();
-        let ticking = Ticking(&virtual_clock);
+        let ticking = self.log.read_time();
         let deadline = BootDeadline::start(&ticking, budget());
         let stand = self.log.answers();
         stand.driven.set(true);

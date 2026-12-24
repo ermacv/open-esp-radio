@@ -331,7 +331,7 @@ fn a_sample_of_the_forced_codes_reads_their_power() {
     let log = &log;
     let read = with_hardware(log, memories, |hardware| {
         let force = |hardware: &mut Hardware<'_, '_>, selector, path, value| {
-            let wait = oer_portable_time_contracts_settle::Settle::new(LIMIT, log.time());
+            let wait = oer_portable_time_contracts_settle::Settle::new(LIMIT, log);
             force_test(
                 hardware,
                 ForceTest::new(PbusPoint::new(selector, path), value),

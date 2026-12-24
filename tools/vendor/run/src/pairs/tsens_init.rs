@@ -8,9 +8,11 @@
 //! expectation writes it out from the override's source, as one named item
 //! (`idf_tsens_power_on`).
 
-use oer_analysis_journal_run::planes::{Asked, Mark, Time};
+use oer_analysis_journal_run::planes::{Mark, Time};
 use oer_analysis_riscv_execute::Reg;
-use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog, Region, Width};
+use oer_portable_machine_model::{
+    Access, AsWritten, Direction, JournalLog, Region, RunDuration, Width,
+};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -159,7 +161,7 @@ fn idf_tsens_power_on(before: &[Step]) -> Vec<Step> {
     let mut control = last_of(before, sensor.0, sensor.1);
     let mut steps = Vec::new();
     modify(&mut steps, &mut sar, pmu, 0, words::SAR_RESET_RELEASED);
-    steps.push(Step::Time(Time::Hold(Asked::from_micros(1))));
+    steps.push(Step::Time(Time::Hold(RunDuration::from_micros(1))));
     modify(&mut steps, &mut sar, pmu, words::SAR_POWERED, 0);
     modify(&mut steps, &mut sar, pmu, words::SAR_RESET_RELEASED, 0);
     modify(&mut steps, &mut clocking, clock, words::SENSOR_CLOCK, 0);

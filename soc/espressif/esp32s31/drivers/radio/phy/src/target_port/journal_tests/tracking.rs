@@ -236,7 +236,7 @@ fn over<A: Answers, T>(
     log: &mut JournalLog<A>,
     prepare: impl FnOnce(&mut PhyState),
     run: impl AsyncFnOnce(
-        &super::Stepping<'_>,
+        &oer_portable_machine_model::JournalLog<A>,
         &mut Hardware<'_, '_, A>,
         &mut Grant<'_, A>,
         &mut PhyState,
@@ -244,7 +244,6 @@ fn over<A: Answers, T>(
 ) -> Ran<T> {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let timer = super::Stepping(log.time());
     let mut state = PhyState::new(PhyConfig::production());
     prepare(&mut state);
     let mut grant = Grant {
@@ -252,7 +251,7 @@ fn over<A: Answers, T>(
         edges: std::vec::Vec::new(),
     };
     let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
-        super::run(run(&timer, hardware, &mut grant, &mut state))
+        super::run(run(log, hardware, &mut grant, &mut state))
     })
     .expect("each memory holds its block's window");
     Ran {
@@ -330,7 +329,7 @@ enum Branches {
 /// the state's tables, then the channel's restore nested in the branch's
 /// force.
 fn common_inner<A: Answers>(
-    timer: &super::Stepping<'_>,
+    timer: &oer_portable_machine_model::JournalLog<A>,
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
 ) -> Result<(), crate::fault::PhyFault> {
@@ -353,7 +352,7 @@ fn common_inner<A: Answers>(
 /// D-code, the baseband's disable, [`common_inner`] and, whatever it
 /// answered, the MAC's baseband enabled.
 fn common_forced<A: Answers>(
-    timer: &super::Stepping<'_>,
+    timer: &oer_portable_machine_model::JournalLog<A>,
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
 ) -> Result<(), crate::fault::PhyFault> {
@@ -381,7 +380,7 @@ fn common_forced<A: Answers>(
 /// through the power detector over the state's rows in their place,
 /// the gain published from them and its pair's force again.
 fn transmit_inner<A: Answers>(
-    timer: &super::Stepping<'_>,
+    timer: &oer_portable_machine_model::JournalLog<A>,
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
 ) -> Result<(), crate::fault::PhyFault> {
@@ -407,7 +406,7 @@ fn transmit_inner<A: Answers>(
 /// whatever it answered, the bandwidth restored and the MAC's baseband
 /// enabled.
 fn transmit_gained<A: Answers>(
-    timer: &super::Stepping<'_>,
+    timer: &oer_portable_machine_model::JournalLog<A>,
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
 ) -> Result<(), crate::fault::PhyFault> {
@@ -446,7 +445,7 @@ fn release<A: Answers>(hardware: &mut Hardware<'_, '_, A>, grant: &mut Grant<'_,
 /// it opened, the transmit branch then not run; each branch's reference
 /// written at its end.
 fn vendor_order<A: Answers>(
-    timer: &super::Stepping<'_>,
+    timer: &oer_portable_machine_model::JournalLog<A>,
     hardware: &mut Hardware<'_, '_, A>,
     grant: &mut Grant<'_, A>,
     state: &mut PhyState,
@@ -613,10 +612,9 @@ fn a_branch_that_ended_is_not_repeated_at_the_same_delta() {
         log: &log,
         edges: std::vec::Vec::new(),
     };
-    let timer = super::Stepping(log.time());
     let answer = with_sensed_hardware(&log, memories, |hardware: &mut Hardware<'_, '_, _>| {
         calibration::<_, _, _, _>(
-            &timer,
+            &log,
             hardware,
             &mut grant,
             &mut NoopPhyObserver,
@@ -979,7 +977,7 @@ enum Child {
 /// ends the order there, named. Before each step, the analog bus's commands
 /// so far are kept in `commands`.
 fn vendor_pass(
-    timer: &super::Stepping<'_>,
+    timer: &oer_portable_machine_model::JournalLog<PhyDevices<AsWritten>>,
     hardware: &mut Hardware<'_, '_, PhyDevices<AsWritten>>,
     grant: &mut Grant<'_, PhyDevices<AsWritten>>,
     state: &mut PhyState,
@@ -1371,7 +1369,7 @@ fn power_gain_base(state: &PhyState) -> i8 {
 /// grant released; the BBPLL calibration off (SOURCE: libphy, Blobray
 /// `function-records`, pin `esp32s31/libphy`).
 fn vendor_tx_power<A: Answers>(
-    timer: &super::Stepping<'_>,
+    timer: &oer_portable_machine_model::JournalLog<A>,
     hardware: &mut Hardware<'_, '_, A>,
     grant: &mut Grant<'_, A>,
     state: &PhyState,
@@ -1543,7 +1541,7 @@ fn rfpll_due(state: &mut PhyState) {
 /// `phy_pll_cap_mem_update`; `phy_en_hw_set_freq_new`; the grant
 /// released. The search's delta, or its fault after the two take-downs.
 fn vendor_rfpll<A: Answers>(
-    timer: &super::Stepping<'_>,
+    timer: &oer_portable_machine_model::JournalLog<A>,
     hardware: &mut Hardware<'_, '_, A>,
     grant: &mut Grant<'_, A>,
     state: &mut PhyState,
@@ -1805,8 +1803,8 @@ impl PhyGrantProtectPort for Free {
     fn protect(&mut self) {}
 }
 
-/// What a marked pass left: its outcome, the microseconds it took on the
-/// journal's counter, and the settles it marked.
+/// What a pass left: its outcome, the microseconds it took of the run's time,
+/// and the holds and polls it asked for.
 struct Stretch {
     outcome: crate::tracking::parameters::PhyParamTrackingOutcome,
     micros: u64,
@@ -1814,20 +1812,20 @@ struct Stretch {
 }
 
 /// The pass decided as `how` says, on the state's temperature, over
-/// `make`'s models on a marked journal, from a new state `prepare` set,
-/// TSENS acquired: a microsecond a sample, each settle marked. The
+/// `make`'s models on a journal, from a new state `prepare` set,
+/// TSENS acquired: a microsecond a sample. The
 /// measurement before it is not the pass's stretch.
 fn stretch<A: Answers>(
     make: impl FnOnce() -> A,
     prepare: impl FnOnce(&mut PhyState),
     how: Decide,
 ) -> Stretch {
-    use crate::journal_runs::{Mark, Marking};
+    use crate::journal_runs::RunCounter;
     use oer_portable_time_contracts_clock::Clock;
-    let mut log = JournalLog::<A, Mark>::marked(make());
+    let mut log = JournalLog::new(make());
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
-    let counter = Marking::new(log);
+    let counter = RunCounter::new(log);
     let mut state = PhyState::new(PhyConfig::production());
     prepare(&mut state);
     let decided = decided(&state, Measured::new(temperature_of(&state)), how);
@@ -1851,7 +1849,10 @@ fn stretch<A: Answers>(
         .filter(|entry| {
             matches!(
                 entry,
-                oer_portable_machine_model::Entry::Mark(Mark::Settle(_))
+                oer_portable_machine_model::Entry::Asked(
+                    oer_portable_machine_model::Asked::Hold(_)
+                        | oer_portable_machine_model::Asked::Poll(_)
+                )
             )
         })
         .count() as u64;

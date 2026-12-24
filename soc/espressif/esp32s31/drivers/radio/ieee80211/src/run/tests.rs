@@ -101,11 +101,7 @@ fn a_stop_masks_the_bank_first_and_resets_the_block_last() {
         let mut halted = None;
         steps.extend(writes_of(log, || {
             let edge = edge.take().expect("the edge was made");
-            halted = Some(HaltedMac::halt(
-                OpenMac::for_journal(access),
-                edge,
-                log.time(),
-            ));
+            halted = Some(HaltedMac::halt(OpenMac::for_journal(access), edge, log));
         }));
         steps.extend(writes_of(log, || {
             let halted = halted.take().expect("the MAC was halted");
@@ -128,7 +124,7 @@ fn a_stop_masks_the_bank_first_and_resets_the_block_last() {
         let from = log.accesses().len();
         let bank = bank.mask();
         let edge = WalkerEdge::of_modelled_ring(&mut walker);
-        let (halted, _power) = run.halt(&bank, edge, log.time());
+        let (halted, _power) = run.halt(&bank, edge, log);
         let _reset = WifiOn::for_journal(&mut radio).reset_halted(halted, PhyChannelWidth::Mhz20);
         (writes(log, from), log.memories())
     });
@@ -163,7 +159,7 @@ fn a_quiet_run_offers_its_release_and_a_released_one_its_quiet() {
             let Run::Up(up) = run.now() else {
                 panic!("the MAC runs")
             };
-            let _quiet = up.quiet_unsent(log.time()).expect("the MAC goes idle");
+            let _quiet = up.quiet_unsent(log).expect("the MAC goes idle");
             let Run::Quiet(quiet) = run.now() else {
                 panic!("the MAC is quiet")
             };
@@ -190,10 +186,10 @@ fn a_busy_mac_leaves_a_run_that_only_halts() {
         let Run::Up(up) = run.now() else {
             panic!("the MAC runs")
         };
-        assert!(up.quiet_unsent(log.time()).is_err());
+        assert!(up.quiet_unsent(log).is_err());
         assert!(matches!(run.now(), Run::Out));
         let edge = WalkerEdge::of_modelled_ring(&mut walker);
-        let (halted, _power) = run.halt(&bank, edge, log.time());
+        let (halted, _power) = run.halt(&bank, edge, log);
         let _reset = WifiOn::for_journal(&mut radio).reset_halted(halted, PhyChannelWidth::Mhz20);
     });
 }

@@ -20,9 +20,7 @@ oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
 oer-portable-values-address-space = { path = "../../../../../portable/values/address-space" }
-oer-portable-time-contracts-settle = { path = "../../../../../portable/time/contracts/settle" }
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
-oer-portable-time-model = { path = "../../../../../portable/time/model" }
 oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
 
 [lints]

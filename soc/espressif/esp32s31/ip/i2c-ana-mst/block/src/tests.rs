@@ -12,8 +12,9 @@ use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{
     Answers, Direction, Entry, JournalBlock, JournalLog, Unmarked, compare_runs,
 };
-use oer_portable_time_contracts_settle::{Settle, SettleLimit, Unsettled};
-use oer_portable_time_model::VirtualCounter;
+use oer_portable_time_contracts_settle::{
+    Settle, SettleCounter, SettleLimit, Unsettled, Wait as _,
+};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
@@ -76,8 +77,8 @@ pub(crate) fn memory<A: Answers, M: Copy>(log: &mut JournalLog<A, M>) -> Journal
     log.block(regions::i2c_ana_mst::REGION, 0)
 }
 
-/// A settle on a counter that moves a microsecond at each sample.
-fn settle(counter: &VirtualCounter) -> Settle<'_, VirtualCounter> {
+/// The observation settle on the journal's time.
+fn settle<K: SettleCounter>(counter: &K) -> Settle<'_, K> {
     const LIMIT: SettleLimit = match SettleLimit::new(Duration::from_micros(20)) {
         Some(limit) => limit,
         None => panic!("the observation settle limit is within the settle bound"),
@@ -142,8 +143,8 @@ type Logged<'a, A> = I2cAnaMst<Hooked<'a, JournalLog<A, Unmarked>>>;
 /// the same value.
 fn same<A: Answers, T: PartialEq + core::fmt::Debug>(
     make: impl Fn() -> A,
-    operation: impl FnOnce(&mut Logged<'_, A>, &VirtualCounter) -> T,
-    expected: impl FnOnce(&mut Logged<'_, A>, &VirtualCounter) -> T,
+    operation: impl FnOnce(&mut Logged<'_, A>, &JournalLog<A>) -> T,
+    expected: impl FnOnce(&mut Logged<'_, A>, &JournalLog<A>) -> T,
 ) -> T {
     let (one, other) = (Cell::new(None), Cell::new(None));
     let difference = compare_runs(
@@ -151,12 +152,12 @@ fn same<A: Answers, T: PartialEq + core::fmt::Debug>(
         |log| {
             let memory = memory(log);
             let log = &*log;
-            one.set(Some(operation(&mut master(log, memory), log.time())));
+            one.set(Some(operation(&mut master(log, memory), log)));
         },
         |log| {
             let memory = memory(log);
             let log = &*log;
-            other.set(Some(expected(&mut master(log, memory), log.time())));
+            other.set(Some(expected(&mut master(log, memory), log)));
         },
     );
     assert_eq!(difference, None);
@@ -478,16 +479,30 @@ fn command_memory<A: Answers>(
 // ---------------------------------------------------------------------------
 // The transactions, each against its atoms with literal arguments.
 
-/// The atoms of one command on a host idle at once: the sample before the
-/// start, `publish`, the sample of its completion.
+/// A wait for a host idle at once, on the journal's time: the poll within the
+/// observation settle's 20 us and its one sample.
+fn idle<S: AnalogSpace>(
+    master: &Logged<'_, AnalogMaster<S>>,
+    counter: &JournalLog<AnalogMaster<S>>,
+    host: Host,
+) {
+    assert_eq!(
+        settle(counter).until_idle(|| !is_busy(master, host)),
+        Ok(())
+    );
+}
+
+/// The atoms of one command on a host idle at once: the wait before the
+/// start, `publish`, the wait for its completion.
 fn command<S: AnalogSpace>(
     master: &mut Logged<'_, AnalogMaster<S>>,
+    counter: &JournalLog<AnalogMaster<S>>,
     host: Host,
     publish: impl FnOnce(&mut Logged<'_, AnalogMaster<S>>),
 ) {
-    let _ = is_busy(master, host);
+    idle(master, counter, host);
     publish(master);
-    let _ = is_busy(master, host);
+    idle(master, counter, host);
 }
 
 #[test]
@@ -497,7 +512,7 @@ fn a_byte_read_is_the_map_the_mask_the_command_and_the_data() {
     let read = same(
         || answers(HostIdle::AtFirstRead),
         |master, counter| read_byte(Master::new(master), BYTE, settle(counter)),
-        |master, _| {
+        |master, counter| {
             configure_host_map(master);
             publish_read_mask(master, BBTOP_ROUTE);
             publish_command(
@@ -507,7 +522,7 @@ fn a_byte_read_is_the_map_the_mask_the_command_and_the_data() {
                 0,
                 ReadWrite::Read,
             );
-            let _ = is_busy(master, Host::Host1);
+            idle(master, counter, Host::Host1);
             Ok(master.read_i2c1_ctrl().data())
         },
     );
@@ -522,9 +537,9 @@ fn a_byte_write_is_the_map_and_the_command() {
     let written = same(
         || answers(HostIdle::AtFirstRead),
         |master, counter| write_byte(Master::new(master), HOST_0_BYTE, 0x5a, settle(counter)),
-        |master, _| {
+        |master, counter| {
             configure_host_map(master);
-            command(master, Host::Host0, |master| {
+            command(master, counter, Host::Host0, |master| {
                 publish_command(
                     master,
                     Host::Host0,
@@ -544,7 +559,7 @@ fn a_field_read_extracts_its_bits_from_the_byte() {
     let read = same(
         || answers(HostIdle::AtFirstRead),
         |master, counter| read_field(Master::new(master), FIELD, settle(counter)),
-        |master, _| {
+        |master, counter| {
             configure_host_map(master);
             publish_read_mask(master, TXRF_ROUTE);
             publish_command(
@@ -554,7 +569,7 @@ fn a_field_read_extracts_its_bits_from_the_byte() {
                 0,
                 ReadWrite::Read,
             );
-            let _ = is_busy(master, Host::Host1);
+            idle(master, counter, Host::Host1);
             // The byte by the host's data getter; its bits 5..3 are 0b100.
             assert_eq!(master.read_i2c1_ctrl().data(), 0b1010_0101);
             Ok(0b100)
@@ -576,7 +591,7 @@ fn a_field_write_reads_the_byte_and_writes_it_back_with_the_field_replaced() {
                 settle(counter),
             )
         },
-        |master, _| {
+        |master, counter| {
             configure_host_map(master);
             publish_read_mask(master, TXRF_ROUTE);
             publish_command(
@@ -586,10 +601,10 @@ fn a_field_write_reads_the_byte_and_writes_it_back_with_the_field_replaced() {
                 0,
                 ReadWrite::Read,
             );
-            let _ = is_busy(master, Host::Host1);
+            idle(master, counter, Host::Host1);
             let _ = master.read_i2c1_ctrl().data();
             configure_host_map(master);
-            command(master, Host::Host1, |master| {
+            command(master, counter, Host::Host1, |master| {
                 publish_command(
                     master,
                     Host::Host1,
@@ -614,7 +629,7 @@ fn a_byte_read_answers_the_byte_or_its_fault() {
         let memory = memory(&mut log);
         let log = &log;
         let mut master = master(log, memory);
-        let counter = log.time();
+        let counter = log;
         let read = read_byte(Master::new(&mut master), BYTE, settle(counter));
         match idle {
             HostIdle::Never => assert_eq!(
@@ -635,7 +650,7 @@ fn a_host_never_idle_ends_a_byte_write_at_its_start_within_its_wait() {
     let memory = memory(&mut log);
     let log = &log;
     let mut master = master(log, memory);
-    let counter = log.time();
+    let counter = log;
     let written = write_byte(Master::new(&mut master), BYTE, ANSWERED, settle(counter));
     assert_eq!(written.map_err(|fault| fault.exhausted), Err(Unsettled));
     // Nothing was published: the host map's read and write, then every
@@ -656,7 +671,7 @@ fn a_byte_read_publishes_at_once_and_waits_only_for_its_completion() {
     let memory = memory(&mut log);
     let log = &log;
     let mut master = master(log, memory);
-    let counter = log.time();
+    let counter = log;
     let read = read_byte(Master::new(&mut master), BYTE, settle(counter));
     assert_eq!(read.map_err(|fault| fault.exhausted), Err(Unsettled));
     let model = log.answers();
@@ -670,7 +685,7 @@ fn a_field_read_extracts_its_field_from_the_byte_after_a_busy_host() {
     let memory = memory(&mut log);
     let log = &log;
     let mut master = master(log, memory);
-    let counter = log.time();
+    let counter = log;
     let read = read_field(Master::new(&mut master), FIELD, settle(counter));
     assert_eq!(read, Ok(FIELD.extract(ANSWERED)));
 }
@@ -686,7 +701,7 @@ fn written(script: HostScript) -> (Result<(), Fault<Unsettled>>, Log) {
         write_field(
             Master::new(&mut master),
             FIELD.place(PhySetRateClass::ArgumentAtLeast8.code()),
-            settle(log.time()),
+            settle(log),
         )
     };
     (written, log)
@@ -850,7 +865,7 @@ fn a_control_word_s_access_holds_its_command_alone() {
     let memory = memory(&mut log);
     let log = &log;
     let mut master = master(log, memory);
-    let counter = log.time();
+    let counter = log;
     write_byte(Master::new(&mut master), BYTE, 0x5a, settle(counter)).expect("idle at once");
     let entries = log.entries();
     let accesses: std::vec::Vec<_> = entries
@@ -884,7 +899,7 @@ fn the_registers_read_as_written_and_the_fill_before() {
     let memory = memory(&mut log);
     let log = &log;
     let mut master = master(log, memory);
-    let counter = log.time();
+    let counter = log;
     let address = BYTE.address();
     assert_eq!(
         read_byte(Master::new(&mut master), BYTE, settle(counter)),
@@ -913,7 +928,7 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
     let memory = memory(&mut log);
     let log = &log;
     let mut master = master(log, memory);
-    let counter = log.time();
+    let counter = log;
     assert_eq!(
         read_byte(Master::new(&mut master), BYTE, settle(counter)),
         Ok(ANSWERED)
@@ -972,6 +987,7 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
             (Entry::Mark(OnTheBus::Mark(mark)), Some(Entry::Mark(source))) => {
                 assert_eq!(mark, source);
             }
+            (Entry::Asked(asked), Some(Entry::Asked(source))) => assert_eq!(asked, source),
             (entry, source) => panic!("view entry {entry:?} at {at:?} stands for {source:?}"),
         }
     }
@@ -1097,13 +1113,13 @@ fn the_parallel_writes_are_the_map_each_pair_and_its_two_waits_then_the_map_agai
     let written = same(
         || answers(HostIdle::AtFirstRead),
         |master, counter| write_parallel_pairs(Master::new(master), PAIRS, settle(counter)),
-        |master, _| {
+        |master, counter| {
             select_parallel_host_map(master);
             for pair in PAIRS {
                 parallel_write(master, Host::Host0, pair.host_0.0, pair.host_0.1);
                 parallel_write(master, Host::Host1, pair.host_1.0, pair.host_1.1);
-                let _ = is_busy(master, Host::Host0);
-                let _ = is_busy(master, Host::Host1);
+                idle(master, counter, Host::Host0);
+                idle(master, counter, Host::Host1);
             }
             configure_host_map(master);
             Ok(())

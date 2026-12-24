@@ -13,9 +13,7 @@ use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{
     Answers, Direction, Entry, JournalBlock, JournalLog, Read, Region, Write, offset,
 };
-use oer_portable_time_contracts_clock::Clock;
-use oer_portable_time_model::VirtualCounter;
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_cache_block::{L1Cache, Line};
 use oer_soc_espressif_esp32s31_ip_cache_model::{self as cache, Caches};
@@ -62,17 +60,6 @@ use crate::sequence::{Mmu, WINDOW, start, whole_lines};
 use crate::{PsramDevices, PsramProfile, PsramStartFailure, PsramWaits, Size};
 
 const MIB: u32 = 1024 * 1024;
-
-/// The journal's time, moved a microsecond at every read: the journal
-/// stamps each write with it.
-struct Ticking<'a>(&'a VirtualCounter);
-
-impl Clock for Ticking<'_> {
-    fn now(&self) -> Instant {
-        self.0.advance(1);
-        Instant::from_micros(u64::from(self.0.now()))
-    }
-}
 
 const fn wait(name: &'static str, bound: Duration) -> BootWait {
     match BootWait::new(name, bound) {
@@ -264,7 +251,7 @@ fn lent(range: MappedRange) -> &'static mut [Line] {
 
 /// Bring the PSRAM up over `log`.
 fn run(log: &Log, memories: &Memories, profile: PsramProfile) -> Run {
-    let ticking = Ticking(log.time());
+    let ticking = log.read_time();
     let budget = BootBudget::below(Duration::from_millis(100), Duration::from_secs(9)).unwrap();
     let deadline = BootDeadline::start(&ticking, budget);
     let mut bus = AnalogBus::new(
@@ -954,8 +941,7 @@ fn a_transaction_s_polls_ask_each_refused_step_again_and_set_it_up_once() {
     });
     let memory = log.block(regions::memspi3::REGION, 0);
     let mut port = PsramCommandPort::new(Memspi3Psram::new(Block::hooked(&log, memory).unwrap()));
-    let counter = VirtualCounter::new(0, 0);
-    let clock = Ticking(&counter);
+    let clock = log.read_time();
     let deadline = BootDeadline::start(
         &clock,
         BootBudget::below(Duration::from_millis(100), Duration::from_secs(1)).unwrap(),
@@ -1017,8 +1003,7 @@ fn the_idle_and_the_end_are_each_polled_from_their_own_start() {
     });
     let memory = log.block(regions::memspi3::REGION, 0);
     let mut port = PsramCommandPort::new(Memspi3Psram::new(Block::hooked(&log, memory).unwrap()));
-    let counter = VirtualCounter::new(0, 0);
-    let clock = Ticking(&counter);
+    let clock = log.read_time();
     let deadline = BootDeadline::start(
         &clock,
         BootBudget::below(Duration::from_millis(100), Duration::from_secs(1)).unwrap(),

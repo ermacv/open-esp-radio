@@ -248,13 +248,13 @@ mod tx_power {
     ///
     /// SOURCE: libphy `phy_tx_pwctrl_init_cal_new`, `phy_bt_tx_gain_init`.
     fn vendor_tx_power<A: Answers>(
-        counter: &runs::Marking<'_, A>,
-        hardware: &mut Marked<'_, '_, A>,
+        counter: &runs::RunCounter<'_, A>,
+        hardware: &mut Journalled<'_, '_, A>,
         mode: PhyTxPowerMode,
         clear: crate::tx::sar::ToneArm,
         attenuations: [u8; 3],
     ) {
-        let graph = |counter: &runs::Marking<'_, A>, hardware: &mut Marked<'_, '_, A>| {
+        let graph = |counter: &runs::RunCounter<'_, A>, hardware: &mut Journalled<'_, '_, A>| {
             let mut record = PhyRecord::CLEAN;
             let selector = match mode {
                 PhyTxPowerMode::Wifi => 0x80,

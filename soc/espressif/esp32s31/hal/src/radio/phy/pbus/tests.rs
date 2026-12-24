@@ -3,9 +3,7 @@
 //! PBUS and modem models; the force test's endings and observations.
 
 use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
-use oer_portable_time_contracts_settle::SettleCounter;
-use oer_portable_time_contracts_settle::{Settle, SettleLimit, Unsettled};
-use oer_portable_time_model::VirtualCounter;
+use oer_portable_time_contracts_settle::{Ask, Settle, SettleCounter, SettleLimit, Unsettled};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::fe::{
@@ -44,7 +42,7 @@ const LAST_READ: Duration = Duration::from_micros(BOUND.as_micros() + 1);
 /// microsecond, from two microseconds after its command to its last read.
 const OBSERVATIONS: usize = (LAST_READ.as_micros() - 1) as usize;
 
-fn settle(counter: &VirtualCounter) -> Settle<'_, VirtualCounter> {
+fn settle<K: SettleCounter>(counter: &K) -> Settle<'_, K> {
     const LIMIT: SettleLimit = match SettleLimit::new(BOUND) {
         Some(limit) => limit,
         None => panic!("the test wait is within the settle bound"),
@@ -64,11 +62,11 @@ fn devices(script: PbusScript, baseband: WifiBaseband) -> Devices {
 /// returned.
 fn on_journal<R>(
     log: &mut JournalLog<Devices>,
-    run: impl FnOnce(&mut Hardware<'_, '_>, &VirtualCounter) -> R,
+    run: impl FnOnce(&mut Hardware<'_, '_>, &JournalLog<Devices>) -> R,
 ) -> R {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    with_hardware(log, memories, |hardware| run(hardware, log.time()))
+    with_hardware(log, memories, |hardware| run(hardware, log))
         .expect("each memory holds its block's window")
 }
 
@@ -78,8 +76,8 @@ fn on_journal<R>(
 fn same_accesses(
     script: PbusScript,
     baseband: WifiBaseband,
-    operation: impl FnOnce(&mut Hardware<'_, '_>, &VirtualCounter),
-    expected: impl FnOnce(&mut Hardware<'_, '_>, &VirtualCounter),
+    operation: impl FnOnce(&mut Hardware<'_, '_>, &JournalLog<Devices>),
+    expected: impl FnOnce(&mut Hardware<'_, '_>, &JournalLog<Devices>),
 ) {
     let difference = compare_runs(
         || devices(script, baseband),
@@ -188,6 +186,7 @@ fn a_force_test_publishes_its_command_observes_until_idle_and_closes_it() {
         },
         |hardware, counter| {
             publish(hardware);
+            let _ = counter.begin(Ask::Poll(settle(counter).limit()));
             counter.sample();
             for _ in 0..3 {
                 counter.sample();
@@ -206,8 +205,9 @@ fn a_force_test_publishes_its_command_observes_until_idle_and_closes_it() {
         |hardware, counter| {
             assert!(force_test(hardware, command, settle(counter)).is_err());
         },
-        |hardware, _| {
+        |hardware, counter| {
             publish(hardware);
+            let _ = counter.begin(Ask::Poll(settle(counter).limit()));
             for _ in 0..OBSERVATIONS {
                 let _ = phy_blocks(hardware).phy_pbus.read_status_clock_force();
             }

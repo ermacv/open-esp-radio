@@ -4,13 +4,12 @@
 //! each runs and its record, the fault at each command and each bound,
 //! read from the model, the record and the timer.
 
-use core::cell::{Cell, RefCell};
+use core::cell::Cell;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use std::vec::Vec;
 
-use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs_by};
-use oer_portable_time_model::VirtualCounter;
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_machine_model::{AsWritten, Asked, Entry, JournalLog, Unmarked, compare_runs_by};
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyAdcRate;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyFilterDcapInputs;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation;
@@ -46,65 +45,10 @@ use crate::{
         COMMAND_LONGEST, LOCK_SETTLE_LONGEST, OBSERVATION_BOUND, SAMPLE_PAST,
     },
     fault::PhyFault,
-    journal_runs::{Mark, Marking, poll, settle, wait},
+    journal_runs::{RunCounter, poll, settle, wait},
     record::{PhyRecord, Transaction, WaitSite},
 };
 use oer_soc_espressif_esp32s31_testing_models::regions;
-
-/// A timer over a run's time: each sample of its settle counter moves it
-/// a microsecond, and its waits end at once at their deadline, the time
-/// moved to it and each wait kept.
-struct Ticking<'t> {
-    time: &'t VirtualCounter,
-    delays: RefCell<Vec<u64>>,
-}
-
-impl<'t> Ticking<'t> {
-    fn over(time: &'t VirtualCounter) -> Self {
-        Self {
-            time,
-            delays: RefCell::new(Vec::new()),
-        }
-    }
-}
-
-impl oer_portable_time_contracts_clock::Clock for Ticking<'_> {
-    fn now(&self) -> Instant {
-        Instant::from_micros(u64::from(self.time.now()))
-    }
-}
-
-impl oer_portable_time_contracts_clock::Timer for Ticking<'_> {
-    fn wait_until(&self, at: Instant) -> impl Future<Output = ()> {
-        let ahead = at.as_micros().saturating_sub(u64::from(self.time.now()));
-        self.delays.borrow_mut().push(ahead);
-        self.time
-            .advance(u32::try_from(ahead).expect("a test's wait fits the run's time"));
-        core::future::ready(())
-    }
-}
-
-impl oer_portable_time_contracts_settle::SettleCounter for Ticking<'_> {
-    fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
-        limit.micros()
-    }
-    fn sample(&self) -> u32 {
-        self.time.sample()
-    }
-}
-
-impl crate::wait::WaitTally for Ticking<'_> {
-    const COUNTS: bool = false;
-    fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
-    fn polled(
-        &self,
-        _kind: crate::wait::Polled,
-        _reads: u32,
-        _ready: crate::wait::Seen,
-        _taken: u64,
-    ) {
-    }
-}
 
 /// Poll `future` to its end: every wait of the test's timers is ready at
 /// once.
@@ -175,7 +119,7 @@ impl<T, S: AnalogSpace> Run<T, S> {
 fn on<T, S: AnalogSpace>(
     devices: Devices<S>,
     procedure: impl FnOnce(
-        &Ticking<'_>,
+        &JournalLog<Devices<S>>,
         &mut Hardware<'_, '_, S, Unmarked>,
         &mut PhyRecord,
     ) -> Result<T, PhyFault>,
@@ -183,14 +127,18 @@ fn on<T, S: AnalogSpace>(
     let mut log = JournalLog::new(devices);
     let memories = RadioMemories::new(&mut log, 0);
     let mut record = PhyRecord::CLEAN;
-    let (result, delays) = {
-        let timer = Ticking::over(log.time());
-        let result = with_sensed_hardware(&log, memories, |hardware| {
-            procedure(&timer, hardware, &mut record)
+    let result = with_sensed_hardware(&log, memories, |hardware| {
+        procedure(&log, hardware, &mut record)
+    })
+    .expect("each memory holds its block's window");
+    let delays = log
+        .entries()
+        .into_iter()
+        .filter_map(|entry| match entry {
+            Entry::Asked(Asked::Wait(length)) => Some(length.as_micros()),
+            _ => None,
         })
-        .expect("each memory holds its block's window");
-        (result, timer.delays.take())
-    };
+        .collect();
     Run {
         result,
         record,
@@ -200,14 +148,14 @@ fn on<T, S: AnalogSpace>(
     }
 }
 
-/// `body` over the chip's blocks on `log`, its settles and waits marked.
-fn marked<T, S: AnalogSpace>(
-    log: &mut JournalLog<Devices<S>, Mark>,
-    body: impl FnOnce(&Marking<'_, Devices<S>>, &mut Hardware<'_, '_, S, Mark>) -> T,
+/// `body` over the chip's blocks on `log`, on the run's counter.
+fn journalled<T, S: AnalogSpace>(
+    log: &mut JournalLog<Devices<S>>,
+    body: impl FnOnce(&RunCounter<'_, Devices<S>>, &mut Hardware<'_, '_, S, Unmarked>) -> T,
 ) -> T {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let counter = Marking::new(log);
+    let counter = RunCounter::new(log);
     with_sensed_hardware(log, memories, |hardware| body(&counter, hardware))
         .expect("each memory holds its block's window")
 }
@@ -218,15 +166,15 @@ fn marked<T, S: AnalogSpace>(
 /// difference named by the expectation's step.
 fn same_order<S: AnalogSpace>(
     make: impl Fn() -> Devices<S>,
-    procedure: impl FnOnce(&Marking<'_, Devices<S>>, &mut Hardware<'_, '_, S, Mark>),
-    expected: impl FnOnce(&Marking<'_, Devices<S>>, &mut Hardware<'_, '_, S, Mark>),
+    procedure: impl FnOnce(&RunCounter<'_, Devices<S>>, &mut Hardware<'_, '_, S, Unmarked>),
+    expected: impl FnOnce(&RunCounter<'_, Devices<S>>, &mut Hardware<'_, '_, S, Unmarked>),
 ) {
     assert_eq!(
         compare_runs_by(
             make,
             bus_view,
-            |log| marked(log, procedure),
-            |log| marked(log, expected),
+            |log| journalled(log, procedure),
+            |log| journalled(log, expected),
         ),
         None
     );
@@ -265,8 +213,8 @@ const OBSERVATION: u64 = 20;
 
 /// `byte` read by the bus's byte read, its wait the observation's.
 fn read_byte<S: AnalogSpace>(
-    counter: &Marking<'_, Devices<S>>,
-    hardware: &mut Hardware<'_, '_, S, Mark>,
+    counter: &RunCounter<'_, Devices<S>>,
+    hardware: &mut Hardware<'_, '_, S, Unmarked>,
     address: Address,
 ) -> u8 {
     analog_bus::read_byte(
@@ -279,8 +227,8 @@ fn read_byte<S: AnalogSpace>(
 
 /// `field` read by the bus's field read.
 fn read_field<S: AnalogSpace>(
-    counter: &Marking<'_, Devices<S>>,
-    hardware: &mut Hardware<'_, '_, S, Mark>,
+    counter: &RunCounter<'_, Devices<S>>,
+    hardware: &mut Hardware<'_, '_, S, Unmarked>,
     field: super::Field,
 ) -> u8 {
     analog_bus::read_field(
@@ -293,8 +241,8 @@ fn read_field<S: AnalogSpace>(
 
 /// `value` written to `field` by the bus's field write.
 fn write_field<S: AnalogSpace>(
-    counter: &Marking<'_, Devices<S>>,
-    hardware: &mut Hardware<'_, '_, S, Mark>,
+    counter: &RunCounter<'_, Devices<S>>,
+    hardware: &mut Hardware<'_, '_, S, Unmarked>,
     field: super::Field,
     value: u8,
 ) {
@@ -339,8 +287,8 @@ fn operations() -> [PhyI2cConfigurationOperation; 8] {
 /// entries are the HAL's commands (`radio/phy/i2c/commands.rs`); the
 /// subject here is the walk, each step a whole transaction with its waits.
 fn the_table<S: AnalogSpace>(
-    counter: &Marking<'_, Devices<S>>,
-    hardware: &mut Hardware<'_, '_, S, Mark>,
+    counter: &RunCounter<'_, Devices<S>>,
+    hardware: &mut Hardware<'_, '_, S, Unmarked>,
     operation: PhyI2cConfigurationOperation,
 ) {
     for index in 0..=u8::MAX {

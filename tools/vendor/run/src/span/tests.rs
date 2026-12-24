@@ -1,8 +1,8 @@
 //! Spans found, counted, paired and compared on records made by hand.
 
 use super::*;
-use oer_analysis_journal_run::planes::{Asked, view};
-use oer_portable_machine_model::{Access, Width};
+use oer_analysis_journal_run::planes::view;
+use oer_portable_machine_model::{Access, Asked, RunDuration, Width};
 
 /// The region of `bytes` bytes from `base`, named `name`: a test's region
 /// ends inside the 32-bit space.
@@ -117,7 +117,7 @@ fn inside_a_span_the_accesses_and_the_time_are_counted_and_each_word_keeps_its_l
         BEGAN,
         write(4, 1),
         read(8, 0),
-        Entry::Mark(Mark::Hold(Asked::from_micros(5))),
+        Entry::Asked(Asked::Hold(RunDuration::from_micros(5))),
         // A wait on the machine: a read and its repeats.
         read(12, 1),
         Entry::Mark(Mark::Samples(3)),

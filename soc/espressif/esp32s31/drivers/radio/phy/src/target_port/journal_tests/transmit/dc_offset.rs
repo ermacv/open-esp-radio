@@ -69,8 +69,8 @@ fn comparing(ready: Measurement, i: Comparator, q: Comparator, pbus: PbusScript)
 /// The vendor's force tests of `forces` in order, ending at the first that
 /// runs out: whether all ended.
 fn forced<A: Answers>(
-    counter: &runs::Marking<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    counter: &runs::RunCounter<'_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     forces: &[(Selector, PbusPath, u16)],
 ) -> bool {
     forces.iter().all(|&(selector, path, value)| {
@@ -83,8 +83,8 @@ fn forced<A: Answers>(
 /// observation settle of 20 µs (ours), the comparators read; the codes
 /// found forced and the measurement cleared. Whether it ended.
 fn vendor_search<A: Answers>(
-    counter: &runs::Marking<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    counter: &runs::RunCounter<'_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     codes: Codes,
 ) -> bool {
     use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
@@ -123,8 +123,8 @@ fn vendor_search<A: Answers>(
 ///
 /// SOURCE: rev0 ROM `phy_txdc_cal`.
 fn vendor_tx_dc<A: Answers>(
-    counter: &runs::Marking<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    counter: &runs::RunCounter<'_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     mode: PhyTxDcMode,
     codes: Codes,
 ) {

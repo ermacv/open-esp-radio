@@ -60,7 +60,7 @@ use crate::{
         },
     },
     fault::PhyFault,
-    journal_runs::{Mark, Marking, poll},
+    journal_runs::{RunCounter, poll},
     record::{PhyRecord, Transaction, WaitSite},
 };
 
@@ -358,7 +358,7 @@ fn publish<S: AnalogSpace>(devices: Devices<S>, request: PhyFrequencyI2cRequest)
         let log = &log;
         with_sensed_hardware(log, memories, |hardware| {
             frequency_i2c(
-                log.time(),
+                &log,
                 hardware,
                 request,
                 &mut record,
@@ -522,7 +522,7 @@ fn initialize<S: AnalogSpace>(
     let result = {
         let log = &log;
         with_sensed_hardware(log, memories, |hardware| {
-            channel_frequency_init::<_>(log.time(), hardware, request, &mut record)
+            channel_frequency_init::<_>(&log, hardware, request, &mut record)
         })
         .expect("each memory holds its block's window")
     };
@@ -785,8 +785,8 @@ fn the_initialization_waits_at_most_its_bound() {
     assert!(done > 1);
 }
 
-type MarkedHardware<'h, 'a, S = Snapshot> =
-    SensedHardware<'h, JournalPlacement<'a, Devices<S>, Mark>>;
+type JournalHardware<'h, 'a, S = Snapshot> =
+    SensedHardware<'h, JournalPlacement<'a, Devices<S>, oer_portable_machine_model::Unmarked>>;
 
 /// The bus's observation wait of a command, as an expectation writes it:
 /// the vendor's busy poll, 20 µs.
@@ -800,8 +800,8 @@ const OBSERVATION: u64 = 20;
 /// command words written in their order, the last in three copies;
 /// `phy_freq_i2c_num_addr`: the eleven number addresses).
 fn vendor_publication<S: AnalogSpace>(
-    counter: &Marking<'_, Devices<S>>,
-    hardware: &mut MarkedHardware<'_, '_, S>,
+    counter: &RunCounter<'_, Devices<S>>,
+    hardware: &mut JournalHardware<'_, '_, S>,
 ) {
     use analog_i2c::{
         bbtop::shared_rx_gain_calibration_enable::SHARED_RX_GAIN_CALIBRATION_ENABLE,
@@ -866,14 +866,14 @@ fn vendor_publication<S: AnalogSpace>(
     );
 }
 
-/// What a marked run does, given its counter and its hardware.
-type MarkedBody<'b, S> = dyn Fn(&Marking<'_, Devices<S>>, &mut MarkedHardware<'_, '_, S>) + 'b;
+/// What a run does, given its counter and its hardware.
+type JournalBody<'b, S> = dyn Fn(&RunCounter<'_, Devices<S>>, &mut JournalHardware<'_, '_, S>) + 'b;
 
-/// Run `body` on a marked journal over `log`'s models.
-fn marked<S: AnalogSpace>(log: &mut JournalLog<Devices<S>, Mark>, body: &MarkedBody<'_, S>) {
+/// Run `body` on a journal over `log`'s models.
+fn journalled<S: AnalogSpace>(log: &mut JournalLog<Devices<S>>, body: &JournalBody<'_, S>) {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let counter = Marking::new(log);
+    let counter = RunCounter::new(log);
     with_sensed_hardware(log, memories, |hardware| body(&counter, hardware))
         .expect("each memory holds its block's window");
 }
@@ -885,7 +885,7 @@ fn a_cold_publication_s_order_is_the_vendor_s() {
             || publication(HostScript::Idle(HostIdle::AtFirstRead)),
             bus_view,
             |log| {
-                marked(log, &|counter, hardware| {
+                journalled(log, &|counter, hardware| {
                     // The outcome is the other tests' subject; here the order.
                     let mut record = PhyRecord::CLEAN;
                     let _outcome = frequency_i2c(
@@ -898,7 +898,7 @@ fn a_cold_publication_s_order_is_the_vendor_s() {
                 })
             },
             |log| {
-                marked(log, &|counter, hardware| {
+                journalled(log, &|counter, hardware| {
                     vendor_publication(counter, hardware)
                 })
             },
@@ -929,8 +929,8 @@ fn cold_space() -> CountedSpace<impl Fn(Address, u32) -> Option<u8> + Copy> {
 /// high run's capacitors; `phy_freq_i2c_mem_write` and
 /// `phy_freq_i2c_num_addr` cold).
 fn vendor_cold_initialization<S: AnalogSpace>(
-    counter: &Marking<'_, Devices<S>>,
-    hardware: &mut MarkedHardware<'_, '_, S>,
+    counter: &RunCounter<'_, Devices<S>>,
+    hardware: &mut JournalHardware<'_, '_, S>,
 ) {
     use crate::analog::rfpll::{RfpllFrequencyRequest, set_frequency};
     use analog_i2c::{
@@ -978,7 +978,7 @@ fn vendor_cold_initialization<S: AnalogSpace>(
         .expect("the bus is idle");
     }
     let mut record = PhyRecord::CLEAN;
-    let run = |code: u16, hardware: &mut MarkedHardware<'_, '_, S>, record: &mut PhyRecord| {
+    let run = |code: u16, hardware: &mut JournalHardware<'_, '_, S>, record: &mut PhyRecord| {
         set_frequency::<_>(
             counter,
             hardware,
@@ -1013,7 +1013,7 @@ fn vendor_cold_initialization<S: AnalogSpace>(
         .expect("the bus is idle");
     }
     // `phy_read_pll_cap`: register 5, then register 7's two low bits.
-    let read_cap = |hardware: &mut MarkedHardware<'_, '_, S>| {
+    let read_cap = |hardware: &mut JournalHardware<'_, '_, S>| {
         let low = analog_bus::read_byte(
             analog_master(hardware),
             routed(analog_i2c::rfpll::calibrated_capacitor_low::ADDRESS)
@@ -1076,7 +1076,7 @@ fn a_cold_initialization_s_order_is_the_vendor_s() {
         || devices(HostScript::Idle(HostIdle::AtFirstRead), cold_space(), 0),
         bus_view,
         |log| {
-            marked(log, &|counter, hardware| {
+            journalled(log, &|counter, hardware| {
                 // The outcome is the other tests' subject; here the order.
                 let mut record = PhyRecord::CLEAN;
                 let _outcome =
@@ -1084,7 +1084,7 @@ fn a_cold_initialization_s_order_is_the_vendor_s() {
             })
         },
         |log| {
-            marked(log, &|counter, hardware| {
+            journalled(log, &|counter, hardware| {
                 vendor_cold_initialization(counter, hardware)
             })
         },

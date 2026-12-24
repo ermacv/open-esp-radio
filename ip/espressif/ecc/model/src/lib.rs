@@ -31,8 +31,7 @@ use oer_ip_espressif_ecc_block::{
     Memory, Number, WORDS, WorkMode,
     registers::{conf, int_clr, int_ena, int_raw, int_st, k, px, py, qx, qy, qz},
 };
-use oer_portable_machine_model::{Answers, Read, Region, RunClock, RunInstant, Write, offset};
-use oer_portable_time_values::DomainDuration;
+use oer_portable_machine_model::{Answers, Read, Region, RunDuration, RunInstant, Write, offset};
 use oer_portable_values_address_space::Offset;
 
 mod arithmetic;
@@ -41,9 +40,6 @@ mod tests;
 
 /// What each word of an answer holds that has no meaning.
 pub const NO_ANSWER: u32 = 0xdead_beef;
-
-/// A duration of the run's time.
-pub type RunDuration = DomainDuration<RunClock>;
 
 /// How long the hardware takes for each calculation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -25,7 +25,6 @@ oer-portable-crypto-contracts-engine = { path = "../../../../../portable/crypto/
 oer-ip-espressif-ecc-model = { path = "../../../../../ip/espressif/ecc/model" }
 oer-portable-values-address-space = { path = "../../../../../portable/values/address-space" }
 oer-portable-crypto-software-curve = { path = "../../../../../portable/crypto/software/curve" }
-oer-portable-time-model = { path = "../../../../../portable/time/model" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
 oer-portable-machine-model = { path = "../../../../../portable/machine/model" }

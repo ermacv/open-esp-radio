@@ -11,7 +11,7 @@
 //!   marked once, [`Mark::Samples`], before the next entry or at the run's
 //!   end.
 //! - A call to the hold the caller names, `a0` = n, is taken: it is marked
-//!   [`Mark::Hold`] and moves the run's time n microseconds. Its own code
+//!   [`Asked::Hold`](oer_portable_machine_model::Asked::Hold) and moves the run's time n microseconds. Its own code
 //!   may read what no instruction of the set reads, such as the CPU's
 //!   counter.
 //! - A call to an answered address the caller names is taken: `a0` is
@@ -25,14 +25,11 @@ use oer_analysis_riscv_decode::Width;
 use oer_analysis_riscv_execute::{
     Bus, C, Called, End, Loaded, M, Machine, Memory, Reg, Registers, Repeat, Runs, Stop, Stored,
 };
-use oer_portable_machine_model::{Answers, EntryIndex, JournalLog};
+use oer_portable_machine_model::{Answers, EntryIndex, JournalLog, RunDuration};
 
 use oer_analysis_riscv_model::CallAbi;
 
-use crate::{
-    image::Image,
-    planes::{Asked, Mark},
-};
+use crate::{image::Image, planes::Mark};
 use oer_portable_values_address_space::{Address, Image as Space};
 
 #[cfg(test)]
@@ -228,7 +225,7 @@ impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
             // it is counted, not recorded.
             self.log.time().advance(1);
             self.samples = self.samples.saturating_add(1);
-            return Loaded::Value(self.log.sample(memory, offset, journal_width(width)));
+            return Loaded::Value(self.log.sample_at(memory, offset, journal_width(width)));
         }
         self.flush();
         self.label(pc);
@@ -343,8 +340,8 @@ impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
             self.label(Address::new(caller.wrapping_sub(2)));
         }
         // The argument register's word: the hold's microseconds.
-        self.mark(Mark::Hold(Asked::from_micros(u64::from(micros))));
-        self.log.time().advance(micros);
+        self.log.held(RunDuration::from_micros(u64::from(micros)));
+        self.entries = self.entries.next();
         Called::Taken
     }
 }

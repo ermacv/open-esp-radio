@@ -8,7 +8,7 @@
 use oer_portable_machine_model::{Access, Direction, EntryIndex, Width};
 use oer_portable_values_address_space::{Address, Image};
 
-use crate::planes::{self, Ended, Mark, Parting, Planed, Time, Viewed};
+use crate::planes::{self, Ended, Parting, Planed, Time, Viewed};
 
 #[cfg(test)]
 mod tests;
@@ -55,17 +55,6 @@ fn access(access: &Access) -> String {
     )
 }
 
-/// A mark as printed: a length asked for in microseconds, any other by
-/// its derived form.
-pub fn shown(mark: &Mark) -> String {
-    match mark {
-        Mark::Settle(asked) => format!("Settle({})", asked.as_micros()),
-        Mark::Timer(asked) => format!("Timer({})", asked.as_micros()),
-        Mark::Hold(asked) => format!("Hold({})", asked.as_micros()),
-        other => format!("{other:?}"),
-    }
-}
-
 fn time(time: &Time, samples: u32) -> String {
     match time {
         Time::Hold(asked) => format!("hold {} µs", asked.as_micros()),
@@ -83,7 +72,8 @@ fn time(time: &Time, samples: u32) -> String {
                 Ended::RanOut => "ran out",
             },
         ),
-        Time::Unplaced(mark) => format!("unplaced mark {}", shown(mark)),
+        Time::Unended(bound) => format!("poll within {} µs, its end not told", bound.as_micros()),
+        Time::Unplaced(mark) => format!("unplaced mark {mark:?}"),
     }
 }
 

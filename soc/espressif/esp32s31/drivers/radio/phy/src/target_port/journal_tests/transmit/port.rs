@@ -16,13 +16,16 @@ use crate::{
 /// its record.
 fn on<A: Answers, R>(
     log: &mut JournalLog<A>,
-    run: impl FnOnce(&super::super::Stepping<'_>, &mut Hardware<'_, '_, A>, &mut PhyRecord) -> R,
+    run: impl FnOnce(
+        &oer_portable_machine_model::JournalLog<A>,
+        &mut Hardware<'_, '_, A>,
+        &mut PhyRecord,
+    ) -> R,
 ) -> (R, PhyRecord) {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let timer = super::super::Stepping(log.time());
     let mut record = PhyRecord::CLEAN;
-    let result = with_sensed_hardware(log, memories, |hardware| run(&timer, hardware, &mut record))
+    let result = with_sensed_hardware(log, memories, |hardware| run(log, hardware, &mut record))
         .expect("each memory holds its block's window");
     (result, record)
 }
@@ -30,7 +33,7 @@ fn on<A: Answers, R>(
 /// The Bluetooth TX power's analog control, one operation, as the vendor
 /// calls it.
 fn control(
-    timer: &super::super::Stepping<'_>,
+    timer: &oer_portable_machine_model::JournalLog<Devices>,
     registers: &mut Hardware<'_, '_, Devices>,
     operation: oer_soc_espressif_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlOperation,
 ) -> Result<(), PhyFault> {
@@ -50,7 +53,7 @@ fn control(
 /// bytes first to write them back: its pair in `tools/vendor/run` holds
 /// that difference.)
 fn vendor_power(
-    timer: &super::super::Stepping<'_>,
+    timer: &oer_portable_machine_model::JournalLog<Devices>,
     registers: &mut Hardware<'_, '_, Devices>,
     record: &mut PhyRecord,
 ) -> Result<crate::calibration::bluetooth::PhyBluetoothTxPowerOutcome, PhyFault> {

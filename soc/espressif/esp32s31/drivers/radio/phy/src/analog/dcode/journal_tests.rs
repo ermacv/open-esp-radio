@@ -27,7 +27,7 @@ use crate::{
         },
     },
     fault::PhyFault,
-    journal_runs::{Mark, Marking},
+    journal_runs::RunCounter,
     record::{PhyRecord, Transaction, WaitSite},
 };
 
@@ -82,7 +82,7 @@ fn run(devices: Devices) -> Run {
     let result = {
         let log = &log;
         with_sensed_hardware(log, memories, |hardware| {
-            dcode::<_>(log.time(), hardware, &mut record, WaitSite::BasebandDcode)
+            dcode::<_>(&log, hardware, &mut record, WaitSite::BasebandDcode)
         })
         .expect("each memory holds its block's window")
     };
@@ -98,7 +98,8 @@ fn run(devices: Devices) -> Run {
 /// then written, and the two codes' reads.
 const CHANNEL_COMMANDS: usize = 10;
 
-type MarkedHardware<'h, 'a> = SensedHardware<'h, JournalPlacement<'a, Devices, Mark>>;
+type JournalHardware<'h, 'a> =
+    SensedHardware<'h, JournalPlacement<'a, Devices, oer_portable_machine_model::Unmarked>>;
 
 /// The bus's observation wait of a command, as an expectation writes it:
 /// the vendor's busy poll, 20 µs.
@@ -115,7 +116,7 @@ const OBSERVATION: u64 = 20;
 /// `phy_nrx_freq_set`: the NRX's MHz), `phy_reset_ckgen` (the two D-code
 /// sources off, the clock generator's reset low then high), and the two
 /// D-codes read.
-fn vendor_dcode(counter: &Marking<'_, Devices>, hardware: &mut MarkedHardware<'_, '_>) {
+fn vendor_dcode(counter: &RunCounter<'_, Devices>, hardware: &mut JournalHardware<'_, '_>) {
     use crate::journal_runs::{poll, settle};
     use analog_i2c::rfpll::{
         dcode_0_source_select::{DCODE_0_SOURCE_SELECT, Dcode0SourceSelect},
@@ -177,13 +178,13 @@ fn vendor_dcode(counter: &Marking<'_, Devices>, hardware: &mut MarkedHardware<'_
 fn the_dcode_s_order_is_the_vendor_s() {
     use oer_portable_machine_model::compare_runs_by;
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::bus_view;
-    fn marked(
-        log: &mut JournalLog<Devices, Mark>,
-        body: impl FnOnce(&Marking<'_, Devices>, &mut MarkedHardware<'_, '_>),
+    fn journalled(
+        log: &mut JournalLog<Devices>,
+        body: impl FnOnce(&RunCounter<'_, Devices>, &mut JournalHardware<'_, '_>),
     ) {
         let memories = RadioMemories::new(log, 0);
         let log = &*log;
-        let counter = Marking::new(log);
+        let counter = RunCounter::new(log);
         with_sensed_hardware(log, memories, |hardware| body(&counter, hardware))
             .expect("each memory holds its block's window");
     }
@@ -191,13 +192,13 @@ fn the_dcode_s_order_is_the_vendor_s() {
         || devices(FrequencyReadiness::After(0), AT_ONCE),
         bus_view,
         |log| {
-            marked(log, |counter, hardware| {
+            journalled(log, |counter, hardware| {
                 // The outcome is the next test's subject; here the order.
                 let mut record = PhyRecord::CLEAN;
                 let _outcome = dcode::<_>(counter, hardware, &mut record, WaitSite::BasebandDcode);
             })
         },
-        |log| marked(log, vendor_dcode),
+        |log| journalled(log, vendor_dcode),
     );
     assert_eq!(difference, None);
 }
@@ -330,12 +331,7 @@ fn reset(script: HostScript) -> Reset {
     let result = {
         let log = &log;
         with_sensed_hardware(log, memories, |hardware| {
-            reset_ckgen(
-                log.time(),
-                hardware,
-                &mut record,
-                WaitSite::WakeClockGenerator,
-            )
+            reset_ckgen(&log, hardware, &mut record, WaitSite::WakeClockGenerator)
         })
         .expect("each memory holds its block's window")
     };

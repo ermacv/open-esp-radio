@@ -173,7 +173,7 @@ struct Time {
 
 impl Clock for Time {
     fn now(&self) -> Instant {
-        Instant::from_micros(u64::from(self.log.time().now()))
+        self.log.now()
     }
 }
 
@@ -192,11 +192,14 @@ impl Timer for Time {
 }
 
 impl oer_portable_time_contracts_settle::SettleCounter for Time {
+    fn begin(&self, ask: oer_portable_time_contracts_settle::Ask) -> u32 {
+        self.log.begin(ask)
+    }
     fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
-        limit.micros()
+        self.log.cycles(limit)
     }
     fn sample(&self) -> u32 {
-        self.log.time().sample()
+        self.log.sample()
     }
 }
 
@@ -299,7 +302,7 @@ impl Rig {
         })
         .expect("each memory holds its block's window");
         let edge = WalkerEdge::of_modelled_ring(&mut walker);
-        HaltedMac::halt(OpenMac::for_journal(access), edge, self.log.time())
+        HaltedMac::halt(OpenMac::for_journal(access), edge, self.log)
     }
 
     fn wifi(&self) -> WifiOff<Placed> {

@@ -16,7 +16,6 @@ oer-analysis-riscv-program = { path = "../riscv-program" }
 oer-analysis-riscv-execute = { path = "../riscv-execute" }
 oer-analysis-riscv-model = { path = "../riscv-model" }
 oer-portable-machine-model = { path = "../../portable/machine/model" }
-oer-portable-time-values = { path = "../../portable/time/values" }
 
 [dev-dependencies]
 oer-portable-machine-mmio = { path = "../../portable/machine/mmio" }

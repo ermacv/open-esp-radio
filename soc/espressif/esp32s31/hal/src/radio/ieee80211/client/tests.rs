@@ -207,7 +207,7 @@ fn a_stop_s_reset_ends_with_the_keys_erased() {
             ..
         } = parts;
         let edge = WalkerEdge::of_modelled_ring(&mut walker);
-        let halted = HaltedMac::halt(OpenMac::for_journal(access), edge, log.time());
+        let halted = HaltedMac::halt(OpenMac::for_journal(access), edge, log);
         let from = writes(log).len();
         let _mac = WifiOn::for_journal(&mut radio).reset_halted(halted, WIDTH);
         let made = writes(log).split_off(from);

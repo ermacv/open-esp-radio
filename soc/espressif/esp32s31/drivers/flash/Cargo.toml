@@ -30,7 +30,6 @@ oer-portable-values-address-space = { path = "../../../../../portable/values/add
 oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio", features = ["test-support"] }
-oer-portable-time-model = { path = "../../../../../portable/time/model" }
 
 [lints]
 workspace = true

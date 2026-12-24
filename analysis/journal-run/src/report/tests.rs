@@ -1,8 +1,8 @@
 //! The printer on views made by hand.
 
 use super::*;
-use crate::planes::{Asked, Mark, view};
-use oer_portable_machine_model::{Entry, EntryIndex, Region};
+use crate::planes::{Mark, view};
+use oer_portable_machine_model::{Asked, Entry, EntryIndex, Region, RunDuration};
 use oer_portable_values_address_space::Offset;
 
 /// The region of `bytes` bytes from `base`, named `name`: a test's region
@@ -70,14 +70,14 @@ fn two_views_that_part_are_printed_each_under_its_own_label() {
     // The first: a write, a hold of 1 µs, a write of 2, a write of 4.
     let first = view(&[
         write(1),
-        Entry::Mark(Mark::Hold(Asked::from_micros(1))),
+        Entry::Asked(Asked::Hold(RunDuration::from_micros(1))),
         write(2),
         write(4),
     ]);
     // The second: the same first write, a hold of 3 µs, then a write of 5.
     let second = view(&[
         write(1),
-        Entry::Mark(Mark::Hold(Asked::from_micros(3))),
+        Entry::Asked(Asked::Hold(RunDuration::from_micros(3))),
         write(5),
     ]);
     let (verdict, out) = printed(
@@ -140,7 +140,7 @@ fn each_side_that_knows_its_functions_places_its_entries_in_them() {
 fn the_same_views_are_same_and_print_no_side() {
     let first = view(&[
         write(1),
-        Entry::Mark(Mark::Hold(Asked::from_micros(1))),
+        Entry::Asked(Asked::Hold(RunDuration::from_micros(1))),
         write(2),
     ]);
     let (verdict, out) = printed(
@@ -163,12 +163,12 @@ fn the_same_views_are_same_and_print_no_side() {
 fn both_sides_place_their_entries_in_their_own_functions_in_the_sides_order() {
     let first = view(&[
         write(1),
-        Entry::Mark(Mark::Hold(Asked::from_micros(1))),
+        Entry::Asked(Asked::Hold(RunDuration::from_micros(1))),
         write(2),
     ]);
     let second = view(&[
         write(1),
-        Entry::Mark(Mark::Hold(Asked::from_micros(3))),
+        Entry::Asked(Asked::Hold(RunDuration::from_micros(3))),
         write(5),
         write(6),
     ]);
@@ -236,7 +236,7 @@ fn each_side_prints_the_accesses_around_the_parting_and_no_further() {
     let mut first = alike.clone();
     first.extend([
         write(100),
-        Entry::Mark(Mark::Hold(Asked::from_micros(2))),
+        Entry::Asked(Asked::Hold(RunDuration::from_micros(2))),
         write(101),
     ]);
     first.extend((102..110).map(write));
