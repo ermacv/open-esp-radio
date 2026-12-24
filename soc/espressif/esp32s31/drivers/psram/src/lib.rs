@@ -8,9 +8,8 @@
 //!
 //! 1. the controller's bus clock opened, its reset asserted and released,
 //!    the memory PLL selected as its source;
-//! 2. the PHY's supply: current limited, its level set by the chip's own codes where its
-//!    eFuse has both and by the computed ones otherwise, detector on, powered, current
-//!    unlimited, then held for its settle;
+//! 2. the PHY's supply: current limited, its level set to the profile's, detector on,
+//!    powered, current unlimited, then held for its settle;
 //! 3. the memory PLL: its references set, powered and kept in the PMU's
 //!    active state, its calibration's end waited for, then the controller's
 //!    function clock opened. The PLL calibrates by itself as it gets its power, with its
@@ -49,14 +48,15 @@
 #[cfg(test)]
 extern crate std;
 
+use oer_portable_bus_byte_registers::{ByteField, FieldValue};
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_values::CounterRate;
-use oer_portable_values_bounded::Length;
+use oer_portable_values_bounded::{Index, Length, bits::U32};
 use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_ip_cache_block::{Lines, LinesRefused};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{Fault, FieldValue, Master, Request};
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{Fault, Master, Request};
 use oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::MemoryPllDivider;
 use oer_soc_espressif_esp32s31_ip_memspi2_block::{self as memspi2, PsramController, PsramMmu};
@@ -121,7 +121,7 @@ pub const TRANSACTION_WAIT: BootWait = const {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MemoryPllAnalog {
     /// A bit that is 1 in the PLL's bytes, and 0 while they do not read yet.
-    pub reads: PlacedField,
+    pub reads: ByteField<Request>,
     /// The calibration's capacitor code.
     pub capacitor: FieldValue<Request>,
     /// The capacitor's calibration enabled, before the divider and the reference change.
@@ -139,6 +139,8 @@ pub struct PsramProfile {
     size: Size,
     /// The memory PLL's analog values.
     memory_pll_analog: MemoryPllAnalog,
+    /// The PHY supply's level.
+    supply: PsramSupplyLevel,
 }
 
 impl PsramProfile {
@@ -152,9 +154,24 @@ impl PsramProfile {
         self.memory_pll_analog
     }
 
+    /// The PHY supply's level.
+    pub const fn supply(&self) -> PsramSupplyLevel {
+        self.supply
+    }
+
+    /// The same PSRAM with its PHY supplied at `level`: what gives 1.8 V on one chip, in
+    /// place of the codes computed for every chip.
+    #[must_use]
+    pub const fn with_supply(self, level: PsramSupplyLevel) -> Self {
+        Self {
+            supply: level,
+            ..self
+        }
+    }
+
     /// The octal PSRAM of `size` bytes, its memory PLL's analog values
-    /// `memory_pll_analog`. Its supply, clocks and latencies are this
-    /// driver's ([`MEMORY_PLL`], [`PSRAM_CLOCK`]).
+    /// `memory_pll_analog`. Its supply's level is computed for 1.8 V, and its
+    /// clocks and latencies are this driver's ([`MEMORY_PLL`], [`PSRAM_CLOCK`]).
     ///
     /// # Errors
     ///
@@ -168,11 +185,57 @@ impl PsramProfile {
             Ok(_) => Ok(Self {
                 size,
                 memory_pll_analog,
+                supply: SUPPLY,
             }),
             Err(refused) => Err(refused),
         }
     }
 }
+
+/// The PSRAM PHY supply's level, in millivolts: read by [`SUPPLY`] alone.
+///
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/esp_hw_support/port/esp32s31/Kconfig.ldo:21-33`
+/// (`ESP_LDO_VOLTAGE_PSRAM_DOMAIN`, default 1800 mV).
+const SUPPLY_MV: u32 = 1800;
+
+/// The external LDO's reference and multiplier codes nearest
+/// [`SUPPLY_MV`]: `vout = vref × (4 + mul) / 4 × 50` mV, `vref` in twentieths
+/// of a volt: 10 + dref below 9, else 20 + 2 × (dref − 9); the first closest
+/// pair in order.
+///
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/esp_hal_pmu/esp32s31/include/hal/ldo_ll.h:61-94`
+/// (`ldo_ll_voltage_to_dref_mul`, before it asks the eFuse).
+const SUPPLY: PsramSupplyLevel = const {
+    let mut best = u32::MAX;
+    let mut level = (Index::<16>::constant::<0>(), Index::<8>::constant::<0>());
+    // Each loop runs while its counter is a code of its field: the bound is
+    // the loop's own condition.
+    let mut code: u32 = 0;
+    while let Ok(dref) = Index::<16>::new(code as usize) {
+        let vref_20 = if code < 9 {
+            10 + code
+        } else {
+            20 + (code - 9) * 2
+        };
+        let mut step: u32 = 0;
+        while let Ok(mul) = Index::<8>::new(step as usize) {
+            let vout = vref_20 * 1000 * (4000 + step * 1000);
+            let diff = (SUPPLY_MV * 80_000).abs_diff(vout);
+            if diff < best {
+                best = diff;
+                level = (dref, mul);
+            }
+            step += 1;
+        }
+        code += 1;
+    }
+    PsramSupplyLevel {
+        dref: U32::affine::<1, 0, 16>(level.0),
+        mul: U32::affine::<1, 0, 8>(level.1),
+    }
+};
 
 /// The named waits of the bring-up.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -181,8 +244,10 @@ pub struct PsramWaits {
     pub supply_settle: BootWait,
     /// The end of the memory PLL's calibration.
     pub memory_pll_calibration: BootWait,
-    /// The memory PLL's bytes to read, and each wait of each of its analog transactions.
-    pub memory_pll_analog: BootWait,
+    /// The memory PLL's bytes to read after its power.
+    pub memory_pll_bytes: BootWait,
+    /// Each wait of each analog transaction of the memory PLL.
+    pub memory_pll_transaction: BootWait,
     /// Each poll of a mode register transaction, the port idle and its
     /// end, each from its own start ([`TRANSACTION_WAIT`] the driver's).
     pub transaction: BootWait,
@@ -225,8 +290,6 @@ pub struct PsramDevices<
     pub divider: &'a mut MemoryPllDivider<Q>,
     /// The analog bus's master, its clock on, for the memory PLL's analog values.
     pub analog: Master<'a, N>,
-    /// The codes of the supply's level that the chip carries, both zero for none.
-    pub fused_supply: PsramSupplyLevel,
     /// The memory PLL's power in the PMU's active state.
     pub active: &'a mut ActivePower<Plls, D>,
     /// The cache's controller.

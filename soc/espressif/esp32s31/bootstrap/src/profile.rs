@@ -11,7 +11,9 @@ use oer_soc_espressif_esp32s31_drivers_lp_clocks::{
     slow,
 };
 use oer_soc_espressif_esp32s31_drivers_psram as psram;
+use oer_soc_espressif_esp32s31_hal::peripherals::efuse::{MeasuredSupply, SupplyFuseRegisters};
 use oer_soc_espressif_esp32s31_hal::system::boot::{self, XTAL};
+use oer_soc_espressif_esp32s31_ip_pmu_block::PsramSupplyLevel;
 use oer_soc_espressif_family_boot::{cache::CacheFailure, drivers::entropy, wait::BootWait};
 
 include!(concat!(env!("OUT_DIR"), "/lp-fast-source.rs"));
@@ -163,6 +165,32 @@ pub const PSRAM: psram::PsramProfile = const {
     }
 };
 
+/// The PSRAM's owners as the bootstrap holds them until its bring-up: its devices, and
+/// beside them the word of the supply that the chip's maker measured.
+pub struct PsramOwners {
+    pub parts: boot::PsramParts,
+    pub supply_fuses: SupplyFuseRegisters,
+}
+
+/// [`PSRAM`] on this chip: supplied at the level `measured` by the chip's maker, or, on a
+/// chip that was not measured, at the computed one.
+///
+/// SOURCE: ESP-IDF b30ad8ba
+/// `components/esp_hal_pmu/esp32s31/include/hal/ldo_ll.h` (`ldo_ll_voltage_to_dref_mul`: the
+/// measured pair where the eFuse has it, the computed one otherwise).
+pub const fn psram_of(measured: Option<MeasuredSupply>) -> psram::PsramProfile {
+    match measured {
+        Some(MeasuredSupply {
+            reference,
+            multiplier,
+        }) => PSRAM.with_supply(PsramSupplyLevel {
+            dref: reference,
+            mul: multiplier,
+        }),
+        None => PSRAM,
+    }
+}
+
 /// The PSRAM bring-up's waits.
 pub const PSRAM_WAITS: psram::PsramWaits = psram::PsramWaits {
     // SOURCE: ESP-IDF 4d80c1b2
@@ -185,10 +213,15 @@ pub const PSRAM_WAITS: psram::PsramWaits = psram::PsramWaits {
             Err(_) => panic!("a boot wait has a nonzero bound"),
         }
     },
-    // Ours: how long the PLL's bytes read 0 after its power is not measured; the
-    // calibration's bound is kept for it, and for each wait of each transaction, which the
-    // vendor's `regi2c_write_mask` makes without a bound.
-    memory_pll_analog: const {
+    // Ours: how long the PLL's bytes read 0 after its power is not measured, and the
+    // vendor's `regi2c_write_mask` waits without a bound. The calibration's bound for both.
+    memory_pll_bytes: const {
+        match BootWait::new("psram-mpll-bytes", Duration::from_millis(1)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("a boot wait has a nonzero bound"),
+        }
+    },
+    memory_pll_transaction: const {
         match BootWait::new("psram-mpll-analog", Duration::from_millis(1)) {
             Ok(wait) => wait,
             Err(_) => panic!("a boot wait has a nonzero bound"),
@@ -202,7 +235,8 @@ const _: () = {
     let budget = oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET;
     if !budget.admits(PSRAM_WAITS.supply_settle)
         || !budget.admits(PSRAM_WAITS.memory_pll_calibration)
-        || !budget.admits(PSRAM_WAITS.memory_pll_analog)
+        || !budget.admits(PSRAM_WAITS.memory_pll_bytes)
+        || !budget.admits(PSRAM_WAITS.memory_pll_transaction)
         || !budget.admits(PSRAM_WAITS.transaction)
     {
         panic!("the boot budget admits the PSRAM bring-up's waits");

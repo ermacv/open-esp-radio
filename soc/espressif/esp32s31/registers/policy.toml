@@ -134,6 +134,16 @@ instance = "EFUSE"
 registers = ["RD_MAC_SYS0", "RD_MAC_SYS1", "RD_MAC_SYS3"]
 
 [[partitions]]
+name = "SupplyFusesPeripherals"
+member = "supply_fuses"
+description = "The eFuse controller's read word of the 1.8 V supply's level as the chip's maker measured it."
+
+[[partitions.parts]]
+name = "SupplyFuses"
+instance = "EFUSE"
+registers = ["RD_SYS_PART1_DATA4"]
+
+[[partitions]]
 name = "EntropyPeripherals"
 member = "entropy"
 description = "The conditioned TRNG output and error word, with read-only views of the configuration held by the bootstrap SoC initializer."
@@ -1289,7 +1299,7 @@ registers = ["REF_160M_CTRL0"]
 [[partitions]]
 name = "BootPeripherals"
 member = "boot"
-description = "The blocks the bootstrap brings the chip up with: the CPU clock, its PLL and update, the flash clock, the memory PLL and the PSRAM supply with the chip's codes of its level; the L1 cache's fetch suspension and sync engine; the flash command port, timing and MMU; the PSRAM controllers, command port, pads and MMU; the brownout detector. Owned by the bootstrap image alone."
+description = "The blocks the bootstrap brings the chip up with: the CPU clock, its PLL and update, the flash clock, the memory PLL and the PSRAM supply; the L1 cache's fetch suspension and sync engine; the flash command port, timing and MMU; the PSRAM controllers, command port, pads and MMU; the brownout detector. Owned by the bootstrap image alone."
 
 [[partitions.parts]]
 name = "HpSysClkrstBootClock"
@@ -1305,11 +1315,6 @@ registers = ["LP_AONCLKRST_CPLL_DIV"]
 name = "LpAonClkrstMemoryPll"
 instance = "LP_AON_CLKRST"
 registers = ["LP_AONCLKRST_MSPI_DIV"]
-
-[[partitions.parts]]
-name = "PsramSupplyFuses"
-instance = "EFUSE"
-registers = ["RD_SYS_PART1_DATA4"]
 
 [[partitions.parts]]
 name = "PmuBootClock"

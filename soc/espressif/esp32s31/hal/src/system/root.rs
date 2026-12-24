@@ -29,7 +29,9 @@ use oer_portable_memory_placement::{Occupied, Place, Program, Right, Rights};
 use oer_soc_espressif_esp32s31_ip_cache_block::L1Cache;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
-use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, LpFastClock, MemoryPllDivider};
+use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{
+    CpllDivider, LpFastClock, MemoryPllDivider,
+};
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, LpCore};
 use oer_soc_espressif_esp32s31_pac::{
     instances,
@@ -42,7 +44,7 @@ use oer_soc_espressif_esp32s31_pac::{
 use crate::{
     peripherals::{
         cache_counters::CacheCounters,
-        efuse::EfuseRegisters,
+        efuse::{EfuseRegisters, SupplyFuseRegisters},
         entropy::EntropyRegisters,
         reset_cause::{ResetCauseRegisters, ResetCauses},
         software_interrupt::{FromCpu1, SoftwareInterrupts},
@@ -168,6 +170,7 @@ impl Root {
             analog_bus,
             slow_clock_calibration,
             chip_clocks,
+            supply_fuses,
             ..
         } = self.partitions;
         let console = ConsoleRegisters::new(usb_serial_jtag);
@@ -185,7 +188,6 @@ impl Root {
             hp_sys_clkrst_boot_clock,
             lp_aon_clkrst_cpll,
             lp_aon_clkrst_memory_pll,
-            psram_supply_fuses,
             pmu_boot_clock,
             pmu_lp_core,
             hp_alive_sys_pll_clock,
@@ -259,8 +261,8 @@ impl Root {
                     iomux_mspi_psram_pins,
                 ),
                 mmu: oer_soc_espressif_esp32s31_ip_memspi2_block::PsramMmu::new(memspi2_psram_mmu),
-                fuses: crate::system::boot::SupplyFuses::new(psram_supply_fuses),
             },
+            supply_fuses: SupplyFuseRegisters::new(supply_fuses),
             cache: L1Cache::new(cache_boot),
             flash: BootFlashParts {
                 controller: oer_soc_espressif_esp32s31_ip_spi_mem_c_block::FlashController::new(
@@ -291,6 +293,9 @@ impl Root {
             core_control,
             uart0_clock,
             efuse,
+            // The measured supply: the bootstrap read it for the memory this program runs
+            // from.
+            supply_fuses: _,
             entropy,
             reset_cause,
             watchdog,
@@ -339,10 +344,9 @@ impl Root {
         let BootPeripherals {
             hp_sys_clkrst_boot_clock,
             lp_aon_clkrst_cpll,
-            // The memory PLL's divider and the codes of the PSRAM's supply: the bootstrap set
-            // both up for the memory this program runs from.
+            // The memory PLL's divider: the bootstrap set it up for the memory this program
+            // runs from.
             lp_aon_clkrst_memory_pll: _,
-            psram_supply_fuses: _,
             // The PLLs' ties to the active state and the PSRAM's supply: the bootstrap
             // set them for the CPU's clock and the memory this program runs from.
             pmu_boot_clock: _,
@@ -543,6 +547,8 @@ pub struct Bootstrap {
     pub active_power: ActivePower<oer_soc_espressif_esp32s31_ip_pmu_block::Plls>,
     /// The PSRAM's controller, command port, pads and MMU.
     pub psram: PsramParts,
+    /// The measured supply's word of the eFuse.
+    pub supply_fuses: SupplyFuseRegisters,
     /// The L1 caches, which their driver takes.
     pub cache: L1Cache,
     /// The flash's two controllers, for its driver.
