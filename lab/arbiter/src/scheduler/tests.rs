@@ -4,7 +4,22 @@ use oer_lab_records::readiness::{Emission, ROUTER};
 
 const A: &str = "board:02:00:00:00:00:0a";
 const B: &str = "board:02:00:00:00:00:0b";
-const NOW: u64 = 1_000_000;
+/// The moment every test starts at, and the same `later`.
+fn after(later: Duration) -> Now {
+    let start = Duration::from_secs(1_000);
+    Now {
+        run: Instant::EPOCH.saturating_add(run_time(start + later)),
+        wall: SystemTime::UNIX_EPOCH + start + later,
+    }
+}
+
+fn now() -> Now {
+    after(Duration::ZERO)
+}
+
+fn seconds(seconds: u64) -> Duration {
+    Duration::from_secs(seconds)
+}
 
 fn stand() -> Vec<String> {
     vec![A.to_owned(), B.to_owned(), ROUTER.to_owned()]
@@ -18,7 +33,7 @@ fn queued(owner: &str, claims: Vec<Claim>) -> Queued {
         run: None,
         claims,
         priority: Priority::Ordinary,
-        estimate_secs: 60,
+        estimate: seconds(60),
         client: ProcessIdentity {
             pid: 1,
             start_ticks: 1,
@@ -29,7 +44,7 @@ fn queued(owner: &str, claims: Vec<Claim>) -> Queued {
 fn grant(scheduler: &mut Scheduler) -> Vec<u64> {
     let mut next = 0;
     scheduler
-        .grant(NOW, &mut || {
+        .grant(now(), &mut || {
             next += 1;
             format!("token-{next}")
         })
@@ -40,7 +55,7 @@ fn grant(scheduler: &mut Scheduler) -> Vec<u64> {
 
 /// A scheduler whose every resource was confirmed ready.
 fn ready() -> Scheduler {
-    let (mut scheduler, resumed) = Scheduler::resume(State::default(), stand(), NOW);
+    let (mut scheduler, resumed) = Scheduler::resume(State::default(), stand(), now());
     for recovery in &resumed.recoveries {
         assert!(scheduler.confirm(recovery, Confirmation::Ready));
     }
@@ -59,9 +74,9 @@ fn recovering(scheduler: &Scheduler, resource: &str) -> Recovery {
 
 #[test]
 fn a_resource_never_confirmed_is_recovered_before_its_first_grant() {
-    let (mut scheduler, resumed) = Scheduler::resume(State::default(), stand(), NOW);
+    let (mut scheduler, resumed) = Scheduler::resume(State::default(), stand(), now());
     assert_eq!(resumed.recoveries.len(), 3);
-    let id = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), 1);
+    let id = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), now().wall);
     assert!(grant(&mut scheduler).is_empty());
     let a = recovering(&scheduler, A);
     assert!(scheduler.confirm(&a, Confirmation::Ready));
@@ -75,14 +90,14 @@ fn a_resource_never_confirmed_is_recovered_before_its_first_grant() {
 #[test]
 fn the_end_of_a_lease_leaves_its_board_unavailable_until_its_driver_confirms() {
     let mut scheduler = ready();
-    let first = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), 1);
+    let first = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), now().wall);
     assert_eq!(grant(&mut scheduler), vec![first]);
     let ended = scheduler
-        .end(first, LeaseOutcome::Abandoned, NOW + 1000)
+        .end(first, LeaseOutcome::Abandoned, after(seconds(1)))
         .unwrap();
     assert_eq!(ended.record.outcome, LeaseOutcome::Abandoned);
     assert_eq!(ended.recoveries, vec![recovering(&scheduler, A)]);
-    let second = scheduler.enqueue(queued("bob", vec![Claim::board(&A[6..])]), 2);
+    let second = scheduler.enqueue(queued("bob", vec![Claim::board(&A[6..])]), now().wall);
     assert!(grant(&mut scheduler).is_empty());
     assert!(scheduler.confirm(&ended.recoveries[0], Confirmation::Ready));
     assert_eq!(grant(&mut scheduler), vec![second]);
@@ -91,15 +106,15 @@ fn the_end_of_a_lease_leaves_its_board_unavailable_until_its_driver_confirms() {
 #[test]
 fn a_confirmation_of_an_older_generation_changes_nothing() {
     let mut scheduler = ready();
-    let first = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), 1);
+    let first = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), now().wall);
     grant(&mut scheduler);
     let old = scheduler
-        .end(first, LeaseOutcome::Released, NOW)
+        .end(first, LeaseOutcome::Released, now())
         .unwrap()
         .recoveries
         .remove(0);
     assert!(scheduler.confirm(&old, Confirmation::Ready));
-    let second = scheduler.enqueue(queued("bob", vec![Claim::board(&A[6..])]), 2);
+    let second = scheduler.enqueue(queued("bob", vec![Claim::board(&A[6..])]), now().wall);
     assert_eq!(grant(&mut scheduler), vec![second]);
     // The first lease's recovery reports late, during the second lease.
     assert!(!scheduler.confirm(&old, Confirmation::Ready));
@@ -107,7 +122,7 @@ fn a_confirmation_of_an_older_generation_changes_nothing() {
         matches!(scheduler.readiness(A), Some(Readiness::InUse { lease, .. }) if *lease == second)
     );
     let current = scheduler
-        .end(second, LeaseOutcome::Released, NOW)
+        .end(second, LeaseOutcome::Released, now())
         .unwrap()
         .recoveries
         .remove(0);
@@ -118,13 +133,13 @@ fn a_confirmation_of_an_older_generation_changes_nothing() {
 #[test]
 fn conflicting_requests_wait_and_independent_ones_run_at_once() {
     let mut scheduler = ready();
-    let first = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), 1);
-    let conflicting = scheduler.enqueue(queued("bob", vec![Claim::board(&A[6..])]), 2);
-    let independent = scheduler.enqueue(queued("cat", vec![Claim::board(&B[6..])]), 3);
+    let first = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), now().wall);
+    let conflicting = scheduler.enqueue(queued("bob", vec![Claim::board(&A[6..])]), now().wall);
+    let independent = scheduler.enqueue(queued("cat", vec![Claim::board(&B[6..])]), now().wall);
     assert_eq!(grant(&mut scheduler), vec![first, independent]);
     assert!(grant(&mut scheduler).is_empty());
     let a = scheduler
-        .end(first, LeaseOutcome::Released, NOW)
+        .end(first, LeaseOutcome::Released, now())
         .unwrap()
         .recoveries
         .remove(0);
@@ -137,17 +152,17 @@ fn a_board_left_unconfirmed_closes_the_air_to_another_board() {
     let mut scheduler = ready();
     let first = scheduler.enqueue(
         queued("ann", vec![Claim::board(&A[6..]), Claim::shared(AIR)]),
-        1,
+        now().wall,
     );
     grant(&mut scheduler);
     let a = scheduler
-        .end(first, LeaseOutcome::Abandoned, NOW)
+        .end(first, LeaseOutcome::Abandoned, now())
         .unwrap()
         .recoveries
         .remove(0);
     let radio = scheduler.enqueue(
         queued("bob", vec![Claim::board(&B[6..]), Claim::shared(AIR)]),
-        2,
+        now().wall,
     );
     assert!(
         grant(&mut scheduler).is_empty(),
@@ -178,20 +193,20 @@ fn a_board_left_unconfirmed_closes_the_air_to_another_board() {
 #[test]
 fn work_without_the_air_runs_beside_a_board_in_recovery() {
     let mut scheduler = ready();
-    let first = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), 1);
+    let first = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), now().wall);
     grant(&mut scheduler);
-    scheduler.end(first, LeaseOutcome::Released, NOW).unwrap();
-    let quiet = scheduler.enqueue(queued("bob", vec![Claim::board(&B[6..])]), 2);
+    scheduler.end(first, LeaseOutcome::Released, now()).unwrap();
+    let quiet = scheduler.enqueue(queued("bob", vec![Claim::board(&B[6..])]), now().wall);
     assert_eq!(grant(&mut scheduler), vec![quiet]);
 }
 
 #[test]
 fn a_failed_recovery_holds_the_resource_until_a_person_returns_it() {
     let mut scheduler = ready();
-    let first = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), 1);
+    let first = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), now().wall);
     grant(&mut scheduler);
     let a = scheduler
-        .end(first, LeaseOutcome::Released, NOW)
+        .end(first, LeaseOutcome::Released, now())
         .unwrap()
         .recoveries
         .remove(0);
@@ -203,7 +218,7 @@ fn a_failed_recovery_holds_the_resource_until_a_person_returns_it() {
             emission: Emission::Unknown,
         },
     );
-    let waiting = scheduler.enqueue(queued("bob", vec![Claim::board(&A[6..])]), 2);
+    let waiting = scheduler.enqueue(queued("bob", vec![Claim::board(&A[6..])]), now().wall);
     assert!(grant(&mut scheduler).is_empty());
     assert!(matches!(
         scheduler.readiness(A),
@@ -223,17 +238,17 @@ fn a_failed_recovery_holds_the_resource_until_a_person_returns_it() {
 #[test]
 fn the_whole_stand_waits_for_every_resource() {
     let mut scheduler = ready();
-    let first = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), 1);
+    let first = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), now().wall);
     grant(&mut scheduler);
     let a = scheduler
-        .end(first, LeaseOutcome::Released, NOW)
+        .end(first, LeaseOutcome::Released, now())
         .unwrap()
         .recoveries
         .remove(0);
-    let whole = scheduler.enqueue(queued("bob", Vec::new()), 2);
+    let whole = scheduler.enqueue(queued("bob", Vec::new()), now().wall);
     assert!(grant(&mut scheduler).is_empty());
     scheduler.confirm(&a, Confirmation::Ready);
-    let granted = scheduler.grant(NOW, &mut || "token".to_owned());
+    let granted = scheduler.grant(now(), &mut || "token".to_owned());
     assert_eq!(granted.len(), 1);
     assert_eq!(granted[0].lease, whole);
     assert_eq!(granted[0].resources.len(), 3, "boards and router");
@@ -245,12 +260,12 @@ fn a_restart_ends_held_leases_and_recovers_their_resources_first() {
     let path = std::path::Path::new("/arbiter/state.json");
     fs.create_dir(std::path::Path::new("/arbiter")).unwrap();
     let mut scheduler = ready();
-    let held = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), 1);
+    let held = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), now().wall);
     grant(&mut scheduler);
-    scheduler.enqueue(queued("bob", vec![Claim::board(&B[6..])]), 2);
+    scheduler.enqueue(queued("bob", vec![Claim::board(&B[6..])]), now().wall);
     scheduler.save(&fs, path).unwrap();
 
-    let (mut scheduler, resumed) = Scheduler::open(&fs, path, stand(), NOW + 5000).unwrap();
+    let (mut scheduler, resumed) = Scheduler::open(&fs, path, stand(), after(seconds(5))).unwrap();
     assert_eq!(resumed.abandoned.len(), 1);
     assert_eq!(resumed.abandoned[0].id, held);
     assert_eq!(resumed.abandoned[0].outcome, LeaseOutcome::Abandoned);
@@ -259,7 +274,7 @@ fn a_restart_ends_held_leases_and_recovers_their_resources_first() {
         scheduler.state.queue.is_empty(),
         "waiters left with their clients"
     );
-    let next = scheduler.enqueue(queued("bob", vec![Claim::board(&A[6..])]), 3);
+    let next = scheduler.enqueue(queued("bob", vec![Claim::board(&A[6..])]), now().wall);
     assert!(next > held, "lease identities are never reused");
     assert!(grant(&mut scheduler).is_empty());
     for recovery in &resumed.recoveries {
@@ -274,16 +289,16 @@ fn a_restart_runs_an_unfinished_recovery_again_under_a_new_generation() {
     let path = std::path::Path::new("/arbiter/state.json");
     fs.create_dir(std::path::Path::new("/arbiter")).unwrap();
     let mut scheduler = ready();
-    let first = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), 1);
+    let first = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), now().wall);
     grant(&mut scheduler);
     let before = scheduler
-        .end(first, LeaseOutcome::Released, NOW)
+        .end(first, LeaseOutcome::Released, now())
         .unwrap()
         .recoveries
         .remove(0);
     scheduler.save(&fs, path).unwrap();
 
-    let (mut scheduler, resumed) = Scheduler::open(&fs, path, stand(), NOW).unwrap();
+    let (mut scheduler, resumed) = Scheduler::open(&fs, path, stand(), now()).unwrap();
     assert!(resumed.abandoned.is_empty());
     let after = resumed
         .recoveries
@@ -303,7 +318,7 @@ fn a_state_of_another_schema_is_refused() {
     let path = std::path::Path::new("/arbiter/state.json");
     fs.create_dir(std::path::Path::new("/arbiter")).unwrap();
     fs.put(path, br#"{"schema": 1}"#).unwrap();
-    let error = Scheduler::open(&fs, path, stand(), NOW).unwrap_err();
+    let error = Scheduler::open(&fs, path, stand(), now()).unwrap_err();
     assert!(error.to_string().contains("schema 1"), "{error}");
 }
 
@@ -313,17 +328,17 @@ fn a_state_that_cannot_be_read_or_saved_is_an_error_never_a_new_one() {
     let fs = oer_os_files::Memory::new();
     let path = std::path::Path::new("/arbiter/state.json");
     fs.create_dir(std::path::Path::new("/arbiter")).unwrap();
-    let (scheduler, _) = Scheduler::open(&fs, path, stand(), NOW).unwrap();
+    let (scheduler, _) = Scheduler::open(&fs, path, stand(), now()).unwrap();
     scheduler.save(&fs, path).unwrap();
     // A state that cannot be read is never taken for a new one.
     fs.fail(Operation::Read, Fault::Refuse(Errno::ACCESS));
-    let error = Scheduler::open(&fs, path, stand(), NOW).unwrap_err();
+    let error = Scheduler::open(&fs, path, stand(), now()).unwrap_err();
     let error = error.downcast_ref::<std::io::Error>().unwrap();
     assert_eq!(error.raw_os_error(), Some(Errno::ACCESS.raw_os_error()));
     fs.heal();
     // A save that cannot open the file is an error.
-    let (mut changed, _) = Scheduler::open(&fs, path, stand(), NOW).unwrap();
-    changed.enqueue(queued("ann", vec![Claim::board(&A[6..])]), 1);
+    let (mut changed, _) = Scheduler::open(&fs, path, stand(), now()).unwrap();
+    changed.enqueue(queued("ann", vec![Claim::board(&A[6..])]), now().wall);
     fs.fail(Operation::Create, Fault::Refuse(Errno::ACCESS));
     let error = changed.save(&fs, path).unwrap_err().to_string();
     assert!(
@@ -344,7 +359,7 @@ fn a_state_that_cannot_be_read_or_saved_is_an_error_never_a_new_one() {
         assert!(changed.save(&fs, path).is_err());
         fs.heal();
         assert_eq!(fs.read(path).unwrap().len(), written);
-        let refused = Scheduler::open(&fs, path, stand(), NOW)
+        let refused = Scheduler::open(&fs, path, stand(), now())
             .unwrap_err()
             .to_string();
         assert!(
@@ -362,7 +377,7 @@ fn a_state_that_cannot_be_read_or_saved_is_an_error_never_a_new_one() {
         fs.read(path).unwrap(),
         serde_json::to_vec_pretty(&changed.state).unwrap()
     );
-    assert!(Scheduler::open(&fs, path, stand(), NOW).is_ok());
+    assert!(Scheduler::open(&fs, path, stand(), now()).is_ok());
 }
 
 #[test]
@@ -372,14 +387,14 @@ fn a_board_under_maintenance_waits_for_every_other_owner() {
         mac: A[6..].to_owned(),
         owner: "ann".to_owned(),
         reason: "rework".to_owned(),
-        since_unix: 1,
+        since: SystemTime::UNIX_EPOCH,
         unknown: Default::default(),
     });
-    let other = scheduler.enqueue(queued("bob", vec![Claim::board(&A[6..])]), 1);
-    let maintainer = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), 2);
+    let other = scheduler.enqueue(queued("bob", vec![Claim::board(&A[6..])]), now().wall);
+    let maintainer = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), now().wall);
     assert_eq!(grant(&mut scheduler), vec![maintainer]);
     let a = scheduler
-        .end(maintainer, LeaseOutcome::Released, NOW)
+        .end(maintainer, LeaseOutcome::Released, now())
         .unwrap()
         .recoveries
         .remove(0);
@@ -392,9 +407,9 @@ fn a_board_under_maintenance_waits_for_every_other_owner() {
 #[test]
 fn a_merged_owner_keeps_one_balance() {
     let mut scheduler = ready();
-    let held = scheduler.enqueue(queued("old", vec![Claim::board(&A[6..])]), 1);
+    let held = scheduler.enqueue(queued("old", vec![Claim::board(&A[6..])]), now().wall);
     grant(&mut scheduler);
-    scheduler.end(held, LeaseOutcome::Released, NOW + 60_000);
+    scheduler.end(held, LeaseOutcome::Released, after(seconds(60)));
     scheduler.merge_owner("old", "new");
     assert!(!scheduler.forget_owner("old"));
     assert!(scheduler.forget_owner("new"));
@@ -408,10 +423,10 @@ fn a_restart_confirms_ready_resources_again_and_leaves_unavailable_ones() {
     let mut scheduler = ready();
     let b = scheduler.release(B);
     assert!(b.is_none());
-    let first = scheduler.enqueue(queued("ann", vec![Claim::board(&B[6..])]), 1);
+    let first = scheduler.enqueue(queued("ann", vec![Claim::board(&B[6..])]), now().wall);
     grant(&mut scheduler);
     let b = scheduler
-        .end(first, LeaseOutcome::Released, NOW)
+        .end(first, LeaseOutcome::Released, now())
         .unwrap()
         .recoveries
         .remove(0);
@@ -423,7 +438,7 @@ fn a_restart_confirms_ready_resources_again_and_leaves_unavailable_ones() {
         },
     );
     scheduler.save(&fs, path).unwrap();
-    let (scheduler, resumed) = Scheduler::open(&fs, path, stand(), NOW).unwrap();
+    let (scheduler, resumed) = Scheduler::open(&fs, path, stand(), now()).unwrap();
     let resources = resumed
         .recoveries
         .iter()
@@ -443,10 +458,10 @@ fn a_restart_confirms_ready_resources_again_and_leaves_unavailable_ones() {
 #[test]
 fn a_router_of_unknown_emission_closes_the_air_but_not_work_without_it() {
     let mut scheduler = ready();
-    let first = scheduler.enqueue(queued("ann", vec![Claim::exclusive(ROUTER)]), 1);
+    let first = scheduler.enqueue(queued("ann", vec![Claim::exclusive(ROUTER)]), now().wall);
     grant(&mut scheduler);
     let router = scheduler
-        .end(first, LeaseOutcome::Released, NOW)
+        .end(first, LeaseOutcome::Released, now())
         .unwrap()
         .recoveries
         .remove(0);
@@ -459,9 +474,9 @@ fn a_router_of_unknown_emission_closes_the_air_but_not_work_without_it() {
     ));
     let radio = scheduler.enqueue(
         queued("bob", vec![Claim::board(&A[6..]), Claim::shared(AIR)]),
-        2,
+        now().wall,
     );
-    let wired = scheduler.enqueue(queued("cat", vec![Claim::board(&B[6..])]), 3);
+    let wired = scheduler.enqueue(queued("cat", vec![Claim::board(&B[6..])]), now().wall);
     assert_eq!(grant(&mut scheduler), vec![wired]);
     let again = scheduler.release(ROUTER).unwrap();
     assert!(scheduler.confirm(&again, Confirmation::Ready));
@@ -471,10 +486,10 @@ fn a_router_of_unknown_emission_closes_the_air_but_not_work_without_it() {
 #[test]
 fn a_waiting_request_names_the_unavailable_resource_it_waits_for() {
     let mut scheduler = ready();
-    let first = scheduler.enqueue(queued("amy", vec![Claim::exclusive(ROUTER)]), 1);
+    let first = scheduler.enqueue(queued("amy", vec![Claim::exclusive(ROUTER)]), now().wall);
     assert_eq!(grant(&mut scheduler), vec![first]);
     let router = scheduler
-        .end(first, LeaseOutcome::Released, NOW)
+        .end(first, LeaseOutcome::Released, now())
         .unwrap()
         .recoveries
         .remove(0);
@@ -485,12 +500,111 @@ fn a_waiting_request_names_the_unavailable_resource_it_waits_for() {
             emission: Emission::Unknown,
         }
     ));
-    let claims_it = scheduler.enqueue(queued("bob", vec![Claim::exclusive(ROUTER)]), 2);
-    let on_air = scheduler.enqueue(queued("cat", vec![Claim::shared(AIR)]), 3);
-    let wired = scheduler.enqueue(queued("dan", vec![Claim::board(&B[6..])]), 4);
+    let claims_it = scheduler.enqueue(queued("bob", vec![Claim::exclusive(ROUTER)]), now().wall);
+    let on_air = scheduler.enqueue(queued("cat", vec![Claim::shared(AIR)]), now().wall);
+    let wired = scheduler.enqueue(queued("dan", vec![Claim::board(&B[6..])]), now().wall);
     let named = vec!["router (its radio keeps mon0)".to_owned()];
     assert_eq!(scheduler.blocked_by(claims_it), named);
     assert_eq!(scheduler.blocked_by(on_air), named);
     assert!(scheduler.blocked_by(wired).is_empty());
     assert!(scheduler.blocked_by(999).is_empty());
+}
+
+/// Ann holds board A from the start on.
+fn held_by_ann() -> (Scheduler, u64) {
+    let mut scheduler = ready();
+    let lease = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), now().wall);
+    assert_eq!(grant(&mut scheduler), vec![lease]);
+    (scheduler, lease)
+}
+
+#[test]
+fn a_lease_is_charged_the_time_it_held_and_no_second_around_it() {
+    let mut scheduler = ready();
+    let lease = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), now().wall);
+    let from = after(Duration::from_millis(1_999));
+    assert_eq!(scheduler.grant(from, &mut || "token".to_owned()).len(), 1);
+    // Settled between, at parts of a millisecond: none is lost, none is added.
+    for micros in [1_999_400, 1_999_900, 2_000_700] {
+        scheduler.settle(after(Duration::from_micros(micros)));
+    }
+    let ended = scheduler
+        .end(
+            lease,
+            LeaseOutcome::Released,
+            after(Duration::from_millis(2_002)),
+        )
+        .unwrap();
+    assert_eq!(ended.record.charged, Duration::from_millis(3));
+    assert_eq!(ended.record.held(), Duration::from_millis(3));
+}
+
+#[test]
+fn a_step_of_the_wall_clock_ends_no_lease_and_charges_nobody() {
+    let (slice, limit) = (seconds(600), seconds(3600));
+    for step in [seconds(7200), Duration::ZERO] {
+        let (mut scheduler, lease) = held_by_ann();
+        scheduler.enqueue(queued("bob", vec![Claim::board(&A[6..])]), now().wall);
+        // A minute later the wall clock names two hours later, or the epoch.
+        let mut stepped = after(seconds(60));
+        stepped.wall = SystemTime::UNIX_EPOCH + step;
+        assert!(scheduler.due(stepped, slice, limit).is_empty());
+        let ended = scheduler
+            .end(lease, LeaseOutcome::Released, stepped)
+            .unwrap();
+        assert_eq!(ended.record.charged, seconds(60));
+        assert_eq!(ended.record.balance_after.to_string(), "-1m");
+    }
+}
+
+#[test]
+fn a_lease_yields_after_its_slice_and_ends_at_its_limit() {
+    let (slice, limit) = (seconds(600), seconds(3600));
+    let (mut scheduler, lease) = held_by_ann();
+    scheduler.enqueue(queued("bob", vec![Claim::board(&A[6..])]), now().wall);
+    let early = |time: Duration| after(time - Duration::from_millis(1));
+    assert!(scheduler.due(early(slice), slice, limit).is_empty());
+    let [(yielding, Due::Yield { waiter, balance })] =
+        &scheduler.due(after(slice), slice, limit)[..]
+    else {
+        panic!("the lease does not yield");
+    };
+    assert_eq!((*yielding, waiter.as_str()), (lease, "bob"));
+    assert_eq!(balance.to_string(), "+10m");
+    let before = scheduler.due(early(limit), slice, limit);
+    assert!(matches!(before[..], [(_, Due::Yield { .. })]));
+    assert_eq!(
+        scheduler.due(after(limit), slice, limit),
+        [(lease, Due::HardLimit)]
+    );
+}
+
+#[test]
+fn a_preempted_lease_is_charged_up_to_its_preemption() {
+    let (mut scheduler, lease) = held_by_ann();
+    scheduler
+        .preempt(lease, "bob", "urgent", after(seconds(5)))
+        .unwrap();
+    let ended = scheduler
+        .end(lease, LeaseOutcome::Released, after(seconds(9)))
+        .unwrap();
+    assert_eq!(ended.record.charged, seconds(5));
+    assert_eq!(ended.record.held(), seconds(9));
+}
+
+#[test]
+fn a_lease_that_a_restart_ends_is_charged_what_it_held_and_the_wall_clock_s_gap() {
+    let fs = oer_os_files::Memory::new();
+    let path = std::path::Path::new("/arbiter/state.json");
+    fs.create_dir(std::path::Path::new("/arbiter")).unwrap();
+    let (mut scheduler, _) = held_by_ann();
+    scheduler.settle(after(Duration::from_millis(4_250)));
+    scheduler.save(&fs, path).unwrap();
+    // The next service's own clock starts anew.
+    let restart = Now {
+        run: Instant::EPOCH,
+        wall: after(seconds(6)).wall,
+    };
+    let (_, resumed) = Scheduler::open(&fs, path, stand(), restart).unwrap();
+    assert_eq!(resumed.abandoned[0].charged, seconds(6));
 }

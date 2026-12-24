@@ -1,7 +1,7 @@
 //! The JSON form of every record the stand's programs exchange or store:
 //! one value of each variant, as its bytes. A change of a form fails here.
 
-use std::{collections::BTreeMap, fmt::Debug, net::Ipv4Addr};
+use std::{collections::BTreeMap, fmt::Debug, net::Ipv4Addr, time::Duration};
 
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -18,6 +18,7 @@ use oer_lab_records::{
     preempt::Preemption,
     readiness::{Emission, Readiness},
     router::{CaptureWidth, EchoCount, RouterAccessCategory, RouterChannelWidth, RouterOperation},
+    standing::Standing,
     station_link::{
         Bitrate, RateFormat, RouterInstant, StationLink, Survey,
         queue::{
@@ -226,12 +227,15 @@ fn a_lease_record_keeps_its_outcome_reason_and_unknown_fields() {
     ] {
         form(&outcome, json);
     }
+    let (mut waited, mut used) = (Standing::ZERO, Standing::ZERO);
+    waited.credit(Duration::from_millis(5));
+    used.charge(Duration::from_millis(3));
     form(
         &GrantReason {
-            balance_ms: 5,
+            balance: waited,
             over: vec![OwnerBalance {
                 owner: "phy".to_owned(),
-                balance_ms: -3,
+                balance: used,
             }],
         },
         r#"{"balance_ms":5,"over":[{"owner":"phy","balance_ms":-3}]}"#,

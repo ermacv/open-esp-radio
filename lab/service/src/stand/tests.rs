@@ -493,3 +493,19 @@ fn an_examination_names_each_hart_s_registers_or_why_it_was_not_read() {
 
 /// The word of the runtime's entry (`BootStage::RuntimeEntered`).
 const RUNTIME_ENTERED: u32 = 0xb007_0009;
+
+#[test]
+fn a_port_stays_off_no_longer_than_the_bound_and_no_shorter_than_a_second() {
+    let drivers = drivers(&Memory::new());
+    let port = PortNumber::new(1).unwrap();
+    for off in [
+        Duration::ZERO,
+        LONGEST_OFF + Duration::from_secs(1),
+        Duration::from_secs(u64::MAX),
+    ] {
+        let refused = drivers.hub_port("top", port, off, &[]).unwrap_err();
+        assert!(refused.contains("60 s at most"), "{refused}");
+    }
+    let unknown = drivers.hub_port("top", port, LONGEST_OFF, &[]).unwrap_err();
+    assert!(!unknown.contains("at most"), "{unknown}");
+}

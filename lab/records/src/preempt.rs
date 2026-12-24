@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 pub struct Preemption {
     pub by: String,
     pub reason: String,
-    pub unix_ms: u64,
+    #[serde(rename = "unix_ms", with = "crate::moments::millis")]
+    pub at: std::time::SystemTime,
     /// Fields a newer build wrote, kept when this build rewrites the record.
     #[serde(flatten)]
     pub unknown: crate::unknown::Unknown,

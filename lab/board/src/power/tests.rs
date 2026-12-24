@@ -3,8 +3,8 @@ use super::*;
 fn cause(code: u32) -> ResetCause {
     ResetCauseField {
         address: 0x2070_1030,
-        bit_offset: 1,
-        bit_width: 6,
+        bit_offset: Index::constant::<1>(),
+        bit_width: Length::constant::<6>(),
         power_on: 1,
     }
     .cause(code << 1 | 1)
@@ -65,8 +65,8 @@ fn a_power_loss_also_needs_a_power_on_reset() {
 fn a_watch_that_cannot_be_read_powers_the_port_on_again_and_is_the_fault() {
     let switched = std::cell::RefCell::new(Vec::new());
     let fault = observed_cycle(
-        |action| {
-            switched.borrow_mut().push(action.to_owned());
+        |switch: Switch| {
+            switched.borrow_mut().push(switch.name());
             Ok(())
         },
         || {
@@ -88,8 +88,8 @@ fn a_watch_that_cannot_be_read_powers_the_port_on_again_and_is_the_fault() {
     // An `off` that failed is the error, and nothing else is switched.
     let switched = std::cell::RefCell::new(Vec::new());
     let error = observed_cycle(
-        |action| {
-            switched.borrow_mut().push(action.to_owned());
+        |switch: Switch| {
+            switched.borrow_mut().push(switch.name());
             Err("uhubctl could not off".into())
         },
         || Ok(true),
@@ -123,7 +123,11 @@ fn the_power_on_code_is_the_field_s_value_of_the_profile_s_name() {
     };
     let field = ResetCauseField::of(&model, &profile("TURBO")).expect("TURBO is a value");
     assert_eq!(
-        (field.bit_offset, field.bit_width, field.power_on),
+        (
+            field.bit_offset.get(),
+            field.bit_width.get(),
+            field.power_on
+        ),
         (8, 2, 2)
     );
     let refusal = ResetCauseField::of(&model, &profile("WARP")).expect_err("WARP is none");

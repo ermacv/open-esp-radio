@@ -8,12 +8,14 @@
 
 use std::time::{Duration, Instant};
 
+use oer_portable_values_bounded::{Index, Length};
+
 /// The switchable hub port that powers a board whose reset ladder includes
 /// `power`: the hub's USB 2 location (`uhubctl --location`) and the port.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct HubPort {
     pub location: String,
-    pub port: u8,
+    pub port: oer_lab_model::hubs::PortNumber,
 }
 
 /// What powers `board`, by its reset ladder and this host.
@@ -129,6 +131,32 @@ const POWER_LEAVE: Duration = Duration::from_secs(5);
 /// How long a board may take to come back once its port is on.
 const POWER_RETURN: Duration = Duration::from_secs(10);
 
+/// How long a port stays off where nobody asks for more: `uhubctl`'s delay
+/// between the two halves of a cycle.
+const OFF: Duration = Duration::from_secs(2);
+/// How long `uhubctl` may take beside that delay.
+const SWITCHING: Duration = Duration::from_secs(30);
+
+/// What a hub's port is told.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Switch {
+    On,
+    Off,
+    /// Off, then on after the delay.
+    Cycle,
+}
+
+impl Switch {
+    /// `uhubctl`'s name of it.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::On => "on",
+            Self::Off => "off",
+            Self::Cycle => "cycle",
+        }
+    }
+}
+
 /// The power of one switchable hub port.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HubPower {
@@ -142,12 +170,12 @@ impl HubPower {
 
     /// Power the port on.
     pub fn on(&self, parent: oer_os_process::Parent) -> crate::power::Result<()> {
-        self.action(parent, "on", 2)
+        self.switch(parent, Switch::On, OFF)
     }
 
     /// Power the port off and on again.
     pub fn cycle(&self, parent: oer_os_process::Parent) -> crate::power::Result<()> {
-        self.action(parent, "cycle", 2)
+        self.switch(parent, Switch::Cycle, OFF)
     }
 
     /// Power the port off for `off`, then on again: long enough for a person
@@ -157,7 +185,7 @@ impl HubPower {
         parent: oer_os_process::Parent,
         off: Duration,
     ) -> crate::power::Result<()> {
-        self.action(parent, "cycle", off.as_secs().max(1))
+        self.switch(parent, Switch::Cycle, off)
     }
 
     /// Power the port off and on again while watching the board with `mac`
@@ -170,7 +198,7 @@ impl HubPower {
         mac: &oer_board_identity::DeviceId,
     ) -> crate::power::Result<PowerCycle> {
         observed_cycle(
-            |action| self.action(parent, action, 2),
+            |switch| self.switch(parent, switch, OFF),
             || oer_board_device::discovery::is_attached(mac),
         )
     }
@@ -195,23 +223,25 @@ impl HubPower {
         Ok(PowerLoss { cycle, reset })
     }
 
-    fn action(
+    /// Tell the port `switch`; a cycle leaves it off for `off`, in whole
+    /// seconds.
+    fn switch(
         &self,
         parent: oer_os_process::Parent,
-        action: &str,
-        delay_secs: u64,
+        switch: Switch,
+        off: Duration,
     ) -> crate::power::Result<()> {
         let mut command = oer_os_process::Program::new("uhubctl");
         command
             .args(["--location", &self.port.location, "--ports"])
             .arg(self.port.port.to_string())
-            .args(["--action", action, "--delay"])
-            .arg(delay_secs.to_string());
-        let output =
-            oer_os_process::output(parent, &mut command, Duration::from_secs(30 + delay_secs))?;
+            .args(["--action", switch.name(), "--delay"])
+            .arg(off.as_secs().to_string());
+        let output = oer_os_process::output(parent, &mut command, SWITCHING.saturating_add(off))?;
         if !output.status.success() {
             return Err(format!(
-                "uhubctl could not {action} {} port {}: {}",
+                "uhubctl could not {} {} port {}: {}",
+                switch.name(),
                 self.port.location,
                 self.port.port,
                 String::from_utf8_lossy(&output.stderr).trim()
@@ -222,12 +252,12 @@ impl HubPower {
     }
 }
 
-/// A power cycle by `switch` (`off`, then `on`) watched through `attached`.
+/// A power cycle by `switch` (off, then on) watched through `attached`.
 /// The port, once switched off, is switched on again whatever the watch
 /// read; a watch that could not be read is then the fault, after the port
 /// is on, and it names the cycle as done.
 fn observed_cycle(
-    mut switch: impl FnMut(&str) -> crate::power::Result<()>,
+    mut switch: impl FnMut(Switch) -> crate::power::Result<()>,
     attached: impl Fn() -> std::result::Result<bool, oer_board_device::host::Unreadable>,
 ) -> crate::power::Result<PowerCycle> {
     let unwatched = |unreadable: oer_board_device::host::Unreadable| {
@@ -236,11 +266,11 @@ fn observed_cycle(
              returned could not be read: {unreadable}"
         )
     };
-    switch("off")?;
+    switch(Switch::Off)?;
     let left = wait_until(POWER_LEAVE, || attached().map(|attached| !attached));
     // From the moment the port is told to power on.
     let started = Instant::now();
-    switch("on")?;
+    switch(Switch::On)?;
     let left = left.map_err(unwatched)?;
     let returned = wait_until(POWER_RETURN, &attached)
         .map_err(unwatched)?
@@ -309,8 +339,8 @@ impl PowerLoss {
 pub struct ResetCauseField {
     /// The address of the word holding the field.
     pub address: u32,
-    pub bit_offset: u32,
-    pub bit_width: u32,
+    pub bit_offset: Index<32>,
+    pub bit_width: Length<32>,
     pub power_on: u32,
 }
 
@@ -349,17 +379,18 @@ impl ResetCauseField {
             .ok_or_else(|| format!("{} has no value {}", profile.field, profile.power_on))?;
         Ok(Self {
             address,
-            bit_offset: field.low.to_u32(),
-            bit_width: u32::from(field.width.to_u8()),
+            bit_offset: field.low,
+            bit_width: field.width,
             power_on,
         })
     }
 
     /// The reset cause `word`, read at [`Self::address`], holds.
     pub fn cause(&self, word: u32) -> ResetCause {
-        let mask = u32::MAX >> (32 - self.bit_width);
+        let above = 32_u32.saturating_sub(self.bit_width.to_u32());
+        let mask = u32::MAX.unbounded_shr(above);
         ResetCause {
-            code: (word >> self.bit_offset) & mask,
+            code: (word >> self.bit_offset.to_u32()) & mask,
             power_on: self.power_on,
         }
     }

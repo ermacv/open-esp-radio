@@ -13,12 +13,15 @@
 //! first, the earlier one on a tie; divisible work of an owner with a lower
 //! balance than a waiter it blocks yields after a minimum slice.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, SystemTime},
+};
 
 use serde::{Deserialize, Serialize};
 
 use crate::state::State;
-use oer_lab_records::claims::conflict;
+use oer_lab_records::{claims::conflict, moments, standing::Standing};
 
 /// Balances halve over this time.
 pub const HALF_LIFE: Duration = Duration::from_secs(2 * 3600);
@@ -32,13 +35,25 @@ pub const MIN_SLICE: Duration = Duration::from_secs(10 * 60);
 pub const HARD_LIMIT: Duration = Duration::from_secs(3600);
 
 /// One owner's standing.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Balance {
-    /// Positive: waited more than used.
-    pub balance_ms: i64,
-    pub last_active_unix_ms: u64,
+    #[serde(rename = "balance_ms")]
+    pub standing: Standing,
+    #[serde(rename = "last_active_unix_ms", with = "moments::millis")]
+    pub last_active: SystemTime,
     #[serde(flatten)]
     pub unknown: oer_lab_records::unknown::Unknown,
+}
+
+impl Default for Balance {
+    /// An owner that never waited nor held.
+    fn default() -> Self {
+        Self {
+            standing: Standing::ZERO,
+            last_active: SystemTime::UNIX_EPOCH,
+            unknown: oer_lab_records::unknown::Unknown::default(),
+        }
+    }
 }
 
 /// The owners with a request that waits because of another owner: a
@@ -65,72 +80,66 @@ fn waiting_on_others(state: &State) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
-/// Advance every balance from the state's last settlement to `now_ms`:
+/// Advance every balance and every held lease by `elapsed`, up to `now`:
 /// decay, then credit owners waiting on others and charge holders, then
 /// subtract the mean and clamp.
-pub(crate) fn settle(state: &mut State, now_ms: u64) {
-    let elapsed = now_ms.saturating_sub(state.settled_unix_ms);
-    if state.settled_unix_ms == 0 || elapsed == 0 {
-        state.settled_unix_ms = state.settled_unix_ms.max(now_ms);
+pub(crate) fn settle(state: &mut State, elapsed: Duration, now: SystemTime) {
+    state.settled = Some(now);
+    if elapsed.is_zero() {
         return;
     }
     // Who waited is decided by the order the interval began with.
     let waiting = waiting_on_others(state);
-    let decay = 0.5_f64.powf(elapsed as f64 / HALF_LIFE.as_millis() as f64);
     for balance in state.balances.values_mut() {
-        balance.balance_ms = (balance.balance_ms as f64 * decay).round() as i64;
+        balance.standing.decay(elapsed, HALF_LIFE);
     }
-    let elapsed = elapsed as i64;
     for owner in waiting {
         let balance = state.balances.entry(owner).or_default();
-        balance.balance_ms += elapsed;
-        balance.last_active_unix_ms = now_ms;
+        balance.standing.credit(elapsed);
+        balance.last_active = now;
     }
-    // A preempted lease is charged only up to its preemption.
-    for holder in state
-        .holders
-        .iter()
-        .filter(|holder| holder.preempted.is_none())
-    {
+    for holder in &mut state.holders {
+        holder.held = holder.held.saturating_add(elapsed);
+        // A preempted lease is charged only up to its preemption.
+        if holder.preempted.is_some() {
+            continue;
+        }
+        holder.charged = holder.charged.saturating_add(elapsed);
         let balance = state
             .balances
             .entry(holder.ticket.owner.clone())
             .or_default();
-        balance.balance_ms -= elapsed;
-        balance.last_active_unix_ms = now_ms;
+        balance.standing.charge(elapsed);
+        balance.last_active = now;
     }
-    normalize(state, now_ms);
-    let cap = CAP.as_millis() as i64;
+    normalize(state, now);
     for balance in state.balances.values_mut() {
-        balance.balance_ms = balance.balance_ms.clamp(-cap, cap);
+        balance.standing.clamp_to(CAP);
     }
-    state.settled_unix_ms = now_ms;
 }
 
 /// Subtract the mean balance of the owners active within the window, and
-/// forget the others.
-fn normalize(state: &mut State, now_ms: u64) {
-    let window = ACTIVE_WINDOW.as_millis() as u64;
-    state
-        .balances
-        .retain(|_, balance| now_ms.saturating_sub(balance.last_active_unix_ms) <= window);
-    if state.balances.is_empty() {
-        return;
-    }
-    let mean = state
-        .balances
-        .values()
-        .map(|balance| balance.balance_ms)
-        .sum::<i64>()
-        / state.balances.len() as i64;
-    for balance in state.balances.values_mut() {
-        balance.balance_ms -= mean;
-    }
+/// forget the others. The window reaches over runs of the service, so the
+/// wall clock measures it.
+fn normalize(state: &mut State, now: SystemTime) {
+    state.balances.retain(|_, balance| {
+        now.duration_since(balance.last_active)
+            .is_ok_and(|idle| idle <= ACTIVE_WINDOW)
+            || now < balance.last_active
+    });
+    Standing::centre(
+        state
+            .balances
+            .values_mut()
+            .map(|balance| &mut balance.standing),
+    );
 }
 
 /// The balance of `owner`; zero for an owner without one.
-pub(crate) fn of(balances: &BTreeMap<String, Balance>, owner: &str) -> i64 {
-    balances.get(owner).map_or(0, |balance| balance.balance_ms)
+pub(crate) fn of(balances: &BTreeMap<String, Balance>, owner: &str) -> Standing {
+    balances
+        .get(owner)
+        .map_or(Standing::ZERO, |balance| balance.standing)
 }
 
 /// Whether ticket `a` is served before ticket `b`: maintenance before
@@ -151,30 +160,25 @@ pub(crate) fn before(state: &State, a: &crate::state::Ticket, b: &crate::state::
 mod tests {
     use super::*;
 
-    const MINUTE: u64 = 60_000;
-
-    fn state_at(now: u64) -> State {
-        State {
-            settled_unix_ms: now,
-            ..State::default()
-        }
-    }
-
     #[test]
     fn owners_idle_for_a_day_leave_the_normalization() {
-        let mut state = state_at(1);
-        for (owner, active) in [("old", 1), ("new", ACTIVE_WINDOW.as_millis() as u64 + 10)] {
+        let mut state = State::default();
+        let start = SystemTime::UNIX_EPOCH + ACTIVE_WINDOW;
+        let mut standing = Standing::ZERO;
+        standing.credit(Duration::from_secs(300));
+        for (owner, idle) in [("old", 1), ("new", 0)] {
             state.balances.insert(
                 owner.into(),
                 Balance {
-                    balance_ms: 5 * MINUTE as i64,
-                    last_active_unix_ms: active,
+                    standing,
+                    last_active: start - Duration::from_millis(idle),
                     ..Balance::default()
                 },
             );
         }
-        normalize(&mut state, ACTIVE_WINDOW.as_millis() as u64 + 20);
+        normalize(&mut state, start + ACTIVE_WINDOW);
         assert!(!state.balances.contains_key("old"));
-        assert_eq!(of(&state.balances, "new"), 0);
+        assert!(state.balances.contains_key("new"));
+        assert_eq!(of(&state.balances, "new"), Standing::ZERO);
     }
 }

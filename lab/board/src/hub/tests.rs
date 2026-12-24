@@ -186,7 +186,7 @@ fn the_board_alone_on_a_switching_port_is_found_there() {
         port,
         PowerPort {
             hub: "3-8.3.4".to_owned(),
-            port: 4,
+            port: PortNumber::new(4).unwrap(),
             hub_id: None
         }
     );
@@ -357,7 +357,7 @@ fn a_board_with_power_in_its_ladder_is_given_its_switchable_port() {
         board_power(&tree, &stand, || Ok(STATUS.to_owned())),
         crate::power::BoardPower::Port(crate::power::HubPower::new(crate::power::HubPort {
             location: "3-8.3.4".to_owned(),
-            port: 4,
+            port: PortNumber::new(4).unwrap(),
         }))
     );
 }

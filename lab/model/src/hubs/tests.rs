@@ -14,7 +14,11 @@ Current status for hub 3-8.3 [0bda:5411 Generic USB2.1 Hub, USB 2.10, 4 ports, p
 fn an_espressif_port_reports_its_mac_and_another_device_none() {
     let report = parse(REPORT).unwrap();
     let hub = report.iter().find(|hub| hub.location == "3-8.3").unwrap();
-    let board = hub.ports.iter().find(|port| port.port == 3).unwrap();
+    let board = hub
+        .ports
+        .iter()
+        .find(|port| port.port == self::port(3))
+        .unwrap();
     assert!(board.powered && board.connected);
     assert_eq!(
         board.device,
@@ -23,7 +27,11 @@ fn an_espressif_port_reports_its_mac_and_another_device_none() {
             Some(oer_board_identity::DeviceId::parse("02:00:00:00:F6:D0").unwrap())
         ))
     );
-    let other = hub.ports.iter().find(|port| port.port == 4).unwrap();
+    let other = hub
+        .ports
+        .iter()
+        .find(|port| port.port == self::port(4))
+        .unwrap();
     assert_eq!(other.device, Some((String::from("046d:c52b"), None)));
 }
 
@@ -60,11 +68,15 @@ fn shape(report: &str) -> Vec<(String, bool, Vec<Port>)> {
                 hub.per_port_power,
                 hub.ports
                     .iter()
-                    .map(|port| (port.port, port.powered, port.connected))
+                    .map(|port| (port.port.0.get(), port.powered, port.connected))
                     .collect(),
             )
         })
         .collect()
+}
+
+fn port(number: u8) -> PortNumber {
+    PortNumber::new(number).unwrap()
 }
 
 #[test]
@@ -80,7 +92,7 @@ fn the_status_names_each_hub_its_power_switching_and_ports() {
     assert_eq!(
         hubs[1].ports[1],
         PortStatus {
-            port: 2,
+            port: port(2),
             powered: false,
             connected: false,
             device: None,
@@ -89,7 +101,7 @@ fn the_status_names_each_hub_its_power_switching_and_ports() {
     assert_eq!(
         hubs[1].ports[3],
         PortStatus {
-            port: 4,
+            port: port(4),
             powered: true,
             connected: true,
             device: Some((
@@ -184,7 +196,7 @@ fn a_port_number_that_is_not_a_byte_is_refused_at_its_line() {
             refused(&format!(
                 "Current status for hub 3-8 [h, ppps]\n  Port 1: 0100 power\n{port}\n"
             )),
-            (3, port.to_owned(), Unread::PortNumberNotByte)
+            (3, port.to_owned(), Unread::NoPortNumber)
         );
     }
 }

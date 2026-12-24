@@ -55,7 +55,8 @@ struct PreviousEntry {
     mac: String,
     owner: String,
     reason: String,
-    since_unix: u64,
+    #[serde(rename = "since_unix", with = "oer_lab_records::moments::seconds")]
+    since: std::time::SystemTime,
     #[serde(default)]
     kind: Option<String>,
 }
@@ -125,7 +126,7 @@ pub fn previous(previous: &Path, arbiter: &Arbiter) -> crate::Result<Option<Impo
                             mac: entry.mac,
                             owner: entry.owner,
                             reason: entry.reason,
-                            since_unix: entry.since_unix,
+                            since: entry.since,
                             unknown: Default::default(),
                         });
                 }

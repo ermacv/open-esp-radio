@@ -195,8 +195,9 @@ impl Journal {
         device: Option<String>,
         kind: BoardEventKind,
     ) -> Result<Appended> {
+        let now = SystemTime::now();
         let event = BoardEvent {
-            unix: oer_os_files::unix_seconds()?,
+            unix: oer_os_files::unix_seconds_at(now)?,
             owner,
             checkout: std::env::current_dir()
                 .ok()
@@ -212,7 +213,7 @@ impl Journal {
             Mode::Exclusive,
             Moved::Variables(&oer_lab_model::paths::ARBITER_VARIABLES),
         )?;
-        let (repair, trim) = self.write(&event, SystemTime::now())?;
+        let (repair, trim) = self.write(&event, now)?;
         Ok(Appended {
             repair,
             trim,

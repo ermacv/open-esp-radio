@@ -16,7 +16,8 @@ pub struct Maintenance {
     /// The only owner whose requests may claim the board.
     pub owner: String,
     pub reason: String,
-    pub since_unix: u64,
+    #[serde(rename = "since_unix", with = "crate::moments::seconds")]
+    pub since: std::time::SystemTime,
     /// Fields a newer build wrote, kept when this build rewrites the record.
     #[serde(flatten)]
     pub unknown: crate::unknown::Unknown,

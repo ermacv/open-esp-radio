@@ -73,7 +73,7 @@ fn stand(text: &str) -> Stand {
 fn place(hub: &str, port: u8, button: Option<u8>) -> Place {
     Place {
         hub: hub.into(),
-        port,
+        port: PortNumber::new(port).unwrap(),
         button,
     }
 }
@@ -85,7 +85,7 @@ fn the_report_gives_each_port_its_power_and_device() {
     assert_eq!(
         mid.ports[1],
         PortStatus {
-            port: 2,
+            port: PortNumber::new(2).unwrap(),
             powered: true,
             connected: true,
             device: Some((
@@ -203,5 +203,8 @@ fn blink_refuses_cascade_and_unswitchable_ports() {
     assert!(refused("rsh-side:1").contains("not in the stand file"));
     assert!(refused("rsh-mid").contains("not HUB:PORT"));
     let (hub, port) = blink_target(&stand, "rsh-bottom:2").unwrap();
-    assert_eq!((hub.usb2.as_str(), port), ("3-8.3.4", 2));
+    assert_eq!(
+        (hub.usb2.as_str(), port),
+        ("3-8.3.4", PortNumber::new(2).unwrap())
+    );
 }

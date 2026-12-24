@@ -270,7 +270,10 @@ fn command(name: &str) -> Operation {
     }
 }
 
-const START_MS: u64 = 1_700_000_000_000;
+/// The wall clock of every service: it stands still, and a lease ends all the same.
+fn wall() -> SystemTime {
+    SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000)
+}
 
 /// The directory of the service's records in its file system.
 const ARBITER: &str = "/state/arbiter";
@@ -278,23 +281,13 @@ const ARBITER: &str = "/state/arbiter";
 const RUN: &str = "0123456789abcdef";
 
 fn open(fs: &Arc<Memory>, fake: &Arc<Fake>) -> Service {
-    open_at(fs, fake, Arc::new(AtomicU64::new(START_MS)))
+    open_on(fs, fake, VirtualTime::new())
 }
 
-/// A service whose clock reads `now`.
-fn open_at(fs: &Arc<Memory>, fake: &Arc<Fake>, now: Arc<AtomicU64>) -> Service {
-    open_on(fs, fake, now, VirtualTime::new())
-}
-
-/// A service whose clock reads `now` and whose waits for recoveries end
-/// only when `time` declares them unanswered.
-fn open_on(
-    fs: &Arc<Memory>,
-    fake: &Arc<Fake>,
-    now: Arc<AtomicU64>,
-    time: Arc<VirtualTime>,
-) -> Service {
-    open_reporting(fs, fake, now, time, AfterConfirmation::Returns)
+/// A service whose leases are measured in `time`, and whose waits for
+/// recoveries end only when `time` declares them unanswered.
+fn open_on(fs: &Arc<Memory>, fake: &Arc<Fake>, time: Arc<VirtualTime>) -> Service {
+    open_reporting(fs, fake, time, AfterConfirmation::Returns)
 }
 
 /// As [`open_on`], with what each recovery's worker does once it published
@@ -302,7 +295,6 @@ fn open_on(
 fn open_reporting(
     fs: &Arc<Memory>,
     fake: &Arc<Fake>,
-    now: Arc<AtomicU64>,
     time: Arc<VirtualTime>,
     after_confirmation: AfterConfirmation,
 ) -> Service {
@@ -311,7 +303,7 @@ fn open_reporting(
         oer_lab_arbiter::Arbiter::at(fs.clone(), ARBITER).unwrap(),
         vec![board(A)],
         fake.clone(),
-        Box::new(move || now.load(Ordering::SeqCst)),
+        Box::new(wall),
         time,
         after_confirmation,
     )
@@ -359,7 +351,7 @@ fn a_client_of_protocol_5_is_refused_at_its_hello_before_any_operation() {
     // greets with protocol 5 and sends its requests at once: the service
     // refuses the hello and ends the connection, so nothing after it is
     // served.
-    assert_eq!(PROTOCOL, 10);
+    assert_eq!(PROTOCOL, 11);
     let fs = Arc::new(Memory::new());
     let fake = Fake::new();
     let service = open(&fs, &fake);
@@ -393,7 +385,7 @@ fn a_client_of_protocol_5_is_refused_at_its_hello_before_any_operation() {
         panic!("not refused");
     };
     assert!(
-        reason.contains("protocol 5") && reason.contains("service 10"),
+        reason.contains("protocol 5") && reason.contains("service 11"),
         "{reason}"
     );
     // The connection ends: its end, or a reset for the request the
@@ -473,7 +465,7 @@ fn a_flash_of_this_protocol_reaches_the_drivers_as_its_client_sent_it() {
     // A flash names no way to the board: the service hands the request of a
     // client of this protocol to its drivers unchanged, which write over
     // USB, and answers what they answered.
-    assert_eq!(PROTOCOL, 10);
+    assert_eq!(PROTOCOL, 11);
     let fs = Arc::new(Memory::new());
     let fake = Fake::new();
     let service = open(&fs, &fake);
@@ -807,8 +799,8 @@ fn history(fs: &Memory) -> String {
 fn a_lease_at_the_hard_limit_is_revoked_and_its_work_stopped() {
     let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let now = Arc::new(AtomicU64::new(START_MS));
-    let service = open_at(&fs, &fake, now.clone());
+    let time = VirtualTime::new();
+    let service = open_on(&fs, &fake, Arc::clone(&time));
     service.wait_until(ready);
     let mut holder = client(&service);
     holder.acquire(request("ann"), &mut |_| {}).unwrap();
@@ -821,7 +813,7 @@ fn a_lease_at_the_hard_limit_is_revoked_and_its_work_stopped() {
     service.wait_until(|status| status.holders.iter().any(|h| h.operations == 1));
     service.tick();
     assert!(!service.status().holders[0].ending, "not before the limit");
-    now.fetch_add(HARD_LIMIT.as_millis() as u64, Ordering::SeqCst);
+    time.advance(HARD_LIMIT);
     service.tick();
     assert_eq!(holder.ended(), Ended::Clean);
     assert_eq!(
@@ -885,8 +877,8 @@ fn a_person_preempts_a_lease_and_its_client_hears_why() {
 fn divisible_work_is_asked_to_yield_to_a_waiter_with_a_higher_balance() {
     let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let now = Arc::new(AtomicU64::new(START_MS));
-    let service = open_at(&fs, &fake, now.clone());
+    let time = VirtualTime::new();
+    let service = open_on(&fs, &fake, Arc::clone(&time));
     service.wait_until(ready);
     let mut holder = client(&service);
     let divisible = LeaseRequest {
@@ -900,7 +892,7 @@ fn divisible_work_is_asked_to_yield_to_a_waiter_with_a_higher_balance() {
         next.acquire(request("bob"), &mut |_| {}).map(|_| next)
     });
     service.wait_until(|status| !status.waiting.is_empty());
-    now.fetch_add(MIN_SLICE.as_millis() as u64, Ordering::SeqCst);
+    time.advance(MIN_SLICE);
     service.tick();
     // The notice arrives with the next reply the holder reads.
     holder.status().unwrap();
@@ -916,12 +908,7 @@ fn a_recovery_past_its_deadline_leaves_the_board_unavailable_and_untouched() {
     fake.recovery.close();
     let time = VirtualTime::new();
     let start = (&*time as &dyn WaitClock).now();
-    let service = open_on(
-        &fs,
-        &fake,
-        Arc::new(AtomicU64::new(START_MS)),
-        Arc::clone(&time),
-    );
+    let service = open_on(&fs, &fake, Arc::clone(&time));
     // The driver never answers: the wait for its confirmation reaches its
     // deadline, on the service's wait clock.
     time.unanswered();
@@ -1203,7 +1190,6 @@ fn a_recovery_releases_its_board_before_the_board_is_offered_again() {
     let service = open_reporting(
         &fs,
         &fake,
-        Arc::new(AtomicU64::new(START_MS)),
         VirtualTime::new(),
         AfterConfirmation::Reports(reports),
     );
@@ -1398,7 +1384,7 @@ fn a_board_alone_is_granted_and_used_while_the_router_is_unreachable() {
         oer_lab_arbiter::Arbiter::at(fs.clone(), ARBITER).unwrap(),
         vec![board(A), ROUTER.to_owned()],
         fake.clone(),
-        Box::new(|| START_MS),
+        Box::new(wall),
         VirtualTime::new(),
         AfterConfirmation::Returns,
     )

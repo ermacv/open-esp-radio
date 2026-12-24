@@ -49,7 +49,7 @@ impl Claim {
     }
 
     /// Port `port` of the hub at USB 2 location `location`, to switch it.
-    pub fn hub_port(location: &str, port: u8) -> Self {
+    pub fn hub_port(location: &str, port: oer_lab_model::hubs::PortNumber) -> Self {
         Self::exclusive(format!("hub-port:{location}:{port}"))
     }
 

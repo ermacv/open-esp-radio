@@ -99,14 +99,14 @@ fn blink<'a>(
     stand: &'a oer_lab_model::Stand,
     target: &str,
     owner: String,
-) -> Result<(&'a oer_lab_model::Hub, u8)> {
+) -> Result<(&'a oer_lab_model::Hub, oer_lab_model::hubs::PortNumber)> {
     let (hub, port) = discover::blink_target(stand, target)?;
     let mut claims = vec![oer_lab_records::claims::Claim::hub_port(&hub.usb2, port)];
     if let Some(board) = stand.boards.iter().find(|board| {
         board
             .port
             .as_ref()
-            .is_some_and(|place| place.hub == hub.id && place.port == u32::from(port))
+            .is_some_and(|place| place.hub == hub.id && place.port == port)
     }) {
         claims.push(oer_lab_records::claims::Claim::board(&board.device_id()?));
     }

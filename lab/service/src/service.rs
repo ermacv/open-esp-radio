@@ -20,10 +20,11 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
+    time::SystemTime,
 };
 
 use oer_lab_arbiter::{
-    HARD_LIMIT, Priority,
+    HARD_LIMIT, Now, Priority,
     balance::MIN_SLICE,
     journal::{Appended, Kept, Repair, Trim},
     process::ProcessIdentity,
@@ -48,9 +49,6 @@ use oer_lab_client::protocol::{
 /// Output an operation may have queued for its reader; more is dropped and
 /// reported as lost.
 const OUTPUT_BUDGET: usize = 1 << 20;
-/// The operation identity a lease's preparation takes among its client's
-/// operations.
-const PREPARATION: u64 = u64::MAX;
 /// Input frames an operation may have pending: the client's window.
 const INPUT_DEPTH: usize = oer_lab_client::protocol::INPUT_WINDOW;
 /// How long a driver has to confirm a recovery: the longest reset ladder,
@@ -99,6 +97,16 @@ pub struct OperationIo {
     pub owner: String,
     /// The ranges of the air that the leases held at its start claim, its own among them.
     pub air: Vec<Spectrum>,
+}
+
+/// What a lease runs.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Work {
+    /// The service makes its resources ready before the client hears of the
+    /// grant.
+    Preparation,
+    /// What connection `connection` asked for, by the number it gave.
+    Asked { connection: u64, id: u64 },
 }
 
 /// An operation's input from its client. Each chunk taken returns the
@@ -311,10 +319,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The service's wall time, in Unix milliseconds: the times its records
-/// name and its leases' slices are measured in, which a person reads beside
-/// the host's other records.
-pub type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
+/// The service's wall clock: what its records name a moment by, which a
+/// person reads beside the host's other records. It measures nothing.
+pub type Clock = Box<dyn Fn() -> SystemTime + Send + Sync>;
 
 /// A running service.
 #[derive(Clone)]
@@ -336,9 +343,9 @@ struct Shared {
     /// The run of the service this process is (`cargo stand`'s run
     /// directory), which a client's hello asks for.
     run: String,
-    /// The time a recovery's wait for its confirmation is bounded by: a
-    /// monotonic span, which a change of the wall clock neither cuts nor
-    /// stretches, and which a test moves itself.
+    /// The time a lease is held and charged in, and a recovery's wait for
+    /// its confirmation is bounded by: a monotonic span, which a change of the
+    /// wall clock neither cuts nor stretches, and which a test moves itself.
     wait_clock: Arc<dyn WaitClock>,
     /// What a recovery's worker does once it published its confirmation.
     after_confirmation: AfterConfirmation,
@@ -482,8 +489,7 @@ struct Lease {
     joined: BTreeMap<u64, Vec<Claim>>,
     /// The tokens joined clients got, each with the claims it allows.
     delegated: BTreeMap<String, Vec<Claim>>,
-    /// Running operations by connection and identity.
-    operations: BTreeMap<(u64, u64), Running>,
+    operations: BTreeMap<Work, Running>,
 }
 
 struct Running {
@@ -507,7 +513,8 @@ impl Service {
     /// the stand's stateful resources `stand`: leases it held end as
     /// abandoned, and every resource left without a confirmed end state is
     /// recovered before it is granted. `clock` is its wall time, which its
-    /// records name; `wait_clock` bounds its waits for recoveries, and
+    /// records name; `wait_clock` measures its leases and bounds its waits for
+    /// recoveries, and
     /// `after_confirmation` is what each recovery's worker does once it
     /// published its confirmation.
     pub fn open(
@@ -522,7 +529,15 @@ impl Service {
         let state_path = arbiter.state_path();
         let history_path = arbiter.history_path();
         let fs = arbiter.fs();
-        let (scheduler, resumed) = Scheduler::open(fs, &state_path, stand, clock())?;
+        let (scheduler, resumed) = Scheduler::open(
+            fs,
+            &state_path,
+            stand,
+            Now {
+                run: wait_clock.now(),
+                wall: clock(),
+            },
+        )?;
         scheduler.save(fs, &state_path)?;
         for record in &resumed.abandoned {
             oer_lab_arbiter::history::append(fs, &history_path, record)?;
@@ -738,6 +753,14 @@ impl Service {
         }
     }
 
+    /// This moment on the service's two clocks.
+    fn now(&self) -> Now {
+        Now {
+            run: self.shared.wait_clock.now(),
+            wall: (self.shared.clock)(),
+        }
+    }
+
     /// Serve one request of connection `connection`.
     fn handle(&self, connection: u64, request: Request, outbox: &Outbox) {
         match request {
@@ -793,7 +816,7 @@ impl Service {
                 Err(reason) => outbox.push(&Reply::Refused { reason }),
             },
             Request::Report => {
-                let inner = lock(&self.shared.inner);
+                let mut inner = lock(&self.shared.inner);
                 // Boards that could not be enumerated are not reported as
                 // not attached: the report is refused.
                 let attached = match self.shared.drivers.attached() {
@@ -803,7 +826,13 @@ impl Service {
                         return;
                     }
                 };
-                match self.shared.arbiter.status(&inner.scheduler, &attached) {
+                let now = self.now();
+                inner.scheduler.settle(now);
+                match self
+                    .shared
+                    .arbiter
+                    .status(&inner.scheduler, &attached, now.wall)
+                {
                     Ok(status) => outbox.push(&Reply::Report {
                         status: Box::new(status),
                     }),
@@ -820,7 +849,7 @@ impl Service {
                         mac,
                         owner,
                         reason,
-                        since_unix: (self.shared.clock)() / 1000,
+                        since: self.now().wall,
                         unknown: Default::default(),
                     });
                 let changed = self.persist(&inner);
@@ -895,7 +924,7 @@ impl Service {
             }
             Request::Preempt { lease, by, reason } => {
                 let mut inner = lock(&self.shared.inner);
-                let now = (self.shared.clock)();
+                let now = self.now();
                 match inner.scheduler.preempt(lease, &by, &reason, now) {
                     Ok(()) => {
                         self.end(
@@ -904,8 +933,7 @@ impl Service {
                             LeaseOutcome::PreemptedOnRequest,
                             Some(format!("preempted by {by}: {reason}")),
                         );
-                        outbox.push(&Reply::Waiting {
-                            ticket: 0,
+                        outbox.push(&Reply::Begun {
                             message: format!("lease #{lease} is being stopped"),
                         });
                     }
@@ -932,8 +960,7 @@ impl Service {
                         let mut inner = lock(&self.shared.inner);
                         self.persist(&inner);
                         self.spawn_recovery(&mut inner, recovery, None);
-                        outbox.push(&Reply::Waiting {
-                            ticket: 0,
+                        outbox.push(&Reply::Begun {
                             message: format!("{resource} is being recovered"),
                         });
                     }
@@ -982,9 +1009,7 @@ impl Service {
         let history =
             oer_lab_arbiter::history::read(self.shared.arbiter.fs(), &self.shared.history_path)
                 .unwrap_or_default();
-        let estimate_secs = oer_lab_arbiter::estimate(&request.work, &request.scenarios, &history)
-            .0
-            .as_secs();
+        let estimate = oer_lab_arbiter::estimate(&request.work, &request.scenarios, &history).0;
         let client = inner
             .clients
             .get(&connection)
@@ -1005,10 +1030,10 @@ impl Service {
                 } else {
                     Priority::Ordinary
                 },
-                estimate_secs,
+                estimate,
                 client,
             },
-            (self.shared.clock)() / 1000,
+            self.now().wall,
         );
         inner.tickets.insert(ticket, (connection, divisible));
         if let Some(maintenance) = maintenance {
@@ -1092,11 +1117,9 @@ impl Service {
         let Some(lease) = inner.leases.get_mut(&lease_id) else {
             return;
         };
-        let preparing = lease
-            .operations
-            .keys()
-            .any(|(_, operation)| *operation == PREPARATION);
-        if lease.ending.is_some() || preparing || lease.operations.contains_key(&(connection, id)) {
+        let preparing = lease.operations.contains_key(&Work::Preparation);
+        let work = Work::Asked { connection, id };
+        if lease.ending.is_some() || preparing || lease.operations.contains_key(&work) {
             outbox.push(&Reply::Finished {
                 id,
                 result: Err(
@@ -1110,7 +1133,7 @@ impl Service {
         let (input, receiver) = mpsc::sync_channel(INPUT_DEPTH);
         let owner = lease.owner.clone();
         lease.operations.insert(
-            (connection, id),
+            work,
             Running {
                 stop: stop.clone(),
                 input: Some(input),
@@ -1152,15 +1175,15 @@ impl Service {
                 outbox.push(&Reply::Lost { id, bytes: lost });
             }
             outbox.push(&Reply::Finished { id, result });
-            service.finished(lease_id, connection, id);
+            service.finished(lease_id, work);
         });
     }
 
-    /// Operation `id` of `connection` under `lease` returned.
-    fn finished(&self, lease: u64, connection: u64, id: u64) {
+    /// `work` under `lease` returned.
+    fn finished(&self, lease: u64, work: Work) {
         let mut inner = lock(&self.shared.inner);
         if let Some(held) = inner.leases.get_mut(&lease) {
-            held.operations.remove(&(connection, id));
+            held.operations.remove(&work);
         }
         self.settle(&mut inner, lease);
     }
@@ -1202,8 +1225,8 @@ impl Service {
             .retain(|_, closing| closing.connection != connection);
         for lease in inner.leases.values_mut() {
             lease.joined.remove(&connection);
-            for ((owner, _), running) in &mut lease.operations {
-                if *owner == connection {
+            for (work, running) in &mut lease.operations {
+                if matches!(work, Work::Asked { connection: asker, .. } if *asker == connection) {
                     running.stop.store(true, Ordering::SeqCst);
                     running.input = None;
                 }
@@ -1244,7 +1267,7 @@ impl Service {
         let Some(held) = inner.leases.remove(&lease) else {
             return;
         };
-        let Some(ended) = inner.scheduler.end(lease, outcome, (self.shared.clock)()) else {
+        let Some(ended) = inner.scheduler.end(lease, outcome, self.now()) else {
             return;
         };
         self.persist(inner);
@@ -1451,14 +1474,15 @@ impl Service {
 
     /// Grant what can be granted and tell the waiting clients.
     fn pump(&self, inner: &mut Inner) {
-        let now = (self.shared.clock)();
+        let now = self.now();
         if let Mode::Retiring { .. } = inner.mode {
             return;
         }
         let mut next_token = inner.next_token;
+        let named = oer_lab_records::moments::millis::of(now.wall);
         let granted = inner.scheduler.grant(now, &mut || {
             next_token += 1;
-            format!("{now:x}-{next_token:x}")
+            format!("{named:x}-{next_token:x}")
         });
         inner.next_token = next_token;
         if !granted.is_empty() && !self.persist(inner) {
@@ -1554,7 +1578,7 @@ impl Service {
         let claims = held.claims.clone();
         let stop = Arc::new(AtomicBool::new(false));
         held.operations.insert(
-            (connection, PREPARATION),
+            Work::Preparation,
             Running {
                 stop: stop.clone(),
                 input: None,
@@ -1580,7 +1604,7 @@ impl Service {
             // client hears anything: its first operation is never refused
             // as early.
             if let Some(held) = inner.leases.get_mut(&lease) {
-                held.operations.remove(&(connection, PREPARATION));
+                held.operations.remove(&Work::Preparation);
             }
             match failed {
                 None => {
@@ -1612,7 +1636,7 @@ impl Service {
     /// slice to yield to a waiter with a higher balance.
     pub fn tick(&self) {
         let mut inner = lock(&self.shared.inner);
-        let now = (self.shared.clock)();
+        let now = self.now();
         for (lease, due) in inner.scheduler.due(now, MIN_SLICE, HARD_LIMIT) {
             match due {
                 Due::HardLimit => self.end(
@@ -1624,7 +1648,7 @@ impl Service {
                         oer_lab_records::status::format_duration(HARD_LIMIT)
                     )),
                 ),
-                Due::Yield { waiter, balance_ms } => {
+                Due::Yield { waiter, balance } => {
                     let Some(held) = inner.leases.get_mut(&lease) else {
                         continue;
                     };
@@ -1635,9 +1659,7 @@ impl Service {
                     let connection = held.connection;
                     if let Some(outbox) = inner.connections.get(&connection) {
                         outbox.push(&Reply::Yield {
-                            reason: format!(
-                                "{waiter} waits with a higher balance ({balance_ms} ms)"
-                            ),
+                            reason: format!("{waiter} waits with a higher balance ({balance})"),
                         });
                     }
                 }
@@ -1662,7 +1684,6 @@ impl Service {
     }
 }
 
-/// Running operation `id` of connection `connection`.
 /// A range of the air that cannot be read orders its lease against no other: it is refused here.
 fn refuse_unreadable(claims: &[Claim]) -> Option<Reply> {
     spectrum::unreadable(claims).map(|claim| Reply::Refused {
@@ -1670,18 +1691,19 @@ fn refuse_unreadable(claims: &[Claim]) -> Option<Reply> {
     })
 }
 
+/// Running operation `id` of connection `connection`.
 fn running(inner: &Inner, connection: u64, id: u64) -> Option<&Running> {
     inner
         .leases
         .values()
-        .find_map(|lease| lease.operations.get(&(connection, id)))
+        .find_map(|lease| lease.operations.get(&Work::Asked { connection, id }))
 }
 
 fn running_mut(inner: &mut Inner, connection: u64, id: u64) -> Option<&mut Running> {
     inner
         .leases
         .values_mut()
-        .find_map(|lease| lease.operations.get_mut(&(connection, id)))
+        .find_map(|lease| lease.operations.get_mut(&Work::Asked { connection, id }))
 }
 
 /// The lease connection `connection` acquired.
@@ -1723,7 +1745,7 @@ fn status(inner: &Inner) -> Status {
                 operations: held
                     .operations
                     .keys()
-                    .filter(|(_, operation)| *operation != PREPARATION)
+                    .filter(|work| **work != Work::Preparation)
                     .count(),
             })
             .collect(),

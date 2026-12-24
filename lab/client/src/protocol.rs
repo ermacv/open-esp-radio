@@ -36,10 +36,12 @@ use serde::{Deserialize, Serialize};
 /// operation. A change of the service's state schema changes it too, and one of what an
 /// operation's request means or its result holds: a service of another tree that is busy goes on
 /// serving every client of its protocol.
-pub const PROTOCOL: u32 = 10;
+pub const PROTOCOL: u32 = 11;
 /// The token a command runs under: its client joins the lease the token
 /// belongs to, for no more than the token allows, instead of queueing.
 pub const LEASE_ENV: &str = "OER_LAB_LEASE";
+/// The longest a client may keep a hub's port off.
+pub const LONGEST_OFF: std::time::Duration = std::time::Duration::from_secs(60);
 /// The longest frame either side sends or accepts.
 pub const MAX_FRAME: usize = 1 << 20;
 /// Input frames a client may send an operation ahead of what it took.
@@ -304,11 +306,12 @@ pub enum Operation {
     /// `{port, image}`, both text.
     Describe { board: String },
     /// Switch port `port` of hub `hub` (stand-file ids) off for `off_secs`,
-    /// then on: a person sees which button it is. The lease must hold the
-    /// port (`hub-port:LOCATION:PORT`).
+    /// then on: a person sees which button it is. From a second to
+    /// [`LONGEST_OFF`]. The lease must hold the port
+    /// (`hub-port:LOCATION:PORT`).
     HubPort {
         hub: String,
-        port: u8,
+        port: oer_lab_model::hubs::PortNumber,
         off_secs: u64,
     },
 }
@@ -337,6 +340,11 @@ pub enum Reply {
     /// The request is refused; after a refused `Hello` the connection ends.
     Refused {
         reason: String,
+    },
+    /// The service took up what was asked and does it after this answer:
+    /// a lease's end, a resource's recovery.
+    Begun {
+        message: String,
     },
     /// The lease request waits as ticket `ticket`.
     Waiting {

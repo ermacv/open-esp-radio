@@ -3,6 +3,8 @@
 //! of its unit: `#[serde(rename = "interval_ms", with = "spans::millis")]`.
 //! A span finer than the unit loses the rest.
 
+use std::time::Duration;
+
 /// The module of one unit.
 macro_rules! unit {
     ($(#[$doc:meta])* $unit:ident, $from:ident, $whole:expr) => {
@@ -76,11 +78,76 @@ unit!(
     |span| u128::from(span.as_secs())
 );
 
+/// The units of a duration as a person writes one, the longest first.
+const UNITS: [(char, u64); 4] = [('d', 86_400), ('h', 3600), ('m', 60), ('s', 1)];
+
+/// The duration a person wrote, each number with its unit: `90s`, `15m`,
+/// `1h30m`, `7d`. A number without one is refused: it would be minutes to
+/// one reader and seconds to another.
+///
+/// # Errors
+/// It is no such text, or no time, or more than 64 bits of seconds hold.
+pub fn parse(text: &str) -> Result<Duration, String> {
+    let refused = || format!("`{text}` is no duration; write e.g. 90s, 15m, 1h30m or 7d");
+    let mut total = 0_u64;
+    let mut rest = text.trim();
+    while !rest.is_empty() {
+        let digits = rest
+            .find(|character: char| !character.is_ascii_digit())
+            .ok_or_else(refused)?;
+        let (number, tail) = rest.split_at_checked(digits).ok_or_else(refused)?;
+        let mut tail = tail.chars();
+        let unit = tail.next().ok_or_else(refused)?;
+        let (_, seconds) = UNITS
+            .into_iter()
+            .find(|(known, _)| *known == unit)
+            .ok_or_else(refused)?;
+        total = number
+            .parse::<u64>()
+            .ok()
+            .and_then(|number| number.checked_mul(seconds))
+            .and_then(|span| total.checked_add(span))
+            .ok_or_else(refused)?;
+        rest = tail.as_str();
+    }
+    if total == 0 {
+        return Err(refused());
+    }
+    Ok(Duration::from_secs(total))
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
     use serde::{Deserialize, Serialize};
+
+    #[test]
+    fn a_duration_is_read_with_its_units_and_never_without() {
+        for (text, seconds) in [
+            ("90s", 90),
+            ("15m", 900),
+            ("1h30m", 5400),
+            (" 7d ", 604_800),
+        ] {
+            assert_eq!(super::parse(text), Ok(Duration::from_secs(seconds)));
+        }
+        for text in [
+            "",
+            "20",
+            "m",
+            "10x",
+            "0s",
+            "5m3",
+            "-5s",
+            "18446744073709551615m",
+            "99999999999999999999s",
+            "18446744073709551615s1s",
+            "5\u{447}",
+        ] {
+            assert!(super::parse(text).is_err(), "{text}");
+        }
+    }
 
     #[derive(Debug, Deserialize, PartialEq, Serialize)]
     struct Record {

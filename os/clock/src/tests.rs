@@ -125,6 +125,28 @@ fn a_declaration_wakes_every_wait_up_to_the_earliest_deadline_and_no_later_one()
 }
 
 #[test]
+fn a_span_that_passes_ends_the_waits_it_reaches_and_no_later_one() {
+    let (clock, blocks) = Watched::new();
+    let (_near_sender, near) = mailbox::<u32>();
+    let (far_sender, far) = mailbox::<u32>();
+    let wait = |mailbox: crate::Mailbox<u32>, deadline| {
+        let waiting = Arc::clone(&clock);
+        std::thread::spawn(move || mailbox.receive(&*waiting, deadline))
+    };
+    let first = after(&*clock, 10);
+    let near = wait(near, first);
+    assert_eq!(blocks.recv(), Ok(first));
+    let second = after(&*clock, 20);
+    let far = wait(far, second);
+    assert_eq!(blocks.recv(), Ok(second));
+    clock.time.advance(std::time::Duration::from_secs(12));
+    assert_eq!(near.join().unwrap(), Received::Deadline);
+    assert_eq!(clock.now(), first.saturating_add(Duration::from_secs(2)));
+    far_sender.send(7).unwrap();
+    assert_eq!(far.join().unwrap(), Received::Message(7));
+}
+
+#[test]
 fn declarations_made_before_any_wait_end_the_next_waits_in_turn() {
     let time = VirtualTime::new();
     let (_sender, mailbox) = mailbox::<u32>();

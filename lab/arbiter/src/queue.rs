@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use oer_lab_records::claims::conflict;
+use oer_lab_records::{claims::conflict, standing::Standing};
 
 use crate::{
     balance,
@@ -51,14 +51,9 @@ pub(crate) fn grantable(state: &State, id: u64) -> bool {
 /// The owner and balance of the waiting ticket that holder `id` blocks and
 /// whose owner's balance exceeds the holder's, when that holder has held for
 /// at least `slice`: divisible work then yields at its next boundary.
-pub(crate) fn outranked_by(
-    state: &State,
-    id: u64,
-    now_unix: u64,
-    slice: Duration,
-) -> Option<(String, i64)> {
+pub(crate) fn outranked_by(state: &State, id: u64, slice: Duration) -> Option<(String, Standing)> {
     let holder = state.holders.iter().find(|holder| holder.ticket.id == id)?;
-    if now_unix.saturating_sub(holder.granted_unix) < slice.as_secs() {
+    if holder.held < slice {
         return None;
     }
     let own = balance::of(&state.balances, &holder.ticket.owner);
@@ -78,33 +73,39 @@ pub(crate) fn outranked_by(
         .max_by_key(|(_, balance)| *balance)
 }
 
-/// The conflicting tickets served earlier and the expected wait in seconds of
+/// When a waiting ticket is expected to start.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Expected {
+    pub(crate) ticket: u64,
+    /// The conflicting tickets served before it.
+    pub(crate) ahead: usize,
+    /// The wait until its start.
+    pub(crate) wait: Duration,
+}
+
+/// The conflicting tickets served earlier and the expected wait of
 /// every queued ticket. A ticket starts once its conflicting holders end and
 /// every conflicting ticket served before it has started and ended, so the
 /// wait of a ticket behind one that itself waits includes that wait. A
 /// holder that a waiting maintenance ticket conflicts with is preempted and
 /// ends within `grace`.
-pub(crate) fn expected_starts(state: &State, now: u64, grace: Duration) -> Vec<(u64, usize, u64)> {
+pub(crate) fn expected_starts(state: &State, grace: Duration) -> Vec<Expected> {
     let remaining = |ticket: &Ticket| {
         state
             .holders
             .iter()
             .filter(|holder| conflict(&holder.ticket.claims, &ticket.claims))
             .map(|holder| {
-                let end = (holder.granted_unix + holder.ticket.estimate_secs).saturating_sub(now);
+                let end = holder.ticket.estimate.saturating_sub(holder.held);
                 // A waiting maintenance ticket preempts the holder.
                 let preempted = state.queue.iter().any(|waiting| {
                     waiting.priority == crate::state::Priority::Maintenance
                         && conflict(&waiting.claims, &holder.ticket.claims)
                 });
-                if preempted {
-                    end.min(grace.as_secs())
-                } else {
-                    end
-                }
+                if preempted { end.min(grace) } else { end }
             })
             .max()
-            .unwrap_or(0)
+            .unwrap_or(Duration::ZERO)
     };
     // Service order puts every ticket after those served before it, so each
     // start is known when a later ticket needs it.
@@ -116,26 +117,30 @@ pub(crate) fn expected_starts(state: &State, now: u64, grace: Duration) -> Vec<(
             std::cmp::Ordering::Greater
         }
     });
-    let mut starts = std::collections::BTreeMap::<u64, u64>::new();
+    let mut starts = std::collections::BTreeMap::<u64, Duration>::new();
     for ticket in order {
         let ahead = ahead(state, ticket);
         let start = ahead
             .iter()
-            .map(|earlier| starts.get(&earlier.id).copied().unwrap_or(0) + earlier.estimate_secs)
+            .map(|earlier| {
+                starts
+                    .get(&earlier.id)
+                    .copied()
+                    .unwrap_or(Duration::ZERO)
+                    .saturating_add(earlier.estimate)
+            })
             .chain([remaining(ticket)])
             .max()
-            .unwrap_or(0);
+            .unwrap_or(Duration::ZERO);
         starts.insert(ticket.id, start);
     }
     state
         .queue
         .iter()
-        .map(|ticket| {
-            (
-                ticket.id,
-                ahead(state, ticket).len(),
-                starts.get(&ticket.id).copied().unwrap_or(0),
-            )
+        .map(|ticket| Expected {
+            ticket: ticket.id,
+            ahead: ahead(state, ticket).len(),
+            wait: starts.get(&ticket.id).copied().unwrap_or(Duration::ZERO),
         })
         .collect()
 }
@@ -151,12 +156,12 @@ mod tests {
             id,
             owner: format!("owner-{id}"),
             work: format!("work-{id}"),
-            estimate_secs,
+            estimate: Duration::from_secs(estimate_secs),
             process: ProcessIdentity {
                 pid: 1,
                 start_ticks: 1,
             },
-            enqueued_unix: id,
+            enqueued: std::time::UNIX_EPOCH,
             claims,
             priority: Default::default(),
             run: None,
@@ -165,26 +170,45 @@ mod tests {
         }
     }
 
+    /// Each ticket's expected start: its number, how many go before it and
+    /// the seconds until then.
+    fn starts(state: &State) -> Vec<(u64, usize, u64)> {
+        expected_starts(state, Duration::from_secs(300))
+            .into_iter()
+            .map(|start| (start.ticket, start.ahead, start.wait.as_secs()))
+            .collect()
+    }
+
     fn board(name: &str) -> Vec<Claim> {
         vec![Claim::board(name), Claim::shared(AIR)]
     }
 
-    fn holder(ticket: Ticket) -> Holder {
+    /// A holder of `held` seconds.
+    fn holder(ticket: Ticket, held: u64) -> Holder {
+        let held = Duration::from_secs(held);
         Holder {
             ticket,
             token: "t".into(),
-            granted_unix: 1000,
+            granted: std::time::UNIX_EPOCH,
+            held,
+            charged: held,
             reason: None,
             preempted: None,
             unknown: Default::default(),
         }
     }
 
-    fn balance(state: &mut State, owner: &str, minutes: i64) {
+    fn waited(minutes: u64) -> Standing {
+        let mut standing = Standing::ZERO;
+        standing.credit(Duration::from_secs(60 * minutes));
+        standing
+    }
+
+    fn balance(state: &mut State, owner: &str, standing: Standing) {
         state.balances.insert(
             owner.into(),
             Balance {
-                balance_ms: minutes * 60_000,
+                standing,
                 ..Balance::default()
             },
         );
@@ -193,7 +217,7 @@ mod tests {
     #[test]
     fn disjoint_requests_proceed_while_conflicting_ones_wait() {
         let state = State {
-            holders: vec![holder(ticket(1, 300, board("chip-a")))],
+            holders: vec![holder(ticket(1, 300, board("chip-a")), 100)],
             queue: vec![
                 ticket(2, 60, board("chip-a")),
                 ticket(3, 60, board("chip-b")),
@@ -218,7 +242,7 @@ mod tests {
         // Equal balances keep arrival order.
         assert!(grantable(&state, 1));
         assert!(!grantable(&state, 2));
-        balance(&mut state, "owner-2", 5);
+        balance(&mut state, "owner-2", waited(5));
         assert!(!grantable(&state, 1));
         assert!(grantable(&state, 2));
     }
@@ -226,26 +250,32 @@ mod tests {
     #[test]
     fn a_holder_is_outranked_only_after_its_slice_by_a_higher_balance() {
         let mut state = State {
-            holders: vec![holder(ticket(1, 300, board("chip-a")))],
+            holders: vec![holder(ticket(1, 300, board("chip-a")), 600)],
             queue: vec![ticket(2, 60, board("chip-a"))],
             ..State::default()
         };
-        balance(&mut state, "owner-1", -3);
-        balance(&mut state, "owner-2", 4);
-        let slice = Duration::from_secs(600);
-        assert_eq!(outranked_by(&state, 1, 1000 + 599, slice), None);
+        let mut used = Standing::ZERO;
+        used.charge(Duration::from_secs(180));
+        balance(&mut state, "owner-1", used);
+        balance(&mut state, "owner-2", waited(4));
+        let held = Duration::from_secs(600);
         assert_eq!(
-            outranked_by(&state, 1, 1000 + 600, slice),
-            Some((String::from("owner-2"), 4 * 60_000))
+            outranked_by(&state, 1, held + Duration::from_millis(1)),
+            None
         );
-        balance(&mut state, "owner-2", -5);
-        assert_eq!(outranked_by(&state, 1, 1000 + 600, slice), None);
+        assert_eq!(
+            outranked_by(&state, 1, held),
+            Some((String::from("owner-2"), waited(4)))
+        );
+        used.charge(Duration::from_secs(120));
+        balance(&mut state, "owner-2", used);
+        assert_eq!(outranked_by(&state, 1, held), None);
     }
 
     #[test]
     fn expected_starts_count_only_conflicting_work_served_earlier() {
         let state = State {
-            holders: vec![holder(ticket(9, 300, board("chip-a")))],
+            holders: vec![holder(ticket(9, 300, board("chip-a")), 100)],
             queue: vec![
                 ticket(1, 600, board("chip-a")),
                 ticket(2, 60, board("chip-b")),
@@ -253,10 +283,7 @@ mod tests {
             ],
             ..State::default()
         };
-        assert_eq!(
-            expected_starts(&state, 1100, Duration::from_secs(300)),
-            [(1, 0, 200), (2, 0, 0), (3, 1, 800)]
-        );
+        assert_eq!(starts(&state), [(1, 0, 200), (2, 0, 0), (3, 1, 800)]);
     }
 
     #[test]
@@ -267,17 +294,14 @@ mod tests {
         let mut first = board("chip-a");
         first.extend(software(|name| Claim::shared(name)));
         let state = State {
-            holders: vec![holder(ticket(9, 1000, board("chip-a")))],
+            holders: vec![holder(ticket(9, 1000, board("chip-a")), 100)],
             queue: vec![
                 ticket(1, 60, first),
                 ticket(2, 60, software(|name| Claim::exclusive(name))),
             ],
             ..State::default()
         };
-        assert_eq!(
-            expected_starts(&state, 1100, Duration::from_secs(300)),
-            [(1, 0, 900), (2, 1, 960)]
-        );
+        assert_eq!(starts(&state), [(1, 0, 900), (2, 1, 960)]);
     }
 
     #[test]
@@ -285,15 +309,12 @@ mod tests {
         let mut maintenance = ticket(2, 60, board("chip-a"));
         maintenance.priority = crate::state::Priority::Maintenance;
         let mut state = State {
-            holders: vec![holder(ticket(9, 3000, board("chip-a")))],
+            holders: vec![holder(ticket(9, 3000, board("chip-a")), 100)],
             queue: vec![ticket(1, 60, board("chip-a")), maintenance],
             ..State::default()
         };
-        balance(&mut state, "owner-1", 30);
-        assert_eq!(
-            expected_starts(&state, 1100, Duration::from_secs(300)),
-            [(1, 1, 360), (2, 0, 300)]
-        );
+        balance(&mut state, "owner-1", waited(30));
+        assert_eq!(starts(&state), [(1, 1, 360), (2, 0, 300)]);
         state.holders.clear();
         assert!(grantable(&state, 2), "maintenance outranks any balance");
         assert!(!grantable(&state, 1));

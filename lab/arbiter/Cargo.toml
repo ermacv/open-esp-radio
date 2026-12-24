@@ -14,6 +14,7 @@ oer-os-files = { path = "../../os/files" }
 oer-os-process = { path = "../../os/process" }
 oer-lab-model = { path = "../model" }
 oer-lab-records = { path = "../records" }
+oer-portable-time-values = { path = "../../portable/time/values" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 

@@ -1,4 +1,4 @@
-//! Lease duration estimates from earlier leases, and duration text.
+//! Lease duration estimates from earlier leases.
 //!
 //! Estimates only predict when a waiting request starts; no lease is
 //! limited by one. Leases are charged the time they hold instead
@@ -14,8 +14,9 @@ use oer_lab_records::history::{LeaseOutcome, LeaseRecord};
 pub const DEFAULT_ESTIMATE: Duration = Duration::from_secs(15 * 60);
 /// Completed leases of the same work considered by the estimate.
 const HISTORY_SAMPLES: usize = 5;
-const MIN_ESTIMATE: u64 = 60;
-const ESTIMATE_GRANULARITY: u64 = 30;
+/// The shortest estimate, and the step every estimate is a multiple of.
+const MIN_ESTIMATE: Duration = Duration::from_secs(60);
+const ESTIMATE_GRANULARITY: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case", tag = "kind")]
@@ -50,7 +51,7 @@ pub fn estimate(
             .iter()
             .rev()
             .filter(|record| record.outcome == LeaseOutcome::Released && matches(record))
-            .map(LeaseRecord::duration_secs)
+            .map(LeaseRecord::held)
             .take(HISTORY_SAMPLES)
             .collect::<Vec<_>>();
         durations
@@ -64,101 +65,50 @@ pub fn estimate(
         }
         scenarios
             .iter()
-            .try_fold((0, 0), |(total, samples), scenario| {
+            .try_fold((Duration::ZERO, 0), |(total, samples), scenario| {
                 let (duration, count) = longest(&|record| {
                     record.scenarios.as_slice() == std::slice::from_ref(scenario)
                 })?;
-                Some((total + duration, samples + count))
+                Some((total.saturating_add(duration), samples + count))
             })
     });
     match estimate {
-        Some((seconds, samples)) => {
-            let rounded = seconds.div_ceil(ESTIMATE_GRANULARITY) * ESTIMATE_GRANULARITY;
-            (
-                Duration::from_secs(rounded.max(MIN_ESTIMATE)),
-                EstimateSource::History { samples },
-            )
-        }
+        Some((longest, samples)) => (
+            stepped(longest).max(MIN_ESTIMATE),
+            EstimateSource::History { samples },
+        ),
         None => (DEFAULT_ESTIMATE, EstimateSource::Default),
     }
 }
 
-/// Parse `90s`, `15m`, `1h30m` or a plain number of minutes.
-pub fn parse_duration(text: &str) -> crate::Result<Duration> {
-    let text = text.trim();
-    if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Ok(Duration::from_secs(text.parse::<u64>()? * 60));
-    }
-    let mut total = 0u64;
-    let mut number = String::new();
-    for character in text.chars() {
-        if character.is_ascii_digit() {
-            number.push(character);
-            continue;
-        }
-        let unit = match character {
-            'd' => 86_400,
-            'h' => 3600,
-            'm' => 60,
-            's' => 1,
-            _ => {
-                return Err(
-                    format!("invalid duration `{text}`; use e.g. 90s, 15m, 1h30m or 7d").into(),
-                );
-            }
-        };
-        if number.is_empty() {
-            return Err(format!("invalid duration `{text}`; a unit needs a number").into());
-        }
-        total += number.parse::<u64>()? * unit;
-        number.clear();
-    }
-    if !number.is_empty() || total == 0 {
-        return Err(format!("invalid duration `{text}`; use e.g. 90s, 15m or 1h30m").into());
-    }
-    Ok(Duration::from_secs(total))
+/// `span` up to the next multiple of [`ESTIMATE_GRANULARITY`].
+fn stepped(span: Duration) -> Duration {
+    let steps = span.as_millis().div_ceil(ESTIMATE_GRANULARITY.as_millis());
+    ESTIMATE_GRANULARITY.saturating_mul(u32::try_from(steps).unwrap_or(u32::MAX))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_lab_records::status::format_duration;
+    use oer_lab_records::standing::Standing;
+    use std::time::UNIX_EPOCH;
 
     fn record(work: &str, seconds: u64, outcome: LeaseOutcome) -> LeaseRecord {
         LeaseRecord {
             id: 0,
             owner: "wifi".into(),
             work: work.into(),
-            granted_unix: 1000,
-            released_unix: 1000 + seconds,
+            granted: UNIX_EPOCH,
+            released: UNIX_EPOCH + Duration::from_secs(seconds),
             outcome,
-            charged_ms: 0,
-            balance_after_ms: 0,
+            charged: Duration::from_secs(seconds),
+            balance_after: Standing::ZERO,
             reason: None,
             preempted: None,
             scenarios: Vec::new(),
             run: None,
             unknown: Default::default(),
         }
-    }
-
-    #[test]
-    fn durations_round_trip_through_their_display() {
-        for (text, seconds) in [
-            ("90s", 90),
-            ("15m", 900),
-            ("1h30m", 5400),
-            ("20", 1200),
-            ("7d", 604_800),
-        ] {
-            assert_eq!(parse_duration(text).unwrap(), Duration::from_secs(seconds));
-        }
-        for text in ["", "m", "10x", "0s", "5m3"] {
-            assert!(parse_duration(text).is_err(), "{text}");
-        }
-        assert_eq!(format_duration(Duration::from_secs(45)), "45s");
-        assert_eq!(format_duration(Duration::from_secs(750)), "12m30s");
-        assert_eq!(format_duration(Duration::from_secs(3900)), "1h05m");
     }
 
     #[test]

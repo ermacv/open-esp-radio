@@ -12247,18 +12247,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the sites are the host line's debt",
     ),
     (
-        "lab/arbiter/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/arbiter/src/lib.rs",
-        "clippy::cast_possible_wrap",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
         "lab/board/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,

@@ -1,5 +1,5 @@
-//! Virtual time for tests: it moves only when the test says a wait goes
-//! unanswered.
+//! Virtual time for tests: it moves only when the test says that a wait goes
+//! unanswered, or that a span of it passes.
 
 use std::{
     num::NonZeroUsize,
@@ -80,20 +80,44 @@ impl VirtualTime {
                         inner.pending = Pending::Unanswered(NonZeroUsize::MIN);
                         return;
                     };
-                    let (woken, waiting) = std::mem::take(waits)
-                        .into_iter()
-                        .partition::<Vec<_>, _>(|wait| wait.deadline <= deadline);
-                    *waits = waiting;
-                    inner.clock.advance_to(deadline);
-                    woken
+                    inner.reach(deadline)
                 }
             }
         };
-        // Outside the lock: a waker takes its waiter's state, whose holder
-        // may be asking this clock.
-        for wait in woken {
-            wait.waker.wake();
-        }
+        wake(woken);
+    }
+
+    /// `time` passes: every wait whose deadline comes in it is woken.
+    pub fn advance(&self, time: std::time::Duration) {
+        let woken = {
+            let mut inner = self.lock();
+            let now = inner.clock.now().saturating_add(crate::span(time));
+            inner.reach(now)
+        };
+        wake(woken);
+    }
+}
+
+impl Inner {
+    /// Move the time to `now`: the waits whose deadline it reaches.
+    fn reach(&mut self, now: Instant) -> Vec<Blocked> {
+        self.clock.advance_to(now);
+        let Pending::Blocked(waits) = &mut self.pending else {
+            return Vec::new();
+        };
+        let (woken, waiting) = std::mem::take(waits)
+            .into_iter()
+            .partition(|wait| wait.deadline <= now);
+        *waits = waiting;
+        woken
+    }
+}
+
+/// Wake `waits`, outside the clock's lock: a waker takes its waiter's state,
+/// whose holder may be asking this clock.
+fn wake(waits: Vec<Blocked>) {
+    for wait in waits {
+        wait.waker.wake();
     }
 }
 

@@ -162,7 +162,7 @@ enum Command {
         board: String,
         /// How long to wait for the result, such as `30s` or `2m`; the
         /// default is 30 s.
-        #[arg(long, value_parser = parse_duration)]
+        #[arg(long, value_parser = oer_lab_records::spans::parse)]
         timeout: Option<Duration>,
         /// Cargo features of the image package, comma-separated or repeated.
         #[arg(long, value_delimiter = ',')]
@@ -206,23 +206,6 @@ enum IdfCommand {
     List,
     /// Build one catalog image and print its digest and file.
     Build { image: String },
-}
-
-/// `30s`, `2m` or a number of seconds.
-fn parse_duration(text: &str) -> std::result::Result<Duration, String> {
-    let (number, unit) = match text.strip_suffix('s') {
-        Some(number) => (number, 1),
-        None => match text.strip_suffix('m') {
-            Some(number) => (number, 60),
-            None => (text, 1),
-        },
-    };
-    number
-        .parse::<u64>()
-        .ok()
-        .and_then(|number| number.checked_mul(unit))
-        .map(Duration::from_secs)
-        .ok_or_else(|| format!("`{text}` is no duration such as 30s or 2m"))
 }
 
 fn main() -> oer_os_process::stub::Role<ExitCode> {
@@ -535,10 +518,16 @@ mod tests {
     }
 
     #[test]
-    fn durations() {
-        assert_eq!(parse_duration("30s"), Ok(Duration::from_secs(30)));
-        assert_eq!(parse_duration("2m"), Ok(Duration::from_secs(120)));
-        assert_eq!(parse_duration("5"), Ok(Duration::from_secs(5)));
-        assert!(parse_duration("soon").is_err());
+    fn a_timeout_has_its_unit() {
+        let run = |timeout| parse(&format!("fw run aes --board s31-a --timeout {timeout}"));
+        for (text, seconds) in [("30s", 30), ("2m", 120)] {
+            let Command::Run { timeout, .. } = run(text).unwrap().command else {
+                panic!("{text} runs no image");
+            };
+            assert_eq!(timeout, Some(Duration::from_secs(seconds)));
+        }
+        for text in ["5", "soon", "18446744073709551615m"] {
+            assert!(run(text).is_err(), "{text}");
+        }
     }
 }

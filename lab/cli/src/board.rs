@@ -60,7 +60,7 @@ pub(crate) enum BoardCommand {
         #[arg(value_name = "NAME|MAC")]
         board: String,
         /// How long, e.g. 10s or 2m.
-        #[arg(long = "for", default_value = "10s", value_parser = parse_duration)]
+        #[arg(long = "for", default_value = "10s", value_parser = oer_lab_records::spans::parse)]
         duration: Duration,
         /// End at the first line containing this text; fail when none does.
         #[arg(long)]
@@ -75,7 +75,7 @@ pub(crate) enum BoardCommand {
         #[arg(value_name = "NAME|MAC")]
         board: String,
         /// How long each command may take to answer, e.g. 10s or 2m.
-        #[arg(long, default_value = "10s", value_parser = parse_duration)]
+        #[arg(long, default_value = "10s", value_parser = oer_lab_records::spans::parse)]
         timeout: Duration,
         /// The commands, each one line, e.g. `SYNC`.
         #[arg(value_name = "COMMAND", required = true)]
@@ -91,7 +91,7 @@ pub(crate) enum BoardCommand {
         #[arg(long)]
         cycles: Option<u32>,
         /// How long to run, e.g. 8h.
-        #[arg(long = "for", value_parser = parse_duration)]
+        #[arg(long = "for", value_parser = oer_lab_records::spans::parse)]
         duration: Option<Duration>,
         /// Reset paths, each once per cycle.
         #[arg(long, value_enum, value_delimiter = ',', default_value = "rts")]
@@ -111,10 +111,6 @@ impl Via {
             Self::Download => ResetPath::Download,
         }
     }
-}
-
-fn parse_duration(text: &str) -> std::result::Result<Duration, String> {
-    oer_lab_arbiter::parse_duration(text).map_err(|error| error.to_string())
 }
 
 /// A board of the stand file, resolved for a command.

@@ -129,7 +129,7 @@ resets the board into its image, which stops what the command left running.
 - `run` builds and writes the image, leaves the chip in the flasher stub,
   opens the console and resets the chip into the image with an RTS pulse, then
   reads until `OER-RESULT: pass …` (exit 0), `OER-RESULT: fail …` (1) or the
-  timeout (2): `--timeout`, or 30 s by default. The console goes to `target/fw/runs/<time>-<image>/log.txt`.
+  timeout (2): `--timeout` (`90s`, `2m`: a number has its unit), or 30 s by default. The console goes to `target/fw/runs/<time>-<image>/log.txt`.
   An image whose manifest declares `console = "hil"` in
   `[package.metadata.open-radio]` prints no `OER-RESULT:`: `run` opens its
   HIL link instead and exits 0 when the built image's boot says Hello within

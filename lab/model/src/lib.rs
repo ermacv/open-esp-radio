@@ -40,6 +40,8 @@ use serde::{Deserialize, Serialize};
 
 use oer_board_identity::DeviceId;
 
+use crate::hubs::PortNumber;
+
 pub mod equipment;
 pub mod hubs;
 pub mod paths;
@@ -84,27 +86,41 @@ pub struct Hub {
     pub usb3: Option<String>,
     /// Ports never switched off.
     #[serde(default)]
-    pub protected: Vec<u32>,
+    pub protected: Vec<PortNumber>,
     /// When not empty, the only ports whose power may be switched.
     #[serde(default)]
-    pub switchable: Vec<u32>,
+    pub switchable: Vec<PortNumber>,
     /// Ports that report `off` but keep their power: never switched.
     #[serde(default, rename = "keeps-power")]
-    pub keeps_power: Vec<u32>,
+    pub keeps_power: Vec<PortNumber>,
     /// The hub's touch button of each port, counted from the top of the
     /// stand: port → button.
-    #[serde(default)]
-    pub buttons: BTreeMap<String, u8>,
+    #[serde(default, deserialize_with = "buttons")]
+    pub buttons: BTreeMap<PortNumber, u8>,
+}
+
+/// The buttons of a hub's table: its keys are text to TOML.
+fn buttons<'a, D: serde::Deserializer<'a>>(
+    from: D,
+) -> std::result::Result<BTreeMap<PortNumber, u8>, D::Error> {
+    BTreeMap::<String, u8>::deserialize(from)?
+        .into_iter()
+        .map(|(port, button)| {
+            port.parse()
+                .map(|port| (port, button))
+                .map_err(|_| serde::de::Error::custom("a button's port is not one of 1..=255"))
+        })
+        .collect()
 }
 
 impl Hub {
-    pub fn is_protected(&self, port: u32) -> bool {
+    pub fn is_protected(&self, port: PortNumber) -> bool {
         self.protected.contains(&port)
     }
 
     /// Whether the owner allows switching `port`: listed as switchable, or,
     /// without a list, any port neither protected nor keeping its power.
-    pub fn is_switchable(&self, port: u32) -> bool {
+    pub fn is_switchable(&self, port: PortNumber) -> bool {
         if self.is_protected(port) || self.keeps_power.contains(&port) {
             return false;
         }
@@ -112,8 +128,8 @@ impl Hub {
     }
 
     /// The touch button of `port`, if the hub has one there.
-    pub fn button(&self, port: u32) -> Option<u8> {
-        self.buttons.get(&port.to_string()).copied()
+    pub fn button(&self, port: PortNumber) -> Option<u8> {
+        self.buttons.get(&port).copied()
     }
 }
 
@@ -122,7 +138,7 @@ impl Hub {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 pub struct PortRef {
     pub hub: String,
-    pub port: u32,
+    pub port: PortNumber,
 }
 
 /// A radio a board carries.
@@ -627,7 +643,7 @@ impl Stand {
     }
 
     /// Check what the file's boards and hubs promise: distinct hub ids and
-    /// locations, ports counted from 1, no port both protected and
+    /// locations, no port both protected and
     /// switchable, distinct buttons; distinct board ids and MACs, valid
     /// identifiers, no repeated radio, role or reset step.
     pub fn validate(&self) -> Result<()> {
@@ -651,14 +667,6 @@ impl Stand {
                     .into());
                 }
             }
-            if hub
-                .protected
-                .iter()
-                .chain(&hub.switchable)
-                .any(|&port| port == 0)
-            {
-                return Err(format!("hub `{}`: ports count from 1", hub.id).into());
-            }
             if let Some(port) = hub
                 .protected
                 .iter()
@@ -670,12 +678,7 @@ impl Stand {
                 )
                 .into());
             }
-            for (port, &button) in &hub.buttons {
-                if !port.parse::<u32>().is_ok_and(|port| port > 0) {
-                    return Err(
-                        format!("hub `{}`: button port `{port}` is not a port", hub.id).into(),
-                    );
-                }
+            for &button in hub.buttons.values() {
                 if button == 0 || !buttons.insert(button) {
                     return Err(format!(
                         "hub `{}`: button {button} is zero or another port's",
@@ -1025,7 +1028,7 @@ client_address = "192.168.77.2/24"
         let hub = stand.hub("top").unwrap();
         assert_eq!(
             (hub.protected.as_slice(), hub.keeps_power.as_slice()),
-            (&[3][..], &[][..])
+            (&[port(3)][..], &[][..])
         );
     }
 
@@ -1096,8 +1099,32 @@ client_address = "192.168.77.2/24"
         let conflict = STAND.replace("switchable = [1, 4]", "switchable = [3, 4]");
         assert!(Stand::parse(&conflict).unwrap().validate().is_err());
         let hub = Stand::parse(STAND).unwrap().hubs[0].clone();
-        assert!(hub.is_switchable(4) && !hub.is_switchable(3) && !hub.is_switchable(2));
-        assert_eq!(hub.button(1), Some(1));
+        assert!(
+            hub.is_switchable(port(4))
+                && !hub.is_switchable(port(3))
+                && !hub.is_switchable(port(2))
+        );
+        assert_eq!(hub.button(port(1)), Some(1));
+    }
+
+    fn port(number: u8) -> PortNumber {
+        PortNumber::new(number).unwrap()
+    }
+
+    #[test]
+    fn a_hub_port_is_one_to_255_wherever_the_file_names_one() {
+        assert_eq!(PortNumber::new(0), None);
+        for (known, refused) in [
+            ("switchable = [1, 4]", "switchable = [1, 0]"),
+            ("switchable = [1, 4]", "switchable = [1, 256]"),
+            ("buttons = { \"1\" = 1 }", "buttons = { \"0\" = 1 }"),
+            ("buttons = { \"1\" = 1 }", "buttons = { \"300\" = 1 }"),
+            ("port = 4", "port = 260"),
+        ] {
+            let text = STAND.replacen(known, refused, 1);
+            assert_ne!(text, STAND, "{known}");
+            assert!(Stand::parse(&text).is_err(), "{refused}");
+        }
     }
 
     #[test]

@@ -52,7 +52,7 @@ mod tests {
             mac: mac.into(),
             owner: owner.into(),
             reason: "rework".into(),
-            since_unix: 1,
+            since: std::time::UNIX_EPOCH,
             unknown: Default::default(),
         }
     }

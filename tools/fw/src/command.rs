@@ -13,9 +13,10 @@ use oer_lab_model as stand;
 use oer_lab_client::client::{Client, Running};
 use oer_lab_client::protocol::{LeaseRequest, Operation};
 use oer_lab_records::claims::Claim;
+use oer_os_process::deadline::Deadline;
 
 use crate::{
-    console::{Followed, Opened, REOPENS, Stops, lines},
+    console::{Followed, Opened, REOPENS, Stops, left, lines},
     image,
 };
 use oer_build_image_build::{Check, Enforced, Result};
@@ -232,12 +233,12 @@ pub fn run(
         board.id,
         timeout.as_secs()
     );
-    let deadline = Instant::now() + timeout;
+    let deadline = Deadline::after(Instant::now(), timeout);
     let verdict = loop {
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+        if deadline.has_passed(Instant::now()) {
             break None;
-        };
-        match lines.next(remaining)? {
+        }
+        match lines.next(left(&deadline))? {
             Some(line) => {
                 raw_log.write_all(&line)?;
                 raw_log.write_all(b"\n")?;
@@ -308,7 +309,7 @@ fn hil_run(
             std::sync::Arc::new(oer_os_clock::HostClock::new()),
         )?)
     };
-    let deadline = Instant::now() + timeout;
+    let deadline = Deadline::after(Instant::now(), timeout);
     let mut link = open(true)?;
     eprintln!(
         "fw: {} reset into {image}, which speaks the HIL protocol: waiting {}s for its Hello; \
@@ -320,9 +321,9 @@ fn hil_run(
     // whatever image that was: the line closes, and the board is back on USB soon after.
     let mut openings = 0..REOPENS.openings;
     let booted = loop {
-        let booted = link.boot(deadline.saturating_duration_since(Instant::now()));
+        let booted = link.boot(left(&deadline));
         let closed = matches!(booted, Err(oer_hil_host_link::LinkError::Transport(_)));
-        if !closed || openings.next().is_none() || Instant::now() >= deadline {
+        if !closed || openings.next().is_none() || deadline.has_passed(Instant::now()) {
             break booted;
         }
         print_notes(&link);

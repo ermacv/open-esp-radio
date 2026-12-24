@@ -23,8 +23,8 @@ use oer_lab_arbiter::{
     readiness::{Confirmation, Recovery},
 };
 use oer_lab_board::stand::{Board, BoardConsole, ProfiledBoard};
-use oer_lab_client::protocol::Operation;
-use oer_lab_model::{ResetStep, Stand, rom::ResetPath};
+use oer_lab_client::protocol::{LONGEST_OFF, Operation};
+use oer_lab_model::{ResetStep, Stand, hubs::PortNumber, rom::ResetPath};
 use oer_lab_records::{
     claims::{AIR, Claim, covers},
     journal::ImageIdentity,
@@ -310,7 +310,14 @@ impl StandDrivers {
         .map_err(|error| format!("the console failed: {error}"))
     }
 
-    fn hub_port(&self, hub: &str, port: u8, off: Duration, claims: &[Claim]) -> Result<()> {
+    fn hub_port(&self, hub: &str, port: PortNumber, off: Duration, claims: &[Claim]) -> Result<()> {
+        if off.is_zero() || off > LONGEST_OFF {
+            return Err(format!(
+                "a port stays off for a second at least and {} s at most, not {} s",
+                LONGEST_OFF.as_secs(),
+                off.as_secs()
+            ));
+        }
         let stand = self.stand()?;
         let found = stand
             .hub(hub)
