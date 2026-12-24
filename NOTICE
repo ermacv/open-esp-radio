@@ -60,16 +60,16 @@ License:   Apache-2.0
 3. Espressif vendor libraries
 -----------------------------
 
-Sources:   https://github.com/espressif/esp-phy-lib at 20f1db05,
-           https://github.com/espressif/esp32-wifi-lib at af55a0ca,
-           https://github.com/espressif/esp-coex-lib at c758e7b5
+Sources:   https://github.com/espressif/esp-phy-lib at cecd9b99,
+           https://github.com/espressif/esp32-wifi-lib at 5ac14987,
+           https://github.com/espressif/esp-coex-lib at 5c9ffdea
 Copyright: Espressif Systems (Shanghai) Co Ltd
 License:   Apache-2.0 (each repository's LICENSE)
 
 Recovered tables and coefficients (coexistence schemes and PTI, PHY gain and
 power, Wi-Fi) in production source; the SOURCE line beside each names the
-library, object and symbol. The same pins for both chips (ESP32-S31 and
-ESP32-C5).
+library, object and symbol. The pins are the ESP32-S31's; earlier ones, and
+those of the ESP32-C5, are in the history of the two chips' artifacts.toml.
 
 Translated and modified by Vladislav Ermachenkov; each function names the
 vendor function it follows:
@@ -101,11 +101,11 @@ of soc/espressif/esp32s31/hal; each names the ROM function it follows.
 5. esp32s31-bt-lib
 ------------------
 
-Source:    https://github.com/espressif/esp32s31-bt-lib at 7a85006f35f6839ae7ea5adee16e68a757759196
+Source:    https://github.com/espressif/esp32s31-bt-lib at a3cc823fed5cacfa157dcbc0443f9d48bad8aee9
 License:   Apache-2.0 (current binary distribution)
 
-The repository records only facts from the library, from this pin and from
-the earlier unlicensed revision 10c50778: values, layouts, addresses, order
+The repository records only facts from the library, from this pin, from
+7a85006f before it and from the earlier unlicensed revision 10c50778: values, layouts, addresses, order
 of operations and names (the PAC and soc/espressif/esp32s31/registers/evidence). It
 records neither code
 nor verbatim data blocks.

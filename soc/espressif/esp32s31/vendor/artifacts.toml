@@ -188,11 +188,11 @@ id = "libble_app"
 source = "esp32s31-bt-lib"
 path = "libble_app.a"
 sha256 = "e1749a44e100b95a0103701294a3f29cb6d75bb71d163567e41d6819a47459da"
-# Its 214 objects declare no architecture (`Tag_RISCV_arch`); every
+# Its 284 objects declare no architecture (`Tag_RISCV_arch`); every
 # tool reads them by this set. SOURCE: the census of `blobray
-# instruction-sets` (2026-12-11), encodings by extension: m 895, f 20, c 96983;
+# instruction-sets` (2026-12-24), encodings by extension: m 1116, c 99985;
 # none undefined.
-isa = "rv32imfc"
+isa = "rv32imc"
 
 [[artifact]]
 id = "libbredr_app"
@@ -207,7 +207,7 @@ path = "libbtdm_common.a"
 sha256 = "68363727a3033417fb0e7aee98b818f8d3f9b720dd0325ff9d31415c5de4eb6f"
 # Its 36 objects declare no architecture (`Tag_RISCV_arch`); every
 # tool reads them by this set. SOURCE: the census of `blobray
-# instruction-sets` (2026-12-11), encodings by extension: m 42, c 6425;
+# instruction-sets` (2026-12-24), encodings by extension: m 43, c 6113;
 # none undefined.
 isa = "rv32imc"
 
@@ -1959,3 +1959,78 @@ path = "components/esp_rom/esp32s31/ld/esp32s31.rom.pp.ld"
 sha256 = "f736a1bd037aa9b20b01acc3ea5d4dd1a282a83e47618cf244c74794169bdf85"
 
 # Additional upstream artifacts; dated IDs leave all existing pins unchanged.
+
+# What the vendor's code of 2026-12-23 added, or what a later task reads: the modem's
+# clocks and their start, the PHY's and the PMU's, the caches' arbiter, the resets' names
+# and levels, the AXI DMA's driver.
+[[artifact]]
+id = "esp-idf-clocks/components/esp_hal_clock/esp32s31/include/hal/modem_clock_ll.h"
+source = "esp-idf-clocks"
+path = "components/esp_hal_clock/esp32s31/include/hal/modem_clock_ll.h"
+sha256 = "312b627671c7cb46b4e2c86d1b5b2339478941221f6efa0bc9815ccba07f694c"
+
+[[artifact]]
+id = "esp-idf-clocks/components/esp_hw_support/modem/modem_init.c"
+source = "esp-idf-clocks"
+path = "components/esp_hw_support/modem/modem_init.c"
+sha256 = "058db0c216e265414deebd22df71fc80cc8a72f181b896579822269bb1f295a9"
+
+[[artifact]]
+id = "esp-idf-phy/components/esp_phy/esp32s31/phy_sleep_retention.c"
+source = "esp-idf-phy"
+path = "components/esp_phy/esp32s31/phy_sleep_retention.c"
+sha256 = "24aed6eefdeaea8f16719478c81f1894ba4a6d92c164e15e091b98594f7db6d1"
+
+[[artifact]]
+id = "esp-idf/components/esp_system/port/cache_arbiter_livelock_workaround.c"
+source = "esp-idf"
+path = "components/esp_system/port/cache_arbiter_livelock_workaround.c"
+sha256 = "69b1709a09dd77631656087097f7d3a30167c12afd511483ab641a3a7db2f9a0"
+
+[[artifact]]
+id = "esp-idf/components/esp_system/port/soc/esp32s31/Kconfig.cache"
+source = "esp-idf"
+path = "components/esp_system/port/soc/esp32s31/Kconfig.cache"
+sha256 = "6f62ea0613b969da5f7df88ce85950be8722c2d5559f46e9d9f17ddd161b0358"
+
+[[artifact]]
+id = "esp-idf/components/soc/esp32s31/include/soc/reset_reasons.h"
+source = "esp-idf"
+path = "components/soc/esp32s31/include/soc/reset_reasons.h"
+sha256 = "c6abdabbd3fb882b101ff52738b18837e47b4fcba01d34f0721dd6836b80a089"
+
+[[artifact]]
+id = "esp-idf/components/soc/include/soc/reset_level.h"
+source = "esp-idf"
+path = "components/soc/include/soc/reset_level.h"
+sha256 = "32a1beb5042e68b512b01c938430f52fc79f55ffcb4ff308cd92af54962658a9"
+
+[[artifact]]
+id = "esp-idf/components/esp_hal_dma/gdma_hal_axi.c"
+source = "esp-idf"
+path = "components/esp_hal_dma/gdma_hal_axi.c"
+sha256 = "a0f9a0919c35f6366875c0d91c276b76ec1669f62db74f0ec6fe14810cef07be"
+
+[[artifact]]
+id = "esp-idf/components/esp_hw_support/port/esp32s31/pmu_init.c"
+source = "esp-idf"
+path = "components/esp_hw_support/port/esp32s31/pmu_init.c"
+sha256 = "a98de88f2fa9979614782880233adc43ef7a5b52f332855e0a600cc410af60b5"
+
+[[artifact]]
+id = "esp-idf/components/esp_hw_support/port/esp32s31/pmu_param.c"
+source = "esp-idf"
+path = "components/esp_hw_support/port/esp32s31/pmu_param.c"
+sha256 = "2746339b835d60bcf4387f5cac80b79ab1ba3c1c3b00767238ce2abc99296360"
+
+[[artifact]]
+id = "esp-idf/components/esp_hw_support/port/esp32s31/pmu_pvt.c"
+source = "esp-idf"
+path = "components/esp_hw_support/port/esp32s31/pmu_pvt.c"
+sha256 = "ca204c14236a167226a43519c3468c6e56dd3ec86a6219c27ea8d6c2faefdeaf"
+
+[[artifact]]
+id = "esp-idf/components/esp_hw_support/port/esp32s31/ocode_init.c"
+source = "esp-idf"
+path = "components/esp_hw_support/port/esp32s31/ocode_init.c"
+sha256 = "35fe4c24c15a268e450ace7eed2f8d5e1bd74609455526a2a1a3191c0e48e145"
