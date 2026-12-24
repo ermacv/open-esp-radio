@@ -1,0 +1,44 @@
+error[E0624]: method `bytes` is private
+  --> tests/ui/arena_loan_is_the_arenas_to_make.rs:47:19
+   |
+47 |     let _ = place.bytes(&handle); // ui-error: E0624
+   |                   ^^^^^ private method
+   |
+  ::: src/arena.rs
+   |
+   |     fn bytes<'h>(&'static self, handle: &'h Handle<B>) -> &'h [u8] {
+   |     -------------------------------------------------------------- private method defined here
+
+error[E0624]: method `bytes_mut` is private
+  --> tests/ui/arena_loan_is_the_arenas_to_make.rs:48:19
+   |
+48 |     let _ = place.bytes_mut(&mut handle); // ui-error: E0624
+   |                   ^^^^^^^^^ private method
+   |
+  ::: src/arena.rs
+   |
+   |     fn bytes_mut<'h>(&'static self, handle: &'h mut Handle<B>) -> &'h mut [u8] {
+   |     -------------------------------------------------------------------------- private method defined here
+
+error[E0624]: associated function `of` is private
+  --> tests/ui/arena_loan_is_the_arenas_to_make.rs:49:11
+   |
+49 |       Loan::of(place, handle) // ui-error: E0624
+   |             ^^ private associated function
+   |
+  ::: src/arena/loan.rs
+   |
+   | /     pub(super) const fn of(
+   | |         place: &'static ArenaPlace<H::Brand, BYTES>,
+   | |         handle: Handle<H::Brand>,
+   | |     ) -> Self {
+   | |_____________- private associated function defined here
+
+error[E0515]: cannot return value referencing function parameter `loan`
+  --> tests/ui/arena_loan_is_the_arenas_to_make.rs:55:5
+   |
+55 |     loan.bytes() // ui-error: E0515
+   |     ----^^^^^^^^
+   |     |
+   |     returns a value referencing data owned by the current function
+   |     `loan` is borrowed here

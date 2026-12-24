@@ -3,8 +3,8 @@
 //! evidence.
 
 use oer_portable_values_bounded::Length;
-use oer_protocols_ieee80211_contracts_lower_mac::{Aggregation, RxEvidence};
-use oer_protocols_ieee80211_wire::signal::HtSig;
+use oer_protocols_ieee80211_contracts_lower_mac::{Aggregation, RxEvidence, RxMeta};
+use oer_protocols_ieee80211_wire::{channel::Channel, power::Dbm, signal::HtSig};
 use oer_soc_espressif_esp32s31_hal::layouts::{
     WifiRxControlPrefix, WifiRxControlPrefixBbFormat, WifiRxControlTail,
 };
@@ -93,6 +93,23 @@ pub fn frame(header: &[u8; HEADER], written: FrameBytes) -> Result<Frame, Unvouc
     match Length::new(octets) {
         Ok(octets) => Ok(Frame { octets, mic }),
         Err(_) => Err(Unvouched::Length),
+    }
+}
+
+/// What the header says of its frame's reception, on `channel`: the RSSI, and how the frame was
+/// carried. What of its key is the port's to add; of its rate, its time and the noise it says
+/// nothing yet.
+#[must_use]
+pub fn evidence(header: &[u8; HEADER], channel: Channel) -> RxMeta {
+    let nothing = RxMeta::unavailable(channel);
+    let Some(prefix) = header.first_chunk::<{ WifiRxControlPrefix::SIZE }>() else {
+        return nothing;
+    };
+    let rssi = WifiRxControlPrefix::new(prefix).rssi().value();
+    RxMeta {
+        rssi_dbm: RxEvidence::HardwareObserved(Dbm::new(i8::from_le_bytes([rssi]))),
+        aggregation: aggregation(prefix),
+        ..nothing
     }
 }
 

@@ -1,0 +1,7 @@
+error[E0451]: fields `place` and `handle` of struct `oer_portable_memory_dma::arena::Loan` are private
+  --> tests/ui/arena_loan_is_not_made_by_its_fields.rs:43:12
+   |
+43 |     Loan { place, handle } // ui-error: E0451
+   |            ^^^^^  ^^^^^^ private field
+   |            |
+   |            private field

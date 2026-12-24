@@ -135,8 +135,8 @@ pub use life::{
     StartPoll, Starting, StopFrom, StopPoll, StopRight, Stopped, Stopping, UnitsHome,
 };
 pub use receive::{
-    EthernetAddresses, Lendable, OutsideTheUnit, PLACES, ReceivePort, Received, Rest, RingUnits,
-    Round, RxHead, RxHeader, Staged, StagedPlaces, Unit, UnitHandle,
+    EthernetAddresses, Lendable, OutsideTheUnit, PLACES, PlaceSet, ReceivePort, Received, Rest,
+    RingUnits, Round, RxHead, RxHeader, Staged, StagedPlaces, Unit, UnitHandle,
 };
 pub use transmit::{
     ChainKey, Delivery, FrameRoom, FrontLength, HardwareIs, Joins, Laying, LayingBlock, NoBuffer,
