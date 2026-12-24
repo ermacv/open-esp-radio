@@ -8,11 +8,11 @@ use super::keys::{KeyAir, PeerKey};
 use super::receive::{Links, Receive, Section};
 use super::senders::{At, OwnAddresses, Senders};
 use super::{
-    Agreements, Asked, BackoffSource, BlockAckAction, Carriage, Carrying, DataEvent, DataPlane,
-    Duration, EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace, Hold,
-    Instant, InterfacePolicy, InterfaceRights, InterfaceRole, Kept, KeyIs, KeyWritten,
-    LinkProtection, NotLaid, NotRenumbered, PLACES, Peer, PlanRates, QueueId, RX_BLOCK_ACK_WINDOW,
-    Receives, RulePlace, RxBlockAckStorage, SequenceNumber, Sleep, Starting, Told, TxTypes,
+    Agreements, BackoffSource, BlockAckAction, Carriage, Carrying, DataEvent, DataPlane, Duration,
+    EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace, Hold, Instant,
+    InterfacePolicy, InterfaceRights, InterfaceRole, Kept, KeyIs, KeyWritten, LinkProtection,
+    NotLaid, NotRenumbered, PLACES, Peer, PlanRates, QueueId, RX_BLOCK_ACK_WINDOW, Receives,
+    Retrieval, RulePlace, RxBlockAckStorage, SequenceNumber, Sleep, Starting, Told, TxTypes,
     VifRole, WmmUserPriority, here, withdraw_queue,
 };
 use crate::names::{PeerOf, QueueOf, Whose};
@@ -378,7 +378,8 @@ macro_rules! of_one_part {
         }
 
         fn poll_ended(&mut self, peer: Peer<PEERS>) {
-            $at!(self, peer, |part, own| part.poll_is(own, Asked::Nothing));
+            $at!(self, peer, |part, own| part
+                .poll_is(own, Retrieval::Nothing));
         }
 
         fn waits_since(&self, peer: Peer<PEERS>) -> Option<Instant> {
@@ -459,7 +460,7 @@ macro_rules! of_one_part {
                     .attempt(port, gate, queue, form, starting, events);
                 match (form, &did) {
                     (Form::Polled(_), Attempt::Went) => {
-                        part.poll_is(own, Asked::Sent(queue.tid()));
+                        part.poll_is(own, Retrieval::Sent(queue.tid()));
                     }
                     // What answered the poll is given up; of one not answered yet the next
                     // frame does.
@@ -913,7 +914,7 @@ impl<
     }
 
     /// The poll of `peer`, which sleeps, is `next`; of one that listens nothing changes.
-    fn poll_is(&mut self, peer: PeerOf<I, COUNT>, next: Asked) {
+    fn poll_is(&mut self, peer: PeerOf<I, COUNT>, next: Retrieval) {
         if let Some(linked) = self.plane.linked_mut(peer)
             && let Sleep::Asleep { poll, .. } = &mut linked.kept.sleep
         {
@@ -925,9 +926,9 @@ impl<
     fn answered(&mut self, peer: PeerOf<I, COUNT>, tid: WmmUserPriority) {
         if let Some(linked) = self.plane.linked_mut(peer)
             && let Sleep::Asleep { poll, .. } = &mut linked.kept.sleep
-            && *poll == Asked::Sent(tid)
+            && *poll == Retrieval::Sent(tid)
         {
-            *poll = Asked::Nothing;
+            *poll = Retrieval::Nothing;
         }
     }
 
@@ -937,11 +938,11 @@ impl<
         if let Some(linked) = self.plane.linked_mut(peer)
             && linked.kept.carriage == Carriage::Carrying
             && let Sleep::Asleep {
-                poll: poll @ Asked::Nothing,
+                poll: poll @ Retrieval::Nothing,
                 ..
             } = &mut linked.kept.sleep
         {
-            *poll = Asked::Owed;
+            *poll = Retrieval::Owed;
             linked.goes_from(now);
         }
     }
@@ -958,7 +959,7 @@ impl<
                 Carriage::Carrying,
                 Sleep::Asleep {
                     since,
-                    poll: Asked::Nothing,
+                    poll: Retrieval::Nothing,
                 },
             ) => Some(since),
             (Carriage::Carrying, _) => None,
@@ -979,9 +980,9 @@ impl<
         match linked.kept.sleep {
             Sleep::Awake => Goes::All,
             Sleep::Asleep { poll, .. } => match poll {
-                Asked::Nothing => Goes::Nothing,
-                Asked::Owed => Goes::Next,
-                Asked::Sent(tid) => Goes::Again(tid),
+                Retrieval::Nothing => Goes::Nothing,
+                Retrieval::Owed => Goes::Next,
+                Retrieval::Sent(tid) => Goes::Again(tid),
             },
         }
     }

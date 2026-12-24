@@ -19,7 +19,7 @@ use oer_protocols_ieee80211_wire::security::LinkProtection;
 
 use super::keys::PeerKey;
 use super::part::BothAddresses;
-use super::{Asked, Carrying, ClientEvent, Data, GroupKey, Kept, Sleep};
+use super::{Carrying, ClientEvent, Data, GroupKey, Kept, Retrieval, Sleep};
 use crate::names::PeerOf;
 use crate::plane::{DataPlane, Linked};
 
@@ -321,7 +321,7 @@ where
             (true, Sleep::Awake) => {
                 linked.kept.sleep = Sleep::Asleep {
                     since: now,
-                    poll: Asked::Nothing,
+                    poll: Retrieval::Nothing,
                 };
                 None
             }

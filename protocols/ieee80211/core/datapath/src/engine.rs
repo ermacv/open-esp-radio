@@ -367,14 +367,14 @@ enum Sleep {
     Awake,
     Asleep {
         since: Instant,
-        poll: Asked,
+        poll: Retrieval,
     },
 }
 
 /// What a client that sleeps asked for by a PS-Poll: one MSDU a poll, and until that one was
 /// delivered or given up another poll asks for nothing (IEEE Std 802.11-2020, 11.2.3.6, g)).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Asked {
+enum Retrieval {
     /// Nothing: no poll is open.
     Nothing,
     /// One MSDU, of the highest access category that has one. None went yet.
