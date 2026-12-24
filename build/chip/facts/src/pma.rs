@@ -158,7 +158,7 @@ impl Pma {
             });
             previous = end;
         }
-        let top = u32::MAX & !granule.wrapping_sub(1);
+        let top = !granule.wrapping_sub(1);
         if !entries.is_empty() && previous < top {
             entries.push(gap(top));
         }
