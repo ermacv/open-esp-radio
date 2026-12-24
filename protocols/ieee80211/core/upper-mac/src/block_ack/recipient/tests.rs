@@ -236,6 +236,11 @@ fn a_restarted_window_holds_nothing_and_waits_for_nothing() {
         receiver.pass(clock.now(), frame(50, 1).sequence, gap),
         Ok(Passage::AtOnce)
     );
+    // Behind a hole, so that it takes a slot: one of the old window's is free again.
+    let moved = ingest(&mut receiver, clock.now(), frame(52, 1), gap)
+        .unwrap()
+        .0;
+    assert_eq!(moved.received, crate::block_ack::Received::Buffered);
     assert_eq!(
         receiver.response().status,
         AddbaStatus::Success,

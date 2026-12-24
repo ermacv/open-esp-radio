@@ -479,8 +479,11 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
         Ok(passage)
     }
 
-    /// Admit any other MPDU ([`RxReorderBuffer::admit`]). Nothing changes until it
-    /// is taken ([`AdmittedFrame::take`]).
+    /// Admit any other MPDU ([`RxReorderBuffer::admit`]). The window does not change
+    /// until it is taken ([`AdmittedFrame::take`]). The agreement's inactivity
+    /// restarts at once: the MPDU came, and one that the window does not take, a
+    /// repeat or one behind it, is as much a sign of the peer (IEEE Std
+    /// 802.11-2020, 11.5.4).
     pub fn admit(
         &mut self,
         now: Instant,
@@ -489,12 +492,12 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
     ) -> Result<AdmittedFrame<'_, WINDOW, SLOTS>, RxBlockAckError> {
         let inactivity = self.next_inactivity(now)?;
         let next_gap = gap_deadline(now, gap_timeout)?;
+        self.inactivity = inactivity;
         Ok(AdmittedFrame {
             mpdu: self
                 .reorder
                 .admit(frame)
                 .map_err(RxBlockAckError::Reorder)?,
-            active: (&mut self.inactivity, inactivity),
             hole: (&mut self.gap, next_gap),
         })
     }
@@ -594,22 +597,19 @@ impl GapWait {
 }
 
 /// An MPDU that the agreement takes, with what its taking writes. Dropped, it
-/// changed nothing.
+/// left the window as it was.
 #[must_use = "an admitted MPDU is taken, or its frame is still its caller's"]
 pub struct AdmittedFrame<'s, const WINDOW: usize, const SLOTS: usize> {
     mpdu: AdmittedMpdu<'s, WINDOW, SLOTS>,
-    /// The inactivity's place and what it is from now.
-    active: (&'s mut Inactivity, Inactivity),
     /// The hole's place and until when one that opens now waits.
     hole: (&'s mut GapWait, NonZeroU64),
 }
 
 impl<const WINDOW: usize, const SLOTS: usize> AdmittedFrame<'_, WINDOW, SLOTS> {
-    /// Take it ([`AdmittedMpdu::take`]): the agreement's inactivity restarts.
+    /// Take it ([`AdmittedMpdu::take`]).
     pub fn take(self, out: impl FnMut(RxReorderMpdu)) -> RxReorderMoved {
-        let Self { mpdu, active, hole } = self;
+        let Self { mpdu, hole } = self;
         let moved = mpdu.take(out);
-        *active.0 = active.1;
         hole.0.after(&moved, hole.1);
         moved
     }
@@ -619,7 +619,7 @@ impl<const WINDOW: usize, const SLOTS: usize> AdmittedFrame<'_, WINDOW, SLOTS> {
 // cannot be epoch zero. The nonzero representation preserves that proof and
 // avoids a second machine word for each optional timer on RV32.
 fn gap_deadline(now: Instant, timeout: Duration) -> Result<NonZeroU64, RxBlockAckError> {
-    if timeout.as_micros() == 0 {
+    if timeout.is_zero() {
         return Err(RxBlockAckError::ZeroGapTimeout);
     }
     now.checked_add(timeout)

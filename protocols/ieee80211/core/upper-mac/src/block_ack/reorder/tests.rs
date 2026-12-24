@@ -409,7 +409,7 @@ fn every_drain_returns_all_retained_slots_at_the_capacity_boundary() {
 
 #[test]
 fn every_refusal_preserves_the_window_and_its_retained_slot() {
-    for refused in [frame(103, 7), frame(102, 6), frame(104, 34)] {
+    for refused in [frame(103, 7), frame(102, 6), frame(104, 34), frame(99, 6)] {
         let mut reorder = Buffer::new(seq(100), window::<8, _>());
         assert!(reorder.ingest(frame(102, 7)).unwrap().received == Received::Buffered);
         assert!(reorder.ingest(refused).is_err());

@@ -125,7 +125,8 @@ pub enum ReorderCause {
     /// The key the agreement's frames came under is replaced: every hole was
     /// given up.
     KeyReplaced,
-    /// Every cell of the owner's holds a frame: the received one goes back.
+    /// Every cell of the owner's holds a frame: the received one goes back. One that
+    /// passes the window at once needs no cell and never meets it.
     Full,
 }
 

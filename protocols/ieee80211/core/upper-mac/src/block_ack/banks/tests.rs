@@ -492,6 +492,23 @@ fn inactivity_ends_the_agreement_with_a_delba_and_returns_its_slot() {
     assert!(bench.store.orders(lane(1, 0)), "the other runs on");
 }
 
+/// A repeat behind the window, of a frame whose BlockAck was lost, is a sign of the
+/// peer as any other: the agreement's inactivity begins anew (IEEE Std 802.11-2020,
+/// 11.5.4).
+#[test]
+fn a_repeat_behind_the_window_keeps_its_agreement() {
+    let mut bench = Bench::<2, 8, 8>::new();
+    let _ = bench.offer(client(2), asks(5, 2, 8, 1));
+    assert_eq!(bench.replies(2), [(2, Said::Accepted(5))]);
+    assert_eq!(bench.receive(2, 2, 100, Free), Went::Delivered);
+    bench.at += 500;
+    assert_eq!(bench.receive(2, 2, 100, Free), Went::Back);
+    bench.at += 524;
+    assert_eq!(bench.tick(), [], "a time unit after the first frame");
+    bench.at += 500;
+    assert_eq!(bench.tick(), [2], "a time unit after its repeat");
+}
+
 /// A peer's end takes its own agreements down, what they retained, and what
 /// it was owed; another peer's stay.
 #[test]

@@ -11,8 +11,9 @@
 //! frame storage. **No operation builds a list**: each gives what it releases,
 //! one MPDU after another in sequence order, to a closure that it is lent, and
 //! the caller has each slot back there. An MPDU's place in the window is its
-//! distance from the window's start, so the walk is the order. The buffer never reads time: the caller decides when a gap has
-//! waited long enough and calls [`RxReorderBuffer::expire_gap`].
+//! distance from the window's start, so the walk is the order. The buffer never
+//! reads time: the caller decides when a gap has waited long enough and calls
+//! [`RxReorderBuffer::expire_gap`].
 //!
 //! `WINDOW_CAPACITY` bounds the negotiated window (at most
 //! [`MAX_RX_REORDER_WINDOW`], the width of the occupancy bitmap) and sizes
@@ -84,8 +85,8 @@ pub enum Received {
 /// Whether an MPDU passes the window without a place in it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Passage {
-    /// It was the window's start, with nothing buffered behind it: it goes out
-    /// at once, and the window moved past it.
+    /// It was the window's start, and the number after it is not buffered: it goes
+    /// out at once, and the window moved past it.
     AtOnce,
     /// It needs [`RxReorderBuffer::admit`]; nothing changed.
     Admission,
