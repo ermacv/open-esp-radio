@@ -212,7 +212,7 @@ struct Coverage {
     target: String,
     features: Vec<String>,
     status: String,
-    /// Versioned compiler facts. Additional fact collections can be added
+    /// The compiler's facts. Additional fact collections can be added
     /// by the compiler tool without changing the image envelope.
     facts: Option<Value>,
     error: Option<String>,
@@ -220,7 +220,6 @@ struct Coverage {
 
 #[derive(Default, Serialize)]
 pub(crate) struct Report {
-    schema: u32,
     max_move_bytes: u64,
     crates: Vec<Coverage>,
     /// Every link the build made, with its taken fact, which
@@ -232,7 +231,6 @@ pub(crate) struct Report {
 impl Report {
     pub(crate) fn new(limit: u64) -> Self {
         Self {
-            schema: 1,
             max_move_bytes: limit,
             crates: Vec::new(),
             taken: Vec::new(),
@@ -406,8 +404,7 @@ impl Collector {
 
     fn validate(&self, cache: &impl Cache, path: &Path, manifest: &Path) -> Result<Value> {
         let report: Value = serde_json::from_slice(&cache.read(path)?)?;
-        if report["schema"] != 2
-            || report["driver_id"] != self.driver_id
+        if report["driver_id"] != self.driver_id
             || report["max_move_bytes"] != self.limit
             || report["manifest"] != manifest.to_string_lossy().as_ref()
             || !report["records"].is_array()

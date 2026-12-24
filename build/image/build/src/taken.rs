@@ -10,14 +10,13 @@
 
 use std::path::Path;
 
-use oer_build_image_stack::taken::{IMAGE_SCHEMA, Link, Links};
+use oer_build_image_stack::taken::{Link, Links};
 
 use crate::Result;
 
 /// The fact of `links` as JSON.
 pub(crate) fn fact(links: &[Link]) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec(&Links {
-        schema: IMAGE_SCHEMA,
         links: links.to_vec(),
     })?)
 }

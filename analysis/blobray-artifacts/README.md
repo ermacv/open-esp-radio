@@ -27,7 +27,7 @@ outlive the input buffer. The tool's heap has one limit, the process's
 ELF inspection reads raw section/symbol/relocation tables, including null and
 local symbols and malformed-name entries. Table kind, section and entry index
 remain part of symbol identity. The
-[implemented scope](../cli/reference/interfaces-formats/README.md#identity-and-schema-1) defines supported
+[implemented scope](../cli/reference/interfaces-formats/README.md#identity) defines supported
 formats and coverage limits. No inference here establishes linking or target
 execution support.
 

@@ -118,7 +118,6 @@ fn purpose_round_trips_and_the_shared_flash_reader_refuses_analysis() {
         let published = bundle.publish(&fs).unwrap();
         let manifest: serde_json::Value =
             serde_json::from_slice(&fs.read(&output.join(MANIFEST)).unwrap()).unwrap();
-        assert_eq!(manifest["schema"], 13);
         // The manifest holds each file's offset and the start, not the
         // ROM's, the second stage's or the partition table's facts.
         assert_eq!(
@@ -151,43 +150,28 @@ fn purpose_round_trips_and_the_shared_flash_reader_refuses_analysis() {
 }
 
 #[test]
-fn schema_six_and_missing_purpose_cannot_default_to_flash() {
+fn a_manifest_of_another_form_is_refused_and_says_to_build_again() {
     let fs = Memory::new();
     let output = root().join("bundle");
     staged(&fs, &output, b"app").publish(&fs).unwrap();
     let path = output.join(MANIFEST);
-    let mut manifest: serde_json::Value = serde_json::from_slice(&fs.read(&path).unwrap()).unwrap();
-    manifest.as_object_mut().unwrap().remove("purpose");
-    manifest["schema"] = 6.into();
-    fs.put(&path, &serde_json::to_vec(&manifest).unwrap())
-        .unwrap();
-    let error = ImageBundle::load(&fs, &output).unwrap_err().to_string();
-    assert!(
-        error.contains("has schema 6") && error.contains("reads schema 13"),
-        "{error}"
-    );
-    manifest["schema"] = SCHEMA.into();
-    fs.put(&path, &serde_json::to_vec(&manifest).unwrap())
-        .unwrap();
-    let error = ImageBundle::load(&fs, &output).unwrap_err().to_string();
-    assert!(error.contains("missing field `purpose`"), "{error}");
-}
-
-#[test]
-fn a_manifest_without_its_schema_is_refused_by_the_key_s_name() {
-    let fs = Memory::new();
-    let output = root().join("bundle");
-    staged(&fs, &output, b"app").publish(&fs).unwrap();
-    let path = output.join(MANIFEST);
-    let mut manifest: serde_json::Value = serde_json::from_slice(&fs.read(&path).unwrap()).unwrap();
-    manifest.as_object_mut().unwrap().remove("schema");
-    fs.put(&path, &serde_json::to_vec(&manifest).unwrap())
-        .unwrap();
-    let error = ImageBundle::load(&fs, &output).unwrap_err().to_string();
-    assert!(
-        error.contains("has no `schema`") && error.contains("reads schema 13"),
-        "{error}"
-    );
+    let whole: serde_json::Value = serde_json::from_slice(&fs.read(&path).unwrap()).unwrap();
+    let mut lacking = whole.clone();
+    lacking.as_object_mut().unwrap().remove("purpose");
+    let mut more = whole;
+    more["another"] = 1.into();
+    for (manifest, why) in [
+        (lacking, "missing field `purpose`"),
+        (more, "unknown field `another`"),
+    ] {
+        fs.put(&path, &serde_json::to_vec(&manifest).unwrap())
+            .unwrap();
+        let error = ImageBundle::load(&fs, &output).unwrap_err().to_string();
+        assert!(
+            error.contains(why) && error.ends_with("build the bundle again"),
+            "{error}"
+        );
+    }
 }
 
 #[test]
@@ -208,20 +192,13 @@ fn a_bundle_says_what_it_was_built_from_and_one_that_does_not_is_refused() {
         Build::EspIdf
     );
 
-    // A schema-9 bundle without its build is refused, not read as no
+    // A bundle without its build is refused, not read as no
     // features: the field has no default.
     manifest.as_object_mut().unwrap().remove("build");
     fs.put(&path, &serde_json::to_vec(&manifest).unwrap())
         .unwrap();
     let error = ImageBundle::load(&fs, &output).unwrap_err().to_string();
     assert!(error.contains("missing field `build`"), "{error}");
-
-    // So is a bundle of schema 8, written before bundles said it.
-    manifest["schema"] = 8.into();
-    fs.put(&path, &serde_json::to_vec(&manifest).unwrap())
-        .unwrap();
-    let error = ImageBundle::load(&fs, &output).unwrap_err().to_string();
-    assert!(error.contains("has schema 8"), "{error}");
 }
 
 #[test]

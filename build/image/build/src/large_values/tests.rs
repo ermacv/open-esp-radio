@@ -143,7 +143,7 @@ fn collector(manifest: &Path, release: &Path, intermediates: &Path) -> Collector
 /// The compiler facts of the unit `hash` of `manifest`, for an executable
 /// of digest `binary`.
 fn facts(manifest: &Path, hash: &str, binary: Option<String>, records: Value) -> Value {
-    let mut facts = serde_json::json!({"schema":2,"driver_id":"current","manifest":manifest,
+    let mut facts = serde_json::json!({"driver_id":"current","manifest":manifest,
         "metadata_hash":hash,"max_move_bytes":4096,"records":records});
     if let Some(binary) = binary {
         facts["binary_sha256"] = binary.into();
@@ -155,7 +155,6 @@ fn facts(manifest: &Path, hash: &str, binary: Option<String>, records: Value) ->
 /// wrapper writes it.
 fn sidecar(name: &str, crate_hash: &str) -> Vec<u8> {
     serde_json::to_vec(&oer_build_image_taken::Sidecar {
-        schema: oer_build_image_taken::SIDECAR_SCHEMA,
         crate_hash: Some(crate_hash.into()),
         metadata_hash: "m".into(),
         driver_id: "current".into(),
@@ -181,7 +180,7 @@ fn taken(view: &View, deps: &Path, name: &str, hash: &str, second: u64) {
 /// and the sidecar of each `(name, hash)` of `crates`, whose crate hash is
 /// its name.
 fn link_list(view: &View, deps: &Path, binary: &str, crates: &[(&str, &str)]) {
-    use oer_build_image_taken::{LIST_SCHEMA, Linked, List, Source};
+    use oer_build_image_taken::{Linked, List, Source};
     let mut listed = Vec::from([Linked {
         name: binary.split('-').next().unwrap_or(binary).into(),
         hash: None,
@@ -199,7 +198,6 @@ fn link_list(view: &View, deps: &Path, binary: &str, crates: &[(&str, &str)]) {
         });
     }
     let list = List {
-        schema: LIST_SCHEMA,
         driver_id: "current".into(),
         crates: listed,
     };

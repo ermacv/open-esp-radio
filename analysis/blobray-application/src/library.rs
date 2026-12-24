@@ -814,7 +814,6 @@ pub fn register_accesses(
     let callees = crate::registers::Callees::capture(inputs, control)?;
     let mut input_limits = vec![AnalysisLimited::default(); inputs.len()];
     let mut summary = RegisterAccessSummary {
-        schema: 4,
         flow_local_budget_functions: 0,
         summary_outcomes: SummaryOutcomeCounts::default(),
         rom_signature_summary_unavailable_reasons: SummaryUnavailableCounts::default(),

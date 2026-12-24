@@ -82,10 +82,9 @@ these are not zero-count claims. Operation work exhaustion
 remain errors and never produce an ordinary resource-marked result.
 
 The register inventory folds existing typed counters by input with
-`AnalysisLimited::merge`; call summaries retain the whole corpus. Its JSON
-envelope and signature coverage are schema 1. The signature corpus gives the
+`AnalysisLimited::merge`; call summaries retain the whole corpus. The signature corpus gives the
 child CLI its name and limit and carries its resource document intact.
-Scenario suite/failure JSON (schema 1) and copies JSON (schema 3) retain one
+Scenario suite/failure JSON and copies JSON retain one
 resource document per operation. Repeated comparisons can analyze the same
 function again, so those operations are not merged as disjoint function sets.
 

@@ -38,7 +38,6 @@ struct Site {
 #[derive(Deserialize)]
 struct Document {
     analysis_resources: oer_analysis_riscv_model::AnalysisResources,
-    schema: u32,
     inputs: Vec<Input>,
     abi: Option<String>,
     call_summaries: bool,
@@ -196,15 +195,14 @@ fn finish(
     names: &[String],
     defined: &BTreeSet<String>,
 ) -> Result<Corpus> {
-    if document.schema != 8
-        || document.analysis_resources.limits.operation != LIMITS
+    if document.analysis_resources.limits.operation != LIMITS
         || document.inputs != inputs
         || document.symbols != names
         || document.abi.as_deref() != Some("riscv-integer")
         || !document.call_summaries
     {
         return Err(
-            "call-arguments schema, pins, names, ABI or work limit differ from the requested full corpus"
+            "call-arguments pins, names, ABI or work limit differ from the requested full corpus"
                 .into(),
         );
     }
@@ -254,7 +252,6 @@ mod tests {
             AnalysisResources::new(PROFILE, limits, AnalysisUsage { work_units: 123 }, limited);
         let document = Document {
             analysis_resources: resources.clone(),
-            schema: 8,
             inputs: vec![],
             abi: Some("riscv-integer".into()),
             call_summaries: true,

@@ -88,7 +88,7 @@ the operation, and a completed analysis is never discarded for them. A
 relocation to a `.L` local label in a read-only string section
 (`SHF_STRINGS`) shows the escaped text there in quotes; labels of other data,
 such as jump tables, get no text. The JSON document is
-`{"schema":13,"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"functions":[...]}`:
+`{"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"functions":[...]}`:
 an `analyzed` function carries its coverage, its value-semantics summary,
 `complete` and every record (instructions, blocks, edges, references,
 expressions, values, memory accesses, conditions and return values); a
@@ -122,7 +122,7 @@ displacements after it: such an access is a candidate to read, not a proof.
 An access whose last displacement is `--offset` (of `--width` bytes, when
 given) is reported with its instruction offset, kind and width; absolute
 addresses are no field. The JSON document is
-`{"schema":7,"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"offset":N,"width":W,"functions":[...],"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N,"unknown_addresses":N}`:
+`{"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"offset":N,"width":W,"functions":[...],"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N,"unknown_addresses":N}`:
 `blocked` lists the functions no analysis could read, `partial` counts the
 analyzed functions whose coverage or value semantics is incomplete and
 `partial_causes` breaks them down by cause (see
@@ -164,7 +164,7 @@ register state has no arguments; an argument naming an expression its
 function does not hold fails the command as a broken record.
 These are may-values of one site: there is no interprocedural expansion and
 a value does not prove that its path runs. The JSON document is
-`{"schema":8,"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"symbols":[...],"callers":[...],"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N}`;
+`{"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"symbols":[...],"callers":[...],"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N}`;
 `partial` counts analyzed functions whose coverage or semantics is
 incomplete, which can hold further sites or less precise values, and
 `partial_causes` breaks them down by cause.
@@ -254,7 +254,7 @@ analysis did not see.
 The walk charges the operation's work (`--max-work-units`); past the
 limit the command fails, as every analysis does, with no partial
 answer. The JSON document is
-`{"schema":2,"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"symbol":...,"parameter":N,"origins":[...],"shared":[...],"stores":[...],"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N,"scan":{...}}`,
+`{"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"symbol":...,"parameter":N,"origins":[...],"shared":[...],"stores":[...],"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N,"scan":{...}}`,
 `stores` present with `--stores` only.
 `blocked` lists the functions that cannot be analyzed, which can hold
 further sites.
@@ -333,7 +333,7 @@ other relocation references retain their relocation classification; they do
 not imply a call. Repeat `--symbol NAME` for several exact target names.
 
 The JSON document is
-`{"schema":7,"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"symbols":[...],"callers":[...],"stored":[...],"scan":{...},"functions":N,"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N}`.
+`{"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"symbols":[...],"callers":[...],"stored":[...],"scan":{...},"functions":N,"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N}`.
 Each `callers` entry has a `function` and `references`. A reference carries
 `{offset, site, kind, target, destination, relocation_kind, alternatives}`.
 `offset` retains the relocation's original offset or the transfer instruction's

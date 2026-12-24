@@ -1,7 +1,7 @@
 //! JSON documents printed by the `blobray` CLI with `--format json`.
 //!
 //! The renderer emits these shapes and typed clients decode them; payloads are
-//! the application/domain records themselves, not copies of their schemas.
+//! the application/domain records themselves, not copies of them.
 use oer_analysis_blobray_domain::{
     FunctionBlock, LibraryFunction, RegisterAccess, RegisterAccessSummary,
 };
@@ -9,11 +9,6 @@ use oer_analysis_riscv_model::{
     ArtifactId, CallAbi, FunctionCoverage, FunctionRecord, ReadOnlyWindow, SemanticSummary,
 };
 use serde::{Deserialize, Serialize};
-
-/// Schema of the `register-accesses` document
-/// (`{"schema":14,"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"records":[...],"groups":[...],"summary":{...}}`;
-/// `groups` only with `--group-by`, `call_results` only for selected result sources).
-pub const REGISTER_ACCESSES_SCHEMA: u32 = 14;
 
 /// One analyzed input of a `register-accesses` document, by position.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -23,10 +18,11 @@ pub struct RegisterAccessInput {
     pub sha256: ArtifactId,
 }
 
-/// Every register access of the analyzed inputs; see `REGISTER_ACCESSES_SCHEMA`.
+/// The `register-accesses` document: every register access of the analyzed inputs.
+/// `groups` only with `--group-by`, `call_results` only for selected result
+/// sources.
 #[derive(Clone, Debug, Serialize)]
 pub struct RegisterAccessDocument {
-    pub schema: u32,
     pub analysis_resources: oer_analysis_riscv_model::AnalysisResources,
     /// Selected callee names; absent for the load-only query.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -63,20 +59,12 @@ fn is_false(value: &bool) -> bool {
     !value
 }
 
-/// Schema of the `function-records` document
-/// (`{"schema":14,"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"functions":[...]}`).
-/// A name no input defines is refused before the analysis.
-pub const FUNCTION_RECORDS_SCHEMA: u32 = 14;
-pub const FIELD_ACCESSES_SCHEMA: u32 = 7;
-pub const CALLERS_SCHEMA: u32 = 7;
-
 /// Every memory access of the analyzed functions that lands on one field
 /// offset, as a field of its root ([`oer_analysis_blobray_application::field`]), and the functions no
 /// analysis could read.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FieldAccessesDocument {
-    pub schema: u32,
     pub analysis_resources: oer_analysis_riscv_model::AnalysisResources,
     pub inputs: Vec<RegisterAccessInput>,
     /// The calling convention the analysis assumed, if any.
@@ -114,7 +102,6 @@ pub struct FieldAccessesDocument {
 /// object and symbol order.
 #[derive(Clone, Debug, Serialize)]
 pub struct FunctionRecordsDocument {
-    pub schema: u32,
     pub analysis_resources: oer_analysis_riscv_model::AnalysisResources,
     pub inputs: Vec<RegisterAccessInput>,
     /// The calling convention the analysis assumed, if any.
@@ -158,7 +145,6 @@ pub enum NamedFunction {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CallersDocument {
-    pub schema: u32,
     pub analysis_resources: oer_analysis_riscv_model::AnalysisResources,
     pub inputs: Vec<RegisterAccessInput>,
     /// The calling convention the analysis assumed, if any.
@@ -187,16 +173,10 @@ pub struct CallersDocument {
     pub gaps: u64,
 }
 
-/// Schema of the `call-arguments` document
-/// (`{"schema":8,"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"symbols":[...],"callers":[...],"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N}`).
-/// Schema 8: an unknown argument names its cause (`UnknownCause`).
-pub const CALL_ARGUMENTS_SCHEMA: u32 = 8;
-
 /// The argument registers at every call site of the named functions.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CallArgumentsDocument {
-    pub schema: u32,
     pub analysis_resources: oer_analysis_riscv_model::AnalysisResources,
     pub inputs: Vec<RegisterAccessInput>,
     /// The calling convention the analysis assumed, if any.
@@ -225,16 +205,9 @@ pub struct CallArgumentsDocument {
     pub gaps: u64,
 }
 
-/// Schema of the `parameter-origins` document
-/// (`{"schema":2,"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"symbol":...,"parameter":N,"origins":[...],"shared":[...],"stores":[...]?,"blocked":[...],"partial":N,"partial_causes":{...},"gaps":N,"scan":{...}}`).
-/// Schema 2: the names the walk joined that several functions define
-/// (`shared`), and the parameter's stores (`stores`, with `--stores`).
-pub const PARAMETER_ORIGINS_SCHEMA: u32 = 4;
-
 /// Every origin of one parameter of one function.
 #[derive(Clone, Debug, Serialize)]
 pub struct ParameterOriginsDocument {
-    pub schema: u32,
     pub analysis_resources: oer_analysis_riscv_model::AnalysisResources,
     pub inputs: Vec<RegisterAccessInput>,
     /// The calling convention the analysis assumed, if any.
@@ -282,14 +255,10 @@ pub struct ParameterOriginsDocument {
     pub scan: oer_analysis_blobray_application::references::ScanSummary,
 }
 
-/// Schema of the `mmio-diff` document.
-pub const MMIO_DIFF_SCHEMA: u32 = 8;
-
 /// The MMIO difference of two builds.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MmioDiffDocument {
-    pub schema: u32,
     pub analysis_resources: oer_analysis_riscv_model::AnalysisResources,
     pub old: Vec<RegisterAccessInput>,
     pub new: Vec<RegisterAccessInput>,
@@ -306,9 +275,6 @@ pub struct MmioDiffDocument {
     pub diff: oer_analysis_blobray_domain::MmioDiff,
 }
 
-/// Schema of the `symbols` document (`{"schema":2,"inputs":[...],"symbols":[...]}`).
-pub const SYMBOLS_SCHEMA: u32 = 2;
-
 /// The set each file of the inputs is read by, and its encodings outside
 /// it.
 #[derive(Clone, Debug, Serialize)]
@@ -322,20 +288,15 @@ pub struct InstructionSetsDocument {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SymbolsDocument {
-    pub schema: u32,
     pub analysis_resources: oer_analysis_riscv_model::AnalysisResources,
     pub inputs: Vec<RegisterAccessInput>,
     pub symbols: Vec<oer_analysis_blobray_application::symbols::SymbolRow>,
 }
 
-/// Schema of the `strings` document (`{"schema":2,"inputs":[...],"strings":[...]}`).
-pub const STRINGS_SCHEMA: u32 = 2;
-
 /// The NUL-terminated text of the inputs' read-only data sections.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StringsDocument {
-    pub schema: u32,
     pub analysis_resources: oer_analysis_riscv_model::AnalysisResources,
     pub inputs: Vec<RegisterAccessInput>,
     pub strings: Vec<oer_analysis_blobray_application::symbols::StringRow>,

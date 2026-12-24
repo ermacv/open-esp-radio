@@ -32,7 +32,6 @@ pub struct Options {
 
 #[derive(Serialize)]
 struct Provenance<'a> {
-    schema: u32,
     chip: &'a str,
     esp_idf_revision: &'a str,
     abi: &'a str,
@@ -113,7 +112,7 @@ pub fn run(parent: oer_os_process::Parent, ctx: &Checkout, options: Options) -> 
         );
     }
     let report = serde_json::json!({
-        "schema": 1, "chip": options.chip, "revision": revision, "corpus": corpus,
+        "chip": options.chip, "revision": revision, "corpus": corpus,
         "covered": findings.signatures.len(), "uncovered_by_reason": reasons,
         "uncovered": uncovered, "failed_header_contexts": findings.failed_contexts,
         "conflicting_declarations": findings.conflicts,
@@ -157,7 +156,6 @@ pub fn run(parent: oer_os_process::Parent, ctx: &Checkout, options: Options) -> 
     }
     source::verify(parent, &options.idf, &findings.headers, revision)?;
     let provenance = Provenance {
-        schema: 1,
         chip: &options.chip,
         esp_idf_revision: revision,
         abi: "riscv32-ilp32-integer",

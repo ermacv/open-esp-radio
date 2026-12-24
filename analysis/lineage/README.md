@@ -88,7 +88,7 @@ identifier.
   evidence and body similarity of every step since that origin (`steps`), and
   its complete pairing chain whether or not a source name exists (`chain`),
   which follows a function across revisions that are all obfuscated;
-- `--names`: compact TOML map (schema 2) from each recovered generated name to
+- `--names`: compact TOML map from each recovered generated name to
   its source name, origin revision, weakest evidence and lowest body
   similarity;
 - `--redefine-syms`: `generated source` lines for

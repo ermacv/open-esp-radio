@@ -12,8 +12,8 @@
 use std::collections::BTreeSet;
 
 use oer_build_image_taken::{
-    Bodiless, BodilessKind, Call, Class, Edge, Forging, Form, Generation, LIST_SCHEMA, Linked,
-    List, Read, Refusal, Retyping, SIDECAR_SCHEMA, Sidecar, Source, SysrootCrate, Taken, Target,
+    Bodiless, BodilessKind, Call, Class, Edge, Forging, Form, Generation, Linked, List, Read,
+    Refusal, Retyping, Sidecar, Source, SysrootCrate, Taken, Target,
 };
 use rustc_public::{
     CrateDef, CrateItem, ItemKind,
@@ -711,7 +711,6 @@ pub fn write(
     configuration: &crate::report::Configuration,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let sidecar = Sidecar {
-        schema: SIDECAR_SCHEMA,
         crate_hash,
         metadata_hash: configuration.metadata_hash.clone(),
         driver_id: configuration.driver_id.clone(),
@@ -761,7 +760,6 @@ pub fn write_link(
         });
     }
     let list = List {
-        schema: LIST_SCHEMA,
         driver_id: configuration.driver_id.clone(),
         crates,
     };

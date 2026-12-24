@@ -26,9 +26,6 @@ use serde::Serialize;
 
 use crate::Result;
 
-/// Schema of `target/verification/<chip>/copies.json`.
-pub const SCHEMA: u32 = 3;
-
 /// What the comparison of one function's copies shows.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -92,7 +89,6 @@ pub struct Function {
 /// The report of one chip.
 #[derive(Clone, Debug, Serialize)]
 pub struct Report {
-    pub schema: u32,
     pub analysis_resources: Vec<OperationResources>,
     pub chip: String,
     /// The pinned ROM ELFs, libraries and built vendor images compared, by
@@ -608,7 +604,6 @@ pub fn compare(
     }
     functions.sort_by(|a, b| (a.verdict, &a.name, &a.rom).cmp(&(b.verdict, &b.name, &b.rom)));
     Ok(Report {
-        schema: SCHEMA,
         analysis_resources: resources.into_inner(),
         chip: chip.to_owned(),
         roms: roms.iter().map(|i| i.id.clone()).collect(),

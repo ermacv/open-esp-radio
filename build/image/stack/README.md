@@ -67,7 +67,7 @@ it; every other list is the union) and reads the bodiless functions in the
 toolchain's archives the list names, with the Rust target's set
 (`taken::target_set`, by the letters of the target's name).
 
-A unit whose sidecar is missing, unreadable, of another schema or driver,
+A unit whose sidecar is missing, unreadable, of another driver,
 or names another crate hash than the list (written for another build of
 the crate) is `Coverage::Missing` with why, and its facts are not in the
 fact; a missing or unreadable list is the one such unit. The link's own
