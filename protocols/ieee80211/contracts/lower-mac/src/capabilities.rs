@@ -1,7 +1,8 @@
-//! What a lower-MAC backend supports and what it performs autonomously.
+//! What a lower-MAC backend supports.
 
 use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::{
+    ampdu::SubframeDistance,
     channel::{Band, Channel, ChannelWidth},
     he::HeChannelWidthSet,
     ht::MinimumMpduStartSpacing,
@@ -9,11 +10,13 @@ use oer_protocols_ieee80211_wire::{
         Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, HtGuardInterval, HtMcs, HtRate, PhyRate,
         PpduBandwidth, SpatialStreams,
     },
-    qos::WmmAccessCategory,
 };
 
 use crate::control::{ReceiveFilter, VifRole};
-use oer_portable_values_bounded::Set;
+use crate::extensions::AmpduCapabilities;
+use oer_portable_values_bounded::bits::U8;
+use oer_portable_values_bounded::{Length, Set};
+use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 
 oer_portable_values_bounded::members! {
     /// A channel width without its geometry: the side of a 40 MHz channel's
@@ -171,7 +174,7 @@ pub struct RateSupport {
     /// LDPC coding of HE PPDUs.
     pub he_ldpc: Support,
     /// Spatial streams of HT and HE rates.
-    pub spatial_streams: u8,
+    pub spatial_streams: SpatialStreams,
 }
 
 impl RateSupport {
@@ -190,14 +193,14 @@ impl RateSupport {
             PhyRate::Ht(rate) => match self.ht_max_mcs {
                 Some(max) => {
                     rate.mcs().index() <= max.index()
-                        && rate.mcs().spatial_streams() <= self.spatial_streams
+                        && rate.mcs().spatial_streams().count() <= self.spatial_streams.count()
                 }
                 None => false,
             },
             PhyRate::He(rate) => match self.he_max_mcs {
                 Some(max) => {
                     rate.mcs().index() <= max.index()
-                        && rate.spatial_streams().count() <= self.spatial_streams
+                        && rate.spatial_streams().count() <= self.spatial_streams.count()
                         && (!rate.dcm() || self.he_dcm.is_supported())
                         && (matches!(rate.fec(), FecCoding::Bcc) || self.he_ldpc.is_supported())
                 }
@@ -207,50 +210,15 @@ impl RateSupport {
     }
 }
 
-oer_portable_values_bounded::members! {
-    /// A piece of work a backend performs without software on the air timeline.
-    ///
-    /// The first six are below the port on every backend that has them; the
-    /// others are work portable code performs above the port unless the
-    /// backend reports it, in which case the portable owner delegates instead.
-    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    pub enum HardwareService {
-        /// Append the FCS to every transmitted MPDU and check it on reception.
-        Fcs,
-        /// Send the ACK a received individually addressed frame solicits.
-        ImmediateAck,
-        /// Count down a chosen CSMA/CA backoff and arbitrate the medium.
-        BackoffCountdown,
-        /// Encrypt and authenticate protected frames with an installed key.
-        CipherTransform,
-        /// Match received A-MPDUs against receive Block Ack agreements and
-        /// answer them with a BlockAck.
-        RxBlockAckMatching,
-        /// Capture the BlockAck answering a transmitted A-MPDU.
-        TxBlockAckCapture,
-        /// Assign sequence numbers.
-        SequenceNumbers,
-        /// Select the key of an outgoing frame.
-        KeySelection,
-        /// Reorder received MPDUs of a Block Ack agreement.
-        RxReorder,
-        /// Select the MPDUs a following A-MPDU attempt retransmits.
-        AmpduRetrySelection,
-    }
-}
-
-/// The work a backend performs without software on the air timeline: the
-/// contract's term for its set of [`HardwareService`]s.
-pub type HardwareServices = Set<HardwareService>;
+/// The octets of an MPDU, without its FCS and MIC: as many as a PPDU's length field of 16
+/// bits can say.
+pub type MpduOctets = Length<{ u16::MAX as usize }>;
 
 /// The parametric limits of a backend: which values of the base port's
 /// operations it accepts. It does not change while the port exists.
 ///
-/// Constructors of checked values refuse inputs outside these limits. An
-/// optional feature states its own limits in its own capabilities, as a
-/// port states what it aggregates
-/// ([`RadioPort::ampdu_capabilities`](crate::RadioPort::ampdu_capabilities)).
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+/// Constructors of checked values refuse inputs outside these limits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LowerMacCapabilities {
     /// Radio bands the backend can tune to.
     pub bands: Set<Band>,
@@ -258,16 +226,11 @@ pub struct LowerMacCapabilities {
     pub formats: FormatWidths,
     /// Transmit rates and their PHY constraints.
     pub rates: RateSupport,
-    /// MAC work the backend performs autonomously.
-    pub services: HardwareServices,
-    /// Transmit queues, each holding at most one attempt in flight: one or
-    /// four. With four, queue `n` serves the access category whose ACI is
-    /// `n`; with one, every access category shares it. See
-    /// [`Self::tx_queue`].
-    pub tx_queues: u8,
+    /// What it aggregates.
+    pub ampdu: AmpduCapabilities,
     /// The longest MPDU a transmit buffer holds, without FCS
     /// and MIC.
-    pub max_mpdu_length: u16,
+    pub max_mpdu_length: MpduOctets,
     /// The lowest [`TxPower::MaxDbm`](crate::TxPower::MaxDbm) ceiling the
     /// backend applies; `None` when it applies none.
     pub tx_power_ceiling_min_dbm: Option<oer_protocols_ieee80211_wire::power::Dbm>,
@@ -280,26 +243,21 @@ pub struct LowerMacCapabilities {
     pub access_point_receive_filters: ReceiveFilter,
     /// Highest TID of a receive Block Ack agreement.
     pub rx_block_ack_max_tid: Tid,
-    /// Largest receive Block Ack window.
-    pub rx_block_ack_max_window: u16,
+    /// Largest receive Block Ack window; `None` when it runs no agreement.
+    pub rx_block_ack_max_window: Option<BlockAckWindow>,
     /// Whether the backend delivers a received MPDU carrying an A-MSDU
     /// inside an A-MPDU of a receive Block Ack agreement. Only then does
     /// the recipient grant an originator's request for A-MSDUs in the
     /// agreement (IEEE Std 802.11-2020 9.4.1.13, A-MSDU Supported).
     pub rx_amsdu_in_ampdu: bool,
     /// Largest AIFSN an EDCA record may carry.
-    pub edca_max_aifsn: u8,
+    pub edca_max_aifsn: U8<4>,
     /// Largest contention-window exponent (`ECWmin`, `ECWmax`) an EDCA
     /// record may carry.
-    pub edca_max_cw_exponent: u8,
+    pub edca_max_cw_exponent: U8<4>,
     /// Largest TXOP limit retained by the backend.
     /// An access sends a single frame.
     pub edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit,
-}
-
-/// The larger of two octet counts.
-const fn larger(one: u32, two: u32) -> u32 {
-    if one > two { one } else { two }
 }
 
 impl LowerMacCapabilities {
@@ -330,26 +288,26 @@ impl LowerMacCapabilities {
 
     /// The largest minimum subframe an aggregate at a rate the backend sends
     /// asks: its fastest rates' at the longest spacing.
-    pub const fn largest_minimum_subframe(self) -> u32 {
-        larger(
-            larger(self.largest_ht(Width::Mhz20), self.largest_ht(Width::Mhz40)),
-            larger(self.largest_he(Width::Mhz20), self.largest_he(Width::Mhz40)),
-        )
+    pub const fn largest_minimum_subframe(self) -> SubframeDistance {
+        let ht = self
+            .largest_ht(Width::Mhz20)
+            .longer(self.largest_ht(Width::Mhz40));
+        let he = self
+            .largest_he(Width::Mhz20)
+            .longer(self.largest_he(Width::Mhz40));
+        ht.longer(he)
     }
 
     /// [`Self::largest_minimum_subframe`] of the HT rates at `width`.
-    const fn largest_ht(self, width: Width) -> u32 {
-        let mut largest = 0;
+    const fn largest_ht(self, width: Width) -> SubframeDistance {
+        let mut largest = SubframeDistance::ZERO;
         let mut index = 0;
         while let Some(mcs) = HtMcs::new(index)
             && let Some(rate) = HtRate::new(mcs, width.bandwidth(), HtGuardInterval::Short)
         {
             index = index.saturating_add(1);
             if self.formats.ht.includes(width.set()) && self.rates.supports(PhyRate::Ht(rate)) {
-                largest = larger(
-                    largest,
-                    rate.minimum_subframe(MinimumMpduStartSpacing::Us16),
-                );
+                largest = largest.longer(rate.minimum_subframe(MinimumMpduStartSpacing::Us16));
             }
         }
         largest
@@ -357,13 +315,13 @@ impl LowerMacCapabilities {
 
     /// [`Self::largest_minimum_subframe`] of the HE rates at `width`: DCM
     /// halves a rate, and the coding does not change it.
-    const fn largest_he(self, width: Width) -> u32 {
+    const fn largest_he(self, width: Width) -> SubframeDistance {
         let fec = if self.rates.he_ldpc.is_supported() {
             FecCoding::Ldpc
         } else {
             FecCoding::Bcc
         };
-        let mut largest = 0;
+        let mut largest = SubframeDistance::ZERO;
         let mut streams = 1;
         while let Some(count) = SpatialStreams::new(streams) {
             streams = streams.saturating_add(1);
@@ -380,23 +338,11 @@ impl LowerMacCapabilities {
             {
                 index = index.saturating_add(1);
                 if self.formats.he.includes(width.set()) && self.rates.supports(PhyRate::He(rate)) {
-                    largest = larger(
-                        largest,
-                        rate.minimum_subframe(MinimumMpduStartSpacing::Us16),
-                    );
+                    largest = largest.longer(rate.minimum_subframe(MinimumMpduStartSpacing::Us16));
                 }
             }
         }
         largest
-    }
-
-    /// The queue an attempt of `access_category` occupies.
-    pub const fn tx_queue(self, access_category: WmmAccessCategory) -> u8 {
-        if self.tx_queues >= 4 {
-            access_category as u8
-        } else {
-            0
-        }
     }
 
     /// The receive rules an interface of `role` may request.
@@ -432,20 +378,21 @@ mod tests {
                 he_max_mcs: HeMcs::new(9),
                 he_dcm: Support::Supported,
                 he_ldpc: Support::Supported,
-                spatial_streams: 1,
+                spatial_streams: oer_protocols_ieee80211_wire::phy::SpatialStreams::ONE,
             },
-            services: HardwareService::Fcs.set(),
-            tx_queues: 4,
-            max_mpdu_length: 2304,
+            ampdu: AmpduCapabilities::NONE,
+            max_mpdu_length: crate::MpduOctets::constant::<2304>(),
             tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
             individual_no_ack: PhyFormat::NonHt.set(),
             station_receive_filters: ReceiveRule::BSS_MEMBER,
             access_point_receive_filters: ReceiveRule::BSS_MEMBER,
             rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
-            rx_block_ack_max_window: 64,
+            rx_block_ack_max_window: Some(
+                oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
+            ),
             rx_amsdu_in_ampdu: true,
-            edca_max_aifsn: 15,
-            edca_max_cw_exponent: 10,
+            edca_max_aifsn: oer_portable_values_bounded::bits::U8::constant::<15>(),
+            edca_max_cw_exponent: oer_portable_values_bounded::bits::U8::constant::<10>(),
             edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(
                 u16::MAX,
             ),
@@ -458,9 +405,9 @@ mod tests {
     #[test]
     fn the_largest_minimum_subframe_is_the_fastest_offered_rate_s() {
         let narrow = capabilities(Width::Mhz20.set());
-        assert_eq!(narrow.largest_minimum_subframe(), 230);
+        assert_eq!(narrow.largest_minimum_subframe().get(), 230);
         let wide = capabilities(Width::Mhz20.set().union(Width::Mhz40.set()));
-        assert_eq!(wide.largest_minimum_subframe(), 300);
+        assert_eq!(wide.largest_minimum_subframe().get(), 300);
         let no_he = LowerMacCapabilities {
             rates: RateSupport {
                 he_max_mcs: None,
@@ -468,7 +415,7 @@ mod tests {
             },
             ..narrow
         };
-        assert_eq!(no_he.largest_minimum_subframe(), 145);
+        assert_eq!(no_he.largest_minimum_subframe().get(), 145);
     }
 
     /// A rate is sent at a bandwidth its format is offered at: on a 40 MHz

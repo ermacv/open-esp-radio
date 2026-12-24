@@ -238,7 +238,7 @@ fn parses_disabled_partial_bss_color() {
     assert!(!operation.bss_color_enabled());
     assert!(operation.partial_bss_color());
     assert_eq!(operation.effective_bss_color(), BssColor::ZERO);
-    assert_eq!(operation.basic_mcs_nss_map(), 0xfffd);
+    assert_eq!(operation.fields.basic_mcs_nss(), 0xfffd);
 }
 
 #[test]
@@ -267,7 +267,7 @@ fn recovers_vendor_ap_he20_peer_state() {
     assert_eq!(state.bss_color().get(), 27);
     assert!(state.bss_color_enabled());
     assert!(!state.partial_bss_color());
-    assert_eq!(state.basic_mcs_nss_map(), 0xfffc);
+    assert_eq!(state.operation.basic_mcs_nss(), 0xfffc);
     assert_eq!(state.rts_threshold(), None);
     assert!(state.extended_range_single_user_disabled());
     assert!(!state.extended_range_single_user_permitted());

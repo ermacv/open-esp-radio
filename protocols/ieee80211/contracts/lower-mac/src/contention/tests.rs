@@ -16,20 +16,21 @@ const CAPS: crate::LowerMacCapabilities = crate::LowerMacCapabilities {
 
         he_dcm: crate::Support::Unsupported,
         he_ldpc: crate::Support::Unsupported,
-        spatial_streams: 1,
+        spatial_streams: oer_protocols_ieee80211_wire::phy::SpatialStreams::ONE,
     },
-    services: crate::HardwareService::Fcs.set(),
-    tx_queues: 4,
-    max_mpdu_length: 2304,
+    ampdu: crate::AmpduCapabilities::NONE,
+    max_mpdu_length: crate::MpduOctets::constant::<2304>(),
     tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
     individual_no_ack: crate::PhyFormat::NonHt.set(),
     station_receive_filters: crate::ReceiveRule::BSS_MEMBER,
     access_point_receive_filters: crate::ReceiveRule::BSS_MEMBER,
     rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
-    rx_block_ack_max_window: 64,
+    rx_block_ack_max_window: Some(
+        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
+    ),
     rx_amsdu_in_ampdu: true,
-    edca_max_aifsn: 15,
-    edca_max_cw_exponent: 10,
+    edca_max_aifsn: oer_portable_values_bounded::bits::U8::constant::<15>(),
+    edca_max_cw_exponent: oer_portable_values_bounded::bits::U8::constant::<10>(),
     edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(u16::MAX),
 };
 

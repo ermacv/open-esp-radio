@@ -4,7 +4,7 @@ use super::*;
 use crate::model::installed;
 use core::num::NonZeroU16;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    IndeterminateCause, Protection, RadioPort, SingleResponse, TxResponse, TxStage,
+    IndeterminateCause, PortRates, Protection, SingleResponse, TxResponse, TxStage,
 };
 use oer_protocols_ieee80211_wire::he::BssColor;
 
@@ -17,11 +17,11 @@ const ACK_AT_6M: u64 = 20 + 4 * (16 + 14 * 8 + 6_u64).div_ceil(24) + 6;
 const BLOCK_ACK_AT_6M: u64 = 20 + 4 * (16 + 32 * 8 + 6_u64).div_ceil(24) + 6;
 
 /// A 30-octet MPDU and its FCS.
-const PSDU: PsduOctets = PsduOctets(30 + 4);
+const PSDU: PsduOctets = PsduOctets::new(30 + 4);
 
 /// The PPDU of [`PSDU`] at an OFDM rate of `bits_per_symbol`.
 const fn ppdu(bits_per_symbol: u64) -> u64 {
-    20 + 4 * (16 + 8 * PSDU.0 as u64 + 6).div_ceil(bits_per_symbol) + 6
+    20 + 4 * (16 + 8 * PSDU.get() as u64 + 6).div_ceil(bits_per_symbol) + 6
 }
 
 const fn air(transmissions: u16, rate: PhyRate) -> Air {
@@ -70,7 +70,7 @@ fn a_publication_costs_its_own_ppdu_and_response_only() {
         // 24 Mb/s: 96 bits a symbol; 16 + 8000 + 6 bits take 84 symbols.
         let ppdu = 20 + 4 * 84 + 6;
         assert_eq!(
-            single_cost(&plan, PsduOctets(1_000), &outcome),
+            single_cost(&plan, PsduOctets::new(1_000), &outcome),
             TxEstimate::Estimated(Duration::from_micros(ppdu + 10 + ACK_AT_6M))
         );
     });
@@ -90,13 +90,13 @@ fn a_publication_the_model_cannot_time_is_unknown() {
         let outcome: SingleOutcome<(), ()> =
             TxOutcome::Ended(SingleEnd::AckTimeout(air(1, slow.get())));
         assert_eq!(
-            single_cost(&plan, PsduOctets(u32::MAX), &outcome),
+            single_cost(&plan, PsduOctets::new(u32::MAX), &outcome),
             TxEstimate::Unknown
         );
         let aggregate: AggregateOutcome<(), ()> =
             TxOutcome::Ended(AggregateEnd::AckTimeout(air(1, slow.get())));
         assert_eq!(
-            aggregate_cost(Protection::None, PsduOctets(u32::MAX), &aggregate),
+            aggregate_cost(Protection::None, PsduOctets::new(u32::MAX), &aggregate),
             TxEstimate::Unknown
         );
     });

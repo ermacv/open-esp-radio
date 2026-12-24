@@ -8,11 +8,14 @@ repository.workspace = true
 description = "ESP32-S31 octal PSRAM: its cold bring-up over its IP blocks, its mapping and the one loan of its bytes"
 
 [dependencies]
+oer-portable-bus-byte-registers = { path = "../../../../../portable/bus/byte-registers" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["must_cast"] }
 oer-soc-espressif-esp32s31-knowledge = { path = "../../knowledge" }
 oer-soc-espressif-esp32s31-ip-cache-block = { path = "../../ip/cache/block" }
 oer-soc-espressif-esp32s31-ip-hp-alive-sys-block = { path = "../../ip/hp-alive-sys/block" }
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
+oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block = { path = "../../ip/i2c-ana-mst/block" }
+oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block = { path = "../../ip/lp-aon-clkrst/block" }
 oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block = { path = "../../ip/iomux-mspi-pin/block" }
 oer-soc-espressif-esp32s31-ip-memspi2-block = { path = "../../ip/memspi2/block" }
 oer-soc-espressif-esp32s31-ip-memspi3-block = { path = "../../ip/memspi3/block" }

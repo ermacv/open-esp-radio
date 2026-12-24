@@ -24,7 +24,6 @@ pub const HT_OPERATION_IE_LEN: usize = 24;
 pub struct HtDuplicateMcs32;
 
 impl HtDuplicateMcs32 {
-    pub const INDEX: u8 = 32;
     pub const CAPABILITY_IE_BYTE: usize = 9;
     pub const CAPABILITY_IE_MASK: u8 = HtMcs32Octet::from_bytes([0])
         .with_supported(true)
@@ -172,7 +171,6 @@ pub const fn ht_operation_ie(
 pub struct HtPeerCapabilities {
     capability_info: HtCapabilityInfo,
     ampdu_parameters: u8,
-    rx_mcs_0_to_7: core::num::NonZeroU8,
     rx_ht_duplicate_mcs32: bool,
 }
 
@@ -215,17 +213,6 @@ impl HtPeerCapabilities {
             None
         }
     }
-
-    /// Highest common one-spatial-stream MCS advertised by the peer.
-    pub const fn highest_rx_mcs(self) -> u8 {
-        let mut highest = 0_u8;
-        let mut above = self.rx_mcs_0_to_7.get() >> 1;
-        while above != 0 {
-            highest = highest.saturating_add(1);
-            above >>= 1;
-        }
-        highest
-    }
 }
 
 /// Parse a complete information-element stream into one-stream HT facts.
@@ -236,12 +223,12 @@ pub fn ht_peer_capabilities(bytes: &[u8]) -> Option<HtPeerCapabilities> {
         if let Ok(record) = <&[u8; HT_CAPABILITY_IE_LEN]>::try_from(record)
             && let [id, _, c0, c1, ampdu_parameters, rx_mcs_0_to_7, ..] = *record
             && ElementId::new(id) == ElementId::HT_CAPABILITIES
-            && let Some(rx_mcs_0_to_7) = core::num::NonZeroU8::new(rx_mcs_0_to_7)
+            // It receives a one-stream MCS at least.
+            && rx_mcs_0_to_7 != 0
         {
             return Some(HtPeerCapabilities {
                 capability_info: HtCapabilityInfo::from_bytes([c0, c1]),
                 ampdu_parameters,
-                rx_mcs_0_to_7,
                 rx_ht_duplicate_mcs32: HtMcs32Octet::from_bytes([
                     record[HtDuplicateMcs32::CAPABILITY_IE_BYTE]
                 ])
@@ -291,13 +278,13 @@ impl HtAmpduParameters {
     /// octets.
     ///
     /// SOURCE: IEEE Std 802.11-2020, 9.4.2.55.3 (A-MPDU Parameters field).
-    pub const fn max_ampdu_length(self) -> u32 {
-        match self.exponent().get() {
+    pub const fn max_ampdu_length(self) -> crate::ampdu::PsduOctets {
+        crate::ampdu::PsduOctets::new(match self.exponent().get() {
             0 => (1 << 13) - 1,
             1 => (1 << 14) - 1,
             2 => (1 << 15) - 1,
             _ => (1 << 16) - 1,
-        }
+        })
     }
 }
 
@@ -349,10 +336,22 @@ oer_portable_values_wire::bitfield! {
     }
 }
 
+/// A time in quarters of a microsecond, the least Minimum MPDU Start Spacing: with it the octets
+/// that a rate sends in one are counted in a `u32`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct QuarterMicroseconds(u32);
+
+impl QuarterMicroseconds {
+    /// Their number, 64 at most.
+    pub(crate) const fn count(self) -> u32 {
+        self.0
+    }
+}
+
 impl MinimumMpduStartSpacing {
-    /// The time as quarters of a microsecond.
-    pub(crate) const fn quarters_of_a_microsecond(self) -> u32 {
-        match self {
+    /// The time.
+    pub(crate) const fn time(self) -> QuarterMicroseconds {
+        QuarterMicroseconds(match self {
             Self::NoRestriction => 0,
             Self::Us0_25 => 1,
             Self::Us0_5 => 2,
@@ -361,6 +360,6 @@ impl MinimumMpduStartSpacing {
             Self::Us4 => 16,
             Self::Us8 => 32,
             Self::Us16 => 64,
-        }
+        })
     }
 }

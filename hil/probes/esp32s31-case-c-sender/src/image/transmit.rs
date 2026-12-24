@@ -18,7 +18,9 @@ use super::{Duration, Failure, Timer, service, wait_micros};
 use crate::radio::Sources;
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
-use oer_ip_espressif_wifi_mac_block::{MacTxQueueIndex, MacTxQueueOwnership, TX_TAIL_BYTES};
+use oer_ip_espressif_wifi_mac_block::{
+    MacTxPowerCode, MacTxQueueIndex, MacTxQueueOwnership, TX_TAIL_BYTES,
+};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_values_bounded::Index;
@@ -26,10 +28,10 @@ use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee80211_contracts_lower_mac::owner::Station;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Backoff, BackoffDraw, ByCategory, Contention, Delivery, EdcaParameterSet, FrameRoom,
-    IndeterminateCause, Joins, Laying, PhyRate, Ppdu, Protection, Publish, Published, RadioPort,
-    RemainingLifetime, Sent, Settlement, SingleEnd, SingleOutcome, SingleResponse, SupportedEdca,
-    TxOutcome, TxPort, TxResponse, TxStage,
+    Backoff, BackoffDraw, ByCategory, ChainLength, Contention, Delivery, EdcaParameterSet,
+    FrameRoom, IndeterminateCause, Joins, Laying, PhyRate, PortRates, Ppdu, Protection, Publish,
+    Published, RemainingLifetime, Sent, Settlement, SingleEnd, SingleOutcome, SingleResponse,
+    SupportedEdca, TxOutcome, TxPort, TxResponse, TxStage,
 };
 use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_core_datapath::record;
@@ -64,7 +66,7 @@ pub(super) const BYTES: usize = 26 + 8 + 8 + FRAME + 2;
 /// at a time.
 pub(super) const BUFFERS: usize = if cfg!(feature = "buffers-64") { 64 } else { 8 };
 /// The most frames a stream's aggregate goes with: every buffer.
-pub(super) const MOST_SUBFRAMES: u16 = BUFFERS as u16;
+pub(super) const MOST_SUBFRAMES: ChainLength = ChainLength::constant::<BUFFERS>();
 /// The time a frame has to leave, in TU: past it the hardware's timeout
 /// ends a frame the air did not take, and the burst goes on.
 const LIFETIME_TU: u16 = 20;
@@ -1105,7 +1107,7 @@ pub(super) fn queue_state(access: &mut OpenMac) -> service::QueueState {
                 service::QueueEvent::Clear
             },
         },
-        active_state: snapshot.mac_active_state,
+        active_state: snapshot.mac_active_state.to_u8(),
         hang: service::HangCounters {
             rx: snapshot.hang.rx,
             tx: snapshot.hang.tx,
@@ -1124,14 +1126,15 @@ pub(super) fn queue_power(access: &mut OpenMac) -> [service::Reading; 4] {
         .wifi_mac_hal()
         .ordinary_tx_queue_snapshot(QUEUE)
         .power_codes;
-    let mut index = 0_u8;
-    codes.map(|code| {
-        let reading = service::Reading {
-            item: service::Item::MacTxQueuePower,
-            index,
-            value: service::Value::Signed(i32::from(code)),
-        };
-        index = index.saturating_add(1);
-        reading
-    })
+    let reading = |index, code: MacTxPowerCode| service::Reading {
+        item: service::Item::MacTxQueuePower,
+        index,
+        value: service::Value::Signed(i32::from(code.get().cast_signed())),
+    };
+    [
+        reading(0, codes.data_primary),
+        reading(1, codes.data_alternate),
+        reading(2, codes.rts_primary),
+        reading(3, codes.rts_alternate),
+    ]
 }

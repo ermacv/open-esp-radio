@@ -6,6 +6,7 @@ use oer_portable_values_bounded::{Index, bits::U32};
 
 use super::Mac;
 use crate::registers::{
+    broadcast_ru_high, broadcast_ru_low,
     dictionaries::ErsuAckRate,
     ersu_and_vht_control::{AutoAckAllowErsu, BsrAciHighComparisonMethod},
     protection::SoftwareCts,
@@ -88,27 +89,69 @@ impl<P: Placement> Mac<P> {
     /// complete-IE byte five bit zero `ER-SU-Disable`. That is the vendor-named
     /// `AUTO_ACK_ALLOW_ERSU` bit's `DISALLOWED`.
     pub fn set_extended_range_single_user(&mut self, allowed: AutoAckAllowErsu) {
-        let init = &mut self.he_init_suffix;
-        init.modify_ersu_and_vht_control(|w| {
+        self.he_init_suffix.modify_ersu_and_vht_control(|w| {
             w.set_auto_ack_allow_ersu(allowed);
         });
         match allowed {
             AutoAckAllowErsu::Disallowed => {}
             AutoAckAllowErsu::Allowed => {
-                init.modify_ersu_ack_rate(|w| {
-                    w.set_rate_0(ErsuAckRate::Ordinary.into());
-                });
-                init.modify_ersu_ack_rate(|w| {
-                    w.set_rate_1(ErsuAckRate::Ordinary.into());
-                });
-                init.modify_ersu_ack_rate(|w| {
-                    w.set_rate_2(ErsuAckRate::Ordinary.into());
-                });
-                init.modify_ersu_ack_rate(|w| {
-                    w.set_rate_3(ErsuAckRate::Ordinary.into());
-                });
+                self.set_extended_range_answer_rate(ErsuAckRate::Ordinary);
             }
         }
+    }
+
+    /// The four rates of an answer in the extended-range format, one value.
+    ///
+    /// SOURCE(esp32s31): complete pinned
+    /// `libpp.a[hal_mac_ctl.o]::hal_he_set_ersu_ack_rate`, size `0x4e`.
+    pub(super) fn set_extended_range_answer_rate(&mut self, rate: ErsuAckRate) {
+        let octet = rate.into();
+        let init = &mut self.he_init_suffix;
+        init.modify_ersu_ack_rate(|w| {
+            w.set_rate_0(octet);
+        });
+        init.modify_ersu_ack_rate(|w| {
+            w.set_rate_1(octet);
+        });
+        init.modify_ersu_ack_rate(|w| {
+            w.set_rate_2(octet);
+        });
+        init.modify_ersu_ack_rate(|w| {
+            w.set_rate_3(octet);
+        });
+    }
+
+    /// The three identifiers whose resource units of a Trigger or of an HE MU
+    /// PPDU this station takes beside its own; the third is always zero.
+    ///
+    /// SOURCE(esp32s31): complete pinned
+    /// `libpp.a[hal_mac_ctl.o]::hal_he_set_bcast_ru`, size `0x62`, whose
+    /// callers give it zero for the third: six fresh-read RMWs, each enable
+    /// before its value.
+    pub(super) fn set_broadcast_resource_units(
+        &mut self,
+        first: U32<{ broadcast_ru_low::VALUE_WIDTH }>,
+        second: U32<{ broadcast_ru_high::LOW_VALUE_WIDTH }>,
+    ) {
+        let init = &mut self.he_init_suffix;
+        init.modify_broadcast_ru_low(|w| {
+            w.set_enable();
+        });
+        init.modify_broadcast_ru_low(|w| {
+            w.set_value(first);
+        });
+        init.modify_broadcast_ru_high(|w| {
+            w.set_low_enable();
+        });
+        init.modify_broadcast_ru_high(|w| {
+            w.set_low_value(second);
+        });
+        init.modify_broadcast_ru_high(|w| {
+            w.set_high_enable();
+        });
+        init.modify_broadcast_ru_high(|w| {
+            w.set_high_value(U32::ZERO);
+        });
     }
 
     /// Apply the complete hardware-visible `hal_he_init` suffix.
@@ -155,25 +198,8 @@ impl<P: Placement> Mac<P> {
             w.set_beacon_filter_frame_crc_state(U32::constant::<1>());
         });
 
-        // Complete hal_he_set_bcast_ru(0x7fd, 0, 0): six independent RMWs.
-        init.modify_broadcast_ru_low(|w| {
-            w.set_enable();
-        });
-        init.modify_broadcast_ru_low(|w| {
-            w.set_value(U32::constant::<0x7fd>());
-        });
-        init.modify_broadcast_ru_high(|w| {
-            w.set_low_enable();
-        });
-        init.modify_broadcast_ru_high(|w| {
-            w.set_low_value(U32::constant::<0>());
-        });
-        init.modify_broadcast_ru_high(|w| {
-            w.set_high_enable();
-        });
-        init.modify_broadcast_ru_high(|w| {
-            w.set_high_value(U32::constant::<0>());
-        });
+        self.set_broadcast_resource_units(U32::constant::<0x7fd>(), U32::ZERO);
+        let init = &mut self.he_init_suffix;
 
         // Complete hal_he_set_uora_parameter with packed argument byte 0x2b.
         init.modify_uora_control(|w| {

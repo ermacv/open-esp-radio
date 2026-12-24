@@ -18,8 +18,8 @@
 //! | an invalid Block Ack agreement | [`SupportedBlockAck`], [`SupportedTid`] |
 //! | an unsupported EDCA record | [`SupportedEdca`] |
 //!
-//! These stay the world's outcomes: a clock that could not be read, a TSF that failed its timing check, and hardware that rejects a
-//! key or misreads a programmed agreement (a fault).
+//! These stay the world's outcomes: hardware that rejects a key or misreads a programmed
+//! agreement (a fault).
 //!
 //! # Capabilities
 //!
@@ -64,20 +64,19 @@
 //! #            
 //! #             he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
 //! #             he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
-//! #             spatial_streams: 1,
+//! #             spatial_streams: oer_protocols_ieee80211_wire::phy::SpatialStreams::ONE,
 //! #         },
-//! #         services: HardwareService::Fcs.set(),
-//! #         tx_queues: 4,
-//! #         max_mpdu_length: 2304,
+//! #         ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities::NONE,
+//! #         max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(),
 //! #         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
 //! #         individual_no_ack: PhyFormat::NonHt.set(),
 //! #         station_receive_filters: ReceiveRule::BSS_MEMBER,
 //! #         access_point_receive_filters: ReceiveRule::BSS_MEMBER,
 //! #         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
-//! #         rx_block_ack_max_window: 64,
+//! #         rx_block_ack_max_window: Some(oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>()),
 //! #         rx_amsdu_in_ampdu: true,
-//! #         edca_max_aifsn: 15,
-//! #         edca_max_cw_exponent: 10,
+//! #         edca_max_aifsn: oer_portable_values_bounded::bits::U8::constant::<15>(),
+//! #         edca_max_cw_exponent: oer_portable_values_bounded::bits::U8::constant::<10>(),
 //! #         edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(u16::MAX),
 //! #     };
 //! # }
@@ -106,20 +105,19 @@
 //! #            
 //! #             he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
 //! #             he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
-//! #             spatial_streams: 1,
+//! #             spatial_streams: oer_protocols_ieee80211_wire::phy::SpatialStreams::ONE,
 //! #         },
-//! #         services: HardwareService::Fcs.set(),
-//! #         tx_queues: 4,
-//! #         max_mpdu_length: 2304,
+//! #         ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities::NONE,
+//! #         max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(),
 //! #         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
 //! #         individual_no_ack: PhyFormat::NonHt.set(),
 //! #         station_receive_filters: ReceiveRule::BSS_MEMBER,
 //! #         access_point_receive_filters: ReceiveRule::BSS_MEMBER,
 //! #         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
-//! #         rx_block_ack_max_window: 64,
+//! #         rx_block_ack_max_window: Some(oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>()),
 //! #         rx_amsdu_in_ampdu: true,
-//! #         edca_max_aifsn: 15,
-//! #         edca_max_cw_exponent: 10,
+//! #         edca_max_aifsn: oer_portable_values_bounded::bits::U8::constant::<15>(),
+//! #         edca_max_cw_exponent: oer_portable_values_bounded::bits::U8::constant::<10>(),
 //! #         edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(u16::MAX),
 //! #     };
 //! # }
@@ -138,9 +136,9 @@
 //! ```
 //!
 //! ```
-//! # use oer_protocols_ieee80211_contracts_lower_mac::{PhyRate, PortRate, RadioPort};
+//! # use oer_protocols_ieee80211_contracts_lower_mac::{PhyRate, PortRate, PortRates};
 //! # use oer_protocols_ieee80211_wire::phy::LegacyRate;
-//! fn rate<'id, P: RadioPort<'id>>(port: &P) -> Option<PortRate<'id, P::Caps>> {
+//! fn rate<'id, P: PortRates<'id>>(port: &P) -> Option<PortRate<'id, P::Caps>> {
 //!     port.rate(PhyRate::Legacy(LegacyRate::Ofdm6M))
 //! }
 //! ```
@@ -151,6 +149,7 @@ use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee802_wire::{Eui48, GroupAddress, IndividualAddress};
 use oer_protocols_ieee80211_wire::block_ack::frame::WindowWithin;
 use oer_protocols_ieee80211_wire::extensions::wmm::{WmmAcParameters, WmmParameterSet};
+use oer_protocols_ieee80211_wire::frame::MacHeaderLength;
 use oer_protocols_ieee80211_wire::frame::{
     FrameControl, MacHeader, QosAckPolicy, QosControl as QosControlField,
 };
@@ -381,7 +380,7 @@ impl<K: Ieee80211Capabilities> MpduLength<K> {
         match Index::<{ 1 << 16 }>::new(len) {
             Ok(octets) => {
                 let octets = octets.to_u16();
-                if octets >= MIN_MPDU && octets <= K::CAPS.max_mpdu_length {
+                if octets >= MIN_MPDU && octets <= K::CAPS.max_mpdu_length.to_u16() {
                     Some(Self {
                         len: octets,
                         brand: PhantomData,
@@ -442,8 +441,9 @@ impl<K: Ieee80211Capabilities> SupportedBlockAck<K> {
         window: WindowWithin<MOST>,
     ) -> Self {
         const {
-            if MOST > K::CAPS.rx_block_ack_max_window as usize {
-                panic!("the agreement's window is within the capabilities'");
+            match K::CAPS.rx_block_ack_max_window {
+                Some(most) if MOST <= most.get() as usize => {}
+                _ => panic!("the agreement's window is within the capabilities'"),
             }
         }
         Self {
@@ -518,8 +518,8 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
             category: WmmAccessCategory,
         ) -> bool {
             let record = parameters.access_category(category);
-            record.wmm.aifsn.get() <= K::CAPS.edca_max_aifsn
-                && record.wmm.ecw_max.get() <= K::CAPS.edca_max_cw_exponent
+            record.wmm.aifsn.get() <= K::CAPS.edca_max_aifsn.get()
+                && record.wmm.ecw_max.get() <= K::CAPS.edca_max_cw_exponent.get()
                 && record.wmm.txop_limit.units() <= K::CAPS.edca_max_txop_limit.units()
                 && !EdcaParameterSet::DEFAULT_MSDU_LIFETIME.is_shorter_than(record.msdu_lifetime)
                 && record.wmm.ecw_min.get() <= record.wmm.ecw_max.get()
@@ -558,9 +558,8 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
     /// Specification 1.2.0, 2.2.2.
     pub const fn received(received: WmmParameterSet) -> Option<Self> {
         const fn limited<K: Ieee80211Capabilities>(exponent: U8<4>) -> U8<4> {
-            if exponent.get() > K::CAPS.edca_max_cw_exponent {
-                // Below a four-bit value: the four bits hold it whole.
-                U8::<4>::field::<0>(K::CAPS.edca_max_cw_exponent)
+            if exponent.get() > K::CAPS.edca_max_cw_exponent.get() {
+                K::CAPS.edca_max_cw_exponent
             } else {
                 exponent
             }
@@ -619,7 +618,7 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
 }
 
 /// A rate the port's channel carries, for one borrow `'t` of the port:
-/// only [`RadioPort::rate`](crate::RadioPort::rate) checks it against the
+/// only [`PortRates::rate`](crate::PortRates::rate) checks it against the
 /// capabilities and the channel the port runs on.
 ///
 /// The capabilities and the port borrow remain in every derived rate,
@@ -644,7 +643,7 @@ impl<K> core::fmt::Debug for PortRate<'_, K> {
 }
 
 impl<'t, K> PortRate<'t, K> {
-    /// A rate [`RadioPort::rate`](crate::RadioPort::rate) checked; nothing
+    /// A rate [`PortRates::rate`](crate::PortRates::rate) checked; nothing
     /// else mints one.
     pub(crate) const fn checked(rate: PhyRate) -> Self {
         Self {
@@ -783,7 +782,8 @@ impl QosControl {
 ///
 /// ```
 /// use oer_protocols_ieee80211_contracts_lower_mac::{AckHeader, ResponseHeader, StorageTooShort};
-/// fn encode(header: AckHeader, out: &mut [u8]) -> Result<usize, StorageTooShort> {
+/// use oer_protocols_ieee80211_wire::frame::MacHeaderLength;
+/// fn encode(header: AckHeader, out: &mut [u8]) -> Result<MacHeaderLength, StorageTooShort> {
 ///     header.encode(out)
 /// }
 /// ```
@@ -797,7 +797,7 @@ impl QosControl {
 ///
 /// ```
 /// use oer_protocols_ieee80211_contracts_lower_mac::{HeaderSpec, ReceiverAddress};
-/// fn length<A: ReceiverAddress>(header: HeaderSpec<A>) -> usize { header.header_len() }
+/// fn length<A: ReceiverAddress>(header: HeaderSpec<A>) -> usize { header.header_len().get() }
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HeaderSpec<A> {
@@ -850,7 +850,7 @@ impl<A: ReceiverAddress> HeaderSpec<A> {
     }
 
     /// The header's length in octets.
-    pub const fn header_len(&self) -> usize {
+    pub const fn header_len(&self) -> MacHeaderLength {
         self.header.header_len()
     }
 
@@ -996,7 +996,7 @@ pub trait ResponseHeader: response_header::Sealed {
     /// Write the header, with the Ack Policy of its response, at the start
     /// of `out` and return its length. A shorter `out` is refused before
     /// any octet is written.
-    fn encode(self, out: &mut [u8]) -> Result<usize, StorageTooShort>
+    fn encode(self, out: &mut [u8]) -> Result<MacHeaderLength, StorageTooShort>
     where
         Self: Sized,
     {
@@ -1037,23 +1037,23 @@ impl ResponseHeader for HeaderSpec<GroupAddress> {
 /// [`NoAckHeader`].
 pub trait FrameHeader {
     /// The header's length in octets.
-    fn header_len(&self) -> usize;
+    fn header_len(&self) -> MacHeaderLength;
 }
 
 impl<A: ReceiverAddress> FrameHeader for HeaderSpec<A> {
-    fn header_len(&self) -> usize {
+    fn header_len(&self) -> MacHeaderLength {
         HeaderSpec::header_len(self)
     }
 }
 
 impl FrameHeader for AckHeader {
-    fn header_len(&self) -> usize {
+    fn header_len(&self) -> MacHeaderLength {
         self.0.header_len()
     }
 }
 
 impl FrameHeader for NoAckHeader {
-    fn header_len(&self) -> usize {
+    fn header_len(&self) -> MacHeaderLength {
         self.0.header_len()
     }
 }
@@ -1080,7 +1080,7 @@ impl<H: Copy, K> Clone for SizedFrame<H, K> {
 impl<H: FrameHeader, K: Ieee80211Capabilities> SizedFrame<H, K> {
     /// `header` in an MPDU of `len` octets, when they hold the header.
     pub fn new(header: H, len: MpduLength<K>) -> Option<Self> {
-        (len.get() >= header.header_len()).then_some(Self { header, len })
+        (len.get() >= header.header_len().get()).then_some(Self { header, len })
     }
 
     /// The header.

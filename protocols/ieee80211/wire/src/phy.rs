@@ -9,6 +9,8 @@
 
 use oer_portable_time_values::Duration;
 
+use crate::ampdu::{PsduOctets, SubframeDistance};
+
 /// Preamble of a DSSS or CCK PPDU (IEEE 802.11-2020 16.2.2).
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum DsssPreamble {
@@ -125,13 +127,13 @@ impl HtMcs {
     }
 
     /// The spatial streams the MCS uses.
-    pub const fn spatial_streams(self) -> u8 {
-        match self.0 {
+    pub const fn spatial_streams(self) -> SpatialStreams {
+        SpatialStreams(match self.0 {
             0..=7 => 1,
             8..=15 => 2,
             16..=23 => 3,
             _ => 4,
-        }
+        })
     }
 }
 
@@ -201,16 +203,19 @@ impl HtRate {
     /// this rate for a recipient of `spacing`: what the rate sends in that
     /// time, rounded up, so that no MPDU starts early (IEEE Std 802.11-2020,
     /// 10.12.3). At most 1 200, four streams' at 40 MHz.
-    pub const fn minimum_subframe(self, spacing: crate::ht::MinimumMpduStartSpacing) -> u32 {
+    pub const fn minimum_subframe(
+        self,
+        spacing: crate::ht::MinimumMpduStartSpacing,
+    ) -> SubframeDistance {
         let (_, _, bits_per_symbol) = self.parameters();
         // Bits a symbol of 3.6 or 4 us over quarters of a microsecond, as
         // octets, in lowest terms: a 32-bit core divides by a constant.
-        let bits = bits_per_symbol.saturating_mul(spacing.quarters_of_a_microsecond());
-        if self.short_gi {
+        let bits = bits_per_symbol.saturating_mul(spacing.time().count());
+        SubframeDistance::new(if self.short_gi {
             bits.saturating_mul(5).saturating_add(575) / 576
         } else {
             bits.saturating_add(127) / 128
-        }
+        })
     }
 
     /// Tables 19-27/19-28: long/short GI rates and exact N_DBPS.
@@ -575,7 +580,10 @@ impl HeRate {
     /// this rate for a recipient of `spacing`, as
     /// [`HtRate::minimum_subframe`]. At most 19 216, eight streams' at
     /// 160 MHz.
-    pub const fn minimum_subframe(self, spacing: crate::ht::MinimumMpduStartSpacing) -> u32 {
+    pub const fn minimum_subframe(
+        self,
+        spacing: crate::ht::MinimumMpduStartSpacing,
+    ) -> SubframeDistance {
         let (numerator, _) = self.data_bits_per_symbol();
         let (_, rate) = self.modulation();
         // N_DBPS in twenty-fourths of a bit, whole for every code rate with
@@ -591,20 +599,20 @@ impl HeRate {
         };
         let bits = numerator
             .saturating_mul(scale)
-            .saturating_mul(spacing.quarters_of_a_microsecond())
+            .saturating_mul(spacing.time().count())
             .saturating_mul(5);
         // Over the symbol of 12.8 us and its guard interval, as octets.
-        match self.gi_ltf {
+        SubframeDistance::new(match self.gi_ltf {
             HeGiLtf::Ltf1xGi800Ns | HeGiLtf::Ltf2xGi800Ns => bits.saturating_add(52_223) / 52_224,
             HeGiLtf::Ltf2xGi1600Ns => bits.saturating_add(55_295) / 55_296,
             HeGiLtf::Ltf4xGi3200Ns => bits.saturating_add(61_439) / 61_440,
-        }
+        })
     }
 
-    /// What precedes the data of an HE SU PPDU at this rate, in nanoseconds:
+    /// What precedes the data of an HE SU PPDU at this rate:
     /// L-STF, L-LTF, L-SIG, RL-SIG, HE-SIG-A and HE-STF, then the HE-LTFs,
     /// one a stream and four for three (802.11ax-2021 27.4.3).
-    const fn preamble_ns(self) -> u64 {
+    const fn preamble(self) -> Nanoseconds {
         let ltf: u64 = match self.gi_ltf {
             HeGiLtf::Ltf1xGi800Ns => 3_200,
             HeGiLtf::Ltf2xGi800Ns | HeGiLtf::Ltf2xGi1600Ns => 6_400,
@@ -613,7 +621,7 @@ impl HeRate {
         let streams = self.spatial_streams.0 as u64;
         let ltfs = if streams > 2 { 4 } else { streams };
         let ltf_ns = ltf.saturating_add(self.gi_ltf.guard_interval().get());
-        36_000_u64.saturating_add(ltfs.saturating_mul(ltf_ns))
+        Nanoseconds(36_000_u64.saturating_add(ltfs.saturating_mul(ltf_ns)))
     }
 
     /// [`Self::data_bits_per_symbol`] in the width times are counted in.
@@ -644,8 +652,7 @@ pub const HT_MIXED_MAX_TXTIME: Duration = const {
 pub const HE_SU_MAX_TXTIME: Duration = Duration::from_micros(5_484);
 
 /// A span of a PPDU's time on air counted in nanoseconds, finer than the
-/// microseconds of [`Duration`]: a guard interval, or how far into a PPDU an
-/// octet has been sent.
+/// microseconds of [`Duration`]: a guard interval, or an HE PPDU's preamble.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Nanoseconds(u64);
 
@@ -679,6 +686,20 @@ impl PhyRate {
         }
     }
 
+    /// The same rate in a PPDU of 20 MHz: its modulation, coding, streams and guard interval.
+    ///
+    /// A PPDU meant for a wider channel may go so. A station whose secondary channel was busy
+    /// ahead of its transmission may send in the primary one instead (IEEE Std 802.11-2020,
+    /// 11.15.9).
+    pub const fn at_20_mhz(self) -> Self {
+        let bandwidth = PpduBandwidth::Mhz20;
+        match self {
+            Self::Legacy(rate) => Self::Legacy(rate),
+            Self::Ht(rate) => Self::Ht(HtRate { bandwidth, ..rate }),
+            Self::He(rate) => Self::He(HeRate { bandwidth, ..rate }),
+        }
+    }
+
     /// The nominal data rate in kb/s.
     pub const fn nominal_kbps(self) -> u32 {
         match self {
@@ -708,14 +729,14 @@ impl PhyRate {
     }
 
     /// An upper bound of the time on air, in microseconds, of a 2.4 GHz
-    /// PPDU carrying `psdu_octets` at this rate (TXTIME, IEEE Std
+    /// PPDU carrying `psdu` at this rate (TXTIME, IEEE Std
     /// 802.11-2020 15.4.3, 17.4.3, 19.4.3 and 802.11ax-2021 27.4.3): the
     /// preamble, every data symbol with the BCC tail bits, the 6 us signal
     /// extension of an OFDM PPDU, and for HE the longest packet extension
     /// (16 us). A caller keeping an exchange within a TXOP limit stays
     /// within the limit by this bound. `None` refuses a duration that cannot
     /// be represented in microseconds by a `u32`.
-    pub const fn max_ppdu_duration(self, psdu_octets: u32) -> Option<Duration> {
+    pub const fn max_ppdu_duration(self, psdu: PsduOctets) -> Option<Duration> {
         macro_rules! checked {
             ($value:expr) => {
                 match $value {
@@ -725,13 +746,17 @@ impl PhyRate {
             };
         }
         const SIGNAL_EXTENSION: u64 = 6;
-        let psdu_bits = checked!(8_u64.checked_mul(psdu_octets as u64));
+        let psdu_bits = checked!(8_u64.checked_mul(psdu.get() as u64));
         let micros = match self {
             Self::Legacy(rate) if !rate.is_ofdm() => {
-                checked!(dsss_preamble(rate).checked_add(checked!(ceil_div(
-                    checked!(psdu_bits.checked_mul(1_000)),
-                    rate.kbps() as u64
-                ))))
+                checked!(
+                    dsss_preamble(rate)
+                        .as_micros()
+                        .checked_add(checked!(ceil_div(
+                            checked!(psdu_bits.checked_mul(1_000)),
+                            rate.kbps() as u64
+                        )))
+                )
             }
             Self::Legacy(rate) => {
                 // N_DBPS: the rate times the 4 us symbol (17.4.3).
@@ -749,7 +774,7 @@ impl PhyRate {
                 // N_DBPS uses long GI; short GI changes symbol time, not bits
                 // (IEEE Std 802.11-2020 19.4.3, Tables 19-27/19-28).
                 let bits_per_symbol = rate.parameters().2 as u64;
-                let streams = rate.mcs.spatial_streams() as u64;
+                let preamble = ht_preamble(rate.mcs.spatial_streams()).as_micros();
                 // One BCC encoder per 300 Mb/s (19.4.3).
                 let encoders = checked!(ceil_div(rate.nominal_kbps() as u64, 300_000));
                 let symbols = checked!(ceil_div(
@@ -767,9 +792,7 @@ impl PhyRate {
                 } else {
                     checked!(4_u64.checked_mul(symbols))
                 };
-                checked!(
-                    checked!(ht_preamble(streams).checked_add(data)).checked_add(SIGNAL_EXTENSION)
-                )
+                checked!(checked!(preamble.checked_add(data)).checked_add(SIGNAL_EXTENSION))
             }
             Self::He(rate) => {
                 let (numerator, denominator) = rate.data_bits_wide();
@@ -784,7 +807,7 @@ impl PhyRate {
                 let symbols =
                     checked!(ceil_div(checked!(bits.checked_mul(denominator)), numerator));
                 let guard_ns = rate.gi_ltf.guard_interval().get();
-                let ns = checked!(rate.preamble_ns().checked_add(checked!(
+                let ns = checked!(rate.preamble().get().checked_add(checked!(
                     symbols.checked_mul(checked!(12_800_u64.checked_add(guard_ns)))
                 )));
                 checked!(
@@ -799,11 +822,11 @@ impl PhyRate {
         }
     }
 
-    /// The longest PSDU, in octets, whose PPDU at this rate lasts at most
+    /// The longest PSDU whose PPDU at this rate lasts at most
     /// `limit` by [`Self::max_ppdu_duration`]: that function's inverse, each
     /// format's terms and clauses its own. `None` where no PSDU fits, not
     /// even an empty one. A length past a `u32` is answered as its largest.
-    pub const fn max_psdu_within(self, limit: Duration) -> Option<u32> {
+    pub const fn max_psdu_within(self, limit: Duration) -> Option<PsduOctets> {
         macro_rules! checked {
             ($value:expr) => {
                 match $value {
@@ -817,7 +840,7 @@ impl PhyRate {
         // What the data symbols carry, less SERVICE and the BCC tails.
         let psdu_bits = match self {
             Self::Legacy(rate) if !rate.is_ofdm() => {
-                let data = checked!(limit.checked_sub(dsss_preamble(rate)));
+                let data = checked!(limit.checked_sub(dsss_preamble(rate).as_micros()));
                 checked!(data.checked_mul(rate.kbps() as u64)) / 1_000
             }
             Self::Legacy(rate) => {
@@ -826,9 +849,9 @@ impl PhyRate {
                 checked!(checked!((data / 4).checked_mul(bits_per_symbol)).checked_sub(16 + 6))
             }
             Self::Ht(rate) => {
-                let data = checked!(limit.checked_sub(checked!(
-                    ht_preamble(rate.mcs.spatial_streams() as u64).checked_add(SIGNAL_EXTENSION)
-                )));
+                let preamble = ht_preamble(rate.mcs.spatial_streams()).as_micros();
+                let data =
+                    checked!(limit.checked_sub(checked!(preamble.checked_add(SIGNAL_EXTENSION))));
                 // Short GI: the symbols whose 3.6 us each, rounded up to
                 // 4 us together, last at most the data's whole 4 us.
                 let symbols = if rate.short_gi {
@@ -847,7 +870,7 @@ impl PhyRate {
                 let (numerator, denominator) = rate.data_bits_wide();
                 let whole = checked!(limit.checked_sub(16 + SIGNAL_EXTENSION));
                 let data =
-                    checked!(checked!(whole.checked_mul(1_000)).checked_sub(rate.preamble_ns()));
+                    checked!(checked!(whole.checked_mul(1_000)).checked_sub(rate.preamble().get()));
                 let symbol = checked!(12_800_u64.checked_add(rate.gi_ltf.guard_interval().get()));
                 let symbols = checked!(data.checked_div(symbol));
                 let encoders = checked!(ceil_div(rate.nominal_kbps() as u64, 600_000));
@@ -859,77 +882,12 @@ impl PhyRate {
                 )
             }
         };
-        Some(
+        Some(PsduOctets::new(
             match oer_portable_values_bounded::bits::U64::<32>::new(psdu_bits / 8) {
                 Ok(octets) => octets.to_u32(),
                 Err(_) => u32::MAX,
             },
-        )
-    }
-
-    /// The instant, in nanoseconds from the start of a PPDU at this rate, at
-    /// which octet `offset` (from 0) of its PSDU has been transmitted: the
-    /// end of the data symbol that carries it, or of its last bit at a
-    /// DSSS or CCK rate.
-    ///
-    /// The instant counts the preamble and the data up to that octet, with
-    /// the 16-bit SERVICE field ahead of the PSDU. It leaves out what
-    /// follows the PSDU: the tail and pad bits, the 6 us signal extension,
-    /// an HE packet extension and the 4-us rounding of a short-GI PPDU's
-    /// end, which [`Self::max_ppdu_duration`] adds. The preamble and
-    /// symbol terms are that function's TXTIME terms (IEEE Std 802.11-2020
-    /// 15.4.3, 17.4.3, 19.4.3 and 802.11ax-2021 27.4.3). `None` refuses an
-    /// instant a `u64` of nanoseconds cannot hold.
-    pub const fn psdu_octet_sent(self, offset: u32) -> Option<Nanoseconds> {
-        macro_rules! checked {
-            ($value:expr) => {
-                match $value {
-                    Some(value) => value,
-                    None => return None,
-                }
-            };
-        }
-        const SERVICE_BITS: u64 = 16;
-        // The bits of the PSDU through this octet.
-        let bits = checked!(checked!((offset as u64).checked_add(1)).checked_mul(8));
-        let data = checked!(bits.checked_add(SERVICE_BITS));
-        let nanos = match self {
-            Self::Legacy(rate) if !rate.is_ofdm() => {
-                // No SERVICE field: the PLCP header lies in the preamble.
-                checked!(
-                    checked!(dsss_preamble(rate).checked_mul(1_000)).checked_add(checked!(
-                        ceil_div(checked!(bits.checked_mul(1_000_000)), rate.kbps() as u64)
-                    ))
-                )
-            }
-            Self::Legacy(rate) => {
-                // L-STF, L-LTF and L-SIG, then 4 us symbols (17.4.3).
-                let bits_per_symbol = checked!((rate.kbps() as u64).checked_mul(4)) / 1_000;
-                let symbols = checked!(ceil_div(data, bits_per_symbol));
-                checked!(20_000_u64.checked_add(checked!(symbols.checked_mul(4_000))))
-            }
-            Self::Ht(rate) => {
-                // HT-mixed preamble and its HT-LTFs, then 4 us or 3.6 us
-                // symbols of N_DBPS bits (19.4.3).
-                let preamble =
-                    checked!(ht_preamble(rate.mcs.spatial_streams() as u64).checked_mul(1_000));
-                let symbols = checked!(ceil_div(data, rate.parameters().2 as u64));
-                let symbol_ns: u64 = if rate.short_gi { 3_600 } else { 4_000 };
-                checked!(preamble.checked_add(checked!(symbols.checked_mul(symbol_ns))))
-            }
-            Self::He(rate) => {
-                // L-STF to HE-STF, the HE-LTFs, then symbols of 12.8 us
-                // plus the guard interval over exact N_DBPS (27.4.3).
-                let (numerator, denominator) = rate.data_bits_wide();
-                let guard_ns = rate.gi_ltf.guard_interval().get();
-                let symbols =
-                    checked!(ceil_div(checked!(data.checked_mul(denominator)), numerator));
-                checked!(rate.preamble_ns().checked_add(checked!(
-                    symbols.checked_mul(checked!(12_800_u64.checked_add(guard_ns)))
-                )))
-            }
-        };
-        Some(Nanoseconds(nanos))
+        ))
     }
 }
 
@@ -944,23 +902,25 @@ oer_portable_values_wire::bitfield! {
 #[cfg(test)]
 mod tests;
 
-/// The preamble and header of a DSSS or CCK PPDU at `rate`, in microseconds
+/// The preamble and header of a DSSS or CCK PPDU at `rate`
 /// (IEEE Std 802.11-2020 15.4.3).
-const fn dsss_preamble(rate: LegacyRate) -> u64 {
-    match rate {
+const fn dsss_preamble(rate: LegacyRate) -> Duration {
+    Duration::from_micros(match rate {
         LegacyRate::Dsss2M(DsssPreamble::Short)
         | LegacyRate::Cck5M5(DsssPreamble::Short)
         | LegacyRate::Cck11M(DsssPreamble::Short) => 96,
         _ => 192,
-    }
+    })
 }
 
-/// What precedes the data of an HT-mixed PPDU of `streams` streams, in
-/// microseconds: L-STF, L-LTF, L-SIG, HT-SIG, HT-STF and the HT-LTFs, one a
+/// What precedes the data of an HT-mixed PPDU of `streams`: L-STF, L-LTF, L-SIG, HT-SIG, HT-STF and the HT-LTFs, one a
 /// stream and four for three (IEEE Std 802.11-2020 19.4.3).
-const fn ht_preamble(streams: u64) -> u64 {
-    let ltfs = if streams > 2 { 4 } else { streams };
-    32_u64.saturating_add(ltfs.saturating_mul(4))
+const fn ht_preamble(streams: SpatialStreams) -> Duration {
+    let ltfs = match streams.count() {
+        few @ 0..=2 => few as u64,
+        _ => 4,
+    };
+    Duration::from_micros(32_u64.saturating_add(ltfs.saturating_mul(4)))
 }
 
 /// Ceiling division which refuses a zero divisor and an unrepresentable result.

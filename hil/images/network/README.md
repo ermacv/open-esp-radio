@@ -9,9 +9,12 @@ executor three futures:
 
 | Future | What runs |
 | --- | --- |
-| the network | the network's service, over `HostPort`, one end of a `Channel` |
+| the network | the network's service, over `HostPort`, one end of the `Cable` |
 | its users | an echo over UDP and one over TCP, both on port 7 (RFC 862), and who answers what the network counted |
-| the console | the [Ethernet service](../../services/ethernet/README.md)'s frames go to that channel, and come from it |
+| the console | the [Ethernet service](../../services/ethernet/README.md)'s frames go into that cable, and come from it |
+
+The cable has four places a way, and the handles of the places cross it: a frame is written
+where its reader reads it, and nobody moves one.
 
 `place.rs` holds the network's whole storage as one struct, in one place of the program's
 that the boot zeroes, and makes the network there: 17 blocks of 1 536 octets, one datagram

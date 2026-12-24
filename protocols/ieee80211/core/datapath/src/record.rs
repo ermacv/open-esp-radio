@@ -17,20 +17,19 @@ use crate::queues::{QueueId, QueueSet};
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, AggregateOutcome, AggregatePpdu, ControlCommands, DataPlanePort, Delivery,
-    FrameSet, HardwareIs, Ieee80211Capabilities, PhyRate, PortBase, QueueNow, Sent, SentOf,
-    Settlement, SingleEnd, SingleOutcome, SinglePpdu, SupportedEdca, TxEstimate, TxOutcome, TxPort,
-    TxQueue,
+    AggregateEnd, AggregateOutcome, AggregatePpdu, DataPlanePort, Delivery, FrameSet, HardwareIs,
+    Ieee80211Capabilities, PhyRate, PortBase, QueueNow, Sent, SentOf, Settlement, SingleEnd,
+    SingleOutcome, SinglePpdu, SupportedEdca, TxEstimate, TxOutcome, TxPort, TxQueue,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::acknowledges;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
-use oer_protocols_ieee80211_wire::ampdu::AmpduLength;
+use oer_protocols_ieee80211_wire::ampdu::{AmpduLength, PsduOctets};
 use oer_protocols_ieee80211_wire::frame::{set_more_data, set_retry_bit};
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 
-use crate::cost::{PsduOctets, aggregate_cost, single_cost};
+use crate::cost::{aggregate_cost, single_cost};
 
 /// The plan of a single MPDU the engine publishes: the one transmission's
 /// stage, which its retry plan gives by the frame's attempts.
@@ -72,17 +71,17 @@ where
 {
 }
 
-/// The port an engine of `PEERS` peers runs on: the data plane's port, the
-/// group keys' writes and its transmit side ([`EngineTx`]).
+/// The port an engine of `PEERS` peers runs on: the data plane's port and its transmit
+/// side ([`EngineTx`]). The radio's life is not in it.
 pub trait EnginePort<'id, const PEERS: usize, const BYTES: usize, const FRAMES: usize>:
-    DataPlanePort<'id> + ControlCommands<'id> + EngineTx<'id, PEERS, BYTES, FRAMES>
+    DataPlanePort<'id> + EngineTx<'id, PEERS, BYTES, FRAMES>
 {
 }
 
 impl<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>
     EnginePort<'id, PEERS, BYTES, FRAMES> for P
 where
-    P: DataPlanePort<'id> + ControlCommands<'id> + EngineTx<'id, PEERS, BYTES, FRAMES>,
+    P: DataPlanePort<'id> + EngineTx<'id, PEERS, BYTES, FRAMES>,
 {
 }
 
@@ -116,7 +115,7 @@ pub struct Frame {
     pub(crate) link: LinkSerial,
     /// Its PSDU on the air as one MPDU: the MPDU, a protected one's CCMP
     /// MIC and the FCS.
-    pub(crate) psdu: u16,
+    pub(crate) psdu: PsduOctets,
     /// When its MSDU was admitted.
     pub(crate) admitted: Instant,
     /// What went of it on the air.
@@ -174,7 +173,7 @@ impl Default for Frame {
         Self {
             sequence: SequenceNumber::ZERO,
             link: LinkSerial::BEFORE_ANY,
-            psdu: 0,
+            psdu: PsduOctets::ZERO,
             admitted: Instant::EPOCH,
             tries: Tries::Never,
         }
@@ -356,8 +355,8 @@ enum Psdu {
     /// No frame was asked.
     #[default]
     Nothing,
-    /// One MPDU's, of these octets.
-    Single(u16),
+    /// One MPDU's.
+    Single(PsduOctets),
     /// The A-MPDU of the frames so far.
     Aggregate(AmpduLength),
 }
@@ -365,11 +364,11 @@ enum Psdu {
 impl Psdu {
     /// Its octets.
     const fn octets(self) -> PsduOctets {
-        PsduOctets(match self {
-            Self::Nothing => 0,
-            Self::Single(octets) => octets as u32,
+        match self {
+            Self::Nothing => PsduOctets::ZERO,
+            Self::Single(octets) => octets,
             Self::Aggregate(length) => length.octets(),
-        })
+        }
     }
 }
 
@@ -499,9 +498,12 @@ where
             (Sent::Single { .. }, _) => Psdu::Single(record.psdu),
             // The chain's frames in its order, at the minimum it went with:
             // the length its publication counted.
-            (Sent::Aggregate { plan, .. }, Psdu::Aggregate(length)) => Psdu::Aggregate(
-                length.with(length.empty_delimiters(plan.minimum.octets()), record.psdu),
-            ),
+            (Sent::Aggregate { plan, .. }, Psdu::Aggregate(length)) => {
+                Psdu::Aggregate(length.with(
+                    length.empty_delimiters(plan.minimum.distance()),
+                    record.psdu,
+                ))
+            }
             (Sent::Aggregate { .. }, Psdu::Nothing | Psdu::Single(_)) => {
                 Psdu::Aggregate(AmpduLength::of_head(record.psdu))
             }

@@ -44,7 +44,7 @@ pub struct Part<
 > {
     /// Its own address, which changes while the radio is stopped alone, all the
     /// installation's together ([`Parts::addresses`]).
-    own: IndividualAddress,
+    pub(super) own: IndividualAddress,
     pub(super) data: Data,
     /// The data plane: the BSS and each peer, with all that its link is.
     pub(super) plane: DataPlane<P::Caps, P::Link<I>, Kept, I, COUNT>,
@@ -57,9 +57,8 @@ pub struct Part<
     pub(super) groups: [GroupPlace<'id, I, GroupKey>; GROUPS],
     /// The peers' receive agreements and the reorder.
     pub(super) agreements: Agreements<'id, I, P::Caps, COUNT, AGREEMENTS, WINDOW>,
-    /// The interface's receive rule's place, off: the engine holds it idle,
-    /// its controller asks for its rule (step 16 sets it through the
-    /// engine).
+    /// The interface's receive rule's place, which its controller sets
+    /// ([`FlowingData::rule`](super::FlowingData::rule)).
     pub(super) rule: RulePlace<'id, I>,
 }
 
@@ -326,7 +325,7 @@ pub trait Parts<
     /// ([`Told::tid_named`]).
     fn tell_drained<C: Told<'id>>(&mut self, port: &P, told: &mut C);
 
-    /// A round began: the receive agreements' waits ([`Links::tick`]).
+    /// A round read the ring: the receive agreements' waits ([`Links::tick`]).
     fn tick<N, C: Told<'id>>(&mut self, section: &mut Section<'_, '_, 'id, P, N, C, PEERS>);
 
     /// A Block Ack Action of `peer` that the controller verified, for its agreements.

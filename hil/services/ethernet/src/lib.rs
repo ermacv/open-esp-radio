@@ -51,7 +51,7 @@ pub struct Give(pub Part);
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Given {
     Taken,
-    /// The frame is whole and the device has no room for it now: give this part
+    /// The device has no place for a frame now: give this part, a frame's first,
     /// again.
     Full,
     /// These are not the frame's next octets: `before` it has.
@@ -108,8 +108,8 @@ oer_protocols_hil_agent::service! {
     }
 }
 
-/// One frame, by value.
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// One frame. It stays in its place: whoever writes or reads it is lent that.
+#[derive(Debug, Eq, PartialEq)]
 pub struct Frame {
     length: Length<MAX_FRAME>,
     octets: [u8; MAX_FRAME],
@@ -132,6 +132,11 @@ impl Frame {
     pub fn of(&mut self, length: usize) -> Option<&mut [u8]> {
         self.length = Length::new(length).ok()?;
         Some(self.length.prefix_mut(&mut self.octets))
+    }
+
+    /// Hold nothing.
+    pub fn clear(&mut self) {
+        self.length = Length::ZERO;
     }
 
     /// Put `more` behind what is there.
@@ -159,100 +164,78 @@ impl Frame {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct PastFrame;
 
-/// Whether the wire took a frame.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Handed {
-    Taken,
-    /// There is no room now.
-    Full,
-}
-
-/// Whether the wire had a frame.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Came {
-    Frame,
-    Nothing,
-}
-
-/// The device's end of the wire, where whole frames go and come.
+/// The device's end of the wire, where whole frames go and come. A frame is written and read
+/// in a place of the wire's own.
 pub trait Wire {
-    /// Hand a frame of the host's to the network.
-    fn give(&mut self, frame: &Frame) -> Handed;
+    /// The place of the host's next frame, the same until it is given; none while the
+    /// network has them all. A place that was given before is empty.
+    fn coming(&mut self) -> Option<&mut Frame>;
 
-    /// Put the network's next frame in `place`, if there is one.
-    fn take(&mut self, place: &mut Frame) -> Came;
+    /// Hand the frame in [`Self::coming`] to the network.
+    fn give(&mut self);
+
+    /// The network's oldest frame, the same until it is taken.
+    fn going(&mut self) -> Option<&Frame>;
+
+    /// The host has all of [`Self::going`].
+    fn taken(&mut self);
 }
 
 /// The handler of the frames: it puts the host's parts together and takes the
-/// device's frames apart, over `W`. Both frames lie in it.
+/// device's frames apart, in the places of `W`.
 pub struct Carrier<W> {
     wire: W,
-    /// What came of the host's frame.
-    coming: Frame,
-    /// The device's frame on its way to the host.
-    going: Frame,
-    told: Told,
-}
-
-/// How much of the device's frame the host has.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Told {
-    /// All: the next one's turn.
-    Whole,
-    Octets(usize),
+    /// How many octets of the device's oldest frame the host has.
+    told: Length<MAX_FRAME>,
 }
 
 impl<W: Wire> Carrier<W> {
     pub const fn new(wire: W) -> Self {
         Self {
             wire,
-            coming: Frame::EMPTY,
-            going: Frame::EMPTY,
-            told: Told::Whole,
+            told: Length::ZERO,
         }
     }
 }
 
 impl<W: Wire> Observer for Carrier<W> {
     fn give(&mut self, Give(part): Give) -> Given {
+        let Some(coming) = self.wire.coming() else {
+            return match part.before {
+                0 => Given::Full,
+                // Nothing of a frame came, as none has a place.
+                _ => Given::Gap { before: 0 },
+            };
+        };
         if part.before == 0 {
-            self.coming.length = Length::ZERO;
+            coming.clear();
         }
-        let before = self.coming.length;
-        if before.to_u16() != part.before {
+        if coming.length.to_u16() != part.before {
             return Given::Gap {
-                before: before.to_u16(),
+                before: coming.length.to_u16(),
             };
         }
-        if self.coming.extend(&part.octets).is_err() {
+        if coming.extend(&part.octets).is_err() {
             return Given::TooLong;
         }
-        if part.rest == Rest::Follows {
-            return Given::Taken;
+        if part.rest == Rest::None {
+            self.wire.give();
         }
-        match self.wire.give(&self.coming) {
-            Handed::Taken => {
-                self.coming.length = Length::ZERO;
-                Given::Taken
-            }
-            Handed::Full => {
-                // The last part comes again.
-                self.coming.length = before;
-                Given::Full
-            }
-        }
+        Given::Taken
     }
 
     fn take(&mut self, Take: Take) -> Taken {
-        let before = match self.told {
-            Told::Octets(before) => before,
-            Told::Whole if self.wire.take(&mut self.going) == Came::Frame => 0,
-            Told::Whole => return Taken(None),
+        let Some(going) = self.wire.going() else {
+            return Taken(None);
         };
-        let part = self.going.part(before);
+        let part = going.part(self.told.get());
         self.told = match part.rest {
-            Rest::Follows => Told::Octets(before.saturating_add(part.octets.len())),
-            Rest::None => Told::Whole,
+            Rest::Follows => Length::new(self.told.get().saturating_add(part.octets.len()))
+                .unwrap_or(Length::ZERO),
+            Rest::None => {
+                self.wire.taken();
+                Length::ZERO
+            }
         };
         Taken(Some(part))
     }

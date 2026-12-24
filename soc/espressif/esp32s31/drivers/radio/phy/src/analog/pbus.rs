@@ -93,7 +93,7 @@ pub(crate) const PBUS_CLEAR_BOUND: oer_portable_time_values::Duration =
 /// The longest a force or a release of TX/RX waits: its two settles.
 #[cfg(test)]
 pub(crate) const FORCE_TXRX_BOUND: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(2);
+    crate::wait::bound::total([(2, SETTLE_ONE_MICRO.limit())]);
 
 /// `phy_pbus_force_test`, whole, in one observation settle on `counter`:
 /// one poll, so its longest stretch is 20 µs of polls and its accesses; a

@@ -12,17 +12,18 @@ use oer::network::runtime::{Reading, ReadingClock, Said};
 use oer_hil_scenarios_network::cases::{Burst, Datagrams, Leases, Pings, Stream};
 use oer_hil_scenarios_network::{Case, Device, with_host};
 use oer_hil_services_ethernet::{
-    Carrier, Commander as _, Frame, Give, Given, Observer as _, Take, Taken, Work, Worked,
+    Carrier, Commander as _, Give, Given, Observer as _, Take, Taken, Work, Worked,
 };
 use oer_portable_memory_placement::zeroed::zeroed;
 use oer_portable_memory_placement::{Rights, Test};
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::{Duration, Instant};
 
+use crate::cable::Cable;
 use crate::channel::{Channel, Notify};
 use crate::echo;
 use crate::place::{Ends, Made, Places, network};
-use crate::port::{DEPTH, HostPort};
+use crate::port::HostPort;
 use crate::services::{Asks, Host};
 
 /// Whose the rights of these tests are.
@@ -117,7 +118,7 @@ fn in_memory_with<R>(
     streams: impl AsyncFnOnce(Tcp),
     test: impl FnOnce(&mut InMemory<'_>) -> R,
 ) -> R {
-    let wire: &'static mut Channel<Frame, Frame, DEPTH> = Box::leak(Box::new(Channel::new()));
+    let wire: &'static mut Cable = Box::leak(Box::new(Cable::new()));
     let counted: &'static mut Channel<Work, Worked, 1> = Box::leak(Box::new(Channel::new()));
     let (host, port) = wire.split();
     let (asks, asked) = counted.split();

@@ -21,7 +21,7 @@ use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::owner::Station;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregatePpdu, PhyRate, Protection, RadioPort as _,
+    AggregatePpdu, PhyRate, PortRates as _, Protection,
 };
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
@@ -276,7 +276,7 @@ fn run_ours<'c>(
     log: &'c JournalLog<Devices, Mark>,
     memories: oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories,
 ) -> Result<Made, String> {
-    let linked = with_port(|port| {
+    let entry = with_port(|port| {
         let rate = case.rate.wire().ok_or("no such rate")?;
         let rate = port
             .rate(PhyRate::Ht(rate))
@@ -288,8 +288,7 @@ fn run_ours<'c>(
             protection: Protection::None,
         };
         link(case.psdu, &ppdu, counter, log, memories)
-    });
-    let entry = linked.ok_or("no port answers the rate")??;
+    })?;
     // The model's names of the two octets and the vendor's offsets agree.
     let mut fields = entry;
     let fields = WifiTxMetadataEntryMut::new(&mut fields).delimiters();

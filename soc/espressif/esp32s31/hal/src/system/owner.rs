@@ -588,14 +588,6 @@ impl RadioAccess {
         self.wifi_mac_hal().rx_block_ack_entry_snapshot(index)
     }
 
-    /// Copy the reviewed Trigger-queue readback for one reservation.
-    pub fn he_trigger_based_queue_snapshot(
-        &self,
-        reservation: types::MacHeTbLinkReservation,
-    ) -> types::MacHeTriggerTxQueueSnapshot {
-        self.registers.he_trigger_based_queue_snapshot(reservation)
-    }
-
     /// Borrow the Wi-Fi MAC together with the station wake state.
     pub(crate) fn station_wake_parts_mut(
         &mut self,

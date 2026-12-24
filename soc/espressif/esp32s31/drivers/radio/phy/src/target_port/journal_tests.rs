@@ -117,8 +117,7 @@ type Devices = PhyDevices<AsWritten, SdmStable>;
 
 /// Every wait over at its first read: the hosts and PBUS idle, the
 /// baseband enabled, the synthesizer ready and the SDM's sample stable at
-/// once. The MAC's local time reads as written: its one read on these
-/// paths, at the software frequency boundary, keeps no value.
+/// once.
 fn ready_at_once() -> Devices {
     frequency_ready(FrequencyReadiness::After(0))
 }

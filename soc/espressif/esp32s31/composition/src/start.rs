@@ -248,9 +248,12 @@ impl<O> Chip<O> {
     }
 
     fn ground<T: Table>(self, table: T) -> Result<Ground<T>, StartFault> {
+        // Before the adoption prints the records and lets them go.
+        let hang = reset_causes::hang_reset(self.causes, &last::end());
         let ((hardware, right, hart1), adopted) = adoption::run::<Esp32s31, _, _>(
             self.entered,
             self.root.into_runtime(),
+            |parts| crate::arm_watchdogs(parts, hang),
             table,
             |parts| {
                 reset_causes::say(self.causes);

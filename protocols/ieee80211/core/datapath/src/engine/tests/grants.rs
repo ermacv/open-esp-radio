@@ -65,7 +65,7 @@ fn a_run_of_grants_is_as_long_as_the_next_publication_and_what_may_be_out() {
         for id in 1..=2 {
             around.net.offer(id, UP0, DESTINATION);
         }
-        assert_eq!(engine.offered(&mut around.turn()), Rest::Wake(None));
+        assert_eq!(engine.offered(&mut around.turn()), Rest::Event);
         assert_eq!(out(&around), 4, "what may be out at once");
         assert!(
             around
@@ -237,6 +237,25 @@ fn a_named_tids_number_waits_for_what_is_being_written() {
     });
 }
 
+/// Its last buffer comes back unused: the number is told in the call that takes the buffer.
+#[test]
+fn a_named_tids_number_is_told_as_its_last_buffer_comes_back_unused() {
+    on_later(|engine, mut around| {
+        around.net.offer(1, UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        linked(&mut *engine, |peer| {
+            let NamePlace::Unnamed(unnamed) = peer.naming() else {
+                panic!("no TID is named");
+            };
+            let _ = unnamed.name(UP0, &mut around.turn()).unwrap();
+        });
+        assert!(around.told.named.is_empty(), "a buffer of it is out");
+        around.net.decline_oldest();
+        assert_eq!(engine.offered(&mut around.turn()), Rest::Event);
+        assert_eq!(around.told.named, [(UP0, SequenceNumber::ZERO)]);
+    });
+}
+
 /// The data stops while buffers are with the network: the stop waits for none, each comes
 /// back in stopped data and goes nowhere, and the port's memory is home only then.
 #[test]
@@ -252,7 +271,11 @@ fn a_stop_waits_for_no_buffer_and_the_memory_for_each() {
         assert!(matches!(engine.data(), DataPlace::Stopped(_)));
         let home = |around: &mut Around<'_, StationModel>| {
             let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-            around.port.poll_units_home(&mut cx).is_ready()
+            oer_protocols_ieee80211_contracts_lower_mac::RadioPort::poll_units_home(
+                &mut around.port,
+                &mut cx,
+            )
+            .is_ready()
         };
         let _ = engine.offered(&mut around.turn());
         assert!(!home(&mut around), "one is with the network");
@@ -327,7 +350,7 @@ fn a_busy_queue_whose_bit_falls_keeps_the_air_it_is_owed() {
             .charge(queue(1), TxEstimate::Estimated(Duration::from_millis(50)));
         for _ in 0..5 {
             around.port.set_air(BEST_EFFORT, Air::Ack);
-            let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+            let _ = engine.transmitted(&mut around.turn());
             around.port.set_air(BEST_EFFORT, Air::Hold);
         }
         let went: Vec<_> = around.port.published()[2..]

@@ -35,8 +35,9 @@ use crate::{
 /// The poll of a busy I2C master after its reset pulse: a thousand samples, a
 /// microsecond before each, and the registration gives up on it.
 ///
-/// SOURCE: pinned libphy `phy_i2c_master_reset`: up to 1 000 polls of the
-/// host's busy bit after the pulse.
+/// The count and the hold are ours. SOURCE: rev0 ROM `phy_i2c_master_reset`
+/// (+0x3e..+0x46, +0x66..+0x6e) spins on the host's busy bit after the pulse with
+/// no bound and no delay.
 const MASTER_RESET: BoundedPoll =
     BoundedPoll::constant::<1_000>(crate::wait::SETTLE_ONE_MICRO, Holds::Before);
 

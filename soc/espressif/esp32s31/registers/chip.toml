@@ -1962,6 +1962,12 @@ name = "LP_SW_INVALID_SLEEP"
 reason = "No binding to an imported instance and output is established."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L187"]
 
+# The slaves' bits are the header's `REGI2C_*_BIT_MASK`, and a read's word has the first of
+# them two places up (`REGI2C_CONF1_SLAVE_SEL_V`).
+# SOURCE: ESP_IDF_4D59230D_S31_ANALOG_SLAVE_SELECTION.
+[analog-i2c]
+read-select-shift = 2
+
 [[analog-i2c.instances]]
 name = "CPLL"
 type = "CPLL"
@@ -1978,7 +1984,7 @@ sources = ["ESP_IDF_4D59230D_S31_REGI2C_MPLL"]
 profile = "libphy-normal"
 request-code = 0x0b
 host = 0
-read-select = 4096
+slave-bit = 12
 read-mask-bits = 24
 sources = ["ESP_IDF_4D59230D_S31_ANALOG_SLAVE_SELECTION", "BLOB_LIBPHY_PHY_I2C", "HW_S31_MPLL_ROUTE_20261220"]
 
@@ -2010,7 +2016,7 @@ sources = ["ESP_IDF_4D59230D_S31_REGI2C_BROWNOUT"]
 profile = "libphy-normal"
 request-code = 0x61
 host = 1
-read-select = 256
+slave-bit = 6
 read-mask-bits = 24
 sources = ["BLOB_LIBPHY_PHY_I2C"]
 
@@ -2024,7 +2030,7 @@ sources = ["BLOB_LIBPHY_PHY_I2C"]
 profile = "libphy-normal"
 request-code = 0x62
 host = 1
-read-select = 32
+slave-bit = 3
 read-mask-bits = 24
 sources = ["BLOB_LIBPHY_PHY_I2C"]
 
@@ -2038,7 +2044,7 @@ sources = ["BLOB_LIBPHY_PHY_I2C"]
 profile = "libphy-normal"
 request-code = 0x63
 host = 1
-read-select = 16
+slave-bit = 2
 read-mask-bits = 24
 sources = ["BLOB_LIBPHY_PHY_I2C"]
 
@@ -2052,7 +2058,6 @@ sources = ["BLOB_LIBPHY_PHY_I2C"]
 profile = "libphy-normal"
 request-code = 0x64
 host = 0
-read-select = 0
 read-mask-bits = 24
 sources = ["BLOB_LIBPHY_PHY_I2C"]
 
@@ -2066,7 +2071,6 @@ sources = ["BLOB_LIBPHY_PHY_I2C"]
 profile = "libphy-normal"
 request-code = 0x65
 host = 0
-read-select = 0
 read-mask-bits = 24
 sources = ["BLOB_LIBPHY_PHY_I2C"]
 
@@ -2080,7 +2084,7 @@ sources = ["ESP_IDF_4D59230D_S31_REGI2C_BBPLL"]
 profile = "libphy-normal"
 request-code = 0x66
 host = 0
-read-select = 128
+slave-bit = 5
 read-mask-bits = 24
 sources = ["BLOB_LIBPHY_PHY_I2C"]
 
@@ -2094,7 +2098,7 @@ sources = ["BLOB_LIBPHY_PHY_I2C"]
 profile = "libphy-normal"
 request-code = 0x67
 host = 1
-read-select = 4
+slave-bit = 0
 read-mask-bits = 24
 sources = ["BLOB_LIBPHY_PHY_I2C", "HW15_S31_I2C_20261027"]
 
@@ -2108,7 +2112,6 @@ sources = ["BLOB_LIBPHY_PHY_I2C"]
 profile = "libphy-normal"
 request-code = 0x68
 host = 0
-read-select = 0
 read-mask-bits = 24
 sources = ["BLOB_LIBPHY_PHY_I2C"]
 
@@ -2122,7 +2125,7 @@ sources = ["ESP_IDF_4D59230D_S31_REGI2C_SARADC"]
 profile = "libphy-normal"
 request-code = 0x69
 host = 0
-read-select = 2048
+slave-bit = 9
 read-mask-bits = 24
 sources = ["BLOB_LIBPHY_PHY_I2C"]
 
@@ -2136,7 +2139,7 @@ sources = ["ESP_IDF_4D59230D_S31_REGI2C_BIAS"]
 profile = "libphy-normal"
 request-code = 0x6a
 host = 1
-read-select = 64
+slave-bit = 4
 read-mask-bits = 24
 sources = ["BLOB_LIBPHY_PHY_I2C"]
 
@@ -2150,7 +2153,7 @@ sources = ["BLOB_LIBPHY_PHY_I2C"]
 profile = "libphy-normal"
 request-code = 0x6b
 host = 1
-read-select = 8
+slave-bit = 1
 read-mask-bits = 24
 sources = ["BLOB_LIBPHY_PHY_I2C"]
 
@@ -2164,7 +2167,6 @@ sources = ["BLOB_LIBPHY_PHY_I2C"]
 profile = "libphy-normal"
 request-code = 0x6c
 host = 0
-read-select = 0
 read-mask-bits = 24
 sources = ["BLOB_LIBPHY_PHY_I2C"]
 
@@ -2178,7 +2180,7 @@ sources = ["ESP_IDF_4D59230D_S31_REGI2C_DIG_REG"]
 profile = "libphy-normal"
 request-code = 0x6d
 host = 0
-read-select = 32768
+slave-bit = 13
 read-mask-bits = 24
 sources = ["BLOB_LIBPHY_PHY_I2C"]
 

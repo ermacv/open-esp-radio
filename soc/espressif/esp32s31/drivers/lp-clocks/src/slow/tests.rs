@@ -31,6 +31,7 @@ const PROFILE: Profile = Profile::new(
         None => panic!("the crystal runs"),
     },
     U32::constant::<1024>(),
+    Hertz::constant::<600_000>(),
     match BootWait::new("rc-slow-end-periodic", Duration::from_millis(1)) {
         Ok(wait) => wait,
         Err(_) => panic!("nonzero bound"),
@@ -312,11 +313,22 @@ fn every_end_of_a_count_takes_the_count_then_the_selection_down() {
             Ends::Ready(1, 0),
             MeasureFailure::Count(SlowClockFailure::NoCount),
         ),
+        // 600 005 Hz, the first count above the profile's highest.
+        (
+            Ends::Ready(1, 68_266),
+            MeasureFailure::Count(SlowClockFailure::RateOutOfRange),
+        ),
     ] {
         let (log, outcome) = run(Counter::new(Periodic::Off, ends), 0);
         assert_eq!(outcome, Err(failure));
         assert_eq!(steps(&log), COUNT);
     }
+}
+
+#[test]
+fn the_highest_rate_is_one() {
+    let (_, outcome) = run(Counter::new(Periodic::Off, Ends::Ready(1, 68_267)), 0);
+    assert_eq!(outcome.map(|rate| rate.rate().get()), Ok(599_997));
 }
 
 #[test]
@@ -326,6 +338,7 @@ fn the_profile_s_timeout_is_its_cycles_shifted_by_ten() {
     let most = Profile::new(
         PROFILE.crystal,
         U32::constant::<{ (1 << 15) - 1 }>(),
+        PROFILE.highest,
         PROFILE.end_periodic,
         PROFILE.count,
     );

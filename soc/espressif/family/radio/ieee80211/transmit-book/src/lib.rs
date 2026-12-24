@@ -704,8 +704,7 @@ where
     fn air(&self, category: WmmAccessCategory) -> HardwareIs {
         match self.device.air_is(*self.book.hardware.at(category)) {
             AirIs::Free => HardwareIs::Free,
-            AirIs::Sending(_) => HardwareIs::Sending,
-            AirIs::Ended(_) => HardwareIs::Ended,
+            AirIs::Sending(_) | AirIs::Ended(_) => HardwareIs::Out,
         }
     }
 

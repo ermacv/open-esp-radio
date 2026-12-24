@@ -26,20 +26,25 @@ The contract is cut by plane, so that a core is bound on what it uses:
 | Part | Module | What it holds |
 | --- | --- | --- |
 | `PortBase` | `life` | the types alone: `Caps`, `Layout` |
-| `RadioPort` | `life` | the radio's life, its channel and its rates |
+| `RadioPort` | `life` | the radio's life |
+| `PortRates` | `life` | the channel the port runs on, and the rates it sends and aggregates at there |
 | `TxTypes`, `TxPort` | `transmit` | the transmit side: the frames laid, published, settled, withdrawn and written again under another key |
-| `GatePort` | `data` | the gate and the service of the transmit facts |
-| `ReceivePort` | `receive` | receive as a round |
-| `LinkCommands` | `data` | a link's writes: pairwise keys, agreements |
-| `ControlCommands` | `data` | the controller's writes: group keys, the receive rule, values; the clock's sample |
+| `GatePort` | `data` | the gate |
+| `ReceivePort` | `receive` | receive as a round, and how many units may land in front of it (`RING`) |
+| `LinkCommands` | `data` | a link's writes: pairwise and group keys, agreements |
+| `ControlCommands` | `data` | the controller's writes: the receive rule, values |
 | `PortWake` | `data` | the facts and the deadline |
 
 Each part but `PortBase` and the transmit side stands on `PortBase` alone
 and on no other part; the transmit side stands on its types alone
-(`TxTypes`). `DataPlanePort` (the radio, the gate, the transmit side's
-types, receive and a link's commands) and `Port` (every part) are sums by
+(`TxTypes`). `DataPlanePort` (the gate, the transmit side's types, receive
+and both kinds of commands) and `Port` (every part) are sums by
 blanket implementation: a port implements the parts and never a sum, and
-no part forwards to another.
+no part forwards to another. The radio's life is not in the data plane's: whoever
+runs the data asks the life nothing, and what a port aggregates is a constant of
+its capabilities (`LowerMacCapabilities::ampdu`). A part is here once somebody calls it:
+the station's TBTT, the radio clock's reading and an interface's TSF come with
+their readers.
 
 ## Rights
 
@@ -156,13 +161,14 @@ reinstall: a port is installed once.
 
 ## The data path
 
-`GatePort` (module `data`) holds the gate and the service of the transmit
-facts (`serve`, which tells the TBTT, `PortSink`); `PortWake` the facts and
-the deadline (`poll_facts`, `deadline`); `ControlCommands` the clock's
-sample (`sample_clock`). The rates the port sends and aggregates at,
-checked once and branded by the installation, are the radio's
-(`RadioPort::rate` gives a `PortRate`, `RadioPort::ampdu_rate` an
-`AmpduRate`).
+`GatePort` (module `data`) holds the gate; `PortWake` the facts and
+the deadline (`poll_facts`, `deadline`): the instant at which the facts are polled
+though nothing woke, so that what the port waits for by the clock is a fact as any
+other. A fact is a level: a poll takes nothing of it, it stands until the call that takes
+what it says, and none stands that no call can take. "The port needs a stop" falls as the stop
+is asked. The rates the port sends and aggregates at, checked once and branded by the
+installation, are `PortRates`' (`rate` gives a `PortRate`, `ampdu_rate` an
+`AmpduRate`): a rate policy is made of them, and the data engine asks for none.
 
 ## The transmit side
 
@@ -203,7 +209,7 @@ engine's. The device writes the values and keeps none.
 | `settle(ended)` | the first chain that ended, of any hardware queue: `ended` makes the settlement from the logical queue and the chain as it went (`Sent`); each frame is asked of it in order (`Settlement::frame`), one that `Leaves` goes with its record and frees its buffer, one `Kept` stays at its queue's front, its record as the settlement wrote it, its MPDU marked by `retry` | the settlement, or `None` while no chain ended |
 | `rooms_out()` | reads, at once and changing nothing | how many buffers are lent and not come back, of every queue, the disowned ones among them |
 | `queue(queue)` | reads, at once and changing nothing | `QueueNow`: the buffers lent for it, the frames laid in its list, and the frames of the chain out of it (zero when the chain out is another queue's); `waiting` is the first less the second |
-| `air(category)` | reads, at once and changing nothing | the air of the category's hardware queue: `HardwareIs::Free`, `Sending`, `Ended` |
+| `air(category)` | reads, at once and changing nothing | the air of the category's hardware queue: `HardwareIs::Free`, or `Out` until the chain is settled |
 | `withdraw(queue)` | takes the oldest frame that waits in the list, behind the chain out of it, whatever is on the air; its buffer is free at once | its record, or `None`: no frame waits |
 | `rewrite(queue, write)` | lends each frame that waits in the list, behind the chain out of it, oldest first, to `write`: its record and its MPDU, of the length laid (`Waiting`); whatever is on the air. For frames that go on under another key | nothing: it is never refused |
 
@@ -241,9 +247,8 @@ the holder kept there says which key is installed, or that the key goes. The
 state of the others is read as a proof that borrows the place (`GroupNow`,
 `AgreementNow::{Free, Live}`, `RuleNow::{Off, Set}`), and a write is the
 proof's method. Each write lends the slot's right to the port's sealed write (`LinkCommands::install_pairwise`, `remove_pairwise`,
-`add_agreement`, `end_agreement`; `ControlCommands::install_group`,
-`remove_group`, `set_receive`,
-`change_receive`, `end_receive`), which answers at once, and writes the
+`install_group`, `remove_group`, `add_agreement`, `end_agreement`;
+`ControlCommands::set_receive`, `change_receive`, `end_receive`), which answers at once, and writes the
 successor in the place. Nothing of a slot is begun and polled, and no
 right leaves its place (`tests/ui/a_key_write_is_the_places.rs`). When a
 write runs is its holder's order: the engine writes a link's key only
@@ -307,13 +312,12 @@ transmission of a single at one stage (`TxStage`: a rate and a
 protection; the retry plan is the engine's) or an aggregate's
 (`AggregatePpdu`); outcomes are
 `SingleOutcome` and `AggregateOutcome`.
-`RxEvidence` and `RxCryptoStatus` describe receive provenance. The values a
-backend and the layers above it share are in `contract`
-(`MacServiceCapabilities`, `MacRxMetadata`, `MacTxStatus`), a VIF's EDCA
+`RxEvidence` and `RxCryptoStatus` describe receive provenance. What the arbiter reads of a
+MAC service and a monitor's receive metadata are in `contract`
+(`MacServiceCapabilities`, `MacRxMetadata`), a VIF's EDCA
 table is an `EdcaParameterSet`, the monitor boundary (`monitor`) carries
 the tap point, the channel context, the observed frame and the injection
-request. The access point's receive rules, TSF control and beacon timing
-(`access_point`, `extensions`, `tsf`) stay for the access point's port.
+request. The access point's receive rules are in `access_point`.
 
 ## Implementers
 

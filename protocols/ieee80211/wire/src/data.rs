@@ -11,6 +11,7 @@
 //! Received bytes reach this module; nothing here panics on them.
 
 use crate::frame::QosControl;
+use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48, Eui48Kind};
 
@@ -21,9 +22,10 @@ pub use template::{DataHeaderFields, DataHeaderTemplate};
 
 pub const IEEE80211_LEGACY_DATA_HEADER_LEN: usize = 24;
 pub const IEEE80211_QOS_DATA_HEADER_LEN: usize = 26;
-const LEGACY_HEADER_OCTETS: u8 = crate::encoding::octet::<IEEE80211_LEGACY_DATA_HEADER_LEN>();
-const QOS_HEADER_OCTETS: u8 = crate::encoding::octet::<IEEE80211_QOS_DATA_HEADER_LEN>();
-pub const IEEE80211_HE_CONTROL_LEN: usize = 4;
+const LEGACY_HEADER_OCTETS: Length<IEEE80211_QOS_DATA_HEADER_LEN> =
+    Length::constant::<IEEE80211_LEGACY_DATA_HEADER_LEN>();
+const QOS_HEADER_OCTETS: Length<IEEE80211_QOS_DATA_HEADER_LEN> =
+    Length::constant::<IEEE80211_QOS_DATA_HEADER_LEN>();
 pub const LLC_SNAP_HEADER_LEN: usize = 8;
 /// An A-MSDU subframe header: DA, SA and the big-endian MSDU length.
 ///
@@ -81,18 +83,6 @@ pub enum DataHeControl {
     HardwareGeneratedBufferStatusReport,
 }
 
-impl DataHeControl {
-    /// Bytes inserted into the on-air MPDU by MAC hardware.
-    ///
-    /// These bytes are not present in the chip-independent encoded frame.
-    pub const fn inserted_air_len(self) -> usize {
-        match self {
-            Self::Disabled => 0,
-            Self::HardwareGeneratedBufferStatusReport => IEEE80211_HE_CONTROL_LEN,
-        }
-    }
-}
-
 /// Whether the peer is a QoS STA, so that its data MPDUs are QoS Data with
 /// a QoS Control field, or a non-QoS STA's Data (IEEE Std 802.11-2020,
 /// 9.2.4.1.3, 9.2.4.5).
@@ -107,7 +97,7 @@ pub struct DataEncapPlan {
     /// The encoded 802.11 header, of `header_len` bytes. A hardware-generated
     /// HE-Control field is inserted on air and is deliberately absent here.
     pub header: [u8; IEEE80211_QOS_DATA_HEADER_LEN],
-    pub header_len: u8,
+    pub header_len: Length<IEEE80211_QOS_DATA_HEADER_LEN>,
     pub llc_snap: [u8; LLC_SNAP_HEADER_LEN],
     /// Standard WMM category; hardware queue and packet-type encoding belong to the chip.
     pub access_category: WmmAccessCategory,
@@ -523,7 +513,7 @@ pub const fn plan_data_encapsulation_with_he_control(
         he_control,
         DataHeControl::HardwareGeneratedBufferStatusReport
     ) {
-        if plan.header_len != QOS_HEADER_OCTETS {
+        if plan.header_len.get() != QOS_HEADER_OCTETS.get() {
             return Err(HeControlRequiresQos);
         }
         // The chip-specific DMA owner separately marks the four-byte hardware

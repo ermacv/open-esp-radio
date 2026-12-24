@@ -5,6 +5,7 @@
 use crate::qos::Tid;
 use crate::sequence::SequenceControl;
 use crate::station_beacon::BufferedTraffic;
+use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::Eui48;
 
 /// The Frame Control field of a data or management frame of protocol
@@ -554,6 +555,10 @@ impl QosControl {
     }
 }
 
+/// The octets of a data or management header: at most those of a QoS Data header of four
+/// addresses with its HT Control (IEEE Std 802.11-2020, 9.2.3).
+pub type MacHeaderLength = Length<36>;
+
 /// A data or management MAC header. Its layout ([`HeaderLayout`]) is a
 /// sum by the frame's type, and the Frame Control bits the layout decides
 /// are derived from it, so a header whose Frame Control disagrees with its
@@ -760,16 +765,16 @@ impl MacHeader {
     /// The header's length in octets: 24 for Frame Control, Duration/ID,
     /// three addresses and Sequence Control, then 6 for Address 4, 2 for
     /// QoS Control and 4 for HT Control.
-    pub const fn header_len(&self) -> usize {
+    pub const fn header_len(&self) -> MacHeaderLength {
         match self.layout {
-            HeaderLayout::Management { ht_control: None } => 24,
+            HeaderLayout::Management { ht_control: None } => MacHeaderLength::constant::<24>(),
             HeaderLayout::Management {
                 ht_control: Some(_),
-            } => 28,
+            } => MacHeaderLength::constant::<28>(),
             HeaderLayout::Data {
                 direction: DataDirection::Wds(_),
-            } => 30,
-            HeaderLayout::Data { .. } => 24,
+            } => MacHeaderLength::constant::<30>(),
+            HeaderLayout::Data { .. } => MacHeaderLength::constant::<24>(),
             HeaderLayout::QosData {
                 direction,
                 ht_control,
@@ -778,10 +783,10 @@ impl MacHeader {
                 matches!(direction, DataDirection::Wds(_)),
                 ht_control.is_some(),
             ) {
-                (false, false) => 26,
-                (false, true) => 30,
-                (true, false) => 32,
-                (true, true) => 36,
+                (false, false) => MacHeaderLength::constant::<26>(),
+                (false, true) => MacHeaderLength::constant::<30>(),
+                (true, false) => MacHeaderLength::constant::<32>(),
+                (true, true) => MacHeaderLength::constant::<36>(),
             },
         }
     }
@@ -806,11 +811,14 @@ impl MacHeader {
 
     /// Write the header at the start of `out` and return its length. A
     /// shorter `out` is refused before any octet is written.
-    pub fn encode(&self, out: &mut [u8]) -> Result<usize, oer_portable_values_wire::Error> {
+    pub fn encode(
+        &self,
+        out: &mut [u8],
+    ) -> Result<MacHeaderLength, oer_portable_values_wire::Error> {
         let len = self.header_len();
-        let Some(header) = out.get_mut(..len) else {
+        let Some(header) = out.get_mut(..len.get()) else {
             return Err(oer_portable_values_wire::Error::Truncated {
-                required: len,
+                required: len.get(),
                 remaining: out.len(),
             });
         };

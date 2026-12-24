@@ -2,14 +2,14 @@
 //!
 //! - [`AmpduRate`]: a rate the backend aggregates at, with the longest A-MPDU
 //!   it sends there, which an A-MPDU publication takes ([`AmpduRate::in_bss`]) and only
-//!   [`RadioPort::ampdu_rate`](crate::RadioPort::ampdu_rate) checks.
+//!   [`PortRates::ampdu_rate`](crate::PortRates::ampdu_rate) checks.
 //! - [`MinimumSubframe`]: what the recipient's Minimum MPDU Start Spacing is
 //!   in octets at that rate.
 
 use core::marker::PhantomData;
-use core::num::NonZeroU32;
 
 use oer_portable_values_bounded::bits::U32;
+use oer_protocols_ieee80211_wire::ampdu::{PsduOctets, SubframeDistance};
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::phy::{HeRate, HtRate, PhyRate};
 
@@ -17,11 +17,11 @@ use super::{Ieee80211Capabilities, PortRate};
 use crate::{AmpduCapabilities, PhyFormat};
 
 /// A rate the backend aggregates at, checked by
-/// [`RadioPort::ampdu_rate`](crate::RadioPort::ampdu_rate).
+/// [`PortRates::ampdu_rate`](crate::PortRates::ampdu_rate).
 #[derive(Debug)]
 pub struct AmpduRate<'p, K> {
     phy: AmpduPhy,
-    longest: NonZeroU32,
+    longest: PsduOctets,
     brand: PhantomData<PortRate<'p, K>>,
 }
 
@@ -59,7 +59,7 @@ impl<'p, K> AmpduRate<'p, K> {
         }
         Some(Self {
             phy,
-            longest: capabilities.max_length.at(phy)?,
+            longest: capabilities.max_length.at(phy)?.octets(),
             brand: PhantomData,
         })
     }
@@ -69,9 +69,8 @@ impl<'p, K> AmpduRate<'p, K> {
         self.phy
     }
 
-    /// The longest A-MPDU the port sends at the rate, in octets with its
-    /// delimiters and padding.
-    pub const fn longest(&self) -> NonZeroU32 {
+    /// The longest A-MPDU the port sends at the rate, with its delimiters and padding.
+    pub const fn longest(&self) -> PsduOctets {
         self.longest
     }
 
@@ -87,7 +86,7 @@ impl<'p, K> AmpduRate<'p, K> {
     /// aggregate at this rate for a recipient of `spacing`.
     pub const fn minimum_subframe(&self, spacing: MinimumMpduStartSpacing) -> MinimumSubframe<K> {
         MinimumSubframe {
-            octets: match self.phy {
+            distance: match self.phy {
                 AmpduPhy::Ht(rate) => rate.minimum_subframe(spacing),
                 AmpduPhy::He(rate) => rate.minimum_subframe(spacing),
             },
@@ -102,7 +101,7 @@ impl<'p, K> AmpduRate<'p, K> {
 /// subframe that is not the last is filled to it with empty delimiters
 /// (IEEE Std 802.11-2020, 10.12.3).
 pub struct MinimumSubframe<K> {
-    octets: u32,
+    distance: SubframeDistance,
     capabilities: PhantomData<fn(K) -> K>,
 }
 
@@ -115,15 +114,15 @@ impl<K> Clone for MinimumSubframe<K> {
 impl<K> core::fmt::Debug for MinimumSubframe<K> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_tuple("MinimumSubframe")
-            .field(&self.octets)
+            .field(&self.distance.get())
             .finish()
     }
 }
 
 impl<K> MinimumSubframe<K> {
-    /// The octets.
-    pub const fn octets(self) -> u32 {
-        self.octets
+    /// The distance.
+    pub const fn distance(self) -> SubframeDistance {
+        self.distance
     }
 }
 
@@ -133,11 +132,11 @@ impl<K: Ieee80211Capabilities> MinimumSubframe<K> {
     /// program is built, so a field too narrow for them does not compile.
     pub const fn field<const BITS: u32>(self) -> U32<BITS> {
         const {
-            if U32::<BITS>::new(K::CAPS.largest_minimum_subframe()).is_err() {
+            if U32::<BITS>::new(K::CAPS.largest_minimum_subframe().get()).is_err() {
                 panic!("the field holds every rate's minimum subframe");
             }
         }
         // Every bit past the field is zero, by the check above.
-        U32::field::<0>(self.octets)
+        U32::field::<0>(self.distance.get())
     }
 }

@@ -12,7 +12,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
 use oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule;
 use oer_protocols_ieee80211_contracts_lower_mac::Width;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Channel, ChannelWidth, HardwareService, LowerMacCapabilities, RateSupport, RxMeta,
+    Channel, ChannelWidth, LowerMacCapabilities, RateSupport, RxMeta,
 };
 use oer_protocols_ieee80211_core_arbiter::{
     AccessPointCommand, AccessPointFact, Arbiter, ArbiterAction, ArbiterPolicy, NoReservation,
@@ -64,21 +64,23 @@ impl Ieee80211Capabilities for Caps {
 
             he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
             he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
-            spatial_streams: 1,
+            spatial_streams: oer_protocols_ieee80211_wire::phy::SpatialStreams::ONE,
         },
-        services: HardwareService::Fcs.set(),
-        tx_queues: 4,
-        max_mpdu_length: 2304,
+        ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities::NONE,
+        max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(
+        ),
         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
         individual_no_ack: PhyFormat::NonHt.set(),
         station_receive_filters: ReceiveRule::BSS_MEMBER
             .union(ReceiveRule::OtherBssManagement.set()),
         access_point_receive_filters: ReceiveRule::BSS_MEMBER,
         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
-        rx_block_ack_max_window: 64,
+        rx_block_ack_max_window: Some(
+            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
+        ),
         rx_amsdu_in_ampdu: true,
-        edca_max_aifsn: 15,
-        edca_max_cw_exponent: 10,
+        edca_max_aifsn: oer_portable_values_bounded::bits::U8::constant::<15>(),
+        edca_max_cw_exponent: oer_portable_values_bounded::bits::U8::constant::<10>(),
         edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(
             u16::MAX,
         ),
@@ -3147,10 +3149,6 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                         WmmUserPriority::UP0,
                     )
                     .peer();
-                let aggregates =
-                    oer_protocols_ieee80211_contracts_lower_mac::RadioPort::ampdu_capabilities(
-                        &port,
-                    );
                 let mut send = |world: &mut World<'_>, priority: u8| -> (u8, u16) {
                     // The world has the link's numbers. The plane is linked
                     // with them as they are now, and the world's go on past
@@ -3177,7 +3175,7 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                         port: ModelLink { key: None },
                         numbers,
                     };
-                    plane.link(access_point, made, aggregates, ());
+                    plane.link(access_point, made, ());
                     let mut ethernet = [0xab; 14 + 20];
                     ethernet[..6].copy_from_slice(&BSSID);
                     ethernet[12..14].copy_from_slice(&0x0800u16.to_be_bytes());

@@ -8,6 +8,9 @@
 //! memory, and keeps the stage it found, which is where the start before this one ended.
 //! The bootstrap alone writes these words. A start that ends before that is not counted.
 //!
+//! Beside them the bootstrap hands on what it measured in this start: the slow clock's
+//! rate. A start clears it as it is counted, so a rate that is read is this start's.
+//!
 //! A word is checked by itself, since a reset may come between two of them and other
 //! words have another writer: it lies beside its complement ([`checked`]). Memory without
 //! power, all zeroes among it, holds none.
@@ -68,13 +71,14 @@ pub const fn read(held: [u32; 2]) -> Option<u32> {
     }
 }
 
-/// The bootstrap's words: this start's number, checked, and the stage found.
-pub type StartWords = [u32; 3];
+/// The bootstrap's words: this start's number, checked, the stage found, and the slow
+/// clock's rate in hertz, checked.
+pub type StartWords = [u32; 5];
 
 /// The words of the start that finds `held` and the stage `found`: its number is the
-/// next, or the first where `held` is none.
+/// next, or the first where `held` is none. No rate is measured yet.
 pub const fn started(held: StartWords, found: Option<BootStage>) -> StartWords {
-    let [number, complement, _] = held;
+    let [number, complement, ..] = held;
     let start = match read([number, complement]) {
         Some(number) => match Start::new(number) {
             Some(last) => last.next(),
@@ -87,13 +91,13 @@ pub const fn started(held: StartWords, found: Option<BootStage>) -> StartWords {
         Some(stage) => stage.word(),
         None => 0,
     };
-    [number, complement, found]
+    [number, complement, found, 0, 0]
 }
 
 /// This start's number, as the bootstrap wrote it; none where no bootstrap of this
 /// contract did.
 pub const fn number(held: StartWords) -> Option<Start> {
-    let [number, complement, _] = held;
+    let [number, complement, ..] = held;
     match read([number, complement]) {
         Some(number) => Start::new(number),
         None => None,
@@ -102,18 +106,33 @@ pub const fn number(held: StartWords) -> Option<Start> {
 
 /// The stage the start before this one reached last; none where memory held none.
 pub const fn found(held: StartWords) -> Option<BootStage> {
-    let [_, _, found] = held;
+    let [_, _, found, ..] = held;
     BootStage::read(found)
+}
+
+/// `held` with the slow clock's rate, in hertz, that this start measured.
+pub const fn measured(held: StartWords, slow_clock_hertz: u32) -> StartWords {
+    let [number, number_complement, found, ..] = held;
+    let [rate, complement] = checked(slow_clock_hertz);
+    [number, number_complement, found, rate, complement]
+}
+
+/// The slow clock's rate in hertz as this start measured it; none before it did.
+pub const fn slow_clock_hertz(held: StartWords) -> Option<u32> {
+    let [_, _, _, rate, complement] = held;
+    read([rate, complement])
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Start, StartWords, checked, found, number, read, started};
+    use super::{
+        Start, StartWords, checked, found, measured, number, read, slow_clock_hertz, started,
+    };
     use crate::boot_stage::BootStage;
 
     #[test]
     fn each_start_has_the_next_number_and_keeps_where_the_last_one_ended() {
-        let mut held: StartWords = [0; 3];
+        let mut held: StartWords = [0; 5];
         for (count, stage) in [
             (1, None),
             (2, Some(BootStage::RuntimeEntered)),
@@ -129,16 +148,29 @@ mod tests {
     fn a_count_that_memory_does_not_hold_begins_anew() {
         let [seven, complement] = checked(7);
         for torn in [
-            [0; 3],
-            [u32::MAX; 3],
-            [seven, 0, 0],
-            [seven, complement ^ 1, 0],
-            [0, !0, 0],
+            [0; 5],
+            [u32::MAX; 5],
+            [seven, 0, 0, 0, 0],
+            [seven, complement ^ 1, 0, 0, 0],
+            [0, !0, 0, 0, 0],
         ] {
             assert_eq!(number(torn), None, "{torn:x?}");
             assert_eq!(number(started(torn, None)), Some(Start::FIRST));
         }
         assert_eq!(read(checked(0)), Some(0), "a word that is zero is one");
+    }
+
+    /// The rate that is read is this start's: the one before it left none behind.
+    #[test]
+    fn a_rate_is_the_start_s_that_measured_it() {
+        let first = started([0; 5], None);
+        assert_eq!(slow_clock_hertz(first), None);
+        let told = measured(first, 152_286);
+        assert_eq!(slow_clock_hertz(told), Some(152_286));
+        assert_eq!(number(told), Some(Start::FIRST));
+        let next = started(told, Some(BootStage::Handoff));
+        assert_eq!(slow_clock_hertz(next), None);
+        assert_eq!(found(measured(next, 1)), Some(BootStage::Handoff));
     }
 
     #[test]

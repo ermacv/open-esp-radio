@@ -15,13 +15,13 @@ use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::ethernet::{EthernetHeader, HEADER_LEN};
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, Air as AirOfEnd, AmpduCapabilities, AmpduLengthTable, AmpduRate, BackoffDraw,
-    BackoffSource, BlockAckReport, ByCategory, Channel, ChannelWidth, Contention, EdcaParameterSet,
-    FrameRoom, FrontLength, GateNow, HardwareIs, Ieee80211Capabilities, InterfaceRole, Laying,
-    NoBuffer, NotLaid, OpenGate, PhyFormat, PhyRate, PortBase, PortPools, PortRate, Ppdu,
-    Protection, Publish, Published, QueueNow, RadioPort, RegulatedChannel, RemainingLifetime,
-    RetryPlan, RetryStage, Sent, SentOf, Settlement, SingleEnd, SingleResponse, StartPoll, Station,
-    SupportedChannel, SupportedEdca, TxOutcome, TxPort, TxTypes, Waiting,
+    AggregateEnd, Air as AirOfEnd, AmpduRate, BackoffDraw, BackoffSource, BlockAckReport,
+    ByCategory, Channel, ChannelWidth, Contention, EdcaParameterSet, FrameRoom, FrontLength,
+    GateNow, HardwareIs, Ieee80211Capabilities, InterfaceRole, Laying, NoBuffer, NotLaid, OpenGate,
+    PhyRate, PortBase, PortPools, PortRate, PortRates, Ppdu, Protection, Publish, Published,
+    QueueNow, RadioPort, RegulatedChannel, RemainingLifetime, RetryPlan, RetryStage, Sent, SentOf,
+    Settlement, SingleEnd, SingleResponse, StartPoll, Station, SupportedChannel, SupportedEdca,
+    TxOutcome, TxPort, TxTypes, Waiting,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
@@ -66,14 +66,6 @@ const QUEUE: QueueId<1> = QueueId::of_tid(BE);
 const OF_PEER: QueueOf<Station, 1> = QueueOf::of_tid(BE);
 /// A QoS data front without CCMP: the QoS header and LLC/SNAP.
 const OPEN_FRONT: usize = IEEE80211_QOS_DATA_HEADER_LEN + LLC_SNAP_HEADER_LEN;
-
-/// What a port of eight subframes an aggregate, of any length HT names,
-/// aggregates.
-const EIGHT: AmpduCapabilities = AmpduCapabilities {
-    max_subframes: 8,
-    formats: PhyFormat::Ht.set(),
-    max_length: &AmpduLengthTable::uniform(65_535),
-};
 
 /// The octets of MSDU `tag`'s body.
 fn body(tag: u8) -> Vec<u8> {
@@ -550,7 +542,7 @@ impl Bench<'_, '_, '_> {
             &mut (),
         );
         assert_eq!(went, Publishing::Went);
-        assert_eq!(self.tx.air(BEST_EFFORT), HardwareIs::Sending);
+        assert_eq!(self.tx.air(BEST_EFFORT), HardwareIs::Out);
         self.tx.book.device.sent.last().unwrap().clone()
     }
 
@@ -598,7 +590,7 @@ fn link() -> (BssData<ModelCaps>, NewLink<()>) {
             retry: Some(AggregateRetry { attempts: 3 }),
             ht: Some(HtLimits {
                 spacing: MinimumMpduStartSpacing::NoRestriction,
-                max_length: 65_535,
+                max_length: oer_protocols_ieee80211_wire::ampdu::PsduOctets::new(65_535),
             }),
             windows: [None; 8],
             management: FrameProtection::Unprotected,
@@ -670,7 +662,7 @@ fn over_the_book(body: impl for<'b, 'g, 'id> FnOnce(Bench<'b, 'g, 'id>)) {
             };
             let (bss, link) = link();
             let mut plane = DataPlane::new(bss);
-            plane.link(OF_PEER.peer(), link, EIGHT, ());
+            plane.link(OF_PEER.peer(), link, ());
             plane.agreement(OF_PEER, Some(TxWindow::new(SequenceNumber::ZERO, 8)));
             body(Bench {
                 plane,

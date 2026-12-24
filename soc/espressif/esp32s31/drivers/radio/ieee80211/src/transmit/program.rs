@@ -31,6 +31,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregatePpdu, AmpduPhy, HeSu, Ieee80211Capabilities, Protection, SinglePhy, SinglePpdu,
     TxResponse, Width,
 };
+use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{
     DsssPreamble, FecCoding as Fec, HeGiLtf, HeRate, HtRate, LegacyRate, PpduBandwidth,
@@ -98,8 +99,8 @@ pub(super) const fn container(ppdu: SinglePhy) -> TxContainer {
 /// What an aggregate is to its program, counted as its frames were linked.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct Ampdu {
-    /// The A-MPDU's octets, with its delimiters and padding.
-    pub(super) octets: u32,
+    /// The A-MPDU, with its delimiters and padding.
+    pub(super) octets: PsduOctets,
     /// Its frames.
     pub(super) count: MacTxDescriptorCount,
 }
@@ -126,7 +127,7 @@ pub(super) fn aggregate<K: Ieee80211Capabilities>(
         AmpduPhy::Ht(rate) => ht(
             HtRates::<K>::mac(rate),
             MacHtTxFormat::Ampdu(count),
-            MacHtLength::of_ampdu(octets),
+            MacHtLength::of_ampdu(octets.get()),
             minimum(ppdu),
             ppdu.protection,
             settings,
@@ -135,7 +136,7 @@ pub(super) fn aggregate<K: Ieee80211Capabilities>(
         AmpduPhy::He(HeSu { rate, color }) => he(
             (HeRates::<K>::mac(rate), color),
             MacHeTxFormat::Ampdu(count),
-            MacHeApepLength::of_ampdu(octets),
+            MacHeApepLength::of_ampdu(octets.get()),
             minimum(ppdu),
             ppdu.protection,
             settings,
@@ -359,7 +360,7 @@ impl<K: Ieee80211Capabilities> HeRates<K> {
             if most.index() > 9 {
                 panic!("the capabilities name an HE MCS past the MAC's 9");
             }
-            if caps.rates.spatial_streams > 1 {
+            if caps.rates.spatial_streams.count() > 1 {
                 panic!("the capabilities name a second spatial stream");
             }
             if !Width::Mhz20.set().includes(caps.formats.he) {

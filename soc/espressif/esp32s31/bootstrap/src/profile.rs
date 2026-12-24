@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_bounded::bits::U32;
-use oer_portable_values_counter::Ticks;
+use oer_portable_values_counter::{Hertz, Ticks};
 use oer_soc_espressif_esp32s31_drivers_brownout as brownout;
 use oer_soc_espressif_esp32s31_drivers_cache as cache;
 use oer_soc_espressif_esp32s31_drivers_flash as flash;
@@ -137,7 +137,8 @@ const _: () = {
     }
 };
 
-/// The board's PSRAM: the layout's PSRAM region's size (the module's).
+/// The board's PSRAM: the layout's PSRAM region's size (the module's), and the
+/// memory PLL's analog values the HAL names.
 pub const PSRAM: psram::PsramProfile = const {
     let size = match psram::Size::new(
         oer_soc_espressif_esp32s31_platform_layout::LAYOUT
@@ -147,7 +148,15 @@ pub const PSRAM: psram::PsramProfile = const {
         Ok(size) => size,
         Err(_) => panic!("the layout's PSRAM fits the PSRAM window"),
     };
-    match psram::PsramProfile::octal(size) {
+    match psram::PsramProfile::octal(
+        size,
+        psram::MemoryPllAnalog {
+            capacitor: boot::MEMORY_PLL_IR_CAL_EXT_CAP,
+            enable: boot::MEMORY_PLL_IR_CAL_ENX_CAP_SET,
+            reference: boot::MEMORY_PLL_DHREF,
+            disable: boot::MEMORY_PLL_IR_CAL_ENX_CAP_CLEAR,
+        },
+    ) {
         Ok(profile) => profile,
         Err(_) => panic!("the PSRAM holds a cache line"),
     }
@@ -175,6 +184,23 @@ pub const PSRAM_WAITS: psram::PsramWaits = psram::PsramWaits {
             Err(_) => panic!("a boot wait has a nonzero bound"),
         }
     },
+    // The longest a settle may be. SOURCE: ESP-IDF b30ad8ba `clk_tree_ll.h:549-553` and
+    // what follows it: his code takes at least 8.7 us from the divider's last write to the
+    // function clock, by a count of its instructions, and names no time.
+    memory_pll_rate: const {
+        match BootWait::new("psram-mpll-rate", Duration::from_micros(20)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("a boot wait has a nonzero bound"),
+        }
+    },
+    // Ours, as the threshold's of the brownout: the vendor's `regi2c_write_mask` waits
+    // without a bound.
+    memory_pll_transaction: const {
+        match BootWait::new("psram-mpll-analog", Duration::from_millis(1)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("a boot wait has a nonzero bound"),
+        }
+    },
     transaction: psram::TRANSACTION_WAIT,
     cache_sync: cache::SYNC,
 };
@@ -183,6 +209,8 @@ const _: () = {
     let budget = oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET;
     if !budget.admits(PSRAM_WAITS.supply_settle)
         || !budget.admits(PSRAM_WAITS.memory_pll_calibration)
+        || !budget.admits(PSRAM_WAITS.memory_pll_rate)
+        || !budget.admits(PSRAM_WAITS.memory_pll_transaction)
         || !budget.admits(PSRAM_WAITS.transaction)
     {
         panic!("the boot budget admits the PSRAM bring-up's waits");
@@ -254,9 +282,16 @@ const _: () = {
 /// of one crystal cycle: 1 ms. The count ends ready or at the counter's
 /// own timeout, `cycles << 10` crystal cycles (26.2144 ms): its bound is
 /// that rounded up to the millisecond.
+///
+/// The highest rate is the oscillator's own, of which RC_SLOW is the fourth
+/// part, so no RC_SLOW runs as fast.
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/soc/esp32s31/include/soc/clk_tree_defs.h:24-27` (RC_SLOW
+/// "generates from a ~600kHz clock signal with a divider of 4").
 pub const SLOW_CLOCK: slow::Profile = slow::Profile::new(
     XTAL,
     U32::constant::<1024>(),
+    Hertz::constant::<600_000>(),
     const {
         match BootWait::new("rc-slow-end-periodic", Duration::from_millis(1)) {
             Ok(wait) => wait,
@@ -371,11 +406,14 @@ pub fn psram_failure(
     use psram::PsramStartFailure;
     match failure {
         PsramStartFailure::Wait(wait) => BootFailure::Wait(wait),
+        PsramStartFailure::Analog(fault) => BootFailure::Wait(fault.exhausted),
         PsramStartFailure::UnsupportedDensity(code) => {
             BootFailure::Psram(PsramFailure::UnsupportedDensity(code))
         }
         PsramStartFailure::DensityMismatch { found } => {
-            BootFailure::Psram(PsramFailure::DensityMismatch { found })
+            BootFailure::Psram(PsramFailure::DensityMismatch {
+                found: found.to_u32(),
+            })
         }
         PsramStartFailure::Mapping(failure) => failure,
         PsramStartFailure::NotDropped(refused) => lines_refused(refused),

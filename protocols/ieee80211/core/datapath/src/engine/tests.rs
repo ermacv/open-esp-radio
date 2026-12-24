@@ -18,7 +18,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AmpduRate, ChainLength, EdcaParameterSet, FrameSet, LiveRunning, Protection, RetryStage,
     SupportedEdca,
 };
-use oer_protocols_ieee80211_contracts_lower_mac::{HardwareIs, RadioPort, TxPort, VifRole};
+use oer_protocols_ieee80211_contracts_lower_mac::{HardwareIs, PortRates, TxPort, VifRole};
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_testing_model::Programmed;
@@ -75,7 +75,6 @@ pub(super) const REASSEMBLY: Duration = Duration::from_millis(1);
 pub(super) const POLICY: ReceivePolicy = ReceivePolicy {
     late: LATE,
     gap: Duration::from_millis(100),
-    ring: RingUnits::constant::<{ oer_protocols_ieee80211_testing_model::MODEL_RING as u8 }>(),
     reassembly: REASSEMBLY,
 };
 
@@ -294,6 +293,22 @@ impl<G> Net<G> {
 }
 
 impl<const PEERS: usize> Net<Grant<ModelRoom, PEERS, MSDU>> {
+    /// Answer the oldest grant with its buffer unused: the oldest MSDU of its peer and
+    /// priorities ended here.
+    pub fn decline_oldest(&mut self) {
+        let Some(grant) = self.held.pop_front() else {
+            return;
+        };
+        let (peer, priorities) = (grant.peer().to_u8(), grant.priorities());
+        let ended = self
+            .waiting
+            .iter()
+            .position(|(id, of)| *of == peer && priorities.has(self.priority_of(*id)))
+            .and_then(|at| self.waiting.remove(at));
+        self.came_home.extend(ended.map(|(id, _)| id));
+        self.answers.push_back(std::boxed::Box::new(grant.unused()));
+    }
+
     /// Answer the oldest grant: the oldest MSDU of its peer and priorities is written in
     /// its buffer, or it goes back unused.
     pub fn answer_oldest(&mut self) {
@@ -368,6 +383,8 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Net<Grant<ModelRoom, 
 }
 
 impl<G, const PEERS: usize> Receives<ModelLent, PEERS> for Net<G> {
+    fn round_begins(&mut self) {}
+
     fn room(&self, peer: Peer<PEERS>) -> Room {
         if self.shut.contains(&peer.to_u8()) {
             return Room::new(0, 0);
@@ -548,10 +565,9 @@ macro_rules! close_gate {
 }
 pub(super) use close_gate;
 
-/// What the engine told the controller: TBTTs, the gate's closings ended,
+/// What the engine told the controller: the gate's closings ended,
 /// the keys' ends and the named TIDs' numbers.
 pub(super) struct Controller {
-    pub tbtts: Vec<TbttEvent>,
     /// The times the gate's closing was told ended.
     pub gates: u32,
     pub keys: Vec<KeyWritten>,
@@ -595,10 +611,6 @@ pub(super) fn access_point_address() -> IndividualAddress {
 }
 
 impl<'id> Told<'id> for Controller {
-    fn tbtt(&mut self, event: TbttEvent) {
-        self.tbtts.push(event);
-    }
-
     fn gate_closed(&mut self) {
         self.gates += 1;
     }
@@ -677,7 +689,7 @@ pub(super) fn fixed<'id, L: Queues, const P: usize>(
 fn ht_limits() -> HtLimits {
     HtLimits {
         spacing: oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::NoRestriction,
-        max_length: 65_535,
+        max_length: oer_protocols_ieee80211_wire::ampdu::PsduOctets::new(65_535),
     }
 }
 
@@ -791,7 +803,6 @@ impl<'id, L: Queues, const P: usize> Around<'id, L, P> {
             draws: FixedDraws,
             live: Some(live),
             told: Controller {
-                tbtts: Vec::new(),
                 gates: 0,
                 keys: Vec::new(),
                 key_peers: Vec::new(),
@@ -1084,7 +1095,7 @@ fn a_key_change_waits_for_the_air_and_its_write_runs_the_intake() {
         );
         assert_eq!(around.net.offered().len(), 1);
         around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(around.told.keys, [KeyWritten::Installed]);
         assert_eq!(around.port.published().len(), 2);
         assert_eq!(around.net.offered().len(), 0);
@@ -1110,11 +1121,11 @@ fn nothing_laid_goes_while_a_keys_write_waits_for_another_categorys_chain() {
         assert_eq!(laid(&around).len(), 3, "3 waits behind 1");
         let _ = remove_key(&mut *engine, &mut around);
         around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert!(key_waits(&mut *engine), "2 is on the air");
         assert_eq!(around.port.published().len(), 2, "3 stays");
         around.port.set_air(WmmAccessCategory::Video, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(
             around.told.keys,
             [KeyWritten::Installed, KeyWritten::Removed]
@@ -1161,7 +1172,7 @@ fn a_removal_waits_while_a_protected_chain_is_on_the_air_and_a_key_follows_it() 
         assert!(key_waits(&mut *engine), "the protected chain is on the air");
         assert_eq!(key_writes(&around), [true]);
         around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(key_writes(&around), [true, false]);
         let _ = install_key(&mut *engine, &mut around, 2);
         assert_eq!(key_writes(&around), [true, false, true]);
@@ -1202,7 +1213,7 @@ fn a_key_change_waits_for_the_air_and_the_intake_goes_on_under_the_new_key() {
         assert!(key_waits(&mut *engine));
         assert_eq!(around.net.offered().len(), 1);
         around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         // 1 delivered, the key written, 2 withdrawn as written under the old
         // key, 3 goes under the new one with the number 2 gave back.
         assert_eq!(around.told.keys, [KeyWritten::Installed]);
@@ -1241,7 +1252,7 @@ fn a_key_change_owes_a_block_ack_request_for_a_transmitted_frame_it_sent_home() 
         assert_eq!(around.port.published().len(), 1);
         let _ = install_key(&mut *engine, &mut around, 1);
         around.port.set_air(BEST_EFFORT, Air::NoAck);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         // Both missed and were kept for a retry; the key's end sent them
         // home.
         assert_eq!(around.told.keys, [KeyWritten::Installed]);
@@ -1281,7 +1292,7 @@ fn a_key_change_owes_a_block_ack_request_to_the_next_number_and_it_ends_once_sen
         assert!(mpdu_of(&around, 3).is_some(), "3 was laid");
         let _ = install_key(&mut *engine, &mut around, 1);
         around.port.set_air(BEST_EFFORT, Air::NoAck);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(around.told.keys, [KeyWritten::Installed]);
         assert_eq!(
             around.seen.0[1..],
@@ -1322,7 +1333,7 @@ fn a_named_tids_queue_owes_no_round() {
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         around.net.offer(2, WmmUserPriority::UP5, DESTINATION);
         // 2 took the budget; 1 waits for the name's end.
-        assert_eq!(engine.offered(&mut around.turn()), Rest::Wake(None));
+        assert_eq!(engine.offered(&mut around.turn()), Rest::Event);
         assert_eq!(around.net.offered().len(), 1);
     });
 }
@@ -1351,13 +1362,13 @@ fn a_category_s_next_chain_is_laid_beside_the_air_and_goes_in_the_turn_of_its_se
             around.net.offer(id, WmmUserPriority::UP0, DESTINATION);
         }
         around.net.offer(5, WmmUserPriority::UP6, DESTINATION);
-        assert_eq!(engine.offered(&mut around.turn()), Rest::Wake(None));
+        assert_eq!(engine.offered(&mut around.turn()), Rest::Event);
         assert_eq!(around.net.offered().len(), 1, "{}", shown(&around));
         assert!(mpdu_of(&around, 3).is_some(), "3 was laid beside the air");
         assert!(mpdu_of(&around, 4).is_none(), "4 waits for the window");
         assert_eq!(around.port.published().len(), 2, "voice went at once");
         around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         let published = around.port.published();
         assert_eq!(published.len(), 3, "{}", shown(&around));
         assert_eq!(published[0].frames.len(), 2);
@@ -1417,7 +1428,7 @@ fn a_frame_kept_for_its_retry_goes_first_and_a_new_one_joins_it() {
         }
         let _ = engine.offered(&mut around.turn());
         around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         // 2 and 3 on the air; 4 waits for their end.
         around.net.offer(4, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
@@ -1425,7 +1436,7 @@ fn a_frame_kept_for_its_retry_goes_first_and_a_new_one_joins_it() {
         around
             .port
             .acknowledge(FrameSet::prefix(ChainLength::constant::<1>()));
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         let published = around.port.published();
         assert_eq!(published.len(), 3);
         assert_eq!(published[1].frames.len(), 2);
@@ -1440,7 +1451,7 @@ fn a_frame_kept_for_its_retry_goes_first_and_a_new_one_joins_it() {
             Event::Settled(settled) if settled.members == 2 && settled.rate == Some(ht())
         )));
         around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert!(laid(&around).is_empty());
     });
 }
@@ -1468,7 +1479,7 @@ fn an_aggregate_of_an_ended_link_sends_what_it_missed_home() {
             let _ = peer.unlink(&mut around.turn());
         }
         around.port.set_air(BEST_EFFORT, Air::NoAck);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         let mut home = around.net.home().clone();
         home.sort_unstable();
         assert_eq!(home, [1, 2]);
@@ -1495,11 +1506,11 @@ fn an_aggregates_retry_settles_its_missed_frames_alone() {
         around
             .port
             .acknowledge(FrameSet::prefix(ChainLength::constant::<1>()));
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(laid(&around), [2, 3]);
         assert_eq!(around.port.published()[1].frames.len(), 2, "2 and 3 again");
         around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert!(laid(&around).is_empty());
         assert!(around.seen.0.iter().any(|event| matches!(
             event,
@@ -1527,11 +1538,11 @@ fn an_aggregates_retry_spends_the_attempts_of_its_missed_frames() {
         around
             .port
             .acknowledge(FrameSet::prefix(ChainLength::constant::<1>()));
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(around.port.published()[1].frames.len(), 2, "2 and 3 again");
         around.port.set_air(BEST_EFFORT, Air::Ack);
         around.port.acknowledge(FrameSet::from_bits(0));
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         let mut home = around.net.home().clone();
         home.sort_unstable();
         assert_eq!(home, [1, 2, 3]);
@@ -1572,7 +1583,7 @@ fn an_aggregate_of_an_ended_link_keeps_nothing_for_the_next_link() {
             );
         }
         around.port.set_air(BEST_EFFORT, Air::NoAck);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         let mut home = around.net.home().clone();
         home.sort_unstable();
         assert_eq!(home, [1, 2]);
@@ -1681,7 +1692,7 @@ fn a_section_takes_its_budget_and_owes_a_round_while_more_wait() {
         assert_eq!(around.net.offered().len(), 2);
         assert_eq!(engine.round(&mut around.turn()), Rest::Round);
         assert_eq!(around.net.offered().len(), 1);
-        assert_eq!(engine.round(&mut around.turn()), Rest::Wake(None));
+        assert_eq!(engine.round(&mut around.turn()), Rest::Event);
         assert_eq!(around.net.offered().len(), 0);
         assert_eq!(around.port.published().len(), 3);
     });
@@ -1704,7 +1715,7 @@ fn a_removal_waits_for_the_air_then_removes_the_key_and_tells_it() {
         assert_eq!(key_writes(&around), [true]);
         assert_eq!(around.told.keys, [KeyWritten::Installed]);
         around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(key_writes(&around), [true, false], "the key is removed");
         assert_eq!(
             around.told.keys,
@@ -1777,7 +1788,7 @@ fn a_link_that_ends_drops_the_key_that_waited_for_it() {
             &mut around.turn(),
         );
         around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(key_writes(&around), [] as [bool; 0]);
         assert_eq!(around.told.keys, [KeyWritten::Removed]);
         assert!(!transmit_key(engine));
@@ -1803,7 +1814,7 @@ fn a_stop_during_a_removal_writes_nothing_and_tells_no_end() {
         assert!(matches!(engine.data(), DataPlace::Stopped(_)));
         assert_eq!(around.told.keys, [KeyWritten::Installed]);
         around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(around.told.keys, [KeyWritten::Installed]);
         assert_eq!(key_writes(&around), [true]);
     });
@@ -1861,7 +1872,7 @@ fn a_station_without_an_agreement_sends_one_mpdu_at_a_time_and_delivers_in_order
         assert_eq!(around.net.offered().len(), 1);
         for _ in 0..3 {
             around.port.set_air(BEST_EFFORT, Air::Ack);
-            let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+            let _ = engine.transmitted(&mut around.turn());
         }
         assert_eq!(around.net.home(), [1, 2, 3]);
         assert_eq!(around.rates.lessons, 3);
@@ -1890,7 +1901,7 @@ fn a_station_under_an_agreement_aggregates_within_its_window() {
         assert_eq!(around.port.published().len(), 1);
         for _ in 0..5 {
             around.port.set_air(BEST_EFFORT, Air::Ack);
-            let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+            let _ = engine.transmitted(&mut around.turn());
         }
         assert!(
             around
@@ -2022,11 +2033,11 @@ fn a_named_tid_is_told_its_number_once_its_frames_in_the_book_have_gone() {
             assert!(matches!(peer.naming(), NamePlace::Draining(_)));
         });
         around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert!(around.told.named.is_empty(), "UP0's 2 went at 1's end");
         assert_eq!(around.port.published().len(), 2);
         around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(
             around.told.named,
             [(WmmUserPriority::UP0, SequenceNumber::new(2).unwrap())]
@@ -2084,12 +2095,12 @@ fn a_tid_held_by_its_window_lets_the_other_tid_of_its_category_go() {
         // at 1's end.
         assert_eq!(around.port.published().len(), 1);
         around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         let second = &around.port.published()[1].frames[0];
         assert_eq!(second[24] & 0x07, 3, "the other TID went while UP0 waited");
         for _ in 0..2 {
             around.port.set_air(BEST_EFFORT, Air::Ack);
-            let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+            let _ = engine.transmitted(&mut around.turn());
         }
         // UP0's window moved at 1's end: 2 went last. Each MSDU's memory
         // came home as it was laid.
@@ -2128,7 +2139,7 @@ fn a_link_that_ends_sends_every_waiting_msdu_home_once() {
         // The queued ones went home at the unlink; the one on the air at
         // its end.
         around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         let mut home = around.net.home().clone();
         home.sort_unstable();
         assert_eq!(home, [1, 2, 3, 4]);
@@ -2193,7 +2204,7 @@ fn a_halt_with_a_chain_on_the_air_reports_it_unknown_once_at_the_radio_s_stop() 
         around.net.offer(4, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(around.net.home(), [1, 2, 3, 4], "4 was laid");
         assert!(laid(&around).is_empty(), "4 went");
         assert_eq!(around.seen.0.len(), 2, "nothing lost in the second run");
@@ -2368,7 +2379,7 @@ fn an_access_points_msdu_is_laid_and_its_memory_comes_home_at_once() {
         assert_eq!(front[10..16], ACCESS_POINT_ADDRESS);
         assert_eq!(front[16..22], STATION);
         around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert!(laid(&around).is_empty(), "it went");
         assert_eq!(around.rates.lessons, 1);
         assert!(
@@ -2398,7 +2409,7 @@ fn an_access_points_single_that_never_reaches_the_air_lives_its_edca_lifetime() 
         // Ten milliseconds short of its lifetime: kept, and sent again.
         around.pass(AP_LIFETIME.as_micros() - 10_000);
         around.port.set_air(BEST_EFFORT, Air::NoCts);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(laid(&around).len(), 1, "kept");
         assert!(
             !around
@@ -2410,7 +2421,7 @@ fn an_access_points_single_that_never_reaches_the_air_lives_its_edca_lifetime() 
         );
         assert_eq!(around.port.published().len(), 2, "sent again");
         around.pass(1_000_000);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert!(laid(&around).is_empty());
         assert!(around.seen.0.contains(&Event::Lost(DataLoss::Expired)));
     });
@@ -2436,11 +2447,11 @@ fn an_access_points_head_whose_plan_shrank_is_withdrawn_at_its_retry_limit() {
         let _ = engine.offered(&mut around.turn());
         // The first transmission goes unanswered: kept and sent again.
         around.port.set_air(BEST_EFFORT, Air::NoAck);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(around.port.published().len(), 2);
         // The gate closes while the second is on the air; its miss is kept.
         let _ = close_gate!(ap_flowing(&mut *engine), around);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(around.told.gates, 1, "the gate's closing ended");
         assert_eq!(laid(&around).len(), 1, "kept after two");
         // The plan is one transmission now; the gate opens.
@@ -2476,7 +2487,7 @@ fn an_access_points_second_transmission_takes_its_plan_s_second_stage() {
         around.net.offer(7, WmmUserPriority::UP0, CLIENT_B);
         let _ = engine.offered(&mut around.turn());
         around.port.set_air(BEST_EFFORT, Air::NoAck);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         let rates: Vec<PhyRate> = around
             .port
             .published()
@@ -2485,7 +2496,7 @@ fn an_access_points_second_transmission_takes_its_plan_s_second_stage() {
             .collect();
         assert_eq!(rates, [fast.get(), slow.get()]);
         // The second stage spent the plan: its miss drops the frame.
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert!(laid(&around).is_empty());
         assert!(around.seen.0.contains(&Event::Lost(DataLoss::RetryLimit)));
     });
@@ -2511,7 +2522,7 @@ fn an_access_points_expired_head_is_withdrawn_at_its_publication() {
         // The gate closes while it is on the air; its miss is kept.
         let _ = close_gate!(ap_flowing(&mut *engine), around);
         around.port.set_air(BEST_EFFORT, Air::NoAck);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(around.told.gates, 1, "the gate's closing ended");
         assert_eq!(laid(&around).len(), 1, "kept");
         assert!(
@@ -2560,7 +2571,7 @@ fn an_access_points_named_tid_is_told_its_number_once_its_single_ended() {
         let _ = engine.offered(&mut around.turn());
         assert!(around.told.named.is_empty(), "its single is on the air");
         around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(
             around.told.named,
             [(WmmUserPriority::UP0, SequenceNumber::new(1).unwrap())]
@@ -2616,7 +2627,7 @@ fn an_access_points_queue_carries_one_single_and_lays_the_next_beside_it() {
         assert!(mpdu_of(&around, 2).is_some(), "2 was laid beside the air");
         around.port.set_air(BEST_EFFORT, Air::NoAck);
         around.port.set_air(WmmAccessCategory::Voice, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         // 2 goes on the freed queue in the settlement's turn.
         assert_eq!(around.port.published().len(), 3, "{}", shown(&around));
         assert!(around.seen.0.contains(&Event::Lost(DataLoss::RetryLimit)));
@@ -2792,7 +2803,7 @@ fn a_single_the_queue_does_not_let_go_stays_on_its_queue_and_the_port_raises_its
             .fault(oer_protocols_ieee80211_testing_model::Fault::DetachStuck);
         let _ = engine.offered(&mut around.turn());
         assert_eq!(around.net.home(), [1], "its memory came home once laid");
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(around.port.chains_on(BEST_EFFORT), 1, "the chain stays");
         assert_eq!(around.rates.lessons, 0, "nothing is learned");
         assert!(around.seen.0.is_empty(), "nothing is lost");
@@ -2800,10 +2811,11 @@ fn a_single_the_queue_does_not_let_go_stays_on_its_queue_and_the_port_raises_its
         assert_eq!(
             oer_protocols_ieee80211_contracts_lower_mac::PortWake::poll_facts(
                 &mut around.port,
-                &mut cx
+                &mut cx,
+                Instant::from_micros(0)
             )
             .needs_stop,
-            Signal::Raised,
+            oer_protocols_ieee80211_contracts_lower_mac::Signal::Raised,
             "the port raised its indication"
         );
         let _ = ap_flowing(&mut *engine).stop(&mut around.turn());
@@ -2917,13 +2929,13 @@ fn a_member_missed_within_its_lifetime_is_kept_and_one_missed_after_it_is_droppe
         let (engine, mut around) = aggregating(run, &mut slot, |_| {});
         // Within their lifetime: the missed members are kept and go again.
         first_only(&mut around);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(laid(&around), [2, 3], "{}", shown(&around));
         assert_eq!(around.port.published().len(), 2);
         // Missed again after their lifetime: dropped, expired.
         around.pass(2_000);
         around.port.set_air(BEST_EFFORT, Air::NoAck);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert!(laid(&around).is_empty(), "{}", shown(&around));
         assert_eq!(expired(&around), 2, "{}", shown(&around));
         assert_eq!(around.port.published().len(), 2);
@@ -2939,7 +2951,7 @@ fn a_member_that_waited_in_its_queue_past_its_lifetime_still_has_its_lifetime_on
         // The three waited in their queue, held, longer than they live.
         let (engine, mut around) = aggregating(run, &mut slot, |around| around.pass(5_000));
         first_only(&mut around);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         // The missed ones are kept for their retry, not dropped expired.
         assert_eq!(laid(&around), [2, 3], "{}", shown(&around));
         assert_eq!(expired(&around), 0);
@@ -2960,7 +2972,7 @@ fn a_kept_member_that_ages_while_the_gate_closes_is_withdrawn_expired_when_it_op
         let _ = close_gate!(station_flowing(&mut *engine), around);
         first_only(&mut around);
         // Its end settles; the closing's poll ends with the air quiet.
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(around.told.gates, 1, "the gate's closing ended");
         assert_eq!(laid(&around), [2, 3], "{}", shown(&around));
         around.pass(5_000);
@@ -2992,7 +3004,7 @@ fn a_single_that_ends_while_the_gate_closes_gives_its_queue_back() {
         // The single ends while the gate closes: its end is pulled in the
         // transmit section, before the barrier.
         around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         let _ = engine.round(&mut around.turn());
         assert_eq!(around.rates.lessons, 1);
         assert_eq!(around.told.gates, 1, "the gate's closing ended");
@@ -3007,20 +3019,27 @@ fn a_single_that_ends_while_the_gate_closes_gives_its_queue_back() {
     });
 }
 
-/// Two rests together: a round before any wake, else the earlier instant.
+/// Two rests together: a round when either section owes one.
 #[test]
-fn of_two_rests_the_round_or_the_earlier_wake_comes() {
-    let at = |micros| Rest::Wake(Some(Instant::from_micros(micros)));
-    assert_eq!(super::earliest(at(5), at(3)), at(3));
-    assert_eq!(super::earliest(at(3), at(5)), at(3));
-    assert_eq!(super::earliest(at(4), at(4)), at(4));
-    assert_eq!(super::earliest(at(4), Rest::Wake(None)), at(4));
-    assert_eq!(super::earliest(Rest::Wake(None), at(4)), at(4));
-    assert_eq!(
-        super::earliest(Rest::Wake(None), Rest::Wake(None)),
-        Rest::Wake(None)
-    );
-    assert_eq!(super::earliest(at(4), Rest::Round), Rest::Round);
+fn of_two_rests_a_round_is_kept() {
+    let (event, round) = (Rest::Event, Rest::Round);
+    assert_eq!(event.and(event), event);
+    for either in [event.and(round), round.and(event), round.and(round)] {
+        assert_eq!(either, round);
+    }
+}
+
+/// [`super::engine_refusal`], the largest window by its number.
+fn engine_refusal(
+    staging: usize,
+    window: usize,
+    most: u16,
+    lent: usize,
+    frames: usize,
+) -> Option<&'static str> {
+    let most = oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::new(most);
+    let subframes = ChainLength::constant::<1>();
+    super::engine_refusal(staging, window, most, subframes, lent, frames)
 }
 
 #[test]
@@ -3028,16 +3047,27 @@ fn an_engines_window_is_refused_exactly_at_its_bounds() {
     let staging = "a port stages into at most the contract's PLACES";
     let capability = "the receive window is 1 to the capabilities' rx_block_ack_max_window";
     let below = "the receive window is below the port's staging places: WINDOW < STAGING";
-    let engine_refusal =
-        |staging, window, max_window| super::engine_refusal(staging, window, max_window, 1, 1);
-    assert_eq!(engine_refusal(PLACES, 16, 64), None);
-    assert_eq!(engine_refusal(PLACES + 1, 16, 64), Some(staging));
-    assert_eq!(engine_refusal(17, 16, 64), None);
-    assert_eq!(engine_refusal(16, 16, 64), Some(below));
-    assert_eq!(engine_refusal(2, 1, 1), None);
-    assert_eq!(engine_refusal(8, 0, 64), Some(capability));
-    assert_eq!(engine_refusal(64, 33, 32), Some(capability));
-    assert_eq!(engine_refusal(64, 32, 32), None);
+    let refusal = |staging, window, max_window| engine_refusal(staging, window, max_window, 1, 1);
+    assert_eq!(refusal(PLACES, 16, 64), None);
+    assert_eq!(refusal(PLACES + 1, 16, 64), Some(staging));
+    assert_eq!(refusal(17, 16, 64), None);
+    assert_eq!(refusal(16, 16, 64), Some(below));
+    assert_eq!(refusal(2, 1, 1), None);
+    assert_eq!(refusal(8, 0, 64), Some(capability));
+    assert_eq!(refusal(64, 33, 32), Some(capability));
+    assert_eq!(refusal(64, 32, 32), None);
+    // A port that runs no agreement.
+    assert_eq!(refusal(64, 1, 0), Some(capability));
+}
+
+/// A port that says that it sends no subframe has nothing to publish.
+#[test]
+fn a_port_of_no_subframe_is_refused() {
+    let window = oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::new(64);
+    let of = |subframes| super::engine_refusal(PLACES, 16, window, subframes, 1, 1);
+    let refused = Some("a port's A-MPDU has one subframe at least");
+    assert_eq!(of(ChainLength::ZERO), refused);
+    assert_eq!(of(ChainLength::constant::<1>()), None);
 }
 
 #[test]
@@ -3071,7 +3101,7 @@ fn an_access_points_turn_over_held_clients_grants_nothing_and_ends() {
                 around.net.offer(tag, tid, client);
             }
         }
-        assert_eq!(engine.offered(&mut around.turn()), Rest::Wake(None));
+        assert_eq!(engine.offered(&mut around.turn()), Rest::Event);
         assert_eq!(around.net.held.len(), 0, "nothing is granted");
         assert_eq!(around.net.offered().len(), 16);
     });

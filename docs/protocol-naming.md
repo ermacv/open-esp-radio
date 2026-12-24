@@ -43,7 +43,7 @@ Consistent ownership does not require identical protocol subdirectories,
 shared frame types, IRQ queues or separate crates at every level.
 
 No package is named for the division of MAC work between software and
-hardware: the port's `MacOperationOwnership` is the per-operation contract.
+hardware: the port's contract says what lies below it, and all else lies above.
 The softmac and fullmac terms of
 [Linux mac80211](https://wireless.docs.kernel.org/en/latest/en/developers/documentation/mac80211.html)
 do not establish the same ownership here.

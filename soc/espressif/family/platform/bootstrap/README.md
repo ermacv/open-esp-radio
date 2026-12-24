@@ -83,8 +83,9 @@ LP-fast's source is selected by the chip's driver (`drivers/lp-clocks` on
 The S31 slow clock is measured by the same driver (`drivers/lp-clocks`
 on timer group zero's frequency counter, `ip/espressif/timg`, and its target word,
 `CalibrationClock` of `esp32s31/ip/hp-sys-clkrst`), called by the binding's
-`BootProfile::slow_clock`; the runner prints the rate and arms the RTC
-watchdog's hold from it. The driver's failure is the boot's
+`BootProfile::slow_clock`; the runner prints the rate, hands it on to the
+runtime beside the start's number (`stage_word::slow_clock`) and arms the RTC watchdog's
+hold from it. The driver's failure is the boot's
 (`BootFailure::Wait` or `BootFailure::SlowClock`).
 
 The S31 brownout is the chip's driver (`drivers/brownout` on the detector's
@@ -94,9 +95,10 @@ failure is the boot's (`BootFailure`). No handler is installed and runtime
 does not reconfigure the detector.
 
 The analog bus is a device of the runner (`BootProfile::AnalogBus`): the
-runner owns it off, switches it on (`BootProfile::analog_on`) for its one
-user, the brownout's threshold, and lends it on, by `&mut`, for that
-statement. The chip's binding lends the driver the master from it. The bus's
+runner owns it off, switches it on (`BootProfile::analog_on`) for each of
+its two users and lends it on, by `&mut`, for that statement: for the
+brownout's threshold, and for the PSRAM's whole start, whose driver writes
+the memory PLL's values. The chip's binding lends each driver the master from it. The bus's
 end switches it off. No user switches the bus on.
 
 All executable bootstrap code and ordinary constants stay in internal SRAM,

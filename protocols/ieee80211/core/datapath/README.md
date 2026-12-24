@@ -54,9 +54,8 @@ its own: every instant and every arena is its caller's. It holds today:
   held of it, and the installation, told once). A removal ends the peer's receive
   agreements and gives back what they retain; a renewal keeps them (**A key put
   in the place of the link's**, below). Each write ends in
-  `Told::key_ended`. The interface's receive
-  rule's right is held off (`ReceiveOff`), its controller asking for its
-  rule until step 16 sets it through the engine. A station's group keys lie
+  `Told::key_ended`. The interface's receive rule has its place beside them
+  (**An interface's receive rule**, below). A station's group keys lie
   in their slots' places with their receive frontiers
   (`LinkedPeer::group_key`, by key ID): a key goes into an empty slot while no
   key of its ID is installed (`EmptyGroupKey::install`, from the Key RSC), and
@@ -102,10 +101,20 @@ its own: every instant and every arena is its caller's. It holds today:
   aggregate's member may miss
   (`AggregateRetry`) under its peer's transmit agreements.
 
+**When the engine wants a call.** A section answers only whether the intake owes a round
+(`Rest`): what a receive round left in the ring is the port's to say, whose receive fact stands
+for it. By the clock it wants one at `Engine::deadline`: the first moment at which what
+waits for the network is late, a hole is given up, or an agreement was idle too long. It is
+read of what stands, at any time, so no section's answer can lose what an earlier one named.
+
+**An interface's receive rule** is its controller's, set through the engine
+(`FlowingData::rule`: not set, or set and changed or ended) at the interface's own address.
+Until it is set the hardware receives nothing for the interface, and the radio's stop ends it.
+
 The engine's receive half. Each section that touches received units
 (`Engine::received` at the ring's signal, `returned` when the network gave
-lent units back, `due` at a waiting unit's bound or the ring's
-continuation, a link's hold or release, and the data's stop) opens one
+lent units back, `due` at the engine's deadline, a link's hold or release,
+and the data's stop) opens one
 round over the port's receive (`Round`) and closes it. A unit stays in the
 port's staging place from the ring's service to its return; the engine
 reads it there and routes it: a management frame and EAPOL to the
@@ -194,7 +203,7 @@ key before:
   agreements are given up and what waited goes to the network in its order, all
   under the old key's numbers; the windows begin after it. What lands meanwhile is not
   waited for: a round takes one unit of the ring at least, and a ring holds
-  `ReceivePolicy::ring`, so the reading ends after as many units or rounds, however busy
+  `ReceivePort::RING` of them at most, so the reading ends after as many units or rounds, however busy
   the air. From then on the old
   key's frames are refused, also one that ran as the new key was written. A frame lost in a hole, or refused so, is lost:
   both keys have Key ID 0 (12.6.21);
@@ -583,7 +592,9 @@ chain of its category is on the air while it publishes.
 An aggregate's time is the lower of its PPDU's own longest
 (`PhyRate::max_txtime`) and what the category's TXOP limit leaves of the
 exchange around it: its BlockAck a SIFS after it, at the lowest mandatory
-rate, and the control exchange that protects it (`cost::aggregate_air`). A
+rate, and the control exchange that protects it (`cost::aggregate_air`). The PPDU is within that time
+at 20 MHz, whatever width its rate has (`PhyRate::at_20_mhz`): where the second channel is busy
+the MAC may send it so, and the aggregate is made before that is known. A
 limit of zero bounds nothing. The limit is the plane's alone: it is read of
 the set in force as the aggregate is published and never crosses the port.
 A single MPDU is not cut by the limit: nothing here fragments it.

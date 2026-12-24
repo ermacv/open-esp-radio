@@ -257,20 +257,21 @@ const SUITE_CAPS: port::LowerMacCapabilities = port::LowerMacCapabilities {
 
         he_dcm: port::Support::Unsupported,
         he_ldpc: port::Support::Unsupported,
-        spatial_streams: 1,
+        spatial_streams: oer_protocols_ieee80211_wire::phy::SpatialStreams::ONE,
     },
-    services: port::HardwareService::Fcs.set(),
-    tx_queues: 4,
-    max_mpdu_length: 2304,
+    ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities::NONE,
+    max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(),
     tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
     individual_no_ack: port::PhyFormat::NonHt.set(),
     station_receive_filters: port::ReceiveRule::BSS_MEMBER,
     access_point_receive_filters: port::ReceiveRule::BSS_MEMBER,
     rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
-    rx_block_ack_max_window: 64,
+    rx_block_ack_max_window: Some(
+        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
+    ),
     rx_amsdu_in_ampdu: true,
-    edca_max_aifsn: 15,
-    edca_max_cw_exponent: 10,
+    edca_max_aifsn: oer_portable_values_bounded::bits::U8::constant::<15>(),
+    edca_max_cw_exponent: oer_portable_values_bounded::bits::U8::constant::<10>(),
     edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(u16::MAX),
 };
 
@@ -1227,13 +1228,13 @@ pub fn a_read_counts_the_frames_and_names_the_air<
     );
     assert_eq!(
         now(harness, Ac::Voice),
-        (3, 1, HardwareIs::Sending),
+        (3, 1, HardwareIs::Out),
         "a chain out is among the frames counted, and counted apart"
     );
     // Video's hardware queue is voice's on a port of one: the chain on it
     // is not video's.
     let video = if harness.hardware(Ac::Video) == harness.hardware(Ac::Voice) {
-        HardwareIs::Sending
+        HardwareIs::Out
     } else {
         HardwareIs::Free
     };
@@ -1243,7 +1244,11 @@ pub fn a_read_counts_the_frames_and_names_the_air<
         "another category's chain counts for none"
     );
     harness.answer(Ac::Voice, Answer::Ack);
-    assert_eq!(now(harness, Ac::Voice), (3, 1, HardwareIs::Ended));
+    assert_eq!(
+        now(harness, Ac::Voice),
+        (3, 1, HardwareIs::Out),
+        "a chain is out until it is settled"
+    );
     let settled = settle_all(harness, &[]);
     assert_eq!(settled.len(), 1);
     assert_eq!(
@@ -1283,12 +1288,12 @@ pub fn a_stop_ends_the_air_and_drops_nothing<
     drop(harness.went());
     assert_eq!(
         now(harness, Ac::Voice),
-        (3, 1, HardwareIs::Ended),
-        "the stop ended the chain on the air and dropped no frame"
+        (3, 1, HardwareIs::Out),
+        "the stop dropped no frame, and its chain is out until it is settled"
     );
     // Video's hardware queue is voice's on a port of one.
     let video = if harness.hardware(Ac::Video) == harness.hardware(Ac::Voice) {
-        HardwareIs::Ended
+        HardwareIs::Out
     } else {
         HardwareIs::Free
     };

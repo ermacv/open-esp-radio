@@ -10,7 +10,7 @@ portable support alone.
 
 A backend's test implements `Harness<L>` for each layout it serves (its
 port, a channel, frames landed on the receive ring, the anomalies it can
-raise, a MAC held busy, the air held and released, a role's frame sent on
+raise, a MAC held busy, a start that fails, the air held and released, a role's frame sent on
 a category and its chain settled, a transmit buffer lent to a writer and
 given back, the chains a category's queue carries,
 what the hardware was asked to program and its state, both also by
@@ -27,7 +27,10 @@ port's answers against them; it reads no bookkeeping of the port's.
 | `the_gates_closing_waits_for_the_air` | While a chain is on the air the closing gate stays closing; once it ended, the poll shuts the place |
 | `a_retune_begins_under_a_gate_the_port_shut` | A retune begun once the gate's closing shut the place finds the port's own gate shut, and the run it confirms opens the gate again |
 | `a_stop_takes_every_place_in_any_state` | Keys, an agreement and the rule written, the gate open, an anomaly or none: each place rests from the stopped radio and the hardware holds what it held before the start |
-| `the_indication_holds_until_the_stop` | An anomaly raises "the port needs a stop" in the facts, with no payload, until the stop |
+| `the_indication_holds_until_the_stop` | An anomaly raises "the port needs a stop" in the facts, with no payload, until the stop is asked; none stands from there to the next start, whatever is seen meanwhile |
+| `a_failed_start_answers_its_indication` | An indication that rose between a start and its failure stands no longer, nor any other fact or deadline, and the next run is as the first |
+| `the_receive_fact_stands_while_a_round_has_work` | The receive fact is a level: it stands while a unit lies before the rounds and a place is free, after a round that asked for another one too, and while a lent unit that came home was taken by no round |
+| `the_transmit_fact_stands_until_the_settlement` | The transmit fact is a level: quiet while a chain is on the air, it stands from its end to its settlement |
 | `a_unit_is_in_one_place` | A unit taken in a round stays in its place, named by its handle; one not taken goes back at the close; a lent one comes home when the network drops it |
 | `a_buffer_being_written_keeps_the_memory_out` | A transmit buffer lent in a run stays its writer's past the radio's stop, which waits for none; the memory is home once it came back |
 | `a_unit_says_whether_its_key_is_still_there` | A frame that began before its key was replaced, or lay in the ring meanwhile, is told as verified under an earlier key; one that began after the write under the present one; after a removal alone, an earlier key's; a group key put in under the ID it had is the same |
@@ -45,7 +48,9 @@ hardware queue carries, and the port's stop); their records are the
 suite's (`Record`: a tag and the attempts settlements wrote).
 `every_case` runs them all, each on the port as the last left it. The
 model port runs them, and the transmit book runs them over its device's
-model, with one hardware queue an access category and with one for all.
+model, with one hardware queue an access category and with one for all. The
+ESP32-S31's driver runs them over the book and its own device, on the journal of
+register accesses.
 
 | Case | What it checks |
 | --- | --- |
@@ -61,7 +66,7 @@ model, with one hardware queue an access category and with one for all.
 | `a_withdrawal_takes_the_oldest_that_waits` | The frame at the queue's front comes back by its record; the others stay in their order; an empty queue gives none |
 | `a_rewrite_lends_each_frame_that_waits_whatever_is_on_the_air` | A queue's frames behind its chain are lent oldest first with their records, of the length laid, and go as written; the chain's own are not lent; another queue's chain on the same hardware queue changes nothing |
 | `a_frame_that_solicits_nothing_ends_as_delivered` | A frame that solicits no response ends as delivered and unsolicited whatever the air answers; one that solicits an ACK and has none does not |
-| `a_read_counts_the_frames_and_names_the_air` | A queue's read counts its frames and the frames of its chain out, none when the chain out is another category's, and names its hardware queue's air: free, sending, ended; it changes nothing |
+| `a_read_counts_the_frames_and_names_the_air` | A queue's read counts its frames and the frames of its chain out, none when the chain out is another category's, and names its hardware queue's air: free, or out until the chain is settled; it changes nothing |
 | `a_stop_ends_the_air_and_drops_nothing` | After the stop the chain on the air has ended as aborted and settles once; every frame rests where it lay until it is withdrawn |
 | `an_unanswered_chain_acknowledges_nothing` | A chain the air does not answer settles with no frame acknowledged |
 
