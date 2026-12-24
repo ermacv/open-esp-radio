@@ -325,7 +325,7 @@ fn enable_ccmp<P: Placement>(control: &mut CryptoControl<P>, index: Index<3>, sp
 impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Report whether one bounded hardware key-table entry is currently valid.
     pub fn mac_key_entry_is_valid(&self, index: MacKeyEntryIndex) -> bool {
-        let validity = key_entry_validity(&self.mac.wifi_mac_crypto_control);
+        let validity = key_entry_validity(&self.mac.crypto_control);
         validity.get(index.get() as usize).copied().unwrap_or(false)
     }
 
@@ -334,7 +334,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// SOURCE: complete pinned
     /// `libpp.a[hal_crypto.o]::hal_crypto_init`.
     pub fn initialize_mac_crypto_bypass(&mut self) {
-        let control = &mut self.mac.wifi_mac_crypto_control;
+        let control = &mut self.mac.crypto_control;
         for (position, initial_flags) in [true, true, false].into_iter().enumerate() {
             store_interface_control(
                 control,
@@ -372,11 +372,11 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         mode: MacSppMode,
     ) {
         enable_ccmp(
-            &mut self.mac.wifi_mac_crypto_control,
+            &mut self.mac.crypto_control,
             interface_control(interface),
             mode,
         );
-        self.mac.wifi_mac_crypto_control.order(Fence::All);
+        self.mac.crypto_control.order(Fence::All);
     }
 
     /// Encode and install one semantic STA CCMP key into an invalid entry.
@@ -456,7 +456,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let position = index.get() as usize;
         let entry = key_entry(index);
         let control_index = interface_control(interface);
-        let mut validity = key_entry_validity(&self.mac.wifi_mac_crypto_control);
+        let mut validity = key_entry_validity(&self.mac.crypto_control);
         let Some(valid) = validity.get_mut(position) else {
             return MacKeyInstallOutcome::Rejected;
         };
@@ -465,7 +465,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         }
         *valid = true;
 
-        let table = &mut self.mac.wifi_mac_key_table;
+        let table = &mut self.mac.key_table;
         clear_key_entry_words(table, entry);
         let [a, b, c, d, e, f] = peer;
         table.modify_entry_peer_low(entry, |w| {
@@ -513,7 +513,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             ],
         );
 
-        let control = &mut self.mac.wifi_mac_crypto_control;
+        let control = &mut self.mac.crypto_control;
         publish_key_entry_validity(control, validity);
         enable_ccmp(control, control_index, spp);
         control.order(Fence::All);
@@ -534,23 +534,23 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// still lands after it as plain text, and one that begins later does not
     /// land (HW_RX_KEY_TAKEN_AS_THE_FRAME_BEGINS_20261223).
     pub fn clear_mac_key_entry(&mut self, index: MacKeyEntryIndex) {
-        let control = &mut self.mac.wifi_mac_crypto_control;
+        let control = &mut self.mac.crypto_control;
         let mut validity = key_entry_validity(control);
         if let Some(valid) = validity.get_mut(index.get() as usize) {
             *valid = false;
         }
         publish_key_entry_validity(control, validity);
-        clear_key_entry_words(&mut self.mac.wifi_mac_key_table, key_entry(index));
-        self.mac.wifi_mac_key_table.order(Fence::All);
+        clear_key_entry_words(&mut self.mac.key_table, key_entry(index));
+        self.mac.key_table.order(Fence::All);
     }
 
     /// Zero the ten words of every key entry, the MAC at its reset: no entry is
     /// valid, and the validity bitmap is not touched.
     pub(crate) fn erase_mac_key_table(&mut self) {
         for index in Index::every() {
-            clear_key_entry_words(&mut self.mac.wifi_mac_key_table, index);
+            clear_key_entry_words(&mut self.mac.key_table, index);
         }
-        self.mac.wifi_mac_key_table.order(Fence::All);
+        self.mac.key_table.order(Fence::All);
     }
 }
 

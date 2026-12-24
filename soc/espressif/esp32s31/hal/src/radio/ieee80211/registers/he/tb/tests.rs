@@ -13,7 +13,7 @@ fn the_uplink_multi_user_flags_are_two_independent_edges() {
     let control = owners
         .registers
         .mac
-        .wifi_mac_he_init_suffix
+        .he_init_suffix
         .read_he_default_control();
     assert!(
         (control.ul_mu_disable() == crate::types::MacHeUplinkMultiUserDisable::Disabled)
@@ -27,7 +27,7 @@ fn the_uplink_multi_user_flags_are_two_independent_edges() {
     let control = owners
         .registers
         .mac
-        .wifi_mac_he_init_suffix
+        .he_init_suffix
         .read_he_default_control();
     assert!(
         !(control.ul_mu_disable() == crate::types::MacHeUplinkMultiUserDisable::Disabled)

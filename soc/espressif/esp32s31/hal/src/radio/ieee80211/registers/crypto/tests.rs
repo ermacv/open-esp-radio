@@ -62,7 +62,7 @@ fn the_cold_bypass_stores_each_interface_control_then_clears_two_words() {
         ]
     );
     let owners = words.owners();
-    let control = &owners.registers.mac.wifi_mac_crypto_control;
+    let control = &owners.registers.mac.crypto_control;
     for position in 0..interface_control::COUNT {
         let word = control.read_interface_control(Index::new(position).expect("an interface"));
         assert_eq!(word.bits_0_1_opaque().get(), 0);
@@ -103,7 +103,7 @@ fn an_association_enables_ccmp_with_its_spp_decision() {
     let word = owners
         .registers
         .mac
-        .wifi_mac_crypto_control
+        .crypto_control
         .read_interface_control(Index::constant::<1>());
     assert_eq!(word.bits_0_1_opaque().get(), 3);
     assert!(word.bit_8_opaque());
@@ -120,7 +120,7 @@ fn a_context_two_association_keeps_the_station_and_ap_profiles() {
     let mut words = HostWords::filled(u32::MAX);
     let (station, ap) = {
         let owners = words.owners();
-        let control = &owners.registers.mac.wifi_mac_crypto_control;
+        let control = &owners.registers.mac.crypto_control;
         (
             control.read_interface_control(Index::constant::<0>()),
             control.read_interface_control(Index::constant::<1>()),
@@ -131,7 +131,7 @@ fn a_context_two_association_keeps_the_station_and_ap_profiles() {
         .registers
         .configure_mac_ccmp_association(MacCryptoInterface::Context2, MacSppMode::Authenticated);
     let owners = words.owners();
-    let control = &owners.registers.mac.wifi_mac_crypto_control;
+    let control = &owners.registers.mac.crypto_control;
     assert_eq!(
         control.read_interface_control(Index::constant::<0>()),
         station
@@ -191,7 +191,7 @@ fn a_pairwise_station_key_is_written_validated_and_enabled() {
         )
     );
     let owners = words.owners();
-    let table = &owners.registers.mac.wifi_mac_key_table;
+    let table = &owners.registers.mac.key_table;
     let control = table.read_entry_peer_control(Index::constant::<2>());
     assert_eq!(control.peer_high(), 0x5544);
     assert_eq!(control.algorithm().get(), 3);
@@ -204,7 +204,7 @@ fn a_pairwise_station_key_is_written_validated_and_enabled() {
     let interface = owners
         .registers
         .mac
-        .wifi_mac_crypto_control
+        .crypto_control
         .read_interface_control(Index::constant::<0>());
     assert_eq!(interface.bits_0_1_opaque().get(), 3);
     assert!(interface.bit_8_opaque());
@@ -225,7 +225,7 @@ fn a_group_access_point_key_uses_the_broadcast_peer_and_its_key_id() {
     );
     assert_eq!(outcome, MacKeyInstallOutcome::Installed);
     let owners = words.owners();
-    let table = &owners.registers.mac.wifi_mac_key_table;
+    let table = &owners.registers.mac.key_table;
     assert_eq!(
         table.read_entry_peer_low(Index::constant::<1>()).peer_low(),
         u32::MAX
@@ -276,7 +276,7 @@ fn clearing_an_entry_invalidates_it_and_zeroes_its_ten_words() {
     assert!(!owners.registers.mac_key_entry_is_valid(entry(7)));
     assert!(owners.registers.mac_key_entry_is_valid(entry(6)));
     assert!(owners.registers.mac_key_entry_is_valid(entry(24)));
-    let table = &owners.registers.mac.wifi_mac_key_table;
+    let table = &owners.registers.mac.key_table;
     assert_eq!(
         table.read_entry_peer_low(Index::constant::<7>()).peer_low(),
         0
@@ -326,7 +326,7 @@ fn a_key_installation_writes_the_spp_decision_it_is_given() {
     let interface = owners
         .registers
         .mac
-        .wifi_mac_crypto_control
+        .crypto_control
         .read_interface_control(Index::constant::<0>());
     assert_eq!(interface.spp_amsdu(), MacSppMode::Authenticated);
 }

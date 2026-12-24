@@ -352,7 +352,7 @@ impl<M: MacPlacement> PreparedMac<M> {
     /// only through its halt and its block's reset.
     pub fn open(self) -> OpenMac<M> {
         let Self { mut access } = self;
-        access.registers.prepare_mac_runtime();
+        access.registers.mac.open_core();
         OpenMac {
             access,
             queues: PhantomData,

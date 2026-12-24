@@ -1,8 +1,9 @@
 # Espressif's Wi-Fi MAC (block)
 
 `oer-ip-espressif-wifi-mac-block`: the MAC's registers, the divisions of its
-words and its structures in RAM. The unit names no chip: it stands on
-`portable/` alone, and its registers come from its own facts.
+words, its structures in RAM, and its owner with the operations on them. The
+unit names no chip: it stands on `portable/` alone, and its registers come from
+its own facts.
 
 | File | Holds |
 |---|---|
@@ -12,7 +13,27 @@ words and its structures in RAM. The unit names no chip: it stands on
 | `../facts/sources.toml` | what they cite |
 | `build.rs` | renders `registers` from them by `oer-build-registers-shape` |
 
-The crate has no operation of its own.
+## Operations
+
+`Mac<P>` owns the MAC's words but the receive walker's, the two interrupt banks'
+and the three it shares with the PHY's owner. Its operations are its methods, one
+file each under `src/mac/`:
+
+| File | Operations |
+|---|---|
+| `enable.rs` | `hold` through the configuration, `open_core` |
+| `stop.rs` | the stop request without power save and its release |
+| `txrx_init.rs` | `mac_txrx_init`: its direct prefix, its three callbacks, its direct suffix |
+| `last_rx_buffer.rs` | `mac_last_rxbuf_init` |
+| `antenna_init.rs` | `hal_attenna_init` |
+
+The chip's other operations of the MAC reach its divisions by name.
+
+A test runs an operation and the generated accessors with literal values over two
+journals, from words of zeros and of ones, and compares every access and fence.
+What the literals mean is the vendor's: the pair `mac-start` of
+[the vendor's runs](../../../../tools/vendor/run/README.md) runs `hal_init` whole
+against the preparation made of them.
 
 ## What a chip adds
 

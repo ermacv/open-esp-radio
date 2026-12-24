@@ -12,7 +12,7 @@ fn the_itwt_control_byte_is_one_for_a_zero_argument_and_zero_otherwise() {
             let shared = MacPti::new(5).expect("a PTI");
             memory.owners().registers.set_itwt_pti(argument, shared);
             let owners = memory.owners();
-            let runtime = &owners.registers.mac.wifi_mac_coex_runtime;
+            let runtime = &owners.registers.power.coex_runtime;
             assert_eq!(runtime.read_itwt_control().bits_0_7_opaque(), byte);
             assert_eq!(runtime.read_shared_rx_pti().pti().get(), 5);
         }
@@ -33,8 +33,8 @@ fn the_rx_beacon_time_keeps_the_window_and_the_time_s_second_octet() {
         assert_eq!(
             owners
                 .registers
-                .mac
-                .wifi_mac_rtc_timer_update
+                .power
+                .rtc_timer_update
                 .read_rx_beacon_time_low()
                 .value(),
             0x1234
@@ -42,8 +42,8 @@ fn the_rx_beacon_time_keeps_the_window_and_the_time_s_second_octet() {
         assert_eq!(
             owners
                 .registers
-                .mac
-                .wifi_mac_coex_runtime
+                .power
+                .coex_runtime
                 .read_rx_beacon_time_high()
                 .value(),
             0xcd

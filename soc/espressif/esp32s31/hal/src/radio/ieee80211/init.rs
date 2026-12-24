@@ -11,7 +11,8 @@ mod cold;
 
 use crate::radio::ieee80211::client::{MacAtRest, PreparedMac, ResetMac};
 use crate::radio::ieee80211::registers::{MacPlacement, WifiRxDmaRegisters};
-use crate::types::{MacDelaySlot, MacInterface, PhyLowRate};
+use crate::types::{MacInterface, PhyLowRate};
+use oer_ip_espressif_wifi_mac_block::DelaySlot;
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::Duration;
 
@@ -106,74 +107,75 @@ impl<M: MacPlacement> ResetMac<M> {
         config: MacColdStartConfig,
     ) -> Result<(PreparedMac<M>, MacColdStartOutcome), (MacAtRest<M>, MacColdStartError)> {
         let Self { mut access } = self;
-        let mac = &mut access.registers;
+        let registers = &mut access.registers;
         walker.clear_mac_rx_walker_enable();
         walker.order_device_accesses();
 
         // The vendor lifecycle's `wifi_reset_mac()` after `wifi_clock_enable()` is
         // Wi-Fi's level's: this MAC is at its reset.
-        let outcome = match run_cold_handshake(mac, timer, config.handshake_deadline).await {
+        let outcome = match run_cold_handshake(registers, timer, config.handshake_deadline).await {
             Ok(outcome) => outcome,
             Err(error) => return Err((MacAtRest { access }, error)),
         };
         // The handshake is complete, but no receive addresses or ring exist yet.
         // Keep the core held throughout configuration and the first BASE write.
-        mac.hold_mac_runtime();
+        registers.mac.hold();
 
         // Direct prefix, all three exact on-chip HE callback paths, then suffix.
-        mac.initialize_mac_txrx_prefix();
-        let delay_slot = MacDelaySlot::from_random(platform.mac_delay_random());
-        mac.initialize_mac_txrx_callbacks(delay_slot);
-        mac.initialize_mac_txrx_suffix(walker);
+        registers.mac.init_txrx_prefix();
+        let delay_slot = DelaySlot::from_random(platform.mac_delay_random());
+        registers.mac.init_txrx_callbacks(delay_slot);
+        registers.mac.init_txrx_suffix();
+        walker.clear_mac_rx_walker_enable();
 
         // Complete four-queue direct/leaf transaction from `hal_init`.
-        mac.initialize_cold_receive_policy();
+        registers.initialize_cold_receive_policy();
 
         // `mac_rxbuf_init`'s prefix is the receive ring's cold publication's,
         // before its one BASE (`RxRing::publish_cold`).
 
-        mac.initialize_mac_he_prefix();
+        registers.initialize_mac_he_prefix();
         // Complete hal_init_tx_pwr queries its calibrated PHY pairs before its
         // first MAC table write. The fixed Rust value owns that snapshot, of the
         // entries that are read (`MacTxPowerEntry`); no MAC code retains a pointer
         // into PHY or vendor global state.
         let tx_power = query_tx_power_table(platform);
-        mac.initialize_mac_tx_power(&tx_power);
+        registers.initialize_mac_tx_power(&tx_power);
         // The vendor's dbg_read_tx_power follows here
         // (`BLOB_LIBPP_DBG_READ_TX_POWER`): 25 more queries of the PHY, their
         // answers dropped. Its ROM reasserts fields of the PHY's that our PHY's
         // initialization owns; ours would compute and drop, so it is not made.
-        mac.initialize_mac_he_suffix();
+        registers.initialize_mac_he_suffix();
 
         // Complete `mac_last_rxbuf_init`, including its three separate enable RMWs.
-        mac.initialize_mac_last_rx_buffer();
+        registers.mac.init_last_rx_buffer();
 
         // `phy_disable_low_rate`, invoked by `hal_mac_disable_low_rate`.
-        mac.configure_phy_low_rate(PhyLowRate::Disabled);
+        registers.configure_phy_low_rate(PhyLowRate::Disabled);
         // REDUNDANT: the baseband's hang time again: the three callbacks above
         // wrote this value, and nothing between changes it. SOURCE: the pinned
         // `libpp.a`, whose `hal_mac_disable_low_rate` ends in
         // `hal_he_set_bbrxhung_time(0)`; the pair `mac-start`. Not known: an
         // effect of the write beyond its value. So it stays.
-        mac.set_mac_bb_rx_hang_time();
+        registers.mac.set_bb_rx_hang_time();
 
         // `hal_crypto_init`: even unencrypted promiscuous frames traverse the
         // common RX crypto bypass block.
-        mac.initialize_mac_crypto_bypass();
+        registers.initialize_mac_crypto_bypass();
 
         // Complete `hal_attenna_init`: 34 RMW edges, including both reverse
         // traversals of the eight queue/vector-bank words.
-        mac.initialize_mac_antenna();
+        registers.mac.init_antenna();
 
         // Complete direct hal_init tail before its first COEX operation. The OSI
         // callback result retains whether the platform actually supplied a
         // calibration.
         let slow_clock_calibration = platform.mac_slow_clock_calibration();
-        mac.initialize_mac_hal_tail(walker, slow_clock_calibration.register_value());
+        registers.initialize_mac_hal_tail(walker, slow_clock_calibration.register_value());
 
         // Complete seventeen-edge COEX/PTI tail. Query values in the blob's exact
         // callback order before the finite program.
-        MacColdCoexPti::query(platform).program(mac);
+        MacColdCoexPti::query(platform).program(registers);
 
         // The IRQ suffix of `hal_enable_mac`, the station mask's publication,
         // belongs to the MAC bank's owner; the core-enable edge is the opening's.
@@ -181,8 +183,8 @@ impl<M: MacPlacement> ResetMac<M> {
         // `wifi_set_rx_policy(0)` publishes both valid interface addresses after
         // `hal_init`; the address-valid bits are part of the S31 RX start gate even
         // when the sniffer subsequently disables address filtering.
-        mac.program_receive_interface_address(MacInterface::Station, config.station_address);
-        mac.program_receive_interface_address(
+        registers.program_receive_interface_address(MacInterface::Station, config.station_address);
+        registers.program_receive_interface_address(
             MacInterface::AccessPoint,
             config.access_point_address,
         );

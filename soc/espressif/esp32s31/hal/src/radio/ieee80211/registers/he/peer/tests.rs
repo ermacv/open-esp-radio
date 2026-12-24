@@ -44,7 +44,7 @@ fn a_connection_and_its_association_publish_the_bssid_color_padding_and_rts_disa
         .registers
         .install_he_association(association(peer(crate::types::MacHeAutoAckErsu::Allowed)));
     let mac = &owners.registers.mac;
-    let multi = mac.wifi_mac_he_init_suffix.read_multi_bssid_control();
+    let multi = mac.he_init_suffix.read_multi_bssid_control();
     assert!(
         multi.he_bssid_enable()
             && (multi.bss_color_enable() == crate::types::MacHeBssColorEnable::Enabled)
@@ -55,21 +55,21 @@ fn a_connection_and_its_association_publish_the_bssid_color_padding_and_rts_disa
     );
     assert_eq!(multi.bss_color().get(), 0x2a);
     assert_eq!(multi.bssid_select().get(), 0);
-    let power_save = mac.wifi_mac_rx_power_save.read_rx_power_save_control();
+    let power_save = mac.rx_power_save.read_rx_power_save_control();
     assert!(power_save.intra_ppdu_ps_enable() && power_save.intra_ps_check_bss_color_enable());
     assert!(
-        mac.wifi_mac_he_init_prefix
+        mac.he_init_prefix
             .read_rx_field_control()
             .color_bitmap_clear()
     );
     assert_eq!(
-        mac.wifi_mac_he_init_suffix
+        mac.he_init_suffix
             .read_he_default_control()
             .default_pe_duration()
             .get(),
         4
     );
-    let padding = mac.wifi_mac_he_init_suffix.read_he_packet_padding();
+    let padding = mac.he_init_suffix.read_he_packet_padding();
     for duration in [
         padding.bpsk_duration(),
         padding.qpsk_duration(),
@@ -80,12 +80,10 @@ fn a_connection_and_its_association_publish_the_bssid_color_padding_and_rts_disa
         assert_eq!(duration.get(), 16);
     }
     for bank in 0..4 {
-        let rts = mac
-            .wifi_mac_tx_queue_vector
-            .read_he_rts_control(element(bank));
+        let rts = mac.tx_queue_vector.read_he_rts_control(element(bank));
         assert!(rts.he_rts_disabled() && !rts.rts_threshold_valid());
     }
-    let suffix = &mac.wifi_mac_he_init_suffix;
+    let suffix = &mac.he_init_suffix;
     assert_eq!(
         suffix.read_ersu_and_vht_control().auto_ack_allow_ersu(),
         crate::types::MacHeAutoAckErsu::Allowed
@@ -95,7 +93,7 @@ fn a_connection_and_its_association_publish_the_bssid_color_padding_and_rts_disa
         [ack.rate_0(), ack.rate_1(), ack.rate_2(), ack.rate_3()],
         [0x80; 4]
     );
-    let high = mac.wifi_mac_bssid_policy.read_bssid_high(element(0));
+    let high = mac.bssid_policy.read_bssid_high(element(0));
     assert_eq!(high.association_id().get(), 0x123);
     assert_eq!(high.minimum_mpdu_start_spacing().get(), 5);
     let low = suffix.read_broadcast_ru_low();
@@ -118,7 +116,7 @@ fn a_disabled_extended_range_keeps_the_ack_rates() {
     owners.registers.install_he_association(association(peer(
         crate::types::MacHeAutoAckErsu::Disallowed,
     )));
-    let suffix = &owners.registers.mac.wifi_mac_he_init_suffix;
+    let suffix = &owners.registers.mac.he_init_suffix;
     assert_eq!(
         suffix.read_ersu_and_vht_control().auto_ack_allow_ersu(),
         crate::types::MacHeAutoAckErsu::Disallowed
@@ -138,7 +136,7 @@ fn a_disabled_color_is_published_as_zero() {
     let multi = owners
         .registers
         .mac
-        .wifi_mac_he_init_suffix
+        .he_init_suffix
         .read_multi_bssid_control();
     assert_eq!(multi.bss_color().get(), 0);
     assert_eq!(
@@ -173,7 +171,7 @@ fn the_association_writes_the_response_s_color_over_the_scan_s() {
     let multi = owners
         .registers
         .mac
-        .wifi_mac_he_init_suffix
+        .he_init_suffix
         .read_multi_bssid_control();
     assert_eq!(multi.bss_color().get(), 5);
     assert!(
@@ -195,7 +193,7 @@ fn a_co_hosted_bss_publishes_its_mask_and_none_restores_the_cold_init_s() {
         let multi = owners
             .registers
             .mac
-            .wifi_mac_he_init_suffix
+            .he_init_suffix
             .read_multi_bssid_control();
         assert!(multi.co_hosted_enable(), "{indicator}");
         assert_eq!(multi.multi_bssid_mask(), mask, "{indicator}");
@@ -208,7 +206,7 @@ fn a_co_hosted_bss_publishes_its_mask_and_none_restores_the_cold_init_s() {
     let multi = owners
         .registers
         .mac
-        .wifi_mac_he_init_suffix
+        .he_init_suffix
         .read_multi_bssid_control();
     assert!(!multi.co_hosted_enable());
     assert_eq!(multi.multi_bssid_mask(), 0xff);
@@ -221,7 +219,7 @@ fn an_enabled_multiple_bssid_keeps_the_co_hosted_fields() {
     owners
         .registers
         .mac
-        .wifi_mac_he_init_suffix
+        .he_init_suffix
         .modify_multi_bssid_control(|w| {
             w.set_multi_bssid_enable();
         });
@@ -231,7 +229,7 @@ fn an_enabled_multiple_bssid_keeps_the_co_hosted_fields() {
     let multi = owners
         .registers
         .mac
-        .wifi_mac_he_init_suffix
+        .he_init_suffix
         .read_multi_bssid_control();
     assert!(!multi.co_hosted_enable());
     assert_eq!(multi.multi_bssid_mask(), 0);
@@ -251,7 +249,7 @@ fn a_removal_ends_bssid_matching_and_the_color() {
         .install_he_association(association(peer(crate::types::MacHeAutoAckErsu::Allowed)));
     owners.registers.clear_he_association();
     let mac = &owners.registers.mac;
-    let multi = mac.wifi_mac_he_init_suffix.read_multi_bssid_control();
+    let multi = mac.he_init_suffix.read_multi_bssid_control();
     assert!(!multi.he_bssid_enable());
     assert!(
         !(multi.bss_color_enable() == crate::types::MacHeBssColorEnable::Enabled)
@@ -260,7 +258,7 @@ fn a_removal_ends_bssid_matching_and_the_color() {
     );
     assert_eq!(multi.bss_color().get(), 0);
     assert!(
-        mac.wifi_mac_he_init_prefix
+        mac.he_init_prefix
             .read_rx_field_control()
             .color_bitmap_clear()
     );

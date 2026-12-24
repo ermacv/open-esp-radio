@@ -42,13 +42,11 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     ) {
         // This is deliberately a repeated edge: mac_txrx_init already set the
         // same bit, and complete hal_init samples and sets it again here.
-        self.mac
-            .wifi_mac_txrx_prefix
-            .modify_txrx_prefix_feature_edges(|w| {
-                w.set_bit_28_opaque();
-            });
+        self.mac.txrx_prefix.modify_txrx_prefix_feature_edges(|w| {
+            w.set_bit_28_opaque();
+        });
 
-        let csi = &mut self.mac.wifi_mac_rx_csi_control;
+        let csi = &mut self.mac.rx_csi_control;
         // Keep the fresh-read byte replacements separate and in blob order.
         csi.modify_rx_csi_control(|w| {
             w.set_bits_0_7_opaque(Bits0_7Opaque::Initialized);
@@ -59,7 +57,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
         rx_dma.enable_mac_rx_hw_beacon_reload();
 
-        let rtc = &mut self.mac.wifi_mac_rtc_timer_update;
+        let rtc = &mut self.power.rtc_timer_update;
         rtc.modify_rtc_timer_update_control(|w| {
             w.set_lp_clock_sync_enable();
         });
@@ -90,8 +88,8 @@ mod tests {
             );
             let word = owners
                 .registers
-                .mac
-                .wifi_mac_rtc_timer_update
+                .power
+                .rtc_timer_update
                 .read_slow_clock_calibration();
             assert_eq!(word.value().get(), value, "{calibration:#x}");
             assert_eq!(

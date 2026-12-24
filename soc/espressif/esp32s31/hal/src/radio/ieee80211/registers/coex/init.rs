@@ -21,7 +21,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Read back the priorities that arbitrate ordinary Wi-Fi work and the
     /// immediate RX response transaction.
     pub fn mac_coex_priority_snapshot(&self) -> MacCoexPrioritySnapshot {
-        let coex = &self.mac.wifi_mac_coex_init;
+        let coex = &self.mac.coex_init;
         let rx = coex.read_rx_pti();
         MacCoexPrioritySnapshot {
             rx_active: rx.rx_active().to_u8(),
@@ -44,7 +44,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         multi_target_0: u8,
         multi_target_1: MacPti,
     ) {
-        let coex = &mut self.mac.wifi_mac_coex_init;
+        let coex = &mut self.mac.coex_init;
 
         coex.modify_default_control(|w| {
             w.set_bit_5_opaque();

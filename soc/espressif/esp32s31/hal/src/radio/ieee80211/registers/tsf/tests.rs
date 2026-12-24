@@ -38,11 +38,7 @@ fn a_station_tsf_is_loaded_low_word_high_word_then_strobe() {
     assert_eq!(changes.get(1).map(|change| change.2), Some(0x5566_7788));
     assert_eq!(changes.get(2).map(|change| change.2), Some(0x1122_3344));
     let owners = words.owners();
-    let control = owners
-        .registers
-        .mac
-        .wifi_mac_tsf_load
-        .read_tsf_load_control();
+    let control = owners.registers.power.tsf_load.read_tsf_load_control();
     assert!(control.load_station_tsf());
     assert!(!control.load_softap_tsf());
     assert_eq!(
@@ -87,8 +83,8 @@ fn the_station_tsf_scheduler_is_enabled_in_two_edges() {
     let owners = words.owners();
     let control = owners
         .registers
-        .mac
-        .wifi_mac_rtc_timer_update
+        .power
+        .rtc_timer_update
         .read_sta_tsf_control();
     assert!(control.sta_tsf_enable_low() && control.sta_tsf_enable_high());
     assert_eq!(control.sta_tsf_mode_variant(), Some(StaTsfMode::Enabled));
@@ -113,8 +109,8 @@ fn the_station_tsf_schedulers_stop_takes_back_its_enables_and_its_mode() {
         let owners = words.owners();
         let control = owners
             .registers
-            .mac
-            .wifi_mac_rtc_timer_update
+            .power
+            .rtc_timer_update
             .read_sta_tsf_control();
         assert!(!control.sta_tsf_enable_low() && !control.sta_tsf_enable_high());
         assert_eq!(control.sta_tsf_mode_variant(), Some(StaTsfMode::Disabled));
@@ -160,8 +156,7 @@ fn a_tbtt_schedule_programs_every_word_of_hal_set_sta_tbtt() {
         ]
     );
     let owners = words.owners();
-    let mac = &owners.registers.mac;
-    let rtc = &mac.wifi_mac_rtc_timer_update;
+    let rtc = &owners.registers.power.rtc_timer_update;
     let control = rtc.read_sta_tsf_control();
     assert_eq!(
         control.sta_tbtt_enable(),
@@ -175,15 +170,25 @@ fn a_tbtt_schedule_programs_every_word_of_hal_set_sta_tbtt() {
     );
     assert!(rtc.read_soc_wakeup_clear().clear_request());
     // TSF bits 35:10 of the first TBTT; bits 31:26 of the word are kept.
-    let target = mac.wifi_mac_sta_tbtt_target.read_target();
+    let target = owners.registers.power.sta_tbtt_target.read_target();
     assert_eq!(target.tsf_bits_35_10().get(), 0x03ff_ffff);
     assert_eq!(target.bits_26_31_opaque().get(), 0);
     assert!(
-        mac.wifi_mac_tsf_load
+        owners
+            .registers
+            .power
+            .tsf_load
             .read_tsf_load_control()
             .load_station_tbtt_target()
     );
-    assert!(mac.wifi_mac_tsf_status.read_wakeup_signal_clear().clear());
+    assert!(
+        owners
+            .registers
+            .power
+            .tsf_status
+            .read_wakeup_signal_clear()
+            .clear()
+    );
 }
 
 #[test]
@@ -198,8 +203,8 @@ fn stopping_the_tbtt_clears_only_its_enable() {
     let owners = words.owners();
     let control = owners
         .registers
-        .mac
-        .wifi_mac_rtc_timer_update
+        .power
+        .rtc_timer_update
         .read_sta_tsf_control();
     assert_eq!(
         control.sta_tbtt_enable(),
@@ -217,7 +222,7 @@ fn the_tbtt_leads_and_interval_replace_their_fields() {
         owners.registers.set_station_tbtt_interval(0x1000);
     }
     let owners = words.owners();
-    let rtc = &owners.registers.mac.wifi_mac_rtc_timer_update;
+    let rtc = &owners.registers.power.rtc_timer_update;
     let control = rtc.read_sta_tsf_control();
     assert_eq!(control.sta_tbtt_ahead_time(), 0x0102);
     assert_eq!(
@@ -249,6 +254,6 @@ fn the_tbtt_target_takes_tsf_bits_35_to_10() {
             wake_ahead_micros: 0,
         });
     let owners = words.owners();
-    let target = owners.registers.mac.wifi_mac_sta_tbtt_target.read_target();
+    let target = owners.registers.power.sta_tbtt_target.read_target();
     assert_eq!(u64::from(target.tsf_bits_35_10().get()), pattern);
 }

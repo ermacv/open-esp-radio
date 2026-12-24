@@ -32,7 +32,7 @@ fn the_prefix_from_zero_sets_every_vendor_field() {
     assert_eq!(changes.len(), 9);
 
     let owners = after.owners();
-    let prefix = &owners.registers.mac.wifi_mac_he_init_prefix;
+    let prefix = &owners.registers.mac.he_init_prefix;
     let timing = prefix.read_bf_timing_control();
     assert!(timing.he_beam_hw_sequence_enable() && timing.bit_25_opaque());
     assert!(!timing.bf_memory_write_enable() && !timing.non_tb_beam_ru_select());
@@ -78,7 +78,7 @@ fn the_prefix_from_zero_sets_every_vendor_field() {
         owners
             .registers
             .mac
-            .wifi_mac_second_interrupt_enable
+            .second_interrupt_enable
             .read_interrupt_1_enable()
             .bss_color_collision_enable()
     );
@@ -86,7 +86,7 @@ fn the_prefix_from_zero_sets_every_vendor_field() {
         owners
             .registers
             .mac
-            .wifi_mac_rx_bssid_list
+            .rx_bssid_list
             .read_rx_bssid_list_control()
             .rx_control_9_bssid_position()
             .get(),
@@ -99,17 +99,14 @@ fn the_prefix_from_ones_clears_its_bits_and_keeps_the_others() {
     let (_, mut after) = run(u32::MAX);
     let owners = after.owners();
     let registers = &owners.registers;
-    let options = registers
-        .mac
-        .wifi_mac_he_init_suffix
-        .read_he_default_control();
+    let options = registers.mac.he_init_suffix.read_he_default_control();
     assert!(
         !(options.ul_mu_disable() == crate::types::MacHeUplinkMultiUserDisable::Disabled)
             && !(options.ul_mu_data_disable()
                 == crate::types::MacHeUplinkMultiUserDataDisable::Disabled)
     );
     assert!(options.bsr_update_enable(), "the UL-MU edges keep the rest");
-    let prefix = &registers.mac.wifi_mac_he_init_prefix;
+    let prefix = &registers.mac.he_init_prefix;
     let timing = prefix.read_bf_timing_control();
     assert!(!timing.non_tb_beam_ru_select() && !timing.bit_23_opaque());
     assert!(

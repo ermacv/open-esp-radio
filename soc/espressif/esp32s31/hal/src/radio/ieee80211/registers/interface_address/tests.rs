@@ -36,7 +36,8 @@ fn an_interface_address_is_stored_whole_and_then_enabled() {
     let owners = words.owners();
     let high = owners
         .registers
-        .interface
+        .mac
+        .interface_address
         .read_address_high(interface_index(MacInterface::AccessPoint));
     assert_eq!(high.bytes_4_5(), 0x5544);
     assert_eq!(

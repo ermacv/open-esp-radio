@@ -46,7 +46,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// SOURCE(esp32s31,esp32c5): complete pinned
     /// `libpp.a[hal_mac.o]::hal_mac_set_addr`.
     pub fn program_receive_interface_address(&mut self, interface: MacInterface, address: [u8; 6]) {
-        program(&mut self.interface, interface, address);
+        program(&mut self.mac.interface_address, interface, address);
     }
 
     /// Publish the STA and AP interface addresses used by the open cold path.

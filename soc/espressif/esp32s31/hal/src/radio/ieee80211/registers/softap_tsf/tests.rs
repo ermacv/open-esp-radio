@@ -40,11 +40,7 @@ fn a_reset_from_zero_requests_the_softap_load_and_enables_both_bits() {
         ]
     );
     let owners = words.owners();
-    let control = owners
-        .registers
-        .mac
-        .wifi_mac_aux_tsf_control
-        .read_softap_control();
+    let control = owners.registers.power.aux_tsf_control.read_softap_control();
     assert!(control.tsf_enable() && control.bit_30_opaque());
     assert_eq!(control.tbtt_ahead_time(), 0);
     assert_eq!(control.bits_16_24_opaque().get(), 0);
@@ -56,11 +52,7 @@ fn a_reset_from_zero_requests_the_softap_load_and_enables_both_bits() {
             || control.tbtt_modem_wakeup_enable()
             || control.tbtt_soc_wakeup_enable())
     );
-    let load = owners
-        .registers
-        .mac
-        .wifi_mac_tsf_load
-        .read_tsf_load_control();
+    let load = owners.registers.power.tsf_load.read_tsf_load_control();
     assert!(load.load_softap_tsf());
     assert!(!(load.load_station_tsf() || load.load_station_tbtt_target()));
 }
@@ -73,11 +65,7 @@ fn a_stop_clears_both_high_control_bits() {
     let changes = before.changes(&words);
     assert_eq!(changes.len(), 1);
     let owners = words.owners();
-    let control = owners
-        .registers
-        .mac
-        .wifi_mac_aux_tsf_control
-        .read_softap_control();
+    let control = owners.registers.power.aux_tsf_control.read_softap_control();
     assert!(!(control.tsf_enable() || control.bit_30_opaque()));
     assert_eq!(control.tbtt_ahead_time(), u16::MAX);
     assert_eq!(control.bits_16_24_opaque().get(), 0x1ff);

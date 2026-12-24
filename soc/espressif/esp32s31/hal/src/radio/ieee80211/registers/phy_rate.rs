@@ -30,7 +30,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// and `phy_disable_low_rate` at `0x2f82_5230`, both size `0x20`.
     /// The two primary-word bits remain separate RMWs exactly as in ROM.
     pub fn configure_phy_low_rate(&mut self, state: crate::types::PhyLowRate) {
-        let rate = &mut self.mac.wifi_phy_rate_oracle_wifi_bb_brx;
+        let rate = &mut self.baseband_rx;
         rate.modify_low_rate_primary_control(|w| {
             w.set_low_rate_enable_first(state);
         });
@@ -69,8 +69,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// The measurement's signed sixteenth-dB twelve-bit code.
     fn noise_floor_code(&self) -> u16 {
         (self
-            .mac
-            .wifi_phy_rate_oracle_wifi_bb
+            .baseband
             .read_noise_floor_measurement()
             .signed_sixteenth_db_code())
         .to_u16()

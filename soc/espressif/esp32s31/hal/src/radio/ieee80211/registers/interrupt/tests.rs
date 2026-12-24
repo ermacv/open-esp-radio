@@ -352,7 +352,7 @@ fn preparing_a_connected_station_clears_the_beacon_filter_control_alone() {
         let control = owners
             .registers
             .mac
-            .wifi_mac_sta_beacon_filter
+            .sta_beacon_filter
             .read_sta_beacon_filter_control();
         assert!(!control.beacon_filter_enable());
         assert!(!control.broadcast_wakeup_enable());

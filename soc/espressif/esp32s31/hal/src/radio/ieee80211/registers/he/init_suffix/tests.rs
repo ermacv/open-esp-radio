@@ -19,7 +19,7 @@ fn the_suffix_from_zero_publishes_the_vendor_baseline() {
     let mut words = run(0);
 
     let owners = words.owners();
-    let suffix = &owners.registers.mac.wifi_mac_he_init_suffix;
+    let suffix = &owners.registers.mac.he_init_suffix;
     let ack = suffix.read_ersu_ack_rate();
     assert_eq!(
         [ack.rate_0(), ack.rate_1(), ack.rate_2(), ack.rate_3()],
@@ -64,7 +64,7 @@ fn the_suffix_from_zero_publishes_the_vendor_baseline() {
         owners
             .registers
             .mac
-            .wifi_mac_txrx_prefix
+            .txrx_prefix
             .read_mode_control()
             .bit_2_opaque()
     );
@@ -75,7 +75,7 @@ fn the_suffix_from_ones_clears_the_link_table_cts_and_translation() {
     let mut words = run(u32::MAX);
     let owners = words.owners();
     let registers = &owners.registers;
-    let links = &registers.mac.wifi_mac_he_init_suffix;
+    let links = &registers.mac.he_init_suffix;
     for index in oer_portable_values_bounded::Index::<
         { oer_ip_espressif_wifi_mac_block::registers::he_scratch::COUNT },
     >::every()
@@ -87,7 +87,7 @@ fn the_suffix_from_ones_clears_the_link_table_cts_and_translation() {
     for physical in 0..4 {
         let protection = registers
             .mac
-            .wifi_mac_tx_queue_control
+            .tx_queue_control
             .read_protection(element(physical));
         assert_eq!(
             protection.software_cts(),
@@ -98,7 +98,7 @@ fn the_suffix_from_ones_clears_the_link_table_cts_and_translation() {
             oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareRts::Requested
         );
     }
-    let suffix = &registers.mac.wifi_mac_he_init_suffix;
+    let suffix = &registers.mac.he_init_suffix;
     for physical in 0..8 {
         let queue = suffix.read_queue_control(element(physical));
         assert!(!queue.qos_null_to_translated_bss() && queue.trigger_based_enable());
@@ -153,7 +153,7 @@ fn the_buffer_status_report_init_sets_its_eight_edges() {
     );
     assert_eq!(changes.len(), 2);
     let owners = after.owners();
-    let suffix = &owners.registers.mac.wifi_mac_he_init_suffix;
+    let suffix = &owners.registers.mac.he_init_suffix;
     let control = suffix.read_ersu_and_vht_control();
     assert!(control.bsr_enable() && control.ignore_valid_edca() && control.ignore_valid_tb());
     assert!(control.qos_data_update_bsr());
@@ -173,7 +173,7 @@ fn the_extended_range_allowance_is_written_as_given() {
         owners
             .registers
             .mac
-            .wifi_mac_he_init_suffix
+            .he_init_suffix
             .read_ersu_and_vht_control()
             .auto_ack_allow_ersu()
     };

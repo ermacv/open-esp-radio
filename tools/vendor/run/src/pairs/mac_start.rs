@@ -326,7 +326,7 @@ const ADDRESS_VALID: u32 = 0x0001_0000;
 ///    SOURCE: `HW_WIFIMAC_RESET_SETS_WALKER_ENABLE_20261116`.
 /// 2. **The core is held through the configuration**, its gates closed and its
 ///    stop asked for right after the ready bit, where the vendor writes the bank's
-///    mask zero and clears its causes. A decision of ours; `hold_mac_runtime` says
+///    mask zero and clears its causes. A decision of ours; `Mac::hold` says
 ///    why. SOURCE: the architect's word, 2026-12-23;
 ///    `HW_WIFIMAC_WORDS_ABOUT_A_START_20261223`: nothing stands in the bank.
 /// 3. **The bank's mask is its owner's**: the station's mask at the end is

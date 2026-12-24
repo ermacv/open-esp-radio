@@ -8,7 +8,7 @@
 pub use crate::radio::ieee80211::registers::{
     FecCoding, GuardInterval, HtChannelWidth, MAC_MINIMUM_TX_POWER_DBM, MAC_TX_ABORT_SETTLE,
     MAC_TX_POWER_ENTRY_COUNT, MacAckSnr, MacAifsn, MacAssociationId, MacBackoff,
-    MacCcmpKeyIdentity, MacCoexPrioritySnapshot, MacCryptoInterface, MacDelaySlot, MacDsssPreamble,
+    MacCcmpKeyIdentity, MacCoexPrioritySnapshot, MacCryptoInterface, MacDsssPreamble,
     MacExtraSoftApRxBlockAckEntryIndex, MacHeApepLength, MacHeAssociation,
     MacHeBeamformingReportProfile, MacHeBeamformingReportProfileError, MacHeBssColor, MacHeDcm,
     MacHeDefaultPacketExtensionDuration, MacHeMcs, MacHeMpduLength, MacHePacketPaddingDuration,
