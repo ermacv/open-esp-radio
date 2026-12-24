@@ -499,6 +499,16 @@ pub(crate) fn jammed(cx: &mut Cx<'_>) -> Result<(), Failure> {
     if aside != service::AsideIs::There {
         return Err(Failure::Fail(format!("jammer: {aside:?}")));
     }
+    // Its frames go to nobody, and the probe sends none before it has a receiver.
+    let aimed = device.call(
+        service::Target {
+            receiver: [0x02, 0x6f, 0x65, 0x72, 0x00, 0x02],
+        },
+        STEP,
+    )?;
+    if aimed != service::Targeted::Targeted {
+        return Err(Failure::Fail(format!("jammer: {aimed:?}")));
+    }
     let short = stream(400, 1_500, ht(7, Width::Mhz40));
     let long = Stream {
         bound: Bound::ItsOwn,
@@ -539,6 +549,9 @@ pub(crate) fn jammed(cx: &mut Cx<'_>) -> Result<(), Failure> {
             None => None,
             Some(burst) => Some(cx.device(JAMMER)?.wait(burst, within(8_000))?),
         };
+        if jams && !matches!(jam, Some(Bursted::Sent { ended: 1_100, .. })) {
+            return Err(Failure::Fail(format!("{name}: the jammer: {jam:?}")));
+        }
         let units = match &came {
             Windowed::Counted { stream, .. } => Some(*stream),
             _ => None,
