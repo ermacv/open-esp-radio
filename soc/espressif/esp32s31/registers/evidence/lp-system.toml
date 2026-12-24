@@ -20,3 +20,12 @@ description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d componen
 [[sources]]
 id = "ROM_REV0_CORE_BOOT_ADDRESS"
 description = "SOURCE: pinned ESP32-S31 rev0 ROM (esp32s31_rev0_rom.elf, vendor/artifacts.toml), Blobray function-records for ets_set_appcpu_boot_addr: stores the complete argument to LP_SYS.BOOT_ADDR_HP_CORE1 and returns, with no other writes or calls."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_LP_CORE_STOP"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d (Apache-2.0). components/ulp/lp_core/lp_core.c:328-346 (ulp_lp_core_stop): the LP core's wake-up sources are set to none, then its sleep is requested; nothing is waited for. The same file, ulp_lp_core_run: before a start the stall at a sleep request and the reset at sleep are enabled. components/hal/esp32s31/include/hal/lp_core_ll.h: they are PMU.LP_CPU_PWR0 SLP_STALL_EN and SLP_RESET_EN, the request is LP_CPU_PWR1 SLEEP_REQ, the sources LP_CPU_PWR2 WAKEUP_EN. components/soc/esp32s31/register/soc/lp_clkrst_reg.h:402-411: the LP core's reset causes name neither the software reset of the harts' system (3) nor the USB's (0x17)."
+
+[[sources]]
+id = "HW_S31_LP_CORE_RESETS_20261224"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c rev0, tasks/745, 2026-12-24, JTAG over the debug module's system bus, no hart halted for it. A program of eight words in LP RAM, started as the vendor's ulp_lp_core_run does, counts its starts and then for ever. After the software reset (LP_SYS.LP_SYSTEM_REG_SYS_CTRL SYS_SW_RST; hart 0's cause 3) and after the USB's reset (RTS; cause 0x17) it counts on, one start, with its wake-up source, its boot address and its clock kept; after the RTC watchdog's reset of the system it stands, its own cause 0x10. The vendor's stop stands it still, and it stays so. PMU.LP_CPU_PWR0 WAITI_RDY read 0 whenever it ran and 1 whenever it stood. The tail of the stop: at the bootstrap's entry, after a software reset, hart 0 asks for the sleep and watches the count: five times of five it saw ten counts more, the last 440 of its cycles after the request (SOC_CLK_SEL 1, CPU_FREQ_CTRL0 3: 5.5 us at 80 MHz). Not shown: the tail with the LP core on the fast RC oscillator. Logs SHA-256 a310882f670e187610855a6a461e2b1c5fd3b319f03b2d6ff88561ccafa01533, 6ef3f6c8bce28474af255d248623dcf7d8616be4fc5ece1852958cd693dc53ad."

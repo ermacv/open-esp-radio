@@ -157,6 +157,24 @@ debug-triggers = 4
 ipc = []
 starters = ["*Cores*::start*", "_runtime_start_h*"]
 
+# The core beside the harts: a processor of its own, not one of `harts`. It has no
+# cache, no float and no machine timer, runs up to 40 MHz from the LP fast clock, and
+# no reset of the harts' system resets it (HW_S31_LP_CORE_RESETS_20261224), so the
+# bootstrap of every start holds it. Its `mhartid` reads what hart 0's does: it is
+# told from the harts by the build and never by that register.
+#
+# SOURCE: ESP32-S31 Technical Reference Manual, Pre-release, chapter 2 "Low-Power
+# CPU": sections 2.1 and 2.3.2 (`misa`: I, M, A, C, U), register 2.1 (`mhartid`),
+# Table 2.4-1 (the interrupts' fixed identities; no matrix); ESP-IDF 4d80c1b2
+# `components/ulp/subproject/components/lp_core/toolchain-lp-core-riscv.cmake`
+# (`rv32imac_zicsr_zifencei_zaamo_zalrsc`). Its memory: `[memory] retained`, all of
+# it, which the harts share.
+[lp-core]
+isa = "rv32imac_zicsr_zifencei"
+memory = "retained"
+interrupts = [3, 7, 11, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
+mhartid = 0
+
 # The PMA chain every hart's entry programs before it leaves SRAM: the
 # bootstrap's entry on the boot hart, each secondary hart's generated entry
 # on its own. The rev0 ROM hands each hart NAPOT PMA entries (hart 1 four:

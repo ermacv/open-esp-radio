@@ -40,6 +40,7 @@ impl BootProfile for S31 {
     type AnalogBus = boot::AnalogBus;
     type AnalogBusOn<'a> = boot::AnalogBusOn<'a>;
     type LpFast = fast::LpFastClock;
+    type LpCore = oer_soc_espressif_esp32s31_ip_pmu_block::LpCore;
     type Clock = boot::BootClockTree;
     type Active = oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower<
         oer_soc_espressif_esp32s31_ip_pmu_block::Plls,
@@ -54,6 +55,7 @@ impl BootProfile for S31 {
     type SlowClock = super::SlowClockDevices;
 
     const BUDGET: boot::BootBudget = boot::BOOT_BUDGET;
+    const LP_CORE_SLEEP: boot::BootWait = super::LP_CORE_SLEEP;
     const ENTROPY: oer_soc_espressif_family_boot::drivers::entropy::Profile<
         oer_portable_values_bounded::bits::U32<5>,
         oer_portable_values_bounded::bits::U32<9>,
@@ -65,6 +67,7 @@ impl BootProfile for S31 {
     fn split(root: Root) -> Owners<Self> {
         let Bootstrap {
             console,
+            lp_core,
             timer,
             soc,
             radio_power,
@@ -84,6 +87,7 @@ impl BootProfile for S31 {
         } = root.into_bootstrap();
         Owners {
             console,
+            lp_core,
             timer,
             soc,
             radio_power,
@@ -104,6 +108,9 @@ impl BootProfile for S31 {
     }
     fn start_timer(timer: Self::Timer) -> Result<Self::Monotonic, LatchStuck> {
         Monotonic::start_initial_latch_check(timer.open_clock())
+    }
+    fn hold_lp_core(core: &mut Self::LpCore) {
+        core.hold();
     }
     fn select_lp_fast(
         clock: &mut Self::LpFast,

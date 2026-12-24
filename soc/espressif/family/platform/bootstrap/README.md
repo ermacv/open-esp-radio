@@ -24,8 +24,12 @@ runtime inherits; nothing takes it down.
 `startup::run` owns the cold-start order over the family's boot drivers.
 The chip binding supplies a `BootProfile` (S31's `profile::S31` in `oer-soc-espressif-esp32s31-bootstrap`);
 the image supplies its layout, payload and tuning reference.
-The root only splits owners. The runner installs the console and starts the
-initial bounded timer latch check before creating the common boot deadline.
+The root only splits owners. The runner first holds the core beside the harts
+(`BootProfile::hold_lp_core`): no reset of the harts' system resets it, so a
+program of an image before may still write the retained memory. It then makes the
+initial bounded timer latch check, creates the common boot deadline and lets that
+core's last writes pass (`BootProfile::LP_CORE_SLEEP`), and only then reads the
+retained words and installs the console.
 It then selects LP-fast, contains secondary harts and initializes APM/TRNG,
 puts the radio's power at its power-on value (`BootProfile::rest_radio_power`:
 a reset may keep it of the program before), takes over watchdogs with RTC still armed, applies brownout policy, takes

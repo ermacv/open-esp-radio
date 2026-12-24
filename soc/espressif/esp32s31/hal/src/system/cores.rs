@@ -32,8 +32,9 @@
 //! that the bus transactions it issued before completed (ESP-IDF's
 //! `hp_system_reg.h` defines only the status, and the ESP32-S31 TRM has no
 //! HP-CPU chapter), so a write of the stopped hart may still reach a block
-//! after the stop. Nor does the stop halt DMA engines, the LP core or a
-//! debugger. A takeover of a held block needs a documented drain after the
+//! after the stop. Nor does the stop halt DMA engines or a debugger. The third
+//! core it leaves too, and the reset after it does: the bootstrap of every start
+//! holds that core (`LpCore::hold`), and no image of ours starts it. A takeover of a held block needs a documented drain after the
 //! stall, or one a stand run shows, and a revocation of the old owner's
 //! accesses.
 //!
