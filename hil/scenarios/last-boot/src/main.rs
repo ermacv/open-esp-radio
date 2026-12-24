@@ -141,11 +141,18 @@ const STEPS: &[Step] = &[
         starts: 2,
     },
     Step {
-        name: "locked-again",
-        act: Act::End(Way::TrappedTwice),
-        cause: (ResetReason::RtcWatchdog, WATCHDOG_OF_ALL),
-        end: Told::IllegalInstruction,
+        name: "fault",
+        act: Act::End(Way::Fault),
+        cause: (ResetReason::Software, SOFTWARE),
+        end: Told::Program(FAULT),
         starts: 3,
+    },
+    Step {
+        name: "fault-again",
+        act: Act::End(Way::Fault),
+        cause: (ResetReason::Software, SOFTWARE),
+        end: Told::Program(FAULT),
+        starts: 4,
     },
 ];
 

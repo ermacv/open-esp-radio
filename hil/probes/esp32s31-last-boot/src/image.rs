@@ -112,8 +112,8 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
         #[allow(unsafe_code)]
         unsafe {
             let read = |at: usize| (at as *const u32).read_volatile();
-            let mut words = [0_u32; 20];
-            for (at, word) in words.iter_mut().enumerate() {
+            let mut words = [0_u32; 32];
+            for (at, word) in words.iter_mut().enumerate().take(20) {
                 *word = match at {
                     0..2 => read(0x2f07_fff8 + 4 * at),
                     2..10 => read(0x2d00_2068 + 4 * (at - 2)),
@@ -123,6 +123,20 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
             }
             for control in [0x2070_103c, 0x2070_1040] {
                 (control as *mut u32).write_volatile(read(control) & !(1 << 31));
+            }
+            if chip.last().starts >= 3 {
+                let control = 0x20587048 as *mut u32;
+                control.write_volatile(control.read_volatile() | 0x44);
+                control.write_volatile(control.read_volatile() & !0x44);
+                words[31] = 1;
+            }
+            for (at, word) in words.iter_mut().enumerate().skip(20).take(11) {
+                *word = match at {
+                    20..28 => read(0x2d00_2068 + 4 * (at - 20)),
+                    28 => read(0x2d00_2000),
+                    29 => read(0x2d00_2044),
+                    _ => read(0x2d00_2048),
+                };
             }
             words
         }
@@ -210,7 +224,7 @@ impl service::Observer for Observing {}
 struct Asking {
     ask: WakingSpscSender<'static, Way, 1, Notify, Notify>,
     well: Well,
-    saved: [u32; 20],
+    saved: [u32; 32],
 }
 
 impl service::Commander for Asking {
