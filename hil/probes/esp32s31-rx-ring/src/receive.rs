@@ -7,6 +7,7 @@ use oer_portable_memory_dma::arena::Handle;
 use oer_portable_memory_hand_over::{
     AffineSpscQueue, AffineSpscTrySendError, Answerer, Ask, Asked, Asker, Latch, Question,
 };
+use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     self as port, HalRing, Indication, KeeperOutcome, KeeperParts, KeeperRecord, Orders, PortEnds,
@@ -19,7 +20,7 @@ use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, TaskControl};
 use oer_soc_espressif_family_interrupt_table::Pend;
 use oer_soc_espressif_family_platform_executor::{LevelLine, LevelRaise, OwnLevel, Resting};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place};
-use oer_soc_espressif_family_radio_ieee80211_receive_list::{Raw, RawPointer};
+use oer_soc_espressif_family_radio_ieee80211_receive_list::{Cursor, Pointer, Stray};
 
 use crate::image::{BYTES, COPY, KeeperTask, RING, RadioTask, RingRx, SPARES, WakeToken, WifiIrq};
 
@@ -106,6 +107,18 @@ impl Stamped {
         Self { ring, question }
     }
 
+    /// The question of the ring's state, when one is out, answered: before the
+    /// service, so that the answer shows what the question found. Out of line:
+    /// the keeper's hot entry holds no more of the probe than this call.
+    #[cold]
+    #[inline(never)]
+    fn tell(&mut self) {
+        if let Some(permit) = self.question.question() {
+            let ring = self.ring.ring();
+            permit.answer(words(ring.standing(), ring.descriptor_controls()));
+        }
+    }
+
     /// The ring's place and the answerer's end, given back.
     pub(crate) fn into_parts(
         self,
@@ -127,6 +140,8 @@ impl port::KeeperRing for Stamped {
         self.ring.stop(enabled)
     }
 
+    // As hot as the entry that calls it and the ring's service that it stamps.
+    #[oer_portable_memory_hot::hot(1)]
     fn serve<
         const L: usize,
         const LONGEST: usize,
@@ -146,10 +161,7 @@ impl port::KeeperRing for Stamped {
             PLACES_,
         >,
     ) -> port::Service<Self::Control> {
-        if let Some(permit) = self.question.question() {
-            let ring = self.ring.ring();
-            permit.answer(words(ring.standing(), ring.descriptor_controls()));
-        }
+        self.tell();
         let cause = stamps::take_cause();
         let began = oer_portable_machine_riscv::cycle32();
         let spares = ends.spares.len();
@@ -536,8 +548,11 @@ pub(crate) fn record_of(
             KeeperOutcome::AfterAnomaly(Anomaly::Last(LastLost::Zero)) => {
                 Some(AnomalySeen::LastZero)
             }
-            KeeperOutcome::AfterAnomaly(Anomaly::Last(LastLost::Elsewhere)) => {
-                Some(AnomalySeen::LastElsewhere)
+            KeeperOutcome::AfterAnomaly(Anomaly::Last(LastLost::Elsewhere(stray))) => {
+                Some(AnomalySeen::LastElsewhere { low: stray.low() })
+            }
+            KeeperOutcome::AfterAnomaly(Anomaly::Next(stray)) => {
+                Some(AnomalySeen::NextElsewhere { low: stray.low() })
             }
         },
     }
@@ -608,8 +623,8 @@ impl StateReader {
 const HEAD: usize = 4;
 /// A zero pointer, or an index absent.
 const NONE: u32 = u32::MAX;
-/// A pointer to another address.
-const ELSEWHERE: u32 = u32::MAX - 1;
+/// A pointer to another address, beside the address's low twenty bits.
+const ELSEWHERE: u32 = 1 << 30;
 
 const _: () = {
     if REPORT != 2 * RING + HEAD {
@@ -621,12 +636,15 @@ const _: () = {
 /// each descriptor's control word, then each descriptor's seat. The keeper
 /// reads each image once, on its own task; the probe's side keeps the numbers
 /// and no image.
-fn words(standing: Standing, controls: [WifiRxDmaDescriptorControl; RING]) -> [u32; REPORT] {
+pub(crate) fn words(
+    standing: Standing<RING>,
+    controls: [WifiRxDmaDescriptorControl; RING],
+) -> [u32; REPORT] {
     let index = |at: usize| u32::try_from(at).unwrap_or(NONE);
     let pointer = |at| match at {
-        RawPointer::Zero => NONE,
-        RawPointer::Elsewhere => ELSEWHERE,
-        RawPointer::At(at) => index(at),
+        Pointer::Zero => NONE,
+        Pointer::Elsewhere(stray) => ELSEWHERE | stray.low(),
+        Pointer::At(at) => index(at.get()),
     };
     let head = [
         pointer(standing.cursor.last),
@@ -658,7 +676,7 @@ fn words(standing: Standing, controls: [WifiRxDmaDescriptorControl; RING]) -> [u
 pub(crate) fn ring_report(
     words: &[u32; REPORT],
 ) -> (
-    Standing,
+    Standing<RING>,
     [u32; RING],
     [oer_hil_services_radio_pair::Seat; RING],
 ) {
@@ -666,12 +684,14 @@ pub(crate) fn ring_report(
     let index = |word: u32| usize::try_from(word).ok();
     let flags = word(3);
     let pointer = |word| match word {
-        NONE => RawPointer::Zero,
-        ELSEWHERE => RawPointer::Elsewhere,
-        at => index(at).map_or(RawPointer::Elsewhere, RawPointer::At),
+        NONE => Pointer::Zero,
+        word => match index(word).map(Index::new) {
+            Some(Ok(at)) => Pointer::At(at),
+            _ => Pointer::Elsewhere(Stray::new(word & !ELSEWHERE)),
+        },
     };
     let standing = Standing {
-        cursor: Raw {
+        cursor: Cursor {
             last: pointer(word(0)),
             next: pointer(word(1)),
         },

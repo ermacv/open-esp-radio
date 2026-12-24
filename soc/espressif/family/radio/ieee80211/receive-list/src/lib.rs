@@ -55,14 +55,33 @@ pub enum Word {
 /// list of `N`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Pointer<const N: usize> {
-    /// Zero. `NEXT`: the walker stands at `LAST`, its one way on `LAST`'s link.
-    /// `LAST`: the walker has completed nothing since the MAC's reset
+    /// Zero, which is no descriptor's. `NEXT`: the walker stands at `LAST`, its
+    /// one way on `LAST`'s link. `LAST`: none since the MAC's reset
     /// (`HW_RST_WIFIMAC_AFTER_STOP_20261119`).
     Zero,
     /// A descriptor of the list.
     At(Index<N>),
     /// An address outside the list.
-    Elsewhere,
+    Elsewhere(Stray),
+}
+
+/// A cursor word that names no descriptor of the list, as the register held
+/// it: the low bits of an address, for the diagnostic record.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Stray(u32);
+
+impl Stray {
+    /// The word as the port read it.
+    #[must_use]
+    pub const fn new(low: u32) -> Self {
+        Self(low)
+    }
+
+    /// The address's low bits.
+    #[must_use]
+    pub const fn low(self) -> u32 {
+        self.0
+    }
 }
 
 /// The walker's cursor, read once.
@@ -81,26 +100,6 @@ pub enum Rung {
     Accepted,
     /// Still pending past the settle.
     Pending,
-}
-
-/// A cursor as the port reads it, before it is placed in a list of `N`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Raw {
-    /// `LAST`.
-    pub last: RawPointer,
-    /// `NEXT`.
-    pub next: RawPointer,
-}
-
-/// One of [`Raw`]'s two words.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RawPointer {
-    /// Zero.
-    Zero,
-    /// A descriptor's position.
-    At(usize),
-    /// Another address.
-    Elsewhere,
 }
 
 /// Why a unit's buffer may not leave for a spare, or the unit not be re-armed
@@ -147,17 +146,24 @@ pub enum Anomaly<C> {
     /// `LAST` names no descriptor of the list where it must: what the walker
     /// completed cannot be told, and the receiver would be deaf without a word.
     Last(LastLost),
+    /// `NEXT` names an address outside the list: the walker's next write goes
+    /// where it points, to memory the list does not own.
+    Next(Stray),
 }
 
-/// What a `LAST` that must name a descriptor of the list held.
+/// What a `LAST` that must name a descriptor of the list held. The register
+/// holds the last descriptor the walker accepted
+/// (`WIFI_MAC.RX_LAST_DESCRIPTOR`), and it keeps naming one across a stop and a
+/// go of the MAC and across an exhausted ring
+/// (`HW_RX_LAST_KEEPS_NAMING_20261224`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LastLost {
-    /// Zero, after the walker had completed a descriptor of this publication.
-    /// Before that a zero `LAST` is the walker's own
+    /// Zero, after a service had read `LAST` at a descriptor of this
+    /// publication. Until then a zero `LAST` is the walker's own
     /// (`HW_RST_WIFIMAC_AFTER_STOP_20261119`).
     Zero,
     /// An address outside the list.
-    Elsewhere,
+    Elsewhere(Stray),
 }
 
 /// A completed unit's place in the list, made only by the order from a
@@ -245,8 +251,8 @@ pub trait Port<const N: usize> {
     /// A chain's last buffer's bytes, checked.
     type Last: Copy;
 
-    /// The walker's cursor.
-    fn cursor(&mut self) -> Raw;
+    /// The walker's cursor: `LAST`, then `NEXT`, two reads.
+    fn cursor(&mut self) -> Cursor<N>;
     /// The descriptor's control word, as completed or not.
     fn word(&self, at: Index<N>) -> Word;
     /// The descriptor's control word, raw.
@@ -279,14 +285,14 @@ pub trait Port<const N: usize> {
     fn ring(&mut self) -> Rung;
     /// The doorbell rung, and waited for within its settle until it is taken
     /// and the walker's `NEXT` left zero.
-    fn ring_until_left(&mut self) -> LeftRaw;
+    fn ring_until_left(&mut self) -> Left<N>;
 }
 
 /// [`Port::ring_until_left`]'s answer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LeftRaw {
+pub enum Left<const N: usize> {
     /// Taken, and `NEXT` left zero: the cursor read then.
-    Moved(Raw),
+    Moved(Cursor<N>),
     /// Taken, and `NEXT` stayed zero.
     Stayed,
     /// Still pending past the settle.
@@ -294,20 +300,6 @@ pub enum LeftRaw {
 }
 
 impl<const N: usize> Cursor<N> {
-    /// The raw cursor placed in a list of `N`.
-    #[must_use]
-    pub fn placed(raw: Raw) -> Self {
-        let placed = |raw| match raw {
-            RawPointer::Zero => Pointer::Zero,
-            RawPointer::At(at) => Index::new(at).map_or(Pointer::Elsewhere, Pointer::At),
-            RawPointer::Elsewhere => Pointer::Elsewhere,
-        };
-        Self {
-            last: placed(raw.last),
-            next: placed(raw.next),
-        }
-    }
-
     /// What blocks a rebind or a re-arm in place at `at`, if anything.
     fn blocks(&self, at: Index<N>) -> Option<RebindBlocked> {
         match (self.next, self.last) {
@@ -354,9 +346,9 @@ impl<G: Geometry, const N: usize, const LONGEST: usize> Publication<G, N, LONGES
 /// the tail (the descriptor whose link is zero), and what the walker has shown
 /// since the publication.
 ///
-/// A doorbell the walker did not take and a `LAST` lost are the list's anomaly
-/// until the list is published anew: every walk after it offers nothing, and
-/// its end answers the anomaly. So a walk let go without its end, whose
+/// A doorbell the walker did not take and a cursor outside the list are the
+/// list's anomaly until the list is published anew: every walk after it offers
+/// nothing, and its end answers the anomaly. So a walk let go without its end, whose
 /// destructor rang and was not answered, leaves what it saw to the next walk's
 /// end.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -369,14 +361,23 @@ pub struct ReceiveList<const N: usize> {
 /// What the walker has shown since the list's publication.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Walker {
-    /// It has completed no descriptor: `LAST` zero is its own.
+    /// No service has read `LAST` at a descriptor: zero there is its own.
     Fresh,
     /// `LAST` has named a descriptor of the list.
     Walks,
+    /// It did what it must not, the first thing seen.
+    Failed(Failed),
+}
+
+/// What the list keeps of a walker that did what it must not.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Failed {
     /// It did not take a doorbell.
-    Deaf,
+    Doorbell,
     /// It lost `LAST`.
-    Lost(LastLost),
+    Last(LastLost),
+    /// Its `NEXT` left the list.
+    Next(Stray),
 }
 
 impl Walker {
@@ -384,8 +385,9 @@ impl Walker {
     const fn anomaly<C>(self) -> Option<Anomaly<C>> {
         match self {
             Self::Fresh | Self::Walks => None,
-            Self::Deaf => Some(Anomaly::DoorbellPending),
-            Self::Lost(lost) => Some(Anomaly::Last(lost)),
+            Self::Failed(Failed::Doorbell) => Some(Anomaly::DoorbellPending),
+            Self::Failed(Failed::Last(lost)) => Some(Anomaly::Last(lost)),
+            Self::Failed(Failed::Next(stray)) => Some(Anomaly::Next(stray)),
         }
     }
 }
@@ -455,14 +457,14 @@ impl<const N: usize> ReceiveList<N> {
 
     /// A service over `port`: the cursor read once.
     pub fn walk<'w, P: Port<N>>(&'w mut self, port: &'w mut P) -> Walk<'w, N, P> {
-        let cursor = Cursor::placed(port.cursor());
+        let cursor = port.cursor();
         let at_last = if cursor.next == Pointer::Zero {
             AtLast::Withheld
         } else {
             AtLast::Given
         };
         let remaining = self
-            .last(cursor.last)
+            .last(cursor)
             .map_or(0, |last| self.completed(last, at_last));
         let anomaly = self.walker.anomaly();
         Walk {
@@ -479,30 +481,37 @@ impl<const N: usize> ReceiveList<N> {
         }
     }
 
-    /// The descriptor `last` names, or none: the walker has completed nothing
-    /// yet, or it stands in an anomaly, which the list keeps.
-    fn last(&mut self, last: Pointer<N>) -> Option<Index<N>> {
-        let lost = match (self.walker, last) {
-            (Walker::Fresh | Walker::Walks, Pointer::At(last)) => {
+    /// The descriptor `LAST` names, or none: it has named none yet, or the
+    /// walker stands in an anomaly, which the list keeps.
+    fn last(&mut self, cursor: Cursor<N>) -> Option<Index<N>> {
+        let failed = match (self.walker, cursor.last, cursor.next) {
+            (Walker::Failed(_), _, _) => return None,
+            (_, Pointer::Elsewhere(stray), _) => Failed::Last(LastLost::Elsewhere(stray)),
+            (Walker::Walks, Pointer::Zero, _) => Failed::Last(LastLost::Zero),
+            (_, _, Pointer::Elsewhere(stray)) => Failed::Next(stray),
+            (Walker::Fresh, Pointer::Zero, _) => return None,
+            (_, Pointer::At(last), _) => {
                 self.walker = Walker::Walks;
                 return Some(last);
             }
-            (Walker::Fresh, Pointer::Zero) | (Walker::Deaf | Walker::Lost(_), _) => return None,
-            (Walker::Walks, Pointer::Zero) => LastLost::Zero,
-            (Walker::Fresh | Walker::Walks, Pointer::Elsewhere) => LastLost::Elsewhere,
         };
-        self.walker = Walker::Lost(lost);
+        self.walker = Walker::Failed(failed);
         None
     }
 
-    /// Descriptors completed from `start` to `LAST` inclusive. `LAST` one
-    /// before `start` is none completed, or the whole list when the walker
-    /// is exhausted (`NEXT` zero): with the tail written no armed descriptor
-    /// is left.
+    /// Descriptors completed from `start` to `LAST` inclusive.
+    ///
+    /// `LAST` one before `start` is none completed, or the whole list: the
+    /// second only where the walker is exhausted (`NEXT` zero) and no descriptor
+    /// is held. With one held the walker's list has `N − 1`, so `N` completed is
+    /// no state of it: the two words are of two moments. A chain over that whole
+    /// list ended between the reads, and its completion pends the next service,
+    /// which reads them of one.
     fn completed(&self, last: Index<N>, at_last: AtLast) -> usize {
+        let holding = self.start == self.tail.advance(2);
         let distance = self.start.distance_to(last).saturating_add(1);
-        match (distance == N, at_last) {
-            (true, AtLast::Given) => 0,
+        match (distance == N, at_last, holding) {
+            (true, AtLast::Given, _) | (true, AtLast::Withheld, true) => 0,
             _ => distance,
         }
     }
@@ -639,17 +648,17 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
             }
             self.rung = self.appended;
             match self.port.ring_until_left() {
-                LeftRaw::Moved(raw) => {
-                    self.cursor = Cursor::placed(raw);
+                Left::Moved(cursor) => {
+                    self.cursor = cursor;
                     self.at_last = AtLast::Given;
-                    if self.list.last(self.cursor.last).is_none() {
+                    if self.list.last(cursor).is_none() {
                         self.anomaly = self.list.walker.anomaly();
                         return None;
                     }
                 }
-                LeftRaw::Stayed => return None,
-                LeftRaw::Pending => {
-                    self.list.walker = Walker::Deaf;
+                Left::Stayed => return None,
+                Left::Pending => {
+                    self.list.walker = Walker::Failed(Failed::Doorbell);
                     self.anomaly = self.list.walker.anomaly();
                     return None;
                 }
@@ -717,10 +726,12 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
     ///
     /// The walker's [`Anomaly`]: the doorbell not taken, `LAST` lost, or the
     /// length at which the walk stopped. What was re-armed is linked and, but
-    /// for the first anomaly, rung.
+    /// for the doorbell not taken, rung. Of two the first seen is answered: it
+    /// is the cause.
     pub fn end(mut self) -> Result<(), Anomaly<P::Control>> {
         self.close();
-        match self.list.walker.anomaly().or(self.anomaly) {
+        // The walk's own came first: the doorbell for what it re-armed came after.
+        match self.anomaly.or(self.list.walker.anomaly()) {
             Some(anomaly) => Err(anomaly),
             None => Ok(()),
         }
@@ -744,14 +755,14 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
         self.rung = self.appended;
         let mut rung = self.port.ring();
         if rung == Rung::Accepted {
-            let cursor = Cursor::<N>::placed(self.port.cursor());
-            let last = self.list.last(cursor.last);
+            let cursor = self.port.cursor();
+            let last = self.list.last(cursor);
             if cursor.next == Pointer::Zero && last.is_some_and(|last| last != self.list.tail) {
                 rung = self.port.ring();
             }
         }
         if rung == Rung::Pending {
-            self.list.walker = Walker::Deaf;
+            self.list.walker = Walker::Failed(Failed::Doorbell);
         }
     }
 

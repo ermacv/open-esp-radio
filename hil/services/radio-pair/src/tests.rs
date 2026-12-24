@@ -90,6 +90,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         chains: u32::MAX,
         mismatched: u32::MAX,
         lengths: u32::MAX,
+        headers: u32::MAX,
         foreign: u32::MAX,
         group: u32::MAX,
         indications: u32::MAX,

@@ -30,7 +30,7 @@ use oer_portable_values_bounded::Index;
 use std::vec::Vec;
 
 use crate::{
-    Completed, Exchangeable, Geometry, LeftRaw, Port, Raw, RawPointer, Rearmable, Rung, Word,
+    Completed, Cursor, Exchangeable, Geometry, Left, Pointer, Port, Rearmable, Rung, Word,
 };
 
 /// A buffer's identity: the frame it last held, if any.
@@ -98,7 +98,11 @@ pub(crate) struct Model<const N: usize> {
     last: Option<usize>,
     /// What `LAST` reads as in place of where the walker stands: a cursor
     /// lost, what it must not do.
-    pub(crate) reads_last: Option<RawPointer>,
+    pub(crate) reads_last: Option<Pointer<N>>,
+    /// The same of `NEXT`.
+    pub(crate) reads_next: Option<Pointer<N>>,
+    /// A frame that arrives between the next cursor's two reads.
+    pub(crate) between: Option<(usize, Air)>,
     /// `None`: `NEXT` zero.
     next: Option<usize>,
     serial: u32,
@@ -125,6 +129,8 @@ impl<const N: usize> Model<N> {
             descriptors,
             last: None,
             reads_last: None,
+            reads_next: None,
+            between: None,
             next: Some(0),
             serial: 0,
             doorbell: Doorbell::Taken,
@@ -238,12 +244,17 @@ impl<const N: usize> Port<N> for Model<N> {
     type Single = usize;
     type Last = usize;
 
-    fn cursor(&mut self) -> Raw {
-        let raw = |at: Option<usize>| at.map_or(RawPointer::Zero, RawPointer::At);
-        Raw {
-            last: self.reads_last.unwrap_or(raw(self.last)),
-            next: raw(self.next),
+    fn cursor(&mut self) -> Cursor<N> {
+        let pointer = |at: Option<usize>| match at.map(Index::new) {
+            Some(Ok(at)) => Pointer::At(at),
+            Some(Err(_)) | None => Pointer::Zero,
+        };
+        let last = self.reads_last.unwrap_or(pointer(self.last));
+        if let Some((bytes, air)) = self.between.take() {
+            self.air(bytes, air);
         }
+        let next = self.reads_next.unwrap_or(pointer(self.next));
+        Cursor { last, next }
     }
 
     fn word(&self, at: Index<N>) -> Word {
@@ -336,11 +347,11 @@ impl<const N: usize> Port<N> for Model<N> {
         Rung::Accepted
     }
 
-    fn ring_until_left(&mut self) -> LeftRaw {
+    fn ring_until_left(&mut self) -> Left<N> {
         match self.ring() {
-            Rung::Pending => LeftRaw::Pending,
-            Rung::Accepted if self.next.is_some() => LeftRaw::Moved(self.cursor()),
-            Rung::Accepted => LeftRaw::Stayed,
+            Rung::Pending => Left::Pending,
+            Rung::Accepted if self.next.is_some() => Left::Moved(self.cursor()),
+            Rung::Accepted => Left::Stayed,
         }
     }
 }

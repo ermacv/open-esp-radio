@@ -61,6 +61,9 @@ where
         self.ring.stop_walker(enabled)
     }
 
+    // Of its own beside the entry, which is as hot: its place in SRAM does not hang
+    // on whether it is inlined there.
+    #[oer_portable_memory_hot::hot(1)]
     fn serve<
         const L: usize,
         const LONGEST: usize,

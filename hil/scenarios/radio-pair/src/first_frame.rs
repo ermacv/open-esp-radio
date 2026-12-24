@@ -99,9 +99,8 @@ fn fixed(
     length: u16,
 ) -> Result<(), String> {
     let expected = expected(length);
-    let terminal = u8::try_from(expected.terminal.0)
-        .map_or(service::PointsAt::Elsewhere, service::PointsAt::Ring);
-    if ring.standing.last != terminal {
+    let terminal = u8::try_from(expected.terminal.0).map(service::PointsAt::Ring);
+    if Ok(ring.standing.last) != terminal {
         return Err(format!(
             "{length}: the walker's last {:?}, not {terminal:?}",
             ring.standing.last
@@ -304,7 +303,20 @@ fn more_than_one(
 }
 
 pub(crate) fn stop_receiver(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let _stopped = cx.device(RECEIVER)?.call(Stop, STEP)?;
+    let stopped = cx.device(RECEIVER)?.call(Stop, STEP)?;
+    let service::Stopped::Stopped {
+        keeper: Some(keeper),
+        ..
+    } = stopped
+    else {
+        return Ok(());
+    };
+    if let Err(anomaly) = crate::kept(&keeper) {
+        // The ring as the run left it: the words of the anomaly's moment.
+        let ring = cx.device(RECEIVER)?.call(ReceiveCounters, STEP)?;
+        crate::keep(cx, RECEIVER, "ring-at-the-stop", &ring);
+        return Err(Failure::Fail(anomaly));
+    }
     Ok(())
 }
 

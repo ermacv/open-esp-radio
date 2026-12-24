@@ -7,7 +7,7 @@ use oer_soc_espressif_esp32s31_hal::{
     radio::ieee80211::dma::receive::Standing, radio::phy::power_words::RadioPowerWords,
     system::owner::RadioAccess,
 };
-use oer_soc_espressif_family_radio_ieee80211_receive_list::RawPointer;
+use oer_soc_espressif_family_radio_ieee80211_receive_list::Pointer;
 use service::{Item, PAGE_READINGS, Reading, Refusal, SnapshotPage, Value};
 
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::UsbReceived;
@@ -290,7 +290,7 @@ pub(crate) fn counters(
 /// The ring's state: where its walker stands and each descriptor's control
 /// word, in the ring's order.
 pub(crate) fn ring_state<const N: usize>(
-    standing: Standing,
+    standing: Standing<N>,
     controls: [u32; N],
     seats: [service::Seat; N],
 ) -> service::RingState {
@@ -319,12 +319,12 @@ pub(crate) fn seat(
 }
 
 /// The ring's standing in the service's words.
-pub(crate) fn standing_of(standing: Standing) -> service::Standing {
+pub(crate) fn standing_of<const N: usize>(standing: Standing<N>) -> service::Standing {
     let index = |at: usize| u8::try_from(at).unwrap_or(u8::MAX);
     let pointer = |at| match at {
-        RawPointer::Zero => service::PointsAt::Zero,
-        RawPointer::At(at) => service::PointsAt::Ring(index(at)),
-        RawPointer::Elsewhere => service::PointsAt::Elsewhere,
+        Pointer::Zero => service::PointsAt::Zero,
+        Pointer::At(at) => service::PointsAt::Ring(index(at.get())),
+        Pointer::Elsewhere(stray) => service::PointsAt::Elsewhere { low: stray.low() },
     };
     service::Standing {
         last: pointer(standing.cursor.last),

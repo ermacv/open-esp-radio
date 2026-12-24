@@ -66,8 +66,9 @@ use oer_soc_espressif_family_radio_ieee80211_receive_keeper as keeper;
 /// frames are chains of three and of seven descriptors.
 #[cfg(not(any(feature = "small-ring", feature = "buffers-1664")))]
 pub(crate) const RING: usize = 16;
-/// Six descriptors with `small-ring`: 960 bytes above the floors, so the
-/// sender's broadcast of 1 350 octets is one chain over the whole ring.
+/// Six descriptors with `small-ring`: 1 280 bytes in the five that the walker's
+/// list has at once, so the sender's broadcast of 1 150 octets, its header's 64
+/// before it, is one chain over that whole list.
 #[cfg(feature = "small-ring")]
 pub(crate) const RING: usize = 6;
 /// The decided geometry with `buffers-1664`: thirty-two descriptors of
@@ -633,6 +634,7 @@ struct Counts {
     chains: u32,
     mismatched: u32,
     lengths: u32,
+    headers: u32,
     foreign: u32,
     group: u32,
     indications: u32,
@@ -692,6 +694,7 @@ impl Counts {
             chains: self.chains,
             mismatched: self.mismatched,
             lengths: self.lengths,
+            headers: self.headers,
             foreign: self.foreign,
             group: self.group,
             indications: self.indications,
@@ -1069,7 +1072,7 @@ async fn window(
                     if let Seen::Foreign = seen {
                         name(&mut counts, frame, len, service::UnitKind::Single);
                     }
-                    take(&mut counts, marks.as_deref_mut(), &header, &seen);
+                    take(&mut counts, marks.as_deref_mut(), (&header, frame), &seen);
                     tally(seen, &mut counts);
                     if receive.ends.spares.try_send(buffer).is_err() {
                         // A slot for every spare: not a case.
@@ -1090,7 +1093,7 @@ async fn window(
                     if let Some(record) = chains.as_deref_mut() {
                         record.chain(&seen);
                     }
-                    take(&mut counts, marks.as_deref_mut(), header, &seen);
+                    take(&mut counts, marks.as_deref_mut(), (header, frame), &seen);
                     tally(seen, &mut counts);
                     if receive.ends.places.try_send(place).is_err() {
                         // A slot for every place: not a case.
@@ -1119,7 +1122,12 @@ async fn window(
 
 /// What a unit, checked as `seen`, adds from its receive header: a rebound
 /// unit's and a joined one's lie the same.
-fn take(counts: &mut Counts, marks: Option<&mut AirMarks>, header: &[u8; FLOOR], seen: &Seen) {
+fn take(
+    counts: &mut Counts,
+    marks: Option<&mut AirMarks>,
+    (header, frame): (&[u8; FLOOR], &[u8]),
+    seen: &Seen,
+) {
     match seen {
         Seen::Foreign => {}
         Seen::Group { mark } => {
@@ -1127,10 +1135,17 @@ fn take(counts: &mut Counts, marks: Option<&mut AirMarks>, header: &[u8; FLOOR],
                 marks.take(mark);
             }
         }
-        Seen::Sender { .. } | Seen::Pattern { .. } => rate(counts, header),
-        Seen::Stream { .. } => {
+        Seen::Sender { .. } | Seen::Pattern { .. } => {
+            rate(counts, header);
+            told(counts, header, frame);
+        }
+        Seen::Stream { content, .. } => {
             rate(counts, header);
             came(&mut counts.stream, header);
+            // An opened frame is shorter than it was on the air.
+            if !matches!(content, Content::Protected) {
+                told(counts, header, frame);
+            }
         }
     }
 }
@@ -1170,6 +1185,22 @@ fn rate(counts: &mut Counts, header: &[u8; FLOOR]) {
         _ => &mut counts.rates.other,
     };
     *at = at.saturating_add(1);
+}
+
+/// Whether the header's tail is this unit's: its length on the air, less the FCS
+/// and rounded up to a word, is what the ring gave
+/// (`HW_RX_CHAIN_LAPS_20261117`), and its state says received. A tail that came
+/// after the copy leaves an earlier unit's.
+fn told(counts: &mut Counts, header: &[u8; FLOOR], frame: &[u8]) {
+    use oer_soc_espressif_esp32s31_hal::layouts::WifiRxControlTail;
+    let Some(tail) = header.last_chunk::<{ WifiRxControlTail::SIZE }>() else {
+        return;
+    };
+    let tail = WifiRxControlTail::new(tail);
+    let sent = usize::from(tail.signal_length().length()).saturating_sub(4);
+    let same =
+        sent.checked_next_multiple_of(4) == Some(frame.len()) && tail.rx_state().value() == 0;
+    counts.headers = counts.headers.saturating_add(u32::from(!same));
 }
 
 /// How a `stream` frame came, by its receive header: kept of the first, and
@@ -2099,6 +2130,9 @@ struct Kept<'a> {
     receive: crate::receive::Receive,
     /// The window before the turn in work.
     before: service::Counts,
+    /// The ring as the last run left it, before the block's reset; empty before
+    /// the first.
+    last_ring: service::RingState,
     /// The words `hal_deinit` takes back, after the first reset.
     first_words: Option<service::TakenBack>,
     /// The same words around the last stop.
@@ -2240,7 +2274,12 @@ async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
         outcome,
     } = kept.receive.stop(running, kept.own.hart()).await;
     let words = taken_back(&run.readings().taken_back_words());
-    let (ring, answerer) = ring.into_parts();
+    let (mut ring, answerer) = ring.into_parts();
+    // The ring as the run left it, before the reset: after an anomaly no service
+    // tells it.
+    let told = crate::receive::words(ring.standing(), ring.descriptor_controls());
+    let (standing, controls, seats) = crate::receive::ring_report(&told);
+    kept.last_ring = pair::ring_state(standing, controls, seats);
     let crate::radio::Stopped {
         mac,
         parts,
@@ -2304,6 +2343,7 @@ async fn worker(
         seen,
         receive,
         before: service::Counts::default(),
+        last_ring: service::RingState::default(),
         first_words: None,
         stop_words: None,
         marks: AirMarks::default(),
@@ -2367,6 +2407,10 @@ async fn worker(
                         },
                         work: inbox,
                     };
+                }
+                ReceiverCommand::ReceiveCounters(_) => {
+                    let ring = kept.last_ring.clone();
+                    answer(id, || service::Counters::AtRest { ring })
                 }
                 other => answer(id, || refused(other, Refusal::NotUp)),
             };
