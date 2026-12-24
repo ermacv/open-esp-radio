@@ -338,3 +338,60 @@ fn a_client_that_sleeps_is_heard() {
         assert_eq!(super::receive::refusals_ap(&mut *engine).link_held, 0);
     });
 }
+
+/// A client falls asleep under a chain, which misses. That says nothing of its rate: nothing is
+/// learned of it. Nor is it an attempt of its frames: a plan of two has both left as the client
+/// wakes. The number may have been seen, so the frame goes again as a retry, and the
+/// category's window widens as after any miss.
+#[test]
+fn a_miss_as_a_client_falls_asleep_is_no_lesson_and_no_attempt() {
+    on_clients(|engine, mut around| {
+        super::lists::transmissions(&mut around, 2);
+        offer(engine, &mut around, (CLIENT_A, UP0), 1..2);
+        sleeps(engine, &mut around, CLIENT_A);
+        ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
+        assert_eq!(around.rates.lessons, 0);
+        let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::Active);
+        let _ = engine.round(&mut around.turn());
+        assert_eq!(around.port.published()[1].backoff, 31);
+        ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
+        assert_eq!(around.rates.lessons, 1, "it listens: this one counts");
+        assert!(around.seen.0.is_empty(), "one of two");
+        ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
+        assert_eq!(around.seen.0, [Event::Lost(DataLoss::RetryLimit)]);
+        let again = |retry| (std::vec![1], false, retry);
+        assert_eq!(sent(&around), [again(false), again(true), again(true)]);
+    });
+}
+
+/// The same of an aggregate that no BlockAck answered. One that was answered is a lesson, and
+/// an attempt of what it missed, though the client says that it sleeps meanwhile: it listened.
+#[test]
+fn an_aggregate_a_sleeper_answered_counts_and_one_it_missed_does_not() {
+    for (air, lessons) in [(Air::NoAck, 0), (Air::Ack, 1)] {
+        on_clients(|engine, mut around| {
+            agree(engine, &mut around, 8);
+            offer(engine, &mut around, (CLIENT_B, UP0), 11..12);
+            offer(engine, &mut around, (CLIENT_A, UP0), 1..4);
+            ends(engine, &mut around, BEST_EFFORT, Air::Ack);
+            assert_eq!(went(&around), [11, 1, 2, 3]);
+            let before = around.rates.lessons;
+            first_only(&mut around);
+            sleeps(engine, &mut around, CLIENT_A);
+            ends(engine, &mut around, BEST_EFFORT, air);
+            assert_eq!(around.rates.lessons - before, lessons);
+        });
+    }
+}
+
+/// The answer to a poll went to a client that listens for it: a miss of it is a lesson.
+#[test]
+fn a_miss_of_a_polls_msdu_counts() {
+    on_clients(|engine, mut around| {
+        sleeps(engine, &mut around, CLIENT_A);
+        offer(engine, &mut around, (CLIENT_A, UP0), 1..2);
+        polls(engine, &mut around);
+        ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
+        assert_eq!(around.rates.lessons, 1);
+    });
+}

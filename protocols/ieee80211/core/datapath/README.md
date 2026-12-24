@@ -234,7 +234,7 @@ another fact, whether the link has its keys, and what a sleeping client sends is
 | it says that it sleeps | nothing goes from this frame on, what is on the air settles | nothing | nothing |
 | it says that it listens | nothing | all goes; the section answers `Rest::Round` | the same, what a poll brought among it |
 | it polls (`LinkedPeer::polled`) | nothing | one MSDU, or none when nothing waits | nothing |
-| its chain misses | kept, and goes again | kept, and stays | goes again within its plan |
+| its chain misses | kept, and goes again | kept, and stays: no lesson for the rates and no attempt of its frames | goes again within its plan |
 
 - **A poll brings one MSDU**, of the highest access category that has one, in one MPDU
   whatever its TID's agreement, and is open until that one was delivered or given up. When what

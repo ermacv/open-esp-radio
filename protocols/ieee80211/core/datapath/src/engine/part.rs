@@ -18,7 +18,7 @@ use super::{
 use crate::names::{PeerOf, QueueOf, Whose};
 use crate::plane::{Form, IntakeRefusal, PeerLink, transmissions};
 use crate::queues::QueueSet;
-use crate::record::{Attempt, Ended, NextWindow, settle_one};
+use crate::record::{Attempt, Ended, Frame, Holds, Miss, NextWindow, settle_one};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -489,8 +489,7 @@ macro_rules! of_one_part {
                 |queue| $at!(parts, queue.peer(), |part, _own| part.plane.settling(now)),
                 |queue, record| {
                     $at!(parts, queue.peer(), |part, own| part
-                        .plane
-                        .current(own, record))
+                        .current(own.queue(queue.tid()), record))
                 },
                 |queue| transmissions(rates, queue),
                 events,
@@ -931,6 +930,18 @@ impl<
         {
             *poll = Retrieval::Nothing;
         }
+    }
+
+    /// What a settlement of `queue` reads of its link, when `record` is of it
+    /// ([`DataPlane::current`]). A client that sleeps was sent the answer to its poll, which it
+    /// listens for, or a chain that it fell asleep under.
+    fn current(&self, queue: QueueOf<I, COUNT>, record: &Frame) -> Option<Holds> {
+        let holds = self.plane.current(queue.peer(), record)?;
+        let miss = match self.sleep(queue.peer()) {
+            Sleep::Asleep { poll, .. } if poll != Retrieval::Sent(queue.tid()) => Miss::Excused,
+            Sleep::Awake | Sleep::Asleep { .. } => Miss::Counts,
+        };
+        Some(Holds { miss, ..holds })
     }
 
     /// `peer` polled at `now`: one MSDU is owed, when it sleeps, its link carries and no other

@@ -127,13 +127,23 @@ pub struct Frame {
     /// plan's stage. A member that leaves the aggregates starts its plan
     /// from the first stage.
     pub(crate) singles: u8,
+    /// Whether a transmission of it may have reached a receiver. The two counts do not say
+    /// it: a miss of a client that fell asleep is none of its attempts ([`Miss::Excused`]).
+    pub(crate) seen: Seen,
+}
+
+/// Whether a frame's number may have been seen.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Seen {
+    Never,
+    Maybe,
 }
 
 impl Frame {
     /// Whether a transmission of it may have reached a receiver, as a
     /// single or in an aggregate.
     pub(crate) const fn reached_air(&self) -> bool {
-        self.attempts != 0 || self.singles != 0
+        matches!(self.seen, Seen::Maybe)
     }
 
     /// Since when it could go: it was laid, and its link's data was let go at `let_go`. Its
@@ -155,6 +165,7 @@ impl Default for Frame {
             admitted: Instant::EPOCH,
             attempts: 0,
             singles: 0,
+            seen: Seen::Never,
         }
     }
 }
@@ -249,6 +260,18 @@ pub(crate) struct Holds {
     pub(crate) retry: Option<AggregateRetry>,
     /// Since when its data goes.
     pub(crate) let_go: Instant,
+    pub(crate) miss: Miss,
+}
+
+/// What a chain comes to that no response answered.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum Miss {
+    /// An attempt of its frames, and a lesson for the rates.
+    #[default]
+    Counts,
+    /// Neither: the client fell asleep under it, and says nothing of the rate or of the
+    /// frames. The category's window moves as after any miss.
+    Excused,
 }
 
 /// A chain's end as both forms settle it: its frames' fates, asked frame
@@ -304,6 +327,8 @@ struct Tally {
     missed: FrameSet,
     /// Whether every frame was at its first transmission.
     transmission: Transmission,
+    /// What it comes to that nothing answered it.
+    miss: Miss,
     /// The PSDU its frames went in.
     psdu: Psdu,
 }
@@ -478,18 +503,31 @@ where
             tally.chain_link = ChainLink::Ended;
             return Delivery::Leaves;
         };
+        if record.reached_air() {
+            tally.transmission = Transmission::Retried;
+        }
+        let (went, answered) = match &self.sent {
+            Sent::Single { outcome, .. } => (single_reached(outcome), outcome.is_delivered()),
+            Sent::Aggregate { outcome, .. } => (
+                reached(outcome),
+                matches!(outcome, TxOutcome::Ended(AggregateEnd::Delivered { .. })),
+            ),
+        };
+        if went {
+            record.seen = Seen::Maybe;
+        }
+        tally.miss = if answered { Miss::Counts } else { link.miss };
         // A frame goes once a publication: its count of the publication's
         // kind counts those that may have reached a receiver, this one
-        // included.
+        // included, unless its miss is excused.
+        let attempt = u8::from(went && tally.miss == Miss::Counts);
         let delivered = match &self.sent {
-            Sent::Single { outcome, .. } => {
-                record.singles = record
-                    .singles
-                    .saturating_add(u8::from(single_reached(outcome)));
-                outcome.is_delivered()
+            Sent::Single { .. } => {
+                record.singles = record.singles.saturating_add(attempt);
+                answered
             }
             Sent::Aggregate { outcome, .. } => {
-                record.attempts = record.attempts.saturating_add(u8::from(reached(outcome)));
+                record.attempts = record.attempts.saturating_add(attempt);
                 match outcome {
                     // The BlockAck names sequence numbers, not positions: a
                     // frame kept from an earlier chain leaves a gap before
@@ -501,9 +539,6 @@ where
                 }
             }
         };
-        if record.attempts.saturating_add(record.singles) > 1 {
-            tally.transmission = Transmission::Retried;
-        }
         if delivered {
             tally.delivered = tally.delivered.saturating_add(1);
             tally.moves = tally.moves.left(record.sequence);
@@ -586,7 +621,7 @@ pub struct Ended<K, B, D, const PEERS: usize> {
     /// What one attempt cost on the air.
     pub cost: TxEstimate,
     /// What the end teaches the rate selection; `None` for a chain of an
-    /// ended link, or at the radio's stop.
+    /// ended link, at the radio's stop, or that a client missed as it fell asleep.
     pub lesson: Option<RateLesson<K, B, D>>,
     /// Frames dropped.
     pub dropped: u8,
@@ -627,7 +662,7 @@ where
         let current =
             matches!(settling, Settling::Running { .. }) && tally.chain_link == ChainLink::Current;
         let lesson = match sent {
-            _ if !current => None,
+            _ if !current || tally.miss == Miss::Excused => None,
             Sent::Single { outcome, .. } => Some(RateLesson::Single(outcome)),
             Sent::Aggregate { outcome, .. } => {
                 let settled = AggregateSettled {

@@ -59,8 +59,8 @@ use crate::names::{PeerOf, QueueOf};
 use crate::numbers::{LinkSpace, TxNumbers};
 use crate::queues::{QueueId, QueueSet};
 use crate::record::{
-    AggregatePlan, Attempt, Ended, EngineTx, Frame, Holds, LinkSerial, NextWindow, Settling,
-    SinglePlan, engaged, expired, publish_chosen, settle_one, withdraw_waiting,
+    AggregatePlan, Attempt, Ended, EngineTx, Frame, Holds, LinkSerial, Miss, NextWindow, Seen,
+    Settling, SinglePlan, engaged, expired, publish_chosen, settle_one, withdraw_waiting,
 };
 use core::marker::PhantomData;
 use oer_portable_records_contracts_events::{EventSink, report};
@@ -1137,6 +1137,7 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
                     admitted: now,
                     attempts: 0,
                     singles: 0,
+                    seen: Seen::Never,
                 },
                 length: Length::clamped(mpdu),
             })
@@ -1303,12 +1304,14 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
     }
 
     /// What a settlement reads of `peer`'s link, when `record` is of it and it still holds.
+    /// Its misses count: whether the peer slept its holder says.
     pub(crate) fn current(&self, peer: PeerOf<I, COUNT>, record: &Frame) -> Option<Holds> {
         self.linked(peer)
             .filter(|linked| linked.generation == record.link)
             .map(|linked| Holds {
                 retry: linked.link.retry,
                 let_go: linked.let_go,
+                miss: Miss::Counts,
             })
     }
 
