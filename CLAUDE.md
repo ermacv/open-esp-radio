@@ -73,8 +73,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   duration, a frequency, a channel, a width, a rate, a power, a
   temperature, an index of a table, a length) crosses a function as its
   type, never as a bare integer whose name says the unit. A time is
-  `oer-portable-time-values`'s instant or duration of its clock's domain; an index
-  and a length are `oer-portable-values-bounded`'s; a field's code is the register
+  `oer-portable-time-values`'s instant or duration of its clock's domain, and a
+  count of a counter's steps is that counter's ticks, a duration only by its rate; an
+  index and a length are `oer-portable-values-bounded`'s; a field's code is the register
   model's generated name. A bare integer is such a value only at three
   borders: a register's word, a field of an air or wire format, a record
   that crosses a link; it becomes its type one step inside. A value our
@@ -520,8 +521,8 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   recovered value carries its `SOURCE:`. What a stand run showed is a record
   beside the facts (`registers/evidence/`, a unit's `facts/sources.toml`):
   its `id`, the board's label, the run, the date and what was seen; code
-  cites the `id`, and a record stands without the raw data. From sources without a license only
-  facts, never code or verbatim tables
+  cites the `id`, and a record stands without the raw data. From the works of others only
+  facts, never code
   ([docs/source-policy.md](docs/source-policy.md)). To find something in vendor libraries, ROM or
   a vendor image, use Blobray (`cargo blobray`,
   [analysis/blobray-README.md](analysis/blobray-README.md)) first.
@@ -606,7 +607,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
     pipeline links it for the board's chip.
   - Every package builds and is named `oer-` plus its whole path (`oer/` is
     `oer`). A crate never sits inside another; a new crate needs a reason
-    (dependency direction, license, target, independent consumer). Executables
+    (dependency direction, target, independent consumer). Executables
     lie only in `examples/`, `hil/`, `tools/`, `build/`, `analysis/`, `lab/`
     and a chip's `bootstrap`.
   What departs from this rule is debt to remove, never a precedent to repeat.

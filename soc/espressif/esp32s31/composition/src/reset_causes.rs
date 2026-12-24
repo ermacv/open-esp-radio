@@ -5,6 +5,7 @@ use oer_soc_espressif_esp32s31_hal::{
     peripherals::reset_cause::{ResetCauseRegisters, ResetCauses},
     system::platform::{BOOT_HART, Hart},
 };
+use oer_soc_espressif_family_platform_runtime::last::End;
 
 /// Consume the root's reset-cause owner once, report every hart, and retain the
 /// value snapshot for HIL evidence. Output refusal is best effort.
@@ -14,16 +15,34 @@ pub fn read(registers: ResetCauseRegisters) -> ResetCauses {
     causes
 }
 
-/// What a hang of the start that `causes` tell of is ended by.
+/// What a hang of this start is ended by, from the `causes` of its reset and how the last
+/// start ended.
 ///
-/// Every start asks for the narrow reset first, but the one that the narrow reset itself
-/// made: that has the wide one alone. A hang that comes of the PMU's or the modem's state
-/// outlives the narrow reset and comes again in the next start, which arms the watchdog anew
-/// long before its second stage. Of two hangs in succession the place of the second is lost.
-pub fn hang_reset(causes: ResetCauses) -> HangReset {
-    match causes.of(BOOT_HART) {
-        ResetCause::Named(HpcoreResetCause::CoreRwdt) => HangReset::Rtc,
-        ResetCause::Named(_) | ResetCause::Other(_) => HangReset::SystemThenRtc,
+/// A start asks for the narrow reset first, but one whose last start failed: by a hang, which
+/// that reset ended, or by a fault that its record tells. That one has the wide reset alone. A
+/// failure that comes of the PMU's or the modem's state outlives every narrower reset and
+/// comes again, and each start arms the watchdog anew long before its second stage. Of a hang
+/// after a failure the place is lost.
+pub fn hang_reset<T>(causes: ResetCauses, last: &End<T>) -> HangReset {
+    let hung = matches!(
+        causes.of(BOOT_HART),
+        ResetCause::Named(HpcoreResetCause::CoreRwdt)
+    );
+    match last {
+        End::Panic(_)
+        | End::Exception(_)
+        | End::InvalidHart { .. }
+        | End::Fault(_)
+        | End::Refused(_)
+        | End::Program(_) => HangReset::Rtc,
+        // The bootstrap's own watchdog has the wide reset.
+        End::Unrecorded | End::Bootstrap(_) | End::Restart => {
+            if hung {
+                HangReset::Rtc
+            } else {
+                HangReset::SystemThenRtc
+            }
+        }
     }
 }
 
@@ -48,7 +67,7 @@ fn report<E>(causes: ResetCauses, mut emit: impl FnMut(&[u8]) -> Result<(), E>) 
 }
 #[cfg(test)]
 mod tests {
-    use super::{HangReset, ResetCauses, hang_reset};
+    use super::{End, HangReset, ResetCauses, hang_reset};
 
     /// Both harts' causes as `code`, which lies above each word's lowest bit.
     fn causes(code: u32) -> ResetCauses {
@@ -58,12 +77,25 @@ mod tests {
     }
 
     #[test]
-    fn a_hang_after_the_narrow_reset_has_the_wide_one_and_any_other_the_narrow_one_first() {
+    fn a_hang_after_a_hang_or_a_recorded_failure_has_the_wide_reset_and_any_other_the_narrow_first()
+    {
+        // As a start after the narrow reset and one after a power-on read it.
+        const HUNG: u32 = 0x09;
+        const POWER_ON: u32 = 0x01;
+        let of = |code, last: &End<()>| hang_reset(causes(code), last);
         let wide = (0..0x40)
-            .filter(|code| hang_reset(causes(*code)) == HangReset::Rtc)
+            .filter(|code| of(*code, &End::Unrecorded) == HangReset::Rtc)
             .collect::<Vec<_>>();
-        // As a start after it reads it (`HW_S31_WATCHDOG_TWO_STAGES_20261224`).
-        assert_eq!(wide, [0x09]);
+        assert_eq!(wide, [HUNG]);
+        for failed in [End::Exception(()), End::InvalidHart { raw: 7 }] {
+            assert_eq!(of(POWER_ON, &failed), HangReset::Rtc);
+        }
+        // A restart by the program's word is no failure, and neither is a record of none.
+        for clean in [End::Restart, End::Unrecorded] {
+            assert_eq!(of(POWER_ON, &clean), HangReset::SystemThenRtc);
+        }
+        // The program said that it restarts, and hung on the way.
+        assert_eq!(of(HUNG, &End::Restart), HangReset::Rtc);
     }
 
     #[test]

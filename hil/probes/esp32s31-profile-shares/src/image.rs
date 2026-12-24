@@ -9,7 +9,6 @@ use oer_hil_services_profile_shares as shares;
 use oer_portable_memory_placement::Place;
 use oer_portable_records_diagnostics::name;
 use oer_portable_time_contracts_settle::{SettleCounter as _, SettleLimit};
-use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::sampler::{Storage, Timer0};
 use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
@@ -59,10 +58,7 @@ fn main(chip: Chip) -> ! {
 }
 
 /// One microsecond, by which the hart's cycles are counted.
-const MICROSECOND: SettleLimit = match SettleLimit::new(Duration::from_micros(1)) {
-    Some(limit) => limit,
-    None => panic!("a microsecond is a settle's length"),
-};
+const MICROSECOND: SettleLimit = SettleLimit::constant::<1>();
 
 /// Bring the probe up and run it for good.
 fn start(chip: Chip) -> Result<Infallible, StartFault> {

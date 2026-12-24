@@ -12,6 +12,7 @@ description = "Espressif bootstrap sequences over a chip's typed register traits
 oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
+oer-portable-values-counter = { path = "../../../../portable/values/counter" }
 oer-portable-time-contracts-settle = { path = "../../../../portable/time/contracts/settle" }
 
 [dev-dependencies]

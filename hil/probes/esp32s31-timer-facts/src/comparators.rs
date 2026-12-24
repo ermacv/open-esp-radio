@@ -4,7 +4,7 @@
 //! root's claim of the same part.
 //!
 //! The claim's blocks never leave this module: the probe reaches them
-//! through [`One`], [`Two`] and [`Ticks`], whose operations touch only the
+//! through [`One`], [`Two`] and [`Counter`], whose operations touch only the
 //! words their row of the table below names.
 
 use oer_portable_values_bounded::Index;
@@ -32,7 +32,7 @@ pub(crate) struct One(Systimer, SystimerInterrupts);
 pub(crate) struct Two(Systimer, SystimerInterrupts);
 
 /// Unit 0's counter latch, read on the boot hart's thread context.
-pub(crate) struct Ticks(SystimerCounter);
+pub(crate) struct Counter(SystimerCounter);
 
 /// The second claim, made once by `main` before the executor runs: the
 /// three owners, with comparators 1 and 2 set up.
@@ -41,7 +41,7 @@ pub(crate) struct Ticks(SystimerCounter);
 /// mode on unit 0 (`TARGET1_CONF`, `TARGET2_CONF`), both enabled
 /// (`CONF.TARGET1_WORK_EN`, `CONF.TARGET2_WORK_EN`), comparator 1's
 /// interrupt enabled and comparator 2's left clear (`INT_ENA`).
-pub(crate) fn claim() -> (One, Two, Ticks) {
+pub(crate) fn claim() -> (One, Two, Counter) {
     #[expect(
         unsafe_code,
         reason = "the probe's second claim of the system timer: it writes its targets beside the time driver, which holds the first"
@@ -58,7 +58,7 @@ pub(crate) fn claim() -> (One, Two, Ticks) {
     // | Context | Writes | Reads |
     // |---|---|---|
     // | hart 0 thread, the executor's time driver | comparator 0's `TARGET0_*`, `COMP0_LOAD`; read-modify-write of `CONF` and `INT_ENA` (its bind at init, its program) | `CONF`, `INT_ENA`, the counter latch |
-    // | hart 0 thread, this probe's task (`One`, `Ticks`) | `TARGET1_CONF`, `TARGET2_CONF`, `CONF`, `INT_ENA` once, here, after the executor's init and before its run; then `TARGET1_HI`, `TARGET1_LO`, `COMP1_LOAD`; the latch's update | `INT_RAW`, `CONF`, `INT_ENA`, the latch |
+    // | hart 0 thread, this probe's task (`One`, `Counter`) | `TARGET1_CONF`, `TARGET2_CONF`, `CONF`, `INT_ENA` once, here, after the executor's init and before its run; then `TARGET1_HI`, `TARGET1_LO`, `COMP1_LOAD`; the latch's update | `INT_RAW`, `CONF`, `INT_ENA`, the latch |
     // | hart 1 (`Two`) | `TARGET2_HI`, `TARGET2_LO`, `COMP2_LOAD` | `INT_RAW` |
     // | each comparator's `SystimerAlarmN` part | its own `INT_CLR` bit (a write trigger, zero in the others) | |
     //
@@ -102,7 +102,7 @@ pub(crate) fn claim() -> (One, Two, Ticks) {
     (
         One(one, interrupts),
         Two(Systimer::new(two), interrupts),
-        Ticks(SystimerCounter::new(counter)),
+        Counter(SystimerCounter::new(counter)),
     )
 }
 
@@ -203,7 +203,7 @@ impl Two {
     }
 }
 
-impl CounterLatch for Ticks {
+impl CounterLatch for Counter {
     fn update(&self) {
         self.0.trigger_unit0_op_timer_unit0_update();
     }
@@ -218,7 +218,7 @@ impl CounterLatch for Ticks {
     }
 }
 
-impl Ticks {
+impl Counter {
     /// The counter, in ticks, read whole.
     pub(crate) fn now(&self) -> Result<u64, Unverified> {
         oer_soc_espressif_family_drivers_system_timer::read(self)

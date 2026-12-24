@@ -170,6 +170,24 @@ fn records_of_two_images_compare_but_in_memory() {
 }
 
 #[test]
+fn two_layouts_of_one_commit_are_told_apart() {
+    let (mut base, mut head) = (record(), record());
+    base.provenance.layout_seed = Some(1);
+    head.provenance.layout_seed = Some(2);
+    let comparison = compare(&base, &head);
+    let commit = &base.provenance.commit;
+    let text = comparison.render(&base, &head);
+    assert!(
+        text.contains(&format!("{commit}, layout 1 → {commit}, layout 2")),
+        "{text}"
+    );
+    let page = comparison.page(&base, &head);
+    assert!(page.contains(&format!("base <code>{commit}, layout 1</code>")));
+    assert!(page.contains(&format!("head <code>{commit}, layout 2</code>")));
+    assert!(crate::page::render(&head).contains(" · layout 2 · "));
+}
+
+#[test]
 fn an_interrupt_entry_that_moves_level_is_gone_and_new() {
     let base = record();
     let mut head = record();

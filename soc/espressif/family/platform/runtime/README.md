@@ -229,8 +229,9 @@ It is less than [the policy](../../../../../docs/architecture.md#fatal-decisions
 - An architectural ID outside the facts' harts is `InvalidHart { raw }`, never another
   hart. The path records the raw ID, seals the free control owners and requests the
   reset; it takes no lent or held owner.
-- A stage-two boot failure keeps its reason before any output and resets with the watchdog
-  preserved. The bootstrap's halt is a path of its own.
+- A stage-two boot failure keeps its reason before any output and resets the chip. The
+  watchdog is armed by then, but where the slow clock's rate was missing: that refusal comes
+  first, and has the software's reset alone. The bootstrap's halt is a path of its own.
 - The panic handler keeps a message without parameters (`PanicMessage::as_str()`) and marks
   one with parameters without rendering it.
 - `NOLOAD` prevents an initialization at startup and promises no retention.

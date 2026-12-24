@@ -7,6 +7,9 @@ license.workspace = true
 repository.workspace = true
 description = "The values of a clock domain and the relation of two domains"
 
+[dependencies]
+oer-portable-values-counter = { path = "../../values/counter" }
+
 [dev-dependencies]
 toml = "1.1"
 

@@ -2,6 +2,7 @@
 //! the time bounds of measured direct observations.
 
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, SettleLimit, Unsettled};
+use oer_portable_values_counter::{Reading, Ticks};
 
 use super::{Polled, WaitTally};
 
@@ -84,10 +85,12 @@ impl<K: SettleCounter + WaitTally + ?Sized> oer_portable_time_contracts_settle::
     }
 }
 
-/// A poll's start on `counter`, the sample its time is counted from: read
-/// only for a tally that counts.
-pub(crate) fn poll_started<K: SettleCounter + WaitTally + ?Sized>(counter: &K) -> u32 {
-    if K::COUNTS { counter.sample() } else { 0 }
+/// A poll's start on `counter`, which its time is counted from: read only for
+/// a tally that counts.
+pub(crate) fn poll_started<K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+) -> Option<Reading<K::Counter>> {
+    K::COUNTS.then(|| counter.sample())
 }
 
 /// A poll of `kind` ended after `reads`, ready or not, reported once to the
@@ -95,23 +98,22 @@ pub(crate) fn poll_started<K: SettleCounter + WaitTally + ?Sized>(counter: &K) -
 pub(crate) fn poll_ended<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     kind: Polled,
-    started: u32,
+    started: Option<Reading<K::Counter>>,
     reads: u32,
     ready: super::Seen,
 ) {
-    if K::COUNTS {
-        let taken = counter.sample().wrapping_sub(started);
+    if let Some(started) = started {
+        let taken = counter.sample().since(started);
         counter.polled(kind, reads, ready, micros_of(counter, taken));
     }
 }
 
-/// `cycles` of `counter` in whole microseconds, rounded down.
-pub(crate) fn micros_of<K: SettleCounter + ?Sized>(counter: &K, cycles: u32) -> u64 {
-    u64::from(
-        cycles
-            .checked_div(counter.cycles(super::SETTLE_ONE_MICRO))
-            .unwrap_or(cycles),
-    )
+/// `span` of `counter` in whole microseconds, rounded down: how many of its
+/// one-microsecond limits lie in it.
+pub(crate) fn micros_of<K: SettleCounter + ?Sized>(counter: &K, span: Ticks<K::Counter>) -> u64 {
+    // A limit of a microsecond has a tick on every counter: it is rounded up.
+    span.whole(counter.cycles(super::SETTLE_ONE_MICRO))
+        .map_or(0, u64::from)
 }
 
 /// Observe until `attempt` yields a value or [`OBSERVATION_SETTLE_LIMIT`] has
@@ -151,7 +153,7 @@ mod tests {
 
     /// Advance the counter by `step` cycles (microseconds) at every read.
     fn read_step(clock: &VirtualCounter, step: u32) {
-        clock.advance(step);
+        clock.advance(Ticks::new(step));
     }
 
     #[test]
@@ -202,12 +204,16 @@ mod tests {
     struct Told(core::cell::RefCell<std::vec::Vec<&'static str>>);
 
     impl SettleCounter for Told {
-        fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
-            limit.micros()
+        type Counter = Self;
+        fn cycles(
+            &self,
+            limit: oer_portable_time_contracts_settle::SettleLimit,
+        ) -> oer_portable_values_counter::Ticks<Self::Counter> {
+            oer_portable_values_counter::Ticks::new(limit.micros())
         }
-        fn sample(&self) -> u32 {
+        fn sample(&self) -> oer_portable_values_counter::Reading<Self::Counter> {
             self.0.borrow_mut().push("sample");
-            0
+            oer_portable_values_counter::Reading::new(0)
         }
     }
 

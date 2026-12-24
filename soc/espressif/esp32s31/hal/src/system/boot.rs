@@ -16,9 +16,7 @@ mod radio_power;
 mod soc;
 
 pub use analog_clock::{AnalogBus, AnalogBusOn, AnalogMasterClock, AnalogMasterClockOn};
-pub use clock::{
-    CPU_RATES, FASTEST_CPU, MEMORY_PLL_IR_CAL_EXT_CAP, RuntimeCpuClock, SLOWEST_CPU, XTAL_HZ,
-};
+pub use clock::{CPU_RATES, FASTEST_CPU, RuntimeCpuClock, SLOWEST_CPU, XTAL};
 pub use clock_tree::BootClockTree;
 pub use oer_soc_espressif_family_boot::{
     BootFailure,
@@ -54,6 +52,10 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BusDividers, CpuRoot, Me
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::CpllDividers;
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::InputTiming;
 
+use core::num::NonZeroU32;
+
+use oer_portable_values_counter::Hertz;
+
 #[cfg(test)]
 mod register_tests;
 #[cfg(test)]
@@ -64,9 +66,9 @@ mod tests;
 /// SOURCE: ESP-IDF 4d80c1b2
 /// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:448-453`
 /// (`CLK_LL_PLL_320M_FREQ_MHZ`, the only CPLL rate, from the 40 MHz XTAL).
-pub const CPLL_HZ: u32 = 320_000_000;
+pub const CPLL: Hertz = Hertz::constant::<320_000_000>();
 
-/// The CPU PLL's dividers for [`CPLL_HZ`]: feedback 8 over reference 1.
+/// The CPU PLL's dividers for [`CPLL`]: feedback 8 over reference 1.
 ///
 /// SOURCE: ESP-IDF 4d80c1b2
 /// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:422-440`
@@ -76,13 +78,13 @@ pub const CPLL_320: CpllDividers = CpllDividers {
     reference: U32::constant::<1>(),
 };
 
-/// The rates of a profile's branches, in hertz.
+/// The rates of a profile's branches.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ClockRates {
-    pub cpu_hz: u32,
-    pub mem_hz: u32,
-    pub sys_hz: u32,
-    pub apb_hz: u32,
+    pub cpu: Hertz,
+    pub mem: Hertz,
+    pub sys: Hertz,
+    pub apb: Hertz,
 }
 
 /// One CPU clock profile: what the bootstrap gives the CPU clock driver,
@@ -138,48 +140,64 @@ impl CpuProfile {
     /// 320 MHz divisors 1/2/3/2). The register codes are divisor minus one
     /// (`components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:664-750`).
     pub const fn clock(self) -> CpuClockProfile {
-        let dividers = match self {
-            Self::Mhz160 => BusDividers {
-                cpu: 1,
-                mem: MemDivider::Same,
-                sys: 1,
-                apb: 1,
-            },
-            Self::Mhz320 => BusDividers {
-                cpu: 0,
-                mem: MemDivider::Half,
-                sys: 2,
-                apb: 1,
-            },
+        const SLOW: BusDividers = BusDividers {
+            cpu: 1,
+            mem: MemDivider::Same,
+            sys: 1,
+            apb: 1,
+        };
+        const FAST: BusDividers = BusDividers {
+            cpu: 0,
+            mem: MemDivider::Half,
+            sys: 2,
+            apb: 1,
+        };
+        /// The rates of `dividers` behind the CPU PLL.
+        const fn of(dividers: BusDividers) -> ClockRates {
+            match rates(CPLL, dividers) {
+                Some(rates) => rates,
+                None => panic!("every branch of a profile runs"),
+            }
+        }
+        let (dividers, rates) = match self {
+            Self::Mhz160 => (SLOW, const { of(SLOW) }),
+            Self::Mhz320 => (FAST, const { of(FAST) }),
         };
         CpuClockProfile {
             root: CpuRoot::Cpll,
             pll: Some(CPLL_320),
             dividers,
-            rates: rates(CPLL_HZ, dividers),
+            rates,
         }
     }
 }
 
-/// The rates `dividers` give from a root of `root_hz`: the CPU divides the
+/// The rates `dividers` give from `root`: the CPU divides the
 /// root, the memory and system clocks divide the CPU clock, the APB clock
-/// divides the system clock, each by its code plus one.
+/// divides the system clock, each by its code plus one. `None` where a branch is
+/// left with no whole hertz.
 ///
 /// SOURCE: ESP-IDF 4d80c1b2
 /// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:664-762`
 /// (integer dividers and the CPU -> memory/system -> APB clock tree).
-pub const fn rates(root_hz: u32, dividers: BusDividers) -> ClockRates {
-    let cpu_hz = root_hz / (dividers.cpu as u32 + 1);
-    let mem_hz = match dividers.mem {
-        MemDivider::Same => cpu_hz,
-        MemDivider::Half => cpu_hz / 2,
+pub const fn rates(root: Hertz, dividers: BusDividers) -> Option<ClockRates> {
+    /// `rate` behind a divider of `code`.
+    const fn behind(rate: Hertz, code: u8) -> Option<Hertz> {
+        rate.divided(NonZeroU32::MIN.saturating_add(code as u32))
+    }
+    let Some(cpu) = behind(root, dividers.cpu) else {
+        return None;
     };
-    let sys_hz = cpu_hz / (dividers.sys as u32 + 1);
-    ClockRates {
-        cpu_hz,
-        mem_hz,
-        sys_hz,
-        apb_hz: sys_hz / (dividers.apb as u32 + 1),
+    let mem = match dividers.mem {
+        MemDivider::Same => Some(cpu),
+        MemDivider::Half => behind(cpu, 1),
+    };
+    let (Some(mem), Some(sys)) = (mem, behind(cpu, dividers.sys)) else {
+        return None;
+    };
+    match behind(sys, dividers.apb) {
+        Some(apb) => Some(ClockRates { cpu, mem, sys, apb }),
+        None => None,
     }
 }
 
@@ -188,20 +206,20 @@ pub const fn rates(root_hz: u32, dividers: BusDividers) -> ClockRates {
 /// SOURCE: ESP-IDF 4d80c1b2
 /// `components/esp_hw_support/port/esp32s31/rtc_clk.c:224`
 /// (`MEM_CLK <= 160MHz`).
-pub const MAX_MEM_HZ: u32 = 160_000_000;
+pub const MAX_MEM: Hertz = Hertz::constant::<160_000_000>();
 
 const _: () = {
-    if CpuProfile::Mhz160.clock().rates.cpu_hz != 160_000_000 {
-        panic!("build-time check: CpuProfile::Mhz160.clock().rates.cpu_hz == 160_000_000")
+    if CpuProfile::Mhz160.clock().rates.cpu.get() != 160_000_000 {
+        panic!("build-time check: CpuProfile::Mhz160.clock().rates.cpu.get() == 160_000_000")
     };
-    if CpuProfile::Mhz320.clock().rates.cpu_hz != 320_000_000 {
-        panic!("build-time check: CpuProfile::Mhz320.clock().rates.cpu_hz == 320_000_000")
+    if CpuProfile::Mhz320.clock().rates.cpu.get() != 320_000_000 {
+        panic!("build-time check: CpuProfile::Mhz320.clock().rates.cpu.get() == 320_000_000")
     };
-    if CpuProfile::Mhz160.clock().rates.mem_hz > MAX_MEM_HZ {
-        panic!("build-time check: CpuProfile::Mhz160.clock().rates.mem_hz <= MAX_MEM_HZ")
+    if CpuProfile::Mhz160.clock().rates.mem.get() > MAX_MEM.get() {
+        panic!("build-time check: CpuProfile::Mhz160.clock().rates.mem.get() <= MAX_MEM")
     };
-    if CpuProfile::Mhz320.clock().rates.mem_hz > MAX_MEM_HZ {
-        panic!("build-time check: CpuProfile::Mhz320.clock().rates.mem_hz <= MAX_MEM_HZ")
+    if CpuProfile::Mhz320.clock().rates.mem.get() > MAX_MEM.get() {
+        panic!("build-time check: CpuProfile::Mhz320.clock().rates.mem.get() <= MAX_MEM")
     };
 };
 

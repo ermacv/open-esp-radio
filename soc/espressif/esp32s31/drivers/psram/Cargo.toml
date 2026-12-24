@@ -3,7 +3,7 @@ name = "oer-soc-espressif-esp32s31-drivers-psram"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "Apache-2.0"
+license.workspace = true
 repository.workspace = true
 description = "ESP32-S31 octal PSRAM: its cold bring-up over its IP blocks, its mapping and the one loan of its bytes"
 
@@ -13,7 +13,6 @@ oer-soc-espressif-esp32s31-knowledge = { path = "../../knowledge" }
 oer-soc-espressif-esp32s31-ip-cache-block = { path = "../../ip/cache/block" }
 oer-soc-espressif-esp32s31-ip-hp-alive-sys-block = { path = "../../ip/hp-alive-sys/block" }
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
-oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block = { path = "../../ip/i2c-ana-mst/block" }
 oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block = { path = "../../ip/iomux-mspi-pin/block" }
 oer-soc-espressif-esp32s31-ip-memspi2-block = { path = "../../ip/memspi2/block" }
 oer-soc-espressif-esp32s31-ip-memspi3-block = { path = "../../ip/memspi3/block" }
@@ -25,6 +24,7 @@ oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contr
 oer-portable-bus-contracts-command-port = { path = "../../../../../portable/bus/contracts/command-port" }
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
+oer-portable-values-counter = { path = "../../../../../portable/values/counter" }
 
 [dev-dependencies]
 oer-soc-espressif-esp32s31-ip-cache-model = { path = "../../ip/cache/model" }

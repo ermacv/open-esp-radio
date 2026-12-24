@@ -522,7 +522,11 @@ fn the_results_of_a_run_name_no_case_left_out_by_its_build() {
     let file = run::results(
         &source,
         &SCENARIO,
-        &[("s31-a".to_owned(), defaults())],
+        &[run::Ran {
+            board: "s31-a".to_owned(),
+            built: defaults(),
+            layout_seed: None,
+        }],
         &outcomes,
         &[],
     );
@@ -581,7 +585,11 @@ fn a_case_s_measurements_reach_the_results_with_its_name_and_never_decide_it() {
     let file = run::results(
         &source,
         &SCENARIO,
-        &[("s31-a".to_owned(), built)],
+        &[run::Ran {
+            board: "s31-a".to_owned(),
+            built,
+            layout_seed: std::num::NonZeroU32::new(7),
+        }],
         &ran.outcomes,
         &ran.measurements,
     );
@@ -603,6 +611,7 @@ fn a_case_s_measurements_reach_the_results_with_its_name_and_never_decide_it() {
         results["devices"][0]["build"]["instrumentation"],
         serde_json::json!([])
     );
+    assert_eq!(results["devices"][0]["layout_seed"], 7);
     assert_eq!(results["outcomes"][0]["verdict"], "fail");
     assert_eq!(results["measurements"][0]["case"], "load");
     assert_eq!(results["measurements"][0]["value"]["mbps"], 42.5);
@@ -1135,11 +1144,6 @@ impl crate::dut::Device for Counting<'_> {
     }
     fn follow_restart(&mut self, _: u64) -> Result<oer_hil_host_link::Boot, String> {
         Err("the test restarts nothing".to_owned())
-    }
-    fn reopen_console(
-        &mut self,
-    ) -> Result<(oer_hil_host_link::Boot, usize), crate::dut::Reopening> {
-        Err(crate::dut::Reopening::NoRunningBoot)
     }
 }
 

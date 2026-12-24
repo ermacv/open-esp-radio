@@ -84,7 +84,7 @@ impl Error {
 /// Adopt hardware, then report the previous boot's fault and install the image's interrupt context. Interrupts stay disabled.
 ///
 /// `arm_watchdogs` is the chip's arming step of its watchdogs, which the driver runs in
-/// its order, after the core control and before anything that can refuse.
+/// its order, after the core control; it is the first that can refuse.
 /// `before_adoption` takes the hardware once the console and the watchdogs run
 /// and before the interrupt context: there an image reports how it started, and
 /// answers what of the hardware it keeps.

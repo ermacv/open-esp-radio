@@ -308,14 +308,14 @@ impl<'a> Cx<'a> {
         self.only_mut()?.power_cycle()
     }
 
+    /// [`DeviceCx::leaves_its_boot`] on the device.
+    pub fn leaves_its_boot(&mut self, limit: Duration) -> Result<Duration, Failure> {
+        self.only_mut()?.leaves_its_boot(limit)
+    }
+
     /// [`DeviceCx::follow_restart`] on the device.
     pub fn follow_restart(&mut self) -> Result<&Boot, Failure> {
         self.only_mut()?.follow_restart()
-    }
-
-    /// [`DeviceCx::reopen_console`] on the device.
-    pub fn reopen_console(&mut self) -> Result<usize, Failure> {
-        self.only_mut()?.reopen_console()
     }
 
     /// Record a measurement `name` of the case: printed at once, and kept in
@@ -472,6 +472,22 @@ impl<'a> DeviceCx<'a> {
         Ok(&self.boot)
     }
 
+    /// Wait up to `limit` for the device to leave the boot the case is on: its console is
+    /// lost, or the next boot is heard on it. How long that took;
+    /// [`DeviceCx::follow_restart`] continues from there. A device that stays fails the case.
+    pub fn leaves_its_boot(&mut self, limit: Duration) -> Result<Duration, Failure> {
+        let boot = self.boot.boot_id;
+        let left = self
+            .link()?
+            .left(boot, limit)
+            .map_err(|error| Failure::Incomplete(error.to_string()))?;
+        left.ok_or_else(|| {
+            Failure::Fail(format!(
+                "the device runs boot {boot:016x} still after {limit:?}"
+            ))
+        })
+    }
+
     /// Continue on the new boot the device started by itself, as after a
     /// fault it was asked to raise, without resetting the board; the earlier
     /// boot's requests end. The same boot answering again fails the case:
@@ -491,26 +507,6 @@ impl<'a> DeviceCx<'a> {
         self.boot = boot;
         self.unconfirmed = None;
         Ok(&self.boot)
-    }
-
-    /// Continue on the boot that was running, on a console the device opened
-    /// again without a restart (its USB enumerated anew, as after its pad
-    /// was cycled): the reopenings that found no console before it. Another
-    /// boot answering fails the case: the device restarted. A console that
-    /// does not answer leaves it incomplete.
-    pub fn reopen_console(&mut self) -> Result<usize, Failure> {
-        let (boot, reopenings) = self.dut.reopen_console().map_err(|refusal| match refusal {
-            dut::Reopening::Restarted(reason) => {
-                Failure::Fail(format!("the device restarted: {reason}"))
-            }
-            dut::Reopening::NoConsole(reason) => Failure::Incomplete(reason),
-            dut::Reopening::NoRunningBoot => Failure::Incomplete(String::from(
-                "the console's reopening: no running boot is known to continue on",
-            )),
-        })?;
-        self.boot = boot;
-        self.unconfirmed = None;
-        Ok(reopenings)
     }
 }
 
@@ -547,6 +543,10 @@ struct Arguments {
     /// or repeated; a bare `<feature>` for a scenario of one device.
     #[arg(long, value_delimiter = ',')]
     features: Vec<String>,
+    /// Shuffle the ordinary code and read-only data of every image by this
+    /// number, from 1 up: another placement of the same source.
+    #[arg(long, value_name = "NUMBER")]
+    layout_seed: Option<std::num::NonZeroU32>,
     /// Print which functions each device's hart was in during each case, by a
     /// tick every so many microseconds. The image serves `profile/sampler`.
     #[arg(
@@ -613,6 +613,7 @@ fn scenario_main(
     let choice = stand::Choice {
         features,
         default_features: !arguments.no_default_features,
+        layout_seed: arguments.layout_seed,
     };
     let selection = stand::Selection {
         boards: arguments.boards.clone(),
@@ -674,7 +675,11 @@ fn scenario_main(
             let boards = session
                 .devices()
                 .iter()
-                .map(|device| (device.board_id().to_owned(), device.built().clone()))
+                .map(|device| run::Ran {
+                    board: device.board_id().to_owned(),
+                    built: device.built().clone(),
+                    layout_seed: device.layout_seed(),
+                })
                 .collect::<Vec<_>>();
             ran = Some((
                 session.root().to_owned(),

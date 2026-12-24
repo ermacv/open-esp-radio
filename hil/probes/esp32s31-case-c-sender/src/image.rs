@@ -183,7 +183,7 @@ fn main(
     >(
         handoff,
         root.into_runtime(),
-        // One stage, whose reset the pair's cases know by its cause.
+        // One stage: the narrow reset was never made with a radio up.
         |parts| {
             oer_soc_espressif_esp32s31_composition::arm_watchdogs(
                 parts,

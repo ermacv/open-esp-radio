@@ -3,7 +3,7 @@ name = "oer-soc-espressif-esp32s31-ip-cache-block"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "Apache-2.0"
+license.workspace = true
 repository.workspace = true
 description = "ESP32-S31 IP block: the L1 caches' autoload, each core's instruction bus and cache suspended by a guard, and the sync engine's commands"
 

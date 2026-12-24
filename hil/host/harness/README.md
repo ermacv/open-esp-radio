@@ -11,7 +11,9 @@ role's image built with exactly those features); `main` then:
    (`--no-default-features`, `--features <role>=<feature>`, repeated or
    comma-separated; a bare `--features <feature>` for a scenario of one
    device, refused by name for one of several; a role the scenario does not
-   have is refused; the package's defaults otherwise);
+   have is refused; the package's defaults otherwise) and every image
+   shuffled by the one seed of `--layout-seed <number>`, if it is given
+   ([layout seed](../../../soc/espressif/family/contracts/layout/README.md#layout-seed));
 2. leases the board (`--board`, or the one board of the image's chip with
    the `dut` role) from the LAB service
    ([lab/service](../../../lab/service/README.md)), which runs every
@@ -40,7 +42,7 @@ role's image built with exactly those features); `main` then:
    read by `git -C <checkout>` before the build (`Checkout::discover`). Then
    come the outcomes, the measurements, the cleanup, the verdict and the
    build (`build`: the features and the instrumentation the bundle recorded,
-   `Cx::built`);
+   `Cx::built`; `layout_seed`: the seed it recorded, or null);
 7. checks the device at the end of the cases: one that runs the built image
    and left no request unconfirmed ends clean; one with a request whose
    outcome is unknown, or whose image does not answer, is reported. The
@@ -57,6 +59,7 @@ A case talks to the device through `Cx`:
 | --- | --- |
 | `call`, `request` | A request's typed response; `call` turns errors into the case's failure, `request` returns them as they came |
 | `reset` | A new boot of the same image through the first rung of the board's ladder and a reopened console; a first rung that fails is the failure by its name, with the rung's own error saying whether the board was touched, and no other is tried; the boot seen last, also before a failed reset, is no reset |
+| `leaves_its_boot`, `follow_restart` | How long after the call the device left the boot the case is on, by the loss of its console or another boot's frame on it; then the new boot, known by its number and not by the console, which some resets leave open |
 
 **`--profile[=MICROS]`** prints, for each case and device, which functions its
 hart was in, by a tick every 250 us or as given. The image serves
@@ -75,7 +78,7 @@ cases, for each device, a line for each boot its links counted with device
 messages missing from its sequence or unawaited, once however many links
 counted it, and one for the frames their decoders began and discarded
 (bytes between frames are not counted), none for clean links and none
-deciding a verdict. A link a reset, a restart or a reopened console lets go
+deciding a verdict. A link a reset or a restart lets go
 hands its lines and its counters on to these. A boot after a reset or a restart
 that says no Hello on any of the link's asks is looked at before anything
 resets the board: its console is opened anew and the image asked; a board

@@ -3,7 +3,7 @@
 //! A cell holding one task's waker, shared with the producers that wake it.
 //!
 //! [`AtomicWaker`] carries the state machine of the `atomic-waker` crate, 1.1.2
-//! (MIT OR Apache-2.0, derived from `futures` and Tokio), without its `unwrap`
+//! (derived from `futures` and Tokio; the root's `NOTICE`), without its `unwrap`
 //! and debug assertions. The wake a registration owes after a concurrent wake
 //! goes through the waker the registration holds as its argument, so no path
 //! depends on finding one in the cell.

@@ -2,32 +2,24 @@
 //! runtime's adoption gave.
 #![forbid(unsafe_code)]
 
+use oer_portable_machine_riscv::HartCycles;
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
-use oer_soc_espressif_family_boot::adoption::CpuHz;
+use oer_portable_time_values::CounterRate;
+use oer_portable_values_counter::{Hertz, Reading, Ticks};
 
-/// The hertz of one cycle a microsecond.
-const MICRO_HZ: u32 = 1_000_000;
-
-/// The cycles of one microsecond at `hz`, rounded up so that a settle is
-/// never shorter than its limit. The quotient is at most 4 294, so the
-/// rounding cannot overflow.
-const fn per_micro(hz: u32) -> u32 {
-    let whole = hz / MICRO_HZ;
-    if hz.is_multiple_of(MICRO_HZ) {
-        whole
-    } else {
-        whole.saturating_add(1)
-    }
-}
-
-/// The cycles of a microsecond at most: any rate a `u32` holds, rounded up.
-const MOST_CYCLES_PER_MICRO: u32 = per_micro(u32::MAX);
-
-// A settle's longest limit counted at the fastest rate fits a `u32`: the
-// product in `cycles` cannot overflow.
+// A settle's longest limit counted at the fastest rate fits the counter's
+// width: the product in `cycles` is exact.
 const _: () = {
-    let longest = SettleLimit::MAX.as_micros();
-    if (MOST_CYCLES_PER_MICRO as u64) * longest > u32::MAX as u64 {
+    let Some(fastest) = Hertz::new(u32::MAX) else {
+        panic!("the fastest rate is a rate");
+    };
+    let micro = CounterRate::<HartCycles>::new(fastest).micro_up();
+    if micro
+        .wide()
+        .saturating_mul(SettleLimit::MAX.as_micros())
+        .narrow()
+        .is_none()
+    {
         panic!("a settle's cycles fit a u32 at any rate");
     }
 };
@@ -38,27 +30,28 @@ const _: () = {
 /// than its limit, never shorter.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CycleCounter {
-    /// The cycles of one microsecond, rounded up: at most
-    /// [`MOST_CYCLES_PER_MICRO`].
-    per_micro: u32,
+    /// One microsecond, rounded up, so that a settle is never shorter than
+    /// its limit.
+    micro: Ticks<HartCycles>,
 }
 
 impl CycleCounter {
-    /// The counter at the adopted rate `cpu`.
-    pub const fn new(cpu: CpuHz) -> Self {
+    /// The counter at the adopted `rate`.
+    pub const fn new(rate: CounterRate<HartCycles>) -> Self {
         Self {
-            per_micro: per_micro(cpu.get()),
+            micro: rate.micro_up(),
         }
     }
 }
 
 impl SettleCounter for CycleCounter {
-    fn cycles(&self, limit: SettleLimit) -> u32 {
-        // At most `MOST_CYCLES_PER_MICRO` × 20, which the const above bounds.
-        self.per_micro.wrapping_mul(limit.micros())
+    type Counter = HartCycles;
+
+    fn cycles(&self, limit: SettleLimit) -> Ticks<HartCycles> {
+        self.micro.wrapping_mul(limit.micros())
     }
 
-    fn sample(&self) -> u32 {
+    fn sample(&self) -> Reading<HartCycles> {
         #[cfg(target_arch = "riscv32")]
         {
             oer_portable_machine_riscv::cycle32()
@@ -67,7 +60,7 @@ impl SettleCounter for CycleCounter {
         // arm only lets host builds type-check the drivers over it.
         #[cfg(not(target_arch = "riscv32"))]
         {
-            0
+            Reading::new(0)
         }
     }
 }
@@ -82,11 +75,15 @@ mod tests {
             SettleLimit::new(oer_portable_time_values::Duration::from_micros(micros))
                 .expect("a test limit")
         };
-        let counter = |hz| CycleCounter::new(CpuHz::new(hz).expect("a test rate"));
-        assert_eq!(counter(320_000_000).cycles(limit(20)), 6_400);
-        assert_eq!(counter(320_300_000).cycles(limit(1)), 321);
-        assert_eq!(counter(40_000_000).cycles(limit(2)), 80);
-        assert_eq!(counter(1).cycles(limit(20)), 20);
-        assert_eq!(counter(u32::MAX).cycles(limit(20)), 4_295 * 20);
+        let cycles = |hz, micros| {
+            CycleCounter::new(CounterRate::new(Hertz::new(hz).expect("a test rate")))
+                .cycles(limit(micros))
+                .count()
+        };
+        assert_eq!(cycles(320_000_000, 20), 6_400);
+        assert_eq!(cycles(320_300_000, 1), 321);
+        assert_eq!(cycles(40_000_000, 2), 80);
+        assert_eq!(cycles(1, 20), 20);
+        assert_eq!(cycles(u32::MAX, 20), 4_295 * 20);
     }
 }

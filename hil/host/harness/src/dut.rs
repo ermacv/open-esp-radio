@@ -247,18 +247,6 @@ fn append(notes: &mut DeviceNotes, more: DeviceNotes) {
     notes.lost = notes.lost.saturating_add(more.lost);
 }
 
-/// Why a console's reopening did not continue on the running boot.
-#[derive(Debug, Eq, PartialEq)]
-pub(crate) enum Reopening {
-    /// Another boot (or another image) answered: the device restarted.
-    Restarted(String),
-    /// No console answered within the bound.
-    NoConsole(String),
-    /// No running boot is known: there is nothing to continue on. Nothing
-    /// was done; the link is kept.
-    NoRunningBoot,
-}
-
 /// What a case's context needs of the device under test.
 pub(crate) trait Device {
     /// The link, while the device answers on one.
@@ -270,10 +258,6 @@ pub(crate) trait Device {
     /// Return the new boot of the built image the device started by itself
     /// after the boot `left`, without a reset of the board.
     fn follow_restart(&mut self, left: u64) -> Result<Boot, String>;
-    /// Return the boot that was running, answering on a console the device
-    /// opened again without a restart (its USB enumerated anew), and the
-    /// reopenings that found no console before it.
-    fn reopen_console(&mut self) -> Result<(Boot, usize), Reopening>;
     /// What the image the device runs was built with.
     fn built(&self) -> &oer_build_image_bundle::BuildChoice;
     /// End the case's profile, for a case that judges it.
@@ -329,7 +313,7 @@ impl Device for Dut<'_> {
         self.board.power_cycle()?;
         // The board enumerates anew, as after its own restart.
         let what = "the power cycle";
-        let (link, answered, _) = self.reopen(what)?;
+        let (link, answered) = self.reopen(what)?;
         self.take(link, answered, previous, what)
     }
 
@@ -339,63 +323,19 @@ impl Device for Dut<'_> {
         self.seen = self.last_boot();
         self.let_go_running();
         let what = "the device's restart";
-        let (link, answered, _) = self.reopen(what)?;
+        let (link, answered) = self.reopen(what)?;
         self.take(link, answered, Some(left), what)
-    }
-
-    fn reopen_console(&mut self) -> Result<(Boot, usize), Reopening> {
-        let previous = self.last_boot().ok_or(Reopening::NoRunningBoot)?;
-        self.seen = Some(previous);
-        self.let_go_running();
-        let what = "the console's reopening";
-        let (link, answered, reopenings) = self.reopen(what).map_err(Reopening::NoConsole)?;
-        self.seen = link.running_boot_id().or(Some(previous));
-        match self.continued(answered, previous, what) {
-            Ok(boot) => {
-                self.link = Some(link);
-                Ok((boot, reopenings))
-            }
-            Err(refused) => {
-                self.let_go(link);
-                Err(refused)
-            }
-        }
     }
 }
 
 impl Dut<'_> {
-    /// Whether `answered` on a reopened console is the running boot
-    /// `previous` of the built image.
-    fn continued(
-        &self,
-        answered: Result<Boot, LinkError>,
-        previous: u64,
-        what: &str,
-    ) -> Result<Boot, Reopening> {
-        let boot =
-            answered.map_err(|error| Reopening::NoConsole(format!("after {what}: {error}")))?;
-        if boot.boot_id != previous {
-            return Err(Reopening::Restarted(format!(
-                "after {what} boot {:016x} answered, not the running {previous:016x}",
-                boot.boot_id
-            )));
-        }
-        if boot.hello.image_crc32 != self.image_crc32 {
-            return Err(Reopening::Restarted(format!(
-                "after {what} the board runs image {:08x}, not the built {:08x}",
-                boot.hello.image_crc32, self.image_crc32
-            )));
-        }
-        Ok(boot)
-    }
-
     /// Open the console again, a bounded number of times with a pause before
     /// each, until one answers anything but a closed line: a board away from
     /// USB has no console to open yet, and a line that closes is the old
-    /// console's. The link, what it answered, and the reopenings before it.
-    fn reopen(&mut self, what: &str) -> Result<(Link, Result<Boot, LinkError>, usize), String> {
+    /// console's. The link, and what it answered.
+    fn reopen(&mut self, what: &str) -> Result<(Link, Result<Boot, LinkError>), String> {
         let mut last = String::from("no reopening was made");
-        for reopening in 0..self.reconnect.reopens {
+        for _ in 0..self.reconnect.reopens {
             let link = match self.board.connect() {
                 Ok(link) => link,
                 Err(error) => {
@@ -412,7 +352,7 @@ impl Dut<'_> {
                 std::thread::sleep(self.reconnect.pause);
                 continue;
             }
-            return Ok((link, answered, reopening));
+            return Ok((link, answered));
         }
         Err(format!(
             "after {what}: no console answered within {} reopenings: {last}",
@@ -438,7 +378,7 @@ impl Dut<'_> {
         what: &str,
     ) -> Result<Boot, String> {
         // A frame names its boot also when the boot's Hello does not come.
-        self.seen = link.running_boot_id().or(previous);
+        self.seen = link.running_boot_id().or(self.seen);
         let boot = match answered {
             Ok(boot) => boot,
             Err(error) => {

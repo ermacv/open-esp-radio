@@ -69,7 +69,20 @@ fn the_end_writes_the_known_values_whatever_it_found() {
 #[test]
 fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
     use super::AnalogBus;
-    use crate::system::boot::clock::MEMORY_PLL_IR_CAL_EXT_CAP as FIELD;
+    /// Some byte of host 0's, with a value of a field in it.
+    const FIELD: oer_portable_bus_byte_registers::FieldValue<
+        oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Request,
+    > = const {
+        match oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field(
+            oer_soc_espressif_esp32s31_pac::analog_i2c::mpll::ir_cal_ext_cap::IR_CAL_EXT_CAP,
+        ) {
+            Some(field) => match field.place(3) {
+                Some(value) => value,
+                None => panic!("3 fits the field"),
+            },
+            None => panic!("a host serves the block"),
+        }
+    };
     use oer_portable_time_values::{Duration, Instant};
     use oer_soc_espressif_esp32s31_pac::{
         i2c_ana_mst::I2cAnaMst, i2c_ana_mst::dictionaries::ReadWrite,

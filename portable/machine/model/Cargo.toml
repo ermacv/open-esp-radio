@@ -13,6 +13,7 @@ oer-portable-machine-mmio = { path = "../mmio", features = ["test-support"] }
 oer-portable-time-contracts-clock = { path = "../../time/contracts/clock" }
 oer-portable-time-contracts-settle = { path = "../../time/contracts/settle" }
 oer-portable-time-values = { path = "../../time/values" }
+oer-portable-values-counter = { path = "../../values/counter" }
 oer-portable-values-address-space = { path = "../../values/address-space" }
 
 [lints]

@@ -20,9 +20,14 @@ const SCENARIO: Scenario = Scenario::new("last-boot", "esp32s31-last-boot", &[Re
 
 /// The bound of an answer: none does more than a store.
 const ANSWER: Duration = Duration::from_secs(5);
-/// How long a hart that nothing feeds the watchdog of may live: its hold of 9 s, and the
-/// boot after it.
-const STARVED: Duration = Duration::from_secs(11);
+/// How long after the order a program that nothing feeds the watchdog of is gone, by the loss
+/// of its console or the next start's first word: the hold is 9 s from the last feed, which
+/// came up to a second before the order, and a start takes less than a second and a half.
+const STARVED: core::ops::RangeInclusive<Duration> =
+    Duration::from_millis(7_900)..=Duration::from_millis(10_500);
+
+/// The bound of an end: longer than any hold of the watchdog.
+const GONE: Duration = Duration::from_secs(20);
 
 const CASES: &[Case] = &[Case {
     name: "each-end-is-told",
@@ -136,8 +141,8 @@ const STEPS: &[Step] = &[
         end: Told::Unrecorded,
         starts: 1,
     },
-    // A hang is reset with the harts' system alone, which keeps where it stood. One in the
-    // start which that reset made is reset with the whole chip, and the next as the first,
+    // A hang is reset with the harts' system alone, which keeps where it stood. One in a
+    // start whose last start failed is reset with the whole chip, and the next as the first,
     // whatever the program said of itself and however many starts came before.
     Step {
         name: "hang",
@@ -196,12 +201,20 @@ const STEPS: &[Step] = &[
         end: Told::IllegalInstruction,
         starts: 3,
     },
+    // The last start's failure is this one's exception, and no hang.
+    Step {
+        name: "hang-after-a-trap",
+        act: Act::End(Way::Starved),
+        cause: (ResetReason::RtcWatchdog, WATCHDOG_OF_ALL),
+        end: Told::Unrecorded,
+        starts: 4,
+    },
     Step {
         name: "fault",
         act: Act::End(Way::Fault),
         cause: (ResetReason::Software, SOFTWARE),
         end: Told::Program(FAULT),
-        starts: 4,
+        starts: 5,
     },
     Step {
         name: "restart",
@@ -266,19 +279,21 @@ impl Step {
 fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut differ = Vec::new();
     for step in STEPS {
-        match step.act {
+        let gone = match step.act {
             Act::PowerCycle => {
                 cx.power_cycle()?;
+                None
             }
             Act::Reset => {
                 cx.reset()?;
+                None
             }
-            Act::End(way) => end(cx, way)?,
+            Act::End(way) => Some((way, end(cx, way)?)),
             Act::WellThen(way) => {
                 cx.call(SayWell, ANSWER)?;
-                end(cx, way)?;
+                Some((way, end(cx, way)?))
             }
-        }
+        };
         let told = cx.call(GetBootStatus, ANSWER)?;
         cx.measure(
             step.name,
@@ -286,8 +301,17 @@ fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 "cause": told.raw_reset_reason,
                 "end": format!("{:?}", told.end),
                 "starts": told.starts,
+                "gone_ms": gone.map(|(_, after)| after.as_millis()),
             }),
         );
+        if let Some((Way::Starved, after)) = gone
+            && !STARVED.contains(&after)
+        {
+            differ.push(format!(
+                "{}: the watchdog ended it after {after:?}, expected within {STARVED:?}",
+                step.name
+            ));
+        }
         differ.extend(step.differs(&told));
     }
     if differ.is_empty() {
@@ -297,14 +321,13 @@ fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
 }
 
-/// Have the program end in `way`, and go on with the start that answers next.
-fn end(cx: &mut Cx<'_>, way: Way) -> Result<(), Failure> {
+/// Have the program end in `way`, and go on with the start that answers next: how long after
+/// the order it was gone.
+fn end(cx: &mut Cx<'_>, way: Way) -> Result<Duration, Failure> {
     cx.call(End(way), ANSWER)?;
-    if way == Way::Starved {
-        // It answers nobody until its watchdog ends it.
-        std::thread::sleep(STARVED);
-    }
-    cx.follow_restart().map(drop)
+    let gone = cx.leaves_its_boot(GONE)?;
+    cx.follow_restart()?;
+    Ok(gone)
 }
 
 #[cfg(test)]

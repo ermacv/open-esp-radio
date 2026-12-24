@@ -3,7 +3,7 @@ name = "oer-hil-probes-esp32s31-timer-facts"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "Apache-2.0"
+license.workspace = true
 repository.workspace = true
 publish.workspace = true
 description = "SYSTIMER facts on the stand: targets loaded into comparators 1 and 2 whose enables were written once, while the executor's alarm keeps comparator 0; hart 1 loads comparator 2 for the concurrent case"
@@ -22,6 +22,7 @@ oer-portable-machine-mmio = { path = "../../../portable/machine/mmio" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
+oer-portable-values-counter = { path = "../../../portable/values/counter" }
 oer-portable-time-contracts-settle = { path = "../../../portable/time/contracts/settle" }
 oer-soc-espressif-esp32s31-pac = { path = "../../../soc/espressif/esp32s31/pac" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
@@ -34,6 +35,11 @@ oer-soc-espressif-family-drivers-system-timer = { path = "../../../soc/espressif
 oer-soc-espressif-family-drivers-usb-serial-jtag.workspace = true
 oer-hil-agent = { path = "../../agent" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }
+
+[target.'cfg(not(target_arch = "riscv32"))'.dev-dependencies]
+oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
+oer-portable-time-values = { path = "../../../portable/time/values" }
+oer-portable-values-counter = { path = "../../../portable/values/counter" }
 
 [build-dependencies]
 oer-build-chip-render = { path = "../../../build/chip/render" }

@@ -4,13 +4,14 @@ description = "ESP32-S31 first-stage image: cold boot, its profiles and the hand
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "Apache-2.0"
+license.workspace = true
 publish.workspace = true
 build = "build.rs"
 
 [dependencies]
 oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+oer-portable-values-counter = { path = "../../../../portable/values/counter" }
 oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
 oer-soc-espressif-esp32s31-platform-layout.workspace = true
 oer-soc-espressif-family-contracts-layout.workspace = true

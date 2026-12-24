@@ -3,7 +3,7 @@ name = "oer-hil-probes-esp32s31-rx-ring"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "Apache-2.0"
+license.workspace = true
 repository.workspace = true
 publish.workspace = true
 description = "The receive ring's atoms on the stand: cold publication, serve with lend and copy in place, chains, a stall and its exit, stops ending in the block's reset and cold starts, over the radio domain the probe holds"
@@ -37,6 +37,7 @@ oer-soc-espressif-family-contracts-platform = { path = "../../../soc/espressif/f
 oer-soc-espressif-family-drivers-usb-serial-jtag.workspace = true
 oer-portable-time-embassy = { path = "../../../portable/time/embassy" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
+oer-portable-values-counter = { path = "../../../portable/values/counter" }
 oer-portable-time-contracts-settle = { path = "../../../portable/time/contracts/settle" }
 oer-soc-espressif-family-interrupt-table = { path = "../../../soc/espressif/family/interrupt-table" }
 oer-portable-memory-dma = { path = "../../../portable/memory/dma" }

@@ -8,6 +8,6 @@ pub struct Cycles;
 
 impl ReadingClock for Cycles {
     fn reading(&mut self) -> Reading {
-        Reading::new(oer_portable_machine_riscv::cycle64())
+        Reading::new(oer_portable_machine_riscv::cycle64().count())
     }
 }

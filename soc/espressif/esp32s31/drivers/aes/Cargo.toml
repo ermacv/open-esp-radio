@@ -3,7 +3,7 @@ name = "oer-soc-espressif-esp32s31-drivers-aes"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "Apache-2.0"
+license.workspace = true
 repository.workspace = true
 description = "Value-owned S31 Typical AES key unwrap over HAL atoms"
 
@@ -14,6 +14,7 @@ oer-portable-time-contracts-settle = { path = "../../../../../portable/time/cont
 zeroize = { version = "1.9.0", default-features = false }
 
 [dev-dependencies]
+oer-portable-values-counter = { path = "../../../../../portable/values/counter" }
 oer-portable-crypto-modes = { path = "../../../../../portable/crypto/modes", features = ["test-support"] }
 aes = { version = "0.8.4", default-features = false, features = ["zeroize"] }
 

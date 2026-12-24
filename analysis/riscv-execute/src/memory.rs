@@ -134,6 +134,19 @@ impl Memory {
         Ok(Self { segments })
     }
 
+    /// The memory with `octet` in every stack byte never written.
+    #[must_use]
+    pub fn with_unwritten(mut self, octet: u8) -> Self {
+        for segment in &mut self.segments {
+            if let Contents::Stack(bytes) = &mut segment.contents {
+                for byte in bytes {
+                    byte.get_or_insert(octet);
+                }
+            }
+        }
+        self
+    }
+
     /// Whether a segment holds `address`.
     pub fn holds(&self, address: Address<Image>) -> bool {
         self.segment(address).is_some()

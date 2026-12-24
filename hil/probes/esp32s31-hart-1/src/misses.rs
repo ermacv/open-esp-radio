@@ -4,7 +4,8 @@
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use oer_hil_services_hart_1::MOST_READS;
-use oer_portable_machine_riscv::{cycle32, cycle64, fence};
+use oer_portable_machine_riscv::{HartCycles, cycle32, cycle64, fence};
+use oer_portable_values_counter::Ticks;
 
 /// The words of a line of the data cache.
 const WORDS: usize = 16;
@@ -65,20 +66,20 @@ pub fn end_polling() {
 /// 19682 names this loop. With a pause in it the other hart's misses are served in every
 /// arbitration.
 #[inline(never)]
-pub fn poll() -> u64 {
+pub fn poll() -> Ticks<HartCycles, u64> {
     let word = core::hint::black_box(&POLLED.word);
     let began = cycle64();
     // ORDERING: Relaxed: see `begin_polling`.
     while word.load(Ordering::Relaxed) != 0 {}
-    cycle64().wrapping_sub(began)
+    cycle64().since(began)
 }
 
 /// What a walk took.
 pub struct Walk {
     pub reads: u32,
-    pub longest: u32,
+    pub longest: Ticks<HartCycles>,
     /// From its begin to its end.
-    pub cycles: u64,
+    pub cycles: Ticks<HartCycles, u64>,
 }
 
 /// Read `reads` words, each of another line than the one before, at most [`MOST_READS`].
@@ -86,8 +87,8 @@ pub struct Walk {
 pub fn walk(reads: u32) -> Walk {
     let mut walk = Walk {
         reads: 0,
-        longest: 0,
-        cycles: 0,
+        longest: Ticks::ZERO,
+        cycles: Ticks::ZERO,
     };
     let asked = reads.min(MOST_READS);
     let began = cycle64();
@@ -96,7 +97,7 @@ pub fn walk(reads: u32) -> Walk {
     for word in (0..WORDS).cycle() {
         for line in &WALKED {
             if walk.reads >= asked {
-                walk.cycles = cycle64().wrapping_sub(began);
+                walk.cycles = cycle64().since(began);
                 return walk;
             }
             let Some(word) = line.0.get(word) else {
@@ -107,7 +108,7 @@ pub fn walk(reads: u32) -> Walk {
             let _read = word.load(Ordering::Relaxed);
             // The read is over before the counter is read again.
             fence();
-            let took = cycle32().wrapping_sub(start);
+            let took = cycle32().since(start);
             walk.reads = walk.reads.wrapping_add(1);
             walk.longest = walk.longest.max(took);
         }

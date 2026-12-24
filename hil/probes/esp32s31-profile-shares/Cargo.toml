@@ -3,7 +3,7 @@ name = "oer-hil-probes-esp32s31-profile-shares"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "Apache-2.0"
+license.workspace = true
 repository.workspace = true
 publish.workspace = true
 description = "The profile's own check: a hart that spends known shares of its time in two functions"
@@ -20,6 +20,7 @@ oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 oer-portable-time-contracts-settle = { path = "../../../portable/time/contracts/settle" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
+oer-portable-values-counter = { path = "../../../portable/values/counter" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-esp32s31-composition = { path = "../../../soc/espressif/esp32s31/composition" }
 oer-soc-espressif-family-platform-runtime = { path = "../../../soc/espressif/family/platform/runtime" }

@@ -3,6 +3,7 @@
 extern crate std;
 
 use core::mem::MaybeUninit;
+use oer_ip_espressif_wifi_mac_block::{TX_TAIL_BYTES, TxMic};
 use std::boxed::Box;
 use std::vec::Vec;
 
@@ -11,8 +12,7 @@ use oer_portable_memory_placement::zeroed::ZeroedStatic;
 use oer_portable_values_bounded::{Index, Length};
 
 use super::{
-    TX_TAIL_BYTES, TxBuffer, TxContainer, TxExtraDelimiters, TxInstallation, TxMic, TxPlace,
-    TxPublication, TxRoom,
+    TxBuffer, TxContainer, TxExtraDelimiters, TxInstallation, TxPlace, TxPublication, TxRoom,
 };
 use crate::layouts::WifiTxMetadataEntry;
 use oer_portable_memory_dma::placed::Placed;

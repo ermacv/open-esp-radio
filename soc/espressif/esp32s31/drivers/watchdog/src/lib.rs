@@ -42,6 +42,7 @@ extern crate std;
 pub use oer_ip_espressif_timg_block::MainWatchdog;
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_values::Duration;
+use oer_portable_values_counter::Hertz;
 pub use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running,
 };
@@ -49,7 +50,6 @@ pub use oer_soc_espressif_esp32s31_ip_lp_wdt_block::{
     ArmedRtcWatchdog, RtcWatchdog, SlowTicks, Stage0Hold, Stage1Hold, SuperWatchdog,
 };
 use oer_soc_espressif_esp32s31_ip_lp_wdt_block::{Stage0, Stage1, StageAction};
-use oer_soc_espressif_family_boot::slow_clock::Hertz;
 
 #[cfg(test)]
 mod tests;
@@ -65,7 +65,7 @@ const WIDEST: StageAction = StageAction::ResetRtc;
 /// What the runtime's watchdog does to a program that hangs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HangReset {
-    /// Stage 0 resets the HP system, which keeps where each hart stood for
+    /// Stage 0 resets the HP system, which keeps where hart 0 stood for
     /// the ROM to say and leaves the console on its line. It leaves the PMU
     /// too: a boot hart that is held there does not start, so stage 1 resets
     /// the RTC domain [`NEXT_BUDGET`] after it. A start that runs arms the

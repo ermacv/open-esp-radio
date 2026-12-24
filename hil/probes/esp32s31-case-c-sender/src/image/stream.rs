@@ -12,6 +12,7 @@ use super::transmit::{
 use super::{Duration, Failure, Timer, service, wait_micros};
 use core::marker::PhantomData;
 use core::num::NonZeroU8;
+use oer_ip_espressif_wifi_mac_block::MacAckSnr;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_values_bounded::Length;
@@ -46,7 +47,6 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{NoDenial, TxLink, TxSent};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::TxRoom;
-use oer_soc_espressif_esp32s31_hal::types::MacAckSnr;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::Room;
 use service::{AmpduAir, Disturb, SingleAir, StreamCipher, StreamEnded, StreamPpdu, Streamed};
 
@@ -643,7 +643,7 @@ impl<'id> Sender<'_, 'id> {
                     },
                     &mut told,
                 );
-                (went, timer.sample().wrapping_sub(began))
+                (went, timer.sample().since(began))
             });
             seen.tally.lost = seen.tally.lost.saturating_add(told.lost);
             match went {
@@ -725,7 +725,7 @@ impl<'id> Sender<'_, 'id> {
             let (took, cycles) = self.with_transmit(access, timer, seen, |tx| {
                 let began = timer.sample();
                 let took = laying.lay(tx, now);
-                (took, timer.sample().wrapping_sub(began))
+                (took, timer.sample().since(began))
             });
             match took {
                 Took::Laid => {}

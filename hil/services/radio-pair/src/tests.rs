@@ -365,7 +365,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
                     WaitSample {
                         systimer_micros: u32::MAX,
                         cycles: u32::MAX,
-                        alarm_to_poll_cycles: u32::MAX,
+                        alarm_to_poll_cycles: Some(u32::MAX),
                         alarms: u32::MAX,
                     },
                     LEVEL_WAITS,

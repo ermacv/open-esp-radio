@@ -597,7 +597,7 @@ description = "SOURCE: s31-b rev v0.0 sending, s31-a rev v0.0 receiving, scenari
 
 [[sources]]
 id = "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L140"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/include/soc/interrupts.h:140 (file sha256 1a4f155b87090376b1a40ac62e19de344c7f10dc53d9b4451b66d545e9e4717d), Apache-2.0: the line an imported fact cites."
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/include/soc/interrupts.h:140 (file sha256 1a4f155b87090376b1a40ac62e19de344c7f10dc53d9b4451b66d545e9e4717d): the line an imported fact cites."
 
 [[sources]]
 id = "S31_MMIO_USE_20104080"
@@ -2137,15 +2137,15 @@ description = "Driver source outside this repository, migration/esp32s31-hybrid-
 
 [[sources]]
 id = "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L290"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:290, pinned in soc/espressif/esp32s31/vendor/artifacts.toml (Apache-2.0). Static clock/reset field or selector encoding."
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:290, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. Static clock/reset field or selector encoding."
 
 [[sources]]
 id = "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L489"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:489, pinned in soc/espressif/esp32s31/vendor/artifacts.toml (Apache-2.0). Static clock/reset field or selector encoding."
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:489, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. Static clock/reset field or selector encoding."
 
 [[sources]]
 id = "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L501"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:501, pinned in soc/espressif/esp32s31/vendor/artifacts.toml (Apache-2.0). Static clock/reset field or selector encoding."
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:501, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. Static clock/reset field or selector encoding."
 
 [[sources]]
 id = "BLOB_LIBPP_TX_PROTECTION_ARGUMENTS"
@@ -2699,3 +2699,16 @@ description = "SOURCE: s31-a rev v0.0, branch measure/743-the-reset-s-words at d
 [[sources]]
 id = "ROM_REV0_PP_TASK_MESSAGE_14"
 description = "SOURCE: esp-rom-elfs@20260528 esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87: rom[]::ppTask at 0x2f831f9e, its case 14 at 0x2f8321a4, logs through the function table and jumps back to the queue at 0x2f83207a. libpp[pp.o]::ppTask logs and then jumps to itself, at f856b5db55cb18e2d1826044430f3f4089e47cf9 (+0x1e8) and at 5ac149878db2f1306790587d2a4a60e6fede218e. Which copy a firmware runs is ESP-IDF's script esp32s31.rom.pp.ld: it gives the name to the ROM at 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d and no longer at b30ad8bac20b2d768f14438f5ccce8fe98412223 (commit c4ff674d of 2026-11-02)."
+
+[[sources]]
+id = "BLOB_HE_TRIGGER_QUEUE_AND_NARROW_RU_STORES_20261224"
+description = "esp32-wifi-lib@5ac149878db2f1306790587d2a4a60e6fede218e, esp32s31/libpp.a SHA-256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, Blobray function records and the functions run alone over the register journal, 2026-12-24. libpp[hal_mac_ctl.o]::hal_he_disable_obss_narrow_bw_ru (size 0x3e) stores 0x00ffffff at 0x20104e9c for a nonzero argument (+0xa..+0x10) and zero for zero (+0x28), neither time after a read. libpp[hal_mac_tx.o]::mac_tx_set_mplen stores each entry of the table at 0x201055f0 whole, without a read: the length's fourteen bits, the link in bits 20:14, bits 31:21 zero (+0x12e..+0x150); for the last entry the queue's tail word is changed before that store (+0x10a..+0x128). libpp[hal_mac_tx.o]::mac_tx_set_tb reads the queue's word at 0x20104d68-16*q once, before the MU EDCA timer's update and the first entry (+0x4c), keeps bit 2 of it, and stores it whole after the first entry (+0x8a); the further entries, the software BSR and the validity bit follow. The BSR's value is the first frame's msdu_len (+0x90, +0x12e: the same frame both times) once for each frame."
+
+[[sources]]
+id = "BLOB_BF_REPORT_SIGNAL_MODES_20261224"
+description = "esp32-wifi-lib@5ac149878db2f1306790587d2a4a60e6fede218e, esp32s31/libpp.a SHA-256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, Blobray function records, 2026-12-24. libpp[hal_mac_ctl.o]::hal_he_set_bf_report_rate (size 0x7c) takes the rate as it is for signal mode zero and for any other the offset of a code in its block of ten, from 0x10 or from 0x1a. libpp[hal_debug.o]::dbg_read_bfr_rate prints the rate of mode zero by the vendor's table of rate codes, and of any other mode a fixed text. libpp[trc.o]::trc_set_bf_report_rate asks for three profiles: mode one, code 0x10, plain; mode two, code 0x10, with DCM and extended range; mode zero, code 0x0b, plain. DCM and extended range are HE's alone, so mode two is an HE format; what mode one is no code says."
+
+[[sources]]
+id = "HW_WIFIMAC_HE_WORDS_20261224"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-b rev v0.0, the sender of radio-pair built from e5661003b with an uncommitted patch that calls the unit's HE operations once after the MAC's start and reads the words back, channel 13, 2026-12-24, two boots: the words named here alike in both but for the three entries of the queue's table, which the second alone read at their place. Before them DISABLE_BITMAP (+0xe9c) and its control (+0xea0) read zero, MULTI_BSSID_CONTROL (+0x020) 0x1801fe00, bits 27 and 28 set by no write of ours. The bitmap's store of twenty-four ones reads back 0x00ffffff and its control 0x000001f1; the opposite stores read back zero. A Trigger's queue prepared with three frames of 100, 200 and 300 octets: its three entries (+0x16f0, +0x16f4, +0x16f8) read back as stored, its tail 66, its validity bit set, and its software BSR (+0xd80), stored 540, zero at once, as HIL_OPEN_HE_TB_QUEUE_PUBLICATION_2026_07_30 saw. The clear of the queue's own bit left its validity bit set. The pair's cases passed, 8 of 8: case-c and the stop after it with the association installed, and keyed, silent and move on boots of the sender without one, since the patch installs it once a boot, as the host asks for the snapshot. No Trigger was on the air."

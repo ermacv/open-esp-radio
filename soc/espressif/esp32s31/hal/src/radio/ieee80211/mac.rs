@@ -4,18 +4,22 @@
 //! physical registers belong to the 802.11 MAC and are not reusable by
 //! Bluetooth, BLE or IEEE 802.15.4 PHY paths.
 
-pub use crate::types::{
-    MacInterface, MacKeyInstallOutcome, MacPti, MacTxPtiCount, MacTxPtiProgram, MacTxQueueIndex,
-    RxBlockAckEntrySnapshot,
+pub use crate::types::{MacInterface, MacKeyInstallOutcome, RxBlockAckEntrySnapshot};
+use oer_ip_espressif_wifi_mac_block::{
+    MacBeamformingReportRate, MacHeAssociation, MacHeBssColor, MacHeTbProgram, MacHeTbStatistics,
+    MacHeTbTxDiagnostics, MacHeTid, MacKeyEntryIndex, MacOrdinaryTxQueueSnapshot, MacTxPtiProgram,
+    MacTxQueueIndex, Pti,
 };
 
 pub use crate::radio::ieee80211::registers::channel::MacActivity;
 
 use crate::types::{
-    MacExtraSoftApRxBlockAckEntryIndex, MacHeAssociation, MacHeBeamformingReportProfile,
-    MacHeMpduLength, MacHeTbLinkReservation, MacHeTbProgramError, MacHeTbTidLimit, MacHeTid,
-    MacHeTriggerTxQueueSnapshot, MacKeyEntryIndex, MacOrdinaryTxQueueSnapshot,
-    MacRxBlockAckEntryIndex, MacRxBlockAckStartingSequence, MacRxBlockAckTid, MacRxBlockAckWindow,
+    MacExtraSoftApRxBlockAckEntryIndex, MacRxBlockAckEntryIndex, MacRxBlockAckStartingSequence,
+    MacRxBlockAckTid, MacRxBlockAckWindow,
+};
+use oer_ip_espressif_wifi_mac_block::registers::{
+    dictionaries::TriggerBasedTid,
+    multi_bssid_control::{BssColorEnable, PartialBssColorEnable},
 };
 use oer_ip_espressif_wifi_mac_block::{
     ReceivePolicy, ReceiveStatistics, StationAccessPointPlan, StationPolicyMode, TransmitStatistics,
@@ -329,7 +333,7 @@ impl<'registers> WifiMacHal<'registers> {
     }
 
     /// Publish the complete two-edge receive-beacon PTI transaction.
-    pub fn set_rx_beacon_pti(&mut self, beacon: MacPti, shared: MacPti) {
+    pub fn set_rx_beacon_pti(&mut self, beacon: Pti, shared: Pti) {
         self.pac_mut().set_rx_beacon_pti(beacon, shared);
     }
 
@@ -351,33 +355,38 @@ impl<'registers> WifiMacHal<'registers> {
 
     /// Publish the complete scheduler and queue-vector PTI transaction.
     pub fn set_tx_pti(&mut self, queue: MacTxQueueIndex, program: MacTxPtiProgram) {
-        self.pac_mut().set_tx_pti(queue, program);
+        self.pac_mut().mac.set_tx_pti(queue, program);
     }
 
     /// Begin an HE BSS's connection before authentication.
     pub fn connect_he_bss(
         &mut self,
-        color: crate::types::MacHeBssColor,
-        enabled: crate::types::MacHeBssColorEnable,
-        partial: crate::types::MacHePartialBssColorEnable,
+        color: MacHeBssColor,
+        enabled: BssColorEnable,
+        partial: PartialBssColorEnable,
     ) {
-        self.pac_mut().connect_he_bss(color, enabled, partial)
+        self.pac_mut().mac.connect_he_bss(color, enabled, partial)
     }
 
     /// Install the interface-zero HE20 association in the vendor's order.
     pub fn install_he_association(&mut self, association: MacHeAssociation) {
-        self.pac_mut().install_he_association(association)
+        self.pac_mut().mac.install_he_association(association)
     }
 
     /// Remove the interface-zero HE association.
     pub fn clear_he_association(&mut self) {
-        self.pac_mut().clear_he_association()
+        self.pac_mut().mac.clear_he_association()
     }
 
     /// The MAC's received Trigger frames and its trigger-based
     /// transmissions, as the hardware counts them.
-    pub fn he_trigger_based_statistics(&self) -> crate::types::MacHeTbStatistics {
-        self.pac().he_trigger_based_statistics()
+    pub fn he_trigger_based_statistics(&self) -> MacHeTbStatistics {
+        self.pac().mac.he_trigger_based_statistics()
+    }
+
+    /// The MAC's last answer to a Trigger, as it calculated it.
+    pub fn he_trigger_based_tx_diagnostics(&self) -> MacHeTbTxDiagnostics {
+        self.pac().mac.he_trigger_based_tx_diagnostics()
     }
 
     /// Initialize the reviewed HE buffer-status-report register state.
@@ -385,46 +394,24 @@ impl<'registers> WifiMacHal<'registers> {
         self.pac_mut().mac.init_buffer_status_report();
     }
 
-    /// Publish the reviewed HE beamforming report-rate register image.
-    pub fn set_he_beamforming_report_profile(&mut self, profile: MacHeBeamformingReportProfile) {
-        self.pac_mut().set_he_beamforming_report_profile(profile);
-    }
-
-    /// Publish the matching reviewed ER-SU ACK-rate register image.
-    pub fn set_he_ersu_ack_rate_profile(&mut self, profile: crate::types::MacHeErsuAckRate) {
-        self.pac_mut().set_he_ersu_ack_rate_profile(profile);
+    /// Set the rate of the beamforming reports and of the answers that go with
+    /// it.
+    pub fn set_beamforming_report_rate(&mut self, rate: MacBeamformingReportRate) {
+        self.pac_mut().mac.set_beamforming_report_rate(rate);
     }
 
     pub fn ordinary_tx_queue_snapshot(&self, queue: MacTxQueueIndex) -> MacOrdinaryTxQueueSnapshot {
-        self.pac().ordinary_tx_queue_snapshot(queue)
+        self.pac().mac.ordinary_tx_queue_snapshot(queue)
     }
 
-    pub fn prepare_he_trigger_based_queue(
-        &mut self,
-        policy: MacHeTbTidLimit,
-        reservation: MacHeTbLinkReservation,
-        tid: MacHeTid,
-        mpdu_lengths: &[MacHeMpduLength],
-        queued_msdu_bytes: u32,
-    ) -> Result<MacHeTriggerTxQueueSnapshot, MacHeTbProgramError> {
-        self.pac_mut().prepare_he_trigger_based_queue(
-            policy,
-            reservation,
-            tid,
-            mpdu_lengths,
-            queued_msdu_bytes,
-        )
+    /// Let a queue's chain go as the answer to a Trigger.
+    pub fn prepare_he_trigger_based_queue(&mut self, program: MacHeTbProgram<'_>) {
+        self.pac_mut().mac.prepare_he_trigger_based_queue(program);
     }
 
-    pub fn clear_he_trigger_based_queue(&mut self, reservation: MacHeTbLinkReservation) {
-        self.pac_mut().clear_he_trigger_based_queue(reservation);
-    }
-
-    pub fn he_trigger_based_queue_snapshot(
-        &self,
-        reservation: MacHeTbLinkReservation,
-    ) -> MacHeTriggerTxQueueSnapshot {
-        self.pac().he_trigger_based_queue_snapshot(reservation)
+    /// The queue has returned to software: no Trigger takes it any more.
+    pub fn clear_he_trigger_based_queue(&mut self, queue: MacTxQueueIndex) {
+        self.pac_mut().mac.clear_he_trigger_based_queue(queue);
     }
 
     pub fn rx_buffer_full_count(&mut self) -> u16 {
@@ -536,12 +523,10 @@ impl<'registers> WifiMacHal<'registers> {
             .reset_extra_softap_rx_block_ack_window(index, starting_sequence, window);
     }
 
-    pub fn set_he_trigger_based_tid_enabled(
-        &mut self,
-        tid: MacHeTid,
-        state: crate::types::MacHeTriggerBasedTid,
-    ) {
-        self.pac_mut().set_he_trigger_based_tid_enabled(tid, state);
+    /// Whether the buffer status report and an answer to a Trigger count one
+    /// traffic identifier's frames.
+    pub fn set_he_trigger_based_tid(&mut self, tid: MacHeTid, state: TriggerBasedTid) {
+        self.pac_mut().mac.set_he_trigger_based_tid(tid, state);
     }
 }
 

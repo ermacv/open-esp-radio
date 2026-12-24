@@ -2430,14 +2430,14 @@ fn workspace_dependency_graph() -> BTreeMap<String, BTreeSet<String>> {
         .collect()
 }
 
-/// Who may make the one busy-wait of a driver: hardware code. The chip's
-/// HAL, IP blocks, drivers and radio crates, the family's boot (its bounded
+/// Who may make the one busy-wait of a driver: hardware code. A unit of `ip/`,
+/// the chip's HAL, IP blocks, drivers and radio crates, the family's boot (its bounded
 /// wait is a device's wait), drivers and radio crates, the probes, and
 /// the tests' time for its counter.
 fn may_settle(path: &str) -> bool {
     path == "soc/espressif/esp32s31/hal"
         || path == "soc/espressif/family/boot"
-        || role(path) == Some(Role::Ip)
+        || matches!(role(path), Some(Role::Ip | Role::Unit))
         || path.starts_with("soc/espressif/esp32s31/drivers/")
         || path.starts_with("soc/espressif/family/drivers/")
         || path.starts_with("soc/espressif/family/radio/")
@@ -2498,6 +2498,7 @@ pause = { package = "oer-portable-time-contracts-settle", version = "1", optiona
         settling(&packages, &workspace)
     };
     for hardware in [
+        "ip/espressif/wifi-mac/block",
         "soc/espressif/esp32s31/hal",
         "soc/espressif/esp32s31/drivers/aes",
         "soc/espressif/esp32s31/drivers/radio/phy",
@@ -7085,7 +7086,7 @@ const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/receive.rs", 777, BY_MAC_UNIT),
     (
         "radio/ieee80211/dma/transmit.rs",
-        366,
+        323,
         TX_INSTALLATION_ATOMS,
     ),
     ("radio/phy/i2c.rs", 206, BY_PHY_BLOCKS),
@@ -7691,6 +7692,7 @@ const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
             "oer-portable-records-contracts-events",
             "oer-portable-memory-hand-over",
             "oer-portable-time-values",
+            "oer-portable-values-counter",
             "oer-protocols-network-core",
             "oer-protocols-network-contracts-ethernet",
             "oer-protocols-network-wire",
@@ -8568,11 +8570,6 @@ const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
 /// result names the step that writes its code last; a correct binding says
 /// what it holds. The list only shrinks.
 const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
-    (
-        "soc/espressif/esp32s31/hal/src/radio/ieee80211/registers/he/ofdma.rs::_initial",
-        1,
-        "correct: the vendor's separate first read of the word, kept for its effect (the method's SOURCE)",
-    ),
     (
         "soc/espressif/esp32s31/hal/src/system/cores.rs::_clock",
         1,
@@ -10859,12 +10856,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "soc/espressif/esp32s31/hal/src/peripherals/entropy.rs",
         "clippy::disallowed_methods",
         1,
-        BY_SMALL_BLOCKS,
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/peripherals/usb_serial_jtag.rs",
-        "clippy::disallowed_methods",
-        2,
         BY_SMALL_BLOCKS,
     ),
     (

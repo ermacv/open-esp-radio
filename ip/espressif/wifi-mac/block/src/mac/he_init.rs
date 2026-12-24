@@ -76,19 +76,19 @@ impl<P: Placement> Mac<P> {
         // publishes the 16-QAM, QPSK and BPSK profiles in that order.
         init.modify_bf_report_rate(|w| {
             w.set_qam16_rate(bf_report_rate::Qam16Rate::NormalizedRate0.into())
-                .set_qam16_signal_mode(bf_report_rate::Qam16SignalMode::Mode1.into())
+                .set_qam16_signal_mode(dictionaries::BfReportSignalMode::Mode1.into())
                 .set_qam16_dcm(dictionaries::BfReportDcm::Disabled)
                 .set_qam16_ersu(dictionaries::BfReportErsu::Disabled);
         });
         init.modify_bf_report_rate(|w| {
             w.set_qpsk_rate(bf_report_rate::QpskRate::NormalizedRate0.into())
-                .set_qpsk_signal_mode(bf_report_rate::QpskSignalMode::Mode1.into())
+                .set_qpsk_signal_mode(dictionaries::BfReportSignalMode::Mode1.into())
                 .set_qpsk_dcm(dictionaries::BfReportDcm::Disabled)
                 .set_qpsk_ersu(dictionaries::BfReportErsu::Disabled);
         });
         init.modify_bf_report_rate(|w| {
             w.set_bpsk_rate(bf_report_rate::BpskRate::NormalizedRate0.into())
-                .set_bpsk_signal_mode(bf_report_rate::BpskSignalMode::Mode1.into())
+                .set_bpsk_signal_mode(dictionaries::BfReportSignalMode::Mode1.into())
                 .set_bpsk_dcm(dictionaries::BfReportDcm::Disabled)
                 .set_bpsk_ersu(dictionaries::BfReportErsu::Disabled);
         });

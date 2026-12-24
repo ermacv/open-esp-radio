@@ -18,6 +18,9 @@ use super::{Duration, Failure, Timer, service, wait_micros};
 use crate::radio::Sources;
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
+use oer_ip_espressif_wifi_mac_block::{
+    MacTxPowerCode, MacTxQueueIndex, MacTxQueueOwnership, TX_TAIL_BYTES,
+};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_values_bounded::Index;
@@ -42,13 +45,13 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, ResetMac};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
-    TX_ENTRY_BYTES, TX_TAIL_BYTES, TxInstallation, TxPlace, TxRoom, TxRoomBytes,
+    TX_ENTRY_BYTES, TxInstallation, TxPlace, TxRoom, TxRoomBytes,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::query_tx_power_table;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Chip;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::MacTransmit;
 use oer_soc_espressif_esp32s31_hal::types::{
-    MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, MacSppMode, MacTxQueueIndex,
+    MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, MacSppMode,
 };
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, Chain, Port};
 use service::Rate;
@@ -1079,7 +1082,6 @@ impl<'id> Sender<'_, 'id> {
 
 /// The ordinary queue as the MAC holds it now, in the service's words.
 pub(super) fn queue_state(access: &mut OpenMac) -> service::QueueState {
-    use oer_soc_espressif_esp32s31_hal::types::MacTxQueueOwnership;
     let snapshot = access.wifi_mac_hal().ordinary_tx_queue_snapshot(QUEUE);
     service::QueueState {
         ownership: match snapshot.ownership {
@@ -1105,7 +1107,7 @@ pub(super) fn queue_state(access: &mut OpenMac) -> service::QueueState {
                 service::QueueEvent::Clear
             },
         },
-        active_state: snapshot.mac_active_state,
+        active_state: snapshot.mac_active_state.to_u8(),
         hang: service::HangCounters {
             rx: snapshot.hang.rx,
             tx: snapshot.hang.tx,
@@ -1124,14 +1126,15 @@ pub(super) fn queue_power(access: &mut OpenMac) -> [service::Reading; 4] {
         .wifi_mac_hal()
         .ordinary_tx_queue_snapshot(QUEUE)
         .power_codes;
-    let mut index = 0_u8;
-    codes.map(|code| {
-        let reading = service::Reading {
-            item: service::Item::MacTxQueuePower,
-            index,
-            value: service::Value::Signed(i32::from(code)),
-        };
-        index = index.saturating_add(1);
-        reading
-    })
+    let reading = |index, code: MacTxPowerCode| service::Reading {
+        item: service::Item::MacTxQueuePower,
+        index,
+        value: service::Value::Signed(i32::from(code.get().cast_signed())),
+    };
+    [
+        reading(0, codes.data_primary),
+        reading(1, codes.data_alternate),
+        reading(2, codes.rts_primary),
+        reading(3, codes.rts_alternate),
+    ]
 }

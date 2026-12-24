@@ -3,7 +3,7 @@ name = "oer-hil-probes-esp32s31-flash-reset"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "Apache-2.0"
+license.workspace = true
 repository.workspace = true
 publish.workspace = true
 description = "What the flash controller's reset clears and the flash driver's take after it: the flash controllers' words and MMU entries read before and after the reset, the take, and a word read through the flash's window, as the host asks over HIL"
@@ -32,6 +32,7 @@ oer-soc-espressif-family-boot = { path = "../../../soc/espressif/family/boot" }
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
+oer-portable-values-counter = { path = "../../../portable/values/counter" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-family-contracts-layout = { path = "../../../soc/espressif/family/contracts/layout" }
 oer-soc-espressif-family-platform-runtime = { path = "../../../soc/espressif/family/platform/runtime" }

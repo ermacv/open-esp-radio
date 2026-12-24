@@ -3,7 +3,7 @@ name = "oer-soc-espressif-esp32s31-testing-models"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "Apache-2.0"
+license.workspace = true
 repository.workspace = true
 publish = false
 description = "ESP32-S31 device models for the register journal that more than one crate's tests read: the analog bus master, the PHY's blocks, the regions, the PSRAM die on its command port (the composition of the die's and the port's models), a host's busy script and a counter that jumps"
@@ -17,6 +17,7 @@ oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" 
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 oer-portable-time-contracts-settle = { path = "../../../../../portable/time/contracts/settle" }
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
+oer-portable-values-counter = { path = "../../../../../portable/values/counter" }
 oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
 
 [lints]

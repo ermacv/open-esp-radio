@@ -1271,6 +1271,23 @@ fn a_stack_byte_is_read_after_it_is_written_and_stops_the_run_before() {
     );
 }
 
+/// What the user says of an unwritten stack byte is loaded beside the written
+/// ones, which it does not touch.
+#[test]
+fn an_unwritten_stack_byte_holds_what_the_user_said() {
+    let stack = |octet| {
+        Memory::new(vec![Segment::new(
+            at(STACK),
+            Contents::Stack(vec![Some(0x11), None, None, Some(0x44)]),
+        )])
+        .expect("one segment")
+        .with_unwritten(octet)
+        .read(at(STACK), Offset::new(4))
+    };
+    assert_eq!(stack(0), Some(vec![0x11, 0, 0, 0x44]));
+    assert_eq!(stack(0xff), Some(vec![0x11, 0xff, 0xff, 0x44]));
+}
+
 #[test]
 fn the_links_are_the_next_instruction_s_and_jalr_clears_the_low_bit() {
     // jal t0, +8: t0 is the next pc; the skipped addi leaves a0 unset.

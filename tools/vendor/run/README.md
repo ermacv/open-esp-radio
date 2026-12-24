@@ -28,7 +28,7 @@ the notes.
 | The pinned `libphy.a` (from `registration`), linked over the ROM by the pinned toolchain's `rust-lld` with a script this tool writes from the ROM ELF's symbol table: the ROM's global names at their addresses (a library's outside name binds to a global, never to a file's static), bound as [the vendor's firmware binds them](#names-as-the-firmware-binds-them), the three names neither defines (`phy_printf`, `sprintf`, `rtc_clk_xtal_freq_get`) at addresses no segment holds, the last answered, the library's sections from the internal SRAM's origin, ESP-IDF's `.iram1` and `.dram1` beside the toolchain's, the comments, unwind tables, the GNU property note and the RISC-V attributes (`rust-lld` makes one of each itself, `<internal>`) discarded; a global the ROM gives two addresses, or one a script cannot hold, refuses the link, and so does any section the script does not place; the script and the image stay in `target/vendor-run/` | `journal-run`'s `link`; the names and families this crate's |
 | The ROM laid out as the evaluator's memory, by sections: code, constants, its RAM (each `.data` section's bytes, the rest zero), and the tool's 64 KiB stack below the ROM's RAM, all within the chip facts' internal SRAM, the ROM's `.stack*` as RAM; the linked library laid out the same way beside it | `journal-run`'s `image` |
 | The vendor's function run: entry by symbol, `ra` the sentinel, `sp` and `s0`–`s11` given named values and checked after the return; every other register unset | `oer-analysis-riscv-execute`, `Runs::base().with(M).with(C)` |
-| The vendor's bus: an address a journal memory holds is its access (`JournalLog::block_at`); a half-word is refused; a call to the ROM's `ets_delay_us(n)` is taken as a hold; a call to an answered name returns its answer in `a0` (`rtc_clk_xtal_freq_get`: the crystal's frequency in MHz, from the HAL's `XTAL_HZ`) | `journal-run`'s `run`; the names and the answer this crate's |
+| The vendor's bus: an address a journal memory holds is its access (`JournalLog::block_at`); a half-word is refused; a call to the ROM's `ets_delay_us(n)` is taken as a hold; a call to an answered name returns its answer in `a0` (`rtc_clk_xtal_freq_get`: the crystal's frequency in MHz, from the HAL's `XTAL`) | `journal-run`'s `run`; the names and the answer this crate's |
 | `registration`'s arguments: `init_data` read from the pinned `esp_phy/esp32s31/phy_init_data.c` (each entry a literal or `LIMIT` over `CONFIG_ESP_PHY_MAX_TX_POWER`'s Kconfig default), laid as constants; `cal_data` zeroed, as data; both beside the image | this crate's `init_data` and `registration`; the segments `journal-run`'s `Image::give` |
 | Our procedure, called by its real signature over `with_hardware`, its counter marking what it asks of time | `oer-soc-espressif-esp32s31-drivers-radio-phy` (the procedure made public by its comparison); the counter this crate's (`ours.rs`) |
 | The two planes and their printer | `journal-run`'s `planes` and `report`; the ends and the verdict's exit code this crate's (`report.rs`) |
@@ -197,6 +197,13 @@ names of its stated differences, and its expectation.
   function reads through, by its symbol, and what the vendor's own start
   leaves it at: an object of the image, by its symbol, or a structure the
   pair gives, by its address (`Pointee`).
+- **The data** (`Pair::data`): a word of the vendor's data that is no pointer
+  and that another part of the firmware fills, by its object's symbol, its place
+  there and its value.
+- **The stack** (`Pair::stack`): the run stops where the code reads an octet of
+  its stack that nothing wrote. Where the vendor's function reads such octets
+  and uses none, the case says what they hold, and the pair has the case twice,
+  with two octets: the same steps show it.
 - **A call through a table of functions** (the operating system's,
   `g_osi_funcs_p`) is answered by giving the table: its memory is a structure
   of the pair, its members' code another, two or three instructions each, and
@@ -242,12 +249,13 @@ where a pair is refused or the tool could not run.
 | `mac-quiet` | libpp's `hal_mac_deinit`, no target wake time running (answered) | `WifiMacHal::quiet` | the activity is not read before the request; the poll of the activity has a bound |
 | `mac-start` | libpp's `hal_init`, the operating system's table given | `ResetMac::prepare` | the walker is off first; the core is held; the bank, the receive buffers' words and two shared words are their owners'; whole stores keep unnamed bits; reads nothing takes are left out; the interface addresses follow |
 | `mac-stop` | libpp's `hal_deinit` | the stop's mask of the MAC's bank | five words are left to the block's reset, which ends every stop of ours; the bank's part is not cleared before the whole |
+| `mac-tx-program` | libpp's `hal_mac_tx_set_ppdu`, a frame's structures given: a non-HT PPDU, an HT and an HE A-MPDU, HE's with the stack's unwritten octets zeros and ones | the unit's `Mac::program_ppdu` | the BSS color is the program's, not read back; read and not run: nothing is armed for a Trigger, and an RTS is asked for after the contention's words |
 
-The MAC's three run in an image of their own: the pinned `libpp.a` linked over
+The MAC's four run in an image of their own: the pinned `libpp.a` linked over
 the ROM, the names only other libraries define at address zero, which no
 segment holds, so that a run that reached one would stop there. `mac-start` runs
 the library's `wdev_funcs_init` first, which fills the ROM's table of the MAC's
-functions; nothing runs before the other two.
+functions, and so does `mac-tx-program`; nothing runs before the other two.
 
 **In a whole run** the vendor's run marks each call of a pair's function
 (`Mark::PairedBegan`, `Mark::PairedEnded`), and the pair's expectation stands

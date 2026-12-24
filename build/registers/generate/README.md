@@ -178,8 +178,7 @@ Each record cites a pinned header path and line, followed by a header hash
 comment. The companion provenance records header hashes, SDK configuration
 hash and complete binary input hashes without local cache paths. Published
 headers must match committed bytes, including the parent commit's gitlink
-for a header in a submodule. Facts are Apache-2.0; the generator remains
-under the workspace license. It copies no source declarations or code.
+for a header in a submodule. The generator copies no source declarations or code.
 
 The ignored report directory defaults to `target/register-signatures/<chip>`.
 The child Blobray is given the name `signature-corpus` and the corpus's own

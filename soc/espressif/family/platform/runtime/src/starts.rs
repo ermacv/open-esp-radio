@@ -10,7 +10,7 @@
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use oer_portable_memory_placement::retained::RetainedCell;
-use oer_soc_espressif_family_boot::slow_clock::Hertz;
+use oer_portable_values_counter::Hertz;
 pub use oer_soc_espressif_family_contracts_layout::starts::Start;
 use oer_soc_espressif_family_contracts_layout::{boot_stage::BootStage, starts};
 
@@ -43,7 +43,11 @@ pub(crate) fn entered() {
 }
 
 fn held() -> starts::StartWords {
-    WORDS.try_lock().map_or([0; 5], |words| {
+    read(&WORDS)
+}
+
+fn read(words: &RetainedCell<starts::StartWords>) -> starts::StartWords {
+    words.try_lock().map_or([0; 5], |words| {
         oer_portable_machine_mmio::read_volatile(&*words)
     })
 }
@@ -56,7 +60,11 @@ pub fn this() -> Option<Start> {
 /// The slow clock's rate as the bootstrap of this start measured it; none where it left
 /// none.
 pub fn slow_clock() -> Option<Hertz> {
-    starts::slow_clock_hertz(held()).and_then(Hertz::new)
+    rate(&WORDS)
+}
+
+fn rate(words: &RetainedCell<starts::StartWords>) -> Option<Hertz> {
+    starts::slow_clock_hertz(read(words)).and_then(Hertz::new)
 }
 
 /// The stage the start before this one reached last; none where memory held none.
@@ -127,6 +135,24 @@ mod tests {
         assert_eq!(counted(start(14), Supply::Kept, &KEPT), 2);
         assert_eq!(counted(start(15), Supply::Lost, &KEPT), 1, "a power-on");
         assert_eq!(counted(start(16), Supply::Kept, &KEPT), 2);
+    }
+
+    #[test]
+    fn the_rate_is_what_the_bootstrap_measured_and_a_zero_or_a_torn_word_is_none() {
+        oer_soc_espressif_family_contracts_layout::retained_static! {
+            static KEPT: [u32; 5];
+        }
+        let hold = |words| *KEPT.try_lock().unwrap() = words;
+        assert_eq!(rate(&KEPT), None, "memory without a start");
+        let counted = starts::started([0; 5], None);
+        hold(counted);
+        assert_eq!(rate(&KEPT), None, "a start that measured none");
+        hold(starts::measured(counted, 152_286));
+        assert_eq!(rate(&KEPT).map(Hertz::get), Some(152_286));
+        KEPT.try_lock().unwrap()[3] ^= 1;
+        assert_eq!(rate(&KEPT), None, "a torn word");
+        hold(starts::measured(counted, 0));
+        assert_eq!(rate(&KEPT), None, "no clock runs at zero");
     }
 
     #[test]

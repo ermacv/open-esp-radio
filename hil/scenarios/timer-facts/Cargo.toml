@@ -3,12 +3,14 @@ name = "oer-hil-scenarios-timer-facts"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "Apache-2.0"
+license.workspace = true
 repository.workspace = true
 publish = false
 description = "SYSTIMER facts on the stand: a target loaded while its comparator stays enabled, cases a to g, over the timer facts probe"
 
 [dependencies]
+oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
+oer-portable-values-counter = { path = "../../../portable/values/counter" }
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
 oer-hil-host-harness = { path = "../../host/harness" }
 oer-hil-services-timer-facts = { path = "../../services/timer-facts" }

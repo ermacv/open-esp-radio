@@ -126,6 +126,22 @@ fn a_restart_the_console_stayed_through_is_told_by_the_boot_the_case_was_on() {
     assert_eq!(board.resets.get(), 0);
 }
 
+/// The new boot's Hello is lost after the case's link had heard that boot: the boot that a
+/// later reset has to leave is the one heard last, and not the one the case was on.
+#[test]
+fn a_restart_followed_without_a_hello_keeps_the_boot_that_was_heard() {
+    let board = FakeBoard::new(vec![rts(true, true)]);
+    let (mut device, link) = oer_hil_host_link::test_support::Device::new(100);
+    device.send(0, crate::fakes::hello());
+    assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
+    device.reboot(101, crate::fakes::hello());
+    device.unanswered();
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
+    // The reopened console says nothing.
+    assert!(dut.follow_restart(100).is_err());
+    assert_eq!(dut.last_boot(), Some(101));
+}
+
 #[test]
 fn a_device_that_did_not_restart_keeps_its_boot_and_link() {
     let board = FakeBoard::new(vec![rts(true, true)]);
@@ -206,76 +222,11 @@ fn a_restart_no_console_answers_is_refused_at_the_bound() {
 /// After the console's pad was cycled the device enumerates again on the
 /// same boot: the first console closes, the device is away from USB, and
 /// the reopened console answers the running boot.
-#[test]
-fn a_reopened_console_continues_on_the_running_boot() {
-    let board = FakeBoard::new(vec![rts(true, true)]);
-    board.image_up.set(true);
-    let link = board.connect().unwrap();
-    assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
-    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), reopening(5));
-    board.closing_links.set(1);
-    board.absent.set(1);
-    let reopened = dut.reopen_console();
-    assert_eq!(
-        reopened.map(|(boot, reopenings)| (boot.boot_id, reopenings)),
-        Ok((100, 2))
-    );
-    assert_eq!(board.resets.get(), 0, "no reset of the board");
-    assert_eq!(
-        dut.link()
-            .and_then(oer_hil_host_link::Link::running_boot_id),
-        Some(100)
-    );
-}
-
 /// Another boot on the reopened console is a restart, not a reopening.
-#[test]
-fn a_reopened_console_on_another_boot_is_refused_as_a_restart() {
-    let board = FakeBoard::new(vec![rts(true, true)]);
-    board.image_up.set(true);
-    let link = board.connect().unwrap();
-    assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
-    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), reopening(5));
-    board.boots.set(101);
-    let refused = dut.reopen_console();
-    assert!(
-        matches!(refused, Err(super::Reopening::Restarted(_))),
-        "{refused:?}"
-    );
-}
-
 /// With no running boot known there is nothing to continue on: refused,
 /// nothing done, the link kept.
-#[test]
-fn a_reopening_with_no_running_boot_known_is_refused() {
-    let board = FakeBoard::new(vec![rts(true, true)]);
-    board.image_up.set(true);
-    let mut dut = Dut::new(None, &board, IMAGE, defaults(), reopening(5));
-    // A connection would take this refusal: it stays untaken.
-    board.absent.set(1);
-    assert_eq!(dut.reopen_console(), Err(super::Reopening::NoRunningBoot));
-    assert_eq!(board.absent.get(), 1, "no console was opened");
-    assert_eq!(board.resets.get(), 0);
-}
-
 /// A console that never answers again: the bound refuses with the last
 /// cause.
-#[test]
-fn a_console_that_does_not_come_back_is_refused_at_the_bound() {
-    let board = FakeBoard::new(vec![rts(true, true)]);
-    board.image_up.set(true);
-    let link = board.connect().unwrap();
-    assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
-    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), reopening(3));
-    board.absent.set(5);
-    let refused = dut.reopen_console();
-    assert!(
-        matches!(&refused, Err(super::Reopening::NoConsole(reason)) if reason.contains("within 3 reopenings")),
-        "{refused:?}"
-    );
-    assert!(dut.link().is_none());
-}
-
 /// A link on boot 100 whose device sent a message nobody asked for before
 /// its Hello, which the link has read.
 fn link_with_an_unasked_message() -> oer_hil_host_link::Link {
@@ -286,38 +237,6 @@ fn link_with_an_unasked_message() -> oer_hil_host_link::Link {
     std::thread::spawn(move || crate::fakes::answer(device, crate::fakes::Behavior::Mute));
     assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
     link
-}
-
-#[test]
-fn what_the_link_before_a_restart_counted_is_kept() {
-    let board = FakeBoard::new(vec![rts(true, true)]);
-    board.image_up.set(true);
-    let link = link_with_an_unasked_message();
-    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
-    board.boots.set(101);
-    assert_eq!(dut.follow_restart(100).map(|boot| boot.boot_id), Ok(101));
-    assert_eq!(
-        dut.counts().lines(),
-        ["boot 0000000000000064: 0 messages missing, 1 unawaited"]
-    );
-}
-
-#[test]
-fn what_the_link_before_a_reopened_console_counted_is_kept_once_for_its_boot() {
-    let board = FakeBoard::new(vec![rts(true, true)]);
-    board.image_up.set(true);
-    let link = link_with_an_unasked_message();
-    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), reopening(5));
-    board.closing_links.set(1);
-    assert_eq!(
-        dut.reopen_console()
-            .map(|(boot, reopenings)| (boot.boot_id, reopenings)),
-        Ok((100, 1))
-    );
-    assert_eq!(
-        dut.counts().lines(),
-        ["boot 0000000000000064: 0 messages missing, 1 unawaited"]
-    );
 }
 
 /// The functions a test names an examination's addresses by.
@@ -334,6 +253,20 @@ fn images() -> Vec<crate::examine::Image> {
             name: String::from("app::wait"),
         }],
     }]
+}
+
+#[test]
+fn what_the_link_before_a_restart_counted_is_kept() {
+    let board = FakeBoard::new(vec![rts(true, true)]);
+    board.image_up.set(true);
+    let link = link_with_an_unasked_message();
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
+    board.boots.set(101);
+    assert_eq!(dut.follow_restart(100).map(|boot| boot.boot_id), Ok(101));
+    assert_eq!(
+        dut.counts().lines(),
+        ["boot 0000000000000064: 0 messages missing, 1 unawaited"]
+    );
 }
 
 /// A reset whose boot says no Hello on any ask, nor on a console opened

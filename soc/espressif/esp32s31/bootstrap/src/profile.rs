@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_drivers_brownout as brownout;
 use oer_soc_espressif_esp32s31_drivers_cache as cache;
 use oer_soc_espressif_esp32s31_drivers_flash as flash;
@@ -10,10 +11,8 @@ use oer_soc_espressif_esp32s31_drivers_lp_clocks::{
     slow,
 };
 use oer_soc_espressif_esp32s31_drivers_psram as psram;
-use oer_soc_espressif_esp32s31_hal::system::boot::{self, XTAL_HZ};
-use oer_soc_espressif_family_boot::{
-    cache::CacheFailure, drivers::entropy, slow_clock::Hertz, wait::BootWait,
-};
+use oer_soc_espressif_esp32s31_hal::system::boot::{self, XTAL};
+use oer_soc_espressif_family_boot::{cache::CacheFailure, drivers::entropy, wait::BootWait};
 
 include!(concat!(env!("OUT_DIR"), "/lp-fast-source.rs"));
 
@@ -138,8 +137,7 @@ const _: () = {
     }
 };
 
-/// The board's PSRAM: the layout's PSRAM region's size (the module's),
-/// the memory PLL's analog setting the HAL names.
+/// The board's PSRAM: the layout's PSRAM region's size (the module's).
 pub const PSRAM: psram::PsramProfile = const {
     let size = match psram::Size::new(
         oer_soc_espressif_esp32s31_platform_layout::LAYOUT
@@ -149,7 +147,7 @@ pub const PSRAM: psram::PsramProfile = const {
         Ok(size) => size,
         Err(_) => panic!("the layout's PSRAM fits the PSRAM window"),
     };
-    match psram::PsramProfile::octal(size, boot::MEMORY_PLL_IR_CAL_EXT_CAP) {
+    match psram::PsramProfile::octal(size) {
         Ok(profile) => profile,
         Err(_) => panic!("the PSRAM holds a cache line"),
     }
@@ -167,11 +165,12 @@ pub const PSRAM_WAITS: psram::PsramWaits = psram::PsramWaits {
             Err(_) => panic!("a boot wait has a nonzero bound"),
         }
     },
-    // Ours: the vendor's `regi2c_write_mask` waits without a bound; 1 ms
-    // bounds each of the memory PLL's analog write's four waits, as the
-    // brownout threshold's bounds its own.
-    memory_pll_analog: const {
-        match BootWait::new("psram-mpll-analog", Duration::from_millis(1)) {
+    // The vendor's `clk_ll_mpll_set_config` (ESP-IDF b30ad8ba `clk_tree_ll.h:551`)
+    // polls without a limit; the CPU PLL's bound is kept for this one. From its power
+    // to its calibration's end the PLL took 2591 cycles of the CPU, 8.1 us at 320 MHz
+    // (HW_S31_MPLL_START_20261224).
+    memory_pll_calibration: const {
+        match BootWait::new("psram-mpll-calibration", Duration::from_millis(1)) {
             Ok(wait) => wait,
             Err(_) => panic!("a boot wait has a nonzero bound"),
         }
@@ -183,7 +182,7 @@ pub const PSRAM_WAITS: psram::PsramWaits = psram::PsramWaits {
 const _: () = {
     let budget = oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET;
     if !budget.admits(PSRAM_WAITS.supply_settle)
-        || !budget.admits(PSRAM_WAITS.memory_pll_analog)
+        || !budget.admits(PSRAM_WAITS.memory_pll_calibration)
         || !budget.admits(PSRAM_WAITS.transaction)
     {
         panic!("the boot budget admits the PSRAM bring-up's waits");
@@ -255,14 +254,16 @@ const _: () = {
 /// of one crystal cycle: 1 ms. The count ends ready or at the counter's
 /// own timeout, `cycles << 10` crystal cycles (26.2144 ms): its bound is
 /// that rounded up to the millisecond.
+///
+/// The highest rate is the oscillator's own, of which RC_SLOW is the fourth
+/// part, so no RC_SLOW runs as fast.
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/soc/esp32s31/include/soc/clk_tree_defs.h:24-27` (RC_SLOW
+/// "generates from a ~600kHz clock signal with a divider of 4").
 pub const SLOW_CLOCK: slow::Profile = slow::Profile::new(
-    const {
-        match Hertz::new(XTAL_HZ) {
-            Some(rate) => rate,
-            None => panic!("the crystal runs"),
-        }
-    },
+    XTAL,
     U32::constant::<1024>(),
+    Hertz::constant::<600_000>(),
     const {
         match BootWait::new("rc-slow-end-periodic", Duration::from_millis(1)) {
             Ok(wait) => wait,
@@ -278,7 +279,7 @@ pub const SLOW_CLOCK: slow::Profile = slow::Profile::new(
 );
 
 const _: () = {
-    let timeout_micros = SLOW_CLOCK.timeout().get() as u64 * 1_000_000 / XTAL_HZ as u64;
+    let timeout_micros = SLOW_CLOCK.timeout().get() as u64 * 1_000_000 / XTAL.get() as u64;
     if SLOW_CLOCK.count_wait().bound().as_micros() <= timeout_micros {
         panic!("the count's bound lies past the counter's own timeout");
     }
@@ -361,8 +362,7 @@ pub fn apply_brownout<C: oer_portable_time_contracts_clock::Clock + ?Sized>(
         .map_err(|fault| oer_soc_espressif_family_boot::BootFailure::Wait(fault.exhausted))
 }
 
-/// The boot's failure of the PSRAM's: a wait by its name, the analog
-/// write's among them, the density as the PSRAM's, the mapping's
+/// The boot's failure of the PSRAM's: a wait by its name, the density as the PSRAM's, the mapping's
 /// as it is, lines not dropped as the caches'.
 pub fn psram_failure(
     failure: psram::PsramStartFailure,
@@ -371,7 +371,6 @@ pub fn psram_failure(
     use psram::PsramStartFailure;
     match failure {
         PsramStartFailure::Wait(wait) => BootFailure::Wait(wait),
-        PsramStartFailure::Analog(fault) => BootFailure::Wait(fault.exhausted),
         PsramStartFailure::UnsupportedDensity(code) => {
             BootFailure::Psram(PsramFailure::UnsupportedDensity(code))
         }

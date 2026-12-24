@@ -546,11 +546,6 @@ pub(crate) fn interrupt_banks(
     )
 }
 
-/// The four ordinary EDCA transmit queues: logical queue `q` lives in the
-/// physical bank `3 - q` of the queue-control and queue-vector arrays.
-pub(crate) const ORDINARY_QUEUE_COUNT: u8 =
-    oer_ip_espressif_wifi_mac_block::registers::control_n::COUNT as u8;
-
 /// Element `position` of an `N`-element register array; `position` is below
 /// `N` by its caller's loop or table.
 pub(crate) const fn element<const N: usize>(position: usize) -> Index<N> {
@@ -566,26 +561,17 @@ pub mod block_ack;
 pub mod channel;
 pub mod coex;
 pub mod crypto;
-pub mod he;
 pub mod interrupt;
 pub mod phy_rate;
 pub mod rx;
 pub mod slow_clock;
 pub mod softap_tsf;
 pub mod tsf;
-pub mod tx;
+#[cfg(any(test, feature = "test-support"))]
+pub mod tx_model;
 
-pub use block_ack::{InternalTxBlockAckSnapshot, RxBlockAckEntrySnapshot, TxBlockAckPayload};
+pub use block_ack::{InternalTxBlockAckSnapshot, RxBlockAckEntrySnapshot};
 pub use crypto::{MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, MacSppMode};
-pub use he::{
-    beamforming::{MacHeBeamformingReportProfile, MacHeBeamformingReportProfileError},
-    ofdma::{
-        MacHeMpduLength, MacHeTbLinkReservation, MacHeTbProgramError, MacHeTbTidLimit, MacHeTid,
-        MacHeTriggerTxQueueSnapshot,
-    },
-    peer::{MacHeAssociation, MacHePeerConfig},
-    tb::{MacHeTbStatistics, MacHeTbTxDiagnostics},
-};
 pub use interrupt::{
     ConnectedStaWithoutPowerSavePrepared, MacInterruptCause, MacInterruptEnableRegisters,
     MacInterruptEventRegisters, MacInterruptEvents, MacInterruptObservation,
@@ -597,16 +583,3 @@ pub use rx::dma::MacRxNextDescriptorObservation;
 pub use rx::walker::{Reload, Walker};
 pub use slow_clock::MacRtcCalibration;
 pub use tsf::StaTbttSchedule;
-pub use tx::{
-    FecCoding, GuardInterval, HtChannelWidth, MAC_TX_ABORT_SETTLE, MacAckSnr, MacAifsn, MacBackoff,
-    MacDsssPreamble, MacHeApepLength, MacHeDcm, MacHeMcs, MacHeRate, MacHeSpatialReuse,
-    MacHeTxFormat, MacHeTxParameters, MacHeTxProgram, MacHtAmpduCompletionObservation, MacHtLength,
-    MacHtMcs, MacHtRate, MacHtTxFormat, MacHtTxParameters, MacHtTxProgram, MacLegacyLength,
-    MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse,
-    MacMinimumMpduLength, MacOrdinaryTxQueueSnapshot, MacTxAbortOutcome, MacTxCompleted,
-    MacTxCompletionObservation, MacTxCompletionStatus, MacTxControlFrame, MacTxDescriptorCount,
-    MacTxDetachStuck, MacTxEnd, MacTxEnds, MacTxFlow, MacTxKey, MacTxPowerCode, MacTxProgram,
-    MacTxProtection, MacTxPtiProgram, MacTxQueueAborted, MacTxQueueOwnership, MacTxQueuePending,
-    MacTxQueueSettings, MacTxTimedOut, MacTxTimeout, RtsErrorDetail, TxCompletionStatus,
-    TxErrorDetail,
-};
