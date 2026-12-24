@@ -1,11 +1,11 @@
 //! The HIL services the image mounts, and the console's end of the network's
 //! wire.
 
-use oer_hil_services_ethernet::{Came, Commander, Frame, Handed, Wire, Work, Worked};
+use oer_hil_services_ethernet::{Commander, Frame, Wire, Work, Worked};
 use oer_portable_memory_hand_over::QueueNotify;
 
+use crate::cable::Plug;
 use crate::channel::End;
-use crate::port::DEPTH;
 
 oer_protocols_hil_agent::image_keys! {
     /// The network image: the base module and the Ethernet service.
@@ -16,26 +16,24 @@ oer_protocols_hil_agent::image_keys! {
 #[cfg(target_arch = "riscv32")]
 pub(crate) const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image { keys: KEYS };
 
-/// The console's end of the wire.
-pub(crate) struct Host<W: 'static, P: 'static>(pub(crate) End<Frame, Frame, DEPTH, W, P>);
+/// The console's end of the cable.
+pub(crate) struct Host<W: 'static, P: 'static>(pub(crate) Plug<W, P>);
 
 impl<W: QueueNotify, P: QueueNotify> Wire for Host<W, P> {
-    fn give(&mut self, frame: &Frame) -> Handed {
-        // Between two tasks, and between two harts, a frame goes by value.
-        match self.0.try_send(frame.clone()) {
-            Ok(()) => Handed::Taken,
-            Err(_) => Handed::Full,
-        }
+    fn coming(&mut self) -> Option<&mut Frame> {
+        self.0.out.next()
     }
 
-    fn take(&mut self, place: &mut Frame) -> Came {
-        match self.0.try_receive() {
-            Some(frame) => {
-                *place = frame;
-                Came::Frame
-            }
-            None => Came::Nothing,
-        }
+    fn give(&mut self) {
+        self.0.out.send();
+    }
+
+    fn going(&mut self) -> Option<&Frame> {
+        self.0.came.oldest()
+    }
+
+    fn taken(&mut self) {
+        self.0.came.done();
     }
 }
 

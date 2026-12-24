@@ -697,26 +697,29 @@ fn the_diagnostic_is_the_last_anomaly_and_decides_nothing() {
 }
 
 #[test]
-fn a_block_ack_completion_without_its_bit_reads_as_no_block_ack() {
+fn a_single_sent_without_its_block_ack_is_not_answered() {
     let snr = MacAckSnr::from_bits_model(27);
-    let tx = MacTxCompletionObservation::new_model(
-        MacTxCompletionStatus::Named(TxCompletionStatus::Success),
-        0,
-    )
-    .with_ack_snr_model(snr);
+    let tx = MacTxCompletionObservation::new_model(MacTxCompletionStatus::Success)
+        .with_ack_snr_model(snr);
     assert_eq!(read(&tx), Read::End(EndIs::Sent));
     let rate = PhyRate::Legacy(LegacyRate::Ofdm6M);
-    let end = |received| {
-        let block_ack = MacHtAmpduCompletionObservation::new_model(tx, 0, 0, 0b1, received);
-        outcome(EndIs::Sent, answered(&block_ack), rate)
+    let end = |block_ack| {
+        outcome(
+            EndIs::Sent,
+            answered(&MacTxBlockAckCompletion { tx, block_ack }),
+            rate,
+        )
     };
     assert_eq!(
-        end(false),
+        end(None),
         TxOutcome::Ended(SingleEnd::AckTimeout(once(rate))),
-        "the words without their bit name no BlockAck"
+        "none came"
     );
     assert_eq!(
-        end(true),
+        end(Some(MacTxBlockAck {
+            starting_sequence: U32::ZERO,
+            bitmap: 0b1
+        })),
         TxOutcome::Ended(SingleEnd::Delivered {
             air: once(rate),
             response: SingleResponse::BlockAck {
@@ -724,7 +727,7 @@ fn a_block_ack_completion_without_its_bit_reads_as_no_block_ack() {
                 ack: snr,
             },
         }),
-        "with the bit, the BlockAck"
+        "the one that came"
     );
 }
 
@@ -1141,22 +1144,21 @@ fn an_aggregate_ends_as_its_queue_says() {
 }
 
 /// Every kind of end reads as an aggregate's; only a chain that went out and
-/// whose BlockAck's bit is set is delivered, with its window.
+/// whose BlockAck came is delivered, with its window.
 #[test]
 fn an_aggregate_is_delivered_by_its_block_ack_alone() {
     let snr = MacAckSnr::from_bits_model(27);
-    let tx = MacTxCompletionObservation::new_model(
-        MacTxCompletionStatus::Named(TxCompletionStatus::Success),
-        0,
-    )
-    .with_ack_snr_model(snr);
-    let end = |is, received| {
-        let block_ack = MacHtAmpduCompletionObservation::new_model(tx, 0, 4_093, 0b1011, received);
-        aggregate_outcome(is, &block_ack, RATE)
-    };
+    let tx = MacTxCompletionObservation::new_model(MacTxCompletionStatus::Success)
+        .with_ack_snr_model(snr);
+    let came = Some(MacTxBlockAck {
+        starting_sequence: U32::constant::<4_093>(),
+        bitmap: 0b1011,
+    });
+    let end =
+        |is, block_ack| aggregate_outcome(is, &MacTxBlockAckCompletion { tx, block_ack }, RATE);
     let lost = TxOutcome::Ended(AggregateEnd::AckTimeout(once(RATE)));
     assert_eq!(
-        end(EndIs::Sent, true),
+        end(EndIs::Sent, came),
         TxOutcome::Ended(AggregateEnd::Delivered {
             air: once(RATE),
             report: BlockAckReport::new(
@@ -1166,22 +1168,22 @@ fn an_aggregate_is_delivered_by_its_block_ack_alone() {
             ack: snr,
         })
     );
-    assert_eq!(end(EndIs::Sent, false), lost);
-    assert_eq!(end(EndIs::AckTimeout, true), lost);
+    assert_eq!(end(EndIs::Sent, None), lost);
+    assert_eq!(end(EndIs::AckTimeout, came), lost);
     assert_eq!(
-        end(EndIs::CtsTimeout, true),
+        end(EndIs::CtsTimeout, came),
         TxOutcome::Ended(AggregateEnd::CtsTimeout(None))
     );
     assert_eq!(
-        end(EndIs::NotSent, true),
+        end(EndIs::NotSent, came),
         TxOutcome::Ended(AggregateEnd::ContentionLimit(None))
     );
     assert_eq!(
-        end(EndIs::KeyRefused, true),
+        end(EndIs::KeyRefused, came),
         TxOutcome::Indeterminate(IndeterminateCause::KeyRefused)
     );
     assert_eq!(
-        end(EndIs::Aborted, true),
+        end(EndIs::Aborted, came),
         TxOutcome::Indeterminate(IndeterminateCause::Aborted)
     );
 }

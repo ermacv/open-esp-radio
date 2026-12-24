@@ -44,14 +44,14 @@ pub use receive_statistics::{
 pub use transmit::{
     MAC_TX_ABORT_SETTLE, MacAckSnr, MacAifsn, MacBackoff, MacDsssPreamble, MacHeApepLength,
     MacHeDcm, MacHeMcs, MacHeRate, MacHeSpatialReuse, MacHeTxFormat, MacHeTxParameters,
-    MacHeTxProgram, MacHtAmpduCompletionObservation, MacHtLength, MacHtMcs, MacHtRate,
-    MacHtTxFormat, MacHtTxParameters, MacHtTxProgram, MacLegacyLength, MacLegacyRate,
-    MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse, MacMinimumMpduLength,
-    MacOrdinaryTxQueueSnapshot, MacTxAbortOutcome, MacTxCompleted, MacTxCompletionObservation,
-    MacTxCompletionStatus, MacTxControlFrame, MacTxDescriptorCount, MacTxDetachStuck, MacTxEnd,
-    MacTxEnds, MacTxFlow, MacTxKey, MacTxPowerCode, MacTxPowerCodes, MacTxProgram, MacTxProtection,
-    MacTxPtiProgram, MacTxQueueAborted, MacTxQueueOwnership, MacTxQueuePending, MacTxQueueSettings,
-    MacTxTimedOut, MacTxTimeout, TX_BLOCK_ACK_BITMAP_BITS, TX_CCMP_MIC_BYTES, TX_FCS_BYTES,
+    MacHeTxProgram, MacHtLength, MacHtMcs, MacHtRate, MacHtTxFormat, MacHtTxParameters,
+    MacHtTxProgram, MacLegacyLength, MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram,
+    MacLegacyTxResponse, MacMinimumMpduLength, MacOrdinaryTxQueueSnapshot, MacTxAbortOutcome,
+    MacTxBlockAck, MacTxBlockAckCompletion, MacTxCompleted, MacTxCompletionObservation,
+    MacTxCompletionStatus, MacTxControlFrame, MacTxDescriptorCount, MacTxDetachStuck, MacTxDetail,
+    MacTxEnd, MacTxEnds, MacTxFlow, MacTxKey, MacTxPowerCode, MacTxPowerCodes, MacTxProgram,
+    MacTxProtection, MacTxPtiProgram, MacTxQueueAborted, MacTxQueueOwnership, MacTxQueuePending,
+    MacTxQueueSettings, MacTxTimedOut, MacTxTimeout, TX_CCMP_MIC_BYTES, TX_FCS_BYTES,
     TX_TAIL_BYTES, TxMic, TxPsdu,
 };
 pub use transmit_power::{

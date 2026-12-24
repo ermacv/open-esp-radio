@@ -35,19 +35,12 @@ fn the_uplink_s_two_flags_are_two_edges() {
     }
 }
 
-/// Bits 16 to 23 are the eight identifiers' in their order: over zeros, one
+/// Bits 13 to 20 are the eight identifiers' in their order: over zeros, one
 /// store of the identifier's own bit; over ones, of every other.
 #[test]
 fn each_traffic_identifier_has_its_own_bit() {
-    let first = stored(0, |mac| {
-        mac.set_he_trigger_based_tid(Index::constant::<0>(), TriggerBasedTid::Enabled);
-    });
-    let [lowest] = first[..] else {
-        panic!("one store");
-    };
-    assert_eq!(lowest.count_ones(), 1);
     for tid in MacHeTid::every() {
-        let bit = lowest << tid.get();
+        let bit = 1_u32 << 13 << tid.get();
         assert_eq!(
             stored(0, |mac| {
                 mac.set_he_trigger_based_tid(tid, TriggerBasedTid::Enabled);

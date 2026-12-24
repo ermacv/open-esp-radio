@@ -52,7 +52,7 @@ sources = ["BLOB_LIBPP_HAL_MAC_SET_BSSID", "BLOB_LIBPP_RX_POLICY", "BLOB_LIBPP_H
 provenance = "observed"
 
 [review.entity."BSSID_HIGH%s.ASSOCIATION_ID"]
-sources = ["BLOB_LIBPP_HAL_RX_MISC_DEBUG"]
+sources = ["BLOB_LIBPP_HAL_RX_MISC_DEBUG", "HW_WIFIMAC_TRIGGER_ANSWERS_20261224"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -172,7 +172,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."BROADCAST_RU_LOW.ASSOCIATION_ID"]
-sources = ["BLOB_LIBPP_HAL_HE_SET_MMSS_AND_AID"]
+sources = ["BLOB_LIBPP_HAL_HE_SET_MMSS_AND_AID", "HW_WIFIMAC_TRIGGER_ANSWERS_20261224"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -265,7 +265,7 @@ sources = ["BLOB_LIBPP_HAL_MAC_SET_ADDR", "BLOB_LIBPP_RX_POLICY"]
 provenance = "observed"
 
 [review.entity."ADDRESS_HIGH%s.RX_POLICY_ENABLE"]
-sources = ["BLOB_LIBPP_HAL_MAC_SET_ADDR", "BLOB_LIBPP_RX_POLICY", "BLOB_LIBNET80211_WIFI_RX_POLICY"]
+sources = ["BLOB_LIBPP_HAL_MAC_SET_ADDR", "BLOB_LIBPP_RX_POLICY", "BLOB_LIBNET80211_WIFI_RX_POLICY", "HW_WIFIMAC_ADDRESS_WITHOUT_A_RULE_20261224"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "partial"
@@ -1210,7 +1210,7 @@ sources = ["BLOB_LIBPP_PP_DEBUG_HW_STATISTICS"]
 provenance = "observed"
 
 [review.entity."RX_TRIGGER"]
-sources = ["BLOB_LIBPP_HAL_HE_TB_DIAGNOSTICS"]
+sources = ["BLOB_LIBPP_HAL_HE_TB_DIAGNOSTICS", "HW_WIFIMAC_TRIGGER_ANSWERS_20261224"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -1223,7 +1223,7 @@ provenance = "observed"
 sources = ["S31_MMIO_DECLARED_201043A0"]
 
 [review.entity."TB_TRANSMISSION"]
-sources = ["BLOB_LIBPP_HAL_HE_TB_DIAGNOSTICS"]
+sources = ["BLOB_LIBPP_HAL_HE_TB_DIAGNOSTICS", "HW_WIFIMAC_TRIGGER_ANSWERS_20261224"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -1237,7 +1237,7 @@ sources = ["BLOB_LIBPP_HAL_HE_TB_DIAGNOSTICS"]
 provenance = "observed"
 
 [review.entity."WORD_03A8_OPAQUE"]
-sources = ["S31_MMIO_USE_201043A8"]
+sources = ["S31_MMIO_USE_201043A8", "HW_WIFIMAC_TRIGGER_ANSWERS_20261224"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -1497,6 +1497,16 @@ sources = ["S31_MMIO_MANUAL_20104450"]
 accuracy = "exact"
 completeness = "partial"
 
+[review.entity."ACK_CCK_RATE_TABLE.BITS_28_29_OPAQUE"]
+sources = ["BLOB_COLD_START_WHOLE_STORES_20261224"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."ACK_CCK_RATE_TABLE.BIT_31_OPAQUE"]
+sources = ["BLOB_COLD_START_WHOLE_STORES_20261224"]
+accuracy = "exact"
+completeness = "partial"
+
 [review.entity."ACK_SCCK_RATE_TABLE"]
 sources = ["BLOB_LIBPP_HAL_RESPONSE_RATE_DEBUG"]
 provenance = "observed"
@@ -1557,6 +1567,11 @@ provenance = "observed"
 [review.entity."CTS_CCK_RATE_TABLE.RATE_2M_SHORT_PREAMBLE"]
 sources = ["BLOB_LIBPP_MAC_TXRX_CALLBACKS", "BLOB_LIBPP_HAL_RESPONSE_RATE_DEBUG"]
 provenance = "observed"
+
+[review.entity."CTS_CCK_RATE_TABLE.BITS_24_31_OPAQUE"]
+sources = ["BLOB_COLD_START_WHOLE_STORES_20261224"]
+accuracy = "exact"
+completeness = "partial"
 
 [review.entity."CTS_SCCK_RATE_TABLE"]
 sources = ["BLOB_LIBPP_HAL_RESPONSE_RATE_DEBUG"]
@@ -2185,6 +2200,16 @@ completeness = "partial"
 
 [review.entity."POLICY_CONTROL.BITS_6_21_OPAQUE"]
 sources = ["BLOB_MAC_CRYPTO_PROFILE_MODES_20261104"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."POLICY_CONTROL.BITS_0_5_OPAQUE"]
+sources = ["BLOB_COLD_START_WHOLE_STORES_20261224"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."POLICY_CONTROL.BITS_22_31_OPAQUE"]
+sources = ["BLOB_COLD_START_WHOLE_STORES_20261224"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -3737,7 +3762,7 @@ sources = ["BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_
 sources = ["BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "BLOB_LIBNET80211_HE_TID_BITMAP", "HIL_OPEN_HE_BSR_TID_LIFECYCLE_2026_07_29", "HIL_OPEN_HE_TB_QUEUE_PUBLICATION_2026_07_30"]
 
 [review.entity."HE_BUFFER_STATUS_CONTROL.TRIGGER_BASED_TID_0_ENABLED"]
-sources = ["BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "BLOB_LIBNET80211_HE_TID_BITMAP", "HIL_OPEN_HE_BSR_TID_LIFECYCLE_2026_07_29", "HIL_OPEN_HE_TB_QUEUE_PUBLICATION_2026_07_30"]
+sources = ["BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "BLOB_LIBNET80211_HE_TID_BITMAP", "HIL_OPEN_HE_BSR_TID_LIFECYCLE_2026_07_29", "HIL_OPEN_HE_TB_QUEUE_PUBLICATION_2026_07_30", "HW_WIFIMAC_TRIGGER_ANSWERS_20261224"]
 
 [review.entity."HE_BUFFER_STATUS_CONTROL.TRIGGER_BASED_TID_1_ENABLED"]
 sources = ["BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "BLOB_LIBNET80211_HE_TID_BITMAP", "HIL_OPEN_HE_BSR_TID_LIFECYCLE_2026_07_29", "HIL_OPEN_HE_TB_QUEUE_PUBLICATION_2026_07_30"]
@@ -4043,7 +4068,7 @@ sources = ["BLOB_LIBPP_PP_DEBUG_HW_STATISTICS"]
 provenance = "observed"
 
 [review.entity."TRCTS"]
-sources = ["BLOB_LIBPP_PP_DEBUG_HW_STATISTICS"]
+sources = ["BLOB_LIBPP_PP_DEBUG_HW_STATISTICS", "HW_WIFIMAC_TRIGGER_ANSWERS_20261224"]
 provenance = "observed"
 
 [review.entity."TRCTS.VALUE"]
@@ -6729,7 +6754,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."INTERFACE_CONTROL%s.MGMT_RX_CRYPTO_ENABLED"]
-sources = ["BLOB_MAC_MGMT_RX_CRYPTO_INDICATOR_20261104", "BLOB_MAC_MGMT_CCMP_CALLBACK_PATH_20261104"]
+sources = ["HW_WIFIMAC_MANAGEMENT_OPENED_20261224", "BLOB_MAC_MGMT_RX_CRYPTO_INDICATOR_20261104", "BLOB_MAC_MGMT_CCMP_CALLBACK_PATH_20261104"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "partial"
@@ -6748,6 +6773,26 @@ completeness = "partial"
 [review.entity."INTERFACE_CONTROL%s.SMS4_MODE"]
 sources = ["BLOB_MAC_CRYPTO_PROFILE_MODES_20261104"]
 provenance = "observed"
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."INTERFACE_CONTROL%s.BITS_2_7_OPAQUE"]
+sources = ["BLOB_COLD_START_WHOLE_STORES_20261224"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."INTERFACE_CONTROL%s.BITS_10_15_OPAQUE"]
+sources = ["BLOB_COLD_START_WHOLE_STORES_20261224"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."INTERFACE_CONTROL%s.BITS_18_27_OPAQUE"]
+sources = ["BLOB_COLD_START_WHOLE_STORES_20261224"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."INTERFACE_CONTROL%s.BIT_29_OPAQUE"]
+sources = ["BLOB_COLD_START_WHOLE_STORES_20261224"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -6797,6 +6842,26 @@ completeness = "partial"
 [review.entity."CONTEXT2_CRYPTO_CONTROL.SMS4_MODE"]
 sources = ["BLOB_MAC_CRYPTO_PROFILE_MODES_20261104"]
 provenance = "observed"
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."CONTEXT2_CRYPTO_CONTROL.BITS_2_7_OPAQUE"]
+sources = ["BLOB_COLD_START_WHOLE_STORES_20261224"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."CONTEXT2_CRYPTO_CONTROL.BITS_10_15_OPAQUE"]
+sources = ["BLOB_COLD_START_WHOLE_STORES_20261224"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."CONTEXT2_CRYPTO_CONTROL.BITS_18_27_OPAQUE"]
+sources = ["BLOB_COLD_START_WHOLE_STORES_20261224"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."CONTEXT2_CRYPTO_CONTROL.BIT_29_OPAQUE"]
+sources = ["BLOB_COLD_START_WHOLE_STORES_20261224"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -8716,7 +8781,7 @@ class = "read-only"
 [[registers]]
 name = "WORD_03A8_OPAQUE"
 offset = 0x3a8
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
+description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established. The hardware counts in it: in the low half each MU-BAR for this station whose traffic identifier is not among those that HE_BUFFER_STATUS_CONTROL enables, and the high half rose by one where a Trigger with carrier sense went without its answer."
 
 [[registers.fields]]
 name = "BITS_0_31_OPAQUE"
@@ -8983,6 +9048,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 [[registers]]
 name = "ACK_RATE_TABLE"
 offset = 0x44c
+store-without-read = { sources = ["BLOB_COLD_START_WHOLE_STORES_20261224"] }
 description = "ACK_TAB0. hal_he_set_ack_rate(0) publishes 0x00090a0b; complete dbg_read_ack_rate names its three byte lanes."
 
 [[registers.fields]]
@@ -9015,6 +9081,7 @@ write-range = { min = 0x0, max = 0xff }
 [[registers]]
 name = "ACK_CCK_RATE_TABLE"
 offset = 0x450
+store-without-read = { sources = ["BLOB_COLD_START_WHOLE_STORES_20261224"] }
 description = "ACK_TAB1. hal_he_set_ack_rate(0) publishes 0x00050100; complete dbg_read_ack_rate names the 1M, 2M and short-preamble 2M lanes."
 
 [[registers.fields]]
@@ -9050,6 +9117,18 @@ bits = "30"
 class = "plain"
 description = "Observed source use; the individual hardware meaning is unknown."
 
+[[registers.fields]]
+name = "BITS_28_29_OPAQUE"
+bits = "29:28"
+class = "plain"
+description = "Observed as zero in the vendor's store of the whole word (libpp[hal_mac_ctl.o]::hal_he_set_ack_rate); the hardware meaning is unknown."
+
+[[registers.fields]]
+name = "BIT_31_OPAQUE"
+bits = "31"
+class = "plain"
+description = "Observed as zero in the vendor's store of the whole word (libpp[hal_mac_ctl.o]::hal_he_set_ack_rate); the hardware meaning is unknown."
+
 [[registers]]
 name = "ACK_SCCK_RATE_TABLE"
 offset = 0x454
@@ -9078,6 +9157,7 @@ class = "plain"
 [[registers]]
 name = "CTS_RATE_TABLE"
 offset = 0x458
+store-without-read = { sources = ["BLOB_COLD_START_WHOLE_STORES_20261224"] }
 description = "CTS_TAB0. hal_he_set_ack_rate(0) publishes 0x00090a0b; complete dbg_read_cts_rate names its three byte lanes."
 
 [[registers.fields]]
@@ -9110,6 +9190,7 @@ write-range = { min = 0x0, max = 0xff }
 [[registers]]
 name = "CTS_CCK_RATE_TABLE"
 offset = 0x45c
+store-without-read = { sources = ["BLOB_COLD_START_WHOLE_STORES_20261224"] }
 description = "CTS_TAB1. hal_he_set_ack_rate(0) publishes 0x00050100; complete dbg_read_cts_rate names the 1M, 2M and short-preamble 2M lanes."
 
 [[registers.fields]]
@@ -9132,6 +9213,12 @@ values = [{ name = "DSSS_2M_SHORT", value = 5 }]
 bits = "23:16"
 class = "plain"
 write-range = { min = 0x0, max = 0xff }
+
+[[registers.fields]]
+name = "BITS_24_31_OPAQUE"
+bits = "31:24"
+class = "plain"
+description = "Observed as zero in the vendor's store of the whole word (libpp[hal_mac_ctl.o]::hal_he_set_ack_rate); the hardware meaning is unknown."
 
 [[registers]]
 name = "CTS_SCCK_RATE_TABLE"
@@ -9866,6 +9953,7 @@ class = "read-only"
 name = "INTERFACE_CONTROL%s"
 offset = 0x800
 dim = { count = 2, stride = 0x4 }
+store-without-read = { sources = ["BLOB_COLD_START_WHOLE_STORES_20261224"] }
 description = "STA (index 0) and AP (index 1) interface-wide crypto profiles, separate from key-table ownership. Ordinary CCMP writes 0x00030103 plus the negotiated SPP bit. The vendor management-RX getter interprets bit 17 only in these two words."
 
 [[registers.fields]]
@@ -9898,7 +9986,7 @@ description = "Set in every inspected STA/AP enable, cold-init and disable profi
 name = "MGMT_RX_CRYPTO_ENABLED"
 bits = "17"
 class = "plain"
-description = "Project-assigned name from hal_crypto_mgmt_rx_enabled and wdev_is_mgmt_hwdecr_enabled. In the inspected protected ESP-NOW management-action consumer, this indicator selects framing/key-metadata handling. That chain does not demonstrate a software-AES versus hardware-AES choice. The separate ieee80211_ccmp_decrypt path invokes a configurable CCMP callback; this getter branch does not prove whether that callback is avoided."
+description = "Set, the MAC opens a protected individually addressed management frame under the interface's key and gives it with its body clear and its MIC cut, and gives none whose MIC is wrong; clear, it gives the frame sealed as it came, whatever its MIC, with RX_STATE 0 (HW_WIFIMAC_MANAGEMENT_OPENED_20261224, a station's interface in the scan's receive state). Protected non-QoS Data with a right MIC was opened with the bit set and clear alike. Project-assigned name from hal_crypto_mgmt_rx_enabled and wdev_is_mgmt_hwdecr_enabled. In the inspected protected ESP-NOW management-action consumer, this indicator selects framing/key-metadata handling. That chain does not demonstrate a software-AES versus hardware-AES choice. The separate ieee80211_ccmp_decrypt path invokes a configurable CCMP callback; this getter branch does not prove whether that callback is avoided."
 
 [[registers.fields]]
 name = "WEP_MODE"
@@ -9918,9 +10006,34 @@ bits = "31"
 class = "plain"
 description = "Project-assigned name. The vendor interface profile sets this bit for the independently identified SMS4 key type (API 4), clearing it for the other inspected types."
 
+[[registers.fields]]
+name = "BITS_2_7_OPAQUE"
+bits = "7:2"
+class = "plain"
+description = "Observed as zero in the vendor's store of the whole word (libpp[hal_crypto.o]::hal_crypto_init); the hardware meaning is unknown."
+
+[[registers.fields]]
+name = "BITS_10_15_OPAQUE"
+bits = "15:10"
+class = "plain"
+description = "Observed as zero in the vendor's store of the whole word (libpp[hal_crypto.o]::hal_crypto_init); the hardware meaning is unknown."
+
+[[registers.fields]]
+name = "BITS_18_27_OPAQUE"
+bits = "27:18"
+class = "plain"
+description = "Observed as zero in the vendor's store of the whole word (libpp[hal_crypto.o]::hal_crypto_init); the hardware meaning is unknown."
+
+[[registers.fields]]
+name = "BIT_29_OPAQUE"
+bits = "29"
+class = "plain"
+description = "Observed as zero in the vendor's store of the whole word (libpp[hal_crypto.o]::hal_crypto_init); the hardware meaning is unknown."
+
 [[registers]]
 name = "CONTEXT2_CRYPTO_CONTROL"
 offset = 0x808
+store-without-read = { sources = ["BLOB_COLD_START_WHOLE_STORES_20261224"] }
 description = "Project-assigned name for hardware crypto selector two, positively selected by the vendor NAN CCMP-key installer. Enable always sets bit 16 while bit 17 follows a separate argument; NAN passes zero, whereas the generic key path derives the argument from PMF state. The STA/AP management-RX getter never reads this word. SOURCE: BLOB_MAC_CRYPTO_INTERFACE_PROFILES_20261104."
 
 [[registers.fields]]
@@ -9973,9 +10086,34 @@ bits = "31"
 class = "plain"
 description = "Project-assigned name. The vendor interface profile sets this bit for the independently identified SMS4 key type (API 4), clearing it for the other inspected types."
 
+[[registers.fields]]
+name = "BITS_2_7_OPAQUE"
+bits = "7:2"
+class = "plain"
+description = "Observed as zero in the vendor's store of the whole word (libpp[hal_crypto.o]::hal_crypto_init); the hardware meaning is unknown."
+
+[[registers.fields]]
+name = "BITS_10_15_OPAQUE"
+bits = "15:10"
+class = "plain"
+description = "Observed as zero in the vendor's store of the whole word (libpp[hal_crypto.o]::hal_crypto_init); the hardware meaning is unknown."
+
+[[registers.fields]]
+name = "BITS_18_27_OPAQUE"
+bits = "27:18"
+class = "plain"
+description = "Observed as zero in the vendor's store of the whole word (libpp[hal_crypto.o]::hal_crypto_init); the hardware meaning is unknown."
+
+[[registers.fields]]
+name = "BIT_29_OPAQUE"
+bits = "29"
+class = "plain"
+description = "Observed as zero in the vendor's store of the whole word (libpp[hal_crypto.o]::hal_crypto_init); the hardware meaning is unknown."
+
 [[registers]]
 name = "WORD_080C_OPAQUE"
 offset = 0x80c
+store-without-read = { sources = ["BLOB_COLD_START_WHOLE_STORES_20261224"] }
 description = "Fourth full-word cold-init store, cleared by complete hal_crypto_init. Its algorithm-specific meaning is not yet recovered."
 
 [[registers.fields]]
@@ -9986,6 +10124,7 @@ class = "plain"
 [[registers]]
 name = "POLICY_CONTROL"
 offset = 0x810
+store-without-read = { sources = ["BLOB_COLD_START_WHOLE_STORES_20261224"] }
 description = "Shared crypto policy word. The inspected SMS4 interface profile sets bits 21:6 together to all ones; other inspected cipher profiles clear them, preserving bits 31:22 and 5:0. Individual lane meanings remain unknown."
 
 [[registers.fields]]
@@ -9994,6 +10133,18 @@ bits = "21:6"
 class = "plain"
 description = "All sixteen bits are set for the inspected SMS4 profile and cleared otherwise; their individual hardware functions are not established."
 write-range = { min = 0x0, max = 0xffff }
+
+[[registers.fields]]
+name = "BITS_0_5_OPAQUE"
+bits = "5:0"
+class = "plain"
+description = "Observed as zero in the vendor's store of the whole word (libpp[hal_crypto.o]::hal_crypto_init); the hardware meaning is unknown."
+
+[[registers.fields]]
+name = "BITS_22_31_OPAQUE"
+bits = "31:22"
+class = "plain"
+description = "Observed as zero in the vendor's store of the whole word (libpp[hal_crypto.o]::hal_crypto_init); the hardware meaning is unknown."
 
 [[registers]]
 name = "KEY_VALID_BITMAP"
@@ -15440,7 +15591,7 @@ name = "HE_SCRATCH%s"
 offset = 0x15f0
 dim = { count = 120, stride = 0x4 }
 store-without-read = { sources = ["BLOB_HE_TRIGGER_QUEUE_AND_NARROW_RU_STORES_20261224"] }
-description = "Parent clears 120 consecutive words from 0x201055f0 through 0x201057cc. Complete dbg_read_tx_mplen reads the same aperture as the hardware TX MPDU-length link table and names bits 13:0 MPDU_LEN and bits 20:14 NEXT. Complete libpp[hal_mac_tx.o]::mac_tx_set_mplen stores the whole word without a read, bits 31:21 zero: the fourteen-bit DMA metadata length (plus four when metadata word one bit 28 is set), and the link to the next allocated entry; the terminal entry uses NEXT=0x7f."
+description = "Parent clears 120 consecutive words from 0x201055f0 through 0x201057cc. Complete dbg_read_tx_mplen reads the same aperture as the hardware TX MPDU-length link table and names bits 13:0 MPDU_LEN and bits 20:14 NEXT. Complete libpp[hal_mac_tx.o]::mac_tx_set_mplen stores the whole word without a read, bits 31:21 zero: the fourteen-bit DMA metadata length (plus four when bit 24 of metadata word one, HTC, is set), and the link to the next allocated entry; the terminal entry uses NEXT=0x7f."
 
 [[registers.fields]]
 name = "MPDU_LENGTH"

@@ -16,7 +16,8 @@ use super::*;
 use crate::mac::tests::{Registers, read, read_answered, same, same_answered};
 use crate::mac::values::MacKeyEntryIndex;
 use crate::registers::{
-    AcknowledgeMacTxCompletionConsumed, complete_state, control_n, queue_state,
+    AcknowledgeMacTxCompletionConsumed, alternate, complete_state, control_n, queue_state,
+    tx_queue_information_q1,
 };
 
 const HEAD: u32 = 0x2f01_2344;
@@ -72,147 +73,287 @@ fn a_completion_is_read_from_the_alternate_result_after_a_trigger_based_send() {
     assert_eq!(completion.flow(), MacTxFlow::TriggerBased);
     assert_eq!(
         completion.status(),
-        MacTxCompletionStatus::Unnamed(U32::constant::<0xf>())
+        MacTxCompletionStatus::Unnamed {
+            status: U32::constant::<0xf>(),
+            detail: U32::constant::<0xff>(),
+        }
     );
-    assert_eq!(completion.detail(), 0xff);
     assert_eq!(completion.trigger_based_packet_count(), 0x7f);
     assert_eq!(completion.secondary_trigger_based_packet_count(), 0x7f);
 }
 
-/// Each queue's words, its own: the packet count, the three results at its bank,
-/// the flow's bit, and the clear word written back with the queue's bit beside
-/// what it read.
+/// What a completion's taking does for `queue`: the packet count, the three
+/// results at its bank, the flow's word, and the clear word written back with
+/// the queue's bit beside what it read.
+fn completion_taken(mac: &mut Registers<'_>, queue: MacTxQueueIndex) {
+    let (bank, event) = match queue {
+        MacTxQueueIndex::Zero => (
+            Index::constant::<3>(),
+            AcknowledgeMacTxCompletionConsumed::Queue0,
+        ),
+        MacTxQueueIndex::One => (
+            Index::constant::<2>(),
+            AcknowledgeMacTxCompletionConsumed::Queue1,
+        ),
+        MacTxQueueIndex::Two => (
+            Index::constant::<1>(),
+            AcknowledgeMacTxCompletionConsumed::Queue2,
+        ),
+        MacTxQueueIndex::Three => (
+            Index::constant::<0>(),
+            AcknowledgeMacTxCompletionConsumed::Queue3,
+        ),
+    };
+    let block = &mac.block_ack;
+    match queue {
+        MacTxQueueIndex::Zero => {
+            block.read_tx_queue_information_q0();
+        }
+        MacTxQueueIndex::One => {
+            block.read_tx_queue_information_q1();
+        }
+        MacTxQueueIndex::Two => {
+            block.read_tx_queue_information_q2();
+        }
+        MacTxQueueIndex::Three => {
+            block.read_tx_queue_information_q3();
+        }
+    }
+    mac.tx_completion.read_aux_c(bank);
+    mac.tx_completion.read_primary(bank);
+    mac.tx_completion.read_alternate(bank);
+    let common = &mut mac.tx_common;
+    common.read_queue_state();
+    let held = common.sample_acknowledge_mac_tx_completion();
+    common.acknowledge_acknowledge_mac_tx_completion(held, Some(event));
+    common.order(Fence::All);
+}
+
 #[test]
 fn a_completion_is_taken_from_its_queue_s_words() {
-    const EVENTS: [AcknowledgeMacTxCompletionConsumed; 4] = [
-        AcknowledgeMacTxCompletionConsumed::Queue0,
-        AcknowledgeMacTxCompletionConsumed::Queue1,
-        AcknowledgeMacTxCompletionConsumed::Queue2,
-        AcknowledgeMacTxCompletionConsumed::Queue3,
-    ];
-    for ((queue, event), bank) in MacTxQueueIndex::ALL.into_iter().zip(EVENTS).zip([
-        Index::constant::<3>(),
-        Index::constant::<2>(),
-        Index::constant::<1>(),
-        Index::constant::<0>(),
-    ]) {
+    for queue in MacTxQueueIndex::ALL {
         same(
             |mac| {
                 mac.take_mac_tx_completion(MacTxCompleted { queue });
             },
+            |mac| completion_taken(mac, queue),
+        );
+    }
+}
+
+/// The four words of `queue`'s BlockAck: the sequence, the bitmap's halves, and
+/// the word whose bit says that one came.
+macro_rules! block_ack_words {
+    ($block:expr, $sequence:ident, $low:ident, $high:ident, $came:ident) => {{
+        let block = $block;
+        (
+            block.$sequence().starting_sequence(),
+            block.$low().bitmap(),
+            block.$high().bitmap(),
+            block.$came().block_ack_received(),
+        )
+    }};
+}
+
+fn block_ack_of(mac: &Registers<'_>, queue: MacTxQueueIndex) -> (U32<12>, u32, u32, bool) {
+    let block = &mac.block_ack;
+    match queue {
+        MacTxQueueIndex::Zero => block_ack_words!(
+            block,
+            read_tx_block_ack_control_sequence_q0,
+            read_tx_block_ack_bitmap_low_q0,
+            read_tx_block_ack_bitmap_high_q0,
+            read_tx_block_ack_transmitter_address_high_q0
+        ),
+        MacTxQueueIndex::One => block_ack_words!(
+            block,
+            read_tx_block_ack_control_sequence_q1,
+            read_tx_block_ack_bitmap_low_q1,
+            read_tx_block_ack_bitmap_high_q1,
+            read_tx_block_ack_transmitter_address_high_q1
+        ),
+        MacTxQueueIndex::Two => block_ack_words!(
+            block,
+            read_tx_block_ack_control_sequence_q2,
+            read_tx_block_ack_bitmap_low_q2,
+            read_tx_block_ack_bitmap_high_q2,
+            read_tx_block_ack_transmitter_address_high_q2
+        ),
+        MacTxQueueIndex::Three => block_ack_words!(
+            block,
+            read_tx_block_ack_control_sequence_q3,
+            read_tx_block_ack_bitmap_low_q3,
+            read_tx_block_ack_bitmap_high_q3,
+            read_tx_block_ack_transmitter_address_high_q3
+        ),
+    }
+}
+
+/// The queue's four words are read while its completion still holds them, and
+/// the completion is acknowledged after.
+#[test]
+fn a_block_ack_is_read_before_its_completion_is_acknowledged() {
+    for queue in MacTxQueueIndex::ALL {
+        same(
             |mac| {
-                let block = &mac.block_ack;
-                match queue {
-                    MacTxQueueIndex::Zero => {
-                        block.read_tx_queue_information_q0();
-                    }
-                    MacTxQueueIndex::One => {
-                        block.read_tx_queue_information_q1();
-                    }
-                    MacTxQueueIndex::Two => {
-                        block.read_tx_queue_information_q2();
-                    }
-                    MacTxQueueIndex::Three => {
-                        block.read_tx_queue_information_q3();
-                    }
-                }
-                mac.tx_completion.read_aux_c(bank);
-                mac.tx_completion.read_primary(bank);
-                mac.tx_completion.read_alternate(bank);
-                let common = &mut mac.tx_common;
-                common.read_queue_state();
-                let held = common.sample_acknowledge_mac_tx_completion();
-                common.acknowledge_acknowledge_mac_tx_completion(held, Some(event));
-                common.order(Fence::All);
+                mac.take_mac_block_ack_completion(MacTxCompleted { queue });
+            },
+            |mac| {
+                block_ack_of(mac, queue);
+                completion_taken(mac, queue);
             },
         );
     }
 }
 
-/// The BlockAck beside a completion is its queue's own four words: a number, a
-/// sequence, the bitmap's halves, and whether it came.
+/// Each word answers another number, so another queue's word is another value.
 #[test]
-fn a_captured_block_ack_is_read_from_its_queue_s_words() {
-    // Each word answers another number: its offset, in every nibble's reach.
+fn a_captured_block_ack_holds_its_queue_s_numbers() {
     fn numbered(read: &Read) -> u32 {
         read.offset.get().wrapping_mul(0x0101_0107) ^ 0x8421_0000
     }
     for queue in MacTxQueueIndex::ALL {
-        let block_ack = read_answered(numbered, |mac| {
+        let taken = read_answered(numbered, |mac| {
             mac.take_mac_block_ack_completion(MacTxCompleted { queue })
         });
-        let (sequence, low, high, received) = read_answered(numbered, |mac| {
-            let words = &mac.block_ack;
-            match queue {
-                MacTxQueueIndex::Zero => (
-                    words
-                        .read_tx_block_ack_control_sequence_q0()
-                        .starting_sequence(),
-                    words.read_tx_block_ack_bitmap_low_q0().bitmap(),
-                    words.read_tx_block_ack_bitmap_high_q0().bitmap(),
-                    words
-                        .read_tx_block_ack_transmitter_address_high_q0()
-                        .block_ack_received(),
-                ),
-                MacTxQueueIndex::One => (
-                    words
-                        .read_tx_block_ack_control_sequence_q1()
-                        .starting_sequence(),
-                    words.read_tx_block_ack_bitmap_low_q1().bitmap(),
-                    words.read_tx_block_ack_bitmap_high_q1().bitmap(),
-                    words
-                        .read_tx_block_ack_transmitter_address_high_q1()
-                        .block_ack_received(),
-                ),
-                MacTxQueueIndex::Two => (
-                    words
-                        .read_tx_block_ack_control_sequence_q2()
-                        .starting_sequence(),
-                    words.read_tx_block_ack_bitmap_low_q2().bitmap(),
-                    words.read_tx_block_ack_bitmap_high_q2().bitmap(),
-                    words
-                        .read_tx_block_ack_transmitter_address_high_q2()
-                        .block_ack_received(),
-                ),
-                MacTxQueueIndex::Three => (
-                    words
-                        .read_tx_block_ack_control_sequence_q3()
-                        .starting_sequence(),
-                    words.read_tx_block_ack_bitmap_low_q3().bitmap(),
-                    words.read_tx_block_ack_bitmap_high_q3().bitmap(),
-                    words
-                        .read_tx_block_ack_transmitter_address_high_q3()
-                        .block_ack_received(),
-                ),
-            }
-        });
+        let (starting_sequence, low, high, came) =
+            read_answered(numbered, |mac| block_ack_of(mac, queue));
+        assert!(came, "the number raises the bit");
+        let block_ack = taken.block_ack.expect("one came");
+        assert_eq!(block_ack.starting_sequence, starting_sequence);
         assert_eq!(
-            u32::from(block_ack.block_ack_starting_sequence()),
-            sequence.get()
-        );
-        assert_eq!(
-            block_ack.block_ack_bitmap().to_le_bytes(),
+            block_ack.bitmap.to_le_bytes(),
             [low.to_le_bytes(), high.to_le_bytes()].concat()[..]
         );
-        assert_eq!(block_ack.block_ack_received(), received);
     }
-    assert!(
-        !read(0, |mac| mac
-            .read_tx_block_ack_observation(MacTxQueueIndex::Zero))
-        .block_ack_received
+}
+
+/// With one queue's bit up, that queue alone has a BlockAck, whatever the
+/// others' words hold.
+#[test]
+fn a_block_ack_came_to_the_queue_whose_bit_says_so() {
+    use crate::registers::{
+        tx_block_ack_transmitter_address_high_q0 as q0,
+        tx_block_ack_transmitter_address_high_q1 as q1,
+        tx_block_ack_transmitter_address_high_q2 as q2,
+        tx_block_ack_transmitter_address_high_q3 as q3,
+    };
+    let answers: [fn(&Read) -> u32; 4] = [
+        only::<{ q0::OFFSET }, { q0::BLOCK_ACK_RECEIVED_MASK }>,
+        only::<{ q1::OFFSET }, { q1::BLOCK_ACK_RECEIVED_MASK }>,
+        only::<{ q2::OFFSET }, { q2::BLOCK_ACK_RECEIVED_MASK }>,
+        only::<{ q3::OFFSET }, { q3::BLOCK_ACK_RECEIVED_MASK }>,
+    ];
+    for (raised, answer) in MacTxQueueIndex::ALL.into_iter().zip(answers) {
+        for queue in MacTxQueueIndex::ALL {
+            let taken = read_answered(answer, |mac| {
+                mac.take_mac_block_ack_completion(MacTxCompleted { queue })
+            });
+            assert_eq!(
+                taken.block_ack.is_some(),
+                queue == raised,
+                "{raised:?} up, {queue:?} asked"
+            );
+        }
+    }
+}
+
+/// After a Trigger-based transmission the second result word says how it ended,
+/// after an ordinary one the first: here the first holds a failure of the
+/// protection and the second one of the transmission, each with its own detail.
+#[test]
+fn the_last_transmission_s_kind_chooses_the_result_word() {
+    /// Queue one's bank.
+    const BANK: usize = 2;
+    fn results<const INFORMATION: u32>(read: &Read) -> u32 {
+        let at = usize::try_from(read.offset.get()).expect("an offset");
+        if at == tx_queue_information_q1::OFFSET {
+            INFORMATION
+        } else if at == primary::OFFSET + BANK * primary::STRIDE {
+            1 << primary::STATUS_START | 0xc0 << primary::DETAIL_START
+        } else if at == alternate::OFFSET + BANK * alternate::STRIDE {
+            4 << alternate::STATUS_START | 0x77 << alternate::DETAIL_START
+        } else {
+            0
+        }
+    }
+    let take = |mac: &mut Registers<'_>| {
+        mac.take_mac_tx_completion(MacTxCompleted {
+            queue: MacTxQueueIndex::One,
+        })
+    };
+    let ordinary = read_answered(results::<0>, take);
+    assert_eq!(ordinary.last_transmission(), MacTxFlow::Ordinary);
+    assert_eq!(
+        ordinary.status(),
+        MacTxCompletionStatus::RtsError(MacTxDetail::Named(RtsErrorDetail::SecurityKeyIndexError))
     );
-    assert!(
-        read(u32::MAX, |mac| mac
-            .read_tx_block_ack_observation(MacTxQueueIndex::Zero))
-        .block_ack_received
+    let triggered = read_answered(
+        results::<{ tx_queue_information_q1::LAST_TX_WAS_TRIGGER_BASED_MASK }>,
+        take,
     );
+    assert_eq!(triggered.last_transmission(), MacTxFlow::TriggerBased);
+    assert_eq!(
+        triggered.status(),
+        MacTxCompletionStatus::TxError(MacTxDetail::Unnamed(U32::constant::<0x77>()))
+    );
+}
+
+/// Each status with a dictionary's detail and with none: the detail of one is
+/// not read by the other's.
+#[test]
+fn a_status_takes_the_detail_of_its_own_dictionary() {
+    use MacTxDetail::{Named, Unnamed};
+    let collision = U32::constant::<1>();
+    let off_channel = U32::constant::<0xa0>();
+    for (status, detail, expected) in [
+        (0, collision, MacTxCompletionStatus::Success),
+        (
+            1,
+            collision,
+            MacTxCompletionStatus::RtsError(Named(RtsErrorDetail::Collision1)),
+        ),
+        (
+            1,
+            off_channel,
+            MacTxCompletionStatus::RtsError(Named(RtsErrorDetail::OffChannelCollisionA0)),
+        ),
+        (
+            1,
+            U32::ZERO,
+            MacTxCompletionStatus::RtsError(Unnamed(U32::ZERO)),
+        ),
+        (2, collision, MacTxCompletionStatus::CtsTimeout),
+        (
+            4,
+            collision,
+            MacTxCompletionStatus::TxError(Named(TxErrorDetail::Collision1)),
+        ),
+        (
+            4,
+            off_channel,
+            MacTxCompletionStatus::TxError(Unnamed(off_channel)),
+        ),
+        (5, collision, MacTxCompletionStatus::AckTimeout),
+        (
+            3,
+            collision,
+            MacTxCompletionStatus::Unnamed {
+                status: U32::constant::<3>(),
+                detail: collision,
+            },
+        ),
+    ] {
+        let status = U32::new(status).expect("four bits");
+        assert_eq!(MacTxCompletionStatus::observed(status, detail), expected);
+    }
 }
 
 /// An ordinary queue's word of the eight HE ones: the upper four, in reverse.
 #[test]
 fn the_ordinary_queues_are_the_upper_half_of_the_he_ones() {
     assert_eq!(
-        MacTxQueueIndex::ALL.map(|queue| queue::he_queue_control(queue).get()),
+        MacTxQueueIndex::ALL.map(|queue| queue.he_control().get()),
         [7, 6, 5, 4]
     );
 }
@@ -449,6 +590,51 @@ fn an_abort_settles_and_disables_a_queue_that_is_still_valid() {
                     MacTxQueueIndex::Three => common.trigger_queue_state_clear_timeout_queue_3(),
                 }
                 common.order(Fence::All);
+            },
+        );
+    }
+}
+
+/// The MAC has taken the PPDU once VALID is clear, whatever ENABLE says.
+#[test]
+fn a_queue_with_its_enable_alone_is_on_the_air() {
+    const AT: usize = control_n::OFFSET + 2 * control_n::STRIDE;
+    let abort = |mac: &mut Registers<'_>| {
+        mac.abort_mac_tx::<Memory, _, _>(
+            MacTxTimedOut {
+                queue: MacTxQueueIndex::One,
+            },
+            &TickingClock::default(),
+            |_aborted| (),
+        )
+    };
+    assert_eq!(
+        read_answered(only::<AT, { control_n::ENABLE_MASK }>, abort),
+        MacTxAbortOutcome::OnAir
+    );
+    assert_eq!(
+        read_answered(only::<AT, { control_n::VALID_MASK }>, abort),
+        MacTxAbortOutcome::Aborted(())
+    );
+}
+
+/// Both bits cleared by one change, a fence, then a read for each bit; the
+/// second is asked only where the first is clear, as it is here.
+#[test]
+fn a_detach_clears_its_queue_and_reads_it_after_a_fence() {
+    for queue in MacTxQueueIndex::ALL {
+        same(
+            |mac| {
+                assert_eq!(mac.detach_completed_mac_tx::<Memory>(queue), Ok(()));
+            },
+            |mac| {
+                let control = &mut mac.tx_queue_control;
+                control.modify_control_n(queue.bank(), |w: &mut control_n::W<Memory>| {
+                    w.clear_valid().clear_enable();
+                });
+                control.order(Fence::All);
+                control.read_control_n(queue.bank());
+                control.read_control_n(queue.bank());
             },
         );
     }
@@ -910,22 +1096,16 @@ fn an_he_su_publication_carries_its_signal_a_fields() {
 }
 
 #[test]
-fn a_completion_status_is_a_model_name_or_the_bits_the_vendor_asserts_on() {
-    let named = [
-        (0, TxCompletionStatus::Success),
-        (1, TxCompletionStatus::RtsError),
-        (2, TxCompletionStatus::CtsTimeout),
-        (4, TxCompletionStatus::TxError),
-        (5, TxCompletionStatus::AckTimeout),
-    ];
+fn a_status_without_a_name_keeps_its_bits() {
+    let detail = U32::constant::<0x5a>();
     for code in 0..16_u32 {
-        let bits = U32::<4>::new(code).expect("every code below 16 fits four bits");
-        let status = MacTxCompletionStatus::observed(bits);
-        match named.iter().find(|(value, _)| *value == code) {
-            Some((_, name)) => assert_eq!(status, MacTxCompletionStatus::Named(*name), "{code}"),
-            None => assert_eq!(status, MacTxCompletionStatus::Unnamed(bits), "{code}"),
-        }
-        assert_eq!(status.bits(), bits, "{code}");
+        let status = U32::<4>::new(code).expect("every code below 16 fits four bits");
+        let unnamed = MacTxCompletionStatus::Unnamed { status, detail };
+        assert_eq!(
+            MacTxCompletionStatus::observed(status, detail) == unnamed,
+            !matches!(code, 0 | 1 | 2 | 4 | 5),
+            "{code}"
+        );
     }
 }
 

@@ -22,9 +22,6 @@ impl<'a> Binding for Chip<'a> {
     type Hardware = Hardware<'a>;
     type Interrupts = FakeController;
     type Controller = FakeController;
-    fn arm_watchdogs(watchdogs: support::Part<'a>) -> support::Part<'a> {
-        support::arm(watchdogs)
-    }
     fn split(hardware: Hardware<'a>) -> (Hardware<'a>, FakeController) {
         (hardware, FakeController::<0>::new())
     }
@@ -51,6 +48,7 @@ fn runtime_is_published_after_driver_arming_image_preparation_and_context() {
     let log = Log::new();
     let ready = complete::<Chip<'_>, _, _>(
         log.owners(),
+        support::arm,
         |hardware| {
             log.push(Op::BeforeContext);
             hardware
@@ -87,6 +85,7 @@ fn an_unsupported_cpu_clock_never_reaches_the_context_or_the_image_callback() {
     };
     let result = complete::<Chip<'_>, _, NoBindings>(
         log.owners(),
+        support::arm,
         |_| panic!("no image callback before successful initialization"),
         |_| panic!("no adoption on initialization failure"),
     );
@@ -99,10 +98,15 @@ fn an_unsupported_cpu_clock_never_reaches_the_context_or_the_image_callback() {
 fn context_failure_returns_the_original_observation_without_replaying_initialization() {
     let log = Log::new();
     let failure = BootError::NoInterruptStack { hart: 1 };
-    let result = complete::<Chip<'_>, _, NoBindings>(log.owners(), core::convert::identity, |_| {
-        log.push(Op::Context);
-        Err(failure)
-    });
+    let result = complete::<Chip<'_>, _, NoBindings>(
+        log.owners(),
+        support::arm,
+        core::convert::identity,
+        |_| {
+            log.push(Op::Context);
+            Err(failure)
+        },
+    );
     assert!(matches!(result, Err(Error::Context(actual)) if actual == failure));
     assert_eq!(
         log.operations().iter().filter(|op| **op == Op::Cpu).count(),
@@ -110,6 +114,12 @@ fn context_failure_returns_the_original_observation_without_replaying_initializa
     );
     assert_eq!(log.operations().last(), Some(&Op::Context));
     assert_eq!(Error::Context(failure).name().as_str(), "interrupt-stack");
+    assert_eq!(
+        Error::SlowClock(oer_soc_espressif_family_boot::adoption::NoSlowClock)
+            .name()
+            .as_str(),
+        "slow-clock-rate-unknown"
+    );
     for (clock, name) in [
         (UnsupportedCpuClock::UnknownRate, "cpu-clock-rate-unknown"),
         (
@@ -143,6 +153,7 @@ fn early_reset_and_retained_output_survives_context_admission_failure() {
     );
     let result = complete::<Chip<'_>, _, NoBindings>(
         log.owners(),
+        support::arm,
         |hardware| {
             assert!(log.operations().contains(&Op::Console));
             crate::diagnostics::reset_cause(0, hardware.resources.id.into(), |part| {

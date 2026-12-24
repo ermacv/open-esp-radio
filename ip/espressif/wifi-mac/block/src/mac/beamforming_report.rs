@@ -75,6 +75,10 @@ impl<P: Placement> Mac<P> {
     /// Set the rate of the beamforming reports, and that of the answers in the
     /// extended-range format, which goes with it.
     ///
+    /// It goes after [`Self::install_he_association`], which writes those
+    /// answers' rates again, the ordinary ones. Nothing calls it: which of the
+    /// three profiles a link has is a policy's answer.
+    ///
     /// SOURCE(esp32s31): complete `libpp[trc.o]::trc_set_bf_report_rate` with
     /// its two leaves, `libpp[hal_mac_ctl.o]::hal_he_set_bf_report_rate`
     /// (three fresh-read RMWs, 16-QAM first) and

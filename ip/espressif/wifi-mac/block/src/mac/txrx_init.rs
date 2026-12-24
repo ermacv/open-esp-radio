@@ -111,7 +111,9 @@ impl<P: Placement> Mac<P> {
     ///
     /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac_ctl.o]`
     /// `hal_he_set_mac_delay`, `hal_he_set_ack_rate(0)` and
-    /// `hal_he_set_bbrxhung_time(0)`. `delay_slot` is `_random() % 11`.
+    /// `hal_he_set_bbrxhung_time(0)`. `delay_slot` is `_random() % 11`. The
+    /// four tables of rates are stored whole and not read
+    /// (`BLOB_COLD_START_WHOLE_STORES_20261224`).
     ///
     /// The typed slot proves the complete vendor range `0..=10`.
     pub fn init_txrx_callbacks(&mut self, delay_slot: DelaySlot) {
@@ -134,33 +136,32 @@ impl<P: Placement> Mac<P> {
             w.set_tx_cck_delay(U32::constant::<0x276>());
         });
 
-        callbacks.modify_ack_rate_table(|w| {
-            w.set_bpsk_rate(ack_rate_table::BpskRate::Ofdm6m.into())
-                .set_qpsk_rate(ack_rate_table::QpskRate::Ofdm12m.into())
-                .set_qam16_rate(ack_rate_table::Qam16Rate::Ofdm24m.into())
-                .set_bits_24_31_opaque(0);
+        callbacks.store_ack_rate_table(ack_rate_table::Whole {
+            bpsk_rate: ack_rate_table::BpskRate::Ofdm6m.into(),
+            qpsk_rate: ack_rate_table::QpskRate::Ofdm12m.into(),
+            qam16_rate: ack_rate_table::Qam16Rate::Ofdm24m.into(),
+            bits_24_31_opaque: 0,
         });
-        callbacks.modify_cts_rate_table(|w| {
-            w.set_bpsk_rate(cts_rate_table::BpskRate::Ofdm6m.into())
-                .set_qpsk_rate(cts_rate_table::QpskRate::Ofdm12m.into())
-                .set_qam16_rate(cts_rate_table::Qam16Rate::Ofdm24m.into())
-                .set_bits_24_31_opaque(0);
+        callbacks.store_cts_rate_table(cts_rate_table::Whole {
+            bpsk_rate: cts_rate_table::BpskRate::Ofdm6m.into(),
+            qpsk_rate: cts_rate_table::QpskRate::Ofdm12m.into(),
+            qam16_rate: cts_rate_table::Qam16Rate::Ofdm24m.into(),
+            bits_24_31_opaque: 0,
         });
-        callbacks.modify_ack_cck_rate_table(|w| {
-            w.set_rate_1m(ack_cck_rate_table::Rate1m::Dsss1m.into())
-                .set_rate_2m(ack_cck_rate_table::Rate2m::Dsss2m.into())
-                .set_rate_2m_short_preamble(
-                    ack_cck_rate_table::Rate2mShortPreamble::Dsss2mShort.into(),
-                )
-                .set_bits_24_27_opaque(U32::constant::<0>())
-                .clear_bit_30_opaque();
+        callbacks.store_ack_cck_rate_table(ack_cck_rate_table::Whole {
+            rate_1m: ack_cck_rate_table::Rate1m::Dsss1m.into(),
+            rate_2m: ack_cck_rate_table::Rate2m::Dsss2m.into(),
+            rate_2m_short_preamble: ack_cck_rate_table::Rate2mShortPreamble::Dsss2mShort.into(),
+            bits_24_27_opaque: U32::ZERO,
+            bits_28_29_opaque: U32::ZERO,
+            bit_30_opaque: U32::ZERO,
+            bit_31_opaque: U32::ZERO,
         });
-        callbacks.modify_cts_cck_rate_table(|w| {
-            w.set_rate_1m(cts_cck_rate_table::Rate1m::Dsss1m.into())
-                .set_rate_2m(cts_cck_rate_table::Rate2m::Dsss2m.into())
-                .set_rate_2m_short_preamble(
-                    cts_cck_rate_table::Rate2mShortPreamble::Dsss2mShort.into(),
-                );
+        callbacks.store_cts_cck_rate_table(cts_cck_rate_table::Whole {
+            rate_1m: cts_cck_rate_table::Rate1m::Dsss1m.into(),
+            rate_2m: cts_cck_rate_table::Rate2m::Dsss2m.into(),
+            rate_2m_short_preamble: cts_cck_rate_table::Rate2mShortPreamble::Dsss2mShort.into(),
+            bits_24_31_opaque: 0,
         });
         self.set_bb_rx_hang_time();
     }

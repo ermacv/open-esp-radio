@@ -4,6 +4,7 @@ use oer_portable_values_bounded::{Index, bits::U32};
 
 use super::DelaySlot;
 use crate::mac::tests::same;
+use crate::registers::{ack_cck_rate_table, ack_rate_table, cts_cck_rate_table, cts_rate_table};
 
 #[test]
 fn a_delay_slot_is_the_vendor_s_remainder() {
@@ -105,29 +106,32 @@ fn the_callbacks_write_the_delays_of_their_slot_the_rates_and_the_hang_time() {
                 callbacks.modify_delay_secondary(|w| {
                     w.set_tx_cck_delay(U32::constant::<0x276>());
                 });
-                callbacks.modify_ack_rate_table(|w| {
-                    w.set_bpsk_rate(0x0b)
-                        .set_qpsk_rate(0x0a)
-                        .set_qam16_rate(0x09)
-                        .set_bits_24_31_opaque(0);
+                callbacks.store_ack_rate_table(ack_rate_table::Whole {
+                    bpsk_rate: 0x0b,
+                    qpsk_rate: 0x0a,
+                    qam16_rate: 0x09,
+                    bits_24_31_opaque: 0,
                 });
-                callbacks.modify_cts_rate_table(|w| {
-                    w.set_bpsk_rate(0x0b)
-                        .set_qpsk_rate(0x0a)
-                        .set_qam16_rate(0x09)
-                        .set_bits_24_31_opaque(0);
+                callbacks.store_cts_rate_table(cts_rate_table::Whole {
+                    bpsk_rate: 0x0b,
+                    qpsk_rate: 0x0a,
+                    qam16_rate: 0x09,
+                    bits_24_31_opaque: 0,
                 });
-                callbacks.modify_ack_cck_rate_table(|w| {
-                    w.set_rate_1m(0x00)
-                        .set_rate_2m(0x01)
-                        .set_rate_2m_short_preamble(0x05)
-                        .set_bits_24_27_opaque(U32::constant::<0>())
-                        .clear_bit_30_opaque();
+                callbacks.store_ack_cck_rate_table(ack_cck_rate_table::Whole {
+                    rate_1m: 0x00,
+                    rate_2m: 0x01,
+                    rate_2m_short_preamble: 0x05,
+                    bits_24_27_opaque: U32::ZERO,
+                    bits_28_29_opaque: U32::ZERO,
+                    bit_30_opaque: U32::ZERO,
+                    bit_31_opaque: U32::ZERO,
                 });
-                callbacks.modify_cts_cck_rate_table(|w| {
-                    w.set_rate_1m(0x00)
-                        .set_rate_2m(0x01)
-                        .set_rate_2m_short_preamble(0x05);
+                callbacks.store_cts_cck_rate_table(cts_cck_rate_table::Whole {
+                    rate_1m: 0x00,
+                    rate_2m: 0x01,
+                    rate_2m_short_preamble: 0x05,
+                    bits_24_31_opaque: 0,
                 });
                 callbacks.modify_bb_rx_hang_control(|w| {
                     w.set_hang_time(U32::constant::<0x00f>());

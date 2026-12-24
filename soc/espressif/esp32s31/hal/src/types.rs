@@ -1,10 +1,12 @@
 //! Value-only hardware contracts exposed above the PAC boundary.
 //!
-//! The defining register domains remain in the restricted PAC, while this
-//! module is the only public path used by HAL consumers.  No peripheral owner,
-//! register block, raw accessor, or generic MMIO capability is re-exported.
+//! The defining register domains remain in the restricted PAC. No peripheral
+//! owner, register block, raw accessor, or generic MMIO capability is
+//! re-exported.
 
-/// The Wi-Fi MAC value types of the HAL's register operations.
+/// The Wi-Fi MAC value types of the register operations that the HAL holds. An
+/// operation of the MAC's unit takes the unit's own names, which its crate
+/// `oer_ip_espressif_wifi_mac_block` gives.
 pub use crate::radio::ieee80211::registers::{
     MacCcmpKeyIdentity, MacCryptoInterface, MacExtraSoftApRxBlockAckEntryIndex, MacInterface,
     MacInterruptCause, MacInterruptEvents, MacInterruptMask, MacInterruptObservation,

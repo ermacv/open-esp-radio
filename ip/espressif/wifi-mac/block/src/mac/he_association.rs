@@ -185,7 +185,7 @@ impl<P: Placement> Mac<P> {
     /// Co-Hosted BSSID Indicator, or none.
     ///
     /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac_ctl.o]::hal_he_set_co_hosted_bss`
-    /// (size `0x7a`): nothing while MULTI_BSSID_ENABLE (bit 8 of
+    /// (size `0x7c`): nothing while MULTI_BSSID_ENABLE (bit 8 of
     /// `0x2010_4020`) is set; else, co-hosted, set CO_HOSTED_ENABLE (bit 18)
     /// and replace MULTI_BSSID_MASK (bits 16:9) by `(-1 << indicator) & 0xff`
     /// (`sll` takes the shift modulo 32); not co-hosted, clear bit 18 and
@@ -287,6 +287,14 @@ impl<P: Placement> Mac<P> {
     /// every individually addressed HE PPDU while the access point
     /// advertises a threshold, and the vendor's threshold table
     /// (`ic_set_he_rts_threshold_bytes_tab`) is not ported.
+    ///
+    /// The first identifier of the broadcast units is zero, that of an access
+    /// point outside a set of several BSSIDs: this station never enables
+    /// Multiple BSSID (`ic_set_sta` passes the node's place in the set).
+    ///
+    /// With it alone the MAC answers a Trigger for the station by itself, no
+    /// queue prepared (`HW_WIFIMAC_TRIGGER_ANSWERS_20261224`); a MU-BAR only for
+    /// an identifier that [`Self::set_he_trigger_based_tid`] counts.
     pub fn install_he_association(&mut self, association: MacHeAssociation) {
         let MacHeAssociation {
             peer,
@@ -307,9 +315,9 @@ impl<P: Placement> Mac<P> {
         self.set_co_hosted_bss(peer.max_co_hosted_bssid_indicator);
         // SOURCE(esp32s31): complete pinned `libpp.a[hal_mac_ctl.o]::hal_he_disable_rts_threshold`
         // (size `0x32`): bit 17 of each ordinary queue's HE RTS word, queue
-        // 0 first; `ieee80211_parse_heopr` +0x1d2..0x1d8 calls it for a
-        // threshold of 0 or 1023, and `ic_set_sta` +0x2ca for a node without
-        // HE.
+        // 0 first; `ieee80211_parse_heopr` calls it (+0x2ae) for a threshold
+        // of 0 or 1023, which it decides at +0x24e to +0x256, and `ic_set_sta`
+        // +0x2ca for a node without HE.
         self.disable_he_rts_threshold();
         self.set_extended_range_single_user(peer.extended_range_single_user);
 
@@ -361,7 +369,9 @@ impl<P: Placement> Mac<P> {
     /// RMW clearing bit 31 of `0x2010_4020`), `hal_mac_color_clr_bitmap`,
     /// then `hal_he_set_bss_color(0, 0, 0, 0)`. The vendor leaves the AID,
     /// the broadcast RU, BSR and padding state of an earlier association in
-    /// place; this does too.
+    /// place; this does too. So the MAC goes on answering a Trigger for that
+    /// identifier, until the identifier is cleared or another takes its place
+    /// (`HW_WIFIMAC_TRIGGER_ANSWERS_20261224`).
     pub fn clear_he_association(&mut self) {
         self.he_init_suffix.modify_multi_bssid_control(|w| {
             w.clear_he_bssid_enable();

@@ -5,25 +5,14 @@
 
 use oer_portable_machine_mmio::{Placement, Reaches};
 use oer_portable_memory_dma::DmaWindow;
+use oer_portable_values_bounded::Set;
 use oer_portable_values_bounded::bits::U32;
-use oer_portable_values_bounded::{Index, Set};
 
 use super::MacTxProtection;
 use crate::mac::values::MacTxQueueIndex;
 use crate::registers::{
     AcknowledgeMacTxCompletionConsumed, TxCommon, TxQueueControl, dictionaries::Interface,
 };
-
-/// The upper half of the eight-entry HE array holds ordinary queues.
-#[inline(always)]
-pub(super) const fn he_queue_control(queue: MacTxQueueIndex) -> Index<8> {
-    match queue {
-        MacTxQueueIndex::Zero => Index::constant::<7>(),
-        MacTxQueueIndex::One => Index::constant::<6>(),
-        MacTxQueueIndex::Two => Index::constant::<5>(),
-        MacTxQueueIndex::Three => Index::constant::<4>(),
-    }
-}
 
 /// Replace both software request flags while the prepared queue is idle.
 ///
