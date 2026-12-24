@@ -112,9 +112,14 @@ pub const SYNC: BootWait = wait!("cache-sync", Duration::from_millis(50));
 /// the third way a hart that polls a word of the PSRAM may keep the other's misses waiting
 /// for good.
 ///
+/// Its price is paid by two harts that miss the data cache at once: a load that writes and
+/// checks all of the PSRAM from both made 19 rounds where the loader's mode made 25, and its
+/// writes pulled the harts' supply further down. One hart alone pays nothing.
+///
 /// SOURCE(esp32s31): ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION (the modes, and the loader's
 /// write), ESP_IDF_ISSUE_19369_DCACHE_ARBITRATION (the vendor's word on them),
-/// HW_S31_DCACHE_ARBITRATION_20261224 (0 and 2 beside a hart that polls: both served it).
+/// HW_S31_DCACHE_ARBITRATION_20261224 (0 and 2 beside a hart that polls: both served it),
+/// HW_S31_DCACHE_ARBITRATION_PRICE_20261224 (what each mode costs one hart and two).
 pub const ARBITRATION: CacheArbitration = CacheArbitration::HoldUntilFetched;
 
 /// How each instruction cache picks, in every image: at random, as the vendor's
