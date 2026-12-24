@@ -14,25 +14,25 @@ schema = 1
 id = "esp-phy-lib"
 kind = "git"
 repository = "https://github.com/espressif/esp-phy-lib"
-revision = "20f1db053a0e6cb9f1c09d255c43bf42483041d0"
+revision = "cecd9b993c353e8c14f8f48f28a9e8aa9ab6ae83"
 
 [[source]]
 id = "esp32-wifi-lib"
 kind = "git"
 repository = "https://github.com/espressif/esp32-wifi-lib"
-revision = "f856b5db55cb18e2d1826044430f3f4089e47cf9"
+revision = "5ac149878db2f1306790587d2a4a60e6fede218e"
 
 [[source]]
 id = "esp-coex-lib"
 kind = "git"
 repository = "https://github.com/espressif/esp-coex-lib"
-revision = "fa152b3b6b2e3c5e3a57e55fcf4b005a4e28cef9"
+revision = "5c9ffdeae3c0ec601c59cf740c950ab558dfe1ab"
 
 [[source]]
 id = "esp32s31-bt-lib"
 kind = "git"
 repository = "https://github.com/espressif/esp32s31-bt-lib"
-revision = "7a85006f35f6839ae7ea5adee16e68a757759196"
+revision = "a3cc823fed5cacfa157dcbc0443f9d48bad8aee9"
 
 # Release tarball of ROM ELFs; `path` names the member.
 [[source]]
@@ -50,7 +50,7 @@ sha256 = "caa463d3cbef2430a5a35847c1d9f2f152403b17a802050927ff60c8da54fe46"
 id = "esp-idf"
 kind = "git"
 repository = "https://github.com/espressif/esp-idf"
-revision = "4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d"
+revision = "b30ad8bac20b2d768f14438f5ccce8fe98412223"
 
 # ESP-IDF's `esp_phy` component at the same revision, read for the vendor PHY
 # path (enable, tracking and modem retention) and compiled by no host
@@ -60,7 +60,7 @@ revision = "4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d"
 id = "esp-idf-phy"
 kind = "git"
 repository = "https://github.com/espressif/esp-idf"
-revision = "4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d"
+revision = "b30ad8bac20b2d768f14438f5ccce8fe98412223"
 
 # The vendor firmware project phy-tracking-reference, a whole ESP-IDF
 # image built against the pins above; never fetched. The
@@ -88,7 +88,7 @@ revision = "a1f6cf68e199f4ee469dbc7cff9de5539e81d7da"
 id = "esp-idf-clocks"
 kind = "git"
 repository = "https://github.com/espressif/esp-idf"
-revision = "4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d"
+revision = "b30ad8bac20b2d768f14438f5ccce8fe98412223"
 
 [[artifact]]
 id = "libphy"
@@ -139,55 +139,55 @@ isa = "rv32imc"
 id = "libpp"
 source = "esp32-wifi-lib"
 path = "esp32s31/libpp.a"
-sha256 = "4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391"
+sha256 = "89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6"
 
 [[artifact]]
 id = "libnet80211"
 source = "esp32-wifi-lib"
 path = "esp32s31/libnet80211.a"
-sha256 = "3bbc253d1127ec579ebdc6c44cab906959097bed245a5664ea0e10d2c642a2da"
+sha256 = "1be66616556b40911bdded1afdbd70b5a310677ca4b7604ee59f24d8ad967d3f"
 
 [[artifact]]
 id = "libcore"
 source = "esp32-wifi-lib"
 path = "esp32s31/libcore.a"
-sha256 = "0f8845b53779ddf8feaf8b151afa7505a6577ee4812614820d0b3b0339327e3d"
+sha256 = "983c63f4105209836a3c4f724e3eb1cf5af79f3bf935438c36f2d9a098d9d392"
 
 [[artifact]]
 id = "libespnow"
 source = "esp32-wifi-lib"
 path = "esp32s31/libespnow.a"
-sha256 = "87dd2edb483b9129d8edf209b7a63e56ec3e47fe3c35c7679a2a2e3915dca41b"
+sha256 = "9a64806230c98b310fe1a22669ad621b7cc9fa71dbf7335503b821ae5c1bfdf5"
 
 [[artifact]]
 id = "libmesh"
 source = "esp32-wifi-lib"
 path = "esp32s31/libmesh.a"
-sha256 = "066494fd5f0f5ce950e5eb396b545efa2c168557ad34e864bc99fde77b518fb3"
+sha256 = "dca96ed2561fb210dda0f0a71c24141c1284bca49b265f9573f956f1d3fdb8f0"
 
 [[artifact]]
 id = "libsmartconfig"
 source = "esp32-wifi-lib"
 path = "esp32s31/libsmartconfig.a"
-sha256 = "1c03583730c2618a598650dcf42bbe980ca59cecf25666048de30adc27879210"
+sha256 = "b9e6bea5d3191c2ae07bb5928deb993e0f157bfae2ef3f0727ff2a348eb7b027"
 
 [[artifact]]
 id = "libwapi"
 source = "esp32-wifi-lib"
 path = "esp32s31/libwapi.a"
-sha256 = "7e55ba312c4fd84bedafc926e2abbf2a9eae7f47ee1cbef62297c82591919ca6"
+sha256 = "4fc9130b64bea3d7be35835b6cb72068859ee4cf8b579eb1a4a3ae9bfaf3a4d7"
 
 [[artifact]]
 id = "libcoexist"
 source = "esp-coex-lib"
 path = "esp32s31/libcoexist.a"
-sha256 = "01c1b4f2b86cbc3024a2b51f3f104ea7937fc721a4ee57b53146fea6608836bb"
+sha256 = "8806b9ce293d79e99be94e1c1b1ed72a9e725fb7692f27bf29c27421f2f6b191"
 
 [[artifact]]
 id = "libble_app"
 source = "esp32s31-bt-lib"
 path = "libble_app.a"
-sha256 = "e9f0b462e5deaca7da82d91d0cbeaca54d9b3f97e25b033a8597eca72a06ebc6"
+sha256 = "e1749a44e100b95a0103701294a3f29cb6d75bb71d163567e41d6819a47459da"
 # Its 214 objects declare no architecture (`Tag_RISCV_arch`); every
 # tool reads them by this set. SOURCE: the census of `blobray
 # instruction-sets` (2026-12-11), encodings by extension: m 895, f 20, c 96983;
@@ -198,13 +198,13 @@ isa = "rv32imfc"
 id = "libbredr_app"
 source = "esp32s31-bt-lib"
 path = "libbredr_app.a"
-sha256 = "08301519c231a02a797c47a69b3eacec2be2f31080581d688a2f749da4f42c80"
+sha256 = "4ff71c4612bc12c5d54f2a0d0b0fa9586e149dcdad86a98b56f9c485d21530d2"
 
 [[artifact]]
 id = "libbtdm_common"
 source = "esp32s31-bt-lib"
 path = "libbtdm_common.a"
-sha256 = "838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0"
+sha256 = "68363727a3033417fb0e7aee98b818f8d3f9b720dd0325ff9d31415c5de4eb6f"
 # Its 36 objects declare no architecture (`Tag_RISCV_arch`); every
 # tool reads them by this set. SOURCE: the census of `blobray
 # instruction-sets` (2026-12-11), encodings by extension: m 42, c 6425;
@@ -263,7 +263,7 @@ sha256 = "a66a3562ff6ef62ffa6dda90bc08e97f0d4509bcf3817cdc57795fd97daeaa30"
 id = "esp-idf/components/esp_hal_ieee802154/include/hal/ieee802154_common_ll.h"
 source = "esp-idf"
 path = "components/esp_hal_ieee802154/include/hal/ieee802154_common_ll.h"
-sha256 = "ba4ce294b402df311f25c4d0ce9cb33449e3eb41993aff94a25df5a66142d471"
+sha256 = "17f38ff03c0f16ce13c0c9e2dc5e1f5190dcabbd3696372dc59fa77c2ee08513"
 
 [[artifact]]
 id = "esp-idf/components/esp_hal_ieee802154/include/hal/ieee802154_periph.h"
@@ -275,13 +275,13 @@ sha256 = "603e619ed574592ec6196ea68b4af35c1afa15ebd08050691c7f63d67a0896e0"
 id = "esp-idf-phy/components/esp_phy/CMakeLists.txt"
 source = "esp-idf-phy"
 path = "components/esp_phy/CMakeLists.txt"
-sha256 = "6e6ab2e042d1c4bc3662613f5d87c3bca67455f47bdff8ad6c9b2bebd311cb97"
+sha256 = "63ecb18feedda07583795e4d6a6fe1a028e965beadc46f97313d95863f9f357d"
 
 [[artifact]]
 id = "esp-idf-phy/components/esp_phy/Kconfig"
 source = "esp-idf-phy"
 path = "components/esp_phy/Kconfig"
-sha256 = "9e0bc9cafe445778c19e065e9b64be1689f81992dca4391d690a9fa633e4c632"
+sha256 = "be882d14ec6283e738ae4bc5a1ced4dbcd9d9fef57b9ba09577866d75e59b9e5"
 
 [[artifact]]
 id = "esp-idf-phy/components/esp_phy/esp32s31/include/btbb_retention_reg.h"
@@ -305,7 +305,7 @@ sha256 = "77191114c56a6657c7779d195ddc5657e7496531cc34faf4454345e2ad03caea"
 id = "esp-idf-phy/components/esp_phy/esp32s31/phy_init_data.c"
 source = "esp-idf-phy"
 path = "components/esp_phy/esp32s31/phy_init_data.c"
-sha256 = "0781df6354080084c220893715670df50a6753c6e4f434541342f349d7a728d6"
+sha256 = "ec0ca77dd747a378f4f2c01698f9513745eb6c759642c7f7e777cdbacb01c692"
 
 [[artifact]]
 id = "esp-idf-phy/components/esp_phy/include/esp_phy.h"
@@ -359,13 +359,13 @@ sha256 = "169ef95f95c5dbc88f1510e3319d32e1464ad2d850fdbe5b745b7439f56b228b"
 id = "esp-idf-phy/components/esp_phy/src/btbb_init.c"
 source = "esp-idf-phy"
 path = "components/esp_phy/src/btbb_init.c"
-sha256 = "51f669948ed02e84531dc7edbbe1ddc9e46920c2ad5021700d4464aab5981ba3"
+sha256 = "861eab20accbe7625a7756a3962da7a0abd45f70e2754f8bf9d6c64f6615db47"
 
 [[artifact]]
 id = "esp-idf-phy/components/esp_phy/src/lib_printf.c"
 source = "esp-idf-phy"
 path = "components/esp_phy/src/lib_printf.c"
-sha256 = "92670be689b39773c1966d653c5139c4962dc0962cd57d4fd317a7b54a0fe664"
+sha256 = "7631d99771f61aebda5b0ce043ea3d012990182f8ff63673ef674d3325be8c91"
 
 [[artifact]]
 id = "esp-idf-phy/components/esp_phy/src/phy_callback.c"
@@ -389,7 +389,7 @@ sha256 = "83651abab887932065a8cd822c94321c5eb1a3d255f833122bf844f54b7f2c38"
 id = "esp-idf-phy/components/esp_phy/src/phy_init.c"
 source = "esp-idf-phy"
 path = "components/esp_phy/src/phy_init.c"
-sha256 = "e50b07f5e9c2fcbf4bbf3ad0506a94ebf15dd9fc515a2cf0434bcb4d18ae768a"
+sha256 = "cad9f707abb5f9458223a7f6a620fb1c2d215d18b7fb57df30f196a4b160027a"
 
 [[artifact]]
 id = "esp-idf-phy/components/esp_phy/src/phy_init_esp32hxx.c"
@@ -413,7 +413,7 @@ sha256 = "525e1ac8b3e5bad9bfb74b7e786d72e23fd83405e3c09fbc85b8c2cb387b8a1c"
 id = "esp-idf/components/ieee802154/driver/esp_ieee802154_dev.c"
 source = "esp-idf"
 path = "components/ieee802154/driver/esp_ieee802154_dev.c"
-sha256 = "517e0c761e5f01b3bf1797bbbbc54a16d2a9e4b79d8e32a345124d9bc6e4b9e4"
+sha256 = "8658031dad7d1b09334c1ec3e1bea4523950ea22c477ca36d75ac6a4c4bca39d"
 
 [[artifact]]
 id = "esp-idf/components/ieee802154/driver/esp_ieee802154_event.c"
@@ -545,7 +545,7 @@ sha256 = "4e0b93faf5d62efcd0e4e9303298af066f7d62acd42a6fbe3b546683248e947e"
 id = "esp-idf/components/soc/esp32s31/include/soc/soc_caps.h"
 source = "esp-idf"
 path = "components/soc/esp32s31/include/soc/soc_caps.h"
-sha256 = "5717df3d675fd616eea1cfdc8a635d3351a2d9ed750847c8f90c07aa9b3c6e9e"
+sha256 = "adf2e44affb456fb6ab4b299140f17b182c83cd93baf522659054989d03e2bed"
 
 [[artifact]]
 id = "esp-idf/components/soc/esp32s31/include/soc/soc.h"
@@ -557,19 +557,19 @@ sha256 = "b19cf9e6916f1416b8385160c6de277ff64f8cd80e9cb22d44833d9f9654e92b"
 id = "esp-idf/components/soc/esp32s31/register/soc/ieee802154_reg.h"
 source = "esp-idf"
 path = "components/soc/esp32s31/register/soc/ieee802154_reg.h"
-sha256 = "fd3f944ac97634605083031f96c0f942af26a81a9e9a3123281c59e5719f9d9c"
+sha256 = "8e5c1ecf8e462d7ac7d263e0eacb3729102c2116245e293f7b45784c11645a4c"
 
 [[artifact]]
 id = "esp-idf/components/soc/esp32s31/register/soc/ieee802154_struct.h"
 source = "esp-idf"
 path = "components/soc/esp32s31/register/soc/ieee802154_struct.h"
-sha256 = "da13c2bc78cd6ef35a4e54ddddf11ce48fda967746193f1a0ad03578a5881752"
+sha256 = "b9f5dc23cef43506650e060992e541b1114608bce9cdf2f008b512df596a4d79"
 
 [[artifact]]
 id = "esp-idf/components/soc/esp32s31/register/soc/reg_base.h"
 source = "esp-idf"
 path = "components/soc/esp32s31/register/soc/reg_base.h"
-sha256 = "24a0c98ca63b042ed32d42c5566b979d412e04ec7b1b9d305bb7addc12577f9d"
+sha256 = "d32b82d57f1c8edb3ad1b082a33ddd395ced9606f2563771752bfa797d3ed331"
 
 # ESP-IDF register headers of the vendor SVD's peripherals: the strictness
 # overlay names and cites them, and `cargo registers generate` derives
@@ -627,13 +627,13 @@ sha256 = "95f036d6f33c8552eebfb4b3917f57eb60fbf9402b2e815c77ab8db58ffdd4f7"
 id = "esp-idf/components/soc/esp32s31/register/soc/axi_dma_reg.h"
 source = "esp-idf"
 path = "components/soc/esp32s31/register/soc/axi_dma_reg.h"
-sha256 = "61f69749d2057253f3f7c5500e9a57016a78edce7444c0c113e095f77c31e9c8"
+sha256 = "0709e65f26880d6f70cf605f84650ccbf2cfc9fce6d1478a1920b80fd0dd2d46"
 
 [[artifact]]
 id = "esp-idf/components/soc/esp32s31/register/soc/axi_dma_struct.h"
 source = "esp-idf"
 path = "components/soc/esp32s31/register/soc/axi_dma_struct.h"
-sha256 = "b642e76868647064dcd7c64f822021da59b33fecd0e057756b953bb8fac05c6a"
+sha256 = "5324bdea7cf5cb4d0525d83225fe3516319fe2b4d7669f0964fa32c1ddb29812"
 
 [[artifact]]
 id = "esp-idf/components/soc/esp32s31/register/soc/axi_perf_mon_reg.h"
@@ -663,13 +663,13 @@ sha256 = "33f44d0ab6b456a3ed08ba39520bb87d99c27c4778f01b318b9c2d9b7329f836"
 id = "esp-idf/components/soc/esp32s31/register/soc/bus_monitor_reg.h"
 source = "esp-idf"
 path = "components/soc/esp32s31/register/soc/bus_monitor_reg.h"
-sha256 = "7129bbf40d204e19a8bf605b1e7ac67f48d5b3e03c4c171acd3be05d9dd0cc2f"
+sha256 = "b1216cf9fc27997bdb08e9bcf0a61e2b810b187c09649fd475033496452e7e7b"
 
 [[artifact]]
 id = "esp-idf/components/soc/esp32s31/register/soc/bus_monitor_struct.h"
 source = "esp-idf"
 path = "components/soc/esp32s31/register/soc/bus_monitor_struct.h"
-sha256 = "bc6d12f72ec408c402e3d350f1991e93c547550381fd56ca18ced90f3b8fe1a8"
+sha256 = "e9900aa869facd6e7af6eaf6eac60159ade62442465e357a9f1778023b7dbdd0"
 
 [[artifact]]
 id = "esp-idf/components/soc/esp32s31/register/soc/cache_reg.h"
@@ -1119,7 +1119,7 @@ sha256 = "53ecef95233906067ac9c8e7282e81b23c15cf811c2f4dc990aca04a640ddff1"
 id = "esp-idf/components/soc/esp32s31/register/soc/lp_i2c_reg.h"
 source = "esp-idf"
 path = "components/soc/esp32s31/register/soc/lp_i2c_reg.h"
-sha256 = "ba3ee1cc4f1fb0acca8c2cf9a55f5c01c80086b323d5e9918a5f12d5aca46007"
+sha256 = "cfbcc9c3de176344d6918a70e3fcc8e54372856ce66fad3e6807e27a5b770bb5"
 
 [[artifact]]
 id = "esp-idf/components/soc/esp32s31/register/soc/lp_i2c_struct.h"
@@ -1203,7 +1203,7 @@ sha256 = "43fd42fee0be88399da3387e321df19a59ea89c20bb110b0981bc9b29d1983ad"
 id = "esp-idf/components/soc/esp32s31/register/soc/mem_monitor_reg.h"
 source = "esp-idf"
 path = "components/soc/esp32s31/register/soc/mem_monitor_reg.h"
-sha256 = "62eb6fa3e23c9b8c75b49be979db3ab7f2d67ccbc4370727ccdfbd5bcec88642"
+sha256 = "c3756f068cd8642d0cef5aa8f2471f2174a1e1530c0d24c845ace674d9dd56ca"
 
 [[artifact]]
 id = "esp-idf/components/soc/esp32s31/register/soc/mem_monitor_struct.h"
@@ -1347,7 +1347,7 @@ sha256 = "06fda521583f3f1020afabbdc54c87ae126a3adb25b2fa1eb6896a4816ab9d44"
 id = "esp-idf/components/soc/esp32s31/register/soc/rtclockcali_reg.h"
 source = "esp-idf"
 path = "components/soc/esp32s31/register/soc/rtclockcali_reg.h"
-sha256 = "693a9e8e52d6b63ce08388272696f84035a8ad46a79e0429cf2aca3ea2e878ac"
+sha256 = "8055493010b24b5f020ba593914ef8002d070a124312d4cfcbb23b44b17a2d0f"
 
 [[artifact]]
 id = "esp-idf/components/soc/esp32s31/register/soc/rtclockcali_struct.h"
@@ -1365,7 +1365,7 @@ sha256 = "1be15ff7197a9bb651eb6ee55a16eb3bea225c3a37a374621f5ae40ea5751748"
 id = "esp-idf/components/soc/esp32s31/register/soc/sdmmc_struct.h"
 source = "esp-idf"
 path = "components/soc/esp32s31/register/soc/sdmmc_struct.h"
-sha256 = "99a7c855798bf90522b1d56e33df1a91033e428cff2ff8476eb7a6091c2b1a6e"
+sha256 = "2688e277171f46ffcd6fa4c6f70f9dd6a9499a5bf602fb60135b4bfbdbe4e7d2"
 
 [[artifact]]
 id = "esp-idf/components/soc/esp32s31/register/soc/sha_reg.h"
@@ -1575,7 +1575,7 @@ sha256 = "bd6461967e4dbf859296655689b063ac898c9fd34a4401a067431a0ae26a76a1"
 id = "esp-idf/components/soc/esp32s31/register/soc/uhci_reg.h"
 source = "esp-idf"
 path = "components/soc/esp32s31/register/soc/uhci_reg.h"
-sha256 = "80e3950a5946eeb0d27c4adae0f9daff1b75f1a38575031f268daed51d73b6ad"
+sha256 = "fc47a29032acad77e583928a604b53782daf198a7581da999bd0e807b2d0b6d2"
 
 [[artifact]]
 id = "esp-idf/components/soc/esp32s31/register/soc/uhci_struct.h"
@@ -1734,13 +1734,13 @@ sha256 = "4985fd8699d6cacfa6d82ede88b0a999077dc21fb1f72ac59e7857e3b89aca18"
 id = "esp-idf/components/esp_hal_cache/esp32s31/include/hal/mmu_ll.h"
 source = "esp-idf"
 path = "components/esp_hal_cache/esp32s31/include/hal/mmu_ll.h"
-sha256 = "a642ef42252a57142a0f66a079e9c986f83c16c0e51b103dbd373cc4052a6c93"
+sha256 = "5c8eb12fe2e8e60e3654d7fc11d35fefcedc29212b390c7f27708b7122f0f901"
 
 [[artifact]]
 id = "esp-idf/components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h"
 source = "esp-idf"
 path = "components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h"
-sha256 = "606a1206ace38f81a00a498255841ae7547b4811f779913650935e84ae7996ac"
+sha256 = "959f1a85349af669dfefad348e73a763369e44379fc7c59c7f6f33ef877dcd71"
 
 # The clock, reset and interrupt-binding sources (`esp-idf-clocks`).
 
@@ -1748,13 +1748,13 @@ sha256 = "606a1206ace38f81a00a498255841ae7547b4811f779913650935e84ae7996ac"
 id = "esp-idf-clocks/components/esp_hal_cache/esp32s31/include/hal/cache_ll.h"
 source = "esp-idf-clocks"
 path = "components/esp_hal_cache/esp32s31/include/hal/cache_ll.h"
-sha256 = "467eedbe7b642e05706d3f04042ba8a663895d82fcc857967b177d35a6c0dd84"
+sha256 = "267b87b7cd62b9acbf640b817aba3f39ed12bbe699e99396ebd702fb82ce36fa"
 
 [[artifact]]
 id = "esp-idf-clocks/components/esp_hal_clock/esp32s31/include/hal/clk_gate_ll.h"
 source = "esp-idf-clocks"
 path = "components/esp_hal_clock/esp32s31/include/hal/clk_gate_ll.h"
-sha256 = "520d5205f9e97b147f804bfa0c9daeff8d8a39984dfecfde39a0f222a1cf65e5"
+sha256 = "f74b8cd678fdedc07f4fe666aea78bbd63ca59481134b22ed6364b0a3f029abd"
 
 [[artifact]]
 id = "esp-idf-clocks/components/esp_hal_dma/esp32s31/gdma_periph.c"
@@ -1766,19 +1766,19 @@ sha256 = "1704c3bff44a4251c37cc69ffdbbe5e463bc29a312373d6fab7eae4cddcc0e08"
 id = "esp-idf-clocks/components/esp_hal_dma/esp32s31/include/hal/gdma_ll.h"
 source = "esp-idf-clocks"
 path = "components/esp_hal_dma/esp32s31/include/hal/gdma_ll.h"
-sha256 = "8dd8bb11d661d9e158bd9ef8e52bb4b2e69b75dc47a92658fc4fc07094e2cee9"
+sha256 = "1e429038e10cb71fa8d81181caa3f56898dd4137b41ace9f831bd0617dfd49ec"
 
 [[artifact]]
 id = "esp-idf-clocks/components/esp_hal_gpspi/esp32s31/include/hal/spi_ll.h"
 source = "esp-idf-clocks"
 path = "components/esp_hal_gpspi/esp32s31/include/hal/spi_ll.h"
-sha256 = "659114805a2aaa921ef7ba6af440fdd606761320fd21e0cc0c53a32040831603"
+sha256 = "b3150233dc4ce3d6538a664a0506b4c0aa2c7ff072d3fb6f7c9dc56f177cdc8f"
 
 [[artifact]]
 id = "esp-idf-clocks/components/esp_hal_i2c/esp32s31/include/hal/i2c_ll.h"
 source = "esp-idf-clocks"
 path = "components/esp_hal_i2c/esp32s31/include/hal/i2c_ll.h"
-sha256 = "299d2f9970f8a22fd1ace40424bf1250cdd9e8772f2aaf83bc77a42c4f544819"
+sha256 = "f9c6ef0676b3df651189184ae3e160405467e7231f997a1526cd2786447142e9"
 
 [[artifact]]
 id = "esp-idf-clocks/components/esp_hal_mspi/esp32s31/include/hal/mspi_ll.h"
@@ -1790,7 +1790,7 @@ sha256 = "aa2e59f9d0b7e9b78fba57c8eabc7d0c09b136418b41907fa072765104cca011"
 id = "esp-idf-clocks/components/esp_hal_regi2c/esp32s31/include/hal/regi2c_ctrl_ll.h"
 source = "esp-idf-clocks"
 path = "components/esp_hal_regi2c/esp32s31/include/hal/regi2c_ctrl_ll.h"
-sha256 = "590a4548f84d2ba30fc8e77d7a6253e913f8553115fba10238cd406587a702f7"
+sha256 = "e12d19757c46e292f996f3b201dcd05d9b357a807b5f05fa8507de2623bf4068"
 
 [[artifact]]
 id = "esp-idf-clocks/components/esp_hal_systimer/esp32s31/include/hal/systimer_ll.h"
@@ -1826,37 +1826,37 @@ sha256 = "a5190d9aeebfbe961735ce84f203a147b8c78c93e94d04877294dbab9dccd686"
 id = "esp-idf-clocks/components/esp_hal_uart/esp32s31/include/hal/uart_ll.h"
 source = "esp-idf-clocks"
 path = "components/esp_hal_uart/esp32s31/include/hal/uart_ll.h"
-sha256 = "f9ff0ae98e2cc60546bab6257bc01f480346d28d3d96fabf4d9a6dc4520e68af"
+sha256 = "52d20095f98b926ef3abd5db10549b887a2441a17f4d210b94da6c8f9388c0a9"
 
 [[artifact]]
 id = "esp-idf-clocks/components/esp_hal_usb/esp32s31/include/hal/usb_serial_jtag_ll.h"
 source = "esp-idf-clocks"
 path = "components/esp_hal_usb/esp32s31/include/hal/usb_serial_jtag_ll.h"
-sha256 = "53de35f4def33b0729bbc6e2f716d153dbfb54791d4e67da9886c003e6f6e4e8"
+sha256 = "76f1c5d375d3a70f8be8e9e1ede66363175b73a259a7d89e61bb2f4a2303935e"
 
 [[artifact]]
 id = "esp-idf-clocks/components/esp_hw_support/include/esp_private/regi2c_ctrl.h"
 source = "esp-idf-clocks"
 path = "components/esp_hw_support/include/esp_private/regi2c_ctrl.h"
-sha256 = "f32891ae10d79c8ee7b2a9fd2d38ad325fd7ba738a8d8c152634369420e00c46"
+sha256 = "275143e90c4d77e7c2f21dd1593cdcda837341bfeb4f589579ec298a824f0f22"
 
 [[artifact]]
-id = "esp-idf-clocks/components/esp_hw_support/lowpower/port/esp32s31/sleep_clock.c"
+id = "esp-idf-clocks/components/esp_sleep/port/esp32s31/sleep_clock.c"
 source = "esp-idf-clocks"
-path = "components/esp_hw_support/lowpower/port/esp32s31/sleep_clock.c"
-sha256 = "5742549a43d803df94b7612e22e7212dd7038a6584bf36ba07d3b6ed9e5c2185"
+path = "components/esp_sleep/port/esp32s31/sleep_clock.c"
+sha256 = "6bb5d14cdb68c007ae24a565e3954cb7a621d31d2e8d1805281f41bdd04b6a56"
 
 [[artifact]]
 id = "esp-idf-clocks/components/esp_hw_support/modem/modem_clock.c"
 source = "esp-idf-clocks"
 path = "components/esp_hw_support/modem/modem_clock.c"
-sha256 = "e698cc6596430724b2fec5b8e631706f6ae112f12e0ae22119ff9e79b21c69d3"
+sha256 = "c20fc0ac1d1ea91e081c31d1e86aebe3311cbaa0b24e502db684f8a47cf3c312"
 
 [[artifact]]
 id = "esp-idf-clocks/components/esp_hw_support/modem/port/esp32s31/modem_clock_impl.c"
 source = "esp-idf-clocks"
 path = "components/esp_hw_support/modem/port/esp32s31/modem_clock_impl.c"
-sha256 = "6b83ade5a0c401e16e03e6aa256366ac7272bb5421965bbcce1b908c11028713"
+sha256 = "bf943f3215bcee2290b37d932b7aa1669ab0b8d3213edb1fe14297acca02d6b8"
 
 [[artifact]]
 id = "esp-idf-clocks/components/esp_hw_support/periph_ctrl.c"
@@ -1868,13 +1868,13 @@ sha256 = "0489dd751eeb7698d8b4567a4a5b619cf8bb4a3c9e8cc84f517d5211d85d2561"
 id = "esp-idf-clocks/components/esp_hw_support/port/esp32s31/esp_clk_tree.c"
 source = "esp-idf-clocks"
 path = "components/esp_hw_support/port/esp32s31/esp_clk_tree.c"
-sha256 = "93bcb58d3754c0d1433629f558146353722f6b0d3580ebb891fda2aa9b9e1f54"
+sha256 = "53af3ded0c96ec739da355ddd1bff95da326bbbde1754c753fa3a989d2742238"
 
 [[artifact]]
 id = "esp-idf-clocks/components/hal/esp32s31/include/hal/modem_lpcon_ll.h"
 source = "esp-idf-clocks"
 path = "components/hal/esp32s31/include/hal/modem_lpcon_ll.h"
-sha256 = "5e6ce588f2e029aa3b895b57b0cfdad25efeacfc3cea835cdc320bcd06d5608f"
+sha256 = "5bdd9f9d9c8d0fb65e1843406164859b0b7cec9ff7dd3d37506cfebb6661f085"
 
 [[artifact]]
 id = "esp-idf-clocks/components/hal/esp32s31/include/hal/modem_syscon_ll.h"
@@ -1892,7 +1892,7 @@ sha256 = "92439ba1ff719ad824d7568dd1107aabdf52f81a91b3573254c0f8cb104dd187"
 id = "esp-idf-clocks/components/hal/esp32s31/modem_clock_hal.c"
 source = "esp-idf-clocks"
 path = "components/hal/esp32s31/modem_clock_hal.c"
-sha256 = "6348b8fb6eee516bbcaf73e3706d08ec2b87091ecca97245f2409d22da5bd75e"
+sha256 = "fc90c4f2c03461c6a68f8b10d167b76433536c9122a17a6756ec4e790538e52f"
 
 [[artifact]]
 id = "esp-idf-clocks/components/ulp/lp_core/lp_core_mailbox.c"
@@ -1904,7 +1904,7 @@ sha256 = "4af91f778ecc4fe29992f1bdeeccc64bc0f4121a8b91bdc3d704403997a2013b"
 id = "esp-idf-clocks/components/soc/esp32s31/register/soc/cnnt_sys_reg.h"
 source = "esp-idf-clocks"
 path = "components/soc/esp32s31/register/soc/cnnt_sys_reg.h"
-sha256 = "03716f5d9dc2ad761813c3a85a91164e5bbc70a8f9a18b950613fb219bda853b"
+sha256 = "a745565a9e25714c391f9a9ac26c3d5f907f402c05dbc4a5b49982575b061c78"
 
 [[artifact]]
 id = "esp-idf-clocks/components/soc/esp32s31/register/soc/cnnt_sys_struct.h"
@@ -1916,7 +1916,7 @@ sha256 = "cb61b31dd2cd531e1e06dd04624fb60c3e7155b0f8add8a5b7ae8fc50747255e"
 id = "esp-idf-clocks/components/soc/esp32s31/include/soc/clk_tree_defs.h"
 source = "esp-idf-clocks"
 path = "components/soc/esp32s31/include/soc/clk_tree_defs.h"
-sha256 = "abeefd87c7492d37bd0873d637b74c47fdcbde91c3e9aae63a0c6a823ec5412f"
+sha256 = "1928f12e4c048028326bdbe925132b7213fbf7c4d324c800ecd9a9c17db0c051"
 
 [[artifact]]
 id = "esp-idf-clocks/components/bootloader_support/src/bootloader_init.c"
@@ -1950,12 +1950,12 @@ sha256 = "e9e42bd47704c2cefc1f137325ea12cfb6c73c2e0e847c36d344ce8afd7a6020"
 id = "esp-idf/components/esp_rom/esp32s31/ld/esp32s31.rom.net80211.ld"
 source = "esp-idf"
 path = "components/esp_rom/esp32s31/ld/esp32s31.rom.net80211.ld"
-sha256 = "f2df3fc89f6adbf85392a55efb4f4a60a736a60348560aeaf0beac70cf5ff187"
+sha256 = "976949c1ed488926cd0e5d637504048f9b60891926315a0d755f4befb93eeac5"
 
 [[artifact]]
 id = "esp-idf/components/esp_rom/esp32s31/ld/esp32s31.rom.pp.ld"
 source = "esp-idf"
 path = "components/esp_rom/esp32s31/ld/esp32s31.rom.pp.ld"
-sha256 = "aff046dae6d13ad3c2a2300d7265c06c94a3c8785280ec824b8e17ce78a7ab6b"
+sha256 = "f736a1bd037aa9b20b01acc3ea5d4dd1a282a83e47618cf244c74794169bdf85"
 
 # Additional upstream artifacts; dated IDs leave all existing pins unchanged.
