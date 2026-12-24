@@ -29,7 +29,7 @@ use oer_soc_espressif_esp32s31_ip_memspi2_block::{
 };
 use oer_soc_espressif_esp32s31_ip_memspi3_block::PsramCommandPort;
 use oer_soc_espressif_esp32s31_ip_memspi3_model::Completion;
-use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, PsramSupplyLevel};
+use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower};
 use oer_soc_espressif_esp32s31_pac::{
     analog_i2c::Address,
     cache::{CacheBoot, sync_ctrl},
@@ -73,6 +73,7 @@ const fn wait(name: &'static str, bound: Duration) -> BootWait {
 const WAITS: PsramWaits = PsramWaits {
     supply_settle: wait("psram-supply", Duration::from_micros(1000)),
     memory_pll_calibration: wait("psram-mpll-calibration", Duration::from_micros(100)),
+    memory_pll_rate: wait("psram-mpll-rate", Duration::from_micros(20)),
     memory_pll_transaction: wait("psram-mpll-analog", Duration::from_micros(1000)),
     transaction: wait("psram-transaction", Duration::from_micros(50)),
     cache_sync: wait("cache-sync", Duration::from_micros(50)),
@@ -127,6 +128,8 @@ enum Stuck {
     Nothing,
     /// The memory PLL's calibration.
     Calibration,
+    /// The memory PLL's calibration until it has the vendor's values.
+    FirstCalibration,
     /// The analog bus's hosts.
     AnalogHosts,
     /// The cache's sync command.
@@ -144,8 +147,8 @@ const CONTENT: oer_portable_values_address_space::Offset =
 struct Timed {
     /// The command port and the PSRAM behind it.
     model: Model,
-    /// The memory PLL says that it is calibrated.
-    calibrates: bool,
+    /// What of the stand never ends, or not at first.
+    stuck: Stuck,
     analog: AnalogMaster<AnalogAsWritten>,
     caches: Caches,
     /// The sync engine's commands.
@@ -173,7 +176,21 @@ impl Answers for Timed {
         }
         if read.region == regions::hp_sys_clkrst::REGION && read.offset == CALIBRATIONS {
             use ana_pll_ctrl0::{REG_MSPI_CAL_END_START, REG_MSPI_CAL_END_WIDTH};
-            let ended = if self.calibrates {
+            let at_its_rate = || {
+                let divider = (regions::lp_aon_clkrst::REGION, offset!(mspi_div::OFFSET));
+                let writes = self.writes.borrow();
+                writes
+                    .iter()
+                    .filter(|(region, at, _)| (*region, *at) == divider)
+                    .count()
+                    == 2
+            };
+            let calibrated = match self.stuck {
+                Stuck::Calibration => false,
+                Stuck::FirstCalibration => at_its_rate(),
+                Stuck::Nothing | Stuck::AnalogHosts | Stuck::CacheSync => true,
+            };
+            let ended = if calibrated {
                 U32::<REG_MSPI_CAL_END_WIDTH>::ONES
             } else {
                 U32::ZERO
@@ -210,7 +227,7 @@ fn journal(registers: [u8; 10], completion: Completion) -> (Log, Memories) {
 fn journal_with(registers: [u8; 10], completion: Completion, stuck: Stuck) -> (Log, Memories) {
     let mut log = JournalLog::new(Timed {
         model: Model::new(registers, completion),
-        calibrates: stuck != Stuck::Calibration,
+        stuck,
         analog: AnalogMaster::new(
             HostScript::Idle(if stuck == Stuck::AnalogHosts {
                 HostIdle::Never
@@ -601,56 +618,54 @@ fn the_controller_is_powered_clocked_and_configured_before_its_mode_registers() 
 fn the_memory_pll_is_powered_after_the_supply_s_settle_and_calibrated_before_the_first_command() {
     let (log, memories) = journal(REGISTERS, Completion::AfterBusyReads(0));
     assert!(run(&log, &memories, profile(16 * MIB)).answered.is_ok());
-    let writes = log.answers().writes.borrow();
     let supply = offset!(oer_soc_espressif_esp32s31_pac::pmu::ext_ldo_ctrl::OFFSET);
-    let ties = offset!(oer_soc_espressif_esp32s31_pac::pmu::imm_hp_ck_power_1::OFFSET);
-    let pmu = |wanted| {
+    // Each write by its time on the journal's one clock, and by its place in the journal.
+    let writes = log.answers().writes.borrow();
+    let when = |wanted, offset| {
         writes
             .iter()
-            .filter(move |(region, at, _)| *region == regions::pmu::REGION && *at == wanted)
+            .filter(|(region, at, _)| (*region, *at) == (wanted, offset))
             .map(|(_, _, now)| *now)
+            .collect::<Vec<_>>()
     };
-    // The supply's last write (its current limit lifted) and the memory PLL's first
-    // tie, on the journal's one time: the settle lies between them.
-    let settled = pmu(ties)
-        .next()
-        .and_then(|tied| tied.checked_sub(pmu(supply).next_back()?))
-        .unwrap();
-    let bound = WAITS.supply_settle.bound().as_micros();
-    assert!(settled >= bound, "{settled} µs after the supply");
-    assert!(settled < bound + 50, "{settled} µs: only the settle");
     let written = |region, offset| {
         writes_at(&log, region, offset)
             .into_iter()
             .map(|(index, _)| index)
             .collect::<Vec<_>>()
     };
-    // The supply's power, the settle after it, then everything of the PLL: its
-    // references, its ties and its 500-MHz gate.
+    // The supply's power, its last write (the current limit lifted), its settle, then
+    // everything of the PLL: its references, its ties and its 500-MHz gate.
     let supplied = written(
         regions::pmu::REGION,
         offset!(oer_soc_espressif_esp32s31_pac::pmu::psram_cfg::OFFSET),
     );
-    let limits = written(regions::pmu::REGION, supply);
-    let tied = written(regions::pmu::REGION, ties);
-    let references = written(
-        regions::hp_sys_clkrst::REGION,
-        offset!(oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::ref_500m_ctrl0::OFFSET),
-    );
-    let gate = written(
-        regions::hp_alive_sys::REGION,
-        offset!(oer_soc_espressif_esp32s31_pac::hp_alive_sys::hp_clk_ctrl::OFFSET),
-    );
-    let settled_at = *limits.last().unwrap();
-    assert!(!supplied.is_empty() && supplied.iter().all(|index| *index < settled_at));
-    for (what, writes) in [
-        ("references", &references),
-        ("ties", &tied),
-        ("gate", &gate),
+    let limited = *written(regions::pmu::REGION, supply).last().unwrap();
+    assert!(!supplied.is_empty() && supplied.iter().all(|index| *index < limited));
+    let lifted = *when(regions::pmu::REGION, supply).last().unwrap();
+    let bound = WAITS.supply_settle.bound().as_micros();
+    let ties = offset!(oer_soc_espressif_esp32s31_pac::pmu::imm_hp_ck_power_1::OFFSET);
+    for (what, region, offset) in [
+        (
+            "references",
+            regions::hp_sys_clkrst::REGION,
+            offset!(oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::ref_500m_ctrl0::OFFSET),
+        ),
+        ("ties", regions::pmu::REGION, ties),
+        (
+            "gate",
+            regions::hp_alive_sys::REGION,
+            offset!(oer_soc_espressif_esp32s31_pac::hp_alive_sys::hp_clk_ctrl::OFFSET),
+        ),
     ] {
-        assert!(!writes.is_empty(), "{what}");
-        assert!(writes.iter().all(|index| *index > settled_at), "{what}");
+        let settled = when(region, offset)[0].checked_sub(lifted).unwrap();
+        assert!(settled >= bound, "{what}: {settled} µs after the supply");
+        assert!(
+            settled < bound + 50,
+            "{what}: {settled} µs, only the settle"
+        );
     }
+    let tied = written(regions::pmu::REGION, ties);
     // Each value reads its byte and writes it back with its own field changed, over
     // what the ones before it left.
     let commands = on_the_bus(&log);
@@ -681,9 +696,13 @@ fn the_memory_pll_is_powered_after_the_supply_s_settle_and_calibrated_before_the
     };
     assert!(at[1] < set_up && set_up < at[2] && at[3] < rate);
     let calibration = written(regions::hp_sys_clkrst::REGION, CALIBRATIONS);
-    let [started, stopped] = calibration[..] else {
-        panic!("a start and a stop: {calibration:?}");
+    let [let_run, started, stopped] = calibration[..] else {
+        panic!("let run, a start and a stop: {calibration:?}");
     };
+    assert!(
+        let_run < tied[0],
+        "no stop of an earlier start holds the first calibration"
+    );
     assert!(at[3] < started && started < rate && rate < stopped);
     // The calibration's end is read twice: after the PLL's power and before its values, and
     // between the rate's code and the stop.
@@ -717,6 +736,19 @@ fn the_memory_pll_is_powered_after_the_supply_s_settle_and_calibrated_before_the
         offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET),
     );
     assert!(stopped < function_clock && function_clock < command[0]);
+    let opened = *when(
+        regions::hp_sys_clkrst::REGION,
+        offset!(oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::psram_ctrl0::OFFSET),
+    )
+    .last()
+    .unwrap();
+    let divided = *when(regions::lp_aon_clkrst::REGION, offset!(mspi_div::OFFSET))
+        .last()
+        .unwrap();
+    assert!(
+        opened - divided >= WAITS.memory_pll_rate.bound().as_micros(),
+        "the PLL is at its rate before the controller has its clock"
+    );
     let aon = LpAonClkrstMemoryPll::new(Block::hooked(&log, memories.aon).unwrap());
     assert_eq!(aon.read_mspi_div().mspi_fb_div().get(), 24, "500 MHz");
 }
@@ -738,20 +770,13 @@ fn an_analog_write_that_does_not_end_gives_the_owner_back_before_any_command() {
 }
 
 #[test]
-fn a_profile_s_supply_is_the_level_the_phy_gets() {
-    let level = PsramSupplyLevel {
-        dref: U32::constant::<7>(),
-        mul: U32::constant::<4>(),
-    };
-    let (log, memories) = journal(REGISTERS, Completion::AfterBusyReads(0));
-    let run = run(&log, &memories, profile(16 * MIB).with_supply(level));
-    assert!(run.answered.is_ok());
-    let pmu = PmuBootClock::new(Block::hooked(&log, memories.pmu).unwrap());
-    let ldo = pmu.read_ext_ldo_ctrl();
-    assert_eq!(
-        (ldo.ext_ldo_dref(), ldo.ext_ldo_mul()),
-        (level.dref, level.mul)
+fn a_memory_pll_that_calibrates_by_the_vendor_s_values_alone_comes_up() {
+    let (log, memories) = journal_with(
+        REGISTERS,
+        Completion::AfterBusyReads(0),
+        Stuck::FirstCalibration,
     );
+    assert!(run(&log, &memories, profile(16 * MIB)).answered.is_ok());
 }
 
 #[test]
@@ -764,6 +789,11 @@ fn a_memory_pll_that_does_not_calibrate_stops_the_bring_up_before_any_command() 
         Err(PsramStartFailure::Wait(WaitFailure::TimedOut(
             "psram-mpll-calibration"
         )))
+    );
+    assert_eq!(
+        on_the_bus(&log).len(),
+        2 * IN_ORDER.len(),
+        "it had its values before it was given up"
     );
     assert!(run.owner_returned, "the failure gives the owner back");
     assert!(log.answers().model.transactions().is_empty());
@@ -935,7 +965,7 @@ fn the_last_entry_maps_its_page_and_nothing_past_the_table_or_the_page_field_doe
 
 #[test]
 fn the_profile_s_supply_is_the_ldo_codes_that_give_exactly_1800_mv() {
-    let level = crate::SUPPLY;
+    let level = crate::sequence::SUPPLY;
     assert_eq!((level.dref.get(), level.mul.get()), (6, 5));
     // vref 16 (10 + 6) with mul 5: the formula gives 1800 mV exactly.
     assert_eq!((10 + 6) * (4 + 5) * 1000 * 1000, 1800 * 80_000);

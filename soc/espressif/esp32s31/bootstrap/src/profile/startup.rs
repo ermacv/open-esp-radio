@@ -45,7 +45,7 @@ impl BootProfile for S31 {
     type Active = oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower<
         oer_soc_espressif_esp32s31_ip_pmu_block::Plls,
     >;
-    type Psram = super::PsramOwners;
+    type Psram = boot::PsramParts;
     type Caches = cache::L1Cache;
     type Flash = flash::Flash;
     type TuningPages = super::TuningPages;
@@ -80,7 +80,6 @@ impl BootProfile for S31 {
             lp_fast_clock,
             active_power,
             psram,
-            supply_fuses,
             cache,
             flash,
             frequency_counter,
@@ -97,10 +96,7 @@ impl BootProfile for S31 {
             lp_fast: lp_fast_clock,
             clock,
             active: active_power,
-            psram: super::PsramOwners {
-                parts: psram,
-                supply_fuses,
-            },
+            psram,
             caches: cache,
             flash: flash::Flash::new(flash.controller, flash.port),
             watchdogs: (main_watchdog0, rtc_watchdog, super_watchdog),
@@ -268,7 +264,7 @@ impl BootProfile for S31 {
         super::apply_brownout(owner, bus, deadline)
     }
     fn psram(
-        owners: super::PsramOwners,
+        parts: boot::PsramParts,
         clock: &mut Self::Clock,
         analog: &mut Self::AnalogBusOn<'_>,
         active: &mut Self::Active,
@@ -280,8 +276,7 @@ impl BootProfile for S31 {
             mut port,
             mut pads,
             mmu,
-        } = owners.parts;
-        let profile = super::psram_of(owners.supply_fuses.measured());
+        } = parts;
         psram::bring_up(
             psram::PsramDevices {
                 clocks: &mut clock.clocks,
@@ -296,7 +291,7 @@ impl BootProfile for S31 {
             },
             mmu,
             caches.sync_engine(),
-            profile,
+            super::PSRAM,
             super::PSRAM_WAITS,
             deadline,
         )

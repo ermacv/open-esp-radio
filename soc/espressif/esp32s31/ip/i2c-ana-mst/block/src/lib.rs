@@ -51,11 +51,6 @@ pub type Placed = At<instances::I2cAnaMst>;
 pub struct Master<'a, P: Placement>(&'a mut I2cAnaMst<P>);
 
 impl<'a, P: Placement> Master<'a, P> {
-    /// The master for one transaction of several, kept for the next.
-    pub fn reborrow(&mut self) -> Master<'_, P> {
-        Master(self.0)
-    }
-
     /// Lend `master` to one transaction.
     #[cfg(test)]
     pub(crate) const fn new(master: &'a mut I2cAnaMst<P>) -> Self {
