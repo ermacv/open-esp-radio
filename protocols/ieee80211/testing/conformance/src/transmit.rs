@@ -8,6 +8,7 @@
 
 use std::vec::Vec;
 
+use oer_portable_values_bounded::bits::{U8, U16};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac as port;
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -72,8 +73,10 @@ pub trait TxHarness<const BYTES: usize, const FRAMES: usize> {
     /// The contentions the chains started with since the last call, in
     /// their order.
     fn contended(&mut self) -> Vec<Contended>;
+    /// A hardware queue.
+    type Hardware: Copy + Eq;
     /// The hardware queue of `category`.
-    fn hardware(&self, category: WmmAccessCategory) -> usize;
+    fn hardware(&self, category: WmmAccessCategory) -> Self::Hardware;
     /// Keep the chains of `category`'s hardware queue on the air.
     fn hold(&mut self, category: WmmAccessCategory);
     /// Let the air answer the chains of `category`'s hardware queue as
@@ -86,7 +89,7 @@ pub trait TxHarness<const BYTES: usize, const FRAMES: usize> {
     /// MPDUs as they went.
     fn went(&mut self) -> Vec<Vec<Vec<u8>>>;
     /// The chains the hardware queue `hardware` carries now.
-    fn chains_on(&self, hardware: usize) -> usize;
+    fn chains_on(&self, hardware: Self::Hardware) -> usize;
     /// The port's stop: each chain on the air ended as aborted, every
     /// queue's frames where they lay; then started again.
     fn stop(&mut self);
@@ -251,19 +254,22 @@ fn lay<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Contended {
     /// Its AIFSN.
-    pub aifsn: u8,
+    pub aifsn: U8<4>,
     /// Its backoff in slots.
-    pub backoff: u16,
+    pub backoff: U16<15>,
     /// The time its frames had left to live.
     pub lifetime: RemainingLifetime,
 }
 
 impl Contended {
     /// `contention` and `lifetime` as they are read.
-    pub const fn of<K>(contention: Contention<K>, lifetime: RemainingLifetime) -> Self {
+    pub const fn of<K: Ieee80211Capabilities>(
+        contention: Contention<K>,
+        lifetime: RemainingLifetime,
+    ) -> Self {
         Self {
-            aifsn: contention.aifsn.get(),
-            backoff: contention.backoff.get(),
+            aifsn: contention.aifsn,
+            backoff: contention.backoff.field(),
             lifetime,
         }
     }
@@ -303,8 +309,8 @@ const SUITE_CAPS: port::LowerMacCapabilities = port::LowerMacCapabilities {
         oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
     ),
     rx_amsdu_in_ampdu: true,
-    edca_max_aifsn: oer_portable_values_bounded::bits::U8::constant::<15>(),
-    edca_max_cw_exponent: oer_portable_values_bounded::bits::U8::constant::<10>(),
+    edca_max_aifsn: U8::constant::<15>(),
+    edca_max_cw_exponent: U8::constant::<10>(),
     edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(u16::MAX),
 };
 
@@ -328,7 +334,7 @@ pub fn a_lifetime() -> RemainingLifetime {
         .expect("the standard's defaults fit the capabilities")
         .remaining(
             WmmAccessCategory::BestEffort,
-            oer_portable_time_values::Duration::from_micros(123 * 1024),
+            oer_protocols_ieee80211_wire::tsf::TimeUnits::new(123).span(),
         )
 }
 

@@ -15,11 +15,10 @@ use oer_protocols_ieee80211_testing_model::{
     AccessPointModel, Air, Anomaly, Fault, HardwareState, InterfaceState, MODEL_PLACES,
     MODEL_SHORT_AMPDU_MCS, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelAggregate, ModelCaps, ModelPort,
     ModelRoom, ModelSingle, Programmed, Served, Stamp, StationAccessPointModel, StationModel,
+    Switched,
 };
 use oer_protocols_ieee80211_wire::he::BssColor;
-use oer_protocols_ieee80211_wire::phy::{
-    HtGuardInterval, HtMcs, HtRate, LegacyRate, PpduBandwidth,
-};
+use oer_protocols_ieee80211_wire::phy::{HtGuardInterval, HtRate, LegacyRate, PpduBandwidth};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 
@@ -65,7 +64,7 @@ fn single<'id, L: Served, R>(port: &ModelPort<'id, L, MODEL_PLACES, R>) -> Model
 fn aggregate<'id, L: Served, R>(port: &ModelPort<'id, L, MODEL_PLACES, R>) -> ModelAggregate<'id> {
     let rate = PhyRate::Ht(
         HtRate::new(
-            HtMcs::new(MODEL_SHORT_AMPDU_MCS).unwrap(),
+            MODEL_SHORT_AMPDU_MCS,
             PpduBandwidth::Mhz20,
             HtGuardInterval::Normal,
         )
@@ -198,11 +197,12 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
     fn end_frame(&mut self) {
         self.port.end_protected();
     }
-    fn anomalies(&self) -> usize {
-        ANOMALIES.len()
+    type Anomaly = Anomaly;
+    fn anomalies(&self) -> Vec<Anomaly> {
+        ANOMALIES.to_vec()
     }
-    fn raise(&mut self, index: usize) {
-        self.port.raise(ANOMALIES[index]);
+    fn raise(&mut self, anomaly: Anomaly) {
+        self.port.raise(anomaly);
     }
     fn hold_busy(&mut self) {
         self.port.hold_busy();
@@ -287,10 +287,21 @@ fn installed(body: impl for<'id> FnOnce(Model<'id>, suite::Rights<'id, StationMo
 
 /// Run `body` with a fresh installation of the model of the layout `L`.
 fn installed_as<L: Served>(body: impl for<'id> FnOnce(Model<'id, L>, suite::Rights<'id, L>)) {
+    installed_past_the_rules::<L>(|mut model, rights| {
+        model.port.narrow();
+        body(model, rights);
+    });
+}
+
+/// The same, a round handed whatever lands.
+fn installed_past_the_rules<L: Served>(
+    body: impl for<'id> FnOnce(Model<'id, L>, suite::Rights<'id, L>),
+) {
     let future = core::pin::pin!(branded(async |mint: Mint<'_, PortPools<L>>, _grant| {
         let install = mint.into_pools();
+        let port = ModelPort::new(install.key, channel(1));
         let model = Model {
-            port: ModelPort::new(install.key, channel(1)),
+            port,
             lent: Vec::new(),
         };
         body(
@@ -436,12 +447,15 @@ fn the_gates_opening_and_closing_are_in_the_record() {
             panic!("the gate is shut");
         };
         let open = shut.open(&mut model.port, &live);
-        assert_eq!(gate(&model), [Programmed::Gate(true)]);
+        assert_eq!(gate(&model), [Programmed::Gate(Switched::On)]);
         let closing = open.begin_close(&mut model.port, suite::NOW);
         assert!(closing.poll(&mut model.port, suite::NOW).is_ok());
         assert_eq!(
             gate(&model),
-            [Programmed::Gate(true), Programmed::Gate(false)]
+            [
+                Programmed::Gate(Switched::On),
+                Programmed::Gate(Switched::Off)
+            ]
         );
     });
 }
@@ -549,7 +563,7 @@ fn a_stop_ends_everything_on_the_air_fails_when_the_stop_leaves_them() {
 /// A round that got nothing of the ring does not service it again.
 #[test]
 fn an_empty_ring_is_serviced_once_a_round_too() {
-    installed(|mut model, _rights| {
+    installed_past_the_rules::<StationModel>(|mut model, _rights| {
         for landed in 0..3 {
             for _ in 0..landed {
                 let mut frame = [0; 40];
@@ -572,7 +586,7 @@ fn an_empty_ring_is_serviced_once_a_round_too() {
 /// nowhere else; without those octets nothing is written.
 #[test]
 fn a_units_addresses_are_written_before_its_ether_type() {
-    installed(|mut model, _rights| {
+    installed_past_the_rules::<StationModel>(|mut model, _rights| {
         let mut frame = [0; 40];
         // Data, From DS.
         frame[..2].copy_from_slice(&[0x08, 0x02]);
@@ -896,8 +910,9 @@ impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES, MODEL_TX_BUFFERS> for TxMod
         self.contended = published.len();
         contended
     }
-    fn hardware(&self, category: WmmAccessCategory) -> usize {
-        category as usize
+    type Hardware = WmmAccessCategory;
+    fn hardware(&self, category: WmmAccessCategory) -> WmmAccessCategory {
+        category
     }
     fn hold(&mut self, category: WmmAccessCategory) {
         self.port.set_air(category, Air::Hold);
@@ -921,8 +936,8 @@ impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES, MODEL_TX_BUFFERS> for TxMod
         self.read = published.len();
         went
     }
-    fn chains_on(&self, hardware: usize) -> usize {
-        self.port.chains_on(WmmAccessCategory::ALL[hardware])
+    fn chains_on(&self, hardware: WmmAccessCategory) -> usize {
+        self.port.chains_on(hardware)
     }
     fn stop(&mut self) {
         let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
@@ -1222,7 +1237,77 @@ macro_rules! fails {
     )*};
 }
 
+#[test]
+fn a_stop_begins_from_each_of_its_places() {
+    installed(|mut model, rights| {
+        suite::a_stop_begins_from_each_of_its_places(&mut model, rights);
+    });
+}
+
+#[test]
+fn the_hardware_holds_what_it_is_given() {
+    installed(|mut model, rights| suite::the_hardware_holds_what_it_is_given(&mut model, rights));
+}
+
+#[test]
+fn a_round_is_handed_what_a_rule_admits() {
+    installed(|mut model, rights| {
+        let scan = Some(StationReceive::OtherBssManagement);
+        suite::a_round_is_handed_what_a_rule_admits(&mut model, rights, scan);
+    });
+}
+
+#[test]
+fn the_ring_holds_no_more_than_the_port_says() {
+    installed(|mut model, rights| {
+        suite::the_ring_holds_no_more_than_the_port_says(&mut model, rights);
+    });
+}
+
+#[test]
+fn a_run_hands_nothing_of_the_last_ones() {
+    installed(|mut model, rights| {
+        suite::a_run_hands_nothing_of_the_last_ones(&mut model, rights);
+    });
+}
+
 fails! { life:
+    what_an_anomaly_leaves_fails_when_a_second_one_frees_the_first: SecondForgetsTheFirst,
+        "the indication stands alone behind anomaly WalkerLast and",
+        |model, rights| suite::what_an_anomaly_leaves_is_given_or_quiet(model, rights);
+    what_an_anomaly_leaves_fails_when_a_round_asks_for_nothing: RoundAsksForNothing,
+        "a round that is given nothing asks for no other",
+        |model, rights| suite::what_an_anomaly_leaves_is_given_or_quiet(model, rights);
+    a_failed_start_fails_when_it_leaves_what_it_programmed: FailedStartKeepsParts,
+        "a failed start leaves the state before it",
+        |model, rights| suite::a_failed_start_answers_its_indication(model, rights);
+    a_stop_fails_when_it_takes_a_run_alone: StopTakesARunAlone,
+        "a stop from Starting leaves the state before the start",
+        |model, rights| suite::a_stop_begins_from_each_of_its_places(model, rights);
+    what_is_given_fails_when_a_key_is_not_written: KeyUnwritten,
+        "the hardware holds the pairwise key of",
+        |model, rights| suite::the_hardware_holds_what_it_is_given(model, rights);
+    what_is_given_fails_when_a_tid_is_not_written: TidUnwritten,
+        "the hardware holds the agreement of",
+        |model, rights| suite::the_hardware_holds_what_it_is_given(model, rights);
+    the_receive_rule_fails_when_a_change_is_not_written: ChangeUnwritten,
+        "the hardware holds the other rule",
+        |model, rights| suite::the_receive_rule_is_a_right(
+            model, rights, station_address(), StationReceive::OtherBssManagement, StationReceive::Bss {
+                bssid: oer_protocols_ieee802_wire::IndividualAddress::new(
+                    Eui48::new([2, 0, 0, 0, 0, 9])).unwrap(),
+                filter: SupportedFilter::<ModelCaps, Station>::new(ReceiveRule::BSS_MEMBER).unwrap(),
+            });
+    a_round_fails_when_it_is_handed_the_unasked: HandsTheUnasked,
+        "no rule is set, and no frame is handed",
+        |model, rights| suite::a_round_is_handed_what_a_rule_admits(
+            model, rights, Some(StationReceive::OtherBssManagement));
+    the_ring_fails_when_it_holds_more: RingHoldsMore,
+        "units lay in a ring of",
+        |model, rights| suite::the_ring_holds_no_more_than_the_port_says(model, rights);
+    a_run_fails_when_a_stop_keeps_the_ring: StopKeepsTheRing,
+        "nothing of the last run lies there",
+        |model, rights| suite::a_run_hands_nothing_of_the_last_ones(model, rights);
     a_failed_start_fails_when_it_leaves_its_indication: FailedStartKeepsIndication,
         "the failure is the answer",
         |model, rights| suite::a_failed_start_answers_its_indication(model, rights);

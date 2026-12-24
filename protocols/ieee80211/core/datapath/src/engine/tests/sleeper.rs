@@ -189,7 +189,7 @@ fn a_run_begins_with_the_least_contention_window() {
         }
         let backoffs = |around: &Around<'_, Layout>| -> Vec<u16> {
             let published = around.port.published().iter();
-            published.map(|went| went.backoff).collect()
+            published.map(|went| went.backoff.get()).collect()
         };
         assert_eq!(backoffs(&around), [15, 31, 63, 127]);
         let _ = flowing!(engine, station).stop(&mut around.turn());

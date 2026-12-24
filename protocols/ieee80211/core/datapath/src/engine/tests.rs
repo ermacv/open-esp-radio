@@ -200,7 +200,7 @@ type Answered = std::boxed::Box<dyn core::any::Any>;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Got {
     /// A unit lent at its place.
-    Lent(u8),
+    Lent(Index<PLACES>),
     /// A copy of these bytes.
     Copied(Vec<u8>),
 }
@@ -1212,7 +1212,7 @@ fn key_writes(around: &Around<'_, StationModel>) -> Vec<bool> {
         .record()
         .iter()
         .filter_map(|programmed| match *programmed {
-            Programmed::Pairwise(VifRole::Station, _, installed) => Some(installed),
+            Programmed::Pairwise(VifRole::Station, _, key) => Some(key.is_some()),
             _ => None,
         })
         .collect()

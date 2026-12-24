@@ -390,7 +390,9 @@ impl<'id> Radio<'_, 'id> {
             port,
         );
         assert_eq!(
-            port.interface_state::<Station>().receive,
+            port.interface_state::<Station>()
+                .receive
+                .map(|rule| rule.address),
             Some(address(OWN))
         );
         let link = StationLink {

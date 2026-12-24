@@ -296,7 +296,7 @@ fn every_staged_unit_is_routed_once() {
         around.port.land(&foreign, meta());
         around.port.land(&beacon(3), meta());
         let _ = engine.received(&mut around.turn());
-        assert_eq!(around.net.received, [Got::Lent(0)]);
+        assert_eq!(around.net.received, [Got::Lent(Index::constant::<0>())]);
         assert_eq!(around.told.frames, [(Some(0), beacon(3))]);
         assert_eq!(around.port.places_held(), 1, "the lent one");
         assert_eq!(around.port.counts().services, 1, "the ring serviced once");
@@ -325,7 +325,10 @@ fn above_the_lend_limit_a_unit_is_copied_then_waits_from_its_own_moment() {
         // 1 lent, 2 copied, 3 waits; the beacon, staged with them, is read.
         assert_eq!(
             around.net.received,
-            [Got::Lent(0), Got::Copied(ethernet(IPV4, 2))]
+            [
+                Got::Lent(Index::constant::<0>()),
+                Got::Copied(ethernet(IPV4, 2))
+            ]
         );
         assert_eq!(around.told.frames, [(Some(0), beacon(9))]);
         let bound = |start: u64| Instant::from_micros(start).checked_add(LATE).unwrap();
@@ -385,7 +388,7 @@ fn a_newcomer_at_the_last_free_place_is_refused_and_the_place_stays_free() {
             around.port.land(&data(u16::from(tag), IPV4, tag), meta());
         }
         let _ = engine.received(&mut around.turn());
-        assert_eq!(around.net.received, [Got::Lent(0)]);
+        assert_eq!(around.net.received, [Got::Lent(Index::constant::<0>())]);
         assert_eq!(around.port.places_held(), 7, "1 lent and six waiting");
         assert_eq!(
             refusals(&mut *engine),
@@ -719,7 +722,7 @@ fn a_stop_delivers_nothing_and_sends_back_what_waited() {
         assert_eq!(around.port.places_held(), 1, "2 went back");
         around.port.land(&data(3, IPV4, 3), meta());
         let _ = engine.received(&mut around.turn());
-        assert_eq!(around.net.received, [Got::Lent(0)]);
+        assert_eq!(around.net.received, [Got::Lent(Index::constant::<0>())]);
         assert_eq!(around.port.ring_len(), 0, "3 was taken");
         assert_eq!(engine.rx_refusals().foreign, 1);
         assert_eq!(around.port.places_held(), 1, "1 is lent");
@@ -745,7 +748,7 @@ fn an_access_points_client_data_goes_to_the_network() {
         request[10..16].copy_from_slice(&[2, 0, 0, 0, 0, 0x40]);
         around.port.land(&request, meta());
         let _ = engine.received(&mut around.turn());
-        assert_eq!(around.net.received, [Got::Lent(0)]);
+        assert_eq!(around.net.received, [Got::Lent(Index::constant::<0>())]);
         assert_eq!(around.told.frames, [(None, request)]);
     });
 }
@@ -883,7 +886,7 @@ fn writes_of(record: &[Programmed], role: VifRole) -> Vec<(u8, bool)> {
         .iter()
         .filter_map(|programmed| match *programmed {
             Programmed::Agreement(of, slot, running) if of == role => {
-                Some((slot.number(), running))
+                Some((slot.number(), running.is_some()))
             }
             _ => None,
         })
@@ -2461,7 +2464,7 @@ fn a_group_key_has_one_slot_of_the_interfaces() {
             .iter()
             .filter_map(|programmed| match *programmed {
                 Programmed::Group(VifRole::Station, slot, installed) => {
-                    Some((slot.number(), installed))
+                    Some((slot.number(), installed.is_some()))
                 }
                 _ => None,
             })

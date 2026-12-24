@@ -522,11 +522,11 @@ impl<'id> Receive<'id> {
     /// The places of the units that wait for the network, in their turn, for the crate's
     /// search.
     #[cfg(test)]
-    pub(super) fn waiting_places(&self) -> std::vec::Vec<u8> {
+    pub(super) fn waiting_places(&self) -> std::vec::Vec<Index<PLACES>> {
         let waiting = self.delivery.pressure.queue().into_iter();
         waiting
             .filter_map(|(kind, _)| match kind {
-                Kind::Unit(unit) => Some(unit.place().to_u8()),
+                Kind::Unit(unit) => Some(unit.place()),
                 Kind::Aside(_) => None,
             })
             .collect()
@@ -629,8 +629,10 @@ impl<'id> Receive<'id> {
             // nothing that was released to the next.
             parts.ready(self, &mut section);
         }
-        // Behind the ring: a hole whose time is over is filled by the frame that just landed,
-        // and an agreement that was idle too long by the one that shows it is not.
+        // Behind what this round was given: a hole whose time is over is filled by the frame that
+        // just landed, and an agreement that was idle too long by the one that shows it is not.
+        // One service is not the ring: a hole's frame that lies deeper, behind more units than
+        // the port staged, comes late, and no busy ring holds a hole open for it.
         parts.tick(&mut section);
         parts.ready(self, &mut section);
         let after = section.after;

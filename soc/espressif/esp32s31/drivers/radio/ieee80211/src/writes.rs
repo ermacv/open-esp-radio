@@ -23,13 +23,13 @@
 
 use oer_ip_espressif_wifi_mac_block::registers::entry_peer_control;
 use oer_portable_values_bounded::{Index, Length, bits::U32};
-use oer_protocols_ieee802_wire::{Eui48, Eui48Kind, IndividualAddress};
+use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AgreementAt, ChainKey, Ieee80211Capabilities, InterfaceProtection, ReceiveFilter, ReceiveRule,
-    Receives, RxHead, RxHeader, StationReceive, SupportedBlockAck, VifRole,
+    Receives, RxHead, StationReceive, SupportedBlockAck, VifRole,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
-use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, frame::ManagementSubtype, security::Spp};
+use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, security::Spp};
 use oer_soc_espressif_esp32s31_hal::{
     radio::ieee80211::{
         mac::WifiMacHal,
@@ -137,56 +137,12 @@ impl Interface {
         else {
             return Asked::ByNone;
         };
-        let by = match head {
-            RxHead::Control(_) => ReceiveRule::OwnControl.set(),
-            RxHead::Frame(header) => rules_of(header, address, bssid),
-        };
+        let by = ReceiveRule::admitting(head, address, bssid);
         match filter.intersection(by).is_empty() {
             false => Asked::For,
             true => Asked::ByNone,
         }
     }
-}
-
-/// The rules that admit the frame `header` for the interface at `address`, of the BSS `bssid`.
-fn rules_of(header: &RxHeader, address: Eui48, bssid: Option<Eui48>) -> ReceiveFilter {
-    let own = header.receiver == address;
-    let of_our_bss = bssid.is_some_and(|bssid| {
-        // Of a data frame from its access point the BSSID is Address 2, of every other Address 3.
-        header.address3 == bssid || header.transmitter == bssid
-    });
-    let mut rules = ReceiveFilter::EMPTY;
-    if own {
-        rules = rules.union(ReceiveRule::OwnUnicast.set());
-    }
-    let subtype = header
-        .control
-        .is_management_frame()
-        .then(|| header.control.management_subtype());
-    match subtype {
-        Some(ManagementSubtype::Beacon) => {
-            rules = rules.union(ReceiveRule::OtherBssManagement.set());
-            if of_our_bss {
-                rules = rules.union(ReceiveRule::OwnBssBeacons.set());
-            }
-        }
-        Some(ManagementSubtype::ProbeResponse) => {
-            rules = rules.union(ReceiveRule::OtherBssManagement.set());
-        }
-        Some(ManagementSubtype::ProbeRequest) => {
-            let to_us = own || header.receiver == Eui48::BROADCAST;
-            let about_us = header.address3 == address || header.address3 == Eui48::BROADCAST;
-            if to_us && about_us {
-                rules = rules.union(ReceiveRule::ProbeRequests.set());
-            }
-        }
-        _ => {
-            if of_our_bss && matches!(header.receiver.kind(), Eui48Kind::Group(_)) {
-                rules = rules.union(ReceiveRule::OwnBssGroup.set());
-            }
-        }
-    }
-    rules
 }
 
 /// The MAC's names of the interface of `role`.

@@ -18,9 +18,8 @@
 //!   list of them an access category, and a hardware queue an access
 //!   category, with an air a test sets for each: it acknowledges, does
 //!   not, times out or denies ([`Air`]);
-//! - a MAC a test can tell not to go idle ([`ModelPort::hold_busy`]), so
-//!   that the stop's last resort runs: its block reset, then the
-//!   programming of the owner's taking again;
+//! - a MAC a test can tell not to go idle ([`ModelPort::hold_busy`]): a move over it fails, and
+//!   a stop ends as every stop does, in the reset of the MAC's block;
 //! - each anomaly a backend may indicate, raisable at any point of a run
 //!   ([`ModelPort::raise`]);
 //! - a record of what it was asked to program in a run
@@ -39,9 +38,11 @@ use core::num::NonZeroU16;
 use core::task::{Context, Poll, Waker};
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
-use oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule;
 use oer_protocols_ieee80211_contracts_lower_mac::RemainingLifetime;
 use oer_protocols_ieee80211_contracts_lower_mac::Width;
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    ReceiveFilter, ReceiveRule, Receives, StationReceive,
+};
 use oer_protocols_ieee80211_contracts_lower_mac::{RxCryptoStatus, RxEvidence, TxResponse};
 use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
@@ -50,6 +51,7 @@ use std::rc::Rc;
 use std::vec::Vec;
 
 use oer_portable_time_values::Instant;
+use oer_portable_values_bounded::bits::{U8, U16};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::PLACES as PORT_PLACES;
 use oer_protocols_ieee80211_contracts_lower_mac::data::Sealed;
@@ -72,7 +74,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     ValueCommand, VifRole, Waiting,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
-use oer_protocols_ieee80211_wire::block_ack::frame::parse_compressed_block_ack_request;
+use oer_protocols_ieee80211_wire::block_ack::frame::{
+    BlockAckWindow, parse_compressed_block_ack_request,
+};
 use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId, GroupKeyId};
 use oer_protocols_ieee80211_wire::frame::DecodedHeader;
 use oer_protocols_ieee80211_wire::frame::sequence_control;
@@ -91,9 +95,12 @@ pub const MODEL_AMPDU_LENGTH: LongestAmpdu = LongestAmpdu::constant::<6_500>();
 /// The one rate the model aggregates less at: HT MCS 7 at 20 MHz with the
 /// long guard interval, where one frame of the longest MPDU fits and two
 /// do not.
-pub const MODEL_SHORT_AMPDU_MCS: u8 = 7;
+pub const MODEL_SHORT_AMPDU_MCS: HtMcs = match HtMcs::new(7) {
+    Some(mcs) => mcs,
+    None => panic!("MCS 7 is an HT rate"),
+};
 // The table's entry below is the eighth MCS: the two say the same rate.
-const _: () = if MODEL_SHORT_AMPDU_MCS != 7 {
+const _: () = if MODEL_SHORT_AMPDU_MCS.index() != 7 {
     panic!("the short entry of the table is MCS 7")
 };
 
@@ -149,8 +156,8 @@ pub const MODEL_CAPABILITIES: LowerMacCapabilities = LowerMacCapabilities {
         oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
     ),
     rx_amsdu_in_ampdu: true,
-    edca_max_aifsn: oer_portable_values_bounded::bits::U8::constant::<15>(),
-    edca_max_cw_exponent: oer_portable_values_bounded::bits::U8::constant::<10>(),
+    edca_max_aifsn: U8::constant::<15>(),
+    edca_max_cw_exponent: U8::constant::<10>(),
     edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(u16::MAX),
 };
 
@@ -257,9 +264,9 @@ pub struct Publication {
     /// went before.
     pub frames: Vec<Vec<u8>>,
     /// The AIFSN its chain started with.
-    pub aifsn: u8,
+    pub aifsn: U8<4>,
     /// The backoff in slots its chain started with.
-    pub backoff: u16,
+    pub backoff: U16<15>,
     /// The time its chain's frames had left to live.
     pub lifetime: RemainingLifetime,
 }
@@ -312,40 +319,43 @@ pub enum Anomaly {
     DetachStuck,
 }
 
-/// What the model was asked to program, in order.
+/// Whether a part of the hardware runs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Switched {
+    /// Unmasked, enabled, started or open.
+    On,
+    /// Masked, disabled, stopped or shut.
+    Off,
+}
+
+/// What the model was asked to program, in order: each write of an interface's with the values
+/// it was given.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Programmed {
     /// The channel a start or a retune tuned.
     Channel(Channel),
     /// The interrupts unmasked or masked.
-    Interrupts(bool),
+    Interrupts(Switched),
     /// The transmit queues enabled or disabled.
-    Queues(bool),
+    Queues(Switched),
     /// The receive walker started or stopped.
-    Walker(bool),
+    Walker(Switched),
     /// The MAC's runtime started or stopped.
-    MacRuntime(bool),
+    MacRuntime(Switched),
     /// The gate opened or closed.
-    Gate(bool),
-    /// An interface's pairwise key place installed or cleared.
-    Pairwise(VifRole, PairwiseAt, bool),
-    /// An interface's group key slot installed or cleared.
-    Group(VifRole, GroupAt, bool),
-    /// An interface's receive agreement begun or ended.
-    Agreement(VifRole, AgreementAt, bool),
-    /// An interface's receive rule set with its address and its protection, changed (the same
-    /// address) or ended (none).
-    Receive(
-        VifRole,
-        Option<IndividualAddress>,
-        Option<InterfaceProtection>,
-    ),
+    Gate(Switched),
+    /// An interface's pairwise key place installed, or cleared (none).
+    Pairwise(VifRole, PairwiseAt, Option<HeldPairwise>),
+    /// An interface's group key slot installed, or cleared (none).
+    Group(VifRole, GroupAt, Option<HeldGroup>),
+    /// An interface's receive agreement begun, or ended (none).
+    Agreement(VifRole, AgreementAt, Option<HeldAgreement>),
+    /// An interface's receive rule set or changed, or ended (none).
+    Receive(VifRole, Option<HeldRule>),
     /// The station's HE state set.
     He,
-    /// The MAC's block reset of the stop's last resort.
+    /// The MAC's block reset, in which every stop ends.
     BlockReset,
-    /// The owner's taking of the block, programmed again after its reset.
-    OwnerTaking,
 }
 
 impl Programmed {
@@ -363,8 +373,7 @@ impl Programmed {
             | Self::MacRuntime(_)
             | Self::Gate(_)
             | Self::He
-            | Self::BlockReset
-            | Self::OwnerTaking => None,
+            | Self::BlockReset => None,
         }
     }
 }
@@ -427,17 +436,10 @@ pub enum Part {
     Gate,
     /// The port needs a stop.
     NeedsStop,
-    /// The lever: the next stop's busy bits hold, so its last resort runs.
+    /// The lever: the MAC does not go idle before its reset.
     Busy,
     /// The lever: a start, a move and a stop answer "not yet".
     LifeHeld,
-}
-
-/// A key or agreement slot of the modelled hardware.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Slot {
-    Held,
-    Empty,
 }
 
 /// The parts that are on.
@@ -462,13 +464,6 @@ impl Parts {
 
     const fn off(&mut self, part: Part) {
         self.0 &= !Self::bit(part);
-    }
-
-    /// Whether `part` was on; it is off after.
-    const fn take(&mut self, part: Part) -> bool {
-        let was = self.has(part);
-        self.off(part);
-        was
     }
 
     /// The hardware's parts, without the model's levers.
@@ -504,20 +499,114 @@ pub struct Values {
     pub he: Option<StationHe>,
 }
 
+/// A pairwise key as the hardware holds it.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct HeldPairwise {
+    /// Whose key it is.
+    pub peer: IndividualAddress,
+    /// Its octets, a test's.
+    pub key: [u8; 16],
+}
+
+/// A group key as the hardware holds it.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct HeldGroup {
+    /// The Key ID it is under.
+    pub key_id: GroupKeyId,
+    /// Its octets, a test's.
+    pub key: [u8; 16],
+}
+
+impl core::fmt::Debug for HeldPairwise {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("HeldPairwise").field(&self.peer).finish()
+    }
+}
+
+impl core::fmt::Debug for HeldGroup {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("HeldGroup").field(&self.key_id).finish()
+    }
+}
+
+/// A receive agreement as the hardware holds it.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct HeldAgreement {
+    /// Whose frames it acknowledges.
+    pub peer: IndividualAddress,
+    /// Of which TID.
+    pub tid: Tid,
+    /// The number its window begins at.
+    pub start: SequenceNumber,
+    /// The window's length.
+    pub window: BlockAckWindow,
+}
+
+impl core::fmt::Debug for HeldAgreement {
+    // The number that it began with is history to a search.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("HeldAgreement")
+            .field(&self.peer)
+            .field(&self.tid)
+            .field(&self.window)
+            .finish()
+    }
+}
+
+/// A receive rule as the hardware and its port hold it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HeldRule {
+    /// The interface's own address.
+    pub address: IndividualAddress,
+    /// The BSS it is in, when it is in one.
+    pub bssid: Option<IndividualAddress>,
+    /// What it receives.
+    pub filter: ReceiveFilter,
+    /// What is done with its protected frames.
+    pub protection: InterfaceProtection,
+}
+
+impl HeldRule {
+    /// `rule` of the interface at `address`, with `protection`.
+    fn of<I: InterfaceRole>(
+        address: IndividualAddress,
+        rule: &I::Receive<ModelCaps>,
+        protection: InterfaceProtection,
+    ) -> Self {
+        let (bssid, filter) = match I::receives(rule) {
+            Receives::Station(StationReceive::OtherBssManagement) => {
+                (None, ReceiveRule::OtherBssManagement.set())
+            }
+            Receives::Station(StationReceive::Bss { bssid, filter }) => (Some(bssid), filter.get()),
+            Receives::AccessPoint(rule) => (Some(address), rule.filter.get()),
+        };
+        Self {
+            address,
+            bssid,
+            filter,
+            protection,
+        }
+    }
+
+    /// Whether it admits a frame of `head`.
+    fn admits(&self, head: &RxHead) -> bool {
+        let bssid = self.bssid.map(IndividualAddress::get);
+        let by = ReceiveRule::admitting(head, self.address.get(), bssid);
+        !self.filter.intersection(by).is_empty()
+    }
+}
+
 /// What the hardware holds of one interface: what its take-down clears.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InterfaceState {
-    /// The pairwise key places, by their index: the peer of the key each
-    /// holds, or none.
-    pub pairwise: Vec<Option<IndividualAddress>>,
-    /// The address the receive rule is set with, or none.
-    pub receive: Option<IndividualAddress>,
-    /// What is done with the interface's protected frames; none while no rule is set.
-    pub protection: Option<InterfaceProtection>,
-    /// The group key slots installed.
-    pub groups: [bool; MODEL_GROUPS],
+    /// The pairwise key places, by their index.
+    pub pairwise: Vec<Option<HeldPairwise>>,
+    /// The receive rule set.
+    pub receive: Option<HeldRule>,
+    /// The group keys installed.
+    pub groups: [Option<HeldGroup>; MODEL_GROUPS],
     /// The agreements running.
-    pub agreements: [bool; MODEL_AGREEMENTS],
+    pub agreements: [Option<HeldAgreement>; MODEL_AGREEMENTS],
 }
 
 impl InterfaceState {
@@ -526,19 +615,9 @@ impl InterfaceState {
         Self {
             pairwise: std::vec![None; pairwise],
             receive: None,
-            protection: None,
-            groups: [false; MODEL_GROUPS],
-            agreements: [false; MODEL_AGREEMENTS],
+            groups: [None; MODEL_GROUPS],
+            agreements: [None; MODEL_AGREEMENTS],
         }
-    }
-
-    /// Clear what it holds, as a block reset does.
-    fn clear(&mut self) {
-        self.pairwise.iter_mut().for_each(|place| *place = None);
-        self.receive = None;
-        self.protection = None;
-        self.groups = [false; MODEL_GROUPS];
-        self.agreements = [false; MODEL_AGREEMENTS];
     }
 }
 
@@ -786,12 +865,32 @@ pub enum Fault {
     DeadlineStays,
     /// The place that saw an anomaly goes on saying what it holds and does not give.
     SeerSpeaks,
+    /// A second anomaly makes the place that saw the first speak again.
+    SecondForgetsTheFirst,
+    /// A round over a ring that gives nothing asks for another.
+    RoundAsksForNothing,
     /// The indication stands to the stop's end, and not to its asking.
     IndicationToTheEnd,
     /// A stop answers "not yet" for good.
     StopNeverEnds,
     /// A start that failed leaves the indication that rose in it.
     FailedStartKeepsIndication,
+    /// A pairwise key is written without its octets.
+    KeyUnwritten,
+    /// An agreement is written of TID 0 whatever it was given.
+    TidUnwritten,
+    /// A change of the receive rule writes the protection alone.
+    ChangeUnwritten,
+    /// A round is handed what no rule admits.
+    HandsTheUnasked,
+    /// The ring holds more units than the port says.
+    RingHoldsMore,
+    /// A stop leaves the ring's units for the next run.
+    StopKeepsTheRing,
+    /// A start that failed leaves what it programmed.
+    FailedStartKeepsParts,
+    /// A stop that begins from anywhere but a running radio takes nothing down.
+    StopTakesARunAlone,
     /// A closing gate answers "not yet" for good.
     ClosingNeverEnds,
     /// A closing gate shuts while a chain is on the air.
@@ -852,6 +951,24 @@ pub enum Went {
     Single,
     /// An A-MPDU.
     Aggregate,
+}
+
+/// What a stop does with the hardware.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Left {
+    /// It takes it down.
+    TakenDown,
+    /// It leaves it: the fault's.
+    AsItWas,
+}
+
+/// What the model hands of the frames that land.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Passes {
+    /// Every one, whatever the rules are.
+    Everything,
+    /// Those that an interface's rule admits.
+    WhatIsAsked,
 }
 
 /// A staging place: the unit staged into it last, or a vacant one, and who has
@@ -915,8 +1032,8 @@ impl core::fmt::Debug for ModelLent {
 
 impl ModelLent {
     /// The unit's place.
-    pub const fn place(&self) -> u8 {
-        self.place.to_u8()
+    pub const fn place(&self) -> Index<PORT_PLACES> {
+        self.place
     }
 }
 
@@ -949,7 +1066,8 @@ pub struct ModelPort<
     access_point: InterfaceState,
     /// The values written since the start.
     values: Values,
-    anomaly: Option<Anomaly>,
+    /// The anomalies seen in this run: the place that saw one gives nothing to the stop.
+    seen: Vec<Anomaly>,
     /// The lever: what the port waits for by the clock, and what it sees then.
     due: Option<(Instant, Anomaly)>,
     /// What the last poll of the facts said, for the fault that says each once.
@@ -972,6 +1090,10 @@ pub struct ModelPort<
     held: Rc<Cell<usize>>,
     /// The most units one service of the ring stages.
     frontier: usize,
+    /// What a round is handed of what the hardware passed.
+    passes: Passes,
+    /// What the stop under way does with the hardware.
+    left: Left,
     /// The keys installed now, each by its installation.
     installed: Vec<Installation>,
     /// The last installation's stamp.
@@ -1051,7 +1173,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             station: InterfaceState::empty(pairwise(L::COUNTS.station)),
             access_point: InterfaceState::empty(pairwise(L::COUNTS.access_point)),
             values: Values::default(),
-            anomaly: None,
+            seen: Vec::new(),
             due: None,
             said: Facts::default(),
             lists: Lists(Vec::new()),
@@ -1071,6 +1193,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             }),
             held: Rc::new(Cell::new(0)),
             frontier: PLACES,
+            passes: Passes::Everything,
+            left: Left::TakenDown,
             installed: Vec::new(),
             stamp: Stamp(0),
             traffic: (Vec::new(), 0),
@@ -1107,6 +1231,12 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         self.record.push(programmed);
     }
 
+    /// Hand a round only what an interface's rule admits, as a port does. A test of the engine
+    /// lands its frames past the rules.
+    pub const fn narrow(&mut self) {
+        self.passes = Passes::WhatIsAsked;
+    }
+
     /// Stage at most `frontier` units a service of the ring, as a ring
     /// whose service is bounded.
     pub fn set_frontier(&mut self, frontier: usize) {
@@ -1126,8 +1256,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     }
 
     /// The places that hold a unit, in order.
-    pub fn held_places(&self) -> Vec<u8> {
-        (0_u8..)
+    pub fn held_places(&self) -> Vec<Index<PORT_PLACES>> {
+        Index::every()
             .zip(&self.places)
             .filter_map(|(index, place)| place.holds().then_some(index))
             .collect()
@@ -1150,9 +1280,9 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     }
 
     /// The bytes of the unit at `place`, as the port holds them.
-    pub fn place_bytes(&self, place: u8) -> Option<&[u8]> {
+    pub fn place_bytes(&self, place: Index<PORT_PLACES>) -> Option<&[u8]> {
         self.places
-            .get(usize::from(place))
+            .get(place.get())
             .filter(|place| place.holds())
             .map(|place| place.bytes.as_slice())
     }
@@ -1182,7 +1312,11 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     }
 
     fn lands(&mut self, landed: Landed) {
-        if self.ring.len() < MODEL_RING {
+        let holds = match self.has(Fault::RingHoldsMore) {
+            true => MODEL_RING.saturating_mul(2),
+            false => MODEL_RING,
+        };
+        if self.ring.len() < holds {
             self.ring.push_back(landed);
             self.waits.wake();
         }
@@ -1295,7 +1429,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         self.start_failure = Some(failure);
     }
 
-    /// Keep the MAC busy: the next stop's last resort runs.
+    /// The MAC does not go idle: a move over it fails, and a stop, which waits for no idle MAC,
+    /// ends in its reset as any other.
     pub const fn hold_busy(&mut self) {
         self.parts.on(Part::Busy);
     }
@@ -1307,7 +1442,12 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         if self.phase == Phase::Stopped {
             return;
         }
-        self.anomaly = Some(anomaly);
+        if self.has(Fault::SecondForgetsTheFirst) {
+            self.seen.clear();
+        }
+        if !self.seen.contains(&anomaly) {
+            self.seen.push(anomaly);
+        }
         if self.phase != Phase::Stopping {
             self.parts.on(Part::NeedsStop);
             self.waits.wake();
@@ -1417,7 +1557,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             self.station,
             self.access_point,
             self.values,
-            (self.anomaly, self.due),
+            (&self.seen, self.due),
             lists,
             // Which lending is history.
             self.lent.out.iter().map(|(_, of)| of).collect::<Vec<_>>(),
@@ -1608,25 +1748,27 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     /// The start's programming, in order.
     fn program_start(&mut self) {
         self.parts.on(Part::Interrupts);
-        self.program(Programmed::Interrupts(true));
+        self.program(Programmed::Interrupts(Switched::On));
         self.parts.on(Part::Queues);
-        self.program(Programmed::Queues(true));
+        self.program(Programmed::Queues(Switched::On));
         self.parts.on(Part::Walker);
-        self.program(Programmed::Walker(true));
+        self.program(Programmed::Walker(Switched::On));
         self.parts.on(Part::MacRuntime);
-        self.program(Programmed::MacRuntime(true));
+        self.program(Programmed::MacRuntime(Switched::On));
     }
 
-    /// The stop's taking down, in the start's order reversed.
+    /// The stop's taking down, in the start's order reversed, to the reset of the MAC's block.
     fn take_down(&mut self) {
         self.parts.off(Part::MacRuntime);
-        self.program(Programmed::MacRuntime(false));
+        self.program(Programmed::MacRuntime(Switched::Off));
         self.parts.off(Part::Walker);
-        self.program(Programmed::Walker(false));
+        self.program(Programmed::Walker(Switched::Off));
         self.parts.off(Part::Queues);
-        self.program(Programmed::Queues(false));
+        self.program(Programmed::Queues(Switched::Off));
         self.parts.off(Part::Interrupts);
-        self.program(Programmed::Interrupts(false));
+        self.program(Programmed::Interrupts(Switched::Off));
+        self.program(Programmed::BlockReset);
+        self.parts.off(Part::Busy);
         // The reset clears what the hardware holds of each interface (its
         // keys, agreements and receive rule) and shuts the gate: what the
         // contract's places write at rest.
@@ -1636,6 +1778,12 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         }
         self.installed.clear();
         self.parts.off(Part::Gate);
+        // Every start publishes a new ring: what lay in the old one, and the frame that ran,
+        // no round is handed.
+        if !self.has(Fault::StopKeepsTheRing) {
+            self.ring.clear();
+            self.running = None;
+        }
         // The reset takes the values back to what they were before the
         // start.
         if !self.has(Fault::StopLeavesValues) {
@@ -1692,6 +1840,14 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     /// index of its own places, so the remainder is the index itself.
     fn own(place: Index<PORT_PLACES>) -> Index<PLACES> {
         Index::residue(place.get())
+    }
+
+    /// Whether a rule asks for a frame of `head`, on a model that [narrows](Self::narrow).
+    fn asked(&self, head: &RxHead) -> bool {
+        let rules = [self.station.receive, self.access_point.receive];
+        self.passes == Passes::Everything
+            || self.has(Fault::HandsTheUnasked)
+            || rules.iter().flatten().any(|rule| rule.admits(head))
     }
 
     /// The first free place.
@@ -1854,11 +2010,13 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
             return Ok(StartPoll::Pending(starting));
         }
         if let Some(cause) = self.start_failure.take() {
-            self.take_down();
+            if !self.has(Fault::FailedStartKeepsParts) {
+                self.take_down();
+            }
             if !self.has(Fault::FailedStartKeepsIndication) {
                 self.parts.off(Part::NeedsStop);
             }
-            self.anomaly = None;
+            self.seen.clear();
             self.due = None;
             self.phase = Phase::Stopped;
             return Err(StartFailed {
@@ -1897,7 +2055,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
             self.waits(cx);
             return Ok(RetunePoll::Pending(retuning));
         }
-        if let Some(cause) = self.start_failure.take() {
+        let busy = self.parts.has(Part::Busy).then_some(StartFailure::Bound);
+        if let Some(cause) = self.start_failure.take().or(busy) {
             // The radio does not run; its stop takes it down.
             self.phase = Phase::RetuneFailed;
             return Err(RetuneFailure {
@@ -1917,6 +2076,12 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
             self.parts.off(Part::NeedsStop);
         }
         self.due = None;
+        self.left = match (self.has(Fault::StopTakesARunAlone), &from) {
+            (true, StopFrom::Starting(_) | StopFrom::Retuning(_) | StopFrom::RetuneFailed(_)) => {
+                Left::AsItWas
+            }
+            _ => Left::TakenDown,
+        };
         self.phase = Phase::Stopping;
         self.key.stop(from)
     }
@@ -1937,21 +2102,14 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
             return StopPoll::Pending(stopping);
         }
         self.abort_air();
-        self.take_down();
-        if self.parts.take(Part::Busy) {
-            // The MAC did not go idle within the bound: its own block's
-            // reset clears what the owner programmed when it took it, the
-            // key table included, and the stop runs that programming again.
-            self.program(Programmed::BlockReset);
-            self.station.clear();
-            self.access_point.clear();
-            self.program(Programmed::OwnerTaking);
+        if self.left == Left::TakenDown {
+            self.take_down();
         }
         if self.has(Fault::DetachStuck) {
             // The reset frees the queue that did not let its chain go.
             self.fault = None;
         }
-        self.anomaly = None;
+        self.seen.clear();
         self.parts.off(Part::NeedsStop);
         self.phase = Phase::Stopped;
         StopPoll::Stopped(self.key.stopped(stopping))
@@ -2007,14 +2165,13 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> PortWake<'id>
         // answers; an end not yet settled stays raised.
         self.answer();
         // The place that saw an anomaly gives nothing, and says nothing of what it holds.
-        let anomaly = self.anomaly.filter(|_| !self.has(Fault::SeerSpeaks));
-        let ended = anomaly != Some(Anomaly::DetachStuck)
+        let silent = |place| self.seen.contains(&place) && !self.has(Fault::SeerSpeaks);
+        let ended = !silent(Anomaly::DetachStuck)
             && self
                 .chains
                 .iter()
                 .any(|chain| matches!(chain.is, ChainIs::Ended(_)));
-        let lies =
-            anomaly != Some(Anomaly::WalkerLast) && !self.ring.is_empty() && self.free_places() > 0;
+        let lies = !silent(Anomaly::WalkerLast) && !self.ring.is_empty() && self.free_places() > 0;
         let signal = |stands| match stands {
             true => Signal::Raised,
             false => Signal::Quiet,
@@ -2048,7 +2205,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> GatePort<'id>
         self.call();
         self.gate_used();
         self.parts.on(Part::Gate);
-        self.program(Programmed::Gate(true));
+        self.program(Programmed::Gate(Switched::On));
     }
 
     fn begin_close(&mut self, _token: Sealed, _now: Instant) {
@@ -2067,7 +2224,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> GatePort<'id>
         if !self.has(Fault::GateStaysOpen) {
             self.parts.off(Part::Gate);
         }
-        self.program(Programmed::Gate(false));
+        self.program(Programmed::Gate(Switched::Off));
         Poll::Ready(())
     }
 }
@@ -2272,8 +2429,8 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
             rate,
             color,
             protection,
-            aifsn: contention.aifsn.get(),
-            backoff: contention.backoff.get(),
+            aifsn: contention.aifsn,
+            backoff: contention.backoff.field(),
             lifetime,
             frames: list
                 .iter()
@@ -2318,7 +2475,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
             // anomaly and the chain stays, giving nothing.
             self.raise(Anomaly::DetachStuck);
         }
-        if self.anomaly == Some(Anomaly::DetachStuck) {
+        if self.seen.contains(&Anomaly::DetachStuck) {
             return None;
         }
         let twice = self.has(Fault::SettlesTwice) && !self.chains.iter().any(|chain| chain.again);
@@ -2458,13 +2615,16 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         _token: Sealed,
         slot: &PairwiseSlot<'id, I>,
         peer: IndividualAddress,
-        _key: &Ccmp128Key,
+        key: &Ccmp128Key,
     ) {
-        // The model programs none of the key's values but its peer.
         self.call();
         let place = ChainKey::Pairwise(slot.at());
         self.key_written::<I>(place);
-        self.set_pairwise::<I>(slot.at(), Some(peer));
+        let key = match self.has(Fault::KeyUnwritten) {
+            true => [0; 16],
+            false => *key.as_bytes(),
+        };
+        self.set_pairwise::<I>(slot.at(), Some(HeldPairwise { peer, key }));
         self.stamp_key(I::ROLE, place, KeyOf::Pairwise(peer));
     }
 
@@ -2485,12 +2645,13 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         _token: Sealed,
         slot: &GroupSlot<'id, I>,
         key_id: GroupKeyId,
-        _key: &Ccmp128Key,
+        key: &Ccmp128Key,
     ) {
         self.call();
         let place = ChainKey::Group(slot.at());
         self.key_written::<I>(place);
-        self.set_group::<I>(slot.at(), Slot::Held);
+        let key = *key.as_bytes();
+        self.set_group::<I>(slot.at(), Some(HeldGroup { key_id, key }));
         self.stamp_key(I::ROLE, place, KeyOf::Group(key_id));
     }
 
@@ -2502,7 +2663,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         self.call();
         let place = ChainKey::Group(installed.at());
         self.key_written::<I>(place);
-        self.set_group::<I>(installed.at(), Slot::Empty);
+        self.set_group::<I>(installed.at(), None);
         self.unstamp_key(I::ROLE, place);
     }
 
@@ -2510,15 +2671,26 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         &mut self,
         _token: Sealed,
         slot: &AgreementSlot<'id, I>,
-        _agreement: &SupportedBlockAck<Self::Caps>,
+        agreement: &SupportedBlockAck<Self::Caps>,
     ) {
         self.call();
-        self.set_agreement::<I>(slot.at(), Slot::Held);
+        let (peer, tid, start, window) = agreement.get();
+        let tid = match self.has(Fault::TidUnwritten) {
+            true => Tid::constant::<0>(),
+            false => tid,
+        };
+        let held = HeldAgreement {
+            peer,
+            tid,
+            start,
+            window,
+        };
+        self.set_agreement::<I>(slot.at(), Some(held));
     }
 
     fn end_agreement<I: InterfaceRole>(&mut self, _token: Sealed, agreement: &Agreement<'id, I>) {
         self.call();
-        self.set_agreement::<I>(agreement.at(), Slot::Empty);
+        self.set_agreement::<I>(agreement.at(), None);
     }
 }
 
@@ -2530,30 +2702,35 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
         _token: Sealed,
         _off: &ReceiveOff<'id, I>,
         address: IndividualAddress,
-        _rule: &I::Receive<Self::Caps>,
+        rule: &I::Receive<Self::Caps>,
         protection: InterfaceProtection,
     ) {
-        // The model programs the rule as a whole; the address and the protection are kept.
         self.call();
-        self.set_receive::<I>(Some(address), Some(protection));
+        self.set_receive::<I>(Some(HeldRule::of::<I>(address, rule, protection)));
     }
 
     fn change_receive<I: InterfaceRole>(
         &mut self,
         _token: Sealed,
         _receiving: &Receiving<'id, I>,
-        _rule: &I::Receive<Self::Caps>,
+        rule: &I::Receive<Self::Caps>,
         protection: InterfaceProtection,
     ) {
         self.call();
-        let address = self.of::<I>().receive;
-        self.set_receive::<I>(address, Some(protection));
+        let Some(held) = self.of::<I>().receive else {
+            return;
+        };
+        let changed = HeldRule::of::<I>(held.address, rule, protection);
+        self.set_receive::<I>(Some(match self.has(Fault::ChangeUnwritten) {
+            true => HeldRule { protection, ..held },
+            false => changed,
+        }));
     }
 
     fn end_receive<I: InterfaceRole>(&mut self, _token: Sealed, _receiving: &Receiving<'id, I>) {
         self.call();
         if !self.has(Fault::EndLeavesReceive) {
-            self.set_receive::<I>(None, None);
+            self.set_receive::<I>(None);
         }
     }
 
@@ -2579,24 +2756,19 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         }
     }
 
-    /// The receive rule of `I` is set with `address`, or none.
-    fn set_receive<I: InterfaceRole>(
-        &mut self,
-        address: Option<IndividualAddress>,
-        protection: Option<InterfaceProtection>,
-    ) {
-        let state = self.of::<I>();
-        (state.receive, state.protection) = (address, protection);
-        self.program(Programmed::Receive(I::ROLE, address, protection));
+    /// The receive rule of `I` is `rule`, or none.
+    fn set_receive<I: InterfaceRole>(&mut self, rule: Option<HeldRule>) {
+        self.of::<I>().receive = rule;
+        self.program(Programmed::Receive(I::ROLE, rule));
     }
 
-    /// A pairwise key place of `I` now holds the key of `peer`, or none.
-    fn set_pairwise<I: InterfaceRole>(&mut self, at: PairwiseAt, peer: Option<IndividualAddress>) {
+    /// A pairwise key place of `I` now holds `key`, or none.
+    fn set_pairwise<I: InterfaceRole>(&mut self, at: PairwiseAt, key: Option<HeldPairwise>) {
         if let Some(place) = self.of::<I>().pairwise.get_mut(usize::from(at.number())) {
-            *place = peer;
+            *place = key;
         }
-        self.program(Programmed::Pairwise(I::ROLE, at, peer.is_some()));
-        if peer.is_none() && self.has(Fault::RemovalClearsOtherKeys) {
+        self.program(Programmed::Pairwise(I::ROLE, at, key));
+        if key.is_none() && self.has(Fault::RemovalClearsOtherKeys) {
             // The fault: a removal clears every other pairwise key place,
             // of each interface.
             for state in [&mut self.station, &mut self.access_point] {
@@ -2605,23 +2777,25 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         }
     }
 
-    fn set_group<I: InterfaceRole>(&mut self, at: GroupAt, slot: Slot) {
-        let installed = matches!(slot, Slot::Held);
-        *at.of::<MODEL_GROUPS>().slot(&mut self.of::<I>().groups) = installed;
-        self.program(Programmed::Group(I::ROLE, at, installed));
+    fn set_group<I: InterfaceRole>(&mut self, at: GroupAt, key: Option<HeldGroup>) {
+        *at.of::<MODEL_GROUPS>().slot(&mut self.of::<I>().groups) = key;
+        self.program(Programmed::Group(I::ROLE, at, key));
     }
 
-    fn set_agreement<I: InterfaceRole>(&mut self, at: AgreementAt, slot: Slot) {
-        let running = matches!(slot, Slot::Held);
+    fn set_agreement<I: InterfaceRole>(
+        &mut self,
+        at: AgreementAt,
+        agreement: Option<HeldAgreement>,
+    ) {
         *at.of::<MODEL_AGREEMENTS>()
-            .slot(&mut self.of::<I>().agreements) = running;
-        self.program(Programmed::Agreement(I::ROLE, at, running));
-        if !running && self.has(Fault::EndClearsOtherAgreements) {
+            .slot(&mut self.of::<I>().agreements) = agreement;
+        self.program(Programmed::Agreement(I::ROLE, at, agreement));
+        if agreement.is_none() && self.has(Fault::EndClearsOtherAgreements) {
             let other = match I::ROLE {
                 VifRole::Station => &mut self.access_point,
                 VifRole::AccessPoint => &mut self.station,
             };
-            other.agreements = [false; MODEL_AGREEMENTS];
+            other.agreements = [None; MODEL_AGREEMENTS];
         }
     }
 
@@ -2660,7 +2834,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
     fn round_service(&mut self, _seal: &Sealed) -> StagedPlaces {
         self.counts.services = self.counts.services.saturating_add(1);
         let mut staged = StagedPlaces::EMPTY;
-        if self.anomaly == Some(Anomaly::WalkerLast) {
+        if self.seen.contains(&Anomaly::WalkerLast) {
             // The place that saw the anomaly gives nothing until the stop.
             return staged;
         }
@@ -2697,7 +2871,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
                 });
             }
             self.counts.decodes = self.counts.decodes.saturating_add(1);
-            let Some(head) = RxHead::of(&bytes) else {
+            let head = RxHead::of(&bytes).filter(|head| self.asked(head));
+            let Some(head) = head else {
                 self.counts.dropped = self.counts.dropped.saturating_add(1);
                 if self.has(Fault::DropKeepsPlace) {
                     free.slot(&mut self.places).is = PlaceIs::Staged;
@@ -2771,7 +2946,9 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
         self.counts.closes = self.counts.closes.saturating_add(1);
         self.free(back);
         self.held.set(self.places_held());
-        if !self.ring.is_empty() && self.free_places() > 0 {
+        let gives =
+            !self.seen.contains(&Anomaly::WalkerLast) || self.has(Fault::RoundAsksForNothing);
+        if gives && !self.ring.is_empty() && self.free_places() > 0 {
             Rest::Round
         } else {
             Rest::Signal

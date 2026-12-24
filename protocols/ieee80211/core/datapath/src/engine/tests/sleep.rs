@@ -353,7 +353,7 @@ fn a_miss_as_a_client_falls_asleep_is_no_lesson_and_no_attempt() {
         assert_eq!(around.rates.lessons, 0);
         let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::Active);
         let _ = engine.round(&mut around.turn());
-        assert_eq!(around.port.published()[1].backoff, 31);
+        assert_eq!(around.port.published()[1].backoff.get(), 31);
         ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
         assert_eq!(around.rates.lessons, 1, "it listens: this one counts");
         assert!(around.seen.0.is_empty(), "one of two");
