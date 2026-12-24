@@ -20,9 +20,8 @@
 //! count, an end and a length of its own. The vendor takes two of each, and
 //! HT's case is an aggregate that fits both widths.
 //!
-//! **What no case runs**: an HT frame alone, an HE frame alone, a frame that
-//! awaits no answer and a BlockAckReq; and the two branches in which ours parts
-//! from the vendor by reading alone (2 and 3 of [`expected`]).
+//! **What no case runs**: a chain of several frames that the vendor arms for a
+//! Trigger, whose further entries of the table of lengths follow the first.
 
 use core::num::NonZeroU16;
 
@@ -54,28 +53,56 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemorie
 use super::mac_start::{OPERATING_SYSTEM, operating_system};
 use super::{Datum, Devices, Made, Pair, Start, Step, Structures, Unwritten, structure};
 
+/// What answers a non-HT frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Answer {
+    Ack,
+    /// Nothing: the frame is a group's.
+    None,
+    /// A BlockAck: the frame is a BlockAckReq.
+    BlockAck,
+}
+
 /// A PPDU of the pair, all on queue one under key entry 0x11.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Case {
-    /// A station's MPDU of 287 octets at 54 Mb/s, answered by an ACK.
-    NonHt,
+    /// A station's MPDU of 287 octets at 54 Mb/s.
+    NonHt(Answer),
     /// An access point's A-MPDU of four at MCS 5 with the short guard interval
     /// at 40 MHz, inside a TXOP that is held.
     Ht,
+    /// A station's MPDU of 287 octets at MCS 5 with the short guard interval at 20
+    /// MHz.
+    HtAlone,
+    /// The same, for which an RTS is asked.
+    HtUnderRts,
     /// A station's HE SU A-MPDU of four at MCS 7 with 3.2 us, LDPC and DCM, in a
     /// BSS of color 0x15, under software's HE Control. `mac_tx_set_hesig` stores
     /// a halfword of its stack, loads its word and keeps ten bits, all of them
     /// the halfword's: the case says what the other octets hold.
     He { unwritten: u8 },
+    /// An HE SU PPDU of one MPDU, else as [`Self::He`].
+    HeAlone,
+    /// The same without software's HE Control, of a traffic identifier. The vendor
+    /// arms the queue for a Trigger where the identifier is among those of its
+    /// limit, which is three here: 0, 5 and 7.
+    HeWithoutControl { tid: u8 },
 }
 
 /// The pair's cases: HE's twice, so that the same steps show that nothing uses
 /// the unwritten octets.
-const CASES: [Case; 4] = [
-    Case::NonHt,
+const CASES: [Case; 11] = [
+    Case::NonHt(Answer::Ack),
+    Case::NonHt(Answer::None),
+    Case::NonHt(Answer::BlockAck),
     Case::Ht,
+    Case::HtAlone,
+    Case::HtUnderRts,
     Case::He { unwritten: 0 },
     Case::He { unwritten: 0xff },
+    Case::HeAlone,
+    Case::HeWithoutControl { tid: 1 },
+    Case::HeWithoutControl { tid: 0 },
 ];
 
 /// What each word reads first: ones, but the BSS color, which is
@@ -130,8 +157,9 @@ pub const PAIR: Pair<Case> = Pair {
         },
     ],
     stack: |case| match case {
-        Case::NonHt | Case::Ht => Unwritten::Refused,
+        Case::NonHt(_) | Case::Ht | Case::HtAlone | Case::HtUnderRts => Unwritten::Refused,
         Case::He { unwritten } => Unwritten::Holds(unwritten),
+        Case::HeAlone | Case::HeWithoutControl { .. } => Unwritten::Holds(0),
     },
     answers: super::Answers::Left,
     cases: &CASES,
@@ -141,8 +169,8 @@ pub const PAIR: Pair<Case> = Pair {
     answered: &[],
     differences: &[
         "the BSS color is the program's, not read back",
-        "nothing is armed for a Trigger (read, not run)",
-        "an RTS is asked for after the contention's words (read, not run)",
+        "nothing is armed for a Trigger",
+        "an RTS is asked for after the contention's words",
     ],
     expected: super::Expected::Call(expected),
 };
@@ -158,12 +186,29 @@ const TXOPS: Address<Space> = Address::new(0xfffd_4000);
 const BUFFER: Address<Space> = Address::new(0xfffd_5000);
 const DESCRIPTOR: Address<Space> = Address::new(0xffe1_2344);
 const HEAD: u32 = 0x2f01_2344;
+/// The firmware's configuration, which the vendor reads through a pointer that the
+/// installation leaves at zero.
+const CONFIGURATION: Address<Space> = Address::new(0);
 
 /// What a case puts into the vendor's structures.
 struct Frame {
-    /// The flags' first word: bit 31, HE; 30 and 19, an answer is awaited; 29, a
-    /// TXOP is held; 22, an aggregate; 14, a QoS frame.
+    /// The flags' first word: bit 31, HE; 30, an HE frame is answered by an ACK or,
+    /// an aggregate, by a BlockAck; 29, a TXOP is held; 22, an aggregate; 19, a
+    /// BlockAck answers a frame without HE; 14, a QoS frame; 8, an RTS goes first;
+    /// 1, the frame is a group's. A frame without HE awaits an ACK with 30, 19 and
+    /// 1 clear.
     flags: u32,
+    /// The frame's marks: bit 12, an A-MPDU.
+    marks: u16,
+    /// The PPDU's MPDUs.
+    count: u8,
+    /// The traffic identifier.
+    tid: u8,
+    /// The ends of a frame that the TXOP's entry counts: one for an aggregate and
+    /// for HE's MPDU alone, none for HT's. SOURCE: the vendor's own firmware,
+    /// `HIL_VENDOR_HT20_MCS0_SINGLE_PPDU_2026_07_29`, `HIL_VENDOR_HT_AMPDU_PPDU` and
+    /// `HIL_VENDOR_HE20_MCS0_DCM_RAW_2026_07_29`. A frame without HT has no use of it.
+    ends: u8,
     /// The flags' word at +8: bit 15, 40 MHz.
     width: u32,
     /// The rate by the library's number.
@@ -175,40 +220,84 @@ struct Frame {
     /// The flags' word at +48: bit 19, the BSS has a color; 16, software's HE
     /// Control; 15, DCM.
     he: u32,
-    /// The buffer's first word: a non-HT PPDU's octets.
+    /// Software's HE Control.
+    he_control: u32,
+    /// The buffer's first word: the octets of a frame that is no aggregate's.
     octets: u32,
 }
 
 impl Case {
     const fn frame(self) -> Frame {
         const AGGREGATE: u32 = 1 << 22 | 1 << 14;
+        const ANSWERED_HE: u32 = 1 << 31 | 1 << 30;
+        /// A station's MPDU alone, at 54 Mb/s.
+        const ALONE: Frame = Frame {
+            flags: 0,
+            marks: 0,
+            count: 1,
+            tid: 0,
+            ends: 0,
+            width: 0,
+            rate: 12,
+            key: 0x11,
+            gi: 0,
+            he: 0,
+            he_control: 0,
+            octets: ONE_OCTETS,
+        };
+        /// An HE one under software's HE Control.
+        const HE_ALONE: Frame = Frame {
+            flags: ANSWERED_HE | 1 << 14,
+            ends: 1,
+            rate: 33,
+            gi: 3,
+            he: 1 << 19 | 1 << 16 | 1 << 15,
+            he_control: HE_CONTROL,
+            ..ALONE
+        };
         match self {
-            Self::NonHt => Frame {
-                flags: 0,
-                width: 0,
-                rate: 12,
-                key: 0x11,
-                gi: 0,
-                he: 0,
-                octets: 0x123,
+            Self::NonHt(answer) => Frame {
+                flags: match answer {
+                    Answer::Ack => 0,
+                    Answer::None => 1 << 1,
+                    Answer::BlockAck => 1 << 19,
+                },
+                ..ALONE
             },
             Self::Ht => Frame {
                 flags: 1 << 29 | 1 << 19 | AGGREGATE,
+                marks: 1 << 12,
+                count: 4,
+                ends: 1,
                 width: 1 << 15,
                 rate: 31,
                 key: 0x51,
-                gi: 0,
-                he: 0,
                 octets: 0,
+                ..ALONE
+            },
+            Self::HtAlone => Frame {
+                flags: 1 << 14,
+                rate: 31,
+                ..ALONE
+            },
+            Self::HtUnderRts => Frame {
+                flags: 1 << 14 | 1 << 8,
+                rate: 31,
+                ..ALONE
             },
             Self::He { .. } => Frame {
-                flags: 1 << 31 | 1 << 30 | AGGREGATE,
-                width: 0,
-                rate: 33,
-                key: 0x11,
-                gi: 3,
-                he: 1 << 19 | 1 << 16 | 1 << 15,
+                flags: ANSWERED_HE | AGGREGATE,
+                marks: 1 << 12,
+                count: 4,
                 octets: 0,
+                ..HE_ALONE
+            },
+            Self::HeAlone => HE_ALONE,
+            Self::HeWithoutControl { tid } => Frame {
+                tid,
+                he: 1 << 19 | 1 << 15,
+                he_control: 0,
+                ..HE_ALONE
             },
         }
     }
@@ -216,8 +305,11 @@ impl Case {
 
 /// The octets of an aggregate, and the least of one of its MPDUs.
 const AGGREGATE_OCTETS: u32 = 0x1234;
+/// Those of a frame alone, its FCS among them.
+const ONE_OCTETS: u32 = 291;
 const HT_LEAST: u16 = 300;
 const HE_LEAST: u16 = 13;
+const MSDU_OCTETS: u16 = 257;
 const PRIORITY_COUNT: u16 = 0x789;
 const HE_CONTROL: u32 = 0x1234_5678;
 
@@ -225,14 +317,18 @@ const HE_CONTROL: u32 = 0x1234_5678;
 ///
 /// - the queue's: the frame at +0, the queue's number at +4, and at +29 the
 ///   list of a granted TXOP, 0xff for none;
-/// - the frame's: the DMA descriptor at +4, two halves of the PPDU's length at
-///   +20 and +22, its marks at +36, whose bit 12 is an aggregate's, the count at
-///   +38, the peer at +44, the flags at +52;
-/// - the flags': [`Frame`]'s, the packet's priority at +32 and its count at +34,
+/// - the frame's: the first and the last DMA descriptor at +4 and +8, two halves of
+///   the PPDU's length at +20 and +22, its MSDU's octets at +34, its marks at +36,
+///   the count at +38, the peer at +44, the next frame at +48, none, the flags at
+///   +52;
+/// - the flags': [`Frame`]'s, the identifier at +4, the packet's priority at +32 and its count at +34,
 ///   HE's least length at +40, the counts at +42 and +46, HE Control at +60;
 /// - the peer's: HT's least length at +130;
 /// - the first TXOP's: two counts of an end of frame at +64 and +65, the length
-///   at +68.
+///   at +68;
+/// - the last descriptor's end of a frame, bit 30 of its first word;
+/// - the configuration's: how many traffic identifiers an answer to a Trigger may
+///   hold, at +92.
 fn given(case: Case) -> Vec<Segment> {
     let frame = case.frame();
     let [low, high, ..] = AGGREGATE_OCTETS.to_le_bytes();
@@ -246,10 +342,12 @@ fn given(case: Case) -> Vec<Segment> {
             FRAME,
             &[
                 (4, &DESCRIPTOR.get().to_le_bytes()),
+                (8, &DESCRIPTOR.get().to_le_bytes()),
                 (20, &[0, high]),
                 (22, &[low, 0]),
-                (36, &(1_u16 << 12).to_le_bytes()),
-                (38, &[4]),
+                (34, &MSDU_OCTETS.to_le_bytes()),
+                (36, &frame.marks.to_le_bytes()),
+                (38, &[frame.count]),
                 (44, &PEER.get().to_le_bytes()),
                 (52, &FLAGS.get().to_le_bytes()),
             ],
@@ -258,31 +356,45 @@ fn given(case: Case) -> Vec<Segment> {
             FLAGS,
             &[
                 (0, &frame.flags.to_le_bytes()),
+                (4, &[frame.tid]),
                 (8, &frame.width.to_le_bytes()),
                 (12, &[frame.rate]),
                 (16, &[frame.key]),
                 (32, &[6]),
                 (34, &PRIORITY_COUNT.to_le_bytes()),
                 (40, &HE_LEAST.to_le_bytes()),
-                (42, &[4]),
-                (46, &[4, frame.gi]),
+                (42, &[frame.count]),
+                (46, &[frame.count, frame.gi]),
                 (48, &frame.he.to_le_bytes()),
-                (60, &HE_CONTROL.to_le_bytes()),
+                (60, &frame.he_control.to_le_bytes()),
             ],
         ),
         structure(PEER, &[(130, &HT_LEAST.to_le_bytes())]),
         structure(
             TXOPS,
-            &[(64, &[1, 1]), (68, &AGGREGATE_OCTETS.to_le_bytes())],
+            &[
+                (64, &[frame.ends; 2]),
+                (68, &AGGREGATE_OCTETS.to_le_bytes()),
+            ],
         ),
-        structure(DESCRIPTOR, &[(4, &BUFFER.get().to_le_bytes())]),
+        structure(
+            DESCRIPTOR,
+            &[
+                (0, &(1_u32 << 30).to_le_bytes()),
+                (4, &BUFFER.get().to_le_bytes()),
+            ],
+        ),
+        structure(CONFIGURATION, &[(92, &[3])]),
         structure(BUFFER, &[(0, &frame.octets.to_le_bytes())]),
     ]);
     segments
 }
 
+/// The frame alone: 287 octets and its FCS.
+const ONE: TxPsdu<2304> = TxPsdu::of(Length::<2304>::constant::<287>(), TxMic::None);
+
 /// Ours for `case`. The queue's timeout and its contention are other procedures'
-/// on both sides, and no case asks for a protection (3 of [`expected`]).
+/// on both sides, and ours leaves a protection to the start (3 of [`expected`]).
 fn program(case: Case) -> Result<Program, String> {
     let queue = |interface| {
         Ok::<_, String>(MacTxQueueSettings {
@@ -318,16 +430,16 @@ fn program(case: Case) -> Result<Program, String> {
             .map_err(|_| "the least length")
     };
     Ok(match case {
-        Case::NonHt => Program::Legacy(MacLegacyTxProgram::new(MacLegacyTxParameters {
+        Case::NonHt(answer) => Program::Legacy(MacLegacyTxProgram::new(MacLegacyTxParameters {
             control,
             rate: MacLegacyRate::Ofdm54M,
-            // 0x123 octets with the FCS.
-            length: MacLegacyLength::of_psdu(TxPsdu::of(
-                Length::<2304>::constant::<287>(),
-                TxMic::None,
-            )),
+            length: MacLegacyLength::of_psdu(ONE),
             data_power: code(NON_HT_POWER).0,
-            response: MacLegacyTxResponse::Ack,
+            response: match answer {
+                Answer::Ack => MacLegacyTxResponse::Ack,
+                Answer::None => MacLegacyTxResponse::None,
+                Answer::BlockAck => MacLegacyTxResponse::BlockAck,
+            },
             queue: queue(Interface::Station)?,
         })),
         Case::Ht => {
@@ -348,7 +460,31 @@ fn program(case: Case) -> Result<Program, String> {
                 queue: queue(Interface::AccessPoint)?,
             }))
         }
-        Case::He { .. } => {
+        Case::HtAlone | Case::HtUnderRts => {
+            let (data_power_primary, data_power_alternate) = code(HT_POWER);
+            Program::Ht(MacHtTxProgram::new(MacHtTxParameters {
+                control: MacTxControlFrame {
+                    protection: match case {
+                        Case::HtUnderRts => MacTxProtection::RtsCts,
+                        _ => MacTxProtection::None,
+                    },
+                    ..control
+                },
+                rate: MacHtRate {
+                    mcs: MacHtMcs::Mcs5,
+                    guard_interval: GuardInterval::Short,
+                    channel_width: HtChannelWidth::Mhz20,
+                },
+                format: MacHtTxFormat::SingleMpdu,
+                length: MacHtLength::of_psdu(ONE),
+                data_power_primary,
+                data_power_alternate,
+                minimum_mpdu_length: least(HT_LEAST)?,
+                txop: Txop::None,
+                queue: queue(Interface::Station)?,
+            }))
+        }
+        Case::He { .. } | Case::HeAlone | Case::HeWithoutControl { .. } => {
             let (data_power_primary, data_power_alternate) = code(HE_POWER);
             Program::He(MacHeTxProgram::new(MacHeTxParameters {
                 control,
@@ -358,11 +494,17 @@ fn program(case: Case) -> Result<Program, String> {
                     fec_coding: FecCoding::Ldpc,
                     dcm: MacHeDcm::On,
                 },
-                format: MacHeTxFormat::Ampdu(four),
+                format: match case {
+                    Case::He { .. } => MacHeTxFormat::Ampdu(four),
+                    _ => MacHeTxFormat::Smpdu,
+                },
                 apep_length: MacHeApepLength::octets(octets),
                 bss_color: MacHeBssColor::from_bits(COLOR),
                 spatial_reuse: MacHeSpatialReuse::code(U32::ZERO),
-                software_he_control: Some(HE_CONTROL),
+                software_he_control: match case {
+                    Case::HeWithoutControl { .. } => None,
+                    _ => Some(HE_CONTROL),
+                },
                 data_power_primary,
                 data_power_alternate,
                 minimum_mpdu_length: least(HE_LEAST)?,
@@ -392,6 +534,36 @@ fn run_ours<'c>(
 
 /// `MULTI_BSSID_CONTROL`, which holds the BSS color.
 const BSS_COLOR_WORD: Offset = Offset::new(0x020);
+/// Queue one's `PROTECTION`, and in it the RTS that software asks for.
+const PROTECTION: Offset = Offset::new(0xd54);
+const SOFTWARE_RTS: u32 = 1 << 31;
+
+/// What the vendor does to queue one for a Trigger, with one frame: its
+/// `QUEUE_CONTROL` read, the MU EDCA timer enabled, the tail and the entry of the
+/// table of lengths, `QUEUE_CONTROL` stored, the software's BSR, its validity.
+const ARMED: [(Offset, Direction); 11] = {
+    use Direction::{Read, Write};
+    let control = Offset::new(0xd58);
+    let timer = Offset::new(0xdc0);
+    let tail = Offset::new(0x1480);
+    // The first entry of queue one's part.
+    let entry = Offset::new(0x16f0);
+    let status = Offset::new(0xd80);
+    let valid = Offset::new(0xdb8);
+    [
+        (control, Read),
+        (timer, Read),
+        (timer, Write),
+        (tail, Read),
+        (tail, Write),
+        (entry, Write),
+        (control, Write),
+        (status, Read),
+        (status, Write),
+        (valid, Read),
+        (valid, Write),
+    ]
+};
 
 /// How ours differs from the vendor's:
 ///
@@ -403,35 +575,57 @@ const BSS_COLOR_WORD: Offset = Offset::new(0x020);
 ///    `function-records` of both on `pin:esp32s31/libpp`.
 /// 2. **Nothing is armed for a Trigger.** Without software's HE Control (bit 16 of
 ///    the flags' +48 clear), which is each HE PPDU the port sends,
-///    `mac_tx_set_hesig` goes on into `mac_tx_set_tb`: for a TID of its bitmap it
-///    enables the queue's answer to a Trigger, with the MPDUs' lengths and the
-///    buffer status. Ours has no such step: the station announces no uplink by a
-///    Trigger. Read, not run: HE's case has software's HE Control. SOURCE:
-///    `BLOB_LIBPP_MAC_TX_SET_TB`.
+///    `mac_tx_set_hesig` goes on into `mac_tx_set_tb`: for a TID of its limit it
+///    lets the chain go as the answer to a Trigger ([`ARMED`]). Ours has no such
+///    step: no chain of the port goes as the answer to a Trigger. SOURCE: `BLOB_LIBPP_MAC_TX_SET_TB`.
 /// 3. **An RTS is asked for after the contention's words.** For a frame whose flags
 ///    `ppCheckTxRTS` marked (bit 8), `mac_tx_set_plcp0` raises
 ///    `PROTECTION.SOFTWARE_RTS` inside this function. Ours clears it here for every
-///    program, and `Mac::start_chain_mac_tx` raises it before the queue starts.
-///    Read, not run: no case has the mark. SOURCE:
+///    program, and `Mac::start_chain_mac_tx` raises it before the queue starts. So
+///    the word holds zero in that bit from its first store on. SOURCE:
 ///    `BLOB_LIBPP_TX_PROTECTION_ARGUMENTS`.
 ///
-/// Of the first, these two reads and no other: a third would stay expected, and the
-/// pair parts.
+/// Of the first, two reads and no other: a third would stay expected, and the pair
+/// parts. Of the second, the eleven steps in their order, or none.
 fn expected(vendor: &[Step]) -> Vec<Step> {
-    let color = |step: &Step| {
+    let at = |step: &Step, place: (Offset, Direction)| {
         matches!(step, Step::Access(access)
-            if (access.region, access.offset, access.direction)
-                == (words::REGION, BSS_COLOR_WORD, Direction::Read))
+            if access.region == words::REGION && (access.offset, access.direction) == place)
     };
-    let first = vendor
-        .windows(2)
-        .position(|pair| pair.iter().all(color))
-        .map(|at| at..at.saturating_add(2));
+    let run_of = |places: &[(Offset, Direction)]| {
+        vendor
+            .windows(places.len())
+            .position(|steps| {
+                steps
+                    .iter()
+                    .zip(places)
+                    .all(|(step, place)| at(step, *place))
+            })
+            .map(|first| first..first.saturating_add(places.len()))
+    };
+    let left_out = [
+        run_of(&[(BSS_COLOR_WORD, Direction::Read); 2]),
+        run_of(&ARMED),
+    ];
+    let mut asked = None;
     vendor
         .iter()
         .enumerate()
-        .filter(|(at, _)| !first.as_ref().is_some_and(|reads| reads.contains(at)))
-        .map(|(_, step)| *step)
+        .filter(|(index, _)| !left_out.iter().flatten().any(|steps| steps.contains(index)))
+        .map(|(_, step)| match *step {
+            Step::Access(mut access)
+                if access.region == words::REGION && access.offset == PROTECTION =>
+            {
+                if access.direction == Direction::Write && asked.is_none() {
+                    asked = Some(access.value & SOFTWARE_RTS != 0);
+                }
+                if asked == Some(true) {
+                    access.value &= !SOFTWARE_RTS;
+                }
+                Step::Access(access)
+            }
+            step => step,
+        })
         .collect()
 }
 
