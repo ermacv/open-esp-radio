@@ -3,7 +3,7 @@
 //! with the client's link.
 
 use super::receive::{
-    IPV4, addba, asks, ciphered, data, from_client, meta, owed, refusals_ap, tags, verified,
+    IPV4, addba, asks, ciphered, data, from_client, meta, owed, refusals_ap, tags, uplink, verified,
 };
 use super::*;
 use oer_protocols_ieee80211_wire::block_ack::frame::parse_block_ack_action;
@@ -338,5 +338,33 @@ fn a_protecting_clients_action_is_the_controllers_to_verify() {
         let _ = linked!(engine, 1).verified_action(action, &mut around.turn());
         assert!(owed(engine, 0).is_empty());
         assert_eq!(owed(engine, 1).len(), 1, "the client's it was verified of");
+    });
+}
+
+/// The key leaves as the MSDU that answered a poll is on the air, and that one misses: it goes
+/// under no key any more, and the poll is over with it. Under the next key a poll brings the
+/// next MSDU.
+#[test]
+fn a_poll_ends_with_the_key_its_msdu_went_under() {
+    on_keyed_clients(|engine, mut around| {
+        super::lists::transmissions(&mut around, 8);
+        around.port.land(&uplink(0x1148, CLIENT_A), meta());
+        let _ = engine.received(&mut around.turn());
+        around.net.offer(1, UP0, CLIENT_A);
+        let _ = engine.offered(&mut around.turn());
+        let _ = linked!(engine, 0).polled(&mut around.turn());
+        assert_eq!(around.port.published().len(), 1);
+        let _ = key!(engine, 0, Installed).remove(&mut around.turn());
+        around.port.set_air(BEST_EFFORT, Air::NoAck);
+        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        around.port.set_air(BEST_EFFORT, Air::Hold);
+        assert_eq!(around.seen.0, [Event::Lost(DataLoss::LeftBehind)]);
+        let key = key_for(CLIENT_A, 9);
+        let _ = key!(engine, 0, Empty).install(key, &mut around.turn());
+        around.net.offer(2, UP0, CLIENT_A);
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(around.port.published().len(), 1, "it waits for a poll");
+        let _ = linked!(engine, 0).polled(&mut around.turn());
+        assert_eq!(around.port.published().len(), 2);
     });
 }

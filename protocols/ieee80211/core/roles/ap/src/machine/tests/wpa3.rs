@@ -418,6 +418,9 @@ fn a_forged_association_request_ends_with_the_client_s_answer() {
     );
     // 1 024 ms are 1 000 time units.
     assert_eq!(comeback(&bench.frame), 1_000);
+    // A response repeats the beacon's RSNXE (IEEE Std 802.11-2020, Tables 9-35 and 9-37).
+    let rsnxe = bench.frame.windows(3).filter(|octets| *octets == RSNXE3);
+    assert_eq!(rsnxe.count(), 1);
     bench.reply_ended();
     assert_eq!(bench.ended(Unacknowledged), "");
     // While it runs another request is told the time that is left, rounded
@@ -570,8 +573,7 @@ fn a_query_waits_for_a_client_that_sleeps() {
         bench.admit(&mut client, 0);
         bench.ap.tsf_started(at(bench.now));
         bench.steps();
-        bench.ap.power(place(0), StaPowerManagement::PowerSave);
-        assert_eq!(bench.steps(), "group Held, 0: link Held");
+        bench.sleeps(0);
         assert_eq!(
             bench.ap.polled(place(0), AssociationId::of_place(0)),
             ApPolled::Holder
@@ -609,7 +611,7 @@ fn a_query_waits_for_a_client_that_sleeps() {
                 ApPolled::Holder
             );
         } else {
-            bench.ap.power(place(0), StaPowerManagement::Active);
+            bench.wakes(0);
             let did = bench.steps();
             assert!(did.contains("0: protected query"), "{did}");
         }
@@ -623,8 +625,7 @@ fn a_query_that_never_went_ends_too() {
     let mut bench = serving(&mut slot);
     let mut client = Client::wpa3(1);
     bench.admit(&mut client, 0);
-    bench.ap.power(place(0), StaPowerManagement::PowerSave);
-    bench.steps();
+    bench.sleeps(0);
     bench.hear(&client.association());
     bench.reply_ended();
     let due = at(bench.now + 1_024_000);

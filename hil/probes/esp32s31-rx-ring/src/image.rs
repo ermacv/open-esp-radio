@@ -366,7 +366,7 @@ fn main(
         handoff,
         root.into_runtime(),
         InterruptTable,
-        |(hardware, table)| {
+        |(hardware, table, _hart1)| {
             let reset_causes =
                 oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
             // Before the records are printed and cleared.
@@ -391,7 +391,8 @@ fn main(
         Ok(value) => value.into_parts(),
         Err(error) => fail(error.name()),
     };
-    let interrupts = oer_soc_espressif_family_interrupt_table::Table::tokens(InterruptTable, table);
+    let (interrupts, _) =
+        oer_soc_espressif_family_interrupt_table::Table::tokens(InterruptTable, table);
     crate::diagnostic::phase(1);
     let factory = FactoryIdentity::read(runtime_efuse);
     let station = factory.address(Interface::Station);

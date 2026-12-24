@@ -15,10 +15,11 @@ fn the_buffer_prefix_publishes_its_geometry_and_the_window_prefix_only() {
         owners.rx_dma.initialize_mac_rx_buffer_prefix();
         let dma = &owners.rx_dma.dma;
         assert_eq!(
-            dma.read_word_0c68_opaque().bits_0_19_opaque().get(),
-            0x000f_ffff
+            dma.read_rx_descriptor_upper_limit().offset().get(),
+            0x0007_ffff,
+            "the last offset of the 512 KiB of SRAM"
         );
-        assert_eq!(dma.read_word_0c6c_opaque().bits_0_19_opaque().get(), 4);
+        assert_eq!(dma.read_rx_descriptor_lower_limit().offset().get(), 4);
         assert_eq!(dma.read_word_007c_opaque().rx_control_buffer_offset(), 0);
         assert_eq!(
             dma.read_word_007c_opaque().bit_28_opaque(),

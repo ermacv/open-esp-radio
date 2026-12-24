@@ -233,3 +233,33 @@ description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d,
 id = "HW_S31_HART_EXTENSIONS_20261206"
 kind = "unattested-hil-observation"
 description = "SOURCE: s31-a rev v0.0 after a power cycle, the probe hil/probes/esp32s31-hart-extensions built from 9de9cb64c, the boot hart, 2026-12-06, one run. Zba sh1add, Zbb clz, Zbs bset, Zcb c.mul and c.lbu, Zcmp cm.push (the specification's order, interrupts kept masked), cm.pop, cm.popret, cm.popretz, cm.mva01s and cm.mvsa01, Zcmt cm.jt and cm.jalt through a written jvt, and Zifencei fence.i each gave what the specification says; misa read 0x40943127. 2_probe.log SHA-256 b7297273146279e40fc69b2e4033d8da195d74cb68dbc3571ef5385c04bffe4e. Not run: hart 1 in this run."
+
+[[sources]]
+id = "HW_S31_WORDS_AT_BOOT_20261224"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c (queue #3261) and s31-b (queue #3262) rev0, tasks/744, one start each under OpenOCD after a power cycle, 2026-12-24, nothing written by the script. Every register that declares a reset value, 1 642 words where its block's gates were open, was read at three stops: the debugger's reset, the entry of the vendor's loader (0x2f06a2ba, the loader a988b242ec2b) and the entry of the image. At the image's entry the boards read alike but for counters. The ROM leaves CACHE.L1_ICACHE_CTRL, CACHE.L1_DCACHE_CTRL and HP_SYS_CLKRST.CACHE_CTRL0 at their reset; the loader leaves 0x200, 0x200 and 0x156db (the four FORCE_ON bits 1, 4, 7 and 10 set). Values that refute the headers' defaults, alike at every stop: the start addresses of protection regions 1 to 3 of the flash and of the RAM, in SPI0 and in MEMSPI2, read 0x00ffffff, 0x01ffffff and 0x02ffffff; every word of the caches' second level, LEVEL_SPLIT0, LEVEL_SPLIT1 and L1_CACHE_DEBUG_BUS read 0. Every word of LP_TSENS read 0, its constant RND_ECO_HIGH among them, while LP_PERICLKRST.TSENS_CTRL stood at its reset. The watchdogs' words are the debugger's. Logs SHA-256 6f4c8b33978e92e5ec147f9b97a2354422ed2ffe3af487766cb7308de90a86cc, 457404bccd2b0baf3a25c6d864472e4fc48c3b9aa947a9c5ebda93d8869ed801."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_CACHE_CLK_INIT"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d (Apache-2.0). components/esp_hal_cache/esp32s31/include/hal/cache_ll.h:55-64: `cache_ll_clk_init`, `Initialize the cache clock`, sets reg_cpu_acache_cpu_clk_force_on, reg_rom_acache_mem_clk_force_on, reg_cpu_cache_cpu_clk_force_on and reg_mspi_cache_sys_clk_force_on of HP_SYS_CLKRST.cache_ctrl0. components/esp_hal_cache/cache_hal.c: `cache_hal_init`, which the loader runs, calls it before its other steps."
+
+[[sources]]
+id = "ESP_IDF_B30AD8BA_S31_PWR_GLITCH_LEVEL"
+description = "SOURCE: ESP-IDF b30ad8ba (Apache-2.0) components/soc/esp32s31/include/soc/reset_reasons.h:45, 53-54: the code 0x13 is RESET_REASON_SYS_PWR_GLITCH, `Power glitch resets the digital core and rtc module`; the name with CORE in it, the pin's, is deprecated for it. The pin 4d80c1b2 says the same of what it resets."
+
+[[sources]]
+id = "ROM_REV0_BOOT_CACHE_ACCESS_FAIL"
+description = "SOURCE: esp-rom-elfs@20260528 esp32s31_rev0_rom.elf, Blobray register-accesses and function-records: `ROM_Boot_Cache_Init` at 0x2f801bd4 is the ROM's one function that reaches CACHE.L1_CACHE_ACS_FAIL_CTRL; it reads the word and stores it with bits 0, 1 and 4 set. ESP-IDF 4d80c1b2 components/soc/esp32s31/register/soc/cache_struct.h:3942-3970 says of the three bits, of instruction caches 0 and 1 and of the data cache: 0, an access fail is not propagated to the request; 1, it is."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_ACTIVE_REGULATOR"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d (Apache-2.0). components/esp_hw_support/port/esp32s31/private_include/pmu_param.h:22-23: HP_CALI_DBIAS_DEFAULT and LP_CALI_DBIAS_DEFAULT are 26. port/esp32s31/pmu_param.c:233-256 (PMU_HP_ACTIVE_ANALOG_CONFIG_DEFAULT): the active state's regulator 0 is on, its output HP_CALI_DBIAS_DEFAULT, its sleep connection and its two sleep supplies off with codes 0, the output's source the PMU's (dbias_sel 1), dig_dbias_init 1. port/esp32s31/pmu_init.c:106-131 (pmu_hp_system_init) writes them field by field; esp_rtc_init calls it before esp_clk_init raises the CPU's clock. pmu_pvt.c:122-127 names dig_dbias_init the start of the calibration that the automatic voltage uses. The LP system's active state (pmu_param.c:414-424, PMU_LP_ACTIVE_ANALOG_CONFIG_DEFAULT; pmu_init.c:145-167, pmu_lp_system_init): its regulator 0 is on, its output LP_CALI_DBIAS_DEFAULT, its sleep supply off with code 0; pmu_ll.h:373-391 stores them in lp_sys[PMU_MODE_LP_ACTIVE].regulator0, the word PMU.HP_SLEEP_LP_REGULATOR0. The same at b30ad8ba."
+
+[[sources]]
+id = "ESP_IDF_B30AD8BA_S31_PVT_GEAR"
+description = "SOURCE: ESP-IDF b30ad8ba (Apache-2.0) components/esp_hw_support/port/esp32s31/pmu_pvt.c sha256 ca204c14236a167226a43519c3468c6e56dd3ec86a6219c27ea8d6c2faefdeaf:73-79 (pvt_dig_dbias_init, called while DBIAS_SEL is still 1): the regulators have two codes, the PMU register's and that of the automatic voltage (PVT). A pulse of PMU.HP_ACTIVE_HP_REGULATOR0.DIG_DBIAS_INIT copies the first into the second (`PVT gear <- register gear`); clearing DIG_REGULATOR0_DBIAS_SEL hands the control of the output to the PVT. ESP-IDF 4d80c1b2, the same file:73-81, 126, 136: HP_DBIAS_VOL and LP_DBIAS_VOL are read as the PVT's codes, and the select set hands the control back to the PMU."
+
+[[sources]]
+id = "HW_S31_HARTS_SUPPLY_20261224"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c rev0, tasks/747, 2026-12-24, three starts under OpenOCD, each after a power cycle. With 26 written to PMU.HP_ACTIVE_HP_REGULATOR0's code and its select 1, the word read 0xd0047180 at the program's main: HP_DBIAS_VOL and LP_DBIAS_VOL stay 24, their reset. At the bootstrap's entry the word read the same: the debugger's reset of the chip keeps what the start before wrote. One start more, after a power cycle, with the word's select cleared over JTAG at the bootstrap's entry (0xd0043180) and PMU.HP_SLEEP_LP_REGULATOR0 written too: at main 0xd0047180, the select 1, and 0xd0400000, code 26. The supplies themselves were not measured. Logs SHA-256 e0f0ef39744ae75f6eb82e9bb91eb686890392fc001aad65eaa135d08d5a4a66, bdefeca7eb9aaf7adfbd1ee5c4c7cea5604785ccf33df7a4d56ffc2b6261c9ee."

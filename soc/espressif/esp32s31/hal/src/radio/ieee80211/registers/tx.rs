@@ -992,15 +992,15 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Sample one ordinary queue without acknowledging or changing it.
     pub fn ordinary_tx_queue_snapshot(&self, queue: MacTxQueueIndex) -> MacOrdinaryTxQueueSnapshot {
         let bank = queue::bank(queue);
-        let control_bank = &self.mac.wifi_mac_tx_queue_control;
+        let control_bank = &self.mac.tx_queue_control;
         let control = control_bank.read_control_n(bank);
         let config = control_bank.read_config(bank);
-        let vectors = &self.mac.wifi_mac_tx_queue_vector;
+        let vectors = &self.mac.tx_queue_vector;
         let plcp1 = vectors.read_plcp1(bank);
         let power = vectors.read_power(bank);
-        let common = &self.mac.wifi_mac_tx_common;
+        let common = &self.mac.tx_common;
         let cca = common.read_cca_control();
-        let rx = &self.mac.wifi_mac_rx_statistics;
+        let rx = &self.mac.rx_statistics;
         MacOrdinaryTxQueueSnapshot {
             descriptor_address_low: control.descriptor_address_low().get(),
             plcp_format: control.plcp_format().to_u8(),
@@ -1040,10 +1040,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Execute complete `hal_set_tx_pti` over one bounded logical queue.
     pub fn set_tx_pti(&mut self, queue: MacTxQueueIndex, program: MacTxPtiProgram) {
         let bank = queue::bank(queue);
-        self.mac.wifi_mac_tx_queue_control.modify_config(bank, |w| {
+        self.mac.tx_queue_control.modify_config(bank, |w| {
             w.set_scheduler_priority(program.scheduler_priority.field());
         });
-        let vectors = &mut self.mac.wifi_mac_tx_queue_vector;
+        let vectors = &mut self.mac.tx_queue_vector;
         vectors.modify_pti(bank, |w| {
             w.set_pti_2(program.pti_2.field());
         });
@@ -1072,7 +1072,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         timeout: U32<{ oer_ip_espressif_wifi_mac_block::registers::config::TIMEOUT_WIDTH }>,
     ) {
         self.mac
-            .wifi_mac_tx_queue_control
+            .tx_queue_control
             .modify_config(queue::bank(queue), |w| {
                 w.set_timeout(timeout);
             });
@@ -1095,7 +1095,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.program_legacy_mac_tx_ppdu(queue, head, program);
 
         queue::configure_edca(
-            &mut self.mac.wifi_mac_tx_queue_control,
+            &mut self.mac.tx_queue_control,
             queue,
             parameters.queue.aifsn.field(),
             parameters.queue.backoff.field(),
@@ -1117,7 +1117,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         plcp_format: PlcpFormat,
     ) {
         self.mac
-            .wifi_mac_tx_queue_control
+            .tx_queue_control
             .modify_control_n(queue::bank(queue), |w| {
                 w.set_descriptor_address_low(descriptor_head)
                     .set_bits_20_21_opaque(U32::constant::<2>())
@@ -1128,13 +1128,13 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                     .clear_valid()
                     .clear_enable();
             });
-        queue::clear_software_rts(&mut self.mac.wifi_mac_tx_queue_control, queue);
+        queue::clear_software_rts(&mut self.mac.tx_queue_control, queue);
     }
 
     /// The PLCP1%s image, stored from zero (`publish_mac_tx_plcp1_fields`).
     fn publish_plcp1(&mut self, queue: MacTxQueueIndex, plcp1: Plcp1) {
         self.mac
-            .wifi_mac_tx_queue_vector
+            .tx_queue_vector
             .modify_plcp1(queue::bank(queue), |w| {
                 w.set_legacy_signal(plcp1.legacy_signal)
                     .set_rate(plcp1.rate.into())
@@ -1149,18 +1149,17 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
     /// Clear trigger-based transmission on the queue's HE queue control.
     fn clear_trigger_based_enable(&mut self, queue: MacTxQueueIndex) {
-        self.mac.wifi_mac_he_init_suffix.modify_queue_control(
-            queue::he_queue_control(queue),
-            |w| {
+        self.mac
+            .he_init_suffix
+            .modify_queue_control(queue::he_queue_control(queue), |w| {
                 w.clear_trigger_based_enable();
-            },
-        );
+            });
     }
 
     /// The parent's independent PTI-low edge.
     fn set_txop(&mut self, queue: MacTxQueueIndex, txop: crate::types::MacTxop) {
         self.mac
-            .wifi_mac_tx_queue_vector
+            .tx_queue_vector
             .modify_pti(queue::bank(queue), |w| {
                 w.set_txop(txop);
             });
@@ -1178,7 +1177,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         >,
     ) {
         self.mac
-            .wifi_mac_tx_queue_vector
+            .tx_queue_vector
             .modify_length_control(queue::bank(queue), |w| {
                 w.clear_txrx_queue_antenna_last()
                     .clear_txrx_queue_antenna_value()
@@ -1204,7 +1203,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         control: MacTxControlFrame,
     ) {
         self.mac
-            .wifi_mac_tx_queue_vector
+            .tx_queue_vector
             .modify_power(queue::bank(queue), |w| {
                 w.set_data_primary(data_primary.get())
                     .set_data_alternate(data_alternate.get())
@@ -1223,10 +1222,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// be coalesced.
     fn publish_packet_pti(&mut self, queue: MacTxQueueIndex, settings: MacTxQueueSettings) {
         let bank = queue::bank(queue);
-        self.mac.wifi_mac_tx_queue_control.modify_config(bank, |w| {
+        self.mac.tx_queue_control.modify_config(bank, |w| {
             w.set_scheduler_priority(settings.scheduler_priority.field());
         });
-        let vectors = &mut self.mac.wifi_mac_tx_queue_vector;
+        let vectors = &mut self.mac.tx_queue_vector;
         let packet = settings.packet_priority.field();
         vectors.modify_pti(bank, |w| {
             w.set_pti_2(packet);
@@ -1283,7 +1282,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // slot `lmacInitAc` leaves (and `lmacReleaseTxopQueue` restores)
         // clears the TXOP count through one fresh-read update.
         self.mac
-            .wifi_mac_tx_queue_vector
+            .tx_queue_vector
             .modify_length_control(queue::bank(queue), |w| {
                 w.set_ht20_txop_count(U32::constant::<0>());
             });
@@ -1317,7 +1316,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.program_ht_mac_tx_ppdu(queue, head, program);
 
         queue::configure_edca(
-            &mut self.mac.wifi_mac_tx_queue_control,
+            &mut self.mac.tx_queue_control,
             queue,
             parameters.queue.aifsn.field(),
             parameters.queue.backoff.field(),
@@ -1375,7 +1374,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // HT-SIG (stored from zero, `publish_mac_tx_ht_signal_fields`), the
         // three descriptor-count edges, the three negotiated minimum-MPDU
         // spacing edges and the two length words.
-        let vectors = &mut self.mac.wifi_mac_tx_queue_vector;
+        let vectors = &mut self.mac.tx_queue_vector;
         vectors.modify_ht_signal(bank, |w| {
             w.set_mcs(parameters.rate.mcs.signal_mcs().into())
                 .set_cbw40(parameters.rate.channel_width)
@@ -1402,7 +1401,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         });
 
         let spacing = parameters.minimum_mpdu_length.ht_field();
-        let control_bank = &mut self.mac.wifi_mac_tx_queue_control;
+        let control_bank = &mut self.mac.tx_queue_control;
         control_bank.modify_protection(bank, |w| {
             w.set_minimum_mpdu_length_cbw20(spacing);
         });
@@ -1419,14 +1418,12 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         };
         self.publish_length_control(queue, parameters.control.rate.rts_rate(), entry_class);
         // DATA_LENGTH%s stored from zero (`publish_mac_tx_data_length_fields`).
-        self.mac
-            .wifi_mac_tx_queue_vector
-            .modify_data_length(bank, |w| {
-                w.set_ht40_length(parameters.length.ht40_field())
-                    .set_ht40_eof_count(entry_class)
-                    .set_ht40_txop_count(U32::constant::<0>())
-                    .set_ht40_mcs(parameters.rate.mcs.ht40_mcs().into());
-            });
+        self.mac.tx_queue_vector.modify_data_length(bank, |w| {
+            w.set_ht40_length(parameters.length.ht40_field())
+                .set_ht40_eof_count(entry_class)
+                .set_ht40_txop_count(U32::constant::<0>())
+                .set_ht40_mcs(parameters.rate.mcs.ht40_mcs().into());
+        });
         self.publish_power(
             queue,
             parameters.data_power_primary,
@@ -1452,7 +1449,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.program_he_mac_tx_ppdu(queue, head, program);
 
         queue::configure_edca(
-            &mut self.mac.wifi_mac_tx_queue_control,
+            &mut self.mac.tx_queue_control,
             queue,
             parameters.queue.aifsn.field(),
             parameters.queue.backoff.field(),
@@ -1506,7 +1503,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // then A2/length (each from zero, `publish_mac_tx_he_signal_a1_fields`
         // and `publish_mac_tx_he_signal_a2_fields`) before publishing the
         // descriptor counts.
-        let vectors = &mut self.mac.wifi_mac_tx_queue_vector;
+        let vectors = &mut self.mac.tx_queue_vector;
         vectors.modify_he_su_signal_a1(bank, |w| {
             w.set_format(oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Format::HeSu)
                 .set_beam_change()
@@ -1552,16 +1549,14 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // channel-width minimum-MPDU lanes and clears software CTS in one
         // fresh-read update that keeps only software RTS.
         let spacing = parameters.minimum_mpdu_length.field();
-        self.mac
-            .wifi_mac_tx_queue_control
-            .modify_protection(bank, |w| {
-                w.set_minimum_mpdu_length_cbw20(spacing)
-                    .set_minimum_mpdu_length_cbw40(spacing)
-                    .set_minimum_mpdu_length_cbw80(spacing)
-                    .set_software_cts(
-                        oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareCts::None,
-                    );
-            });
+        self.mac.tx_queue_control.modify_protection(bank, |w| {
+            w.set_minimum_mpdu_length_cbw20(spacing)
+                .set_minimum_mpdu_length_cbw40(spacing)
+                .set_minimum_mpdu_length_cbw80(spacing)
+                .set_software_cts(
+                    oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareCts::None,
+                );
+        });
 
         // HE reaches mac_tx_set_len for LENGTH_CONTROL, but its flag-bit-31
         // branch intentionally skips the non-HE DATA_LENGTH register.
@@ -1579,7 +1574,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let (he_control, software_he_control_enabled) = parameters
             .software_he_control
             .map_or((0, false), |image| (image, true));
-        let vectors = &mut self.mac.wifi_mac_tx_queue_vector;
+        let vectors = &mut self.mac.tx_queue_vector;
         vectors.modify_he_control(bank, |w| {
             w.set_value(he_control);
         });
@@ -1600,7 +1595,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// What ended on the ordinary queues: `COMPLETE_STATE` read once, then
     /// `QUEUE_STATE` once.
     pub fn mac_tx_ends(&self) -> MacTxEnds {
-        let common = &self.mac.wifi_mac_tx_common;
+        let common = &self.mac.tx_common;
         MacTxEnds {
             completed: queue::completed(common),
             timed_out: queue::timed_out(common),
@@ -1615,7 +1610,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let MacTxCompleted { queue } = completed;
 
         let bank = queue::bank(queue);
-        let tx_results = &self.mac.wifi_mac_block_ack;
+        let tx_results = &self.mac.block_ack;
         let (trigger_based_packet_count, last_tx_was_trigger_based) = match queue {
             MacTxQueueIndex::Zero => {
                 let information = tx_results.read_tx_queue_information_q0();
@@ -1646,7 +1641,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 )
             }
         };
-        let completion = &self.mac.wifi_mac_tx_completion;
+        let completion = &self.mac.tx_completion;
         let secondary_trigger_based_packet_count = (completion
             .read_aux_c(bank)
             .secondary_trigger_based_packet_count())
@@ -1660,7 +1655,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             (primary.status(), primary.detail())
         };
         let status = MacTxCompletionStatus::observed(status);
-        let common = &mut self.mac.wifi_mac_tx_common;
+        let common = &mut self.mac.tx_common;
         let flow = MacTxFlow::observed(queue::queue_in_trigger_flow(common, queue));
         queue::acknowledge_completion(common, queue);
         common.order(Fence::All);
@@ -1718,8 +1713,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         aborted: impl FnOnce(MacTxQueueAborted<'registers>) -> R,
     ) -> MacTxAbortOutcome<R> {
         let MacTxTimedOut { queue } = timed_out;
-        let common = &mut self.mac.wifi_mac_tx_common;
-        let queue_control = &mut self.mac.wifi_mac_tx_queue_control;
+        let common = &mut self.mac.tx_common;
+        let queue_control = &mut self.mac.tx_queue_control;
         let _ = queue::set_cca_force(common, U32::constant::<3>());
         common.order(Fence::All);
         // The vendor's fixed delay.
@@ -1776,10 +1771,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 program.control().protection
             }
         };
-        queue::configure_protection(&mut self.mac.wifi_mac_tx_queue_control, queue, protection);
-        self.mac.wifi_mac_tx_queue_control.order(Fence::All);
-        queue::publish_queue(&mut self.mac.wifi_mac_tx_queue_control, queue);
-        self.mac.wifi_mac_tx_queue_control.order(Fence::All);
+        queue::configure_protection(&mut self.mac.tx_queue_control, queue, protection);
+        self.mac.tx_queue_control.order(Fence::All);
+        queue::publish_queue(&mut self.mac.tx_queue_control, queue);
+        self.mac.tx_queue_control.order(Fence::All);
     }
 
     /// Detach `queue` after its completion was taken: disable it, then read
@@ -1797,7 +1792,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         &mut self,
         queue: MacTxQueueIndex,
     ) -> Result<(), MacTxDetachStuck> {
-        let queue_control = &mut self.mac.wifi_mac_tx_queue_control;
+        let queue_control = &mut self.mac.tx_queue_control;
         queue::disable_queue(queue_control, queue);
         queue_control.order(Fence::All);
         if queue::queue_enabled(queue_control, queue) || queue::queue_valid(queue_control, queue) {

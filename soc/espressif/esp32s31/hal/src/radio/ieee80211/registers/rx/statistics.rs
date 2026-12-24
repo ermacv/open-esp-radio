@@ -208,7 +208,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Read only the hang/panic counters for a bounded wait diagnostic.
     /// These are cumulative counters, not a live CCA or receiver-state decode.
     pub fn rx_hang_statistics_snapshot(&self) -> MacRxHangStatistics {
-        let hangs = &self.mac.wifi_mac_rx_hang_statistics;
+        let hangs = &self.mac.rx_hang_statistics;
         let hang = hangs.read_hang();
         MacRxHangStatistics {
             rx: hang.rx_count(),
@@ -226,7 +226,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// descriptor frontier and software credits without decoding the complete
     /// diagnostic register bank on every wake.
     pub fn mac_rx_buffer_full_count(&self) -> u16 {
-        self.mac.wifi_mac_rx_statistics.read_buffer_full().count()
+        self.mac.rx_statistics.read_buffer_full().count()
     }
 
     /// Read every statistic decoded by the complete `dbg_read_rx_count`.
@@ -237,10 +237,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// SOURCE: complete pinned `libpp.a[hal_debug.o]`
     /// `dbg_read_rx_count`, size `0x21a`, and its two format strings.
     pub fn rx_statistics_snapshot(&self) -> MacRxStatisticsSnapshot {
-        let registers = &self.mac.wifi_mac_rx_statistics;
+        let registers = &self.mac.rx_statistics;
         let mpdu_and_cfo = registers.read_mpdu_and_cfo();
         let abort = registers.read_abort();
-        let hangs = &self.mac.wifi_mac_rx_hang_statistics;
+        let hangs = &self.mac.rx_hang_statistics;
         let hang = hangs.read_hang();
 
         MacRxStatisticsSnapshot {

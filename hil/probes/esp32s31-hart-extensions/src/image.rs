@@ -17,18 +17,17 @@ use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     platform::Entropy,
-    secondary::launch_hart1,
+    second,
+    secondary::OnHart1,
     start::{self, Chip, Hart0Tasks, Last, StartFault, Timer},
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::{
-    FromCpu0Irq, FromCpu1, FromCpu1Irq,
+    FromCpu0Irq, FromCpu1Irq, FromCpu2, FromCpu2Irq,
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
-use oer_soc_espressif_esp32s31_hal::system::platform::Port;
-use oer_soc_espressif_family_interrupt_table::Leaves;
+use oer_soc_espressif_family_interrupt_table::{Leaves, Line};
 use oer_soc_espressif_family_platform_executor::Root;
-use oer_soc_espressif_family_platform_runtime::SecondaryHandoff;
 
 use crate::usb;
 
@@ -40,15 +39,17 @@ oer_soc_espressif_family_interrupt_table::interrupt_table! {
     wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = SystimerAlarm0 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Hart0Tasks, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
+    /// Hart 1's own.
+    wake1: Wake1Token = FromCpu1Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 1, FromCpu1Irq>, line 40, context app, hart 1, Rest;
     /// The line the masked cases raise, on hart 1. It is raised only while
     /// `MIE` is clear and the probe's vectors stand, and lowered before
     /// `MIE` returns; hart 1 enables no interrupt outside a case: this
     /// handler is never entered.
-    pended: PendedToken = FromCpu1Irq => pended, line 40, context app, hart 1, Hardware;
+    pended: PendedToken = FromCpu2Irq => pended, line 41, context app, hart 1, Hardware;
 }
 
 oer_soc_espressif_esp32s31_composition::entry!(main);
-oer_soc_espressif_family_platform_runtime::secondary_entry!(1, HART1: Port, Hart1Parts => hart1_main);
+second!(Second: Hart1Parts => second, table InterruptTable);
 
 fn main(chip: Chip) -> ! {
     let Err(fault) = start(chip);
@@ -71,19 +72,18 @@ static ORDERS: Place<Next<Next<start::First>>, WakingSpscQueue<Case, 1>> =
 static ENDS: Place<Next<Next<Next<start::First>>>, WakingSpscQueue<Ran, 1>> =
     Place::new(WakingSpscQueue::new());
 
-/// What hart 1 takes at its launch: the line the masked cases raise, its
-/// interrupt part and table token, and the end that answers the boot hart's cases.
+/// What hart 1 is lent for its one run: the line the masked cases raise, the right to its
+/// handler, and the end that answers the boot hart's cases.
 struct Hart1Parts {
-    line: FromCpu1,
-    irq: FromCpu1Irq,
-    token: PendedToken,
+    line: FromCpu2,
+    pended: Line<PendedToken>,
     cases: Answering<'static, Case, Record>,
 }
 
 /// Bring the probe up and run it for good.
 fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let last = chip.last();
-    let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
+    let (chip, irq, mut hart, hart1) = chip.adopt_both::<Second>(InterruptTable)?;
     let Interrupts {
         alarm,
         console_usb,
@@ -103,21 +103,14 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (asking, cases) = CASES.take(cases).split();
     let (order, ordered) = ORDERS.take(orders).split();
     let (ran, end) = ENDS.take(ends).split();
-    let mut cores = chip.cores;
     let lines = chip.software_interrupts;
-    let _hart1 = launch_hart1(
-        &mut cores,
-        chip.hart1,
-        last.causes,
-        &time,
-        &HART1,
-        Hart1Parts {
-            line: lines.line1,
-            irq: lines.irq1,
-            token: pended,
-            cases,
-        },
-    )?;
+    let pended = hart1.rows().bind(pended, lines.irq2);
+    // The run does not end: hart 1 answers for the program's life.
+    let _running = hart1.run(Hart1Parts {
+        line: lines.line2,
+        pended,
+        cases,
+    });
     let mut host = Host {
         console,
         boot,
@@ -145,36 +138,37 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
 
 // ---------------------------------------------------------------- hart 1
 
-/// Hart 1: bind the line the masked cases raise and serve the boot hart's
-/// cases for good. It never enables its interrupts (`mstatus.MIE`): only
+/// Hart 1: open the line the masked cases raise and serve the boot hart's
+/// cases for good. Its interrupts stay masked (`mstatus.MIE`), as a run begins: only
 /// the control case sets `MIE`, for two instructions under the probe's
 /// vectors. Adoption set its CLIC threshold to admit every level.
-fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
+fn second(hart: &mut OnHart1<'_, Second>, parts: Hart1Parts) -> Hart1Parts {
     let Hart1Parts {
         line,
-        irq,
-        token,
-        mut cases,
+        pended,
+        cases,
     } = parts;
-    let adopted = handoff.adopt(InterruptTable);
-    let (hart, router) = adopted.parts();
-    router.bind(token, irq).open_for_good(&hart.on_hart());
-    let pend = Pend(line);
+    pended.open_for_good(&hart.on_hart());
+    answer(cases, &Pend(line))
+}
+
+/// Run every case that is asked for.
+fn answer(mut cases: Answering<'static, Case, Record>, pend: &Pend) -> ! {
     loop {
         if let Some((case, reply)) = cases.try_next() {
-            reply.answer(crate::cases::run(case, &pend));
+            reply.answer(crate::cases::run(case, pend));
         }
     }
 }
 
 /// The handler of the line the masked cases raise: never entered (see the
 /// table).
-fn pended(_part: &mut FromCpu1Irq) -> Leaves {
+fn pended(_part: &mut FromCpu2Irq) -> Leaves {
     Leaves::Over
 }
 
 /// The raised line, as the cases see it.
-struct Pend(FromCpu1);
+struct Pend(FromCpu2);
 
 impl crate::cases::Line for Pend {
     fn raise(&self) {

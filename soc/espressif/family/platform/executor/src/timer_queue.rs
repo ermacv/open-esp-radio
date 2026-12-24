@@ -31,6 +31,12 @@ impl WakeQueue {
         self.next_deadline
     }
 
+    /// No deadline, as before the first one.
+    pub(crate) fn clear(&mut self) {
+        self.deadlines = [u64::MAX; MAX_TASKS as usize];
+        self.next_deadline = u64::MAX;
+    }
+
     /// Reconcile a changed queue or an alarm that actually fired. An unrelated
     /// executor wake leaves a retained future alarm programmed as it was.
     pub(crate) fn alarm_deadline(&mut self, alarm: Alarm) -> Option<u64> {

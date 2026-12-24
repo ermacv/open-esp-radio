@@ -361,7 +361,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         &mut self,
     ) -> ConnectedStaWithoutPowerSavePrepared {
         self.mac
-            .wifi_mac_sta_beacon_filter
+            .sta_beacon_filter
             .modify_sta_beacon_filter_control(|w| {
                 w.clear_beacon_filter_enable()
                     .clear_broadcast_wakeup_enable()
@@ -376,8 +376,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 ///
 /// SOURCE: `BLOB_LIBPP_HAL_ENABLE_MAC` (`mask_mac_interrupts`, the zero
 /// image) and `BLOB_LIBPP_HAL_INIT_TAIL`, `POLICY_STATION_TX_COLLISION_MASK`
-/// (`enable_station_mac_interrupts`, the station image `0x19a8_78e0`: the
-/// cold receive image with TX queue collision bit 8 disabled). The separate
+/// (`enable_station_mac_interrupts`, the station image `0x19a8_48e0`: the
+/// cold receive image with TX queue collision bit 8 disabled, and causes 12 and
+/// 13, which the vendor's head enables no more:
+/// `BLOB_LIBPP_HAL_INIT_MASK_20261224`). The separate
 /// INT1 BSS-color source is outside this primary mask.
 /// [`MacInterruptMask`] holds only those two images.
 fn publish_mac_interrupt_mask<P: Placement>(
@@ -406,8 +408,8 @@ fn publish_mac_interrupt_mask<P: Placement>(
             .clear_tx_queue_collision()
             .set_bits_9_10_opaque(U32::constant::<0>())
             .assign_watchdog(station)
-            .assign_bit_12_opaque(station)
-            .assign_bit_13_opaque(station)
+            .clear_bit_12_opaque()
+            .clear_bit_13_opaque()
             .set_rx_success(success)
             .clear_sta_beacon_filter()
             .set_bits_16_18_opaque(U32::constant::<0>())

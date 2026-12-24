@@ -128,7 +128,7 @@ fn a_trigger_queue_links_its_lengths_and_publishes_validity_last() {
         }
     );
     let registers = &owners.registers;
-    let links = &registers.mac.wifi_mac_he_init_suffix;
+    let links = &registers.mac.he_init_suffix;
     let second = links.read_he_scratch(element(65));
     assert_eq!(
         (second.mpdu_length().get(), second.next_link().get()),
@@ -143,10 +143,7 @@ fn a_trigger_queue_links_its_lengths_and_publishes_validity_last() {
         )
     );
     // Logical queue one is CONF1 element six.
-    let conf1 = registers
-        .mac
-        .wifi_mac_he_init_suffix
-        .read_queue_control(element(6));
+    let conf1 = registers.mac.he_init_suffix.read_queue_control(element(6));
     assert!(conf1.trigger_based_enable());
     assert_eq!(conf1.minimum_tx_power().get(), 0);
 
@@ -176,7 +173,7 @@ fn the_queue_control_store_keeps_only_the_translation_bit() {
     let conf1 = owners
         .registers
         .mac
-        .wifi_mac_he_init_suffix
+        .he_init_suffix
         .read_queue_control(element(6));
     assert!(conf1.qos_null_to_translated_bss());
     assert_eq!(conf1.low_cleared_by_tb_setup().get(), 0);
@@ -240,7 +237,7 @@ fn a_tid_bit_and_the_obss_disable_are_published() {
         [false, false, false, false, false, false, true, false]
     );
     owners.registers.disable_he_obss_narrow_band_ru();
-    let obss = &owners.registers.mac.wifi_mac_he_obss_narrow_band_ru;
+    let obss = &owners.registers.mac.he_obss_narrow_band_ru;
     assert_eq!(obss.read_disable_bitmap().value().get(), 0x000f_ffff);
     let control = obss.read_he_obss_narrow_band_ru_control();
     assert_eq!(control.class_disable().get(), 0x1f);
@@ -274,7 +271,7 @@ struct MacHeBufferStatusSnapshot {
 fn he_buffer_status_snapshot<M: MacPlacement>(
     registers: &WifiRadioRegisters<M>,
 ) -> MacHeBufferStatusSnapshot {
-    let registers = &registers.mac.wifi_mac_he_buffer_status;
+    let registers = &registers.mac.he_buffer_status;
     let mut hardware = [0_u32; MacHeTid::COUNT];
     let mut software = [0_u32; MacHeTid::COUNT];
     for tid in 0..MacHeTid::COUNT {

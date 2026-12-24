@@ -57,7 +57,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         ul_mu_disabled: crate::types::MacHeUplinkMultiUserDisable,
         ul_mu_data_disabled: crate::types::MacHeUplinkMultiUserDataDisable,
     ) {
-        let control = &mut self.mac.wifi_mac_he_init_suffix;
+        let control = &mut self.mac.he_init_suffix;
         control.modify_he_default_control(|w| {
             w.set_ul_mu_disable(ul_mu_disabled);
         });
@@ -72,7 +72,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// `hal_he_get_rx_trigger_cnt`, `hal_he_get_tb_times_cnt` and
     /// `hal_he_get_tb_qosnull_cnt`.
     pub fn he_trigger_based_statistics(&self) -> MacHeTbStatistics {
-        let statistics = &self.mac.wifi_mac_he_tb_statistics;
+        let statistics = &self.mac.he_tb_statistics;
         let transmission = statistics.read_tb_transmission();
         MacHeTbStatistics {
             rx_trigger_count: statistics.read_rx_trigger().count(),
@@ -86,7 +86,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// SOURCE: complete pinned `libpp.a[hal_debug.o]`
     /// `dbg_read_axtb_diag` and its `WDEVAXTBDIAG0..3` format strings.
     pub fn he_trigger_based_tx_diagnostics(&self) -> MacHeTbTxDiagnostics {
-        let diagnostics = &self.mac.wifi_mac_he_tb_diagnostics;
+        let diagnostics = &self.mac.he_tb_diagnostics;
         let timing = diagnostics.read_timing();
         let psdu = diagnostics.read_psdu();
         let trigger = diagnostics.read_he_tb_diagnostics_trigger();

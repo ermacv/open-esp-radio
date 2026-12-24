@@ -76,7 +76,7 @@ fn a_legacy_start_publishes_six_words_of_the_reversed_bank() {
 
     let owners = memory.owners();
     let bank = queue::bank(MacTxQueueIndex::constant::<0>());
-    let queue_control = &owners.registers.mac.wifi_mac_tx_queue_control;
+    let queue_control = &owners.registers.mac.tx_queue_control;
     let control = queue_control.read_control_n(bank);
     assert_eq!(control.descriptor_address_low().get(), HEAD & 0xf_ffff);
     assert_eq!(control.bits_20_21_opaque().get(), 2);
@@ -88,7 +88,7 @@ fn a_legacy_start_publishes_six_words_of_the_reversed_bank() {
     assert_eq!(config.aifsn().get(), 0x2);
     assert_eq!(config.contention_window().get(), 0x0f);
     assert_eq!(config.scheduler_priority().get(), 0x5);
-    let vectors = &owners.registers.mac.wifi_mac_tx_queue_vector;
+    let vectors = &owners.registers.mac.tx_queue_vector;
     let plcp1 = vectors.read_plcp1(bank);
     assert_eq!(plcp1.legacy_signal().get(), 0x123);
     assert_eq!(plcp1.rate().get(), 0x09);
@@ -129,7 +129,7 @@ fn whole_word_publications_clear_every_other_field_while_updates_keep_them() {
         legacy_program(),
     );
     let bank = queue::bank(MacTxQueueIndex::constant::<0>());
-    let vectors = &owners.registers.mac.wifi_mac_tx_queue_vector;
+    let vectors = &owners.registers.mac.tx_queue_vector;
     let plcp1 = vectors.read_plcp1(bank);
     assert!(
         !plcp1.high_control_28()
@@ -148,7 +148,7 @@ fn whole_word_publications_clear_every_other_field_while_updates_keep_them() {
     let he = owners
         .registers
         .mac
-        .wifi_mac_he_init_suffix
+        .he_init_suffix
         .read_queue_control(queue::he_queue_control(MacTxQueueIndex::constant::<0>()));
     assert!(!he.trigger_based_enable() && he.qos_null_to_translated_bss());
 }
@@ -283,7 +283,7 @@ fn valid_queue(memory: &mut HostWords, queue: MacTxQueueIndex, valid: bool) {
         .owners()
         .registers
         .mac
-        .wifi_mac_tx_queue_control
+        .tx_queue_control
         .modify_control_n(
             queue::bank(queue),
             |writer: &mut control_n::W<DmaWindow>| {
@@ -307,7 +307,7 @@ fn an_abort_of_a_valid_queue_settles_then_disables_it() {
     // The vendor's delay ran whole before the queue was sampled.
     assert!(clock.elapsed() >= MAC_TX_ABORT_SETTLE.limit());
     let registers = &memory.owners().registers;
-    let control = &registers.mac.wifi_mac_tx_queue_control;
+    let control = &registers.mac.tx_queue_control;
     assert!(!queue::queue_enabled(control, queue));
     assert!(!queue::queue_valid(control, queue));
 }
@@ -324,7 +324,7 @@ fn an_abort_that_finds_valid_clear_leaves_the_queue_to_its_completion() {
         .abort_mac_tx(MacTxTimedOut { queue }, &clock, |_| ());
     assert_eq!(outcome, MacTxAbortOutcome::OnAir);
     assert!(queue::queue_enabled(
-        &memory.owners().registers.mac.wifi_mac_tx_queue_control,
+        &memory.owners().registers.mac.tx_queue_control,
         queue
     ));
 }
@@ -346,7 +346,7 @@ fn pti_programs_the_reversed_bank_in_five_lane_edges() {
     );
     let owners = memory.owners();
     let bank = queue::bank(MacTxQueueIndex::constant::<3>());
-    let lanes = owners.registers.mac.wifi_mac_tx_queue_vector.read_pti(bank);
+    let lanes = owners.registers.mac.tx_queue_vector.read_pti(bank);
     assert_eq!(
         [lanes.pti_0(), lanes.pti_1(), lanes.pti_2(), lanes.pti_3()].map(|lane| lane.get()),
         [4, 3, 2, 5]
@@ -356,7 +356,7 @@ fn pti_programs_the_reversed_bank_in_five_lane_edges() {
         owners
             .registers
             .mac
-            .wifi_mac_tx_queue_control
+            .tx_queue_control
             .read_config(bank)
             .scheduler_priority()
             .get(),
@@ -568,17 +568,9 @@ fn a_tx_queue_of_each_interface_carries_its_selector() {
         );
         let owners = memory.owners();
         let bank = queue::bank(MacTxQueueIndex::constant::<0>());
-        let plcp1 = owners
-            .registers
-            .mac
-            .wifi_mac_tx_queue_vector
-            .read_plcp1(bank);
+        let plcp1 = owners.registers.mac.tx_queue_vector.read_plcp1(bank);
         assert_eq!(plcp1.bssid_select().get(), selector, "{interface:?}");
-        let config = owners
-            .registers
-            .mac
-            .wifi_mac_tx_queue_control
-            .read_config(bank);
+        let config = owners.registers.mac.tx_queue_control.read_config(bank);
         assert_eq!(config.interface(), interface);
     }
 }
@@ -629,7 +621,7 @@ fn an_ht_publication_carries_its_guard_interval_its_width_and_its_minimum() {
             .registers
             .program_ht_mac_tx_ppdu(MacTxQueueIndex::constant::<0>(), dma, program);
         let bank = queue::bank(MacTxQueueIndex::constant::<0>());
-        let vectors = &owners.registers.mac.wifi_mac_tx_queue_vector;
+        let vectors = &owners.registers.mac.tx_queue_vector;
         let signal = vectors.read_ht_signal(bank);
         assert_eq!(signal.short_gi(), guard_interval);
         assert_eq!(signal.cbw40(), channel_width);
@@ -640,11 +632,7 @@ fn an_ht_publication_carries_its_guard_interval_its_width_and_its_minimum() {
         );
         assert_eq!(vectors.read_plcp1(bank).cbw40(), channel_width);
         // The three lanes alike, never below the vendor's least.
-        let lanes = owners
-            .registers
-            .mac
-            .wifi_mac_tx_queue_control
-            .read_protection(bank);
+        let lanes = owners.registers.mac.tx_queue_control.read_protection(bank);
         assert_eq!(
             [
                 lanes.minimum_mpdu_length_cbw20().get(),
@@ -718,7 +706,7 @@ fn an_he_su_publication_carries_its_signal_a_fields() {
             .registers
             .program_he_mac_tx_ppdu(MacTxQueueIndex::constant::<0>(), dma, program);
         let bank = queue::bank(MacTxQueueIndex::constant::<0>());
-        let vectors = &owners.registers.mac.wifi_mac_tx_queue_vector;
+        let vectors = &owners.registers.mac.tx_queue_vector;
         let a1 = vectors.read_he_su_signal_a1(bank);
         assert_eq!(a1.format(), he_su_signal_a1::Format::HeSu);
         assert_eq!(a1.uplink(), he_su_signal_a1::Uplink::Uplink);

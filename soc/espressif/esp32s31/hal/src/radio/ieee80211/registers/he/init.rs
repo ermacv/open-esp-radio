@@ -15,7 +15,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// performs it (`RadioDomain::reset_wifi_mac_block`).
     /// It stops immediately before the parent calls `hal_init_tx_pwr`.
     pub fn initialize_mac_he_prefix(&mut self) {
-        let options = &mut self.mac.wifi_mac_he_init_suffix;
+        let options = &mut self.mac.he_init_suffix;
         // SOURCE: BLOB_LIBPP_HAL_HE_INIT_PIN_20261108, `hal_he_init`
         // +0x0e..0x18 clears bit 31, then +0x1a..0x24 clears bit 30 alone.
         // The older oracle (BLOB_LIBPP_HAL_HE_INIT_PREFIX) cleared bits 31:30
@@ -27,7 +27,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_ul_mu_data_disable(crate::types::MacHeUplinkMultiUserDataDisable::Enabled);
         });
 
-        let init = &mut self.mac.wifi_mac_he_init_prefix;
+        let init = &mut self.mac.he_init_prefix;
         init.modify_bf_timing_control(|w| {
             w.clear_non_tb_beam_ru_select();
         });
@@ -110,21 +110,19 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // The complete leaf reads the shared PHY's AGC word here and discards
         // it; that read belongs to the radio system's MAC reset.
 
-        self.mac
-            .wifi_mac_rx_bssid_list
-            .modify_rx_bssid_list_control(|w| {
-                w.set_rx_control_9_bssid_position(U32::constant::<2>());
-            });
-        let init = &mut self.mac.wifi_mac_he_init_prefix;
+        self.mac.rx_bssid_list.modify_rx_bssid_list_control(|w| {
+            w.set_rx_control_9_bssid_position(U32::constant::<2>());
+        });
+        let init = &mut self.mac.he_init_prefix;
         init.modify_rx_field_control(|w| {
             w.set_timeout_seconds(U32::constant::<0x3c>());
         });
         self.mac
-            .wifi_mac_second_interrupt_enable
+            .second_interrupt_enable
             .modify_interrupt_1_enable(|w| {
                 w.set_bss_color_collision_enable();
             });
-        let init = &mut self.mac.wifi_mac_he_init_prefix;
+        let init = &mut self.mac.he_init_prefix;
         init.modify_tb_tx_control(|w| {
             w.clear_clear_15();
         });

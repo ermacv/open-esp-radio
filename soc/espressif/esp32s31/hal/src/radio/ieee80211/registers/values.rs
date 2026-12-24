@@ -54,8 +54,10 @@ pub struct MacInterruptMask(u32);
 impl MacInterruptMask {
     /// Keep every MAC interrupt source disabled.
     pub const NONE: Self = Self(0x00000000);
-    /// Station primary mask with TX queue collision disabled; INT1 is separate.
-    pub const STATION: Self = Self(0x19a878e0);
+    /// Station primary mask: the vendor's head's, with TX queue collision
+    /// disabled; INT1 is separate.
+    /// SOURCE: BLOB_LIBPP_HAL_INIT_MASK_20261224.
+    pub const STATION: Self = Self(0x19a848e0);
 
     /// Combine reviewed writable values.
     pub const fn union(self, other: Self) -> Self {

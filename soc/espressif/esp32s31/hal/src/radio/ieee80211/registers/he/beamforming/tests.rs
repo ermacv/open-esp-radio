@@ -95,11 +95,7 @@ fn a_report_profile_reaches_all_three_selectors() {
     )
     .expect("a recovered rate");
     owners.registers.set_he_beamforming_report_profile(profile);
-    let report = owners
-        .registers
-        .mac
-        .wifi_mac_he_init_prefix
-        .read_bf_report_rate();
+    let report = owners.registers.mac.he_init_prefix.read_bf_report_rate();
     for (rate, signal_mode, dcm, ersu) in [
         (
             report.qam16_rate(),
@@ -134,11 +130,7 @@ fn an_ack_rate_profile_writes_its_byte_four_times() {
     owners
         .registers
         .set_he_ersu_ack_rate_profile(crate::types::MacHeErsuAckRate::ExtendedRange);
-    let ack = owners
-        .registers
-        .mac
-        .wifi_mac_he_init_suffix
-        .read_ersu_ack_rate();
+    let ack = owners.registers.mac.he_init_suffix.read_ersu_ack_rate();
     assert_eq!(
         [ack.rate_0(), ack.rate_1(), ack.rate_2(), ack.rate_3()],
         [0xa0; 4]

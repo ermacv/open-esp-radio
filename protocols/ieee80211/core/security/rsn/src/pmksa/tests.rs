@@ -202,8 +202,10 @@ fn an_owned_cache_outlives_connections_without_shared_state() {
             cached.pmkid(),
             oer_protocols_ieee80211_wire::security::Pmkid::from_octets([9; 16])
         );
-        let binding = cached.pmk().bind_association_security_ies(b"association");
-        assert!(binding.matches(&Pmk::from_bytes([7; 32]), b"association"));
+        // An RSN element, as an association names it.
+        const RSN: [u8; 4] = [0x30, 2, 1, 0];
+        let binding = cached.pmk().bind_association_security_ies(&RSN);
+        assert!(binding.matches(&Pmk::from_bytes([7; 32]), &RSN));
     }
     cache.remove(bssid);
     assert!(cache.resume(bssid, b"lab").is_none());

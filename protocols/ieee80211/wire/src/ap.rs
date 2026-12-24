@@ -31,7 +31,7 @@ use crate::{
     },
     protection::ApBssProtection,
     qos::WmmUserPriority,
-    security::LinkProtection,
+    security::{BssSecurityElements, LinkProtection},
     sequence::SequenceNumber,
 };
 
@@ -44,9 +44,12 @@ pub const AP_ASSOCIATION_RESPONSE_BODY_LEN: usize =
     AP_LEGACY_ASSOCIATION_RESPONSE_BODY_LEN + HT_CAPABILITY_IE_LEN + HT_OPERATION_IE_LEN;
 pub const AP_AUTHENTICATION_RESPONSE_LEN: usize = 30;
 pub const AP_PEER_DISCONNECT_LEN: usize = MANAGEMENT_HEADER_LEN + 2;
-/// The longest association response: one that names a comeback time.
-pub const AP_ASSOCIATION_RESPONSE_LEN: usize =
-    24 + AP_ASSOCIATION_RESPONSE_BODY_LEN + TIMEOUT_INTERVAL_ELEMENT_LEN;
+/// The longest association response: one that names a comeback time and repeats the
+/// BSS's RSNXE.
+pub const AP_ASSOCIATION_RESPONSE_LEN: usize = 24
+    + AP_ASSOCIATION_RESPONSE_BODY_LEN
+    + TIMEOUT_INTERVAL_ELEMENT_LEN
+    + crate::security::RSNXE_CAPACITY;
 
 const MANAGEMENT_HEADER_LEN: usize = 24;
 
@@ -724,6 +727,8 @@ pub struct ApAssociationResponse<'a> {
     pub peer_ht: Option<HtPeerCapabilities>,
     /// The BSS's data protection, which its Privacy bit says.
     pub security: LinkProtection,
+    /// The BSS's security elements, whose RSNXE the response repeats.
+    pub elements: BssSecurityElements,
     /// The BSS's current ERP and HT protection.
     pub protection: ApBssProtection,
 }
@@ -814,6 +819,7 @@ impl ApAssociationResponse<'_> {
             comeback.as_ref().map_or(&[], <[u8; _]>::as_slice),
             &ht_capability_ie_for_peer(self.advertisement.ht, self.channel, self.peer_ht),
             &ht_operation_ie(self.channel, self.protection.ht),
+            self.elements.rsnxe(),
             match self.asked.wmm {
                 WmmInformation::Present => wmm.as_slice(),
                 WmmInformation::Absent => &[],

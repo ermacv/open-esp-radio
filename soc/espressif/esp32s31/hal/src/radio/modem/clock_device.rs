@@ -8,8 +8,8 @@
 //!
 //! SOURCE: reviewed evidence `ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK`
 //! (`modem_clock_impl.c` configure actions, `modem_clock_hal.c`,
-//! `modem_syscon_ll.h`), `ESP_IDF_4D59230D_S31_MODEM_PLL_GATE` for the PLL
-//! gate sequence, and `S31_MODEM_LPCON_STRUCT` for the coexistence gate.
+//! `modem_syscon_ll.h`), `ESP_IDF_B30AD8BA_S31_MODEM_CLOCK_SOURCE` for the
+//! PLL gate's sequence, and `S31_MODEM_LPCON_STRUCT` for the coexistence gate.
 
 #![forbid(unsafe_code)]
 
@@ -22,7 +22,7 @@ pub enum ModemClockDevice {
     ModemAdcCommonFe,
     /// Front-end 160 MHz, DAC, power-detector and ADC clocks; never disabled.
     ModemPrivateFe,
-    /// Modem PLL-source gate (`HP_SYS_CLKRST.MODEM_CONF` images).
+    /// Modem clock source (`HP_SYS_CLKRST.MODEM_CONF` images): the PLL while on.
     PllSourceGate,
     WifiApb,
     WifiBaseband44m,
@@ -41,7 +41,11 @@ pub enum ModemClockDevice {
     Ieee802154Mac,
 }
 
-use oer_soc_espressif_esp32s31_pac::dictionaries::{ClockGate, Reset};
+use oer_portable_machine_mmio::Placement;
+use oer_soc_espressif_esp32s31_pac::{
+    dictionaries::{ClockGate, Reset},
+    hp_sys_clkrst::HpSysClkrstRadio,
+};
 
 impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
     /// Apply one vendor modem clock device's enabling action, in the vendor's
@@ -53,9 +57,7 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
             ModemClockDevice::ModemAdcCommonFe => set_common_frontend(syscon, ClockGate::Enabled),
             ModemClockDevice::ModemPrivateFe => set_private_frontend(syscon, ClockGate::Enabled),
             ModemClockDevice::PllSourceGate => {
-                open_pll_source_gate(&mut PllSourceGate(
-                    &mut self.peripherals.hp_sys_clkrst_radio,
-                ));
+                open_pll_source_gate(&mut self.peripherals.hp_sys_clkrst_radio);
             }
             ModemClockDevice::WifiBaseband => {
                 enable_wifi_baseband(&mut BasebandClock(syscon));
@@ -75,9 +77,7 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
             ModemClockDevice::ModemAdcCommonFe => set_common_frontend(syscon, ClockGate::Disabled),
             ModemClockDevice::ModemPrivateFe => set_private_frontend(syscon, ClockGate::Disabled),
             ModemClockDevice::PllSourceGate => {
-                close_pll_source_gate(&mut PllSourceGate(
-                    &mut self.peripherals.hp_sys_clkrst_radio,
-                ));
+                close_pll_source_gate(&mut self.peripherals.hp_sys_clkrst_radio);
             }
             ModemClockDevice::WifiBaseband => {
                 disable_wifi_baseband(&mut BasebandClock(syscon));
@@ -88,7 +88,7 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
 }
 
 /// The common front end's gates: APB and 80 MHz, in the vendor's order.
-fn set_common_frontend<P: oer_portable_machine_mmio::Placement>(
+fn set_common_frontend<P: Placement>(
     syscon: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
     gate: ClockGate,
 ) {
@@ -98,7 +98,7 @@ fn set_common_frontend<P: oer_portable_machine_mmio::Placement>(
 
 /// The private front end's gates: 160 MHz, DAC, PWDET and ADC, in the
 /// vendor's order.
-fn set_private_frontend<P: oer_portable_machine_mmio::Placement>(
+fn set_private_frontend<P: Placement>(
     syscon: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
     gate: ClockGate,
 ) {
@@ -110,7 +110,7 @@ fn set_private_frontend<P: oer_portable_machine_mmio::Placement>(
 
 /// The devices that are gates alone, written with `gate`: each field is one
 /// `ClockGate` the vendor sets on enable and clears on disable.
-fn set_gated_device<P: oer_portable_machine_mmio::Placement>(
+fn set_gated_device<P: Placement>(
     syscon: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
     device: ModemClockDevice,
     gate: ClockGate,
@@ -147,41 +147,25 @@ fn set_gated_device<P: oer_portable_machine_mmio::Placement>(
     }
 }
 
-pub(super) trait PllSourceGatePort {
-    fn prepare_open(&mut self);
-    fn open(&mut self);
-    fn prepare_close(&mut self);
-    fn close(&mut self);
+/// The modem's clock from the crystal to the PLL: both sources off, then the
+/// selector on the PLL with its gate alone open, in one store. The clock stops
+/// between the two stores and never has two sources.
+///
+/// The stores are whole words, where the vendor's keep what they read. The word
+/// holds the crystal's image at every opening: the chip's reset gives it, and a
+/// closing leaves it. So the first store moves no selector.
+///
+/// SOURCE: `ESP_IDF_B30AD8BA_S31_MODEM_CLOCK_SOURCE`.
+fn open_pll_source_gate<P: Placement>(clkrst: &mut HpSysClkrstRadio<P>) {
+    clkrst.prepare_open_modem_pll_source_gate();
+    clkrst.open_modem_pll_source_gate();
 }
 
-pub(super) struct PllSourceGate<'a, P: oer_portable_machine_mmio::Placement>(
-    pub(super) &'a mut oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::HpSysClkrstRadio<P>,
-);
-
-impl<P: oer_portable_machine_mmio::Placement> PllSourceGatePort for PllSourceGate<'_, P> {
-    fn prepare_open(&mut self) {
-        self.0.prepare_open_modem_pll_source_gate();
-    }
-    fn open(&mut self) {
-        self.0.open_modem_pll_source_gate();
-    }
-    fn prepare_close(&mut self) {
-        self.0.prepare_close_modem_pll_source_gate();
-    }
-    fn close(&mut self) {
-        self.0.close_modem_pll_source_gate();
-    }
-}
-
-// SOURCE: ESP_IDF_4D59230D_S31_MODEM_PLL_GATE. Both edges use two whole-word
-// stores, with preparation before source selection; no RMW or delay intervenes.
-pub(super) fn open_pll_source_gate(port: &mut impl PllSourceGatePort) {
-    port.prepare_open();
-    port.open();
-}
-pub(super) fn close_pll_source_gate(port: &mut impl PllSourceGatePort) {
-    port.prepare_close();
-    port.close();
+/// The modem's clock from the PLL back to the crystal, as
+/// [`open_pll_source_gate`] in the other direction.
+fn close_pll_source_gate<P: Placement>(clkrst: &mut HpSysClkrstRadio<P>) {
+    clkrst.prepare_close_modem_pll_source_gate();
+    clkrst.close_modem_pll_source_gate();
 }
 
 trait BasebandClockPort {
@@ -191,7 +175,7 @@ trait BasebandClockPort {
 struct BasebandClock<'a, P: oer_portable_machine_mmio::Placement>(
     &'a mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
 );
-impl<P: oer_portable_machine_mmio::Placement> BasebandClockPort for BasebandClock<'_, P> {
+impl<P: Placement> BasebandClockPort for BasebandClock<'_, P> {
     fn reset(&mut self, reset: Reset) {
         super::ops::set_wifi_baseband_reset(self.0, reset);
     }
@@ -216,69 +200,83 @@ fn disable_wifi_baseband(port: &mut impl BasebandClockPort) {
 }
 #[cfg(test)]
 mod tests {
+    use oer_portable_machine_mmio::Block;
+    use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
+    use oer_soc_espressif_esp32s31_pac::instances;
+    use oer_soc_espressif_esp32s31_testing_models::regions::hp_sys_clkrst::REGION;
+
     use super::*;
 
-    #[derive(Default)]
-    struct GatePort(std::vec::Vec<&'static str>);
-    impl PllSourceGatePort for GatePort {
-        fn prepare_open(&mut self) {
-            self.0.push("prepare open");
+    /// What one store of the modem's clock word says.
+    #[derive(Debug, Eq, PartialEq)]
+    struct Stored {
+        /// The selector names the PLL, not the crystal.
+        on_pll: bool,
+        pll_gate: bool,
+        crystal_gate: bool,
+    }
+
+    /// The source a change goes to.
+    #[derive(Clone, Copy)]
+    enum To {
+        Pll,
+        Crystal,
+    }
+
+    /// Every store of the change to `to` over a word of `fill`, in its order. The modem's
+    /// bus stays clocked and out of its reset through each.
+    fn stores(fill: u32, to: To) -> std::vec::Vec<Stored> {
+        let mut log = JournalLog::new(AsWritten);
+        let memory = log.block(REGION, fill);
+        let mut clkrst =
+            HpSysClkrstRadio::new(Block::hooked(&log, memory).expect("the memory holds the part"));
+        match to {
+            To::Pll => open_pll_source_gate(&mut clkrst),
+            To::Crystal => close_pll_source_gate(&mut clkrst),
         }
-        fn open(&mut self) {
-            self.0.push("open");
-        }
-        fn prepare_close(&mut self) {
-            self.0.push("prepare close");
-        }
-        fn close(&mut self) {
-            self.0.push("close");
+        log.accesses()
+            .into_iter()
+            .filter(|access| access.direction == Direction::Write)
+            .map(|access| {
+                let mut words = std::vec![0; instances::hp_sys_clkrst::SIZE / 4];
+                words[access.offset.get() as usize / 4] = access.value;
+                let word = HpSysClkrstRadio::host(&mut words)
+                    .expect("the words hold the part")
+                    .read_modem_conf();
+                assert!(word.modem_apb_clk_en() && word.modem_clk_en() && !word.modem_rst_en());
+                Stored {
+                    on_pll: word.modem_clk_source_sel(),
+                    pll_gate: word.modem_pll_clk_en(),
+                    crystal_gate: word.modem_xtal_clk_en(),
+                }
+            })
+            .collect()
+    }
+
+    const fn stored(on_pll: bool, pll_gate: bool, crystal_gate: bool) -> Stored {
+        Stored {
+            on_pll,
+            pll_gate,
+            crystal_gate,
         }
     }
 
     #[test]
-    fn pll_gate_prepares_each_edge_before_selecting_its_source() {
-        let mut port = GatePort::default();
-        open_pll_source_gate(&mut port);
-        close_pll_source_gate(&mut port);
-        open_pll_source_gate(&mut port);
-        assert_eq!(
-            port.0,
-            [
-                "prepare open",
-                "open",
-                "prepare close",
-                "close",
-                "prepare open",
-                "open"
-            ]
-        );
-    }
-
-    #[test]
-    fn pinned_pll_gate_opens_without_xtal_and_closes_on_xtal() {
-        use oer_portable_machine_mmio::Registers;
-        use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::{
-            HpSysClkrstRadio, HpSysClkrstRadioWords,
-        };
-
-        let words = HpSysClkrstRadioWords::WORDS.iter().copied().max().unwrap() / 4 + 1;
-        let mut memory = std::vec![u32::MAX; words];
-        let mut registers = HpSysClkrstRadio::host(&mut memory).unwrap();
-        for enabled in [true, false, true] {
-            if enabled {
-                open_pll_source_gate(&mut PllSourceGate(&mut registers));
-            } else {
-                close_pll_source_gate(&mut PllSourceGate(&mut registers));
-            }
-            let observed = registers.read_modem_conf();
-            assert!(observed.modem_apb_clk_en());
-            assert!(!observed.modem_rst_en());
-            assert!(observed.modem_clk_en());
-            assert_eq!(observed.modem_clk_source_sel(), enabled);
-            assert_eq!(observed.modem_pll_clk_en(), enabled);
-            assert_eq!(observed.modem_xtal_clk_en(), !enabled);
+    fn the_modem_s_clock_has_no_source_before_its_selector_moves() {
+        for fill in [0, u32::MAX] {
+            assert_eq!(
+                stores(fill, To::Pll),
+                [stored(false, false, false), stored(true, true, false)],
+                "to the PLL, over {fill:#x}"
+            );
+            assert_eq!(
+                stores(fill, To::Crystal),
+                [stored(true, false, false), stored(false, false, true)],
+                "to the crystal, over {fill:#x}"
+            );
         }
     }
+
     #[derive(Default)]
     struct Port(std::vec::Vec<&'static str>);
     impl BasebandClockPort for Port {

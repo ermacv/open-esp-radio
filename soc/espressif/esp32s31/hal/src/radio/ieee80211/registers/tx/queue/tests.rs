@@ -18,7 +18,7 @@ fn completion_acknowledge_writes_the_sample_and_the_selected_queue() {
     {
         let mut owners = memory.owners();
         acknowledge_completion(
-            &mut owners.registers.mac.wifi_mac_tx_common,
+            &mut owners.registers.mac.tx_common,
             MacTxQueueIndex::constant::<2>(),
         );
     }
@@ -39,7 +39,7 @@ fn completion_acknowledge_keeps_every_sampled_event() {
     let zero = HostWords::filled(0);
     let mut probe = zero.clone();
     acknowledge_completion(
-        &mut probe.owners().registers.mac.wifi_mac_tx_common,
+        &mut probe.owners().registers.mac.tx_common,
         MacTxQueueIndex::constant::<0>(),
     );
     let (_, offset, _) = zero.changes(&probe)[0];
@@ -49,7 +49,7 @@ fn completion_acknowledge_keeps_every_sampled_event() {
     before.wifi_mac_tx_common[offset / 4] = pattern;
     let mut memory = before.clone();
     acknowledge_completion(
-        &mut memory.owners().registers.mac.wifi_mac_tx_common,
+        &mut memory.owners().registers.mac.tx_common,
         MacTxQueueIndex::constant::<3>(),
     );
     let changes = before.changes(&memory);
@@ -67,7 +67,7 @@ fn a_timeout_clear_strobes_one_queue_each() {
         let mut memory = before.clone();
         {
             let mut owners = memory.owners();
-            acknowledge_timeout(&mut owners.registers.mac.wifi_mac_tx_common, queue);
+            acknowledge_timeout(&mut owners.registers.mac.tx_common, queue);
         }
         let timeout = before.changes(&memory);
         assert_eq!(timeout.len(), 1);
@@ -81,7 +81,7 @@ fn edca_publishes_three_fields_of_the_reversed_bank() {
     {
         let mut owners = memory.owners();
         configure_edca(
-            &mut owners.registers.mac.wifi_mac_tx_queue_control,
+            &mut owners.registers.mac.tx_queue_control,
             MacTxQueueIndex::constant::<1>(),
             oer_portable_values_bounded::bits::U32::constant::<0x7>(),
             oer_portable_values_bounded::bits::U32::constant::<0x3ff>(),
@@ -89,7 +89,7 @@ fn edca_publishes_three_fields_of_the_reversed_bank() {
         );
     }
     let owners = memory.owners();
-    let control = &owners.registers.mac.wifi_mac_tx_queue_control;
+    let control = &owners.registers.mac.tx_queue_control;
     let config = control.read_config(bank(MacTxQueueIndex::constant::<1>()));
     assert_eq!(config.aifsn().get(), 0x7);
     assert_eq!(config.contention_window().get(), 0x3ff);
@@ -111,7 +111,7 @@ fn queue_publication_and_detach_edges_touch_only_valid_and_enable() {
     let mut memory = before.clone();
     {
         let mut owners = memory.owners();
-        let control = &mut owners.registers.mac.wifi_mac_tx_queue_control;
+        let control = &mut owners.registers.mac.tx_queue_control;
         publish_queue(control, MacTxQueueIndex::constant::<0>());
         assert!(
             queue_enabled(control, MacTxQueueIndex::constant::<0>())
@@ -137,7 +137,7 @@ fn queue_publication_and_detach_edges_touch_only_valid_and_enable() {
 fn protection_replaces_both_software_requests() {
     let mut memory = HostWords::filled(0);
     let mut owners = memory.owners();
-    let control = &mut owners.registers.mac.wifi_mac_tx_queue_control;
+    let control = &mut owners.registers.mac.tx_queue_control;
     configure_protection(
         control,
         MacTxQueueIndex::constant::<2>(),

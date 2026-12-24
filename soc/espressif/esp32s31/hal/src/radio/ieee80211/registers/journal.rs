@@ -7,7 +7,7 @@ use oer_portable_machine_model::{Answers, JournalLog};
 
 use crate::radio::ieee80211::dma::receive::{WalkerEdge, WalkerEnabled};
 
-use super::{MacBlocks, MacLocalTime, MacPlacement, WifiRadioRegisters, sealed};
+use super::{MacPlacement, WifiRadioRegisters, sealed};
 use crate::radio::phy::registers::journal::{JournalPlacement, RadioMemories};
 
 impl<A: Answers, M: Copy> sealed::Sealed for JournalPlacement<'_, A, M> {}
@@ -19,27 +19,13 @@ impl<'a, A: Answers, M: Copy> MacPlacement for JournalPlacement<'a, A, M> {
     type BasebandRx = Hooked<'a, JournalLog<A, M>>;
 }
 
-/// The Wi-Fi MAC's registers over `memories` of `log`.
-fn registers<'l, A: Answers, M: Copy>(
-    log: &'l JournalLog<A, M>,
-    memories: RadioMemories,
-) -> Result<WifiRadioRegisters<JournalPlacement<'l, A, M>>, HostTooSmall> {
-    Ok(WifiRadioRegisters {
-        mac: MacBlocks::hooked(log, memories)?,
-        interface: oer_ip_espressif_wifi_mac_block::registers::InterfaceAddress::new(
-            oer_portable_machine_mmio::Block::hooked(log, memories.wifi_mac)?,
-        ),
-        local_time: MacLocalTime::hooked(log, memories.modem_pwr)?,
-    })
-}
-
 /// Lend `run` the Wi-Fi MAC's registers over `memories` of `log`.
 pub fn with_mac<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
     memories: RadioMemories,
     run: impl FnOnce(&mut WifiRadioRegisters<JournalPlacement<'l, A, M>>) -> R,
 ) -> Result<R, HostTooSmall> {
-    Ok(run(&mut registers(log, memories)?))
+    Ok(run(&mut WifiRadioRegisters::hooked(log, memories)?))
 }
 
 /// What a run of the MAC holds and its stop needs, all over one journal: the
@@ -65,7 +51,7 @@ pub fn with_mac_parts<'l, A: Answers, M: Copy, R>(
     run: impl FnOnce(MacParts<'l, A, M>) -> R,
 ) -> Result<R, HostTooSmall> {
     let access = crate::system::owner::RadioAccess::from_clocked(
-        registers(log, memories)?,
+        WifiRadioRegisters::hooked(log, memories)?,
         crate::radio::ieee80211::station_wake::StationWakeState::default(),
     );
     let walker = super::WifiRxDmaRegisters {
@@ -107,7 +93,7 @@ pub fn wifi_off<'l, A: Answers, M: Copy>(
     memories: RadioMemories,
 ) -> Result<crate::radio::ieee80211::client::WifiOff<JournalPlacement<'l, A, M>>, HostTooSmall> {
     Ok(crate::radio::ieee80211::client::WifiOff::of_registers(
-        registers(log, memories)?,
+        WifiRadioRegisters::hooked(log, memories)?,
     ))
 }
 

@@ -30,6 +30,7 @@ asked = "an end that a probe's host asks for: it is the case itself"
 # soc/espressif/esp32s31/composition/src/secondary.rs
 "soc/espressif/esp32s31/composition/src/secondary.rs:crate::secondary::impl Hart1Failure::reset:terminal-entry:reset:1" = { owner = "soc/espressif/esp32s31/composition", classes = ["configuration-boot", "unexpected-hardware"], leaves = "hart1", stays = "hardware" }
 "soc/espressif/esp32s31/composition/src/secondary.rs:crate::secondary::impl Hart1Failure::reset:reset-method:reset:1" = { owner = "soc/espressif/esp32s31/composition", classes = ["configuration-boot", "unexpected-hardware"], leaves = "hart1", stays = "hardware" }
+"soc/espressif/esp32s31/composition/src/secondary.rs:crate::secondary::rest:terminal-entry:rest:1" = { owner = "soc/espressif/esp32s31/composition", classes = ["unexpected-hardware"], stays = "mechanism" }
 
 # soc/espressif/esp32s31/composition/src/start.rs
 "soc/espressif/esp32s31/composition/src/start.rs:crate::start::impl StartFault::record_and_reset:terminal-entry:record_and_reset:1" = { owner = "soc/espressif/esp32s31/composition", classes = ["unexpected-hardware"], stays = "mechanism" }
@@ -156,7 +157,6 @@ asked = "an end that a probe's host asks for: it is the case itself"
 # soc/espressif/family/platform/runtime/src/secondary.rs
 "soc/espressif/family/platform/runtime/src/secondary.rs:crate::secondary::impl LaunchFailure < E >::reset:terminal-entry:reset:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot", "unexpected-hardware"], leaves = "hart1", stays = "hardware" }
 "soc/espressif/family/platform/runtime/src/secondary.rs:crate::secondary::impl LaunchFailure < E >::reset:terminal-reference:reset_fault:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot", "unexpected-hardware"], leaves = "hart1", stays = "hardware" }
-"soc/espressif/family/platform/runtime/src/secondary.rs:crate::secondary::impl SecondaryHandoff < P , H >::idle:terminal-entry:idle:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot"], leaves = "hart1" }
 "soc/espressif/family/platform/runtime/src/secondary.rs:crate::secondary::__root:terminal-entry:__root:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot", "unexpected-hardware"], leaves = "hart1", stays = "hardware" }
 
 # soc/espressif/family/platform/runtime/src/stacks.rs
@@ -177,7 +177,7 @@ asked = "an end that a probe's host asks for: it is the case itself"
 # hil/probes/esp32s31-timer-facts/src/image.rs
 "hil/probes/esp32s31-timer-facts/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-timer-facts", classes = ["rust-panic"], leaves = "exception-path" }
 "hil/probes/esp32s31-timer-facts/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-timer-facts", classes = ["unexpected-hardware"], stays = "mechanism" }
-"hil/probes/esp32s31-timer-facts/src/image.rs:crate::image::hart1_main:terminal-entry:hart1_main:1" = { owner = "hil/probes/esp32s31-timer-facts", classes = ["configuration-boot"], leaves = "hart1" }
+"hil/probes/esp32s31-timer-facts/src/image.rs:crate::image::follow:terminal-entry:follow:1" = { owner = "hil/probes/esp32s31-timer-facts", classes = ["configuration-boot"], leaves = "hart1" }
 # hil/probes/esp32s31-hart-extensions/src/image.rs
 "hil/probes/esp32s31-hart-extensions/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-hart-extensions", classes = ["rust-panic"], leaves = "exception-path" }
 "hil/probes/esp32s31-hart-extensions/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-hart-extensions", classes = ["unexpected-hardware"], stays = "mechanism" }

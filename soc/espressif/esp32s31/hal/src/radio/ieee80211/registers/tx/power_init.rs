@@ -207,7 +207,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         selector: MacPartialRuPowerSelector,
         power: MacTxPowerIndex,
     ) {
-        let init = &mut self.mac.wifi_mac_tx_power_init;
+        let init = &mut self.mac.tx_power_init;
         let value = power.field();
         match partial_ru_power_slot(selector) {
             PartialRuPowerSlot::Packed { word, lane } => {
@@ -235,7 +235,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// `BLOB_LIBPP_HAL_TX_POWER_INIT`. This method preserves all 56
     /// fresh-read RMW edges and their original child-call order.
     pub fn initialize_mac_tx_power(&mut self, table: &MacTxPowerTable) {
-        let init = &mut self.mac.wifi_mac_tx_power_init;
+        let init = &mut self.mac.tx_power_init;
 
         // Complete hal_init_tb_power: rates 16..=25, one six-bit field per RMW.
         let tb0 = element::<3>(0);

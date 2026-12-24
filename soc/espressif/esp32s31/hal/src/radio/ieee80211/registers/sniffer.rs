@@ -13,7 +13,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     pub fn configure_open_mac_promiscuous_receive(&mut self) {
         // Keep MAC_CONTROL intact: its stop request belongs to the runtime
         // lifecycle and is released only with a prepared, live walker.
-        let filter = &mut self.mac.wifi_mac_rx_filter;
+        let filter = &mut self.mac.rx_filter;
         let policy = Index::<4>::constant::<3>();
         // Every line below is a separate fresh-read RMW in the complete
         // hal_sniffer_enable leaf.

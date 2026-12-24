@@ -168,11 +168,8 @@ struct MacHeColorCollisionSnapshot {
 fn he_color_collision_snapshot<M: MacPlacement>(
     registers: &WifiRadioRegisters<M>,
 ) -> MacHeColorCollisionSnapshot {
-    let colors = &registers.mac.wifi_mac_he_color_collision;
-    let control = registers
-        .mac
-        .wifi_mac_he_init_prefix
-        .read_rx_field_control();
+    let colors = &registers.mac.he_color_collision;
+    let control = registers.mac.he_init_prefix.read_rx_field_control();
     let low = colors.read_bss_color_bitmap_low().value();
     let high = colors.read_bss_color_bitmap_high().value();
 

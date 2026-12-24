@@ -25,7 +25,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // Physical protection words are traversed high-to-low.
         for physical in (0..4).rev() {
             self.mac
-                .wifi_mac_tx_queue_control
+                .tx_queue_control
                 .modify_protection(element(physical), |w| {
                     w.set_software_cts(
                         oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareCts::None,
@@ -43,7 +43,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// phase produced `0x2010_4c7c = 0x1082_3c00` instead of the vendor auth
     /// image whose BSR portion is `0x0000_81c1`.
     pub fn initialize_he_buffer_status_report(&mut self) {
-        let init = &mut self.mac.wifi_mac_he_init_suffix;
+        let init = &mut self.mac.he_init_suffix;
         init.modify_ersu_and_vht_control(|w| {
             w.set_bsr_enable();
         });
@@ -80,11 +80,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// `AUTO_ACK_ALLOW_ERSU` bit's `DISALLOWED`. The permitted leaf also
     /// rewrites ACK-rate bytes already initialized by the cold HE suffix.
     pub fn set_he_extended_range_single_user(&mut self, allowed: crate::types::MacHeAutoAckErsu) {
-        self.mac
-            .wifi_mac_he_init_suffix
-            .modify_ersu_and_vht_control(|w| {
-                w.set_auto_ack_allow_ersu(allowed);
-            });
+        self.mac.he_init_suffix.modify_ersu_and_vht_control(|w| {
+            w.set_auto_ack_allow_ersu(allowed);
+        });
     }
 
     /// Apply the complete hardware-visible `hal_he_init` suffix.
@@ -98,7 +96,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// system's MAC reset's (`RadioDomain::reset_wifi_mac_block`), the one
     /// context that writes that word.
     pub fn initialize_mac_he_suffix(&mut self) {
-        let init = &mut self.mac.wifi_mac_he_init_suffix;
+        let init = &mut self.mac.he_init_suffix;
 
         // Complete hal_he_set_ersu(0), followed by its complete
         // hal_he_set_ersu_ack_rate(0) child. The four bytes are deliberately
@@ -132,10 +130,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
         self.initialize_mac_software_cts();
 
-        self.mac.wifi_mac_txrx_prefix.modify_mode_control(|w| {
+        self.mac.txrx_prefix.modify_mode_control(|w| {
             w.set_bit_2_opaque();
         });
-        let init = &mut self.mac.wifi_mac_he_init_suffix;
+        let init = &mut self.mac.he_init_suffix;
         init.modify_he_init_suffix_shared_enable_control(|w| {
             w.set_bit_31_opaque();
         });

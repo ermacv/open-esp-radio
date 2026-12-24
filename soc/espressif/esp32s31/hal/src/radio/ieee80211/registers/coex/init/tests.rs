@@ -35,7 +35,7 @@ fn cold_coex_publishes_every_priority_in_its_lane() {
         (snapshot.rx_active, snapshot.rx_ack, snapshot.wifi_default),
         (0, 1, 2)
     );
-    let coex = &owners.registers.mac.wifi_mac_coex_init;
+    let coex = &owners.registers.mac.coex_init;
     let tb = coex.read_ofdma_tb_and_beamforming();
     assert_eq!(
         [

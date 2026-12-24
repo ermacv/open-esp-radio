@@ -505,12 +505,26 @@ impl Ready {
         }
     }
 
-    /// Whether any task is ready.
-    pub(crate) fn any(&self) -> bool {
+    /// No task is ready: as before the executor's first run.
+    pub(crate) fn clear(&self) {
+        // ORDERING: Relaxed: nothing runs by the marks here. A mark of a waker that
+        // outlived its task may come after it: it polls a task of the next run once more,
+        // or names none of that run's and is not asked for ([`Self::any`]).
+        self.0.store(0, Ordering::Relaxed);
+    }
+
+    /// Whether one of the first `tasks` is ready, the executor's of this run. A mark past
+    /// them is of a waker that outlived a task of an earlier run: no round takes it, and an
+    /// executor that asked for it would never sleep.
+    pub(crate) fn any(&self, tasks: u8) -> bool {
+        // As many ones as tasks; [`MAX_TASKS`] is below the word's bits.
+        let named = 1u32
+            .checked_shl(u32::from(tasks))
+            .map_or(u32::MAX, |bit| bit.wrapping_sub(1));
         // ORDERING: Acquire: pairs with a mark's `Release`, so a wait that
         // finds a task ready does not sleep, and the round that follows takes
         // the mark with its own `AcqRel`.
-        self.0.load(Ordering::Acquire) != 0
+        self.0.load(Ordering::Acquire) & named != 0
     }
 
     /// Take the mark of the task at `index`: whether it was ready.
@@ -601,7 +615,7 @@ pub(crate) fn poll_round<T: Tasks, R: Roots>(
         // ORDERING: Relaxed: as the store above.
         current.0.store(NO_TASK, Ordering::Relaxed);
     }
-    ready.any()
+    ready.any(root_end::<T, R>())
 }
 
 /// The index after the last root of `R` on `T`'s executor, checked at
@@ -616,7 +630,7 @@ pub(crate) const fn root_end<T: Tasks, R: Roots>() -> u8 {
 }
 
 /// Futures an executor polls where they are: pinned in the frame
-/// of the function that runs it, which never returns. They are the image's
+/// of the function that runs it. They are the image's
 /// own futures, whose types only the image knows (its application and the
 /// services sized for it), so no static slot names them.
 ///
@@ -631,12 +645,27 @@ pub trait Roots {
     /// Poll root `index` once, unless it finished.
     #[doc(hidden)]
     fn poll(&mut self, index: u8, cx: &mut Context<'_>);
+    /// How they stand.
+    #[doc(hidden)]
+    fn standing(&self) -> Standing;
+}
+
+/// How an executor's roots stand.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Standing {
+    /// At least one has not finished.
+    Running,
+    /// Each has finished.
+    Ended,
 }
 
 /// No roots: an executor of its set's tasks alone.
 impl Roots for () {
     const COUNT: u8 = 0;
     fn poll(&mut self, _: u8, _: &mut Context<'_>) {}
+    fn standing(&self) -> Standing {
+        Standing::Ended
+    }
 }
 
 /// One root: a pinned future, polled until it finishes.
@@ -665,6 +694,12 @@ impl<F: Future<Output = ()>> Roots for Root<'_, F> {
             self.future = None;
         }
     }
+    fn standing(&self) -> Standing {
+        match self.future {
+            Some(_) => Standing::Running,
+            None => Standing::Ended,
+        }
+    }
 }
 
 impl<A: Roots, B: Roots> Roots for (A, B) {
@@ -673,6 +708,12 @@ impl<A: Roots, B: Roots> Roots for (A, B) {
         match index.checked_sub(A::COUNT) {
             None => self.0.poll(index, cx),
             Some(index) => self.1.poll(index, cx),
+        }
+    }
+    fn standing(&self) -> Standing {
+        match (self.0.standing(), self.1.standing()) {
+            (Standing::Ended, Standing::Ended) => Standing::Ended,
+            _ => Standing::Running,
         }
     }
 }

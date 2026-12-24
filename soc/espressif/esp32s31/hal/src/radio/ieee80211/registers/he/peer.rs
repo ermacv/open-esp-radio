@@ -47,7 +47,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// (interface zero: two fresh-read RMWs of `0x2010_4020`), tail-calling
     /// the complete `hal_he_set_power_save(0)` (two RMWs of `0x2010_40a0`).
     fn initialize_interface_zero_he_bssid(&mut self) {
-        let control = &mut self.mac.wifi_mac_he_init_suffix;
+        let control = &mut self.mac.he_init_suffix;
         control.modify_multi_bssid_control(|w| {
             w.set_he_bssid_enable();
         });
@@ -58,7 +58,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             );
         });
 
-        let power_save = &mut self.mac.wifi_mac_rx_power_save;
+        let power_save = &mut self.mac.rx_power_save;
         power_save.modify_rx_power_save_control(|w| {
             w.set_intra_ppdu_ps_enable();
         });
@@ -72,11 +72,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// SOURCE: complete pinned `libpp.a[hal_mac_ctl.o]::hal_mac_color_clr_bitmap`
     /// (size `0xe`): one RMW setting bit 0 of `0x2010_4048`.
     fn clear_he_color_bitmap(&mut self) {
-        self.mac
-            .wifi_mac_he_init_prefix
-            .modify_rx_field_control(|w| {
-                w.set_color_bitmap_clear();
-            });
+        self.mac.he_init_prefix.modify_rx_field_control(|w| {
+            w.set_color_bitmap_clear();
+        });
     }
 
     /// Publish interface zero's BSS color: enabled with `color` and
@@ -92,7 +90,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         color: MacHeBssColor,
         partial: crate::types::MacHePartialBssColorEnable,
     ) {
-        let control = &mut self.mac.wifi_mac_he_init_suffix;
+        let control = &mut self.mac.he_init_suffix;
         control.modify_multi_bssid_control(|w| {
             w.set_bss_color_enable(enabled);
         });
@@ -119,7 +117,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// set every mask bit. Two fresh-read RMWs either way, as the cold
     /// init's `hal_he_set_co_hosted_bss(0, 0)` keeps its guard read.
     fn set_co_hosted_bss(&mut self, max_co_hosted_bssid_indicator: Option<u8>) {
-        let control = &mut self.mac.wifi_mac_he_init_suffix;
+        let control = &mut self.mac.he_init_suffix;
         if control.read_multi_bssid_control().multi_bssid_enable() {
             return;
         }
@@ -154,7 +152,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// in five fresh-read RMWs, BPSK first.
     fn set_he_packet_padding(&mut self, duration: MacHePacketPaddingDuration) {
         let duration = duration.field();
-        let init = &mut self.mac.wifi_mac_he_init_suffix;
+        let init = &mut self.mac.he_init_suffix;
         init.modify_he_packet_padding(|w| {
             w.set_bpsk_duration(duration);
         });
@@ -230,11 +228,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         );
         // SOURCE: complete pinned `hal_he_set_default_pe` (size `0x14`):
         // one RMW of bits 2:0 of `0x2010_4c80`.
-        self.mac
-            .wifi_mac_he_init_suffix
-            .modify_he_default_control(|w| {
-                w.set_default_pe_duration(peer.default_packet_extension_duration.field());
-            });
+        self.mac.he_init_suffix.modify_he_default_control(|w| {
+            w.set_default_pe_duration(peer.default_packet_extension_duration.field());
+        });
         self.set_co_hosted_bss(peer.max_co_hosted_bssid_indicator);
         // SOURCE: complete pinned `hal_he_disable_rts_threshold`
         // (size `0x32`): bit 17 of each ordinary queue's HE RTS word, queue
@@ -242,13 +238,13 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // threshold of 0 or 1023, and `ic_set_sta` +0x2ca for a node without
         // HE.
         crate::radio::ieee80211::registers::tx::queue::disable_he_rts_threshold(
-            &mut self.mac.wifi_mac_tx_queue_vector,
+            &mut self.mac.tx_queue_vector,
         );
         // SOURCE: complete pinned `hal_he_set_ersu` (size `0x22`): clear
         // bit 10 of `0x2010_4c7c` when ER-SU is disabled, else set it and
         // tail-call `hal_he_set_ersu_ack_rate`, whose one store writes all
         // four baseline ACK-rate bytes to 0x80 (every bit of the word).
-        let init = &mut self.mac.wifi_mac_he_init_suffix;
+        let init = &mut self.mac.he_init_suffix;
         init.modify_ersu_and_vht_control(|w| {
             w.set_auto_ack_allow_ersu(peer.extended_range_single_user);
         });
@@ -269,14 +265,14 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // (size `0x62`): `0x2010_4038` enable bit 22, then bits 21:11;
         // `0x2010_403c` bit 11, bits 10:0, bit 23, bits 22:12.
         let association = association_id.field();
-        let policy = &mut self.mac.wifi_mac_bssid_policy;
+        let policy = &mut self.mac.bssid_policy;
         policy.modify_bssid_high(Index::constant::<0>(), |w| {
             w.set_minimum_mpdu_start_spacing(minimum_mpdu_start_spacing.field());
         });
         policy.modify_bssid_high(Index::constant::<0>(), |w| {
             w.set_association_id(association);
         });
-        let init = &mut self.mac.wifi_mac_he_init_suffix;
+        let init = &mut self.mac.he_init_suffix;
         init.modify_broadcast_ru_low(|w| {
             w.set_association_id(association);
         });
@@ -312,11 +308,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// the broadcast RU, BSR and padding state of an earlier association in
     /// place; this does too.
     pub fn clear_he_association(&mut self) {
-        self.mac
-            .wifi_mac_he_init_suffix
-            .modify_multi_bssid_control(|w| {
-                w.clear_he_bssid_enable();
-            });
+        self.mac.he_init_suffix.modify_multi_bssid_control(|w| {
+            w.clear_he_bssid_enable();
+        });
         self.clear_he_color_bitmap();
         self.set_interface_zero_he_bss_color(
             crate::types::MacHeBssColorEnable::Disabled,

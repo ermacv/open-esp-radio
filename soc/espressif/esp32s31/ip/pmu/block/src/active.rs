@@ -1,13 +1,15 @@
-//! The PMU's active-state clock power (`PMU.HP_ACTIVE_HP_CK_POWER`): one
+//! The PMU's active state: its clock power (`PMU.HP_ACTIVE_HP_CK_POWER`), one
 //! word that holds the PLLs' power (the CPLL's and the MPLL's, the MPLL
-//! being PSRAM's clock) beside the radio front end's.
+//! being PSRAM's clock) beside the radio front end's, and the regulators
+//! that supply the harts' domain (`PMU.HP_ACTIVE_HP_REGULATOR0`) and the LP system
+//! (`PMU.HP_SLEEP_LP_REGULATOR0`).
 //!
-//! The word is a part of its own (`PmuActiveCkPower`), and this module is
-//! the one place that names its accessor. Its owner has one of two stages,
+//! The three words are a part of their own (`PmuActiveCkPower`), and this module is
+//! the one place that names their accessors. Their owner has one of two stages,
 //! each giving its own fields and nothing else:
 //!
 //! - [`Plls`]: the bootstrap's (the HAL's `Root::into_bootstrap`), which
-//!   keeps the PLLs it runs on powered;
+//!   sets the two supplies and keeps the PLLs it runs on powered;
 //! - [`Radio`]: the radio domain's (the HAL's `Root::into_runtime`), which
 //!   powers the front end and its baseband's analog I²C.
 //!
@@ -33,7 +35,15 @@ use oer_soc_espressif_esp32s31_pac::{instances, pmu::PmuActiveCkPower};
 #[cfg(test)]
 mod tests;
 
-/// The bootstrap's stage: the PLLs' power.
+/// The code of the regulators' output in the active state, the harts' domain's
+/// and the LP system's alike: the one a sleep that keeps the crystal on keeps
+/// too. The reset's is 24, at which the vendor raises no clock.
+///
+/// SOURCE: ESP_IDF_4D80C1B2_S31_ACTIVE_REGULATOR;
+/// HW_S31_WORDS_AT_BOOT_20261224 (24 in the field at the image's entry).
+pub const ACTIVE_OUTPUT: U32<5> = U32::constant::<26>();
+
+/// The bootstrap's stage: the two supplies and the PLLs' power.
 #[derive(Debug)]
 pub enum Plls {}
 
@@ -135,6 +145,52 @@ impl<P: Placement> ActivePower<Plls, P> {
 }
 
 impl<P: Placement> ActivePower<Plls, P> {
+    /// Supply the harts' domain in the active state as the vendor's `pmu_init`
+    /// does: the regulator on at [`ACTIVE_OUTPUT`], driven by this register's code,
+    /// its sleep connection and its two sleep supplies off, their codes zero. One
+    /// store, so that no field stands without another.
+    ///
+    /// The select is written because a reset of the core keeps this word: a
+    /// program of the vendor's leaves it at the automatic voltage's code, which
+    /// nothing of ours tunes.
+    ///
+    /// The vendor also sets `DIG_DBIAS_INIT`, which copies the code into the
+    /// automatic voltage's: nothing of ours uses that, so no copy is asked for.
+    ///
+    /// SOURCE: ESP_IDF_4D80C1B2_S31_ACTIVE_REGULATOR,
+    /// ESP_IDF_B30AD8BA_S31_PVT_GEAR; HW_S31_HARTS_SUPPLY_20261224 (the word is
+    /// kept).
+    pub fn supply_harts(&mut self) {
+        self.part.modify_hp_active_hp_regulator0(|w| {
+            w.set_dig_regulator0_dbias_sel()
+                .clear_hp_active_hp_regulator_slp_connect_en()
+                .clear_hp_active_hp_regulator_slp_mem_xpd()
+                .clear_hp_active_hp_regulator_slp_logic_xpd()
+                .set_hp_active_hp_regulator_xpd()
+                .set_hp_active_hp_regulator_slp_mem_dbias(U32::constant::<0>())
+                .set_hp_active_hp_regulator_slp_logic_dbias(U32::constant::<0>())
+                .set_hp_active_hp_regulator_dbias(ACTIVE_OUTPUT);
+        });
+    }
+
+    /// Supply the LP system in its active state as the vendor's `pmu_init` does: the
+    /// regulator on at [`ACTIVE_OUTPUT`], its sleep supply off, the code zero. One
+    /// store.
+    ///
+    /// The word is named for the HP system's sleep, but it is the LP system's
+    /// active state, which holds while the harts run too. The light sleep writes
+    /// the LP system's sleep state, another word.
+    ///
+    /// SOURCE: ESP_IDF_4D80C1B2_S31_ACTIVE_REGULATOR.
+    pub fn supply_lp_system(&mut self) {
+        self.part.modify_hp_sleep_lp_regulator0(|w| {
+            w.clear_hp_sleep_lp_regulator_slp_xpd()
+                .set_hp_sleep_lp_regulator_xpd()
+                .set_hp_sleep_lp_regulator_slp_dbias(U32::constant::<0>())
+                .set_hp_sleep_lp_regulator_dbias(ACTIVE_OUTPUT);
+        });
+    }
+
     /// Keep the CPU PLL and its analog-I²C interface powered in the active
     /// state, which the PMU applies again on every state change.
     pub fn keep_cpu_pll(&mut self) {

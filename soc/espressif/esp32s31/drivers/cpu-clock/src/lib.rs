@@ -6,11 +6,16 @@
 //! pair when the root is that PLL. The caller gives each wanted value in
 //! its block's own type; this driver looks none up.
 //!
+//! The supplies come first, whatever is found: the output of the harts' regulator and
+//! of the LP system's that the vendor sets before it raises the clock
+//! (`ActivePower::supply_harts`, `ActivePower::supply_lp_system`). At the reset's code
+//! no vendor's program runs its harts at our rates.
+//!
 //! The clock's owner takes the clock as an earlier stage left it running
 //! (the ROM, or the vendor's loader), and compares every word it owns with
 //! what is wanted: the root, the dividers and the PLL's pair.
 //!
-//! - Equal: nothing is written ([`ClockStart::Kept`]).
+//! - Equal: nothing of the clock is written ([`ClockStart::Kept`]).
 //! - Different: the one set-up runs from its start, whatever was found
 //!   ([`ClockStart::SetUp`]):
 //!   1. the CPU to the chip's reset clock ([`RESET_ROOT`],
@@ -60,7 +65,7 @@ pub struct CpuClockDevices<'a, P: Placement, Q: Placement, R: Placement, S: Plac
     pub gates: &'a mut PllGates<R>,
     /// The CPU PLL's immediate power ties.
     pub power: &'a mut BootPower<S>,
-    /// The CPU PLL's power in the PMU's active state.
+    /// The two supplies and the CPU PLL's power in the PMU's active state.
     pub active: &'a mut ActivePower<Plls, T>,
 }
 
@@ -78,7 +83,7 @@ pub struct ClockWaits {
 /// What the clock's owner found and did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ClockStart {
-    /// Every word was the wanted one: nothing was written.
+    /// Every word was the wanted one: nothing of the clock was written.
     Kept,
     /// A word differed: the one set-up ran from the reset clock.
     SetUp,
@@ -110,8 +115,9 @@ impl From<WaitFailure> for CpuClockFailure {
 }
 
 /// Bring the CPU clock to `root` and `dividers`, with the CPU PLL at `pll`
-/// when the root needs it, under `deadline`: nothing written when every
-/// word is the wanted one, else the one set-up from the reset clock.
+/// when the root needs it, under `deadline`, the two supplies first: nothing of
+/// the clock written when every word is the wanted one, else the one set-up from
+/// the reset clock.
 ///
 /// # Errors
 /// [`CpuClockFailure::Wait`] when an update or the calibration does not end
@@ -140,6 +146,8 @@ where
         power,
         active,
     } = devices;
+    active.supply_harts();
+    active.supply_lp_system();
     let wanted = clocks.root() == root
         && clocks.dividers() == dividers
         && pll.is_none_or(|pair| divider.dividers() == pair);

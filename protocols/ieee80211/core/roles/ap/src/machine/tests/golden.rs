@@ -174,6 +174,7 @@ fn the_association_response_is_the_recorded_one() {
             channel: channel(6, ChannelWidth::Mhz40Above).get(),
             peer_ht: None,
             security,
+            elements: oer_protocols_ieee80211_wire::security::BssSecurityElements::OPEN,
             protection: ApBssProtection::default(),
         }
         .write(&mut frame)

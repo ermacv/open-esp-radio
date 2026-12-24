@@ -32,7 +32,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     ///
     /// SOURCE: complete `libpp[pp_debug.o]::dbg_lmac_hw_statis_dump`.
     pub fn tx_statistics_snapshot(&self) -> MacTxStatisticsSnapshot {
-        let registers = &self.mac.wifi_mac_tx_statistics;
+        let registers = &self.mac.tx_statistics;
         MacTxStatisticsSnapshot {
             tx_rts: registers.read_tx_rts().value(),
             tx_cts: registers.read_tx_cts().value(),

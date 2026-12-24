@@ -19,7 +19,7 @@ use oer_protocols_ieee80211_wire::security::LinkProtection;
 
 use super::keys::PeerKey;
 use super::part::BothAddresses;
-use super::{Carrying, ClientEvent, Data, GroupKey, Kept, PowerTold, StaPowerManagement};
+use super::{Carrying, ClientEvent, Data, GroupKey, Kept, Retrieval, Sleep};
 use crate::names::PeerOf;
 use crate::plane::{DataPlane, Linked};
 
@@ -309,17 +309,28 @@ where
                 .map(ClientEvent::Stranger);
         };
         linked.kept.heard = now;
-        let said = if header.control.fields().power_management() {
-            StaPowerManagement::PowerSave
-        } else {
-            StaPowerManagement::Active
-        };
         // It holds from the end of a frame exchange on: not while more
         // fragments follow (IEEE Std 802.11-2020, 11.2.3.2).
-        if header.control.more_fragments() || linked.kept.told == PowerTold::Said(said) {
+        if header.control.more_fragments() {
             return None;
         }
-        linked.kept.told = PowerTold::Said(said);
-        Some(ClientEvent::Power(peer.peer(), said))
+        match (
+            header.control.fields().power_management(),
+            linked.kept.sleep,
+        ) {
+            (true, Sleep::Awake) => {
+                linked.kept.sleep = Sleep::Asleep {
+                    since: now,
+                    poll: Retrieval::Nothing,
+                };
+                None
+            }
+            (false, Sleep::Asleep { .. }) => {
+                linked.kept.sleep = Sleep::Awake;
+                linked.goes_from(now);
+                Some(ClientEvent::Woke(peer.peer()))
+            }
+            (true, Sleep::Asleep { .. }) | (false, Sleep::Awake) => None,
+        }
     }
 }

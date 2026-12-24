@@ -11,7 +11,7 @@
 //! The owner hands in what came ([`AccessPoint::receive`],
 //! [`AccessPoint::frame_ended`], [`AccessPoint::pairwise_key_ended`],
 //! [`AccessPoint::group_key_ended`], [`AccessPoint::computed`],
-//! [`AccessPoint::power`], [`AccessPoint::polled`],
+//! [`AccessPoint::woke`], [`AccessPoint::polled`],
 //! [`AccessPoint::stranger`], the commands) and then carries out
 //! [`AccessPoint::poll_action`] until it answers `None`; it comes back at
 //! [`AccessPoint::poll_deadline`] or with the next input.
@@ -90,12 +90,12 @@ use oer_protocols_ieee80211_wire::status::{ReasonCode, StatusCode};
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TsfInstant};
 
 use crate::beacon::{ChannelMove, CountedBeacon};
-use crate::client::protection::{NoUse, Passage};
+use crate::client::protection::{NoUse, OwedSaQuery, Passage, SendRequest, SendSaQuery};
 use crate::client::{
     Air, Answer, Authenticated, Authorized, Client, EapolRefused, LastHeard, Owes, Peer, Place,
     Proof, Sending,
 };
-pub use crate::client::{ApFrameEnd, ApLeaveCause, Carriage, ClientFacts, ClientFormat};
+pub use crate::client::{ApFrameEnd, ApLeaveCause, ClientFacts, ClientFormat};
 use crate::policy::{ApPolicy, ApPolicyValues};
 use crate::profile::{ApClientLimit, ApProfile, ApProfileError, ApSecurity};
 use crate::security_policy::ApSecurityPolicy;
@@ -251,8 +251,6 @@ pub struct AccessPoint<const CLIENTS: usize, const EXCHANGES: usize> {
     channel_move: ChannelMove,
     beacon_air: BeaconAir,
     group_window: GroupWindow,
-    /// What the group's holder was last told.
-    group: Carriage,
     places: [Place; CLIENTS],
     reply: Reply<Say>,
     probe: Reply<()>,
@@ -333,8 +331,9 @@ pub enum ApLink {
         protection: LinkProtection,
         facts: ClientFacts,
     },
-    /// Let its data go, or hold it.
-    Carry(Carriage),
+    /// Let its data go: the client is authorized. While it sleeps the holder keeps its data,
+    /// as it hears of it itself.
+    Carry,
     /// End it: what waits for the client is lost.
     End,
 }
@@ -384,9 +383,6 @@ pub enum ApAction<'a, const CLIENTS: usize> {
     InstallGroupKey { key_id: GroupKeyId, key: Ccmp128Key },
     /// Remove it: [`AccessPoint::group_key_ended`] follows.
     RemoveGroupKey,
-    /// Hold the group's data while a client sleeps, or let it go: each run
-    /// begins with the group carrying. No end follows.
-    Group(Carriage),
     /// A DTIM beacon that announced group traffic went: what the group held
     /// may go now. No end follows.
     GroupAfterBeacon,
@@ -415,6 +411,8 @@ pub enum ApAsk<'a, const CLIENTS: usize> {
     GroupNumber(AskGroupNumber<'a, CLIENTS>),
     /// When was a client last heard? Its inactivity is up.
     LastHeard(AskLastHeard<'a, CLIENTS>),
+    /// Does a client sleep? A frame of the machine's own goes to it.
+    Sleeps(AskSleeps<'a, CLIENTS>),
 }
 
 /// See [`ApAsk::Waiting`].
@@ -447,6 +445,14 @@ pub struct AskLastHeard<'a, const CLIENTS: usize> {
     asked: LastHeard<'a>,
     policy: &'a ApPolicyValues,
     now: Instant,
+}
+
+/// See [`ApAsk::Sleeps`].
+pub struct AskSleeps<'a, const CLIENTS: usize> {
+    desk: Desk<'a>,
+    client: Index<CLIENTS>,
+    address: IndividualAddress,
+    request: SendRequest<'a>,
 }
 
 /// What became of a received frame: its caller's to count.
@@ -652,6 +658,18 @@ impl<'a> Desk<'a> {
         )
     }
 
+    /// An SA Query frame, which went with this.
+    fn sa_query<const CLIENTS: usize>(
+        self,
+        client: Index<CLIENTS>,
+        to: IndividualAddress,
+        send: SendSaQuery<'_>,
+    ) -> ApAction<'a, CLIENTS> {
+        let body = send.query.encode();
+        send.went();
+        self.protected(client, to, ApManagementSubtype::Action, &body)
+    }
+
     /// `message` as an unprotected data frame, numbered by its link.
     fn eapol<const CLIENTS: usize>(
         self,
@@ -759,8 +777,6 @@ enum Places {
 /// What one walk over the places finds of the present members.
 #[derive(Clone, Copy)]
 struct Members {
-    /// The group's data is held while a client sleeps.
-    group: Carriage,
     places: Places,
     erp: ErpInformation,
     narrowest: Narrowest,
@@ -769,7 +785,6 @@ struct Members {
 
 impl Members {
     const NOBODY: Self = Self {
-        group: Carriage::Carrying,
         places: Places::Vacant,
         erp: ErpInformation::from_bytes([0]),
         narrowest: Narrowest::Mhz40,
@@ -786,11 +801,6 @@ impl Members {
     fn count(&mut self, place: &Place) {
         if !place.vacant() {
             self.places = Places::Taken;
-        }
-        if let Client::Authorized(client) = &place.client
-            && client.power == StaPowerManagement::PowerSave
-        {
-            self.group = Carriage::Held;
         }
         let Some(facts) = place.client.member() else {
             return;
@@ -841,6 +851,7 @@ impl Members {
 struct ResponseFacts {
     channel: ApChannel,
     security: LinkProtection,
+    elements: BssSecurityElements,
     protection: ApBssProtection,
 }
 
@@ -868,6 +879,7 @@ impl ResponseFacts {
                 ClientFormat::Ht(ht) => Some(ht),
             },
             security: self.security,
+            elements: self.elements,
             protection: self.protection,
         }
         .write(desk.frame)
@@ -906,7 +918,6 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
                 channel_move: ChannelMove::Staying,
                 beacon_air: BeaconAir::Quiet,
                 group_window: GroupWindow::Shut,
-                group: Carriage::Carrying,
                 places: [const { Place::new() }; CLIENTS],
                 reply: Reply::None,
                 probe: Reply::None,
@@ -1010,7 +1021,6 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
                 })
             })?,
         }
-        self.group = Carriage::Carrying;
         self.group_window = GroupWindow::Shut;
         Ok(())
     }
@@ -1189,9 +1199,11 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
         }
     }
 
-    /// `client`'s last frame said `power` by its Power Management bit.
-    pub fn power(&mut self, client: Index<CLIENTS>, power: StaPowerManagement) {
-        client.slot(&mut self.places).power(power);
+    /// `client` slept and listens again: a frame of the machine's that waited for it goes.
+    /// That a client fell asleep is not told: whether it sleeps is asked as a frame goes
+    /// ([`ApAsk::Sleeps`]).
+    pub fn woke(&mut self, client: Index<CLIENTS>) {
+        client.slot(&mut self.places).woke();
     }
 
     /// What a received frame may change, while the network serves.
@@ -1380,7 +1392,6 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
             channel_move,
             beacon_air,
             group_window,
-            group,
             places,
             reply,
             probe,
@@ -1437,10 +1448,6 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
                     *group_window = GroupWindow::Shut;
                     return Some(ApStep::Act(ApAction::GroupAfterBeacon));
                 }
-                if *group != members.group {
-                    *group = members.group;
-                    return Some(ApStep::Act(ApAction::Group(members.group)));
-                }
                 (Some(serving), None)
             }
             RunNow::Stopping(stopping) => (None, Some(stopping)),
@@ -1448,6 +1455,7 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
         let facts = ResponseFacts {
             channel: network.channel,
             security: offered.link_protection(),
+            elements: offered.advertisement(),
             protection: members.protection(network.channel.get().width()),
         };
         let (group_keys, credential) = match serving {
@@ -1466,7 +1474,6 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
                 address,
                 facts,
                 group_keys,
-                elements: offered.advertisement(),
                 now,
                 owes,
             }));
@@ -1556,7 +1563,6 @@ struct ClientStep<'a, const CLIENTS: usize> {
     address: IndividualAddress,
     facts: ResponseFacts,
     group_keys: Option<GroupKeys<'a>>,
-    elements: BssSecurityElements,
     now: Instant,
     owes: Owes<'a>,
 }
@@ -1569,7 +1575,6 @@ fn client_step<const CLIENTS: usize>(step: ClientStep<'_, CLIENTS>) -> ApStep<'_
         address,
         facts,
         group_keys,
-        elements,
         now,
         owes,
     } = step;
@@ -1626,26 +1631,30 @@ fn client_step<const CLIENTS: usize>(step: ClientStep<'_, CLIENTS>) -> ApStep<'_
                 message,
                 sending,
                 group_keys,
-                elements,
+                elements: facts.elements,
                 policy,
                 now,
             }));
         }
-        Owes::Carry(told, carriage) => {
-            *told = carriage;
+        Owes::Carry(carry) => {
+            carry.went();
             ApAction::Link {
                 client,
-                link: ApLink::Carry(carriage),
+                link: ApLink::Carry,
             }
         }
         Owes::Joined(joined) => {
             joined.went();
             ApAction::Notify(ApNotice::Joined { client, address })
         }
-        Owes::SaQuery(send) => {
-            let body = send.query.encode();
-            send.went();
-            desk.protected(client, address, ApManagementSubtype::Action, &body)
+        Owes::SaQuery(OwedSaQuery::Goes(send)) => desk.sa_query(client, address, send),
+        Owes::SaQuery(OwedSaQuery::ToAListener(request)) => {
+            return ApStep::Ask(ApAsk::Sleeps(AskSleeps {
+                desk,
+                client,
+                address,
+                request,
+            }));
         }
         Owes::LastHeard(asked) => {
             return ApStep::Ask(ApAsk::LastHeard(AskLastHeard {
@@ -2044,11 +2053,11 @@ fn eapol<'f>(header: &DecodedHeader<'f>) -> Option<&'f [u8]> {
 }
 
 impl<'a, const CLIENTS: usize> AskWaiting<'a, CLIENTS> {
-    /// `clients` says for whom an MSDU waits, `group` whether the group's
-    /// does: the beacon that says so.
+    /// `clients` says of each whether it sleeps and whether an MSDU waits for it, `group`
+    /// whether the group's does: the beacon that says so.
     pub fn answer(
         self,
-        clients: impl Fn(Index<CLIENTS>) -> BufferedTraffic,
+        clients: impl Fn(Index<CLIENTS>) -> (StaPowerManagement, BufferedTraffic),
         group: BufferedTraffic,
     ) -> ApAction<'a, CLIENTS> {
         let Self {
@@ -2062,8 +2071,8 @@ impl<'a, const CLIENTS: usize> AskWaiting<'a, CLIENTS> {
         let mut waiting = ApWaiting::NONE;
         for client in Index::every() {
             if let Client::Authorized(authorized) = &client.entry(places).client
-                && authorized.power == StaPowerManagement::PowerSave
-                && (clients(client) == BufferedTraffic::Buffered
+                && let (StaPowerManagement::PowerSave, data) = clients(client)
+                && (data == BufferedTraffic::Buffered
                     || authorized.waiting() == BufferedTraffic::Buffered)
             {
                 waiting.mark(client.to_u8());
@@ -2175,6 +2184,32 @@ impl<const CLIENTS: usize> AskLastHeard<'_, CLIENTS> {
     /// inactivity. Poll the machine again.
     pub fn answer(self, at: Instant) {
         self.asked.heard(at, self.now, self.policy);
+    }
+}
+
+impl<'a, const CLIENTS: usize> AskSleeps<'a, CLIENTS> {
+    /// The client asked after.
+    pub const fn client(&self) -> Index<CLIENTS> {
+        self.client
+    }
+
+    /// The client's state is `power`: the frame goes, or `None`, and waits until the client
+    /// wakes ([`AccessPoint::woke`]) or polls ([`AccessPoint::polled`]). Poll the machine
+    /// again.
+    pub fn answer(self, power: StaPowerManagement) -> Option<ApAction<'a, CLIENTS>> {
+        let Self {
+            desk,
+            client,
+            address,
+            request,
+        } = self;
+        match power {
+            StaPowerManagement::Active => Some(desk.sa_query(client, address, request.goes())),
+            StaPowerManagement::PowerSave => {
+                request.waits();
+                None
+            }
+        }
     }
 }
 

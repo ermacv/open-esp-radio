@@ -126,32 +126,6 @@ impl<const PEERS: usize, const QUEUES: usize> TxQueuePlace<QUEUES> for QueueId<P
     }
 }
 
-/// A set of peers.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PeerSet<const PEERS: usize>(u32);
-
-impl<const PEERS: usize> PeerSet<PEERS> {
-    pub(crate) const EMPTY: Self = const {
-        if PEERS > 32 {
-            panic!("a peer has a bit of the set");
-        }
-        Self(0)
-    };
-
-    pub(crate) fn insert(&mut self, peer: Peer<PEERS>) {
-        self.0 |= Self::bit(peer);
-    }
-
-    pub(crate) fn has(self, peer: Peer<PEERS>) -> bool {
-        self.0 & Self::bit(peer) != 0
-    }
-
-    /// Below 32 by the set's making.
-    fn bit(peer: Peer<PEERS>) -> u32 {
-        1_u32.wrapping_shl(u32::from(peer.to_u8()))
-    }
-}
-
 /// A set of queues.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct QueueSet<const PEERS: usize>(u128);
@@ -165,6 +139,13 @@ impl<const PEERS: usize> QueueSet<PEERS> {
 
     pub fn insert(&mut self, queue: QueueId<PEERS>) {
         self.0 |= queue.bit();
+    }
+
+    /// Every queue of `peer`.
+    pub(crate) fn insert_all(&mut self, peer: Peer<PEERS>) {
+        for tid in WmmUserPriority::ALL {
+            self.insert(QueueId::new(peer, tid));
+        }
     }
 
     pub fn remove(&mut self, queue: QueueId<PEERS>) {

@@ -2,7 +2,8 @@
 #![forbid(unsafe_code)]
 //! The HIL hart-1 service: the two harts of the device wake each other's tasks as often
 //! as the host asks, hart 0 reads past the data cache while hart 1 polls a word of the
-//! same memory, and hart 1 stops answering when it is told to.
+//! same memory, hart 1's runs end and begin again, and hart 1 stops answering when it is
+//! told to.
 
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
@@ -10,9 +11,13 @@ use serde::{Deserialize, Serialize};
 oer_protocols_hil_protocol::messages! {
     endpoint Cross = "hart-1/cross" => Crossed;
     endpoint Miss = "hart-1/miss" => Missed;
+    endpoint Runs = "hart-1/runs" => Ran;
+    endpoint Looks = "hart-1/looks" => Looked;
     endpoint Hang = "hart-1/hang" => Hanging;
     topic Crossed = "hart-1/crossed";
     topic Missed = "hart-1/missed";
+    topic Ran = "hart-1/ran";
+    topic Looked = "hart-1/looked";
     topic Hanging = "hart-1/hanging";
 }
 
@@ -77,6 +82,50 @@ pub struct Missed {
     pub walked: u32,
 }
 
+/// Hart 1's run is ended and begun again `rounds` times. In each it answers questions, asks
+/// some and waits by its timer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Runs {
+    pub rounds: u32,
+}
+
+/// Every run ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Ran {
+    pub rounds: u32,
+    /// The answers that were not their question's.
+    pub wrong: u32,
+    /// The words of hart 1's own that were not zero before the first run.
+    pub set: u32,
+    /// The runs after which a word of hart 1's own was not as before the first.
+    pub differing: u32,
+    /// Of the first of them: how many words, which, and what it was and is.
+    pub words: u32,
+    pub at: u32,
+    pub was: u32,
+    pub is: u32,
+    /// The longest run, from its begin to its end taken.
+    pub slowest_micros: u32,
+    pub took_micros: u32,
+}
+
+/// Hart 1 has `rounds` runs that do nothing, and hart 0 looks for the end of each without
+/// rest, not woken.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Looks {
+    pub rounds: u32,
+}
+
+/// Every run ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Looked {
+    pub rounds: u32,
+    /// The times hart 0 looked.
+    pub looks: u64,
+    pub slowest_micros: u32,
+    pub took_micros: u32,
+}
+
 /// Hart 1 keeps its executor for good.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Hang;
@@ -95,6 +144,8 @@ oer_protocols_hil_agent::service! {
     pub enum Request (sessions = false, observer = Observer, commands = Command, commander = Commander) {
         Cross(Cross) => command cross,
         Miss(Miss) => command miss,
+        Runs(Runs) => command runs,
+        Looks(Looks) => command looks,
         Hang(Hang) => command hang,
     }
 }

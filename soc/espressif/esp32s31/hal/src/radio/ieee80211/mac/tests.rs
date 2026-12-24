@@ -87,14 +87,14 @@ fn a_quiet_and_its_resume_leave_the_control_word_as_it_was() {
         },
         |log| {
             over(log, 0, |log, mac| {
-                mac.registers.request_mac_channel_stop_without_power_save();
+                mac.registers.mac.request_stop_without_power_save();
                 held(log, 20);
                 // The activity read when the hold ends: a MAC idle then is not
                 // asked again.
                 let _ = mac.registers.mac_activity();
                 // `hal_mac_deinit`'s last wait.
                 held(log, 5);
-                mac.registers.resume_mac_channel_without_power_save();
+                mac.registers.mac.release_stop_without_power_save();
                 mac.registers.select_wifi_no_power_save_regdma_link();
             });
         },
@@ -159,9 +159,7 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                     } = parts;
                     walker.clear_mac_rx_walker_enable();
                     walker.order_device_accesses();
-                    access
-                        .registers
-                        .request_mac_channel_stop_without_power_save();
+                    access.registers.mac.request_stop_without_power_save();
                     held(log, 20);
                     radio.reset_wifi_mac_block(width);
                     access.registers.erase_mac_key_table();
