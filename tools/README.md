@@ -67,7 +67,7 @@ cargo install cargo-deny --locked --version 0.22.3 --root <dir>
 
 `-D warnings` turns a stale entry of `deny.toml`'s lists into an error. The
 advisory database is fetched into `$CARGO_HOME/advisory-dbs`, the default
-`deny.toml` keeps. Licences are not checked.
+`deny.toml` keeps.
 
 ## Choose a task
 

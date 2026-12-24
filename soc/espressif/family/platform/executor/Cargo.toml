@@ -3,7 +3,7 @@ name = "oer-soc-espressif-family-platform-executor"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.97.1"
-license = "Apache-2.0"
+license.workspace = true
 repository = "https://github.com/ermacv/open-esp-radio"
 description = "Scheduler-free static task executor and time driver for Espressif staged-boot applications"
 

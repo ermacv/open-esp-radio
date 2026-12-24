@@ -3,11 +3,11 @@ schema = 1
 
 [[sources]]
 id = "ESP_IDF_4D59230D_S31_LP_SYSTEM_REG"
-description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/register/soc/lp_system_reg.h:47-120,309-319,754-764 (Apache-2.0 OR MIT): SYS_CTRL offset 0x8, every field's access and reset; LP_STORE8 offset 0x4c, full-width R/W, reset zero; BOOT_ADDR_HP_CORE1 offset 0x164, full-width R/W, reset zero. SYS_CTRL bits 13:12 have no declared field."
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/register/soc/lp_system_reg.h:47-120,309-319,754-764: SYS_CTRL offset 0x8, every field's access and reset; LP_STORE8 offset 0x4c, full-width R/W, reset zero; BOOT_ADDR_HP_CORE1 offset 0x164, full-width R/W, reset zero. SYS_CTRL bits 13:12 have no declared field."
 
 [[sources]]
 id = "ESP_IDF_4D80C1B2_S31_ROM_RTC_SLEEP_WAKE_STUB"
-description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_rom/esp32s31/include/esp32s31/rom/rtc.h:64-75 (Apache-2.0 OR MIT): LP_STORE8 holds the light-sleep wake restore function address in bits 31:2 and the sleep mode in bit 0 (0 light, 1 deep sleep); :92-93 name reset causes 5 and 6 as PMU HP system and CPU power-down resets."
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_rom/esp32s31/include/esp32s31/rom/rtc.h:64-75: LP_STORE8 holds the light-sleep wake restore function address in bits 31:2 and the sleep mode in bit 0 (0 light, 1 deep sleep); :92-93 name reset causes 5 and 6 as PMU HP system and CPU power-down resets."
 
 [[sources]]
 id = "ROM_REV0_SECONDARY_WAKE_STUB"
@@ -23,7 +23,7 @@ description = "SOURCE: pinned ESP32-S31 rev0 ROM (esp32s31_rev0_rom.elf, vendor/
 
 [[sources]]
 id = "ESP_IDF_4D80C1B2_S31_LP_CORE_STOP"
-description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d (Apache-2.0). components/ulp/lp_core/lp_core.c:328-346 (ulp_lp_core_stop): the LP core's wake-up sources are set to none, then its sleep is requested by ulp_lp_core_sleep_start (315-326), which first keeps the PMU's cause of the harts' wake-up in a register of the always-on domain; nothing is waited for. The reason is SOC_LP_CORE_HW_AUTO_CLRWAKEUPCAUSE, set for this chip (components/soc/esp32s31/include/soc/soc_caps.h:629): as the LP core requests its sleep the PMU clears the causes of both sides; components/esp_hw_support/sleep_modes.c:2630-2637 reads the kept one where the PMU's is zero. That the word is cleared was not seen on a board of ours. The same file, ulp_lp_core_run: before a start the stall at a sleep request and the reset at sleep are enabled. components/hal/esp32s31/include/hal/lp_core_ll.h: they are PMU.LP_CPU_PWR0 SLP_STALL_EN and SLP_RESET_EN, the request is LP_CPU_PWR1 SLEEP_REQ, the sources LP_CPU_PWR2 WAKEUP_EN. components/soc/esp32s31/register/soc/lp_clkrst_reg.h:402-411: the LP core's reset causes name neither the software reset of the harts' system (3) nor the USB's (0x17)."
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d. components/ulp/lp_core/lp_core.c:328-346 (ulp_lp_core_stop): the LP core's wake-up sources are set to none, then its sleep is requested by ulp_lp_core_sleep_start (315-326), which first keeps the PMU's cause of the harts' wake-up in a register of the always-on domain; nothing is waited for. The reason is SOC_LP_CORE_HW_AUTO_CLRWAKEUPCAUSE, set for this chip (components/soc/esp32s31/include/soc/soc_caps.h:629): as the LP core requests its sleep the PMU clears the causes of both sides; components/esp_hw_support/sleep_modes.c:2630-2637 reads the kept one where the PMU's is zero. That the word is cleared was not seen on a board of ours. The same file, ulp_lp_core_run: before a start the stall at a sleep request and the reset at sleep are enabled. components/hal/esp32s31/include/hal/lp_core_ll.h: they are PMU.LP_CPU_PWR0 SLP_STALL_EN and SLP_RESET_EN, the request is LP_CPU_PWR1 SLEEP_REQ, the sources LP_CPU_PWR2 WAKEUP_EN. components/soc/esp32s31/register/soc/lp_clkrst_reg.h:402-411: the LP core's reset causes name neither the software reset of the harts' system (3) nor the USB's (0x17)."
 
 [[sources]]
 id = "HW_S31_LP_CORE_RESETS_20261224"
