@@ -120,35 +120,68 @@ fn leads(address: u32, target: u64, code: impl Fn(u64) -> Option<[u8; 4]>) -> bo
             .is_some_and(|led| u64::from(led) == target)
 }
 
-/// The names the linker `scripts` of the image `base` assign: `base`'s own,
-/// whatever an archive linked over it defines. Each is checked: the address
-/// a script gives is the global's of that name in `base`, or a slot that
-/// jumps to it, so that [`script`] may bind the name to the global itself.
+/// The base image as a script's names are bound to it.
+struct Bound<'b, C> {
+    /// Its globals, each at its address.
+    globals: BTreeMap<&'b str, u64>,
+    /// The addresses of its data objects.
+    objects: BTreeSet<u64>,
+    /// The bytes of its code at an address.
+    code: C,
+}
+
+impl<C: Fn(u64) -> Option<[u8; 4]>> Bound<'_, C> {
+    /// Where `name`, which a script gives `address`, lies in the image: at its global of
+    /// that name, if the address leads there; and if it has none, at the data object
+    /// that lies at exactly that address, for the vendor renames a pointer in his
+    /// scripts and the ROM keeps its old name. A function without its name is none: a
+    /// call of it would run code nobody has named.
+    fn place(&self, name: &str, address: u32) -> Option<u64> {
+        match self.globals.get(name) {
+            Some(&target) => leads(address, target, &self.code).then_some(target),
+            None => Some(u64::from(address)).filter(|address| self.objects.contains(address)),
+        }
+    }
+}
+
+/// The names the linker `scripts` of the image `base` assign, each at its address in
+/// `base`: `base`'s own, whatever an archive linked over it defines. Each is checked:
+/// the address a script gives is the global's of that name in `base`, or a slot that
+/// jumps to it, or, for a name `base` lacks, that of a data object of `base`. So
+/// [`script`] may bind the name to the global itself.
 ///
 /// # Errors
 ///
-/// A statement of a script that cannot be read; a name `base` does not
-/// define, or whose address leads elsewhere: the script is of another image.
-pub fn assigned(base: &Executable<'_>, scripts: &[&str]) -> Result<BTreeSet<String>, LinkError> {
-    let globals: BTreeMap<&str, u64> = defined(base).collect();
+/// A statement of a script that cannot be read; a name whose address leads elsewhere,
+/// or that `base` does not define and gives no data object at: the script is of another
+/// image.
+pub fn assigned(
+    base: &Executable<'_>,
+    scripts: &[&str],
+) -> Result<BTreeMap<String, u64>, LinkError> {
     let sections: Vec<_> = base.sections().collect();
-    let code = |address: u64| {
-        sections
-            .iter()
-            .filter(|section| section.executable)
-            .find_map(|section| section.word(address))
-            .map(u32::to_le_bytes)
+    let bound = Bound {
+        globals: defined(base).collect(),
+        objects: base
+            .symbols()
+            .filter(|symbol| symbol.defined && symbol.kind == SymbolKind::Data)
+            .map(|symbol| symbol.address)
+            .collect(),
+        code: |address: u64| {
+            sections
+                .iter()
+                .filter(|section| section.executable)
+                .find_map(|section| section.word(address))
+                .map(u32::to_le_bytes)
+        },
     };
-    let mut names = BTreeSet::new();
+    let mut names = BTreeMap::new();
     for script in scripts {
         for (name, address) in assignments(script)? {
-            if !globals
-                .get(name.as_str())
-                .is_some_and(|&target| leads(address, target, code))
-            {
+            let Some(place) = bound.place(&name, address) else {
                 return Err(LinkError::Elsewhere { name, address });
-            }
-            names.insert(name);
+            };
+            names.insert(name, place);
         }
     }
     Ok(names)
@@ -156,8 +189,8 @@ pub fn assigned(base: &Executable<'_>, scripts: &[&str]) -> Result<BTreeSet<Stri
 
 /// The script that links the archive over the base image's global `names` at
 /// `base`, kept alive by `entry`: each name of `assigned` ([`assigned`]) at
-/// its address whatever the archive defines, each other name provided at its
-/// address where the archive defines none, each
+/// its address whatever the archive defines, those `names` lacks among them, each
+/// other name provided at its address where the archive defines none, each
 /// of `outside` provided after them, the library's code, constants and
 /// data placed from `base` in that order (with `families` beside the
 /// toolchain's), and its comments, unwind tables, GNU property notes and
@@ -169,7 +202,7 @@ pub fn assigned(base: &Executable<'_>, scripts: &[&str]) -> Result<BTreeSet<Stri
 /// choice; a name a script cannot hold unquoted.
 pub fn script<'n>(
     names: impl Iterator<Item = (&'n str, u64)>,
-    assigned: &BTreeSet<String>,
+    assigned: &BTreeMap<String, u64>,
     outside: &[(&str, Address<Image>)],
     base: Address<Image>,
     entry: &str,
@@ -184,7 +217,7 @@ pub fn script<'n>(
             return Err(LinkError::Unscriptable(name.to_owned()));
         }
         match given.insert(name, address) {
-            None if assigned.contains(name) => {
+            None if assigned.contains_key(name) => {
                 out.push_str(&format!("{name} = {address:#010x};\n"));
             }
             None => out.push_str(&format!("PROVIDE({name} = {address:#010x});\n")),
@@ -196,6 +229,14 @@ pub fn script<'n>(
                     second: address,
                 });
             }
+        }
+    }
+    // The names that only the image's scripts know; one given from outside is the
+    // caller's.
+    for (name, address) in assigned {
+        let given = given.contains_key(name.as_str());
+        if !given && !outside.iter().any(|(outside, _)| outside == name) {
+            out.push_str(&format!("{name} = {address:#010x};\n"));
         }
     }
     for &(name, address) in outside {
@@ -400,7 +441,7 @@ mod tests {
                 ("table", 0x2f07_fc3c),
             ]
             .into_iter(),
-            &BTreeSet::new(),
+            &BTreeMap::new(),
             &[
                 ("print", Address::new(0xfffe_0000)),
                 ("format", Address::new(0xfffe_0010)),
@@ -441,7 +482,7 @@ mod tests {
     fn a_name_the_base_s_script_assigns_does_not_yield_to_the_archive() {
         let script = script(
             [("rom_leaf", 0x2f80_1000), ("patched", 0x2f80_2000)].into_iter(),
-            &["rom_leaf".to_owned()].into(),
+            &[("rom_leaf".to_owned(), 0x2f80_1000)].into(),
             &[],
             Address::new(0x2f00_0000),
             "entry",
@@ -495,11 +536,53 @@ mod tests {
         assert!(!leads(0x2000, 0x2004, code));
     }
 
+    /// The vendor renames a pointer in his scripts, and the ROM keeps its old name.
+    #[test]
+    fn a_name_the_image_lacks_is_a_data_object_s_at_its_address_and_no_function_s() {
+        let image = Bound {
+            globals: BTreeMap::from([("old_ptr", 0x2f07_fef8), ("run", 0x2f80_0000)]),
+            objects: BTreeSet::from([0x2f07_fef8]),
+            code: |_| None,
+        };
+        assert_eq!(image.place("new_ptr", 0x2f07_fef8), Some(0x2f07_fef8));
+        // Beside the object, and at a function.
+        assert_eq!(image.place("new_ptr", 0x2f07_fefc), None);
+        assert_eq!(image.place("renamed_run", 0x2f80_0000), None);
+        // A name the image has is held to its own address, a data object there or not.
+        assert_eq!(image.place("run", 0x2f07_fef8), None);
+        let assigned = BTreeMap::from([("new_ptr".to_owned(), 0x2f07_fef8)]);
+        let script = script(
+            [("old_ptr", 0x2f07_fef8)].into_iter(),
+            &assigned,
+            &[],
+            Address::new(0),
+            "f",
+            NONE,
+        )
+        .unwrap();
+        assert!(
+            script.contains("PROVIDE(old_ptr = 0x2f07fef8);\n"),
+            "{script}"
+        );
+        assert!(script.contains("\nnew_ptr = 0x2f07fef8;\n"), "{script}");
+        // A name the caller gives stays the caller's.
+        let script = super::script(
+            core::iter::empty(),
+            &assigned,
+            &[("new_ptr", Address::new(0xfffe_0000))],
+            Address::new(0),
+            "f",
+            NONE,
+        )
+        .unwrap();
+        assert!(!script.contains("0x2f07fef8"), "{script}");
+    }
+
     #[test]
     fn a_global_at_two_addresses_or_one_a_script_cannot_hold_refuses_the_link() {
         let two = script(
             [("f", 0x10), ("g", 0x20), ("f", 0x14)].into_iter(),
-            &BTreeSet::new(),
+            &BTreeMap::new(),
             &[],
             Address::new(0),
             "f",
@@ -511,7 +594,7 @@ mod tests {
         ));
         let unscriptable = script(
             [("f", 0x10), (".Lanchor", 0x20)].into_iter(),
-            &BTreeSet::new(),
+            &BTreeMap::new(),
             &[],
             Address::new(0),
             "f",
@@ -531,7 +614,7 @@ mod tests {
         };
         let with = script(
             core::iter::empty(),
-            &BTreeSet::new(),
+            &BTreeMap::new(),
             &[],
             Address::new(0),
             "f",
@@ -542,7 +625,7 @@ mod tests {
         assert!(with.contains("  .data : { *(.data .data.* .sdata .sdata.* .dram1 .dram1.*) }\n"));
         let without = script(
             core::iter::empty(),
-            &BTreeSet::new(),
+            &BTreeMap::new(),
             &[],
             Address::new(0),
             "f",
