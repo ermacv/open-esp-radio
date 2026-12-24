@@ -1060,6 +1060,24 @@ fn he(
                 own.write_volatile(own.read_volatile() & !0x0000_07ff);
             }
         }
+        service::HeAsk::Join { bssid } => hal.configure_station_receive_policy(bssid),
+        service::HeAsk::Known => {
+            for (offset, value) in [
+                (0xc7c, 0x1082_3c00),
+                (0xc80, 0x3801_0be0),
+                (0xc90, 0),
+                (0xdb8, 0),
+            ] {
+                #[expect(unsafe_code, reason = "MEASURE: what a leave would write")]
+                // SAFETY: a plain word of `WIFI_MAC`, whose clock is on while the run is
+                // up; the radio level's one task alone changes it, and each value is what
+                // the MAC's own start leaves there.
+                unsafe {
+                    core::ptr::with_exposed_provenance_mut::<u32>(0x2010_4000 + offset)
+                        .write_volatile(value);
+                }
+            }
+        }
         service::HeAsk::Tid(tid) => {
             if let Ok(tid) = Index::new(usize::from(tid)) {
                 hal.set_he_trigger_based_tid(tid, TriggerBasedTid::Enabled);

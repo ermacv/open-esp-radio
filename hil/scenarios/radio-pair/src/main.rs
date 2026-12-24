@@ -35,7 +35,11 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 22] = [
+const CASES: [Case; 23] = [
+    Case {
+        name: "joined",
+        run: joined::joined,
+    },
     Case {
         name: "relay",
         run: relay::relay,
@@ -350,6 +354,7 @@ static FIRST_COLD: Mutex<Option<Vec<service::Reading>>> = Mutex::new(None);
 
 mod figures;
 mod first_frame;
+mod joined;
 mod keyed;
 mod level_restart;
 mod level_wait;

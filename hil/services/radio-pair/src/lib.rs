@@ -1583,9 +1583,14 @@ pub enum HeAsk {
     Install { aid: u16, bssid: [u8; 6] },
     /// The association's removal, as the vendor's.
     Remove,
+    /// The station's rule for the network `bssid` alone, HE never touched: a station
+    /// joined by HT.
+    Join { bssid: [u8; 6] },
     /// The identifier's two words cleared: what a leave would write beyond the
     /// vendor's.
     Forget,
+    /// 0xc7c, 0xc80, 0xc90 and 0xdb8 as the start leaves them.
+    Known,
     /// The buffer status and the answer count this identifier's frames.
     Tid(u8),
 }

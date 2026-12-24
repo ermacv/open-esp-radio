@@ -44,10 +44,26 @@ pub(crate) fn trigger(
     receiver: [u8; 6],
     sender: [u8; 6],
 ) -> Vec<u8> {
+    trigger_for(kind, &[(aid, WHOLE)], sense, receiver, sender)
+}
+
+/// The 242 tones of 20 MHz, and its two halves of 106 (IEEE Std 802.11ax-2021, Table 9-29i).
+pub(crate) const WHOLE: u64 = 61;
+pub(crate) const HALVES: [u64; 2] = [53, 54];
+
+/// One Trigger for each of `users`, an identifier and its unit, in their order. For identifiers 0
+/// and 2045 bits 26 to 31, zero here, offer one random-access unit and no more after it (Figure
+/// 9-64f).
+pub(crate) fn trigger_for(
+    kind: Kind,
+    users: &[(u16, u64)],
+    sense: Sense,
+    receiver: [u8; 6],
+    sender: [u8; 6],
+) -> Vec<u8> {
     let mut common = kind as u64;
     // RU 61 is the 242 tones of 20 MHz, bit 0 of the subfield zero (Table 9-29i); for an MU-RTS it
     // is the primary 20 MHz channel (9.3.1.22.5).
-    let mut user = u64::from(aid) | 61 << 13;
     if sense == Sense::Required {
         common |= 1 << 17;
     }
@@ -56,8 +72,6 @@ pub(crate) fn trigger(
         // padding factor of 4, the extension's disambiguity set (Equation (27-118): 16 us are more
         // than a symbol), the nine reserved bits of HE-SIG-A2 ones.
         common |= UL_LENGTH << 4 | 1 << 20 | 20 << 28 | 1 << 36 | 0x1ff << 54;
-        // BCC, HE-MCS 0, no DCM, the first stream alone, -50 dBm at the access point.
-        user |= 60 << 32;
     }
     // SIFS, the answer and its signal extension, SIFS, an answer to it.
     let mut frame = vec![0x24, 0x00];
@@ -65,13 +79,20 @@ pub(crate) fn trigger(
     frame.extend(receiver);
     frame.extend(sender);
     frame.extend(common.to_le_bytes());
-    frame.extend(&user.to_le_bytes()[..5]);
-    match kind {
-        // One identifier in the answer, best effort (Figure 9-64g).
-        Kind::Basic => frame.push(1 << 2),
-        // A compressed BlockAckReq of identifier 0 from number 0 (Figure 9-64i, 9.3.1.7).
-        Kind::MuBar => frame.extend([0x04, 0x00, 0x00, 0x00]),
-        Kind::MuRts | Kind::Bsrp => {}
+    for (aid, unit) in users {
+        let mut user = u64::from(*aid) | unit << 13;
+        if kind != Kind::MuRts {
+            // BCC, HE-MCS 0, no DCM, the first stream alone, -50 dBm at the access point.
+            user |= 60 << 32;
+        }
+        frame.extend(&user.to_le_bytes()[..5]);
+        match kind {
+            // One identifier in the answer, best effort (Figure 9-64g).
+            Kind::Basic => frame.push(1 << 2),
+            // A compressed BlockAckReq of identifier 0 from number 0 (Figure 9-64i, 9.3.1.7).
+            Kind::MuBar => frame.extend([0x04, 0x00, 0x00, 0x00]),
+            Kind::MuRts | Kind::Bsrp => {}
+        }
     }
     // The Padding field, all ones: 21 us at 6 Mb/s, more than the 16 a station may ask for.
     frame.extend([0xff; 16]);
@@ -91,7 +112,7 @@ pub(crate) const fn gained(before: u32, after: u32, shift: u32) -> u16 {
 }
 
 /// The row's frames, and what the receiver's MAC made of them.
-fn row(
+pub(crate) fn row(
     cx: &mut Cx<'_>,
     table: &mut Vec<serde_json::Value>,
     name: &str,
@@ -400,6 +421,23 @@ pub(crate) fn case(cx: &mut Cx<'_>) -> Result<(), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trigger_for_two_has_each_user_with_its_dependent_part() {
+        let users = [(0x124, HALVES[0]), (0x123, HALVES[1])];
+        let two = trigger_for(Kind::Basic, &users, Sense::No, [0xff; 6], [2; 6]);
+        assert_eq!(two.len(), 16 + 8 + 2 * (5 + 1) + 16);
+        for (at, (aid, unit)) in [(24, users[0]), (30, users[1])] {
+            let user = u32::from_le_bytes(two[at..at + 4].try_into().unwrap());
+            assert_eq!(
+                (user & 0xfff, user >> 13 & 0x7f),
+                (u32::from(aid), unit as u32)
+            );
+            assert_eq!(two[at + 5], 1 << 2);
+        }
+        let probes = trigger_for(Kind::Bsrp, &users, Sense::No, [0xff; 6], [2; 6]);
+        assert_eq!(probes.len(), 16 + 8 + 2 * 5 + 16);
+    }
 
     #[test]
     fn a_basic_trigger_lies_as_the_standard_draws_it() {

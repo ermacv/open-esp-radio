@@ -28,7 +28,7 @@ fn aim(cx: &mut Cx<'_>, role: &str, receiver: [u8; 6]) -> Result<(), Failure> {
     }
 }
 
-fn both(cx: &mut Cx<'_>) -> Result<([u8; 6], [u8; 6]), Failure> {
+pub(crate) fn both(cx: &mut Cx<'_>) -> Result<([u8; 6], [u8; 6]), Failure> {
     let (a, b) = (fresh(cx, RECEIVER)?, fresh(cx, SENDER)?);
     aim(cx, RECEIVER, b)?;
     aim(cx, SENDER, a)?;
