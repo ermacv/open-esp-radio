@@ -323,22 +323,31 @@ impl<A, H: Places, W: Waits, K: SettleCounter> Running<'_, '_, A, H, W, K> {
     pub fn ended(mut self) -> impl Future<Output = Completion<A>> {
         let (waits, counter, limit) = (self.waits, self.counter, self.limit);
         async move {
+            // The interrupt's end is waited for by a reference, before a question is
+            // moved out of its place: across the wait it would lie twice. The ends of a
+            // procedure are polled, below.
+            let ended = match &self.work {
+                Work::Product(told, _) | Work::Check(told, _) | Work::Sum(told, _) => {
+                    told.end(waits, limit).await
+                }
+                Work::Map(..) | Work::Decompress(..) => Ok(()),
+            };
             match self.work {
-                Work::Product(ref product, asked) => match product.end(waits, limit).await {
+                Work::Product(ref product, asked) => match ended {
                     Ok(()) => match product.point() {
                         Ok((x, y)) => asked.product(x, y),
                         Err(stop) => asked.stopped(recorded(self.last_stop, stop)),
                     },
                     Err(stop) => asked.stopped(recorded(self.last_stop, stop)),
                 },
-                Work::Check(ref check, asked) => match check.end(waits, limit).await {
+                Work::Check(ref check, asked) => match ended {
                     Ok(()) => asked.verdict(match check.block.verdict() {
                         VerificationResult::OnCurve => Verdict::OnCurve,
                         VerificationResult::OffCurve => Verdict::Off,
                     }),
                     Err(stop) => asked.stopped(recorded(self.last_stop, stop)),
                 },
-                Work::Sum(ref sum, asked) => match sum.end(waits, limit).await {
+                Work::Sum(ref sum, asked) => match ended {
                     Ok(()) => match sum.point() {
                         Ok((x, y)) => asked.sum(finite(x, y)),
                         Err(stop) => asked.stopped(recorded(self.last_stop, stop)),
