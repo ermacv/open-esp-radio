@@ -170,6 +170,8 @@ struct Bench<'p> {
     group_number: u64,
     /// The clients an MSDU waits for, and whether the group's does.
     waiting: Vec<usize>,
+    /// The clients that sleep, as the holder of their data hears it.
+    asleep: Vec<usize>,
     group: BufferedTraffic,
     /// When a client was last heard.
     heard: u64,
@@ -242,7 +244,27 @@ const fn wpa2() -> ApSecurity {
     }
 }
 
+/// How `client` is, `asleep` the clients that sleep.
+fn power(asleep: &[usize], client: Index<CLIENTS>) -> StaPowerManagement {
+    if asleep.contains(&client.get()) {
+        StaPowerManagement::PowerSave
+    } else {
+        StaPowerManagement::Active
+    }
+}
+
 impl<'p> Bench<'p> {
+    /// The client at `index` sleeps, which the machine is not told.
+    fn sleeps(&mut self, index: usize) {
+        self.asleep.push(index);
+    }
+
+    /// It listens again.
+    fn wakes(&mut self, index: usize) {
+        self.asleep.retain(|asleep| *asleep != index);
+        self.ap.woke(place(index));
+    }
+
     /// An idle access point without a network.
     fn idle(place: &'p mut MaybeUninit<Ap>) -> Self {
         Self {
@@ -251,6 +273,7 @@ impl<'p> Bench<'p> {
             now: 0,
             group_number: 0,
             waiting: Vec::new(),
+            asleep: Vec::new(),
             group: BufferedTraffic::Clear,
             heard: 0,
             did: Vec::new(),
@@ -293,14 +316,19 @@ impl<'p> Bench<'p> {
                 }
                 Some(ApStep::Ask(ApAsk::Waiting(ask))) => Some(ask.answer(
                     |client| {
-                        if self.waiting.contains(&client.get()) {
+                        let data = if self.waiting.contains(&client.get()) {
                             BufferedTraffic::Buffered
                         } else {
                             BufferedTraffic::Clear
-                        }
+                        };
+                        (power(&self.asleep, client), data)
                     },
                     self.group,
                 )),
+                Some(ApStep::Ask(ApAsk::Sleeps(ask))) => {
+                    let power = power(&self.asleep, ask.client());
+                    ask.answer(power)
+                }
                 Some(ApStep::Ask(ApAsk::LastHeard(ask))) => {
                     ask.answer(at(self.heard));
                     None
@@ -333,7 +361,7 @@ impl<'p> Bench<'p> {
                         self.made = Some(facts);
                         format!("{}: link made {protection:?}", client.get())
                     }
-                    ApLink::Carry(carriage) => format!("{}: link {carriage:?}", client.get()),
+                    ApLink::Carry => format!("{}: link carries", client.get()),
                     ApLink::End => format!("{}: link ended", client.get()),
                 },
                 ApAction::InstallPairwiseKey { client, .. } => {
@@ -342,7 +370,6 @@ impl<'p> Bench<'p> {
                 ApAction::RemovePairwiseKey { client } => format!("{}: remove key", client.get()),
                 ApAction::InstallGroupKey { .. } => "install group key".to_string(),
                 ApAction::RemoveGroupKey => "remove group key".to_string(),
-                ApAction::Group(carriage) => format!("group {carriage:?}"),
                 ApAction::Compute(_) => unreachable!("computed above"),
                 ApAction::GroupAfterBeacon => "group after beacon".to_string(),
                 ApAction::Notify(notice) => match notice {
@@ -422,7 +449,7 @@ impl<'p> Bench<'p> {
         self.end_of(at_place, Acknowledged);
         assert_eq!(
             self.hear(&client.message4()),
-            format!("{at_place}: link Carrying, {at_place}: joined")
+            format!("{at_place}: link carries, {at_place}: joined")
         );
     }
 

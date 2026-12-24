@@ -1,7 +1,7 @@
 //! What a client that sleeps, or a peer that is gone, costs the others, and they it: on an
 //! engine of both interfaces, whose peers share the buffers and the air.
 
-use super::both::{BothEngine, Layout, both, ends, flowing, linked, went};
+use super::both::{BothEngine, Layout, OWN, both, ends, flowing, linked, went};
 use super::*;
 
 const UP0: WmmUserPriority = WmmUserPriority::UP0;
@@ -201,5 +201,37 @@ fn a_run_begins_with_the_least_contention_window() {
         }
         offer(engine, &mut around, CLIENT_A, 101..102);
         assert_eq!(backoffs(&around).last(), Some(&15));
+    });
+}
+
+/// Every buffer has a frame of a client that sleeps. While its poll is open none is given up
+/// for the station's MSDU, which waits for the buffer that the poll's frees.
+#[test]
+fn a_polls_msdu_is_not_given_up_for_its_buffer() {
+    on_both(|engine, mut around| {
+        let buffers = MODEL_TX_BUFFERS as u32;
+        linked!(engine, 0, |mut client| agrees!(client, 64, around));
+        offer(engine, &mut around, CLIENT_B, 90..91);
+        offer(engine, &mut around, CLIENT_A, 100..99 + buffers);
+        assert_eq!(laid(&around).len(), MODEL_TX_BUFFERS);
+        let mut asleep = super::receive::uplink(0x1148, CLIENT_A);
+        asleep[4..10].copy_from_slice(&OWN);
+        around.port.land(&asleep, super::receive::meta());
+        let _ = engine.received(&mut around.turn());
+        offer(engine, &mut around, ACCESS_POINT_ADDRESS, 1..2);
+        assert_eq!(held_too_long(&around), 1, "asleep it gives a buffer");
+        linked!(engine, 0, |mut client| {
+            let _ = client.polled(&mut around.turn());
+        });
+        offer(engine, &mut around, ACCESS_POINT_ADDRESS, 2..3);
+        assert_eq!(held_too_long(&around), 1, "its poll is open");
+        assert!(around.net.offered().contains(&2));
+        for _ in 0..4 {
+            ends(engine, &mut around, Air::Ack);
+        }
+        let went = went(&around);
+        let polled: Vec<u32> = went.iter().copied().filter(|id| *id >= 100).collect();
+        assert_eq!(polled, [101], "one for the poll: {went:?}");
+        assert!(went.contains(&2));
     });
 }

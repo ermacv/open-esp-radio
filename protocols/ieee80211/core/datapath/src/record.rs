@@ -9,9 +9,10 @@
 //! often it went) rides with it. Whose it is and of which TID its queue
 //! says, which is a peer's and a TID's ([`QueueId`]).
 
+use crate::AggregateRetry;
 use crate::engine::Peer;
 use crate::events::{AggregateSettled, DataEvent, DataLoss};
-use crate::plane::{PeerLink, Publishing, RateLesson};
+use crate::plane::{Publishing, RateLesson};
 use crate::queues::{QueueId, QueueSet};
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
@@ -24,9 +25,10 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_core_upper_mac::block_ack::acknowledges;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
 use oer_protocols_ieee80211_wire::ampdu::AmpduLength;
-use oer_protocols_ieee80211_wire::frame::set_retry_bit;
+use oer_protocols_ieee80211_wire::frame::{set_more_data, set_retry_bit};
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
+use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 
 use crate::cost::{PsduOctets, aggregate_cost, single_cost};
 
@@ -133,6 +135,13 @@ impl Frame {
     pub(crate) const fn reached_air(&self) -> bool {
         self.attempts != 0 || self.singles != 0
     }
+
+    /// Since when it could go: it was laid, and its link's data was let go at `let_go`. Its
+    /// MSDU's lifetime counts from here, so what waited for a client that slept is not old
+    /// as the client asks for it.
+    pub(crate) fn could_go(&self, let_go: Instant) -> Instant {
+        self.admitted.max(let_go)
+    }
 }
 
 impl Default for Frame {
@@ -208,13 +217,14 @@ const fn aggregate_rate<B, D>(outcome: &AggregateOutcome<B, D>) -> Option<PhyRat
     }
 }
 
-/// Whether `record`'s MSDU outlived `lifetime`, its access category's, at
+/// Whether `record`'s MSDU, of a link whose data was let go at `let_go`, outlived `lifetime`,
+/// its access category's, at
 /// `now`: dot11EDCATableMSDULifetime (IEEE Std 802.11-2020,
 /// Annex C), the time after the MSDU's initial transmission after which no
-/// further attempt is made. Its age counts from its admission, which its
-/// initial transmission follows.
-pub(crate) fn expired(record: &Frame, now: Instant, lifetime: Duration) -> bool {
-    now.checked_duration_since(record.admitted)
+/// further attempt is made. Its age counts from when it could go
+/// ([`Frame::could_go`]), which its initial transmission follows.
+pub(crate) fn expired(record: &Frame, let_go: Instant, now: Instant, lifetime: Duration) -> bool {
+    now.checked_duration_since(record.could_go(let_go))
         .is_some_and(|age| age >= lifetime)
 }
 
@@ -230,6 +240,15 @@ pub(crate) enum Settling<'s, Caps> {
     /// At the radio's stop, which ended every chain on the air: each of
     /// its frames is lost with its fate unknown, and leaves.
     Resting,
+}
+
+/// What a settlement reads of the link of a frame, while that holds.
+#[derive(Clone, Copy)]
+pub(crate) struct Holds {
+    /// How often a frame a BlockAck missed is retried.
+    pub(crate) retry: Option<AggregateRetry>,
+    /// Since when its data goes.
+    pub(crate) let_go: Instant,
 }
 
 /// A chain's end as both forms settle it: its frames' fates, asked frame
@@ -383,7 +402,7 @@ impl<'a, Caps, E, C, T, K, B, D, const PEERS: usize> Settlement<Frame>
 where
     Caps: Ieee80211Capabilities,
     E: EventSink<DataEvent>,
-    C: Fn(QueueId<PEERS>, &Frame) -> Option<&'a PeerLink>,
+    C: Fn(QueueId<PEERS>, &Frame) -> Option<Holds>,
     T: FnMut(QueueId<PEERS>) -> u16,
 {
     fn frame(&mut self, record: &mut Frame) -> Delivery {
@@ -401,10 +420,14 @@ where
         // whose MPDU never reached the air (a CTS timeout before it) goes
         // as it was. The MPDU the book lends holds its two Frame Control
         // octets; a shorter one keeps what it holds.
-        if record.reached_air()
-            && let Some(field) = mpdu.first_chunk_mut::<2>()
-        {
-            set_retry_bit(field);
+        //
+        // What waits says of no more: a publication to a client that sleeps
+        // writes it, and to one that listens the bit is zero (11.2.3.6, g)).
+        if let Some(field) = mpdu.first_chunk_mut::<2>() {
+            set_more_data(field, BufferedTraffic::Clear);
+            if record.reached_air() {
+                set_retry_bit(field);
+            }
         }
     }
 }
@@ -422,7 +445,7 @@ impl<'a, Caps, E, C, T, K, B, D, const PEERS: usize> ChainEnd<'a, '_, Caps, E, C
 where
     Caps: Ieee80211Capabilities,
     E: EventSink<DataEvent>,
-    C: Fn(QueueId<PEERS>, &Frame) -> Option<&'a PeerLink>,
+    C: Fn(QueueId<PEERS>, &Frame) -> Option<Holds>,
     T: FnMut(QueueId<PEERS>) -> u16,
 {
     /// The chain's next frame, whose buffer is `buffer`: whether it leaves.
@@ -504,7 +527,13 @@ where
                 outcome: TxOutcome::Expired { .. },
                 ..
             } => Some(DataLoss::Expired),
-            _ if expired(record, now, edca.msdu_lifetime(self.queue.category())) => {
+            _ if expired(
+                record,
+                link.let_go,
+                now,
+                edca.msdu_lifetime(self.queue.category()),
+            ) =>
+            {
                 Some(DataLoss::Expired)
             }
             // A single's plan: its transmissions ran out.
@@ -664,7 +693,7 @@ where
     P::Denial: Copy,
     P::Caps: 'e,
     S: FnOnce(QueueId<PEERS>) -> Settling<'e, P::Caps>,
-    C: Fn(QueueId<PEERS>, &Frame) -> Option<&'e PeerLink>,
+    C: Fn(QueueId<PEERS>, &Frame) -> Option<Holds>,
     T: FnMut(QueueId<PEERS>) -> u16,
     E: EventSink<DataEvent>,
 {
@@ -704,12 +733,11 @@ pub(crate) fn withdraw_waiting<
     }
 }
 
-/// The queues of `category` with a frame that waits in the port, of the peers
-/// whose data `goes`.
+/// The queues of `category` with a frame that waits in the port, of those that `goes` names.
 pub(crate) fn waiting<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
     port: &P,
     category: WmmAccessCategory,
-    goes: impl Fn(Peer<PEERS>) -> bool,
+    goes: impl Fn(QueueId<PEERS>) -> bool,
 ) -> QueueSet<PEERS>
 where
     P: EngineTx<'id, PEERS, BYTES, FRAMES>,
@@ -751,20 +779,20 @@ where
     )
 }
 
-/// The queues of `category` that hold what `holds` asks, of the peers whose data `goes`.
+/// The queues of `category` that hold what `holds` asks, of those that `goes` names.
 fn of_category<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
     port: &P,
     category: WmmAccessCategory,
-    goes: impl Fn(Peer<PEERS>) -> bool,
+    goes: impl Fn(QueueId<PEERS>) -> bool,
     holds: impl Fn(QueueNow<FRAMES>) -> bool,
 ) -> QueueSet<PEERS>
 where
     P: EngineTx<'id, PEERS, BYTES, FRAMES>,
 {
     let mut found = QueueSet::EMPTY;
-    for peer in Peer::every().filter(|peer| goes(*peer)) {
+    for peer in Peer::every() {
         for queue in QueueId::of_category(peer, category) {
-            if holds(port.queue(queue)) {
+            if goes(queue) && holds(port.queue(queue)) {
                 found.insert(queue);
             }
         }
@@ -786,13 +814,13 @@ pub enum Attempt {
 
 /// Publish, an access category after another, of the queues with a frame that
 /// waits the one `choose` names; one that cannot go now makes room for the
-/// next. `goes` tells the peers whose data goes.
+/// next. `goes` tells the queues that may go.
 ///
 /// Longest run of a category: a pass takes a frame from the port or a queue
 /// from the set, or is the last.
 pub(crate) fn publish_chosen<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
     port: &mut P,
-    goes: impl Fn(Peer<PEERS>) -> bool,
+    goes: impl Fn(QueueId<PEERS>) -> bool,
     choose: impl Fn(QueueSet<PEERS>) -> Option<QueueId<PEERS>>,
     mut attempt: impl FnMut(&mut P, QueueId<PEERS>) -> Attempt,
 ) -> Publishing

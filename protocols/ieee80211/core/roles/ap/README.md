@@ -9,15 +9,17 @@ The machine is built once in its place, with a place for each of `CLIENTS`
 clients and of `EXCHANGES` SAE exchanges at a time, and serves any number of
 runs there. It carries no data, holds no port token and touches no clock. What
 came is handed in (`receive`, `frame_ended`, `pairwise_key_ended`,
-`group_key_ended`, `computed`, `power`, `polled`, `stranger`, the commands);
+`group_key_ended`, `computed`, `woke`, `polled`, `stranger`, the commands);
 then `poll_action` is carried out until it answers `None`.
-`power`, `polled` and `stranger` are what the data engine hears of a client
+`woke`, `polled` and `stranger` are what the data engine hears of a client
 (`oer-protocols-ieee80211-core-datapath`'s `ClientEvent`), in the same types;
 `polled` answers who has the frame, the machine or the holder of the data,
 or that the client named an identifier that is not its own.
-What needs an answer at once is an `ApAsk`, resumed by its `answer`: for whom
-an MSDU waits, the group key's last packet number, when a client was last
-heard.
+What needs an answer at once is an `ApAsk`, resumed by its `answer`: which
+clients sleep and for whom an MSDU waits, the group key's last packet number,
+when a client was last heard, whether the client sleeps that a frame of the
+machine's goes to. The machine keeps no client's power state: the engine hears
+it, holds the client's data by it, and is asked.
 
 | Module | Holds |
 | --- | --- |
@@ -104,7 +106,7 @@ point.**
   when to come back. An answer keeps the client. Without one the next request
   within `association` goes through, unless the client was heard under its key
   meanwhile. The Request waits for a client that sleeps: its bit is set in the
-  TIM, and `polled` or its waking lets it go.
+  TIM, and `polled` or `woke` lets it go.
 - The access point sends no group-addressed management frame: the IGTK, which
   each client gets in its Message 3, protects none yet.
 

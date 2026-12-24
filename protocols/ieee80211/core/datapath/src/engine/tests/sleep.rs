@@ -1,0 +1,340 @@
+//! A client that sleeps: nothing goes to it from the frame that says so on, one MSDU goes a
+//! PS-Poll, and all of it as it listens again (IEEE Std 802.11-2020, 11.2.3.6). What the ring
+//! hears is the test's one way to say how the client is.
+
+use super::receive::{meta, uplink};
+use super::*;
+use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
+
+const UP0: WmmUserPriority = WmmUserPriority::UP0;
+const UP6: WmmUserPriority = WmmUserPriority::UP6;
+const VOICE: WmmAccessCategory = WmmAccessCategory::Voice;
+/// A Null of a client, and the Power Management bit.
+const NULL: u16 = 0x0148;
+const PM: u16 = 0x1000;
+
+pub(super) type Two<'id> = ApEngine<'id, 2, 8>;
+pub(super) type Beside<'id> = Around<'id, AccessPointModel<2>>;
+
+/// The linked client of `$engine` at `$peer`.
+macro_rules! linked {
+    ($engine:expr, $peer:expr) => {
+        match ap_flowing(&mut *$engine).client(Client::new($peer).unwrap()) {
+            PeerPlace::Linked(linked) => linked,
+            PeerPlace::Free(_) => panic!("the client is linked"),
+        }
+    };
+}
+
+fn on_clients(act: impl for<'e, 'id> FnOnce(&'e mut Two<'id>, Beside<'id>)) {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<Two<'_>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 8);
+        super::lists::transmissions(&mut around, 8);
+        act(engine, around);
+    });
+}
+
+/// `client` says in a Null that it is `power`: the section that hears it, and no other.
+pub(super) fn says<'id>(
+    engine: &mut Two<'id>,
+    around: &mut Beside<'id>,
+    client: [u8; 6],
+    power: StaPowerManagement,
+) -> Rest {
+    let bit = match power {
+        StaPowerManagement::Active => 0,
+        StaPowerManagement::PowerSave => PM,
+    };
+    around.port.land(&uplink(NULL | bit, client), meta());
+    engine.received(&mut around.turn())
+}
+
+fn sleeps<'id>(engine: &mut Two<'id>, around: &mut Beside<'id>, client: [u8; 6]) {
+    let _ = says(engine, around, client, StaPowerManagement::PowerSave);
+}
+
+/// Client A polls, and its controller has no frame for it.
+pub(super) fn polls<'id>(engine: &mut Two<'id>, around: &mut Beside<'id>) {
+    let _ = linked!(engine, 0).polled(&mut around.turn());
+}
+
+fn offer<'id>(
+    engine: &mut Two<'id>,
+    around: &mut Beside<'id>,
+    (client, tid): ([u8; 6], WmmUserPriority),
+    ids: core::ops::Range<u32>,
+) {
+    for id in ids {
+        around.net.offer(id, tid, client);
+    }
+    let _ = engine.offered(&mut around.turn());
+}
+
+/// The chain of `category` ends so; what goes next is held on the air.
+pub(super) fn ends<'id>(
+    engine: &mut Two<'id>,
+    around: &mut Beside<'id>,
+    category: WmmAccessCategory,
+    air: Air,
+) {
+    around.port.set_air(category, air);
+    let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+    around.port.set_air(category, Air::Hold);
+}
+
+/// Each publication: its MSDUs, whether it says that more waits, and whether it goes again.
+pub(super) fn sent(around: &Beside<'_>) -> Vec<(Vec<u32>, bool, bool)> {
+    let published = around.port.published().iter();
+    published
+        .map(|went| {
+            let ids = went.frames.iter().filter_map(|frame| named(frame));
+            let control = went.frames[0][1];
+            (ids.collect(), control & 0x20 != 0, control & 0x08 != 0)
+        })
+        .collect()
+}
+
+fn went(around: &Beside<'_>) -> Vec<u32> {
+    sent(around).into_iter().flat_map(|(ids, ..)| ids).collect()
+}
+
+/// Client A's UP0 has a transmit agreement of `size`.
+fn agree<'id>(engine: &mut Two<'id>, around: &mut Beside<'id>, size: u16) {
+    let mut data = ap_flowing(engine);
+    let PeerPlace::Linked(mut linked) = data.client(Client::new(0).unwrap()) else {
+        panic!("the client is linked");
+    };
+    let NamePlace::Unnamed(unnamed) = linked.naming() else {
+        panic!("no TID is named");
+    };
+    let _ = unnamed.name(UP0, &mut around.turn()).unwrap();
+    let NamePlace::Named(named) = linked.naming() else {
+        panic!("nothing of the TID is laid");
+    };
+    let _ = named.tx_agreement(size, &mut around.turn());
+}
+
+/// Between the frame that says that a client sleeps and any other section nothing is asked of
+/// its controller, and no section sends to it: neither what was laid, nor what comes, nor a
+/// chain that missed. The other client goes on.
+#[test]
+fn a_client_that_falls_asleep_between_two_sections_is_sent_nothing() {
+    on_clients(|engine, mut around| {
+        around.port.set_air(VOICE, Air::Hold);
+        offer(engine, &mut around, (CLIENT_A, UP0), 1..4);
+        offer(engine, &mut around, (CLIENT_A, UP6), 4..5);
+        offer(engine, &mut around, (CLIENT_B, UP0), 11..13);
+        assert_eq!(went(&around), [1, 4]);
+        sleeps(engine, &mut around, CLIENT_A);
+        assert_eq!(linked!(engine, 0).power(), StaPowerManagement::PowerSave);
+        assert_eq!(linked!(engine, 1).power(), StaPowerManagement::Active);
+        assert!(around.told.clients.is_empty(), "nobody has to act on it");
+        // The next section is a chain's end, a miss; then what the network offers; then a round.
+        ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
+        ends(engine, &mut around, VOICE, Air::Ack);
+        offer(engine, &mut around, (CLIENT_A, UP6), 5..6);
+        let _ = engine.round(&mut around.turn());
+        for _ in 0..4 {
+            ends(engine, &mut around, BEST_EFFORT, Air::Ack);
+        }
+        assert_eq!(went(&around), [1, 4, 11, 12]);
+        let buffered = linked!(engine, 0).buffered(&around.port);
+        assert_eq!(buffered, BufferedTraffic::Buffered);
+    });
+}
+
+/// Awake again it is sent all that waited, without a word of its controller, which hears of
+/// it alone. What missed as the client fell asleep goes first.
+#[test]
+fn a_client_that_wakes_is_sent_all_that_waited() {
+    on_clients(|engine, mut around| {
+        offer(engine, &mut around, (CLIENT_A, UP0), 1..4);
+        sleeps(engine, &mut around, CLIENT_A);
+        ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
+        assert_eq!(went(&around), [1]);
+        let rest = says(engine, &mut around, CLIENT_A, StaPowerManagement::Active);
+        assert_eq!(around.told.clients, [Heard::Woke(0)]);
+        assert_eq!(rest, Rest::Round, "the round that sends it is owed");
+        let _ = engine.round(&mut around.turn());
+        for _ in 0..3 {
+            ends(engine, &mut around, BEST_EFFORT, Air::Ack);
+        }
+        assert_eq!(went(&around), [1, 1, 2, 3]);
+        assert!(sent(&around).iter().all(|(_, more, _)| !more));
+    });
+}
+
+/// A poll is one MSDU, one MPDU under an agreement of many too, of the highest category that
+/// has one; it says whether more waits, wherever that is.
+#[test]
+fn a_poll_brings_one_msdu_of_the_highest_category() {
+    on_clients(|engine, mut around| {
+        around.port.set_air(VOICE, Air::Hold);
+        agree(engine, &mut around, 8);
+        sleeps(engine, &mut around, CLIENT_A);
+        offer(engine, &mut around, (CLIENT_A, UP0), 1..4);
+        offer(engine, &mut around, (CLIENT_A, UP6), 4..5);
+        assert!(went(&around).is_empty());
+        polls(engine, &mut around);
+        ends(engine, &mut around, VOICE, Air::Ack);
+        for _ in 0..3 {
+            // Nothing more goes until it asks.
+            let _ = engine.round(&mut around.turn());
+            polls(engine, &mut around);
+            ends(engine, &mut around, BEST_EFFORT, Air::Ack);
+        }
+        let one = |id, more| (std::vec![id], more, false);
+        let all = [one(4, true), one(1, true), one(2, true), one(3, false)];
+        assert_eq!(sent(&around), all);
+        // The next finds nothing, and what comes later waits for another.
+        polls(engine, &mut around);
+        offer(engine, &mut around, (CLIENT_A, UP0), 5..6);
+        assert_eq!(sent(&around).len(), 4);
+        polls(engine, &mut around);
+        assert_eq!(sent(&around).last(), Some(&one(5, false)));
+        assert!(around.seen.0.is_empty(), "nothing is lost");
+    });
+}
+
+/// Until the MSDU is delivered another poll asks for nothing. A miss of it goes again by
+/// itself, and says anew whether more waits.
+#[test]
+fn a_poll_asks_for_nothing_while_its_msdu_is_on_its_way() {
+    on_clients(|engine, mut around| {
+        sleeps(engine, &mut around, CLIENT_A);
+        offer(engine, &mut around, (CLIENT_A, UP0), 1..2);
+        polls(engine, &mut around);
+        polls(engine, &mut around);
+        offer(engine, &mut around, (CLIENT_A, UP0), 2..3);
+        ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
+        polls(engine, &mut around);
+        ends(engine, &mut around, BEST_EFFORT, Air::Ack);
+        let _ = engine.round(&mut around.turn());
+        let expected = [(std::vec![1], false, false), (std::vec![1], true, true)];
+        assert_eq!(sent(&around), expected);
+        polls(engine, &mut around);
+        assert_eq!(went(&around), [1, 1, 2]);
+    });
+}
+
+/// The MSDU a poll brought is given up at the end of its plan: the poll is over, and the next
+/// one brings the next.
+#[test]
+fn a_poll_ends_with_its_msdu_given_up() {
+    on_clients(|engine, mut around| {
+        super::lists::transmissions(&mut around, 2);
+        sleeps(engine, &mut around, CLIENT_A);
+        offer(engine, &mut around, (CLIENT_A, UP0), 1..3);
+        polls(engine, &mut around);
+        ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
+        ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
+        let _ = engine.round(&mut around.turn());
+        assert_eq!(around.seen.0, [Event::Lost(DataLoss::RetryLimit)]);
+        assert_eq!(went(&around), [1, 1]);
+        polls(engine, &mut around);
+        assert_eq!(went(&around), [1, 1, 2]);
+    });
+}
+
+/// The plan grew shorter than the transmissions of the MSDU that answered a poll: it is given
+/// up at its publication, and no other goes in its place unasked.
+#[test]
+fn a_poll_whose_msdu_is_given_up_unsent_brings_no_other() {
+    on_clients(|engine, mut around| {
+        offer(engine, &mut around, (CLIENT_B, UP0), 11..14);
+        sleeps(engine, &mut around, CLIENT_A);
+        offer(engine, &mut around, (CLIENT_A, UP0), 1..3);
+        polls(engine, &mut around);
+        ends(engine, &mut around, BEST_EFFORT, Air::Ack);
+        assert_eq!(went(&around), [11, 1]);
+        // Kept, it waits behind a chain of the other client.
+        ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
+        assert_eq!(went(&around), [11, 1, 12]);
+        super::lists::transmissions(&mut around, 1);
+        for _ in 0..3 {
+            ends(engine, &mut around, BEST_EFFORT, Air::Ack);
+        }
+        assert_eq!(went(&around), [11, 1, 12, 13]);
+        assert_eq!(around.seen.0, [Event::Lost(DataLoss::RetryLimit)]);
+    });
+}
+
+/// The bit that more waits is of a client that sleeps: awake, it is sent the MSDU that missed
+/// with that bit clear.
+#[test]
+fn a_client_that_wakes_reads_no_more_data() {
+    on_clients(|engine, mut around| {
+        sleeps(engine, &mut around, CLIENT_A);
+        offer(engine, &mut around, (CLIENT_A, UP0), 1..3);
+        polls(engine, &mut around);
+        let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::Active);
+        ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
+        let expected = [(std::vec![1], true, false), (std::vec![1], false, true)];
+        assert_eq!(sent(&around), expected);
+    });
+}
+
+/// A poll asks for nothing of a client that listens, nor of one whose link is held.
+#[test]
+fn a_poll_of_a_client_that_listens_or_is_held_asks_for_nothing() {
+    on_clients(|engine, mut around| {
+        offer(engine, &mut around, (CLIENT_A, UP0), 1..3);
+        polls(engine, &mut around);
+        assert_eq!(went(&around), [1], "the queue has one chain");
+        ends(engine, &mut around, BEST_EFFORT, Air::Ack);
+        ends(engine, &mut around, BEST_EFFORT, Air::Ack);
+        assert_eq!(went(&around), [1, 2]);
+        sleeps(engine, &mut around, CLIENT_A);
+        let _ = linked!(engine, 0).hold(&mut around.turn());
+        offer(engine, &mut around, (CLIENT_A, UP0), 3..4);
+        polls(engine, &mut around);
+        let _ = linked!(engine, 0).release(&mut around.turn());
+        assert_eq!(went(&around), [1, 2], "it sleeps, and that poll is over");
+        polls(engine, &mut around);
+        assert_eq!(went(&around), [1, 2, 3]);
+    });
+}
+
+/// How long a frame waited for its client is not of its lifetime, which counts from the poll
+/// or the waking. From there it runs out as any other's.
+#[test]
+fn a_sleepers_frame_lives_from_the_moment_it_may_go() {
+    for polled in [true, false] {
+        on_clients(|engine, mut around| {
+            offer(engine, &mut around, (CLIENT_A, UP0), 1..3);
+            assert_eq!(laid(&around), [1, 2], "the second is laid behind the first");
+            ends(engine, &mut around, BEST_EFFORT, Air::Hold);
+            sleeps(engine, &mut around, CLIENT_A);
+            ends(engine, &mut around, BEST_EFFORT, Air::Ack);
+            around.pass(10 * AP_LIFETIME.as_micros());
+            if polled {
+                polls(engine, &mut around);
+            } else {
+                let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::Active);
+                let _ = engine.round(&mut around.turn());
+            }
+            assert_eq!(went(&around), [1, 2]);
+            let given = around.port.published()[1].lifetime;
+            // 200 ms are 196 TU.
+            assert_eq!(given.time_units().get(), 196);
+            ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
+            assert_eq!(went(&around), [1, 2, 2]);
+            around.pass(AP_LIFETIME.as_micros());
+            ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
+            assert_eq!(around.seen.0, [Event::Lost(DataLoss::Expired)]);
+        });
+    }
+}
+
+/// What a client that sleeps sends is received: it need not listen to speak.
+#[test]
+fn a_client_that_sleeps_is_heard() {
+    on_clients(|engine, mut around| {
+        sleeps(engine, &mut around, CLIENT_A);
+        around.port.land(&uplink(0x0108 | PM, CLIENT_A), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(around.net.received.len(), 1);
+        assert_eq!(super::receive::refusals_ap(&mut *engine).link_held, 0);
+    });
+}

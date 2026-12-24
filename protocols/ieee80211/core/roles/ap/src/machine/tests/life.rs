@@ -81,7 +81,7 @@ fn what_the_engine_hears_of_a_client_the_machine_takes() {
     fn tell(bench: &mut Bench<'_>, event: ClientEvent<CLIENTS>) -> Option<ApPolled> {
         let of = |peer: Peer<CLIENTS>| place(usize::from(peer.to_u8()));
         match event {
-            ClientEvent::Power(peer, said) => bench.ap.power(of(peer), said),
+            ClientEvent::Woke(peer) => bench.ap.woke(of(peer)),
             ClientEvent::Polled(peer, association) => {
                 return Some(bench.ap.polled(of(peer), association));
             }
@@ -96,15 +96,11 @@ fn what_the_engine_hears_of_a_client_the_machine_takes() {
     let mut client = Client::new(1);
     bench.admit(&mut client, 0);
     let peer = Peer::new(0).unwrap();
-    let said = ClientEvent::Power(peer, StaPowerManagement::PowerSave);
-    assert_eq!(tell(&mut bench, said), None);
-    assert_eq!(bench.steps(), "group Held, 0: link Held");
     let id = AssociationId::of_place(0);
     let polled = tell(&mut bench, ClientEvent::Polled(peer, id));
     assert_eq!(polled, Some(ApPolled::Holder));
-    let said = ClientEvent::Power(peer, StaPowerManagement::Active);
-    assert_eq!(tell(&mut bench, said), None);
-    assert_eq!(bench.steps(), "group Carrying, 0: link Carrying");
+    assert_eq!(tell(&mut bench, ClientEvent::Woke(peer)), None);
+    assert_eq!(bench.steps(), "", "its data is the engine's to let go");
     let stranger = Client::new(2).individual();
     assert_eq!(tell(&mut bench, ClientEvent::Stranger(stranger)), None);
     assert_eq!(bench.steps(), "reply: deauthentication 6");
@@ -236,7 +232,7 @@ fn message3_takes_the_first_window_even_acknowledged_and_a_later_answer_to_it_co
     // The answer to the first one, late.
     assert_eq!(
         bench.hear(&client.message4_to(2)),
-        "0: link Carrying, 0: joined"
+        "0: link carries, 0: joined"
     );
 }
 
@@ -472,7 +468,7 @@ fn run(bench: &mut Bench<'_>) -> Vec<String> {
     bench.ap.group_key_ended();
     steps.push(bench.steps());
     bench.admit(&mut client, 0);
-    bench.ap.power(place(0), StaPowerManagement::PowerSave);
+    bench.sleeps(0);
     steps.push(bench.steps());
     bench.ap.stop().unwrap();
     assert_eq!(bench.ap.stop(), Err(ApNotServing));
@@ -502,7 +498,7 @@ fn a_stop_takes_everything_down_and_the_next_run_is_as_the_first() {
         [
             "install group key",
             "started",
-            "group Held, 0: link Held",
+            "",
             "0: link ended, 0: disassociation 2",
             "0: deauthentication 2",
             "0: remove key",
@@ -592,7 +588,7 @@ fn an_open_network_authorizes_by_the_response_and_writes_no_key() {
         bench.hear(&client.association()),
         "0: link made Open, 0: association 0"
     );
-    assert_eq!(bench.ended(Acknowledged), "0: link Carrying, 0: joined");
+    assert_eq!(bench.ended(Acknowledged), "0: link carries, 0: joined");
     bench.ap.stop().unwrap();
     assert_eq!(bench.steps(), "0: link ended, 0: disassociation 2");
     assert_eq!(bench.ended(Acknowledged), "0: deauthentication 2");

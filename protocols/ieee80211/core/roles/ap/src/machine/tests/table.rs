@@ -51,10 +51,7 @@ pub(super) fn bring(bench: &mut Bench<'_>, client: &mut Client, state: &str) {
         assert_eq!(bench.ended(Acknowledged), "");
     }
     if last >= 6 {
-        assert_eq!(
-            bench.hear(&client.message4()),
-            "0: link Carrying, 0: joined"
-        );
+        assert_eq!(bench.hear(&client.message4()), "0: link carries, 0: joined");
     }
     if position == 7 {
         bench.ap.remove(client.individual()).unwrap();
@@ -384,7 +381,7 @@ fn protected_message4(client: &Client) -> Vec<u8> {
 
 #[test]
 fn message4_opens_the_port_only_after_message3() {
-    let opened = "0: link Carrying, 0: joined -> authorized";
+    let opened = "0: link carries, 0: joined -> authorized";
     let expected = ["=", "=", "=", "=", "=", opened, "=", "="];
     check("message 4", expected, |bench, client| {
         known(client);
@@ -530,31 +527,16 @@ fn a_data_frame_without_a_link_is_answered_by_the_sender_s_state() {
     );
 }
 
+/// The holder of the data hears a client's sleep itself: the machine holds nothing for it, in
+/// any state.
 #[test]
-fn a_sleeping_client_s_link_and_the_group_are_held() {
-    let held = "group Held, 0: link Held";
-    check(
-        "asleep",
-        ["=", "=", "=", "=", "=", "=", held, "="],
-        |bench, _| {
-            bench.ap.power(place(0), StaPowerManagement::PowerSave);
-            bench.steps()
-        },
-    );
-    let carried = "group Held, 0: link Held, group Carrying, 0: link Carrying";
-    check(
-        "asleep and awake again",
-        ["=", "=", "=", "=", "=", "=", carried, "="],
-        |bench, _| {
-            let mut did = Vec::new();
-            for power in [StaPowerManagement::PowerSave, StaPowerManagement::Active] {
-                bench.ap.power(place(0), power);
-                did.push(bench.steps());
-            }
-            did.retain(|steps| !steps.is_empty());
-            did.join(", ")
-        },
-    );
+fn a_client_that_slept_and_woke_owes_nothing() {
+    check("awake again", ["="; 8], |bench, _| {
+        bench.sleeps(0);
+        assert_eq!(bench.steps(), "");
+        bench.wakes(0);
+        bench.steps()
+    });
 }
 
 #[test]

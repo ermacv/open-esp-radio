@@ -209,10 +209,9 @@ met at a publication, a settlement or a renewal it is told as lost
 **What an access point is told of its clients** (`Told::client`,
 `ClientEvent`), read from the ring before a frame's own way:
 
-- a client's power state, by the Power Management bit of its data frames,
-  Nulls and management frames that end an exchange (no more fragments follow;
-  IEEE Std 802.11-2020, 11.2.3): the first after its link is made, then each
-  change, never each frame;
+- that a client which slept listens again (`ClientEvent::Woke`). That it fell asleep
+  asks nothing of the controller, and is read in the client's view
+  (`LinkedPeer::power`);
 - a PS-Poll, with the identifier it names;
 - a data frame or a PS-Poll of an address that has no link.
 
@@ -222,6 +221,32 @@ CCMP does not cover the Power Management bit, and a Null and a PS-Poll are not
 protected, so whoever sends in a client's name can put it to sleep, as at
 every access point. The engine has the interface's own address from its making
 (`Engine::addresses`): with no client linked a stranger's frame would otherwise be nobody's.
+
+**A client that sleeps** (IEEE Std 802.11-2020, 11.2.3.6). Whether a client listens is
+the engine's state, written in the round that reads its frame, and nowhere else: by the Power
+Management bit of a data frame, a Null or a management frame that ends an exchange (no more
+fragments follow). A client listens from its association on. The controller's hold is
+another fact, whether the link has its keys, and what a sleeping client sends is received.
+
+| Event | It listens | It sleeps | It sleeps, and its poll is open |
+|---|---|---|---|
+| something waits for it | goes in its turn | stays, and `buffered` says so for the TIM | the same: another poll brings it |
+| it says that it sleeps | nothing goes from this frame on, what is on the air settles | nothing | nothing |
+| it says that it listens | nothing | all goes; the section answers `Rest::Round` | the same, what a poll brought among it |
+| it polls (`LinkedPeer::polled`) | nothing | one MSDU, or none when nothing waits | nothing |
+| its chain misses | kept, and goes again | kept, and stays | goes again within its plan |
+
+- **A poll brings one MSDU**, of the highest access category that has one, in one MPDU
+  whatever its TID's agreement, and is open until that one was delivered or given up. When what
+  was said to wait is gone, it ends with nothing: the client hears so at the next beacon.
+- **More Data is written as the frame goes** (`TxPort::rewrite`), again after each miss: whether
+  anything else is laid, is being written or is said to wait at the network. It may promise
+  too much, as the network's bit may, and never too little of what the network said. A frame that waits has it clear, so a client
+  that listens never reads it.
+- **An MSDU's lifetime counts from when it could go**: from its laying, or from the waking,
+  the poll or the release that let its link's data go, the later of the two.
+- **The controller says whose frame answers a poll**, its own or the data's, so it
+  is told of the poll and calls `polled` when the data's turn is.
 
 **An access point forwards no EAPOL.** What a client is sent of EAPOL is the
 controller's alone: a frame of that EtherType the network wrote is refused
@@ -541,8 +566,8 @@ through the caller's ACK evidence, and `Ended::cost` is what the attempt
 cost.
 **A frame waits behind its own peer's of its own TID alone.** So:
 
-- a held link's frames, laid before it was held, stay in their lists, and
-  every other's go past them. A client that sleeps holds nobody;
+- the frames of a link that is held, or of a client that sleeps, stay in their lists, and
+  every other's go past them;
 - a link's end takes all its waiting frames at once, also while its chain is
   on the air. The next link's frames may lie in the same list behind that
   chain: its settlement takes the chain's frames alone;
@@ -550,7 +575,7 @@ cost.
   that list is empty, whatever its category has on the air.
 
 **When no buffer is free**, an access point takes one from the client that is
-held longest: the oldest frame of the lowest access category it has laid
+held or sleeps longest, unless a poll of it is open: the oldest frame of the lowest access category it has laid
 (`DataLoss::HeldTooLong`). A client that carries gets its buffer so, and never
 at the price of another that carries. A sleeper gives one frame for one MSDU that is known to
 wait: the buffers a turn lends beside it, for what may wait too, are free ones alone. The
@@ -558,9 +583,9 @@ window of the frame's TID moves past it, and its recipient is owed a BlockAckReq
 taken of a TID whose chain is on the air, which carries older ones: its end asks again. An access point may drop what it
 buffers when it has no buffers (IEEE Std 802.11-2020, 11.2.3.6, k)). The
 Listen Interval bounds a drop for age (11.2.3.10), and nothing here is dropped
-for its age: the time of a hold only says whose turn it is. An MSDU's lifetime
+for its age: the time of a hold or a sleep only says whose turn it is. An MSDU's lifetime
 is another cause, as there: it is read when a frame is published, so not while
-its client is held.
+its client's data waits.
 
 What the client sees of it is less data than it was told of, or none. Whether
 data waits for a client (`LinkedPeer::buffered`, for the TIM) is read from the

@@ -51,6 +51,8 @@ mod search_both;
 mod search_keys;
 mod search_renewal;
 mod search_rx;
+mod search_sleep;
+mod sleep;
 mod sleeper;
 mod stray;
 
@@ -564,7 +566,7 @@ pub(super) struct Controller {
 /// A [`ClientEvent`], its peer by its index.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Heard {
-    Power(u8, StaPowerManagement),
+    Woke(u8),
     Polled(u8, AssociationId),
     Stranger([u8; 6]),
 }
@@ -606,7 +608,7 @@ impl<'id> Told<'id> for Controller {
     fn client<const PEERS: usize>(&mut self, event: ClientEvent<PEERS>) {
         self.frames_at_client.push(self.frames.len());
         self.clients.push(match event {
-            ClientEvent::Power(peer, said) => Heard::Power(peer.to_u8(), said),
+            ClientEvent::Woke(peer) => Heard::Woke(peer.to_u8()),
             ClientEvent::Polled(peer, association) => Heard::Polled(peer.to_u8(), association),
             ClientEvent::Stranger(address) => Heard::Stranger(address.get().octets()),
         });
