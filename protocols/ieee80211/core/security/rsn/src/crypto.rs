@@ -5,6 +5,7 @@ use hmac::{Hmac, Mac};
 use oer_portable_crypto_contracts_engine::Aes128Key;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
+use oer_protocols_ieee80211_wire::{eapol::KeyDataElements, element::ElementId};
 use sha1::Sha1;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
@@ -60,10 +61,31 @@ pub struct Pmk([u8; 32]);
 pub struct AssociationSecurityBinding([u8; 16]);
 
 impl AssociationSecurityBinding {
-    pub fn matches(&self, pmk: &Pmk, association_security_ies: &[u8]) -> bool {
-        let mac = pmk.association_security_binding_mac(association_security_ies);
+    /// Whether Message 2's `key_data` carries the association's RSN element and
+    /// RSNXE, each octet of them and in their order. What else a station puts there
+    /// is passed over, as whoever reads Key Data ignores what it does not understand
+    /// (IEEE Std 802.11-2020, 12.7.2).
+    pub fn matches(&self, pmk: &Pmk, key_data: &[u8]) -> bool {
+        if KeyDataElements::new(key_data).any(|element| element.is_err()) {
+            return false;
+        }
+        let length = security_ies(key_data).fold(0_u64, |octets, element| {
+            octets.saturating_add(element.len() as u64)
+        });
+        let mac = pmk.association_security_binding_mac(length, security_ies(key_data));
         mac.verify_truncated_left(&self.0).is_ok()
     }
+}
+
+/// Every RSN element and RSNXE of `key_data`.
+fn security_ies(key_data: &[u8]) -> impl Iterator<Item = &[u8]> {
+    KeyDataElements::new(key_data)
+        .filter_map(Result::ok)
+        .filter(|element| {
+            element
+                .first()
+                .is_some_and(|id| matches!(ElementId::new(*id), ElementId::RSN | ElementId::RSNX))
+        })
 }
 
 impl Pmk {
@@ -142,8 +164,10 @@ impl Pmk {
         &self,
         association_security_ies: &[u8],
     ) -> AssociationSecurityBinding {
+        // `usize` is at most 64 bits on every target: the widening is lossless.
+        let length = association_security_ies.len() as u64;
         let mut digest = self
-            .association_security_binding_mac(association_security_ies)
+            .association_security_binding_mac(length, core::iter::once(association_security_ies))
             .finalize()
             .into_bytes();
         let mut binding = [0; 16];
@@ -154,17 +178,22 @@ impl Pmk {
         AssociationSecurityBinding(binding)
     }
 
-    fn association_security_binding_mac(&self, association_security_ies: &[u8]) -> Hmac<Sha1> {
+    /// The commitment's code over the `length` octets of `association_security_ies`.
+    fn association_security_binding_mac<'e>(
+        &self,
+        length: u64,
+        association_security_ies: impl Iterator<Item = &'e [u8]>,
+    ) -> Hmac<Sha1> {
         let mut mac = crate::mac::sha1(&self.0);
         mac.update(RSN_ASSOCIATION_SECURITY_BINDING_LABEL);
-        // `usize` is at most 64 bits on every target: the widening is lossless.
-        let length = association_security_ies.len() as u64;
         mac.update(
             &BindingLength::from_bytes([0; 8])
                 .with_value(length)
                 .to_bytes(),
         );
-        mac.update(association_security_ies);
+        for element in association_security_ies {
+            mac.update(element);
+        }
         mac
     }
 }

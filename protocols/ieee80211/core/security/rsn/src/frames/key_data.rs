@@ -235,20 +235,23 @@ impl<const N: usize> RsnPlainKeyData<N> {
     }
 }
 
-/// Which elements beside the group-key KDEs a key-data body carries.
+/// Which elements a key-data body has to carry beside the group-key KDEs.
 enum KeyDataContext<'a> {
     /// Pairwise Message 3: a copy of the association RSN IE and RSNXE.
     Message3 {
         expected_rsn_ie: &'a [u8],
         expected_rsnxe: &'a [u8],
     },
-    /// Group Message 1: only the group-key KDEs.
+    /// Group Message 1: none.
     GroupMessage1,
 }
 
 /// Parse the decrypted key-data body of pairwise Message 3. With a
 /// negotiated `group_management` cipher, the IGTK KDE is required; without
-/// one, refused.
+/// one, refused. What else it carries is passed over: a station ignores the
+/// elements and KDEs it does not understand (IEEE Std 802.11-2020, 12.7.2).
+/// One such KDE comes in every Message 3 of an access point with beacon
+/// protection, the BIGTK's (12.7.6.4).
 pub fn parse_gtk_key_data(
     bytes: &[u8],
     expected_rsn_ie: &[u8],
@@ -265,11 +268,11 @@ pub fn parse_gtk_key_data(
     )
 }
 
-/// Parse the encrypted key-data body of a connected-state Group Message 1.
+/// Parse the decrypted key-data body of a connected-state Group Message 1.
 ///
-/// Unlike pairwise Message 3, a group rekey carries its group-key KDEs
-/// without a copy of the association RSN IEs. Only those KDEs and key-wrap
-/// padding are accepted; unrelated elements fail closed.
+/// Unlike pairwise Message 3, a group rekey need not carry a copy of the
+/// association RSN IEs. What it carries beside its group-key KDEs is passed over,
+/// as in [`parse_gtk_key_data`].
 pub fn parse_group_gtk_key_data(
     bytes: &[u8],
     group_management: Option<GroupManagementCipher>,
@@ -320,12 +323,13 @@ fn parse_key_data(
                 saw_rsnxe = true;
             }
             (ElementId::VENDOR_SPECIFIC, _) => {
+                // Another vendor's element is no KDE.
                 let Some(Kde {
                     data_type,
                     data: body,
                 }) = Kde::parse(element)
                 else {
-                    return Err(RsnFrameError::UnsupportedKeyData);
+                    continue;
                 };
                 match data_type {
                     KdeDataType::GTK => {
@@ -353,10 +357,10 @@ fn parse_key_data(
                             IgtkKeyId::from_field(key_id).ok_or(RsnFrameError::InvalidKeyId)?;
                         igtk = Some(RsnIgtk::new(key_id, packet_number, key));
                     }
-                    _ => return Err(RsnFrameError::UnsupportedKeyData),
+                    _ => {}
                 }
             }
-            _ => return Err(RsnFrameError::UnsupportedKeyData),
+            _ => {}
         }
     }
 

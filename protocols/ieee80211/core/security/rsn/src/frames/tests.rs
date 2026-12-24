@@ -83,6 +83,100 @@ fn protected_key_data_carries_the_rsnxe_and_an_igtk_the_station_reads() {
     assert_eq!(parsed.key().as_bytes(), &[0x6b; 16]);
 }
 
+/// A KDE of `selector` (its OUI and Data Type) with `octets` of data.
+fn kde(selector: [u8; 4], octets: usize) -> std::vec::Vec<u8> {
+    let length = u8::try_from(4 + octets).unwrap();
+    let mut kde = std::vec![ElementId::VENDOR_SPECIFIC.value(), length];
+    kde.extend(selector);
+    kde.extend(std::iter::repeat_n(0xa5, octets));
+    kde
+}
+
+/// What a station meets in Key Data and does not understand: the BIGTK KDE of an access point
+/// with beacon protection (IEEE Std 802.11-2020, 12.7.2, Table 12-9), a KDE of a Data Type that
+/// is reserved, the Wi-Fi Alliance's Transition Disable KDE (WPA3 Specification 4.0, 9.3,
+/// Table 5), another vendor's element, and an element no edition named.
+fn not_understood() -> [std::vec::Vec<u8>; 5] {
+    [
+        kde([0x00, 0x0f, 0xac, 14], 24),
+        kde([0x00, 0x0f, 0xac, 0xf0], 3),
+        kde([0x50, 0x6f, 0x9a, 0x20], 1),
+        std::vec![ElementId::VENDOR_SPECIFIC.value(), 2, 0x12, 0x34],
+        std::vec![0xf3, 3, 1, 2, 3],
+    ]
+}
+
+/// The elements of a Key Data body that `build` made, its padding left out.
+fn elements(body: &[u8]) -> std::vec::Vec<std::vec::Vec<u8>> {
+    oer_protocols_ieee80211_wire::eapol::KeyDataElements::new(body)
+        .map(|element| element.unwrap().to_vec())
+        .collect()
+}
+
+/// A station passes over what it does not understand, wherever that stands (IEEE Std
+/// 802.11-2020, 12.7.2), in Message 3 and in Group Message 1, and refuses what it has to all the
+/// same.
+#[test]
+fn key_data_that_is_not_understood_is_passed_over() {
+    let rsn = rsn_ie();
+    let rsnxe = [ElementId::RSNX.value(), 1, 0x20];
+    let gtk = RsnGtk::new(
+        oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(1).unwrap(),
+        GtkTx::ReceiveOnly,
+        &[0x5a; 16],
+    );
+    let igtk = RsnIgtk::new(
+        oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four,
+        [1, 0, 0, 0, 0, 0],
+        &[0x6b; 16],
+    );
+    let built = RsnPlainKeyData::<96>::build(rsn.as_bytes(), &rsnxe, &gtk, Some(&igtk)).unwrap();
+    let known = elements(built.as_bytes());
+    let message3 = |body: &[u8]| parse_gtk_key_data(body, rsn.as_bytes(), &rsnxe, BIP);
+    for foreign in not_understood() {
+        for place in 0..=known.len() {
+            let mut body = known.clone();
+            body.insert(place, foreign.clone());
+            let keys = message3(&body.concat()).unwrap();
+            assert_eq!(
+                keys.gtk.key().as_bytes(),
+                &[0x5a; 16],
+                "{foreign:02x?} {place}"
+            );
+            assert_eq!(keys.igtk.unwrap().key().as_bytes(), &[0x6b; 16]);
+        }
+        // Group Message 1 has the two KDEs alone, the third and the fourth of them.
+        let rekey = [&foreign, &known[2], &foreign, &known[3]].map(Clone::clone);
+        let keys = parse_group_gtk_key_data(&rekey.concat(), BIP).unwrap();
+        assert_eq!(keys.gtk.key().as_bytes(), &[0x5a; 16]);
+        assert!(keys.igtk.is_some());
+
+        let refused = |body: &[&std::vec::Vec<u8>]| {
+            let body = body.iter().flat_map(|element| element.iter().copied());
+            message3(&body.collect::<std::vec::Vec<_>>()).err()
+        };
+        let [rsn, rsnxe, gtk, igtk] = &known[..] else {
+            panic!("the body has four elements");
+        };
+        assert_eq!(
+            refused(&[rsn, rsnxe, &foreign, igtk]),
+            Some(RsnFrameError::MissingGtk)
+        );
+        assert_eq!(
+            refused(&[rsn, rsnxe, gtk, &foreign]),
+            Some(RsnFrameError::MissingIgtk)
+        );
+        assert_eq!(
+            refused(&[rsn, rsnxe, gtk, &foreign, gtk, igtk]),
+            Some(RsnFrameError::DuplicateGtk)
+        );
+        assert_eq!(
+            refused(&[rsn, &foreign, gtk, igtk]),
+            Some(RsnFrameError::MissingRsnxe)
+        );
+    }
+}
+
 #[test]
 fn builders_produce_classified_m1_to_m4() {
     let rsn = rsn_ie();
@@ -208,7 +302,7 @@ fn parser_rejects_changed_rsn_ie_and_duplicate_gtk() {
 }
 
 #[test]
-fn parser_validates_authenticator_rsnxe_without_ignoring_unknown_elements() {
+fn an_rsnxe_that_is_not_the_access_points_is_refused() {
     let rsn = rsn_ie();
     let gtk = RsnGtk::new(
         oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(1).unwrap(),
