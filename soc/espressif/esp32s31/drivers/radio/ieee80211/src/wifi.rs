@@ -26,6 +26,7 @@
 //! So a poll registers no waker.
 
 use core::future::Future;
+use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
 use core::task::{Context, Poll};
 
@@ -557,18 +558,20 @@ pub struct Port<'e, 'id, C: PortTypes, T, W: ReceiveSide> {
 }
 
 impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> Port<'e, 'id, C, T, W> {
-    /// The port of a stopped radio, over its installation's `rights` and its parts: what the MAC's
-    /// handler latches, the session's indication, the settles' counter and the proof of the hart
-    /// that it runs on. `channel` is what it answers before its first start.
-    pub fn new(
+    /// The port of a stopped radio, built in `place`, where it stays for its installation's life:
+    /// over the installation's `rights` and its parts, what the MAC's handler latches, the
+    /// session's indication, the settles' counter and the proof of the hart that it runs on.
+    /// `channel` is what it answers before its first start.
+    pub fn build<'p>(
+        place: &'p mut MaybeUninit<Self>,
         rights: Rights<'id>,
         (tx, rx): (T, W),
         (seen, session): (MacSeen, StopNeeded),
         (counter, hart): (C::Counter, W::Hart),
         channel: Channel,
-    ) -> Self {
+    ) -> Occupied<'p, Self> {
         crate::transmit::entries::serves::<C::Layout>();
-        Self {
+        let port = Self {
             rights,
             tx,
             rx,
@@ -581,7 +584,8 @@ impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> Port<'e, 'id, C, T, W> {
             channel,
             round: Instant::EPOCH,
             radio: Radio::Stopped,
-        }
+        };
+        Occupied::fill(place, port)
     }
 
     /// A start begins, before the session is asked for the MAC: what an ended run indicated is let

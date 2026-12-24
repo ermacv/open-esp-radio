@@ -37,7 +37,7 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   unread. It refuses nothing.
 - **The port** (`wifi::Port`) is one type over the parts below for the installation's life, and what
   the engine is given: the contract's `DataPlanePort`, `PortRates` and `TxPort`, for both roles, and
-  its task's `PortWake`. Its one state is the run: the MAC, its bank unmasked, the ring served. Whoever
+  its task's `PortWake`. It is built in the place where it stays (`build`). Its one state is the run: the MAC, its bank unmasked, the ring served. Whoever
   starts the radio builds that and gives it whole (`start`), and has its parts back at the halt
   (`halt`); the MAC at its block's reset, shown to it (`at_reset`), ends what the run left. The
   contract's `RadioPort`, whose starts and stops are polled, is not implemented: the tests have one
