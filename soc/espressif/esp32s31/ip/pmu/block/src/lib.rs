@@ -6,7 +6,7 @@
 //! - [`BootPower`] (`PmuBootClock`): the PLLs' immediate ties and the PSRAM
 //!   PHY's supply, the bootstrap's;
 //! - [`ActivePower`] (`PmuActiveCkPower`): the active state's clock power and
-//!   the harts' supply, in the bootstrap's stage ([`Plls`]) or the radio's
+//!   the supplies of the harts and of the LP system, in the bootstrap's stage ([`Plls`]) or the radio's
 //!   ([`Radio`]).
 //!
 //! Each field has one writer: the CPU clock's lane and the memory PLL's

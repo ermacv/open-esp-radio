@@ -1,14 +1,15 @@
 //! The PMU's active state: its clock power (`PMU.HP_ACTIVE_HP_CK_POWER`), one
 //! word that holds the PLLs' power (the CPLL's and the MPLL's, the MPLL
-//! being PSRAM's clock) beside the radio front end's, and the regulator that
-//! supplies the harts' domain (`PMU.HP_ACTIVE_HP_REGULATOR0`).
+//! being PSRAM's clock) beside the radio front end's, and the regulators
+//! that supply the harts' domain (`PMU.HP_ACTIVE_HP_REGULATOR0`) and the LP system
+//! (`PMU.HP_SLEEP_LP_REGULATOR0`).
 //!
-//! The two words are a part of their own (`PmuActiveCkPower`), and this module is
+//! The three words are a part of their own (`PmuActiveCkPower`), and this module is
 //! the one place that names their accessors. Their owner has one of two stages,
 //! each giving its own fields and nothing else:
 //!
 //! - [`Plls`]: the bootstrap's (the HAL's `Root::into_bootstrap`), which
-//!   sets the harts' supply and keeps the PLLs it runs on powered;
+//!   sets the two supplies and keeps the PLLs it runs on powered;
 //! - [`Radio`]: the radio domain's (the HAL's `Root::into_runtime`), which
 //!   powers the front end and its baseband's analog I²C.
 //!
@@ -42,7 +43,7 @@ mod tests;
 /// HW_S31_WORDS_AT_BOOT_20261224 (24 in the field at the image's entry).
 pub const ACTIVE_OUTPUT: U32<5> = U32::constant::<26>();
 
-/// The bootstrap's stage: the harts' supply and the PLLs' power.
+/// The bootstrap's stage: the two supplies and the PLLs' power.
 #[derive(Debug)]
 pub enum Plls {}
 
@@ -169,6 +170,24 @@ impl<P: Placement> ActivePower<Plls, P> {
                 .set_hp_active_hp_regulator_slp_mem_dbias(U32::constant::<0>())
                 .set_hp_active_hp_regulator_slp_logic_dbias(U32::constant::<0>())
                 .set_hp_active_hp_regulator_dbias(ACTIVE_OUTPUT);
+        });
+    }
+
+    /// Supply the LP system in its active state as the vendor's `pmu_init` does: the
+    /// regulator on at [`ACTIVE_OUTPUT`], its sleep supply off, the code zero. One
+    /// store.
+    ///
+    /// The word is named for the HP system's sleep, but it is the LP system's
+    /// active state, which holds while the harts run too. The light sleep writes
+    /// the LP system's sleep state, another word.
+    ///
+    /// SOURCE: ESP_IDF_4D80C1B2_S31_ACTIVE_REGULATOR.
+    pub fn supply_lp_system(&mut self) {
+        self.part.modify_hp_sleep_lp_regulator0(|w| {
+            w.clear_hp_sleep_lp_regulator_slp_xpd()
+                .set_hp_sleep_lp_regulator_xpd()
+                .set_hp_sleep_lp_regulator_slp_dbias(U32::constant::<0>())
+                .set_hp_sleep_lp_regulator_dbias(ACTIVE_OUTPUT);
         });
     }
 

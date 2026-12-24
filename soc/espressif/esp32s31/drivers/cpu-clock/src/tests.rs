@@ -98,22 +98,27 @@ impl Run {
             .collect()
     }
 
-    /// The bring-up's first write is the harts' supply, the vendor's code 26
-    /// driving a regulator that is on; what it writes after it.
-    fn after_the_supply(&self) -> Vec<Access> {
+    /// The bring-up's first two writes are the supplies, the harts' and the LP
+    /// system's: the vendor's code 26, driving regulators that are on. What it
+    /// writes after them.
+    fn after_the_supplies(&self) -> Vec<Access> {
         let writes = self.writes();
-        let Some((first, rest)) = writes.split_first() else {
-            panic!("the supply is written");
+        let Some((supplies, rest)) = writes.split_first_chunk::<2>() else {
+            panic!("the supplies are written");
         };
-        assert_eq!(first.region, PMU);
         let mut words = std::vec![0_u32; PMU.bytes() / 4];
-        words[first.offset.get() as usize / 4] = first.value;
-        let word = PmuActiveCkPower::host(&mut words)
-            .expect("the copy holds the block")
-            .read_hp_active_hp_regulator0();
-        assert_eq!(word.hp_active_hp_regulator_dbias().get(), 26);
-        assert!(word.dig_regulator0_dbias_sel());
-        assert!(word.hp_active_hp_regulator_xpd());
+        for supply in supplies {
+            assert_eq!(supply.region, PMU);
+            words[supply.offset.get() as usize / 4] = supply.value;
+        }
+        let part = PmuActiveCkPower::host(&mut words).expect("the copy holds the block");
+        let harts = part.read_hp_active_hp_regulator0();
+        assert_eq!(harts.hp_active_hp_regulator_dbias().get(), 26);
+        assert!(harts.dig_regulator0_dbias_sel());
+        assert!(harts.hp_active_hp_regulator_xpd());
+        let lp = part.read_hp_sleep_lp_regulator0();
+        assert_eq!(lp.hp_sleep_lp_regulator_dbias().get(), 26);
+        assert!(lp.hp_sleep_lp_regulator_xpd());
         rest.to_vec()
     }
 }
@@ -231,7 +236,7 @@ fn assert_set_up(seen: &[Seen]) {
 fn a_clock_already_as_wanted_is_kept_unwritten() {
     let run = run(tree(Update::Completes, Calibration::Ends), Found::Wanted);
     assert_eq!(run.answered, Ok(ClockStart::Kept));
-    assert_eq!(run.after_the_supply(), []);
+    assert_eq!(run.after_the_supplies(), []);
     assert_eq!(run.seen(), []);
 }
 
@@ -245,7 +250,7 @@ fn every_difference_runs_the_one_set_up_from_the_reset_clock() {
     ] {
         let run = run(tree(Update::Completes, Calibration::Ends), found);
         assert_eq!(run.answered, Ok(ClockStart::SetUp), "{found:?}");
-        assert!(!run.after_the_supply().is_empty(), "{found:?}");
+        assert!(!run.after_the_supplies().is_empty(), "{found:?}");
         let seen = run.seen();
         assert_set_up(&seen);
         assert!(!seen.contains(&Seen::OtherTie), "{found:?}");

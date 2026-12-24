@@ -6,9 +6,10 @@
 //! pair when the root is that PLL. The caller gives each wanted value in
 //! its block's own type; this driver looks none up.
 //!
-//! The harts' supply comes first, whatever is found: the regulator's output that the
-//! vendor sets before it raises the clock (`ActivePower::supply_harts`). At its
-//! reset's code no vendor's program runs its harts at our rates.
+//! The supplies come first, whatever is found: the output of the harts' regulator and
+//! of the LP system's that the vendor sets before it raises the clock
+//! (`ActivePower::supply_harts`, `ActivePower::supply_lp_system`). At the reset's code
+//! no vendor's program runs its harts at our rates.
 //!
 //! The clock's owner takes the clock as an earlier stage left it running
 //! (the ROM, or the vendor's loader), and compares every word it owns with
@@ -64,7 +65,7 @@ pub struct CpuClockDevices<'a, P: Placement, Q: Placement, R: Placement, S: Plac
     pub gates: &'a mut PllGates<R>,
     /// The CPU PLL's immediate power ties.
     pub power: &'a mut BootPower<S>,
-    /// The harts' supply and the CPU PLL's power in the PMU's active state.
+    /// The two supplies and the CPU PLL's power in the PMU's active state.
     pub active: &'a mut ActivePower<Plls, T>,
 }
 
@@ -114,7 +115,7 @@ impl From<WaitFailure> for CpuClockFailure {
 }
 
 /// Bring the CPU clock to `root` and `dividers`, with the CPU PLL at `pll`
-/// when the root needs it, under `deadline`, the harts' supply first: nothing of
+/// when the root needs it, under `deadline`, the two supplies first: nothing of
 /// the clock written when every word is the wanted one, else the one set-up from
 /// the reset clock.
 ///
@@ -146,6 +147,7 @@ where
         active,
     } = devices;
     active.supply_harts();
+    active.supply_lp_system();
     let wanted = clocks.root() == root
         && clocks.dividers() == dividers
         && pll.is_none_or(|pair| divider.dividers() == pair);
