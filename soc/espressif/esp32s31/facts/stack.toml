@@ -1,4 +1,4 @@
-schema = 7
+schema = 8
 
 # The compiler's lint on a value moved (`large_assignments`), and the threshold
 # of the reports of frames and of large values. The lint reads the functions of
@@ -12,6 +12,14 @@ max_move_bytes = 4096
 # (1 544 bytes), and below a state worth a place of its own: what is larger is a
 # state moved, and is built where it stays.
 max_copy_bytes = 2048
+# The same in a function that a hart's interrupt stack reaches, a level's task, a
+# handler or the exception: the temporary lies in SRAM for good.
+max_interrupt_copy_bytes = 512
+# The most octets a future holds of its own across a wait: its members, what it
+# captured among them, less the futures nested in them. A whole future grows with
+# every scope that nests, as the rule "A level is a guard" asks; its own octets
+# name the function that keeps too much.
+max_future_own_bytes = 512
 
 # One rule of size for both kinds of runtime stack, a hart's task stack and
 # its interrupt stack: a proven bound sizes the stack,

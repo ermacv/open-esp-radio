@@ -32,6 +32,9 @@ pub const MEMBER_BYTES: u64 = 128;
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Futures {
+    /// The most octets of its own that the stack policy lets a future hold across a wait
+    /// (`max_future_own_bytes`).
+    pub own_limit: u64,
     /// Every future, largest first.
     pub futures: Vec<Future>,
     /// Every copy of at least [`VALUE_BYTES`] in a future's poll, largest
@@ -52,8 +55,11 @@ pub struct Future {
     /// The future whose state holds it across a wait; none for one no
     /// other holds (a task's, made by the task's maker).
     pub holder: Option<String>,
-    /// Each wait: its line and the members of at least [`MEMBER_BYTES`]
-    /// held across it.
+    /// The size of the largest future nested in it across a wait; 0 where it
+    /// waits for none.
+    pub child: u64,
+    /// Each wait: its line, what the future holds of its own across it and the
+    /// members of at least [`MEMBER_BYTES`] held across it.
     pub waits: Vec<Wait>,
 }
 
@@ -63,6 +69,7 @@ pub struct Future {
 pub enum Kind {
     AsyncFn,
     AsyncBlock,
+    AsyncClosure,
 }
 
 /// One wait of a future (a variant `SuspendK` of its state).
@@ -73,6 +80,12 @@ pub struct Wait {
     pub number: u32,
     /// `file:line` of the wait, where the DWARF names it.
     pub source: Option<String>,
+    /// The octets of the future's own across it: every member, those too that are
+    /// not listed, less the futures nested in them.
+    pub own: u64,
+    /// The members that bear the name of another one and that the debug information
+    /// tells nothing of: they are in no figure here.
+    pub unseen: u32,
     /// The members held across it, largest first.
     pub members: Vec<Member>,
 }
@@ -128,6 +141,18 @@ impl Reading {
 }
 
 impl Future {
+    /// What it holds of its own across a wait: at the wait where that is the most.
+    pub fn own(&self) -> u64 {
+        self.waits.iter().map(|wait| wait.own).max().unwrap_or(0)
+    }
+
+    /// Its size above the largest future nested in it: what the function adds to
+    /// the futures around it, the rooms of finished waits and arguments kept beside
+    /// their locals among them.
+    pub fn added(&self) -> u64 {
+        self.bytes.saturating_sub(self.child)
+    }
+
     /// Where it lies and whether it is carried: in its holder's state, or
     /// no holder's; carried where a copy in a poll is read as it.
     pub fn place(&self, values: &[Value]) -> String {
@@ -161,17 +186,20 @@ impl Futures {
         out.push('\n');
         push_line!(
             out,
-            "every future, largest first (bytes, future, where it lies):"
+            "every future, largest first (bytes, the most it holds of its own across a wait, bytes above its largest future, future, where it lies):"
         );
         for future in &self.futures {
             push_line!(
                 out,
-                "{}\t{}{}\t{}",
+                "{}\t{}\t{}\t{}{}\t{}",
                 future.bytes,
+                future.own(),
+                future.added(),
                 future.name,
                 match future.kind {
                     Kind::AsyncFn => "",
                     Kind::AsyncBlock => " (async block)",
+                    Kind::AsyncClosure => " (async closure)",
                 },
                 future.place(&self.values)
             );
@@ -179,7 +207,7 @@ impl Futures {
         out.push('\n');
         push_line!(
             out,
-            "what each future of at least {HELD_FUTURE_BYTES} B holds across each wait (members of at least {MEMBER_BYTES} B):"
+            "what each future of at least {HELD_FUTURE_BYTES} B holds across each wait (its own bytes, then the members of at least {MEMBER_BYTES} B):"
         );
         for future in self
             .futures
@@ -188,14 +216,19 @@ impl Futures {
         {
             push_line!(out, "{} ({} B):", future.name, future.bytes);
             for wait in &future.waits {
-                if wait.members.is_empty() {
+                if wait.members.is_empty() && wait.own < MEMBER_BYTES && wait.unseen == 0 {
                     continue;
                 }
                 push_line!(
                     out,
-                    "  wait {} at {}: {}",
+                    "  wait {} at {}: {} of its own{}; {}",
                     wait.number,
                     wait.source.as_deref().unwrap_or("?"),
+                    wait.own,
+                    match wait.unseen {
+                        0 => String::new(),
+                        unseen => format!(", {unseen} of a doubled name unseen"),
+                    },
                     wait.members
                         .iter()
                         .map(|member| format!("{} {} ({})", member.name, member.bytes, member.ty))

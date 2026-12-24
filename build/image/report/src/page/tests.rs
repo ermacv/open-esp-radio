@@ -188,8 +188,8 @@ fn figures_are_grouped_and_bars_scale_to_the_most() {
     assert_eq!(kib(1536), "1.5 KB");
 }
 
-/// `report` with a futures part: a large future in its holder, one a copy
-/// in a poll reads as carried, a small one, and one value returned by
+/// `report` with a futures part: a future above the own limit in its holder, one that a
+/// copy in a poll reads as carried, a large one at the limit, and one value returned by
 /// value.
 fn with_futures(mut report: Report) -> Report {
     use crate::futures::{Future, Futures, Kind, Member, Reading, Value, Wait};
@@ -198,9 +198,12 @@ fn with_futures(mut report: Report) -> Report {
         kind: Kind::AsyncFn,
         bytes,
         holder: holder.map(str::to_owned),
+        child: 0,
         waits: vec![Wait {
             number: 3,
             source: Some("image.rs:2372".to_owned()),
+            own: 2700,
+            unseen: 0,
             members: vec![Member {
                 name: "up".to_owned(),
                 ty: "Readings".to_owned(),
@@ -210,10 +213,14 @@ fn with_futures(mut report: Report) -> Report {
     };
     analyzed(&mut report).parts.push(Part::Futures {
         futures: Futures {
+            own_limit: 512,
             futures: vec![
                 future("image::registered", 9160, Some("image::worker")),
                 future("image::carried", 2008, Some("image::registered")),
-                future("image::window", 384, Some("image::registered")),
+                Future {
+                    waits: Vec::new(),
+                    ..future("image::window", 4000, Some("image::registered"))
+                },
             ],
             values: vec![
                 Value {
@@ -252,8 +259,8 @@ fn the_large_futures_and_the_values_copied_in_a_poll_have_their_section() {
         .and_then(|rest| rest.split("<h2>").next())
         .expect("the section");
     assert!(section.contains("3 futures in the image"), "{section}");
-    // The two of at least 1 024 bytes are rows, the window is not; the
-    // two values are rows of their own table.
+    // The two above the own limit are rows, the window is not, however large as a whole;
+    // the two values are rows of their own table.
     let futures_rows =
         section.matches("<tr><td>").count() + section.matches("<tr class=\"warn\"><td>").count();
     assert_eq!(futures_rows, 2, "{section}");

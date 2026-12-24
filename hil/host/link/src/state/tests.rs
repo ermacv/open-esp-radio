@@ -20,7 +20,6 @@ const HEALTH: LinkHealth = LinkHealth {
     rx_overflows: 0,
     tx_frames: 2,
     tx_dropped: 0,
-    notes_dropped: 0,
 };
 
 const EVIDENCE: BootEvidence = BootEvidence {

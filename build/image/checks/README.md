@@ -2,7 +2,7 @@
 
 `oer-build-image-checks` owns the image pipeline's frame, interrupt, stack, placement and
 post-link input checks. The chip profile and stack policy supply their
-contracts; `cargo fw build` enforces the checks `interrupts`, `stack` and `copies`
+contracts; `cargo fw build` enforces the checks `interrupts`, `stack`, `copies` and `futures`
 and reports the others: frames, panic inventories, `placement`. What a link refuses
 is a gate for every build: a runtime stack that it can size from nothing, and
 strict code left in cached memory ([linker](../linker/README.md)).
@@ -249,7 +249,9 @@ a mark says where it may repeat, and decides nothing.
 **One thing of it is a check, `copies` (`copies::held`).** A copy of a constant
 size above the stack policy's `max_copy_bytes` (2048), in any function a root
 reaches, is refused with its size, its function, its source innermost first and
-its roots. `cargo fw build` requires it; the stand's harness reports it. The
+its roots. So is one above `max_interrupt_copy_bytes` (512) in a function that a
+hart's interrupt stack reaches, a level's task, a handler or the exception: its
+temporary lies in SRAM for good. `cargo fw build` requires it; the stand's harness reports it. The
 machine code is where every move of a state shows, in a generic function of a
 library as in the image's own, and those LLVM adds. The limit tells a state from
 data by size: the largest datum an image copies is a frame with its descriptor,
@@ -268,10 +270,17 @@ What the check does not see:
 Beside the copy report, `runtime-futures.txt` lists the runtime's futures
 and the large values their polls copy (`futures.rs`; the record's part,
 `oer_build_image_report::futures::Futures`). From the image's DWARF, one
-pass of its own: every future (a structure `{async_fn_env#N}` or
-`{async_block_env#N}`), its size, the future whose state holds it across a
-wait, and for each wait (`SuspendK`) its line and the members of at least
-128 bytes it holds (`futures::MEMBER_BYTES`), each with its type; the text
+pass of its own: every future (a structure `{async_fn_env#N}`,
+`{async_block_env#N}` or `{async_closure_env#N}`), its size, its size above the
+largest future nested in it, the future whose state holds it across a wait, and
+for each wait (`SuspendK`) its line, what the future holds of its own across it
+and the members of at least 128 bytes it holds (`futures::MEMBER_BYTES`), each
+with its type. **Its own** is every member, the small ones and what the future
+captured among them, less the futures nested in them, however deep: in an
+enumeration, a structure or an array, never behind a pointer. An array of arrays has the
+elements of every dimension; of an enumeration that holds a future the variant with the
+most of its own counts. What a future captured is read from its state `Unresumed`, and
+of a wait every other place once. The text
 lists the members of the futures of at least 512 bytes
 (`futures::HELD_FUTURE_BYTES`). A member that is a pointer or a reference
 has the pointer's size, its unit's address size where the DWARF states
@@ -284,10 +293,38 @@ innermost function, returned by value, where that function returns a type
 of exactly the copy's size; a future of exactly that size, carried; or a
 value of that size. A copy carries no type: the reading is the report's,
 not the machine code's. A future no copy reads as carried lies where it was
-made, in its holder's state or its task's place. The report decides
-nothing and fails no build; `cargo fw compare` names the futures of at
-least 1 024 bytes that grew, came or went and the values in a poll that
-came and went.
+made, in its holder's state or its task's place. `cargo fw compare` names the
+futures of at least 1 024 bytes that grew, came or went and the values in a poll
+that came and went.
+
+**One thing of it is a check, `futures` (`futures::held`).** A future that holds
+more than the stack policy's `max_future_own_bytes` (512) of its own across a wait
+is refused, with that wait's line and its members. `cargo fw build` requires it;
+the stand's harness reports it. A whole future grows with every scope that nests,
+as the rule "A level is a guard" asks; its own octets name the function that keeps
+too much. The compiler fixes a future's layout before it optimises, so the figure
+is the same at both levels.
+
+How a future stays small. Lend an async function what it needs, and pin a future
+where it is made. Let no arm of a `match` wait, and put no `?` into the arguments of
+a call that waits. Take a wait's result in a block of its own. Declare a value in the
+arm that uses it. Wait for room first and make the value afterwards. Write lines and
+reports into their owner's place.
+
+Worse than a large future, and no mending of one: a static claimed at run time or an
+`Option` filled and taken, to get a state out of it; a value cut into pieces;
+`#[inline(never)]` to push a temporary off the deepest path; a guard undone to save
+its 24 to 40 octets.
+
+What cannot be read is refused and is no figure (`futures::part`): debug information
+that names no wait of a future, a member without a size, a wait whose members have more
+octets than their future.
+
+What the check does not see: of two members of one wait with one name the compiler's
+debug information gives the first twice, its type and its place with it (rustc
+1.97.1). An argument that a local hides is seen, since it is read from `Unresumed`. The
+second of two locals of one name is in no figure, and a future it holds reads as held by
+nobody: the text says of such a wait how many members it did not see.
 
 The S31 accesses flash and PSRAM through separate MSPI controllers: a flash
 operation does not disable the PSRAM cache. Placement follows this hardware

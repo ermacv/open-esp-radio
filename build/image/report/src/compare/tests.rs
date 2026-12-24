@@ -357,6 +357,7 @@ fn with_futures(
     use crate::futures::{Future, Futures, Kind, Reading, Value};
     analyzed(&mut report).parts.push(Part::Futures {
         futures: Futures {
+            own_limit: 512,
             futures: futures
                 .iter()
                 .map(|(name, bytes)| Future {
@@ -364,6 +365,7 @@ fn with_futures(
                     kind: Kind::AsyncFn,
                     bytes: *bytes,
                     holder: None,
+                    child: 0,
                     waits: Vec::new(),
                 })
                 .collect(),

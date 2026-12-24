@@ -244,7 +244,15 @@ mod tests {
             ("esp32s31-rx-ring", "oer-hil-probes-esp32s31-rx-ring"),
         ] {
             for enforced in [
-                Enforced::Only([Check::Interrupts, Check::Stack, Check::Copies].into()),
+                Enforced::Only(
+                    [
+                        Check::Interrupts,
+                        Check::Stack,
+                        Check::Copies,
+                        Check::Futures,
+                    ]
+                    .into(),
+                ),
                 Enforced::Reported,
             ] {
                 let spec = spec(

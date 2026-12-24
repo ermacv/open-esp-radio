@@ -152,7 +152,6 @@ impl<'a> Dut<'a> {
                         serde_json::json!({
                             "tx_frames": health.tx_frames,
                             "tx_dropped": health.tx_dropped,
-                            "notes_dropped": health.notes_dropped,
                             "rx_frames": health.rx_frames,
                         })
                     })

@@ -549,6 +549,40 @@ fn an_unencodable_answer_is_refused_internal_and_counted() {
     assert!(host.frames().is_empty());
 }
 
+/// An image whose every request is an observation that the encoder refuses.
+struct Unencodable;
+
+impl crate::base::Requests for Unencodable {
+    const SESSIONS: bool = false;
+    type Trap = core::convert::Infallible;
+    fn decode(
+        _: &oer_protocols_hil_protocol::Frame<'_>,
+    ) -> Option<Result<Self, oer_protocols_hil_protocol::DecodeError>> {
+        Some(Ok(Self))
+    }
+}
+
+impl Serve<()> for Unencodable {
+    type Command = core::convert::Infallible;
+    fn serve<'f>(self, (): &mut (), frame: Frame<'f>) -> Served<'f, Self::Command> {
+        Served::Observed(frame.write(&Refusing))
+    }
+}
+
+#[test]
+fn an_unencodable_observation_is_refused_internal_and_what_follows_it_is_answered() {
+    let host = Host::default();
+    host.send_together(&[
+        frame(1, Probe(ProbeMode::Complete)),
+        frame(2, Probe(ProbeMode::Complete)),
+    ]);
+    run_until::<Unencodable, _, _>(&mut (), &mut (), &host, |host| rejections(host).len() == 2);
+    assert_eq!(
+        rejections(&host),
+        [(1, RejectReason::Internal), (2, RejectReason::Internal)]
+    );
+}
+
 #[test]
 fn a_trap_ends_the_run_only_after_its_answer_is_written() {
     let host = Host::default();
@@ -663,11 +697,22 @@ fn the_bytes_the_early_writer_dropped_are_reported_when_the_console_starts() {
 }
 
 #[test]
-fn note_length_overflow_refuses_the_whole_line() {
-    let mut line = NoteLine::new();
-    line.length = usize::MAX;
-    assert_eq!(line.encode(&Note::diag_lost(1)), Err(TooLong));
-    assert_eq!(line.bytes, [0; MAX_NOTE_LINE + 1]);
+fn a_note_s_line_lies_in_the_encoder_s_place_whole_and_the_next_frame_after_it_is_whole_too() {
+    let mut encoder = FrameEncoder::new();
+    // What a frame left there is no part of the line.
+    encoder.place().fill(0xa5);
+    let line = note_line(&mut encoder, &Note::diag_lost(37)).to_vec();
+    assert_eq!(
+        decoded(&line)
+            .iter()
+            .map(|(_, words)| words.as_slice())
+            .collect::<Vec<_>>(),
+        [[37]]
+    );
+    assert!(line.len() <= MAX_NOTE_LINE && !line.contains(&0xa5));
+    let request = Envelope::new(BOOT, 0, 0, 1, GetBootStatus);
+    let after = encoder.encode(&request).expect("a frame").to_vec();
+    assert_eq!(after, FrameEncoder::new().encode(&request).unwrap());
 }
 
 #[test]
@@ -731,13 +776,14 @@ fn a_request_is_answered_only_once_the_frame_and_its_trailer_are_written() {
         };
         let mut output = Output { stuck, calls: 0 };
         let mut observer = ();
+        let mut rest = request.as_slice();
         let fed = core::pin::pin!(feed::<_, crate::base::NoRequests, (), _>(
             &mut writer,
             &mut observer,
             &mut output,
             &intake,
             &base,
-            &request,
+            &mut rest,
         ));
         let polled = fed.poll(&mut Context::from_waker(Waker::noop()));
         assert_eq!(polled.is_pending(), stuck <= 2);

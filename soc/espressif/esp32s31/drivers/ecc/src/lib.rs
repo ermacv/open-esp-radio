@@ -323,22 +323,31 @@ impl<A, H: Places, W: Waits, K: SettleCounter> Running<'_, '_, A, H, W, K> {
     pub fn ended(mut self) -> impl Future<Output = Completion<A>> {
         let (waits, counter, limit) = (self.waits, self.counter, self.limit);
         async move {
+            // The interrupt's end is waited for by a reference, before a question is
+            // moved out of its place: across the wait it would lie twice. The ends of a
+            // procedure are polled, below.
+            let ended = match &self.work {
+                Work::Product(told, _) | Work::Check(told, _) | Work::Sum(told, _) => {
+                    told.end(waits, limit).await
+                }
+                Work::Map(..) | Work::Decompress(..) => Ok(()),
+            };
             match self.work {
-                Work::Product(ref product, asked) => match product.end(waits, limit).await {
+                Work::Product(ref product, asked) => match ended {
                     Ok(()) => match product.point() {
                         Ok((x, y)) => asked.product(x, y),
                         Err(stop) => asked.stopped(recorded(self.last_stop, stop)),
                     },
                     Err(stop) => asked.stopped(recorded(self.last_stop, stop)),
                 },
-                Work::Check(ref check, asked) => match check.end(waits, limit).await {
+                Work::Check(ref check, asked) => match ended {
                     Ok(()) => asked.verdict(match check.block.verdict() {
                         VerificationResult::OnCurve => Verdict::OnCurve,
                         VerificationResult::OffCurve => Verdict::Off,
                     }),
                     Err(stop) => asked.stopped(recorded(self.last_stop, stop)),
                 },
-                Work::Sum(ref sum, asked) => match sum.end(waits, limit).await {
+                Work::Sum(ref sum, asked) => match ended {
                     Ok(()) => match sum.point() {
                         Ok((x, y)) => asked.sum(finite(x, y)),
                         Err(stop) => asked.stopped(recorded(self.last_stop, stop)),
@@ -347,17 +356,20 @@ impl<A, H: Places, W: Waits, K: SettleCounter> Running<'_, '_, A, H, W, K> {
                 },
                 Work::Map(ref mut settled, ref mut mapping, asked) => loop {
                     match mapping.turn(&mut settled.products(counter, self.last_stop)) {
-                        Ok(Turn::Going) => waits.give_way().await,
+                        Ok(Turn::Going) => {}
                         Ok(Turn::Ended(point)) => break asked.mapped(&point),
                         Err(stopped) => break asked.stopped(stopped),
                     }
+                    // Behind the match: an arm that waits keeps the turn's result.
+                    waits.give_way().await;
                 },
                 Work::Decompress(ref mut settled, ref mut search, asked) => loop {
                     match search.turn(&mut settled.products(counter, self.last_stop)) {
-                        Ok(Turn::Going) => waits.give_way().await,
+                        Ok(Turn::Going) => {}
                         Ok(Turn::Ended(candidate)) => break asked.decompressed(candidate),
                         Err(stopped) => break asked.stopped(stopped),
                     }
+                    waits.give_way().await;
                 },
             }
         }

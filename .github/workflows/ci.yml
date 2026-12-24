@@ -196,17 +196,12 @@ jobs:
       - name: Clippy for the chip target
         # Every package the chip builds: the libraries, the platform and
         # image packages, and the probes, the instrumented ones with their
-        # cfgs. One JSON per run. The step's exit code is its gate: the
-        # table denies every warning. `large_futures`, a report until its own
-        # gate, is forced to a warning in every chip package
-        # (`--force-warn`), which no denial raises, and the JSON is read for
-        # its list alone. `cargo lint --chip` gives the target, the rules of
-        # an image's code and the chip `oer` is built for, as a person
-        # checks one package (`tools/lint`).
+        # cfgs. The step's exit code is its gate: the table denies every
+        # warning. `cargo lint --chip` gives the target, the rules of an
+        # image's code and the chip `oer` is built for, as a person checks one
+        # package (`tools/lint`).
         run: |
           meta=$(cargo metadata --format-version 1 --no-deps --locked)
-          json="$RUNNER_TEMP/chip-clippy.json"
-          : > "$json"
           status=0
           image=$(cargo lint packages --locked | jq -R . | jq -s .)
           libraries() {
@@ -242,8 +237,7 @@ jobs:
               | .features | keys[] | select(. != "default")' <<<"$meta"
           }
           chip() {
-            cargo lint --chip --locked --message-format=json "$@" \
-              -- --force-warn clippy::large_futures >> "$json" || status=$?
+            cargo lint --chip --locked "$@" || status=$?
           }
           chip $(libraries)
           # `oer` by its features: the images that turn them on are
@@ -278,14 +272,6 @@ jobs:
           for cfg in oer_trace oer_debug_control oer_cpu_load oer_profile; do
             chip --cfg "$cfg" --target-dir "target/instrumented/$cfg" $(libraries)
           done
-          # Every diagnostic, then the report: the futures above the
-          # threshold.
-          jq -rs '[.[] | select(.reason == "compiler-message") | .message.rendered]
-            | unique | .[]' "$json" || true
-          futures=$(jq -rs '[.[] | select(.reason == "compiler-message")
-            | select((.message.code.code // "") == "clippy::large_futures")
-            | .message.rendered] | unique | length' "$json" || echo "unread")
-          echo "large_futures: $futures"
           exit "$status"
       - name: Firmware packages for the chip target
         run: |
@@ -308,8 +294,20 @@ jobs:
         # with the linked image's checks: its link proves the bounds or fails,
         # an example's but for the task stack it declares. Each at
         # both levels: the product's size and speed (level 3), each of which
-        # must link with its proofs.
+        # must link with its proofs. Every image is built whatever became of the
+        # one before it, and the step's exit is the last failure's.
+        # The two radio probes hold more in a future, or on an interrupt stack, than
+        # the policy's limits (tasks/754, request D): they are built with
+        # `--diagnostic`, their checks reported.
         run: |
+          status=0
+          build() {
+            case "$1" in
+              esp32s31-case-c-sender | esp32s31-rx-ring)
+                cargo fw build "$@" --diagnostic || status=$? ;;
+              *) cargo fw build "$@" || status=$? ;;
+            esac
+          }
           meta=$(cargo metadata --format-version 1 --no-deps --locked)
           images=$(jq -r '.packages[]
             | select((.manifest_path | contains("/examples/"))
@@ -318,22 +316,26 @@ jobs:
             | .manifest_path | split("/") | .[-2]' <<<"$meta")
           while read -r image; do
             [ -n "$image" ] || continue
-            cargo fw build "$image"
-            cargo fw build "$image" --level speed
+            build "$image"
+            build "$image" --level speed
           done <<<"$images"
+          exit "$status"
       - name: HIL image builds
         # Every HIL image the workspace builds, with the linked image's checks,
         # at both levels; one outside the workspace (its `exclude`) is not
-        # built.
+        # built. As the step above, it builds every one.
+        if: ${{ !cancelled() }}
         run: |
+          status=0
           meta=$(cargo metadata --format-version 1 --no-deps --locked)
           images=$(jq -r '.packages[]
             | select(.manifest_path | test("/hil/images/[^/]+/Cargo.toml$"))
             | .manifest_path | split("/") | .[-2]' <<<"$meta")
           while read -r image; do
-            cargo fw build "hil-$image"
-            cargo fw build "hil-$image" --level speed
+            cargo fw build "hil-$image" || status=$?
+            cargo fw build "hil-$image" --level speed || status=$?
           done <<<"$images"
+          exit "$status"
       - name: Image sizes at both levels
         # One table: each image built at both levels, its `runtime.bin` at
         # each, the difference, and each hart's interrupt-stack bound at each
@@ -366,8 +368,11 @@ jobs:
         # Compile every probe, including board self-checks, without vendor pins.
         # Discover packages from the workspace so new probes join this check;
         # one whose stacks are sized from their bounds is the image
-        # build's; here the ones that declare their stacks' sizes.
+        # build's; here the ones that declare their stacks' sizes. As the
+        # image builds, it builds every one.
+        if: ${{ !cancelled() }}
         run: |
+          status=0
           meta=$(cargo metadata --format-version 1 --no-deps --locked)
           packages=$(jq -r '.packages[]
             | select(.manifest_path | contains("/hil/probes/"))
@@ -375,8 +380,9 @@ jobs:
             | .name' <<<"$meta")
           while read -r package; do
             [ -n "$package" ] || continue
-            cargo fw probe "$package"
+            cargo fw probe "$package" || status=$?
           done <<<"$packages"
+          exit "$status"
       - name: Image reports
         # The text and JSON reports beside each image's ELFs (stack bounds,
         # unresolved sites, reachability, panics, sizes), also when a later

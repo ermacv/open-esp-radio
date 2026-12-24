@@ -463,11 +463,11 @@ mod tests {
                 &workspace_,
                 &split("oer-portable-values-bounded"),
                 &split("one"),
-                &split("--force-warn clippy::large_futures")
+                &split("--force-warn clippy::todo")
             ),
             Ok(split(&format!(
                 "{image} --features one -p oer-portable-values-bounded {RULES} \
-                 --force-warn clippy::large_futures"
+                 --force-warn clippy::todo"
             )))
         );
         assert_eq!(

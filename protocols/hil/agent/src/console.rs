@@ -23,15 +23,18 @@
 //! the early writer's losses. The console formats no text. A run ends by a trap a
 //! command asked for, or never.
 
-use core::{future::Future, pin::pin};
+use core::{convert::Infallible, future::Future, pin::pin};
 
 use embassy_futures::select::{Either, select};
 use oer_portable_records_diagnostics::{MAX_NOTE_LINE, Note, emit_note};
+use oer_portable_values_bounded::Length;
 use oer_protocols_hil_protocol::base::{ImageKeySet, RejectReason, Rejected};
-use oer_protocols_hil_protocol::{FrameDecoder, FrameEncoder, RequestIdentity};
+use oer_protocols_hil_protocol::{
+    FrameDecoder, FrameEncoder, MAX_WIRE_FRAME_BYTES, RequestIdentity,
+};
 
 use crate::base::{Answer, Intake, Platform, Request, Sent};
-use crate::serve::{After, Answer as _, Frame, Run, Serve, Served, Written};
+use crate::serve::{After, Frame, Ran, Run, Serve, Served, Unanswered, Written};
 
 /// The console's octets both ways, as its chip carries them. Neither call refuses: a
 /// host that is not there is waited for.
@@ -72,8 +75,6 @@ struct Counts {
     sent_frames: u32,
     /// Messages lost: not encoded, or commands that gave no answer.
     dropped: u32,
-    /// The console's notes that did not fit their line.
-    notes_dropped: u32,
 }
 
 impl Counts {
@@ -81,7 +82,6 @@ impl Counts {
         Sent {
             frames: self.sent_frames,
             dropped: self.dropped,
-            notes_dropped: self.notes_dropped,
         }
     }
 
@@ -130,7 +130,6 @@ impl Writer {
             counts: Counts {
                 sent_frames: 0,
                 dropped: 0,
-                notes_dropped: 0,
             },
         }
     }
@@ -196,88 +195,140 @@ struct Base<'a, P> {
     platform: &'a P,
 }
 
-/// What feeding bytes came to.
-enum Fed<'b, C> {
+/// What the bytes taken so far came to.
+enum Taken<'f, C> {
     /// Every byte was taken.
-    Done,
-    /// A command was decoded while none was in work, and these bytes follow it.
-    Command(RequestIdentity, C, &'b [u8]),
+    All,
+    /// An answer's frame, encoded, and what its write is followed by.
+    Answered(Written<'f>, Then),
+    /// A command of the image, decoded.
+    Command(RequestIdentity, C),
 }
 
-/// Feeds one byte to the intake, answering the base module and the image's
-/// observations as they are decoded; a command of the image is given back.
-async fn feed_byte<P: Platform, R: Serve<O>, O, E: Transport>(
-    writer: &mut Writer,
-    observer: &mut O,
-    tx: &mut E,
-    intake: &Intake<'_>,
-    base: &Base<'_, P>,
-    byte: u8,
-) -> Option<(RequestIdentity, R::Command)> {
-    let sent = writer.counts.sent();
-    match intake.receive_byte::<R>(&mut writer.decoder, byte, sent)? {
-        Request::Answer(identity, answer) => {
-            let frame = writer.frames.frame(base.boot, identity);
-            let written = base_frame(frame, &answer, base.image_keys, base.platform);
-            let sent = send(&mut writer.counts, tx, written).await;
-            match (sent, &answer) {
-                (Delivery::Unencoded, _) | (Delivery::Whole, Answer::Rejected(_)) => {}
-                (Delivery::Whole, _) => base.platform.answered(),
-            }
-            None
-        }
-        Request::Serve(identity, own) => {
-            match own.serve(observer, writer.frames.frame(base.boot, identity)) {
-                Served::Observed(written) => {
-                    match send(&mut writer.counts, tx, written).await {
-                        Delivery::Whole => base.platform.answered(),
-                        Delivery::Unencoded => {
-                            reject(writer, tx, base.boot, identity, RejectReason::Internal).await;
-                        }
-                    }
-                    None
-                }
-                Served::Command(command) => Some((identity, command)),
-            }
-        }
-    }
+/// What follows an answer's write.
+enum Then {
+    /// Nothing: a refusal is no answer.
+    Nothing,
+    /// The platform is told of an answer that is written whole.
+    Answered,
+    /// As [`Self::Answered`], and an answer that could not be encoded is refused to the
+    /// host.
+    AnsweredOrRefused(RequestIdentity),
 }
 
-/// Feeds `bytes` while no command is in work: the first one decoded ends it.
-async fn feed<'b, P: Platform, R: Serve<O>, O, E: Transport>(
-    writer: &mut Writer,
+/// Takes `rest`'s bytes one by one until one of them completes a request that is to be
+/// answered or a command. No wait: a request ends here, and only its encoded frame is
+/// left of it for the wait that sends it.
+fn take<'f, P: Platform, R: Serve<O>, O>(
+    decoder: &mut FrameDecoder,
+    frames: &'f mut Frames,
+    sent: Sent,
     observer: &mut O,
-    tx: &mut E,
     intake: &Intake<'_>,
     base: &Base<'_, P>,
-    bytes: &'b [u8],
-) -> Fed<'b, R::Command> {
-    let mut rest = bytes;
+    rest: &mut &[u8],
+) -> Taken<'f, R::Command> {
     while let Some((&byte, after)) = rest.split_first() {
-        rest = after;
-        if let Some((identity, command)) =
-            feed_byte::<_, R, O, E>(writer, observer, tx, intake, base, byte).await
-        {
-            return Fed::Command(identity, command, rest);
+        *rest = after;
+        match intake.receive_byte::<R>(decoder, byte, sent) {
+            None => {}
+            Some(Request::Answer(identity, answer)) => {
+                let frame = frames.frame(base.boot, identity);
+                let then = match answer {
+                    Answer::Rejected(_) => Then::Nothing,
+                    Answer::Hello(_) | Answer::ImageKeys(_) | Answer::Boot | Answer::Link(_) => {
+                        Then::Answered
+                    }
+                };
+                return Taken::Answered(
+                    base_frame(frame, &answer, base.image_keys, base.platform),
+                    then,
+                );
+            }
+            Some(Request::Serve(identity, own)) => {
+                return match own.serve(observer, frames.frame(base.boot, identity)) {
+                    Served::Observed(written) => {
+                        Taken::Answered(written, Then::AnsweredOrRefused(identity))
+                    }
+                    Served::Command(command) => Taken::Command(identity, command),
+                };
+            }
         }
     }
-    Fed::Done
+    Taken::All
 }
 
-/// Feeds `bytes` while a command is in work: another is refused busy.
+/// Feeds `rest`, answering the base module and the image's observations as they are
+/// decoded; the first command decoded ends it, and `rest` is what follows it.
+async fn feed<P: Platform, R: Serve<O>, O, E: Transport>(
+    writer: &mut Writer,
+    observer: &mut O,
+    tx: &mut E,
+    intake: &Intake<'_>,
+    base: &Base<'_, P>,
+    rest: &mut &[u8],
+) -> Option<(RequestIdentity, R::Command)> {
+    loop {
+        let sent = writer.counts.sent();
+        let (written, then) = match take::<_, R, O>(
+            &mut writer.decoder,
+            &mut writer.frames,
+            sent,
+            observer,
+            intake,
+            base,
+            rest,
+        ) {
+            Taken::All => return None,
+            Taken::Command(identity, command) => return Some((identity, command)),
+            Taken::Answered(written, then) => (written, then),
+        };
+        let delivery = send(&mut writer.counts, tx, written).await;
+        match (delivery, then) {
+            (Delivery::Whole, Then::Answered | Then::AnsweredOrRefused(_)) => {
+                base.platform.answered();
+            }
+            (Delivery::Unencoded, Then::AnsweredOrRefused(identity)) => {
+                reject(writer, tx, base.boot, identity, RejectReason::Internal).await;
+            }
+            (_, Then::Nothing) | (Delivery::Unencoded, Then::Answered) => {}
+        }
+    }
+}
+
+/// Feeds `rest` whole while a command is in work: another is refused busy.
 async fn feed_busy<P: Platform, R: Serve<O>, O, E: Transport>(
     writer: &mut Writer,
     observer: &mut O,
     tx: &mut E,
     intake: &Intake<'_>,
     base: &Base<'_, P>,
-    bytes: &[u8],
+    mut rest: &[u8],
 ) {
-    for &byte in bytes {
-        if let Some((identity, _)) =
-            feed_byte::<_, R, O, E>(writer, observer, tx, intake, base, byte).await
-        {
-            reject(writer, tx, base.boot, identity, RejectReason::Busy).await;
+    loop {
+        // Of a command that is refused its identity is enough.
+        let refused = feed::<_, R, O, E>(writer, observer, tx, intake, base, &mut rest)
+            .await
+            .map(|(identity, _)| identity);
+        let Some(identity) = refused else { return };
+        reject(writer, tx, base.boot, identity, RejectReason::Busy).await;
+    }
+}
+
+/// What a command came to, encoded: its answer's frame and what follows the frame's
+/// write. A command that gave no answer is counted, and has no frame.
+fn encoded<'f, A: crate::serve::Answer, T>(
+    ran: Ran<A, T>,
+    frames: &'f mut Frames,
+    counts: &mut Counts,
+    boot: u64,
+    request: RequestIdentity,
+) -> Option<(Written<'f>, After<T>)> {
+    match ran {
+        Ok((answer, after)) => Some((answer.write(frames.frame(boot, request)), after)),
+        Err(Unanswered) => {
+            counts.lose();
+            None
         }
     }
 }
@@ -322,7 +373,8 @@ where
     // loss is never silent.
     let lost = P::take_lost();
     if lost != 0 {
-        write_note(&mut writer.counts, endpoint, &Note::diag_lost(lost)).await;
+        let line = note_line(&mut writer.frames.encoder, &Note::diag_lost(lost));
+        endpoint.send(line).await;
     }
     let mut chunk = [0_u8; RX_CHUNK];
     // The bytes of the last read not yet fed.
@@ -333,95 +385,67 @@ where
             if unfed.is_empty() {
                 unfed = endpoint.receive(&mut chunk).await;
             }
-            match feed::<_, R, O, E>(writer, observer, endpoint, intake, &base, unfed).await {
-                Fed::Done => unfed = &[],
-                Fed::Command(identity, command, rest) => {
-                    unfed = rest;
-                    break (identity, command);
-                }
+            if let Some(decoded) =
+                feed::<_, R, O, E>(writer, observer, endpoint, intake, &base, &mut unfed).await
+            {
+                break decoded;
             }
         };
         // A command in work: it borrows the commanding value alone, while the
-        // observations and the base module are answered beside it.
-        let mut work = pin!(command.run(commander));
-        let ran = loop {
-            feed_busy::<_, R, O, E>(writer, observer, endpoint, intake, &base, unfed).await;
-            unfed = &[];
-            match select(work.as_mut(), endpoint.receive(&mut chunk)).await {
-                Either::First(ran) => break ran,
-                Either::Second(bytes) => unfed = bytes,
-            }
-        };
-        match ran {
-            Ok((answer, after)) => {
-                let written = answer.write(writer.frames.frame(boot, identity));
-                match send(&mut writer.counts, endpoint, written).await {
-                    Delivery::Whole => {
-                        platform.answered();
-                        if let After::Trap(trap) = after {
-                            return trap;
-                        }
+        // observations and the base module are answered beside it. It ends with this
+        // block, and its answer in it: what is sent below is the encoded frame.
+        let encoded = {
+            let mut work = pin!(command.run(commander));
+            loop {
+                feed_busy::<_, R, O, E>(writer, observer, endpoint, intake, &base, unfed).await;
+                unfed = &[];
+                match select(work.as_mut(), endpoint.receive(&mut chunk)).await {
+                    Either::First(ran) => {
+                        break encoded(ran, &mut writer.frames, &mut writer.counts, boot, identity);
                     }
-                    Delivery::Unencoded => {
-                        reject(writer, endpoint, boot, identity, RejectReason::Internal).await;
-                    }
+                    Either::Second(bytes) => unfed = bytes,
                 }
             }
-            Err(_unanswered) => {
-                writer.counts.lose();
-                reject(writer, endpoint, boot, identity, RejectReason::Internal).await;
-            }
+        };
+        let trap = match encoded {
+            Some((written, after)) => match send(&mut writer.counts, endpoint, written).await {
+                Delivery::Whole => {
+                    platform.answered();
+                    Some(after)
+                }
+                Delivery::Unencoded => None,
+            },
+            None => None,
+        };
+        match trap {
+            Some(After::Trap(trap)) => return trap,
+            Some(After::Nothing) => {}
+            None => reject(writer, endpoint, boot, identity, RejectReason::Internal).await,
         }
     }
 }
 
-/// Writes one note as a whole line, or counts it where its line does not fit.
-async fn write_note(counts: &mut Counts, tx: &mut impl Transport, note: &Note<'_>) {
-    let mut line = NoteLine::new();
-    match line.encode(note) {
-        Ok(line) => tx.send(line).await,
-        Err(TooLong) => counts.notes_dropped = counts.notes_dropped.wrapping_add(1),
+const _: () = {
+    if MAX_WIRE_FRAME_BYTES < MAX_NOTE_LINE {
+        panic!("the encoder's place holds the longest line of a note");
     }
-}
+};
 
-/// A note outgrew its line: nothing of it is written.
-#[derive(Debug, Eq, PartialEq)]
-struct TooLong;
-
-/// One note as the `OER-DIAG:01` line the host decodes.
-struct NoteLine {
-    /// The line with its framing: `\r\n` before and after, then a NUL.
-    bytes: [u8; MAX_NOTE_LINE + 1],
-    length: usize,
-}
-
-impl NoteLine {
-    const fn new() -> Self {
-        Self {
-            bytes: [0; MAX_NOTE_LINE + 1],
-            length: 0,
+/// `note` as the `OER-DIAG:01` line the host decodes, numbered from the boot's shared note
+/// sequence: the whole line with its framing, `\r\n` before and after, in the place that
+/// `encoder` has for a frame. No frame is in work while a note is written. One emission has
+/// at most [`MAX_NOTE_LINE`] octets, which the place holds by the check above.
+fn note_line<'l>(encoder: &'l mut FrameEncoder, note: &Note<'_>) -> &'l [u8] {
+    let place = encoder.place();
+    let mut free = place.iter_mut();
+    let Ok(()) = emit_note(note, |bytes: &[u8]| {
+        for (from, to) in bytes.iter().zip(free.by_ref()) {
+            *to = *from;
         }
-    }
-
-    /// Numbers `note` from the boot's shared note sequence: the whole line with its
-    /// framing.
-    fn encode(&mut self, note: &Note<'_>) -> Result<&[u8], TooLong> {
-        emit_note(note, |bytes: &[u8]| {
-            let end = self.length.checked_add(bytes.len()).ok_or(TooLong)?;
-            let slot = if end <= MAX_NOTE_LINE {
-                self.bytes.get_mut(self.length..end)
-            } else {
-                None
-            };
-            let slot = slot.ok_or(TooLong)?;
-            slot.iter_mut()
-                .zip(bytes)
-                .for_each(|(to, from)| *to = *from);
-            self.length = end;
-            Ok(())
-        })?;
-        self.bytes.get(..self.length).ok_or(TooLong)
-    }
+        Ok::<(), Infallible>(())
+    });
+    let left = free.len();
+    Length::clamped(MAX_WIRE_FRAME_BYTES.wrapping_sub(left)).prefix(place)
 }
 
 #[cfg(test)]

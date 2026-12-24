@@ -154,6 +154,11 @@ impl FrameEncoder {
         }
     }
 
+    /// The place an encoded frame is made in, for octets sent between two frames.
+    pub fn place(&mut self) -> &mut [u8; MAX_WIRE_FRAME_BYTES] {
+        &mut self.wire
+    }
+
     /// Encodes one independently resynchronizable frame.
     ///
     /// A leading delimiter discards any preceding ROM or text output. The

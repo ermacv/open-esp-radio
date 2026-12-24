@@ -284,7 +284,6 @@ fn a_console_that_answers_is_told_from_a_silent_one_after_a_lost_response() {
                         rx_overflows: 0,
                         tx_frames: 0,
                         tx_dropped: 0,
-                        notes_dropped: 0,
                     },
                 );
             } else {

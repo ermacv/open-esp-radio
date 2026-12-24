@@ -378,7 +378,6 @@ fn a_board_that_answers_a_console_opened_anew_is_alive_and_tells_its_link_counte
         serde_json::json!({
             "tx_frames": crate::fakes::LINK_HEALTH.tx_frames,
             "tx_dropped": crate::fakes::LINK_HEALTH.tx_dropped,
-            "notes_dropped": crate::fakes::LINK_HEALTH.notes_dropped,
             "rx_frames": crate::fakes::LINK_HEALTH.rx_frames,
         })
     );

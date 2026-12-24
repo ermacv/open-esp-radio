@@ -535,20 +535,45 @@ fn recorded_site(caller: &str, bytes: Option<u32>, roots: &[&str]) -> recorded::
     }
 }
 
-fn held_to_2048(sites: Vec<recorded::CopySite>) -> Result<()> {
+/// Held to 2 048 octets, and to 512 where a level of hart 0 reaches.
+fn held_to_limits(sites: Vec<recorded::CopySite>) -> Result<()> {
     held(
         &recorded::Copies {
             entries: Vec::new(),
             roots: Some(vec!["CPU0".into()]),
             sites,
         },
-        2_048,
+        &Limits {
+            any: 2_048,
+            interrupt: 512,
+            interrupts: &["hart0-P3".to_owned()],
+        },
     )
 }
 
 #[test]
+fn a_copy_an_interrupt_stack_reaches_is_held_to_its_own_limit() {
+    let error = held_to_limits(vec![
+        recorded_site("level::moved", Some(513), &["CPU0", "hart0-P3"]),
+        recorded_site("level::kept", Some(512), &["hart0-P3"]),
+        recorded_site("task::moved", Some(2_048), &["CPU0"]),
+    ])
+    .expect_err("the level's copy is above its limit")
+    .to_string();
+    assert!(
+        error.contains(
+            "513 bytes in level::moved at 0x50000010, above 512 (`max_interrupt_copy_bytes`), \
+             reached from CPU0, hart0-P3"
+        ),
+        "{error}"
+    );
+    assert!(!error.contains("level::kept"), "{error}");
+    assert!(!error.contains("task::moved"), "{error}");
+}
+
+#[test]
 fn a_copy_above_the_limit_in_a_reached_function_is_refused_by_its_name_size_and_source() {
-    let error = held_to_2048(vec![
+    let error = held_to_limits(vec![
         recorded_site("library::place", Some(2_049), &["CPU0", "T1"]),
         recorded_site("library::frame", Some(2_048), &["CPU0"]),
         recorded_site("image::start", Some(4_188), &["CPU0"]),
@@ -557,7 +582,10 @@ fn a_copy_above_the_limit_in_a_reached_function_is_refused_by_its_name_size_and_
     .to_string();
     let first = error.find("4188 bytes in image::start").expect(&error);
     let second = error
-        .find("2049 bytes in library::place at 0x50000010, reached from CPU0, T1")
+        .find(
+            "2049 bytes in library::place at 0x50000010, above 2048 (`max_copy_bytes`), \
+             reached from CPU0, T1",
+        )
         .expect(&error);
     assert!(first < second, "largest first: {error}");
     assert!(error.contains("library.rs:7 <- image.rs:3"), "{error}");
@@ -567,7 +595,7 @@ fn a_copy_above_the_limit_in_a_reached_function_is_refused_by_its_name_size_and_
 #[test]
 fn a_copy_no_root_reaches_or_of_an_unknown_size_is_not_refused() {
     assert!(
-        held_to_2048(vec![
+        held_to_limits(vec![
             recorded_site("library::unreached", Some(9_000), &[]),
             recorded_site("library::variable", None, &["CPU0"]),
         ])

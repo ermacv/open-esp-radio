@@ -3058,6 +3058,7 @@ dependencies = [
  "embassy-futures",
  "oer-portable-memory-hand-over",
  "oer-portable-records-diagnostics",
+ "oer-portable-values-bounded",
  "oer-protocols-hil-protocol",
  "postcard-schema",
  "serde",

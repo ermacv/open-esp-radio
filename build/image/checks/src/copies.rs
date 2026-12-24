@@ -43,31 +43,58 @@ use oer_build_image_stack::{Analysis, Reason, Resolutions, TransferKind};
 use crate::Result;
 use crate::panics::Root;
 
-/// The check of `copies`: no site copies a constant size above `limit` in a
-/// function a root reaches. What is larger is a state moved, built in a frame
-/// and written to its place. A size the analysis does not know exactly, and a
-/// copy the source writes as a loop, are no such site.
+/// The largest copies of a constant size the check of `copies` admits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Limits<'a> {
+    /// In any function a root reaches.
+    pub any: u32,
+    /// In a function that a root of `interrupts` reaches: its frame lies on a
+    /// hart's interrupt stack, which is SRAM for good.
+    pub interrupt: u32,
+    /// The labels of the roots on the interrupt stacks: each hart's levels, its
+    /// handlers and its exception.
+    pub interrupts: &'a [String],
+}
+
+impl Limits<'_> {
+    /// The limit of a site by the roots that reach it, and its name in the policy.
+    fn of(&self, site: &recorded::CopySite) -> (u32, &'static str) {
+        if site.roots.iter().any(|root| self.interrupts.contains(root)) {
+            (self.interrupt.min(self.any), "max_interrupt_copy_bytes")
+        } else {
+            (self.any, "max_copy_bytes")
+        }
+    }
+}
+
+/// The check of `copies`: no site copies a constant size above its limit
+/// ([`Limits`]) in a function a root reaches. What is larger is a state moved,
+/// built in a frame and written to its place. A size the analysis does not know
+/// exactly, and a copy the source writes as a loop, are no such site.
 ///
 /// # Errors
 ///
-/// Each such site, largest first, with its size, its function, its source
-/// innermost first and the roots that reach it.
-pub fn held(copies: &recorded::Copies, limit: u32) -> Result<()> {
-    let mut above: Vec<(u32, &recorded::CopySite)> = copies
+/// Each such site, largest first, with its size, the limit it is above, its
+/// function, its source innermost first and the roots that reach it.
+pub fn held(copies: &recorded::Copies, limits: &Limits<'_>) -> Result<()> {
+    let mut above: Vec<(u32, (u32, &str), &recorded::CopySite)> = copies
         .sites
         .iter()
         .filter(|site| !site.roots.is_empty())
-        .filter_map(|site| Some((site.bytes.filter(|bytes| *bytes > limit)?, site)))
+        .filter_map(|site| {
+            let limit = limits.of(site);
+            Some((site.bytes.filter(|bytes| *bytes > limit.0)?, limit, site))
+        })
         .collect();
     if above.is_empty() {
         return Ok(());
     }
-    above.sort_by_key(|&(bytes, site)| (std::cmp::Reverse(bytes), site.site));
+    above.sort_by_key(|&(bytes, _, site)| (std::cmp::Reverse(bytes), site.site));
     let sites: Vec<String> = above
         .into_iter()
-        .map(|(bytes, site)| {
+        .map(|(bytes, (limit, policy), site)| {
             format!(
-                "  {bytes} bytes in {} at {:#010x}, reached from {}\n    {}",
+                "  {bytes} bytes in {} at {:#010x}, above {limit} (`{policy}`), reached from {}\n    {}",
                 site.caller.name,
                 site.site,
                 site.roots.join(", "),
@@ -76,8 +103,8 @@ pub fn held(copies: &recorded::Copies, limit: u32) -> Result<()> {
         })
         .collect();
     Err(format!(
-        "copies above {limit} bytes (`max_copy_bytes`): each is a state moved; build it where \
-         it stays and lend it from there:\n{}",
+        "copies above their limit: each is a state moved; build it where it stays and lend it \
+         from there:\n{}",
         sites.join("\n")
     )
     .into())
