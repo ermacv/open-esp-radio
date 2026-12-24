@@ -35,7 +35,7 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): `hal_he_init` offsets 0xb6..0xec, four ordered queue RMWs.
     fn clear_software_cts(&mut self) {
         // Physical protection words are traversed high-to-low.
-        for physical in Index::<4>::every().into_iter().rev() {
+        for physical in Index::<4>::every().rev() {
             self.tx_queue_control.modify_protection(physical, |w| {
                 w.set_software_cts(SoftwareCts::None);
             });
@@ -244,7 +244,7 @@ impl<P: Placement> Mac<P> {
             init.modify_multi_bssid_high(|w| {
                 w.set_bssid_index(0);
             });
-            for physical in Index::<8>::every().into_iter().rev() {
+            for physical in Index::<8>::every().rev() {
                 init.modify_queue_control(physical, |w| {
                     w.clear_qos_null_to_translated_bss();
                 });

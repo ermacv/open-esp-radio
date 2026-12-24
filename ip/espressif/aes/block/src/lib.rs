@@ -125,7 +125,7 @@ impl<P: Placement> Accelerator<P> {
 
     /// Write the key's eight words. A key of 128 bits is the first four.
     pub fn write_key(&mut self, words: &KeyWords) {
-        for (index, value) in Index::every().into_iter().zip(words) {
+        for (index, value) in Index::every().zip(words) {
             self.words.modify_key(index, |word| {
                 word.set_data(*value);
             });
@@ -134,7 +134,7 @@ impl<P: Placement> Accelerator<P> {
 
     /// Write the block to calculate over.
     pub fn write_block(&mut self, words: &BlockWords) {
-        for (index, value) in Index::every().into_iter().zip(words) {
+        for (index, value) in Index::every().zip(words) {
             self.words.modify_text_in(index, |word| {
                 word.set_data(*value);
             });
@@ -154,6 +154,6 @@ impl<P: Placement> Accelerator<P> {
 
     /// The calculated block, once the state is [`State::Idle`] again.
     pub fn read_block(&self) -> BlockWords {
-        Index::every().map(|index| self.words.read_text_out(index).data())
+        Index::array().map(|index| self.words.read_text_out(index).data())
     }
 }

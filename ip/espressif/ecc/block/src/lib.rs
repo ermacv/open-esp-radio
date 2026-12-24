@@ -266,7 +266,7 @@ impl<'s, P: Placement> Accelerator<'s, P> {
 
     /// Write `number` into `memory`'s first words.
     pub fn load(&mut self, memory: Memory, number: &Number) {
-        for (index, word) in Index::every().into_iter().zip(number) {
+        for (index, word) in Index::every().zip(number) {
             self.store(memory, index, *word);
         }
     }
@@ -274,7 +274,7 @@ impl<'s, P: Placement> Accelerator<'s, P> {
     /// Read the number in `memory`'s first words into `number`: a secret
     /// leaves the block for its reader's place alone.
     pub fn read(&self, memory: Memory, number: &mut Number) {
-        for (index, word) in Index::every().into_iter().zip(number) {
+        for (index, word) in Index::every().zip(number) {
             *word = self.word(memory, index);
         }
     }

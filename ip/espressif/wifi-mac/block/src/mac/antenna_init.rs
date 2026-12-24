@@ -16,14 +16,14 @@ impl<P: Placement> Mac<P> {
     /// words, each from its last element down.
     pub fn init_antenna(&mut self) {
         // First complete reverse traversal: one fresh-read edge per word.
-        for bank in Index::<4>::every().into_iter().rev() {
+        for bank in Index::<4>::every().rev() {
             self.tx_queue_vector.modify_length_control(bank, |w| {
                 w.clear_txrx_queue_antenna_last()
                     .clear_txrx_queue_antenna_value()
                     .clear_txrx_queue_antenna_enable();
             });
         }
-        for bank in Index::<4>::every().into_iter().rev() {
+        for bank in Index::<4>::every().rev() {
             self.antenna_init.modify_bank_control(bank, |w| {
                 w.set_bits_0_1_opaque(U32::constant::<0>())
                     .clear_bit_2_opaque();
@@ -32,7 +32,7 @@ impl<P: Placement> Mac<P> {
 
         // Second complete reverse traversal: the blob deliberately samples
         // each word again before every one of these three updates.
-        for bank in Index::<4>::every().into_iter().rev() {
+        for bank in Index::<4>::every().rev() {
             let vectors = &mut self.tx_queue_vector;
             vectors.modify_length_control(bank, |w| {
                 w.clear_tx_queue_antenna_last();
@@ -44,7 +44,7 @@ impl<P: Placement> Mac<P> {
                 w.clear_tx_queue_antenna_value();
             });
         }
-        for bank in Index::<4>::every().into_iter().rev() {
+        for bank in Index::<4>::every().rev() {
             let init = &mut self.antenna_init;
             init.modify_bank_control(bank, |w| {
                 w.clear_bit_3_opaque();

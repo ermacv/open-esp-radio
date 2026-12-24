@@ -182,7 +182,6 @@ impl<'a, const CREDITS: usize> Credits<'a, CREDITS> {
     /// The first free tag, and its credit.
     fn free(&self) -> Option<(Index<CREDITS>, &Credit<'a>)> {
         Index::every()
-            .into_iter()
             .zip(&self.credits)
             .find(|(_, credit)| credit.held.get() == Held::Free)
     }

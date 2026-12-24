@@ -112,7 +112,7 @@ impl<P: Placement> Mac<P> {
         let filters = &mut self.rx_filter;
         let bssids = &mut self.bssid_policy;
 
-        for (queue, interface) in Index::every().into_iter().zip(COLD_INTERFACES) {
+        for (queue, interface) in Index::every().zip(COLD_INTERFACES) {
             filters.modify_policy(queue, |w| {
                 w.set_receive_broadcast_check_bssid()
                     .set_receive_unicast_check_da();

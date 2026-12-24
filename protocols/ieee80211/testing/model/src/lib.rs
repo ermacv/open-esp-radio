@@ -1447,9 +1447,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
 
     /// The first free place.
     fn vacancy(&self) -> Option<Index<PLACES>> {
-        Index::every()
-            .into_iter()
-            .find(|at: &Index<PLACES>| !at.entry(&self.places).holds())
+        Index::every().find(|at: &Index<PLACES>| !at.entry(&self.places).holds())
     }
 
     fn free_places(&self) -> usize {

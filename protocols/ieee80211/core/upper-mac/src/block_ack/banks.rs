@@ -886,9 +886,8 @@ impl<
             released: 0,
             missing: 0,
         };
-        let Some(cell) = Index::<FRAMES>::every()
-            .into_iter()
-            .find(|cell| matches!(cell.entry(&self.frames), Cell::Free))
+        let Some(cell) =
+            Index::<FRAMES>::every().find(|cell| matches!(cell.entry(&self.frames), Cell::Free))
         else {
             report(events, || refused(ReorderCause::Full));
             return RxDisposition::Recycle(frame);

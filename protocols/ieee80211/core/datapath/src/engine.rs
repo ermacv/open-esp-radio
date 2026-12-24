@@ -278,7 +278,7 @@ impl<const PEERS: usize> Peer<PEERS> {
 
     /// Every peer, in their order.
     pub(crate) fn every() -> impl Iterator<Item = Self> {
-        Index::every().into_iter().map(Self)
+        Index::every().map(Self)
     }
 
     /// Its entry of a table of the peers.

@@ -108,7 +108,7 @@ pub struct TxPowerEntry(Index<TX_POWER_ENTRY_COUNT>);
 impl TxPowerEntry {
     /// Every entry, in the table's order.
     pub fn every() -> [Self; TX_POWER_ENTRY_COUNT] {
-        Index::every().map(Self)
+        Index::array().map(Self)
     }
 
     /// The entry's place in a table of them.
@@ -257,7 +257,7 @@ impl<P: Placement> Mac<P> {
             (SigMode::Format2, RateIndex::Rate12, table.primary::<18>()),
             (SigMode::Format2, RateIndex::Rate12, table.primary::<18>()),
         ];
-        for (word, (format, rate, power)) in Index::every().into_iter().zip(responses) {
+        for (word, (format, rate, power)) in Index::every().zip(responses) {
             let words = &mut self.tx_power_init;
             words.modify_immediate_response(word, |w| {
                 w.set_sig_mode(format.into());

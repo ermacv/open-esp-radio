@@ -246,7 +246,7 @@ impl Laid {
     /// Copy every buffer's bytes as they lie. The book has each buffer's room: the
     /// probe lends none past one call.
     fn take(&mut self, installation: &Installation, book: &TxBook) {
-        for (at, copy) in Index::<BUFFERS>::every().into_iter().zip(&mut self.0) {
+        for (at, copy) in Index::<BUFFERS>::every().zip(&mut self.0) {
             let Some(room) = book.memory(at) else {
                 continue;
             };
@@ -269,7 +269,7 @@ impl Laid {
         kept: Keep,
         into: &mut Changes,
     ) {
-        for (at, copy) in Index::<BUFFERS>::every().into_iter().zip(&self.0) {
+        for (at, copy) in Index::<BUFFERS>::every().zip(&self.0) {
             let Some(room) = book.memory(at) else {
                 continue;
             };

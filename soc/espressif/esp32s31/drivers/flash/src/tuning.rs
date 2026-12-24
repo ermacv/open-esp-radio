@@ -107,7 +107,7 @@ pub(crate) const fn untouched_pages(pages: usize, candidates: usize) -> Option<u
 pub(crate) fn select_window<const CANDIDATES: usize>(mask: u16) -> Option<Index<CANDIDATES>> {
     let mut longest: Option<(Index<CANDIDATES>, usize)> = None;
     let mut run: Option<(Index<CANDIDATES>, usize)> = None;
-    for (candidate, bit) in Index::every().into_iter().zip(bits()) {
+    for (candidate, bit) in Index::every().zip(bits()) {
         run = (mask & bit != 0).then(|| match run {
             // At most one more than the candidates.
             Some((start, length)) => (start, length.wrapping_add(1)),

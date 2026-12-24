@@ -296,7 +296,7 @@ impl Answers for Flash {
 #[test]
 fn a_started_read_ends_when_every_command_ends_and_reads_its_words() {
     let mut log = JournalLog::new(Flash::new(
-        Index::<INPUT_WORDS>::every().map(|index| 0x0101_0101 * index.to_u32()),
+        Index::<INPUT_WORDS>::array().map(|index| 0x0101_0101 * index.to_u32()),
     ));
     let memory = log.block(regions::spi1::REGION, 0);
     let mut port = FlashCommandPort::new(Spi1Flash::new(

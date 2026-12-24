@@ -108,9 +108,15 @@ impl<const COUNT: usize> Index<COUNT> {
         u32::from_le_bytes([b0, b1, b2, b3])
     }
 
-    /// Every index below `COUNT`, in order: each is the array position
-    /// `from_fn` gives, which is below its length.
-    pub fn every() -> [Self; COUNT] {
+    /// Every index below `COUNT`, in order. The walk counts and builds nothing;
+    /// [`Self::array`] is for who wants them all at once.
+    pub fn every() -> impl DoubleEndedIterator<Item = Self> + ExactSizeIterator + Clone {
+        (0..COUNT).map(Self)
+    }
+
+    /// Every index below `COUNT` in an array, each at its own position: what a
+    /// table is made of, an entry a place. A walk is [`Self::every`]'s.
+    pub fn array() -> [Self; COUNT] {
         core::array::from_fn(Self)
     }
 
