@@ -33,13 +33,12 @@ fn the_identity_derives_each_interface_address_from_the_factory_mac() {
 fn a_supply_is_measured_where_neither_code_is_zero() {
     let word = |reference: u32, multiplier: u32| {
         let mut words = memory(instances::efuse::SIZE, 0);
-        words[usize::try_from(part::OFFSET).unwrap() / 4] =
-            U32::<{ part::SPI_LDO_1V_DREF_WIDTH }>::new(reference)
+        words[part::OFFSET / 4] = U32::<{ part::SPI_LDO_1V_DREF_WIDTH }>::new(reference)
+            .unwrap()
+            .place::<{ part::SPI_LDO_1V_DREF_START }>(0)
+            | U32::<{ part::SPI_LDO_1V_MUL_WIDTH }>::new(multiplier)
                 .unwrap()
-                .place::<{ part::SPI_LDO_1V_DREF_START }>(0)
-                | U32::<{ part::SPI_LDO_1V_MUL_WIDTH }>::new(multiplier)
-                    .unwrap()
-                    .place::<{ part::SPI_LDO_1V_MUL_START }>(0);
+                .place::<{ part::SPI_LDO_1V_MUL_START }>(0);
         SupplyFuseRegisters::host(&mut words)
             .expect("host memory holds the block")
             .measured()
