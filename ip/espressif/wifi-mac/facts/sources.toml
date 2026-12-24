@@ -2,6 +2,14 @@
 # the stand's observations of the block on the ESP32-S31.
 
 [[sources]]
+id = "BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125"
+description = "SOURCE: esp32-wifi-lib 5ac149878db2f1306790587d2a4a60e6fede218e, esp32s31/libpp.a sha256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, hal_mac.o::mac_rxbuf_init, complete, against the pin f856b5db55cb18e2d1826044430f3f4089e47cf9 (sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391). Both write bits 19:0 of 0x20104c68, then four to bits 19:0 of 0x20104c6c, then 0x2f0 to bits 31:20 of 0x20104c70, then zero to bits 7:0 of 0x2010407c, then the base. The value for 0x20104c68 is 0xfffff at the pin and 0x7ffff at the head; no other value differs. The change came with commit 5451da7c2ccaa2fbe08150c20467e2b45c8c1274 of 2026-11-25, 'fix(wifi): add workaround to fix cpu lockup caused by rx reload null'. 0x7ffff is the last offset of the 512 KiB of internal SRAM (ESP-IDF 4d80c1b2 components/soc/esp32s31/include/soc/soc.h:177-178, SOC_DMA_LOW 0x2F000000, SOC_DMA_HIGH 0x2F080000). That the three words are a window of addresses the walker may load a descriptor from is our reading. Not known: how a load of null, which lies under the lower limit, comes to an address above the memory."
+
+[[sources]]
+id = "BLOB_LIBPP_HAL_INIT_MASK_20261224"
+description = "SOURCE: esp32-wifi-lib 5ac149878db2f1306790587d2a4a60e6fede218e, esp32s31/libpp.a sha256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, hal_mac.o::hal_init+0xd0..+0xdc publishes ENABLE=0x19a849e0. The pin f856b5db55cb18e2d1826044430f3f4089e47cf9 publishes 0x19a879e0 at the same place: bits 12 and 13 are the difference. No branch of the pin's wDev_ProcessFiq tests either bit (BLOB_WIFI_MAC_SNAPSHOT_SERVICE_20261027)."
+
+[[sources]]
 id = "BLOB_MAC_RX_STARTUP_CONTEXT_20261104"
 description = "SOURCE: Blobray, esp32-wifi-lib@f856b5db55cb18e2d1826044430f3f4089e47cf9, esp32s31/libpp.a SHA-256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391 and libnet80211.a SHA-256 3bbc253d1127ec579ebdc6c44cab906959097bed245a5664ea0e10d2c642a2da. Positive captured startup paths from wifi_start_process and promiscuous/mode-switch startup reach wifi_hw_start -> ic_set_interrupt_handler -> hal_init -> mac_rxbuf_init. The complete decoded mac_rxbuf_init body writes 0xfffff to 0x20104c68 bits 19:0 at +0x12, four to 0x20104c6c bits 19:0 at +0x28, descriptor high window 0x2f0 at +0x34, RX-control buffer offset zero at +0x40 and the descriptor base from wDevCtrl at +0x4e. This establishes RX-walker preparation order in the inspected startup path, not units or individual meanings for the first two fields, nor an exhaustive runtime call graph."
 

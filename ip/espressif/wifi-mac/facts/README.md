@@ -124,8 +124,9 @@ hardware retries. HE BSS-color collision instead uses secondary INT1 bit
 12. The pinned local paths and their coverage limits are recorded in
 [`sources.toml`](sources.toml).
 
-The station primary mask remains `0x19a878e0`, with TX queue collision
-disabled. HE initialization separately enables INT1 BSS-color; the open
+The station primary mask is `0x19a848e0`: the vendor's head's, with TX queue
+collision disabled. Causes 12 and 13, which the pin enables and its handler
+never tests, are not in it. HE initialization separately enables INT1 BSS-color; the open
 IRQ path does not yet service INT1. The primary mask cannot suppress that
 secondary source. On-air consequences have not been measured.
 
