@@ -2,9 +2,12 @@
 
 use serde::{Deserialize, Serialize};
 
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    time::{Duration, SystemTime},
+};
 
-use oer_lab_records::claims::Claim;
+use oer_lab_records::{claims::Claim, moments, spans};
 
 use crate::{balance::Balance, process::ProcessIdentity};
 
@@ -20,9 +23,10 @@ pub(crate) struct State {
     /// Every recently active owner's balance; see [`crate::balance`].
     #[serde(default)]
     pub(crate) balances: BTreeMap<String, Balance>,
-    /// When the balances were last advanced; 0 before the first settlement.
-    #[serde(default)]
-    pub(crate) settled_unix_ms: u64,
+    /// When the balances were last advanced; none before the first
+    /// settlement, which the file tells as 0.
+    #[serde(default, rename = "settled_unix_ms", with = "settled")]
+    pub(crate) settled: Option<SystemTime>,
     /// The readiness of every stateful resource the service has seen.
     #[serde(default)]
     pub(crate) readiness: BTreeMap<String, oer_lab_records::readiness::Readiness>,
@@ -42,7 +46,7 @@ impl Default for State {
             queue: Vec::new(),
             holders: Vec::new(),
             balances: BTreeMap::new(),
-            settled_unix_ms: 0,
+            settled: None,
             readiness: BTreeMap::new(),
             maintenance: Vec::new(),
             unknown: oer_lab_records::unknown::Unknown::default(),
@@ -57,10 +61,11 @@ pub(crate) struct Ticket {
     pub(crate) work: String,
     /// Expected duration from earlier leases, for waiting-time estimates
     /// only; never a limit.
-    #[serde(default)]
-    pub(crate) estimate_secs: u64,
+    #[serde(default, rename = "estimate_secs", with = "spans::seconds")]
+    pub(crate) estimate: Duration,
     pub(crate) process: ProcessIdentity,
-    pub(crate) enqueued_unix: u64,
+    #[serde(rename = "enqueued_unix", with = "moments::seconds")]
+    pub(crate) enqueued: SystemTime,
     pub(crate) claims: Vec<Claim>,
     /// Maintenance goes before every ordinary request.
     #[serde(default, skip_serializing_if = "Priority::is_ordinary")]
@@ -100,7 +105,15 @@ pub(crate) struct Holder {
     pub(crate) ticket: Ticket,
     /// Exported to commands inside the lease, which then join it.
     pub(crate) token: String,
-    pub(crate) granted_unix: u64,
+    #[serde(rename = "granted_unix", with = "moments::seconds")]
+    pub(crate) granted: SystemTime,
+    /// How long it is held, up to the state's last settlement; none yet in a
+    /// state of a build that did not keep it.
+    #[serde(default, rename = "held_ms", with = "spans::millis")]
+    pub(crate) held: Duration,
+    /// The part of that charged to its owner: up to its preemption.
+    #[serde(default, rename = "charged_ms", with = "spans::millis")]
+    pub(crate) charged: Duration,
     /// The balances the grant was decided by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) reason: Option<oer_lab_records::history::GrantReason>,
@@ -111,6 +124,27 @@ pub(crate) struct Holder {
     /// Fields a newer build wrote, kept when this build rewrites the record.
     #[serde(flatten)]
     pub(crate) unknown: oer_lab_records::unknown::Unknown,
+}
+
+/// The last settlement in the state's file: 0 before the first.
+mod settled {
+    use std::time::SystemTime;
+
+    use oer_lab_records::moments::millis;
+    use serde::{Deserializer, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(
+        at: &Option<SystemTime>,
+        out: S,
+    ) -> Result<S::Ok, S::Error> {
+        out.serialize_u64(at.map_or(0, millis::of))
+    }
+
+    pub(super) fn deserialize<'a, D: Deserializer<'a>>(
+        from: D,
+    ) -> Result<Option<SystemTime>, D::Error> {
+        millis::deserialize(from).map(|at| (at != SystemTime::UNIX_EPOCH).then_some(at))
+    }
 }
 
 /// Why a state file of another schema cannot be read. The arbiter reads one

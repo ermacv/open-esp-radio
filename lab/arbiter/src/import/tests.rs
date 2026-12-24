@@ -3,6 +3,13 @@ use crate::scheduler::Scheduler;
 use oer_os_files::{Errno, Fault, Kind, Memory, Operation};
 use std::sync::Arc;
 
+fn now() -> crate::Now {
+    crate::Now {
+        run: oer_portable_time_values::Instant::EPOCH,
+        wall: std::time::SystemTime::UNIX_EPOCH,
+    }
+}
+
 const A: &str = "02:00:00:00:00:0A";
 const B: &str = "02:00:00:00:00:0B";
 
@@ -60,7 +67,7 @@ fn balances_maintenance_and_quarantine_carry_over() {
         &*fs,
         &arbiter.state_path(),
         vec![format!("board:{A}"), format!("board:{B}")],
-        1,
+        now(),
     )
     .unwrap();
     assert_eq!(scheduler.maintenance()[0].reason, "rewiring");
@@ -123,8 +130,13 @@ fn an_import_killed_while_writing_its_state_is_imported_again_over_its_part() {
     let imported = super::previous(old, &arbiter).unwrap().unwrap();
     assert_eq!(imported.balances, 1);
     assert_eq!(fs.kind(old).unwrap(), None);
-    let (scheduler, _) =
-        Scheduler::open(&*fs, &arbiter.state_path(), vec![format!("board:{A}")], 1).unwrap();
+    let (scheduler, _) = Scheduler::open(
+        &*fs,
+        &arbiter.state_path(),
+        vec![format!("board:{A}")],
+        now(),
+    )
+    .unwrap();
     assert_eq!(scheduler.maintenance()[0].reason, "rewiring");
 }
 

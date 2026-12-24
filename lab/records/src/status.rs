@@ -2,7 +2,10 @@
 //! the owners' balances, the boards with their firmware and health, and
 //! the recent leases (`oer_lab_arbiter::Arbiter::status` takes it).
 
-use std::{fmt::Write as _, time::Duration};
+use std::{
+    fmt::Write as _,
+    time::{Duration, SystemTime},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +13,7 @@ use crate::claims::Claim;
 use crate::history::LeaseRecord;
 use crate::journal::BoardEvent;
 use crate::readiness::Readiness;
+use crate::{moments, spans, standing::Standing};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Status {
@@ -50,10 +54,13 @@ pub struct HolderStatus {
     pub owner: String,
     pub work: String,
     pub pid: u32,
-    pub elapsed_secs: u64,
+    #[serde(rename = "elapsed_secs", with = "spans::seconds")]
+    pub elapsed: Duration,
     /// Expected duration from earlier leases; never a limit.
-    pub estimate_secs: u64,
-    pub balance_ms: i64,
+    #[serde(rename = "estimate_secs", with = "spans::seconds")]
+    pub estimate: Duration,
+    #[serde(rename = "balance_ms")]
+    pub balance: Standing,
     pub claims: String,
     /// The HIL run the lease executes, when a runner requested it.
     pub run: Option<String>,
@@ -62,10 +69,12 @@ pub struct HolderStatus {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct BalanceStatus {
     pub owner: String,
-    pub balance_ms: i64,
+    #[serde(rename = "balance_ms")]
+    pub balance: Standing,
     pub holding: bool,
     pub waiting: bool,
-    pub last_active_unix_ms: u64,
+    #[serde(rename = "last_active_unix_ms", with = "moments::millis")]
+    pub last_active: SystemTime,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -74,12 +83,16 @@ pub struct QueuedStatus {
     pub owner: String,
     pub work: String,
     pub pid: u32,
-    pub waiting_secs: u64,
-    pub estimate_secs: u64,
-    pub balance_ms: i64,
+    #[serde(rename = "waiting_secs", with = "spans::seconds")]
+    pub waiting: Duration,
+    #[serde(rename = "estimate_secs", with = "spans::seconds")]
+    pub estimate: Duration,
+    #[serde(rename = "balance_ms")]
+    pub balance: Standing,
     /// Conflicting waiting requests served before this one.
     pub ahead: usize,
-    pub expected_start_secs: u64,
+    #[serde(rename = "expected_start_secs", with = "spans::seconds")]
+    pub expected_start: Duration,
     pub claims: String,
     /// The unavailable resources it waits for: no time tells its start
     /// while one stays. Each with why.
@@ -91,7 +104,7 @@ impl QueuedStatus {
     /// When it starts, as far as the stand can tell.
     fn start(&self) -> String {
         if self.blocked_by.is_empty() {
-            format!("start in ~{}", duration(self.expected_start_secs))
+            format!("start in ~{}", format_duration(self.expected_start))
         } else {
             format!(
                 "waits for {}: `cargo stand devices release` returns it",
@@ -112,16 +125,6 @@ pub fn format_duration(duration: Duration) -> String {
     }
 }
 
-/// `+12m`, `-3m30s`, `0s`.
-fn signed_duration(milliseconds: i64) -> String {
-    let magnitude = format_duration(Duration::from_millis(milliseconds.unsigned_abs()));
-    match milliseconds.signum() {
-        1 => format!("+{magnitude}"),
-        -1 => format!("-{magnitude}"),
-        _ => magnitude,
-    }
-}
-
 /// `board:AA, air (shared)` or `the whole stand`.
 pub fn describe_claims(claims: &[Claim]) -> String {
     if claims
@@ -137,19 +140,15 @@ pub fn describe_claims(claims: &[Claim]) -> String {
         .join(", ")
 }
 
-fn duration(seconds: u64) -> String {
-    format_duration(Duration::from_secs(seconds))
-}
-
 /// A holder's estimate, and how far it has run past it.
-fn estimate(elapsed_secs: u64, estimate_secs: u64) -> String {
-    match elapsed_secs.checked_sub(estimate_secs) {
-        Some(overdue) if overdue > 0 => format!(
-            "estimated {}, overdue by {}",
-            duration(estimate_secs),
-            duration(overdue)
+fn estimate(elapsed: Duration, estimate: Duration) -> String {
+    let estimated = format_duration(estimate);
+    match elapsed.checked_sub(estimate) {
+        Some(overdue) if overdue.as_secs() > 0 => format!(
+            "estimated {estimated}, overdue by {}",
+            format_duration(overdue)
         ),
-        _ => format!("estimated {}", duration(estimate_secs)),
+        _ => format!("estimated {estimated}"),
     }
 }
 
@@ -168,9 +167,9 @@ impl std::fmt::Display for Status {
                 holder.work,
                 holder.claims,
                 holder.pid,
-                duration(holder.elapsed_secs),
-                estimate(holder.elapsed_secs, holder.estimate_secs),
-                signed_duration(holder.balance_ms)
+                format_duration(holder.elapsed),
+                estimate(holder.elapsed, holder.estimate),
+                holder.balance
             )?;
         }
         if self.queue.is_empty() {
@@ -187,10 +186,10 @@ impl std::fmt::Display for Status {
                 entry.work,
                 entry.claims,
                 entry.pid,
-                signed_duration(entry.balance_ms),
+                entry.balance,
                 entry.ahead,
-                duration(entry.waiting_secs),
-                duration(entry.estimate_secs),
+                format_duration(entry.waiting),
+                format_duration(entry.estimate),
                 entry.start()
             )?;
         }
@@ -199,8 +198,7 @@ impl std::fmt::Display for Status {
                 text,
                 "next:    {} (balance {}) is served first among conflicting requests; the \
                  highest balance goes first",
-                next.owner,
-                signed_duration(next.balance_ms)
+                next.owner, next.balance
             )?;
         }
         if !self.balances.is_empty() {
@@ -213,7 +211,7 @@ impl std::fmt::Display for Status {
             writeln!(
                 text,
                 "  {:>8} {}{}",
-                signed_duration(balance.balance_ms),
+                balance.balance,
                 balance.owner,
                 match (balance.holding, balance.waiting) {
                     (true, true) => " (holding, waiting)",
@@ -265,9 +263,9 @@ impl std::fmt::Display for Status {
                 record.id,
                 record.owner,
                 record.work,
-                duration(record.duration_secs()),
+                format_duration(record.held()),
                 record.outcome.name(),
-                signed_duration(record.balance_after_ms)
+                record.balance_after
             )?;
         }
         f.write_str(text.trim_end())
@@ -285,15 +283,15 @@ mod tests {
             owner: "amy".to_owned(),
             work: "hil".to_owned(),
             pid: 1,
-            waiting_secs: 0,
-            estimate_secs: 60,
-            balance_ms: 0,
+            waiting: Duration::ZERO,
+            estimate: Duration::from_secs(60),
+            balance: Standing::ZERO,
             ahead: 0,
-            expected_start_secs: 0,
+            expected_start: Duration::ZERO,
             claims: "router".to_owned(),
             blocked_by: Vec::new(),
         };
-        assert_eq!(entry.start(), format!("start in ~{}", duration(0)));
+        assert_eq!(entry.start(), "start in ~0s");
         entry.blocked_by = vec!["router (its radio keeps mon0)".to_owned()];
         assert_eq!(
             entry.start(),
@@ -302,12 +300,23 @@ mod tests {
     }
 
     #[test]
+    fn a_duration_is_shown_by_its_two_largest_units() {
+        for (seconds, text) in [
+            (0, "0s"),
+            (45, "45s"),
+            (750, "12m30s"),
+            (900, "15m"),
+            (3900, "1h05m"),
+        ] {
+            assert_eq!(format_duration(Duration::from_secs(seconds)), text);
+        }
+    }
+
+    #[test]
     fn a_holder_past_its_estimate_is_shown_overdue() {
-        assert_eq!(estimate(60, 300), format!("estimated {}", duration(300)));
-        assert_eq!(estimate(300, 300), format!("estimated {}", duration(300)));
-        assert_eq!(
-            estimate(420, 300),
-            format!("estimated {}, overdue by {}", duration(300), duration(120))
-        );
+        let after = |elapsed| estimate(Duration::from_secs(elapsed), Duration::from_secs(300));
+        assert_eq!(after(60), "estimated 5m");
+        assert_eq!(after(300), "estimated 5m");
+        assert_eq!(after(420), "estimated 5m, overdue by 2m");
     }
 }

@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use oer_lab_model::hubs::HubStatus;
+use oer_lab_model::hubs::{HubStatus, PortNumber};
 use oer_lab_model::{Hub, Stand};
 
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -36,7 +36,7 @@ pub struct Place {
     /// The stand-file hub, or the hub's USB location when the stand file
     /// does not describe it.
     pub hub: String,
-    pub port: u8,
+    pub port: PortNumber,
     pub button: Option<u8>,
 }
 
@@ -79,12 +79,12 @@ pub enum Absence {
     HubAbsent,
 }
 
-fn place(stand: &Stand, location: &str, port: u8) -> Place {
+fn place(stand: &Stand, location: &str, port: PortNumber) -> Place {
     match stand.hubs.iter().find(|hub| hub.usb2 == location) {
         Some(hub) => Place {
             hub: hub.id.clone(),
             port,
-            button: hub.button(u32::from(port)),
+            button: hub.button(port),
         },
         None => Place {
             hub: location.to_owned(),
@@ -113,12 +113,9 @@ pub fn discover(stand: &Stand, report: &[HubStatus]) -> Vec<Finding> {
             continue;
         };
         let hub = stand.hub(&hub_port.hub);
-        let Ok(port) = u8::try_from(hub_port.port) else {
-            continue;
-        };
         let expected = Place {
             hub: hub_port.hub.clone(),
-            port,
+            port: hub_port.port,
             button: hub.and_then(|hub| hub.button(hub_port.port)),
         };
         match attached.iter().find(|(serial, ..)| board.is_serial(serial)) {
@@ -146,7 +143,7 @@ pub fn discover(stand: &Stand, report: &[HubStatus]) -> Vec<Finding> {
                         .find(|status| status.location == hub.usb2)?
                         .ports
                         .iter()
-                        .find(|candidate| u32::from(candidate.port) == hub_port.port)
+                        .find(|candidate| candidate.port == hub_port.port)
                 });
                 let why = match (hub, status) {
                     (Some(_), Some(port)) if !port.powered => Absence::PortOff,
@@ -168,7 +165,7 @@ pub fn discover(stand: &Stand, report: &[HubStatus]) -> Vec<Finding> {
                 .hubs
                 .iter()
                 .find(|hub| hub.usb2 == location)
-                .is_some_and(|hub| hub.is_switchable(u32::from(port)));
+                .is_some_and(|hub| hub.is_switchable(port));
             findings.push(Finding::New {
                 serial,
                 place: place(stand, location, port),
@@ -256,24 +253,24 @@ pub fn describe(stand: &Stand, findings: &[Finding]) -> String {
 
 /// The stand-file hub and port `--blink HUB:PORT` names: a switchable port,
 /// never one a cascaded hub hangs on.
-pub fn blink_target<'a>(stand: &'a Stand, target: &str) -> Result<(&'a Hub, u8)> {
+pub fn blink_target<'a>(stand: &'a Stand, target: &str) -> Result<(&'a Hub, PortNumber)> {
     let (hub, port) = target
         .split_once(':')
         .ok_or_else(|| format!("`{target}` is not HUB:PORT"))?;
-    let port: u8 = port
+    let port: PortNumber = port
         .parse()
         .map_err(|_| format!("`{port}` is not a port number"))?;
     let hub = stand
         .hub(hub)
         .ok_or_else(|| format!("hub `{hub}` is not in the stand file"))?;
-    if hub.is_protected(u32::from(port)) {
+    if hub.is_protected(port) {
         return Err(format!(
             "{}:{port} is protected: a cascaded hub hangs on it, and switching it drops every board behind it",
             hub.id
         )
         .into());
     }
-    if !hub.is_switchable(u32::from(port)) {
+    if !hub.is_switchable(port) {
         return Err(format!(
             "{}:{port} is not switchable: `uhubctl` does not cut its power",
             hub.id

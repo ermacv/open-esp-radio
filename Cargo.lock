@@ -2640,6 +2640,7 @@ dependencies = [
  "oer-lab-records",
  "oer-os-files",
  "oer-os-process",
+ "oer-portable-time-values",
  "serde",
  "serde_json",
 ]
@@ -2658,6 +2659,7 @@ dependencies = [
  "oer-lab-model",
  "oer-os-files",
  "oer-os-process",
+ "oer-portable-values-bounded",
  "oer-soc-espressif-family-contracts-layout",
  "serde",
 ]

@@ -33,7 +33,7 @@ fn powered(chip: &str) -> Board {
         chip,
         BoardPower::Port(HubPower::new(HubPort {
             location: "1-1".to_owned(),
-            port: 2,
+            port: oer_lab_model::hubs::PortNumber::new(2).unwrap(),
         })),
     )
 }
@@ -284,7 +284,7 @@ fn a_port_that_cannot_be_read_refuses_before_any_power_or_reset() {
         port.clone(),
         BoardPower::Port(HubPower::new(HubPort {
             location: "1-1".to_owned(),
-            port: 2,
+            port: oer_lab_model::hubs::PortNumber::new(2).unwrap(),
         })),
     )
     .unwrap();
@@ -305,8 +305,8 @@ fn a_port_that_cannot_be_read_refuses_before_any_power_or_reset() {
 /// proof refuses before it reaches the board.
 const RESET_CAUSE: ResetCauseField = ResetCauseField {
     address: 0x6000_8000,
-    bit_offset: 0,
-    bit_width: 6,
+    bit_offset: oer_portable_values_bounded::Index::constant::<0>(),
+    bit_width: oer_portable_values_bounded::Length::constant::<6>(),
     power_on: 1,
 };
 

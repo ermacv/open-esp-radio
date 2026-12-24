@@ -3,6 +3,10 @@
 //! service runs `uhubctl`; its clients read the report it returns.
 #![forbid(unsafe_code)]
 
+use std::num::NonZeroU8;
+
+use serde::{Deserialize, Serialize};
+
 /// One hub section of `uhubctl`'s report.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HubStatus {
@@ -13,9 +17,41 @@ pub struct HubStatus {
     pub ports: Vec<PortStatus>,
 }
 
+/// The number of a hub's port: 1 to 255.
+///
+/// SOURCE: USB 2.0, 11.23.2.1, `bNbrPorts` is a byte; 11.24.2.7, a port's
+/// number is greater than zero.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct PortNumber(NonZeroU8);
+
+impl PortNumber {
+    /// Port `number`; none for 0.
+    pub const fn new(number: u8) -> Option<Self> {
+        match NonZeroU8::new(number) {
+            Some(number) => Some(Self(number)),
+            None => None,
+        }
+    }
+}
+
+impl std::str::FromStr for PortNumber {
+    type Err = std::num::ParseIntError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        text.parse().map(Self)
+    }
+}
+
+impl std::fmt::Display for PortNumber {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PortStatus {
-    pub port: u8,
+    pub port: PortNumber,
     pub powered: bool,
     pub connected: bool,
     /// The attached device's `vid:pid` and, when its description ends in
@@ -43,8 +79,8 @@ pub enum Unread {
     PortBeforeHeader,
     /// A port line without a `:` and the status word after it.
     PortWithoutState,
-    /// A port line whose number is not a `u8` (`bNbrPorts` is a byte).
-    PortNumberNotByte,
+    /// A port line whose number is no [`PortNumber`].
+    NoPortNumber,
     /// A line that is neither a hub's header nor a port line.
     NeitherHeaderNorPort,
 }
@@ -55,7 +91,7 @@ impl std::fmt::Display for UnreadLine {
             Unread::HeaderWithoutLocation => "a hub's header without its location",
             Unread::PortBeforeHeader => "a port before any hub's header",
             Unread::PortWithoutState => "a port without its state",
-            Unread::PortNumberNotByte => "a port whose number is not one of 0..=255",
+            Unread::NoPortNumber => "a port whose number is not one of 1..=255",
             Unread::NeitherHeaderNorPort => "neither a hub's header nor a port",
         };
         write!(
@@ -112,8 +148,8 @@ pub fn parse(report: &str) -> Result<Vec<HubStatus>, UnreadLine> {
             .ok_or_else(|| unread(Unread::PortWithoutState))?;
         let port = number
             .trim()
-            .parse::<u8>()
-            .map_err(|_| unread(Unread::PortNumberNotByte))?;
+            .parse::<PortNumber>()
+            .map_err(|_| unread(Unread::NoPortNumber))?;
         let (flags, device) = match state.split_once('[') {
             Some((flags, device)) => (flags, Some(device.trim_end().trim_end_matches(']'))),
             None => (state, None),

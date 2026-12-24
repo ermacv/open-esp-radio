@@ -16,6 +16,7 @@ oer-soc-espressif-family-contracts-layout = { path = "../../soc/espressif/family
 oer-board-device = { path = "../../board/device" }
 oer-board-identity = { path = "../../board/identity" }
 oer-lab-model = { path = "../model" }
+oer-portable-values-bounded = { path = "../../portable/values/bounded" }
 oer-os-files = { path = "../../os/files" }
 oer-build-image-bundle = { path = "../../build/image/bundle" }
 oer-os-process = { path = "../../os/process" }

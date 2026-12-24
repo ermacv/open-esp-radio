@@ -14,7 +14,10 @@
 
 use std::path::{Path, PathBuf};
 
-use oer_lab_model::{Hub, Stand, hubs::HubStatus};
+use oer_lab_model::{
+    Hub, Stand,
+    hubs::{HubStatus, PortNumber},
+};
 use oer_os_files::FileSystem;
 
 use oer_board_device::host::{self, Unreadable};
@@ -27,7 +30,7 @@ const HUB_CLASS: &str = "09";
 pub struct PowerPort {
     /// The hub's USB location (`uhubctl -l`).
     pub hub: String,
-    pub port: u8,
+    pub port: PortNumber,
     /// The stand file's id of the hub, when it describes it.
     pub hub_id: Option<String>,
 }
@@ -42,7 +45,7 @@ impl std::fmt::Display for PowerPort {
 }
 
 /// Where a board at USB `location` hangs: its hub location and port.
-pub fn parent(location: &str) -> Option<(&str, u8)> {
+pub fn parent(location: &str) -> Option<(&str, PortNumber)> {
     let (hub, port) = location.rsplit_once('.')?;
     Some((hub, port.parse().ok()?))
 }
@@ -110,22 +113,20 @@ pub fn power_port(
     })
 }
 
-fn refused_by_stand(hub: &Hub, port: u8) -> Result<(), String> {
-    // The stand file numbers a hub's ports as `u32`.
-    let number = u32::from(port);
-    if hub.protected.contains(&number) {
+fn refused_by_stand(hub: &Hub, port: PortNumber) -> Result<(), String> {
+    if hub.protected.contains(&port) {
         return Err(format!(
             "port {port} of hub {} is protected in the stand file",
             hub.id
         ));
     }
-    if !hub.switchable.is_empty() && !hub.switchable.contains(&number) {
+    if !hub.switchable.is_empty() && !hub.switchable.contains(&port) {
         return Err(format!(
             "port {port} of hub {} is not in its switchable list in the stand file",
             hub.id
         ));
     }
-    if hub.keeps_power.contains(&number) {
+    if hub.keeps_power.contains(&port) {
         return Err(format!(
             "port {port} of hub {} keeps its power when switched off (stand file)",
             hub.id
@@ -141,7 +142,7 @@ fn only_the_board_below(
     fs: &dyn FileSystem,
     devices: &Path,
     hub: &str,
-    port: u8,
+    port: PortNumber,
     location: &str,
 ) -> Result<(), Refusal> {
     let node = port_node(fs, devices, hub, port)?
@@ -196,7 +197,7 @@ fn port_node(
     fs: &dyn FileSystem,
     devices: &Path,
     hub: &str,
-    port: u8,
+    port: PortNumber,
 ) -> Result<Option<PathBuf>, Unreadable> {
     let name = format!("{hub}-port{port}");
     let interface_prefix = format!("{hub}:");

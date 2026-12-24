@@ -12,6 +12,17 @@ use std::{
 };
 
 use oer_lab_client::client::{Input, Running};
+use oer_os_process::deadline::{Deadline, Remaining};
+
+/// How long is left until `deadline`; the longest there is for one that never
+/// passes.
+pub(crate) fn left(deadline: &Deadline) -> Duration {
+    match deadline.remaining(Instant::now()) {
+        Remaining::For(left) => left,
+        Remaining::Spent => Duration::ZERO,
+        Remaining::NoLimit => Duration::MAX,
+    }
+}
 
 /// How a console that closed is opened again.
 #[derive(Clone, Copy, Debug)]
@@ -116,9 +127,9 @@ impl<S, O: FnMut() -> Opened<S>> Followed<S, O> {
     /// The console closed, and as many openings as the bound has gave nothing: why the last
     /// one ended.
     pub fn next(&mut self, within: Duration) -> Result<Option<Vec<u8>>, String> {
-        let deadline = Instant::now() + within;
+        let deadline = Deadline::after(Instant::now(), within);
         loop {
-            let left = deadline.saturating_duration_since(Instant::now());
+            let left = self::left(&deadline);
             let ended = match self.lines.recv_timeout(left) {
                 Ok(Ok(line)) => {
                     self.left = self.bound.openings;

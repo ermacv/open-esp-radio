@@ -39,6 +39,11 @@ recoveries the scheduler returns and reports each driver's confirmation.
   asked to yield to a waiting owner with a higher balance. A preempted lease
   is charged only up to its preemption, and its history record names who
   preempted it and why.
+- How long a lease is held and a request waits is measured on the host's
+  monotonic clock (`Now::run`): the limit, the slice, the charge, the credit
+  and the decay. The wall clock (`Now::wall`) names moments in the records and
+  measures the time between two runs of the service, so its step ends no lease
+  and charges nobody.
 
 ## Readiness
 

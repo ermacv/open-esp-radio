@@ -6,21 +6,26 @@
 //! holds is ready. A request that uses the air also needs what every other
 //! stateful resource may put on the air known: a board or router the
 //! service has not confirmed in an end state may still radiate. The scheduler runs no hardware and reads no clock: the
-//! service passes the time, runs the recoveries it returns and reports each
+//! service passes the time ([`Now`]), runs the recoveries it returns and reports each
 //! driver's confirmation.
 
-use std::{path::Path, time::Duration};
+use std::{
+    path::Path,
+    time::{Duration, SystemTime},
+};
 
 use oer_os_files::FileSystem;
+use oer_portable_time_values::Instant;
 
 use oer_lab_records::{
     claims::{Claim, conflict, normalize},
     history::{GrantReason, LeaseOutcome, LeaseRecord, OwnerBalance},
     readiness::Readiness,
+    standing::Standing,
 };
 
 use crate::{
-    balance,
+    Now, balance,
     process::ProcessIdentity,
     readiness::{self, Confirmation, Recovery},
     state::{Holder, Priority, STATE_SCHEMA, State, Ticket},
@@ -36,7 +41,7 @@ pub struct Queued {
     pub claims: Vec<Claim>,
     pub priority: Priority,
     /// The expected duration, for waiting-time estimates only.
-    pub estimate_secs: u64,
+    pub estimate: Duration,
     /// The client that asked, for the status report.
     pub client: ProcessIdentity,
 }
@@ -47,7 +52,7 @@ pub enum Due {
     /// It reached the hard limit every lease has.
     HardLimit,
     /// Divisible work yields at its next boundary to `waiter`.
-    Yield { waiter: String, balance_ms: i64 },
+    Yield { waiter: String, balance: Standing },
 }
 
 /// A lease the scheduler just granted.
@@ -55,8 +60,8 @@ pub enum Due {
 pub struct Granted {
     pub lease: u64,
     pub token: String,
-    /// The owner's balance at the grant, in milliseconds.
-    pub balance_ms: i64,
+    /// The owner's balance at the grant.
+    pub balance: Standing,
     /// Each stateful resource the lease holds, with its generation.
     pub resources: Vec<(String, u64)>,
 }
@@ -81,16 +86,21 @@ pub struct Scheduler {
     state: State,
     /// The stand's stateful resources: its boards and the router.
     stand: Vec<String>,
+    /// When the state was last settled, on the clock that measures; the
+    /// state's own `settled` is the same moment's name.
+    settled: Instant,
 }
 
 impl Scheduler {
     /// Resume from the persisted `state` of a service that stopped, at
-    /// `now_ms`. The waiting requests left with their clients; every lease
+    /// `now`. The waiting requests left with their clients; every lease
     /// still held ends as abandoned. Its resources, those whose recovery did
     /// not finish, those never confirmed, and the ready ones too are
     /// recovered before they are granted again: a ready board's end state
-    /// held only while the stopped service kept its port open.
-    pub(crate) fn resume(mut state: State, stand: Vec<String>, now_ms: u64) -> (Self, Resumed) {
+    /// held only while the stopped service kept its port open. The time since
+    /// the stopped service last settled is the wall clock's, the one clock
+    /// both services read.
+    pub(crate) fn resume(mut state: State, stand: Vec<String>, now: Now) -> (Self, Resumed) {
         state.queue.clear();
         let mut recoveries = Vec::new();
         for (resource, readiness) in &mut state.readiness {
@@ -106,9 +116,15 @@ impl Scheduler {
                 generation,
             });
         }
+        let between = state
+            .settled
+            .and_then(|settled| now.wall.duration_since(settled).ok())
+            .unwrap_or(Duration::ZERO);
+        balance::settle(&mut state, between, now.wall);
         let mut scheduler = Self {
             state,
             stand: Vec::new(),
+            settled: now.run,
         };
         let leases = scheduler
             .state
@@ -118,7 +134,7 @@ impl Scheduler {
             .collect::<Vec<_>>();
         let mut abandoned = Vec::new();
         for lease in leases {
-            if let Some(ended) = scheduler.end(lease, LeaseOutcome::Abandoned, now_ms) {
+            if let Some(ended) = scheduler.end(lease, LeaseOutcome::Abandoned, now) {
                 abandoned.push(ended.record);
                 recoveries.extend(ended.recoveries);
             }
@@ -139,7 +155,7 @@ impl Scheduler {
         fs: &dyn FileSystem,
         path: &Path,
         stand: Vec<String>,
-        now_ms: u64,
+        now: Now,
     ) -> crate::Result<(Self, Resumed)> {
         let state = match fs.read(path) {
             Ok(bytes) => {
@@ -165,7 +181,7 @@ impl Scheduler {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => State::default(),
             Err(error) => return Err(error.into()),
         };
-        Ok(Self::resume(state, stand, now_ms))
+        Ok(Self::resume(state, stand, now))
     }
 
     /// Persist the state at `path` of `fs`, in a directory that exists,
@@ -206,6 +222,16 @@ impl Scheduler {
         recoveries
     }
 
+    /// Advance every balance and every held lease to `now`: what the queue's
+    /// report tells is of its last settlement. A part of a millisecond is
+    /// left for the next one.
+    pub fn settle(&mut self, now: Now) {
+        let run = now.run.saturating_duration_since(self.settled);
+        let elapsed = Duration::from_millis(run.as_micros() / 1_000);
+        self.settled = self.settled.saturating_add(run_time(elapsed));
+        balance::settle(&mut self.state, elapsed, now.wall);
+    }
+
     pub fn readiness(&self, resource: &str) -> Option<&Readiness> {
         self.state.readiness.get(resource)
     }
@@ -240,9 +266,8 @@ impl Scheduler {
     pub fn merge_owner(&mut self, old: &str, new: &str) {
         if let Some(balance) = self.state.balances.remove(old) {
             let merged = self.state.balances.entry(new.to_owned()).or_default();
-            merged.balance_ms += balance.balance_ms;
-            merged.last_active_unix_ms =
-                merged.last_active_unix_ms.max(balance.last_active_unix_ms);
+            merged.standing = merged.standing.joined(balance.standing);
+            merged.last_active = merged.last_active.max(balance.last_active);
         }
     }
 
@@ -275,17 +300,17 @@ impl Scheduler {
             })
     }
 
-    /// Queue `request` at `now_unix` and return its ticket.
-    pub fn enqueue(&mut self, request: Queued, now_unix: u64) -> u64 {
+    /// Queue `request` at `now` of the wall clock and return its ticket.
+    pub fn enqueue(&mut self, request: Queued, now: SystemTime) -> u64 {
         let id = self.state.next_id;
         self.state.next_id += 1;
         self.state.queue.push(Ticket {
             id,
             owner: request.owner,
             work: request.work,
-            estimate_secs: request.estimate_secs,
+            estimate: request.estimate,
             process: request.client,
-            enqueued_unix: now_unix,
+            enqueued: now,
             claims: normalize(&request.claims),
             priority: request.priority,
             run: request.run,
@@ -303,10 +328,10 @@ impl Scheduler {
     }
 
     /// Grant, in service order, every waiting request that can be granted
-    /// at `now_ms`; `token` names each new lease for the commands that join
+    /// at `now`; `token` names each new lease for the commands that join
     /// it.
-    pub fn grant(&mut self, now_ms: u64, token: &mut dyn FnMut() -> String) -> Vec<Granted> {
-        balance::settle(&mut self.state, now_ms);
+    pub fn grant(&mut self, now: Now, token: &mut dyn FnMut() -> String) -> Vec<Granted> {
+        self.settle(now);
         let mut order = self.state.queue.iter().collect::<Vec<_>>();
         order.sort_by(|a, b| {
             if balance::before(&self.state, a, b) {
@@ -335,7 +360,7 @@ impl Scheduler {
                 continue;
             };
             let ticket = self.state.queue.remove(index);
-            let balance_ms = balance::of(&self.state.balances, &ticket.owner);
+            let balance = balance::of(&self.state.balances, &ticket.owner);
             let over = self
                 .state
                 .queue
@@ -345,7 +370,7 @@ impl Scheduler {
                 })
                 .map(|other| OwnerBalance {
                     owner: other.owner.clone(),
-                    balance_ms: balance::of(&self.state.balances, &other.owner),
+                    balance: balance::of(&self.state.balances, &other.owner),
                 })
                 .collect();
             let mut resources = Vec::new();
@@ -369,15 +394,17 @@ impl Scheduler {
             self.state.holders.push(Holder {
                 ticket,
                 token: token.clone(),
-                granted_unix: now_ms / 1000,
-                reason: Some(GrantReason { balance_ms, over }),
+                granted: now.wall,
+                held: Duration::ZERO,
+                charged: Duration::ZERO,
+                reason: Some(GrantReason { balance, over }),
                 preempted: None,
                 unknown: Default::default(),
             });
             granted.push(Granted {
                 lease: id,
                 token,
-                balance_ms,
+                balance,
                 resources,
             });
         }
@@ -439,11 +466,11 @@ impl Scheduler {
         ready && air_known
     }
 
-    /// End lease `lease` at `now_ms` with `outcome`: its resources start
+    /// End lease `lease` at `now` with `outcome`: its resources start
     /// their recovery, and none is granted again before its driver confirms
     /// an end state. `None` when no such lease is held.
-    pub fn end(&mut self, lease: u64, outcome: LeaseOutcome, now_ms: u64) -> Option<Ended> {
-        balance::settle(&mut self.state, now_ms);
+    pub fn end(&mut self, lease: u64, outcome: LeaseOutcome, now: Now) -> Option<Ended> {
+        self.settle(now);
         let index = self
             .state
             .holders
@@ -469,15 +496,14 @@ impl Scheduler {
                 });
             }
         }
-        let held_ms = now_ms.saturating_sub(holder.granted_unix.saturating_mul(1000));
         let record = LeaseRecord {
             id: lease,
-            balance_after_ms: balance::of(&self.state.balances, &holder.ticket.owner),
-            charged_ms: crate::preempt::charged_ms(&holder, held_ms),
+            balance_after: balance::of(&self.state.balances, &holder.ticket.owner),
+            charged: holder.charged,
             owner: holder.ticket.owner,
             work: holder.ticket.work,
-            granted_unix: holder.granted_unix,
-            released_unix: now_ms / 1000,
+            granted: holder.granted,
+            released: now.wall,
             outcome: if holder.preempted.is_some() {
                 LeaseOutcome::PreemptedOnRequest
             } else {
@@ -492,39 +518,32 @@ impl Scheduler {
         Some(Ended { record, recoveries })
     }
 
-    /// What held leases are due at `now_ms`: a lease held for `limit` ends,
+    /// What held leases are due at `now`: a lease held for `limit` ends,
     /// and divisible work held for `slice` yields to a conflicting waiter
     /// whose owner's balance is higher.
-    pub fn due(&mut self, now_ms: u64, slice: Duration, limit: Duration) -> Vec<(u64, Due)> {
-        balance::settle(&mut self.state, now_ms);
-        let now_unix = now_ms / 1000;
+    pub fn due(&mut self, now: Now, slice: Duration, limit: Duration) -> Vec<(u64, Due)> {
+        self.settle(now);
         self.state
             .holders
             .iter()
             .filter_map(|holder| {
                 let id = holder.ticket.id;
-                if now_unix.saturating_sub(holder.granted_unix) >= limit.as_secs() {
+                if holder.held >= limit {
                     return Some((id, Due::HardLimit));
                 }
-                crate::queue::outranked_by(&self.state, id, now_unix, slice)
-                    .map(|(waiter, balance_ms)| (id, Due::Yield { waiter, balance_ms }))
+                crate::queue::outranked_by(&self.state, id, slice)
+                    .map(|(waiter, balance)| (id, Due::Yield { waiter, balance }))
             })
             .collect()
     }
 
-    /// Mark held lease `lease` preempted by `by` for `reason` at `now_ms`:
+    /// Mark held lease `lease` preempted by `by` for `reason` at `now`:
     /// it is charged no longer. A repeated preemption keeps the first.
-    pub fn preempt(
-        &mut self,
-        lease: u64,
-        by: &str,
-        reason: &str,
-        now_ms: u64,
-    ) -> crate::Result<()> {
+    pub fn preempt(&mut self, lease: u64, by: &str, reason: &str, now: Now) -> crate::Result<()> {
         if reason.trim().is_empty() {
             return Err("a preemption needs a reason".into());
         }
-        balance::settle(&mut self.state, now_ms);
+        self.settle(now);
         let Some(holder) = self
             .state
             .holders
@@ -545,7 +564,7 @@ impl Scheduler {
             .get_or_insert_with(|| oer_lab_records::preempt::Preemption {
                 by: by.to_owned(),
                 reason: reason.to_owned(),
-                unix_ms: now_ms,
+                at: now.wall,
                 unknown: oer_lab_records::unknown::Unknown::default(),
             });
         Ok(())
@@ -611,6 +630,13 @@ impl Scheduler {
             generation,
         })
     }
+}
+
+/// `span` on the clock that measures.
+fn run_time(span: Duration) -> oer_portable_time_values::Duration {
+    oer_portable_time_values::Duration::from_micros(
+        u64::try_from(span.as_micros()).unwrap_or(u64::MAX),
+    )
 }
 
 #[cfg(test)]

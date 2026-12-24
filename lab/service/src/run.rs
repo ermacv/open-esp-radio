@@ -6,7 +6,7 @@
 //! directory keeps a second instance out. Started by hand, without a socket
 //! handed over, it binds the socket itself.
 
-use std::{os::unix::net::UnixListener, path::PathBuf, sync::Arc};
+use std::{os::unix::net::UnixListener, path::PathBuf, sync::Arc, time::SystemTime};
 
 use oer_lab_arbiter::Arbiter;
 use oer_os_process::{
@@ -22,7 +22,7 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 /// of [`serve`] (`ExitCode::FAILURE`).
 const FAILED: i32 = 1;
 
-/// The service's clock: the wall clock's Unix milliseconds. A clock that
+/// The service's wall clock. A clock that
 /// stops naming a time while the service runs is a failure of the
 /// service's own state, not of a request: continuing would store stamps
 /// that are wrong, and refusing where a request can be refused while the
@@ -33,9 +33,9 @@ const FAILED: i32 = 1;
 /// refuses by the same cause, and a later good start recovers the held
 /// leases as abandoned. The exit from whatever thread reads the clock goes
 /// with the stage's task 8 (the service's end through `main`).
-fn clock() -> u64 {
-    match time_or_cause(oer_os_files::unix_millis()) {
-        Ok(unix_millis) => unix_millis,
+fn clock() -> SystemTime {
+    match time_or_cause(SystemTime::now()) {
+        Ok(time) => time,
         Err(cause) => {
             eprintln!("{cause}");
             #[expect(
@@ -47,12 +47,12 @@ fn clock() -> u64 {
     }
 }
 
-/// The time the service's clock answers, or the line it prints before the
-/// process ends.
-fn time_or_cause(
-    read: std::result::Result<u64, oer_os_files::ClockError>,
-) -> std::result::Result<u64, String> {
-    read.map_err(|error| format!("lab-service: {error}"))
+/// `time`, which the service's records can name, or the line it prints before
+/// the process ends.
+fn time_or_cause(time: SystemTime) -> std::result::Result<SystemTime, String> {
+    oer_os_files::unix_millis_at(time)
+        .map(|_| time)
+        .map_err(|error| format!("lab-service: {error}"))
 }
 
 /// Serve the stand until the process ends, as run `run`. `root` holds the
@@ -102,8 +102,8 @@ pub fn serve(parent: oer_os_process::Parent, root: PathBuf, run: String) -> Resu
     // A service whose wall clock names no time does not start: the cause
     // leaves through `main` as every other start failure does.
     oer_os_files::unix_millis()?;
-    // Records name the wall time; a recovery's deadline is a span of the
-    // host's monotonic time.
+    // Records name the wall time; a lease and a recovery's deadline are
+    // measured in the host's monotonic time.
     let service = Service::open(
         run.clone(),
         arbiter,
@@ -153,10 +153,11 @@ mod tests {
 
     #[test]
     fn the_clock_answers_its_time_or_the_line_that_ends_the_service() {
-        assert_eq!(time_or_cause(Ok(1_700_000_000_000)), Ok(1_700_000_000_000));
-        let before = oer_os_files::ClockError::BeforeEpoch(std::time::Duration::from_secs(2));
+        let two = std::time::Duration::from_secs(2);
+        let named = SystemTime::UNIX_EPOCH + two;
+        assert_eq!(time_or_cause(named), Ok(named));
         assert_eq!(
-            time_or_cause(Err(before)),
+            time_or_cause(SystemTime::UNIX_EPOCH - two),
             Err("lab-service: the wall clock is set 2000 ms before the Unix epoch".to_owned())
         );
     }

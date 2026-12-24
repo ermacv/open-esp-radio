@@ -2,7 +2,11 @@
 //! directory, written by `oer_lab_arbiter::history`) keeps it: the
 //! input of duration estimates and the status report.
 
+use std::time::{Duration, SystemTime};
+
 use serde::{Deserialize, Serialize};
+
+use crate::{moments, spans, standing::Standing};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -36,14 +40,16 @@ impl LeaseOutcome {
 /// whose conflicting requests waited.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct GrantReason {
-    pub balance_ms: i64,
+    #[serde(rename = "balance_ms")]
+    pub balance: Standing,
     pub over: Vec<OwnerBalance>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct OwnerBalance {
     pub owner: String,
-    pub balance_ms: i64,
+    #[serde(rename = "balance_ms")]
+    pub balance: Standing,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -51,15 +57,17 @@ pub struct LeaseRecord {
     pub id: u64,
     pub owner: String,
     pub work: String,
-    pub granted_unix: u64,
-    pub released_unix: u64,
+    #[serde(rename = "granted_unix", with = "moments::seconds")]
+    pub granted: SystemTime,
+    #[serde(rename = "released_unix", with = "moments::seconds")]
+    pub released: SystemTime,
     pub outcome: LeaseOutcome,
     /// The held time charged to the owner.
-    #[serde(default)]
-    pub charged_ms: u64,
+    #[serde(default, rename = "charged_ms", with = "spans::millis")]
+    pub charged: Duration,
     /// The owner's balance at release.
-    #[serde(default)]
-    pub balance_after_ms: i64,
+    #[serde(default, rename = "balance_after_ms")]
+    pub balance_after: Standing,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<GrantReason>,
     /// Who stopped the lease with `cargo stand preempt`, and why.
@@ -77,8 +85,16 @@ pub struct LeaseRecord {
 }
 
 impl LeaseRecord {
-    pub fn duration_secs(&self) -> u64 {
-        self.released_unix.saturating_sub(self.granted_unix)
+    /// How long the lease was held: the time charged. One preempted is
+    /// charged no longer, so its stamps tell it, on the wall clock.
+    pub fn held(&self) -> Duration {
+        match self.preempted {
+            None => self.charged,
+            Some(_) => self
+                .released
+                .duration_since(self.granted)
+                .unwrap_or(Duration::ZERO),
+        }
     }
 }
 
