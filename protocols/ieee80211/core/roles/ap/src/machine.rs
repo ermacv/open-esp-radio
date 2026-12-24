@@ -95,7 +95,7 @@ use crate::client::{
     Air, Answer, Authenticated, Authorized, Client, EapolRefused, LastHeard, Owes, Peer, Place,
     Proof, Sending,
 };
-pub use crate::client::{ApFrameEnd, ApLeaveCause, ClientFacts, ClientFormat};
+pub use crate::client::{ApFrameEnd, ApLastHeard, ApLeaveCause, ClientFacts, ClientFormat};
 use crate::policy::{ApPolicy, ApPolicyValues};
 use crate::profile::{ApClientLimit, ApProfile, ApProfileError, ApSecurity};
 use crate::security_policy::ApSecurityPolicy;
@@ -409,7 +409,7 @@ pub enum ApAsk<'a, const CLIENTS: usize> {
     Waiting(AskWaiting<'a, CLIENTS>),
     /// The last packet number the group key handed out: a Message 3 goes.
     GroupNumber(AskGroupNumber<'a, CLIENTS>),
-    /// When was a client last heard? Its inactivity is up.
+    /// When was a client last heard? Its inactivity is up, or it answered no SA Query.
     LastHeard(AskLastHeard<'a, CLIENTS>),
     /// Does a client sleep? A frame of the machine's own goes to it.
     Sleeps(AskSleeps<'a, CLIENTS>),
@@ -2180,10 +2180,11 @@ impl<const CLIENTS: usize> AskLastHeard<'_, CLIENTS> {
         self.client
     }
 
-    /// The client's last frame came at `at`: it stays, or it leaves for its
-    /// inactivity. Poll the machine again.
-    pub fn answer(self, at: Instant) {
-        self.asked.heard(at, self.now, self.policy);
+    /// The client was heard at `last`: it stays, or it leaves for its
+    /// inactivity, and an SA Query that it did not answer is as answered if it was verified
+    /// since. Poll the machine again.
+    pub fn answer(self, last: ApLastHeard) {
+        self.asked.heard(last, self.now, self.policy);
     }
 }
 

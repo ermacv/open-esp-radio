@@ -149,6 +149,13 @@ pub(crate) enum Start {
 /// Where the acceptance of an association stands.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Accepting {
+    /// The client did not answer whether it holds its earlier association, whose management
+    /// frames its key protects: it is told under that key that the association ends, since the
+    /// request that ends it may be forged (IEEE Std 802.11-2020, 11.3.5.3, j) and 11.3.5.5,
+    /// i)). One that sent the request has no key any more and ignores it.
+    Tell,
+    /// The end of that frame, which the link numbers, is awaited.
+    Told,
     /// The client's earlier link ends first.
     EndLink(PortKey),
     /// Then its key comes off.
@@ -563,17 +570,30 @@ impl Joined<'_> {
     }
 }
 
-/// A client's silence is asked after.
-pub(crate) struct LastHeard<'p>(&'p mut Watch);
+/// When a client was last heard.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ApLastHeard {
+    /// By any frame in its name, which anybody can send.
+    pub frame: Instant,
+    /// By a data frame that its key verified and that was not played back.
+    pub verified: Instant,
+}
+
+/// A client's silence is asked after, or whether it was there while it answered no SA Query.
+pub(crate) struct LastHeard<'p>(&'p mut Authorized);
 
 impl LastHeard<'_> {
-    /// Its last frame came at `at`.
-    pub fn heard(self, at: Instant, now: Instant, policy: &ApPolicyValues) {
-        let until = at.saturating_add(policy.inactivity);
+    /// It was heard at `last`, which answers both.
+    pub fn heard(self, last: ApLastHeard, now: Instant, policy: &ApPolicyValues) {
+        let Self(client) = self;
+        if let Management::Ccmp(protection) = &mut client.management {
+            protection.last_verified(last.verified, now, policy);
+        }
+        let until = last.frame.saturating_add(policy.inactivity);
         // Nothing asks a silent client whether it is there before it goes.
         // SOURCE(esp32s31): pinned `libnet80211.a[ieee80211_hostap.o]::
         // hostap_handle_timer_process` +0xd8..0x13c.
-        *self.0 = if until <= now {
+        client.watch = if until <= now {
             Watch::Silent
         } else {
             Watch::Until(until)
@@ -601,15 +621,23 @@ pub(crate) struct SayFarewell<'p> {
     pub kind: ApPeerDisconnectKind,
     pub reason: ReasonCode,
     pub protection: FrameProtection,
-    /// What follows it.
-    next: Leave,
-    step: &'p mut Leave,
+    step: Saying<'p>,
     air: &'p mut Air,
+}
+
+/// The states that tell a client of an end.
+enum Saying<'p> {
+    Associating(&'p mut Accepting),
+    /// With what follows it.
+    Leaving(&'p mut Leave, Leave),
 }
 
 impl SayFarewell<'_> {
     pub const fn went(self) {
-        *self.step = self.next;
+        match self.step {
+            Saying::Associating(step) => *step = Accepting::Told,
+            Saying::Leaving(step, next) => *step = next,
+        }
         *self.air = Air::Busy;
     }
 }
@@ -713,6 +741,7 @@ impl Place {
                 client.peer,
                 Stage::Associated,
                 match client.step {
+                    Accepting::Tell | Accepting::Told => Holds::Shielded,
                     Accepting::EndLink(key) => Holds::Link(key),
                     Accepting::Clear(key) => Holds::Key(key),
                     Accepting::Link => Holds::Key(PortKey::None),
@@ -771,7 +800,11 @@ impl Place {
             Client::Associating(client) => (
                 client.peer,
                 match client.step {
-                    step @ (Accepting::EndLink(_) | Accepting::Clear(_) | Accepting::Link) => step,
+                    step @ (Accepting::Tell
+                    | Accepting::Told
+                    | Accepting::EndLink(_)
+                    | Accepting::Clear(_)
+                    | Accepting::Link) => step,
                     // The link was made of the earlier request's facts.
                     Accepting::Respond | Accepting::Responding | Accepting::Unheard => {
                         Accepting::EndLink(PortKey::None)
@@ -779,7 +812,14 @@ impl Place {
                 },
             ),
             Client::Handshaking(client) => (client.peer, Accepting::EndLink(client.key())),
-            Client::Authorized(client) => (client.peer, Accepting::EndLink(client.key)),
+            Client::Authorized(client) => (
+                client.peer,
+                match client.management {
+                    // It was asked and did not answer (`Self::passage`).
+                    Management::Ccmp(_) => Accepting::Tell,
+                    Management::Open => Accepting::EndLink(client.key),
+                },
+            ),
         };
         self.client = Client::Associating(Associating {
             peer,
@@ -803,6 +843,9 @@ impl Place {
                 self.leave(ApLeaveCause::AssociationTimeout);
             }
             Client::Associating(client) => {
+                if client.step == Accepting::Told && self.air == Air::Quiet {
+                    client.step = Accepting::EndLink(PortKey::Installed);
+                }
                 if client.step == Accepting::Clear(PortKey::None) {
                     client.step = Accepting::Link;
                 }
@@ -893,7 +936,16 @@ impl Place {
                         air,
                     }))
                 }
-                Accepting::Clear(PortKey::None | PortKey::Writing | PortKey::Removing)
+                Accepting::Tell if quiet => Some(Owes::Farewell(SayFarewell {
+                    kind: ApPeerDisconnectKind::Disassociation,
+                    reason: ReasonCode::PREVIOUS_AUTHENTICATION_INVALID,
+                    protection: FrameProtection::Protected,
+                    step: Saying::Associating(step),
+                    air,
+                })),
+                Accepting::Tell
+                | Accepting::Told
+                | Accepting::Clear(PortKey::None | PortKey::Writing | PortKey::Removing)
                 | Accepting::Respond
                 | Accepting::Responding
                 | Accepting::Unheard => None,
@@ -929,28 +981,19 @@ impl Place {
                     _,
                 ) => None,
             },
-            Client::Authorized(Authorized {
-                ref mut announced,
-                ref mut watch,
-                ref mut management,
-                ..
-            }) => {
-                if *announced == Announced::Nobody {
-                    Some(Owes::Carry(Carry(announced)))
-                } else if *announced == Announced::Holder {
-                    Some(Owes::Joined(Joined(announced)))
-                } else if let Management::Ccmp(protection) = management
+            Client::Authorized(ref mut client) => {
+                if client.announced == Announced::Nobody {
+                    Some(Owes::Carry(Carry(&mut client.announced)))
+                } else if client.announced == Announced::Holder {
+                    Some(Owes::Joined(Joined(&mut client.announced)))
+                } else if client.asks_last_heard(now) {
+                    Some(Owes::LastHeard(LastHeard(client)))
+                } else if let Management::Ccmp(protection) = &mut client.management
                     && quiet
-                    && let Some(owed) = protection.owes(air)
                 {
-                    Some(Owes::SaQuery(owed))
+                    protection.owes(air).map(Owes::SaQuery)
                 } else {
-                    match *watch {
-                        Watch::Until(until) if until <= now => {
-                            Some(Owes::LastHeard(LastHeard(watch)))
-                        }
-                        Watch::Until(_) | Watch::Silent => None,
-                    }
+                    None
                 }
             }
             Client::Leaving(Leaving { ref mut step, .. }) => {
@@ -974,8 +1017,7 @@ impl Place {
                             kind,
                             reason,
                             protection,
-                            next,
-                            step,
+                            step: Saying::Leaving(step, next),
                             air,
                         }))
                     }
@@ -1050,6 +1092,10 @@ impl Place {
                     );
                 }
             }
+            Client::Authorized(Authorized {
+                management: Management::Ccmp(protection),
+                ..
+            }) => protection.frame_ended(end),
             Client::Free
             | Client::Authenticated(_)
             | Client::Associating(_)
@@ -1266,6 +1312,19 @@ impl Authorized {
             watch: Watch::Until(until),
             management,
         }
+    }
+
+    /// Whether the holder of its data is asked at `now` when it was last heard.
+    fn asks_last_heard(&self, now: Instant) -> bool {
+        let silent = match self.watch {
+            Watch::Until(until) => until <= now,
+            Watch::Silent => false,
+        };
+        silent
+            || match &self.management {
+                Management::Open => false,
+                Management::Ccmp(protection) => protection.asks_last_heard(),
+            }
     }
 
     /// Whether a frame of the machine's waits until the client, which

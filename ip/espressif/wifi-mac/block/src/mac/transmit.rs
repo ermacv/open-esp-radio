@@ -1599,8 +1599,12 @@ impl<P: Placement> Mac<P> {
     /// start: its timeout, EDCA, protection and ENABLE|VALID are
     /// [`Self::start_chain_mac_tx`]'s.
     ///
-    /// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::hal_mac_tx_set_ppdu`. The BSS color is the
-    /// program's: the vendor reads it back from the word it was written to.
+    /// SOURCE(esp32s31): `libpp[hal_mac_tx.o]::hal_mac_tx_set_ppdu`, but for three things. The BSS
+    /// color is the program's: the vendor reads it back from the word it was written to.
+    /// Nothing is armed for a Trigger, which the vendor does for an HE PPDU without software's
+    /// HE Control (`BLOB_LIBPP_MAC_TX_SET_TB`). An RTS is asked for by
+    /// [`Self::start_chain_mac_tx`], where the vendor asks here
+    /// (`BLOB_LIBPP_TX_PROTECTION_ARGUMENTS`).
     pub fn program_ppdu<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,

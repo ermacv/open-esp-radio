@@ -3014,6 +3014,23 @@ fn a_clients_power_state_is_its_last_exchanges() {
     }
 }
 
+/// A frame that asks to join says nothing of whether its client sleeps, for anybody can send it:
+/// one that sleeps is not taken for awake, nor one that listens for asleep.
+#[test]
+fn a_request_to_join_says_nothing_of_power() {
+    const AUTHENTICATION: u16 = 0x00b0;
+    const ASSOCIATION: u16 = 0x0000;
+    const REASSOCIATION: u16 = 0x0020;
+    for kind in [AUTHENTICATION, ASSOCIATION, REASSOCIATION] {
+        let heard = heard_of(&[
+            uplink(NULL | PM, CLIENT_A),
+            uplink(kind, CLIENT_A),
+            uplink(kind | PM, CLIENT_B),
+        ]);
+        assert_eq!(heard, (std::vec![], [ASLEEP, AWAKE]), "{kind:04x}");
+    }
+}
+
 /// What a frame says of its client is told before the frame is handed on:
 /// the controller has the state as it reads it.
 #[test]
@@ -3137,7 +3154,8 @@ fn data_without_a_link_is_a_strangers() {
 }
 
 /// A client was last heard with its last frame to the access point, of any
-/// kind, taken or refused; before the first, as its link was made.
+/// kind, taken or refused; before the first, as its link was made. On an open link none of them
+/// verifies it.
 #[test]
 fn a_client_was_last_heard_with_its_last_frame() {
     running::<AccessPointModel<2>, _>(|run| {
@@ -3165,9 +3183,13 @@ fn a_client_was_last_heard_with_its_last_frame() {
             around.pass(1_000);
             around.port.land(&frame, verified());
             let _ = engine.received(&mut around.turn());
-            assert_eq!(heard(engine, 0), Instant::from_micros(around.micros));
+            let now = LastHeard {
+                frame: Instant::from_micros(around.micros),
+                verified: made[0].verified,
+            };
+            assert_eq!(heard(engine, 0), now);
         }
-        assert!(heard(engine, 0) > made[0]);
+        assert!(heard(engine, 0).frame > made[0].frame);
         assert_eq!(heard(engine, 1), made[1], "client B said nothing");
     });
 }
@@ -3196,7 +3218,12 @@ fn a_new_link_is_heard_as_it_is_made() {
         let PeerPlace::Linked(peer) = flowing.client(Client::new(0).unwrap()) else {
             panic!("client A is linked again");
         };
-        assert_eq!(peer.last_heard(), Some(Instant::from_micros(around.micros)));
+        let made = Instant::from_micros(around.micros);
+        let heard = LastHeard {
+            frame: made,
+            verified: made,
+        };
+        assert_eq!(peer.last_heard(), Some(heard));
     });
 }
 

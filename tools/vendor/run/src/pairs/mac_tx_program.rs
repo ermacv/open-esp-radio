@@ -15,6 +15,14 @@
 //! What the vendor's function cannot be asked for: a control frame's rate apart
 //! from the data's (it takes 24 Mb/s for each of these), and a spatial reuse
 //! other than zero.
+//!
+//! What ours cannot be asked for: the 20 MHz part of a 40 MHz aggregate with a
+//! count, an end and a length of its own. The vendor takes two of each, and
+//! HT's case is an aggregate that fits both widths.
+//!
+//! **What no case runs**: an HT frame alone, an HE frame alone, a frame that
+//! awaits no answer and a BlockAckReq; and the two branches in which ours parts
+//! from the vendor by reading alone (2 and 3 of [`expected`]).
 
 use core::num::NonZeroU16;
 
@@ -112,7 +120,9 @@ pub const PAIR: Pair<Case> = Pair {
         powers(12, NON_HT_POWER, [0; 2]),
         powers(20, [0; 2], HT_POWER),
         powers(22, [0; 2], HE_POWER),
-        // One asks for BCC in HE: the vendor's certification switch.
+        // The vendor's certification switch: zero asks for LDPC in HE. The ROM starts
+        // it as one, for BCC (its data at 0x2f07fc50), and the certification's call
+        // alone writes it.
         Datum {
             object: "esp_wifi_cert_tx_bcc",
             offset: Offset::new(0),
@@ -129,7 +139,11 @@ pub const PAIR: Pair<Case> = Pair {
     models: super::mac_quiet::models,
     run_ours,
     answered: &[],
-    differences: &["the BSS color is the program's, not read back"],
+    differences: &[
+        "the BSS color is the program's, not read back",
+        "nothing is armed for a Trigger (read, not run)",
+        "an RTS is asked for after the contention's words (read, not run)",
+    ],
     expected: super::Expected::Call(expected),
 };
 
@@ -267,8 +281,8 @@ fn given(case: Case) -> Vec<Segment> {
     segments
 }
 
-/// Ours for `case`. The queue's timeout, its contention and the protection are
-/// other procedures' on both sides.
+/// Ours for `case`. The queue's timeout and its contention are other procedures'
+/// on both sides, and no case asks for a protection (3 of [`expected`]).
 fn program(case: Case) -> Result<Program, String> {
     let queue = |interface| {
         Ok::<_, String>(MacTxQueueSettings {
@@ -386,10 +400,23 @@ const BSS_COLOR_WORD: Offset = Offset::new(0x020);
 ///    color. Ours is told the color with the program, by the association that
 ///    wrote the word: a register the code wrote is not read again to learn what
 ///    it was told. The word the color goes into is the same. SOURCE: Blobray
-///    `function-records` of both on `pin:esp32s31/libpp`; the owner's word,
-///    2026-12-24.
+///    `function-records` of both on `pin:esp32s31/libpp`.
+/// 2. **Nothing is armed for a Trigger.** Without software's HE Control (bit 16 of
+///    the flags' +48 clear), which is each HE PPDU the port sends,
+///    `mac_tx_set_hesig` goes on into `mac_tx_set_tb`: for a TID of its bitmap it
+///    enables the queue's answer to a Trigger, with the MPDUs' lengths and the
+///    buffer status. Ours has no such step: the station announces no uplink by a
+///    Trigger. Read, not run: HE's case has software's HE Control. SOURCE:
+///    `BLOB_LIBPP_MAC_TX_SET_TB`.
+/// 3. **An RTS is asked for after the contention's words.** For a frame whose flags
+///    `ppCheckTxRTS` marked (bit 8), `mac_tx_set_plcp0` raises
+///    `PROTECTION.SOFTWARE_RTS` inside this function. Ours clears it here for every
+///    program, and `Mac::start_chain_mac_tx` raises it before the queue starts.
+///    Read, not run: no case has the mark. SOURCE:
+///    `BLOB_LIBPP_TX_PROTECTION_ARGUMENTS`.
 ///
-/// These two reads and no other: a third would stay expected, and the pair parts.
+/// Of the first, these two reads and no other: a third would stay expected, and the
+/// pair parts.
 fn expected(vendor: &[Step]) -> Vec<Step> {
     let color = |step: &Step| {
         matches!(step, Step::Access(access)

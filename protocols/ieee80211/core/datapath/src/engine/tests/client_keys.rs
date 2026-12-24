@@ -394,3 +394,37 @@ fn a_number_a_sleeper_may_have_seen_is_not_drawn_again() {
         assert_eq!(numbers, [0, 1]);
     });
 }
+
+/// Only a frame that the client's key verified, of a packet number that is new, says that the
+/// client holds its association: whatever else comes in its name anybody can send.
+#[test]
+fn a_client_is_verified_by_new_frames_under_its_key_alone() {
+    on_keyed_clients(|engine, mut around| {
+        let other = linked!(engine, 1).last_heard();
+        let mut hear = |frame: &[u8], meta| {
+            around.pass(1_000);
+            around.port.land(frame, meta);
+            let _ = engine.received(&mut around.turn());
+            let now = Instant::from_micros(around.micros);
+            let heard = linked!(engine, 0).last_heard().unwrap();
+            assert_eq!(heard.frame, now);
+            assert_eq!(linked!(engine, 1).last_heard(), other);
+            (heard.verified, now)
+        };
+        let open = |sequence| to_ds(CLIENT_A, data(sequence, IPV4, 5));
+        let frame = |sequence, number| ciphered(&open(sequence), number);
+        for (what, frame, port_says, says) in [
+            ("an open one", open(1), meta(), false),
+            ("a damaged one", frame(1, 1), meta(), false),
+            ("a new one", frame(1, 1), verified(), true),
+            ("the same again", frame(1, 1), verified(), false),
+            ("one played back", frame(2, 1), verified(), false),
+            ("the next", frame(3, 2), verified(), true),
+        ] {
+            // A Null, which nothing protects.
+            let before = hear(&uplink(0x0148, CLIENT_A), meta()).0;
+            let (at, now) = hear(&frame, port_says);
+            assert_eq!(at, if says { now } else { before }, "{what}");
+        }
+    });
+}

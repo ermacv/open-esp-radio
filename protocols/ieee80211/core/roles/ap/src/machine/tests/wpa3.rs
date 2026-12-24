@@ -436,10 +436,7 @@ fn a_forged_association_request_ends_with_the_client_s_answer() {
         bench.now = due.as_micros();
         assert_eq!(bench.steps(), format!("0: protected query {identifier}"));
         // One that waits for its end is not asked twice.
-        assert_eq!(
-            bench.ap.poll_deadline(),
-            Some(at(start + ordinal * 200_000 + 200_000))
-        );
+        assert_eq!(bench.ap.poll_deadline(), Some(at(start + 1_024_000)));
         bench.ended(Acknowledged);
     }
     // An answer to a Request of another procedure ends nothing.
@@ -462,16 +459,24 @@ fn a_forged_association_request_ends_with_the_client_s_answer() {
     );
 }
 
-/// Ask `client`, bring its query to an end without an answer.
+/// Bring the query that `client` lost its association for to an end: it acknowledges each
+/// Request and answers none.
 fn unanswered(bench: &mut Bench<'_>, client: &mut Client) {
-    let request = client.association();
-    assert!(bench.hear(&request).ends_with("reply: association 30"));
+    asked(bench, &client.association(), Acknowledged);
+}
+
+/// Bring the query that `request` starts to an end without an answer, each Request of it ended
+/// by `end`.
+fn asked(bench: &mut Bench<'_>, request: &[u8], end: ApFrameEnd) {
+    let did = bench.hear(request);
+    assert!(did.starts_with("0: protected query"), "{did}");
+    assert!(did.ends_with("association 30"), "{did}");
     bench.reply_ended();
-    bench.ended(Unacknowledged);
+    bench.ended(end);
     for _ in 0..5 {
         bench.now = bench.ap.poll_deadline().unwrap().as_micros();
         assert!(bench.steps().starts_with("0: protected query"));
-        bench.ended(Unacknowledged);
+        bench.ended(end);
     }
     bench.now = bench.ap.poll_deadline().unwrap().as_micros();
     assert_eq!(bench.steps(), "", "the client is told nothing");
@@ -486,14 +491,23 @@ fn an_unanswered_query_lets_the_request_that_comes_back_through() {
     let mut bench = serving(&mut slot);
     let mut client = Client::wpa3(1);
     bench.admit(&mut client, 0);
+    bench.now += 1;
     let start = bench.now;
     unanswered(&mut bench, &mut client);
     assert_eq!(bench.now, start + 1_024_000);
     assert_eq!(client.prove(&mut bench), "sae: commit 126, sae: confirm 0");
+    // The request may be forged for all that: the client is told under its old key.
     assert_eq!(
         bench.hear(&client.association()),
-        "0: link ended, 0: remove key"
+        "0: protected disassociation 2"
     );
+    assert_eq!(
+        bench.number,
+        ApFrameNumber::Link(FrameProtection::Protected)
+    );
+    // The link, which numbers that frame, ends behind it.
+    assert_eq!(bench.hear(&client.association()), "");
+    assert_eq!(bench.ended(Unacknowledged), "0: link ended, 0: remove key");
     assert_eq!(bench.key_ended(0), "0: link made Ccmp, 0: association 0");
     // It proves the PMK of its last exchange.
     bench.ended(Acknowledged);
@@ -502,22 +516,51 @@ fn an_unanswered_query_lets_the_request_that_comes_back_through() {
     assert_eq!(bench.hear(&client.message2()), "0: install key");
 }
 
-/// The request goes through a moment before the deadline is polled as well.
+/// The request that comes before the holder of the client's data was asked comes back once
+/// more, and goes through then.
 #[test]
-fn a_request_at_the_query_s_very_end_goes_through() {
+fn a_request_at_the_query_s_very_end_comes_back_at_once() {
     let mut slot = MaybeUninit::uninit();
     let mut bench = serving(&mut slot);
     let mut client = Client::wpa3(1);
     bench.admit(&mut client, 0);
-    bench.hear(&client.association());
-    bench.reply_ended();
-    bench.now += 1_024_000 - 1;
-    assert_eq!(bench.hear(&client.association()), "reply: association 30");
-    assert_eq!(comeback(&bench.frame), 1);
-    bench.reply_ended();
     bench.now += 1;
     bench.hear(&client.association());
-    assert_eq!(bench.state(0), "associating");
+    bench.reply_ended();
+    bench.ended(Acknowledged);
+    bench.now += 1_024_000 - 1;
+    // The next Request goes too, and is on its way at the end.
+    let did = bench.hear(&client.association());
+    assert!(did.starts_with("0: protected query"), "{did}");
+    assert!(did.ends_with("reply: association 30"), "{did}");
+    assert_eq!(comeback(&bench.frame), 1);
+    for (state, did) in [("authorized", "reply: association 30"), ("associating", "")] {
+        bench.reply_ended();
+        bench.now += 1;
+        assert_eq!(bench.hear(&client.association()), did);
+        assert_eq!(bench.state(0), state);
+    }
+}
+
+/// A client whose frame was verified while the query ran holds its association, though it
+/// answered none of the Requests. One verified before says nothing.
+#[test]
+fn a_client_verified_while_the_query_ran_is_as_one_that_answered() {
+    for (after, did) in [
+        (0, "0: protected query"),
+        (500_000, "0: protected query"),
+        (-1, "0: protected disassociation 2"),
+    ] {
+        let mut slot = MaybeUninit::uninit();
+        let mut bench = serving(&mut slot);
+        let mut client = Client::wpa3(1);
+        bench.admit(&mut client, 0);
+        bench.now += 1;
+        bench.verified = bench.now.checked_add_signed(after).unwrap();
+        unanswered(&mut bench, &mut client);
+        let now = bench.hear(&client.association());
+        assert!(now.starts_with(did), "{after}: {now}");
+    }
 }
 
 /// What a query without an answer opened shuts by the client's first
@@ -529,6 +572,7 @@ fn an_unanswered_query_opens_nothing_for_long() {
         let mut bench = serving(&mut slot);
         let mut client = Client::wpa3(1);
         bench.admit(&mut client, 0);
+        bench.now += 1;
         unanswered(&mut bench, &mut client);
         if by_time {
             bench.now += POLICY.association.as_micros();
@@ -562,8 +606,8 @@ fn a_query_needs_a_random_number_and_the_refusal_does_not() {
     assert_eq!(bench.ap.poll_deadline(), inactivity);
 }
 
-/// A Request to a client that sleeps waits: its bit is in the TIM, and it
-/// goes when the client polls for it or wakes.
+/// The first Request goes to a client that sleeps too, for the one that asked listens. The next
+/// one waits: its bit is in the TIM, and it goes when the client polls for it or wakes.
 #[test]
 fn a_query_waits_for_a_client_that_sleeps() {
     for polls in [true, false] {
@@ -583,7 +627,11 @@ fn a_query_waits_for_a_client_that_sleeps() {
             bench.ap.polled(place(0), AssociationId::of_place(1)),
             ApPolled::NotIts
         );
-        assert_eq!(bench.hear(&client.association()), "reply: association 30");
+        let did = bench.hear(&client.association());
+        assert!(did.starts_with("0: protected query"), "{did}");
+        bench.ended(Unacknowledged);
+        bench.now += 200_000;
+        assert_eq!(bench.steps(), "", "the next one waits");
         // Our Response to its own does not wait.
         let request = client.sa_query(0, 9);
         assert_eq!(bench.hear(&request), "0: protected answer 9");
@@ -618,22 +666,78 @@ fn a_query_waits_for_a_client_that_sleeps() {
     }
 }
 
-/// A Request that waits for a client that never wakes ends in its time.
+/// Two forged association requests end no association of a client that dozes, however often they
+/// come, for it hears nothing: neither the first Request, after which the others wait, nor all of
+/// them, where a forged frame said that it listens. So it is with Requests that the port did not
+/// send. One that lost its association acknowledges them, answers none, and associates.
 #[test]
-fn a_query_that_never_went_ends_too() {
-    let mut slot = MaybeUninit::uninit();
-    let mut bench = serving(&mut slot);
-    let mut client = Client::wpa3(1);
-    bench.admit(&mut client, 0);
-    bench.sleeps(0);
-    bench.hear(&client.association());
-    bench.reply_ended();
-    let due = at(bench.now + 1_024_000);
-    assert_eq!(bench.ap.poll_deadline(), Some(due));
-    bench.now = due.as_micros();
-    assert_eq!(bench.steps(), "");
-    bench.hear(&client.association());
-    assert_eq!(bench.state(0), "associating");
+fn forged_frames_end_no_association_of_a_client_that_did_not_hear_us() {
+    for reassociates in [false, true] {
+        let mut slot = MaybeUninit::uninit();
+        let mut bench = serving(&mut slot);
+        let mut client = Client::wpa3(1);
+        bench.admit(&mut client, 0);
+        bench.now += 1;
+        let mut request = client.association();
+        if reassociates {
+            request[0] = 0x20;
+            // The Current AP Address follows the capabilities and the listen interval.
+            request.splice(28..28, AP);
+        }
+        bench.sleeps(0);
+        for _ in 0..3 {
+            let start = bench.now;
+            let did = bench.hear(&request);
+            assert!(did.starts_with("0: protected query"), "{did}");
+            assert!(did.ends_with("association 30"), "{did}");
+            bench.reply_ended();
+            assert_eq!(bench.ended(Unacknowledged), "");
+            for due in [start + 200_000, start + 1_024_000] {
+                assert_eq!(bench.ap.poll_deadline(), Some(at(due)));
+                bench.now = due;
+                assert_eq!(bench.steps(), "");
+                assert_eq!(bench.state(0), "authorized");
+            }
+        }
+        bench.wakes(0);
+        for end in [Unacknowledged, NotSent] {
+            for _ in 0..2 {
+                asked(&mut bench, &request, end);
+            }
+        }
+        unanswered(&mut bench, &mut client);
+        assert_eq!(bench.hear(&request), "0: protected disassociation 2");
+        assert_eq!(bench.state(0), "associating");
+    }
+}
+
+/// The time of an association that waits for the end of the last one's farewell runs out: the
+/// client is told under its old key.
+#[test]
+fn an_association_that_ends_beside_the_last_one_s_farewell_is_told_under_its_key() {
+    for heard in [false, true] {
+        let mut slot = MaybeUninit::uninit();
+        let mut bench = serving(&mut slot);
+        let mut client = Client::wpa3(1);
+        bench.admit(&mut client, 0);
+        bench.now += 1;
+        unanswered(&mut bench, &mut client);
+        assert_eq!(
+            bench.hear(&client.association()),
+            "0: protected disassociation 2"
+        );
+        if heard {
+            bench.ap.remove(client.individual()).unwrap();
+        } else {
+            bench.now += POLICY.association.as_micros();
+        }
+        assert_eq!(bench.steps(), "", "the first frame is on its way");
+        assert_eq!(
+            bench.ended(Unacknowledged),
+            "0: protected deauthentication 2"
+        );
+        assert_eq!(bench.ended(Unacknowledged), "0: link ended, 0: remove key");
+    }
 }
 
 /// A client that came by Open System names a PMKSA the network knows of it,

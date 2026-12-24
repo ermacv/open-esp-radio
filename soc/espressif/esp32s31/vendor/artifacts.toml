@@ -73,7 +73,7 @@ image = "phy-tracking-reference"
 
 
 # The vendor SVD the register import reads for block geometry: the
-# ermacv/esp-pacs fork's ESP32-S31 base SVD (Apache-2.0), before the
+# ermacv/esp-pacs fork's ESP32-S31 base SVD, before the
 # fork's svdtools patches.
 [[source]]
 id = "esp-pacs"

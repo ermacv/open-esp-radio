@@ -137,7 +137,7 @@ pub fn run(parent: oer_os_process::Parent, ctx: &Checkout, options: Options) -> 
         return Err("no qualified header contracts, no facts written".into());
     }
     let mut facts = format!(
-        "# SPDX-License-Identifier: Apache-2.0\n# Generated ABI facts from Espressif ESP-IDF {revision}; no source code is copied.\n# Regenerate with cargo registers signatures; see build/registers/generate/README.md.\n# arguments counts occupied RV32 a-register words, capped at eight (not C parameters).\n# Context: the companion provenance document records sdkconfig and header hashes.\n"
+        "# Generated ABI facts from Espressif ESP-IDF {revision}; no source code is copied.\n# Regenerate with cargo registers signatures; see build/registers/generate/README.md.\n# arguments counts occupied RV32 a-register words, capped at eight (not C parameters).\n# Context: the companion provenance document records sdkconfig and header hashes.\n"
     );
     #[derive(Serialize)]
     struct One<'a> {
@@ -166,7 +166,7 @@ pub fn run(parent: oer_os_process::Parent, ctx: &Checkout, options: Options) -> 
         corpus: &corpus.inputs,
     };
     let ledger = format!(
-        "# SPDX-License-Identifier: Apache-2.0\n# Generated provenance of the ESP-IDF header ABI facts.\n{}",
+        "# Generated provenance of the ESP-IDF header ABI facts.\n{}",
         toml::to_string_pretty(&provenance)?
     );
     let path = output.join("idf-function-signatures.toml");

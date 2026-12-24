@@ -4,7 +4,7 @@ description = "ESP32-S31 first-stage image: cold boot, its profiles and the hand
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "Apache-2.0"
+license.workspace = true
 publish.workspace = true
 build = "build.rs"
 

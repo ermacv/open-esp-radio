@@ -3,7 +3,7 @@ name = "oer-soc-espressif-esp32s31-ip-memspi2-block"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "Apache-2.0"
+license.workspace = true
 repository.workspace = true
 description = "ESP32-S31 IP block: the PSRAM's cache-side controller (MEMSPI2), its clock, DLL, chip select, the cache's octal DDR access and the PSRAM MMU's entries"
 
