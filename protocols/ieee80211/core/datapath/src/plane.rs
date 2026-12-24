@@ -385,7 +385,7 @@ pub(crate) struct Linked<L, X> {
 
 impl<L, X> Linked<L, X> {
     /// The link's data goes from `now` on.
-    pub(crate) const fn let_go(&mut self, now: Instant) {
+    pub(crate) const fn goes_from(&mut self, now: Instant) {
         self.let_go = now;
     }
 
