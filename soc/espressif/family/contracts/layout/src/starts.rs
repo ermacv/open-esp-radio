@@ -71,6 +71,28 @@ pub const fn read(held: [u32; 2]) -> Option<u32> {
     }
 }
 
+/// The name of a runtime's word, which its complement carries: where another image left a word
+/// of its own at that place, a first start after a write of the flash reads none.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Mark(u32);
+
+impl Mark {
+    pub const fn new(name: [u8; 4]) -> Self {
+        Self(u32::from_be_bytes(name))
+    }
+
+    /// `word` under this name, as retained memory holds it.
+    pub const fn on(self, word: u32) -> [u32; 2] {
+        [word, !word ^ self.0]
+    }
+
+    /// The word that [`Self::on`] wrote under this name; none where memory holds anything else.
+    pub const fn read(self, held: [u32; 2]) -> Option<u32> {
+        let [word, complement] = held;
+        read([word, complement ^ self.0])
+    }
+}
+
 /// The bootstrap's words: this start's number, checked, the stage found, where each hart
 /// stood, and the slow clock's rate in hertz, checked.
 pub type StartWords = [u32; 7];
@@ -147,7 +169,8 @@ pub const fn slow_clock_hertz(held: StartWords) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Start, StartWords, checked, found, measured, number, read, slow_clock_hertz, started, stood,
+        Mark, Start, StartWords, checked, found, measured, number, read, slow_clock_hertz, started,
+        stood,
     };
     use crate::boot_stage::BootStage;
 
@@ -194,6 +217,19 @@ mod tests {
         let next = started(told, Some(BootStage::Handoff), [0; 2]);
         assert_eq!(slow_clock_hertz(next), None);
         assert_eq!(found(measured(next, 1)), Some(BootStage::Handoff));
+    }
+
+    #[test]
+    fn a_word_is_read_under_its_own_name_alone() {
+        let (well, other) = (Mark::new(*b"WELL"), Mark::new(*b"FREE"));
+        for word in [0, 7, u32::MAX] {
+            assert_eq!(well.read(well.on(word)), Some(word));
+            assert_eq!(well.read(other.on(word)), None);
+            assert_eq!(well.read(checked(word)), None, "a word without a name");
+        }
+        for held in [[0; 2], [u32::MAX; 2]] {
+            assert_eq!(well.read(held), None);
+        }
     }
 
     #[test]

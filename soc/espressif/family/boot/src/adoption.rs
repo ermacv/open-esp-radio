@@ -54,7 +54,8 @@ pub fn adopt_cpu_clock<C: CpuClock>(clock: &C) -> Result<Hertz, UnsupportedCpuCl
 }
 
 /// Hardware adapters supplied by the chip. Each method transfers its exact
-/// affine owners; this driver owns the order, including the watchdog window.
+/// affine owners; this driver owns the order. A watchdog is armed at each step: the
+/// bootstrap's, which it handed over fed, until the runtime's own is.
 pub trait Port: Sized {
     type CpuClock: CpuClock;
     type Console;

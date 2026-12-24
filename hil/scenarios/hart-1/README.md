@@ -14,6 +14,9 @@ the probe [`esp32s31-hart-1`](../../probes/esp32s31-hart-1/README.md).
 | `hart-1-stops-hart-0-and-locks` | after the host's reset, so that the watchdog has both its stages, hart 1 traps, stops hart 0 as each exception's handler does, and traps again inside the handler. What ends it, with the lock-up's own reset off? | the next start answers 11.9 to 16 s after the order, by the RTC watchdog's reset of the whole chip (`0x10`), and is told hart 1's first exception and no place of either hart |
 | `a-hart-that-hangs` | nothing: the program notices by itself | the next start is told the program's own end, `hart-1-silent`, by a software reset, and an address where each hart stood |
 
+The image's agent calls each start well with its first answer, so a failure that a case makes is
+the first of its row, and its reset is the software's.
+
 A question takes microseconds. Where a wake is lost its task waits for the next interrupt of
 its hart; the next that is certain comes with the program's own question, a tenth of a
 second later, or not at all, and then the run ends the program (`wakes-stuck`).

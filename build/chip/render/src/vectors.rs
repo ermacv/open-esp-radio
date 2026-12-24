@@ -2,7 +2,7 @@
 //! instantiations and secondary entries, its vector tables' constructor and markers,
 //! and the interrupt table's lines.
 
-use alloc::{format, string::String};
+use alloc::{format, string::String, vec::Vec};
 
 use oer_build_chip_facts::stacks::{Stack, Symbol, symbol};
 use oer_build_chip_facts::{Pma, Result, TieBreak, Vectors};
@@ -268,4 +268,29 @@ pub fn rust(vectors: &Vectors) -> Result<String> {
         table_alignment = vectors.table_alignment,
     );
     Ok(rust)
+}
+
+/// `EXCEPTION_ENTRY_ALIGN` of a build that names no chip: assembling it fails.
+const WITHOUT_CHIP: &str = "    .macro EXCEPTION_ENTRY_ALIGN\n    .error \"the exception entry's alignment needs the chip's facts\"\n    .endm\n";
+
+/// The macro that puts an exception entry on the boundary that `mtvec` keeps
+/// (`[interrupts] mtvec-alignment-bytes`), for the chip that a build names, with the facts'
+/// files it was read from, for the recipe to track; without a chip it does not assemble.
+///
+/// # Errors
+///
+/// The chip's facts do not load or state no interrupts.
+pub fn exception_entry(chip: Option<&str>) -> Result<(String, Vec<String>)> {
+    let Some(id) = chip else {
+        return Ok((WITHOUT_CHIP.into(), Vec::new()));
+    };
+    let (facts, files) = oer_build_chip_facts::tracked::facts(id)?;
+    Ok((exception_entry_align(&Vectors::of(&facts)?), files))
+}
+
+pub(crate) fn exception_entry_align(vectors: &Vectors) -> String {
+    format!(
+        "    .macro EXCEPTION_ENTRY_ALIGN\n    .balign {}\n    .endm\n",
+        vectors.mtvec_alignment
+    )
 }

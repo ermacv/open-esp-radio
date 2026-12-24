@@ -13,7 +13,7 @@ use oer_portable_values_checksum::RecordCrc32;
 use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline};
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
-#[cfg(any(test, target_arch = "riscv32"))]
+#[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_contracts_layout::starts::Stood;
 use oer_soc_espressif_family_contracts_layout::{
     Layout,
@@ -74,10 +74,13 @@ pub struct Found {
 }
 
 /// Print `OER_BOOT bootstrap=START previous=<stage> start=<number>`, the stage the previous
-/// boot reached last as [`start`] read it, and where each of the image's `harts` stood if one
-/// is known, once the console is installed.
+/// boot reached last as [`start`] read it, and where the boot hart stood if that is known, once
+/// the console is installed.
+///
+/// What the ROM kept of another hart may be of an older start: only the runtime, which knows
+/// the last start that released it, tells that.
 #[cfg(target_arch = "riscv32")]
-pub fn started<C: EarlyText>(found: Found, harts: u32) {
+pub fn started<C: EarlyText>(found: Found) {
     say::<C>(Line::Start, |text| {
         text.push(b"OER_BOOT bootstrap=START previous=");
         text.push(found.previous.name().as_bytes());
@@ -88,49 +91,25 @@ pub fn started<C: EarlyText>(found: Found, harts: u32) {
         );
         text.push(b"\r\n");
     });
-    let record = StoodRecord {
-        stood: found.stood,
-        harts,
-    };
-    if record.is_known() {
-        say::<C>(Line::Stood, |text| record.write(|octets| text.push(octets)));
+    let [boot, _] = found.stood;
+    if boot != 0 {
+        say::<C>(Line::Stood, |text| {
+            StoodRecord(boot).write(|octets| text.push(octets));
+        });
     }
 }
 
-/// `OER_BOOT stood hart0=0x<pc> hart1=0x<pc>`: where each hart of the image stood when it was
-/// reset. Of a hart that the image has not the ROM may keep a counter too, of its own code.
+/// `OER_BOOT stood hart0=0x<pc>`: where the boot hart stood when it was reset.
 #[cfg(any(test, target_arch = "riscv32"))]
-#[derive(Clone, Copy)]
-struct StoodRecord {
-    stood: Stood,
-    /// One bit a hart.
-    harts: u32,
-}
+struct StoodRecord(u32);
 
 #[cfg(any(test, target_arch = "riscv32"))]
 impl StoodRecord {
-    /// The harts of the image, by number, and the counter of each.
-    fn harts(self) -> impl Iterator<Item = (u8, u32)> {
-        (b'0'..)
-            .zip(self.stood)
-            .zip((0..u32::BITS).map(move |hart| self.harts.wrapping_shr(hart) & 1 == 1))
-            .filter_map(|(hart, runs)| runs.then_some(hart))
-    }
-
-    fn is_known(self) -> bool {
-        self.harts().any(|(_, counter)| counter != 0)
-    }
-
     fn write(self, mut output: impl FnMut(&[u8])) {
-        output(b"OER_BOOT stood");
-        for (hart, counter) in self.harts() {
-            output(b" hart");
-            output(core::slice::from_ref(&hart));
-            output(b"=0x");
-            let [high1, high0, low1, low0] = counter.to_be_bytes();
-            hex_u16(u16::from_be_bytes([high1, high0]), &mut output);
-            hex_u16(u16::from_be_bytes([low1, low0]), &mut output);
-        }
+        output(b"OER_BOOT stood hart0=0x");
+        let [high1, high0, low1, low0] = self.0.to_be_bytes();
+        hex_u16(u16::from_be_bytes([high1, high0]), &mut output);
+        hex_u16(u16::from_be_bytes([low1, low0]), &mut output);
         output(b"\r\n");
     }
 }
@@ -327,6 +306,15 @@ pub const fn runtime_entry(payload: &[u8]) -> usize {
 pub const fn runtime_harts(payload: &[u8]) -> u32 {
     match oer_soc_espressif_family_contracts_layout::stage_two::harts_of(payload) {
         Some(harts) => harts,
+        None => 0,
+    }
+}
+
+/// The octets that [`stage`] zeroes behind the packed runtime `payload`, for the chip's count of
+/// what a start takes. A payload too short to hold a header has none, and is rejected there.
+pub const fn runtime_zeroed(payload: &[u8]) -> usize {
+    match oer_soc_espressif_family_contracts_layout::stage_two::zeroed_of(payload) {
+        Some(zeroed) => zeroed as usize,
         None => 0,
     }
 }

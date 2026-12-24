@@ -396,14 +396,15 @@ reset. The policy:
 - Retained diagnostics are best effort, in memory a reset may keep, beside each hart's
   raw reset cause; there is no guarantee after a loss of power. A record names its start,
   so an old one does not explain the latest reset.
-- A boot that fails again records and resets explicitly. At the second failure of a row, the
-  fourth, the eighth and so on by doubling the reset is the widest the chip has, which the
-  next bootstrap makes at the program's request; at every other it is the software's, over
-  which the console stays. A watchdog is armed at every step, the bootstrap's until the runtime
+- A boot that fails again records and resets explicitly. At the second recorded failure behind
+  another, the fourth, the eighth and so on by doubling the reset is the widest the chip has,
+  which the next bootstrap makes at the program's request; at every other it is the software's,
+  over which the console stays. Any other end among them, a hang too, begins that count anew,
+  and so does a start that called itself well. A watchdog is armed at every step, the bootstrap's until the runtime
   arms its own, but its expiry is not this mechanism.
 - The starts are counted in retained memory, and a program is told how the last one ended
   and how many came in a row since one that was well. What it does then, and when it is
-  well, is the program's policy: no library says either for it.
+  well, is the program's policy: no library says either for it, but the HIL's agent for its images.
 - A running program restarts the chip by its own word, or ends by a fault of its own. Both
   take the owner of the cores, so no library can. The restart is no failure; the fault is
   counted.

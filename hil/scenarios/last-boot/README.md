@@ -20,10 +20,10 @@ many starts came in a row. The board's hub port has to cut its power.
 | nothing feeds the watchdog | nothing recorded, the reset of the whole chip | 6 |
 | the program restarts the chip | the restart | 1 |
 | an illegal instruction | the exception, the software's reset | 2 |
-| another | the exception, the reset of the whole chip | 3 |
-| it says it is well, then an illegal instruction | the exception, the software's reset | 1 |
+| it says it is well, then another | the exception, the software's reset: the failure is none of the row | 1 |
 | nothing feeds the watchdog | nothing recorded, the reset of the harts' system | 2 |
-| a fault of the program's own | the fault, by its reason | 3 |
+| a fault of the program's own | the fault, by its reason, the software's reset | 3 |
+| another, in the third start of its row | the fault, the reset of the whole chip: failures are counted, and not starts | 4 |
 | well, then a load from an unmapped page of the flash's window | the load gave a word | 1 |
 | a load from the PSRAM's window past the memory | a load access fault at that address | 2 |
 | well, then an illegal instruction inside an interrupt's handler | the exception as above, on the interrupt stack | 1 |
@@ -39,7 +39,7 @@ program had written and nobody had read; the console writes that again.
 A hang has the narrow reset, which keeps where the program stood, but in a start whose last
 start hung, or failed by its record without having called itself well. A start that came of the
 whole chip's reset is clean, so its hang has the narrow one. A failure that is recorded has the
-software's reset, and the whole chip's at the second start of a row, the fourth, the eighth. The
+software's reset, and the whole chip's at the second behind another, the fourth, the eighth. The
 console stays through the narrow reset, so the harness knows the new start by the boot that
 answers. An end is judged by its time too: the watchdog's by its hold, and any other within two
 seconds, since the loader's watchdog gives the same cause as an asked reset nine seconds later.
@@ -48,8 +48,8 @@ seconds for it. One that nobody reads takes longer than one that is read, or it 
 
 Hart 0 stood somewhere after every reset but a power-on and the watchdog's of the whole chip,
 which leave no word of it. The image has no hart 1, which is told as held. The chip keeps a
-lock-up's record after the last step too, and the hart's counter tells that it stood
-elsewhere.
+lock-up's record over the software's reset, as the step behind it shows, and the hart's counter
+tells that it stood elsewhere; the next reset of the whole chip takes the record.
 
 The two loads end differently. The flash's window is one range of the hart's memory
 attributes, its unmapped pages with the mapped ones, and no hart hears of a load from a page

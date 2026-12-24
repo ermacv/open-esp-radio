@@ -45,9 +45,10 @@ chip over with its watchdog armed and fed: `main` has nine seconds to `adopt`, w
 program's own. Hart 0 alone feeds it: a program that runs hart 1 asks it now and then, since
 a hart 1 that hangs or locks is ended by nothing else.
 
-A program says that it is well (`Well`) once it does what it is for. One that does not is a row
-of starts that never ends: at the second of them that fails by its own record, the fourth, the
-eighth and so on, the whole chip is reset and leaves USB for a moment.
+A program says that it is well (`Well`) once it does what it is for; the HIL's agent says it for
+its images. A failure of a start that said so is no failure of a row. At the second failure by
+its own record behind another, the fourth, the eighth and so on, the whole chip is reset and
+leaves USB for a moment.
 
 Three images begin so: [`formatted-text`](../examples/README.md),
 [`hil-aes`](../hil/images/aes/README.md) and [`hil-network`](../hil/images/network/README.md).

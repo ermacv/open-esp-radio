@@ -401,7 +401,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     }
     let previous = crate::start::<B::Port>(B::stood());
     B::install_console(console);
-    crate::started::<B::Port>(previous, HARTS);
+    crate::started::<B::Port>(previous);
     checked::<B, _>(resources.pma.map_err(Into::into));
     let (deadline, held) = checked::<B, _>(timed);
     let deadline = &deadline;

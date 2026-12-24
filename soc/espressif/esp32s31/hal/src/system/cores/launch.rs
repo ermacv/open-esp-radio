@@ -146,7 +146,7 @@ pub(super) fn start_with<
     // (3) Release, the boot word last. Between the hart's reset and its first instruction of
     // ours its recorder goes on, which that reset took down and nothing takes down again.
     operate(cell, |words| {
-        driver::release(words, HART, entry.address(), STALL_POLLS, || {
+        driver::release(words, HART, entry.address(), STALL_POLLS, |_| {
             monitor.record(HART.hart());
         })
     })?

@@ -5,6 +5,7 @@
 core::arch::global_asm!(
     include_str!(concat!(env!("OUT_DIR"), "/entry.s")),
     include_str!(concat!(env!("OUT_DIR"), "/pma.s")),
+    include_str!(concat!(env!("OUT_DIR"), "/trap.s")),
     r#"
     .section .init, "ax", @progbits
     .balign 4
@@ -41,8 +42,10 @@ _start:
     j 9b
     .size _start, . - _start
 
+    // The hart keeps no lower bits of `mtvec`: off its boundary the entry would be whatever
+    // lies below it, and a fault of the bring-up would run the start's code again.
     .section .trap, "ax", @progbits
-    .balign 4
+    EXCEPTION_ENTRY_ALIGN
     .global _bootstrap_trap
     .type _bootstrap_trap, @function
 _bootstrap_trap:

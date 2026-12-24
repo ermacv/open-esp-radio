@@ -195,6 +195,7 @@ binding reads. Each word is checked by itself and has one writer:
 | the slow clock's rate, which this start measured | the bootstrap, once it measured it; it clears the last start's as it counts | beside the number |
 | the boot's stage | the bootstrap, then the runtime | the chip's fixed address |
 | the last start that was well | the runtime (`starts`) | its retained records |
+| the last start that did not fail by its record | the runtime (`starts`) | its retained records |
 | the last start that released a secondary hart | the runtime (`starts`) | its retained records |
 
 - **The number** goes up by one a start, whatever it ends by. Where memory holds none it
@@ -217,12 +218,16 @@ binding reads. Each word is checked by itself and has one writer:
 - **What a program ends by itself** (`fatal`): `boot_failure`, a start that refused;
   `program_fault`, a running program's own fault; `restart_chip`, its own word, which is no
   failure. The first two are counted.
-- **A row of failures** (`last::Before`) ends in the widest reset the chip has at its second,
-  its fourth, its eighth start and so on by doubling, and in the software's reset at every
+- **The runtime's three words** each lie under a mark of their own (`starts::Mark`): after a
+  write of the flash another image's word may lie there, and is none.
+- **Failures behind each other** (`last::Before`) end in the widest reset the chip has at the
+  second, the fourth, the eighth and so on by doubling, and in the software's reset at every
   other: what fails may lie in what the narrow reset leaves, and the wide one takes the
   console's USB off the bus. So a board that fails at every start is made clean now and then,
-  and between two such resets there is ever more time to write a new image over USB. The count
-  is the one above: a start that called itself well begins it anew. The path writes its record,
+  and between two such resets there is ever more time to write a new image over USB. What is
+  counted is the starts that failed by their records right behind each other, and not the row
+  above: a hang, a restart, a start that ended in the bootstrap, and one that had called itself
+  well begin it anew. The path writes its record,
   sets the boot's stage word to `WIDE_RESET_ASKED` and requests the software's reset; the
   bootstrap puts the word back, does not count itself, and resets the chip by its watchdog
   (`BootProfile::reset_all`) before it does anything else. So the fatal path takes no block of

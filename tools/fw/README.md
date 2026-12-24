@@ -137,8 +137,8 @@ resets the board into its image, which stops what the command left running.
 - `run` and `monitor` follow the board over a reset of the whole chip, which takes its USB off
   the bus: the console that closed is opened again, without a reset, until ten openings in a row
   gave nothing. The line `fw: the console closed and was opened again` stands where it was; what
-  the board wrote meanwhile is lost. A program that fails at every start makes such a reset at
-  its second, fourth, eighth start and so on.
+  the board wrote meanwhile is lost. A program that fails by its record at every start
+  makes such a reset at the second failure behind another, the fourth, the eighth and so on.
 - `flash`, `run` and `power-cycle` end their lease after the work and print
   the end beside its result: an end that left a resource unavailable, or
   was not heard, turns an exit 0 into 3 and leaves every other code as the

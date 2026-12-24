@@ -369,24 +369,39 @@ const _: () = {
     }
 };
 
-/// What a start takes from its first wait to its hand-off beside its lines, rounded up from the
-/// longest that a stand has shown.
+/// What a start takes from its first wait to its hand-off beside its lines and its image's
+/// staging, more than twice the longest that a stand has shown where the console was read.
 ///
 /// SOURCE: the register evidence `HW_S31_START_UNREAD_20261224`.
-const BRING_UP: Duration = Duration::from_millis(500);
+const BRING_UP: Duration = Duration::from_millis(200);
 
-// A start that nobody reads passes its deadline: every line it prints waits as long as a record
-// may, and at the slowest rate of the CPU, beside what the bring-up itself takes.
-const _: () = {
-    let lines = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::EARLY_RECORD_LONGEST
-        .saturating_mul(oer_soc_espressif_family_platform_bootstrap::line::Line::ALL.len() as u64);
-    if !lines
-        .saturating_add(BRING_UP)
-        .is_shorter_than(oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET.duration())
-    {
-        panic!("the lines of a start that nobody reads fit the boot's budget");
-    }
-};
+/// What the staging of 1 024 octets of an image takes, its two checksums and its copy, rounded
+/// up from the 660 us that a stand has shown. Octets that are only zeroed take less.
+///
+/// SOURCE: the register evidence `HW_S31_BOOTSTRAP_FAULT_AND_STAGING_20261224`.
+const STAGING_OF_A_KIB: Duration = Duration::from_micros(700);
+
+/// Whether a start whose image has `payload` octets, and `zeroed` more that it finds zero,
+/// passes the boot's deadline where nobody reads its lines: each waits as long as a record may,
+/// at the slowest rate of the CPU before the boot sets its clock up and at that clock after.
+pub const fn is_in_time_unread(payload: usize, zeroed: usize) -> bool {
+    use oer_soc_espressif_esp32s31_hal::{
+        peripherals::usb_serial_jtag::{EARLY_RECORD_LONGEST, early_record_at},
+        system::boot::{BOOT_BUDGET, CpuProfile},
+    };
+    use oer_soc_espressif_family_platform_bootstrap::line::Line;
+    let slow = Line::CpuClock.before();
+    let rest = Line::ALL.len().saturating_sub(slow);
+    // One more at the most than they fill.
+    let kibs = (payload.saturating_add(zeroed) / 1_024).saturating_add(1);
+    BRING_UP
+        .saturating_add(EARLY_RECORD_LONGEST.saturating_mul(slow as u64))
+        .saturating_add(
+            early_record_at(CpuProfile::DEFAULT.clock().rates.cpu).saturating_mul(rest as u64),
+        )
+        .saturating_add(STAGING_OF_A_KIB.saturating_mul(kibs as u64))
+        .is_shorter_than(BOOT_BUDGET.duration())
+}
 
 /// RC_SLOW's measurement against the 40 MHz crystal, over 1024 cycles of
 /// RC_SLOW.

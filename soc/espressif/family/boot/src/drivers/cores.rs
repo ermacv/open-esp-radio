@@ -193,13 +193,13 @@ pub fn release<R: LaunchRegisters>(
     hart: R::Secondary,
     entry: u32,
     polls: u32,
-    after_reset: impl FnOnce(),
+    after_reset: impl FnOnce(&mut R),
 ) -> Result<(), Unconfirmed> {
     run(registers, R::hart(hart), polls)?;
     registers.enable_cpu_clock(hart);
     registers.enable_clic_clock(hart);
     registers.release_reset(hart);
-    after_reset();
+    after_reset(registers);
     registers.fence();
     registers.set_boot_address(hart, entry);
     registers.fence();
