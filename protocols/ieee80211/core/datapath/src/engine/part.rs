@@ -603,8 +603,8 @@ macro_rules! of_one_part {
                         parts,
                         queue.peer(),
                         |_part, _own| transmissions(rates, queue),
-                        // It goes once, on the air or not.
-                        |_ap, _group| 0
+                        // It goes on the air once.
+                        |_ap, _group| 1
                     )
                 },
                 events,
@@ -622,8 +622,12 @@ macro_rules! of_one_part {
                     }
                     ended
                 },
-                |ap, _group| {
+                |ap, group| {
                     ap.plane.contended(GROUP_CATEGORY, ended.window);
+                    // Its window widens as its frame is kept, and then alone.
+                    if ended.window == NextWindow::Widened {
+                        group.kept();
+                    }
                     // Nobody answers a frame to the group: it teaches nothing.
                     Ended {
                         lesson: None,

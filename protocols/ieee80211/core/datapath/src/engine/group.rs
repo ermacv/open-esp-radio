@@ -6,16 +6,18 @@
 //! - **It has one queue**, best effort, and its frames go without QoS: a receiver keeps one
 //!   replay counter for all of them (IEEE Std 802.11-2020, 12.5.3.4.4, b)), so of two queues
 //!   the one that overtakes would have the other's frames refused.
-//! - **Nobody acknowledges it.** A frame goes once, at the rate of the group's link, and never
-//!   again. The rate policy is not asked and learns nothing.
+//! - **Nobody acknowledges it.** A frame goes on the air once, at the rate of the group's link.
+//!   One that the port ended before the air goes again. The rate policy is not asked and learns
+//!   nothing.
 //! - **It waits while any client sleeps** ([`Goes::Ahead`]), but for one frame, which is laid
 //!   ahead: no way to the network lies between the beacon and it. Its buffer is not given up for
 //!   another's data.
 //! - **It goes behind a DTIM beacon that announced it** (11.2.3.6, f)), before any frame of a
-//!   client ([`Goes::First`]), until all that waited at the beacon has gone.
+//!   client ([`Goes::First`]), until a frame of it says that no more follows: whoever sleeps
+//!   listens no longer (11.2.3.7, e)).
 //! - **Its packet number is drawn as a frame is published**, with the bit that says whether more
-//!   follows. A frame goes once, so it draws one, and the last number drawn is the last sent:
-//!   what Message 3 tells a client that joins ([`LinkedGroup::last_number`]).
+//!   follows. So no frame goes under the last number drawn or a lower one again: that is what
+//!   Message 3 tells a client that joins ([`LinkedGroup::last_number`]).
 
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::Instant;
@@ -92,7 +94,8 @@ struct Kept<'id, K> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Window {
     Shut,
-    /// So many frames may go in it still: what waited at the beacon is no more.
+    /// So many frames may go in it still: what waited at the beacon is no more, and nothing
+    /// follows a frame that said so.
     Open {
         left: u16,
     },
@@ -245,9 +248,27 @@ impl<'id, P: TxTypes + PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GRO
     }
 
     /// A DTIM beacon that announced the group went at `now`: `frames` go behind it, at most.
-    pub(super) fn open(&mut self, frames: u16, now: Instant) {
+    ///
+    /// A frame that was on its way already may have gone behind it too, and the port does not say
+    /// which went first. If it says that no more follows, it is the window's one: whoever sleeps
+    /// listens no longer than to it, and what waits goes behind the next beacon.
+    pub(super) fn open<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        queue: QueueId<PEERS>,
+        port: &P,
+        frames: u16,
+        now: Instant,
+    ) where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+    {
+        let on_its_way = port.queue(queue).out.get() != 0;
         if let Some(linked) = self.linked_mut() {
-            linked.kept.window = Window::Open { left: frames };
+            let left = match linked.kept.window {
+                // So it said, of a window that is over or was none.
+                Window::Shut | Window::Open { left: 0 } if on_its_way => 0,
+                Window::Shut | Window::Open { .. } => frames,
+            };
+            linked.kept.window = Window::Open { left };
             linked.goes_from(now);
         }
     }
@@ -271,7 +292,17 @@ impl<'id, P: TxTypes + PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GRO
         }
     }
 
-    /// The last client that slept listens, or left: what waited goes from `now` on.
+    /// The frame that was published did not reach the air, and lies here again. Whoever sleeps
+    /// has not heard it, so it goes in the window yet, though it was to be its last.
+    pub(super) fn kept(&mut self) {
+        if let Some(linked) = self.linked_mut()
+            && let Window::Open { left } = &mut linked.kept.window
+        {
+            *left = (*left).max(1);
+        }
+    }
+
+    /// The last client that slept listens, is held or left: what waited goes from `now` on.
     pub(super) fn let_go(&mut self, now: Instant) {
         if let Some(linked) = self.linked_mut() {
             linked.goes_from(now);
@@ -348,8 +379,9 @@ impl<'id, P: TxTypes + PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GRO
         let GroupLink::Linked(linked) = link else {
             return Attempt::Waits;
         };
-        // The last frame of the window says that no more follows it: what came since waits for
-        // the next DTIM beacon (IEEE Std 802.11-2020, 9.2.4.1.8).
+        // The last frame of the window says that no more follows it, and one that says so is the
+        // last: whoever sleeps listens until then (IEEE Std 802.11-2020, 11.2.3.7, e)). What
+        // comes behind it waits for the next DTIM beacon.
         let more = match linked.kept.window {
             Window::Open { left: 2.. } => more,
             Window::Open { .. } | Window::Shut => BufferedTraffic::Clear,
@@ -388,7 +420,10 @@ impl<'id, P: TxTypes + PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GRO
         };
         let did = linked.publish_head(port, air, queue, Form::Alone(more), &mut starting, events);
         if let (Attempt::Went, Window::Open { left }) = (&did, &mut linked.kept.window) {
-            *left = left.saturating_sub(1);
+            *left = match more {
+                BufferedTraffic::Buffered => left.saturating_sub(1),
+                BufferedTraffic::Clear => 0,
+            };
         }
         did
     }

@@ -2082,9 +2082,11 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
         change: impl FnOnce(&mut Linked<P::Link<I>, Kept>),
     ) -> Rest {
+        let sleeper = self.engine.0.parts.sleeper();
         if let Some(linked) = self.engine.part_mut().plane.linked_mut(self.peer) {
             change(linked);
         }
+        self.engine.0.sleeper_was(sleeper, turn.now);
         self.engine.0.goes_on(turn)
     }
 
@@ -3392,7 +3394,7 @@ where
     /// the group keeps the clients waiting for longer.
     ///
     /// What the hardware was given before the beacon, a chain a category at most, goes as it
-    /// goes.
+    /// goes. A frame to the group among it that says that no more follows is the window's last.
     pub fn after_beacon<
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
@@ -3405,7 +3407,8 @@ where
     ) -> Rest {
         let Self(engine, _) = self;
         let frames = const { N::GROUP_FRAMES as u16 + 1 };
-        engine.part_mut().open(frames, turn.now);
+        let queue = QueueId::new(names::group(), GROUP_TID);
+        engine.part_mut().open(queue, turn.port, frames, turn.now);
         engine.0.intake(turn)
     }
 

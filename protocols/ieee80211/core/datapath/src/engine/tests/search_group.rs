@@ -5,7 +5,8 @@
 //! What may go is kept here apart from the engine, by the words of IEEE Std 802.11-2020, 11.2.3.6,
 //! e) and f):
 //!
-//! - `G1`: while a client sleeps a frame to the group goes behind a DTIM beacon alone;
+//! - `G1`: while a client sleeps a frame to the group goes behind a DTIM beacon alone, and none
+//!   behind one that said that no more follows: the sleeper listens no longer (11.2.3.7, e));
 //! - `G2`: each goes once, in the order they came, under a packet number above the last, which is
 //!   the one a client that joins is told;
 //! - `G3`: behind the beacon no frame of a client begins before the group's have gone;
@@ -53,8 +54,10 @@ enum Fact {
     AClientWaited,
     /// The next DTIM beacon came before all had gone.
     ABeaconInTheWindow,
-    /// A frame came behind the beacon, and went in its window.
+    /// A frame came behind the beacon, and goes in its window.
     CameInTheWindow,
+    /// A frame came as the one on the air had said that no more follows it.
+    CameBehindTheLast,
     /// The window opened over a frame that the network had not written yet.
     OpenedOverAGrant,
     /// The client fell asleep with a frame to the group on the air.
@@ -114,8 +117,10 @@ struct World<'w, 'id> {
     is: Is,
     /// A poll was made and may be answered.
     polled: bool,
-    /// A DTIM beacon announced frames that have not all gone.
+    /// A DTIM beacon announced frames, and none has gone yet that said that no more follows.
     open: bool,
+    /// The last frame to the group that was published said so.
+    last: bool,
     read: usize,
     /// The next frame to the group, and the last packet number of one.
     next: u32,
@@ -216,7 +221,11 @@ impl World<'_, '_> {
                     id..id + 1,
                 );
                 if self.open && self.group_on_air() {
-                    self.reached.push(Fact::CameInTheWindow);
+                    self.reached.push(if self.last {
+                        Fact::CameBehindTheLast
+                    } else {
+                        Fact::CameInTheWindow
+                    });
                 }
             }
             Move::OffersA => {
@@ -233,8 +242,8 @@ impl World<'_, '_> {
                 let _ = self.engine.offered(&mut self.around.turn());
             }
             Move::Ends(of) => {
-                // The window ends with the last frame of the group, when none waits.
-                if self.on_air(of).is_some_and(of_group) && !waited {
+                // The window ends with the frame that said that no more follows it.
+                if self.on_air(of).is_some_and(of_group) && self.last {
                     self.open = false;
                 }
                 ends(self.engine, &mut self.around, of, Air::Ack);
@@ -320,7 +329,7 @@ impl World<'_, '_> {
             if id != self.next || frame[24] <= self.number {
                 self.problems.push("G2 it went twice, or out of its order");
             }
-            (self.next, self.number) = (id + 1, frame[24]);
+            (self.next, self.number, self.last) = (id + 1, frame[24], !more);
             if more != (self.open && more_of_the_group) {
                 self.problems
                     .push("G4 it does not say whether more follows");
@@ -372,7 +381,7 @@ impl World<'_, '_> {
             "{:?}|{:?}|{:?}|{:?}|{}|{}|{}",
             (self.offered, self.slept),
             (self.left.polls, self.left.beacons),
-            (self.is, self.open, self.polled),
+            (self.is, self.open, self.last, self.polled),
             (self.next, self.number),
             self.around.net.key(),
             self.engine.key(),
@@ -398,6 +407,7 @@ fn replay(bounds: Bounds, path: &[Move]) -> Visit<Move, Fact> {
             is: Is::Awake,
             polled: false,
             open: false,
+            last: false,
             read: 0,
             next: GROUP,
             number: 0,
@@ -429,6 +439,7 @@ fn search_every_order_of_a_stream_to_the_group() {
         Fact::AClientWaited,
         Fact::ABeaconInTheWindow,
         Fact::CameInTheWindow,
+        Fact::CameBehindTheLast,
         Fact::OpenedOverAGrant,
         Fact::SleptUnderAGroupFrame,
         Fact::WokeToWhatWaited,

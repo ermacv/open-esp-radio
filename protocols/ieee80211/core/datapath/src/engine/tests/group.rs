@@ -104,7 +104,7 @@ fn ids(around: &Beside<'_>) -> Vec<u32> {
 /// back. The rate policy is not asked and learns nothing.
 #[test]
 fn a_frame_to_the_group_goes_once_at_its_own_rate() {
-    for air in [Air::Ack, Air::NoAck, Air::Deny] {
+    for air in [Air::Ack, Air::NoAck] {
         on_group(|engine, mut around| {
             offer(engine, &mut around, (MANY, UP6), 1..2);
             ends(engine, &mut around, BEST_EFFORT, air);
@@ -122,6 +122,28 @@ fn a_frame_to_the_group_goes_once_at_its_own_rate() {
             assert_eq!(around.rates.lessons, 0);
         });
     }
+}
+
+/// What the port ended before the air nobody heard: it goes again, under a number of its own and
+/// not as a retry, in the window that it was to be the last of.
+#[test]
+fn a_frame_that_never_reached_the_air_goes_again() {
+    on_protected(|engine, mut around| {
+        install(engine, &mut around, 1);
+        sleeps(engine, &mut around, CLIENT_A);
+        offer(engine, &mut around, (ALL, UP0), 21..22);
+        beacon(engine, &mut around);
+        ends(engine, &mut around, BEST_EFFORT, Air::Deny);
+        assert_eq!(went(&around), [(21, false), (21, false)]);
+        assert_eq!(numbers(&around), [(1, 1), (2, 1)]);
+        let again = &around.port.published()[1].frames[0];
+        assert_eq!(again[1] & 0x08, 0, "it is no retry");
+        assert_eq!(traffic(engine, &around), GroupTraffic::Going);
+        ends(engine, &mut around, BEST_EFFORT, Air::Ack);
+        assert_eq!(went(&around).len(), 2);
+        assert_eq!(traffic(engine, &around), GroupTraffic::Nothing);
+        assert!(around.seen.0.is_empty(), "nothing is lost");
+    });
 }
 
 /// With nobody asleep the group is a peer as any other: its frames and a client's take turns.
@@ -171,6 +193,43 @@ fn what_waited_goes_behind_the_dtim_beacon_before_the_clients() {
     });
 }
 
+/// A frame that says no more follows lets the sleepers go (IEEE Std 802.11-2020, 11.2.3.7, e)), so
+/// the window ends with it: what comes while it is on the air waits for the next DTIM beacon.
+#[test]
+fn what_comes_behind_the_last_frame_waits_for_the_next_beacon() {
+    on_group(|engine, mut around| {
+        sleeps(engine, &mut around, CLIENT_A);
+        offer(engine, &mut around, (ALL, UP0), 21..22);
+        beacon(engine, &mut around);
+        assert_eq!(went(&around), [(21, false)]);
+        offer(engine, &mut around, (ALL, UP0), 22..23);
+        assert_eq!(traffic(engine, &around), GroupTraffic::Going);
+        ends(engine, &mut around, BEST_EFFORT, Air::Ack);
+        assert_eq!(went(&around), [(21, false)], "nobody who sleeps listens");
+        assert_eq!(traffic(engine, &around), GroupTraffic::Waits);
+        beacon(engine, &mut around);
+        assert_eq!(went(&around), [(21, false), (22, false)]);
+    });
+}
+
+/// A frame was on its way as the DTIM beacon went, and had said that no more follows it. It may go
+/// behind the beacon, and whoever sleeps listens no longer: what waits goes behind the next.
+#[test]
+fn a_last_frame_on_its_way_at_the_beacon_ends_the_window() {
+    on_group(|engine, mut around| {
+        offer(engine, &mut around, (ALL, UP0), 21..22);
+        assert_eq!(went(&around), [(21, false)], "nobody slept");
+        sleeps(engine, &mut around, CLIENT_A);
+        offer(engine, &mut around, (ALL, UP0), 22..23);
+        beacon(engine, &mut around);
+        ends(engine, &mut around, BEST_EFFORT, Air::Ack);
+        assert_eq!(ids(&around), [21]);
+        assert_eq!(traffic(engine, &around), GroupTraffic::Waits);
+        beacon(engine, &mut around);
+        assert_eq!(ids(&around), [21, 22]);
+    });
+}
+
 /// The window is as long as what may wait at the beacon: the network's store and the frame
 /// ahead. What comes meanwhile stays for the next one, and the last frame says that no more
 /// follows it.
@@ -196,11 +255,17 @@ fn a_stream_to_the_group_does_not_keep_the_clients_waiting() {
     });
 }
 
-/// The last client that slept wakes, or leaves: what waited goes at once, and lives from then
-/// on however long it waited.
+/// The last client that slept wakes, leaves or is held: what waited goes at once, and lives from
+/// then on however long it waited.
 #[test]
-fn what_waited_goes_as_the_last_sleeper_wakes_or_leaves() {
-    for leaves in [false, true] {
+fn what_waited_goes_as_the_last_sleeper_wakes_leaves_or_is_held() {
+    #[derive(Clone, Copy)]
+    enum Last {
+        Wakes,
+        Leaves,
+        IsHeld,
+    }
+    for last in [Last::Wakes, Last::Leaves, Last::IsHeld] {
         on_group(|engine, mut around| {
             sleeps(engine, &mut around, CLIENT_A);
             sleeps(engine, &mut around, CLIENT_B);
@@ -209,15 +274,18 @@ fn what_waited_goes_as_the_last_sleeper_wakes_or_leaves() {
             let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::Active);
             let _ = engine.round(&mut around.turn());
             assert!(went(&around).is_empty(), "client B sleeps yet");
-            if leaves {
-                let mut data = ap_flowing(&mut *engine);
-                let PeerPlace::Linked(client) = data.client(Client::new(1).unwrap()) else {
-                    panic!("client B is linked");
-                };
-                let _ = client.unlink(&mut around.turn());
-            } else {
+            if let Last::Wakes = last {
                 let _ = says(engine, &mut around, CLIENT_B, StaPowerManagement::Active);
                 let _ = engine.round(&mut around.turn());
+            } else {
+                let mut data = ap_flowing(&mut *engine);
+                let PeerPlace::Linked(mut client) = data.client(Client::new(1).unwrap()) else {
+                    panic!("client B is linked");
+                };
+                let _ = match last {
+                    Last::IsHeld => client.hold(&mut around.turn()),
+                    Last::Wakes | Last::Leaves => client.unlink(&mut around.turn()),
+                };
             }
             assert_eq!(went(&around), [(21, false)]);
             // 200 ms are 196 TU.
