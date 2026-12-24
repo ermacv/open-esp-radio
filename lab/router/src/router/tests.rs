@@ -8,8 +8,18 @@ const INTERFACE: &str = "phy7-ap3";
 const BSSID: &str = "02:5e:c0:de:f6:d0";
 const PASSPHRASE: &str = "made-up-passphrase";
 
+/// The HT20 profile's channel `primary`.
+fn on(primary: u8) -> StationChannel {
+    StationChannel::ht20(primary).unwrap()
+}
+
+/// `primary` at 20 MHz.
+fn narrow(primary: u8) -> Ghz2_4Channel {
+    Ghz2_4Channel::mhz20(primary).unwrap()
+}
+
 fn profile() -> Profile {
-    Profile::new("radio9", "lab_ap", INTERFACE, 6, SSID).unwrap()
+    Profile::new("radio9", "lab_ap", INTERFACE, on(6), SSID).unwrap()
 }
 
 /// What `uci show wireless` prints on a made-up router, secrets included.
@@ -222,7 +232,7 @@ fn the_profile_is_applied_verified_and_settles() {
     let mut remote = first_run();
     let applied = apply(&mut remote, &profile()).unwrap();
     assert_eq!(applied.bssid.octets(), [0x02, 0x5e, 0xc0, 0xde, 0xf6, 0xd0]);
-    assert_eq!(applied.channel, 6);
+    assert_eq!(applied.channel.primary(), 6);
     assert_eq!(applied.country, *b"DE");
     assert_eq!(remote.pauses, 2);
     let iw = profile().iw_script().unwrap();
@@ -339,12 +349,16 @@ fn the_host_refuses_lines_outside_the_allowlist() {
     )
     .unwrap_err();
     assert!(error.contains("outside the allowlist"), "{error}");
-    let error = check_channel(&format!("{CHANNELS}Wiphy phy0\n"), 6, None).unwrap_err();
+    let error = check_channel(&format!("{CHANNELS}Wiphy phy0\n"), narrow(6), None).unwrap_err();
     assert!(error.contains("outside the allowlist"), "{error}");
 }
 
 fn station_wpa2_profile() -> Profile {
-    Profile::station_wpa2("radio9", "lab_ap", INTERFACE, 6, SSID, PASSPHRASE).unwrap()
+    station_wpa2_on(on(6))
+}
+
+fn station_wpa2_on(channel: StationChannel) -> Profile {
+    Profile::station_wpa2("radio9", "lab_ap", INTERFACE, channel, SSID, PASSPHRASE).unwrap()
 }
 
 fn show_station_wpa2() -> String {
@@ -383,7 +397,7 @@ fn station_wpa2_scripted_router_applies_wpa2_ccmp_ht20_without_pmf_and_short_gtk
     let mut remote = station_wpa2_router();
     let profile = station_wpa2_profile();
     let applied = apply(&mut remote, &profile).unwrap();
-    assert_eq!(applied.channel, 6);
+    assert_eq!(applied.channel.primary(), 6);
     let script = remote
         .scripts
         .iter()
@@ -425,7 +439,7 @@ fn station_wpa2_key_is_only_in_uci_stdin_and_is_quoted_without_shell_expansion()
     // Include every shell-sensitive character that shlex may quote differently.
     for passphrase in [PASSPHRASE, "space ' \" $ ` \\ ; # $(false)"] {
         let profile =
-            Profile::station_wpa2("radio9", "lab_ap", INTERFACE, 6, SSID, passphrase).unwrap();
+            Profile::station_wpa2("radio9", "lab_ap", INTERFACE, on(6), SSID, passphrase).unwrap();
         let script = profile.apply_script().unwrap();
         let (prefix, rest) = script
             .split_once("uci batch 2>&1 <<'OER_STATION_WPA2_KEY'\n")
@@ -493,8 +507,7 @@ fn station_wpa2_refuses_incorrect_committed_security_width_and_rekey() {
 
 #[test]
 fn an_he20_station_profile_turns_he_on_and_verifies_it() {
-    assert_eq!(ChannelWidth::He20.htmode(6), "HE20");
-    let profile = station_wpa2_profile().width(ChannelWidth::He20);
+    let profile = station_wpa2_on(StationChannel::he20(6).unwrap());
     let script = profile.apply_script().unwrap();
     assert!(
         script.contains("'wireless.radio9.htmode=HE20'"),
@@ -534,10 +547,10 @@ fn an_he20_station_profile_turns_he_on_and_verifies_it() {
 
 #[test]
 fn an_he20_ap_is_20_mhz_wide() {
-    let narrow = parse_iw_info(&iw(6, "20 MHz", SSID), SSID).unwrap();
-    assert_eq!(narrow.mismatch(6, ChannelWidth::He20), None);
+    let ht20 = parse_iw_info(&iw(6, "20 MHz", SSID), SSID).unwrap();
+    assert_eq!(ht20.mismatch(StationChannel::he20(6).unwrap()), None);
     let wide = parse_iw_info(&iw40(13, 2462), SSID).unwrap();
-    assert!(wide.mismatch(13, ChannelWidth::He20).is_some());
+    assert!(wide.mismatch(StationChannel::he20(13).unwrap()).is_some());
 }
 
 #[test]
@@ -583,8 +596,15 @@ fn station_wpa2_remote_failures_never_repeat_the_key_in_errors_or_debug() {
 fn station_wpa2_passphrase_admission_is_bounded_and_never_quotes_rejected_input() {
     for length in [8, 63] {
         assert!(
-            Profile::station_wpa2("radio9", "lab_ap", INTERFACE, 6, SSID, &"x".repeat(length))
-                .is_ok()
+            Profile::station_wpa2(
+                "radio9",
+                "lab_ap",
+                INTERFACE,
+                on(6),
+                SSID,
+                &"x".repeat(length)
+            )
+            .is_ok()
         );
     }
     for passphrase in [
@@ -595,8 +615,8 @@ fn station_wpa2_passphrase_admission_is_bounded_and_never_quotes_rejected_input(
         "bad\0password".into(),
         "non-ascii-ä".into(),
     ] {
-        let error =
-            Profile::station_wpa2("radio9", "lab_ap", INTERFACE, 6, SSID, &passphrase).unwrap_err();
+        let error = Profile::station_wpa2("radio9", "lab_ap", INTERFACE, on(6), SSID, &passphrase)
+            .unwrap_err();
         assert_eq!(
             error,
             "the WPA2 passphrase must be 8 to 63 printable ASCII bytes"
@@ -667,7 +687,7 @@ fn a_country_that_is_not_two_uppercase_letters_is_refused() {
 
 #[test]
 fn the_regulatory_domain_refuses_before_anything_is_set() {
-    check_channel(CHANNELS, 6, Some("DE")).unwrap();
+    check_channel(CHANNELS, narrow(6), Some("DE")).unwrap();
     for (channel, reason) in [
         (
             12,
@@ -676,12 +696,12 @@ fn the_regulatory_domain_refuses_before_anything_is_set() {
         (13, "regulatory domain (country DE) disables channel 13"),
         (2, "does not offer channel 2"),
     ] {
-        let error = check_channel(CHANNELS, channel, Some("DE")).unwrap_err();
+        let error = check_channel(CHANNELS, narrow(channel), Some("DE")).unwrap_err();
         assert!(error.contains(reason), "{reason}: {error}");
     }
     // A channel number at another band's frequency is not the channel.
-    assert!(check_channel("* 5180.0 MHz [6] (20.0 dBm)\n", 6, None).is_err());
-    let error = check_channel(CHANNELS, 13, None).unwrap_err();
+    assert!(check_channel("* 5180.0 MHz [6] (20.0 dBm)\n", narrow(6), None).is_err());
+    let error = check_channel(CHANNELS, narrow(13), None).unwrap_err();
     assert!(error.contains("no country set"), "{error}");
     // Through apply: nothing is set.
     let mut remote = first_run();
@@ -835,26 +855,21 @@ fn the_committed_profile_is_checked() {
 fn iw_info_parses_and_refuses_garbage() {
     let info = parse_iw_info(&iw(6, "20 MHz", SSID), SSID).unwrap();
     assert_eq!(info.bssid.octets(), [0x02, 0x5e, 0xc0, 0xde, 0xf6, 0xd0]);
-    assert_eq!((info.channel, info.width, info.ap), (6, Width::Ht20, true));
+    assert_eq!((info.on, info.ap), (Tuned::On(narrow(6)), true));
     assert!(info.stand_ssid);
-    assert_eq!(info.mismatch(6, ChannelWidth::Ht20), None);
+    assert_eq!(info.mismatch(on(6)), None);
     assert_eq!(
         parse_iw_info(&iw(6, "20 MHz (no HT)", SSID), SSID)
             .unwrap()
-            .width,
-        Width::NoHt
+            .on,
+        Tuned::NoHt(narrow(6))
     );
     // iw escapes what it does not print.
     let escaped = parse_iw_info(&iw(6, "20 MHz", "\\x20lead"), " lead").unwrap();
     assert!(escaped.stand_ssid);
     let other = parse_iw_info(&iw(11, "20 MHz", "Other"), SSID).unwrap();
     assert!(!other.stand_ssid);
-    assert!(
-        other
-            .mismatch(6, ChannelWidth::Ht20)
-            .unwrap()
-            .contains("channel 11")
-    );
+    assert!(other.mismatch(on(6)).unwrap().contains("channel 11"));
     let good = iw(6, "20 MHz", SSID);
     for (text, reason) in [
         (
@@ -934,7 +949,6 @@ fn values_are_validated_without_being_repeated() {
         ("radio 9", "lab_ap", INTERFACE, 6, SSID),
         ("radio9", "@wifi-iface[0]", INTERFACE, 6, SSID),
         ("radio9", "lab_ap", "phy7 ap3", 6, SSID),
-        ("radio9", "lab_ap", INTERFACE, 14, SSID),
         ("radio9", "lab_ap", INTERFACE, 6, ""),
         (
             "radio9",
@@ -945,7 +959,7 @@ fn values_are_validated_without_being_repeated() {
         ),
         ("radio9", "lab_ap", INTERFACE, 6, "Made\nUp"),
     ] {
-        let error = Profile::new(radio, ap, interface, channel, ssid).unwrap_err();
+        let error = Profile::new(radio, ap, interface, on(channel), ssid).unwrap_err();
         assert!(
             !error.contains("Made") && !error.contains("phy7"),
             "{error}"
@@ -1006,11 +1020,7 @@ fn shell_quote_rejects_nul_and_preserves_other_words() {
 
 #[test]
 fn a_40_mhz_profile_takes_its_secondary_below_where_it_may() {
-    assert_eq!(ChannelWidth::Ht20.htmode(13), "HT20");
-    assert_eq!(ChannelWidth::Ht40.htmode(13), "HT40-");
-    assert_eq!(ChannelWidth::Ht40.htmode(5), "HT40-");
-    assert_eq!(ChannelWidth::Ht40.htmode(4), "HT40+");
-    let wide = profile().width(ChannelWidth::Ht40);
+    let wide = station_wpa2_on(StationChannel::ht40(6).unwrap());
     let set = wide.apply_script().unwrap();
     assert!(
         set.contains("'wireless.radio9.htmode=HT40-'"),
@@ -1033,19 +1043,17 @@ fn iw40(channel: u8, centre: u32) -> String {
 #[test]
 fn iw_names_a_40_mhz_channel_by_its_centre() {
     let info = parse_iw_info(&iw40(13, 2462), SSID).unwrap();
-    assert_eq!(info.width, Width::Ht40 { centre_mhz: 2462 });
-    assert_eq!(info.mismatch(13, ChannelWidth::Ht40), None);
+    assert_eq!(info.mismatch(StationChannel::ht40(13).unwrap()), None);
     // The secondary above, or 20 MHz, is not the profile's HT40-.
     let above = parse_iw_info(&iw40(9, 2462), SSID).unwrap();
-    assert!(above.mismatch(9, ChannelWidth::Ht40).is_some());
-    let narrow = parse_iw_info(&iw(13, "20 MHz", SSID), SSID).unwrap();
+    assert!(above.mismatch(StationChannel::ht40(9).unwrap()).is_some());
+    let ht20 = parse_iw_info(&iw(13, "20 MHz", SSID), SSID).unwrap();
     assert!(
-        narrow
-            .mismatch(13, ChannelWidth::Ht40)
+        ht20.mismatch(StationChannel::ht40(13).unwrap())
             .is_some_and(|reason| reason.contains("HT40-"))
     );
-    assert_eq!(narrow.mismatch(13, ChannelWidth::Ht20), None);
+    assert_eq!(ht20.mismatch(on(13)), None);
     // A 40 MHz line without its centre is no width the profile names.
     let unnamed = parse_iw_info(&iw40(13, 2462).replace(", center1: 2462 MHz", ""), SSID).unwrap();
-    assert_eq!(unnamed.width, Width::Other);
+    assert!(matches!(unnamed.on, Tuned::Other(_)));
 }

@@ -17,7 +17,7 @@ use oer_lab_records::{
     owner::Owner,
     preempt::Preemption,
     readiness::{Emission, Readiness},
-    router::{RouterAccessCategory, RouterChannelWidth, RouterOperation},
+    router::{CaptureWidth, RouterAccessCategory, RouterChannelWidth, RouterOperation},
     station_link::{
         Bitrate, RateFormat, StationLink, Survey,
         queue::{
@@ -347,8 +347,12 @@ fn a_router_operation_is_tagged_by_its_name() {
             r#"{"router":"airtime-limits","mac":"02:00:00:00:00:01"}"#,
         ),
         (
-            RouterOperation::MonitorCapture { channel: 11 },
-            r#"{"router":"monitor-capture","channel":11}"#,
+            RouterOperation::MonitorCapture {
+                channel: 11,
+                width: CaptureWidth::Ht40Below,
+                octets: 256,
+            },
+            r#"{"router":"monitor-capture","channel":11,"width":"ht40-below","octets":256}"#,
         ),
     ] {
         form(&operation, json);
