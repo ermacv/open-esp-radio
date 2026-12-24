@@ -1038,14 +1038,6 @@ impl<P: Placement> Mac<P> {
         );
     }
 
-    /// Clear trigger-based transmission on the queue's HE queue control.
-    fn clear_trigger_based_enable(&mut self, queue: MacTxQueueIndex) {
-        self.he_init_suffix
-            .modify_queue_control(queue::he_queue_control(queue), |w| {
-                w.clear_trigger_based_enable();
-            });
-    }
-
     /// The parent's independent PTI-low edge.
     fn set_txop(&mut self, queue: MacTxQueueIndex, txop: Txop) {
         self.tx_queue_vector.modify_pti(queue.bank(), |w| {
@@ -1154,7 +1146,7 @@ impl<P: Placement> Mac<P> {
                 channel_width: HtChannelWidth::Mhz20,
             },
         );
-        self.clear_trigger_based_enable(queue);
+        self.clear_he_trigger_based_queue(queue);
         // The parent's independent PTI-low edge; a legacy PPDU holds no TXOP.
         self.set_txop(queue, Txop::None);
         self.publish_length_control(
@@ -1214,7 +1206,7 @@ impl<P: Placement> Mac<P> {
                 channel_width: parameters.rate.channel_width,
             },
         );
-        self.clear_trigger_based_enable(queue);
+        self.clear_he_trigger_based_queue(queue);
 
         // The parent owns this independent PTI-low edge. `mac_tx_set_pti`
         // follows later and intentionally preserves it while updating the
@@ -1325,7 +1317,7 @@ impl<P: Placement> Mac<P> {
                 channel_width: HtChannelWidth::Mhz20,
             },
         );
-        self.clear_trigger_based_enable(queue);
+        self.clear_he_trigger_based_queue(queue);
         // The parent's independent PTI-low edge; this SU profile holds no
         // TXOP.
         self.set_txop(queue, Txop::None);

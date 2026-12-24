@@ -82,9 +82,21 @@ fn padded(mac: &mut Registers<'_>, micros: U32<5>) {
 
 /// What an installation does after the co-hosted BSS; `second` is the second
 /// identifier whose resource units it takes.
-fn installed_after_the_co_hosted_bss(mac: &mut Registers<'_>, second: U32<11>) {
+fn installed_after_the_co_hosted_bss(
+    mac: &mut Registers<'_>,
+    extended_range: AutoAckAllowErsu,
+    second: U32<11>,
+) {
     mac.disable_he_rts_threshold();
-    mac.set_extended_range_single_user(AutoAckAllowErsu::Allowed);
+    match extended_range {
+        AutoAckAllowErsu::Allowed => mac.set_extended_range_single_user(extended_range),
+        // The answers' four rates stay.
+        AutoAckAllowErsu::Disallowed => {
+            mac.he_init_suffix.modify_ersu_and_vht_control(|w| {
+                w.set_auto_ack_allow_ersu(AutoAckAllowErsu::Disallowed);
+            });
+        }
+    }
     let policy = &mut mac.bssid_policy;
     policy.modify_bssid_high(Index::constant::<0>(), |w| {
         w.set_minimum_mpdu_start_spacing(SPACING);
@@ -97,19 +109,34 @@ fn installed_after_the_co_hosted_bss(mac: &mut Registers<'_>, second: U32<11>) {
         w.set_association_id(ASSOCIATION);
     });
     init.read_multi_bssid_control();
-    mac.set_broadcast_resource_units(U32::ZERO, second);
+    init.modify_broadcast_ru_low(|w| {
+        w.set_enable();
+    });
+    init.modify_broadcast_ru_low(|w| {
+        w.set_value(U32::ZERO);
+    });
+    init.modify_broadcast_ru_high(|w| {
+        w.set_low_enable();
+    });
+    init.modify_broadcast_ru_high(|w| {
+        w.set_low_value(second);
+    });
+    init.modify_broadcast_ru_high(|w| {
+        w.set_high_enable();
+    });
+    init.modify_broadcast_ru_high(|w| {
+        w.set_high_value(U32::ZERO);
+    });
     padded(mac, U32::constant::<16>());
     mac.init_buffer_status_report();
 }
 
-fn installed_before_the_co_hosted_bss(mac: &mut Registers<'_>) {
+fn installed_before_the_co_hosted_bss(
+    mac: &mut Registers<'_>,
+    (enabled, color, partial): (BssColorEnable, U32<6>, PartialBssColorEnable),
+) {
     padded(mac, U32::constant::<16>());
-    colored(
-        mac,
-        BssColorEnable::Enabled,
-        COLOR,
-        PartialBssColorEnable::Enabled,
-    );
+    colored(mac, enabled, color, partial);
     mac.he_init_suffix.modify_he_default_control(|w| {
         w.set_default_pe_duration(U32::constant::<4>());
     });
@@ -170,6 +197,13 @@ fn of_several_bssids(read: &Read) -> u32 {
     }
 }
 
+/// A color that holds and is partial.
+const COLORED: (BssColorEnable, U32<6>, PartialBssColorEnable) = (
+    BssColorEnable::Enabled,
+    COLOR,
+    PartialBssColorEnable::Enabled,
+);
+
 /// The co-hosted set's mask leaves out the bits that its members differ in.
 #[test]
 fn an_installation_goes_in_the_vendor_s_order_with_the_co_hosted_set_s_mask() {
@@ -187,7 +221,7 @@ fn an_installation_goes_in_the_vendor_s_order_with_the_co_hosted_set_s_mask() {
                 mac.install_he_association(association);
             },
             |mac| {
-                installed_before_the_co_hosted_bss(mac);
+                installed_before_the_co_hosted_bss(mac, COLORED);
                 let init = &mut mac.he_init_suffix;
                 init.read_multi_bssid_control();
                 init.modify_multi_bssid_control(|w| {
@@ -196,7 +230,44 @@ fn an_installation_goes_in_the_vendor_s_order_with_the_co_hosted_set_s_mask() {
                 init.modify_multi_bssid_control(|w| {
                     w.set_multi_bssid_mask(mask);
                 });
-                installed_after_the_co_hosted_bss(mac, U32::ZERO);
+                installed_after_the_co_hosted_bss(mac, AutoAckAllowErsu::Allowed, U32::ZERO);
+            },
+        );
+    }
+}
+
+/// The color of a BSS that has none is written as zero, and the rates of the
+/// extended-range answers are left where the BSS forbids such answers.
+#[test]
+fn a_bss_without_a_color_or_the_extended_range_is_installed_without_them() {
+    for extended_range in [AutoAckAllowErsu::Allowed, AutoAckAllowErsu::Disallowed] {
+        same_answered(
+            of_one_bssid,
+            |mac| {
+                let mut association = association();
+                association.peer.bss_color_enabled = BssColorEnable::Disabled;
+                association.peer.partial_bss_color = PartialBssColorEnable::Disabled;
+                association.peer.extended_range_single_user = extended_range;
+                mac.install_he_association(association);
+            },
+            |mac| {
+                installed_before_the_co_hosted_bss(
+                    mac,
+                    (
+                        BssColorEnable::Disabled,
+                        U32::ZERO,
+                        PartialBssColorEnable::Disabled,
+                    ),
+                );
+                let init = &mut mac.he_init_suffix;
+                init.read_multi_bssid_control();
+                init.modify_multi_bssid_control(|w| {
+                    w.clear_co_hosted_enable();
+                });
+                init.modify_multi_bssid_control(|w| {
+                    w.set_multi_bssid_mask(0xff);
+                });
+                installed_after_the_co_hosted_bss(mac, extended_range, U32::ZERO);
             },
         );
     }
@@ -212,9 +283,13 @@ fn a_mac_of_several_bssids_keeps_its_co_hosted_fields() {
             mac.install_he_association(association);
         },
         |mac| {
-            installed_before_the_co_hosted_bss(mac);
+            installed_before_the_co_hosted_bss(mac, COLORED);
             mac.he_init_suffix.read_multi_bssid_control();
-            installed_after_the_co_hosted_bss(mac, U32::constant::<0x7ff>());
+            installed_after_the_co_hosted_bss(
+                mac,
+                AutoAckAllowErsu::Allowed,
+                U32::constant::<0x7ff>(),
+            );
         },
     );
 }

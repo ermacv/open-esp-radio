@@ -212,7 +212,7 @@ fn a_captured_block_ack_is_read_from_its_queue_s_words() {
 #[test]
 fn the_ordinary_queues_are_the_upper_half_of_the_he_ones() {
     assert_eq!(
-        MacTxQueueIndex::ALL.map(|queue| queue::he_queue_control(queue).get()),
+        MacTxQueueIndex::ALL.map(|queue| queue.he_control().get()),
         [7, 6, 5, 4]
     );
 }
