@@ -7,16 +7,7 @@
 //! by default, or host memory in a test, which runs the same operations.
 
 use oer_ip_espressif_wifi_mac_block::Mac;
-use oer_ip_espressif_wifi_mac_block::registers::{
-    AntennaInit, BeaconIeCrc, BeamformingFeedbackTest, BeamformingReport, BlockAck, BssidPolicy,
-    CoexInit, ColdHandshake, Control, CoreEnable, CryptoControl, CsiDump, DiagnosticStatistics,
-    HeBufferStatus, HeColorCollision, HeInitPrefix, HeInitSuffix, HeMuEdcaTimer,
-    HeObssNarrowBandRu, HeTbDiagnostics, HeTbStatistics, HeTriggerRxDiagnostics, InterfaceAddress,
-    InternalTxBlockAck, KeyTable, LastRxBuffer, RxBssidList, RxCsiControl, RxCustomType, RxDma,
-    RxEndState, RxFilter, RxHangStatistics, RxPowerSave, RxRuntimeResults, RxStatistics,
-    SecondInterruptEnable, StaBeaconFilter, TxCommon, TxCompletion, TxHighQueues, TxPowerInit,
-    TxQueueControl, TxQueueVector, TxStatistics, TxrxCallbacks, TxrxPrefix, TxrxSuffix,
-};
+use oer_ip_espressif_wifi_mac_block::registers::RxDma;
 use oer_portable_machine_mmio::{At, Fence, Placement, Reaches};
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_pac::{
@@ -166,8 +157,8 @@ macro_rules! mac_blocks {
                 use oer_portable_machine_mmio::Block;
                 Ok(Self {
                     mac: Mac {
-                        $($mac: $mac_block::new(Block::hooked(log, memories.wifi_mac)?),)*
-                        interface_address: InterfaceAddress::new(Block::hooked(log, memories.wifi_mac)?),
+                        $($mac: oer_ip_espressif_wifi_mac_block::registers::$mac_block::new(Block::hooked(log, memories.wifi_mac)?),)*
+                        interface_address: oer_ip_espressif_wifi_mac_block::registers::InterfaceAddress::new(Block::hooked(log, memories.wifi_mac)?),
                     },
                     power: PowerWords {
                         $($power: $power_block::new(Block::hooked(log, memories.modem_pwr)?),)*
@@ -244,9 +235,9 @@ macro_rules! mac_blocks {
                 HostOwners {
                     registers: WifiRadioRegisters {
                         mac: Mac {
-                            $($mac: $mac_block::host(&mut self.$mac_part)
+                            $($mac: oer_ip_espressif_wifi_mac_block::registers::$mac_block::host(&mut self.$mac_part)
                                 .expect("the part's host words"),)*
-                            interface_address: InterfaceAddress::host(&mut self.interface_address)
+                            interface_address: oer_ip_espressif_wifi_mac_block::registers::InterfaceAddress::host(&mut self.interface_address)
                                 .expect("the part's host words"),
                         },
                         power: PowerWords {
