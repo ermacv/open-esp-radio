@@ -6,7 +6,8 @@ use oer_portable_values_bounded::Index;
 use super::{ReceivePolicy, StationAccessPointPlan, StationPolicyMode};
 use crate::mac::tests::{Registers, same};
 use crate::registers::{
-    address_high::RxPolicyEnable, bssid_high::AddressCheckEnable, dictionaries::Interface,
+    address_high::RxPolicyEnable, bssid_high::AddressCheckEnable, bssid_low,
+    dictionaries::Interface,
 };
 
 const STATION: Index<4> = Index::constant::<0>();
@@ -23,9 +24,7 @@ fn bssid(mac: &mut Registers<'_>, bank: Index<4>, low: u32, high: u16) {
     bssids.modify_bssid_high(bank, |w| {
         w.set_address_check_enable(AddressCheckEnable::Disabled);
     });
-    bssids.modify_bssid_low(bank, |w| {
-        w.set_bytes_0_3(low);
-    });
+    bssids.store_bssid_low(bank, bssid_low::Whole { bytes_0_3: low });
     bssids.modify_bssid_high(bank, |w| {
         w.set_bssid_high(high);
     });

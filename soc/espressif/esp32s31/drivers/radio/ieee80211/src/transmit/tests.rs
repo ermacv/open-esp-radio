@@ -195,7 +195,7 @@ struct Bench<'a, 'm, 'id, M: MacPlacement> {
     /// Each buffer's room, at its index.
     rooms: std::vec::Vec<TxRoom<COUNT, BYTES>>,
     air: &'a mut TxAir<'id, ModelCaps, Chain>,
-    powers: &'a MacTxPowerTable,
+    powers: &'a TxPowerTable,
     counter: &'a Ticking,
     raised: &'a mut Raised,
 }
@@ -402,12 +402,11 @@ fn bench_over<'id, R>(
         let mut installation = TxInstallation::claim(into, place, |room| rooms.push(room));
         let mut place = MaybeUninit::uninit();
         let mut air = TxAir::build(&mut place);
-        let powers = MacTxPowerTable::new(
-            [oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacTxPowerPair {
+        let powers = TxPowerTable::new(
+            [oer_ip_espressif_wifi_mac_block::TxPowerPair {
                 primary: 0,
                 alternate: 0,
-            };
-                oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MAC_TX_POWER_ENTRY_COUNT],
+            }; oer_ip_espressif_wifi_mac_block::TX_POWER_ENTRY_COUNT],
         );
         let counter = Ticking::default();
         let mut raised = Raised::default();

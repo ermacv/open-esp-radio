@@ -2197,6 +2197,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-hil-agent",
  "oer-hil-services-radio-pair",
+ "oer-ip-espressif-wifi-mac-block",
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
  "oer-portable-memory-dma",
@@ -3594,6 +3595,7 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-drivers-radio-ieee80211"
 version = "0.1.0"
 dependencies = [
+ "oer-ip-espressif-wifi-mac-block",
  "oer-portable-machine-model",
  "oer-portable-machine-riscv",
  "oer-portable-memory-dma",
@@ -4345,6 +4347,7 @@ dependencies = [
  "oer-build-chip-profile",
  "oer-build-pins-artifacts",
  "oer-build-repository-checkout",
+ "oer-ip-espressif-wifi-mac-block",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-memory-dma",

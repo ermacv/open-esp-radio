@@ -30,6 +30,8 @@ mod mac;
 pub use mac::{
     ColdPriorities, ColdStart, DecodeErrorStatistics, DecodeErrorStatisticsDelta, DelaySlot,
     HangStatistics, HangStatisticsDelta, MINIMUM_TX_POWER_DBM, MINIMUM_TX_POWER_HIGH,
-    MINIMUM_TX_POWER_LOW, Mac, PrimaryStatistics, PrimaryStatisticsDelta, Priorities, Pti,
-    ReceivePolicy, ReceiveStatistics, StationAccessPointPlan, StationPolicyMode, interface_index,
+    MINIMUM_TX_POWER_LOW, Mac, PartialRu, PrimaryStatistics, PrimaryStatisticsDelta, Priorities,
+    Pti, ReceivePolicy, ReceiveStatistics, StationAccessPointPlan, StationPolicyMode,
+    TX_POWER_ENTRY_COUNT, TransmitStatistics, TxPowerEntry, TxPowerIndex, TxPowerPair,
+    TxPowerTable, interface_index,
 };

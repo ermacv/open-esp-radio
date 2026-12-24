@@ -16,6 +16,7 @@ use core::task::{Context, Poll, Waker};
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::{Contents, Segment};
+use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerPair};
 use oer_portable_machine_model::{Access, Direction, JournalLog, Region, Width};
 use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
@@ -23,8 +24,7 @@ use oer_soc_espressif_esp32s31_hal::radio::coex::CoexPti;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{
     MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy,
-    MacSlowClockCalibration, MacSlowClockCalibrationSource, MacTxPowerEntry, MacTxPowerPair,
-    MacTxPowerSource,
+    MacSlowClockCalibration, MacSlowClockCalibrationSource, MacTxPowerSource,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_mac_parts, words};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -234,9 +234,9 @@ impl MacSlowClockCalibrationSource for Platform {
     }
 }
 impl MacTxPowerSource for Platform {
-    fn mac_tx_power_pair(&mut self, entry: MacTxPowerEntry) -> MacTxPowerPair {
+    fn mac_tx_power_pair(&mut self, entry: TxPowerEntry) -> TxPowerPair {
         let rate = entry.index().to_u8();
-        MacTxPowerPair {
+        TxPowerPair {
             primary: rate.wrapping_add(PRIMARY).cast_signed(),
             alternate: rate.wrapping_add(ALTERNATE).cast_signed(),
         }
@@ -346,9 +346,8 @@ const ADDRESS_VALID: u32 = 0x0001_0000;
 ///    SOURCE: the pinned `libpp.a`; the owner's word, 2026-12-24, for the two
 ///    that are not the log's.
 /// 8. **The two interface addresses follow.** The vendor's `chip_enable` publishes
-///    them after `hal_init` (`wifi_set_rx_policy(0)`). Its leaf,
-///    `hal_mac_set_addr`, run alone, stores the two words unread; ours reads each
-///    and keeps nothing of it.
+///    them after `hal_init` (`wifi_set_rx_policy(0)`), by `hal_mac_set_addr`,
+///    whose steps, run alone, are ours.
 fn expected(vendor: &[Step]) -> Vec<Step> {
     let access = |step: &Step| match step {
         Step::Access(access) => Some(*access),
@@ -394,8 +393,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
             _ => steps.push(*step),
         }
     }
-    // Interface `n`'s high word stands with its policy's bit withdrawn; the
-    // address goes low, high, then valid.
+    // The address goes low, high, neither word read, then valid.
     for (interface, address) in [(0_u32, STATION), (1, ACCESS_POINT)] {
         let low = Offset::new(
             word::ADDRESSES
@@ -405,8 +403,12 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
         let high = Offset::new(low.get().saturating_add(4));
         let [a, b, c, d, e, f] = address;
         let octets = u32::from_le_bytes([e, f, 0, 0]);
-        steps.extend(changed(low, FILL, u32::from_le_bytes([a, b, c, d])));
-        steps.extend(changed(high, FILL & !ADDRESS_VALID, octets));
+        steps.push(accessed(
+            low,
+            Direction::Write,
+            u32::from_le_bytes([a, b, c, d]),
+        ));
+        steps.push(accessed(high, Direction::Write, octets));
         steps.extend(changed(high, octets, octets | ADDRESS_VALID));
     }
     steps
@@ -415,14 +417,18 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
 /// The two accesses that change the MAC's word at `offset` from `read` to
 /// `written`.
 fn changed(offset: Offset, read: u32, written: u32) -> [Step; 2] {
+    [(Direction::Read, read), (Direction::Write, written)]
+        .map(|(direction, value)| accessed(offset, direction, value))
+}
+
+/// One access of the MAC's word at `offset`.
+const fn accessed(offset: Offset, direction: Direction, value: u32) -> Step {
     const REGION: Region = words::REGION;
-    [(Direction::Read, read), (Direction::Write, written)].map(|(direction, value)| {
-        Step::Access(Access {
-            region: REGION,
-            offset,
-            width: Width::Word,
-            direction,
-            value,
-        })
+    Step::Access(Access {
+        region: REGION,
+        offset,
+        width: Width::Word,
+        direction,
+        value,
     })
 }

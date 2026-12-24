@@ -8,8 +8,8 @@ fn target_profile(
 }
 
 /// The MAC table's entry `AT`.
-fn entry<const AT: usize>() -> MacTxPowerEntry {
-    Index::<MAC_TX_POWER_ENTRY_COUNT>::constant::<AT>().read(&MacTxPowerEntry::every())
+fn entry<const AT: usize>() -> TxPowerEntry {
+    Index::<TX_POWER_ENTRY_COUNT>::constant::<AT>().read(&TxPowerEntry::every())
 }
 
 #[test]
@@ -180,8 +180,8 @@ fn every_entry_reads_the_targets_its_class_names() {
         [(10, 10), (11, 11)].as_slice(),
     ]
     .concat();
-    assert_eq!(expected.len(), MAC_TX_POWER_ENTRY_COUNT);
-    for (entry, (primary, alternate)) in MacTxPowerEntry::every().into_iter().zip(expected) {
+    assert_eq!(expected.len(), TX_POWER_ENTRY_COUNT);
+    for (entry, (primary, alternate)) in TxPowerEntry::every().into_iter().zip(expected) {
         assert_eq!(
             profile.pair(entry, PhyChannelPowerCap::None),
             PhyTxTargetPowerPair { primary, alternate },

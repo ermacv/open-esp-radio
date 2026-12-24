@@ -1107,6 +1107,7 @@ the only others are the generated controls of the root's links (below).
 | --- | --- |
 | `read_<register>(&self) -> <register>::R`, a getter `<field>()` per readable field | a register read without a side effect |
 | `modify_<register>(&mut self, change)`; `change` takes `&mut <register>::W`, whose `set_<field>(value)` sets one field (a one-bit field without values: `set_<field>()`, `clear_<field>()`, `assign_<field>(value)`) | a readable register whose write-back replays nothing: every other bit keeps the value read, every trigger, command bit and zero-only field is zero |
+| `store_<register>(&mut self, fields: <register>::Whole)`: every field given, the word not read | beside `modify_<register>`, a register that states `store-without-read` ([block types](../shape/README.md)) |
 | `write_<register>(&mut self, <required>..., change)`, the same `W` from zero | a register with writable fields and no readable one, or a readable one with `write-only` lanes and only `plain`, `read-only`, trigger and write-one-to-clear fields beside them; the fields no write may leave zero are arguments |
 | `trigger_<register>_<field>(&mut self)`, or with `value` for a wider field | each `write-trigger` field whose writes are not zero only, and each doorbell |
 | `trigger_<register>(&mut self, change)`; `change` takes `&mut <register>::T`, whose `<field>()` (or `<field>(value)`) sets one trigger | a word whose every field is `write-trigger` or `read-only`, at least two triggers settable: several triggers in one write |

@@ -5,8 +5,8 @@
 //! Bluetooth, BLE or IEEE 802.15.4 PHY paths.
 
 pub use crate::types::{
-    MacInterface, MacKeyInstallOutcome, MacPti, MacTxPowerTable, MacTxPtiCount, MacTxPtiProgram,
-    MacTxQueueIndex, MacTxStatisticsSnapshot, RxBlockAckEntrySnapshot,
+    MacInterface, MacKeyInstallOutcome, MacPti, MacTxPtiCount, MacTxPtiProgram, MacTxQueueIndex,
+    RxBlockAckEntrySnapshot,
 };
 
 pub use crate::radio::ieee80211::registers::channel::MacActivity;
@@ -18,7 +18,7 @@ use crate::types::{
     MacRxBlockAckEntryIndex, MacRxBlockAckStartingSequence, MacRxBlockAckTid, MacRxBlockAckWindow,
 };
 use oer_ip_espressif_wifi_mac_block::{
-    ReceivePolicy, ReceiveStatistics, StationAccessPointPlan, StationPolicyMode,
+    ReceivePolicy, ReceiveStatistics, StationAccessPointPlan, StationPolicyMode, TransmitStatistics,
 };
 
 use oer_portable_time_contracts_settle::SettleLimit;
@@ -259,8 +259,8 @@ impl<'registers> WifiMacHal<'registers> {
         self.pac().mac.receive_statistics()
     }
 
-    pub fn transmit_statistics_snapshot(&self) -> MacTxStatisticsSnapshot {
-        self.pac().tx_statistics_snapshot()
+    pub fn transmit_statistics_snapshot(&self) -> TransmitStatistics {
+        self.pac().mac.transmit_statistics()
     }
 
     pub fn coex_priority_snapshot(&self) -> oer_ip_espressif_wifi_mac_block::Priorities {

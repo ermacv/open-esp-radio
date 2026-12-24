@@ -5760,6 +5760,21 @@ sources = ["BLOB_LIBPP_HAL_HE_TX", "BLOB_LIBPP_PP_HE_AMPDU_LENGTH", "BLOB_LIBPP_
 accuracy = "exact"
 completeness = "complete"
 
+[review.entity."HE_SU_SIGNAL_A2_LENGTH%s.BITS_29_31_OPAQUE"]
+sources = ["BLOB_LIBPP_HAL_HE_TX"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."HE_SU_SIGNAL_A2_LENGTH%s.BIT_9_OPAQUE"]
+sources = ["BLOB_LIBPP_HAL_HE_TX"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."HE_SU_SIGNAL_A2_LENGTH%s.BITS_3_4_OPAQUE"]
+sources = ["BLOB_LIBPP_HAL_HE_TX"]
+accuracy = "exact"
+completeness = "partial"
+
 [review.entity."HE_SU_SIGNAL_A2_LENGTH%s.CONTROL_REQUIRED_0"]
 sources = ["BLOB_LIBPP_HAL_HE_TX", "BLOB_LIBPP_PP_HE_AMPDU_LENGTH", "BLOB_LIBPP_PP_HE_SMPDU_LENGTH", "HIL_VENDOR_HE20_MCS9_SU_2026_07_29", "HIL_VENDOR_HE20_MCS0_DCM_RAW_2026_07_29", "HIL_VENDOR_HE_CONTROL_INSERTION_2026_07_30", "HIL_OPEN_HE_CONTROL_METADATA_2026_07_30", "HIL_OPEN_HE20_MCS0_DCM_SMPDU_2026_07_29"]
 
@@ -5836,6 +5851,11 @@ sources = ["BLOB_LIBPP_HAL_MAC_TX", "HIL_VENDOR_CONNECTED_VECTOR_2026_07_29", "H
 accuracy = "exact"
 completeness = "complete"
 
+[review.entity."HT_DESCRIPTOR_COUNTS%s.BITS_22_31_OPAQUE"]
+sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_HAL_HE_TX"]
+accuracy = "exact"
+completeness = "partial"
+
 [review.entity."HT_DESCRIPTOR_COUNTS%s.DESCRIPTOR_COUNT_A"]
 sources = ["BLOB_LIBPP_HAL_MAC_TX", "HIL_VENDOR_CONNECTED_VECTOR_2026_07_29", "HIL_OPEN_HT_AMPDU_DIRECT_2026_07_29", "HIL_OPEN_HT_AMPDU_32_RETRY_2026_07_29"]
 
@@ -5854,6 +5874,11 @@ completeness = "partial"
 sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_DBG_READ_TX_SIG", "HIL_VENDOR_HT20_MCS0_SINGLE_PPDU_2026_07_29", "HIL_VENDOR_HT_AMPDU_PPDU", "HIL_OPEN_HT_AMPDU_DIRECT_2026_07_29"]
 accuracy = "exact"
 completeness = "complete"
+
+[review.entity."DATA_LENGTH%s.BITS_19_21_OPAQUE"]
+sources = ["BLOB_LIBPP_HAL_MAC_TX"]
+accuracy = "exact"
+completeness = "partial"
 
 [review.entity."DATA_LENGTH%s.HT40_LENGTH"]
 sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_DBG_READ_TX_SIG", "HIL_VENDOR_HT20_MCS0_SINGLE_PPDU_2026_07_29", "HIL_VENDOR_HT_AMPDU_PPDU", "HIL_OPEN_HT_AMPDU_DIRECT_2026_07_29"]
@@ -6797,6 +6822,7 @@ sources = ["BLOB_LMAC_TX_COMPLETE_DETAIL_DISPATCH_20261221"]
 name = "BSSID_LOW%s"
 offset = 0x0
 dim = { count = 4, stride = 0x8 }
+store-without-read = { sources = ["BLOB_LIBPP_HAL_MAC_SET_BSSID"] }
 description = "BSSID bytes 0..3 for interfaces 0..3; hal_mac_set_bssid publishes a complete full-word store."
 
 [[registers.fields]]
@@ -7080,6 +7106,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "ADDRESS_LOW%s"
 offset = 0x5c
 dim = { count = 4, stride = 0x8 }
+store-without-read = { sources = ["BLOB_LIBPP_HAL_MAC_SET_ADDR"] }
 description = "Interface MAC bytes 0..3 in little-endian order, published by the first full-word store."
 
 [[registers.fields]]
@@ -7092,6 +7119,7 @@ write-range = { min = 0x0, max = 0xffffffff }
 name = "ADDRESS_HIGH%s"
 offset = 0x60
 dim = { count = 4, stride = 0x8 }
+store-without-read = { sources = ["BLOB_LIBPP_HAL_MAC_SET_ADDR"] }
 description = "Interface MAC bytes 4..5 are published as a full-word store before a separate fresh-read RMW sets receive-policy enable bit 16."
 
 [[registers.fields]]
@@ -11819,6 +11847,7 @@ write-range = { min = 0x0, max = 0xf }
 name = "CONTROL%s"
 offset = 0xd40
 dim = { count = 4, stride = 0x10 }
+store-without-read = { sources = ["BLOB_LIBPP_HAL_MAC_TX"] }
 description = "Descriptor address and PLCP0 format image in low 30 bits; VALID bit 30 and ENABLE bit 31 publish hardware ownership. RF-test selectors0/10 both resolve to element3 at 0x20104d70; the tx_a_frame STATUS1 wait and tx_data_frame STATUS7 wait both publish its VALID/ENABLE. These selector values do not distinguish different queues or establish different hardware modes. SOURCE: BLOB_WIFI_MAC_RFTEST_TX_BOUNDARY_20261104."
 
 [[registers.fields]]
@@ -14120,6 +14149,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "PLCP1%s"
 offset = 0x1364
 dim = { count = 4, stride = 0x7c }
+store-without-read = { sources = ["BLOB_LIBPP_HAL_MAC_TX"] }
 description = "Per-queue second PLCP/vector word. Complete dbg_read_key_entry independently names bits 22:17 as KEY_ENTRY_INDEX and bits 24:23 as BSSID_SELECT. Complete libpp[hal_mac_tx.o]::mac_tx_set_plcp1 sets bit 29 for the guarded HT branch when descriptor word1 bit 15 selects 40-MHz channel width; the same selector is copied into HT-SIG1 CBW. A synchronous vendor raw HE20 MCS0 DCM capture used descriptor rate 0x1a and published 0x0401a000, proving that explicit DCM retains the ordinary 0x1a+MCS HE descriptor-code domain."
 
 [[registers.fields]]
@@ -14247,6 +14277,7 @@ value-range = { min = 0x0, max = 0xfff, sources = ["BLOB_LIBPP_HAL_COEX_RUNTIME"
 name = "HE_CONTROL%s"
 offset = 0x1370
 dim = { count = 4, stride = 0x7c }
+store-without-read = { sources = ["BLOB_LIBPP_HAL_HE_TX"] }
 description = "Per-queue four-byte HT-Control/HE-Control image at 0x201054e4-logical_queue*0x7c. Complete hal_he_get_htc reads the whole word. Complete libpp[hal_mac_ctl.o]::hal_he_set_htc writes the supplied word before independently selecting whether this software image overrides the hardware-generated HE-Control value."
 
 [[registers.fields]]
@@ -14260,6 +14291,7 @@ write-range = { min = 0x0, max = 0xffffffff }
 name = "HT_SIGNAL%s"
 offset = 0x1374
 dim = { count = 4, stride = 0x7c }
+store-without-read = { sources = ["BLOB_LIBPP_HAL_MAC_TX"] }
 description = "Complete libpp[hal_mac_tx.o]::mac_tx_set_htsig (size 0x23c) writes the packed HT-SIG1/HT-SIG2 queue image here for non-HE rates 16..35. Complete dbg_read_tx_sig independently prints the low MCS nibble and sixteen-bit length. The formatter copies descriptor word1 bit 15 to HT-SIG1 bit 7, whose standard meaning is CBW: zero selects 20 MHz and one selects 40 MHz. The exact vendor single-MPDU HT20 MCS0 callback image carried HT_SIGNAL=0x07006e00 for length 0x6e, confirming MCS zero, CBW20 and aggregate bit zero. Open HIL qualified the same single formatter at HT20 MCS0 LGI and HT40 MCS7 SGI. The independent two-MPDU HT20 MCS7/SGI capture carried 0x8f0c2e07 for aggregate length 0x0c2e, confirming aggregate bit one. The open direct-DMA A-MPDU path then received complete BlockAck for four separate HT40 MCS7/SGI two-MPDU submissions."
 
 [[registers.fields]]
@@ -14397,6 +14429,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "HE_SU_SIGNAL_A1%s"
 offset = 0x1380
 dim = { count = 4, stride = 0x7c }
+store-without-read = { sources = ["BLOB_LIBPP_HAL_HE_TX"] }
 description = "Complete libpp[hal_mac_tx.o]::mac_tx_set_hesig writes this HE SU vector word at 0x201054f4-q*0x7c. Live vendor MCS9 uplink images 0xfc205b4f and 0xfc605b4f independently qualify MCS nine, BSS color 27, HE20 and GI/LTF selectors one and three. A separate explicit MCS0 DCM vendor frame published 0xfc204087. Replaying the selector-one MCS9 image through the owned open DMA path received a complete 32-MPDU BlockAck on the first attempt and remained stable for more than 13,800 aggregates. Bits 31:26 are a TX-vector-required all-ones image and are not presented as on-air HE-SIG-A1 payload bits."
 
 [[registers.fields]]
@@ -14480,6 +14513,7 @@ write-range = { min = 0x0, max = 0x3f }
 name = "HE_SU_SIGNAL_A2_LENGTH%s"
 offset = 0x1384
 dim = { count = 4, stride = 0x7c }
+store-without-read = { sources = ["BLOB_LIBPP_HAL_HE_TX"] }
 description = "Complete libpp[hal_mac_tx.o]::mac_tx_set_hesig writes this second HE SU vector word at 0x201054f8-q*0x7c. It combines a bounded low control image with the complete HE APEP byte length shifted by eleven and a frame-class bit copied to bit 28. A-MPDU length 0x76 produced 0x1003b105; the live vendor throughput path independently reported length 0x061a in 0x1030d105. Complete libpp[pp_he.o]::ppCalSubFrameLength adds four to APEP when DMA metadata byte seven bit zero selects hardware HE-Control insertion, while leaving the low fourteen-bit MPDU length and DMA CCMP position unchanged. The vendor and open 24-byte raw S-MPDU paths both use APEP length 32, producing 0x00010105 with bit 28 clear."
 
 [[registers.fields]]
@@ -14538,6 +14572,24 @@ bits = "27"
 class = "plain"
 description = "Observed source use; the individual hardware meaning is unknown. The vendor's TX dump decodes bits 27:11 of this word as one value, WDEV_TXQ_HE_LEN(apep_init_len); whether this bit extends APEP_LENGTH is not established."
 
+[[registers.fields]]
+name = "BITS_3_4_OPAQUE"
+bits = "4:3"
+class = "plain"
+description = "Observed as zero in the vendor's store of the whole word (libpp[hal_mac_tx.o]::mac_tx_set_hesig); the hardware meaning is unknown."
+
+[[registers.fields]]
+name = "BIT_9_OPAQUE"
+bits = "9"
+class = "plain"
+description = "Observed as zero in the vendor's store of the whole word (libpp[hal_mac_tx.o]::mac_tx_set_hesig); the hardware meaning is unknown."
+
+[[registers.fields]]
+name = "BITS_29_31_OPAQUE"
+bits = "31:29"
+class = "plain"
+description = "Observed as zero in the vendor's store of the whole word (libpp[hal_mac_tx.o]::mac_tx_set_hesig); the hardware meaning is unknown."
+
 [[registers]]
 name = "HE_MPDU_LENGTH_TAIL%s"
 offset = 0x1388
@@ -14555,6 +14607,7 @@ write-range = { min = 0x0, max = 0x7f }
 name = "POWER%s"
 offset = 0x138c
 dim = { count = 4, stride = 0x7c }
+store-without-read = { sources = ["BLOB_LIBPP_HAL_MAC_TX"] }
 description = "Packed data/RTS PHY gain-table indices, not dBm."
 
 [[registers.fields]]
@@ -14589,6 +14642,7 @@ write-range = { min = 0x0, max = 0xff }
 name = "HT_DESCRIPTOR_COUNTS%s"
 offset = 0x1390
 dim = { count = 4, stride = 0x7c }
+store-without-read = { sources = ["BLOB_LIBPP_HAL_HE_TX"] }
 description = "Complete libpp[hal_mac_tx.o]::mac_tx_set_htsig constructs the base address 0x20105504-q*0x7c, then copies descriptor byte 0x2a into bits 6:0 and 20:14 and descriptor byte 0x2e into bits 13:7 through three fresh-read RMW edges. The vendor oracle read 0x00004081 for idle ordinary queues, consistent with one descriptor in all three fields. Open direct-DMA HIL first qualified two in all three lanes, then qualified the full negotiated 32-frame window with a 48,448-byte A-MPDU and complete BlockAck."
 
 [[registers.fields]]
@@ -14618,10 +14672,17 @@ bits = "21"
 class = "plain"
 description = "The HE libpp[hal_mac_tx.o]::mac_tx_set_hesig packed count image can copy software count bit 7 here through n | n<<7 | n<<14; it is zero for the admitted seven-bit counts. HT libpp[hal_mac_tx.o]::mac_tx_set_htsig updates the three seven-bit lanes separately and preserves this bit. No independent enable or physical overflow meaning is established. SOURCE: VENDOR_WIFI_DESCRIPTOR_COUNT_PACKING."
 
+[[registers.fields]]
+name = "BITS_22_31_OPAQUE"
+bits = "31:22"
+class = "plain"
+description = "Kept by the three edges of libpp[hal_mac_tx.o]::mac_tx_set_htsig. Observed as zero in the vendor's store of the whole word (libpp[hal_mac_tx.o]::mac_tx_set_hesig); the hardware meaning is unknown."
+
 [[registers]]
 name = "DATA_LENGTH%s"
 offset = 0x1398
 dim = { count = 4, stride = 0x7c }
+store-without-read = { sources = ["BLOB_LIBPP_HAL_MAC_TX"] }
 description = "Complete libpp[hal_mac_tx.o]::mac_tx_set_len (size 0x128) writes the packed non-HE HT data length, MCS index and entry class here. Complete dbg_read_tx_sig names the fields as the HT40 length, MCS, EOF count and TXOP count. The exact vendor single-MPDU HT20 MCS0 callback image carried 0x0000006e for length 0x6e, proving entry class zero. The independent two-MPDU MCS7 capture carried 0x70400c2e for aggregate length 0x0c2e, proving entry class one for A-MPDU. The open direct-DMA A-MPDU HIL qualified the same entry class through complete BlockAck results. Legacy formatting does not consume this queue word."
 
 [[registers.fields]]
@@ -14649,10 +14710,17 @@ bits = "31:28"
 class = "plain"
 write-range = { min = 0x0, max = 0xf }
 
+[[registers.fields]]
+name = "BITS_19_21_OPAQUE"
+bits = "21:19"
+class = "plain"
+description = "Observed as zero in the vendor's store of the whole word (libpp[hal_mac_tx.o]::mac_tx_set_len); the hardware meaning is unknown."
+
 [[registers]]
 name = "LENGTH_CONTROL%s"
 offset = 0x139c
 dim = { count = 4, stride = 0x7c }
+store-without-read = { sources = ["BLOB_LIBPP_HAL_MAC_TX"] }
 description = "Canonical queue-vector length/rate/antenna image. Complete dbg_read_tx_sig names the low antenna-selection flags, RTS rate, HT20 EOF count and HT20 TXOP count. The upper four words of complete hal_attenna_init's eight-word traversal are these same queue-vector registers; its bit operations therefore use the canonical antenna fields below rather than a second BANK_CONTROL identity. Complete libpp[hal_mac_tx.o]::mac_tx_set_len always publishes the mac_tx_get_rts_rate result in bits 13:6, including PPDUs without explicit RTS/CTS. The exact vendor single-MPDU HT20 MCS0 callback image carried 0x000002c4, proving entry class zero; the independent two-MPDU MCS7 capture carried 0x00400244, proving entry class one. Counterintuitively, the acknowledged HE20 DCM S-MPDU also requires entry class one and carries 0x004002c4. The open direct-DMA HIL qualified both the HT aggregate and HE S-MPDU images. Complete mac_tx_get_rts_rate maps legacy OFDM 48/24/54/36 Mbit/s to basic rate 24M, 12/18M to 12M, and 6/9M to 6M."
 
 [[registers.fields]]

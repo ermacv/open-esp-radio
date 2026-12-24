@@ -5,6 +5,7 @@ extern crate std;
 use core::future::Future;
 use core::task::{Context, Poll, Waker};
 
+use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerPair};
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
 use oer_portable_time_model::SkipClock;
 use oer_portable_time_values::Duration;
@@ -50,8 +51,8 @@ impl MacSlowClockCalibrationSource for Sources {
     }
 }
 impl MacTxPowerSource for Sources {
-    fn mac_tx_power_pair(&mut self, _entry: MacTxPowerEntry) -> MacTxPowerPair {
-        MacTxPowerPair {
+    fn mac_tx_power_pair(&mut self, _entry: TxPowerEntry) -> TxPowerPair {
+        TxPowerPair {
             primary: 40,
             alternate: 40,
         }

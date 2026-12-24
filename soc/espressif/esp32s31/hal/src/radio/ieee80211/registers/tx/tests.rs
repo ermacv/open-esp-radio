@@ -753,3 +753,61 @@ fn a_completion_status_is_a_model_name_or_the_bits_the_vendor_asserts_on() {
         assert_eq!(status.bits(), bits, "{code}");
     }
 }
+
+/// Each format's rate has its own entry, whatever its five-bit code is: HT
+/// MCS 7's is one with either guard interval, and no rate past the DSSS and
+/// CCK ones has an entry of theirs.
+#[test]
+fn a_rate_reads_its_own_entry_and_not_its_codes() {
+    use oer_ip_espressif_wifi_mac_block::{TxPowerPair, TxPowerTable};
+    let table = TxPowerTable::new(core::array::from_fn(|at| TxPowerPair {
+        primary: at as i8,
+        alternate: -(at as i8),
+    }));
+    let ht = |mcs, guard_interval| {
+        let rate = MacHtRate {
+            mcs,
+            guard_interval,
+            channel_width: HtChannelWidth::Mhz20,
+        };
+        table.at(rate.power_entry()).primary
+    };
+    let he = |mcs| {
+        let rate = MacHeRate {
+            mcs,
+            guard_interval_and_ltf: crate::types::MacHeGiLtf::TwoLtf800ns,
+            fec_coding: FecCoding::Bcc,
+            dcm: MacHeDcm::Off,
+        };
+        table.at(rate.power_entry()).primary
+    };
+    let legacy = |rate: MacLegacyRate| table.at(rate.power_entry());
+    for guard_interval in [GuardInterval::Normal, GuardInterval::Short] {
+        assert_eq!(ht(MacHtMcs::Mcs0, guard_interval), 16);
+        assert_eq!(ht(MacHtMcs::Mcs5, guard_interval), 21);
+        assert_eq!(ht(MacHtMcs::Mcs6, guard_interval), 22);
+        assert_eq!(ht(MacHtMcs::Mcs7, guard_interval), 23);
+    }
+    assert_eq!(he(MacHeMcs::Mcs0), 16);
+    assert_eq!(he(MacHeMcs::Mcs6), 22);
+    assert_eq!(he(MacHeMcs::Mcs9), 25);
+    // Every non-HT rate's entry is at its code.
+    for code in 0..32 {
+        let code = oer_portable_values_bounded::bits::U32::<5>::new(code).expect("five bits");
+        if let Some(rate) = MacLegacyRate::from_code(code) {
+            assert_eq!(u32::from(legacy(rate).primary.unsigned_abs()), code.get());
+        }
+    }
+    assert_eq!(legacy(MacLegacyRate::Dsss1M).primary, 0);
+    assert_eq!(
+        legacy(MacLegacyRate::Cck11M(MacDsssPreamble::Short)).primary,
+        7
+    );
+    assert_eq!(
+        legacy(MacLegacyRate::Ofdm9M),
+        TxPowerPair {
+            primary: 15,
+            alternate: -15
+        }
+    );
+}

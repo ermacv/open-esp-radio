@@ -687,6 +687,7 @@ fn check_register(
         }
     }
 
+    check_store_without_read(context, entity, register, width)?;
     check_stored_whole(context, entity, register, width)?;
     check_ports(context, entity, register)?;
 
@@ -972,6 +973,55 @@ fn check_stored_whole(
         return Err(fail(
             "the hardware changes none of its fields: a read-modify-write writes it".to_owned(),
         ));
+    }
+    Ok(())
+}
+
+/// A store without a read beside a read-modify-write: nothing of the word is
+/// kept, so every bit is a field, an opaque one where its meaning is unknown,
+/// and every field is a plain one, which a store gives its value.
+fn check_store_without_read(
+    context: Context<'_>,
+    entity: &str,
+    register: &Register,
+    width: Length<32>,
+) -> Result<(), Error> {
+    let Some(store) = &register.store_without_read else {
+        return Ok(());
+    };
+    let fail = |reason: String| context.error(entity, ErrorKind::StoreWithoutRead(reason));
+    context.sources(entity, &store.sources)?;
+    if register.stored_whole.is_some() {
+        return Err(fail(
+            "the word is stored whole, its other bits kept as read: it has one store".to_owned(),
+        ));
+    }
+    if register.fifo.is_some() || register.data_port.is_some() {
+        return Err(fail("a port has its own store".to_owned()));
+    }
+    if register.read_side_effect.is_some() {
+        return Err(fail(
+            "a read changes the word, so it has no read-modify-write to stand beside".to_owned(),
+        ));
+    }
+    let mut named = 0;
+    for field in &register.fields {
+        let (low, field_width) =
+            parse_bits(&field.bits).map_err(|kind| context.error(entity, kind))?;
+        named |= mask(low, field_width);
+        if field.class != FieldClass::Plain || field.family.is_some() {
+            return Err(fail(format!(
+                "a store gives {} no value: it is {} or an indexed field",
+                field.name,
+                field.class.label()
+            )));
+        }
+    }
+    let unnamed = u64::from(crate::bits::ones(bits(width))) & !named;
+    if unnamed != 0 {
+        return Err(fail(format!(
+            "the bits {unnamed:#x} are no field: nothing keeps them, so the store must give them a value"
+        )));
     }
     Ok(())
 }
