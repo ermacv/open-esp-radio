@@ -35,7 +35,6 @@ serde_json = { workspace = true }
 [dev-dependencies]
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-hil-host-link = { path = "../link", features = ["test-support"] }
-oer-os-files = { path = "../../../os/files", features = ["test-support"] }
 oer-os-clock = { path = "../../../os/clock", features = ["test-support"] }
 postcard-schema = { workspace = true, features = ["derive"] }
 

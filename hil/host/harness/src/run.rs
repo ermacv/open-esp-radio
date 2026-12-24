@@ -466,8 +466,8 @@ pub(crate) struct Ran {
     pub(crate) built: oer_build_image_bundle::BuildChoice,
     /// The seed the image's code and read-only data were shuffled by.
     pub(crate) layout_seed: Option<std::num::NonZeroU32>,
-    /// The image's ELF files.
-    pub(crate) elfs: Vec<crate::record::KeptElf>,
+    /// The names of the image's ELF files in the run's folder.
+    pub(crate) elfs: Vec<String>,
 }
 
 /// The results file of a run of `source`.
@@ -498,18 +498,13 @@ fn run_results(
         .iter()
         .zip(devices)
         .map(|(role, device)| {
-            let elfs = device
-                .elfs
-                .iter()
-                .map(|elf| (elf.label.to_owned(), elf.relative_to_run().into()))
-                .collect::<serde_json::Map<_, _>>();
             serde_json::json!({
                 "role": role.name,
                 "image": role.image,
                 "board": device.board,
                 "build": device.built,
                 "layout_seed": device.layout_seed,
-                "elf": elfs,
+                "elf": device.elfs,
             })
         })
         .collect::<Vec<_>>();

@@ -158,8 +158,8 @@ closed and woken (R7).
 
 ## Measurements and the compare
 
-Each measurement is kept in the run's results
-([the record](../../host/harness/README.md#the-record)) under `<role>/<name>`: the
+Each measurement is kept in the run's results file
+(`target/hil/runs/radio-pair-<time>/results.json`) under `<role>/<name>`: the
 snapshots (`snapshot-cold`, `snapshot-up`), the counters (`counters-up`,
 `counters-r1-r2`, `counters-r4`, `counters-r7`, `counters-rounds`), every window, the
 standing, the turns (`r4-turns`, `r7-turns`: each with its stop's and start's

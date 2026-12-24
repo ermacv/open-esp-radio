@@ -11,7 +11,7 @@
 //! then the lease, also on an error or a cancellation.
 //!
 //! The harness knows no scenario, service or equipment. The files it writes are the
-//! run's record, in the user's data (`record`): the octets of each operation that a case runs beside its
+//! run's (`target/hil/runs/`): the octets of each operation that a case runs beside its
 //! devices ([`Cx::operate`]), as they come, and the results, after the lease is released.
 //! A case talks to the device through [`Cx`] and decides its own verdict;
 //! the harness prints each case's outcome as it is known, the device's
@@ -45,7 +45,6 @@ mod finish;
 mod keys;
 mod operate;
 mod profile;
-mod record;
 mod run;
 mod source;
 mod stand;
@@ -735,7 +734,12 @@ fn scenario_main(
                     board: device.board_id().to_owned(),
                     built: device.built().clone(),
                     layout_seed: device.layout_seed(),
-                    elfs: device.elfs().to_vec(),
+                    elfs: device
+                        .elfs()
+                        .iter()
+                        .filter_map(|(_, elf)| elf.file_name())
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .collect(),
                 })
                 .collect::<Vec<_>>();
             ran = Some((
