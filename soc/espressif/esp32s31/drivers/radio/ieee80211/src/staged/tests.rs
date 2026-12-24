@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::vec::Vec;
 
 use oer_portable_memory_dma::arena::ArenaPlace;
-use oer_portable_memory_hand_over::{AffineSpscQueue, AffineSpscSender, Latch};
+use oer_portable_memory_hand_over::{AffineSpscQueue, AffineSpscSender};
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{PortBase, ReceivePort, RingUnits, Round};
@@ -182,8 +182,6 @@ where
         fresh.for_each(|handle| spares.put(handle));
         let (down_tx, down) = Box::leak(Box::new(AffineSpscQueue::new())).split();
         let (places, _) = Box::leak(Box::new(AffineSpscQueue::new())).split();
-        let (orders, _) = Box::leak(Box::new(Latch::new())).split();
-        let (_, indication) = Box::leak(Box::new(Latch::new())).split();
         let bench = Self {
             staging: Staging::new::<RING, RESERVE, DOWN, 1>(),
             arena,
@@ -191,8 +189,6 @@ where
                 down,
                 spares,
                 places,
-                orders,
-                indication,
             },
             down: down_tx,
             headers: RefCell::default(),

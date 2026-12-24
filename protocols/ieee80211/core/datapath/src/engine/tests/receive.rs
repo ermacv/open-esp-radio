@@ -1075,6 +1075,59 @@ fn a_hole_that_gives_way_to_a_full_network_costs_one_frame() {
     });
 }
 
+/// A joined unit, which cannot be lent, holds its place for no time. Behind a hole the window
+/// begins at it: what was retained goes before it, and the hole's frame is late. A network without
+/// room for it at once costs it alone.
+#[test]
+fn a_joined_unit_waits_for_no_hole_and_for_no_room() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        agreed(&mut *engine, &mut around, 100);
+        // 101 to 102 wait behind 100; 103 is missing too.
+        for sequence in [101, 102] {
+            around
+                .port
+                .land(&qos_data(sequence, sequence as u8), meta());
+        }
+        let _ = engine.received(&mut around.turn());
+        assert!(tags(&around).is_empty());
+        around
+            .port
+            .land_joined(&amsdu_numbered(104, &[41, 42]), meta());
+        assert_eq!(engine.received(&mut around.turn()), Rest::Event);
+        assert_eq!(tags(&around), [101, 102, 41, 42]);
+        assert_eq!(around.port.places_held(), 2, "101 and 102, lent");
+        assert_eq!(engine.deadline(), None, "no hole is open and nothing waits");
+        assert_eq!(station_flowing(&mut *engine).windows_moved(), 1);
+        assert_eq!(refusals(&mut *engine), RxRefusals::default());
+        around.port.land(&qos_data(103, 103), meta());
+        let _ = engine.received(&mut around.turn());
+        let late = RxRefusals {
+            reorder: 1,
+            ..RxRefusals::default()
+        };
+        assert_eq!(refusals(&mut *engine), late);
+        // In its turn it moves nothing; without room it is refused, and the next frame goes on.
+        around.net.copy_room = 1;
+        around
+            .port
+            .land_joined(&amsdu_numbered(105, &[51, 52]), meta());
+        around.port.land(&qos_data(106, 106), meta());
+        assert_eq!(engine.received(&mut around.turn()), Rest::Event);
+        assert_eq!(tags(&around), [101, 102, 41, 42, 106]);
+        assert_eq!(station_flowing(&mut *engine).windows_moved(), 1);
+        assert_eq!(
+            refusals(&mut *engine),
+            RxRefusals {
+                no_room_at_once: 1,
+                ..late
+            }
+        );
+        assert_eq!(engine.deadline(), None, "it does not wait");
+    });
+}
+
 /// A station with 100 lent and 102 to 107 retained behind 101: one of its
 /// eight places is free.
 fn on_last_place(

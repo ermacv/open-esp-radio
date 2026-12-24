@@ -138,7 +138,10 @@ what already waits, in the order of the moment each began to wait. A
 unit keeps a place (lent or waiting) only while a place stays free beside
 all that are taken, the one the control plane passes through: in the last
 place it is copied, when nothing waits and the network can copy it, or
-refused for no place to wait. A unit that waited `late` (a policy
+refused for no place to wait. A unit that cannot be lent (one that the port joined from
+several buffers) holds a place of the port's of which there are few, and
+keeps it past no round: it is copied at once, or refused by a name of its
+own (`RxRefusal::NoRoomAtOnce`). A unit that waited `late` (a policy
 value the composition gives `Engine::place` beside its budget) from its own
 moment is refused at the head, every late head in one round; a waiting
 unit of a held link is refused when it reaches the head. Data that does not
@@ -454,7 +457,9 @@ place makes the oldest hole of all peers' agreements give way**: that window
 moves past it, what waited behind it goes in its order, and the first of it is
 the unit in the last place. So one peer's losses never stop another's data,
 and a hole costs no more than its own missing frame while the network can
-copy. What the reorder releases goes behind what waits, and is refused while
+copy. A unit that cannot be lent is retained behind no hole: the window waits for the numbers
+before it no more and begins at it, counted (`FlowingData::windows_moved`), so what was
+acknowledged is delivered and the hole's frame, should it come yet, is late. What the reorder releases goes behind what waits, and is refused while
 the controller holds the link.
 
 A link's end, and the removal of the key its frames came under without another

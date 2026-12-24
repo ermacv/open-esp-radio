@@ -259,13 +259,18 @@ impl<const BANKS: usize, const FRAMES: usize, const WINDOW: usize> Bench<BANKS, 
         self.arrive(of, tid, number, room, (Age::Unknown, Carried::Aggregate))
     }
 
-    fn arrive(
+    fn arrive(&mut self, of: u8, tid: u8, number: u16, room: Room, how: (Age, Carried)) -> Went {
+        self.arrive_as(of, tid, number, room, how, Stay::Allowed)
+    }
+
+    fn arrive_as(
         &mut self,
         of: u8,
         tid: u8,
         number: u16,
         room: Room,
         (age, carried): (Age, Carried),
+        stay: Stay,
     ) -> Went {
         let frame = Frame { of, number };
         let arrival = Arrival {
@@ -279,6 +284,7 @@ impl<const BANKS: usize, const FRAMES: usize, const WINDOW: usize> Bench<BANKS, 
             RxArrival {
                 lane: lane(of, tid),
                 arrival,
+                stay,
             },
             frame,
             &mut self.events,
@@ -295,6 +301,7 @@ impl<const BANKS: usize, const FRAMES: usize, const WINDOW: usize> Bench<BANKS, 
                 Went::Retained
             }
             RxDisposition::Released => Went::Retained,
+            RxDisposition::PastHoles => Went::PastHoles,
             RxDisposition::Recycle(given) => {
                 assert_eq!(given, frame);
                 Went::Back
@@ -401,6 +408,7 @@ enum Room {
 enum Went {
     Delivered,
     Retained,
+    PastHoles,
     Back,
 }
 
@@ -677,6 +685,41 @@ fn an_in_order_mpdu_goes_out_at_once_unless_released_frames_wait() {
     assert_eq!(bench.store.retained().get(), 3, "held until each is taken");
     assert_eq!(bench.ready(), [(0, 103), (0, 104), (0, 105)]);
     assert_eq!(bench.store.retained().get(), 0);
+}
+
+/// A frame that its caller cannot keep ends the wait for the holes before it: what was retained
+/// goes before it, what lies behind a later hole waits its whole time from now, and a frame of a
+/// hole given up is late.
+#[test]
+fn a_frame_that_may_not_stay_waits_behind_no_hole() {
+    let mut bench = Bench::<2, 8, 8>::new();
+    let how = (Age::Unknown, Carried::Aggregate);
+    let joined =
+        |bench: &mut Bench<2, 8, 8>, number| bench.arrive_as(0, 0, number, Free, how, Stay::Never);
+    bench.agreed(0, 0);
+    assert_eq!(joined(&mut bench, 100), Went::Delivered, "in its turn");
+    // 101, 103 and 105 are missing.
+    for number in [102, 106] {
+        assert_eq!(bench.receive(0, 0, number, Free), Went::Retained);
+    }
+    bench.at += GAP.as_micros() - 1;
+    assert_eq!(joined(&mut bench, 104), Went::PastHoles);
+    assert_eq!(bench.ready(), [(0, 102), (0, 104)]);
+    assert_eq!(bench.store.retained().get(), 1, "106, behind 105");
+    bench.at += 1;
+    assert_eq!(bench.tick(), [], "a gap owes nothing");
+    assert_eq!(bench.ready(), [], "a hole of its own, with its own time");
+    assert_eq!(bench.receive(0, 0, 101, Free), Went::Back);
+    assert_eq!(
+        joined(&mut bench, 105),
+        Went::Retained,
+        "it closes the hole"
+    );
+    assert_eq!(bench.ready(), [(0, 105), (0, 106)]);
+    // A repeat of what is retained moves nothing.
+    assert_eq!(bench.receive(0, 0, 109, Free), Went::Retained);
+    assert_eq!(joined(&mut bench, 109), Went::Back);
+    assert_eq!(bench.ready(), []);
 }
 
 /// Every agreement is granted the whole window or what it asked, whoever has

@@ -2036,6 +2036,13 @@ where
         self.0.0.receive.refusals()
     }
 
+    /// How often a receive agreement's window waited no more for the holes before a unit, since
+    /// the unit cannot be lent and so keeps no place: what comes of the holes later is late.
+    /// [`RxRefusals::no_room_at_once`] is the other end of such units.
+    pub fn windows_moved(&self) -> u16 {
+        self.0.0.receive.windows_moved()
+    }
+
     /// `peer`'s place.
     fn peer(&mut self, peer: PeerOf<I, COUNT>) -> PeerPlace<'_, engine!(), part!()> {
         let engine = self.0.lent();

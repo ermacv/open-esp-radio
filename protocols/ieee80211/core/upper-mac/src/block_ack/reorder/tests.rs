@@ -46,7 +46,10 @@ impl Release {
 
 /// The buffer's operations with what they release in a list.
 pub(super) trait Lists {
-    fn ingest(&mut self, frame: RxReorderMpdu) -> Result<Release, RxReorderError>;
+    fn ingest(&mut self, frame: RxReorderMpdu) -> Result<Release, RxReorderError> {
+        self.ingest_as(frame, Stay::Allowed)
+    }
+    fn ingest_as(&mut self, frame: RxReorderMpdu, stay: Stay) -> Result<Release, RxReorderError>;
     fn expired(&mut self) -> Release;
     fn moved_to(&mut self, start: SequenceNumber) -> Option<Release>;
     fn given_up(&mut self) -> Option<Release>;
@@ -54,9 +57,9 @@ pub(super) trait Lists {
 }
 
 impl<const W: usize, const S: usize> Lists for RxReorderBuffer<W, S> {
-    fn ingest(&mut self, frame: RxReorderMpdu) -> Result<Release, RxReorderError> {
+    fn ingest_as(&mut self, frame: RxReorderMpdu, stay: Stay) -> Result<Release, RxReorderError> {
         let mut out = std::vec::Vec::new();
-        let moved = self.admit(frame)?.take(|mpdu| out.push(mpdu));
+        let moved = self.admit(frame)?.take(stay, |mpdu| out.push(mpdu));
         assert_eq!(moved.held, self.occupied());
         Ok(Release::of(moved, out))
     }
@@ -121,6 +124,57 @@ fn an_in_order_mpdu_is_released_and_an_operation_without_one_received_nothing() 
     let stopped = reorder.stopped();
     assert_eq!(stopped.received, Received::Nothing);
     assert!(releases(&stopped, &[frame(16, 6)]));
+}
+
+/// An MPDU that may not stay does what a request to its number and then its arrival do: over every
+/// set of what a window of four holds, and every distance to twice that. It is never buffered, and
+/// one that the window does not take moves nothing.
+#[test]
+fn an_mpdu_that_may_not_stay_begins_the_window_at_itself() {
+    const START: u16 = 4094;
+    for held in 0_u16..16 {
+        for distance in 0..8 {
+            let of = |at: u16| frame((START + at) % 4096, u8::try_from(at).unwrap());
+            let mut now = Buffer::new(seq(START), window::<4, _>());
+            let mut stepwise = Buffer::new(seq(START), window::<4, _>());
+            // The window's start is always missing.
+            for at in (1..4).filter(|at| held & (1 << at) != 0) {
+                now.ingest(of(at)).unwrap();
+                stepwise.ingest(of(at)).unwrap();
+            }
+            let arrives = of(distance);
+            if held & 0b1110 & (1 << distance) != 0 {
+                let again = RxReorderMpdu {
+                    slot: 30,
+                    ..arrives
+                };
+                let refused = now.ingest_as(again, Stay::Never);
+                assert_eq!(
+                    refused,
+                    Err(RxReorderError::DuplicateSequence(again.sequence))
+                );
+                assert_eq!(now.next_sequence(), seq(START), "a repeat moves nothing");
+                continue;
+            }
+            // To the number before it, so that what is buffered behind it stays for its arrival.
+            let mut expected = std::vec::Vec::new();
+            let mut missing = 0;
+            for at in 1..=distance {
+                if let Some(moved) = stepwise.moved_to(of(at).sequence) {
+                    expected.extend(moved.iter());
+                    missing += moved.missing;
+                }
+            }
+            let came = stepwise.ingest(arrives).unwrap();
+            expected.extend(came.iter());
+            let went = now.ingest_as(arrives, Stay::Never).unwrap();
+            assert!(releases(&went, &expected), "{held:#b} {distance}");
+            assert_eq!(went.received, Received::Released);
+            assert_eq!(went.missing, missing + came.missing, "{held:#b} {distance}");
+            assert_eq!(now.next_sequence(), stepwise.next_sequence());
+            assert_eq!(now.occupied(), stepwise.occupied());
+        }
+    }
 }
 
 #[test]

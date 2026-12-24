@@ -1,0 +1,412 @@
+//! Who serves the port's receive ring: a task of a level of its own above the port's
+//! ([`LevelServer`]), or the port's own task as it stages ([`TaskServer`]).
+//!
+//! The two are one core ([`service`]) entered from two places, over the same queues: units down,
+//! long places up, and the spares where they rest. The composition names one, and the MAC handler
+//! pends its task. The port asks the same of both ([`RingServer`]) and does not know which it is.
+//!
+//! A level of its own is for a port whose longest run is longer than the ring lasts; one task has
+//! neither the second entry nor the raises between the two.
+
+use core::future::Future;
+
+use oer_portable_memory_hand_over::{LatchRaise, LatchTake};
+use oer_protocols_ieee80211_contracts_lower_mac::{Rest, Signal};
+use oer_soc_espressif_family_contracts_platform::LevelTaskLine;
+use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Ends, Spares, Stop};
+use oer_soc_espressif_family_radio_ieee80211_receive_list::{Anomaly, RebindBlocked};
+
+use crate::{
+    Indicated, Indication, KeeperEnd, KeeperOutcome, KeeperRecord, KeeperRing, KeeperStart, Order,
+    Orders, Service,
+};
+
+/// Who serves a ring whose units go down a queue of `DOWN` cells, and whose `PLACES` long places
+/// hold `L` octets each.
+pub trait RingServer<const L: usize, const DOWN: usize, const PLACES: usize> {
+    /// The ring served.
+    type Ring: KeeperRing;
+    /// The proof that the port runs where the server's operations may.
+    type Hart;
+    /// The server at rest: what its start takes beside the ring.
+    type Resting;
+    /// The server at work, held by the port until its stop.
+    type Serving;
+
+    /// Serve the published `ring`, its walker enabled: the acceptance point. Refuses nothing.
+    fn start(
+        &mut self,
+        at: Self::Resting,
+        ring: Self::Ring,
+        walker: <Self::Ring as KeeperRing>::Enabled,
+        hart: &Self::Hart,
+    ) -> Self::Serving;
+    /// The port takes units down now: whoever serves in the port's task serves here.
+    fn serve(&self, serving: &mut Self::Serving);
+    /// Spares or long places went up: whether the port makes another round for what was left in the
+    /// ring for want of them, or is told of it.
+    fn went_up(&self, serving: &Self::Serving, hart: &Self::Hart) -> Rest;
+    /// Whether the walk saw what the hardware must not do. Raised, it stands until the stop, and
+    /// nothing is served.
+    fn needs_stop(&mut self, serving: &mut Self::Serving) -> Signal;
+    /// End the service. What it sent down before is still down, for the port to give back.
+    fn stop(
+        &mut self,
+        serving: Self::Serving,
+        hart: &Self::Hart,
+    ) -> impl Future<Output = Ended<Self::Resting, Self::Ring>>;
+}
+
+/// What a server's stop gives back.
+pub struct Ended<A, R: KeeperRing> {
+    /// The server at rest.
+    pub at: A,
+    /// The ring, in its place.
+    pub ring: R,
+    /// The walker's edge.
+    pub edge: R::Edge,
+    /// What was served.
+    pub record: KeeperRecord,
+    /// How the service ended.
+    pub outcome: KeeperOutcome<R::Control>,
+}
+
+/// One service of the ring, counted: why it stopped and whether units went down.
+///
+/// # Errors
+///
+/// The walk's anomaly.
+// As hot as the entries that call it: its place in SRAM does not hang on whether it is
+// inlined there.
+#[oer_portable_memory_hot::hot(1)]
+pub(crate) fn service<
+    R: KeeperRing,
+    const L: usize,
+    const LONGEST: usize,
+    const DOWN: usize,
+    const PLACES: usize,
+>(
+    ring: &mut R,
+    ends: &mut Ends<'static, 'static, R::Spares, L, LONGEST, DOWN, PLACES>,
+    record: &mut KeeperRecord,
+) -> Result<(Stop<RebindBlocked>, Sent), Anomaly<R::Control>> {
+    let Service { served, end } = ring.serve(ends);
+    record.count(&served);
+    end?;
+    let sent = match (served.rebound, served.joined) {
+        (0, 0) => Sent::Nothing,
+        _ => Sent::Units,
+    };
+    Ok((served.stop, sent))
+}
+
+/// What a service sent down.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Sent {
+    Nothing,
+    Units,
+}
+
+/// What the keeper's start takes beside the ring, while it is at rest.
+pub struct KeeperParts<
+    S: Spares + 'static,
+    P,
+    const L: usize,
+    const LONGEST: usize,
+    const DOWN: usize,
+    const PLACES: usize,
+> {
+    /// Where the spares rest, and the keeper's ends of the two queues.
+    pub ends: Ends<'static, 'static, S, L, LONGEST, DOWN, PLACES>,
+    /// What the port orders.
+    pub orders: LatchTake<Orders>,
+    /// The keeper's indication.
+    pub indication: LatchRaise<Indication>,
+    /// The pend of the port's task, which the keeper's future makes its
+    /// raise of from its own level.
+    pub pend: P,
+}
+
+/// The keeper at rest: the proof of its rest and what its start takes beside
+/// the ring.
+pub struct AtRest<
+    K: LevelTaskLine,
+    S: Spares + 'static,
+    P,
+    const L: usize,
+    const LONGEST: usize,
+    const DOWN: usize,
+    const PLACES: usize,
+> {
+    resting: K::Resting,
+    keeper: KeeperParts<S, P, L, LONGEST, DOWN, PLACES>,
+}
+
+impl<
+    K: LevelTaskLine,
+    S: Spares + 'static,
+    P,
+    const L: usize,
+    const LONGEST: usize,
+    const DOWN: usize,
+    const PLACES: usize,
+> AtRest<K, S, P, L, LONGEST, DOWN, PLACES>
+{
+    /// The keeper at rest, as the composition's claim makes it once.
+    pub fn new(resting: K::Resting, keeper: KeeperParts<S, P, L, LONGEST, DOWN, PLACES>) -> Self {
+        Self { resting, keeper }
+    }
+}
+
+/// The ring served by the keeper ([`keep`](crate::keep)), a task of a level above the port's.
+pub struct LevelServer<K: LevelTaskLine> {
+    line: K,
+    orders: LatchRaise<Orders>,
+    indication: LatchTake<Indication>,
+}
+
+impl<K: LevelTaskLine> LevelServer<K> {
+    /// The server over its keeper's line, the orders to it and its indication.
+    pub const fn new(
+        line: K,
+        orders: LatchRaise<Orders>,
+        indication: LatchTake<Indication>,
+    ) -> Self {
+        Self {
+            line,
+            orders,
+            indication,
+        }
+    }
+}
+
+/// The keeper at work: what it indicated since its start.
+pub struct KeeperServes {
+    indicated: Indication,
+}
+
+impl<K, R, P, const L: usize, const LONGEST: usize, const DOWN: usize, const PLACES: usize>
+    RingServer<L, DOWN, PLACES> for LevelServer<K>
+where
+    R: KeeperRing<Spares: 'static>,
+    K: LevelTaskLine<
+            Start = KeeperStart<R, P, L, LONGEST, DOWN, PLACES>,
+            Output = KeeperEnd<R, P, L, LONGEST, DOWN, PLACES>,
+        >,
+{
+    type Ring = R;
+    type Hart = K::Hart;
+    type Resting = AtRest<K, R::Spares, P, L, LONGEST, DOWN, PLACES>;
+    type Serving = KeeperServes;
+
+    fn start(
+        &mut self,
+        at: Self::Resting,
+        ring: R,
+        walker: R::Enabled,
+        hart: &K::Hart,
+    ) -> KeeperServes {
+        let AtRest {
+            resting,
+            keeper:
+                KeeperParts {
+                    ends,
+                    orders,
+                    indication,
+                    pend,
+                },
+        } = at;
+        self.line.start(
+            resting,
+            KeeperStart {
+                ring,
+                walker,
+                ends,
+                orders,
+                indication,
+                pend,
+            },
+            hart,
+        );
+        KeeperServes {
+            indicated: Indication::EMPTY,
+        }
+    }
+
+    /// The keeper serves at its own entries.
+    fn serve(&self, _serving: &mut KeeperServes) {}
+
+    /// The keeper is pended, and raises the port for what it sends down.
+    fn went_up(&self, _serving: &KeeperServes, hart: &K::Hart) -> Rest {
+        self.line.pend(hart);
+        Rest::Signal
+    }
+
+    fn needs_stop(&mut self, serving: &mut KeeperServes) -> Signal {
+        serving.indicated = serving.indicated.union(self.indication.take());
+        match serving.indicated.contains(Indicated::Anomaly) {
+            true => Signal::Raised,
+            false => Signal::Quiet,
+        }
+    }
+
+    /// The stop ordered and the keeper's line pended, its end awaited and its line retired; what it
+    /// indicated and nobody asked for goes with it, since its outcome says it.
+    async fn stop(&mut self, _serving: KeeperServes, hart: &K::Hart) -> Ended<Self::Resting, R> {
+        self.orders.raise(Order::Stop.set());
+        self.line.pend(hart);
+        let (ended, end) = self.line.ended().await;
+        let resting = self.line.retire(ended, hart);
+        self.indication.take();
+        let KeeperEnd {
+            ring,
+            edge,
+            ends,
+            orders,
+            indication,
+            pend,
+            record,
+            outcome,
+        } = end;
+        Ended {
+            at: AtRest {
+                resting,
+                keeper: KeeperParts {
+                    ends,
+                    orders,
+                    indication,
+                    pend,
+                },
+            },
+            ring,
+            edge,
+            record,
+            outcome,
+        }
+    }
+}
+
+/// The ring served by the port's own task, each time it takes units down. It holds nothing between
+/// two runs: what serves is its [`TaskServes`].
+pub struct TaskServer<R, const LONGEST: usize>(core::marker::PhantomData<fn() -> R>);
+
+impl<R, const LONGEST: usize> TaskServer<R, LONGEST> {
+    /// The server of the rings `R`, of units of `LONGEST` octets at most.
+    pub const fn new() -> Self {
+        Self(core::marker::PhantomData)
+    }
+}
+
+impl<R, const LONGEST: usize> Default for TaskServer<R, LONGEST> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The port's task at work on its ring.
+pub struct TaskServes<
+    R: KeeperRing<Spares: 'static>,
+    const L: usize,
+    const LONGEST: usize,
+    const DOWN: usize,
+    const PLACES: usize,
+> {
+    ring: R,
+    walker: R::Enabled,
+    ends: Ends<'static, 'static, R::Spares, L, LONGEST, DOWN, PLACES>,
+    record: KeeperRecord,
+    last: Last<R::Control>,
+}
+
+/// How the last service ended.
+enum Last<C> {
+    /// By this: before the first, as one that found nothing.
+    Stopped(Stop<RebindBlocked>),
+    /// With an anomaly: nothing is served after it.
+    Anomaly(Anomaly<C>),
+}
+
+impl<
+    R: KeeperRing<Spares: 'static>,
+    const L: usize,
+    const LONGEST: usize,
+    const DOWN: usize,
+    const PLACES: usize,
+> RingServer<L, DOWN, PLACES> for TaskServer<R, LONGEST>
+{
+    type Ring = R;
+    type Hart = ();
+    /// Where the spares rest, and the server's ends of the two queues.
+    type Resting = Ends<'static, 'static, R::Spares, L, LONGEST, DOWN, PLACES>;
+    type Serving = TaskServes<R, L, LONGEST, DOWN, PLACES>;
+
+    /// Nothing is served yet: the port makes a round after its start.
+    fn start(
+        &mut self,
+        at: Self::Resting,
+        ring: R,
+        walker: R::Enabled,
+        (): &(),
+    ) -> TaskServes<R, L, LONGEST, DOWN, PLACES> {
+        TaskServes {
+            ring,
+            walker,
+            ends: at,
+            record: KeeperRecord::default(),
+            last: Last::Stopped(Stop::Walked),
+        }
+    }
+
+    fn serve(&self, serving: &mut TaskServes<R, L, LONGEST, DOWN, PLACES>) {
+        if let Last::Anomaly(_) = serving.last {
+            return;
+        }
+        serving.record.entries = serving.record.entries.saturating_add(1);
+        serving.last = match service(&mut serving.ring, &mut serving.ends, &mut serving.record) {
+            Ok((stop, _)) => Last::Stopped(stop),
+            Err(anomaly) => Last::Anomaly(anomaly),
+        };
+    }
+
+    fn went_up(&self, serving: &TaskServes<R, L, LONGEST, DOWN, PLACES>, (): &()) -> Rest {
+        match serving.last {
+            // The MAC's next receive pends the port.
+            Last::Stopped(Stop::Walked) | Last::Anomaly(_) => Rest::Signal,
+            Last::Stopped(Stop::DownFull | Stop::NoSpare | Stop::NoPlace | Stop::Blocked(_)) => {
+                Rest::Round
+            }
+        }
+    }
+
+    fn needs_stop(&mut self, serving: &mut TaskServes<R, L, LONGEST, DOWN, PLACES>) -> Signal {
+        match serving.last {
+            Last::Anomaly(_) => Signal::Raised,
+            Last::Stopped(_) => Signal::Quiet,
+        }
+    }
+
+    async fn stop(
+        &mut self,
+        serving: TaskServes<R, L, LONGEST, DOWN, PLACES>,
+        (): &(),
+    ) -> Ended<Self::Resting, R> {
+        let TaskServes {
+            mut ring,
+            walker,
+            ends,
+            record,
+            last,
+        } = serving;
+        let edge = ring.stop(walker);
+        Ended {
+            at: ends,
+            ring,
+            edge,
+            record,
+            outcome: match last {
+                Last::Stopped(_) => KeeperOutcome::Stopped,
+                Last::Anomaly(anomaly) => KeeperOutcome::AfterAnomaly(anomaly),
+            },
+        }
+    }
+}

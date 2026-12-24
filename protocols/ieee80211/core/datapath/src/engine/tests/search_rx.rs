@@ -62,13 +62,15 @@ pub(super) enum Agreement {
     Crowded,
     /// As [`Self::Tid0`], and data enough to take every place, a hole among it.
     CrowdedTid0,
+    /// As [`Self::Tid0`], with units that the port joined.
+    JoinedTid0,
 }
 
 impl Agreement {
     /// Whether the link's data is reordered.
     fn agreed(self) -> bool {
         match self {
-            Self::Tid0 | Self::Protected | Self::CrowdedTid0 => true,
+            Self::Tid0 | Self::Protected | Self::CrowdedTid0 | Self::JoinedTid0 => true,
             Self::None | Self::Retried | Self::Crowded => false,
         }
     }
@@ -150,6 +152,16 @@ const CROWDED_AGREED: [(Kind, u16); 5] = [
     (Kind::Management, 0),
 ];
 
+/// Joined units among others under an agreement, each number with a hole before it in some order;
+/// the last lies inside the window once a joined one came.
+const JOINED: [(Kind, u16); 5] = [
+    (Kind::Data, 1),
+    (Kind::Joined, 2),
+    (Kind::Data, 0),
+    (Kind::Joined, 3),
+    (Kind::Data, 4),
+];
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 enum Kind {
     /// The last data frame that arrived, sent again.
@@ -161,6 +173,8 @@ enum Kind {
     Data,
     /// A data frame carrying an A-MSDU of two MSDUs: copied, never lent.
     Amsdu,
+    /// A data frame that the port joined: never lent, and it waits for nothing.
+    Joined,
     /// EAPOL of the linked peer: the controller's.
     Eapol,
     Management,
@@ -195,6 +209,10 @@ enum Move {
 /// worlds visited say nothing of those the world never offered.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Fact {
+    /// A joined unit was refused in its round: the network took nothing.
+    RefusedAtOnce,
+    /// A window began at a joined unit, past a hole.
+    TheWindowMovedForOne,
     /// The network gave a lent unit back.
     LentCameBack,
     /// A unit that had waited for the network was delivered.
@@ -349,6 +367,11 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                     *index < 2 || (self.arrived.contains(&0) && self.arrived.contains(&1))
                 })
                 .collect(),
+            Agreement::JoinedTid0 => left
+                .filter(|index| {
+                    *index < 4 || self.arrived.contains(&1) || self.arrived.contains(&3)
+                })
+                .collect(),
             Agreement::None | Agreement::Retried | Agreement::Crowded => {
                 let mut sends = Vec::new();
                 for index in left {
@@ -385,6 +408,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             Agreement::Retried => &RETRIED,
             Agreement::Crowded => &CROWDED,
             Agreement::CrowdedTid0 => &CROWDED_AGREED,
+            Agreement::JoinedTid0 => &JOINED,
         }
     }
 
@@ -518,6 +542,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
 
     fn apply(&mut self, action: Move) {
         let refused_before = self.refusals();
+        let moved_before = self.windows_moved();
         let engine_refused_before = self.engine.rx_refusals();
         let waits_before = self.waits.clone();
         let link_before = self.link;
@@ -547,9 +572,11 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                 let mut meta = receive::meta();
                 let eapol = oer_protocols_ieee802_wire::EtherType::EAPOL.value();
                 let frame = match (kind, self.agreement) {
-                    (Kind::Data, Agreement::Tid0 | Agreement::CrowdedTid0) => {
-                        receive::qos_data(sequence, id)
-                    }
+                    (Kind::Joined, _)
+                    | (
+                        Kind::Data,
+                        Agreement::Tid0 | Agreement::CrowdedTid0 | Agreement::JoinedTid0,
+                    ) => receive::qos_data(sequence, id),
                     (Kind::Data, Agreement::Protected) => {
                         meta = receive::verified();
                         receive::ciphered(&receive::qos_data(sequence, id), sequence as u8 + 1)
@@ -570,7 +597,10 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                     (Kind::Amsdu, _) => receive::amsdu_numbered(sequence, &[id, id]),
                     (Kind::Management, _) => receive::beacon(u16::from(id)),
                 };
-                self.around.port.land(&frame, meta);
+                match kind {
+                    Kind::Joined => self.around.port.land_joined(&frame, meta),
+                    _ => self.around.port.land(&frame, meta),
+                }
                 Some(self.engine.received(&mut self.around.turn()))
             }
             Move::Returns(index) => {
@@ -668,6 +698,28 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                 .push("a frame of the window was refused with nothing held or lent");
         }
         if self.agreement.agreed() {
+            // The window begins behind a joined unit in its own round, whatever became of it: the
+            // numbers before it that nobody has pass undelivered.
+            if let Move::Arrives(index) = action
+                && !self.stopped
+                && let (Kind::Joined, number) = self.kinds()[index]
+            {
+                let holes: Vec<u16> = (self.start..number)
+                    .filter(|n| !held_before.contains(n) && !self.skipped.contains(n))
+                    .collect();
+                let moved = self.windows_moved() - moved_before;
+                if moved != u16::from(!holes.is_empty()) {
+                    self.problems
+                        .push("P16 a window moved for a joined unit without a hole, or did not");
+                }
+                if moved != 0 {
+                    self.reached.push(Fact::TheWindowMovedForOne);
+                }
+                if number >= self.start {
+                    self.skipped.extend(holes);
+                    self.skipped.push(number);
+                }
+            }
             // A unit refused for no place to wait as a frame came: the first of
             // those the reorder let go, the newcomer or one it retained before.
             // The reorder took its number, which passes undelivered (a held
@@ -783,6 +835,10 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                 Fact::RefusedForPlace,
                 now.no_place_to_wait > before.no_place_to_wait,
             ),
+            (
+                Fact::RefusedAtOnce,
+                now.no_room_at_once > before.no_room_at_once,
+            ),
             (Fact::RefusedByTheHold, now.link_held > before.link_held),
             (Fact::StoppedOverAWait, stops && !waits_before.is_empty()),
             (Fact::StoppedOverTheReorder, stops && retained_before > 0),
@@ -817,6 +873,13 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         match self.engine.data() {
             DataPlace::Flowing(flowing) => flowing.refusals(),
             DataPlace::Stopped(_) | DataPlace::Rested(_) => RxRefusals::default(),
+        }
+    }
+
+    fn windows_moved(&mut self) -> u16 {
+        match self.engine.data() {
+            DataPlace::Flowing(flowing) => flowing.windows_moved(),
+            DataPlace::Stopped(_) | DataPlace::Rested(_) => 0,
         }
     }
 
@@ -995,6 +1058,25 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             self.problems
                 .push("P7 a unit was refused for no place to wait with places free");
         }
+        // P16: a joined unit holds no place past its round, and is refused for want of room in
+        // that round alone.
+        let joined = |id: u8| {
+            let index = self.arrived.get(usize::from(id).wrapping_sub(1));
+            index.is_some_and(|index| self.kinds()[*index].0 == Kind::Joined)
+        };
+        if self.waiting_places().iter().any(|place| {
+            let bytes = self.around.port.place_bytes(*place);
+            bytes
+                .and_then(|bytes| bytes.last())
+                .is_some_and(|id| joined(*id))
+        }) {
+            self.problems.push("P16 a joined unit holds its place");
+        }
+        let came = matches!(action, Move::Arrives(index) if self.kinds()[index].0 == Kind::Joined);
+        if refused.no_room_at_once > before.no_room_at_once && !came {
+            self.problems
+                .push("P16 a unit was refused at once in another's round");
+        }
         // P8: no unit that waited `late` from its own moment still waits.
         if !self.stopped
             && self
@@ -1115,6 +1197,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             let r = refused;
             usize::from(r.link_held)
                 + usize::from(r.no_place_to_wait)
+                + usize::from(r.no_room_at_once)
                 + usize::from(r.late)
                 + usize::from(r.unverified)
                 + usize::from(r.no_key)
@@ -1534,6 +1617,35 @@ fn every_order_with_every_place_taken_behind_a_hole_keeps_its_properties() {
             Fact::RefusedForPlace,
             Fact::TheHoleGaveWay,
             Fact::ReleasedByTheGap,
+        ],
+    );
+}
+
+/// Units that the port joined, which hold a place that the port has few of: none is there after
+/// its round, whatever is missing before it and whatever the network takes.
+#[test]
+fn every_order_with_joined_units_keeps_its_properties() {
+    run::<SMALL_PLACES, SMALL_WINDOW>(
+        Bounds {
+            units: 5,
+            returns: 1,
+            stops: 1,
+            frees: 1,
+            gaps: 1,
+            holds: 0,
+            loans: 1,
+        },
+        Agreement::JoinedTid0,
+        SMALL_CEILING,
+        &[
+            Fact::LentCameBack,
+            Fact::WaitedAndWent,
+            Fact::RefusedLate,
+            Fact::StoppedOverAWait,
+            Fact::ReleasedByItsFrame,
+            Fact::ReleasedByTheGap,
+            Fact::RefusedAtOnce,
+            Fact::TheWindowMovedForOne,
         ],
     );
 }

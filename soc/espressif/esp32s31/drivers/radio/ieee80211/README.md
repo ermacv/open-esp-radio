@@ -20,21 +20,27 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   - A stop order makes the walker's edge and ends it. The end gives back
     the ring, the edge, the queues' and latches' ends, its counts and its
     outcome.
-- **The port** (`Receive`, `AtRest`, `Running`, `Stopped`) starts the
-  keeper with the published ring, the acceptance point, then publishes the
-  MAC bank's mask; its stop masks the bank, orders the keeper to stop
+- **Who serves the ring** (`server`) is the composition's choice, by a type: the
+  keeper on a level of its own (`LevelServer`), or the port's own task as it
+  takes units down (`TaskServer`). Both enter one service over the same
+  queues, and the port asks both the same: a start, a service before units are
+  taken down, what follows when spares or places went up (a pend of the keeper, or
+  one more round of the port), whether the walk asks for a stop, and a stop.
+  `LevelServer` works over the keeper's line as the platform's contract gives it
+  (`LevelTaskLine` of `oer-soc-espressif-family-contracts-platform`), which the
+  executor implements for its level task's line; its stop orders the keeper
   (`Order::Stop`), pends its line, awaits its end, retires the line and
-  takes the indication its life raised. It refuses nothing: what is still
-  down is its reader's to give back. It works over the
-  keeper's line as the platform's contract gives it (`LevelTaskLine` of
-  `oer-soc-espressif-family-contracts-platform`), which the executor implements for its
-  level task's line.
+  takes the indication its life raised.
+- **The port** (`Receive`, `Running`, `Stopped`) starts the ring's server with
+  the published ring, the acceptance point, then publishes the MAC bank's mask;
+  its stop masks the bank and ends the service. It refuses nothing: what is
+  still down is its reader's to give back.
 - **The MAC bank's handler** (`wifi_interrupt`) samples RAW, then STATUS,
   ORs what they hold into its latch (`MacRaise`, `MacSeen`) and acknowledges
   the sample: the RAW one when it holds a fatal assertion, whose word is kept
   in a queue of depth one (a second while the first lies is latched as
   `FatalWordNotKept`), the STATUS one otherwise. For a receive (`RxSuccess`
-  or `Auxiliary`) it pends the keeper's level task through its `Pend`, from
+  or `Auxiliary`) it pends the task that serves the ring through its `Pend`, from
   the handler's own witness (`Here`). It reads the bank through
   `MacEvents`, which the crate implements for the HAL's event registers.
 - **The MAC bank's enable word** is held as a guard of two states, `Masked`

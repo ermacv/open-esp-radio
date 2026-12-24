@@ -4,7 +4,7 @@
 //! This module allocates no frame backing and never reads a clock.
 
 use super::{
-    AdmittedMpdu, Passage, RxReorderBuffer, RxReorderError, RxReorderMoved, RxReorderMpdu,
+    AdmittedMpdu, Passage, RxReorderBuffer, RxReorderError, RxReorderMoved, RxReorderMpdu, Stay,
 };
 use crate::sequence::SequenceSpace;
 use core::num::NonZeroU64;
@@ -607,9 +607,9 @@ pub struct AdmittedFrame<'s, const WINDOW: usize, const SLOTS: usize> {
 
 impl<const WINDOW: usize, const SLOTS: usize> AdmittedFrame<'_, WINDOW, SLOTS> {
     /// Take it ([`AdmittedMpdu::take`]).
-    pub fn take(self, out: impl FnMut(RxReorderMpdu)) -> RxReorderMoved {
+    pub fn take(self, stay: Stay, out: impl FnMut(RxReorderMpdu)) -> RxReorderMoved {
         let Self { mpdu, hole } = self;
-        let moved = mpdu.take(out);
+        let moved = mpdu.take(stay, out);
         hole.0.after(&moved, hole.1);
         moved
     }

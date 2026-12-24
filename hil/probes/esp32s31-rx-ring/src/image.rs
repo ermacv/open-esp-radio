@@ -33,9 +33,13 @@ use oer_portable_time_contracts_settle::SettleCounter as _;
 use oer_portable_time_embassy::EmbassyClock;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_counter::{Reading, Ticks};
+use oer_protocols_ieee80211_contracts_lower_mac::Rest as PortRest;
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{Link, SessionLink};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
+    link::{Link, SessionLink},
+    server::Ended,
+};
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
     ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
 };
@@ -1017,8 +1021,9 @@ fn agreement(
 
 /// What a window serves with: the port's ends, the arena its buffers lie
 /// in, the MAC handler's latch, the two addresses and the hart's proof.
-struct Service<'a> {
+struct Service<'a, 'e> {
     receive: &'a mut crate::receive::Receive,
+    running: &'a mut crate::receive::Running<'e>,
     arena: Arena<RingRx, BYTES>,
     seen: &'a mut MacSeen,
     station: [u8; 6],
@@ -1032,7 +1037,7 @@ struct Service<'a> {
 /// up and the keeper pended; each round also takes the keeper's indication
 /// and the MAC handler's latch.
 async fn window(
-    service: &mut Service<'_>,
+    service: &mut Service<'_, '_>,
     millis: u32,
     mut chains: Option<&mut ChainRecord>,
     mut marks: Option<&mut AirMarks>,
@@ -1050,6 +1055,7 @@ async fn window(
     };
     let Service {
         receive,
+        running,
         arena,
         seen,
         station,
@@ -1059,12 +1065,8 @@ async fn window(
     let hart = own.hart();
     let (arena, station, sender) = (*arena, *station, *sender);
     loop {
-        counts.indications =
-            counts.indications.saturating_add(u32::from(
-                receive.ends.indication.take().contains(
-                    oer_soc_espressif_esp32s31_drivers_radio_ieee80211::Indicated::Anomaly,
-                ),
-            ));
+        // It stands until the stop: one, however often it is asked.
+        counts.indications = u32::from(receive.needs_stop(running).is_raised());
         let mut back = false;
         while let Ok(down) = receive.ends.down.try_receive() {
             back = true;
@@ -1106,7 +1108,8 @@ async fn window(
             }
         }
         if back {
-            receive.pend(hart);
+            // The keeper raises this task for what it sends down of it.
+            let _: PortRest = receive.went_up(running, hart);
         }
         counts.interrupts.take_round(seen);
         let units = counts.singles.saturating_add(counts.chains);
@@ -2140,10 +2143,16 @@ struct Kept<'a> {
 
 impl Kept<'_> {
     /// The window of `millis` over the ring, from the named sender.
-    async fn window(&mut self, sender: [u8; 6], millis: u32) -> Result<Counts, Failure> {
+    async fn window(
+        &mut self,
+        running: &mut crate::receive::Running<'_>,
+        sender: [u8; 6],
+        millis: u32,
+    ) -> Result<Counts, Failure> {
         // A turn's windows record no marks; a window of the host's does.
         let mut service = Service {
             receive: &mut self.receive,
+            running,
             arena: self.arena,
             seen: &mut self.seen,
             station: self.identity.station,
@@ -2262,11 +2271,14 @@ async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
     } = up;
     let crate::receive::Stopped {
         bank,
-        at,
-        ring,
-        edge,
-        record,
-        outcome,
+        ended:
+            Ended {
+                at,
+                ring,
+                edge,
+                record,
+                outcome,
+            },
     } = kept.receive.stop(running, kept.own.hart()).await;
     let words = taken_back(&run.readings().taken_back_words());
     let (mut ring, answerer) = ring.into_parts();
@@ -2477,7 +2489,7 @@ async fn running<'x>(
 ) -> (RingRest, RunEnd<'x>) {
     let mut commands = match begins {
         Begins::BringUp(id) => id.answer(Outcome::Started(waited)),
-        Begins::Turn(turning) => turned(turning, waited, kept).await,
+        Begins::Turn(turning) => turned(turning, waited, &mut up.running, kept).await,
     };
     loop {
         let came = {
@@ -2517,7 +2529,10 @@ async fn running<'x>(
             ReceiverCommand::ReceiveCounters(_) => {
                 // The ring's state is its keeper's to read: asked, and its one
                 // answer awaited.
-                let (words, reader) = up.reader.read(&kept.receive, kept.own, kept.timer).await;
+                let (words, reader) = up
+                    .reader
+                    .read((&kept.receive, &up.running), kept.own, kept.timer)
+                    .await;
                 up.reader = reader;
                 let ring = words.map(|words| {
                     let (standing, controls, seats) = crate::receive::ring_report(&words);
@@ -2557,7 +2572,7 @@ async fn running<'x>(
                 let failed = |(phase, index): Failure| {
                     service::Turned::Failed(service::Failure { phase, index })
                 };
-                match kept.window(sender, request.millis).await {
+                match kept.window(&mut up.running, sender, request.millis).await {
                     Ok(before) => kept.before = before.to_service(),
                     Err(failure) => {
                         commands = answer(id, || failed(failure));
@@ -2589,7 +2604,9 @@ async fn running<'x>(
                 kept.sender = Some(expect.sender);
                 answer(id, || service::Expecting::Expecting)
             }
-            ReceiverCommand::Window(request) => window_asked(id, request, kept).await,
+            ReceiverCommand::Window(request) => {
+                window_asked(id, request, &mut up.running, kept).await
+            }
             ReceiverCommand::Agreement(request) => {
                 let agreed = match kept.sender {
                     Some(sender) => agreement(up.run.access(), sender, request),
@@ -2601,7 +2618,10 @@ async fn running<'x>(
                 // The spares withheld: no window takes the keeper's
                 // units or gives its spares back, so the ring fills.
                 wait_micros(kept.timer, u64::from(request.millis) * 1_000).await;
-                let (words, reader) = up.reader.read(&kept.receive, kept.own, kept.timer).await;
+                let (words, reader) = up
+                    .reader
+                    .read((&kept.receive, &up.running), kept.own, kept.timer)
+                    .await;
                 up.reader = reader;
                 let stood = words.map_or(service::Stood::Refused(Refusal::NotServed), |words| {
                     let (standing, _, _) = crate::receive::ring_report(&words);
@@ -2626,6 +2646,7 @@ enum Came {
 async fn turned<'x>(
     turning: Turning<'x>,
     waited: StartWaits,
+    running: &mut crate::receive::Running<'_>,
     kept: &mut Kept<'_>,
 ) -> &'x mut RadioWork {
     let start_micros = micros_since(turning.asked);
@@ -2638,7 +2659,7 @@ async fn turned<'x>(
         handles,
         asked: _,
     } = turning;
-    match kept.window(sender, millis).await {
+    match kept.window(running, sender, millis).await {
         Ok(after) => id.answer(Outcome::Turned(PortTurn {
             before: kept.before,
             after: after.to_service(),
@@ -2687,6 +2708,7 @@ async fn moved(up: &mut RingUp<'_>, kept: &mut Kept<'_>) -> Result<service::Move
 async fn window_asked<'x>(
     id: Reply<'x>,
     request: service::Window,
+    running: &mut crate::receive::Running<'_>,
     kept: &mut Kept<'_>,
 ) -> &'x mut RadioWork {
     let Some(sender) = kept.sender else {
@@ -2703,6 +2725,7 @@ async fn window_asked<'x>(
     let counted = {
         let mut service = Service {
             receive: &mut kept.receive,
+            running,
             arena: kept.arena,
             seen: &mut kept.seen,
             station: kept.identity.station,

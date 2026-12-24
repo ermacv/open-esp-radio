@@ -51,6 +51,10 @@
 //!   beside all that are taken, the place the control plane passes through;
 //!   in the last place it is copied, when nothing waits and the network can
 //!   copy it, or refused ([`RxRefusal::NoPlaceToWait`]);
+//! - a unit that cannot be lent lies in one of the port's few long places and
+//!   keeps it for no time: it is copied at once or refused
+//!   ([`RxRefusal::NoRoomAtOnce`]), and behind a hole of its agreement the
+//!   window waits no more and begins at it (`FlowingData::windows_moved`);
 //! - a newcomer the reorder retains in the last place makes the agreement
 //!   whose hole is the oldest, of all peers' of every interface, stop waiting: what it retained
 //!   behind the hole goes, and its first unit is the one in the last place;
@@ -85,7 +89,7 @@ use oer_protocols_ieee802_wire::IndividualAddress;
 mod pressure;
 use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
-    Age, Arrival, Carried, RxArrival, RxDisposition, RxLane, RxOffer, RxReplyOwed,
+    Age, Arrival, Carried, RxArrival, RxDisposition, RxLane, RxOffer, RxReplyOwed, Stay,
 };
 use oer_protocols_ieee80211_core_upper_mac::duplicate::RetrySubfield;
 use oer_protocols_ieee80211_core_upper_mac::fragmentation::{
@@ -96,7 +100,7 @@ use oer_protocols_ieee80211_wire::block_ack::frame::{
 };
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::qos::Tid;
-use pressure::{Decision, Kind, Link, Need, Place, Places, Pressure, Slotted};
+use pressure::{Decision, Keep, Kind, Link, Need, Place, Places, Pressure, Slotted};
 
 /// The Action subtype of a management frame.
 ///
@@ -181,6 +185,10 @@ pub enum RxRefusal {
     /// The network had no room for it and keeping it would have taken the
     /// last free place: the MAC acknowledged it, so it is lost to the peer.
     NoPlaceToWait,
+    /// It cannot be lent, so it lies in one of the port's few long places and waits for
+    /// nothing, and the network had no room for its copy at once, or others waited before it:
+    /// the MAC acknowledged it, so it is lost to the peer.
+    NoRoomAtOnce,
     /// It waited for the network the composition's `late` from the moment
     /// it began to wait.
     Late,
@@ -236,6 +244,7 @@ pub struct RxRefusals {
     pub link_held: u16,
     pub no_link: u16,
     pub no_place_to_wait: u16,
+    pub no_room_at_once: u16,
     pub late: u16,
     pub foreign: u16,
     pub unverified: u16,
@@ -260,6 +269,7 @@ impl RxRefusals {
             RxRefusal::LinkHeld => &mut self.link_held,
             RxRefusal::NoLink => &mut self.no_link,
             RxRefusal::NoPlaceToWait => &mut self.no_place_to_wait,
+            RxRefusal::NoRoomAtOnce => &mut self.no_room_at_once,
             RxRefusal::Late => &mut self.late,
             RxRefusal::Foreign => &mut self.foreign,
             RxRefusal::Unverified => &mut self.unverified,
@@ -448,6 +458,8 @@ struct Delivery<'id> {
     /// The MSDUs that come in fragments.
     fragments: Fragments<'id>,
     refusals: RxRefusals,
+    /// The windows that began at a unit which could not wait behind their holes, saturating.
+    windows_moved: u16,
 }
 
 impl<'id> Receive<'id> {
@@ -460,6 +472,7 @@ impl<'id> Receive<'id> {
                     link_held: 0,
                     no_link: 0,
                     no_place_to_wait: 0,
+                    no_room_at_once: 0,
                     late: 0,
                     foreign: 0,
                     unverified: 0,
@@ -476,6 +489,7 @@ impl<'id> Receive<'id> {
                     reorder: 0,
                     outside_the_unit: 0,
                 },
+                windows_moved: 0,
             },
             msdus: heapless::Vec::new(),
         }
@@ -521,6 +535,11 @@ impl<'id> Receive<'id> {
     /// The refusals counted so far.
     pub(super) const fn refusals(&self) -> RxRefusals {
         self.delivery.refusals
+    }
+
+    /// How often a window began at a unit that could not wait behind its holes.
+    pub(super) const fn windows_moved(&self) -> u16 {
+        self.delivery.windows_moved
     }
 
     /// The receive half's state, for the engine's search: the core's (the
@@ -724,6 +743,10 @@ impl<'id> Receive<'id> {
                         };
                     }
                     RxDisposition::Released => {}
+                    RxDisposition::PastHoles => {
+                        let moved = &mut self.delivery.windows_moved;
+                        *moved = moved.saturating_add(1);
+                    }
                     RxDisposition::Recycle(handle) => {
                         section.round.release(handle);
                         self.delivery.refusals.count(RxRefusal::Reorder);
@@ -1032,7 +1055,8 @@ fn need<'f, M>(
     }
     match (msdus.as_slice(), view.lendable()) {
         ([msdu], Some(lendable)) => Need::Lendable(lendable, msdu),
-        (msdus, _) => Need::Copies(msdus),
+        (msdus, Some(_)) => Need::Copies(msdus, Keep::Places),
+        (msdus, None) => Need::Copies(msdus, Keep::AtOnce),
     }
 }
 
@@ -1157,6 +1181,10 @@ fn ordered<M: RxMetadata, I: InterfaceRole, const COUNT: usize>(
             sequence: SequenceNumber::from_sequence_control(header.sequence_control),
             age,
             carried: carried(view.meta.common()),
+        },
+        stay: match view.lendable() {
+            Some(_) => Stay::Allowed,
+            None => Stay::Never,
         },
     })
 }

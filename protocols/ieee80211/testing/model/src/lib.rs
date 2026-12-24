@@ -583,10 +583,20 @@ enum BufferIs {
     Astray,
 }
 
+/// Where a received MPDU lies, by which it can be lent or not.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Lies {
+    /// In one buffer of the ring's, which can be lent.
+    InABuffer,
+    /// Over several, so that the port joins them: it cannot be lent.
+    Joined,
+}
+
 /// A received MPDU as the ring holds it.
 struct Landed {
     bytes: Vec<u8>,
     meta: RxMeta,
+    lies: Lies,
     /// The installation of the key it was verified under; `None` for one that no key
     /// of the model verified, whose metadata says what the test gave.
     under: Option<Stamp>,
@@ -1098,6 +1108,15 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     /// Land a received MPDU on the ring. One whose `meta` says that it was verified
     /// was so under the key of its address and key ID installed now, if there is one.
     pub fn land(&mut self, bytes: &[u8], meta: RxMeta) {
+        self.land_as(bytes, meta, Lies::InABuffer);
+    }
+
+    /// [`Self::land`], of an MPDU over several buffers, which the port joins and cannot lend.
+    pub fn land_joined(&mut self, bytes: &[u8], meta: RxMeta) {
+        self.land_as(bytes, meta, Lies::Joined);
+    }
+
+    fn land_as(&mut self, bytes: &[u8], meta: RxMeta, lies: Lies) {
         let verified = RxEvidence::HardwareObserved(RxCryptoStatus::DecryptedAndIntegrityVerified);
         let under = (meta.crypto == verified)
             .then(|| self.decrypts(bytes))
@@ -1105,6 +1124,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         self.lands(Landed {
             bytes: bytes.to_vec(),
             meta,
+            lies,
             under,
         });
     }
@@ -1145,6 +1165,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         self.running = Some(Landed {
             bytes: bytes.to_vec(),
             meta: RxMeta { crypto, ..meta },
+            lies: Lies::InABuffer,
             under,
         });
         under
@@ -1365,13 +1386,16 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     /// The receive side's state: the ring's frames, each place's unit and
     /// whether it is lent, and the returns not yet taken.
     fn receive_key(&self) -> std::string::String {
-        let places: Vec<Option<(&[u8], bool)>> = self
+        let places: Vec<Option<(&[u8], bool, bool)>> = self
             .places
             .iter()
             .map(|place| {
-                place
-                    .holds()
-                    .then_some((place.bytes.as_slice(), place.is == PlaceIs::Lent))
+                let lendable = place.staged.lendable.is_some();
+                place.holds().then_some((
+                    place.bytes.as_slice(),
+                    place.is == PlaceIs::Lent,
+                    lendable,
+                ))
             })
             .collect();
         // Which installation is history; whether it is still there is not.
@@ -1379,7 +1403,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             .ring
             .iter()
             .chain(&self.running)
-            .map(|landed| (landed.bytes.as_slice(), self.crypto(landed)))
+            .map(|landed| (landed.bytes.as_slice(), self.crypto(landed), landed.lies))
             .collect();
         std::format!(
             "{ring:?}|{}|{places:?}|{:?}",
@@ -2540,13 +2564,16 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
                 break;
             };
             let crypto = self.crypto(&landed);
-            let Landed { bytes, meta, .. } = landed;
+            let Landed {
+                bytes, meta, lies, ..
+            } = landed;
             let meta = RxMeta { crypto, ..meta };
             if let (bytes, left @ 1..) = &mut self.traffic {
                 *left = left.saturating_sub(1);
                 self.ring.push_back(Landed {
                     bytes: bytes.clone(),
                     meta: RxMeta::unavailable(meta.channel),
+                    lies: Lies::InABuffer,
                     under: None,
                 });
             }
@@ -2559,7 +2586,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
                 staged: Staged {
                     head,
                     meta,
-                    lendable: Some(Lendable::staged(_seal)),
+                    lendable: (lies == Lies::InABuffer).then(|| Lendable::staged(_seal)),
                 },
                 bytes,
                 is: PlaceIs::Staged,
