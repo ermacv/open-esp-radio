@@ -37,7 +37,9 @@ macro_rules! panic_handler {
 /// Begin the bootstrap: any hart but
 /// [`oer_soc_espressif_family_contracts_layout::boot::BOOT_HART`] stops here; the
 /// boot hart reads the stage the previous boot left in the boot's stage
-/// word, then records [`BootStage::Start`] over it. Call first. The console
+/// word, then records [`BootStage::Start`] over it. Call it before anything else
+/// reads or writes the retained memory, and once the core beside the harts, which
+/// may write there, is held (`startup::run`). The console
 /// is not installed yet, so the previous stage is returned for
 /// [`started`] to print once it is.
 #[cfg(target_arch = "riscv32")]

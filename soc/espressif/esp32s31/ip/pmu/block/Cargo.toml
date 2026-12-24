@@ -5,12 +5,17 @@ edition.workspace = true
 rust-version.workspace = true
 license = "Apache-2.0"
 repository.workspace = true
-description = "ESP32-S31 IP block: the PMU's boot clock power: the PLLs' immediate ties, the PSRAM supply and the active-state clock power"
+description = "ESP32-S31 IP block: the PMU's boot clock power: the PLLs' immediate ties, the PSRAM supply, the active-state clock power and supplies, the third core's sleep"
 
 [dependencies]
 oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
 oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
 oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
+
+[dev-dependencies]
+oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio", features = ["test-support"] }
+oer-portable-machine-model = { path = "../../../../../../portable/machine/model" }
 
 [lints]
 workspace = true

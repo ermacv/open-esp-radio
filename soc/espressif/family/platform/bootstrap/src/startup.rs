@@ -7,7 +7,7 @@ use oer_soc_espressif_family_boot::{
     drivers::{access_control, cores, entropy},
     flash::{FlashStart, FlashTiming},
     mmu,
-    wait::{BootBudget, BootDeadline},
+    wait::{BootBudget, BootDeadline, BootWait},
 };
 use oer_soc_espressif_family_contracts_layout::Layout;
 use oer_soc_espressif_family_contracts_platform::EarlyText;
@@ -33,6 +33,8 @@ pub trait BootProfile: Sized {
     type AnalogBusOn<'a>
     where
         Self: 'a;
+    /// The core beside the harts, which no reset of the harts' system resets.
+    type LpCore;
     /// LP-fast's source selector.
     type LpFast;
     /// The clock tree's boot devices: lent to the chip's CPU clock and
@@ -66,6 +68,9 @@ pub trait BootProfile: Sized {
     type SlowClock;
 
     const BUDGET: BootBudget;
+    /// How long that core may still write once [`hold_lp_core`](Self::hold_lp_core)
+    /// asked for its sleep.
+    const LP_CORE_SLEEP: BootWait;
     const ENTROPY: entropy::Profile<
         <Self::Soc as entropy::Registers>::Noise,
         <Self::Soc as entropy::Registers>::Cutoff,
@@ -77,6 +82,10 @@ pub trait BootProfile: Sized {
     /// Open the owned timer clock, then call the family's named
     /// `Monotonic::start_initial_latch_check`, before a deadline exists.
     fn start_timer(timer: Self::Timer) -> Result<Self::Monotonic, LatchStuck>;
+    /// Hold the core beside the harts, whatever a program before left on it: it is asked
+    /// to sleep and nothing wakes it. A few writes, with no wait and no failure; it
+    /// still writes for up to [`LP_CORE_SLEEP`](Self::LP_CORE_SLEEP).
+    fn hold_lp_core(core: &mut Self::LpCore);
     /// Select LP-fast's source with the chip's driver and hold the switch's
     /// settle.
     ///
@@ -216,6 +225,7 @@ pub trait BootProfile: Sized {
 /// The root's unstarted parts. Construction itself performs no startup.
 pub struct Owners<B: BootProfile> {
     pub console: B::Console,
+    pub lp_core: B::LpCore,
     pub timer: B::Timer,
     pub soc: B::Soc,
     pub radio_power: B::RadioPower,
@@ -306,9 +316,9 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     // contract, and no other code of the image begins a series.
     let rights = unsafe { Rights::begin() };
     let root = B::claim(rights);
-    let previous = crate::start::<B::Port>();
     let Owners {
         console,
+        mut lp_core,
         timer,
         mut soc,
         mut radio_power,
@@ -323,36 +333,42 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         watchdogs,
         mut slow_clock,
     } = B::split(root);
+    // The core beside the harts first: a program that an image before left on it may
+    // write the retained memory, whose words `start` reads and counts in.
+    B::hold_lp_core(&mut lp_core);
+    let monotonic = B::start_timer(timer);
+    let deadline = monotonic
+        .as_ref()
+        .map(|clock| BootDeadline::start(clock, B::BUDGET));
+    let held = deadline
+        .as_ref()
+        .map(|deadline| deadline.hold(B::LP_CORE_SLEEP));
+    let previous = crate::start::<B::Port>();
     B::install_console(console);
     crate::started::<B::Port>(previous);
     checked::<B, _>(resources.pma.map_err(Into::into));
-    let monotonic = B::start_timer(timer).unwrap_or_else(|_| {
+    let (Ok(deadline), Ok(held)) = (&deadline, held) else {
         print::<B::Port>("OER_BOOT bootstrap=FAIL reason=");
         print::<B::Port>("monotonic");
         fail::<B::Port>("\r\n")
-    });
-    let deadline = BootDeadline::start(&monotonic, B::BUDGET);
-    checked::<B, _>(B::select_lp_fast(&mut lp_fast, &deadline));
-    oer_soc_espressif_family_boot::drivers::soc::initialize(&mut soc, &B::ENTROPY, &deadline)
+    };
+    checked::<B, _>(held.map_err(Into::into));
+    checked::<B, _>(B::select_lp_fast(&mut lp_fast, deadline));
+    oer_soc_espressif_family_boot::drivers::soc::initialize(&mut soc, &B::ENTROPY, deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=soc-init\r\n"));
     B::rest_radio_power(&mut radio_power);
     let watchdogs = B::take_watchdogs(watchdogs);
-    let slow_clock_rate = checked::<B, _>(B::slow_clock(&mut slow_clock, &deadline));
+    let slow_clock_rate = checked::<B, _>(B::slow_clock(&mut slow_clock, deadline));
     crate::slow_clock_measured::<B::Port>(slow_clock_rate);
     let watchdogs = checked::<B, _>(B::arm_rtc_watchdog(watchdogs, slow_clock_rate));
-    B::brownout(&mut brownout, &mut B::analog_on(&mut analog), &deadline)
+    B::brownout(&mut brownout, &mut B::analog_on(&mut analog), deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=brownout-policy\r\n"));
     crate::reached::<B::Port>(BootStage::Brownout);
     crate::caches_taken::<B::Port>(B::take_caches(&mut caches, &mut clock));
     // The flash leaves any PLL before the CPU clock's set-up calibrates one.
-    let flash_start = checked::<B, _>(B::take_flash(
-        &mut flash,
-        &mut clock,
-        &mut caches,
-        &deadline,
-    ));
+    let flash_start = checked::<B, _>(B::take_flash(&mut flash, &mut clock, &mut caches, deadline));
     crate::flash_started::<B::Port>(flash_start);
-    let start = checked::<B, _>(B::cpu_clock(&mut clock, &mut active, &deadline));
+    let start = checked::<B, _>(B::cpu_clock(&mut clock, &mut active, deadline));
     crate::cpu_clock_started::<B::Port>(start);
     crate::reached::<B::Port>(BootStage::Init);
     let memory = checked::<B, _>(B::psram(
@@ -361,7 +377,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         &mut B::analog_on(&mut analog),
         &mut active,
         &mut caches,
-        &deadline,
+        deadline,
     ));
     let flash_image = mmu::FlashImage {
         offset: resources.flash_image,
@@ -384,7 +400,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         resources.layout,
         resources.payload,
         memory,
-        &deadline,
+        deadline,
         |progress| match progress {
             crate::StageProgress::Psram => {
                 crate::reached::<B::Port>(BootStage::Psram);
@@ -420,15 +436,14 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
             flash_address: tuning.physical_start,
             mapped: resources.tuning_reference,
         },
-        &deadline,
+        deadline,
     ));
     crate::flash_tuned::<B::Port>(timing);
     crate::reached::<B::Port>(BootStage::FlashTuned);
-    let image =
-        checked::<B, _>(image.publish(|start, bytes| {
-            B::publish(&mut caches, start as u32, bytes as u32, &deadline)
-        }));
-    checked::<B, _>(B::open_secondary_fetch(&mut caches, HARTS, &deadline));
+    let image = checked::<B, _>(
+        image.publish(|start, bytes| B::publish(&mut caches, start as u32, bytes as u32, deadline)),
+    );
+    checked::<B, _>(B::open_secondary_fetch(&mut caches, HARTS, deadline));
     // SAFETY: this function's caller promises the image, its entry, the
     // publication by `B` above, the hart and its disabled interrupts.
     unsafe { crate::hand_off::<B::Port, ENTRY>(image, || B::hand_off_watchdogs(watchdogs)) }

@@ -22,6 +22,11 @@ use core::marker::PhantomData;
 /// sync::<oer_portable_machine_riscv::OnHart<0>>();
 /// ```
 ///
+/// An identity is one of its execution environment: a chip may have another core
+/// beside the harts whose `mhartid` reads 0 too (the ESP32-S31's LP core does), and
+/// there [`OnHart::<0>::check`] would hold on the wrong core. So a crate that takes or
+/// makes this proof is built for the harts alone, never for such a core.
+///
 /// No safe constructor makes it from nothing on the host:
 ///
 /// ```compile_fail

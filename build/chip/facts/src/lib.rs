@@ -180,6 +180,8 @@ pub struct Facts {
     /// How code reaches a core other than core 0; a chip with more than one
     /// core names it.
     pub core_start: Option<CoreStart>,
+    /// The core beside the harts; `None` for a chip without one.
+    pub lp_core: Option<LpCore>,
     /// The family's PMA CSRs every hart's entry programs.
     pub pma: Option<PmaCsrs>,
     /// The PMA chain every hart's entry programs; a chip whose family has
@@ -252,6 +254,7 @@ struct Stated {
     rom: Option<Rom>,
     placement: Option<Placement>,
     core_start: Option<CoreStart>,
+    lp_core: Option<LpCore>,
     pma: Option<PmaCsrs>,
     pma_chain: Option<PmaChain>,
     staged: Option<StagedBoot>,
@@ -499,6 +502,7 @@ impl Facts {
             rom: stated.rom,
             placement: stated.placement,
             core_start: stated.core_start,
+            lp_core: stated.lp_core,
             pma: stated.pma,
             pma_chain: stated.pma_chain,
             staged: match (stated.staged, &stated.sections) {
@@ -614,6 +618,9 @@ impl Facts {
             return Err(
                 "`[core-start]` is named by exactly the chips with more than one core".into(),
             );
+        }
+        if let Some(core) = &self.lp_core {
+            core.check(self.memory.as_ref())?;
         }
         if self.pma.is_some() != self.pma_chain.is_some() {
             return Err(
@@ -854,6 +861,33 @@ pub(crate) mod tests {
         without_csrs.remove("pma");
         let error = Facts::from_table("esp32s31", "chip.toml", without_csrs).unwrap_err();
         assert!(error.to_string().contains("`[pma-chain]`"), "{error}");
+    }
+
+    #[test]
+    fn the_core_beside_the_harts_is_a_processor_of_its_own() {
+        let chip = load(&mut tracked::Tracked, "esp32s31").unwrap();
+        let mut table = chip.table;
+        for registry in REGISTRY {
+            table.remove(*registry);
+        }
+        let facts = Facts::from_table("esp32s31", "chip.toml", table.clone()).unwrap();
+        let core = facts.lp_core.unwrap();
+        // It is none of the harts, and its identity is hart 0's.
+        assert_eq!(facts.properties.cores, 2);
+        assert_eq!(core.mhartid, 0);
+        let refused = |key: &str, value: toml::Value| {
+            let mut table = table.clone();
+            let core = table.get_mut("lp-core").unwrap().as_table_mut().unwrap();
+            core.insert(key.into(), value);
+            Facts::from_table("esp32s31", "chip.toml", table)
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(refused("isa", "rv99".into()).contains("rv99"));
+        for interrupts in [vec![3_i64, 3], vec![3, 32], vec![]] {
+            let error = refused("interrupts", interrupts.into());
+            assert!(error.contains("`[lp-core] interrupts`"), "{error}");
+        }
     }
 
     #[test]
