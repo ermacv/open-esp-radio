@@ -770,7 +770,7 @@ fn a_stop_under_way_holds_no_wait_open() {
         let clock = VirtualClock::<4>::starting_at(radio.now);
         port.raise(Anomaly::MacFatal);
         assert!(ready(radio, port, Rest::Event, &clock));
-        port.hold_stop();
+        port.hold_life();
         radio.heard.clear();
         let owed = step(machine, Input::NeedsStop, port, radio);
         let owed = radio.pass(port, owed);
@@ -783,6 +783,7 @@ fn a_stop_under_way_holds_no_wait_open() {
             assert!(wait.as_mut().poll(&mut cx()).is_pending());
             assert!(wait.as_mut().poll(&mut cx()).is_ready(), "a wake");
         }
+        port.release_life();
         let _ = step(machine, Input::Turn, port, radio);
         assert!(matches!(
             radio.engine.data::<StationPart<'_>>(),
