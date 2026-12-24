@@ -253,6 +253,10 @@ pub struct Register {
     /// The word is written only whole, every named field given.
     #[serde(default)]
     pub stored_whole: Option<StoredWhole>,
+    /// Beside its read-modify-write the word has a store that reads nothing,
+    /// as its vendor makes it: every bit is a field, every field given.
+    #[serde(default)]
+    pub store_without_read: Option<Sourced>,
     #[serde(default)]
     pub fields: Vec<Field>,
     #[serde(default)]
