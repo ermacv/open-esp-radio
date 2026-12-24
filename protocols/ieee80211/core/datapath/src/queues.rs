@@ -176,6 +176,8 @@ impl QueueId<1> {
 /// nobody stayed, every account begins anew. So nobody is owed the air that others took while
 /// it was away, and a wait has a bound. An account is a difference: the least of those that
 /// stayed is nought, and what a queue that is away owes falls as the others go on.
+/// The clients that wait behind the group's window ask for nothing, so a DTIM beacon may be the
+/// moment when nobody stayed: a debt of a few chains at most is forgiven then.
 ///
 /// Each category has its own accounts and its own set, as each contends for the air by
 /// itself: one account of a peer over all of them would grow apart from another's without a
