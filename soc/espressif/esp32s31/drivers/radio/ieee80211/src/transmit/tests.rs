@@ -158,13 +158,14 @@ impl TxIndication for Raised {
 struct Ticking(core::cell::Cell<u32>);
 
 impl SettleCounter for Ticking {
-    fn cycles(&self, limit: SettleLimit) -> u32 {
-        limit.micros()
+    type Counter = Self;
+    fn cycles(&self, limit: SettleLimit) -> oer_portable_time_values::Ticks<Self::Counter> {
+        oer_portable_time_values::Ticks::new(limit.micros())
     }
-    fn sample(&self) -> u32 {
+    fn sample(&self) -> oer_portable_time_values::Reading<Self::Counter> {
         let now = self.0.get();
         self.0.set(now.wrapping_add(1));
-        now
+        oer_portable_time_values::Reading::new(now)
     }
 }
 

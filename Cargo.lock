@@ -2802,6 +2802,7 @@ version = "0.1.0"
 name = "oer-portable-bus-contracts-command-port"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-time-values",
  "oer-portable-values-bounded",
 ]
 
@@ -2873,6 +2874,7 @@ dependencies = [
 name = "oer-portable-machine-riscv"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-time-values",
  "oer-portable-values-bounded",
 ]
 
@@ -2933,6 +2935,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "oer-portable-records-contracts-observer",
+ "oer-portable-time-values",
  "oer-tools-test-ui-cases",
 ]
 
@@ -3441,6 +3444,7 @@ dependencies = [
  "oer-portable-crypto-contracts-engine",
  "oer-portable-crypto-modes",
  "oer-portable-time-contracts-settle",
+ "oer-portable-time-values",
  "oer-soc-espressif-esp32s31-hal",
  "zeroize",
 ]
@@ -4057,6 +4061,7 @@ dependencies = [
  "embedded-io-async",
  "oer-portable-memory-placement",
  "oer-portable-records-diagnostics",
+ "oer-portable-time-values",
  "oer-soc-espressif-family-interrupt-table",
 ]
 

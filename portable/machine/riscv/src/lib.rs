@@ -110,6 +110,20 @@ pub mod clic;
 mod hart;
 pub use hart::{OnHart, OtherHart};
 
+/// The cycle counter of the hart that reads it (`mcycle`).
+///
+/// Each hart has its own, so a reading of it does not leave its hart, by its
+/// type; the spans do, for one clock drives them both where a chip has it so.
+///
+/// ```compile_fail,E0277
+/// fn leaves<T: Send>(_: T) {}
+/// leaves(oer_portable_time_values::Reading::<oer_portable_machine_riscv::HartCycles>::new(0));
+/// ```
+///
+/// SOURCE: RISC-V Privileged Architecture, "Hardware Performance Monitor":
+/// `mcycle` counts the cycles of the hart it belongs to.
+pub struct HartCycles(core::marker::PhantomData<*const ()>);
+
 /// The debug-trigger module's CSRs and the `mcontrol` trigger encoding.
 pub mod trigger {
     use oer_portable_values_bounded::bits::Usize;

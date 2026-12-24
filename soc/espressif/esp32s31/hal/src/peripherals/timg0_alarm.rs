@@ -27,11 +27,11 @@ pub type TimerPlacement = At<instances::Timg0>;
 
 /// The divider of every alarm's clock: one count a microsecond of the
 /// crystal, the clock their groups' words select.
-pub(super) const MICROSECOND: Divider = match Divider::new(crate::system::boot::XTAL_HZ / 1_000_000)
-{
-    Some(divider) => divider,
-    None => panic!("the crystal's cycles in a microsecond are a divider"),
-};
+pub(super) const MICROSECOND: Divider =
+    match Divider::new(crate::system::boot::XTAL.get() / 1_000_000) {
+        Some(divider) => divider,
+        None => panic!("the crystal's cycles in a microsecond are a divider"),
+    };
 
 /// Largest relative delay at the configured one tick per microsecond.
 /// Geometry comes from the generated alarm fields.

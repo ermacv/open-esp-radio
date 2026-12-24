@@ -12,7 +12,7 @@
 //! may make, and it counts against the step bound of its context. A wait of
 //! unknown length is a timer-woken step with a deadline instead.
 
-use oer_portable_time_values::Duration;
+use oer_portable_time_values::{Duration, Reading, Ticks};
 
 /// The longest a settle may wait: nonzero and at most [`Self::MAX`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -83,12 +83,14 @@ impl Ask {
     }
 }
 
-/// The counter a settle is counted on: the cycles of a limit, and one
-/// wrapping sample. Its samples run at the rate the cycles are counted in,
-/// and a settle starts and ends on one counter.
+/// The counter a settle is counted on: the ticks of a limit, and one
+/// reading. Its readings run at the rate the limit's ticks are counted in,
+/// and a settle starts and ends on one counter, which its type names.
 pub trait SettleCounter {
-    /// A wait begins and asks `ask`: the cycles of its limit, as
-    /// [`cycles`](Self::cycles) counts them. Its samples follow.
+    /// The counter that is read.
+    type Counter;
+    /// A wait begins and asks `ask`: the ticks of its limit, as
+    /// [`cycles`](Self::cycles) counts them. Its readings follow.
     ///
     /// [`settle`] and [`hold`] alone call it, once a wait. A counter that is
     /// told what begins may do more than count: a timer may sleep through a
@@ -96,26 +98,27 @@ pub trait SettleCounter {
     /// again. One that only counts, as a chip's does, leaves it as it is; one
     /// that lends another's count passes it on.
     #[inline]
-    fn begin(&self, ask: Ask) -> u32 {
+    fn begin(&self, ask: Ask) -> Ticks<Self::Counter> {
         self.cycles(ask.limit())
     }
-    /// The cycles of `limit`, rounded up: a settle is at least its limit. A
+    /// The ticks of `limit`, rounded up: a settle is at least its limit. A
     /// conversion: no wait begins by it.
-    fn cycles(&self, limit: SettleLimit) -> u32;
-    /// One sample of the counter; it wraps.
-    fn sample(&self) -> u32;
+    fn cycles(&self, limit: SettleLimit) -> Ticks<Self::Counter>;
+    /// Where the counter stands.
+    fn sample(&self) -> Reading<Self::Counter>;
 }
 
 /// A lent counter counts as its owner's.
 impl<K: SettleCounter + ?Sized> SettleCounter for &K {
+    type Counter = K::Counter;
     #[inline]
-    fn begin(&self, ask: Ask) -> u32 {
+    fn begin(&self, ask: Ask) -> Ticks<K::Counter> {
         (**self).begin(ask)
     }
-    fn cycles(&self, limit: SettleLimit) -> u32 {
+    fn cycles(&self, limit: SettleLimit) -> Ticks<K::Counter> {
         (**self).cycles(limit)
     }
-    fn sample(&self) -> u32 {
+    fn sample(&self) -> Reading<K::Counter> {
         (**self).sample()
     }
 }
@@ -176,13 +179,13 @@ fn until<K: SettleCounter + ?Sized, T>(
     ask: Ask,
     mut attempt: impl FnMut() -> Option<T>,
 ) -> Result<T, Unsettled> {
-    let cycles = counter.begin(ask);
+    let limit = counter.begin(ask);
     let start = counter.sample();
     loop {
         // Sample before the attempt: the attempt that follows a passed
-        // limit is the last one. A wrapping difference stays exact over a
-        // settle's few thousand cycles.
-        let passed = counter.sample().wrapping_sub(start) >= cycles;
+        // limit is the last one. A settle's few thousand ticks are far below
+        // the counter's width.
+        let passed = counter.sample().since(start) >= limit;
         if let Some(value) = attempt() {
             return Ok(value);
         }

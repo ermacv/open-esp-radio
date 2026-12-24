@@ -29,7 +29,7 @@ use core::{
 
 use oer_portable_time_contracts_clock::{CLOCK_EPOCH_OFFSET, Clock, TimeOverflow, Timer};
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant, Reading, Ticks};
 
 /// A settle's counter on the host: one cycle a microsecond, each sample
 /// advancing it by `step` cycles; [`Self::advance`] moves it as an
@@ -49,26 +49,27 @@ impl VirtualCounter {
         }
     }
 
-    /// Move the counter on by `cycles`, wrapping.
-    pub fn advance(&self, cycles: u32) {
-        self.now.set(self.now.get().wrapping_add(cycles));
+    /// Move the counter on by `span`, wrapping.
+    pub fn advance(&self, span: Ticks<Self>) {
+        self.now.set(self.now().after(span).count());
     }
 
     /// The counter's value, without a sample's step.
-    pub fn now(&self) -> u32 {
-        self.now.get()
+    pub const fn now(&self) -> Reading<Self> {
+        Reading::new(self.now.get())
     }
 }
 
 impl SettleCounter for VirtualCounter {
-    fn cycles(&self, limit: SettleLimit) -> u32 {
-        limit.micros()
+    type Counter = Self;
+    fn cycles(&self, limit: SettleLimit) -> Ticks<Self::Counter> {
+        Ticks::new(limit.micros())
     }
 
-    fn sample(&self) -> u32 {
+    fn sample(&self) -> Reading<Self::Counter> {
         let now = self.now.get();
         self.now.set(now.wrapping_add(self.step));
-        now
+        Reading::new(now)
     }
 }
 

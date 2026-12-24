@@ -6,6 +6,10 @@
 //! Specification, Sdtrig (trigger selection, control and NAPOT store matching).
 use core::arch::asm;
 
+use oer_portable_time_values::Reading;
+
+use crate::HartCycles;
+
 /// The machine registers read here by their numbers.
 ///
 /// SOURCE: RISC-V Privileged Architecture, "CSR Listing" (the
@@ -59,19 +63,22 @@ pub fn hart_id() -> usize {
     read::<{ number::MHARTID }>()
 }
 
+/// This hart's cycle counter, its low 32 bits: they wrap in seconds, so a span
+/// that can be longer is read by [`cycle64`].
 #[inline(always)]
-pub fn cycle32() -> u32 {
-    read::<{ number::MCYCLE }>() as u32
+pub fn cycle32() -> Reading<HartCycles> {
+    Reading::new(read::<{ number::MCYCLE }>() as u32)
 }
 
-pub fn cycle64() -> u64 {
+/// This hart's cycle counter whole, read high, low, high.
+pub fn cycle64() -> Reading<HartCycles, u64> {
     loop {
         let before = read::<{ number::MCYCLEH }>() as u32;
-        let low = cycle32();
+        let low = cycle32().count();
         // The second high read detects rollover during the low read.
         let after = read::<{ number::MCYCLEH }>() as u32;
         if before == after {
-            return (u64::from(before) << 32) | u64::from(low);
+            return Reading::new((u64::from(before) << 32) | u64::from(low));
         }
     }
 }

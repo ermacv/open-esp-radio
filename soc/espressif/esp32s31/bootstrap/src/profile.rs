@@ -10,10 +10,8 @@ use oer_soc_espressif_esp32s31_drivers_lp_clocks::{
     slow,
 };
 use oer_soc_espressif_esp32s31_drivers_psram as psram;
-use oer_soc_espressif_esp32s31_hal::system::boot::{self, XTAL_HZ};
-use oer_soc_espressif_family_boot::{
-    cache::CacheFailure, drivers::entropy, slow_clock::Hertz, wait::BootWait,
-};
+use oer_soc_espressif_esp32s31_hal::system::boot::{self, XTAL};
+use oer_soc_espressif_family_boot::{cache::CacheFailure, drivers::entropy, wait::BootWait};
 
 include!(concat!(env!("OUT_DIR"), "/lp-fast-source.rs"));
 
@@ -256,12 +254,7 @@ const _: () = {
 /// own timeout, `cycles << 10` crystal cycles (26.2144 ms): its bound is
 /// that rounded up to the millisecond.
 pub const SLOW_CLOCK: slow::Profile = slow::Profile::new(
-    const {
-        match Hertz::new(XTAL_HZ) {
-            Some(rate) => rate,
-            None => panic!("the crystal runs"),
-        }
-    },
+    XTAL,
     U32::constant::<1024>(),
     const {
         match BootWait::new("rc-slow-end-periodic", Duration::from_millis(1)) {
@@ -278,7 +271,7 @@ pub const SLOW_CLOCK: slow::Profile = slow::Profile::new(
 );
 
 const _: () = {
-    let timeout_micros = SLOW_CLOCK.timeout().get() as u64 * 1_000_000 / XTAL_HZ as u64;
+    let timeout_micros = SLOW_CLOCK.timeout().get() as u64 * 1_000_000 / XTAL.get() as u64;
     if SLOW_CLOCK.count_wait().bound().as_micros() <= timeout_micros {
         panic!("the count's bound lies past the counter's own timeout");
     }

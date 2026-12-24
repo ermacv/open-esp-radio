@@ -29,6 +29,7 @@
 
 use oer_portable_memory_placement::{Asked, Claim, ClaimCell, Single};
 use oer_portable_records_diagnostics::{FifoWriter, Lost, Note, Patience, Written};
+use oer_portable_time_values::Reading;
 
 use crate::EndpointRegisters;
 
@@ -40,15 +41,17 @@ mod tests;
 pub trait Console {
     /// The task's registers of the block.
     type Endpoint: EndpointRegisters;
+    /// The counter the early writer's waits are counted on.
+    type Counter;
     /// What the early writer may wait for room in the FIFO, per record, in
     /// cycles of [`cycles`](Self::cycles): the chip's duration at its
     /// fastest CPU rate. Before an executor exists there is nothing to
     /// yield to.
-    const PATIENCE: Patience;
+    const PATIENCE: Patience<Self::Counter>;
     /// The endpoint, for one record.
     fn endpoint(&mut self) -> &mut Self::Endpoint;
-    /// A sample of the CPU's free-running cycle counter, which wraps.
-    fn cycles() -> u32;
+    /// Where the CPU's free-running cycle counter stands.
+    fn cycles() -> Reading<Self::Counter>;
 }
 
 /// The driver could not take the block.
@@ -75,6 +78,8 @@ pub struct Ownership<T, G = Asked> {
 pub struct Fifo<'a, T: Console>(Option<&'a mut T::Endpoint>);
 
 impl<T: Console> oer_portable_records_diagnostics::Fifo for Fifo<'_, T> {
+    type Counter = T::Counter;
+
     fn has_room(&self) -> bool {
         self.0.as_deref().is_some_and(EndpointRegisters::has_room)
     }
@@ -91,7 +96,7 @@ impl<T: Console> oer_portable_records_diagnostics::Fifo for Fifo<'_, T> {
         }
     }
 
-    fn cycles(&self) -> u32 {
+    fn cycles(&self) -> Reading<T::Counter> {
         T::cycles()
     }
 }

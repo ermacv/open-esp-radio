@@ -98,6 +98,11 @@ pub type RunInstant = DomainInstant<RunClock>;
 /// A length of a journal's time.
 pub type RunDuration = DomainDuration<RunClock>;
 
+/// The counter a journal lends to a settle: a step a microsecond of
+/// [`RunClock`].
+#[derive(Clone, Copy, Debug)]
+pub enum RunSteps {}
+
 /// What the code under test asked of time.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Asked {
@@ -709,7 +714,8 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
 /// The run's counter: one cycle a microsecond, each sample a microsecond on.
 /// What a wait asks as it begins stands in the record; a conversion does not.
 impl<A: Answers, M: Copy> SettleCounter for JournalLog<A, M> {
-    fn begin(&self, ask: Ask) -> u32 {
+    type Counter = RunSteps;
+    fn begin(&self, ask: Ask) -> oer_portable_time_values::Ticks<Self::Counter> {
         let length = |limit: SettleLimit| RunDuration::from_micros(limit.limit().as_micros());
         self.stand(Between::Asked(match ask {
             Ask::Hold(limit) => Asked::Hold(length(limit)),
@@ -718,14 +724,14 @@ impl<A: Answers, M: Copy> SettleCounter for JournalLog<A, M> {
         self.cycles(ask.limit())
     }
 
-    fn cycles(&self, limit: SettleLimit) -> u32 {
-        limit.micros()
+    fn cycles(&self, limit: SettleLimit) -> oer_portable_time_values::Ticks<Self::Counter> {
+        oer_portable_time_values::Ticks::new(limit.micros())
     }
 
-    fn sample(&self) -> u32 {
+    fn sample(&self) -> oer_portable_time_values::Reading<Self::Counter> {
         let now = self.time.now();
         self.time.advance(1);
-        now
+        oer_portable_time_values::Reading::new(now)
     }
 }
 

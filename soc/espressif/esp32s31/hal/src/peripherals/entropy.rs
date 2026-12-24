@@ -4,6 +4,7 @@
 use oer_portable_machine_mmio::{At, Placement};
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, SettleLimit, Unsettled, settle};
 use oer_portable_time_values::Duration;
+use oer_portable_time_values::Reading;
 
 use oer_soc_espressif_esp32s31_pac::{
     instances, lp_peri_clkrst::LpPericlkrstRngInit, ownership::EntropyPeripherals, trng::Trng,
@@ -89,10 +90,10 @@ pub struct Entropy<K: SettleCounter, P: Placement = TrngPlacement, Q: Placement 
 {
     registers: EntropyRegisters<P, Q>,
     counter: K,
-    /// The counter's 32-bit sample at the last read. A gap longer than the
+    /// Where the counter stood at the last read. A gap longer than the
     /// counter's wrap can only read "too soon", so a read never comes
     /// before its gap and waits at most one more [`READ_GAP`].
-    last: Option<u32>,
+    last: Option<Reading<K::Counter>>,
 }
 
 impl<K: SettleCounter, P: Placement, Q: Placement> Entropy<K, P, Q> {
@@ -119,7 +120,7 @@ impl<K: SettleCounter, P: Placement, Q: Placement> Entropy<K, P, Q> {
             // and it ends unsettled only once its own limit, the gap, has
             // passed since its start.
             match settle(Settle::new(READ_GAP_SETTLE, counter), || {
-                (counter.sample().wrapping_sub(last) >= gap).then_some(())
+                (counter.sample().since(last) >= gap).then_some(())
             }) {
                 Ok(()) | Err(Unsettled) => {}
             }

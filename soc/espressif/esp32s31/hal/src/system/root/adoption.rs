@@ -15,7 +15,7 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
 };
 use oer_soc_espressif_esp32s31_ip_lp_wdt_block::{ArmedRtcWatchdog, RtcWatchdog, SuperWatchdog};
 use oer_soc_espressif_esp32s31_pac::ownership::DebugPeripherals;
-use oer_soc_espressif_family_boot::adoption::{self, Port};
+use oer_soc_espressif_family_boot::adoption::Port;
 use oer_soc_espressif_family_interrupt_table::TableRight;
 
 /// The HAL's adoption port over the root's unique parts.
@@ -201,7 +201,7 @@ impl Port for RuntimePort {
         resources: RuntimeResources,
         cores: Cores,
         watchdogs: Watchdogs,
-        cpu: adoption::CpuHz,
+        cpu: oer_portable_time_values::Hertz,
         cpu_clock: crate::system::boot::RuntimeCpuClock,
     ) -> PlatformParts {
         let RuntimeResources {
@@ -254,7 +254,9 @@ impl Port for RuntimePort {
                 reset_cause,
                 wifi_interrupts,
                 radio,
-                cycles: crate::system::cycles::CycleCounter::new(cpu),
+                cycles: crate::system::cycles::CycleCounter::new(
+                    oer_portable_time_values::CounterRate::new(cpu),
+                ),
                 clocks: cpu_clock.into_keeper(),
                 flash,
                 cache,

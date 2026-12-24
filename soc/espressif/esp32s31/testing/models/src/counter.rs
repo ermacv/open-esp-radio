@@ -45,14 +45,15 @@ impl Jumping {
 }
 
 impl SettleCounter for Jumping {
-    fn cycles(&self, limit: SettleLimit) -> u32 {
-        limit.micros()
+    type Counter = Self;
+    fn cycles(&self, limit: SettleLimit) -> oer_portable_time_values::Ticks<Self::Counter> {
+        oer_portable_time_values::Ticks::new(limit.micros())
     }
-    fn sample(&self) -> u32 {
+    fn sample(&self) -> oer_portable_time_values::Reading<Self::Counter> {
         let sample = self.samples.get().wrapping_add(1);
         self.samples.set(sample);
         let step = if sample == self.at { 100 } else { 1 };
         self.now.set(self.now.get().wrapping_add(step));
-        self.now.get()
+        oer_portable_time_values::Reading::new(self.now.get())
     }
 }

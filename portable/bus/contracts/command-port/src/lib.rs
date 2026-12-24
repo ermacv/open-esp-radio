@@ -11,6 +11,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use oer_portable_time_values::Ticks;
 use oer_portable_values_bounded::Index;
 
 #[cfg(test)]
@@ -18,6 +19,10 @@ mod tests;
 
 /// The most data words one transaction reads: sixteen.
 pub const INPUT_WORDS: usize = 16;
+
+/// The clock of a port's bus, which a port's driver knows the rate of: what a
+/// transaction's cycles are counted in.
+pub enum BusClock {}
 
 /// How the phases are carried, named as JESD251 names a protocol mode
 /// (command-address-data: the lines of each phase, `S` where one clock
@@ -32,7 +37,7 @@ pub struct OctalDdr;
 impl OctalDdr {
     /// The clock cycles of the longest transaction in this mode (see
     /// [`longest`]).
-    pub const fn longest_cycles(self) -> u32 {
+    pub const fn longest_cycles(self) -> Ticks<BusClock> {
         longest([16, 16, 16])
     }
 }
@@ -55,7 +60,7 @@ pub enum SpiMode {
 impl SpiMode {
     /// The clock cycles of the longest transaction in this mode (see
     /// [`longest`]).
-    pub const fn longest_cycles(self) -> u32 {
+    pub const fn longest_cycles(self) -> Ticks<BusClock> {
         longest(match self {
             Self::Single => [1, 1, 1],
             Self::DualOutput => [1, 1, 2],
@@ -325,13 +330,15 @@ const fn cycles(bits: u32, per_cycle: u32) -> u32 {
 /// phase): a sixteen-bit command, a 32-bit address, 64 dummy cycles and
 /// [`INPUT_WORDS`] words in. A port's transaction lasts this many of its
 /// bus clock's cycles at most, besides its chip select's setup and hold.
-const fn longest(bits_per_cycle: [u32; 3]) -> u32 {
+const fn longest(bits_per_cycle: [u32; 3]) -> Ticks<BusClock> {
     let [command, address, data] = bits_per_cycle;
     let input = Index::<{ INPUT_WORDS * 32 }>::constant::<{ INPUT_WORDS * 32 - 1 }>()
         .to_u32()
         .saturating_add(1);
-    cycles(16, command)
-        .saturating_add(cycles(32, address))
-        .saturating_add(64)
-        .saturating_add(cycles(input, data))
+    Ticks::new(
+        cycles(16, command)
+            .saturating_add(cycles(32, address))
+            .saturating_add(64)
+            .saturating_add(cycles(input, data)),
+    )
 }

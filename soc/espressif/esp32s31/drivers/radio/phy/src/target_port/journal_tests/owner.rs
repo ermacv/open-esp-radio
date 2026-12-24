@@ -57,13 +57,20 @@ impl oer_portable_time_contracts_clock::Timer for Timer<'_> {
 }
 
 impl oer_portable_time_contracts_settle::SettleCounter for Timer<'_> {
-    fn begin(&self, ask: oer_portable_time_contracts_settle::Ask) -> u32 {
+    type Counter = oer_portable_machine_model::RunSteps;
+    fn begin(
+        &self,
+        ask: oer_portable_time_contracts_settle::Ask,
+    ) -> oer_portable_time_values::Ticks<Self::Counter> {
         self.log.begin(ask)
     }
-    fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
+    fn cycles(
+        &self,
+        limit: oer_portable_time_contracts_settle::SettleLimit,
+    ) -> oer_portable_time_values::Ticks<Self::Counter> {
         self.log.cycles(limit)
     }
-    fn sample(&self) -> u32 {
+    fn sample(&self) -> oer_portable_time_values::Reading<Self::Counter> {
         self.log.sample()
     }
 }

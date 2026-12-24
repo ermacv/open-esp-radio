@@ -42,6 +42,7 @@ extern crate std;
 pub use oer_ip_espressif_timg_block::MainWatchdog;
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_values::Duration;
+use oer_portable_time_values::Hertz;
 pub use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running,
 };
@@ -49,7 +50,6 @@ use oer_soc_espressif_esp32s31_ip_lp_wdt_block::WdtStg0;
 pub use oer_soc_espressif_esp32s31_ip_lp_wdt_block::{
     ArmedRtcWatchdog, RtcWatchdog, SlowTicks, Stage0Hold, SuperWatchdog,
 };
-use oer_soc_espressif_family_boot::slow_clock::Hertz;
 
 #[cfg(test)]
 mod tests;

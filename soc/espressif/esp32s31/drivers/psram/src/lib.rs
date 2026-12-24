@@ -45,6 +45,7 @@
 extern crate std;
 
 use oer_portable_machine_mmio::Placement;
+use oer_portable_time_values::{CounterRate, Hertz};
 use oer_portable_values_bounded::Length;
 use oer_soc_espressif_esp32s31_ip_cache_block::{Lines, LinesRefused};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
@@ -56,7 +57,6 @@ use oer_soc_espressif_esp32s31_ip_memspi3_block::PsramCommandPort;
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls};
 use oer_soc_espressif_family_boot::{
     BootFailure,
-    slow_clock::Hertz,
     wait::{BootWait, WaitFailure},
 };
 
@@ -79,23 +79,13 @@ pub type Size = Length<WINDOW_BYTES>;
 /// SOURCE: ESP-IDF 4d80c1b2
 /// `components/esp_psram/device/esp_psram_impl_ap_oct.c:60-61`
 /// (`AP_OCT_PSRAM_MPLL_DEFAULT_FREQ_MHZ` 500 at 250 MHz).
-pub const MEMORY_PLL: Hertz = const {
-    match Hertz::new(500_000_000) {
-        Some(rate) => rate,
-        None => panic!("a rate is nonzero"),
-    }
-};
+pub const MEMORY_PLL: Hertz = Hertz::constant::<500_000_000>();
 
 /// The octal PSRAM's clock.
 ///
 /// SOURCE: ESP-IDF 4d80c1b2
 /// `components/esp_psram/device/esp_psram_impl_ap_oct.c:60-61`.
-pub const PSRAM_CLOCK: Hertz = const {
-    match Hertz::new(250_000_000) {
-        Some(rate) => rate,
-        None => panic!("a rate is nonzero"),
-    }
-};
+pub const PSRAM_CLOCK: Hertz = Hertz::constant::<250_000_000>();
 
 /// The wait of each poll of a command port's transaction, the port idle
 /// and the transaction's end, each from its own start (the set-up between
@@ -105,23 +95,10 @@ pub const PSRAM_CLOCK: Hertz = const {
 /// The ROM's `esp_rom_spi_cmd_config` and its callers poll `CMD.USR`
 /// without a time limit; this bound is the driver's.
 pub const TRANSACTION_WAIT: BootWait = const {
-    let cycles = oer_portable_bus_contracts_command_port::OctalDdr.longest_cycles();
-    let micros = match (
-        (cycles as u64).checked_mul(1_000_000),
-        (PSRAM_CLOCK.get() as u64).checked_sub(1),
-    ) {
-        (Some(scaled), Some(below)) => match scaled.checked_add(below) {
-            Some(rounded) => match rounded.checked_div(PSRAM_CLOCK.get() as u64) {
-                Some(micros) => micros,
-                None => panic!("a rate is nonzero"),
-            },
-            None => panic!("the cycles' time fits 64 bits"),
-        },
-        _ => panic!("the cycles' time fits 64 bits"),
-    };
+    let longest = oer_portable_bus_contracts_command_port::OctalDdr.longest_cycles();
     match BootWait::new(
         "psram-transaction",
-        oer_portable_time_values::Duration::from_micros(micros),
+        CounterRate::new(PSRAM_CLOCK).time_up(longest.wide()),
     ) {
         Ok(wait) => wait,
         Err(_) => panic!("a boot wait has a nonzero bound"),

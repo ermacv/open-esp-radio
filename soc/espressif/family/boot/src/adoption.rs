@@ -1,31 +1,14 @@
 //! Adoption of an already initialized platform, without cold boot or a
 //! platform-runtime dependency. Isolated verifier sessions use this same API.
 
-/// The rate of the clock driving the CPU, in hertz: nonzero.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CpuHz(core::num::NonZeroU32);
-
-impl CpuHz {
-    /// A rate, or `None` for zero.
-    pub const fn new(hz: u32) -> Option<Self> {
-        match core::num::NonZeroU32::new(hz) {
-            Some(hz) => Some(Self(hz)),
-            None => None,
-        }
-    }
-
-    /// The rate in hertz.
-    pub const fn get(self) -> u32 {
-        self.0.get()
-    }
-}
+use oer_portable_time_values::Hertz;
 
 /// Read-only observation of the clock already driving the CPU: an integer
 /// rate, or what makes it one no settle can be counted on.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CpuRate {
     /// An integer divider of a root of known rate.
-    Integer(CpuHz),
+    Integer(Hertz),
     /// A clock no settle can be counted on.
     Unsupported(UnsupportedCpuClock),
 }
@@ -64,7 +47,7 @@ pub trait CpuClock {
 /// # Errors
 /// [`UnsupportedCpuClock`] for a clock of no known rate or a fractional
 /// divider.
-pub fn adopt_cpu_clock<C: CpuClock>(clock: &C) -> Result<CpuHz, UnsupportedCpuClock> {
+pub fn adopt_cpu_clock<C: CpuClock>(clock: &C) -> Result<Hertz, UnsupportedCpuClock> {
     match clock.sample() {
         CpuRate::Integer(hz) => Ok(hz),
         CpuRate::Unsupported(unsupported) => Err(unsupported),
@@ -97,7 +80,7 @@ pub trait Port: Sized {
         resources: Self::Resources,
         cores: Self::Cores,
         watchdogs: Self::ArmedWatchdogs,
-        cpu: CpuHz,
+        cpu: Hertz,
         cpu_clock: Self::CpuClock,
     ) -> Self::Output;
 }

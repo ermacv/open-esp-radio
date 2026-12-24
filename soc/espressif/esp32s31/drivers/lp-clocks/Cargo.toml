@@ -8,6 +8,7 @@ repository.workspace = true
 description = "ESP32-S31 low-power clocks at boot: LP-fast's source with its switch's settle, and RC_SLOW measured against the crystal by timer group zero's frequency counter"
 
 [dependencies]
+oer-portable-time-values = { path = "../../../../../portable/time/values" }
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
 oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block = { path = "../../ip/lp-aon-clkrst/block" }
 oer-soc-espressif-family-boot = { path = "../../../family/boot" }
@@ -20,7 +21,6 @@ oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
 oer-portable-values-address-space = { path = "../../../../../portable/values/address-space" }
-oer-portable-time-values = { path = "../../../../../portable/time/values" }
 oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
 
 [lints]

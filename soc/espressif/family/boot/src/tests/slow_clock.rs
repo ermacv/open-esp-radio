@@ -1,9 +1,7 @@
+use oer_portable_time_values::Hertz;
 use oer_portable_values_bounded::bits::U32;
 
-use crate::{
-    BootFailure, SlowClockFailure,
-    slow_clock::{Hertz, SlowClockRate},
-};
+use crate::{BootFailure, SlowClockFailure, slow_clock::SlowClockRate};
 
 fn crystal() -> Hertz {
     Hertz::new(40_000_000).expect("the crystal's rate")
@@ -52,7 +50,6 @@ fn an_empty_count_and_a_rate_outside_the_type_are_refused() {
         counted(fastest, 1, 1).map(|rate| rate.rate().get()),
         Ok(u32::MAX)
     );
-    assert_eq!(Hertz::new(0), None);
 }
 
 #[test]

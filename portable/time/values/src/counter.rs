@@ -176,6 +176,12 @@ macro_rules! width {
                 Self::new(self.count.saturating_mul(times))
             }
 
+            /// `times` of it, wrapping: where the product is known to fit.
+            #[must_use]
+            pub const fn wrapping_mul(self, times: $width) -> Self {
+                Self::new(self.count.wrapping_mul(times))
+            }
+
             /// How many whole spans of `other` lie in it, or `None` for a
             /// span without a step.
             pub const fn whole(self, other: Self) -> Option<$width> {

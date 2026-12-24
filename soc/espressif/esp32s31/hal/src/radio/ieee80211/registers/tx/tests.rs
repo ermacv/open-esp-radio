@@ -268,13 +268,17 @@ impl TickingClock {
 }
 
 impl oer_portable_time_contracts_settle::SettleCounter for TickingClock {
-    fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
-        limit.micros()
+    type Counter = Self;
+    fn cycles(
+        &self,
+        limit: oer_portable_time_contracts_settle::SettleLimit,
+    ) -> oer_portable_time_values::Ticks<Self::Counter> {
+        oer_portable_time_values::Ticks::new(limit.micros())
     }
-    fn sample(&self) -> u32 {
+    fn sample(&self) -> oer_portable_time_values::Reading<Self::Counter> {
         let reads = self.reads.get();
         self.reads.set(reads + 1);
-        reads
+        oer_portable_time_values::Reading::new(reads)
     }
 }
 

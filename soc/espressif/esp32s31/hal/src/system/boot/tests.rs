@@ -1,8 +1,8 @@
-use oer_portable_time_values::Duration;
+use oer_portable_time_values::{Duration, Hertz};
 
 use super::{
     BOOT_BUDGET, BOOTLOADER_RTC_WATCHDOG, ClockRates, CpuProfile, CpuRoot, FLASH_TIMING_CANDIDATES,
-    MAX_MEM_HZ, MemDivider,
+    MAX_MEM, MemDivider,
 };
 
 #[test]
@@ -17,10 +17,10 @@ fn the_slow_profile_runs_the_cpu_at_160_mhz_from_the_cpll() {
     assert_eq!(
         profile.rates,
         ClockRates {
-            cpu_hz: 160_000_000,
-            mem_hz: 160_000_000,
-            sys_hz: 80_000_000,
-            apb_hz: 40_000_000,
+            cpu: Hertz::constant::<160_000_000>(),
+            mem: Hertz::constant::<160_000_000>(),
+            sys: Hertz::constant::<80_000_000>(),
+            apb: Hertz::constant::<40_000_000>(),
         }
     );
 }
@@ -29,10 +29,10 @@ fn the_slow_profile_runs_the_cpu_at_160_mhz_from_the_cpll() {
 fn the_fast_profile_runs_the_cpu_at_320_mhz_and_halves_the_memory_clock_to_its_limit() {
     let profile = CpuProfile::Mhz320.clock();
     assert_eq!(profile.dividers.mem, MemDivider::Half);
-    assert_eq!(profile.rates.cpu_hz, 320_000_000);
-    assert_eq!(profile.rates.mem_hz, MAX_MEM_HZ);
-    assert_eq!(profile.rates.sys_hz, 106_666_666);
-    assert_eq!(profile.rates.apb_hz, 53_333_333);
+    assert_eq!(profile.rates.cpu, Hertz::constant::<320_000_000>());
+    assert_eq!(profile.rates.mem, MAX_MEM);
+    assert_eq!(profile.rates.sys, Hertz::constant::<106_666_666>());
+    assert_eq!(profile.rates.apb, Hertz::constant::<53_333_333>());
 }
 
 #[test]
