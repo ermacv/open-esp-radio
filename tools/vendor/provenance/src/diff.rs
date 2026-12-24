@@ -1,4 +1,5 @@
-//! Function-level comparison of two revisions of a vendor archive.
+//! Comparison of two revisions of a vendor archive, function by function and data
+//! object by data object.
 //!
 //! The functions of the two revisions are paired by the correspondence of
 //! `oer-analysis-function-identity` over symbol names, and every pair
@@ -11,12 +12,16 @@
 //! The correspondence answers every function of each revision, and a
 //! candidate is a function of the other revision: an entry exists for every
 //! function by the correspondence's type.
+//!
+//! A table that a function reads is in no function's fingerprint, so the data objects
+//! are compared for themselves ([`compare_objects`]): by member and name, and one whose
+//! name is gone by its contents.
 use crate::Result;
 use oer_analysis_function_identity::correspond::{
     Answer, Correspondence, Member, Names, Outcome, Paired, Policy, correlate,
 };
-use oer_analysis_function_identity::fingerprint::{Function, functions};
-use std::collections::BTreeSet;
+use oer_analysis_function_identity::fingerprint::{Function, Object, functions, objects};
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 
@@ -50,6 +55,32 @@ pub enum Status {
     AddedAmbiguous {
         candidates: Vec<Candidate>,
     },
+}
+
+/// What became of a data object.
+#[derive(Debug, PartialEq)]
+pub enum ObjectStatus {
+    Unchanged,
+    /// The same contents; only the names it points to differ.
+    ReferencesRenamed,
+    /// The same contents under another name.
+    Renamed {
+        new: String,
+    },
+    /// Other contents under its name, with its sizes in bytes.
+    Changed {
+        old: u32,
+        new: u32,
+    },
+    Removed,
+    Added,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct ObjectEntry {
+    pub name: String,
+    pub member: String,
+    pub status: ObjectStatus,
 }
 
 /// A function of the other revision by its member and name.
@@ -146,6 +177,136 @@ fn entries(correspondence: &Correspondence<'_, Function>) -> Vec<Entry> {
     olds.chain(news).collect()
 }
 
+/// Whether the compiler numbered `name`, as `CSWTCH.96` or a function's `__func__.3`:
+/// the number moves with whatever the compiler numbered before it.
+fn numbered(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, number)| {
+        !number.is_empty() && number.bytes().all(|digit| digit.is_ascii_digit())
+    })
+}
+
+/// The matching of two revisions' objects as it is made.
+struct Matching<'o> {
+    /// Each object of the old revision, and the one it became.
+    old: Vec<(&'o Object, Option<&'o Object>)>,
+    /// The new revision's that no old one became, by member and name.
+    free: BTreeMap<(&'o str, &'o str), Vec<&'o Object>>,
+}
+
+impl<'o> Matching<'o> {
+    /// Give each unmatched old object that `of` admits the first free one of its member
+    /// that `suits` it.
+    fn claim(&mut self, of: fn(&Object) -> bool, suits: fn(&Object, &Object) -> bool) {
+        for (old, new) in &mut self.old {
+            if new.is_some() || !of(old) {
+                continue;
+            }
+            *new = self
+                .free
+                .iter_mut()
+                .filter(|((member, _), _)| *member == old.member)
+                .find_map(|(_, objects)| {
+                    let at = objects.iter().position(|other| suits(old, other))?;
+                    Some(objects.remove(at))
+                });
+        }
+    }
+}
+
+/// Classify every data object of `old` against `new`, then list every object of `new`
+/// that none of `old` became. An object is its member's and its name's, but for a name
+/// the compiler numbered, which is told by its contents first. What is left on both
+/// sides is matched by its contents within the member: objects of equal contents are
+/// alike, whichever of them is taken.
+pub fn compare_objects(old: &[Object], new: &[Object]) -> Vec<ObjectEntry> {
+    let mut matching = Matching {
+        old: old.iter().map(|object| (object, None)).collect(),
+        free: BTreeMap::new(),
+    };
+    for object in new {
+        let key = (object.member.as_str(), object.name.as_str());
+        matching.free.entry(key).or_default().push(object);
+    }
+    matching.claim(
+        |_| true,
+        |old, new| old.name == new.name && old.content == new.content,
+    );
+    matching.claim(
+        |old| numbered(&old.name),
+        |old, new| old.content == new.content,
+    );
+    matching.claim(|_| true, |old, new| old.name == new.name);
+    matching.claim(|_| true, |old, new| old.content == new.content);
+    let entry = |object: &Object, status| ObjectEntry {
+        name: object.name.clone(),
+        member: object.member.clone(),
+        status,
+    };
+    let olds = matching.old.iter().map(|(old, new)| {
+        let status = match new {
+            None => ObjectStatus::Removed,
+            Some(new) if old.content != new.content => ObjectStatus::Changed {
+                old: old.size.get(),
+                new: new.size.get(),
+            },
+            Some(new) if old.name != new.name => ObjectStatus::Renamed {
+                new: new.name.clone(),
+            },
+            Some(new) if old.named != new.named => ObjectStatus::ReferencesRenamed,
+            Some(_) => ObjectStatus::Unchanged,
+        };
+        entry(old, status)
+    });
+    let news = matching
+        .free
+        .values()
+        .flatten()
+        .map(|object| entry(object, ObjectStatus::Added));
+    olds.chain(news).collect()
+}
+
+/// One line for each data object, unchanged ones only with `all`.
+fn render_objects(entries: &[ObjectEntry], all: bool) -> String {
+    let line = |entry: &ObjectEntry| {
+        let status = match &entry.status {
+            ObjectStatus::Unchanged if !all => return None,
+            ObjectStatus::Unchanged => "unchanged".to_owned(),
+            ObjectStatus::ReferencesRenamed => "references-renamed".to_owned(),
+            ObjectStatus::Renamed { new } => format!("renamed\t{new}"),
+            ObjectStatus::Changed { old, new } => format!("changed\tsize {old:#x} -> {new:#x}"),
+            ObjectStatus::Removed => "removed".to_owned(),
+            ObjectStatus::Added => "added".to_owned(),
+        };
+        Some(format!(
+            "{}\t{}\tobject\t{status}\n",
+            entry.member, entry.name
+        ))
+    };
+    entries.iter().filter_map(line).collect()
+}
+
+/// The number of data objects of each status that occurs, in the order of the statuses'
+/// names.
+fn summary_of_objects(entries: &[ObjectEntry]) -> String {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for entry in entries {
+        let name = match entry.status {
+            ObjectStatus::Unchanged => "unchanged",
+            ObjectStatus::ReferencesRenamed => "references-renamed",
+            ObjectStatus::Renamed { .. } => "renamed",
+            ObjectStatus::Changed { .. } => "changed",
+            ObjectStatus::Removed => "removed",
+            ObjectStatus::Added => "added",
+        };
+        *counts.entry(name).or_default() += 1;
+    }
+    counts
+        .iter()
+        .map(|(name, count)| format!("{name}={count}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// The candidates as `member::name` words.
 fn listed(candidates: &[Candidate]) -> String {
     candidates
@@ -210,15 +371,24 @@ fn summary(entries: &[Entry]) -> String {
 }
 
 /// The report of the archives or ELFs `old` and `new`, under `id`: a summary
-/// line and one line for each entry.
+/// line and one line for each function, then the same of the data objects.
 pub fn report(id: &str, old: &[u8], new: &[u8], all: bool) -> Result<String> {
-    let old = functions(old).map_err(|e| format!("{id}: the old revision: {e}"))?;
-    let new = functions(new).map_err(|e| format!("{id}: {e}"))?;
-    let entries = compare(&old, &new);
+    let of_old = |e: oer_analysis_elf::Error| format!("{id}: the old revision: {e}");
+    let of_new = |e: oer_analysis_elf::Error| format!("{id}: {e}");
+    let entries = compare(
+        &functions(old).map_err(of_old)?,
+        &functions(new).map_err(of_new)?,
+    );
+    let data = compare_objects(
+        &objects(old).map_err(of_old)?,
+        &objects(new).map_err(of_new)?,
+    );
     Ok(format!(
-        "# {id}: {}\n{}",
+        "# {id}: {}\n{}# {id}: objects: {}\n{}",
         summary(&entries),
-        render(&entries, all)
+        render(&entries, all),
+        summary_of_objects(&data),
+        render_objects(&data, all)
     ))
 }
 

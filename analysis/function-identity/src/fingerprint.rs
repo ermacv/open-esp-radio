@@ -16,8 +16,12 @@
 //! the low two bits are set). Each gives one token of its masked bytes and
 //! relocations; the token sequence is the similarity feature of changed
 //! functions ([`similarity_ppm`]).
+//!
+//! A data object ([`Object`]) has the same two fingerprints, over its size, its bytes
+//! with the relocated bits cleared, and its relocations: a function's fingerprint holds
+//! no constant that the function reads from a table.
 
-use oer_analysis_riscv_program::code::{Code, Reference, Site};
+use oer_analysis_riscv_program::code::{self, Code, Reference, Site};
 use oer_analysis_riscv_program::rv32;
 use oer_portable_values_address_space::{Offset, Wider};
 use sha2::{Digest, Sha256};
@@ -131,6 +135,65 @@ impl Function {
     }
 }
 
+/// One defined data object of an archive member or ELF: a table, a constant, a variable.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Object {
+    /// Archive member, or empty for a standalone ELF.
+    pub member: String,
+    pub name: String,
+    pub size: Offset,
+    /// Its size, its masked bytes and the name-free shape of its relocations.
+    pub content: String,
+    /// The same, and the names its relocations refer to.
+    pub named: String,
+}
+
+impl Object {
+    /// The fingerprints of one data object. A pointer into the object itself is told by
+    /// its offset. One to elsewhere in the section is told as every outside one is: the
+    /// objects before it move it.
+    pub fn of(object: &code::Object<'_>) -> Self {
+        let mut bytes = object.bytes.to_vec();
+        for site in &object.sites {
+            rv32::mask(&mut bytes, site.offset, site.r_type);
+        }
+        let print = |named: bool| {
+            let mut hash = Sha256::new();
+            hash.update(b"object");
+            hash.update(object.size.get().to_le_bytes());
+            hash.update((bytes.len() as u64).to_le_bytes());
+            hash.update(&bytes);
+            for site in &object.sites {
+                hash.update(site.offset.get().to_le_bytes());
+                hash.update(site.r_type.to_le_bytes());
+                match &site.reference {
+                    Reference::Local(at) if (0..i64::from(object.size.get())).contains(at) => {
+                        hash.update(b"own");
+                        hash.update(at.to_le_bytes());
+                    }
+                    Reference::Symbol(name) if named => {
+                        hash.update(b"name");
+                        hash.update((name.len() as u64).to_le_bytes());
+                        hash.update(name.as_bytes());
+                    }
+                    Reference::Local(_)
+                    | Reference::Symbol(_)
+                    | Reference::Anonymous
+                    | Reference::Other => hash.update(b"external"),
+                }
+            }
+            hex(hash.finalize())
+        };
+        Self {
+            member: object.member.clone(),
+            name: object.name.to_owned(),
+            size: object.size,
+            content: print(false),
+            named: print(true),
+        }
+    }
+}
+
 fn hex(digest: impl AsRef<[u8]>) -> String {
     hex::encode(digest)
 }
@@ -161,6 +224,16 @@ pub fn functions(bytes: &[u8]) -> oer_analysis_elf::Result<Vec<Function>> {
     Ok(functions_and_symbols(bytes)?.0)
 }
 
+/// Every defined data object of an archive's ELF members, or of one ELF.
+pub fn objects(bytes: &[u8]) -> oer_analysis_elf::Result<Vec<Object>> {
+    let mut found = vec![];
+    each_member(bytes, |member, elf| {
+        found.extend(code::objects(elf, member)?.iter().map(Object::of));
+        Ok(())
+    })?;
+    Ok(found)
+}
+
 /// Every defined function and the name of every symbol the members define
 /// (sections and files aside), in one pass over an archive's ELF members or
 /// one ELF.
@@ -169,11 +242,8 @@ pub fn functions_and_symbols(
 ) -> oer_analysis_elf::Result<(Vec<Function>, BTreeSet<String>)> {
     let mut functions = vec![];
     let mut symbols = BTreeSet::new();
-    // An archive's members, or the one file, whichever kind: a pinned ROM
-    // is an executable whose functions are read as an object's are, at
-    // their places in their sections.
-    let mut read = |member: &str, elf: &oer_analysis_elf::Contents<'_>| {
-        for code in oer_analysis_riscv_program::code::code(elf, member)? {
+    each_member(bytes, |member, elf| {
+        for code in code::code(elf, member)? {
             functions.push(
                 Function::of(&code)
                     .map_err(|wider| oer_analysis_elf::Error::new(wider.to_string()))?,
@@ -192,8 +262,18 @@ pub fn functions_and_symbols(
                 })
                 .map(|s| s.name.to_owned()),
         );
-        oer_analysis_elf::Result::Ok(())
-    };
+        Ok(())
+    })?;
+    Ok((functions, symbols))
+}
+
+/// Read an archive's members, or the one file, whichever kind: a pinned ROM is an
+/// executable whose symbols are read as an object's are, at their places in their
+/// sections.
+fn each_member(
+    bytes: &[u8],
+    mut read: impl FnMut(&str, &oer_analysis_elf::Contents<'_>) -> oer_analysis_elf::Result<()>,
+) -> oer_analysis_elf::Result<()> {
     match oer_analysis_elf::File::read(bytes)? {
         oer_analysis_elf::File::Archive(archive) => {
             for member in archive.members() {
@@ -204,7 +284,7 @@ pub fn functions_and_symbols(
         oer_analysis_elf::File::Object(object) => read("", object.contents())?,
         oer_analysis_elf::File::Executable(image) => read("", image.contents())?,
     }
-    Ok((functions, symbols))
+    Ok(())
 }
 
 /// Parts per million of the longest common token subsequence, relative to

@@ -9,7 +9,7 @@ use oer_analysis_elf::{
     SymbolKind, Target,
 };
 use oer_portable_values_address_space::{Address, Image, Offset, Section};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A code symbol with every other name at its address.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -66,6 +66,20 @@ pub struct Code<'data> {
     /// Index of its symbol in the static symbol table.
     pub symbol: oer_analysis_elf::SymbolIndex,
     pub name: &'data str,
+    pub bytes: &'data [u8],
+    pub sites: Vec<Site>,
+}
+
+/// A defined, sized data object of a relocatable object (or of an ELF image) with its
+/// bytes and the relocations inside them, by offset.
+#[derive(Clone, Debug)]
+pub struct Object<'data> {
+    /// Archive member, or empty for a standalone file.
+    pub member: String,
+    pub name: &'data str,
+    pub size: Offset,
+    /// Its bytes; none of an object whose section the file gives no bytes, which starts
+    /// as zeros.
     pub bytes: &'data [u8],
     pub sites: Vec<Site>,
 }
@@ -179,6 +193,61 @@ pub fn code<'data>(file: &Contents<'data>, member: &str) -> Result<Vec<Code<'dat
     sized_functions(file, member, |s| !s.name.is_empty())
 }
 
+/// Every data object, with its bytes and the relocations inside it, as [`code`] reads a
+/// function's: each defined, sized, named data symbol (a local label, `.L`, is none), and
+/// each data section that holds no such symbol, whole. A compiler gives every object a
+/// section of its name, and an archive stripped of its file statics keeps a static table
+/// by that section alone: `.rodata.table.5` is the object `table.5`. Sections of merged
+/// strings are left out: they are the texts of a file and no object.
+pub fn objects<'data>(file: &Contents<'data>, member: &str) -> Result<Vec<Object<'data>>> {
+    let named = |s: &Symbol<'data>| {
+        s.kind == SymbolKind::Data && s.size > 0 && !s.name.is_empty() && !s.name.starts_with(".L")
+    };
+    let object = |code: Code<'data>, size: u64| {
+        Ok(Object {
+            member: code.member,
+            name: code.name,
+            size: Offset::of_field("symbol size", size)
+                .map_err(|wider| Error::new(wider.to_string()))?,
+            bytes: code.bytes,
+            sites: code.sites,
+        })
+    };
+    let mut out = sized(file, member, named)?
+        .into_iter()
+        .map(|(code, size)| object(code, size))
+        .collect::<Result<Vec<_>>>()?;
+    let held: BTreeSet<oer_analysis_elf::SectionIndex> = file
+        .symbols()
+        .filter(|s| named(s))
+        .filter_map(|s| s.section())
+        .collect();
+    let reader = Reader::of(file, member)?;
+    for section in file.sections() {
+        let data = section.allocated && !section.executable && !section.strings;
+        if !data || section.size == 0 || held.contains(&section.index) {
+            continue;
+        }
+        let name = section
+            .name
+            .strip_prefix('.')
+            .and_then(|name| name.split_once('.'))
+            .map_or(section.name, |(_, own)| own);
+        let (bytes, sites) = reader.extent(name, section.index, 0, section.size)?;
+        out.push(object(
+            Code {
+                member: member.to_owned(),
+                symbol: oer_analysis_elf::SymbolIndex::new(0),
+                name,
+                bytes,
+                sites,
+            },
+            section.size,
+        )?);
+    }
+    Ok(out)
+}
+
 /// Every defined, sized function symbol as [`code`] reads it,
 /// unnamed ones included.
 pub fn every_code<'data>(file: &Contents<'data>, member: &str) -> Result<Vec<Code<'data>>> {
@@ -192,23 +261,45 @@ fn sized_functions<'data>(
     member: &str,
     keep: impl Fn(&Symbol<'data>) -> bool,
 ) -> Result<Vec<Code<'data>>> {
-    let mut relocations: BTreeMap<oer_analysis_elf::SectionIndex, Vec<Relocation>> =
-        BTreeMap::new();
-    for s in file.sections() {
-        relocations.insert(s.index, file.relocations(s.index)?);
-    }
+    let functions = sized(file, member, |s| s.kind == SymbolKind::Text && keep(s))?;
+    functions
+        .into_iter()
+        .map(|(code, _)| {
+            if code.bytes.is_empty() {
+                return Err(Error::new(format!(
+                    "{member}: {} exceeds its section",
+                    code.name
+                )));
+            }
+            Ok(code)
+        })
+        .collect()
+}
+
+/// The defined, sized symbols `keep` admits, each with its bytes, its relocations and
+/// its size: no bytes where the file gives its section none.
+fn sized<'data>(
+    file: &Contents<'data>,
+    member: &str,
+    keep: impl Fn(&Symbol<'data>) -> bool,
+) -> Result<Vec<(Code<'data>, u64)>> {
+    let reader = Reader::of(file, member)?;
     let mut out = Vec::new();
     for s in file.symbols() {
-        if s.kind != SymbolKind::Text || s.size == 0 || !keep(&s) {
+        if s.size == 0 || !keep(&s) {
             continue;
         }
         let (index, offset) = match s.place {
             Place::InSection { section, offset } => (section, offset),
-            // A sized function whose value is no address in its section
-            // has no code to take.
+            // A sized symbol whose value is no address in its section has no
+            // bytes to take.
             Place::Outside { value, .. } => {
+                let what = match s.kind {
+                    SymbolKind::Text => "function",
+                    _ => "object",
+                };
                 return Err(Error::new(format!(
-                    "function {} at {value:#x} lies below its section",
+                    "{what} {} at {value:#x} lies below its section",
                     s.name
                 )));
             }
@@ -216,6 +307,54 @@ fn sized_functions<'data>(
                 continue;
             }
         };
+        let (bytes, sites) = reader.extent(s.name, index, offset, s.size)?;
+        let code = Code {
+            member: member.to_owned(),
+            symbol: s.index,
+            name: s.name,
+            bytes,
+            sites,
+        };
+        out.push((code, s.size));
+    }
+    Ok(out)
+}
+
+/// A file's sections with their relocations, read by extents.
+struct Reader<'f, 'data> {
+    file: &'f Contents<'data>,
+    /// Archive member, or empty for a standalone file.
+    member: &'f str,
+    relocations: BTreeMap<oer_analysis_elf::SectionIndex, Vec<Relocation>>,
+}
+
+impl<'f, 'data> Reader<'f, 'data> {
+    fn of(file: &'f Contents<'data>, member: &'f str) -> Result<Self> {
+        let mut relocations = BTreeMap::new();
+        for s in file.sections() {
+            relocations.insert(s.index, file.relocations(s.index)?);
+        }
+        Ok(Self {
+            file,
+            member,
+            relocations,
+        })
+    }
+
+    /// The `size` bytes of `name` at `offset` of section `index`, and the relocations
+    /// inside them; no bytes where the file gives the section none.
+    fn extent(
+        &self,
+        name: &str,
+        index: oer_analysis_elf::SectionIndex,
+        offset: u64,
+        size: u64,
+    ) -> Result<(&'data [u8], Vec<Site>)> {
+        let Self {
+            file,
+            member,
+            relocations,
+        } = self;
         let header = file.section(index)?;
         let start = usize::try_from(offset).map_err(|_| Error::new("function offset overflow"))?;
         // The function's start in its section's space: every relocation
@@ -223,12 +362,18 @@ fn sized_functions<'data>(
         let function_start = Address::<Section>::of_field("symbol value", offset)
             .map_err(|wider| Error::new(wider.to_string()))?;
         let end = start
-            .checked_add(usize::try_from(s.size).map_err(|_| Error::new("size overflow"))?)
+            .checked_add(usize::try_from(size).map_err(|_| Error::new("size overflow"))?)
             .ok_or_else(|| Error::new("function extent overflow"))?;
-        let Some(bytes) = header.data.get(start..end) else {
+        let bytes = if header.nobits {
+            // The section starts as zeros, which the file does not hold.
+            Some(header.data)
+        } else {
+            header.data.get(start..end)
+        };
+        let Some(bytes) = bytes else {
             return Err(Error::new(format!(
                 "{member}: {} exceeds its section",
-                s.name
+                name
             )));
         };
         // A position `in_section` of the function's section, with the
@@ -236,16 +381,16 @@ fn sized_functions<'data>(
         // the file's numbers, whose sum need not fit.
         let local = |r: &Relocation, in_section: Option<i64>| {
             in_section
-                .and_then(|offset| offset.checked_add(r.addend))
-                .zip(i64::try_from(start).ok())
-                .and_then(|(offset, start)| offset.checked_sub(start))
-                .map(Reference::Local)
-                .ok_or_else(|| {
-                    Error::new(format!(
-                        "{member}: {}: the relocation at {:#x} names a position outside the address space",
-                        s.name, r.offset
-                    ))
-                })
+            .and_then(|offset| offset.checked_add(r.addend))
+            .zip(i64::try_from(start).ok())
+            .and_then(|(offset, start)| offset.checked_sub(start))
+            .map(Reference::Local)
+            .ok_or_else(|| {
+                Error::new(format!(
+                    "{member}: {}: the relocation at {:#x} names a position outside the address space",
+                    name, r.offset
+                ))
+            })
         };
         let mut sites = Vec::new();
         for r in relocations.get(&index).into_iter().flatten() {
@@ -293,15 +438,8 @@ fn sized_functions<'data>(
             });
         }
         sites.sort_by_key(|site| (site.offset, site.r_type));
-        out.push(Code {
-            member: member.to_owned(),
-            symbol: s.index,
-            name: s.name,
-            bytes,
-            sites,
-        });
+        Ok((bytes, sites))
     }
-    Ok(out)
 }
 
 #[cfg(test)]

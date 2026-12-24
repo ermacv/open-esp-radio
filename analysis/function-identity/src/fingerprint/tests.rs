@@ -384,3 +384,59 @@ fn the_shingles_are_in_ascending_order_each_once() {
         "{shingles:?}"
     );
 }
+
+fn object(bytes: &[u8], size: usize, sites: Vec<Site>) -> Object {
+    Object::of(&code::Object {
+        member: "a.o".into(),
+        name: "table",
+        size: oer_portable_values_address_space::Offset::of_field("test", size as u64).unwrap(),
+        bytes,
+        sites,
+    })
+}
+
+/// What a function's fingerprint cannot tell: an entry of a table it reads.
+#[test]
+fn an_entry_of_a_table_and_its_length_are_its_identity() {
+    let six = object(&[1, 2, 3, 4, 5, 6], 6, vec![]);
+    assert_eq!(six, object(&[1, 2, 3, 4, 5, 6], 6, vec![]));
+    assert_ne!(six.content, object(&[1, 2, 3, 4, 5, 7], 6, vec![]).content);
+    assert_ne!(
+        six.content,
+        object(&[1, 2, 3, 4, 5, 6, 0], 7, vec![]).content
+    );
+    // Zeros that the file holds, and zeros it does not.
+    assert_ne!(
+        object(&[0; 4], 4, vec![]).content,
+        object(&[], 4, vec![]).content
+    );
+    assert_ne!(
+        object(&[], 4, vec![]).content,
+        object(&[], 8, vec![]).content
+    );
+}
+
+#[test]
+fn a_table_of_pointers_is_told_by_what_they_point_to() {
+    use oer_analysis_riscv_program::rv32::R_RISCV_32;
+    let to = |reference| object(&[9; 8], 8, vec![site(4, R_RISCV_32.0, reference)]);
+    let named = |name: &str| to(Reference::Symbol(name.into()));
+    // The relocated bytes are the linker's: only the rest is the object's.
+    let other = object(
+        &[9, 9, 9, 9, 1, 2, 3, 4],
+        8,
+        vec![site(4, R_RISCV_32.0, Reference::Symbol("handler".into()))],
+    );
+    assert_eq!(named("handler"), other);
+    assert_eq!(named("handler").content, named("renamed").content);
+    assert_ne!(named("handler").named, named("renamed").named);
+    // Inside the object, its place; beyond it, only that it is elsewhere.
+    assert_ne!(
+        to(Reference::Local(0)).content,
+        to(Reference::Local(4)).content
+    );
+    assert_eq!(
+        to(Reference::Local(8)).content,
+        to(Reference::Local(-4)).content
+    );
+}

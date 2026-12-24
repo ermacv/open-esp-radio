@@ -407,3 +407,48 @@ fn a_mapping_symbol_is_no_function_and_another_name_with_a_dollar_is_one() {
         "{names:?}"
     );
 }
+
+/// A static table whose symbol the archive lost is its section's; a table with its
+/// symbol is the symbol's alone; zeros the file does not hold are an object without
+/// bytes; a file's texts are none.
+#[test]
+fn a_data_object_is_its_symbol_s_or_its_section_s() {
+    use object::SectionKind as Kind;
+    let mut writer = Writer::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+    let mut section = |name: &str, kind, bytes: &[u8]| {
+        let id = writer.add_section(vec![], name.into(), kind);
+        writer.append_section_data(id, bytes, 4);
+        id
+    };
+    section(".rodata.table.5", Kind::ReadOnlyData, &[1, 2, 3, 4]);
+    let named = section(".rodata.kept", Kind::ReadOnlyData, &[5; 8]);
+    section(".rodata.str1.4", Kind::ReadOnlyString, b"text\0");
+    let zeroed = writer.add_section(vec![], b".bss.state".to_vec(), Kind::UninitializedData);
+    writer.append_section_bss(zeroed, 16, 4);
+    writer.add_symbol(WriteSymbol {
+        name: b"kept".to_vec(),
+        value: 4,
+        size: 4,
+        kind: object::SymbolKind::Data,
+        scope: SymbolScope::Linkage,
+        weak: false,
+        section: SymbolSection::Section(named),
+        flags: SymbolFlags::None,
+    });
+    let bytes = writer.write().unwrap();
+    let file = Object::read(&bytes).unwrap();
+    let mut found: Vec<_> = objects(file.contents(), "a.o")
+        .unwrap()
+        .into_iter()
+        .map(|object| (object.name, object.size.get(), object.bytes.to_vec()))
+        .collect();
+    found.sort_unstable();
+    assert_eq!(
+        found,
+        [
+            ("kept", 4, vec![5; 4]),
+            ("state", 16, vec![]),
+            ("table.5", 4, vec![1, 2, 3, 4]),
+        ]
+    );
+}

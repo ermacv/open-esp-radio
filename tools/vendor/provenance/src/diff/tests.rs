@@ -458,7 +458,7 @@ fn an_artifact_that_is_no_binary_is_not_compare() {
 fn an_artifact_and_its_namesake_are_reported_under_its_id() {
     assert_eq!(
         against_baseline("liba", b"!<arch>\n", Some(b"!<arch>\n"), false).unwrap(),
-        "# liba: \n"
+        "# liba: \n# liba: objects: \n"
     );
 }
 
@@ -468,4 +468,105 @@ fn a_namesake_that_cannot_be_read_is_refused_naming_the_artifact() {
         .unwrap_err()
         .to_string();
     assert!(refusal.starts_with("liba: the old revision: "), "{refusal}");
+}
+
+fn object(member: &str, name: &str, content: &str, size: u32) -> Object {
+    Object {
+        member: member.into(),
+        name: name.into(),
+        size: oer_portable_values_address_space::Offset::new(size),
+        content: content.into(),
+        named: content.into(),
+    }
+}
+
+/// A table whose entries moved is told, though every function that reads it is the same.
+#[test]
+fn a_data_object_is_compared_by_its_name_and_then_by_its_contents() {
+    let old = [
+        object("a.o", "same", "c1", 4),
+        object("a.o", "table", "c2", 0x18),
+        object("a.o", "old_name", "c3", 8),
+        object("a.o", "gone", "c4", 8),
+        object("b.o", "same", "c1", 4),
+    ];
+    let mut pointers = object("b.o", "same", "c1", 4);
+    pointers.named = "others".into();
+    let new = [
+        object("a.o", "same", "c1", 4),
+        object("a.o", "table", "c2b", 0x1c),
+        object("a.o", "new_name", "c3", 8),
+        // Equal to the one that is gone, in another member.
+        object("c.o", "gone", "c4", 8),
+        pointers,
+    ];
+    let entries = compare_objects(&old, &new);
+    let found: Vec<_> = entries
+        .iter()
+        .map(|entry| (entry.member.as_str(), entry.name.as_str(), &entry.status))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("a.o", "same", &ObjectStatus::Unchanged),
+            (
+                "a.o",
+                "table",
+                &ObjectStatus::Changed {
+                    old: 0x18,
+                    new: 0x1c
+                }
+            ),
+            (
+                "a.o",
+                "old_name",
+                &ObjectStatus::Renamed {
+                    new: "new_name".into()
+                }
+            ),
+            ("a.o", "gone", &ObjectStatus::Removed),
+            ("b.o", "same", &ObjectStatus::ReferencesRenamed),
+            ("c.o", "gone", &ObjectStatus::Added),
+        ]
+    );
+    assert_eq!(
+        summary_of_objects(&entries),
+        "added=1 changed=1 references-renamed=1 removed=1 renamed=1 unchanged=1"
+    );
+    assert!(
+        render_objects(&entries, false)
+            .contains("a.o\ttable\tobject\tchanged\tsize 0x18 -> 0x1c\n")
+    );
+}
+
+/// The compiler's numbers move: the table of the old `CSWTCH.7` is the one of its
+/// contents, not the one that has its number now.
+#[test]
+fn a_numbered_object_is_told_by_its_contents_first() {
+    let old = [
+        object("a.o", "CSWTCH.7", "x", 4),
+        object("a.o", "CSWTCH.9", "y", 4),
+    ];
+    let new = [
+        object("a.o", "CSWTCH.7", "n", 4),
+        object("a.o", "CSWTCH.8", "x", 4),
+        object("a.o", "CSWTCH.10", "y2", 4),
+    ];
+    let entries = compare_objects(&old, &new);
+    let status = |name: &str| {
+        &entries
+            .iter()
+            .find(|entry| entry.name == name)
+            .unwrap()
+            .status
+    };
+    assert_eq!(
+        status("CSWTCH.7"),
+        &ObjectStatus::Renamed {
+            new: "CSWTCH.8".into()
+        }
+    );
+    assert_eq!(status("CSWTCH.9"), &ObjectStatus::Removed);
+    assert_eq!(status("CSWTCH.10"), &ObjectStatus::Added);
+    assert!(!numbered("table") && !numbered("a.b") && numbered("__func__.12"));
 }
