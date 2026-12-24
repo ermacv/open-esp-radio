@@ -10,11 +10,9 @@
 //! The bus is a device of the bootstrap with two types too: [`AnalogBus`],
 //! the master and its clock off, and [`AnalogBusOn`], made by
 //! [`AnalogBus::on`], the master lent with its clock on. The bootstrap's
-//! composition owns the first and lends the second to each of its users,
+//! composition owns the first and lends the second to its user,
 //! so the bus's clock runs no longer than each lend: the brownout's driver
-//! takes the master from it ([`AnalogBusOn::master`]) for its threshold,
-//! and the PSRAM's for the memory PLL's setting, the bus on for its whole
-//! bring-up.
+//! takes the master from it ([`AnalogBusOn::master`]) for its threshold.
 //!
 //! The force (`MODEM_LPCON.CLK_CONF_FORCE_ON.CLK_I2C_MST_FO`) is not
 //! written, and today's loader leaves it set. It opens the clock whatever the

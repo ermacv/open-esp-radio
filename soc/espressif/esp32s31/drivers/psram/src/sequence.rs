@@ -20,7 +20,6 @@ use oer_soc_espressif_esp32s31_ip_cache_block::{Discarded, Line, SyncEngine};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     ReferenceDivider, ReferenceDividers, Reset,
 };
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::write_field;
 use oer_soc_espressif_esp32s31_ip_memspi2_block::{self as memspi2, EntryIndex, PsramMmu};
 use oer_soc_espressif_esp32s31_ip_memspi3_block::{self as memspi3, Ended, PsramCommandPort};
 use oer_soc_espressif_esp32s31_ip_pmu_block::{CurrentLimit, PsramSupplyLevel};
@@ -274,8 +273,8 @@ pub(crate) type Started<P> = Result<&'static mut [Line], NotMapped<PsramMmu<P>>>
 /// Steps 1 to 8: the PSRAM up and mapped, its memory made by `lend` from what
 /// the window shows and its lines dropped from the data cache, the MMU's
 /// owner ended.
-pub(crate) fn start<A, B, C, D, E, F, G, N, S, K, P>(
-    devices: PsramDevices<'_, A, B, C, D, E, F, G, N>,
+pub(crate) fn start<A, B, C, D, E, F, G, S, K, P>(
+    devices: PsramDevices<'_, A, B, C, D, E, F, G>,
     mmu: PsramMmu<P>,
     cache: SyncEngine<'_, S>,
     profile: PsramProfile,
@@ -291,7 +290,6 @@ where
     E: Placement,
     F: Placement,
     G: Placement,
-    N: Placement,
     S: Placement,
     K: Clock + ?Sized,
     P: Placement,
@@ -345,8 +343,8 @@ where
 }
 
 /// Steps 1 to 6.
-fn initialize<A, B, C, D, E, F, G, N, K>(
-    devices: PsramDevices<'_, A, B, C, D, E, F, G, N>,
+fn initialize<A, B, C, D, E, F, G, K>(
+    devices: PsramDevices<'_, A, B, C, D, E, F, G>,
     profile: PsramProfile,
     waits: PsramWaits,
     deadline: &BootDeadline<'_, K>,
@@ -359,7 +357,6 @@ where
     E: Placement,
     F: Placement,
     G: Placement,
-    N: Placement,
     K: Clock + ?Sized,
 {
     let PsramDevices {
@@ -367,7 +364,6 @@ where
         power,
         gates,
         active,
-        analog,
         controller,
         port,
         pads,
@@ -385,16 +381,13 @@ where
     power.limit_psram_supply_current(CurrentLimit::Unlimited);
     deadline.hold(waits.supply_settle)?;
 
-    write_field(
-        analog,
-        profile.memory_pll_analog(),
-        deadline.bounded(waits.memory_pll_analog),
-    )
-    .map_err(PsramStartFailure::Analog)?;
     clocks.set_memory_pll_references(REFERENCE_DIVIDERS);
     power.tie_memory_pll();
     gates.open_mpll_500m();
     active.keep_memory_pll();
+    deadline.poll(waits.memory_pll_calibration, || {
+        clocks.memory_pll_calibrated().then_some(())
+    })?;
     clocks.open_psram_function_clock();
 
     controller.set_clock(CONTROLLER_CLOCK);

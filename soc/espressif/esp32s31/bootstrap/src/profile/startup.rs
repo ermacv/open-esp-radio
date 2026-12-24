@@ -266,7 +266,6 @@ impl BootProfile for S31 {
     fn psram(
         parts: boot::PsramParts,
         clock: &mut Self::Clock,
-        analog: &mut Self::AnalogBusOn<'_>,
         active: &mut Self::Active,
         caches: &mut Self::Caches,
         deadline: &boot::BootDeadline<'_, Self::Monotonic>,
@@ -283,7 +282,6 @@ impl BootProfile for S31 {
                 power: &mut clock.power,
                 gates: &mut clock.gates,
                 active,
-                analog: analog.master(),
                 controller: &mut controller,
                 port: &mut port,
                 pads: &mut pads,
