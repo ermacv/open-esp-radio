@@ -242,3 +242,11 @@ description = "SOURCE: s31-c (queue #3261) and s31-b (queue #3262) rev0, tasks/7
 [[sources]]
 id = "ESP_IDF_4D80C1B2_S31_CACHE_CLK_INIT"
 description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d (Apache-2.0). components/esp_hal_cache/esp32s31/include/hal/cache_ll.h:55-64: `cache_ll_clk_init`, `Initialize the cache clock`, sets reg_cpu_acache_cpu_clk_force_on, reg_rom_acache_mem_clk_force_on, reg_cpu_cache_cpu_clk_force_on and reg_mspi_cache_sys_clk_force_on of HP_SYS_CLKRST.cache_ctrl0. components/esp_hal_cache/cache_hal.c: `cache_hal_init`, which the loader runs, calls it before its other steps."
+
+[[sources]]
+id = "ESP_IDF_B30AD8BA_S31_PWR_GLITCH_LEVEL"
+description = "SOURCE: ESP-IDF b30ad8ba (Apache-2.0) components/soc/esp32s31/include/soc/reset_reasons.h:45, 53-54: the code 0x13 is RESET_REASON_SYS_PWR_GLITCH, `Power glitch resets the digital core and rtc module`; the name with CORE in it, the pin's, is deprecated for it. The pin 4d80c1b2 says the same of what it resets."
+
+[[sources]]
+id = "ROM_REV0_BOOT_CACHE_ACCESS_FAIL"
+description = "SOURCE: esp-rom-elfs@20260528 esp32s31_rev0_rom.elf, Blobray register-accesses and function-records: `ROM_Boot_Cache_Init` at 0x2f801bd4 is the ROM's one function that reaches CACHE.L1_CACHE_ACS_FAIL_CTRL; it reads the word and stores it with bits 0, 1 and 4 set. ESP-IDF 4d80c1b2 components/soc/esp32s31/register/soc/cache_struct.h:3942-3970 says of the three bits, of instruction caches 0 and 1 and of the data cache: 0, an access fail is not propagated to the request; 1, it is."

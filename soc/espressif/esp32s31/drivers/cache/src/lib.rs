@@ -148,6 +148,10 @@ impl CachesStart {
 /// autoload off in all three. The clocks come first, as in the vendor's
 /// `cache_hal_init`, whose loader set the same values before us: written here,
 /// they are ours whoever loaded the image.
+///
+/// One word of the caches stays as the ROM leaves it, for the ROM runs at every
+/// start: `L1_CACHE_ACS_FAIL_CTRL`, by which a failed access of a cache reaches
+/// the bus that asked (ROM_REV0_BOOT_CACHE_ACCESS_FAIL).
 pub fn take<P: Placement, K: Placement>(
     cache: &mut L1Cache<P>,
     clocks: &mut BootClocks<K>,
