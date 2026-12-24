@@ -1,13 +1,12 @@
 use oer_soc_espressif_esp32s31_hal::{
     system::cores::{Cores, LaunchPermit, SecondaryEntry, SecondaryHart},
-    peripherals::reset_cause::ResetCauses,
     system::platform::core_control::CoreControlRegisters,
 };
 
-pub fn start(cores: &mut Cores, permit: LaunchPermit, causes: ResetCauses, entry: SecondaryEntry) {
-    let _ = cores.start_secondary(permit, causes, entry);
+pub fn start(cores: &mut Cores, permit: LaunchPermit, entry: SecondaryEntry) {
+    let _ = cores.start_secondary(permit, entry);
     #[cfg(ui_reject)]
-    let _ = cores.start_secondary(permit, causes, entry); // ui-error: E0382
+    let _ = cores.start_secondary(permit, entry); // ui-error: E0382
 }
 
 #[cfg(ui_reject)]

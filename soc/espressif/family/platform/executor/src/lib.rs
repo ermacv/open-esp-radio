@@ -96,11 +96,11 @@ mod words;
 #[cfg(feature = "chip")]
 pub use binding::{Binding, Storage, TimeDriver};
 #[cfg(feature = "chip")]
-pub use executor::{Executor, ThreadContext, wake_handler};
+pub use executor::{Executor, Looked, OwnLine, Raise, ThreadContext, wake_handler};
 #[cfg(any(feature = "chip", test))]
 pub use task::{AlreadyStarted, Root, Roots, Spawner, TaskId, Tasks};
 #[cfg(feature = "chip")]
-pub use time_driver::{AlarmGrant, Time, alarm_interrupt, grant, init};
+pub use time_driver::{AlarmGrant, OpenAlarm, Time, alarm_interrupt, grant, init};
 #[cfg(any(feature = "chip", test))]
 pub use timer::{SystemClock, Timer};
 

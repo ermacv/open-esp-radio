@@ -432,6 +432,10 @@ What the mechanisms guarantee today, which is less than the policy asks, says
 - **Harts.** The chip's facts name them. The bootstrap holds each secondary hart; an
   image declares the ones it runs, and one it does not declare stays contained
   ([facts](../soc/espressif/esp32s31/facts/README.md#secondary-hart-launch-and-containment)).
+  An image that runs a second hart brings it up in its start, where alone that may be
+  refused, and the hart is up for as long as the image: it rests, its interrupts masked. A
+  program lends it runs, which nothing refuses, and each gives back what it was lent
+  ([composition](../soc/espressif/esp32s31/composition/README.md)).
 
 ## Radio system
 

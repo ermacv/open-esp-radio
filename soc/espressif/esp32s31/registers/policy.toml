@@ -810,8 +810,7 @@ registers = ["ROUTE%s"]
 name = "LpWakeStub"
 instance = "LP_SYS"
 registers = ["LP_SYSTEM_REG_LP_STORE8"]
-read-only = true
-description = "Side-effect-free observation of the retained light-sleep wake stub word that the rev0 ROM consults on a secondary-hart reset entry. No writer is claimed."
+description = "The retained light-sleep wake stub word that the rev0 ROM consults on a secondary-hart reset entry: zero, written before hart 1's release, sends the hart to its boot word."
 sources = ["ESP_IDF_4D80C1B2_S31_ROM_RTC_SLEEP_WAKE_STUB", "ROM_REV0_SECONDARY_WAKE_STUB"]
 
 [[partitions]]

@@ -45,7 +45,7 @@ use crate::{
         efuse::EfuseRegisters,
         entropy::EntropyRegisters,
         reset_cause::{ResetCauseRegisters, ResetCauses},
-        software_interrupt::SoftwareInterrupts,
+        software_interrupt::{FromCpu1, SoftwareInterrupts},
         system_timer::{BootstrapTimer, SystemTimer},
         timg0_alarm::Timg0AlarmParts,
         timg1_alarm::Timg1AlarmParts,
@@ -99,6 +99,8 @@ pub struct Root {
     debug_status: Right<rights::DebugStatus>,
     pending_sources: Right<rights::PendingSources>,
     route_observer: Right<rights::RouteObserver>,
+    hart1_mail: Right<rights::Hart1Mail>,
+    hart1_work: Right<rights::Hart1Work>,
     /// The program's rights to its own places.
     rights: ProgramRights,
 }
@@ -106,9 +108,10 @@ pub struct Root {
 mod adoption;
 pub(crate) mod rights;
 pub use adoption::{
-    FlashParts, Hardware, PlatformParts, RuntimePort, RuntimeResources, WatchdogParts, Watchdogs,
+    FlashParts, Hardware, Hart1Parts, PlatformParts, RuntimePort, RuntimeResources, WatchdogParts,
+    Watchdogs,
 };
-pub use rights::{ProgramRight, ProgramRights};
+pub use rights::{Hart1Mail, Hart1Work, ProgramRight, ProgramRights};
 
 impl Root {
     /// The root, for the program's rights from their beginning: the chip is the
@@ -124,6 +127,8 @@ impl Root {
             debug_status,
             pending_sources,
             route_observer,
+            hart1_mail,
+            hart1_work,
             program,
         } = rights::Told::of(rights);
         Self {
@@ -136,6 +141,8 @@ impl Root {
             debug_status,
             pending_sources,
             route_observer,
+            hart1_mail,
+            hart1_work,
             rights: program,
         }
     }
@@ -441,7 +448,6 @@ impl Root {
                 cache_counters: CacheCounters::new(cache_counters),
                 software_interrupts: SoftwareInterrupts::new(
                     software_interrupt_0,
-                    software_interrupt_1,
                     software_interrupt_2,
                     software_interrupt_3,
                 ),
@@ -451,13 +457,22 @@ impl Root {
                 entropy: EntropyRegisters::new(entropy, lp_periclkrst_rng_init),
                 sleep: crate::power::sleep::SleepRegisters::new(sleep),
                 reset_cause: ResetCauseRegisters::new(reset_cause),
-                hart1: crate::system::cores::LaunchPermit::new(
-                    secondary_launch,
-                    clic1,
-                    clic_observer1,
-                    pending1,
-                    enables1,
-                ),
+                hart1: {
+                    let (line, irq) = FromCpu1::new(software_interrupt_1);
+                    Hart1Parts {
+                        permit: crate::system::cores::LaunchPermit::new(
+                            secondary_launch,
+                            clic1,
+                            clic_observer1,
+                            pending1,
+                            enables1,
+                        ),
+                        line,
+                        irq,
+                        mail: self.hart1_mail,
+                        work: self.hart1_work,
+                    }
+                },
                 wifi_interrupts: WifiInterruptBanks::new(wifi_interrupts),
                 flash: adoption::FlashParts {
                     cache_side: spi0_flash,

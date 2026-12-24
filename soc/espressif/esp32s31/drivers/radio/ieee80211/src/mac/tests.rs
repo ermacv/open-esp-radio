@@ -117,7 +117,7 @@ fn enter(fatal: Option<u32>, seen: MacInterruptSeenSet) -> (Vec<Ack>, u32) {
 #[test]
 fn each_kind_of_sample_is_latched_acknowledged_and_pends_the_keeper_as_it_names() {
     let router = Router::<_, 0, _>::install(FakeController::<0>::new(), InterruptTable);
-    let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
+    let (tokens, _) = oer_soc_espressif_family_interrupt_table::__tokens!();
     let keeper = router.bind(tokens.keeper, KeeperPart::default());
     let (raise, mut seen) = mac_hand_over(
         Box::leak(Box::new(Latch::new())),

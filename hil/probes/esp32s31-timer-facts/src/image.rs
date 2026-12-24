@@ -21,19 +21,18 @@ use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     platform::Entropy,
-    secondary::launch_hart1,
+    second,
+    secondary::OnHart1,
     start::{self, Chip, Hart0Tasks, Last, StartFault, Timer},
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::FromCpu0Irq;
+use oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::{FromCpu0Irq, FromCpu1Irq};
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::{
     SystimerAlarm0, SystimerAlarm1, SystimerAlarm2,
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
-use oer_soc_espressif_esp32s31_hal::system::platform::Port;
 use oer_soc_espressif_family_contracts_platform::AlarmPart as _;
 use oer_soc_espressif_family_platform_executor::Root;
-use oer_soc_espressif_family_platform_runtime::SecondaryHandoff;
 
 use crate::comparators::{One, Ticks, Two};
 use crate::trial::{Rate, Seen, before, classify, offset};
@@ -47,10 +46,12 @@ oer_soc_espressif_family_interrupt_table::interrupt_table! {
     wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = SystimerAlarm0 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Hart0Tasks, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
+    /// Hart 1's own.
+    wake1: Wake1Token = FromCpu1Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 1, FromCpu1Irq>, line 40, context app, hart 1, Rest;
 }
 
 oer_soc_espressif_esp32s31_composition::entry!(main);
-oer_soc_espressif_family_platform_runtime::secondary_entry!(1, HART1: Port, Hart1Parts => hart1_main);
+second!(Second: Hart1Parts => second, table InterruptTable);
 
 fn main(chip: Chip) -> ! {
     let Err(fault) = start(chip);
@@ -78,7 +79,7 @@ oer_soc_espressif_family_platform_runtime::placed_static! {
     static DONE: AtomicU32 = AtomicU32::new(0), in critical_data "hart_exchange";
 }
 
-/// What hart 1 takes at its launch: comparator 2, its alarm part and the
+/// What hart 1 is lent for its one run: comparator 2, its alarm part and the
 /// cycle counter with the cycles of one microsecond.
 struct Hart1Parts {
     two: Two,
@@ -96,7 +97,7 @@ const MICROSECOND: SettleLimit = match SettleLimit::new(Duration::from_micros(1)
 /// Bring the probe up and run it for good.
 fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let last = chip.last();
-    let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
+    let (chip, irq, mut hart, hart1) = chip.adopt_both::<Second>(InterruptTable)?;
     let Interrupts {
         alarm,
         console_usb,
@@ -121,20 +122,13 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (console, _pads) =
         usb::open(&hart.on_hart(), hart.router(), console_usb).map_err(|error| error.reason())?;
     let (writer, _rights) = chip.rights.next();
-    let mut cores = chip.cores;
-    let _hart1 = launch_hart1(
-        &mut cores,
-        chip.hart1,
-        last.causes,
-        &time,
-        &HART1,
-        Hart1Parts {
-            two,
-            alarm: timer.alarm2,
-            cycles: chip.cycles,
-            per_micro,
-        },
-    )?;
+    // The run does not end: hart 1 loops for the program's life.
+    let _running = hart1.run(Hart1Parts {
+        two,
+        alarm: timer.alarm2,
+        cycles: chip.cycles,
+        per_micro,
+    });
     let mut host = Host {
         console,
         boot,
@@ -471,9 +465,13 @@ impl Bench {
 /// Hart 1's loop on the boot hart's requests: each odd request runs it
 /// from the published base until the next request, then publishes its
 /// counts and the request it answered.
-fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
-    // Hart 1 takes no interrupt: it adopts its handoff and never enables.
-    let _adopted = handoff.adopt(InterruptTable);
+/// It takes no interrupt: they stay masked, as a run begins.
+fn second(_: &mut OnHart1<'_, Second>, parts: Hart1Parts) -> Hart1Parts {
+    follow(parts)
+}
+
+/// Run the loop as often as it is asked for.
+fn follow(parts: Hart1Parts) -> ! {
     let Hart1Parts {
         mut two,
         mut alarm,

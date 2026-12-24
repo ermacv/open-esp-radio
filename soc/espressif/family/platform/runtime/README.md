@@ -14,35 +14,35 @@ the image does not declare does not compile.
 `_runtime_start` initializes application data and SRAM interrupt/DMA sections,
 selects the boot hart's PSRAM task stack and calls the image's `runtime_main`.
 
-An image that declares a secondary hart starts it during boot, before any
-executor, with `secondary::launch` over the platform's `SecondaryStart`: the
-hart's linked stacks and a fresh SRAM handshake are checked, the platform
+An image that declares a secondary hart brings it up in its start, before any
+executor, with `secondary::launch` over the platform's `SecondaryStart`: the platform
 releases the hart into its generated `_runtime_start_h<N>`, the boot hart
-waits for ENTERED (`secondary-entered`), retires the boot word, moves the
+waits for ENTERED (`secondary-entered`), retires the boot word, lays the
 hart's interrupt grant and the image's parts for it into the hart's
-`Mailbox`, fences, publishes ACK and waits for READY (`secondary-ready`)
-under the image's deadline. The entry (`entry.rs`, generated per secondary
+`Mailbox` by the one right to it, fences, publishes ACK and waits for READY
+(`secondary-ready`)
+under the image's deadline. It refuses what the hardware did not do and nothing else. The
+entry (`entry.rs`, generated per secondary
 from the facts) masks interrupts first, installs a stack-free fault stub,
 checks PMP, programs the facts' PMA chain with read-back, installs `gp`, its
 PSRAM task stack and the FPU and tail-calls `runtime_secondary_main_h<N>`,
 the root the image declares with `secondary_entry!` beside its mailbox (in
 SRAM). The root checks its hart, takes the mailbox once, mints the hart's one
 `SecondaryHandoff`, installs the hart's interrupt stack and the common
-exception path, reports READY and calls the image's hart main. A fault
-before READY stores its kind and observations; `LaunchFailure::reset`
+exception path, reports READY and calls the image's hart main, which does not return. A
+fault before READY stores its kind and observations; `LaunchFailure::reset`
 records any failure (`SecondaryLaunch` or `SecondaryEarlyFault`) and resets.
 Only an image that launches a hart links its entry.
 
 The hart main makes the hart's own interrupt context:
 `SecondaryHandoff::adopt` makes the hart's controller from its grant on the
 hart itself (its CLIC is reachable only from it, `HW1_S31_CLIC_20261026`),
-installs a router over it that silences the hart's bank and disables its
-lines, and returns the hart's `Adopted<C, H>`. Like the boot hart's, it
-lends the router with `Hart<H>` for executor startup, and
-`enable_interrupts` consumes
-pre-admission authority and returns the router with `Hart<H>`. Each hart has
-one grant, so one controller and one router. `SecondaryHandoff::idle`
-leaves a hart masked with its grant unused.
+installs a router over it that silences the hart's bank and writes the hart's rows of the
+table once, every line closed, and returns the hart's `Adopted<C, H>`. Like the boot
+hart's, it lends the router with `Hart<H>`. `enable_interrupts` consumes it for a hart
+whose executor never ends; `Adopted::enabled` enables the interrupts for one run and masks
+them again, for a hart that rests between two. Each hart has
+one grant, so one controller and one router.
 `entry!` supplies that entry, the image's single panic handler and the common
 CPU-exception handler. The image
 passes the HAL reset root's unstarted runtime partition to `adoption::run`,

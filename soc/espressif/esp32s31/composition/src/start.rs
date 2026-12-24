@@ -41,15 +41,16 @@ use oer_soc_espressif_esp32s31_hal::{
     peripherals::{
         reset_cause::ResetCauses,
         software_interrupt::{FromCpu0, FromCpu0Irq},
-        system_timer::{SystimerComparators, SystimerCounter},
+        system_timer::{self, SystimerComparators, SystimerCounter},
         usb_serial_jtag::{early_text, fatal_note},
     },
     system::{
         cores::{Cores, StopError, StopTheWorld},
         platform::{BOOT_HART, InterruptController, LineEnable, Port},
-        root::{Hardware, Root as ChipRoot},
+        root::{Hardware, Hart1Parts, Root as ChipRoot},
     },
 };
+use oer_soc_espressif_family_drivers_system_timer::{LatchStuck, Monotonic};
 use oer_soc_espressif_family_interrupt_table::{Entry, Router, Table};
 use oer_soc_espressif_family_platform_executor::{
     self as executor, Executor, Fault, Root, Roots, Tasks,
@@ -70,7 +71,7 @@ pub use oer_soc_espressif_family_platform_runtime::{
 use crate::{
     Esp32s31, console, exception,
     reset_causes::{self, HpcoreResetCause, ResetCause},
-    secondary::Hart1Failure,
+    secondary::{self, Hart1, Hart1Failure, Second},
 };
 
 /// The program's first right to a place of its own.
@@ -210,7 +211,29 @@ impl<O> Chip<O> {
     /// The bootstrap left a clock no settle can be counted on, or the image has no
     /// interrupt stack.
     pub fn adopt<T: Table>(self, table: T) -> Result<(Hardware, T::Tokens, Hart0<T>), StartFault> {
-        let ((hardware, right), adopted) = adoption::run::<Esp32s31, _, _>(
+        let (hardware, (tokens, _own), hart, _hart1) = self.ground(table)?;
+        Ok((hardware, tokens, hart))
+    }
+
+    /// [`Self::adopt`] for an image that runs hart 1 too: the hart is up as this returns,
+    /// and rests. Its own line is the table's row of class `Rest`, whose token stays here.
+    ///
+    /// # Errors
+    /// As [`Self::adopt`]; or the system timer's latch does not settle; or hart 1 did not
+    /// come up.
+    pub fn adopt_both<S: Second>(self, table: S::Table) -> Result<Both<S>, StartFault> {
+        let (mut hardware, (tokens, own), hart, hart1) = self.ground(table)?;
+        // The counter runs since the bootstrap; it is the program's again after the
+        // bring-up, which counts its waits by it.
+        let clock = BootClock::start_initial_latch_check(hardware.system_timer.counter)
+            .map_err(|LatchStuck| Fault::CounterLatchStuck)?;
+        let hart1 = secondary::bring_up::<S>(hart1, own, &mut hardware.cores, &clock)?;
+        hardware.system_timer.counter = clock.into_counter();
+        Ok((hardware, tokens, hart, hart1))
+    }
+
+    fn ground<T: Table>(self, table: T) -> Result<Ground<T>, StartFault> {
+        let ((hardware, right, hart1), adopted) = adoption::run::<Esp32s31, _, _>(
             self.entered,
             self.root.into_runtime(),
             table,
@@ -226,9 +249,29 @@ impl<O> Chip<O> {
         )?
         .into_parts();
         exception::report_stack_guard();
-        Ok((hardware, table.tokens(right), Hart0 { adopted }))
+        Ok((hardware, table.tokens(right), Hart0 { adopted }, hart1))
     }
 }
+
+/// What [`Chip::adopt_both`] gives.
+type Both<S> = (
+    Hardware,
+    <<S as Second>::Table as Table>::Tokens,
+    Hart0<<S as Second>::Table>,
+    Hart1<S>,
+);
+
+/// The ground taken over: the devices, every token, hart 0 and what hart 1 is brought up
+/// with.
+type Ground<T> = (
+    Hardware,
+    (<T as Table>::Tokens, <T as Table>::Own),
+    Hart0<T>,
+    Hart1Parts,
+);
+
+/// The clock of the bring-up: the system timer's counter, before the program has its time.
+type BootClock = Monotonic<SystimerCounter, { system_timer::TICKS_PER_MICROSECOND }>;
 
 /// Hart 0 before its interrupts are enabled: its entries are bound, nothing runs.
 pub struct Hart0<T: Table> {
@@ -372,7 +415,7 @@ pub enum StartFault {
     Named(Name<32>),
     /// The executor's or the timer's, with what it observed.
     Platform(Fault),
-    /// Hart 1 did not start.
+    /// Hart 1 did not come up.
     Hart1(Hart1Failure),
 }
 

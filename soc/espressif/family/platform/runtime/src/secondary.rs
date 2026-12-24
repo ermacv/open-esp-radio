@@ -1,15 +1,14 @@
-//! A secondary hart's launch during boot, before any executor exists, the
+//! A secondary hart's launch by the image's start, before any executor exists, the
 //! hand-over of its owners and its own interrupt context.
 //!
-//! On the boot hart, [`launch`] checks that the hart's stacks are linked and
-//! the handshake is fresh, releases the hart into its generated entry through
+//! On the boot hart, [`launch`] releases the hart into its generated entry through
 //! the platform ([`SecondaryStart`]), waits (`secondary-entered`, a named boot
-//! wait) for the entry to report itself, retires the ROM boot word, moves the
+//! wait) for the entry to report itself, retires the ROM boot word, lays the
 //! hart's interrupt grant and the image's parts for it into the hart's
 //! [`Mailbox`], fences and acknowledges, then waits (`secondary-ready`) for
 //! the hart's Rust root to report its interrupt stack and exception path
-//! installed, and checks the stack pointer it reports against the hart's task
-//! stack.
+//! installed. What it refuses is the hardware's alone: a stack the image did not link and
+//! a hart it did not declare do not build, and what our own writes left is not asked.
 //!
 //! On the secondary hart, the generated entry (`entry.rs`) masks interrupts
 //! first, installs a stack-free fault stub, stores `ENTERED`, waits for `ACK`,
@@ -25,10 +24,9 @@
 //!
 //! The image's hart main makes its own interrupt context
 //! ([`SecondaryHandoff::adopt`]): only on the hart does its grant become its
-//! controller, whose router silences every route of the hart's bank and
-//! disables every line of its own CLIC; then it binds its entries and
-//! enables interrupts ([`Adopted::enable_interrupts`](crate::Adopted)),
-//! which returns the hart's router and its `Hart<H>` for its executor.
+//! controller, whose router writes the hart's rows of the table once, every line
+//! closed. Interrupts stay masked but for a run that asks for them
+//! ([`Adopted::enabled`](crate::Adopted)).
 //!
 //! Every failure after the release ends in record and reset
 //! ([`LaunchFailure::reset`]): the released hart cannot be confirmed held again.
@@ -77,7 +75,6 @@ pub(crate) struct Handshake {
     pub(crate) cause: AtomicU32,
     pub(crate) pc: AtomicU32,
     pub(crate) value: AtomicU32,
-    pub(crate) ready_sp: AtomicU32,
 }
 
 impl Handshake {
@@ -90,7 +87,6 @@ impl Handshake {
             cause: AtomicU32::new(0),
             pc: AtomicU32::new(0),
             value: AtomicU32::new(0),
-            ready_sp: AtomicU32::new(0),
         }
     }
 
@@ -100,10 +96,14 @@ impl Handshake {
         expect(dead_code, reason = "the hart's code alone reports")
     )]
     fn report_fault(&self, kind: u32, cause: u32, pc: u32, value: u32) {
+        // ORDERING: Relaxed: the boot hart reads the four words after it read `FAULT`,
+        // whose `Release` store below follows them.
         self.kind.store(kind, Ordering::Relaxed);
         self.cause.store(cause, Ordering::Relaxed);
         self.pc.store(pc, Ordering::Relaxed);
         self.value.store(value, Ordering::Relaxed);
+        // ORDERING: Release: publishes the four words above to the boot hart's `Acquire`
+        // load of `ready`.
         self.ready.store(FAULT, Ordering::Release);
     }
 }
@@ -119,9 +119,7 @@ crate::placed_static! {
 /// host over a model.
 trait HandshakeView {
     fn entered(&self) -> u32;
-    fn ack(&self) -> u32;
     fn ready(&self) -> u32;
-    fn ready_sp(&self) -> u32;
     fn fault(&self) -> EarlyFault;
     /// Acknowledge the entry: every access made before the call, a device's
     /// too, is ordered before the word.
@@ -130,29 +128,31 @@ trait HandshakeView {
 
 impl HandshakeView for Handshake {
     fn entered(&self) -> u32 {
+        // ORDERING: Acquire, stronger than it needs: the entry's `ENTERED` publishes
+        // nothing but that its fault stub stands, which only that hart reads.
         self.entered.load(Ordering::Acquire)
     }
-    fn ack(&self) -> u32 {
-        self.ack.load(Ordering::Acquire)
-    }
     fn ready(&self) -> u32 {
+        // ORDERING: Acquire: pairs with the store of `FAULT`, whose four words are read
+        // after it, and with that of `READY`.
         self.ready.load(Ordering::Acquire)
     }
-    fn ready_sp(&self) -> u32 {
-        self.ready_sp.load(Ordering::Acquire)
-    }
     fn fault(&self) -> EarlyFault {
+        // ORDERING: Relaxed: read after `ready` gave `FAULT`, whose `Acquire` orders them.
+        let word = |word: &AtomicU32| word.load(Ordering::Relaxed);
         EarlyFault {
-            kind: self.kind.load(Ordering::Acquire),
-            cause: self.cause.load(Ordering::Acquire),
-            pc: self.pc.load(Ordering::Acquire),
-            value: self.value.load(Ordering::Acquire),
+            kind: word(&self.kind),
+            cause: word(&self.cause),
+            pc: word(&self.pc),
+            value: word(&self.value),
         }
     }
     fn acknowledge(&self) {
         // A word in memory: the fence is the processor's and stands by no
         // register block.
         oer_portable_machine_riscv::fence();
+        // ORDERING: Release, beside the full fence above: the entry reads the word, then
+        // `fence r, iorw`, then takes the mailbox.
         self.ack.store(ACK, Ordering::Release);
     }
 }
@@ -175,35 +175,26 @@ pub struct EarlyFault {
     pub value: u32,
 }
 
-/// Why a launch did not complete. `E` is the platform's start error.
+/// Why a launch did not complete: what the hardware did not do. `E` is the platform's
+/// start error.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LaunchFailure<E> {
-    /// The image linked no task or no interrupt stack for the hart.
-    Unprovisioned { task: u32, irq: u32 },
     /// The runtime has no generated entry for the hart.
     NoEntry { hart: u8 },
-    /// The handshake was used before: a second launch.
-    HandshakeUsed { entered: u32, ack: u32, ready: u32 },
-    /// The platform refused or did not confirm the release.
+    /// The platform did not confirm the release, or a fatal path holds its words.
     Start(E),
     /// The entry did not report itself within its wait or the deadline.
     NotEntered(WaitFailure),
     /// The hart stopped in its fault stub.
     EarlyFault(EarlyFault),
-    /// The boot word was not retired.
-    BootWord(E),
     /// The hart did not report ready within its wait or the deadline.
     NotReady(WaitFailure),
-    /// The ready hart's stack pointer lies outside its task stack.
-    StackOutside { sp: u32 },
-    /// The hart's owners were not handed over: `code` 1 when the released
-    /// hart held no interrupt grant, 2 when the mailbox was used before.
-    Handover { code: u32 },
 }
 
 impl<E: Copy> LaunchFailure<E> {
     /// The retained reason and its four words; `observe` gives a start
-    /// error's code and observations.
+    /// error's code and observations. The codes that are missing named refusals that are
+    /// gone: an older record may hold them.
     pub fn diagnostic(
         self,
         observe: impl FnOnce(E) -> [u32; 3],
@@ -221,25 +212,13 @@ impl<E: Copy> LaunchFailure<E> {
                 pc,
                 value,
             }) => (SecondaryEarlyFault, [kind, cause, pc, value]),
-            Self::Unprovisioned { task, irq } => (SecondaryLaunch, [1, task, irq, 0]),
             Self::NoEntry { hart } => (SecondaryLaunch, [2, u32::from(hart), 0, 0]),
-            Self::HandshakeUsed {
-                entered,
-                ack,
-                ready,
-            } => (SecondaryLaunch, [3, entered, ack, ready]),
             Self::Start(error) => {
                 let [code, first, second] = observe(error);
                 (SecondaryLaunch, [4, code, first, second])
             }
             Self::NotEntered(failure) => (SecondaryLaunch, [5, wait(failure), 0, 0]),
-            Self::BootWord(error) => {
-                let [code, first, second] = observe(error);
-                (SecondaryLaunch, [6, code, first, second])
-            }
             Self::NotReady(failure) => (SecondaryLaunch, [7, wait(failure), 0, 0]),
-            Self::StackOutside { sp } => (SecondaryLaunch, [8, sp, 0, 0]),
-            Self::Handover { code } => (SecondaryLaunch, [9, code, 0, 0]),
         }
     }
 }
@@ -258,44 +237,16 @@ impl<E: Copy> LaunchFailure<E> {
     }
 }
 
-/// A started secondary hart: its platform release, which keeps the hart's
-/// owners for later parts, and the stack pointer it reported ready on.
-#[cfg(chip_vectors)]
-#[must_use = "dropping the running hart loses its retained owners"]
-pub struct Running<P: oer_soc_espressif_family_contracts_platform::SecondaryStart, const H: u8> {
-    released: P::Released,
-    ready_sp: u32,
-}
-
-#[cfg(chip_vectors)]
-impl<P: oer_soc_espressif_family_contracts_platform::SecondaryStart, const H: u8> Running<P, H> {
-    /// The started hart.
-    pub const fn hart(&self) -> u8 {
-        H
-    }
-
-    /// The stack pointer the hart reported ready on, inside its task stack.
-    pub const fn ready_sp(&self) -> u32 {
-        self.ready_sp
-    }
-
-    /// The platform's released owners.
-    pub fn released(&mut self) -> &mut P::Released {
-        &mut self.released
-    }
-}
-
 /// What the boot hart hands a secondary hart at its launch: the platform's
-/// interrupt grant `I` of the hart and the image's parts `T` for it (its
-/// executor, its interrupt parts and tokens, its endpoints). The image
+/// interrupt grant `I` of the hart and the image's parts `T` for it. The image
 /// declares one per secondary hart, in internal SRAM, with
-/// [`secondary_entry!`](crate::secondary_entry); the launch fills it once
-/// before its acknowledgement and the hart's root takes it once after.
-pub struct Mailbox<I, T> {
-    cell: oer_portable_memory_placement::ClaimCell<(I, T)>,
+/// [`secondary_entry!`](crate::secondary_entry); the launch fills it once, by the right
+/// `Right<N>`, before its acknowledgement, and the hart's root takes it once after.
+pub struct Mailbox<N, I, T> {
+    cell: oer_portable_memory_placement::ClaimCell<(I, T), oer_portable_memory_placement::Right<N>>,
 }
 
-impl<I, T> Mailbox<I, T> {
+impl<N, I, T> Mailbox<N, I, T> {
     /// The empty mailbox, which the image declares once.
     #[expect(
         clippy::new_without_default,
@@ -308,110 +259,70 @@ impl<I, T> Mailbox<I, T> {
     }
 }
 
-/// Launch secondary hart `H` during boot, before any executor exists, under
+/// Launch secondary hart `H` in the image's start, before any executor exists, under
 /// the boot `deadline`: release it into its generated entry, wait for it to
 /// enter, retire its boot word, hand it its interrupt grant and `parts`
-/// through `mailbox`, acknowledge and wait for it to report ready.
+/// through `mailbox`, by the one right to it, acknowledge and wait for it to report ready.
 ///
 /// # Errors
 ///
 /// [`LaunchFailure`] with its observations; the caller resets
 /// ([`LaunchFailure::reset`]).
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
-pub fn launch<P, C, const H: u8, T>(
+pub fn launch<P, C, const H: u8, N, T>(
     cores: &mut P::Cores,
     permit: P::Permit,
-    preconditions: P::Preconditions,
     deadline: &BootDeadline<'_, C>,
     waits: LaunchWaits,
-    mailbox: &'static Mailbox<P::Interrupts, T>,
+    (mailbox, right): (
+        &'static Mailbox<N, P::Interrupts, T>,
+        oer_portable_memory_placement::Right<N>,
+    ),
     parts: T,
-) -> Result<Running<P, H>, LaunchFailure<P::StartError>>
+) -> Result<(), LaunchFailure<P::StartError>>
 where
     P: oer_soc_espressif_family_contracts_platform::SecondaryStart,
     C: Clock + ?Sized,
     T: Send,
+    oer_portable_memory_placement::Right<N>: oer_portable_memory_placement::Single,
 {
     const {
-        if H as usize == crate::BOOT_HART as usize {
-            panic!("the boot hart is not launched");
-        }
-        if H as usize >= oer_soc_espressif_family_contracts_platform::HARTS {
-            panic!("the hart lies inside the chip geometry");
+        if P::HART != H || H as usize == crate::BOOT_HART as usize {
+            panic!("the hart is the one the platform starts");
         }
         if crate::vectors::USED_HARTS & (1_u32 << H) == 0 {
             panic!("the image declares the hart it launches");
         }
     }
-    let stacks = crate::layout::stack_symbols();
-    let Some(stack) = stacks.get(usize::from(H)) else {
-        return Err(LaunchFailure::NoEntry { hart: H });
-    };
+    // The checks above are the entry's: the rendered function answers for every number.
     let entry = crate::entry::secondary_entry::<H>().ok_or(LaunchFailure::NoEntry { hart: H })?;
-    let task = stack.task.clone();
-    let irq = stack.irq.len();
-    let (released, ready_sp) = run(
+    run(
         &HANDSHAKE,
         deadline,
         waits,
-        Stacks { task, irq },
         cores,
-        |cores| P::release(cores, permit, preconditions, entry),
-        |cores, released| P::retire_boot_word(cores, released),
-        |released| hand_over(mailbox, P::interrupts(released), parts),
-    )?;
-    Ok(Running { released, ready_sp })
+        |cores| P::release(cores, permit, entry),
+        P::retire_boot_word,
+        |interrupts| mailbox.cell.fill(right, (interrupts, parts)),
+    )
 }
 
-/// Move the hart's interrupt grant and its parts into `mailbox`.
-#[cfg_attr(
-    all(not(target_arch = "riscv32"), not(test)),
-    expect(dead_code, reason = "the chip's launch hands over")
-)]
-fn hand_over<I, T>(mailbox: &Mailbox<I, T>, interrupts: Option<I>, parts: T) -> Result<(), u32> {
-    let interrupts = interrupts.ok_or(1_u32)?;
-    mailbox.cell.install((interrupts, parts)).map_err(|_| 2_u32)
-}
-
-/// The hart's linked stacks.
-struct Stacks {
-    task: core::ops::Range<usize>,
-    irq: usize,
-}
-
-/// The ordered launch over a handshake `view`: provisioning and a fresh
-/// handshake, the release, the entry, the boot word's retirement, the
-/// hand-over, the acknowledgement behind its fence and the ready report.
-#[expect(clippy::too_many_arguments, reason = "the launch's ordered steps")]
+/// The ordered launch over a handshake `view`: the release, the entry, the boot word's
+/// retirement, the hand-over, the acknowledgement behind its fence and the ready report.
 fn run<V, C, X, R, E>(
     view: &V,
     deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, C>,
     waits: LaunchWaits,
-    stacks: Stacks,
     cores: &mut X,
     release: impl FnOnce(&mut X) -> Result<R, E>,
-    retire: impl FnOnce(&mut X, &mut R) -> Result<(), E>,
-    hand_over: impl FnOnce(&mut R) -> Result<(), u32>,
-) -> Result<(R, u32), LaunchFailure<E>>
+    retire: impl FnOnce(&mut X) -> Result<(), E>,
+    hand_over: impl FnOnce(R),
+) -> Result<(), LaunchFailure<E>>
 where
     V: HandshakeView,
     C: Clock + ?Sized,
 {
-    if stacks.task.is_empty() || stacks.irq == 0 {
-        return Err(LaunchFailure::Unprovisioned {
-            task: stacks.task.len() as u32,
-            irq: stacks.irq as u32,
-        });
-    }
-    let (entered, ack, ready) = (view.entered(), view.ack(), view.ready());
-    if entered != 0 || ack != 0 || ready != 0 {
-        return Err(LaunchFailure::HandshakeUsed {
-            entered,
-            ack,
-            ready,
-        });
-    }
-    let mut released = release(cores).map_err(LaunchFailure::Start)?;
+    let released = release(cores).map_err(LaunchFailure::Start)?;
     deadline
         .poll(waits.entered, || {
             if view.ready() == FAULT {
@@ -422,8 +333,8 @@ where
         })
         .map_err(LaunchFailure::NotEntered)?
         .map_err(LaunchFailure::EarlyFault)?;
-    retire(cores, &mut released).map_err(LaunchFailure::BootWord)?;
-    hand_over(&mut released).map_err(|code| LaunchFailure::Handover { code })?;
+    retire(cores).map_err(LaunchFailure::Start)?;
+    hand_over(released);
     // The hand-over and the retired word before the acknowledgement, which
     // the entry reads before it takes the mailbox.
     view.acknowledge();
@@ -434,12 +345,7 @@ where
             _ => None,
         })
         .map_err(LaunchFailure::NotReady)?
-        .map_err(LaunchFailure::EarlyFault)?;
-    let sp = view.ready_sp();
-    if !(stacks.task.start..=stacks.task.end).contains(&(sp as usize)) {
-        return Err(LaunchFailure::StackOutside { sp });
-    }
-    Ok((released, sp))
+        .map_err(LaunchFailure::EarlyFault)
 }
 
 /// Secondary hart `H`'s control at its Rust root: its stack-install authority
@@ -499,26 +405,19 @@ impl<P: oer_soc_espressif_family_contracts_platform::SecondaryStart, const H: u8
             admission: self.admission,
         }
     }
-
-    /// Idle for good with interrupts masked, the grant unused: a hart with
-    /// nothing to run.
-    #[cfg(target_arch = "riscv32")]
-    pub fn idle(self) -> ! {
-        crate::halt()
-    }
 }
 
 /// The root of secondary hart `H`, which
 /// [`secondary_entry!`](crate::secondary_entry) exports as
 /// `runtime_secondary_main_h<H>` for the hart's generated entry: on hart `H`,
 /// take `mailbox` once, install the hart's interrupt stack and the common
-/// exception path, report `READY` with the stack pointer and call `main`
+/// exception path, report `READY` and call `main`
 /// with the hart's one handoff and the image's parts. Any refusal reports
 /// `FAULT` and idles masked; the boot hart then records and resets.
 #[doc(hidden)]
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
-pub fn __root<P, const H: u8, T, R>(
-    mailbox: &'static Mailbox<P::Interrupts, T>,
+pub fn __root<P, const H: u8, N, T, R>(
+    mailbox: &'static Mailbox<N, P::Interrupts, T>,
     main: impl FnOnce(SecondaryHandoff<P, H>, T) -> R,
 ) -> !
 where
@@ -559,10 +458,8 @@ where
             }
         }
     }
-    HANDSHAKE.ready_sp.store(
-        oer_portable_machine_riscv::stack_pointer() as u32,
-        Ordering::Relaxed,
-    );
+    // ORDERING: Release, stronger than it needs: the boot hart reads nothing after it but
+    // the word itself.
     HANDSHAKE.ready.store(READY, Ordering::Release);
     // It never returns: the macro calls the image's main in a function that
     // answers `!`, which this signature cannot ask for.

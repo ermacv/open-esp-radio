@@ -96,10 +96,9 @@ impl port::Platform for Port {
 
 impl port::SecondaryStart for Port {
     type Cores = cores::Cores;
+    const HART: u8 = 1;
     type Permit = cores::LaunchPermit;
-    type Preconditions = crate::peripherals::reset_cause::ResetCauses;
-    type Released = cores::Released;
-    type StartError = cores::StartError;
+    type StartError = cores::CoresError;
     type Interrupts = crate::system::platform::Hart1Grant;
     type OnHart = oer_portable_machine_riscv::OnHart<1>;
     type Controller = crate::system::platform::Hart1Controller;
@@ -108,27 +107,19 @@ impl port::SecondaryStart for Port {
     fn release(
         cores: &mut cores::Cores,
         permit: cores::LaunchPermit,
-        preconditions: Self::Preconditions,
         entry: port::SecondaryEntry,
-    ) -> Result<cores::Released, cores::StartError> {
-        cores.start_secondary(permit, preconditions, entry)
+    ) -> Result<Self::Interrupts, cores::CoresError> {
+        cores.start_secondary(permit, entry)
     }
 
     #[inline(always)]
-    fn retire_boot_word(
-        cores: &mut cores::Cores,
-        released: &mut cores::Released,
-    ) -> Result<(), cores::StartError> {
-        cores.retire_boot_word(released)
+    fn retire_boot_word(cores: &mut cores::Cores) -> Result<(), cores::CoresError> {
+        cores.retire_boot_word()
     }
 
     #[inline(always)]
-    fn observations(error: cores::StartError) -> [u32; 3] {
+    fn observations(error: cores::CoresError) -> [u32; 3] {
         error.observations()
-    }
-
-    fn interrupts(released: &mut cores::Released) -> Option<Self::Interrupts> {
-        released.take_interrupts()
     }
 
     fn controller(interrupts: Self::Interrupts, hart: Self::OnHart) -> Self::Controller {

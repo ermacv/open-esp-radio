@@ -731,6 +731,40 @@ fn roots_are_tasks_after_the_set_and_a_finished_root_is_not_polled_again() {
     assert_eq!(second_polls.get(), 2);
 }
 
+/// A run ends with its last root, whichever that is; a mark left after it is not the next
+/// run's.
+#[test]
+fn roots_have_ended_once_each_has_finished_and_cleared_marks_poll_nobody() {
+    probe_set!(Set);
+    let current = current();
+    let (first_polls, second_polls) = (Cell::new(0), Cell::new(0));
+    let (first_named, second_named) = (Cell::new(None), Cell::new(None));
+    let mut first = core::pin::pin!(Counted {
+        polls: &first_polls,
+        named: &first_named,
+        finish_at: 2,
+    });
+    let mut second = core::pin::pin!(Counted {
+        polls: &second_polls,
+        named: &second_named,
+        finish_at: 1,
+    });
+    let mut roots = (Root::new(first.as_mut()), Root::new(second.as_mut()));
+    let ready = ready(EXECUTOR).expect("a test executor");
+    let mut round = |ready: &Ready| {
+        ready.mark(3);
+        ready.mark(4);
+        round_with::<Set, _>(current, &mut roots);
+        roots.standing()
+    };
+    assert_eq!(round(ready), Standing::Running);
+    assert_eq!(round(ready), Standing::Ended);
+    assert_eq!((first_polls.get(), second_polls.get()), (2, 1));
+    ready.mark(3);
+    ready.clear();
+    assert!(!ready.any());
+}
+
 #[test]
 fn a_root_polls_beside_the_sets_started_tasks_in_index_order() {
     probe_set!(Set);

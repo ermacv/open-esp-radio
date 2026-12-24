@@ -169,24 +169,21 @@ pub trait Platform: EarlyText + 'static {
 }
 
 /// A secondary hart's release, which the staged runtime's launch orders
-/// around its handshake. The chip HAL checks the hart's preconditions,
-/// disconnects its interrupt routes and releases it into `entry`, consuming
+/// around its handshake. The chip HAL closes the hart's interrupt routes and
+/// releases it into `entry`, consuming
 /// the root's one-shot `Permit`; the runtime then waits for the entry, retires
 /// the boot word and acknowledges. No other path starts a hart.
 #[cfg(chip_geometry)]
 pub trait SecondaryStart: Platform {
+    /// The secondary hart it starts.
+    const HART: u8;
     /// The cores' owner, on the boot hart.
     type Cores;
-    /// The root's one-shot authority to launch a secondary hart.
+    /// The root's one-shot authority to launch the hart.
     type Permit;
-    /// What the preconditions read besides the owned words (the reset causes).
-    type Preconditions: Copy;
-    /// A released hart's retained owners (its interrupt grant until the
-    /// runtime hands it to the hart).
-    type Released;
-    /// A refused or unconfirmed step, with its observations.
+    /// What the hardware did not do, with its observations.
     type StartError: Copy;
-    /// A released hart's interrupt grant: its route bank and its own local
+    /// The started hart's interrupt grant: its route bank and its own local
     /// interrupt controller's parts, inert until the hart makes its
     /// controller from them.
     type Interrupts: Send;
@@ -196,36 +193,29 @@ pub trait SecondaryStart: Platform {
     /// and which never leaves it.
     type Controller;
 
-    /// Check the preconditions and release `entry`'s hart into it; the boot
-    /// word is written last.
+    /// Release the hart into `entry`, its generated one, and give its interrupt grant;
+    /// the boot word is written last.
     ///
     /// # Errors
     ///
-    /// A refused precondition leaves the hart held and its boot word zero; an
-    /// unconfirmed release step returns its observation.
+    /// The hardware did not confirm a step, or a fatal path holds the words: the hart has
+    /// no boot word.
     fn release(
         cores: &mut Self::Cores,
         permit: Self::Permit,
-        preconditions: Self::Preconditions,
         entry: SecondaryEntry,
-    ) -> Result<Self::Released, Self::StartError>;
+    ) -> Result<Self::Interrupts, Self::StartError>;
 
-    /// Clear the released hart's boot word and read it back as zero, so the
-    /// ROM cannot enter the hart's entry again.
+    /// Clear the released hart's boot word, so the ROM cannot enter the hart's entry
+    /// again.
     ///
     /// # Errors
     ///
-    /// The word read back nonzero, or the words are unavailable.
-    fn retire_boot_word(
-        cores: &mut Self::Cores,
-        released: &mut Self::Released,
-    ) -> Result<(), Self::StartError>;
+    /// A fatal path holds the words.
+    fn retire_boot_word(cores: &mut Self::Cores) -> Result<(), Self::StartError>;
 
     /// A refused step's code and observations, for the retained record.
     fn observations(error: Self::StartError) -> [u32; 3];
-
-    /// Move the released hart's interrupt grant out, once; `None` after.
-    fn interrupts(released: &mut Self::Released) -> Option<Self::Interrupts>;
 
     /// Make the hart's interrupt controller from its grant, for the proof that
     /// the code runs on that hart: its local controller is reachable only from

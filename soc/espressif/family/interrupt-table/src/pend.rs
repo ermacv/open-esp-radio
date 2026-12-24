@@ -30,7 +30,7 @@ pub trait PendLine<const H: u8>: Sync {
 /// ```
 /// # oer_soc_espressif_family_interrupt_table::__fake_pend!(executor 2, keeper 3, handler 4, line 34);
 /// # let mut router = oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(FakeController::<0>::new(), InterruptTable);
-/// # let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
+/// # let (tokens, _) = oer_soc_espressif_family_interrupt_table::__tokens!();
 /// # let keeper = router.bind(tokens.keeper, KeeperPart::default());
 /// # let timer = router.bind(tokens.timer, TimerIrq::default());
 /// use core::sync::atomic::Ordering::Relaxed;
@@ -50,7 +50,7 @@ pub trait PendLine<const H: u8>: Sync {
 /// ```compile_fail,E0080
 /// # oer_soc_espressif_family_interrupt_table::__fake_pend!(executor 2, keeper 3, handler 1, line 34);
 /// # let mut router = oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(FakeController::<0>::new(), InterruptTable);
-/// # let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
+/// # let (tokens, _) = oer_soc_espressif_family_interrupt_table::__tokens!();
 /// # let keeper = router.bind(tokens.keeper, KeeperPart::default());
 /// # let timer = router.bind(tokens.timer, TimerIrq::default());
 /// let _ = KeeperPend::new(&keeper, FakePendLine);
@@ -62,7 +62,7 @@ pub trait PendLine<const H: u8>: Sync {
 /// ```compile_fail,E0080
 /// # oer_soc_espressif_family_interrupt_table::__fake_pend!(executor 5, keeper 3, handler 4, line 34);
 /// # let mut router = oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(FakeController::<0>::new(), InterruptTable);
-/// # let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
+/// # let (tokens, _) = oer_soc_espressif_family_interrupt_table::__tokens!();
 /// # let keeper = router.bind(tokens.keeper, KeeperPart::default());
 /// # let timer = router.bind(tokens.timer, TimerIrq::default());
 /// let _ = KeeperPend::new(&keeper, FakePendLine);
@@ -74,7 +74,7 @@ pub trait PendLine<const H: u8>: Sync {
 /// ```compile_fail,E0080
 /// # oer_soc_espressif_family_interrupt_table::__fake_pend!(executor 2, keeper 3, handler 4, line 35);
 /// # let mut router = oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(FakeController::<0>::new(), InterruptTable);
-/// # let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
+/// # let (tokens, _) = oer_soc_espressif_family_interrupt_table::__tokens!();
 /// # let keeper = router.bind(tokens.keeper, KeeperPart::default());
 /// # let timer = router.bind(tokens.timer, TimerIrq::default());
 /// let _ = KeeperPend::new(&keeper, FakePendLine);
@@ -105,7 +105,7 @@ pub trait PendLine<const H: u8>: Sync {
 ///     pair: PairToken = PairIrq => on_pair, line 18, context keeper, hart 0, Hardware;
 /// }
 /// # let mut router = oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(FakeController::<0>::new(), InterruptTable);
-/// # let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
+/// # let (tokens, _) = oer_soc_espressif_family_interrupt_table::__tokens!();
 /// let pair = router.bind(tokens.pair, PairIrq::default());
 /// let _ = oer_soc_espressif_family_interrupt_table::Pend::<PairToken, TimerToken, RadioToken, FakePendLine, 0>::new(&pair, FakePendLine);
 /// ```
@@ -133,7 +133,7 @@ pub trait PendLine<const H: u8>: Sync {
 ///     keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;
 /// }
 /// # let mut router = oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(FakeController::<0>::new(), InterruptTable);
-/// # let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
+/// # let (tokens, _) = oer_soc_espressif_family_interrupt_table::__tokens!();
 /// let keeper = router.bind(tokens.keeper, KeeperPart::default());
 /// // The radio executor's tasks run on hart 1.
 /// let _ = oer_soc_espressif_family_interrupt_table::Pend::<KeeperToken, TimerToken, RadioToken, FakePendLine, 0>::new(&keeper, FakePendLine);
@@ -170,7 +170,7 @@ pub trait PendLine<const H: u8>: Sync {
 ///     upper: UpperToken = UpperPart => on_upper, line 35, context upper, hart 0, LevelTask;
 /// }
 /// # let mut router = oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(FakeController::<0>::new(), InterruptTable);
-/// # let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
+/// # let (tokens, _) = oer_soc_espressif_family_interrupt_table::__tokens!();
 /// let keeper = router.bind(tokens.keeper, KeeperPart::default());
 /// let pend = oer_soc_espressif_family_interrupt_table::Pend::<KeeperToken, UpperToken, RadioToken, FakePendLine, 0>::new(&keeper, FakePendLine);
 /// pend.from_level(&oer_portable_machine_riscv::OnHart::host());
@@ -183,7 +183,7 @@ pub trait PendLine<const H: u8>: Sync {
 /// ```compile_fail,E0080
 /// # oer_soc_espressif_family_interrupt_table::__fake_pend!(executor 2, keeper 3, handler 4, line 34);
 /// # let mut router = oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(FakeController::<0>::new(), InterruptTable);
-/// # let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
+/// # let (tokens, _) = oer_soc_espressif_family_interrupt_table::__tokens!();
 /// # let keeper = router.bind(tokens.keeper, KeeperPart::default());
 /// # let timer = router.bind(tokens.timer, TimerIrq::default());
 /// // The timer's entry is a handler: it raises through its witness alone.

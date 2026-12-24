@@ -23,8 +23,13 @@ pub(crate) type PendingSources = Next<DebugStatus>;
 /// Hart 0's routes and lines, as a fatal path reads them.
 pub(crate) type RouteObserver = Next<PendingSources>;
 
+/// What is handed to hart 1 at its bring-up.
+pub type Hart1Mail = Next<RouteObserver>;
+/// What crosses between a program and hart 1.
+pub type Hart1Work = Next<Hart1Mail>;
+
 /// The first right the root leaves to its program.
-pub type ProgramRight = Next<RouteObserver>;
+pub type ProgramRight = Next<Hart1Work>;
 /// The rights the root leaves to its program.
 pub type ProgramRights = Rights<ProgramRight>;
 
@@ -39,6 +44,8 @@ pub(super) struct Told {
     pub(super) debug_status: Right<DebugStatus>,
     pub(super) pending_sources: Right<PendingSources>,
     pub(super) route_observer: Right<RouteObserver>,
+    pub(super) hart1_mail: Right<Hart1Mail>,
+    pub(super) hart1_work: Right<Hart1Work>,
     pub(super) program: ProgramRights,
 }
 
@@ -52,7 +59,9 @@ impl Told {
         let (uart0_clock, rights) = rights.next();
         let (debug_status, rights) = rights.next();
         let (pending_sources, rights) = rights.next();
-        let (route_observer, program) = rights.next();
+        let (route_observer, rights) = rights.next();
+        let (hart1_mail, rights) = rights.next();
+        let (hart1_work, program) = rights.next();
         Self {
             chip,
             table,
@@ -63,6 +72,8 @@ impl Told {
             debug_status,
             pending_sources,
             route_observer,
+            hart1_mail,
+            hart1_work,
             program,
         }
     }

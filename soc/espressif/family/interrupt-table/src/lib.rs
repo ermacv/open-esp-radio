@@ -14,7 +14,7 @@
 //! ```compile_fail,E0308
 //! # oer_soc_espressif_family_interrupt_table::__fake_table!();
 //! # let mut router = fake_router::<0>();
-//! let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
+//! let (tokens, _) = oer_soc_espressif_family_interrupt_table::__tokens!();
 //! // The timer's entry binds the timer's part, not the radio's.
 //! let _ = router.bind(tokens.timer, RadioIrq);
 //! ```
@@ -22,7 +22,7 @@
 //! ```compile_fail,E0382
 //! # oer_soc_espressif_family_interrupt_table::__fake_table!();
 //! # let mut router = fake_router::<0>();
-//! # let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
+//! # let (tokens, _) = oer_soc_espressif_family_interrupt_table::__tokens!();
 //! // A part moves into its one binding.
 //! let part = TimerIrq::default();
 //! let _ = router.bind(tokens.timer, part);
@@ -70,7 +70,7 @@
 //! ```compile_fail,E0382
 //! # oer_soc_espressif_family_interrupt_table::__fake_table!();
 //! // A token is unique: it is neither `Copy` nor `Clone`.
-//! let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
+//! let (tokens, _) = oer_soc_espressif_family_interrupt_table::__tokens!();
 //! let first = tokens.timer;
 //! let second = tokens.timer;
 //! ```
@@ -80,7 +80,7 @@
 //! ```
 //! # oer_soc_espressif_family_interrupt_table::__fake_table!();
 //! # let mut router = fake_router::<0>();
-//! let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
+//! let (tokens, _) = oer_soc_espressif_family_interrupt_table::__tokens!();
 //! let mut line = router.bind(tokens.timer, TimerIrq::default());
 //! let hart = oer_portable_machine_riscv::OnHart::<0>::host();
 //! drop(line.open(&hart));
@@ -106,7 +106,7 @@ pub use task::{
     TaskBound, TaskController, TaskEntry, TaskHost, TaskLineControl, TaskLinePend, TaskPart,
 };
 mod router;
-pub use router::{Controller, Holds, Router, WithPend};
+pub use router::{Controller, Holds, LineBytes, Router, Rows, WithPend};
 
 pub mod signal;
 
@@ -247,8 +247,10 @@ const _: () = {
 /// none. Sealed: only the macro and this crate implement it, so an entry's
 /// table ([`Entry::Table`]) is the one its declaration lists it in.
 pub trait Table: __private::SealedTable + Copy + 'static {
-    /// The table's tokens, one an entry.
+    /// The tokens of the program, one an entry.
     type Tokens;
+    /// The tokens of the harts' own lines ([`Rests`]), which the image's start keeps.
+    type Own;
     /// The tokens, for the program's one right to them: a program has one table,
     /// and one hart's start asks for its tokens.
     ///
@@ -272,13 +274,48 @@ pub trait Table: __private::SealedTable + Copy + 'static {
     ///     let tokens = table.tokens(right);
     /// }
     /// ```
-    fn tokens(self, right: Right<TableRight>) -> Self::Tokens;
+    fn tokens(self, right: Right<TableRight>) -> (Self::Tokens, Self::Own);
     /// Every entry of the table, as its declaration lists it.
     #[doc(hidden)]
     const DECLARED: &'static [__private::Declared];
     /// Write every row of hart `H` to its controller, once, at the hart's start.
     #[doc(hidden)]
     fn wire<C: Controller, const H: u8>(controller: &mut C);
+}
+
+/// A table with hart `H`'s own line: the one that wakes the hart where it rests between
+/// two runs, and its executor while one runs. Its row is of the class `Rest`, a
+/// [`Class::Hardware`] entry whose token no program is given: the hart's bring-up binds
+/// it and opens it for good.
+///
+/// ```
+/// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
+/// use oer_soc_espressif_family_interrupt_table::{Rests, Table};
+/// oer_soc_espressif_family_interrupt_table::interrupt_table! {
+///     lines: FAKE_LINES,
+///     handler_attributes: [];
+///     byte: [FakeByte];
+///     contexts { app: 1; }
+///     wake: WakeToken = TimerIrq => on_executor, line 20, context app, hart 0, Hardware;
+///     wake1: Wake1Token = RadioIrq => on_executor, line 20, context app, hart 1, Rest;
+/// }
+/// // The program takes its tokens apart by name, and the hart's own is not among them.
+/// let (Interrupts { wake: _ }, own) = oer_soc_espressif_family_interrupt_table::__tokens!();
+/// let _token: Wake1Token = <InterruptTable as Rests<1>>::rest(own);
+/// ```
+///
+/// A table without the row is none:
+///
+/// ```compile_fail,E0277
+/// # oer_soc_espressif_family_interrupt_table::__fake_table!();
+/// fn resting<T: oer_soc_espressif_family_interrupt_table::Rests<1>>(_: T) {}
+/// resting(InterruptTable);
+/// ```
+pub trait Rests<const H: u8>: Table {
+    /// The token of the hart's own line.
+    type Token: Entry<Table = Self>;
+    /// It, of the harts' own.
+    fn rest(own: Self::Own) -> Self::Token;
 }
 
 /// Which of the program's rights gives its table's tokens: the second, after the
@@ -293,8 +330,10 @@ impl __private::SealedTable for NoBindings {}
 
 impl Table for NoBindings {
     type Tokens = ();
-    fn tokens(self, right: Right<TableRight>) {
+    type Own = ();
+    fn tokens(self, right: Right<TableRight>) -> ((), ()) {
         drop(right);
+        ((), ())
     }
     const DECLARED: &'static [__private::Declared] = &[];
     fn wire<C: Controller, const H: u8>(_: &mut C) {}
@@ -713,6 +752,9 @@ macro_rules! interrupt_table {
             $(#[cfg($cfg)])*
             $crate::__task_entry!($class, $token);
 
+            $(#[cfg($cfg)])*
+            $crate::__rest_entry!($class, $hart, $field, $token);
+
         )*
 
         /// Every entry of the table, as its rules and its image layout
@@ -752,10 +794,8 @@ macro_rules! interrupt_table {
             panic!("{}", why)
         };
 
-        /// Every token of the image's interrupt table.
-        pub struct Interrupts {
-            $($(#[cfg($cfg)])* pub $field: $token,)*
-        }
+        $crate::__program_tokens!(struct {} $([$(#[cfg($cfg)])*] $class $field $token;)*);
+        $crate::__own_tokens!(struct {} $([$(#[cfg($cfg)])*] $class $field $token;)*);
 
         /// The bindings of the table: one per source of each entry the
         /// build holds, one without a handler for each it leaves out.
@@ -775,13 +815,26 @@ macro_rules! interrupt_table {
                 $($(#[cfg($cfg)])* $crate::__private::wire::<$token, C, H>(controller);)*
             }
             type Tokens = Interrupts;
-            fn tokens(self, right: $crate::__private::Right<$crate::TableRight>) -> Interrupts {
+            type Own = HartsOwn;
+            fn tokens(
+                self,
+                right: $crate::__private::Right<$crate::TableRight>,
+            ) -> (Interrupts, HartsOwn) {
+                struct Every {
+                    $($(#[cfg($cfg)])* $field: $token,)*
+                }
                 drop(right);
-                Interrupts {
+                let every = Every {
                     // SAFETY: the right used up above is the program's one, so each
                     // token is made here once.
                     $($(#[cfg($cfg)])* $field: $token(unsafe { $crate::__private::Unique::new() }),)*
-                }
+                };
+                // A table whose rows are all of one kind leaves the other empty.
+                let _ = &every;
+                (
+                    $crate::__program_tokens!(value every {} $([$(#[cfg($cfg)])*] $class $field $token;)*),
+                    $crate::__own_tokens!(value every {} $([$(#[cfg($cfg)])*] $class $field $token;)*),
+                )
             }
         }
 
@@ -916,6 +969,66 @@ macro_rules! __task_entry {
     ($class:ident, $token:ident) => {};
 }
 
+/// A `Rest` entry's table has that hart's own line ([`Rests`]); no other class makes it.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __rest_entry {
+    (Rest, $hart:literal, $field:ident, $token:ident) => {
+        impl $crate::Rests<$hart> for InterruptTable {
+            type Token = $token;
+            fn rest(own: HartsOwn) -> $token {
+                own.$field
+            }
+        }
+    };
+    ($class:ident, $hart:literal, $field:ident, $token:ident) => {};
+}
+
+/// The program's tokens: every row's but the `Rest` ones, as the struct, or as its value
+/// out of every row's.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __program_tokens {
+    (struct { $($fields:tt)* }) => {
+        /// Every token the program is given of the image's interrupt table.
+        pub struct Interrupts { $($fields)* }
+    };
+    (value $every:ident { $($fields:tt)* }) => {
+        Interrupts { $($fields)* }
+    };
+    ($what:ident $($every:ident)? { $($fields:tt)* } [$($cfg:tt)*] Rest $field:ident $token:ident; $($rest:tt)*) => {
+        $crate::__program_tokens! { $what $($every)? { $($fields)* } $($rest)* }
+    };
+    (struct { $($fields:tt)* } [$($cfg:tt)*] $class:ident $field:ident $token:ident; $($rest:tt)*) => {
+        $crate::__program_tokens!(struct { $($fields)* $($cfg)* pub $field: $token, } $($rest)*);
+    };
+    (value $every:ident { $($fields:tt)* } [$($cfg:tt)*] $class:ident $field:ident $token:ident; $($rest:tt)*) => {
+        $crate::__program_tokens!(value $every { $($fields)* $($cfg)* $field: $every.$field, } $($rest)*)
+    };
+}
+
+/// The harts' own tokens: the `Rest` rows' alone, as [`__program_tokens`] the others'.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __own_tokens {
+    (struct { $($fields:tt)* }) => {
+        /// The tokens of the harts' own lines, which the image's start keeps.
+        pub struct HartsOwn { $($fields)* }
+    };
+    (value $every:ident { $($fields:tt)* }) => {
+        HartsOwn { $($fields)* }
+    };
+    (struct { $($fields:tt)* } [$($cfg:tt)*] Rest $field:ident $token:ident; $($rest:tt)*) => {
+        $crate::__own_tokens!(struct { $($fields)* $($cfg)* $field: $token, } $($rest)*);
+    };
+    (value $every:ident { $($fields:tt)* } [$($cfg:tt)*] Rest $field:ident $token:ident; $($rest:tt)*) => {
+        $crate::__own_tokens!(value $every { $($fields)* $($cfg)* $field: $every.$field, } $($rest)*)
+    };
+    ($what:ident $($every:ident)? { $($fields:tt)* } [$($cfg:tt)*] $class:ident $field:ident $token:ident; $($rest:tt)*) => {
+        $crate::__own_tokens! { $what $($every)? { $($fields)* } $($rest)* }
+    };
+}
+
 /// The type of the enable byte of a line of a hart: the chip's, which the table names
 /// in brackets.
 #[doc(hidden)]
@@ -943,6 +1056,9 @@ macro_rules! __part_words {
 #[macro_export]
 macro_rules! __class {
     (Hardware) => {
+        $crate::Class::Hardware
+    };
+    (Rest) => {
         $crate::Class::Hardware
     };
     (LevelTask) => {
@@ -1529,6 +1645,15 @@ macro_rules! __fake_byte {
                 }
             }
         }
+        impl<const H: u8> $crate::LineBytes<u8> for FakeByte<H> {
+            type Byte = Self;
+            fn byte(&self, line: u8) -> Self {
+                Self {
+                    line,
+                    log: ::std::sync::Arc::clone(&self.log),
+                }
+            }
+        }
         impl<const H: u8> $crate::LineByte<H> for FakeByte<H> {
             fn open(&self, _: &$crate::__private::OnHart<H>) {
                 self.store(true);
@@ -1698,11 +1823,9 @@ macro_rules! __fake_controller {
                 self.writes.push(Write::Silence { source });
             }
             type Byte = FakeByte<H>;
-            fn byte(&self, line: u8) -> FakeByte<H> {
-                FakeByte {
-                    line,
-                    log: ::std::sync::Arc::clone(&self.bytes.log),
-                }
+            type Bytes = FakeByte<H>;
+            fn bytes(&self) -> &FakeByte<H> {
+                &self.bytes
             }
             fn wire(&mut self, line: u8, control: $crate::__private::clic::Control) {
                 self.lines[usize::from(line)] = FakeLine::Wired(control);

@@ -168,7 +168,6 @@ pub trait LaunchRegisters: RuntimeRegisters {
     fn enable_clic_clock(&mut self, hart: Self::Secondary);
     fn release_reset(&mut self, hart: Self::Secondary);
     fn set_boot_address(&mut self, hart: Self::Secondary, entry: u32);
-    fn boot_address(&self, hart: Self::Secondary) -> u32;
 }
 
 /// Release a held secondary hart into `entry`, in ESP-IDF's
@@ -204,28 +203,11 @@ pub fn release<R: LaunchRegisters>(
     Ok(())
 }
 
-/// A boot word that read back nonzero after its clear.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct BootWordKept {
-    pub readback: u32,
-}
-
-/// Clear a released hart's boot word, fence and read it back as zero, so the
-/// ROM cannot hand the hart its entry a second time.
-///
-/// # Errors
-///
-/// [`BootWordKept`] with the value read back.
-pub fn retire_boot_address<R: LaunchRegisters>(
-    registers: &mut R,
-    hart: R::Secondary,
-) -> Result<(), BootWordKept> {
+/// Clear a released hart's boot word and fence, so the ROM cannot hand the hart its entry
+/// a second time.
+pub fn retire_boot_address<R: LaunchRegisters>(registers: &mut R, hart: R::Secondary) {
     registers.set_boot_address(hart, 0);
     registers.fence();
-    match registers.boot_address(hart) {
-        0 => Ok(()),
-        readback => Err(BootWordKept { readback }),
-    }
 }
 
 /// Invalid identities select no peer; their quarantined owner only clears ROM
