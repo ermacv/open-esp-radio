@@ -253,8 +253,8 @@ pub trait ReceiveSide {
     type Resting;
     /// The server at work.
     type Serving;
-    /// The owner of a taken unit's buffer.
-    type Held;
+    /// The owner of a taken unit's buffer: it borrows nothing.
+    type Held: 'static;
     /// A unit lent to the network.
     type Lent;
     /// The staging places.

@@ -48,7 +48,7 @@ const MUST: [Fact; 4] = [
 ];
 
 struct World<'w, 'id> {
-    engine: &'w mut StationEngine<'id, 8>,
+    engine: &'w mut StationEngine<'w, 'id, 8>,
     around: Around<'id, StationModel>,
     offered: u32,
     losses: u8,

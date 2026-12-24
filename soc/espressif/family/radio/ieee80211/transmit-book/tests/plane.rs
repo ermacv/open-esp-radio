@@ -28,7 +28,7 @@ use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent}
 use oer_protocols_ieee80211_core_datapath::names::QueueOf;
 use oer_protocols_ieee80211_core_datapath::plane::{
     AggregateRates, BssData, DataPlane, Form, HtLimits, NewLink, Order, PeerLink, PlanRates,
-    PpduPlan, Publishing, Starting, TxWindow,
+    PlaneRoom, PpduPlan, Publishing, Starting, TxWindow,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::{AggregatePlan, Frame, SinglePlan};
@@ -559,7 +559,7 @@ impl EventSink<DataEvent> for Told {
 
 /// The plane linked under an agreement of eight, over the book.
 struct Bench<'b, 'g, 'id> {
-    plane: DataPlane<ModelCaps, (), Station, 1>,
+    plane: DataPlane<'b, ModelCaps, (), Station, 1>,
     tx: Transmit<'b, 'id>,
     rates: Rates<'id>,
     gate: OpenGate<'g, 'id>,
@@ -718,7 +718,8 @@ fn over_the_book(body: impl for<'b, 'g, 'id> FnOnce(Bench<'b, 'g, 'id>)) {
                 brand: PhantomData,
             };
             let (bss, link) = link();
-            let mut plane = DataPlane::new(bss);
+            let mut peers = PlaneRoom::EMPTY;
+            let mut plane = DataPlane::new(&mut peers, bss);
             plane.link(OF_PEER.peer(), link, ());
             plane.agreement(
                 OF_PEER,

@@ -119,7 +119,7 @@ struct Landed {
 }
 
 struct World<'w, 'id> {
-    engine: &'w mut StationEngine<'id, 8>,
+    engine: &'w mut StationEngine<'w, 'id, 8>,
     around: Around<'id, StationModel>,
     left: Bounds,
     landed: Vec<Landed>,
@@ -142,7 +142,7 @@ const GROUP: u8 = 1;
 impl<'w, 'id> World<'w, 'id> {
     fn new(
         run: Running<'id, StationModel>,
-        slot: &'w mut MaybeUninit<StationEngine<'id, 8>>,
+        slot: &'w mut MaybeUninit<RoomOf<StationEngine<'w, 'id, 8>>>,
         left: Bounds,
     ) -> Self {
         let (engine, mut around) = station(run, slot, 8, 8, HOUR);
@@ -443,7 +443,10 @@ impl<'w, 'id> World<'w, 'id> {
 }
 
 /// End the station's link.
-fn linked_gone<'id>(engine: &mut StationEngine<'id, 8>, around: &mut Around<'id, StationModel>) {
+fn linked_gone<'id>(
+    engine: &mut StationEngine<'_, 'id, 8>,
+    around: &mut Around<'id, StationModel>,
+) {
     let mut flowing = station_flowing(engine);
     let PeerPlace::Linked(linked) = flowing.access_point() else {
         panic!("the access point is linked");

@@ -210,6 +210,11 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
         }
     }
 
+    /// One waits so long at most, from now on.
+    pub(super) const fn waits_for(&mut self, late: Duration) {
+        self.late = late;
+    }
+
     /// The network gave `reclaimed` units back.
     pub(super) fn reclaimed(&mut self, reclaimed: usize) {
         self.lent = self

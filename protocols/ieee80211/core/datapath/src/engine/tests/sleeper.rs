@@ -6,9 +6,9 @@ use super::*;
 
 const UP0: WmmUserPriority = WmmUserPriority::UP0;
 
-fn on_both(act: impl for<'e, 'id> FnOnce(&'e mut BothEngine<'id>, Around<'id, Layout>)) {
+fn on_both(act: impl for<'e, 'id> FnOnce(&'e mut BothEngine<'e, 'id>, Around<'id, Layout>)) {
     running::<Layout, _>(|run| {
-        let mut slot = MaybeUninit::<BothEngine<'_>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
         let (engine, around, ..) = both(run, &mut slot);
         act(engine, around);
     });
@@ -16,7 +16,7 @@ fn on_both(act: impl for<'e, 'id> FnOnce(&'e mut BothEngine<'id>, Around<'id, La
 
 /// Offer `ids` to `destination`, and lay what may be laid.
 fn offer<'id>(
-    engine: &mut BothEngine<'id>,
+    engine: &mut BothEngine<'_, 'id>,
     around: &mut Around<'id, Layout>,
     destination: [u8; 6],
     ids: core::ops::Range<u32>,
@@ -47,7 +47,7 @@ macro_rules! agrees {
 /// Client B's chain is on the air and behind it lie the MSDUs of client A, `ids`, under a
 /// window of `size`: A falls asleep over them.
 fn asleep<'id>(
-    engine: &mut BothEngine<'id>,
+    engine: &mut BothEngine<'_, 'id>,
     around: &mut Around<'id, Layout>,
     size: u16,
     ids: core::ops::Range<u32>,
@@ -62,7 +62,7 @@ fn asleep<'id>(
 
 /// Every buffer has a frame of best effort: one of client B, on the air, and the rest of
 /// client A, from 100 on, which falls asleep over them.
-fn asleep_on_every_buffer<'id>(engine: &mut BothEngine<'id>, around: &mut Around<'id, Layout>) {
+fn asleep_on_every_buffer<'id>(engine: &mut BothEngine<'_, 'id>, around: &mut Around<'id, Layout>) {
     linked!(engine, 0, |mut client| agrees!(client, 64, around));
     offer(engine, around, CLIENT_B, 90..91);
     offer(engine, around, CLIENT_A, 100..99 + DATA_BUFFERS as u32);
@@ -180,7 +180,7 @@ fn a_peer_that_answers_no_rts_does_not_keep_the_others_out() {
 #[test]
 fn a_run_begins_with_the_least_contention_window() {
     running::<Layout, _>(|run| {
-        let mut slot = MaybeUninit::<BothEngine<'_>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
         let (engine, mut around, radio, mut right) = both(run, &mut slot);
         super::lists::transmissions(&mut around, 8);
         offer(engine, &mut around, CLIENT_A, 100..101);

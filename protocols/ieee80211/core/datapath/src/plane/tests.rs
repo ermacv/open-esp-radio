@@ -217,7 +217,7 @@ enum Intake {
 struct World<'id> {
     port: StationPort<'id>,
     gate: TransmitGate<'id>,
-    plane: DataPlane<ModelCaps, (), Station, 1>,
+    plane: DataPlane<'static, ModelCaps, (), Station, 1>,
     single: PortRate<'id, ModelCaps>,
     /// The rate it answers for an aggregate; none while the selection
     /// sends none.
@@ -244,7 +244,10 @@ impl<'id> World<'id> {
     /// The plane of the model port, which go at `rate`, its singles at 24 Mb/s.
     fn at(model: Installed<'id>, link: DataLink<ModelCaps>, rate: PhyRate) -> Self {
         let Installed { port, gate } = model;
-        let mut plane = DataPlane::new(link.bss);
+        let mut plane = DataPlane::new(
+            std::boxed::Box::leak(std::boxed::Box::new(PlaneRoom::EMPTY)),
+            link.bss,
+        );
         plane.link(ACCESS_POINT_PEER, linking(link.peer, 0), ());
         let single = port.rate(PhyRate::Legacy(LegacyRate::Ofdm24M)).unwrap();
         let aggregate = port.ampdu_rate(port.rate(rate).unwrap()).unwrap();

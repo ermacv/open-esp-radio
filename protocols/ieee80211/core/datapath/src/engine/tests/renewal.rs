@@ -15,9 +15,9 @@ use oer_protocols_ieee80211_wire::frame::FrameControlFields;
 
 const UP0: WmmUserPriority = WmmUserPriority::UP0;
 
-type Engine<'id> = StationEngine<'id, 8>;
+type Engine<'r, 'id> = StationEngine<'r, 'id, 8>;
 
-pub(super) fn renew<'id>(engine: &mut Engine<'id>, around: &mut Around<'id, StationModel>) {
+pub(super) fn renew<'id>(engine: &mut Engine<'_, 'id>, around: &mut Around<'id, StationModel>) {
     linked(engine, |peer| {
         let KeyPlace::Installed(installed) = peer.key() else {
             panic!("a key is installed and no write waits");
@@ -28,7 +28,7 @@ pub(super) fn renew<'id>(engine: &mut Engine<'id>, around: &mut Around<'id, Stat
 
 /// The chain on the air ends as `air` says, and the next one is held.
 pub(super) fn ends<'id, const LENT: usize>(
-    engine: &mut StationEngine<'id, LENT>,
+    engine: &mut StationEngine<'_, 'id, LENT>,
     around: &mut Around<'id, StationModel>,
     air: Air,
 ) {
@@ -38,7 +38,7 @@ pub(super) fn ends<'id, const LENT: usize>(
 }
 
 fn hears<'id>(
-    engine: &mut Engine<'id>,
+    engine: &mut Engine<'_, 'id>,
     around: &mut Around<'id, StationModel>,
     frames: &[Vec<u8>],
 ) {
@@ -67,7 +67,7 @@ pub(super) fn last_sent(around: &Around<'_, StationModel>) -> Vec<(u16, u8, bool
 /// An aggregate of the MSDUs 1 to 4 on the air under the first key, and 5 laid
 /// beside it, under an agreement of eight.
 pub(super) fn on_an_aggregate(
-    test: impl for<'e, 'id> FnOnce(&'e mut Engine<'id>, Around<'id, StationModel>),
+    test: impl for<'e, 'id> FnOnce(&'e mut Engine<'e, 'id>, Around<'id, StationModel>),
 ) {
     on_protected(|engine, mut around| {
         linked(&mut *engine, |peer| {

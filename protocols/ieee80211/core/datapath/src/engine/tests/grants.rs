@@ -10,12 +10,12 @@ use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
 const UP0: WmmUserPriority = WmmUserPriority::UP0;
 const UP3: WmmUserPriority = WmmUserPriority::UP3;
 
-type Engine<'id> = StationEngine<'id, 4>;
+type Engine<'r, 'id> = StationEngine<'r, 'id, 4>;
 
 /// A station whose network answers when the test says so.
-fn on_later(test: impl for<'e, 'id> FnOnce(&'e mut Engine<'id>, Around<'id, StationModel>)) {
+fn on_later(test: impl for<'e, 'id> FnOnce(&'e mut Engine<'e, 'id>, Around<'id, StationModel>)) {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<Engine<'_>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<Engine<'_, '_>>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.net.pace = Pace::Later;
         test(engine, around);
@@ -28,14 +28,14 @@ fn out(around: &Around<'_, StationModel>) -> usize {
 
 /// The network answers its oldest grant, and the engine takes the answer.
 fn answered<'id, const LENT: usize>(
-    engine: &mut StationEngine<'id, LENT>,
+    engine: &mut StationEngine<'_, 'id, LENT>,
     around: &mut Around<'id, StationModel>,
 ) -> Rest {
     around.net.answer_oldest();
     engine.offered(&mut around.turn())
 }
 
-fn unlink<'id>(engine: &mut Engine<'id>, around: &mut Around<'id, StationModel>) {
+fn unlink<'id>(engine: &mut Engine<'_, 'id>, around: &mut Around<'id, StationModel>) {
     let mut data = station_flowing(engine);
     let PeerPlace::Linked(peer) = data.access_point() else {
         panic!("the access point is linked");
@@ -43,7 +43,7 @@ fn unlink<'id>(engine: &mut Engine<'id>, around: &mut Around<'id, StationModel>)
     let _ = peer.unlink(&mut around.turn());
 }
 
-fn link<'id>(engine: &mut Engine<'id>, around: &mut Around<'id, StationModel>) {
+fn link<'id>(engine: &mut Engine<'_, 'id>, around: &mut Around<'id, StationModel>) {
     let mut data = station_flowing(engine);
     let PeerPlace::Free(free) = data.access_point() else {
         panic!("the access point is free");
@@ -336,7 +336,7 @@ fn a_grant_names_every_priority_that_goes_its_way() {
 #[test]
 fn a_busy_queue_whose_bit_falls_keeps_the_air_it_is_owed() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         let queue = |peer: u8| QueueId::new(Peer::new(peer).unwrap(), UP0);
         for id in 0..8 {

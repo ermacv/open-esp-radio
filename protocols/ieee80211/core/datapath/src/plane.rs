@@ -64,6 +64,8 @@ use crate::record::{
     settle_one, withdraw_waiting,
 };
 use core::marker::PhantomData;
+use core::mem::MaybeUninit;
+use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Length;
@@ -375,6 +377,10 @@ pub struct NewLink {
 }
 
 /// Whether a peer of the plane has a link.
+///
+/// Its tag is its own and nought without a link, so that a table of nobody is a clear and no copy
+/// of constant memory, some kilobytes for an access point's clients.
+#[repr(u8)]
 enum Linkage<X> {
     Unlinked,
     Linked(Linked<X>),
@@ -1010,7 +1016,7 @@ pub enum Publishing {
 /// is what its holder keeps of a linked peer. The one table of the peers, by the
 /// interface's own names ([`PeerOf`]); a radio may have more of them. The
 /// port holds the frames.
-pub struct DataPlane<K, X, I, const COUNT: usize> {
+pub struct DataPlane<'r, K, X, I, const COUNT: usize> {
     bss: BssData<K>,
     /// Each access category's contention window, the exponent its next start
     /// draws in (IEEE Std 802.11-2020, 10.23.2.2): of the interface, whoever
@@ -1021,20 +1027,30 @@ pub struct DataPlane<K, X, I, const COUNT: usize> {
     /// The interface's own sequence space: its management frames, its data to a peer without
     /// QoS and to the group. It goes on from link to link and from run to run.
     pub(crate) own: SequenceCounter,
-    peers: [Linkage<X>; COUNT],
+    peers: Occupied<'r, [Linkage<X>; COUNT]>,
     role: PhantomData<fn() -> I>,
 }
 
-impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize> DataPlane<K, X, I, COUNT> {
-    /// The plane of `bss`, no peer linked. Each access category's window
+/// The place of a [`DataPlane`]'s table of peers.
+pub struct PlaneRoom<X, const COUNT: usize>(MaybeUninit<[Linkage<X>; COUNT]>);
+
+impl<X, const COUNT: usize> PlaneRoom<X, COUNT> {
+    /// Nothing lies in it.
+    pub const EMPTY: Self = Self(MaybeUninit::uninit());
+}
+
+impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
+    DataPlane<'r, K, X, I, COUNT>
+{
+    /// The plane of `bss`, no peer linked, its table made in `room`. Each access category's window
     /// starts at its ECWmin.
-    pub fn new(bss: BssData<K>) -> Self {
+    pub fn new(PlaneRoom(room): &'r mut PlaneRoom<X, COUNT>, bss: BssData<K>) -> Self {
         Self {
             windows: ByCategory::from_fn(|category| bss.edca.least(category)),
             bss,
             generation: LinkSerial::BEFORE_ANY,
             own: SequenceCounter::new(SequenceNumber::ZERO),
-            peers: [const { Linkage::Unlinked }; COUNT],
+            peers: Occupied::fill(room, const { [const { Linkage::Unlinked }; COUNT] }),
             role: PhantomData,
         }
     }
@@ -1114,7 +1130,7 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize> DataPlan
             self.generation,
             self.own.peek()
         );
-        for peer in &self.peers {
+        for peer in self.peers.iter() {
             key.push_str(&match peer {
                 Linkage::Unlinked => "|free".into(),
                 Linkage::Linked(linked) => std::format!(
@@ -1555,7 +1571,7 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize> DataPlan
 }
 
 /// The plane of a station that is its radio's only interface: an engine asks the port itself.
-impl<K: Ieee80211Capabilities, X> DataPlane<K, X, Station, 1> {
+impl<K: Ieee80211Capabilities, X> DataPlane<'_, K, X, Station, 1> {
     /// Publish each access category whose hardware queue is free, as
     /// `starting`'s rates give the plans theirs, behind the open gate: a head
     /// whose MSDU outlived its lifetime is withdrawn, expired, and its list

@@ -65,6 +65,8 @@
 //!   reaches the head ([`RxRefusal::LinkHeld`]).
 
 use crate::network::Receives;
+use core::mem::MaybeUninit;
+use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
@@ -313,21 +315,22 @@ pub enum Ring {
 /// receive agreements.
 pub(super) struct Links<
     'a,
+    'r,
     'id,
     I: InterfaceRole,
     K: Ieee80211Capabilities,
-    H,
+    H: 'r,
     const COUNT: usize,
     const GROUPS: usize,
     const BANKS: usize,
     const WINDOW: usize,
 > {
-    pub(super) senders: Senders<'a, 'id, K, I, COUNT, GROUPS>,
-    pub(super) agreements: &'a mut Agreements<'id, I, K, H, COUNT, BANKS, WINDOW>,
+    pub(super) senders: Senders<'a, 'r, 'id, K, I, COUNT, GROUPS>,
+    pub(super) agreements: &'a mut Agreements<'r, 'id, I, K, H, COUNT, BANKS, WINDOW>,
 }
 
 impl<'id, I, K, H, const COUNT: usize, const GROUPS: usize, const BANKS: usize, const WINDOW: usize>
-    Links<'_, 'id, I, K, H, COUNT, GROUPS, BANKS, WINDOW>
+    Links<'_, '_, 'id, I, K, H, COUNT, GROUPS, BANKS, WINDOW>
 where
     I: InterfaceRole,
     K: Ieee80211Capabilities,
@@ -350,11 +353,11 @@ where
 
 /// The pressure rule over what this half offers: units in their staging places,
 /// and MSDUs whole in their contexts.
-type Waiting<'id, H> = Pressure<Lendable<'id, H>, WholeMsdu<'id>, PLACES, CONTEXTS>;
+type Waiting<'r, 'id, H> = Pressure<Lendable<'id, H>, WholeMsdu<'r>, PLACES, CONTEXTS>;
 
 /// What the rule decided of either.
-type Decided<'f, 'id, H, const PEERS: usize> =
-    Decision<'f, Lendable<'id, H>, WholeMsdu<'id>, Msdu, Peer<PEERS>>;
+type Decided<'f, 'r, 'id, H, const PEERS: usize> =
+    Decision<'f, Lendable<'id, H>, WholeMsdu<'r>, Msdu, Peer<PEERS>>;
 
 /// A unit has the slot of its place, which no other is in.
 impl<H> Slotted<PLACES> for Lendable<'_, H> {
@@ -446,31 +449,56 @@ impl<'s, 'p, 'id, P: DataPlanePort<'id>, N, C, const PEERS: usize>
     }
 }
 
+/// The MSDUs of one unit.
+type Msdus = heapless::Vec<Msdu, AMSDU_MSDUS>;
+
+/// The places of the receive half's tables.
+pub(super) struct ReceiveRoom<'r, 'id, H> {
+    waiting: MaybeUninit<Waiting<'r, 'id, H>>,
+    msdus: MaybeUninit<Msdus>,
+}
+
+impl<H> ReceiveRoom<'_, '_, H> {
+    /// Nothing lies in it.
+    pub(super) const EMPTY: Self = Self {
+        waiting: MaybeUninit::uninit(),
+        msdus: MaybeUninit::uninit(),
+    };
+}
+
 /// The receive half's state while the data runs.
-pub struct Receive<'id, H> {
-    delivery: Delivery<'id, H>,
+pub struct Receive<'r, 'id, H> {
+    delivery: Delivery<'r, 'id, H>,
     /// The MSDUs of the unit being delivered, found before any is written:
     /// kept in place and filled again for each unit. What is decided of the unit
     /// borrows them.
-    msdus: heapless::Vec<Msdu, AMSDU_MSDUS>,
+    msdus: Occupied<'r, Msdus>,
 }
 
 /// What a decision about a received unit is carried out on.
-struct Delivery<'id, H> {
+struct Delivery<'r, 'id, H> {
     /// The pressure rule: what waits for the network, the units it holds.
-    pressure: Waiting<'id, H>,
+    pressure: Occupied<'r, Waiting<'r, 'id, H>>,
     /// The MSDUs that come in fragments.
-    fragments: Fragments<'id>,
+    fragments: Fragments<'r>,
     refusals: RxRefusals,
     /// The windows that began at a unit which could not wait behind their holes, saturating.
     windows_moved: u16,
 }
 
-impl<'id, H> Receive<'id, H> {
-    pub(super) const fn new(late: Duration, fragments: Fragments<'id>) -> Self {
+impl<'r, 'id: 'r, H> Receive<'r, 'id, H> {
+    /// Nothing waits, the tables made in `room`.
+    pub(super) fn new(
+        room: &'r mut ReceiveRoom<'r, 'id, H>,
+        late: Duration,
+        fragments: Fragments<'r>,
+    ) -> Self {
+        let ReceiveRoom { waiting, msdus } = room;
+        let mut pressure = Occupied::fill(waiting, const { Pressure::new(Duration::ZERO) });
+        pressure.waits_for(late);
         Self {
             delivery: Delivery {
-                pressure: Pressure::new(late),
+                pressure,
                 fragments,
                 refusals: RxRefusals {
                     link_held: 0,
@@ -495,7 +523,7 @@ impl<'id, H> Receive<'id, H> {
                 },
                 windows_moved: 0,
             },
-            msdus: heapless::Vec::new(),
+            msdus: Occupied::fill(msdus, const { heapless::Vec::new() }),
         }
     }
 
@@ -667,7 +695,7 @@ impl<'id, H> Receive<'id, H> {
     >(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        links: Links<'_, 'id, I, K, H, COUNT, GROUPS, BANKS, WINDOW>,
+        links: Links<'_, '_, 'id, I, K, H, COUNT, GROUPS, BANKS, WINDOW>,
         others: Length<PLACES>,
         handle: UnitHandle<'id, H>,
     ) -> LastPlace
@@ -782,7 +810,7 @@ impl<'id, H> Receive<'id, H> {
     >(
         &mut self,
         port: &mut P,
-        links: Links<'_, 'id, I, K, H, COUNT, GROUPS, BANKS, WINDOW>,
+        links: Links<'_, '_, 'id, I, K, H, COUNT, GROUPS, BANKS, WINDOW>,
         now: Instant,
     ) where
         P: DataPlanePort<'id, Caps = K, Held = H>,
@@ -814,7 +842,7 @@ impl<'id, H> Receive<'id, H> {
     >(
         &mut self,
         port: &mut P,
-        agreements: &mut Agreements<'id, I, K, H, COUNT, BANKS, WINDOW>,
+        agreements: &mut Agreements<'r, 'id, I, K, H, COUNT, BANKS, WINDOW>,
         peer: PeerOf<I, COUNT>,
         now: Instant,
     ) where
@@ -849,7 +877,7 @@ impl<'id, H> Receive<'id, H> {
     >(
         &mut self,
         port: &mut P,
-        links: Links<'_, 'id, I, K, H, COUNT, GROUPS, BANKS, WINDOW>,
+        links: Links<'_, '_, 'id, I, K, H, COUNT, GROUPS, BANKS, WINDOW>,
         others: Length<PLACES>,
         network: &mut N,
         told: &mut C,
@@ -883,7 +911,7 @@ impl<'id, H> Receive<'id, H> {
     >(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        links: Links<'_, 'id, I, K, H, COUNT, GROUPS, BANKS, WINDOW>,
+        links: Links<'_, '_, 'id, I, K, H, COUNT, GROUPS, BANKS, WINDOW>,
         others: Length<PLACES>,
     ) where
         P: DataPlanePort<'id, Held = H>,
@@ -912,7 +940,7 @@ impl<'id, H> Receive<'id, H> {
     fn next_in_order<P, N, C, I, K, const PEERS: usize, const COUNT: usize, const GROUPS: usize>(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        senders: &mut Senders<'_, 'id, K, I, COUNT, GROUPS>,
+        senders: &mut Senders<'_, '_, 'id, K, I, COUNT, GROUPS>,
         handle: UnitHandle<'id, H>,
         outside: Length<PLACES>,
     ) where
@@ -987,12 +1015,12 @@ impl<'id, H> Receive<'id, H> {
     }
 }
 
-impl<'id, H> Delivery<'id, H> {
+impl<'r, 'id: 'r, H> Delivery<'r, 'id, H> {
     /// Carry out what the core decided.
     fn carry<P, N, C, const PEERS: usize>(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        decision: Decided<'_, 'id, H, PEERS>,
+        decision: Decided<'_, 'r, 'id, H, PEERS>,
     ) where
         P: DataPlanePort<'id, Held = H>,
         N: Receives<P::Lent, PEERS>,
@@ -1055,7 +1083,7 @@ impl<'id, H> Delivery<'id, H> {
     fn give_back<P>(
         &mut self,
         round: &mut Round<'_, 'id, P>,
-        waiter: Kind<Lendable<'id, H>, WholeMsdu<'id>>,
+        waiter: Kind<Lendable<'id, H>, WholeMsdu<'r>>,
     ) where
         P: DataPlanePort<'id, Held = H>,
     {
@@ -1106,7 +1134,7 @@ pub(super) fn both(first: Length<PLACES>, second: Length<PLACES>) -> Length<PLAC
 }
 
 /// Where a staged unit goes.
-enum Route<'s, 'id, I, const COUNT: usize, const GROUPS: usize> {
+enum Route<'s, 'r, 'id, I, const COUNT: usize, const GROUPS: usize> {
     /// Back to the ring at the round's close: a control frame nobody reads, a
     /// frame of no link of ours, a Null.
     Back,
@@ -1117,7 +1145,7 @@ enum Route<'s, 'id, I, const COUNT: usize, const GROUPS: usize> {
     /// on when the reorder releases it (at once without an agreement).
     Data(Option<RxArrival<COUNT>>),
     /// A fragment of an MSDU of the linked peer: copied into its context.
-    Fragment(Sender<'s, 'id, I, COUNT, GROUPS>),
+    Fragment(Sender<'s, 'r, 'id, I, COUNT, GROUPS>),
     /// A BlockAckReq of the linked peer: the agreement's window moves to the
     /// number.
     Window(RxLane<COUNT>, SequenceNumber),
@@ -1162,7 +1190,7 @@ fn offer<
     const WINDOW: usize,
 >(
     section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-    agreements: &mut Agreements<'id, I, K, P::Held, COUNT, BANKS, WINDOW>,
+    agreements: &mut Agreements<'_, 'id, I, K, P::Held, COUNT, BANKS, WINDOW>,
     from: &RxPeer<I, COUNT>,
     action: BlockAckAction,
 ) where
@@ -1184,7 +1212,7 @@ fn offer<
 /// the number it moves the window to.
 fn window<M, K, I, const COUNT: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
-    senders: &mut Senders<'_, '_, K, I, COUNT, GROUPS>,
+    senders: &mut Senders<'_, '_, '_, K, I, COUNT, GROUPS>,
 ) -> Option<(RxLane<COUNT>, SequenceNumber)>
 where
     K: Ieee80211Capabilities,
@@ -1246,12 +1274,12 @@ const fn carried(meta: &RxMeta) -> Carried {
 /// The route of a staged unit. Of data it takes nothing: a frame's packet number
 /// and Sequence Control are taken as it leaves the reorder ([`accept`]). A management frame waits
 /// for none, and its number is taken here.
-fn route<'s, 'id, M: RxMetadata, K, I, const COUNT: usize, const GROUPS: usize>(
+fn route<'s, 'r, 'id, M: RxMetadata, K, I, const COUNT: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
     stay: Stay,
-    senders: &'s mut Senders<'_, 'id, K, I, COUNT, GROUPS>,
+    senders: &'s mut Senders<'_, 'r, 'id, K, I, COUNT, GROUPS>,
     now: Instant,
-) -> Route<'s, 'id, I, COUNT, GROUPS>
+) -> Route<'s, 'r, 'id, I, COUNT, GROUPS>
 where
     K: Ieee80211Capabilities,
     I: InterfaceRole,
@@ -1307,12 +1335,12 @@ where
 /// A protected one is taken once: the port says that it was verified, and its number is above
 /// every one taken of the peer's. What is of a receive agreement is read here; an open Action on
 /// a link that protects its management frames proves nothing, and is the controller's to judge.
-fn management<'s, 'id, M: RxMetadata, I, const COUNT: usize, const GROUPS: usize>(
+fn management<'s, 'r, 'id, M: RxMetadata, I, const COUNT: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
     header: &RxHeader,
     now: Instant,
-    sender: Option<Sender<'s, 'id, I, COUNT, GROUPS>>,
-) -> Route<'s, 'id, I, COUNT, GROUPS>
+    sender: Option<Sender<'s, 'r, 'id, I, COUNT, GROUPS>>,
+) -> Route<'s, 'r, 'id, I, COUNT, GROUPS>
 where
     I: InterfaceRole,
 {
@@ -1365,7 +1393,7 @@ const fn fragment(header: &RxHeader) -> bool {
 /// and 10.11); a TID that an agreement orders (`ordered`) has none.
 fn joined<'m, M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
-    sender: &mut Sender<'_, '_, I, COUNT, GROUPS>,
+    sender: &mut Sender<'_, '_, '_, I, COUNT, GROUPS>,
     ordered: impl FnOnce(Tid) -> bool,
     now: Instant,
     fragments: &mut Fragments<'m>,
@@ -1470,7 +1498,7 @@ fn numbered<M>(view: &Received<'_, M>, header: &RxHeader) -> Result<Option<Numbe
 fn look<M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
     header: &RxHeader,
-    sender: &mut Sender<'_, '_, I, COUNT, GROUPS>,
+    sender: &mut Sender<'_, '_, '_, I, COUNT, GROUPS>,
 ) -> Result<Age, RxRefusal> {
     let numbered = numbered(view, header)?;
     let Checks { key, accepted } = sender.checks(numbered.as_ref().map(|numbered| numbered.under));
@@ -1509,7 +1537,7 @@ fn look<M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
 /// The key it came under; none, unprotected.
 fn accept<M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
-    sender: &mut Sender<'_, '_, I, COUNT, GROUPS>,
+    sender: &mut Sender<'_, '_, '_, I, COUNT, GROUPS>,
     now: Instant,
 ) -> Result<Option<KeyName>, RxRefusal> {
     let RxHead::Frame(header) = view.head else {

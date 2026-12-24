@@ -63,7 +63,8 @@ impl<'lane, B, K> ControllerEnd<'_, 'lane, B, K> {
 ///
 /// Longest run: a command a kind, since a ticket comes back with [`give_ends`] alone.
 pub fn take_commands<
-    'id,
+    'r,
+    'id: 'r,
     'lane,
     P,
     S,
@@ -78,7 +79,7 @@ pub fn take_commands<
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    engine: &mut Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
     lane: &mut RadioEnd<'_, 'lane, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
     owed: Rest,
     turn: &mut Turn<'_, P, N, R, E, C, D>,
@@ -89,7 +90,7 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
     S: Parts<'id, P, PEERS, BYTES, FRAMES>,
-    Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>:
+    Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>:
         StationCommanded<'id, P, StationTicket<'lane>, PEERS, MSDU, BYTES, FRAMES>,
     N: Network<P::Room, P::Lent, PEERS, MSDU>,
     R: Rates<'id, P::Caps>,
@@ -120,7 +121,8 @@ pub struct Given {
 ///
 /// Longest run: what follows one frame of the station's, and an end a kind of command.
 pub fn give_ends<
-    'id,
+    'r,
+    'id: 'r,
     'lane,
     P,
     S,
@@ -135,7 +137,7 @@ pub fn give_ends<
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    engine: &mut Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
     lane: &mut RadioEnd<'_, 'lane, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
     owed: Rest,
     turn: &mut Turn<'_, P, N, R, E, C, D>,
@@ -146,7 +148,7 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
     S: Parts<'id, P, PEERS, BYTES, FRAMES>,
-    Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>:
+    Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>:
         StationCommanded<'id, P, StationTicket<'lane>, PEERS, MSDU, BYTES, FRAMES>,
     N: Network<P::Room, P::Lent, PEERS, MSDU>,
     R: Rates<'id, P::Caps>,

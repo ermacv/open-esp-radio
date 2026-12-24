@@ -28,7 +28,7 @@ macro_rules! linked {
 /// Every chain on the air ends acknowledged, what may go goes, and the air
 /// holds that.
 fn chains_end<'id, const CLIENTS: usize, const PEERS: usize>(
-    engine: &mut ApEngine<'id, CLIENTS, PEERS, 8>,
+    engine: &mut ApEngine<'_, 'id, CLIENTS, PEERS, 8>,
     around: &mut Around<'id, AccessPointModel<CLIENTS>>,
 ) where
     AccessPointModel<CLIENTS>: Queues<Queue = TxList<PEERS>, Grant = Grant<ModelRoom, PEERS, MSDU>>,
@@ -45,7 +45,7 @@ fn chains_end<'id, const CLIENTS: usize, const PEERS: usize>(
 /// The network offers `client` an MSDU of every access
 /// category, named from `first`.
 fn offer_each<'id, const CLIENTS: usize, const PEERS: usize>(
-    engine: &mut ApEngine<'id, CLIENTS, PEERS, 8>,
+    engine: &mut ApEngine<'_, 'id, CLIENTS, PEERS, 8>,
     around: &mut Around<'id, AccessPointModel<CLIENTS>>,
     first: u32,
     client: [u8; 6],
@@ -92,7 +92,7 @@ fn lost<'id, L: Queues, const P: usize>(around: &Around<'id, L, P>, loss: DataLo
 #[test]
 fn a_held_clients_frames_hold_nobody_in_any_category() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         offer_each(&mut *engine, &mut around, 1, CLIENT_B);
         offer_each(&mut *engine, &mut around, 11, CLIENT_A);
@@ -127,7 +127,7 @@ fn a_held_clients_frames_hold_nobody_in_any_category() {
 #[test]
 fn an_msdu_in_the_engines_queue_is_its_clients_buffered_data() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         let _ = linked!(engine, 0).hold(&mut around.turn());
         around.net.offer(1, WmmUserPriority::UP0, CLIENT_A);
@@ -156,7 +156,7 @@ fn a_client_that_carries_gets_the_buffers_of_the_one_held_longest() {
     const LONGEST: u8 = 3;
     let client = |index: u8| [2, 0, 0, 0, 0, 0x40 + index];
     running::<AccessPointModel<CLIENTS>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, CLIENTS, PEERS, 8>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, CLIENTS, PEERS, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         for index in 0..=CARRIES {
             let mut data = ap_flowing(&mut *engine);
@@ -242,7 +242,7 @@ fn a_client_that_carries_gets_the_buffers_of_the_one_held_longest() {
 #[test]
 fn the_next_links_frames_wait_behind_the_ended_links_chain_and_go() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         transmissions(&mut around, 3);
         around.net.offer(1, WmmUserPriority::UP0, CLIENT_A);
@@ -279,7 +279,7 @@ fn the_next_links_frames_wait_behind_the_ended_links_chain_and_go() {
 #[test]
 fn a_named_tid_waits_for_none_of_another_tids_frames() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         around.net.offer(1, WmmUserPriority::UP0, CLIENT_A);
         let _ = engine.offered(&mut around.turn());
@@ -316,7 +316,7 @@ fn a_named_tid_waits_for_none_of_another_tids_frames() {
 #[test]
 fn two_tids_of_a_category_share_its_air() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
         let tids = [WmmUserPriority::UP0, WmmUserPriority::UP3];
         for id in 1..=8 {
@@ -351,7 +351,7 @@ fn two_tids_of_a_category_share_its_air() {
 #[test]
 fn a_link_that_ends_gives_its_place_to_who_waited_for_it() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         let _ = close_gate!(ap_flowing(&mut *engine), around);
         let _ = engine.transmitted(&mut around.turn());
@@ -373,7 +373,7 @@ fn a_link_that_ends_gives_its_place_to_who_waited_for_it() {
 #[test]
 fn a_dropped_frame_gives_its_place_to_the_msdu_that_waited_for_it() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         let _ = close_gate!(ap_flowing(&mut *engine), around);
         let _ = engine.transmitted(&mut around.turn());
@@ -394,7 +394,7 @@ fn a_dropped_frame_gives_its_place_to_the_msdu_that_waited_for_it() {
 #[test]
 fn a_stations_dropped_frame_gives_its_place_to_the_next_msdu() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
         let lifetime = Duration::from_millis(100);
         let (engine, mut around) = station(run, &mut slot, 4, 2, lifetime);
         let _ = close_gate!(station_flowing(&mut *engine), around);
@@ -419,7 +419,7 @@ fn a_stations_dropped_frame_gives_its_place_to_the_next_msdu() {
 fn a_kept_frame_goes_after_a_client_of_less_air() {
     for (first, second) in [(CLIENT_A, CLIENT_B), (CLIENT_B, CLIENT_A)] {
         running::<AccessPointModel<2>, _>(|run| {
-            let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
+            let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
             let (engine, mut around) = access_point(run, &mut slot, 4);
             transmissions(&mut around, 3);
             around.net.offer(1, WmmUserPriority::UP0, first);
@@ -439,7 +439,7 @@ fn a_kept_frame_goes_after_a_tid_of_less_air() {
     let tids = [WmmUserPriority::UP0, WmmUserPriority::UP3];
     for (first, second) in [(tids[0], tids[1]), (tids[1], tids[0])] {
         running::<StationModel, _>(|run| {
-            let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+            let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
             let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
             transmissions(&mut around, 3);
             around.net.offer(1, first, DESTINATION);
@@ -459,7 +459,7 @@ fn a_kept_frame_goes_after_a_tid_of_less_air() {
 #[test]
 fn a_stations_tids_wait_and_stop_each_for_itself() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
         around.net.offer(1, WmmUserPriority::UP3, DESTINATION);
         let _ = engine.offered(&mut around.turn());
@@ -491,7 +491,7 @@ fn a_stations_tids_wait_and_stop_each_for_itself() {
 #[test]
 fn a_queue_that_cannot_go_gives_its_turn_to_the_next() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
         transmissions(&mut around, 3);
         for (id, tid) in [(1, WmmUserPriority::UP0), (2, WmmUserPriority::UP3)] {

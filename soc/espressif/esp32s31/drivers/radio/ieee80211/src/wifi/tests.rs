@@ -973,26 +973,45 @@ cases! {
 /// The port over the engine's queues and records is one that the engine runs on.
 #[test]
 fn an_engine_runs_on_the_port() {
+    use oer_protocols_ieee80211_contracts_lower_mac::{InterfaceRights, Station, TransmitGate};
     use oer_protocols_ieee80211_core_datapath::{
-        engine::{EnginePort, Frame},
+        engine::{EngineOfStation, Frame, InterfacePolicy, ReceivePolicy, RoomOf},
         queues::TxList,
     };
+    use oer_protocols_ieee80211_testing_model::{MODEL_AGREEMENTS, MODEL_GROUPS};
     const PEERS: usize = 1;
     const QUEUES: usize = TxList::<PEERS>::COUNT;
-    fn runs_on<'id, P: EnginePort<'id, PEERS, TX_BYTES, FRAMES>>() {}
-    fn port<'p, 'id: 'p, H: Home>() {
-        runs_on::<
-            'id,
-            Port<
-                'static,
-                'id,
-                Types<StationModel>,
-                TxSide<'p, 'id, ModelCaps, TxList<PEERS>, Frame, FRAMES, TX_BYTES, QUEUES>,
-                Told<H>,
-            >,
-        >();
+    type On<'p, 'id, H> = Port<
+        'static,
+        'id,
+        Types<StationModel>,
+        TxSide<'p, 'id, ModelCaps, TxList<PEERS>, Frame, FRAMES, TX_BYTES, QUEUES>,
+        Told<H>,
+    >;
+    /// The receive window leaves a staging place free.
+    type Engine<'r, 'p, 'id, H> = EngineOfStation<
+        'r,
+        'id,
+        On<'p, 'id, H>,
+        4,
+        MODEL_GROUPS,
+        MODEL_AGREEMENTS,
+        100,
+        TX_BYTES,
+        FRAMES,
+        { STAGING - 1 },
+    >;
+    /// It is built in its place, over a port of a shorter life than the installation's.
+    fn placed<'r, 'p, 'id: 'p, H: Home>(
+        room: &'r mut MaybeUninit<RoomOf<Engine<'r, 'p, 'id, H>>>,
+        policy: ReceivePolicy,
+        of: (IndividualAddress, InterfacePolicy<ModelCaps>),
+        rights: InterfaceRights<'id, Station, 1, MODEL_GROUPS, MODEL_AGREEMENTS>,
+        gate: TransmitGate<'id>,
+    ) -> Occupied<'r, Engine<'r, 'p, 'id, H>> {
+        Engine::place(room, 1, policy, of, rights, gate, &mut [])
     }
-    let _ = port::<Nowhere>;
+    let _ = placed::<Nowhere>;
     enum Nowhere {}
     oer_portable_memory_dma::arena! {
         Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 10, size 192, floor 64,

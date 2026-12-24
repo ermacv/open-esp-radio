@@ -21,11 +21,13 @@ const MUCH: TxEstimate = TxEstimate::Estimated(Duration::from_millis(50));
 pub(super) type Layout = StationAccessPointModel<2>;
 
 pub(super) type BothEngine<
+    'r,
     'id,
     const LENT: usize = 8,
     const P: usize = MODEL_PLACES,
     const W: usize = MODEL_WINDOW,
 > = EngineOfBoth<
+    'r,
     'id,
     ModelPort<'id, Layout, P, Frame, TxList<PEERS>>,
     PEERS,
@@ -96,7 +98,7 @@ fn pair(station: [u8; 6], access_point: [u8; 6]) -> BothAddresses {
 /// Both flowing, the gate open, the access point and both clients linked.
 pub(super) fn both<'e, 'id, const LENT: usize, const P: usize, const W: usize>(
     run: Running<'id, Layout, P>,
-    slot: &'e mut MaybeUninit<BothEngine<'id, LENT, P, W>>,
+    slot: &'e mut MaybeUninit<RoomOf<BothEngine<'e, 'id, LENT, P, W>>>,
 ) -> Bench<'e, 'id, LENT, P, W> {
     let bss = BssData {
         edca: lives(HOUR),
@@ -107,7 +109,7 @@ pub(super) fn both<'e, 'id, const LENT: usize, const P: usize, const W: usize>(
 
 /// The engine, what is around it, the running radio and the right to stop it.
 type Bench<'e, 'id, const LENT: usize, const P: usize, const W: usize> = (
-    &'e mut BothEngine<'id, LENT, P, W>,
+    &'e mut BothEngine<'e, 'id, LENT, P, W>,
     Around<'id, Layout, P>,
     oer_protocols_ieee80211_contracts_lower_mac::Running<'id>,
     oer_protocols_ieee80211_contracts_lower_mac::StopRight<'id>,
@@ -116,7 +118,7 @@ type Bench<'e, 'id, const LENT: usize, const P: usize, const W: usize> = (
 /// The same, our access point's BSS `bss`.
 fn both_of<'e, 'id, const LENT: usize, const P: usize, const W: usize>(
     run: Running<'id, Layout, P>,
-    slot: &'e mut MaybeUninit<BothEngine<'id, LENT, P, W>>,
+    slot: &'e mut MaybeUninit<RoomOf<BothEngine<'e, 'id, LENT, P, W>>>,
     bss: BssData<ModelCaps>,
 ) -> Bench<'e, 'id, LENT, P, W> {
     let Running {
@@ -129,7 +131,15 @@ fn both_of<'e, 'id, const LENT: usize, const P: usize, const W: usize>(
     } = run;
     let mut around = Around::new(port, live, Net::new());
     let own = (addresses(), interface(BssData::unknown()), interface(bss));
-    let engine = BothEngine::place(slot, 4, POLICY, own, rights, gate, &mut []);
+    let engine = held(BothEngine::place(
+        slot,
+        4,
+        POLICY,
+        own,
+        rights,
+        gate,
+        &mut [],
+    ));
     start_station(engine, &mut around);
     start_access_point(engine, &mut around);
     let mut data = flowing!(engine, station);
@@ -139,7 +149,7 @@ fn both_of<'e, 'id, const LENT: usize, const P: usize, const W: usize>(
 
 /// The station's data flows from rest, its access point linked.
 fn start_station<'id, const LENT: usize, const P: usize, const W: usize>(
-    engine: &mut BothEngine<'id, LENT, P, W>,
+    engine: &mut BothEngine<'_, 'id, LENT, P, W>,
     around: &mut Around<'id, Layout, P>,
 ) {
     let DataPlace::Rested(station) = engine.station() else {
@@ -155,7 +165,7 @@ fn start_station<'id, const LENT: usize, const P: usize, const W: usize>(
 
 /// Our access point's data flows from rest, both clients linked.
 pub(super) fn start_access_point<'id, const LENT: usize, const P: usize, const W: usize>(
-    engine: &mut BothEngine<'id, LENT, P, W>,
+    engine: &mut BothEngine<'_, 'id, LENT, P, W>,
     around: &mut Around<'id, Layout, P>,
 ) {
     let DataPlace::Rested(ap) = engine.access_point() else {
@@ -171,9 +181,9 @@ pub(super) fn start_access_point<'id, const LENT: usize, const P: usize, const W
 }
 
 /// Run `act` over both interfaces.
-fn on_both(act: impl for<'e, 'id> FnOnce(&'e mut BothEngine<'id>, Around<'id, Layout>)) {
+fn on_both(act: impl for<'e, 'id> FnOnce(&'e mut BothEngine<'e, 'id>, Around<'id, Layout>)) {
     running::<Layout, _>(|run| {
-        let mut slot = MaybeUninit::<BothEngine<'_>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
         let (engine, around, _, _) = both(run, &mut slot);
         act(engine, around);
     });
@@ -193,7 +203,7 @@ pub(super) fn to_own(client: [u8; 6], mut frame: Vec<u8>) -> Vec<u8> {
 
 /// Best effort's chain ends as `air` says, and what goes after it is held on the air.
 pub(super) fn ends<'id, const LENT: usize, const P: usize, const W: usize>(
-    engine: &mut BothEngine<'id, LENT, P, W>,
+    engine: &mut BothEngine<'_, 'id, LENT, P, W>,
     around: &mut Around<'id, Layout, P>,
     air: Air,
 ) {
@@ -204,7 +214,7 @@ pub(super) fn ends<'id, const LENT: usize, const P: usize, const W: usize>(
 
 /// The network offers the MSDUs `ids` of best effort to `destination`.
 fn offer<'id>(
-    engine: &mut BothEngine<'id>,
+    engine: &mut BothEngine<'_, 'id>,
     around: &mut Around<'id, Layout>,
     destination: [u8; 6],
     ids: core::ops::Range<u32>,
@@ -543,7 +553,7 @@ fn the_stop_of_one_interfaces_data_leaves_the_others() {
                 "{laid_now:?}"
             );
             assert_eq!(around.net.home(), [1, 2, 3, 100], "what waited ended");
-            let refused = |engine: &BothEngine<'_>| {
+            let refused = |engine: &BothEngine<'_, '_>| {
                 let refusals = engine.rx_refusals();
                 (refusals.link_held, refusals.foreign)
             };
@@ -798,7 +808,7 @@ fn a_block_ack_request_is_its_receivers() {
 #[test]
 fn each_interface_contends_and_settles_by_its_own_set() {
     running::<Layout, _>(|run| {
-        let mut slot = MaybeUninit::<BothEngine<'_>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
         let own_set = BssData {
             edca: crate::plane::tests::best_effort_set(5, 5, 10),
             ..BssData::unknown()
@@ -822,7 +832,7 @@ fn each_interface_contends_and_settles_by_its_own_set() {
     // interface's set: the access point's is a millisecond, the station's an hour.
     for (to, id, stays) in [(ACCESS_POINT_ADDRESS, 1, true), (CLIENT_A, 101, false)] {
         running::<Layout, _>(|run| {
-            let mut slot = MaybeUninit::<BothEngine<'_>>::uninit();
+            let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
             let brief = BssData {
                 edca: lives(Duration::from_millis(1)),
                 ..BssData::unknown()
@@ -841,7 +851,7 @@ fn each_interface_contends_and_settles_by_its_own_set() {
 #[test]
 fn an_interfaces_peers_share_its_own_banks() {
     running::<Layout, _>(|run| {
-        let mut slot = MaybeUninit::<BothEngine<'_>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
         let Running {
             port,
             data: rights,
@@ -859,7 +869,15 @@ fn an_interfaces_peers_share_its_own_banks() {
                 agreements: BankShare::new(1),
             },
         );
-        let engine = BothEngine::place(&mut slot, 4, POLICY, own, rights, gate, &mut []);
+        let engine = held(BothEngine::place(
+            &mut slot,
+            4,
+            POLICY,
+            own,
+            rights,
+            gate,
+            &mut [],
+        ));
         start_station(engine, &mut around);
         start_access_point(engine, &mut around);
         for tid in [0, 5] {
@@ -883,7 +901,7 @@ fn an_interfaces_peers_share_its_own_banks() {
 fn the_ports_facts_are_taken_while_no_data_flows() {
     use oer_protocols_ieee80211_contracts_lower_mac::PortWake;
     running::<Layout, _>(|run| {
-        let mut slot = MaybeUninit::<BothEngine<'_>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
         let Running {
             port,
             data: rights,
@@ -894,7 +912,15 @@ fn the_ports_facts_are_taken_while_no_data_flows() {
         let mut around = Around::new(port, live, Net::new());
         let bss = BssData::unknown();
         let own = (addresses(), interface(bss), interface(bss));
-        let engine = BothEngine::place(&mut slot, 4, POLICY, own, rights, gate, &mut []);
+        let engine = held(BothEngine::place(
+            &mut slot,
+            4,
+            POLICY,
+            own,
+            rights,
+            gate,
+            &mut [],
+        ));
         start_station(engine, &mut around);
         {
             let mut data = flowing!(engine, station);
@@ -935,7 +961,7 @@ fn an_interface_alone_hears_what_is_its_own() {
     overheard[0] = 0x50;
     overheard[4..10].copy_from_slice(&CLIENT_B);
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         around.port.land(&beacon(1), meta());
         around.port.land(&overheard, meta());
@@ -944,7 +970,7 @@ fn an_interface_alone_hears_what_is_its_own() {
         assert_eq!(engine.rx_refusals().foreign, 2);
     });
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.port.land(&overheard, meta());
         let _ = engine.received(&mut around.turn());
@@ -959,7 +985,7 @@ fn both_rest_at_the_radios_stop_and_flow_again() {
     const NEW_STATION: [u8; 6] = [2, 0, 0, 0, 0, 0x31];
     const NEW_OWN: [u8; 6] = [2, 0, 0, 0, 0, 0x39];
     running::<Layout, _>(|run| {
-        let mut slot = MaybeUninit::<BothEngine<'_>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
         let (engine, mut around, radio, mut right) = both(run, &mut slot);
         offer(engine, &mut around, CLIENT_A, 1..3);
         offer(engine, &mut around, ACCESS_POINT_ADDRESS, 3..4);
@@ -1075,7 +1101,7 @@ fn the_oldest_hole_of_both_interfaces_gives_way() {
 fn the_radios_name_leads_to_the_interfaces_and_back() {
     on_both(|engine, _around| {
         for peer in Peer::<PEERS>::every() {
-            let back = match BothEngine::<'_, 8, MODEL_PLACES, MODEL_WINDOW>::whose(peer) {
+            let back = match BothEngine::<'_, '_, 8, MODEL_PLACES, MODEL_WINDOW>::whose(peer) {
                 Whose::Station(_) => linked!(engine, up, |linked| linked.peer()),
                 Whose::AccessPoint(Member::Group) => names::group(),
                 Whose::AccessPoint(Member::Client(client)) => {
@@ -1097,11 +1123,11 @@ fn the_radios_name_leads_to_the_interfaces_and_back() {
 #[test]
 fn the_sizes_of_an_engine_of_one_interface_and_of_both() {
     use core::mem::size_of;
-    type StationAlone = StationEngine<'static, 8>;
-    type ApAlone = ApEngine<'static, 2, 3, 8>;
+    type StationAlone = StationEngine<'static, 'static, 8>;
+    type ApAlone = ApEngine<'static, 'static, 2, 3, 8>;
     let (station, ap) = (
-        size_of::<StationPart<'static>>(),
-        size_of::<ApPart<'static, 2, 3>>(),
+        size_of::<StationPart<'static, 'static>>(),
+        size_of::<ApPart<'static, 'static, 2, 3>>(),
     );
     let queues = size_of::<TxQueues<4>>() - size_of::<TxQueues<3>>();
     std::println!(
@@ -1109,15 +1135,17 @@ fn the_sizes_of_an_engine_of_one_interface_and_of_both() {
          both {} (a peer's queues {queues})",
         size_of::<StationAlone>(),
         size_of::<ApAlone>(),
-        size_of::<BothEngine<'static>>(),
+        size_of::<BothEngine<'static, 'static>>(),
     );
     let lane = size_of::<StationLane<(), ModelBlock, ModelCaps>>();
-    assert!(size_of::<BothEngine<'static>>() <= size_of::<ApAlone>() + station + lane + queues);
+    assert!(
+        size_of::<BothEngine<'static, 'static>>() <= size_of::<ApAlone>() + station + lane + queues
+    );
 }
 
 /// The group of our access point linked, open, its frames at 6 Mb/s, and client A asleep.
 pub(super) fn group_before_a_sleeper<'id>(
-    engine: &mut BothEngine<'id>,
+    engine: &mut BothEngine<'_, 'id>,
     around: &mut Around<'id, Layout>,
 ) {
     let rate = PhyRate::Legacy(LegacyRate::Ofdm6M);
@@ -1140,7 +1168,7 @@ pub(super) fn group_before_a_sleeper<'id>(
 }
 
 /// A DTIM beacon that announced the group went.
-pub(super) fn beacon_went<'id>(engine: &mut BothEngine<'id>, around: &mut Around<'id, Layout>) {
+pub(super) fn beacon_went<'id>(engine: &mut BothEngine<'_, 'id>, around: &mut Around<'id, Layout>) {
     let mut data = flowing!(engine, access_point);
     let GroupPlaceNow::Linked(mut group) = data.group::<MODEL_GROUPS>() else {
         panic!("the group is linked");
@@ -1152,7 +1180,7 @@ pub(super) const TO_ALL: [u8; 6] = [0xff; 6];
 
 /// Every MSDU of `ids` of `priority` is offered.
 pub(super) fn offer_of<'id>(
-    engine: &mut BothEngine<'id>,
+    engine: &mut BothEngine<'_, 'id>,
     around: &mut Around<'id, Layout>,
     (to, priority): ([u8; 6], WmmUserPriority),
     ids: core::ops::Range<u32>,

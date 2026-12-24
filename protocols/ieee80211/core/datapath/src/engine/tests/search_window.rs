@@ -61,7 +61,7 @@ enum Fact {
 }
 
 struct World<'w, 'id> {
-    engine: &'w mut BothEngine<'id>,
+    engine: &'w mut BothEngine<'w, 'id>,
     around: Around<'id, Layout>,
     group: u32,
     offered: [bool; 3],
