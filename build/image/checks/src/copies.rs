@@ -361,13 +361,21 @@ pub fn sites(
             let Some(target) = transfer.target.filter(|&target| entry(target)) else {
                 continue;
             };
-            // A tail jump keeps the caller's arguments too; the value
-            // analysis records exact ones at direct calls.
+            // The value analysis records exact arguments at the direct calls that
+            // it reached. The stretch of code before a transfer gives them at a tail
+            // jump, which keeps the caller's arguments, and behind a jump that the
+            // analysis could not follow.
             let call = transfer.kind == TransferKind::Call;
-            let bytes = call
-                .then(|| facts.call_arguments.get(&transfer.site))
-                .flatten()
+            let bytes = facts
+                .call_arguments
+                .get(&transfer.site)
                 .and_then(|arguments| arguments[2])
+                .or_else(|| {
+                    facts
+                        .stretch_arguments
+                        .get(&transfer.site)
+                        .and_then(|arguments| arguments[2])
+                })
                 .map(Offset::new);
             sites.push(Site {
                 caller,

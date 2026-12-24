@@ -107,6 +107,7 @@ pub(crate) fn facts(
         code_facts: BTreeMap::new(),
         site_depths: BTreeMap::new(),
         call_arguments: BTreeMap::new(),
+        stretch_arguments: BTreeMap::new(),
         unresolved_registers: BTreeMap::new(),
         level_drops: Vec::new(),
         trap_state_writes: Vec::new(),

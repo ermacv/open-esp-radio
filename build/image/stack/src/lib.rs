@@ -176,6 +176,10 @@ pub struct FunctionFacts {
     /// The exact argument registers `a0..a7` at each direct call the value
     /// analysis reached, by site; `None` where a value is not exact.
     pub call_arguments: BTreeMap<Address<Image>, [Option<u32>; 8]>,
+    /// The constants that the straight stretch of code before a direct transfer, a call
+    /// or a jump out of the function, gives `a0..a7`, by site. They hold where the value
+    /// analysis did not reach too, and know nothing of what came before the stretch.
+    pub stretch_arguments: BTreeMap<Address<Image>, [Option<u32>; 8]>,
     /// The exact integer registers at each unresolved transfer the value
     /// analysis reached, by site.
     pub unresolved_registers: BTreeMap<Address<Image>, [Option<u32>; 32]>,
@@ -1032,6 +1036,7 @@ fn function_facts(
         source,
         observed: depth,
         call_arguments,
+        stretch_arguments: swept.stretch_arguments,
         unresolved_registers,
         complete: observation.complete,
         expression_limited: observation.expression_limited,

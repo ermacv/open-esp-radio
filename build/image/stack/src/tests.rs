@@ -3331,6 +3331,65 @@ fn the_sweep_charges_each_table_entry_it_reads() {
     assert_eq!(error.code, ErrorCode::ResourceLimited, "{error:?}");
 }
 
+/// `addi a2, zero, value`.
+const fn li_a2(value: u32) -> u32 {
+    value << 20 | 12 << 7 | 0x13
+}
+
+/// `a2` as the straight stretch before each direct transfer of the image's first function
+/// gives it.
+fn stretched_a2(elf: &[u8]) -> Vec<(u32, Option<u32>)> {
+    swept(elf)
+        .expect("swept")
+        .stretch_arguments
+        .iter()
+        .map(|(site, arguments)| (site.get() - TEXT, arguments[2]))
+        .collect()
+}
+
+#[test]
+fn a_stretch_gives_its_constants_up_to_the_next_label_or_call() {
+    const OUT: u32 = TEXT + 0x100;
+    let code = Symbol {
+        name: "stretches",
+        words: vec![
+            li_a2(40),
+            call(TEXT + 4, OUT),
+            // Behind a call `a2` is the callee's.
+            call(TEXT + 8, OUT),
+            li_a2(24),
+            // `beq a0, zero, +8`, to the call: `a2` is 24 there or 32.
+            0x0005_0463,
+            li_a2(32),
+            call(TEXT + 24, OUT),
+            // `lui a2, 1` and `addi a2, a2, -8`, then a jump out of the function.
+            0x0000_1637,
+            0xff86_0613,
+            call(TEXT + 36, OUT) & !(0x1f << 7),
+        ],
+        frame: Some(0),
+    };
+    assert_eq!(
+        stretched_a2(&image(&[code], &[], false)),
+        [(4, Some(40)), (8, None), (24, None), (36, Some(4_088))]
+    );
+}
+
+#[test]
+fn an_entry_of_a_jump_table_ends_a_stretch_too() {
+    // Behind the table's jump at 20: `a2` made at 24, the call at 28.
+    let code = || {
+        let mut code = dispatch(false);
+        code.words.truncate(6);
+        code.words
+            .extend([li_a2(8), call(TEXT + 28, TEXT + 0x100), RET]);
+        code
+    };
+    let entered = |entries: &[u32]| stretched_a2(&labelled(&[code()], entries));
+    assert_eq!(entered(&[TEXT + 24, TEXT + 32]), [(28, Some(8))]);
+    assert_eq!(entered(&[TEXT + 24, TEXT + 28]), [(28, None)]);
+}
+
 #[test]
 fn the_analysis_charges_each_table_entry_it_follows() {
     // An unresolved tail through the labelled table at `RODATA`.

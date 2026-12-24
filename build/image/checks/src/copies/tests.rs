@@ -517,6 +517,36 @@ fn a_copy_two_calls_below_its_nearest_loop_is_marked_but_not_listed() {
 }
 
 /// A site of `bytes` in `caller`, reached from `roots`.
+/// A tail jump keeps its caller's arguments, and its size is as constant as a call's.
+#[test]
+fn a_copy_that_ends_its_function_has_its_size() {
+    // `jal zero, target`.
+    let jump = |at, target| call(at, target) & !(0x1f << 7);
+    let program = [
+        Code {
+            name: "oer_driver::moved",
+            words: vec![li_a2(1240), jump(LARGE + 4, SMALL)],
+            frame: Some(0),
+        },
+        Code {
+            name: "between",
+            words: vec![RET; 5],
+            frame: Some(0),
+        },
+        Code {
+            name: "memcpy",
+            words: vec![RET],
+            frame: Some(0),
+        },
+    ];
+    let image = image(&program);
+    let found: Vec<_> = sites(&image, &[], None)
+        .into_iter()
+        .map(|site| (site.bytes.map(Offset::get), site.tail))
+        .collect();
+    assert_eq!(found, [(Some(1240), true)]);
+}
+
 fn recorded_site(caller: &str, bytes: Option<u32>, roots: &[&str]) -> recorded::CopySite {
     recorded::CopySite {
         site: 0x5000_0010,
