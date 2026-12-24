@@ -1,7 +1,11 @@
+use oer_portable_values_counter::SignedTicks;
+
 use super::*;
 
 fn spread_of(samples: &[i32]) -> Spread {
-    samples.iter().copied().fold(Spread::EMPTY, Spread::with)
+    samples.iter().fold(Spread::EMPTY, |spread, sample| {
+        spread.with(SignedTicks::<HartCycles>::new(*sample))
+    })
 }
 
 fn tally(trials: u16, after_strobe: [u16; 3], on_time: u16, at: &[i32]) -> Tally {
@@ -88,20 +92,14 @@ fn a_short_timer_refutes_only_without_an_alarm_and_with_the_target_ahead() {
 }
 
 #[test]
-fn the_rate_converts_ticks_and_quarters_to_cycles() {
-    let rate = Rate {
-        ticks: 160_000,
-        cycles: 3_200_000,
-    };
-    assert_eq!(rate.cycles_of(16), 320);
-    assert_eq!(rate.cycles_of_quarters(-3), -15);
-    assert_eq!(rate.cycles_of_quarters(40), 200);
-    assert_eq!(
-        Rate {
-            ticks: 0,
-            cycles: 1
-        }
-        .cycles_of(1),
-        i64::MAX
-    );
+fn a_rate_s_quarters_are_offsets_of_the_sign_they_were_asked_with() {
+    let rate = Rate::<HartCycles>::new(160_000, Ticks::new(3_200_000));
+    let quarters =
+        |quarters: i16| signed(rate.cycles_of_quarters(quarters.unsigned_abs()), quarters);
+    assert_eq!(signed(rate.cycles_of(16), 1), 320);
+    assert_eq!(quarters(-3), -15);
+    assert_eq!(quarters(40), 200);
+    // A rate of no ticks has the greatest offset.
+    let none = Rate::<HartCycles>::new(0, Ticks::new(1));
+    assert_eq!(signed(none.cycles_of(1), 1), i64::MAX);
 }

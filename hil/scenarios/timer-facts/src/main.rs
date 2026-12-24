@@ -231,7 +231,7 @@ fn future_raised(attempt: &Attempt, new_at: i64, tolerance: i64) -> bool {
 
 /// d′'s sweep: every strobe offset, both new targets, each attempt as it
 /// happened. Answers the count of future targets left without an alarm.
-fn sweep(cx: &mut Cx<'_>, rate: Rate, prefix: &str) -> Result<u32, Failure> {
+fn sweep(cx: &mut Cx<'_>, rate: Rate<HartCycles>, prefix: &str) -> Result<u32, Failure> {
     let new_at = signed(rate.cycles_of(SWEEP_NEW), 1);
     let tolerance = signed(rate.cycles_of(TOLERANCE), 1);
     let mut unraised = 0_u32;
