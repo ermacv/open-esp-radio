@@ -105,8 +105,9 @@ Source:    https://github.com/espressif/esp32s31-bt-lib at a3cc823fed5cacfa157dc
 License:   Apache-2.0 (current binary distribution)
 
 The repository records only facts from the library, from this pin, from
-7a85006f before it and from the earlier unlicensed revision 10c50778: values, layouts, addresses, order
-of operations and names (the PAC and soc/espressif/esp32s31/registers/evidence). It
+7a85006f before it and from the earlier unlicensed revision 10c50778: values,
+layouts, addresses, order of operations and names (the PAC and
+soc/espressif/esp32s31/registers/evidence). It
 records neither code
 nor verbatim data blocks.
 
