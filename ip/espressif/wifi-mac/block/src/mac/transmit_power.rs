@@ -48,12 +48,13 @@ pub enum PartialRu {
 impl PartialRu {
     /// The RU of an encoding; one the vendor's HAL refuses has none.
     ///
-    /// SOURCE(esp32s31): `libnet80211.a[ieee80211_api.o]` complete
-    /// `esp_wifi_internal_{get,set}_partial_ru_max_tx_pwr` and
-    /// `[ieee80211_ioctl.o]` process leaves pass this byte unchanged to
-    /// complete `libpp.a[hal_mac_ctl.o]::hal_mac_{get,set}_tb_max_pwr`. Both
-    /// jump tables accept 0..=8, 37..=40, 53, 54 and 61 and reject every other
-    /// value.
+    /// SOURCE(esp32s31): complete
+    /// `libnet80211.a[ieee80211_api.o]::esp_wifi_internal_get_partial_ru_max_tx_pwr`
+    /// and `libnet80211.a[ieee80211_api.o]::esp_wifi_internal_set_partial_ru_max_tx_pwr`
+    /// pass this byte unchanged, by the `ieee80211_ioctl.o` process leaves, to
+    /// complete `libpp.a[hal_mac_ctl.o]::hal_mac_get_tb_max_pwr` and
+    /// `libpp.a[hal_mac_ctl.o]::hal_mac_set_tb_max_pwr`. Both jump tables
+    /// accept 0..=8, 37..=40, 53, 54 and 61 and reject every other value.
     pub const fn from_trigger_encoding(encoding: u8) -> Option<Self> {
         Some(match encoding {
             0 => Self::Tones26(Index::constant::<0>()),
