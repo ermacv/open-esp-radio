@@ -847,6 +847,38 @@ fn a_lay_takes_a_free_buffer_and_answers_no_buffer_when_none_is_free() {
     each_in_one_list(book);
 }
 
+/// A buffer that is out is counted for whomever it is: lent for a queue, disowned, or a block. It
+/// is home as it comes back, laid or unused.
+#[test]
+fn every_buffer_that_is_out_is_counted() {
+    let mut place = MaybeUninit::uninit();
+    let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 4, 1, QUEUES>::place(
+        &mut place,
+        all_on(ONE),
+    ));
+    let mut model = M::<4, 1>::new();
+    let mut port = Port {
+        book: &mut *book,
+        device: &mut model,
+    };
+    let mut engine = Engine::default();
+    let out = |port: &Port<'_, _, _, _, 4, 1, QUEUES>| {
+        (port.book.out().get(), port.book.rooms_out().get())
+    };
+    assert!(engine.lay(&mut port, A).is_some());
+    assert_eq!(out(&port), (0, 0), "a frame that is laid is home");
+    let lent = port.lend(A, FRONT).expect("a buffer is free");
+    let disowned = port.lend(B, FRONT).expect("a buffer is free");
+    port.disown(B);
+    let block = port.lend_block().expect("a buffer is free");
+    assert_eq!(out(&port), (3, 2), "a block is no queue's");
+    port.block_unused(block);
+    assert_eq!(out(&port), (2, 2));
+    port.unused(disowned);
+    port.unused(lent);
+    assert_eq!(out(&port), (0, 0));
+}
+
 #[test]
 fn a_publication_is_asked_of_the_head_and_of_each_next_frame_in_order() {
     let mut place = MaybeUninit::uninit();

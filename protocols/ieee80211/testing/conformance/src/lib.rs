@@ -33,12 +33,12 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AgreementIs, AgreementNext, AgreementPlace, AgreementSlot, AgreementWritten,
     ControlCommands, Facts, GateIs, GateNow, GroupIs, GroupPlace, GroupSlot, Ieee80211Capabilities,
     InterfaceLayout, InterfaceProtection, InterfaceRights, InterfaceRole, KeyIs, KeyNow, KeyPlace,
-    KeyStays, KeyWritten, Layout, LayoutRights, LinkCommands, LiveRunning, NewGroup, NewPairwise,
-    PairwiseSlot, PortBase, PortWake, RadioLayout, RadioPort, ReceivePort, ReceiveRule, Rest,
-    RetuneFailure, RetunePoll, Retuning, Round, RuleIs, RuleNow, RulePlace, Running,
-    RxCryptoStatus, RxEvidence, RxHead, RxMetadata, Signal, StartFailed, StartPoll, Starting,
-    Station, StationHe, StationReceive, StopFrom, StopPoll, StopRight, Stopped, Stopping,
-    SupportedFilter, TransmitGate, ValueCommand,
+    KeyStays, KeyWritten, Layout, LayoutRights, Lendable, LinkCommands, LiveRunning, NewGroup,
+    NewPairwise, PairwiseSlot, PortBase, PortWake, RadioLayout, RadioPort, ReceivePort,
+    ReceiveRule, Rest, RetuneFailure, RetunePoll, Retuning, Round, RuleIs, RuleNow, RulePlace,
+    Running, RxCryptoStatus, RxEvidence, RxHead, RxMetadata, Signal, StartFailed, StartPoll,
+    Starting, Station, StationHe, StationReceive, StopFrom, StopPoll, StopRight, Stopped, Stopping,
+    SupportedFilter, TransmitGate, UnitHandle, ValueCommand,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::CcmpKeyId;
@@ -1482,9 +1482,8 @@ pub fn what_rises_wakes_whoever_polled_last<'id, H, const G: usize, const A: usi
         });
         assert!(facts.rx.is_raised(), "the unit waits");
         let mut round = Round::open(harness.port(), NOW);
-        let unit = round.staged().expect("the ring held a unit").take();
-        let lendable = round.unit(&unit).lendable().expect("a unit can be lent");
-        let lent = round.lend(unit, lendable);
+        let unit = round.staged().expect("the ring held a unit");
+        let lent = round.lend(lendable(unit));
         let _ = round.close();
         let facts = told(harness, "a lent unit that comes home", |_| drop(lent));
         assert!(facts.rx.is_raised(), "a round takes it");
@@ -1634,7 +1633,8 @@ where
         }
         let mut round = Round::open(harness.port(), NOW);
         let mut given = round.reclaimed();
-        while round.staged().is_some() {
+        while let Some(unit) = round.staged() {
+            round.release(unit);
             given = given.saturating_add(1);
         }
         let _ = round.close();
@@ -1944,7 +1944,8 @@ pub fn a_round_is_handed_what_a_rule_admits<'id, H, const G: usize, const A: usi
             harness.land(frame);
             let mut round = Round::open(harness.port(), NOW);
             while let Some(unit) = round.staged() {
-                handed.push(unit.view().bytes.to_vec());
+                handed.push(round.unit(&unit).bytes.to_vec());
+                round.release(unit);
             }
             let _ = round.close();
         }
@@ -1994,9 +1995,11 @@ pub fn the_ring_holds_no_more_than_the_port_says<'id, H, const G: usize, const A
     let mut handed = 0_usize;
     for _ in 0..=ring.saturating_mul(2) {
         let mut round = Round::open(harness.port(), NOW);
-        let units = core::iter::from_fn(|| round.staged().map(drop)).count();
+        while let Some(unit) = round.staged() {
+            round.release(unit);
+            handed = handed.saturating_add(1);
+        }
         let _ = round.close();
-        handed = handed.saturating_add(units);
     }
     assert!(
         (1..=ring).contains(&handed),
@@ -2034,10 +2037,11 @@ pub fn a_run_hands_nothing_of_the_last_ones<'id, H, const G: usize, const A: usi
     let mut round = Round::open(harness.port(), NOW);
     let unit = round.staged().expect("the ring held a unit");
     assert_eq!(
-        unit.view().bytes,
+        round.unit(&unit).bytes,
         data_mpdu(40),
         "the first unit is this run's"
     );
+    round.release(unit);
     assert!(round.staged().is_none());
     let _ = round.close();
     assert_eq!(places_free(harness), <H::Port as ReceivePort<'id>>::STAGING);
@@ -2079,7 +2083,7 @@ pub fn the_receive_fact_stands_while_a_round_has_work<'id, H, const G: usize, co
         let mut round = Round::open(harness.port(), NOW);
         let before = taken.len();
         while let Some(unit) = round.staged() {
-            taken.push(unit.take());
+            taken.push(unit);
         }
         assert!(
             taken.len() > before,
@@ -2111,9 +2115,8 @@ pub fn the_receive_fact_stands_while_a_round_has_work<'id, H, const G: usize, co
         );
     }
     let mut round = Round::open(harness.port(), NOW);
-    let unit = round.staged().expect("the last unit").take();
-    let lendable = round.unit(&unit).lendable().expect("a unit can be lent");
-    let lent = round.lend(unit, lendable);
+    let unit = round.staged().expect("the last unit");
+    let lent = round.lend(lendable(unit));
     assert_eq!(round.close(), Rest::Signal, "nothing waits");
     assert_eq!(receive_fact(harness), Signal::Quiet, "it is the network's");
     drop(lent);
@@ -2164,6 +2167,14 @@ pub fn the_transmit_fact_stands_until_the_settlement<'id, H, const G: usize, con
     retire_whole(harness, rights);
 }
 
+/// A unit of the ring's, which can be lent.
+fn lendable<H>(unit: UnitHandle<'_, H>) -> Lendable<'_, H> {
+    match unit {
+        UnitHandle::Lendable(unit) => unit,
+        UnitHandle::Joined(_) => panic!("a unit can be lent"),
+    }
+}
+
 /// How many places take a unit now: the ring is filled past them, one round after another
 /// takes what it is handed, and every unit goes back.
 fn places_free<'id, H, L: Layout>(harness: &mut H) -> usize
@@ -2177,7 +2188,7 @@ where
         harness.land(&data_mpdu(20));
         let mut round = Round::open(harness.port(), NOW);
         while let Some(unit) = round.staged() {
-            taken.push(unit.take());
+            taken.push(unit);
         }
         let _ = round.close();
     }
@@ -2229,10 +2240,11 @@ pub fn what_lands_is_handed_as_it_landed<'id, H, const G: usize, const A: usize>
     let mut handed = Vec::new();
     let mut kept = None;
     while let Some(unit) = round.staged() {
-        let view = unit.view();
+        let view = round.unit(&unit);
         handed.push((view.bytes.to_vec(), Some(*view.head)));
-        if kept.is_none() {
-            kept = Some(unit.take());
+        match kept {
+            None => kept = Some(unit),
+            Some(_) => round.release(unit),
         }
     }
     let _ = round.close();
@@ -2278,13 +2290,8 @@ pub fn a_unit_is_in_one_place<'id, H, const G: usize, const A: usize>(
     harness.land(&data_mpdu(40));
     let mut round = Round::open(harness.port(), NOW);
     let first = round.staged().expect("the ring held two units");
-    let handle = first.take();
-    let Some(_second) = round.staged() else {
-        panic!("the ring held two units");
-    };
-    assert!(round.staged().is_none());
-    let lendable = round.unit(&handle).lendable().expect("a unit can be lent");
-    let unit = round.lend(handle, lendable);
+    // The second is not asked for.
+    let unit = round.lend(lendable(first));
     let _ = round.close();
     assert!(
         harness.port().poll_units_home(&mut cx()).is_pending(),
@@ -2305,6 +2312,46 @@ pub fn a_unit_is_in_one_place<'id, H, const G: usize, const A: usize>(
     assert!(harness.port().poll_units_home(&mut cx()).is_ready());
     stop(harness, &mut rights, running);
     listening.rest(&mut rights);
+}
+
+/// **A unit whose owner is dropped loses its place alone**: its buffer comes home by itself, so
+/// that the memory is whole, and every other place goes on; its own stays taken until the radio's
+/// stop, which frees it.
+pub fn a_dropped_unit_keeps_its_place_until_the_stop<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    let (running, _live) = run(harness, &mut rights);
+    let listening = listen(harness, &mut rights);
+    let staging = <H::Port as ReceivePort<'id>>::STAGING;
+    harness.land(&data_mpdu(40));
+    let mut round = Round::open(harness.port(), NOW);
+    let unit = lendable(round.staged().expect("the ring held a unit"));
+    let _ = round.close();
+    assert!(
+        harness.port().poll_units_home(&mut cx()).is_pending(),
+        "a unit that is taken keeps its buffer out"
+    );
+    drop(unit);
+    assert!(
+        harness.port().poll_units_home(&mut cx()).is_ready(),
+        "a buffer whose owner was dropped is home"
+    );
+    assert_eq!(
+        places_free(harness),
+        staging.saturating_sub(1),
+        "nobody learned whose place that was"
+    );
+    stop(harness, &mut rights, running);
+    listening.rest(&mut rights);
+    let (running, _live) = run(harness, &mut rights);
+    let listening = listen(harness, &mut rights);
+    assert_eq!(places_free(harness), staging, "the stop freed the place");
+    stop(harness, &mut rights, running);
+    listening.rest(&mut rights);
+    retire_whole(harness, rights);
 }
 
 /// **A buffer being written keeps the memory out**: a transmit buffer lent in a run is
@@ -2334,7 +2381,8 @@ where
 {
     let mut round = Round::open(harness.port(), NOW);
     let unit = round.staged().expect("the ring held a unit");
-    let crypto = unit.view().meta.common().crypto;
+    let crypto = round.unit(&unit).meta.common().crypto;
+    round.release(unit);
     let _ = round.close();
     match crypto {
         RxEvidence::HardwareObserved(status) | RxEvidence::ProtocolValidated(status) => status,
@@ -2435,7 +2483,11 @@ pub fn a_round_services_the_ring_once<'id, H, const G: usize, const A: usize>(
     }
     let before = services(harness);
     let mut round = Round::open(harness.port(), NOW);
-    let handed = core::iter::from_fn(|| round.staged().map(drop)).count();
+    let mut handed = 0_usize;
+    while let Some(unit) = round.staged() {
+        round.release(unit);
+        handed = handed.saturating_add(1);
+    }
     let _ = round.close();
     assert_eq!(handed, places, "a round hands what one service staged");
     assert_eq!(
@@ -2464,7 +2516,11 @@ pub fn an_unclassifiable_frame_goes_back_at_its_staging<'id, H, const G: usize, 
     harness.land(&data_mpdu(20));
     let before = dropped(harness);
     let mut round = Round::open(harness.port(), NOW);
-    let handed = core::iter::from_fn(|| round.staged().map(drop)).count();
+    let mut handed = 0_usize;
+    while let Some(unit) = round.staged() {
+        round.release(unit);
+        handed = handed.saturating_add(1);
+    }
     let _ = round.close();
     assert_eq!(handed, 1, "the data frame is handed");
     assert_eq!(

@@ -34,7 +34,7 @@ mod at_rest;
 mod loan;
 
 pub use at_rest::HandleSet;
-pub use loan::{Beyond, Home, Loan};
+pub use loan::{Beyond, Held, Home, Loan};
 
 use core::{cell::UnsafeCell, marker::PhantomData};
 
@@ -203,10 +203,25 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
         self.place.bytes_mut(handle)
     }
 
+    /// Hold a buffer by an owner that brings the handle to rest in its home, `H`, as it is let go.
+    pub const fn hold<H: Home<Brand = B>>(&self, handle: Handle<B>) -> Held<H> {
+        Held { handle }
+    }
+
+    /// The bytes of a buffer held so.
+    pub fn held_bytes<'h, H: Home<Brand = B>>(&self, held: &'h Held<H>) -> &'h [u8] {
+        self.place.bytes(&held.handle)
+    }
+
+    /// The bytes of a buffer held so, to write.
+    pub fn held_bytes_mut<'h, H: Home<Brand = B>>(&self, held: &'h mut Held<H>) -> &'h mut [u8] {
+        self.place.bytes_mut(&mut held.handle)
+    }
+
     /// Lend a held buffer to whoever takes its bytes and lets them go in its own time: its drop
-    /// brings the handle to rest in its home, `H`.
-    pub fn loan<H: Home<Brand = B>>(&self, handle: Handle<B>) -> Loan<H, BYTES> {
-        Loan::of(self.place, handle)
+    /// brings the handle to rest in its home, `H`, and says so.
+    pub const fn loan<H: Home<Brand = B>>(&self, held: Held<H>) -> Loan<H, BYTES> {
+        Loan::of(self.place, held)
     }
 
     /// Lend a held buffer to the hardware: the handle goes, and the buffer's

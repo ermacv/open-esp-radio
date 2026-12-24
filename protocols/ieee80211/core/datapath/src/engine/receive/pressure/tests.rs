@@ -37,17 +37,20 @@ impl Slotted<SLOTS> for u8 {
 
 /// What a unit that arrives needs, in the order units arrive: a loan, an
 /// A-MSDU of two, two loans, one that does not decapsulate, a copy that may not
-/// wait, a loan, a loan.
-const ARRIVALS: [Need<'static, (), ()>; SLOTS] = [
-    Need::Lendable((), &()),
-    Need::Copies(&[(), ()], Keep::Places),
-    Need::Lendable((), &()),
-    Need::Lendable((), &()),
+/// wait ([`AT_ONCE`]), a loan, a loan.
+const ARRIVALS: [Need<'static, ()>; SLOTS] = [
+    Need::One(&()),
+    Need::Copies(&[(), ()]),
+    Need::One(&()),
+    Need::One(&()),
     Need::Unread(RxRefusal::Undecapsulable),
-    Need::Copies(&[()], Keep::AtOnce),
-    Need::Lendable((), &()),
-    Need::Lendable((), &()),
+    Need::Copies(&[()]),
+    Need::One(&()),
+    Need::One(&()),
 ];
+
+/// The unit that may keep no place past its round.
+const AT_ONCE: u8 = 5;
 
 /// What the search may still do.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -237,17 +240,17 @@ impl World {
         }
     }
 
-    fn need(unit: u8) -> Need<'static, (), ()> {
+    fn need(unit: u8) -> Need<'static, ()> {
         ARRIVALS
             .get(usize::from(unit))
             .copied()
-            .unwrap_or(Need::Lendable((), &()))
+            .unwrap_or(Need::One(&()))
     }
 
     /// What the world's `unit` needs: an MSDU aside is one frame to copy.
-    fn needs(&self, unit: u8) -> Need<'static, (), ()> {
+    fn needs(&self, unit: u8) -> Need<'static, ()> {
         if self.aside.contains(&unit) {
-            Need::Copies(&[()], Keep::Places)
+            Need::Copies(&[()])
         } else {
             Self::need(unit)
         }
@@ -510,7 +513,20 @@ impl World {
         };
         let line = self.line(unit);
         let asks = (Self::need(unit), self.goes(line));
-        let decision = self.core.offer(unit, line, asks, places, self.now);
+        let decision = match asks {
+            (need, link) if unit == AT_ONCE => {
+                let frames = match need {
+                    Need::One(frame) => Ok(core::slice::from_ref(frame)),
+                    Need::Copies(frames) => Ok(frames),
+                    Need::Unread(reason) => Err(reason),
+                };
+                match self.core.offer_at_once(line, frames, link) {
+                    Ok((copies, to)) => Decision::Copy(unit, copies, to),
+                    Err(reason) => Decision::Refused(Kind::Unit(unit), reason),
+                }
+            }
+            asks => self.core.offer(unit, line, asks, places, self.now),
+        };
         self.carried(unit, decision, Origin::Place { last }, problems);
     }
 
@@ -519,7 +535,7 @@ impl World {
     fn carried(
         &mut self,
         unit: u8,
-        decision: Decision<'_, u8, u8, (), (), VifRole>,
+        decision: Decision<'_, u8, u8, (), VifRole>,
         origin: Origin,
         problems: &mut Problems,
     ) {
@@ -538,7 +554,7 @@ impl World {
             None
         };
         let handle = match &decision {
-            Decision::Lend(unit, (), (), _, _)
+            Decision::Lend(unit, (), _, _)
             | Decision::Copy(unit, _, _)
             | Decision::Refused(Kind::Unit(unit), _) => Some((*unit, false)),
             Decision::CopyAside(aside, _, _) | Decision::Refused(Kind::Aside(aside), _) => {
@@ -577,7 +593,7 @@ impl World {
             problems.push("P3 a unit was delivered past one that waits");
         }
         match decision {
-            Decision::Lend(unit, (), (), _, to) => {
+            Decision::Lend(unit, (), _, to) => {
                 self.told_whose(line, to, problems);
                 if let Origin::Place { last: true } = origin {
                     problems.push("P6 a unit was lent at the last place");
@@ -592,8 +608,8 @@ impl World {
             Decision::Copy(unit, copies, to) => {
                 self.told_whose(line, to, problems);
                 let frames = match Self::need(unit) {
-                    Need::Lendable((), ()) => 1,
-                    Need::Copies(frames, _) => frames.len(),
+                    Need::One(()) => 1,
+                    Need::Copies(frames) => frames.len(),
                     Need::Unread(_) => {
                         problems.push("P7 a unit that does not decapsulate was copied");
                         0
@@ -611,9 +627,7 @@ impl World {
                         problems
                             .push("P7 a unit was refused for no place to wait with places free");
                     }
-                    RxRefusal::NoRoomAtOnce
-                        if !matches!(Self::need(unit), Need::Copies(_, Keep::AtOnce)) =>
-                    {
+                    RxRefusal::NoRoomAtOnce if unit != AT_ONCE || self.aside.contains(&unit) => {
                         problems.push("P7 a unit that may wait was refused as one that may not");
                     }
                     RxRefusal::Late
@@ -656,7 +670,7 @@ impl World {
                 if let Origin::Place { last: true } = origin {
                     problems.push("P6 a unit waits at the last place");
                 }
-                if matches!(self.needs(unit), Need::Copies(_, Keep::AtOnce)) {
+                if unit == AT_ONCE && !self.aside.contains(&unit) {
                     problems.push("P6 a unit that may keep no place waits");
                 }
                 self.waits.push((unit, self.now));
@@ -688,8 +702,8 @@ impl World {
                 continue;
             };
             let can = match self.needs(head) {
-                Need::Lendable((), ()) => room.lend > 0 || room.copy > 0,
-                Need::Copies(frames, _) => usize::from(room.copy) >= frames.len(),
+                Need::One(()) => room.lend > 0 || room.copy > 0,
+                Need::Copies(frames) => usize::from(room.copy) >= frames.len(),
                 Need::Unread(_) => true,
             };
             if can {
@@ -951,14 +965,14 @@ fn what_waits_aside_leaves_its_places_to_units() {
     let full = || Link::Carrying((), Room::new(0, 0));
     let line = VifRole::Station;
     let now = Instant::from_micros(1);
-    let kept = core.offer_aside::<(), (), _>(0, line, full(), now);
+    let kept = core.offer_aside::<(), _>(0, line, full(), now);
     assert!(matches!(kept, Decision::Kept));
     let places = Places {
         outside: Length::ZERO,
         staging: 2,
     };
     assert_eq!(core.place(places), Place::Held);
-    let unit = (Need::Lendable((), &()), full());
+    let unit = (Need::One(&()), full());
     let kept = core.offer(1, line, unit, places, now);
     assert!(matches!(kept, Decision::Kept));
     // The unit holds one: the next would be in the last.
@@ -980,9 +994,9 @@ fn the_bound_is_that_of_the_first_to_wait_of_either_kind() {
         let since = |turn: u64| Instant::from_micros(1 + turn);
         for turn in 0..2 {
             let kept = if (turn == 0) == aside_first {
-                core.offer_aside::<(), (), _>(0, line, full(), since(turn))
+                core.offer_aside::<(), _>(0, line, full(), since(turn))
             } else {
-                let unit = (Need::Lendable((), &()), full());
+                let unit = (Need::One(&()), full());
                 core.offer(1, line, unit, places, since(turn))
             };
             assert!(matches!(kept, Decision::Kept));
@@ -990,8 +1004,7 @@ fn the_bound_is_that_of_the_first_to_wait_of_either_kind() {
         for turn in 0..2 {
             let bound = since(turn).checked_add(LATE);
             assert_eq!(core.bound(), bound);
-            let mut next =
-                |now| core.next(line, |_| (Need::Lendable((), &()), full()), |_| full(), now);
+            let mut next = |now| core.next(line, |_| (Need::One(&()), full()), |_| full(), now);
             let late = next(bound.unwrap());
             let aside = (turn == 0) == aside_first;
             assert!(match late {
@@ -1016,7 +1029,7 @@ fn a_full_network_holds_its_own_line_alone() {
         staging: 4,
     };
     let to = |line, copies| Link::Carrying(line, Room::new(0, copies));
-    let unit = |link| (Need::<(), ()>::Copies(&[()], Keep::Places), link);
+    let unit = |link| (Need::<()>::Copies(&[()]), link);
     let (station, access_point) = (VifRole::Station, VifRole::AccessPoint);
     let kept = core.offer(0, station, unit(to(station, 0)), places, now);
     assert!(matches!(kept, Decision::Kept));
@@ -1038,15 +1051,13 @@ fn a_unit_that_may_not_wait_goes_at_once_or_is_refused() {
         let line = VifRole::Station;
         let link = |copies| Link::Carrying((), Room::new(0, copies));
         if waits {
-            let need = Need::<(), ()>::Copies(&[()], Keep::Places);
+            let need = Need::<()>::Copies(&[()]);
             let kept = core.offer(0, line, (need, link(0)), places, now);
             assert!(matches!(kept, Decision::Kept));
         }
-        let need = Need::<(), ()>::Copies(&[(), ()], Keep::AtOnce);
-        match core.offer(1, line, (need, link(copies)), places, now) {
-            Decision::Copy(1, both, ()) => assert_eq!((goes, both.each().count()), (true, 2)),
-            Decision::Refused(Kind::Unit(1), RxRefusal::NoRoomAtOnce) => assert!(!goes),
-            other => panic!("{other:?}"),
+        match core.offer_at_once(line, Ok(&[(), ()]), link(copies)) {
+            Ok((both, ())) => assert_eq!((goes, both.each().count()), (true, 2)),
+            Err(reason) => assert_eq!((goes, reason), (false, RxRefusal::NoRoomAtOnce)),
         }
         assert_eq!(core.waiting(), usize::from(waits));
     }

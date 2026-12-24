@@ -3055,6 +3055,9 @@ dependencies = [
 [[package]]
 name = "oer-portable-values-checksum"
 version = "0.1.0"
+dependencies = [
+ "oer-portable-values-bounded",
+]
 
 [[package]]
 name = "oer-portable-values-counter"

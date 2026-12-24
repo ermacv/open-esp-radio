@@ -121,9 +121,10 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
     radio: RadioTask = oer_soc_espressif_family_interrupt_table::TaskPart => RadioLevel, line 17, context radio_task, hart 0, Task;
     radio_alarm: RadioAlarm = RadioAlarmPart => radio_alarm, with here, line 18, context radio_irq, hart 0, Hardware;
-    // Three words, no state: the handler's ends of its two hand-overs (the latch
-    // of causes, the queue of the first fatal word) and the keeper's pend.
-    wifi: WifiIrq = WifiPart => wifi_interrupt, with here, line 19, context radio_irq, hart 0, Hardware, words 3;
+    // Four words, no state: the handler's ends of its two hand-overs (the latch
+    // of causes, the queue of the first fatal word) and the pends of the keeper and
+    // of this task.
+    wifi: WifiIrq = WifiPart => wifi_interrupt, with here, line 19, context radio_irq, hart 0, Hardware, words 4;
     keeper: KeeperTask = oer_soc_espressif_family_interrupt_table::TaskPart => crate::receive::KeeperLevel, line 20, context keeper, hart 0, Task;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
     app_alarm: AppAlarm = SystimerAlarm1 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<AppTasks, 1, SystimerAlarm1>, line 42, context app, hart 0, Hardware;
@@ -196,15 +197,21 @@ pub fn radio_alarm(
     }
     oer_soc_espressif_family_interrupt_table::Leaves::Over
 }
+/// The radio task's pend by the MAC handler, for a fatal assertion: this image starts no chain.
+pub type RadioFromWifi = oer_soc_espressif_family_interrupt_table::Pend<
+    RadioTask,
+    WifiIrq,
+    WakeToken,
+    oer_soc_espressif_esp32s31_hal::system::platform::LinePend<'static, 0, 17>,
+    0,
+>;
 /// The MAC bank's events with what their handler raises: the receive
-/// port's `MacRaise` over the keeper's pend.
+/// port's `MacRaise` over the keeper's pend and the radio task's.
 pub type WifiPart = oer_soc_espressif_family_interrupt_table::WithPend<
     MacInterruptEventRegisters,
     oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacRaise<
-        KeeperTask,
-        WifiIrq,
-        RadioTask,
-        oer_soc_espressif_esp32s31_hal::system::platform::LinePend<'static, 0, 20>,
+        crate::receive::KeeperPend,
+        RadioFromWifi,
     >,
 >;
 /// What the MAC handler raised, as the window takes it.
@@ -458,10 +465,19 @@ fn main(
             0,
             _,
         >(adopted.router(), interrupts.keeper);
+    let software = runtime_software_interrupts;
+    // The radio level's task: its line bound disabled, TIMG0 T0's
+    // interrupt bound to its handler above it.
+    let (mut radio_line, resting, radio_bound) =
+        oer_soc_espressif_family_platform_executor::level::bind::<RadioLevel, _, 0, _>(
+            adopted.router(),
+            interrupts.radio,
+        );
     let (mac_raise, mac_seen) = oer_soc_espressif_esp32s31_drivers_radio_ieee80211::mac_hand_over(
         latch,
         kept,
         crate::receive::KeeperPend::of_task(&keeper_bound, pend_lines.line::<20>()),
+        RadioFromWifi::of_task(&radio_bound, pend_lines.line::<17>()),
     );
     let wifi_line = adopted.router().bind(
         interrupts.wifi,
@@ -471,14 +487,6 @@ fn main(
         },
     );
     wifi_line.open_for_good(&on_hart);
-    let software = runtime_software_interrupts;
-    // The radio level's task: its line bound disabled, TIMG0 T0's
-    // interrupt bound to its handler above it.
-    let (mut radio_line, resting, radio_bound) =
-        oer_soc_espressif_family_platform_executor::level::bind::<RadioLevel, _, 0, _>(
-            adopted.router(),
-            interrupts.radio,
-        );
     let alarm_line = adopted.router().bind(
         interrupts.radio_alarm,
         RadioAlarmPart {
@@ -2256,8 +2264,6 @@ async fn start<'e>(
 struct RingDown {
     ring: RingRest,
     keeper: service::KeeperRecord,
-    /// Whether every unit the keeper sent down before its end went back up.
-    given_back: Result<(), Failure>,
 }
 
 /// The one stop of a run: the port's (the MAC bank masked, the keeper's end),
@@ -2304,7 +2310,6 @@ async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
             question: crate::receive::StateQuestion { reader, answerer },
         },
         keeper: crate::receive::record_of(&record, outcome),
-        given_back: crate::receive::give_back_down(&kept.receive).map_err(|_| (phase::RING, 0x41)),
     }
 }
 
@@ -2582,9 +2587,6 @@ async fn running<'x>(
                 let began = EmbassyClock.now();
                 let down = stop(up, kept).await;
                 let stopped = micros_since(began);
-                if let Err(failure) = down.given_back {
-                    return (down.ring, RunEnd::Rest(answer(id, || failed(failure))));
-                }
                 if let service::TurnKind::PowerTurn = request.kind {
                     // Past the time the session keeps RF open for.
                     wait_micros(kept.timer, 2 * crate::radio::POLICY.rf_idle.as_micros()).await;

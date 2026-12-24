@@ -59,19 +59,18 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AggregateEnd, AggregateOutcome, AggregatePpdu, Agreement, AgreementAt,
     AgreementSlot, Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, AmpduPhy, BlockAckReport,
     ByCategory, CHAIN_FRAMES, ChainKey, ChainLength, Channel, ChannelWidth, ControlCommands,
-    Delivery, EthernetAddresses, Facts, FrameRoom, FrameSet, FrontLength, GatePort, GroupAt,
-    GroupSlot, HardwareIs, HeSu, Ieee80211Capabilities, IndeterminateCause, InstalledGroup,
-    InstalledPairwise, InterfaceCounts, InterfaceLayout, InterfaceProtection, InterfaceRole, Joins,
-    Laying, LayingBlock, Layout, LayoutRights, Lendable, LinkCommands, LiveRunning, LongestAmpdu,
-    LowerMacCapabilities, NoBuffer, NotLaid, OutsideTheUnit, PairwiseAt, PairwiseSlot, PlaceSet,
-    PortBase, PortKey, PortPools, PortRates, PortWake, Ppdu, Protection, Publish, Published,
-    QueueNow, RadioLayout, RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving,
-    RegulatedChannel, Rest, Retired, RetuneFailure, RetunePoll, Retuning, RingUnits, Running,
-    RxHead, RxMeta, Seal, Sent, SentOf, Settlement, Signal, SingleEnd, SingleOutcome, SinglePhy,
-    SinglePpdu, SingleResponse, Staged, StagedPlaces, StartFailed, StartFailure, StartPoll,
-    Starting, Station, StationHe, StopFrom, StopPoll, StopRight, Stopped, Stopping,
-    SupportedBlockAck, SupportedChannel, TxOutcome, TxPort, TxQueue, TxTypes, UnitsHome,
-    ValueCommand, VifRole, Waiting,
+    Delivery, Facts, FrameRoom, FrameSet, FrontLength, GatePort, GroupAt, GroupSlot, HardwareIs,
+    HeSu, Ieee80211Capabilities, IndeterminateCause, InstalledGroup, InstalledPairwise,
+    InterfaceCounts, InterfaceLayout, InterfaceProtection, InterfaceRole, Joins, Laying,
+    LayingBlock, Layout, LayoutRights, LinkCommands, LiveRunning, LongestAmpdu,
+    LowerMacCapabilities, NoBuffer, NotLaid, PairwiseAt, PairwiseSlot, PlaceSet, PortBase, PortKey,
+    PortPools, PortRates, PortWake, Ppdu, Protection, Publish, Published, QueueNow, RadioLayout,
+    RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving, RegulatedChannel, Rest, Retired,
+    RetuneFailure, RetunePoll, Retuning, RingUnits, Running, RxHead, RxMeta, Seal, Sent, SentOf,
+    Settlement, Signal, SingleEnd, SingleOutcome, SinglePhy, SinglePpdu, SingleResponse, Staged,
+    StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station, StationHe, StopFrom,
+    StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, Taken, TxOutcome,
+    TxPort, TxQueue, TxTypes, UnitsHome, ValueCommand, VifRole, Waiting,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::block_ack::frame::{
@@ -903,6 +902,10 @@ pub enum Fault {
     StopLeavesInterfaces,
     /// A unit that is lent leaves its place to the ring's next one.
     LendFreesPlace,
+    /// A unit whose owner was dropped keeps its place past the stop.
+    DroppedKeepsPlace,
+    /// A round frees the place of a unit whose owner was dropped.
+    DroppedFreesPlace,
     /// A buffer that is lent is not waited for at the memory's return.
     LentForgotten,
     /// A service of the ring stops one place early.
@@ -978,7 +981,9 @@ enum Passes {
 #[derive(Debug)]
 struct Place {
     staged: Staged<RxMeta>,
+    /// The memory of the place's one buffer, whoever owns it now.
     bytes: Vec<u8>,
+    lies: Lies,
     is: PlaceIs,
 }
 
@@ -987,8 +992,10 @@ struct Place {
 enum PlaceIs {
     /// The port, for the ring's next unit.
     Free,
-    /// The round, or the engine that took its unit.
+    /// The round.
     Staged,
+    /// The engine, that took its unit.
+    Taken,
     /// The network.
     Lent,
 }
@@ -1017,9 +1024,25 @@ impl Waits {
     }
 }
 
+/// The owner of a taken unit's buffer: its drop brings the buffer home, and not its place.
+#[derive(Debug)]
+#[must_use = "a buffer that is let go is home"]
+pub struct ModelHeld {
+    buffer: Index<PORT_PLACES>,
+    /// The buffers that are out.
+    out: Rc<Cell<PlaceSet>>,
+}
+
+impl Drop for ModelHeld {
+    fn drop(&mut self) {
+        self.out.set(self.out.get().without(self.buffer));
+    }
+}
+
 /// A unit lent to the network: its drop returns it to the model's ring.
 pub struct ModelLent {
     place: Index<PORT_PLACES>,
+    _held: ModelHeld,
     returns: Rc<Cell<PlaceSet>>,
     waits: Waits,
 }
@@ -1103,6 +1126,8 @@ pub struct ModelPort<
     /// The traffic behind the ring: the MPDU that lands as one is taken,
     /// and how many more do.
     traffic: (Vec<u8>, usize),
+    /// The buffers that are out: a taken unit's owner's, or the network's.
+    out: Rc<Cell<PlaceSet>>,
     returns: Rc<Cell<PlaceSet>>,
     /// Whoever polled last.
     waits: Waits,
@@ -1191,6 +1216,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             places: core::array::from_fn(|_| Place {
                 staged: Staged::vacant(RxMeta::unavailable(channel.channel())),
                 bytes: Vec::new(),
+                lies: Lies::InABuffer,
                 is: PlaceIs::Free,
             }),
             held: Rc::new(Cell::new(0)),
@@ -1201,6 +1227,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             stamp: Stamp(0),
             traffic: (Vec::new(), 0),
             returns: Rc::new(Cell::new(PlaceSet::EMPTY)),
+            out: Rc::new(Cell::new(PlaceSet::EMPTY)),
             waits: Waits::default(),
             acknowledge: None,
             published: Vec::new(),
@@ -1584,7 +1611,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             .places
             .iter()
             .map(|place| {
-                let lendable = place.staged.lendable.is_some();
+                let lendable = place.lies == Lies::InABuffer;
                 place.holds().then_some((
                     place.bytes.as_slice(),
                     place.is == PlaceIs::Lent,
@@ -1842,6 +1869,16 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     /// index of its own places, so the remainder is the index itself.
     fn own(place: Index<PORT_PLACES>) -> Index<PLACES> {
         Index::residue(place.get())
+    }
+
+    /// The octets in the buffer of `place`.
+    fn octets(&self, place: Index<PORT_PLACES>) -> &[u8] {
+        let at = Self::own(place);
+        let octets = match self.has(Fault::NeighboursOctets) {
+            true => Index::<PLACES>::residue(at.get().wrapping_add(1)).entry(&self.places),
+            false => at.entry(&self.places),
+        };
+        octets.bytes.as_slice()
     }
 
     /// Whether a rule asks for a frame of `head`, on a model that [narrows](Self::narrow).
@@ -2104,6 +2141,12 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
             return StopPoll::Pending(stopping);
         }
         self.abort_air();
+        let keeps = self.has(Fault::DroppedKeepsPlace);
+        for place in &mut self.places {
+            if place.is == PlaceIs::Staged || place.is == PlaceIs::Taken && !keeps {
+                place.is = PlaceIs::Free;
+            }
+        }
         if self.left == Left::TakenDown {
             self.take_down();
         }
@@ -2121,7 +2164,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
         self.call();
         let returned = self.returns.replace(PlaceSet::EMPTY);
         self.free(returned);
-        let lent = self.places.iter().any(|place| place.is == PlaceIs::Lent);
+        let lent =
+            !self.out.get().is_empty() || self.places.iter().any(|place| place.is == PlaceIs::Lent);
         let written = !self.lent.out.is_empty() && !self.has(Fault::LentForgotten);
         if lent || written {
             self.waits(cx);
@@ -2824,6 +2868,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
     for ModelPort<'id, L, PLACES, R, Q>
 {
     type Meta = RxMeta;
+    type Held = ModelHeld;
     type Lent = ModelLent;
     const STAGING: usize = PLACES;
     const RING: RingUnits = RingUnits::constant::<RING_UNITS>();
@@ -2833,11 +2878,18 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
         self.counts.rounds = self.counts.rounds.saturating_add(1);
         let returned = self.returns.replace(PlaceSet::EMPTY);
         self.free(returned);
+        if self.has(Fault::DroppedFreesPlace) {
+            for place in &mut self.places {
+                if place.is == PlaceIs::Taken {
+                    place.is = PlaceIs::Free;
+                }
+            }
+        }
         self.held.set(self.places_held());
         returned.len()
     }
 
-    fn round_service(&mut self, _seal: &Sealed) -> StagedPlaces {
+    fn round_service(&mut self, _: &Sealed) -> StagedPlaces {
         self.counts.services = self.counts.services.saturating_add(1);
         let mut staged = StagedPlaces::EMPTY;
         if self.seen.contains(&Anomaly::WalkerLast) {
@@ -2886,12 +2938,9 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
                 continue;
             };
             *free.slot(&mut self.places) = Place {
-                staged: Staged {
-                    head,
-                    meta,
-                    lendable: (lies == Lies::InABuffer).then(|| Lendable::staged(_seal)),
-                },
+                staged: Staged { head, meta },
                 bytes,
+                lies,
                 is: PlaceIs::Staged,
             };
             staged.push(free.widen());
@@ -2900,51 +2949,62 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
         staged
     }
 
-    fn round_unit(
-        &self,
-        _seal: &Sealed,
-        place: Index<PORT_PLACES>,
-    ) -> (&Staged<Self::Meta>, &[u8]) {
-        let at = Self::own(place);
-        let place = at.entry(&self.places);
-        let octets = match self.has(Fault::NeighboursOctets) {
-            true => Index::<PLACES>::residue(at.get().wrapping_add(1)).entry(&self.places),
-            false => place,
-        };
-        (&place.staged, octets.bytes.as_slice())
+    fn round_take(&mut self, _: &Sealed, place: Index<PORT_PLACES>) -> Option<Taken<Self::Held>> {
+        let at = Self::own(place).slot(&mut self.places);
+        if at.is != PlaceIs::Staged {
+            return None;
+        }
+        at.is = PlaceIs::Taken;
+        Some(match at.lies {
+            Lies::InABuffer => {
+                self.out.set(self.out.get().with(place));
+                Taken::Lendable(ModelHeld {
+                    buffer: place,
+                    out: Rc::clone(&self.out),
+                })
+            }
+            Lies::Joined => Taken::Joined,
+        })
     }
 
-    fn round_lend(&mut self, _seal: &Sealed, place: Index<PORT_PLACES>) -> Self::Lent {
-        Self::own(place).slot(&mut self.places).is = match self.has(Fault::LendFreesPlace) {
-            true => PlaceIs::Free,
-            false => PlaceIs::Lent,
+    fn round_unit(&self, _: &Sealed, place: Index<PORT_PLACES>) -> &Staged<Self::Meta> {
+        &Self::own(place).entry(&self.places).staged
+    }
+
+    fn round_held<'s>(&'s self, _: &Sealed, held: &'s Self::Held) -> &'s [u8] {
+        self.octets(held.buffer)
+    }
+
+    fn round_held_mut<'s>(&'s mut self, _: &Sealed, held: &'s mut Self::Held) -> &'s mut [u8] {
+        &mut Self::own(held.buffer).slot(&mut self.places).bytes
+    }
+
+    fn round_joined(&self, _: &Sealed, place: Index<PORT_PLACES>) -> &[u8] {
+        self.octets(place)
+    }
+
+    fn round_joined_mut(&mut self, _: &Sealed, place: Index<PORT_PLACES>) -> &mut [u8] {
+        &mut Self::own(place).slot(&mut self.places).bytes
+    }
+
+    fn round_lend(
+        &mut self,
+        _: &Sealed,
+        place: Index<PORT_PLACES>,
+        held: Self::Held,
+    ) -> Self::Lent {
+        Self::own(place).slot(&mut self.places).is = if self.has(Fault::LendFreesPlace) {
+            self.out.set(self.out.get().without(place));
+            PlaceIs::Free
+        } else {
+            PlaceIs::Lent
         };
         ModelLent {
             place,
+            _held: held,
             returns: Rc::clone(&self.returns),
             waits: self.waits.clone(),
         }
-    }
-
-    fn round_write_addresses(
-        &mut self,
-        _seal: &Sealed,
-        place: Index<PORT_PLACES>,
-        addresses: EthernetAddresses,
-    ) -> Result<(), OutsideTheUnit> {
-        let unit = Self::own(place).slot(&mut self.places);
-        let end = usize::from(addresses.ether_type_at);
-        let Some(target) = end
-            .checked_sub(12)
-            .and_then(|start| unit.bytes.get_mut(start..end))
-            .and_then(|target| target.first_chunk_mut::<12>())
-        else {
-            return Err(OutsideTheUnit);
-        };
-        let [d0, d1, d2, d3, d4, d5] = addresses.destination.octets();
-        let [s0, s1, s2, s3, s4, s5] = addresses.source.octets();
-        *target = [d0, d1, d2, d3, d4, d5, s0, s1, s2, s3, s4, s5];
-        Ok(())
     }
 
     fn round_close(&mut self, _seal: &Sealed, back: PlaceSet) -> Rest {

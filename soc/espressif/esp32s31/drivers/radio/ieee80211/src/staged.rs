@@ -2,19 +2,20 @@
 //! port's round.
 //!
 //! A unit comes down from the ring's service, is read once and takes a place, or goes back at
-//! once, counted, where the port cannot vouch for it or no rule asks for it. In its place it is
-//! read, rewritten, and then lent or returned. A place whose unit is on loan stays taken until a
-//! loan comes home: which one is of no weight, for a lent place holds nothing and nobody names it.
+//! once, counted, where the port cannot vouch for it or no rule asks for it. As the engine takes
+//! it, its buffer's owner goes with it, and the place keeps what the unit is and the evidence of
+//! it; a joined unit's octets stay in its long place, which the table holds. A place whose unit is
+//! on loan stays taken until a loan comes home: which one is of no weight, for a lent place holds
+//! nothing and nobody names it.
 //!
 //! It serves no ring and pends nobody: whoever composes the round says when units are down and
 //! learns from each step whether something went up.
 
-use oer_portable_memory_dma::arena::{Arena, Beyond, Brand, Handle, HandleSet, Home, Loan};
-use oer_portable_memory_hand_over::AffineSpscSender;
+use oer_portable_memory_dma::arena::{Arena, Beyond, Brand, Handle, HandleSet, Held, Home, Loan};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    EthernetAddresses, Lendable, OutsideTheUnit, PLACES, PlaceSet, Rest, RxCryptoStatus,
-    RxEvidence, RxHead, RxHeader, RxMeta, Staged, StagedPlaces, data::Sealed,
+    PLACES, PlaceSet, Rest, RxCryptoStatus, RxEvidence, RxHead, RxHeader, RxMeta, Staged,
+    StagedPlaces, Taken,
 };
 use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, FrameBytes, Place};
@@ -114,10 +115,12 @@ impl<const L: usize> Joined<L> {
 /// What a staging place holds.
 enum Holds<B: Brand, const L: usize> {
     Nothing,
-    /// A unit in its buffer, whose handle's span is the frame.
+    /// A unit that nobody took yet, in its buffer, whose handle's span is the frame.
     Buffer(Handle<B>),
-    /// A unit joined into a long place.
+    /// A unit joined into a long place, taken or not.
     Joined(Joined<L>),
+    /// Nothing of the unit that was taken from here: its buffer is its owner's.
+    Taken,
     /// The place of a unit on loan.
     Lent,
 }
@@ -228,34 +231,34 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
         self.returned
     }
 
-    /// A round opens: every loan that came home rests among the ring's `spares`, and a lent place
-    /// is free for each; how many.
+    /// A round opens: every buffer that came home rests among the ring's `spares`, and a lent place
+    /// is free for each that has one; how many were freed. A buffer without one is of a unit whose
+    /// owner was dropped: its place stays [`Holds::Taken`] until [`Self::stop`].
     pub fn open(&mut self, spares: &HandleSet<H::Brand>) -> usize {
-        let mut home = 0_usize;
-        for stage in &mut self.stages {
-            if !matches!(stage.holds, Holds::Lent) {
-                continue;
-            }
-            let Some(buffer) = H::SET.pick() else {
-                break;
-            };
+        let mut freed = 0_usize;
+        let mut lent = self
+            .stages
+            .iter_mut()
+            .filter(|stage| matches!(stage.holds, Holds::Lent));
+        while let Some(buffer) = H::SET.pick() {
             spares.put(buffer);
-            stage.holds = Holds::Nothing;
-            home = home.saturating_add(1);
+            if let Some(stage) = lent.next() {
+                stage.holds = Holds::Nothing;
+                freed = freed.saturating_add(1);
+            }
         }
-        home
+        freed
     }
 
     /// The units that are down taken into the free places, in the ring's order; what the port cannot
     /// give goes back at once, counted.
     pub fn stage<const BYTES: usize, const DOWN: usize, const LONG: usize>(
         &mut self,
-        seal: &Sealed,
         arena: &Arena<H::Brand, BYTES>,
         ends: &PortEnds<HandleSet<H::Brand>, L, DOWN, LONG>,
         reception: &impl Reception,
     ) -> (StagedPlaces, Up) {
-        self.stage_by(seal, arena, ends, reception, |buffer| {
+        self.stage_by(arena, ends, reception, |buffer| {
             arena.floor(buffer).copy::<HEADER>()
         })
     }
@@ -264,7 +267,6 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
     /// floor, where the hardware alone writes.
     fn stage_by<const BYTES: usize, const DOWN: usize, const LONG: usize>(
         &mut self,
-        seal: &Sealed,
         arena: &Arena<H::Brand, BYTES>,
         ends: &PortEnds<HandleSet<H::Brand>, L, DOWN, LONG>,
         reception: &impl Reception,
@@ -284,11 +286,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
                         });
                     match read {
                         Ok((head, meta)) => Ok(Stage {
-                            unit: Staged {
-                                head,
-                                meta,
-                                lendable: Some(Lendable::staged(seal)),
-                            },
+                            unit: Staged { head, meta },
                             holds: Holds::Buffer(buffer),
                         }),
                         Err(why) => {
@@ -307,15 +305,11 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
                         Ok((octets, head, meta)) => Ok(Stage {
                             // Its place is one of the ring's few, in ordinary memory: it is
                             // copied, never lent.
-                            unit: Staged {
-                                head,
-                                meta,
-                                lendable: None,
-                            },
+                            unit: Staged { head, meta },
                             holds: Holds::Joined(Joined { place, octets }),
                         }),
                         Err(why) => {
-                            give(&ends.places, place);
+                            ends.give(place);
                             Err(why)
                         }
                     }
@@ -335,67 +329,58 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
         (staged, up)
     }
 
-    /// The unit staged at `place`: what it is, and its frame.
-    pub fn unit<'s, const BYTES: usize>(
-        &'s self,
-        arena: &'s Arena<H::Brand, BYTES>,
-        place: Index<PLACES>,
-    ) -> (&'s Staged<RxMeta>, &'s [u8]) {
-        let stage = Self::own(place).entry(&self.stages);
-        let bytes = match &stage.holds {
-            Holds::Buffer(buffer) => arena.bytes(buffer),
-            Holds::Joined(joined) => joined.bytes(),
-            Holds::Nothing | Holds::Lent => &[],
-        };
-        (&stage.unit, bytes)
-    }
-
-    /// The unit at `place` on loan, its place taken until one comes home; `None` of a unit that
-    /// lies in no buffer, which stays as it is.
-    pub fn lend<const BYTES: usize>(
+    /// Take the unit staged at `place`; `None`: none is staged there.
+    pub fn take<const BYTES: usize>(
         &mut self,
         arena: &Arena<H::Brand, BYTES>,
         place: Index<PLACES>,
-    ) -> Option<Loan<H, BYTES>> {
+    ) -> Option<Taken<Held<H>>> {
         let stage = Self::own(place).slot(&mut self.stages);
-        match core::mem::replace(&mut stage.holds, Holds::Lent) {
-            Holds::Buffer(buffer) => Some(arena.loan(buffer)),
+        match core::mem::replace(&mut stage.holds, Holds::Taken) {
+            Holds::Buffer(buffer) => Some(Taken::Lendable(arena.hold(buffer))),
             other => {
+                let joined = matches!(other, Holds::Joined(_));
                 stage.holds = other;
-                None
+                joined.then_some(Taken::Joined)
             }
         }
     }
 
-    /// Write `addresses` into the unit at `place`.
-    ///
-    /// # Errors
-    ///
-    /// The twelve octets fall outside the unit; nothing was written.
-    pub fn write_addresses<const BYTES: usize>(
+    /// What the unit at `place` is, and the evidence of it.
+    pub fn unit(&self, place: Index<PLACES>) -> &Staged<RxMeta> {
+        &Self::own(place).entry(&self.stages).unit
+    }
+
+    /// The frame of the joined unit at `place`. Its handle alone asks, which was made as the long
+    /// place lay here and goes before it does; no type says so, for the handle is an index and
+    /// the place is this table's: another place holds no octets.
+    pub fn joined(&self, place: Index<PLACES>) -> &[u8] {
+        match &Self::own(place).entry(&self.stages).holds {
+            Holds::Joined(joined) => joined.bytes(),
+            Holds::Nothing | Holds::Buffer(_) | Holds::Taken | Holds::Lent => &[],
+        }
+    }
+
+    /// [`Self::joined`], to write.
+    pub fn joined_mut(&mut self, place: Index<PLACES>) -> &mut [u8] {
+        match &mut Self::own(place).slot(&mut self.stages).holds {
+            Holds::Joined(joined) => joined.bytes_mut(),
+            Holds::Nothing | Holds::Buffer(_) | Holds::Taken | Holds::Lent => &mut [],
+        }
+    }
+
+    /// The unit of `held`, taken from `place`, on loan: a place is taken until one comes home.
+    pub fn lend<const BYTES: usize>(
         &mut self,
         arena: &Arena<H::Brand, BYTES>,
         place: Index<PLACES>,
-        addresses: EthernetAddresses,
-    ) -> Result<(), OutsideTheUnit> {
-        let bytes = match &mut Self::own(place).slot(&mut self.stages).holds {
-            Holds::Buffer(buffer) => arena.bytes_mut(buffer),
-            Holds::Joined(joined) => joined.bytes_mut(),
-            Holds::Nothing | Holds::Lent => &mut [],
-        };
-        let end = usize::from(addresses.ether_type_at);
-        let target = end
-            .checked_sub(12)
-            .and_then(|start| bytes.get_mut(start..end))
-            .and_then(|target| target.first_chunk_mut::<12>())
-            .ok_or(OutsideTheUnit)?;
-        let [d0, d1, d2, d3, d4, d5] = addresses.destination.octets();
-        let [s0, s1, s2, s3, s4, s5] = addresses.source.octets();
-        *target = [d0, d1, d2, d3, d4, d5, s0, s1, s2, s3, s4, s5];
-        Ok(())
+        held: Held<H>,
+    ) -> Loan<H, BYTES> {
+        Self::own(place).slot(&mut self.stages).holds = Holds::Lent;
+        arena.loan(held)
     }
 
-    /// The round closes: the units of `back` go back to the ring.
+    /// The round closes: the places of `back` are free, and what lies in one goes back to the ring.
     pub fn close<const DOWN: usize, const LONG: usize>(
         &mut self,
         ends: &PortEnds<HandleSet<H::Brand>, L, DOWN, LONG>,
@@ -408,7 +393,13 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
             }
             match core::mem::replace(&mut stage.holds, Holds::Nothing) {
                 Holds::Buffer(buffer) => ends.spares.put(buffer),
-                Holds::Joined(Joined { place, .. }) => give(&ends.places, place),
+                Holds::Joined(Joined { place, .. }) => ends.give(place),
+                // Its owner let the buffer go: one that is home goes up for it. Which one is of no
+                // weight; what else is home is the next opening's.
+                Holds::Taken => match H::SET.pick() {
+                    Some(buffer) => ends.spares.put(buffer),
+                    None => continue,
+                },
                 // No round names a place that it staged nothing into, nor one it lent.
                 Holds::Nothing | Holds::Lent => continue,
             }
@@ -420,6 +411,22 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
             Rest::Signal
         };
         (rest, up)
+    }
+
+    /// The radio stopped, and no engine holds a unit: what was staged and not read goes back, and
+    /// the place of a unit whose owner was dropped is free. A lent one waits for its loan.
+    pub fn stop<const DOWN: usize, const LONG: usize>(
+        &mut self,
+        ends: &PortEnds<HandleSet<H::Brand>, L, DOWN, LONG>,
+    ) {
+        for stage in &mut self.stages {
+            match core::mem::replace(&mut stage.holds, Holds::Nothing) {
+                Holds::Buffer(buffer) => ends.spares.put(buffer),
+                Holds::Joined(Joined { place, .. }) => ends.give(place),
+                Holds::Lent => stage.holds = Holds::Lent,
+                Holds::Nothing | Holds::Taken => {}
+            }
+        }
     }
 
     /// The port's own place of the round's.
@@ -467,17 +474,6 @@ fn read(
         ..received::evidence(header, reception.channel())
     };
     Ok((octets, head, meta))
-}
-
-/// A long place back up. Its queue has a cell for each of them ([`Staging::new`]), so it is never
-/// refused.
-fn give<const L: usize, const LONG: usize>(
-    places: &AffineSpscSender<'static, Place<'static, L>, LONG>,
-    place: Place<'static, L>,
-) {
-    if places.try_send(place).is_err() {
-        // Not a case.
-    }
 }
 
 #[cfg(test)]

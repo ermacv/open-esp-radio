@@ -48,6 +48,7 @@ use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
 };
 use oer_soc_espressif_family_radio_ieee80211_receive_list::{Anomaly, RebindBlocked};
 
+pub mod life;
 pub mod link;
 mod mac;
 mod port;
@@ -58,7 +59,7 @@ pub mod server;
 pub mod staged;
 pub mod transmit;
 pub mod writes;
-pub use mac::{MacEvents, MacRaise, MacSeen, mac_hand_over, wifi_interrupt};
+pub use mac::{HandlerPend, MacEvents, MacRaise, MacSeen, mac_hand_over, wifi_interrupt};
 pub use port::{Receive, Running, Stopped};
 pub use ring::HalRing;
 
@@ -330,6 +331,27 @@ pub struct PortEnds<S: Spares + 'static, const L: usize, const DOWN: usize, cons
     pub spares: &'static S,
     /// Long places up.
     pub places: AffineSpscSender<'static, Place<'static, L>, PLACES>,
+}
+
+impl<S: Spares + 'static, const L: usize, const DOWN: usize, const PLACES: usize>
+    PortEnds<S, L, DOWN, PLACES>
+{
+    /// A long place back up. Its queue has a cell for each of them, so it is never refused.
+    pub(crate) fn give(&self, place: Place<'static, L>) {
+        if self.places.try_send(place).is_err() {
+            // Not a case.
+        }
+    }
+
+    /// Every unit that is down goes back unread: its buffer to the spares, its long place up.
+    pub(crate) fn bring_home(&self) {
+        while let Ok(down) = self.down.try_receive() {
+            match down {
+                Down::Rebound { buffer, .. } => self.spares.put(buffer),
+                Down::Joined { place, .. } => self.give(place),
+            }
+        }
+    }
 }
 
 /// What a bank's enable word is to its guard: a mask published, and every

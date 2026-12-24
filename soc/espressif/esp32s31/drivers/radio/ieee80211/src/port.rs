@@ -37,7 +37,7 @@ pub struct Receive<
 {
     server: V,
     /// The port's ends; the units down are its reader's to take and give
-    /// back.
+    /// back while the port runs.
     pub ends: PortEnds<<V::Ring as KeeperRing>::Spares, L, DOWN, PLACES>,
 }
 
@@ -95,8 +95,8 @@ where
         self.server.needs_stop(&mut running.serving)
     }
 
-    /// The stop: the bank masked first, then the ring's service ended. Refuses nothing: what was
-    /// sent down before the end is still down, for its reader to give back.
+    /// The stop: the bank masked first, then the ring's service ended, then what it had sent down
+    /// brought home unread. Refuses nothing, and leaves nothing for its caller to remember.
     pub async fn stop<'e, E: BankEnable>(
         &mut self,
         running: Running<'e, E, V::Serving>,
@@ -105,6 +105,7 @@ where
         let Running { unmasked, serving } = running;
         let bank = unmasked.mask();
         let ended = self.server.stop(serving, hart).await;
+        self.ends.bring_home();
         Stopped { bank, ended }
     }
 }

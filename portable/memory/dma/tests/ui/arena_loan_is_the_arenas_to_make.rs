@@ -34,7 +34,7 @@ impl Home for Port {
 
 /// An arena lends out of its own place.
 pub fn lent(arena: &RxArena, handle: Handle<Rx>) -> Loan<Port, 256> {
-    arena.loan(handle)
+    arena.loan(arena.hold(handle))
 }
 
 /// Anybody can have a place of the brand's type, which is no place of its handles: it gives no
@@ -43,10 +43,11 @@ pub fn lent(arena: &RxArena, handle: Handle<Rx>) -> Loan<Port, 256> {
 pub fn of_another_place(
     place: &'static ArenaPlace<Rx, 256>,
     mut handle: Handle<Rx>,
+    held: Held<Port>,
 ) -> Loan<Port, 256> {
     let _ = place.bytes(&handle); // ui-error: E0624
     let _ = place.bytes_mut(&mut handle); // ui-error: E0624
-    Loan::of(place, handle) // ui-error: E0624
+    Loan::of(place, held) // ui-error: E0624
 }
 
 /// The bytes are the loan's: they do not outlive it.

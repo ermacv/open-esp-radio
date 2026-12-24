@@ -41,7 +41,8 @@ use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
-    NoDenial, TX_QUEUES, TxAir, TxAnomaly, TxDevice, TxIndication, TxLaid, TxSent, entries,
+    NoDenial, TX_QUEUES, TxAir, TxAnomaly, TxDevice, TxIndication, TxLaid, TxMac, TxParts, TxSent,
+    entries,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, ResetMac};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
@@ -445,12 +446,14 @@ impl<'id> Sender<'_, 'id> {
         f: impl FnOnce(&mut ProbePort<'_, '_, '_, 'id, K>) -> T,
     ) -> T {
         let mut device = TxDevice {
-            mac: &mut mac,
-            installation: &mut self.installation,
-            air: &mut self.air,
-            powers: self.powers,
-            counter,
-            indication: &mut self.raised,
+            mac: TxMac::Runs(&mut mac),
+            parts: TxParts {
+                installation: &mut self.installation,
+                air: &mut self.air,
+                powers: self.powers,
+                counter,
+                indication: &mut self.raised,
+            },
         };
         f(&mut Port {
             book: &mut *self.book,

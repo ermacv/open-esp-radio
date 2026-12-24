@@ -15,6 +15,13 @@ const RUNTIME_ENTRY: usize = staged::runtime_entry(include_bytes!(env!("PSRAM_RU
 // The harts the runtime uses: the bootstrap opens a used secondary's
 // instruction bus to the cache before the handoff.
 const RUNTIME_HARTS: u32 = staged::runtime_harts(include_bytes!(env!("PSRAM_RUNTIME_BIN")));
+// The image is here, so here its length is counted against the boot's budget.
+const _: () = {
+    let image = include_bytes!(env!("PSRAM_RUNTIME_BIN"));
+    if !profile::is_in_time_unread(image.len(), staged::runtime_zeroed(image)) {
+        panic!("a start of this image that nobody reads fits the boot's budget");
+    }
+};
 const FLASH_CAPACITY_BYTES: u32 = include!(concat!(env!("OUT_DIR"), "/flash-capacity.rs"));
 // The flash offset the XIP window's base shows: the application
 // partition the vendor's second stage writes this image to.

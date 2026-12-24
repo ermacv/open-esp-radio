@@ -45,34 +45,40 @@ pub const HEADER_BYTES: usize = size_of::<Header>();
 /// Byte offset of [`Header::payload_crc32`] in the image.
 pub const CRC_OFFSET: usize = offset_of!(Header, payload_crc32);
 
+/// The header's word at octet `start` of an image, readable in a constant. `None` for an image
+/// too short to hold it.
+const fn word_of(image: &[u8], start: usize) -> Option<u32> {
+    let Some((_, rest)) = image.split_at_checked(start) else {
+        return None;
+    };
+    match rest.first_chunk::<4>() {
+        Some(word) => Some(u32::from_le_bytes(*word)),
+        None => None,
+    }
+}
+
 /// The entry word of an image's header, readable in a constant: the address
 /// the bootstrap enters. `None` for an image too short to hold it.
 pub const fn entry_of(image: &[u8]) -> Option<u32> {
-    const START: usize = offset_of!(Header, entry);
-    if image.len() < START + size_of::<u32>() {
-        return None;
-    }
-    Some(u32::from_le_bytes([
-        image[START],
-        image[START + 1],
-        image[START + 2],
-        image[START + 3],
-    ]))
+    word_of(image, offset_of!(Header, entry))
 }
 
 /// The used-hart mask of an image's header, readable in a constant. `None`
 /// for an image too short to hold it.
 pub const fn harts_of(image: &[u8]) -> Option<u32> {
-    const START: usize = offset_of!(Header, harts);
-    if image.len() < START + size_of::<u32>() {
-        return None;
+    word_of(image, offset_of!(Header, harts))
+}
+
+/// The octets that the bootstrap zeroes behind an image's payload, by its header, readable in a
+/// constant. `None` for an image too short to hold it.
+pub const fn zeroed_of(image: &[u8]) -> Option<u32> {
+    match (
+        word_of(image, offset_of!(Header, bss_start)),
+        word_of(image, offset_of!(Header, bss_end)),
+    ) {
+        (Some(start), Some(end)) => Some(end.saturating_sub(start)),
+        _ => None,
     }
-    Some(u32::from_le_bytes([
-        image[START],
-        image[START + 1],
-        image[START + 2],
-        image[START + 3],
-    ]))
 }
 
 impl Header {
@@ -172,6 +178,20 @@ mod tests {
         assert_eq!(HARTS, Some(0b11));
         assert_eq!(harts_of(&image(0)), Some(0b11));
         assert_eq!(harts_of(&IMAGE[..offset_of!(Header, harts) + 3]), None);
+    }
+
+    #[test]
+    fn the_zeroed_octets_are_those_between_the_header_s_bounds() {
+        assert_eq!(zeroed_of(&image(0)), Some(0x100));
+        assert_eq!(
+            zeroed_of(&image(0)[..offset_of!(Header, bss_end) + 3]),
+            None
+        );
+        let reversed = Header {
+            bss_end: 0x1fff,
+            ..header(0)
+        };
+        assert_eq!(zeroed_of(&reversed.to_le_bytes()), Some(0));
     }
 
     #[test]

@@ -33,16 +33,25 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   takes the indication its life raised.
 - **The port** (`Receive`, `Running`, `Stopped`) starts the ring's server with
   the published ring, the acceptance point, then publishes the MAC bank's mask;
-  its stop masks the bank and ends the service. It refuses nothing: what is
-  still down is its reader's to give back.
+  its stop masks the bank, ends the service and brings home what was still down,
+  unread. It refuses nothing.
+- **The port's life** (`life`) has two things. `Needs` joins the four that ask for a
+  stop (the ring's server, the transmit device, the session, the MAC's fatal
+  assertion) into the contract's one signal, which stands until its answer.
+  `Rights` makes the contract's rights: the radio is said to be stopped for a MAC at
+  its reset, which is lent to the call, or for one that never came.
 - **The MAC bank's handler** (`wifi_interrupt`) samples RAW, then STATUS,
   ORs what they hold into its latch (`MacRaise`, `MacSeen`) and acknowledges
   the sample: the RAW one when it holds a fatal assertion, whose word is kept
   in a queue of depth one (a second while the first lies is latched as
   `FatalWordNotKept`), the STATUS one otherwise. For a receive (`RxSuccess`
-  or `Auxiliary`) it pends the task that serves the ring through its `Pend`, from
+  or `Auxiliary`) it pends the task that serves the ring, and for a chain's end or a
+  fatal assertion the port's own, each through its `Pend`, from
   the handler's own witness (`Here`). It reads the bank through
   `MacEvents`, which the crate implements for the HAL's event registers.
+- **The transmit device** (`transmit::TxDevice`) has the MAC's queues while the MAC runs
+  (`TxMac::Runs`). Of a stopped radio it has none: it lends and lays buffers and
+  settles the chains that the reset ended, and touches no register.
 - **The MAC bank's enable word** is held as a guard of two states, `Masked`
   and `Unmasked`, over one core whose drop masks every source. A way out of
   any scope masks the bank.
@@ -78,9 +87,14 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
 - **The staging places** (`staged`) are where a unit lies from the queue down to
   its return, over the rounds of the port contract. A unit that the port cannot
   vouch for, or that no interface's rule asks for, goes back at once, counted by
-  its reason. A unit in its buffer may be lent: the loan comes home by its drop,
-  whoever drops it and in whatever order, and the next round frees a place for
-  each. A joined unit is read and rewritten in its long place and is never lent.
+  its reason. As a unit in its buffer is taken, the buffer's owner goes with it
+  (the arena's `Held`), and the table keeps what the unit is and the evidence of
+  it. The owner is lent on, let go by its reader, or dropped: each brings the
+  buffer to one set of handles at rest, from which a round's close takes one for
+  each unit released, and a round's opening every one there is, freeing a lent
+  place for each that has one. The place of a unit that was dropped is the
+  stop's to free (`Staging::stop`). A joined unit is read and rewritten in its
+  long place, which stays in the table, and is never lent.
   That the arena is the ring, a buffer a staging place and a reserve, and that
   the queue down has a cell for all that can be in it, is held at build.
 

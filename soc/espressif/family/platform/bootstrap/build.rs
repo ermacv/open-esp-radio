@@ -2,8 +2,10 @@
 //! `[[sections]]` (`oer_build_chip_render::sections::bootstrap_entry`), and
 //! its PMA program (`pma.s`) from the chain of the chip the HAL selects
 //! through the platform port (`DEP_OER_SOC_ESPRESSIF_FAMILY_CONTRACTS_PLATFORM_CHIP`,
-//! `oer_build_chip_render::pma::tracked`), into the build directory, where the entry
-//! includes them. Without a chip the program does not assemble.
+//! `oer_build_chip_render::pma::tracked`) and the alignment of its exception
+//! entry (`trap.s`, `oer_build_chip_render::vectors::exception_entry`) from the
+//! same chip, into the build directory, where the entry includes them. Without a
+//! chip neither assembles.
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=build.rs");
@@ -20,11 +22,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .map_err(|id| format!("the port's chip id {id:?} is not UTF-8"))
         })
         .transpose()?;
-    let (pma, files) = oer_build_chip_render::pma::tracked(chip.as_deref())?;
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../..");
-    for file in files {
-        println!("cargo:rerun-if-changed={}", root.join(file).display());
+    for (name, (text, files)) in [
+        (
+            "pma.s",
+            oer_build_chip_render::pma::tracked(chip.as_deref())?,
+        ),
+        (
+            "trap.s",
+            oer_build_chip_render::vectors::exception_entry(chip.as_deref())?,
+        ),
+    ] {
+        for file in files {
+            println!("cargo:rerun-if-changed={}", root.join(file).display());
+        }
+        std::fs::write(out.join(name), text)?;
     }
-    std::fs::write(out.join("pma.s"), pma)?;
     Ok(())
 }

@@ -25,7 +25,7 @@ use crate::system::root::rights::ConsoleParts;
 use oer_portable_memory_placement::Right;
 use oer_portable_records_diagnostics::{Note, Patience, Written};
 use oer_portable_time_values::{CounterRate, Duration};
-use oer_portable_values_counter::{Reading, Ticks};
+use oer_portable_values_counter::{Hertz, Reading, Ticks};
 use oer_soc_espressif_esp32s31_pac::{
     cnnt_sys::UsbSerialJtagPhyClockReset,
     hp_sys_clkrst::UsbSerialJtagBusClock,
@@ -108,8 +108,12 @@ pub const EARLY_PATIENCE: Patience<HartCycles> = const {
 /// at the slowest rate the CPU runs at ([`SLOWEST_CPU`]), rounded up. A faster
 /// CPU waits shorter. The bootstrap's watchdog counts it after the boot's
 /// deadline.
-pub const EARLY_RECORD_LONGEST: Duration =
-    CounterRate::new(SLOWEST_CPU).time_up(EARLY_PATIENCE.get().wide());
+pub const EARLY_RECORD_LONGEST: Duration = early_record_at(SLOWEST_CPU);
+
+/// The longest an early record waits for room while the CPU runs at `cpu`, rounded up.
+pub const fn early_record_at(cpu: Hertz) -> Duration {
+    CounterRate::new(cpu).time_up(EARLY_PATIENCE.get().wide())
+}
 
 impl<P: Placement, B: Placement, C: Placement> Console for ConsoleRegisters<P, B, C> {
     type Endpoint = Endpoint<P>;

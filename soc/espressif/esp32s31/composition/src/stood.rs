@@ -20,7 +20,8 @@ pub enum Stood {
     /// This image runs nothing on the hart, so no program of it stood anywhere: a counter the
     /// ROM found is of the ROM's own code.
     Held,
-    /// Nothing says: the supply was lost, or the RTC's domain was reset.
+    /// Nothing says: the supply was lost, or the RTC's domain was reset, or the last start had
+    /// not released this hart, and what is kept of it is of an older one.
     Untold,
     /// At this address.
     At(u32),

@@ -139,12 +139,19 @@ pub trait Spares {
     /// A buffer's handle.
     type Buffer;
 
+    /// `buffer` rests there.
+    fn put(&self, buffer: Self::Buffer);
+
     /// One spare, if one rests there.
     fn pick(&self) -> Option<Self::Buffer>;
 }
 
 impl<B: Brand> Spares for HandleSet<B> {
     type Buffer = Handle<B>;
+
+    fn put(&self, buffer: Handle<B>) {
+        Self::put(self, buffer);
+    }
 
     fn pick(&self) -> Option<Handle<B>> {
         Self::pick(self)
@@ -219,6 +226,7 @@ pub enum Down<'p, B, const L: usize> {
 /// # struct Nowhere;
 /// # impl Spares for Nowhere {
 /// #     type Buffer = u32;
+/// #     fn put(&self, _: u32) {}
 /// #     fn pick(&self) -> Option<u32> { None }
 /// # }
 /// # struct Empty;

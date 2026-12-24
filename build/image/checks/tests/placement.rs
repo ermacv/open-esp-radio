@@ -64,6 +64,11 @@ fn linked(name: &str, extra: Option<(&str, SectionKind)>) -> Vec<u8> {
         flags: SymbolFlags::None,
     };
     entry.add_symbol(symbol("_start", SymbolSection::Section(code), 12));
+    let (facts, _) = oer_build_chip_facts::tracked::facts("esp32s31").unwrap();
+    let alignment = facts.interrupts.unwrap().mtvec_alignment_bytes;
+    let trap = entry.add_section(Vec::new(), b".trap.entry".to_vec(), SectionKind::Text);
+    entry.append_section_data(trap, &0x00008067_u32.to_le_bytes(), alignment.into());
+    entry.add_symbol(symbol("_bootstrap_trap", SymbolSection::Section(trap), 4));
     let helper = entry.add_symbol(symbol("dependency_helper", SymbolSection::Undefined, 0));
     entry
         .add_relocation(

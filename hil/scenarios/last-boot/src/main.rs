@@ -345,16 +345,8 @@ const STEPS: &[Step] = &[
         end: Told::IllegalInstruction,
         starts: 2,
     },
-    Step {
-        name: "trap-again",
-        act: Act::End(Way::Trapped),
-        cause: (ResetReason::RtcWatchdog, WATCHDOG_OF_ALL),
-        stood: Place::Untold,
-        end: Told::IllegalInstruction,
-        starts: 3,
-    },
-    // A start that called itself well begins anew: neither its own failure nor what comes
-    // after it is the second.
+    // The second failure of the row, but of a start that had called itself well: it is none of
+    // it, and neither is what comes after it.
     Step {
         name: "well-then-trap",
         act: Act::WellThen(Way::Trapped),
@@ -378,6 +370,16 @@ const STEPS: &[Step] = &[
         stood: Place::Somewhere,
         end: Told::Program(FAULT),
         starts: 3,
+    },
+    // The second failure behind the other, in the third start of its row: the failures are
+    // counted, and not the starts.
+    Step {
+        name: "fault-again",
+        act: Act::End(Way::Fault),
+        cause: (ResetReason::RtcWatchdog, WATCHDOG_OF_ALL),
+        stood: Place::Untold,
+        end: Told::Program(FAULT),
+        starts: 4,
     },
     Step {
         name: "well-then-unmapped-flash",

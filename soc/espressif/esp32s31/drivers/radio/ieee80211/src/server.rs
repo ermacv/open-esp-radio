@@ -49,7 +49,7 @@ pub trait RingServer<const L: usize, const DOWN: usize, const PLACES: usize> {
     /// Whether the walk saw what the hardware must not do. Raised, it stands until the stop, and
     /// nothing is served.
     fn needs_stop(&mut self, serving: &mut Self::Serving) -> Signal;
-    /// End the service. What it sent down before is still down, for the port to give back.
+    /// End the service. What it sent down before is still down: the port brings it home.
     fn stop(
         &mut self,
         serving: Self::Serving,

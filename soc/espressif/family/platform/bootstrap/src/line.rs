@@ -8,18 +8,33 @@
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_contracts_platform::EarlyText;
 
-/// A line that a start prints on its way to the runtime, each at most once. A failure's line is
-/// none of them: it ends the start.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Line {
+/// The lines and their list, which is so whole by its making.
+macro_rules! lines {
+    ($($(#[$doc:meta])* $line:ident,)*) => {
+        /// A line that a start prints on its way to the runtime, each at most once and in this
+        /// order. A failure's line is none of them: it ends the start.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub enum Line {
+            $($(#[$doc])* $line,)*
+        }
+
+        impl Line {
+            /// Every line of a start.
+            pub const ALL: &'static [Self] = &[$(Self::$line,)*];
+        }
+    };
+}
+
+lines! {
     /// The stage the last start reached, and this one's number.
     Start,
-    /// Where each hart stood.
+    /// Where the boot hart stood.
     Stood,
     SlowClock,
     Brownout,
     Caches,
     Flash,
+    /// The first at the boot's own CPU clock.
     CpuClock,
     /// Whether the voltage monitor's loop drives the harts' regulator, and what it came to.
     CoreVoltage,
@@ -34,25 +49,10 @@ pub enum Line {
 }
 
 impl Line {
-    /// Every line of a start.
-    pub const ALL: [Self; 16] = [
-        Self::Start,
-        Self::Stood,
-        Self::SlowClock,
-        Self::Brownout,
-        Self::Caches,
-        Self::Flash,
-        Self::CpuClock,
-        Self::CoreVoltage,
-        Self::Init,
-        Self::PsramSupply,
-        Self::Psram,
-        Self::SourceCrc,
-        Self::DestinationCrc,
-        Self::FlashTiming,
-        Self::FlashTuned,
-        Self::Handoff,
-    ];
+    /// How many lines come before this one at the most.
+    pub const fn before(self) -> usize {
+        self as usize
+    }
 }
 
 #[cfg(any(test, target_arch = "riscv32"))]

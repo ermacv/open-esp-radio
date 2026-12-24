@@ -421,24 +421,11 @@ fn line(write: impl FnOnce(&mut crate::line::Text)) -> std::string::String {
 }
 
 #[test]
-fn the_record_of_where_the_harts_stood_names_the_image_s_alone() {
-    let stood = |stood, harts| {
-        let record = super::StoodRecord { stood, harts };
-        record
-            .is_known()
-            .then(|| line(|text| record.write(|octets| text.push(octets))))
-    };
+fn the_record_of_where_the_boot_hart_stood_gives_its_address() {
     assert_eq!(
-        stood([0x2f00_31b2, 0], 0b11).as_deref(),
-        Some("OER_BOOT stood hart0=0x2f0031b2 hart1=0x00000000\r\n")
+        line(|text| super::StoodRecord(0x2f00_31b2).write(|octets| text.push(octets))),
+        "OER_BOOT stood hart0=0x2f0031b2\r\n"
     );
-    // The ROM found one of its own for a hart that the image does not run.
-    assert_eq!(
-        stood([0x2f00_31b2, 0x2f80_8c66], 0b01).as_deref(),
-        Some("OER_BOOT stood hart0=0x2f0031b2\r\n")
-    );
-    assert_eq!(stood([0, 0x2f80_8c66], 0b01), None);
-    assert_eq!(stood([0, 0], 0b11), None);
 }
 
 /// Each of them with its largest values goes out whole: its end is there.

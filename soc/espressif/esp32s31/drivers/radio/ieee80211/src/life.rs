@@ -1,0 +1,216 @@
+//! What the port's life stands on: the one signal that it needs a stop, and the rights that say
+//! where the radio is.
+//!
+//! - [`Needs`] joins the four that ask for a stop (the ring's server, the transmit device, the
+//!   session, the MAC's fatal assertion) into the contract's one signal
+//!   ([`Facts::needs_stop`](oer_protocols_ieee80211_contracts_lower_mac::Facts::needs_stop)).
+//! - [`Rights`] makes the contract's rights. The radio is said to be stopped for the MAC at its
+//!   reset, which is lent to the call, or at a failed start by the session's word that none came.
+
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    LiveRunning, PortKey, Retired, RetuneFailed, Retuning, Running, Signal, Starting, StopFrom,
+    StopRight, Stopped, Stopping, UnitsHome,
+};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
+    client::ResetMac,
+    registers::{MacInterruptSeen, MacPlacement},
+};
+
+use crate::{MacSeen, link::NoRadio, link::StopNeeded, transmit::TxIndication};
+
+/// Whether the port needs a stop, over one run.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Need {
+    /// Nobody asked.
+    None,
+    /// One did, and the stop is not asked yet.
+    Stands,
+    /// It was answered: the stop is asked, or no run is there. Nothing raises it before the
+    /// next start.
+    Answered,
+}
+
+/// The one signal that the port needs a stop. It stands from the first that asks to the answer,
+/// which is one to all of them.
+#[derive(Debug)]
+pub struct Needs {
+    need: Need,
+}
+
+impl Default for Needs {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Needs {
+    /// Of a port at rest: nothing raises it.
+    pub const fn new() -> Self {
+        Self {
+            need: Need::Answered,
+        }
+    }
+
+    /// A start begins: what lies in the handler's and the session's latches is an ended run's.
+    pub fn begin(&mut self, mac: &mut MacSeen, session: &mut StopNeeded) {
+        mac.begin();
+        session.begin();
+        self.need = Need::None;
+    }
+
+    /// Take what the ring's server says and what the handler and the session latched. The transmit
+    /// device raises for itself ([`TxIndication`]).
+    pub fn look(&mut self, ring: Signal, mac: &mut MacSeen, session: &mut StopNeeded) -> Signal {
+        // Each is emptied, whatever the others say.
+        let fatal = mac.take().contains(MacInterruptSeen::FatalAssertion);
+        let session = session.take().is_some();
+        if ring.is_raised() || fatal || session {
+            self.raise();
+        }
+        self.signal()
+    }
+
+    /// Whether it stands.
+    pub const fn signal(&self) -> Signal {
+        match self.need {
+            Need::Stands => Signal::Raised,
+            Need::None | Need::Answered => Signal::Quiet,
+        }
+    }
+
+    /// The stop is asked, or the start in which it rose failed.
+    pub const fn answered(&mut self) {
+        self.need = Need::Answered;
+    }
+}
+
+impl TxIndication for Needs {
+    fn raise(&mut self) {
+        if self.need == Need::None {
+            self.need = Need::Stands;
+        }
+    }
+}
+
+/// Why a start that failed leaves the radio stopped.
+pub enum NotRunning<'m, M: MacPlacement> {
+    /// The session had no MAC to lend: nothing began. It is the session's word and no proof: only
+    /// the port, whose question it answers, hands it on.
+    NoMac(NoRadio),
+    /// The MAC is at its reset.
+    Reset(&'m ResetMac<M>),
+}
+
+/// The port's key to the contract's rights. The radio is stopped where the MAC is at its reset
+/// or never came, and no other call here says so.
+///
+/// A halted MAC is not at its reset:
+///
+/// ```compile_fail,E0308
+/// use oer_protocols_ieee80211_contracts_lower_mac::{Stopped, Stopping};
+/// use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::life::Rights;
+/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::HaltedMac;
+/// fn ended<'id>(rights: &Rights<'id>, stopping: Stopping<'id>, mac: &HaltedMac) -> Stopped<'id> {
+///     rights.stopped(stopping, mac)
+/// }
+/// ```
+///
+/// and the key under it is out of reach:
+///
+/// ```compile_fail,E0616
+/// use oer_protocols_ieee80211_contracts_lower_mac::{Stopped, Stopping};
+/// use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::life::Rights;
+/// fn ended<'id>(rights: &Rights<'id>, stopping: Stopping<'id>) -> Stopped<'id> {
+///     rights.key.stopped(stopping)
+/// }
+/// ```
+///
+/// With the MAC at its reset it builds:
+///
+/// ```
+/// use oer_protocols_ieee80211_contracts_lower_mac::{Stopped, Stopping};
+/// use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::life::Rights;
+/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
+/// fn ended<'id>(rights: &Rights<'id>, stopping: Stopping<'id>, mac: &ResetMac) -> Stopped<'id> {
+///     rights.stopped(stopping, mac)
+/// }
+/// ```
+#[derive(Debug)]
+pub struct Rights<'id> {
+    key: PortKey<'id>,
+}
+
+impl<'id> Rights<'id> {
+    /// Over the key that the installation's mint gave its port.
+    pub const fn new(key: PortKey<'id>) -> Self {
+        Self { key }
+    }
+
+    /// A start began.
+    pub const fn start(&self, stopped: Stopped<'id>) -> Starting<'id> {
+        self.key.start(stopped)
+    }
+
+    /// A start is confirmed.
+    pub const fn started(&self, starting: Starting<'id>) -> (Running<'id>, LiveRunning<'id>) {
+        self.key.started(starting)
+    }
+
+    /// A start failed, and the radio is stopped by what `because` shows.
+    pub fn start_failed<M: MacPlacement>(
+        &self,
+        starting: Starting<'id>,
+        because: NotRunning<'_, M>,
+    ) -> Stopped<'id> {
+        match because {
+            NotRunning::NoMac(_) | NotRunning::Reset(_) => self.key.start_failed(starting),
+        }
+    }
+
+    /// A retune began.
+    pub const fn retune(&self, running: Running<'id>, live: LiveRunning<'id>) -> Retuning<'id> {
+        self.key.retune(running, live)
+    }
+
+    /// A retune is confirmed.
+    pub const fn retuned(&self, retuning: Retuning<'id>) -> (Running<'id>, LiveRunning<'id>) {
+        self.key.retuned(retuning)
+    }
+
+    /// A retune failed.
+    pub const fn retune_failed(&self, retuning: Retuning<'id>) -> RetuneFailed<'id> {
+        self.key.retune_failed(retuning)
+    }
+
+    /// A stop began.
+    pub fn stop(&self, from: StopFrom<'id>) -> Stopping<'id> {
+        self.key.stop(from)
+    }
+
+    /// A stop is confirmed: the MAC is at its reset.
+    pub const fn stopped<M: MacPlacement>(
+        &self,
+        stopping: Stopping<'id>,
+        _mac: &ResetMac<M>,
+    ) -> Stopped<'id> {
+        self.key.stopped(stopping)
+    }
+
+    /// Every unit and every transmit buffer is home.
+    pub const fn units_home(&self) -> UnitsHome<'id> {
+        self.key.units_home()
+    }
+
+    /// The installation is retired.
+    pub fn retire(&self, stopped: Stopped<'id>, units: UnitsHome<'id>) -> Retired<'id> {
+        self.key.retire(stopped, units)
+    }
+
+    /// The installation is released.
+    pub const fn release(&self, retired: Retired<'id>, right: StopRight<'id>) {
+        self.key.release(retired, right);
+    }
+}
+
+#[cfg(test)]
+mod tests;
