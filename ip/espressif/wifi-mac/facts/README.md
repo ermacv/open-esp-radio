@@ -11,8 +11,8 @@ what they cite. The form is the
 The receive cursors and the transmit queues' heads state `low-bits`: the word
 keeps 20 bits of an address in the instance's memory, and
 `RX_DESCRIPTOR_HIGH_WINDOW.ADDRESS_HIGH` is the receive cursors' high field, which
-takes that memory's prefix alone. A next descriptor of zero is none
-(`zero-is-none`), so no structure the walker is given lies where its kept bits are
+takes that memory's prefix alone. A next and a last descriptor of zero
+are none (`zero-is-none`), so no structure the walker is given lies where its kept bits are
 zero.
 
 ## Interrupts and the doorbell
