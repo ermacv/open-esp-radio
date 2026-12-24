@@ -47,6 +47,14 @@ pub trait BootProfile: Sized {
     /// The PLLs' power in the PMU's active state, lent to the chip's CPU
     /// clock and PSRAM drivers.
     type Active;
+    /// What supplies the harts and the LP system: the regulators, the loop that can drive
+    /// them, and what says whether it does on this chip.
+    type CoreVoltage;
+    /// The loop driving the regulators, as long as it lives, or nothing on a chip that it
+    /// does not drive.
+    type VoltageKept<'a>
+    where
+        Self: 'a;
     /// The PSRAM's devices, those its driver is lent and its MMU, which the driver
     /// retires with its loan; and beside them what says this chip's supply level
     /// ([`psram_supply`](Self::psram_supply)).
@@ -159,16 +167,36 @@ pub trait BootProfile: Sized {
         deadline: &BootDeadline<'_, Self::Monotonic>,
     ) -> Result<FlashTiming, BootFailure>;
     /// Bring the CPU clock to the image's profile with the chip's CPU clock
-    /// driver, over the devices of `clock` and `active`: the driver's word
-    /// for how it started.
+    /// driver, over the devices of `clock` and `active`, the regulators of `voltage` at
+    /// their known code first: the driver's word for how it started.
     ///
     /// # Errors
     /// The driver's failure, as the bootstrap reports it.
     fn cpu_clock(
         clock: &mut Self::Clock,
         active: &mut Self::Active,
+        voltage: &mut Self::CoreVoltage,
         deadline: &BootDeadline<'_, Self::Monotonic>,
     ) -> Result<&'static str, BootFailure>;
+    /// Give the regulators of `voltage` to the loop, on a chip that carries what the loop
+    /// needs, with the clock it runs from held on over `clock` and `active`: the loop
+    /// running, and the boot's word of what drives.
+    ///
+    /// # Errors
+    /// The driver's failure, as the bootstrap reports it; the regulators are at their known
+    /// code then.
+    fn automatic_voltage<'a>(
+        voltage: &'a mut Self::CoreVoltage,
+        clock: &mut Self::Clock,
+        active: &mut Self::Active,
+        deadline: &BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<
+        (
+            Self::VoltageKept<'a>,
+            oer_soc_espressif_family_boot::voltage::CoreVoltage,
+        ),
+        BootFailure,
+    >;
     /// Measure the slow clock the RTC watchdog counts with the chip's slow
     /// clock driver, over its devices in `owner`.
     ///
@@ -247,6 +275,7 @@ pub struct Owners<B: BootProfile> {
     pub lp_fast: B::LpFast,
     pub clock: B::Clock,
     pub active: B::Active,
+    pub voltage: B::CoreVoltage,
     pub psram: B::Psram,
     pub caches: B::Caches,
     pub flash: B::Flash,
@@ -340,6 +369,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         mut lp_fast,
         mut clock,
         mut active,
+        mut voltage,
         psram,
         mut caches,
         mut flash,
@@ -377,8 +407,22 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     // The flash leaves any PLL before the CPU clock's set-up calibrates one.
     let flash_start = checked::<B, _>(B::take_flash(&mut flash, &mut clock, &mut caches, deadline));
     crate::flash_started::<B::Port>(flash_start);
-    let start = checked::<B, _>(B::cpu_clock(&mut clock, &mut active, deadline));
+    let start = checked::<B, _>(B::cpu_clock(
+        &mut clock,
+        &mut active,
+        &mut voltage,
+        deadline,
+    ));
     crate::cpu_clock_started::<B::Port>(start);
+    // The loop runs from here on, for the runtime too: its guard stays in this frame, which
+    // the jump at the end never leaves.
+    let (_driven, driving) = checked::<B, _>(B::automatic_voltage(
+        &mut voltage,
+        &mut clock,
+        &mut active,
+        deadline,
+    ));
+    crate::voltage_driven::<B::Port>(driving);
     crate::reached::<B::Port>(BootStage::Init);
     let (supply, taken) = B::psram_supply(&psram);
     crate::psram_supplied::<B::Port>(taken);

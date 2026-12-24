@@ -17,6 +17,7 @@ oer-soc-espressif-esp32s31-platform-layout.workspace = true
 oer-soc-espressif-family-contracts-layout.workspace = true
 oer-soc-espressif-family-platform-bootstrap = { path = "../../family/platform/bootstrap" }
 oer-soc-espressif-esp32s31-hal = { path = "../hal" }
+oer-soc-espressif-esp32s31-drivers-automatic-voltage = { path = "../drivers/automatic-voltage" }
 oer-soc-espressif-esp32s31-drivers-brownout = { path = "../drivers/brownout" }
 oer-soc-espressif-esp32s31-drivers-cache = { path = "../drivers/cache" }
 oer-soc-espressif-esp32s31-drivers-lp-clocks = { path = "../drivers/lp-clocks" }

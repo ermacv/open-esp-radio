@@ -1,0 +1,28 @@
+[package]
+name = "oer-soc-espressif-esp32s31-drivers-automatic-voltage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "ESP32-S31 automatic voltage: the regulators of the harts and of the LP system driven by the voltage monitor's loop, as long as its guard lives"
+
+[dependencies]
+oer-soc-espressif-esp32s31-ip-hp-alive-sys-block = { path = "../../ip/hp-alive-sys/block" }
+oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
+oer-soc-espressif-esp32s31-ip-pmu-block = { path = "../../ip/pmu/block" }
+oer-soc-espressif-esp32s31-ip-pvt-block = { path = "../../ip/pvt/block" }
+oer-soc-espressif-family-boot = { path = "../../../family/boot" }
+oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
+oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
+
+[dev-dependencies]
+oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
+oer-soc-espressif-esp32s31-knowledge = { path = "../../knowledge" }
+oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
+oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
+oer-portable-time-values = { path = "../../../../../portable/time/values" }
+oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
+
+[lints]
+workspace = true

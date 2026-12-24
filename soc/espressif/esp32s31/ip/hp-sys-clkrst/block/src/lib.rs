@@ -26,6 +26,8 @@
 //! every crypto block's gate and reset, and [`Reference240`], a source of their
 //! clock.
 //!
+//! And [`VoltageMonitorClock`], the voltage monitor's clocks.
+//!
 //! The root clock has no off: the device is handed over running, and its
 //! owner compares and writes, never resets it.
 
@@ -49,6 +51,7 @@ mod crypto;
 #[cfg(test)]
 mod tests;
 mod timer_group;
+mod voltage_monitor;
 
 pub use calibration::{CalibrationClock, RcSlowSelected};
 pub use crypto::{
@@ -59,6 +62,7 @@ pub use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
 /// A reset's two states, as [`BootClocks::reset_psram_controller`] takes them.
 pub use oer_soc_espressif_esp32s31_pac::dictionaries::Reset;
 pub use timer_group::{TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running};
+pub use voltage_monitor::VoltageMonitorClock;
 
 /// The CPU's root clocks (`SOC_CLK_SEL`).
 ///

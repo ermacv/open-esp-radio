@@ -455,3 +455,22 @@ fn the_supply_s_line_names_the_level_taken_and_the_codes_read() {
         "OER_BOOT psram-supply=refused reference=15 multiplier=1\r\n"
     );
 }
+
+#[test]
+fn the_voltage_s_line_names_what_drives_and_what_the_loop_came_to() {
+    use oer_soc_espressif_family_boot::voltage::{CoreVoltage, LoopReached};
+    let line = |by| {
+        let mut text = std::vec::Vec::new();
+        VoltageRecord(by).write(|bytes| text.extend_from_slice(bytes));
+        std::string::String::from_utf8(text).unwrap()
+    };
+    assert_eq!(line(CoreVoltage::Fixed), "OER_BOOT core-voltage=fixed\r\n");
+    assert_eq!(
+        line(CoreVoltage::Automatic(LoopReached {
+            harts: 23,
+            lp_system: 31,
+            count: 148,
+        })),
+        "OER_BOOT core-voltage=automatic harts=23 lp-system=31 count=148\r\n"
+    );
+}

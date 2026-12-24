@@ -9,7 +9,7 @@
 //! The PMU's active state comes first, whatever is found, as the vendor sets it before
 //! it raises the clock: its system clock, control and bias (`ActivePower::set_state`),
 //! then the output of the harts' regulator and of the LP system's
-//! (`ActivePower::supply_harts`, `ActivePower::supply_lp_system`). At the reset's code
+//! (`CoreSupply::supply_harts`, `CoreSupply::supply_lp_system`). At the reset's code
 //! no vendor's program runs its harts at our rates.
 //!
 //! The clock's owner takes the clock as an earlier stage left it running
@@ -48,7 +48,7 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     BootClocks, BusDividers, CpuRoot, RESET_DIVIDERS, RESET_ROOT,
 };
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, CpllDividers};
-use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls};
+use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, CoreSupply, Plls};
 use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline, BootWait, WaitFailure};
 
 #[cfg(test)]
@@ -66,8 +66,10 @@ pub struct CpuClockDevices<'a, P: Placement, Q: Placement, R: Placement, S: Plac
     pub gates: &'a mut PllGates<R>,
     /// The CPU PLL's immediate power ties.
     pub power: &'a mut BootPower<S>,
-    /// The PMU's active state: its three words, the two supplies and the CPU PLL's power.
+    /// The PMU's active state: its three words and the CPU PLL's power.
     pub active: &'a mut ActivePower<Plls, T>,
+    /// The regulators of the harts' domain and of the LP system.
+    pub supply: &'a mut CoreSupply<T>,
 }
 
 /// The named waits of the set-up.
@@ -146,10 +148,11 @@ where
         gates,
         power,
         active,
+        supply,
     } = devices;
     active.set_state();
-    active.supply_harts();
-    active.supply_lp_system();
+    supply.supply_harts();
+    supply.supply_lp_system();
     let wanted = clocks.root() == root
         && clocks.dividers() == dividers
         && pll.is_none_or(|pair| divider.dividers() == pair);

@@ -169,6 +169,34 @@ pub const PSRAM: psram::PsramProfile = const {
     }
 };
 
+/// The settles of the loop's start.
+///
+/// SOURCE: ESP_IDF_B30AD8BA_S31_PVT_LOOP: 10 µs behind the clocks, the loop's set-up and the
+/// pump's, 30 µs behind the loop's timer, and 1 ms behind all of it.
+pub const VOLTAGE_WAITS: oer_soc_espressif_esp32s31_drivers_automatic_voltage::Waits = {
+    const fn settle(name: &'static str, micros: u64) -> BootWait {
+        match BootWait::new(name, Duration::from_micros(micros)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("a boot wait has a nonzero bound"),
+        }
+    }
+    oer_soc_espressif_esp32s31_drivers_automatic_voltage::Waits {
+        settle: const { settle("voltage-settle", 10) },
+        loop_start: const { settle("voltage-loop", 30) },
+        reached: const { settle("voltage-reached", 1_000) },
+    }
+};
+
+const _: () = {
+    let budget = boot::BOOT_BUDGET;
+    if !budget.admits(VOLTAGE_WAITS.settle)
+        || !budget.admits(VOLTAGE_WAITS.loop_start)
+        || !budget.admits(VOLTAGE_WAITS.reached)
+    {
+        panic!("the boot budget admits the automatic voltage's settles");
+    }
+};
+
 /// The PSRAM's owners as the bootstrap holds them until its bring-up: its devices, and
 /// beside them the word of the supply that the chip's maker measured.
 pub struct PsramOwners {

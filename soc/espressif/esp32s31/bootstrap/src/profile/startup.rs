@@ -1,5 +1,6 @@
 //! The S31 binding: owned parts, unchanged profiles and narrow HAL adapters.
 use oer_portable_memory_placement::{Program, Rights};
+use oer_soc_espressif_esp32s31_drivers_automatic_voltage as automatic_voltage;
 use oer_soc_espressif_esp32s31_drivers_cache as cache;
 use oer_soc_espressif_esp32s31_drivers_cpu_clock as cpu_clock;
 use oer_soc_espressif_esp32s31_drivers_flash as flash;
@@ -9,7 +10,7 @@ use oer_soc_espressif_esp32s31_drivers_watchdog as watchdog;
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::{system_timer, usb_serial_jtag},
     system::boot,
-    system::root::{Bootstrap, MainWatchdog0, Root},
+    system::root::{Bootstrap, CoreVoltageParts, MainWatchdog0, Root},
 };
 use oer_soc_espressif_family_boot::boot_clock::BootClock;
 use oer_soc_espressif_family_drivers_system_timer::LatchStuck;
@@ -46,6 +47,8 @@ impl BootProfile for S31 {
     type Active = oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower<
         oer_soc_espressif_esp32s31_ip_pmu_block::Plls,
     >;
+    type CoreVoltage = CoreVoltageParts;
+    type VoltageKept<'a> = Option<automatic_voltage::AutomaticVoltage<'a>>;
     type Psram = super::PsramOwners;
     type PsramSupply = oer_soc_espressif_esp32s31_ip_pmu_block::PsramSupplyLevel;
     type Caches = cache::L1Cache;
@@ -83,6 +86,7 @@ impl BootProfile for S31 {
             active_power,
             psram,
             supply_fuses,
+            core_voltage,
             cache,
             flash,
             frequency_counter,
@@ -99,6 +103,7 @@ impl BootProfile for S31 {
             lp_fast: lp_fast_clock,
             clock,
             active: active_power,
+            voltage: core_voltage,
             psram: super::PsramOwners {
                 parts: psram,
                 supply_fuses,
@@ -214,6 +219,7 @@ impl BootProfile for S31 {
     fn cpu_clock(
         clock: &mut Self::Clock,
         active: &mut Self::Active,
+        voltage: &mut Self::CoreVoltage,
         deadline: &boot::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<&'static str, oer_soc_espressif_family_boot::BootFailure> {
         let profile = boot::CpuProfile::DEFAULT.clock();
@@ -224,6 +230,7 @@ impl BootProfile for S31 {
                 gates: &mut clock.gates,
                 power: &mut clock.power,
                 active,
+                supply: &mut voltage.supply,
             },
             profile.root,
             profile.dividers,
@@ -233,6 +240,49 @@ impl BootProfile for S31 {
         )
         .map_err(super::cpu_clock_failure)?;
         Ok(start.word())
+    }
+    fn automatic_voltage<'a>(
+        voltage: &'a mut Self::CoreVoltage,
+        clock: &mut Self::Clock,
+        active: &mut Self::Active,
+        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<
+        (
+            Self::VoltageKept<'a>,
+            oer_soc_espressif_family_boot::voltage::CoreVoltage,
+        ),
+        oer_soc_espressif_family_boot::BootFailure,
+    > {
+        use oer_soc_espressif_family_boot::voltage::{CoreVoltage, LoopReached};
+        let CoreVoltageParts {
+            supply,
+            monitor,
+            clock: monitor_clock,
+            fuses,
+        } = voltage;
+        // The vendor starts no loop on a chip without its calibration either.
+        let Some(measured) = fuses.code_distance() else {
+            return Ok((None, CoreVoltage::Fixed));
+        };
+        let on = automatic_voltage::hold_baseband_pll(&mut clock.power, &mut clock.gates, active);
+        let driven = automatic_voltage::start(
+            automatic_voltage::Devices {
+                supply,
+                monitor,
+                clock: monitor_clock,
+            },
+            on,
+            automatic_voltage::LoopDistance::of(measured),
+            super::VOLTAGE_WAITS,
+            deadline,
+        )?;
+        let reading = driven.read();
+        let reached = LoopReached {
+            harts: reading.codes.harts.to_u8(),
+            lp_system: reading.codes.lp_system.to_u8(),
+            count: reading.count.get(),
+        };
+        Ok((Some(driven), CoreVoltage::Automatic(reached)))
     }
     fn slow_clock(
         owner: &mut Self::SlowClock,

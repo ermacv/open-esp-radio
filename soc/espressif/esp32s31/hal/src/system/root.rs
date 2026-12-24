@@ -28,11 +28,12 @@ use oer_portable_machine_mmio::At;
 use oer_portable_memory_placement::{Occupied, Place, Program, Right, Rights};
 use oer_soc_espressif_esp32s31_ip_cache_block::L1Cache;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, VoltageMonitorClock};
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{
     CpllDivider, LpFastClock, MemoryPllDivider,
 };
-use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, LpCore};
+use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, CoreSupply, LpCore};
+use oer_soc_espressif_esp32s31_ip_pvt_block::VoltageMonitor;
 use oer_soc_espressif_esp32s31_pac::{
     instances,
     ownership::{
@@ -44,7 +45,7 @@ use oer_soc_espressif_esp32s31_pac::{
 use crate::{
     peripherals::{
         cache_counters::CacheCounters,
-        efuse::{EfuseRegisters, SupplyFuseRegisters},
+        efuse::{CoreFuseRegisters, EfuseRegisters, SupplyFuseRegisters},
         entropy::EntropyRegisters,
         reset_cause::{ResetCauseRegisters, ResetCauses},
         software_interrupt::{FromCpu1, SoftwareInterrupts},
@@ -171,6 +172,7 @@ impl Root {
             slow_clock_calibration,
             chip_clocks,
             supply_fuses,
+            core_voltage,
             ..
         } = self.partitions;
         let console = ConsoleRegisters::new(usb_serial_jtag);
@@ -263,6 +265,12 @@ impl Root {
                 mmu: oer_soc_espressif_esp32s31_ip_memspi2_block::PsramMmu::new(memspi2_psram_mmu),
             },
             supply_fuses: SupplyFuseRegisters::new(supply_fuses),
+            core_voltage: CoreVoltageParts {
+                supply: CoreSupply::new(core_voltage.pmu_core_supply),
+                monitor: VoltageMonitor::new(core_voltage.pvt_loop),
+                clock: VoltageMonitorClock::new(core_voltage.hp_sys_clkrst_pvt),
+                fuses: CoreFuseRegisters::new(core_voltage.core_fuses),
+            },
             cache: L1Cache::new(cache_boot),
             flash: BootFlashParts {
                 controller: oer_soc_espressif_esp32s31_ip_spi_mem_c_block::FlashController::new(
@@ -296,6 +304,9 @@ impl Root {
             // The measured supply: the bootstrap read it for the memory this program runs
             // from.
             supply_fuses: _,
+            // The regulators of the harts and of the LP system, and the loop that drives
+            // them on a calibrated chip: the bootstrap's, running for the program's life.
+            core_voltage: _,
             entropy,
             reset_cause,
             watchdog,
@@ -511,6 +522,18 @@ impl Root {
     }
 }
 
+/// What supplies the harts' domain and the LP system.
+pub struct CoreVoltageParts {
+    /// The two regulators in the active state.
+    pub supply: CoreSupply,
+    /// The voltage monitor, whose loop moves the regulators' codes.
+    pub monitor: VoltageMonitor,
+    /// The monitor's clocks.
+    pub clock: VoltageMonitorClock,
+    /// What the chip's maker measured of the two codes.
+    pub fuses: CoreFuseRegisters,
+}
+
 /// The bootstrap's unstarted owners: console, timer, the SoC initializer,
 /// the brownout detector, the analog bus, the three watchdogs the bootstrap takes over, the
 /// clock, PLL power, PSRAM, cache and flash owners, and the MMU windows.
@@ -543,12 +566,14 @@ pub struct Bootstrap {
     pub clock: crate::system::boot::BootClockTree,
     /// Explicit LP-fast root selection, before any LP consumer starts.
     pub lp_fast_clock: LpFastClock,
-    /// The PLLs' active-state power.
+    /// The active state's words and the PLLs' power in it.
     pub active_power: ActivePower<oer_soc_espressif_esp32s31_ip_pmu_block::Plls>,
     /// The PSRAM's controller, command port, pads and MMU.
     pub psram: PsramParts,
     /// The eFuse's word with the PSRAM supply's level as the chip's maker measured it.
     pub supply_fuses: SupplyFuseRegisters,
+    /// What supplies the harts and the LP system, and what moves its codes.
+    pub core_voltage: CoreVoltageParts,
     /// The L1 caches, which their driver takes.
     pub cache: L1Cache,
     /// The flash's two controllers, for its driver.
