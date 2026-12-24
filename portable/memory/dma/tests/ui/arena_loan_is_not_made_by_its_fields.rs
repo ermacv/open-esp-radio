@@ -1,0 +1,44 @@
+#![no_std]
+use oer_portable_memory_dma::arena::*;
+use oer_portable_memory_dma::{DmaWindow, placed::DmaStatic};
+
+pub struct Window;
+
+impl DmaWindow for Window {
+    const RANGE: core::ops::Range<u32> = 0x4000_0000..0x4010_0000;
+}
+
+macro_rules! place {
+    (static $name:ident: $ty:ty = zeroed in $section:literal;) => {
+        // SAFETY: the cases publish no address to any hardware.
+        static $name: DmaStatic<$ty> = unsafe { DmaStatic::placed() };
+    };
+}
+
+oer_portable_memory_dma::arena! {
+    pub Rx: window Window, count 4, size 64, floor 8,
+        placed by place in ".dma.bss.ui_loan_fields";
+}
+
+pub type RxArena = Arena<Rx, 256>;
+
+pub static SET: HandleSet<Rx> = HandleSet::new();
+
+pub struct Port;
+
+impl Home for Port {
+    type Brand = Rx;
+    const SET: &'static HandleSet<Rx> = &SET;
+    fn came() {}
+}
+
+/// An arena lends out of its own place.
+pub fn lent(arena: &RxArena, handle: Handle<Rx>) -> Loan<Port, 256> {
+    arena.loan(handle)
+}
+
+/// Nor by its fields over a place given by hand.
+#[cfg(ui_reject)]
+pub fn by_its_fields(place: &'static ArenaPlace<Rx, 256>, handle: Handle<Rx>) -> Loan<Port, 256> {
+    Loan { place, handle } // ui-error: E0451
+}

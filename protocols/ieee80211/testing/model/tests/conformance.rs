@@ -546,6 +546,28 @@ fn a_stop_ends_everything_on_the_air_fails_when_the_stop_leaves_them() {
     });
 }
 
+/// A round that got nothing of the ring does not service it again.
+#[test]
+fn an_empty_ring_is_serviced_once_a_round_too() {
+    installed(|mut model, _rights| {
+        for landed in 0..3 {
+            for _ in 0..landed {
+                let mut frame = [0; 40];
+                frame[..2].copy_from_slice(&[0x08, 0x02]);
+                model
+                    .port
+                    .land(&frame, RxMeta::unavailable(channel(1).channel()));
+            }
+            let before = model.port.counts().services;
+            let mut round = Round::open(&mut model.port, oer_portable_time_values::Instant::EPOCH);
+            let given = (0..landed + 2).filter(|_| round.staged().is_some()).count();
+            assert_eq!(given, landed);
+            let _ = round.close();
+            assert_eq!(model.port.counts().services, before + 1);
+        }
+    });
+}
+
 /// The addresses lie in the unit's twelve octets before the EtherType, and
 /// nowhere else; without those octets nothing is written.
 #[test]
