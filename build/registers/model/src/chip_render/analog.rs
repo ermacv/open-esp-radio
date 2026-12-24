@@ -143,7 +143,12 @@ fn render_routes(output: &mut String, model: &ChipModel) -> Result<(), Error> {
                 route.request_code,
                 route.request_code,
                 instance.code,
-                route.read_select,
+                route
+                    .read_select(model.read_select_shift())
+                    .ok_or_else(|| Error::new(
+                        &instance.name,
+                        "its slave's bit is past the word"
+                    ))?,
                 route.read_mask_bits
             );
         }

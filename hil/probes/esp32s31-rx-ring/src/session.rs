@@ -31,7 +31,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::record::PhyRecord;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::{
     Commit, PhyParamTrackingOutcome, Updated,
 };
-use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{Seen, short_settle};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{PollSpan, Seen, short_settle};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PhyObserver, PhyTemperatureOutcome, Rf, register,
 };
@@ -84,7 +84,7 @@ pub(crate) struct TurnRead {
 #[derive(Clone, Copy)]
 pub(crate) struct TakenDown {
     pub(crate) record: Option<service::TakeDownRecord>,
-    pub(crate) cycles: crate::cells::Cycles,
+    pub(crate) cycles: crate::stamp::Cycles,
     pub(crate) polls: u32,
     pub(crate) finished: bool,
 }
@@ -112,9 +112,9 @@ impl PhyObserver for &Passing {
         }
     }
 
-    fn tx_sar_wait(&mut self, elapsed_micros: u64, observations: u16, ready: Seen) {
+    fn tx_sar_wait(&mut self, elapsed: PollSpan, observations: u32, ready: Seen) {
         let mut seen = self.conversions.get();
-        phy::converted(&mut seen, elapsed_micros, observations, ready);
+        phy::converted(&mut seen, elapsed, observations, ready);
         self.conversions.set(seen);
     }
 }
@@ -661,7 +661,7 @@ fn pair_up(kept: &mut Kept<'_>, phy: &mut Phy<'_, '_, '_>, sensor: &PoweredTempe
 /// guard gone.
 enum Taken {
     Done {
-        cycles: crate::cells::Cycles,
+        cycles: crate::stamp::Cycles,
         polls: u32,
         finished: bool,
     },

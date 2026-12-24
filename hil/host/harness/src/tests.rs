@@ -218,7 +218,7 @@ fn a_reboot_prints_how_the_previous_boot_ended() {
     run::cases(&mut dut, &SCENARIO, &selected, &mut out, &mut Vec::new());
     let out = String::from_utf8(out).unwrap();
     assert!(
-        out.contains("boot 000000000000000b: the previous boot ended with reset Software (raw 12), Unrecorded; starts in a row: 1"),
+        out.contains("boot 000000000000000b: the previous boot ended with reset Software (raw 12), Unrecorded, the harts [Held, Held]; starts in a row: 1"),
         "{out}"
     );
     drop(dut);
@@ -1143,7 +1143,7 @@ impl crate::dut::Device for Counting<'_> {
     fn power_cycle(&mut self) -> Result<oer_hil_host_link::Boot, String> {
         Err("the test cuts no power".to_owned())
     }
-    fn follow_restart(&mut self, _: u64) -> Result<oer_hil_host_link::Boot, String> {
+    fn follow_restart(&mut self, _: u64, _: Duration) -> Result<oer_hil_host_link::Boot, String> {
         Err("the test restarts nothing".to_owned())
     }
 }

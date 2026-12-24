@@ -16,11 +16,19 @@ the loan gives the owner back (`NotMapped`); one while the lines are dropped
 keeps the memory, since the engine may still drop them. No public function makes a
 slice from a range; the chip UI twins in `tests/chip-ui` hold it.
 
-The memory PLL is powered, and the end of the calibration that it makes by itself
-is waited for (`psram-mpll-calibration`, a typed boot failure), before the controller's
-function clock is opened and any command leaves.
+The memory PLL is powered with its calibration let run, and the end of the one that it makes
+by itself is waited for; its running out stops nothing. Then the profile's analog values are
+written over the bus the bootstrap lends (`MemoryPllAnalog`), each wait of each transaction
+bounded (`psram-mpll-analog`). The calibration's end is asked once more
+(`psram-mpll-calibration`, a typed boot failure) and the calibration stopped, the PLL has a
+hold to be at its rate (`psram-mpll-rate`), and the controller's function clock is opened
+before any command leaves. The driver's own page says where this departs from the vendor's
+order.
 
-The profile (`PsramProfile::octal`) takes the board's size; the supply, the two bus clocks' divider (the memory
+The profile (`PsramProfile::octal`) takes the board's size and the memory
+PLL's analog values. The PHY's supply is the level computed for 1.8 V, or one the
+composition gives (`PsramProfile::with_supply`): where a level comes from the driver does not
+know. The two bus clocks' divider (the memory
 PLL's 500 MHz over the PSRAM's 250 MHz, divided in a const item) and the
 latencies are the driver's. The window's base is the chip facts' rendered
 `[memory] psram-window` (`oer-soc-espressif-esp32s31-knowledge`, through

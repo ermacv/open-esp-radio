@@ -227,7 +227,21 @@ mod tests {
     fn a_start_failed_where_its_record_says_so_and_it_was_not_well() {
         let of = |end: End<()>, starts| Before::of(&end, starts);
         let reason = Reason::of(b"asked").unwrap();
+        let details = panic::PanicDetails {
+            file: "src/first.rs",
+            line: 17,
+            column: 4,
+            message: None,
+        };
+        let panicked = panic::tests::record(1, 7, &details);
+        let panicked = panic::previous_panic(&panicked.peek().unwrap()).unwrap();
         for failed in [
+            End::Panic(panicked),
+            End::Fault(PreviousFault {
+                reason: panic::FaultReason::WakerCrossedHarts,
+                hart: 1,
+                observations: [0; 4],
+            }),
             End::Exception(()),
             End::InvalidHart { raw: 7 },
             End::Refused(reason),

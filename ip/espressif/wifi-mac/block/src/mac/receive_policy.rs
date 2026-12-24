@@ -112,7 +112,7 @@ impl<P: Placement> Mac<P> {
         let filters = &mut self.rx_filter;
         let bssids = &mut self.bssid_policy;
 
-        for (queue, interface) in Index::every().into_iter().zip(COLD_INTERFACES) {
+        for (queue, interface) in Index::every().zip(COLD_INTERFACES) {
             filters.modify_policy(queue, |w| {
                 w.set_receive_broadcast_check_bssid()
                     .set_receive_unicast_check_da();
@@ -241,8 +241,16 @@ impl<P: Placement> Mac<P> {
     /// `ic_set_rx_policy(0, 0, 0, 0)`, `ic_set_rx_policy(1, 0, 0, 0)`, then
     /// `ic_set_rx_policy_ubssid_check(0, false)`.
     pub fn disable_receive_policies(&mut self) {
+        // REDUNDANT: eight of these ten changes, all but the end of each address's
+        // match. After the cold start they write what stands already: the
+        // preparation run over a journal of zeros and over one of ones. Whether a
+        // write of the standing value has an effect of its own is not known, and so
+        // they stay.
         self.close_receive_context(Interface::Station);
         self.close_receive_context(Interface::AccessPoint);
+        // REDUNDANT: both changes, where the block's reset leaves the policy's word
+        // zero: the same run over zeros. That the reset does was not read on a board,
+        // and so they stay.
         self.check_station_unicast_bssid(UnicastBssidCheck::Off);
     }
 

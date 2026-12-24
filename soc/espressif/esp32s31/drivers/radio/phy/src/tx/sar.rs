@@ -1,57 +1,59 @@
 //! One SAR/PWDET conversion, in the task of its caller, lent the registers.
 use crate::fault::PhyFault;
 use crate::record::{PhyRecord, Transaction, WaitSite};
-use crate::wait::{Polled, WaitTally};
+use crate::wait::poll::{BoundedPoll, Holds};
+use crate::wait::{PollSpan, Polled, WaitTally};
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_time_values::Duration;
 
-// MEASUREMENT: s31-a run 1792521908966-002e2465, 21,512 conversions,
-// 100 forced tracking ticks, post-2-us-settle ready observations <= 20 us.
-// Twice that maximum bounds only not-ready samples, never late ready samples.
-pub(crate) const READY_LIMIT: Duration = Duration::from_micros(40);
-const SAMPLE_INTERVAL_MICROS: u64 = 1;
-#[cfg(test)]
-const ARM_SETTLE_MICROS: u64 = 1;
-const TRIGGER_SETTLE_MICROS: u64 = 2;
+/// The longest a conversion was seen to take to its ready, after the trigger's settle.
+///
+/// MEASUREMENT: s31-a run 1792521908966-002e2465, 21,512 conversions,
+/// 100 forced tracking ticks.
+const READY_MEASURED: Duration = Duration::from_micros(20);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Readiness {
-    pub elapsed_micros: u64,
-    pub observations: u16,
+    /// The poll's time from the trigger's settle's end.
+    pub elapsed: PollSpan,
+    pub observations: u32,
     pub ready: crate::wait::Seen,
 }
 
-/// The tone SAR's ready poll: [`READY_SAMPLES`] samples at most, the
-/// first at once after the trigger's settle, a hold of
-/// [`SAMPLE_INTERVAL_MICROS`] after each that is not ready and none after
-/// the last. `READY_LIMIT`'s measurement is its source: the count holds
-/// for at least that time.
-pub(crate) const READY_SAMPLES: u16 = 40;
+/// The tone SAR's ready poll: forty samples at most, the
+/// first at once after the trigger's settle, a microsecond held between each two. It
+/// holds 39 µs, a microsecond short of twice the longest measured. The bound ends samples
+/// that are not ready alone, never a ready one that comes late.
+pub(crate) const READY_POLL: BoundedPoll =
+    BoundedPoll::constant::<40>(crate::wait::SETTLE_ONE_MICRO, Holds::Between);
 const _: () = {
-    if (READY_SAMPLES as u64) * SAMPLE_INTERVAL_MICROS < READY_LIMIT.as_micros() {
-        panic!("a tone conversion's poll holds for at least its measured bound");
+    if READY_POLL.longest().is_shorter_than(READY_MEASURED) {
+        panic!("a tone conversion's poll holds for at least the longest measured");
     }
 };
-const READY_HOLD: oer_portable_time_contracts_settle::SettleLimit = crate::wait::SETTLE_ONE_MICRO;
 
 /// The longest one tone conversion spins: its two settles and every hold
 /// of a poll that never sees ready; the reads are reads.
 #[cfg(test)]
-pub(crate) const TONE_CONVERSION_BOUND: Duration = Duration::from_micros(
-    ARM_SETTLE_MICROS + TRIGGER_SETTLE_MICROS + (READY_SAMPLES as u64 - 1) * SAMPLE_INTERVAL_MICROS,
-);
+pub(crate) const TONE_CONVERSION_BOUND: Duration = crate::wait::bound::total([
+    (1, crate::wait::SETTLE_ONE_MICRO.limit()),
+    (1, crate::wait::SETTLE_TWO_MICROS.limit()),
+    (1, READY_POLL.longest()),
+]);
 
 /// The longest one reference conversion of the power detector spins: its
 /// two settles and its observation settle.
 #[cfg(test)]
-pub(crate) const REFERENCE_CONVERSION_BOUND: Duration = Duration::from_micros(
-    ARM_SETTLE_MICROS + TRIGGER_SETTLE_MICROS + crate::wait::poll::OBSERVATION_MICROS,
-);
+pub(crate) const REFERENCE_CONVERSION_BOUND: Duration = crate::wait::bound::total([
+    (1, crate::wait::SETTLE_ONE_MICRO.limit()),
+    (1, crate::wait::SETTLE_TWO_MICROS.limit()),
+    (1, crate::wait::poll::OBSERVATION.limit()),
+]);
 
 /// Which poll reads a conversion's readiness.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ReadyPoll {
-    /// A tone conversion's: [`READY_SAMPLES`] samples with their holds,
+    /// A tone conversion's: [`READY_POLL`],
     /// tallied as [`Polled::ToneSarReady`].
     Tone,
     /// The power detector's reference measurement: one observation
@@ -118,22 +120,14 @@ pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
     let started = (K::COUNTS || W::WATCHES).then(|| counter.sample());
     let (kind, reads, ready) = match poll {
         ReadyPoll::Tone => {
-            let mut reads = 0_u16;
-            let mut ready = crate::wait::Seen::NotReady;
-            for sample in 1..=READY_SAMPLES {
-                reads = sample;
-                if power_detector::sample_ready(registers) {
-                    ready = crate::wait::Seen::Ready;
-                    break;
-                }
-                if sample < READY_SAMPLES {
-                    crate::wait::short_settle(counter, READY_HOLD);
-                }
-            }
-            (Polled::ToneSarReady, reads, ready)
+            let Ok(sampled) = READY_POLL.run(counter, || {
+                let ready = power_detector::sample_ready(registers).then_some(());
+                Ok::<_, core::convert::Infallible>(ready)
+            });
+            (Polled::ToneSarReady, sampled.reads, sampled.seen())
         }
         ReadyPoll::Reference => {
-            let mut reads = 0_u16;
+            let mut reads = 0_u32;
             let ready = crate::wait::Seen::of(&crate::wait::poll::settled(counter, || {
                 reads = reads.saturating_add(1);
                 power_detector::sample_ready(registers).then_some(())
@@ -145,13 +139,13 @@ pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
         && let Some(started) = started
     {
         watch.conversion(Readiness {
-            elapsed_micros: crate::wait::poll::micros_of(counter, counter.sample().since(started)),
+            elapsed: crate::wait::poll::told(counter, counter.sample().since(started)),
             observations: reads,
             ready,
         });
     }
     if K::COUNTS {
-        crate::wait::poll::poll_ended(counter, kind, started, u32::from(reads), ready);
+        crate::wait::poll::poll_ended(counter, kind, started, reads, ready);
     }
     if ready == crate::wait::Seen::NotReady {
         record.exhausted(site, Transaction::SarReady);
@@ -192,8 +186,3 @@ pub(crate) fn tone_sar<K: SettleCounter + WaitTally + ?Sized>(
         .get(),
     )
 }
-
-// A settle the procedures spin lies within the spun limit.
-const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < TRIGGER_SETTLE_MICROS {
-    panic!("the spun limit holds a conversion's settles");
-};

@@ -290,9 +290,12 @@ pub fn reset_module<P: PhyPlacement>(frequency: &mut FrequencyRegisters<P>) {
     });
 }
 
-/// Retain the observation of the I2C-number word after software frequency
-/// ownership settles; the caller samples the SDM deadline counter first.
+/// Read the frequency memory's number word once the baseband's mode has settled.
 pub fn observe_software_frequency_boundary<P: PhyPlacement>(frequency: &FrequencyRegisters<P>) {
+    // REDUNDANT: a read whose value nothing takes. The vendor's
+    // `phy_dis_hw_set_freq_new` drops it too (Blobray `function-records`, pin
+    // `esp32s31/libphy`). Whether the read makes the mode's write arrive before what
+    // follows is not known, and so it stays.
     let _ = frequency.fe.read_i2c_number_control();
 }
 

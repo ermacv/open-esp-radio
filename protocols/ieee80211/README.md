@@ -64,14 +64,15 @@ Frame builders, sequence owners and reorder windows use
 `wire::sequence::SequenceNumber`, validating the twelve-bit range at
 construction. Raw register fields convert at the chip boundary.
 
-A receive reorder window waits at a vacant head between inputs. At most N-1
-frames are retained, so a release of N positions holds them and the received
-frame. Each old frame transfers to its own result position; the vacant head
-reserves a result position for the input. No fallible append follows the
-state change. Physical positions are relative to the window head:
-`sequence % capacity` would alias distinct sequences around 4095→0 when the
-capacity does not divide 4096. Immediate delivery checks the same slot
-ownership as the buffered path.
+A receive reorder window waits at a vacant head between inputs. An MPDU is
+admitted, which changes nothing in the window, its frame is put into its slot,
+and it is taken, which cannot refuse. Each released MPDU goes to a closure that
+the operation is lent, in sequence order: a place in the window is the distance
+from its start, so the walk is the order and no list is built. Physical
+positions are relative to the window head: `sequence % capacity` would alias
+distinct sequences around 4095→0 when the capacity does not divide 4096. An
+MPDU at the window's start whose successor is not buffered passes at once: it
+needs no slot, and none is checked.
 
 The upper MAC's QoS module classifies traffic and downgrades access
 categories over the wire's priority values. The caller

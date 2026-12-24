@@ -474,6 +474,9 @@ instance = "TIMG0"
 output = "T0"                     # required when the type names outputs
 sources = ["IDF_INTERRUPTS_H"]
 
+[analog-i2c]
+read-select-shift = 2             # where a read's word has the first slave's bit
+
 [[analog-i2c.instances]]
 name = "BBPLL"
 type = "BBPLL"                    # a type with space = "byte-registers"
@@ -484,7 +487,7 @@ sources = ["IDF_REGI2C_BBPLL_H"]
 profile = "phy"
 request-code = 0x66
 host = 0
-read-select = 0
+slave-bit = 5                     # the block's bit among the slaves; none for no bit
 read-mask-bits = 32
 sources = ["IDF_REGI2C_CTRL"]
 
@@ -1295,7 +1298,9 @@ transport's address type is its own. The shape's reading and render are
 
 The root's `[[analog-i2c.instances]]` place a byte-register type by its
 block `code` with its `routes` (`profile`, `request-code`, `host` 0 or 1,
-`read-select`, `read-mask-bits`, `sources`). A route's command code is its
+`slave-bit`, `read-mask-bits`, `sources`). A read's selection is not written: it is the
+slave's bit, `[analog-i2c] read-select-shift` places up, or nothing for a block without a bit,
+and one bit is one block's. A route's command code is its
 instance's code, so two request codes may reach the same bytes. An
 analog-I2C instance is reached through its I2C master's words and is not
 partitioned.

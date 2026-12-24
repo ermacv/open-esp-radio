@@ -81,11 +81,11 @@ use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint as AccessPointRole, BackoffSource, ControlCommands, EmptyGroup, FrontLength,
-    GateIs, GateNow, GroupNow, GroupPlace, GroupSlot, Ieee80211Capabilities, InterfaceLayout,
-    InterfaceRights, InterfaceRole, KeyWritten, LinkCommands, NotLaid, PLACES, PortRate,
-    RadioLayout, Received, RetryPlan, RingUnits, RuleNow, RuleOff, RulePlace, RuleSet, RxMetadata,
-    Station as StationRole, Stopped, TransmitGate, TxTypes, UnitHandle, VifRole,
+    AccessPoint as AccessPointRole, BackoffSource, ChainLength, ControlCommands, EmptyGroup,
+    FrontLength, GateIs, GateNow, GroupNow, GroupPlace, GroupSlot, Ieee80211Capabilities,
+    InterfaceLayout, InterfaceRights, InterfaceRole, KeyWritten, LinkCommands, NotLaid, PLACES,
+    PortRate, RadioLayout, Received, RetryPlan, RingUnits, RuleNow, RuleOff, RulePlace, RuleSet,
+    RxMetadata, Station as StationRole, Stopped, TransmitGate, TxTypes, UnitHandle, VifRole,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
@@ -278,7 +278,7 @@ impl<const PEERS: usize> Peer<PEERS> {
 
     /// Every peer, in their order.
     pub(crate) fn every() -> impl Iterator<Item = Self> {
-        Index::every().into_iter().map(Self)
+        Index::every().map(Self)
     }
 
     /// Its entry of a table of the peers.
@@ -527,15 +527,18 @@ impl Rest {
 /// capability; the reorder's frames (the window) leave a staging place free.
 ///
 /// Of its `lent` buffers out at once and its port's `frames`: one at least, and no more than
-/// there are.
+/// there are. Of the port's `subframes` one at least: a publication takes a frame.
 const fn engine_refusal(
     staging: usize,
     window: usize,
     max_window: Option<oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow>,
+    subframes: ChainLength,
     lent: usize,
     frames: usize,
 ) -> Option<&'static str> {
-    if lent == 0 || lent > frames {
+    if subframes.get() == 0 {
+        Some("a port's A-MPDU has one subframe at least")
+    } else if lent == 0 || lent > frames {
         Some("the buffers out at once are 1 to the port's FRAMES")
     } else if staging > PLACES {
         Some("a port stages into at most the contract's PLACES")
@@ -799,6 +802,7 @@ impl<
             P::STAGING,
             WINDOW,
             P::Caps::CAPS.rx_block_ack_max_window,
+            P::Caps::CAPS.ampdu.max_subframes,
             LENT,
             FRAMES,
         ) {
@@ -842,6 +846,7 @@ impl<
             P::STAGING,
             WINDOW,
             P::Caps::CAPS.rx_block_ack_max_window,
+            P::Caps::CAPS.ampdu.max_subframes,
             LENT,
             FRAMES,
         ) {
@@ -3140,6 +3145,7 @@ impl<
             P::STAGING,
             WINDOW,
             P::Caps::CAPS.rx_block_ack_max_window,
+            P::Caps::CAPS.ampdu.max_subframes,
             LENT,
             FRAMES,
         ) {

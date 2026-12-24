@@ -143,15 +143,16 @@ const fn ticks(rate: Hertz, timeout: Duration) -> SlowTicks {
 /// and the super watchdog `S` fed by the hardware: the RTC watchdog `R` as
 /// the loader left it after [`take_over`], armed by the bootstrap after
 /// [`arm`](Self::arm).
-#[must_use = "the RTC watchdog stays armed until the boot hands off"]
+#[must_use = "the armed RTC watchdog resets the chip unless the boot feeds it and hands it on"]
 pub struct BootWatchdogs<M, R, S> {
     main0: M,
     rtc: R,
     super_watchdog: S,
 }
 
-/// The hold of a reset that is asked for: some fifteen milliseconds, whatever the slow clock's
-/// rate, which nobody measured yet.
+/// The hold of a reset that is asked for: some 26 ms at the slow clock's usual rate, which
+/// nobody measured yet, and twice that on a chip whose eFuse selects the longer delay
+/// ([`Stage0Hold`]).
 ///
 /// SOURCE: the host tool `espflash` 4.5.0 `src/target/mod.rs:264-298` (`rtc_wdt_reset`: the
 /// chip reset by this watchdog, 2000 in its first hold), whose word this gives; the register evidence

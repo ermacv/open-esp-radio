@@ -68,8 +68,7 @@ fn keeper_future<'a>(
         let mut keeper =
             core::pin::pin!(port::keep(start.take(), |pend| KeeperRaise::new(own, pend)));
         core::future::poll_fn(|cx| {
-            let entered = oer_portable_machine_riscv::cycle32();
-            stamps::entered(entered);
+            let entered = stamps::entered(oer_portable_machine_riscv::cycle32);
             let polled = keeper.as_mut().poll(cx);
             stamps::polled(entered, oer_portable_machine_riscv::cycle32());
             polled
@@ -180,10 +179,11 @@ pub(crate) mod stamps {
     use oer_portable_machine_riscv::HartCycles;
     use oer_portable_values_counter::{Reading, Ticks};
 
-    use crate::cells::{Between, LongStamp, Longest, Stamp, Sum};
+    use crate::cells::{Between, Longest, Sum};
+    use crate::stamp::{LongStamp, Stamp, held};
 
-    // The MAC handler's: its first entry since the last service, and its
-    // last statement.
+    // The MAC handler's: its first entry since the last service, and the last
+    // statement of its last entry with a receive cause.
     static CAUSE: Stamp = Stamp::new();
     static EXIT: Stamp = Stamp::new();
     // The first entry with `Auxiliary` alone since the last entry with
@@ -224,7 +224,7 @@ pub(crate) mod stamps {
     pub(crate) fn cause(at: Reading<HartCycles, u64>) {
         CAUSE.keep(at.low());
         if let Some(auxiliary) = AUXILIARY.take() {
-            SPANS.with(at.since(auxiliary).narrow().unwrap_or(Ticks::MAX));
+            SPANS.with(held(at.since(auxiliary)));
         }
     }
 
@@ -247,20 +247,27 @@ pub(crate) mod stamps {
         SPANS.take()
     }
 
-    /// The MAC handler's last statement.
+    /// The last statement of a MAC handler's entry with a receive cause, which pends
+    /// the keeper: the gap to its poll is short of the counter's word. An entry with none
+    /// pends nobody, and the next poll may be minutes away.
     pub(crate) fn exit(at: Reading<HartCycles>) {
         EXIT.set(at);
     }
 
-    /// The keeper's poll's first statement, at `at`: the gap from the
-    /// handler's last statement before it, if one is kept.
-    pub(crate) fn entered(at: Reading<HartCycles>) {
-        if let Some(exit) = EXIT.take() {
+    /// The keeper's poll's first statement, `now` its reading: the gap from the last
+    /// statement of the handler's last entry with a receive cause, if one is kept.
+    pub(crate) fn entered(now: impl FnOnce() -> Reading<HartCycles>) -> Reading<HartCycles> {
+        // The exit first: a handler that enters between the two leaves an exit for the next
+        // poll, and never one later than the reading.
+        let exit = EXIT.take();
+        let at = now();
+        if let Some(exit) = exit {
             GAPS.with(at.since(exit));
         }
         SERVICE.set(Ticks::ZERO);
         REBOUND.store(0, Relaxed);
         JOINED.store(0, Relaxed);
+        at
     }
 
     /// One service, from `began` to `ended`, with `spares` in the keeper's

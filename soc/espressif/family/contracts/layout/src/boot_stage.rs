@@ -34,8 +34,8 @@ pub enum BootStage {
     Handoff,
     /// The runtime has entered.
     RuntimeEntered,
-    /// The program failed after one that failed too, and asks the next start for the widest
-    /// reset. That start puts [`Self::RuntimeEntered`] back, by which the one after it reads
+    /// The program ended by a failure whose row asks for the widest reset, and leaves that to
+    /// the next start. That start puts [`Self::RuntimeEntered`] back, by which the one after it reads
     /// this program's end, and is not counted.
     WideResetAsked,
 }

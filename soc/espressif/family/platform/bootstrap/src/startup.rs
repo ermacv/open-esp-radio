@@ -47,9 +47,12 @@ pub trait BootProfile: Sized {
     /// The PLLs' power in the PMU's active state, lent to the chip's CPU
     /// clock and PSRAM drivers.
     type Active;
-    /// The PSRAM's devices: those its driver is lent, and its MMU, which
-    /// the driver retires with its loan.
+    /// The PSRAM's devices, those its driver is lent and its MMU, which the driver
+    /// retires with its loan; and beside them what says this chip's supply level
+    /// ([`psram_supply`](Self::psram_supply)).
     type Psram;
+    /// The level the PSRAM is supplied at.
+    type PsramSupply;
     /// The L1 caches: lent to the chip's cache driver, to its flash driver
     /// for the suspension of the fetch, and to its PSRAM driver for the
     /// window's lines.
@@ -213,15 +216,26 @@ pub trait BootProfile: Sized {
         bus: &mut Self::AnalogBusOn<'_>,
         deadline: &BootDeadline<'_, Self::Monotonic>,
     ) -> Result<(), BootFailure>;
-    /// Bring the board's PSRAM up with the chip's PSRAM driver over
-    /// `psram`'s devices, `clock` and `active` lent, and its window's lines dropped from the data cache through
-    /// `caches`: the PSRAM's bytes, lent once.
+    /// The level the PSRAM is supplied at on this chip, and which it is, for the boot's
+    /// line.
+    fn psram_supply(
+        psram: &Self::Psram,
+    ) -> (
+        Self::PsramSupply,
+        oer_soc_espressif_family_boot::psram::SupplyTaken,
+    );
+    /// Bring the board's PSRAM up at `supply` with the chip's PSRAM driver over
+    /// `psram`'s devices, `clock`, `active` and the analog bus lent, the bus on, and its
+    /// window's lines dropped from the data cache through `caches`: the PSRAM's bytes, lent
+    /// once.
     ///
     /// # Errors
     /// The driver's failure, as the bootstrap reports it.
     fn psram(
         psram: Self::Psram,
+        supply: Self::PsramSupply,
         clock: &mut Self::Clock,
+        analog: &mut Self::AnalogBusOn<'_>,
         active: &mut Self::Active,
         caches: &mut Self::Caches,
         deadline: &BootDeadline<'_, Self::Monotonic>,
@@ -298,7 +312,8 @@ pub struct Resources<'a, Pages: 'static> {
     pub pma: Result<(), oer_soc_espressif_family_boot::PmaReadback>,
 }
 
-/// Run the unchanged cold start through publication and the final RTC disable.
+/// Run the unchanged cold start through publication and the feed of the RTC watchdog, which
+/// stays armed.
 /// `HARTS` is the runtime payload's used-hart mask
 /// ([`runtime_harts`](crate::runtime_harts)): after the code is published the
 /// bootstrap opens each used secondary hart's instruction bus.
@@ -316,7 +331,7 @@ pub struct Resources<'a, Pages: 'static> {
 pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     resources: Resources<'_, B::TuningPages>,
 ) -> ! {
-    use crate::fail;
+    use crate::{fail, line::Line};
     use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
     // SAFETY: the reset entry calls this once, first of all, by this function's
     // contract, and no other code of the image begins a series.
@@ -356,7 +371,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     }
     let previous = crate::start::<B::Port>(B::stood());
     B::install_console(console);
-    crate::started::<B::Port>(previous);
+    crate::started::<B::Port>(previous, HARTS);
     checked::<B, _>(resources.pma.map_err(Into::into));
     let (deadline, held) = checked::<B, _>(timed);
     let deadline = &deadline;
@@ -371,22 +386,26 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     let watchdogs = checked::<B, _>(B::arm_rtc_watchdog(watchdogs, slow_clock_rate));
     B::brownout(&mut brownout, &mut B::analog_on(&mut analog), deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=brownout-policy\r\n"));
-    crate::reached::<B::Port>(BootStage::Brownout);
+    crate::reached::<B::Port>(BootStage::Brownout, Line::Brownout);
     crate::caches_taken::<B::Port>(B::take_caches(&mut caches, &mut clock));
     // The flash leaves any PLL before the CPU clock's set-up calibrates one.
     let flash_start = checked::<B, _>(B::take_flash(&mut flash, &mut clock, &mut caches, deadline));
     crate::flash_started::<B::Port>(flash_start);
     let start = checked::<B, _>(B::cpu_clock(&mut clock, &mut active, deadline));
     crate::cpu_clock_started::<B::Port>(start);
-    crate::reached::<B::Port>(BootStage::Init);
+    crate::reached::<B::Port>(BootStage::Init, Line::Init);
+    let (supply, taken) = B::psram_supply(&psram);
+    crate::psram_supplied::<B::Port>(taken);
     let memory = checked::<B, _>(B::psram(
         psram,
+        supply,
         &mut clock,
+        &mut B::analog_on(&mut analog),
         &mut active,
         &mut caches,
         deadline,
     ));
-    // The analog bus's last use, the brownout's, is over.
+    // The analog bus's last use, the PSRAM's, is over.
     B::rest_radio_power(&mut radio_power, &mut active);
     let flash_image = mmu::FlashImage {
         offset: resources.flash_image,
@@ -412,7 +431,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         deadline,
         |progress| match progress {
             crate::StageProgress::Psram => {
-                crate::reached::<B::Port>(BootStage::Psram);
+                crate::reached::<B::Port>(BootStage::Psram, Line::Psram);
                 // The copy reads the payload only inside the mapped span.
                 if let Err(failure) = mapped_image.region(
                     resources.payload.as_ptr().addr() as u32,
@@ -421,9 +440,11 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
                     crate::fail_boot::<B::Port>(failure.into());
                 }
             }
-            crate::StageProgress::SourceCrc => crate::reached::<B::Port>(BootStage::SourceCrc),
+            crate::StageProgress::SourceCrc => {
+                crate::reached::<B::Port>(BootStage::SourceCrc, Line::SourceCrc)
+            }
             crate::StageProgress::DestinationCrc => {
-                crate::reached::<B::Port>(BootStage::DestinationCrc)
+                crate::reached::<B::Port>(BootStage::DestinationCrc, Line::DestinationCrc)
             }
         },
     )
@@ -448,7 +469,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         deadline,
     ));
     crate::flash_tuned::<B::Port>(timing);
-    crate::reached::<B::Port>(BootStage::FlashTuned);
+    crate::reached::<B::Port>(BootStage::FlashTuned, Line::FlashTuned);
     let image = checked::<B, _>(
         image.publish(|start, bytes| B::publish(&mut caches, start as u32, bytes as u32, deadline)),
     );

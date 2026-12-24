@@ -220,16 +220,20 @@ async fn feed_byte<P: Platform, R: Serve<O>, O, E: Transport>(
             let frame = writer.frames.frame(base.boot, identity);
             let written = base_frame(frame, &answer, base.image_keys, base.platform);
             let sent = send(&mut writer.counts, tx, written).await;
-            if let (Delivery::Whole, Answer::Boot) = (sent, &answer) {
-                base.platform.boot_evidence_written();
+            match (sent, &answer) {
+                (Delivery::Unencoded, _) | (Delivery::Whole, Answer::Rejected(_)) => {}
+                (Delivery::Whole, _) => base.platform.answered(),
             }
             None
         }
         Request::Serve(identity, own) => {
             match own.serve(observer, writer.frames.frame(base.boot, identity)) {
                 Served::Observed(written) => {
-                    if let Delivery::Unencoded = send(&mut writer.counts, tx, written).await {
-                        reject(writer, tx, base.boot, identity, RejectReason::Internal).await;
+                    match send(&mut writer.counts, tx, written).await {
+                        Delivery::Whole => base.platform.answered(),
+                        Delivery::Unencoded => {
+                            reject(writer, tx, base.boot, identity, RejectReason::Internal).await;
+                        }
                     }
                     None
                 }
@@ -353,6 +357,7 @@ where
                 let written = answer.write(writer.frames.frame(boot, identity));
                 match send(&mut writer.counts, endpoint, written).await {
                     Delivery::Whole => {
+                        platform.answered();
                         if let After::Trap(trap) = after {
                             return trap;
                         }

@@ -49,9 +49,7 @@ impl ElapsedSeconds {
 
     /// The span of the domain `D` the field names.
     pub const fn span<D>(self) -> oer_portable_time_values::DomainDuration<D> {
-        oer_portable_time_values::DomainDuration::from_micros(
-            (self.0 as u64).wrapping_mul(1_000_000),
-        )
+        oer_portable_time_values::DomainDuration::from_secs(self.0 as u32)
     }
 }
 

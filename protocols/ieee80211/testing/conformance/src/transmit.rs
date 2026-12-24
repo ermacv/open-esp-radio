@@ -1228,13 +1228,13 @@ pub fn a_read_counts_the_frames_and_names_the_air<
     );
     assert_eq!(
         now(harness, Ac::Voice),
-        (3, 1, HardwareIs::Sending),
+        (3, 1, HardwareIs::Out),
         "a chain out is among the frames counted, and counted apart"
     );
     // Video's hardware queue is voice's on a port of one: the chain on it
     // is not video's.
     let video = if harness.hardware(Ac::Video) == harness.hardware(Ac::Voice) {
-        HardwareIs::Sending
+        HardwareIs::Out
     } else {
         HardwareIs::Free
     };
@@ -1244,7 +1244,11 @@ pub fn a_read_counts_the_frames_and_names_the_air<
         "another category's chain counts for none"
     );
     harness.answer(Ac::Voice, Answer::Ack);
-    assert_eq!(now(harness, Ac::Voice), (3, 1, HardwareIs::Ended));
+    assert_eq!(
+        now(harness, Ac::Voice),
+        (3, 1, HardwareIs::Out),
+        "a chain is out until it is settled"
+    );
     let settled = settle_all(harness, &[]);
     assert_eq!(settled.len(), 1);
     assert_eq!(
@@ -1284,12 +1288,12 @@ pub fn a_stop_ends_the_air_and_drops_nothing<
     drop(harness.went());
     assert_eq!(
         now(harness, Ac::Voice),
-        (3, 1, HardwareIs::Ended),
-        "the stop ended the chain on the air and dropped no frame"
+        (3, 1, HardwareIs::Out),
+        "the stop dropped no frame, and its chain is out until it is settled"
     );
     // Video's hardware queue is voice's on a port of one.
     let video = if harness.hardware(Ac::Video) == harness.hardware(Ac::Voice) {
-        HardwareIs::Ended
+        HardwareIs::Out
     } else {
         HardwareIs::Free
     };

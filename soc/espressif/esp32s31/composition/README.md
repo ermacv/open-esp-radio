@@ -32,10 +32,17 @@ chip, where the board did not start. A start whose last start failed has the wid
 once (`reset_causes::hang_reset`): the narrow one leaves the PMU and the modem's power as they
 were, which may be what fails. A hang is always a failure; a fault that its record tells
 (a panic, an exception, a fault of the program, a refused start) is one only where that start
-had not called itself well. For the same reason a program that ends by such a fault is reset
-as wide where the last one ended so too, and neither was well: its record is written first,
-then the software's reset, and the bootstrap finds the request and has the watchdog reset the
-RTC's domain at once. Before the
+had not called itself well. A start that came of the wide reset or of the supply is clean and
+has both stages again.
+
+A program that ends by a recorded fault is reset by the software, and as wide as the watchdog
+can at the second start of a row, the fourth, the eighth and so on by doubling. The record is
+written first, and the next bootstrap makes that reset at once. **A board that fails at every
+start** is made clean so now and then, and leaves USB for a moment each time; between two such
+resets there is ever more time to write a new image. A program that never says it is well is one
+long row, whatever it does for years between two faults.
+
+Before the
 adoption the watchdog is the bootstrap's, fed as it handed the chip over: a program adopts
 within nine seconds of its entry.
 

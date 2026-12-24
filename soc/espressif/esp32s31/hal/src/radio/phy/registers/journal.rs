@@ -40,14 +40,14 @@ impl<'a, A: Answers, M: Copy> RadioPlacement for JournalPlacement<'a, A, M> {
     type Tsens = Journal<'a, A, M>;
     type I2c = Journal<'a, A, M>;
     type I2cRam = Journal<'a, A, M>;
-    type ModemPwr = Journal<'a, A, M>;
     type BtBb = Journal<'a, A, M>;
     type ModemDatadump = Journal<'a, A, M>;
     type Coex = Journal<'a, A, M>;
     type Coexistence = crate::radio::modem::ownership::GrantTimerBlock<Journal<'a, A, M>>;
 }
 
-/// The memories of the blocks the PHY's parts stand over, one a block.
+/// The memories of the blocks the radio's parts stand over, the PHY's and the MAC's, one a
+/// block.
 #[derive(Clone, Copy, Debug)]
 pub struct RadioMemories {
     pub(crate) bt_bb: JournalBlock,
@@ -344,8 +344,6 @@ fn parts<A: Answers, M: Copy>(
         lp_tsens: tsens::LpTsens @ lp_tsens,
         pmu_sar_i2c: pmu::PmuSarI2c @ pmu,
     }
-    let mac_local_time =
-        crate::radio::ieee80211::registers::MacLocalTime::hooked(log, memories.modem_pwr)?;
     let registers = RadioPhyRegisters {
         peripherals: RadioPhyParts {
             phy_agc_oracle: AgcRegisters {
@@ -397,7 +395,6 @@ fn parts<A: Answers, M: Copy>(
             phy_pbus,
             phy_rx_dco_oracle,
         },
-        mac_local_time,
     };
     let bus = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus::new(
         i2c_ana_mst,

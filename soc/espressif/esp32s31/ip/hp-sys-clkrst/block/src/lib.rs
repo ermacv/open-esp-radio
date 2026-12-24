@@ -13,7 +13,7 @@
 //! - the caches: their clocks held open;
 //! - the flash: its clock word;
 //! - the PSRAM: its controller's clocks and reset, the memory PLL's
-//!   references, and the end of that PLL's calibration, which it reads alone.
+//!   references and calibration.
 //!
 //! A second device, [`CalibrationClock`], holds the word that selects the
 //! clock timer group zero's frequency counter counts; its user is the slow
@@ -302,6 +302,23 @@ impl<P: Placement> BootClocks<P> {
     pub fn stop_cpll_calibration(&mut self) {
         self.part.modify_ana_pll_ctrl0(|w| {
             w.set_reg_cpu_pll_cal_stop();
+        });
+    }
+
+    /// Let the memory PLL's calibration run: `MSPI_CAL_STOP` cleared.
+    ///
+    /// SOURCE: ESP-IDF b30ad8ba
+    /// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:503-517`.
+    pub fn start_memory_pll_calibration(&mut self) {
+        self.part.modify_ana_pll_ctrl0(|w| {
+            w.clear_reg_mspi_cal_stop();
+        });
+    }
+
+    /// Stop the memory PLL's calibration: `MSPI_CAL_STOP` set.
+    pub fn stop_memory_pll_calibration(&mut self) {
+        self.part.modify_ana_pll_ctrl0(|w| {
+            w.set_reg_mspi_cal_stop();
         });
     }
 

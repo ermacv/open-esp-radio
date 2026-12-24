@@ -3,12 +3,13 @@
 
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
+use oer_portable_time_values::Deadlines;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, FlashClock, Reset};
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::{Closed, Drained, InputTiming};
 use oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
 use oer_soc_espressif_family_boot::{
     WaitFailure,
-    wait::{Boot, BootDeadline, BootWait},
+    wait::{BootDeadline, BootWait},
 };
 
 use crate::{FLASH_TUNING, FetchSuspended, Flash, SET_UP};
@@ -43,17 +44,18 @@ impl<P: Placement, Q: Placement> Flash<P, Q> {
     ///
     /// The controller did not come to rest within `idle` or `deadline`:
     /// nothing was written and the interface is open again.
-    pub(crate) fn at_rest<'a, K, S, C>(
+    pub(crate) fn at_rest<'a, K, S, C, D>(
         &'a mut self,
         _suspended: &FetchSuspended<'_, S>,
         keeper: &'a mut BootClocks<K>,
         idle: BootWait,
-        deadline: &BootDeadline<'_, C>,
+        deadline: &BootDeadline<'_, C, D>,
     ) -> Result<AtRest<'a, P, Q, K>, WaitFailure>
     where
         K: Placement,
         S: Placement,
-        C: Clock<Boot> + ?Sized,
+        C: Clock<D> + ?Sized,
+        D: Deadlines,
     {
         Ok(AtRest {
             controller: deadline.carry(idle, self.controller.close(), Closed::drained)?,

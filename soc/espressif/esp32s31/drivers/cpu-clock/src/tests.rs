@@ -98,20 +98,24 @@ impl Run {
             .collect()
     }
 
-    /// The bring-up's first two writes are the supplies, the harts' and the LP
-    /// system's: the vendor's code 26, driving regulators that are on. What it
+    /// The bring-up's first five writes are the PMU's active state: the system
+    /// clock's gate, the C channel and the bias on, then the supplies, the harts' and
+    /// the LP system's: the vendor's code 26, driving regulators that are on. What it
     /// writes after them.
-    fn after_the_supplies(&self) -> Vec<Access> {
+    fn after_the_active_state(&self) -> Vec<Access> {
         let writes = self.writes();
-        let Some((supplies, rest)) = writes.split_first_chunk::<2>() else {
-            panic!("the supplies are written");
+        let Some((state, rest)) = writes.split_first_chunk::<5>() else {
+            panic!("the active state is written");
         };
         let mut words = std::vec![0_u32; PMU.bytes() / 4];
-        for supply in supplies {
-            assert_eq!(supply.region, PMU);
-            words[supply.offset.get() as usize / 4] = supply.value;
+        for write in state {
+            assert_eq!(write.region, PMU);
+            words[write.offset.get() as usize / 4] = write.value;
         }
         let part = PmuActiveCkPower::host(&mut words).expect("the copy holds the block");
+        assert!(part.read_hp_active_sysclk().hp_active_icg_sys_clock_en());
+        assert!(part.read_hp_active_hp_sys_cntl().hp_active_c_channel());
+        assert!(part.read_hp_active_bias().hp_active_xpd_bias());
         let harts = part.read_hp_active_hp_regulator0();
         assert_eq!(harts.hp_active_hp_regulator_dbias().get(), 26);
         assert!(harts.dig_regulator0_dbias_sel());
@@ -173,7 +177,8 @@ fn run(tree: ClockTree, found: Found) -> Run {
         let ticking = log.read_time();
         let budget = BootBudget::below(Duration::from_millis(10), Duration::from_secs(9))
             .expect("below the watchdog");
-        let deadline = BootDeadline::start(&ticking, budget);
+        let deadline =
+            BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&ticking, budget);
         let answered = bring_up(
             CpuClockDevices {
                 clocks: &mut clocks,
@@ -236,7 +241,7 @@ fn assert_set_up(seen: &[Seen]) {
 fn a_clock_already_as_wanted_is_kept_unwritten() {
     let run = run(tree(Update::Completes, Calibration::Ends), Found::Wanted);
     assert_eq!(run.answered, Ok(ClockStart::Kept));
-    assert_eq!(run.after_the_supplies(), []);
+    assert_eq!(run.after_the_active_state(), []);
     assert_eq!(run.seen(), []);
 }
 
@@ -250,7 +255,7 @@ fn every_difference_runs_the_one_set_up_from_the_reset_clock() {
     ] {
         let run = run(tree(Update::Completes, Calibration::Ends), found);
         assert_eq!(run.answered, Ok(ClockStart::SetUp), "{found:?}");
-        assert!(!run.after_the_supplies().is_empty(), "{found:?}");
+        assert!(!run.after_the_active_state().is_empty(), "{found:?}");
         let seen = run.seen();
         assert_set_up(&seen);
         assert!(!seen.contains(&Seen::OtherTie), "{found:?}");

@@ -4,7 +4,7 @@
 use oer_portable_machine_mmio::{At, Placement};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
-use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::CpllDivider;
+use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, MemoryPllDivider};
 use oer_soc_espressif_esp32s31_ip_pmu_block::BootPower;
 use oer_soc_espressif_esp32s31_pac::instances;
 
@@ -22,6 +22,8 @@ pub struct BootClockTree<
     pub clocks: BootClocks<P>,
     /// The CPU PLL's divider pair.
     pub divider: CpllDivider<Q>,
+    /// The memory PLL's feedback divider.
+    pub memory_divider: MemoryPllDivider<Q>,
     /// The PLLs' clock gates.
     pub gates: PllGates<R>,
     /// The PLLs' immediate ties and the PSRAM supply.

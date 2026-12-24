@@ -73,7 +73,7 @@ fn started(log: &JournalLog<Fixture>) -> Vec<Started> {
 
 /// Each data word its own index, in every byte.
 fn answer() -> [u32; DATA_WORDS] {
-    Index::<DATA_WORDS>::every().map(|index| 0x0101_0101_u32.wrapping_mul(index.to_u32()))
+    Index::<DATA_WORDS>::array().map(|index| 0x0101_0101_u32.wrapping_mul(index.to_u32()))
 }
 
 #[test]

@@ -9,6 +9,7 @@ publish = false
 description = "Espressif bootstrap sequences over a chip's typed register traits: named boot waits under one deadline below the armed RTC watchdog, the CPU clock profile, cache publication and fetch suspension, the MMU and the runtime's adoption order, each failure a typed boot failure"
 
 [dependencies]
+oer-soc-espressif-family-drivers-system-timer = { path = "../drivers/system-timer" }
 oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }

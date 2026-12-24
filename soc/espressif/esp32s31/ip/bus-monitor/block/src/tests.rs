@@ -7,6 +7,10 @@ use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::*;
+use oer_soc_espressif_esp32s31_pac::bus_monitor::{
+    trace_lockup_cause_0, trace_lockup_cause_1, trace_lockup_iaddr_0, trace_lockup_iaddr_1,
+    trace_lockup_tval_0, trace_lockup_tval_1,
+};
 
 /// The hardware keeps the later exception in the words `_0`, and each hart's in its own
 /// (`HW_S31_LOCKUP_RECORD_20261224`): the two of the stand's run, of hart 1 here.
@@ -22,19 +26,17 @@ fn a_lock_up_s_two_exceptions_are_read_apart_and_each_hart_s_from_its_own() {
         value: 0,
         address: 0x2f00_31b2,
     };
-    let mut memory = std::vec![0; 0x400 / 4];
-    let hart1 = 0x88 + 0x68;
-    let kept = [
-        LATER.cause,
-        LATER.value,
-        LATER.address,
-        3,
-        FIRST.cause,
-        FIRST.value,
-        FIRST.address,
-        3,
-    ];
-    memory[hart1 / 4..][..kept.len()].copy_from_slice(&kept);
+    let mut memory = std::vec![0; instances::bus_monitor::SIZE / 4];
+    for (register, kept) in [
+        (trace_lockup_cause_0::OFFSET, LATER.cause),
+        (trace_lockup_tval_0::OFFSET, LATER.value),
+        (trace_lockup_iaddr_0::OFFSET, LATER.address),
+        (trace_lockup_cause_1::OFFSET, FIRST.cause),
+        (trace_lockup_tval_1::OFFSET, FIRST.value),
+        (trace_lockup_iaddr_1::OFFSET, FIRST.address),
+    ] {
+        memory[(register + trace_lockup_cause_0::STRIDE) / 4] = kept;
+    }
     let words = BusMonitorHarts::host(&mut memory).expect("the words");
     let told = Lockup::held(&words, Hart::H1);
     assert_eq!((told.first, told.later), (FIRST, LATER));

@@ -206,7 +206,8 @@ fn run(counter: Counter, target: u32) -> (Log, Result<SlowClockRate, MeasureFail
         let ticking = log.read_time();
         let budget = BootBudget::below(Duration::from_secs(1), Duration::from_secs(9))
             .expect("the budget lies below the watchdog");
-        let deadline = BootDeadline::start(&ticking, budget);
+        let deadline =
+            BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&ticking, budget);
         measure(&mut counter, &mut clock, &PROFILE, &deadline)
     };
     (log, outcome)

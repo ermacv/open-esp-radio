@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
 use oer_hil_services_last_boot::{
-    End, FAULT, LOAD_ANSWERED, LOADED_AT, REFUSED, Request, SayWell, Way, Window,
+    AskStart, CAUSES, End, FAULT, LOAD_ANSWERED, LOADED_AT, REFUSED, Request, SayWell, Started,
+    Way, Window,
 };
 use oer_protocols_hil_protocol::{
     Service as _,
@@ -25,6 +26,18 @@ const ANSWER: Duration = Duration::from_secs(5);
 /// came up to a second before the order, and a start takes less than a second and a half.
 const STARVED: core::ops::RangeInclusive<Duration> =
     Duration::from_millis(7_900)..=Duration::from_millis(10_500);
+
+/// The most that an end takes which the program asks for itself, the whole chip's reset too:
+/// the watchdog of a start that did not find the request gives the same cause nine seconds
+/// later.
+const AT_ONCE: Duration = Duration::from_secs(2);
+/// How long the console is left alone from the order on: the end by the watchdog, and the whole
+/// of the start after it.
+const UNREAD: Duration = Duration::from_secs(16);
+/// The most from the bootstrap's first step to the program, read or not: its own deadline.
+const TO_THE_PROGRAM: Duration = Duration::from_secs(2);
+/// The least of it where nobody reads: a start that is read takes less than a tenth of a second.
+const UNREAD_AT_LEAST: Duration = Duration::from_millis(200);
 
 /// The bound of an end: longer than any hold of the watchdog.
 const GONE: Duration = Duration::from_secs(20);
@@ -121,6 +134,8 @@ enum Act {
     End(Way),
     /// It says it is well first.
     WellThen(Way),
+    /// The program ends so, with nobody at its console.
+    Unread(Way),
 }
 
 /// The end that is told, by what tells it from the others.
@@ -176,6 +191,25 @@ impl Told {
         }
     }
 }
+
+/// The starts that refuse in a row.
+const REFUSALS: u16 = 9;
+/// What each of them, and the start after them, reads as its reset's cause: the software's, but
+/// after the second, the fourth and the eighth, whose failure resets the whole chip.
+const ROW: [u8; CAUSES] = [
+    SOFTWARE,
+    SOFTWARE,
+    WATCHDOG_OF_ALL,
+    SOFTWARE,
+    WATCHDOG_OF_ALL,
+    SOFTWARE,
+    SOFTWARE,
+    SOFTWARE,
+    WATCHDOG_OF_ALL,
+    SOFTWARE,
+    0,
+    0,
+];
 
 const STEPS: &[Step] = &[
     Step {
@@ -240,14 +274,14 @@ const STEPS: &[Step] = &[
     // The program restarts, the next start refuses, and the one after it answers.
     Step {
         name: "refused-start",
-        act: Act::End(Way::RefusedStart),
+        act: Act::End(Way::RefusedStarts(1)),
         cause: (ResetReason::Software, SOFTWARE),
         stood: Place::Somewhere,
         end: Told::Refused(REFUSED),
         starts: 2,
     },
-    // A failure that is recorded, in a start whose last start failed so: the whole chip is
-    // reset, and at once. The record tells the end as ever.
+    // A failure that is recorded, in the second start of a row whose first failed so: the
+    // whole chip is reset, and at once. The record tells the end as ever.
     Step {
         name: "trap-after-the-refusal",
         act: Act::End(Way::Trapped),
@@ -256,18 +290,19 @@ const STEPS: &[Step] = &[
         end: Told::IllegalInstruction,
         starts: 3,
     },
-    // The last start's failure is this one's exception, and no hang.
+    // That reset left the chip clean, so a hang is told by its place.
     Step {
-        name: "hang-after-a-trap",
+        name: "hang-after-the-wide-reset",
         act: Act::End(Way::Starved),
-        cause: (ResetReason::RtcWatchdog, WATCHDOG_OF_ALL),
-        stood: Place::Untold,
+        cause: (ResetReason::RtcWatchdog, WATCHDOG_OF_THE_SYSTEM),
+        stood: Place::Somewhere,
         end: Told::Unrecorded,
         starts: 4,
     },
-    // A hang is no recorded failure, so this one is the first, and the next the second.
+    // A hang is no recorded failure, so this one is reset as the first. The software's reset
+    // leaves what may be what fails: the hang after it has the whole chip reset.
     Step {
-        name: "trap",
+        name: "trap-after-a-hang",
         act: Act::End(Way::Trapped),
         cause: (ResetReason::Software, SOFTWARE),
         stood: Place::Somewhere,
@@ -275,12 +310,36 @@ const STEPS: &[Step] = &[
         starts: 5,
     },
     Step {
+        name: "hang-after-a-trap",
+        act: Act::End(Way::Starved),
+        cause: (ResetReason::RtcWatchdog, WATCHDOG_OF_ALL),
+        stood: Place::Untold,
+        end: Told::Unrecorded,
+        starts: 6,
+    },
+    Step {
+        name: "restart",
+        act: Act::End(Way::Restart),
+        cause: (ResetReason::Software, SOFTWARE),
+        stood: Place::Somewhere,
+        end: Told::Restart,
+        starts: 1,
+    },
+    Step {
+        name: "trap",
+        act: Act::End(Way::Trapped),
+        cause: (ResetReason::Software, SOFTWARE),
+        stood: Place::Somewhere,
+        end: Told::IllegalInstruction,
+        starts: 2,
+    },
+    Step {
         name: "trap-again",
         act: Act::End(Way::Trapped),
         cause: (ResetReason::RtcWatchdog, WATCHDOG_OF_ALL),
         stood: Place::Untold,
         end: Told::IllegalInstruction,
-        starts: 6,
+        starts: 3,
     },
     // A start that called itself well begins anew: neither its own failure nor what comes
     // after it is the second.
@@ -301,20 +360,12 @@ const STEPS: &[Step] = &[
         starts: 2,
     },
     Step {
-        name: "restart",
-        act: Act::End(Way::Restart),
-        cause: (ResetReason::Software, SOFTWARE),
-        stood: Place::Somewhere,
-        end: Told::Restart,
-        starts: 1,
-    },
-    Step {
         name: "fault",
         act: Act::End(Way::Fault),
         cause: (ResetReason::Software, SOFTWARE),
         stood: Place::Somewhere,
         end: Told::Program(FAULT),
-        starts: 2,
+        starts: 3,
     },
     Step {
         name: "well-then-unmapped-flash",
@@ -359,6 +410,25 @@ const STEPS: &[Step] = &[
         end: Told::Program(FAULT),
         starts: 1,
     },
+    // Nobody reads the console from the order until the next start has long run: each line of
+    // that start waits for a reader, and it comes to its program all the same.
+    Step {
+        name: "hang-unread",
+        act: Act::Unread(Way::Starved),
+        cause: (ResetReason::RtcWatchdog, WATCHDOG_OF_THE_SYSTEM),
+        stood: Place::Somewhere,
+        end: Told::Unrecorded,
+        starts: 2,
+    },
+    // So many starts refuse one after the other, each a recorded failure of the row.
+    Step {
+        name: "refused-starts",
+        act: Act::End(Way::RefusedStarts(REFUSALS)),
+        cause: (ResetReason::Software, SOFTWARE),
+        stood: Place::Somewhere,
+        end: Told::Refused(REFUSED),
+        starts: REFUSALS as u32 + 1,
+    },
 ];
 
 impl Step {
@@ -388,6 +458,37 @@ impl Step {
     }
 }
 
+/// Why a program ended by `way` was gone too early or too late, `after` the order; none where it
+/// was neither.
+fn untimely(way: Way, after: Duration) -> Option<String> {
+    let expected = match way {
+        // Nothing but the watchdog ends these.
+        Way::Starved | Way::TrappedTwice => STARVED,
+        Way::RefusedStarts(_)
+        | Way::Trapped
+        | Way::TrappedInAnInterrupt
+        | Way::Fault
+        | Way::Restart
+        | Way::Unmapped(_) => Duration::ZERO..=AT_ONCE,
+    };
+    (!expected.contains(&after))
+        .then(|| format!("ended after {after:?}, expected within {expected:?}"))
+}
+
+/// Why the program of a start after `act` began too early or too late; none where neither.
+fn began_untimely(act: Act, started: &Started) -> Option<String> {
+    let after = Duration::from_micros(started.after_micros.into());
+    let expected = match act {
+        Act::Unread(_) => UNREAD_AT_LEAST..=TO_THE_PROGRAM,
+        Act::PowerCycle | Act::Reset | Act::End(_) | Act::WellThen(_) => {
+            Duration::ZERO..=TO_THE_PROGRAM
+        }
+    };
+    (!expected.contains(&after)).then(|| {
+        format!("the program began {after:?} after the bootstrap, expected within {expected:?}")
+    })
+}
+
 fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut differ = Vec::new();
     for step in STEPS {
@@ -405,8 +506,14 @@ fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 cx.call(SayWell, ANSWER)?;
                 Some((way, end(cx, way)?))
             }
+            Act::Unread(way) => {
+                cx.call(End(way), ANSWER)?;
+                cx.follow_restart_unread(UNREAD)?;
+                None
+            }
         };
         let told = cx.call(GetBootStatus, ANSWER)?;
+        let started = cx.call(AskStart, ANSWER)?;
         cx.measure(
             step.name,
             serde_json::json!({
@@ -415,16 +522,24 @@ fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 "end": format!("{:?}", told.end),
                 "starts": told.starts,
                 "gone_ms": gone.map(|(_, after)| after.as_millis()),
+                "began_ms": started.after_micros / 1_000,
             }),
         );
-        // Nothing but the watchdog ends these.
-        if let Some((Way::Starved | Way::TrappedTwice, after)) = gone
-            && !STARVED.contains(&after)
+        let untimely = gone.and_then(|(way, after)| untimely(way, after));
+        for why in [untimely, began_untimely(step.act, &started)]
+            .into_iter()
+            .flatten()
         {
-            differ.push(format!(
-                "{}: the watchdog ended it after {after:?}, expected within {STARVED:?}",
-                step.name
-            ));
+            differ.push(format!("{}: {why}", step.name));
+        }
+        if let Act::End(Way::RefusedStarts(REFUSALS)) = step.act {
+            cx.measure("row", serde_json::json!(started.causes));
+            if started.causes != ROW {
+                differ.push(format!(
+                    "{}: expected the causes {ROW:x?}, read {:x?}",
+                    step.name, started.causes
+                ));
+            }
         }
         differ.extend(step.differs(&told));
     }
@@ -467,6 +582,51 @@ mod tests {
             end,
             starts,
         }
+    }
+
+    /// The whole chip's reset that a program asks for and the one of a watchdog that nobody fed
+    /// have one cause: the time tells them apart.
+    #[test]
+    fn an_end_is_timely_by_what_makes_it() {
+        let nine = Duration::from_millis(9_200);
+        for (way, after, timely) in [
+            (Way::Trapped, Duration::from_millis(400), true),
+            (Way::Trapped, nine, false),
+            (Way::RefusedStarts(1), nine, false),
+            (Way::Starved, nine, true),
+            (Way::TrappedTwice, nine, true),
+            (Way::TrappedTwice, Duration::from_millis(400), false),
+        ] {
+            assert_eq!(untimely(way, after).is_none(), timely, "{way:?} {after:?}");
+        }
+        let (read, unread) = (Act::End(Way::Starved), Act::Unread(Way::Starved));
+        for (act, after_micros, timely) in [
+            (read, 70_000, true),
+            (unread, 420_000, true),
+            // Somebody read the console.
+            (unread, 70_000, false),
+            (unread, 2_300_000, false),
+            (read, 2_300_000, false),
+        ] {
+            let started = Started {
+                after_micros,
+                causes: [0; CAUSES],
+            };
+            assert_eq!(began_untimely(act, &started).is_none(), timely);
+        }
+    }
+
+    /// The whole chip is reset after the starts of the row that double.
+    #[test]
+    fn the_row_is_as_the_rule_has_it() {
+        let wide = (0..)
+            .zip(ROW)
+            .filter(|(_, cause)| *cause == WATCHDOG_OF_ALL)
+            .map(|(after, _)| after)
+            .collect::<Vec<u32>>();
+        assert_eq!(wide, [2, 4, 8]);
+        let read = ROW.iter().filter(|cause| **cause != 0).count();
+        assert_eq!(read, REFUSALS as usize + 1);
     }
 
     /// A lock-up passes with its two exceptions in their order alone, and is told of no
@@ -530,6 +690,14 @@ mod tests {
         let read = |cause, end, starts| step.differs(&told(cause, end, starts));
         let hung = (ResetReason::RtcWatchdog, WATCHDOG_OF_THE_SYSTEM);
         assert_eq!(read(hung, base::End::Unrecorded, 2), None);
+        // Everything but where the hart stood, or whether there is a second one.
+        for stood in [
+            [Stood::Untold, Stood::Held],
+            [Stood::At(0x2f00_31b2), Stood::Untold],
+        ] {
+            let told = stands(stood, hung, base::End::Unrecorded, 2);
+            assert!(step.differs(&told).is_some(), "{stood:x?} passes");
+        }
         for (cause, end, starts) in [
             ((ResetReason::Software, SOFTWARE), base::End::Unrecorded, 2),
             // The same watchdog, by its wider reset.

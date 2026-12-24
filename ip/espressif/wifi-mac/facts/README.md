@@ -76,7 +76,7 @@ The role selector, receive-policy operation, generic TSF index and legacy
 TSF reset/time selector are different domains. In particular, legacy reset
 selector 3 addresses NAN, while receive context 3 is sniffer. AP+STA composes
 the two contexts; this mapping does not establish an independent APSTA
-hardware bit or qualify the complete concurrent lifecycle. The open HAL's
+hardware bit or qualify the complete concurrent lifecycle. The unit's
 combined receive plan covers the register publication only; the vendor NAN
 paths do not supply an open NAN lifecycle.
 
@@ -108,7 +108,7 @@ the vendor's fresh-read RMW contract; code dictionaries and counter lifecycle
 remain unestablished.
 
 The pinned VHT bandwidth-signaling RTS leaf changes bit 18. Bit 22 stays
-opaque and is preserved by the HAL initializer. RX-hang timing, the
+opaque and is preserved by the unit's initializer. RX-hang timing, the
 BSS-color-collision producer gate and CCA
 SND20 configuration also have function-derived names. Their evidence is in
 [`sources.toml`](sources.toml); timing
@@ -150,7 +150,7 @@ Selector-two bits 16 and 17 are independently published. Enable always sets
 bit 16; bit 17 follows a separate argument. The vendor NAN CCMP installer
 selects this bank with bit 17 clear, while a generic key path derives that
 argument from PMF state. Their individual hardware functions remain unknown;
-the STA/AP management getter does not read this bank. The open HAL retains
+the STA/AP management getter does not read this bank. The chip's HAL keeps
 its existing bit-17-set association profile and does not implement NAN key
 policy. Low bits 0/1/8 only have correlated enable/disable publications, and
 bit 30 has no independently asserted profile. The pinned paths and 82

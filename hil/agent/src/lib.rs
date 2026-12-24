@@ -32,4 +32,4 @@ pub use oer_protocols_hil_agent::serve::{self, After, Trap};
 #[cfg(target_arch = "riscv32")]
 mod esp32s31;
 #[cfg(target_arch = "riscv32")]
-pub use esp32s31::{Image, Mount, boot_identity, profile, serve};
+pub use esp32s31::{Image, Mount, SaysWell, boot_identity, profile, serve};

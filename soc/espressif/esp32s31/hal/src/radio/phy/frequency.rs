@@ -286,9 +286,12 @@ pub fn configure_bt_filter(registers: &mut impl SharedPhyAccess) {
     ops::configure_bt_filter(&mut phy_blocks_mut(registers).phy_frequency_channel_oracle);
 }
 
-/// Complete the observations after the caller's two-microsecond settling edge.
+/// The read that ends `phy_dis_hw_set_freq_new`, after its two microseconds: the
+/// frequency memory's number word.
 pub fn observe_software_frequency_boundary(registers: &mut impl SharedPhyAccess) {
-    crate::radio::phy::sequence::observe_software_frequency_boundary(phy_pac_mut(registers));
+    ops::observe_software_frequency_boundary(
+        &phy_blocks_mut(registers).phy_frequency_channel_oracle,
+    );
 }
 
 #[cfg(test)]

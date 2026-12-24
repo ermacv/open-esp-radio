@@ -102,7 +102,7 @@ pub struct NoSlowClock;
 /// Why the chip was not adopted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unadopted {
-    /// The watchdogs are not armed.
+    /// The runtime's watchdogs are not armed; the bootstrap's is.
     SlowClock(NoSlowClock),
     /// No settle can be counted on the CPU's clock.
     CpuClock(UnsupportedCpuClock),
@@ -115,8 +115,8 @@ pub enum Unadopted {
 /// not a staged `Runtime`.
 ///
 /// # Errors
-/// [`Unadopted`]. The chip can be reset by then, so a refusal never ends in a halt; all but
-/// the first come with the watchdog armed.
+/// [`Unadopted`]. The chip can be reset by then, so a refusal never ends in a halt. A
+/// watchdog is armed at each: the bootstrap's at the first, the runtime's at the others.
 pub fn initialize<P: Port>(
     owners: Owners<P>,
     arm_watchdogs: impl FnOnce(P::Watchdogs) -> Result<P::ArmedWatchdogs, NoSlowClock>,

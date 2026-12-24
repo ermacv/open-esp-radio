@@ -76,7 +76,12 @@ description = "SOURCE: s31-c, the probe esp32s31-last-boot of branch net/746-loc
 [[sources]]
 id = "HW_S31_WATCHDOG_RESETS_AT_ONCE_20261224"
 kind = "unattested-hil-observation"
-description = "SOURCE: s31-c, the scenario last-boot over 7a546a1d1, 2026-12-24, one run, no radio: the bootstrap that a failed program asked arms the RTC watchdog with 2000 in its first hold's word and the RTC's reset as its action, and waits. The next start read 0x10 on hart 0 both times (trap-after-the-refusal, trap-again), and the device had left its boot 0.60 and 0.40 s after the order, 0.2 s of them the program's own wait, as with the software's reset alone. The retained record of the program's end was whole, and the starts were counted by one. The run's file is in the notes' evidence of tasks/746."
+description = "SOURCE: s31-c, the scenario last-boot over 7a546a1d1, 2026-12-24, one run, no radio: the bootstrap that a failed program asked arms the RTC watchdog with 2000 in its first hold's word, some 26 ms at the slow clock's usual rate since the chip doubles that word, and the RTC's reset as its action, and waits. The next start read 0x10 on hart 0 both times (trap-after-the-refusal, trap-again), and the device had left its boot 0.60 and 0.40 s after the order, 0.2 s of them the program's own wait, as with the software's reset alone. The retained record of the program's end was whole, and the starts were counted by one. The run's file is in the notes' evidence of tasks/746."
+
+[[sources]]
+id = "HW_S31_START_UNREAD_20261224"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c, the scenario last-boot, 2026-12-24, over the tree 47bde1aa5, one run of twenty-five starts. From the bootstrap's first step, which sets the system timer's counter to zero, to the program: 70 to 72 ms where the console was read, and 419 ms where nobody had it open (hang-unread, sixteen seconds from the order on), with fourteen lines of the bootstrap, each one record; and 352 to 384 ms after a reset that takes USB off the bus, before the host is back. The image is small; what a larger one takes for its copy and its two checksums was not measured."
 
 [[sources]]
 id = "HW_S31_SOFTWARE_LINE_OUTLIVES_RESET_20261224"

@@ -273,7 +273,6 @@ where
         // the order holds it.
         let mut descriptor = descriptors.iter().map(RxDescriptor::of);
         let mut next = Index::<N>::every()
-            .into_iter()
             .skip(1)
             .take(N.saturating_sub(2))
             .map(|at| table.at.element(at));

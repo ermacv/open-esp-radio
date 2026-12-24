@@ -23,7 +23,7 @@ fn staged_in_time<'a>(
         layout,
         payload,
         psram,
-        &BootDeadline::start(&boot, budget()),
+        &BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&boot, budget()),
         report,
     )
 }
@@ -54,7 +54,8 @@ fn a_deadline_passed_before_the_payload_s_checksum_stops_the_stage_before_it() {
     let psram = bytemuck::cast_slice_mut(&mut words);
     let clock: VirtualClock = VirtualClock::new();
     let boot = clock.lent();
-    let deadline = BootDeadline::start(&boot, budget());
+    let deadline =
+        BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&boot, budget());
     clock
         .advance(Duration::from_secs(1))
         .expect("the virtual clock advances");
@@ -78,7 +79,7 @@ fn the_copy_checks_the_deadline_before_every_block_and_stops_at_the_block_after_
     let ticking = Ticking(&clock);
     // Six checks fit: the start's read, the source checksum's four blocks
     // of sixteen bytes, and the copy's first block.
-    let deadline = BootDeadline::start(
+    let deadline = BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(
         &ticking,
         BootBudget::below(Duration::from_millis(6), Duration::from_secs(1)).expect("a budget"),
     );
@@ -99,7 +100,8 @@ fn a_stage_in_small_blocks_copies_what_one_block_copies() {
     let mut blocks = [0x5a5a_5a5a_u32; 256];
     let clock: VirtualClock = VirtualClock::new();
     let boot = clock.lent();
-    let deadline = BootDeadline::start(&boot, budget());
+    let deadline =
+        BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&boot, budget());
     let staged = stage_in_blocks::<PAYLOAD_BLOCK>(
         &LAYOUT,
         &payload,
@@ -411,14 +413,73 @@ fn the_slow_clock_s_record_prints_its_rate_and_its_count() {
     );
 }
 
+/// A line as it goes out, through the place it is put together in.
+fn line(write: impl FnOnce(&mut crate::line::Text)) -> std::string::String {
+    let mut text = crate::line::Text::new();
+    write(&mut text);
+    std::string::String::from_utf8(text.octets().to_vec()).expect("ASCII record")
+}
+
 #[test]
-fn the_record_of_where_the_harts_stood_names_both() {
-    let mut bytes = Vec::new();
-    super::StoodRecord([0x2f00_31b2, 0]).write(|chunk| bytes.extend_from_slice(chunk));
+fn the_record_of_where_the_harts_stood_names_the_image_s_alone() {
+    let stood = |stood, harts| {
+        let record = super::StoodRecord { stood, harts };
+        record
+            .is_known()
+            .then(|| line(|text| record.write(|octets| text.push(octets))))
+    };
     assert_eq!(
-        std::string::String::from_utf8(bytes).expect("ASCII record"),
-        "OER_BOOT stood hart0=0x2f0031b2 hart1=0x00000000\r\n"
+        stood([0x2f00_31b2, 0], 0b11).as_deref(),
+        Some("OER_BOOT stood hart0=0x2f0031b2 hart1=0x00000000\r\n")
     );
+    // The ROM found one of its own for a hart that the image does not run.
+    assert_eq!(
+        stood([0x2f00_31b2, 0x2f80_8c66], 0b01).as_deref(),
+        Some("OER_BOOT stood hart0=0x2f0031b2\r\n")
+    );
+    assert_eq!(stood([0, 0x2f80_8c66], 0b01), None);
+    assert_eq!(stood([0, 0], 0b11), None);
+}
+
+/// Each of them with its largest values goes out whole: its end is there.
+#[test]
+fn the_longest_lines_fit_the_place_they_are_put_together_in() {
+    use oer_soc_espressif_family_boot::{BootFailure, PmaReadback};
+    let pma = line(|text| {
+        super::BootFailureRecord(BootFailure::Pma(PmaReadback {
+            index: u32::MAX,
+            written: u32::MAX,
+            read: u32::MAX,
+        }))
+        .write(|octets| text.push(octets));
+    });
+    let crc = line(|text| {
+        super::StageErrorRecord(StageError::SourceCrc {
+            expected: u32::MAX,
+            observed: 0x1234_abcd,
+        })
+        .write(|octets| text.push(octets));
+    });
+    assert!(crc.ends_with("reason=source-crc expected=ffffffff observed=1234abcd\r\n"));
+    assert!(pma.ends_with(" read=4294967295\r\n"), "{pma}");
+    let deadline = line(|text| {
+        super::StageErrorRecord(StageError::Deadline(WaitFailure::DeadlineExceeded(
+            "payload-destination-crc",
+        )))
+        .write(|octets| text.push(octets));
+    });
+    assert!(deadline.ends_with(" wait=payload-destination-crc\r\n"));
+}
+
+#[test]
+fn a_line_past_its_place_loses_its_end_alone() {
+    let long = line(|text| {
+        text.push(&[b'a'; 100]);
+        text.push(&[b'b'; 100]);
+        text.push(b"c");
+    });
+    assert_eq!(long.len(), 128);
+    assert!(long.ends_with('b'));
 }
 
 #[test]
@@ -433,5 +494,33 @@ fn the_flash_timing_record_names_the_candidate_and_both_masks() {
     assert_eq!(
         std::string::String::from_utf8(bytes).expect("ASCII record"),
         "OER_BOOT flash-timing index=7 direct=0x0ff0 cache=0x03c0\r\n"
+    );
+}
+
+#[test]
+fn the_supply_s_line_names_the_level_taken_and_the_codes_read() {
+    use oer_soc_espressif_family_boot::psram::{SupplyCodes, SupplyTaken};
+    let line = |taken| {
+        let mut text = std::vec::Vec::new();
+        SupplyRecord(taken).write(|bytes| text.extend_from_slice(bytes));
+        std::string::String::from_utf8(text).unwrap()
+    };
+    assert_eq!(
+        line(SupplyTaken::Computed),
+        "OER_BOOT psram-supply=computed\r\n"
+    );
+    assert_eq!(
+        line(SupplyTaken::Measured(SupplyCodes {
+            reference: 7,
+            multiplier: 4,
+        })),
+        "OER_BOOT psram-supply=measured reference=7 multiplier=4\r\n"
+    );
+    assert_eq!(
+        line(SupplyTaken::Refused(SupplyCodes {
+            reference: 15,
+            multiplier: 1,
+        })),
+        "OER_BOOT psram-supply=refused reference=15 multiplier=1\r\n"
     );
 }

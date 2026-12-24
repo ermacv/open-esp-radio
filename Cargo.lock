@@ -3435,6 +3435,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
+ "oer-soc-espressif-esp32s31-knowledge",
  "oer-soc-espressif-esp32s31-platform-layout",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
@@ -3605,6 +3606,7 @@ dependencies = [
  "bytemuck",
  "oer-ip-ap-memory-octal-psram-block",
  "oer-ip-ap-memory-octal-psram-model",
+ "oer-portable-bus-byte-registers",
  "oer-portable-bus-contracts-command-port",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
@@ -3617,7 +3619,9 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-cache-model",
  "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
+ "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
  "oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block",
+ "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-memspi2-block",
  "oer-soc-espressif-esp32s31-ip-memspi3-block",
  "oer-soc-espressif-esp32s31-ip-memspi3-model",
@@ -3646,6 +3650,7 @@ dependencies = [
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-protocols-ieee80211-contracts-lower-mac",
+ "oer-protocols-ieee80211-testing-conformance",
  "oer-protocols-ieee80211-testing-model",
  "oer-protocols-ieee80211-wire",
  "oer-soc-espressif-esp32s31-hal",
@@ -3954,6 +3959,7 @@ dependencies = [
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-values-bounded",
+ "oer-soc-espressif-esp32s31-knowledge",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
 ]
@@ -4066,6 +4072,7 @@ dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
+ "oer-soc-espressif-family-drivers-system-timer",
 ]
 
 [[package]]
@@ -4105,7 +4112,6 @@ dependencies = [
  "oer-portable-time-contracts-clock",
  "oer-portable-time-model",
  "oer-portable-time-values",
- "oer-soc-espressif-family-boot",
 ]
 
 [[package]]

@@ -12,12 +12,13 @@ use oer_ip_jedec_spi_nor_block::commands;
 use oer_portable_bus_contracts_command_port::{INPUT_WORDS, SpiMode, Transaction};
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
+use oer_portable_time_values::Deadlines;
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::{Ended, FlashCommandPort};
 use oer_soc_espressif_esp32s31_knowledge::devices::FLASH_CHIP_SELECT;
 use oer_soc_espressif_family_boot::{
     BootFailure, FlashFailure, WaitFailure,
-    wait::{Boot, BootDeadline, BootWait},
+    wait::{BootDeadline, BootWait},
 };
 
 use crate::{BOOT_READ, BootRead};
@@ -48,17 +49,18 @@ fn transaction(address: u32, last_bit: Index<{ INPUT_WORDS * 32 }>) -> Transacti
 ///
 /// The address is not word aligned or the read ends past the flash:
 /// nothing is written. Or a transaction did not end within its wait.
-pub fn read<Q, C>(
+pub fn read<Q, C, D>(
     port: &mut FlashCommandPort<Q>,
     flash: FlashGeometry,
     address: u32,
     destination: &mut [u32],
     wait: BootWait,
-    deadline: &BootDeadline<'_, C>,
+    deadline: &BootDeadline<'_, C, D>,
 ) -> Result<(), BootFailure>
 where
     Q: Placement,
-    C: Clock<Boot> + ?Sized,
+    C: Clock<D> + ?Sized,
+    D: Deadlines,
 {
     if !address.is_multiple_of(4) {
         return Err(FlashFailure::Misaligned.into());
@@ -91,15 +93,16 @@ where
 
 /// One transaction to its end. No phase of a running command changes: the
 /// whole command word is idle before the transaction is set up.
-fn transact<'a, Q, C>(
+fn transact<'a, Q, C, D>(
     port: &'a mut FlashCommandPort<Q>,
     transaction: &Transaction<SpiMode>,
     wait: BootWait,
-    deadline: &BootDeadline<'_, C>,
+    deadline: &BootDeadline<'_, C, D>,
 ) -> Result<Ended<'a, Q>, WaitFailure>
 where
     Q: Placement,
-    C: Clock<Boot> + ?Sized,
+    C: Clock<D> + ?Sized,
+    D: Deadlines,
 {
     let mut idle = deadline.carry(wait, port, |port| port.idle())?;
     // The flash's chip select is where the module wires it (the facts'

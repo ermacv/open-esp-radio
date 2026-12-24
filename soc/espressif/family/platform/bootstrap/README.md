@@ -44,7 +44,10 @@ compares the controllers' words with its set-up and the flash clock with the sta
 under one suspended fetch, controllers that differ are reset and set up and
 a clock that differs is written, so the flash leaves any PLL before one is
 set up; `OER_BOOT flash-start=<kept|set-up> flash-clock=<kept|set-up>`
-says which), brings up the CPU PLL and PSRAM, puts the radio's power at its power-on value
+says which), brings up the CPU PLL, chooses the level the PSRAM is supplied at
+(`BootProfile::psram_supply`;
+`OER_BOOT psram-supply=<computed|measured|refused>` says which, with the codes read
+where the chip carries any), brings up the PSRAM, puts the radio's power at its power-on value
 (`BootProfile::rest_radio_power`: a reset may keep it of the program before; it
 comes after the analog bus's last use, whose clock may end with it), stages and
 checks CRCs, tunes
@@ -55,7 +58,7 @@ as used (`runtime_harts`, the stage-two header's used-hart word; staging
 refuses a word without the boot hart or with a hart outside the layout)
 with the ROM's suspension and resumption of that hart's instruction cache,
 which leave the data cache and its PSRAM lines as they are,
-and disables RTC immediately before the jump. Staging precedes flash tuning.
+and feeds the RTC watchdog, which stays armed, immediately before the jump. Staging precedes flash tuning.
 All waits keep their existing bounds under the same boot budget.
 
 The flash is the chip's driver (on the S31, `drivers/flash` on the flash's
@@ -87,15 +90,21 @@ on timer group zero's frequency counter, `ip/espressif/timg`, and its target wor
 `CalibrationClock` of `esp32s31/ip/hp-sys-clkrst`), called by the binding's
 `BootProfile::slow_clock`; the runner prints the rate, hands it on to the
 runtime beside the start's number (`stage_word::slow_clock`) and arms the RTC watchdog's
-hold from it. Its last write before the jump feeds that watchdog and leaves it armed
+hold from it. The driver's failure is the boot's
+(`BootFailure::Wait` or `BootFailure::SlowClock`). Its last write before the jump feeds that watchdog and leaves it armed
 (`BootProfile::hand_off_watchdogs`), so no step of a start runs without one: the runtime
 has the whole hold, nine seconds on the S31, until it arms its own.
 
 Where each hart stood when it was reset the mask ROM may keep (`BootProfile::stood`): the
 runner prints it (`OER_BOOT stood`) and hands it on with the start's number. The place is a
 fact of the ROM (`[rom] stood`), and a chip whose ROM keeps none has neither its region in the
-bootstrap's link nor the line. The driver's failure is the boot's
-(`BootFailure::Wait` or `BootFailure::SlowClock`).
+bootstrap's link nor the line. It names the image's harts alone.
+
+**Every line is one record** (`line`): put together in a place of its own and handed to the
+early writer at once, which waits for a reader once a record. Nobody may be reading, on a
+charger or with no program at the port, and then each line waits its whole time. So the lines
+of a start are a closed list (`Line::ALL`), and the chip's profile checks where it compiles
+that all of them, each at the longest wait, and the bring-up itself fit the boot's budget.
 
 The S31 brownout is the chip's driver (`drivers/brownout` on the detector's
 IP block, `esp32s31/ip/lp-ana`), called by the binding's `BootProfile::brownout` with
@@ -104,9 +113,10 @@ failure is the boot's (`BootFailure`). No handler is installed and runtime
 does not reconfigure the detector.
 
 The analog bus is a device of the runner (`BootProfile::AnalogBus`): the
-runner owns it off, switches it on (`BootProfile::analog_on`) for its one
-user, the brownout's threshold, and lends it on, by `&mut`, for that
-statement. The chip's binding lends the driver the master from it. The bus's
+runner owns it off, switches it on (`BootProfile::analog_on`) for each of
+its two users and lends it on, by `&mut`, for that statement: for the
+brownout's threshold, and for the PSRAM's whole start, whose driver writes
+the memory PLL's values. The chip's binding lends each driver the master from it. The bus's
 end switches it off. No user switches the bus on.
 
 All executable bootstrap code and ordinary constants stay in internal SRAM,

@@ -178,7 +178,7 @@ static POLLS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new
 /// The alarm handler's entries and the cycle counter at the last: the
 /// probe's own record for the case of a wait through a pend.
 static ALARMS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-static ALARMED_AT: crate::cells::Stamp = crate::cells::Stamp::new();
+static ALARMED_AT: crate::stamp::Stamp = crate::stamp::Stamp::new();
 
 /// TIMG0 T0's handler: its alarm acknowledged, the radio task pended.
 pub fn radio_alarm(
@@ -231,6 +231,8 @@ static AUXILIARY_ALONE: core::sync::atomic::AtomicU32 = core::sync::atomic::Atom
 struct Causes<'a> {
     events: &'a mut MacInterruptEventRegisters,
     entered: Reading<HartCycles, u64>,
+    /// Whether a sample of this entry held a receive cause.
+    receive: core::cell::Cell<bool>,
 }
 
 impl oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents for Causes<'_> {
@@ -263,6 +265,7 @@ impl oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents for Causes<'_
         };
         if let Some(counted) = counted {
             counted.fetch_add(1, Relaxed);
+            self.receive.set(true);
         }
         status
     }
@@ -301,18 +304,22 @@ pub fn wifi_interrupt(
 ) -> oer_soc_espressif_family_interrupt_table::Leaves {
     use core::sync::atomic::Ordering::Relaxed;
     let entered = oer_portable_machine_riscv::cycle64();
+    let mut causes = Causes {
+        events: &mut part.part,
+        entered,
+        receive: core::cell::Cell::new(false),
+    };
     let leaves = oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi_interrupt(
-        &mut Causes {
-            events: &mut part.part,
-            entered,
-        },
+        &mut causes,
         &mut part.pend,
         here,
     );
     MAC_ENTRIES.fetch_add(1, Relaxed);
     let left = oer_portable_machine_riscv::cycle32();
     MAC_LONGEST.with(left.since(entered.low()));
-    crate::receive::stamps::exit(left);
+    if causes.receive.get() {
+        crate::receive::stamps::exit(left);
+    }
     leaves
 }
 
@@ -370,15 +377,18 @@ fn main(
             )
         },
         InterruptTable,
-        |(hardware, table, hart1)| {
+        |(mut hardware, table, mut hart1)| {
             let reset_causes =
                 oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
             // Before the records are printed and cleared.
             let last = oer_soc_espressif_esp32s31_composition::start::Last::of(
                 reset_causes,
-                &hart1.monitor,
+                hart1.permit.monitor(),
             );
             crate::diagnostic::report_previous();
+            if hardware.cores.leave_lock_ups_to_the_watchdog().is_err() {
+                fail(oer_portable_records_diagnostics::name!("cores-not-free"; 32));
+            }
             (
                 table,
                 last,
@@ -1279,6 +1289,8 @@ async fn level_wait(
     let idle_before = idle_now();
     for _ in 0..usize::from(request.count).min(service::LEVEL_WAITS) {
         let alarms = ALARMS.load(Relaxed);
+        // An alarm before this wait is none of its own.
+        let _earlier = ALARMED_AT.take();
         let began = timer.now();
         let began_cycles = cycles.sample();
         let Some(full) = began.checked_add(Duration::from_micros(micros)) else {
@@ -1387,7 +1399,10 @@ oer_protocols_hil_agent::image_keys! {
 }
 
 /// What the receiver announces in its Hello.
-const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image { keys: KEYS };
+const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
+    keys: KEYS,
+    well: oer_hil_agent::SaysWell::Agent,
+};
 
 /// What the console's task keeps where it lies: the console's writer, and the
 /// cold snapshot, which `main` fills before the task starts.

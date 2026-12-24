@@ -113,7 +113,9 @@ impl LaunchRegisters for Fake {
 #[test]
 fn release_confirms_the_run_and_writes_the_boot_word_last() {
     let mut fake = Fake::new([true, false]);
-    assert_eq!(release(&mut fake, 1, 0x2f00_1000, 3), Ok(()));
+    let mut asked = 0;
+    assert_eq!(release(&mut fake, 1, 0x2f00_1000, 3, || asked += 1), Ok(()));
+    assert_eq!(asked, 1);
     assert_eq!(
         *fake.events.borrow(),
         [
@@ -135,7 +137,12 @@ fn release_confirms_the_run_and_writes_the_boot_word_last() {
 #[test]
 fn an_unconfirmed_run_writes_no_clock_reset_or_boot_word() {
     let mut fake = Fake::new([true, true, true]);
-    assert_eq!(release(&mut fake, 1, 0x2f00_1000, 3), Err(Unconfirmed));
+    assert_eq!(
+        release(&mut fake, 1, 0x2f00_1000, 3, || panic!(
+            "the hart has no clock"
+        )),
+        Err(Unconfirmed)
+    );
     assert!(
         fake.events
             .borrow()

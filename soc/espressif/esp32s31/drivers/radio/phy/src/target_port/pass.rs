@@ -23,32 +23,35 @@ use oer_soc_espressif_esp32s31_hal::system::owner::{PhyInitializationAccess, Sha
 /// two writes and the TX power, each at its bound; no calibration branch.
 #[cfg(test)]
 pub(crate) const PASS_LIGHT_STRETCH: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        super::tracking::RFPLL_BOUND.as_micros()
-            + crate::tracking::i2c::WIFI_I2C_BAND_BOUND.as_micros()
-            + super::tracking::TX_POWER_TRACKING_BOUND.as_micros(),
-    );
+    crate::wait::bound::total([
+        (1, super::tracking::RFPLL_BOUND),
+        (1, crate::tracking::i2c::WIFI_I2C_BAND_BOUND),
+        (1, super::tracking::TX_POWER_TRACKING_BOUND),
+    ]);
 
 /// The pass's longest stretch with the common branch alone.
 #[cfg(test)]
 pub(crate) const PASS_COMMON_STRETCH: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        PASS_LIGHT_STRETCH.as_micros() + super::tracking::COMMON_BRANCH_BOUND.as_micros(),
-    );
+    crate::wait::bound::total([
+        (1, PASS_LIGHT_STRETCH),
+        (1, super::tracking::COMMON_BRANCH_BOUND),
+    ]);
 
 /// The pass's longest stretch with the transmit branch alone.
 #[cfg(test)]
 pub(crate) const PASS_TRANSMIT_STRETCH: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        PASS_LIGHT_STRETCH.as_micros() + super::tracking::TRANSMIT_BRANCH_BOUND.as_micros(),
-    );
+    crate::wait::bound::total([
+        (1, PASS_LIGHT_STRETCH),
+        (1, super::tracking::TRANSMIT_BRANCH_BOUND),
+    ]);
 
 /// The pass's longest stretch, both branches due: the longest of all.
 #[cfg(test)]
 pub(crate) const PASS_LONGEST_STRETCH: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        PASS_COMMON_STRETCH.as_micros() + super::tracking::TRANSMIT_BRANCH_BOUND.as_micros(),
-    );
+    crate::wait::bound::total([
+        (1, PASS_COMMON_STRETCH),
+        (1, super::tracking::TRANSMIT_BRANCH_BOUND),
+    ]);
 
 /// The pass's measurement: the sensor read once, the value and its window
 /// written into `state` (the record of what was measured and when, and the

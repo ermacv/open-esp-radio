@@ -144,9 +144,10 @@ caller's.
 `RateLadder`; neither retains backend policy. `block_ack::batch` returns each
 retained MPDU exactly once. Its `next_completion` returns a typed
 `MissingCompletion` with the unchanged completing owner if a retained entry
-is absent; the caller keeps that owner and its remaining frames. Reorder admission resolves the incoming
-frame's array position before any state changes and returns `InvalidPosition`
-with its position and capacity if that internal proof fails.
+is absent; the caller keeps that owner and its remaining frames. The reorder
+admits an MPDU before it takes it (`RxReorderBuffer::admit`,
+`AdmittedMpdu::take`): a refusal leaves the window as it was, and the taking
+has none.
 The family rate controller selects rates above the backend. Protection
 selection stays here and passes its exact control-frame rate to the port.
 

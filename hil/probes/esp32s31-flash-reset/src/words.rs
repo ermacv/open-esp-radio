@@ -7,7 +7,7 @@ use oer_hil_services_flash_reset::{
     TimingCali, Words,
 };
 use oer_portable_machine_riscv::HartCycles;
-use oer_portable_time_values::{CounterRate, Duration};
+use oer_portable_time_values::{CounterRate, Deadlines, DomainInstant, Duration};
 use oer_portable_values_bounded::Index;
 use oer_portable_values_counter::{Reading, Ticks};
 use oer_soc_espressif_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache, Suspended};
@@ -19,7 +19,7 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, Reset};
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::{EntryIndex, FlashController};
 use oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
 use oer_soc_espressif_family_boot::flash::{self, FlashStart};
-use oer_soc_espressif_family_boot::wait::{Boot, BootBudget, BootDeadline, BootInstant};
+use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline};
 
 /// A reset as the service carries it.
 #[inline(always)]
@@ -184,14 +184,22 @@ impl Cycles {
     }
 }
 
+/// The time of [`Cycles`]: from its own beginning, which is not the boot's.
+#[derive(Debug)]
+pub enum SinceBegun {}
+
+impl Deadlines for SinceBegun {}
+
 /// The CPU's cycles in a microsecond, at the CPU PLL's rate.
 pub const MICROSECOND: Ticks<HartCycles> = CounterRate::new(CPLL).micro_up();
 
-impl oer_portable_time_contracts_clock::Clock<Boot> for Cycles {
+impl oer_portable_time_contracts_clock::Clock<SinceBegun> for Cycles {
     #[inline(always)]
-    fn now(&self) -> BootInstant {
+    fn now(&self) -> DomainInstant<SinceBegun> {
         let passed = oer_portable_machine_riscv::cycle32().since(self.begun);
-        BootInstant::from_micros(passed.whole(MICROSECOND).map_or(0, u64::from))
+        // By the cycles of a microsecond and not by the rate, whose division is of 64
+        // bits: this code runs from SRAM with the flash away.
+        DomainInstant::from_micros(passed.whole(MICROSECOND).map_or(0, u64::from))
     }
 }
 
@@ -226,7 +234,7 @@ fn start(start: FlashStart) -> Start {
 #[oer_portable_memory_hot::hot(1)]
 pub fn suspend<'a>(
     caches: &'a mut L1Cache,
-    deadline: &BootDeadline<'_, Cycles>,
+    deadline: &BootDeadline<'_, Cycles, SinceBegun>,
 ) -> Option<Suspended<'a, CORE_0, Placed>> {
     cache::suspend(
         caches.instruction_cache::<CORE_0>(),
@@ -246,7 +254,7 @@ fn once(
     driver: &mut Flash,
     clocks: &mut BootClocks,
     caches: &mut L1Cache,
-    deadline: &BootDeadline<'_, Cycles>,
+    deadline: &BootDeadline<'_, Cycles, SinceBegun>,
 ) -> Option<Start> {
     let found = match driver.compare(clocks) {
         Compared::AsWanted(found) => found,

@@ -20,9 +20,10 @@ use oer_soc_espressif_esp32s31_ip_cache_block::{Discarded, Line, SyncEngine};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     ReferenceDivider, ReferenceDividers, Reset,
 };
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::write_field;
 use oer_soc_espressif_esp32s31_ip_memspi2_block::{self as memspi2, EntryIndex, PsramMmu};
 use oer_soc_espressif_esp32s31_ip_memspi3_block::{self as memspi3, Ended, PsramCommandPort};
-use oer_soc_espressif_esp32s31_ip_pmu_block::{CurrentLimit, PsramSupplyLevel};
+use oer_soc_espressif_esp32s31_ip_pmu_block::CurrentLimit;
 use oer_soc_espressif_esp32s31_knowledge::devices::PSRAM_CHIP_SELECT;
 use oer_soc_espressif_family_boot::{
     mmu::{self, MappedRange, MmuRegisters, MmuWindow},
@@ -31,6 +32,7 @@ use oer_soc_espressif_family_boot::{
 
 use crate::{
     MEMORY_PLL, NotMapped, PSRAM_CLOCK, PsramDevices, PsramProfile, PsramStartFailure, PsramWaits,
+    Size,
 };
 
 /// The divisor from the memory PLL to the PSRAM's clock: the PLL's rate a
@@ -73,51 +75,6 @@ const SPEED: Speed = const {
 
 /// The cache's access to the die at the driver's clock.
 const ACCESS: MappedAccess<OctalDdr> = mapped::access(SPEED.sync_read, SPEED.sync_write);
-
-/// The PSRAM PHY supply's level, in millivolts: read by [`SUPPLY`] alone.
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/esp_hw_support/port/esp32s31/Kconfig.ldo:21-33`
-/// (`ESP_LDO_VOLTAGE_PSRAM_DOMAIN`, default 1800 mV).
-const SUPPLY_MV: u32 = 1800;
-
-/// The external LDO's reference and multiplier codes nearest
-/// [`SUPPLY_MV`]: `vout = vref × (4 + mul) / 4 × 50` mV, `vref` in twentieths
-/// of a volt: 10 + dref below 9, else 20 + 2 × (dref − 9); the first closest
-/// pair in order.
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/esp_hal_pmu/esp32s31/include/hal/ldo_ll.h:61-94`
-/// (`ldo_ll_voltage_to_dref_mul`, without eFuse calibration).
-pub(crate) const SUPPLY: PsramSupplyLevel = const {
-    let mut best = u32::MAX;
-    let mut level = (Index::<16>::constant::<0>(), Index::<8>::constant::<0>());
-    // Each loop runs while its counter is a code of its field: the bound is
-    // the loop's own condition.
-    let mut code: u32 = 0;
-    while let Ok(dref) = Index::<16>::new(code as usize) {
-        let vref_20 = if code < 9 {
-            10 + code
-        } else {
-            20 + (code - 9) * 2
-        };
-        let mut step: u32 = 0;
-        while let Ok(mul) = Index::<8>::new(step as usize) {
-            let vout = vref_20 * 1000 * (4000 + step * 1000);
-            let diff = (SUPPLY_MV * 80_000).abs_diff(vout);
-            if diff < best {
-                best = diff;
-                level = (dref, mul);
-            }
-            step += 1;
-        }
-        code += 1;
-    }
-    PsramSupplyLevel {
-        dref: U32::affine::<1, 0, 16>(level.0),
-        mul: U32::affine::<1, 0, 8>(level.1),
-    }
-};
 
 /// MR0's drive strength: code 0.
 ///
@@ -168,6 +125,36 @@ const ROW_BOUNDARY_CROSSING: Placed = const {
 
 /// MR8's width: x8 (same source as [`BURST_LENGTH`]).
 const X8: Placed = mr8::X16.place(mr8::X16::X8.code());
+
+/// The code of the memory PLL's feedback divider while its analog values change.
+///
+/// SOURCE: ESP-IDF b30ad8ba
+/// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:541`.
+const FEEDBACK_AT_SET_UP: U32<5> = U32::constant::<9>();
+
+/// The code of the memory PLL's feedback divider for [`MEMORY_PLL`]: the crystal's
+/// 40 MHz times the code and one, halved by the reference divider's reset.
+///
+/// SOURCE: ESP-IDF b30ad8ba
+/// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:547-549`.
+const FEEDBACK: U32<5> = const {
+    const CRYSTAL: u32 = 40_000_000;
+    const REFERENCE: u32 = 2;
+    const TIMES: u32 = match MEMORY_PLL.get().checked_mul(REFERENCE) {
+        Some(scaled) => match (scaled.checked_rem(CRYSTAL), scaled.checked_div(CRYSTAL)) {
+            (Some(0), Some(times)) => times,
+            _ => panic!("the memory PLL's rate is a multiple of the crystal's half"),
+        },
+        None => panic!("the scaled rate fits a word"),
+    };
+    match TIMES.checked_sub(1) {
+        Some(code) => match U32::new(code) {
+            Ok(code) => code,
+            Err(_) => panic!("the divider's field holds the code"),
+        },
+        None => panic!("a rate is nonzero"),
+    }
+};
 
 /// The memory PLL's 25-MHz and 50-MHz reference dividers (codes 19 and 9:
 /// divisors 20 and 10).
@@ -274,8 +261,8 @@ pub(crate) type Started<P> = Result<&'static mut [Line], NotMapped<PsramMmu<P>>>
 /// Steps 1 to 8: the PSRAM up and mapped, its memory made by `lend` from what
 /// the window shows and its lines dropped from the data cache, the MMU's
 /// owner ended.
-pub(crate) fn start<A, B, C, D, E, F, G, S, K, P>(
-    devices: PsramDevices<'_, A, B, C, D, E, F, G>,
+pub(crate) fn start<A, B, C, D, E, F, G, N, Q, S, K, P>(
+    devices: PsramDevices<'_, A, B, C, D, E, F, G, N, Q>,
     mmu: PsramMmu<P>,
     cache: SyncEngine<'_, S>,
     profile: PsramProfile,
@@ -291,6 +278,8 @@ where
     E: Placement,
     F: Placement,
     G: Placement,
+    N: Placement,
+    Q: Placement,
     S: Placement,
     K: Clock<Boot> + ?Sized,
     P: Placement,
@@ -343,9 +332,30 @@ where
     Ok(memory.into_memory())
 }
 
+/// The size of a die of `density`: every density the model names fits the window.
+const fn size_of_die(density: mr2::Density) -> Size {
+    macro_rules! size {
+        ($density:ident) => {
+            const {
+                match Size::new(density_bytes(mr2::Density::$density) as usize) {
+                    Ok(size) => size,
+                    Err(_) => panic!("a die's bytes fit the window"),
+                }
+            }
+        };
+    }
+    match density {
+        mr2::Density::Mib4 => size!(Mib4),
+        mr2::Density::Mib8 => size!(Mib8),
+        mr2::Density::Mib16 => size!(Mib16),
+        mr2::Density::Mib32 => size!(Mib32),
+        mr2::Density::Mib64 => size!(Mib64),
+    }
+}
+
 /// Steps 1 to 6.
-fn initialize<A, B, C, D, E, F, G, K>(
-    devices: PsramDevices<'_, A, B, C, D, E, F, G>,
+fn initialize<A, B, C, D, E, F, G, N, Q, K>(
+    devices: PsramDevices<'_, A, B, C, D, E, F, G, N, Q>,
     profile: PsramProfile,
     waits: PsramWaits,
     deadline: &BootDeadline<'_, K>,
@@ -358,13 +368,17 @@ where
     E: Placement,
     F: Placement,
     G: Placement,
+    N: Placement,
+    Q: Placement,
     K: Clock<Boot> + ?Sized,
 {
     let PsramDevices {
         clocks,
         power,
         gates,
+        divider,
         active,
+        analog,
         controller,
         port,
         pads,
@@ -376,19 +390,54 @@ where
     clocks.select_psram_memory_pll();
 
     power.limit_psram_supply_current(CurrentLimit::Limited);
-    power.set_psram_supply_level(SUPPLY);
+    power.set_psram_supply_level(profile.supply());
     power.enable_psram_supply_detector();
     power.power_psram_supply();
     power.limit_psram_supply_current(CurrentLimit::Unlimited);
     deadline.hold(waits.supply_settle)?;
 
     clocks.set_memory_pll_references(REFERENCE_DIVIDERS);
+    // The calibration let run before the PLL has its power: the stop below outlives a
+    // reset of the harts alone, and would hold the next start's first calibration.
+    clocks.start_memory_pll_calibration();
     power.tie_memory_pll();
     gates.open_mpll_500m();
     active.keep_memory_pll();
+    // The first calibration, which the PLL makes by itself as it gets its power. That it
+    // does not end stops nothing: the values that follow are the vendor's cure for a PLL
+    // that does not calibrate from the cold, and whether it did is asked after them.
+    match deadline.poll(waits.memory_pll_calibration, || {
+        clocks.memory_pll_calibrated().then_some(())
+    }) {
+        Ok(()) | Err(WaitFailure::TimedOut(_)) => {}
+        Err(past) => return Err(past.into()),
+    }
+    let mut analog = analog;
+    let values = profile.memory_pll_analog();
+    let mut set = |value| {
+        write_field(
+            analog.renew(),
+            value,
+            deadline.bounded(waits.memory_pll_transaction),
+        )
+        .map_err(PsramStartFailure::Analog)
+    };
+    set(values.capacitor)?;
+    set(values.enable)?;
+    divider.set_feedback(FEEDBACK_AT_SET_UP);
+    set(values.reference)?;
+    set(values.disable)?;
+    clocks.start_memory_pll_calibration();
+    divider.set_feedback(FEEDBACK);
+    // Once it stands, "calibrated" stands through all that is written here, so whether the
+    // PLL calibrates again it does not say (HW_S31_MPLL_START_20261224).
     deadline.poll(waits.memory_pll_calibration, || {
         clocks.memory_pll_calibrated().then_some(())
     })?;
+    clocks.stop_memory_pll_calibration();
+    // The divider went from 24 to 9 and back, and no word says when the PLL is at its rate
+    // again.
+    deadline.hold(waits.memory_pll_rate)?;
     clocks.open_psram_function_clock();
 
     controller.set_clock(CONTROLLER_CLOCK);
@@ -420,8 +469,8 @@ where
     let [mr2, _] = read_pair(port, mr2::ADDRESS, SPEED.mode_register_read, wait)?;
     let code = mr2::DENSITY.extract(mr2);
     let found = density(code).ok_or(PsramStartFailure::UnsupportedDensity(code))?;
-    let found = density_bytes(found);
-    if found != profile.size().to_u32() {
+    let found = size_of_die(found);
+    if found != profile.size() {
         return Err(PsramStartFailure::DensityMismatch { found });
     }
 

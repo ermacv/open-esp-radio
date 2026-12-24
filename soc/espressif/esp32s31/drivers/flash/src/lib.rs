@@ -46,7 +46,7 @@ use oer_ip_jedec_spi_nor_block::mapped;
 use oer_portable_bus_contracts_command_port::{MappedAccess, SpiMode};
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
-use oer_portable_time_values::Duration;
+use oer_portable_time_values::{Deadlines, Duration};
 use oer_portable_values_bounded::{Index, bits::U32};
 use oer_soc_espressif_esp32s31_ip_cache_block::{CORE_0, Suspended};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, ClockGate, FlashClock};
@@ -58,7 +58,7 @@ use oer_soc_espressif_esp32s31_knowledge::{devices::FLASH_BOOT_MODE, memory::MMU
 use oer_soc_espressif_family_boot::{
     WaitFailure,
     flash::{FlashStart, Words},
-    wait::{Boot, BootDeadline, BootWait},
+    wait::{BootDeadline, BootWait},
 };
 
 mod mmu;
@@ -263,15 +263,16 @@ impl<P: Placement, Q: Placement, K: Placement> Difference<'_, P, Q, K> {
     /// The controllers did not come to rest within `idle`. Then nothing is
     /// reset, neither a set-up nor the clock is written, and the interface
     /// is open.
-    pub fn set_up<S, C>(
+    pub fn set_up<S, C, D>(
         self,
         suspended: &FetchSuspended<'_, S>,
         idle: BootWait,
-        deadline: &BootDeadline<'_, C>,
+        deadline: &BootDeadline<'_, C, D>,
     ) -> Result<FlashStart, WaitFailure>
     where
         S: Placement,
-        C: Clock<Boot> + ?Sized,
+        C: Clock<D> + ?Sized,
+        D: Deadlines,
     {
         let Self {
             flash,

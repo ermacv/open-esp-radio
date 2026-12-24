@@ -256,8 +256,9 @@ pub(crate) trait Device {
     /// Cycle the board's power and return the new boot of the built image.
     fn power_cycle(&mut self) -> Result<Boot, String>;
     /// Return the new boot of the built image the device started by itself
-    /// after the boot `left`, without a reset of the board.
-    fn follow_restart(&mut self, left: u64) -> Result<Boot, String>;
+    /// after the boot `left`, without a reset of the board. Its console is left alone for
+    /// `unread` first.
+    fn follow_restart(&mut self, left: u64, unread: Duration) -> Result<Boot, String>;
     /// What the image the device runs was built with.
     fn built(&self) -> &oer_build_image_bundle::BuildChoice;
     /// End the case's profile, for a case that judges it.
@@ -317,11 +318,12 @@ impl Device for Dut<'_> {
         self.take(link, answered, previous, what)
     }
 
-    fn follow_restart(&mut self, left: u64) -> Result<Boot, String> {
+    fn follow_restart(&mut self, left: u64, unread: Duration) -> Result<Boot, String> {
         // The console may have stayed through the reset, and the link have heard the new
         // boot on it: what the restart is told by is the boot the case was on.
         self.seen = self.last_boot();
         self.let_go_running();
+        std::thread::sleep(unread);
         let what = "the device's restart";
         let (link, answered) = self.reopen(what)?;
         self.take(link, answered, Some(left), what)

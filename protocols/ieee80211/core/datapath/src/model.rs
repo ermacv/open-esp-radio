@@ -82,11 +82,11 @@ pub(crate) struct Installed<'id> {
     pub gate: TransmitGate<'id>,
 }
 
-fn channel(number: u8) -> SupportedChannel<ModelCaps> {
+fn channel(number: u8, width: ChannelWidth) -> SupportedChannel<ModelCaps> {
     SupportedChannel::new(
         oer_protocols_radio_regulatory::TEST_DOMAIN
             .permit(RegulatedChannel::from(
-                Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap(),
+                Channel::ghz2_4(number, width).unwrap(),
             ))
             .unwrap(),
     )
@@ -95,12 +95,20 @@ fn channel(number: u8) -> SupportedChannel<ModelCaps> {
 
 /// Run `body` over a fresh model installation, running, its gate open.
 pub(crate) fn installed<R>(body: impl for<'id> FnOnce(Installed<'id>) -> R) -> R {
+    installed_on(ChannelWidth::Mhz20, body)
+}
+
+/// The same on a channel of `width`.
+pub(crate) fn installed_on<R>(
+    width: ChannelWidth,
+    body: impl for<'id> FnOnce(Installed<'id>) -> R,
+) -> R {
     let future = core::pin::pin!(branded(
         async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
             let install = mint.into_pools();
-            let mut port = StationPort::new(install.key, channel(1));
+            let mut port = StationPort::new(install.key, channel(1, ChannelWidth::Mhz20));
             let mut cx = Context::from_waker(Waker::noop());
-            let starting = port.start(install.stopped, channel(6), Instant::EPOCH);
+            let starting = port.start(install.stopped, channel(6, width), Instant::EPOCH);
             let Ok(StartPoll::Running(_running, live)) =
                 port.poll_start(starting, &mut cx, Instant::EPOCH)
             else {
@@ -152,7 +160,7 @@ pub(crate) fn cycle<'id, L: Queues, const P: usize>(
         }
     };
     rest(port, &stopped);
-    let starting = port.start(stopped, channel(6), Instant::EPOCH);
+    let starting = port.start(stopped, channel(6, ChannelWidth::Mhz20), Instant::EPOCH);
     let Ok(StartPoll::Running(running, live)) = port.poll_start(starting, &mut cx, Instant::EPOCH)
     else {
         panic!("the model starts at once");
@@ -172,9 +180,16 @@ pub(crate) fn running_on<L: Queues, const P: usize, T>(
 ) -> T {
     let future = core::pin::pin!(branded(async |mint: Mint<'_, PortPools<L>>, _grant| {
         let install = mint.into_pools();
-        let mut port = ModelPort::<'_, L, P, Frame, L::Queue>::new(install.key, channel(1));
+        let mut port = ModelPort::<'_, L, P, Frame, L::Queue>::new(
+            install.key,
+            channel(1, ChannelWidth::Mhz20),
+        );
         let mut cx = Context::from_waker(Waker::noop());
-        let starting = port.start(install.stopped, channel(6), Instant::EPOCH);
+        let starting = port.start(
+            install.stopped,
+            channel(6, ChannelWidth::Mhz20),
+            Instant::EPOCH,
+        );
         let Ok(StartPoll::Running(running, live)) =
             port.poll_start(starting, &mut cx, Instant::EPOCH)
         else {

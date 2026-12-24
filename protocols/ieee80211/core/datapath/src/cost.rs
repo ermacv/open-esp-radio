@@ -19,7 +19,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, Air, PhyRate, Protection, SingleEnd, SingleOutcome, SinglePpdu,
     TxEstimate, TxOutcome, TxResponse,
 };
-use oer_protocols_ieee80211_wire::{extensions::wmm::TxopLimit, phy::LegacyRate};
+use oer_protocols_ieee80211_wire::{
+    ampdu::PsduOctets, extensions::wmm::TxopLimit, phy::LegacyRate,
+};
 
 /// SIFS at 2.4 GHz.
 ///
@@ -28,31 +30,27 @@ use oer_protocols_ieee80211_wire::{extensions::wmm::TxopLimit, phy::LegacyRate};
 /// HE at 2.4 GHz.
 pub const SIFS: Duration = Duration::from_micros(10);
 
-/// A PSDU's octets, its MPDUs' FCS included.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PsduOctets(pub u32);
-
 /// An Ack, its FCS included.
 ///
 /// SOURCE: IEEE Std 802.11-2020 9.3.1.4 (Frame Control, Duration, RA, FCS).
-const ACK: PsduOctets = PsduOctets(14);
+const ACK: PsduOctets = PsduOctets::new(14);
 
 /// An RTS, its FCS included.
 ///
 /// SOURCE: IEEE Std 802.11-2020 9.3.1.2 (Frame Control, Duration, RA, TA,
 /// FCS).
-const RTS: PsduOctets = PsduOctets(20);
+const RTS: PsduOctets = PsduOctets::new(20);
 
 /// A CTS, its FCS included.
 ///
 /// SOURCE: IEEE Std 802.11-2020 9.3.1.3 (Frame Control, Duration, RA, FCS).
-const CTS: PsduOctets = PsduOctets(14);
+const CTS: PsduOctets = PsduOctets::new(14);
 
 /// A compressed BlockAck of a 64-frame window, its FCS included.
 ///
 /// SOURCE: IEEE Std 802.11-2020 9.3.1.8.2 (Frame Control, Duration, RA, TA,
 /// BA Control, Starting Sequence Control, an 8-octet bitmap, FCS).
-const BLOCK_ACK: PsduOctets = PsduOctets(32);
+const BLOCK_ACK: PsduOctets = PsduOctets::new(32);
 
 /// The response's SIFS and frame, at the lowest mandatory rate of the
 /// eliciting PPDU's modulation class: 1 Mb/s DSSS long preamble after
@@ -78,7 +76,7 @@ pub fn response_air(rate: PhyRate, response: TxResponse) -> Option<Duration> {
 
 /// The PPDU that carries `psdu` at `rate`, the wire's own bound of it.
 fn ppdu_air(rate: PhyRate, psdu: PsduOctets) -> Option<Duration> {
-    rate.max_ppdu_duration(psdu.0)
+    rate.max_ppdu_duration(psdu)
 }
 
 /// The control exchange that `protection` puts ahead of a PPDU, each of its

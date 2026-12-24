@@ -341,7 +341,7 @@ topics! {
     /// One of the two exceptions of the lock-up that the previous boot's `hart` stood in, by
     /// their order: the second came inside the first one's handler.
     Lockup = 82, lockup, "lock-up boot=previous"
-        ("hart" hart: dec, "exception" exception: dec, "mcause" mcause: hex8,
+        ("hart" hart: dec, "exception" exception: dec, "cause" cause: dec,
          "mepc" mepc: hex8, "mtval" mtval: hex8);
 }
 

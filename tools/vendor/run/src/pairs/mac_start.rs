@@ -351,7 +351,9 @@ const ADDRESS_CHECK: u32 = 0x8000_0000;
 ///    vendor's `chip_enable` does it after `hal_init` (`wifi_set_rx_policy(0)`):
 ///    `hal_mac_set_addr` of each interface, `hal_mac_rx_set_policy` of each with
 ///    nothing admitted, and the station's two checks of a unicast frame's BSSID
-///    off.
+///    off. Read and not run: the pair's function is `hal_init`, and these steps are
+///    written here by the reading of `wifi_set_rx_policy`, `ic_set_rx_policy`,
+///    `ic_set_rx_policy_ubssid_check` and `hal_mac_rx_set_policy`.
 fn expected(vendor: &[Step]) -> Vec<Step> {
     let access = |step: &Step| match step {
         Step::Access(access) => Some(*access),

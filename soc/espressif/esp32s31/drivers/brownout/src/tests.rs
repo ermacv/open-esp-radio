@@ -87,7 +87,8 @@ fn run_profile(
         let mut detector = BrownoutDetector::new(LpAnaBrownout::new(detector));
         let mut bus = AnalogBus::new(I2cAnaMst::new(master), PhyI2cCommandRam::new(memory));
         let clock = log.read_time();
-        let deadline = BootDeadline::start(&clock, budget());
+        let deadline =
+            BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, budget());
         let spent = u32::try_from(spent.as_micros()).expect("the time spent fits the counter");
         log.time().advance(spent);
         apply(&mut detector, bus.master(), profile, &deadline)

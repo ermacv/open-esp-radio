@@ -58,12 +58,16 @@ impl Immediate for Captured {
 
 std::thread_local! {
     static EARLY_LOST: Cell<u32> = const { Cell::new(0) };
+    /// The answers the platform was told of.
+    static ANSWERED: Cell<u32> = const { Cell::new(0) };
 }
 
 struct Chip;
 
 impl Platform for Chip {
-    fn boot_evidence_written(&self) {}
+    fn answered(&self) {
+        ANSWERED.set(ANSWERED.get() + 1);
+    }
     fn boot_evidence(&self) -> BootEvidence {
         BootEvidence {
             reset_reason: ResetReason::Software,
@@ -301,6 +305,8 @@ fn hello_comes_first_and_base_requests_are_answered_in_order() {
         frames[2],
         (6, 2, oer_protocols_hil_protocol::base::LinkHealth::KEY)
     );
+    // The Hello that nobody asked for is no answer.
+    assert_eq!(ANSWERED.get(), 2);
 }
 
 #[test]
@@ -318,6 +324,7 @@ fn an_observation_is_answered_in_the_step_that_decoded_it() {
     });
     assert_eq!(host.frames()[1], (3, 1, Switched::KEY));
     assert_eq!((observing.switches.get(), started.get()), (1, 0));
+    assert_eq!(ANSWERED.get(), 1);
 }
 
 #[test]
@@ -345,6 +352,7 @@ fn a_command_is_answered_when_it_comes_back_and_the_base_module_meanwhile() {
             (9, 2, ProbeArmed::KEY)
         ]
     );
+    assert_eq!(ANSWERED.get(), 2);
 }
 
 #[test]
@@ -466,6 +474,7 @@ fn a_rejection_names_the_request() {
     });
     assert_eq!(host.frames()[1], (4, 1, REJECTED));
     assert_eq!(rejections(&host), [(4, RejectReason::InvalidState)]);
+    assert_eq!(ANSWERED.get(), 0, "a refusal is no answer");
 }
 
 #[test]
@@ -662,7 +671,7 @@ fn note_length_overflow_refuses_the_whole_line() {
 }
 
 #[test]
-fn boot_evidence_acknowledges_retained_data_only_after_frame_and_trailer_are_written() {
+fn a_request_is_answered_only_once_the_frame_and_its_trailer_are_written() {
     use oer_portable_records_diagnostics::fault::{Class, Domain, Head, Record};
     struct Observed {
         retained: RefCell<Record>,
@@ -671,7 +680,7 @@ fn boot_evidence_acknowledges_retained_data_only_after_frame_and_trailer_are_wri
         fn boot_evidence(&self) -> BootEvidence {
             Chip.boot_evidence()
         }
-        fn boot_evidence_written(&self) {
+        fn answered(&self) {
             self.retained
                 .borrow_mut()
                 .report(|_| Ok::<_, ()>(()))

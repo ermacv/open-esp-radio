@@ -121,7 +121,8 @@ pub fn execute_rf_close_with_hal<
 
 /// The wake's reset of the analog master: each busy host pulsed and polled
 /// until idle, one observation settle a host, so at most two polls and a
-/// longest stretch of 40 µs of polls and the pulses.
+/// longest stretch of 40 µs of polls and the pulses. The registration gives the same poll a
+/// thousand microseconds; neither bound is measured (`registration::MASTER_RESET`).
 pub(crate) fn reset_wake_i2c_master<
     C: oer_portable_time_contracts_clock::Clock
         + ?Sized
@@ -302,9 +303,11 @@ async fn wake_body<R: PhyInitializationAccess>(
     // The synthesizer's readiness: a 20 µs edge deadline, retried at the
     // vendor's 10 µs cadence through the timer.
     use crate::record::{Transaction, WaitSite};
+    use oer_portable_time_values::Duration;
     const READY: WaitSite = WaitSite::WakeFrequencyReady;
-    let Ok(deadline) = timer.deadline_after(oer_portable_time_values::Duration::from_micros(20))
-    else {
+    const READY_WITHIN: Duration = Duration::from_micros(20);
+    const READY_RETRY: Duration = Duration::from_micros(10);
+    let Ok(deadline) = timer.deadline_after(READY_WITHIN) else {
         state
             .record_mut()
             .exhausted(READY, Transaction::DeadlineRefused);
@@ -317,7 +320,14 @@ async fn wake_body<R: PhyInitializationAccess>(
                 .exhausted(READY, Transaction::FrequencyReady);
             return Err(PhyFault);
         }
-        delay::<_>(timer, Kind::Completion, 10, state.record_mut(), READY).await?;
+        delay::<_>(
+            timer,
+            Kind::Completion,
+            READY_RETRY,
+            state.record_mut(),
+            READY,
+        )
+        .await?;
     }
     bus::reset_clock_generator(&mut calibrating, timer, state.record_mut())?;
     Ok(())

@@ -6507,16 +6507,6 @@ const HAL_MARKERS_IN_ATOMS: &[(&str, usize, &str)] = &[
         "a terminal halt after the fatal path requested reset",
     ),
     (
-        "soc/espressif/esp32s31/hal/src/radio/phy/registers.rs",
-        1,
-        "the SDM deadline counter register, sampled",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/radio/phy/sequence.rs",
-        1,
-        "the SDM deadline counter register, sampled",
-    ),
-    (
         "soc/espressif/esp32s31/hal/src/radio/ieee80211/client.rs",
         2,
         "the scope of Wi-Fi's level: it awaits its caller's body and waits for nothing itself",
@@ -7087,14 +7077,14 @@ const TX_INSTALLATION_ATOMS: &str =
 /// production file has an entry of its own, so no new file joins there.
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/descriptor.rs", 236, BY_MAC_UNIT),
-    ("radio/ieee80211/dma/receive.rs", 777, BY_MAC_UNIT),
+    ("radio/ieee80211/dma/receive.rs", 776, BY_MAC_UNIT),
     (
         "radio/ieee80211/dma/transmit.rs",
         323,
         TX_INSTALLATION_ATOMS,
     ),
     ("radio/phy/i2c.rs", 206, BY_PHY_BLOCKS),
-    ("radio/phy/i2c/commands.rs", 522, BY_PHY_BLOCKS),
+    ("radio/phy/i2c/commands.rs", 521, BY_PHY_BLOCKS),
 ];
 
 /// Directories below the HAL's sources whose every production file is an

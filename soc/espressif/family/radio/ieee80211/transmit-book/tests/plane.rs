@@ -237,7 +237,6 @@ impl<C: Copy, S: Copy, A: Copy> Device<BUFFERS, BYTES, QUEUES, C, S, A> for Mode
     /// A chain on the air ends only by [`Model::end`].
     fn ended(&mut self) -> Option<EndedView<'_, C, S, A>> {
         let hardware = Index::every()
-            .into_iter()
             .find(|at: &Index<QUEUES>| matches!(at.entry(&self.queues), Queue::Ended(..)))?;
         Some(EndedView(self, hardware))
     }
@@ -542,7 +541,7 @@ impl Bench<'_, '_, '_> {
             &mut (),
         );
         assert_eq!(went, Publishing::Went);
-        assert_eq!(self.tx.air(BEST_EFFORT), HardwareIs::Sending);
+        assert_eq!(self.tx.air(BEST_EFFORT), HardwareIs::Out);
         self.tx.book.device.sent.last().unwrap().clone()
     }
 
@@ -590,7 +589,7 @@ fn link() -> (BssData<ModelCaps>, NewLink<()>) {
             retry: Some(AggregateRetry { attempts: 3 }),
             ht: Some(HtLimits {
                 spacing: MinimumMpduStartSpacing::NoRestriction,
-                max_length: 65_535,
+                max_length: oer_protocols_ieee80211_wire::ampdu::PsduOctets::new(65_535),
             }),
             windows: [None; 8],
             management: FrameProtection::Unprotected,

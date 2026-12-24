@@ -65,7 +65,7 @@ macro_rules! register {
 
             /// Every register, from 0 up.
             pub fn every() -> [Self; 32] {
-                Index::every().map(Self)
+                Index::array().map(Self)
             }
         }
 

@@ -29,7 +29,7 @@ use oer_soc_espressif_esp32s31_composition::{
     secondary::{Hart1, Hart1Running, Hart1Tasks, OnHart1},
     start::{
         Beside, Chip, Claim, First, Hart0Tasks, Observe, StartFault, Stopped, Timer, TrapFrame,
-        Well, program_fault,
+        program_fault,
     },
 };
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
@@ -212,7 +212,6 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
         running,
         looking,
         straying,
-        well: hart.well(),
     };
     let mut observer = Observing;
     let serve = pin!(oer_hil_agent::serve::<Request, _, _>(
@@ -580,7 +579,10 @@ oer_protocols_hil_agent::image_keys! {
     KEYS = [Request]
 }
 
-const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image { keys: KEYS };
+const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
+    keys: KEYS,
+    well: oer_hil_agent::SaysWell::Agent,
+};
 
 /// What the console answers at once: nothing; every request is a command.
 struct Observing;
@@ -588,9 +590,6 @@ impl service::Observer for Observing {}
 
 /// The host's end of what it asks.
 struct Ordering {
-    /// Said before an end by a record: the case makes each as the first of its row, since a
-    /// second one has another reset.
-    well: Well,
     order: WakingSpscSender<'static, Order, 1, Notify, Notify>,
     crossing: WakingSpscReceiver<'static, Crossed, 1, Notify, Notify>,
     missing: WakingSpscReceiver<'static, Missed, 1, Notify, Notify>,
@@ -636,7 +635,6 @@ impl service::Commander for Ordering {
     }
 
     async fn trap(&mut self, _: TrapBoth) -> Trapping {
-        self.well.said();
         self.order.ready().await.send(Order::Trap);
         Trapping
     }
@@ -647,7 +645,6 @@ impl service::Commander for Ordering {
     }
 
     async fn hang(&mut self, _: Hang) -> Hanging {
-        self.well.said();
         self.order.ready().await.send(Order::Hang);
         Hanging
     }

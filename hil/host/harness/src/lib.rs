@@ -318,6 +318,11 @@ impl<'a> Cx<'a> {
         self.only_mut()?.follow_restart()
     }
 
+    /// [`DeviceCx::follow_restart_unread`] on the device.
+    pub fn follow_restart_unread(&mut self, unread: Duration) -> Result<&Boot, Failure> {
+        self.only_mut()?.follow_restart_unread(unread)
+    }
+
     /// Record a measurement `name` of the case: printed at once, and kept in
     /// the run's results file (`target/hil/results/`) with the case's name.
     /// A measurement reports; it never decides the case.
@@ -494,9 +499,19 @@ impl<'a> DeviceCx<'a> {
     /// the device did not restart. A console that does not answer leaves it
     /// incomplete.
     pub fn follow_restart(&mut self) -> Result<&Boot, Failure> {
+        self.followed(Duration::ZERO)
+    }
+
+    /// As [`DeviceCx::follow_restart`], with nobody at the device's console for `unread` from
+    /// now: it starts as on a charger.
+    pub fn follow_restart_unread(&mut self, unread: Duration) -> Result<&Boot, Failure> {
+        self.followed(unread)
+    }
+
+    fn followed(&mut self, unread: Duration) -> Result<&Boot, Failure> {
         let boot = self
             .dut
-            .follow_restart(self.boot.boot_id)
+            .follow_restart(self.boot.boot_id, unread)
             .map_err(|reason| {
                 if reason.contains("did not restart") {
                     Failure::Fail(reason)

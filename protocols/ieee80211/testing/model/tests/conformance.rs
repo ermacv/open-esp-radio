@@ -725,7 +725,7 @@ impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES, MODEL_TX_BUFFERS> for TxMod
             Ppdu::Aggregate(aggregate) => (
                 aggregate.rate.get(),
                 aggregate.protection,
-                Some(aggregate.minimum.octets()),
+                Some(aggregate.minimum.distance().get()),
             ),
         }
     }
@@ -888,7 +888,7 @@ fn a_busy_queue_fails_when_the_model_puts_every_chain_on_one() {
 
 /// The stop case fails on a model whose stop leaves the chains on the air.
 #[test]
-#[should_panic(expected = "the stop ended the chain on the air")]
+#[should_panic(expected = "the ended chain settles once")]
 fn a_stop_ends_the_air_fails_when_the_stop_leaves_the_chains() {
     transmitting(|model, _| {
         model.port.fault(Fault::StopLeavesChains);

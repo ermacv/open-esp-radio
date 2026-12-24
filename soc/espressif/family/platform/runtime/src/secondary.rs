@@ -328,7 +328,11 @@ where
         deadline,
         waits,
         cores,
-        |cores| P::release(cores, permit, <H as entered::Entered>::entry()),
+        |cores| {
+            let released = P::release(cores, permit, <H as entered::Entered>::entry())?;
+            crate::starts::secondary_released();
+            Ok(released)
+        },
         P::retire_boot_word,
         |interrupts| mailbox.cell.fill(right, (interrupts, parts)),
     )

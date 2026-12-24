@@ -1,0 +1,386 @@
+//! The conformance suite's transmit cases over the book and this device, on the
+//! journal: what went is read where the hardware reads it, from the queue's words
+//! and its chain of descriptors.
+
+use std::vec::Vec;
+
+use oer_ip_espressif_wifi_mac_block::TX_FCS_BYTES;
+use oer_ip_espressif_wifi_mac_block::registers::control_n::PlcpFormat;
+use oer_portable_time_values::Duration;
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    ByCategory, FrameSet, Joins, Laying, Ppdu, Publish, Published, TxPort,
+};
+use oer_protocols_ieee80211_testing_conformance::transmit::{
+    self, Answer, Contended, Record, TxHarness, a_contention, block_ack,
+};
+use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
+use oer_protocols_ieee80211_wire::tsf::TimeUnits;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::tx_model::{Captured, Started};
+use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, Chain, Port};
+
+use super::*;
+
+/// The suite's buffers: as many as its cases lay at most.
+const FRAMES: usize = 8;
+
+/// Every frame of a chain.
+const EVERY: FrameSet = FrameSet::from_bits(u64::MAX);
+
+type Queue = WmmAccessCategory;
+type SuiteDevice<'a, 'm, 'id, M> =
+    TxDevice<'a, 'm, 'id, M, ModelCaps, Ticking, Raised, Chain<Queue>, FRAMES, BYTES>;
+type SuitePort<'a, 'm, 'id, M> =
+    Port<'a, Queue, Record, SuiteDevice<'a, 'm, 'id, M>, FRAMES, TX_QUEUES, 4>;
+
+/// What the air does with a queue's chains.
+#[derive(Clone, Copy)]
+enum AirDoes {
+    /// Keeps them.
+    Hold,
+    /// Answers them, acknowledging these frames; none is no answer.
+    Answers(FrameSet),
+}
+
+/// A chain that the air carries.
+struct Carried {
+    format: U32<3>,
+    mpdus: Vec<Vec<u8>>,
+}
+
+/// The book and the device under the suite. The air of a queue ends its chain as
+/// soon as the port is reached again.
+struct OverTheDevice<'a, 'm, 'id, M: MacPlacement> {
+    port: SuitePort<'a, 'm, 'id, M>,
+    rates: &'a RatePort<'id>,
+    queues: &'a MacTransmitQueues<AsWritten>,
+    reset: &'a ResetMac<M>,
+    airs: [AirDoes; TX_QUEUES],
+    /// The frames that the next aggregate's BlockAck acknowledges, if the suite
+    /// named them.
+    next: Option<FrameSet>,
+    carried: [Option<Carried>; TX_QUEUES],
+    went: Vec<Vec<Vec<u8>>>,
+    contended: Vec<Contended>,
+}
+
+/// The lifetime of `time_units`.
+fn lifetime(time_units: u16) -> RemainingLifetime {
+    let set = EdcaParameterSet::from_time_units(
+        WmmParameterSet::STANDARD_DEFAULT,
+        ByCategory::from_fn(|_| TimeUnits::new(time_units)),
+    );
+    SupportedEdca::<ModelCaps>::new(set)
+        .expect("a lifetime of the contract's")
+        .remaining(WmmAccessCategory::BestEffort, Duration::ZERO)
+}
+
+impl<M: MacPlacement> OverTheDevice<'_, '_, '_, M> {
+    /// The octets of the chain from the descriptor at `head`, as the hardware
+    /// reads them: each frame as long as its entry says, without its FCS.
+    fn chain(&self, head: u32) -> Vec<Vec<u8>> {
+        let installation = &*self.port.device.installation;
+        let first = Index::<FRAMES>::every()
+            .find(|at| installation.head(*at).address().get() & 0xf_ffff == head)
+            .expect("the queue's head is a descriptor of the installation");
+        let chain = core::iter::successors(Some(first), |at| installation.next(*at));
+        let mpdus: Vec<_> = chain
+            .take(FRAMES + 1)
+            .map(|at| {
+                let mut entry = *installation.entry(at);
+                let length = WifiTxMetadataEntryMut::new(&mut entry).control().mpdu_len();
+                let length = usize::from(length) - TX_FCS_BYTES;
+                let room = self.port.book.memory(at).expect("a laid frame's buffer");
+                room.bytes().mpdu[..length].to_vec()
+            })
+            .collect();
+        assert!(mpdus.len() <= FRAMES, "a chain ends");
+        mpdus
+    }
+
+    /// Take what was started since the last call onto the air.
+    fn take(&mut self) {
+        for Started {
+            queue,
+            head,
+            format,
+            aifsn,
+            backoff,
+            timeout,
+        } in self.queues.started()
+        {
+            let mpdus = self.chain(head);
+            self.queues.take_on_air(queue);
+            self.went.push(mpdus.clone());
+            self.contended.push(Contended {
+                aifsn,
+                backoff,
+                lifetime: lifetime(timeout),
+            });
+            let before = self.carried[queue.get() as usize].replace(Carried { format, mpdus });
+            assert!(before.is_none(), "a queue carries one chain");
+        }
+    }
+
+    /// Let each queue whose air answers end its chain.
+    fn answered(&mut self) {
+        self.take();
+        for (at, queue) in MacTxQueueIndex::ALL.into_iter().enumerate() {
+            let AirDoes::Answers(acked) = self.airs[at] else {
+                continue;
+            };
+            let Some(Carried { format, mpdus }) = self.carried[at].take() else {
+                continue;
+            };
+            if format == PlcpFormat::NoResponse.bits() {
+                // Nothing answers such a frame: it was sent.
+                self.queues.end(queue);
+            } else if acked == FrameSet::EMPTY {
+                let (code, detail) = status(5, 0);
+                self.queues.end_with(queue, code, detail);
+            } else {
+                if format != PlcpFormat::AckResponse.bits() {
+                    let report = block_ack(&mpdus, self.next.take().unwrap_or(acked));
+                    self.queues.capture(
+                        queue,
+                        Captured {
+                            start: report.start_sequence.get(),
+                            bitmap: report.bitmap,
+                        },
+                    );
+                }
+                self.queues.end(queue);
+            }
+        }
+    }
+}
+
+impl<'a, 'm, 'id, M: MacPlacement> TxHarness<BYTES, FRAMES> for OverTheDevice<'a, 'm, 'id, M> {
+    type Port = SuitePort<'a, 'm, 'id, M>;
+    type Single = Single<'id>;
+    type Aggregate = Burst<'id>;
+    type Caps = ModelCaps;
+
+    fn port(&mut self) -> &mut Self::Port {
+        self.answered();
+        &mut self.port
+    }
+    fn link(&self) -> TxLink<Station> {
+        TxLink::OPEN
+    }
+    fn single(&self) -> Single<'id> {
+        single(self.rates, RATE, TxResponse::Ack, 1)
+    }
+    fn unsolicited(&self) -> Single<'id> {
+        single(self.rates, RATE, TxResponse::None, 1)
+    }
+    fn aggregate(&self) -> Burst<'id> {
+        burst(
+            self.rates,
+            burst_rate(),
+            MinimumMpduStartSpacing::NoRestriction,
+            9,
+        )
+    }
+    type Told = Ppdu<Protection, Protection>;
+    fn told(ppdu: &Ppdu<Single<'id>, Burst<'id>>) -> Self::Told {
+        match ppdu {
+            Ppdu::Single(single) => Ppdu::Single(single.protection),
+            Ppdu::Aggregate(burst) => Ppdu::Aggregate(burst.protection),
+        }
+    }
+    fn contention(&self) -> Contention<ModelCaps> {
+        a_contention()
+    }
+    fn contended(&mut self) -> Vec<Contended> {
+        self.take();
+        core::mem::take(&mut self.contended)
+    }
+    fn hardware(&self, category: WmmAccessCategory) -> usize {
+        CATEGORY_QUEUES.at(category).get()
+    }
+    fn hold(&mut self, category: WmmAccessCategory) {
+        *CATEGORY_QUEUES.at(category).slot(&mut self.airs) = AirDoes::Hold;
+    }
+    fn answer(&mut self, category: WmmAccessCategory, answer: Answer) {
+        let acked = match answer {
+            Answer::Ack => EVERY,
+            Answer::Nothing => FrameSet::EMPTY,
+        };
+        *CATEGORY_QUEUES.at(category).slot(&mut self.airs) = AirDoes::Answers(acked);
+    }
+    fn acknowledge(&mut self, frames: FrameSet) {
+        self.next = Some(frames);
+    }
+    fn went(&mut self) -> Vec<Vec<Vec<u8>>> {
+        self.take();
+        core::mem::take(&mut self.went)
+    }
+    fn chains_on(&self, hardware: usize) -> usize {
+        let queue = MacTxQueueIndex::ALL[hardware];
+        usize::from(self.queues.is(queue) != QueueIs::Idle)
+    }
+    fn stop(&mut self) {
+        self.take();
+        self.port.device.air.ended_by_reset(self.reset);
+        self.queues.reset();
+        self.carried = Default::default();
+    }
+}
+
+/// `run` over the book and the device of [`FRAMES`] buffers, each category on its
+/// queue.
+fn over_the_device(run: impl FnOnce(&mut OverTheDevice<'_, '_, '_, Journal<'_>>)) {
+    let asked = core::pin::pin!(with_port(|rates| built(rates, run)));
+    let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+    assert!(
+        matches!(
+            core::future::Future::poll(asked, &mut cx),
+            core::task::Poll::Ready(Some(()))
+        ),
+        "the model's port answers at once"
+    );
+}
+
+/// [`over_the_device`], its publications' rates `rates`'.
+fn built<'id>(
+    rates: &RatePort<'id>,
+    run: impl FnOnce(&mut OverTheDevice<'_, '_, 'id, Journal<'_>>),
+) {
+    let mut log = JournalLog::new(MacTransmitQueues::new(AsWritten));
+    let memories = RadioMemories::new(&mut log, 0);
+    let log = &log;
+    with_mac(log, memories, |registers| {
+        let mut mac = MacTransmit::over(registers);
+        let reset = with_mac_parts(log, memories, |MacParts { access, .. }| {
+            ResetMac::for_journal(access)
+        })
+        .expect("the first lending took the same memories");
+        let place: &'static ZeroedStatic<TxPlace<FRAMES, BYTES>> =
+            Box::leak(Box::new(ZeroedStatic::new()));
+        let place = Placed::host(place.try_take().expect("the first take"));
+        let into: &'static mut MaybeUninit<TxInstallation<FRAMES, BYTES>> =
+            Box::leak(Box::new(MaybeUninit::uninit()));
+        let mut book = MaybeUninit::uninit();
+        let book = Book::<
+            Queue,
+            Record,
+            TxRoom<FRAMES, BYTES>,
+            TxLaid<BYTES>,
+            FRAMES,
+            TX_QUEUES,
+            4,
+        >::place(&mut book, CATEGORY_QUEUES);
+        let mut installation =
+            TxInstallation::claim(into, place, |room| book.give(room.buffer(), room));
+        let mut air = MaybeUninit::uninit();
+        let mut air = TxAir::build(&mut air);
+        let powers = TxPowerTable::new(
+            [oer_ip_espressif_wifi_mac_block::TxPowerPair {
+                primary: 0,
+                alternate: 0,
+            }; oer_ip_espressif_wifi_mac_block::TX_POWER_ENTRY_COUNT],
+        );
+        let counter = Ticking::default();
+        let mut raised = Raised::default();
+        let mut device = TxDevice {
+            mac: &mut mac,
+            installation: &mut installation,
+            air: &mut air,
+            powers: &powers,
+            counter: &counter,
+            indication: &mut raised,
+        };
+        run(&mut OverTheDevice {
+            port: Port {
+                book,
+                device: &mut device,
+            },
+            rates,
+            queues: log.answers(),
+            reset: &reset,
+            airs: [AirDoes::Answers(EVERY); TX_QUEUES],
+            next: None,
+            carried: Default::default(),
+            went: Vec::new(),
+            contended: Vec::new(),
+        });
+        assert_eq!(raised.0, 0, "the model does nothing that it must not");
+        TxAir::retire(air, &reset);
+    })
+    .expect("each memory holds its block's window");
+}
+
+#[test]
+fn the_device_passes_the_suite() {
+    over_the_device(|harness| transmit::every_case(harness));
+}
+
+/// A publication of the head alone.
+struct Alone<'id>(Single<'id>);
+
+impl<'id> Publish<Record, Single<'id>, Burst<'id>, ModelCaps> for Alone<'id> {
+    fn first(
+        &mut self,
+        _head: &Record,
+        _next: Option<&Record>,
+    ) -> Option<Ppdu<Single<'id>, Burst<'id>>> {
+        Some(Ppdu::Single(self.0))
+    }
+    fn joins(&mut self, _next: &Record) -> Joins {
+        Joins::No
+    }
+    fn contention(&mut self) -> Contention<ModelCaps> {
+        a_contention()
+    }
+    fn lifetime<'r>(
+        &mut self,
+        _head: &'r Record,
+        _rest: impl Iterator<Item = &'r Record>,
+    ) -> RemainingLifetime {
+        lifetime(100)
+    }
+}
+
+/// Voice leaves on queue zero, video on one, best effort on two and background on
+/// three, each while the others are on the air.
+#[test]
+fn each_category_leaves_on_its_own_queue() {
+    use WmmAccessCategory::{Background, BestEffort, Video, Voice};
+    over_the_device(|harness| {
+        let every = [
+            (BestEffort, MacTxQueueIndex::Two),
+            (Background, MacTxQueueIndex::Three),
+            (Video, MacTxQueueIndex::One),
+            (Voice, MacTxQueueIndex::Zero),
+        ];
+        for (category, _) in every {
+            harness.hold(category);
+        }
+        for (category, queue) in every {
+            let room = harness
+                .port()
+                .lend(category, Length::ZERO)
+                .unwrap_or_else(|_| panic!("a buffer is free"));
+            let laid = harness.port().lay::<Station, ()>(room, |_, _| {
+                Ok(Laying {
+                    link: &TxLink::OPEN,
+                    record: Record::laid(1),
+                    length: Length::constant::<24>(),
+                })
+            });
+            assert_eq!(laid, Ok(()));
+            let mut alone = Alone(harness.single());
+            assert_eq!(
+                harness.port().publish(category, &mut alone),
+                Published::Sent
+            );
+            let on: Vec<_> = harness
+                .queues
+                .started()
+                .iter()
+                .map(|one| one.queue)
+                .collect();
+            assert_eq!(on, [queue], "{category:?}");
+        }
+    });
+}

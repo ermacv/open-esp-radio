@@ -39,8 +39,24 @@ fn frame(sequence: u16, slot: u8) -> RxReorderMpdu {
     }
 }
 
-fn released<const N: usize>(release: &RxReorderRelease<N>) -> std::vec::Vec<u8> {
-    release.iter().map(|frame| frame.slot).collect()
+/// What one operation of a session released, by slots, and what it did.
+type Released<T> = (T, std::vec::Vec<u8>);
+
+/// `operation` with what it releases in a list.
+fn listed<T>(operation: impl FnOnce(&mut dyn FnMut(RxReorderMpdu)) -> T) -> Released<T> {
+    let mut slots = std::vec::Vec::new();
+    let done = operation(&mut |mpdu| slots.push(mpdu.slot));
+    (done, slots)
+}
+
+fn ingest(
+    receiver: &mut RxBlockAckSession<8, 8>,
+    now: Instant,
+    frame: RxReorderMpdu,
+    gap: Duration,
+) -> Result<Released<RxReorderMoved>, RxBlockAckError> {
+    let admitted = receiver.admit(now, frame, gap)?;
+    Ok(listed(|out| admitted.take(out)))
 }
 
 #[test]
@@ -181,7 +197,9 @@ fn a_window_goes_to_a_newer_frame_and_by_the_vendors_rule_to_an_unnumbered_one()
     // Moved past the negotiated start, the older format's goes back to it.
     let mut moved = session(&clock, 0);
     let gap = Duration::from_micros(1);
-    let _ = moved.block_ack_request(clock.now(), at(100), gap).unwrap();
+    let _ = moved
+        .block_ack_request(clock.now(), at(100), gap, |_| {})
+        .unwrap();
     assert_eq!(
         moved.arrives(arrival(3, Unknown, Aggregate)),
         Some(at(4094))
@@ -208,19 +226,21 @@ fn a_restarted_window_holds_nothing_and_waits_for_nothing() {
     let mut receiver = session(&clock, 0);
     let gap = Duration::from_micros(10);
     for (sequence, slot) in [(1, 3), (4095, 1)] {
-        let _ = receiver
-            .ingest(clock.now(), frame(sequence, slot), gap)
-            .unwrap();
+        ingest(&mut receiver, clock.now(), frame(sequence, slot), gap).unwrap();
     }
     assert!(receiver.hole().is_some());
     let start = SequenceNumber::new(50).unwrap();
-    assert_eq!(released(&receiver.restart(start)), [1, 3]);
+    assert_eq!(listed(|out| receiver.restart(start, out)).1, [1, 3]);
     assert_eq!(receiver.hole(), None);
-    assert!(
-        receiver
-            .try_ingest_immediate(clock.now(), frame(50, 1), gap)
-            .unwrap()
+    assert_eq!(
+        receiver.pass(clock.now(), frame(50, 1).sequence, gap),
+        Ok(Passage::AtOnce)
     );
+    // Behind a hole, so that it takes a slot: one of the old window's is free again.
+    let moved = ingest(&mut receiver, clock.now(), frame(52, 1), gap)
+        .unwrap()
+        .0;
+    assert_eq!(moved.received, crate::block_ack::Received::Buffered);
     assert_eq!(
         receiver.response().status,
         AddbaStatus::Success,
@@ -234,30 +254,30 @@ fn reorder_wraparound_duplicate_and_stop_return_each_owner_once() {
     let mut receiver = session(&clock, 0);
     let gap = Duration::from_millis(100);
     assert!(
-        receiver
-            .ingest(clock.now(), frame(0, 0), gap)
+        ingest(&mut receiver, clock.now(), frame(0, 0), gap)
             .unwrap()
+            .0
             .received
             == crate::block_ack::Received::Buffered
     );
     assert!(
-        receiver
-            .ingest(clock.now(), frame(4095, 1), gap)
+        ingest(&mut receiver, clock.now(), frame(4095, 1), gap)
             .unwrap()
+            .0
             .received
             == crate::block_ack::Received::Buffered
     );
     assert!(matches!(
-        receiver.ingest(clock.now(), frame(0, 2), gap),
+        ingest(&mut receiver, clock.now(), frame(0, 2), gap),
         Err(RxBlockAckError::Reorder(RxReorderError::DuplicateSequence(
             _
         )))
     ));
-    let release = receiver.ingest(clock.now(), frame(4094, 3), gap).unwrap();
-    assert_eq!(released(&release), [3, 1, 0]);
-    receiver.ingest(clock.now(), frame(3, 4), gap).unwrap();
-    let release = receiver.stop();
-    assert_eq!(released(&release), [4]);
+    let release = ingest(&mut receiver, clock.now(), frame(4094, 3), gap).unwrap();
+    assert_eq!(release.1, [3, 1, 0]);
+    ingest(&mut receiver, clock.now(), frame(3, 4), gap).unwrap();
+    let release = listed(|out| receiver.stop(out));
+    assert_eq!(release.1, [4]);
 }
 
 #[test]
@@ -265,14 +285,14 @@ fn a_hole_expires_even_with_continuous_out_of_order_rx() {
     let clock = VirtualClock::new();
     let mut receiver = session(&clock, 0);
     let gap = Duration::from_millis(100);
-    receiver.ingest(clock.now(), frame(4095, 1), gap).unwrap();
+    ingest(&mut receiver, clock.now(), frame(4095, 1), gap).unwrap();
     let deadline = receiver.deadline().unwrap();
     clock.advance(Duration::from_millis(99)).unwrap();
-    receiver.ingest(clock.now(), frame(0, 2), gap).unwrap();
+    ingest(&mut receiver, clock.now(), frame(0, 2), gap).unwrap();
     assert_eq!(receiver.deadline(), Some(deadline));
     assert!(
         receiver
-            .block_ack_request(clock.now(), SequenceNumber::new(4094).unwrap(), gap)
+            .block_ack_request(clock.now(), SequenceNumber::new(4094).unwrap(), gap, |_| {})
             .unwrap()
             .is_none()
     );
@@ -281,10 +301,10 @@ fn a_hole_expires_even_with_continuous_out_of_order_rx() {
         Some(deadline),
         "a stale BAR cannot postpone the hole"
     );
-    assert!(receiver.expire_gap(clock.now(), gap).unwrap().is_none());
+    assert_eq!(receiver.expire_gap(clock.now(), gap, |_| {}), Ok(None));
     clock.advance_to(deadline);
-    let release = receiver.expire_gap(clock.now(), gap).unwrap().unwrap();
-    assert_eq!(released(&release), [1, 2]);
+    let release = listed(|out| receiver.expire_gap(clock.now(), gap, out).unwrap().unwrap());
+    assert_eq!(release.1, [1, 2]);
     assert_eq!(receiver.deadline(), None);
 }
 
@@ -298,25 +318,25 @@ fn a_second_hole_has_its_own_time_once_a_frame_closed_the_first() {
         let clock = VirtualClock::new();
         let mut receiver = session(&clock, 0);
         for (sequence, slot) in held {
-            receiver
-                .ingest(clock.now(), frame(*sequence, *slot), gap)
-                .unwrap();
+            ingest(&mut receiver, clock.now(), frame(*sequence, *slot), gap).unwrap();
         }
         let first = receiver.deadline().unwrap();
         clock.advance(Duration::from_millis(90)).unwrap();
         let late = frame(4094, 0);
-        if !receiver
-            .try_ingest_immediate(clock.now(), late, gap)
-            .unwrap()
-        {
-            receiver.ingest(clock.now(), late, gap).unwrap();
+        if receiver.pass(clock.now(), late.sequence, gap) == Ok(Passage::Admission) {
+            ingest(&mut receiver, clock.now(), late, gap).unwrap();
         }
         let second = clock.now().checked_add(gap).unwrap();
         assert_eq!(receiver.deadline(), Some(second));
         clock.advance_to(first);
-        assert!(receiver.expire_gap(clock.now(), gap).unwrap().is_none());
+        assert_eq!(receiver.expire_gap(clock.now(), gap, |_| {}), Ok(None));
         clock.advance_to(second);
-        assert!(receiver.expire_gap(clock.now(), gap).unwrap().is_some());
+        assert!(
+            receiver
+                .expire_gap(clock.now(), gap, |_| {})
+                .unwrap()
+                .is_some()
+        );
         assert_eq!(receiver.deadline(), None);
     }
 }
@@ -328,13 +348,13 @@ fn inactivity_refreshes_on_rx_and_expiry_releases_the_bank_and_frames() {
     let gap = Duration::from_millis(100);
     let initial = receiver.deadline().unwrap();
     clock.advance(Duration::from_millis(10)).unwrap();
-    receiver.ingest(clock.now(), frame(4095, 2), gap).unwrap();
+    ingest(&mut receiver, clock.now(), frame(4095, 2), gap).unwrap();
     clock.advance_to(initial);
     assert!(!receiver.expired(clock.now()));
     clock.advance_to(receiver.deadline().unwrap());
     assert!(receiver.expired(clock.now()));
-    let release = receiver.stop();
-    assert_eq!(released(&release), [2]);
+    let release = listed(|out| receiver.stop(out));
+    assert_eq!(release.1, [2]);
 }
 
 #[test]
@@ -355,14 +375,19 @@ fn invalid_timer_inputs_leave_the_reorder_owner_unchanged() {
     let clock = VirtualClock::new();
     let mut receiver = session(&clock, 0);
     assert_eq!(
-        receiver.ingest(clock.now(), frame(4095, 1), Duration::ZERO),
+        ingest(&mut receiver, clock.now(), frame(4095, 1), Duration::ZERO),
         Err(RxBlockAckError::ZeroGapTimeout)
     );
     clock.advance_to(Instant::from_micros(u64::MAX));
     assert_eq!(
-        receiver.ingest(clock.now(), frame(4095, 1), Duration::from_micros(1)),
+        ingest(
+            &mut receiver,
+            clock.now(),
+            frame(4095, 1),
+            Duration::from_micros(1)
+        ),
         Err(RxBlockAckError::DeadlineOverflow)
     );
-    let release = receiver.stop();
-    assert!(released(&release).is_empty());
+    let release = listed(|out| receiver.stop(out));
+    assert!(release.1.is_empty());
 }

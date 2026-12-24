@@ -169,6 +169,9 @@ pub struct Interrupt {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct AnalogSpace {
+    /// Where the master's word of a read's selection has the first slave's bit; a root
+    /// whose routes name a slave's bit states it.
+    pub read_select_shift: Option<u8>,
     #[serde(default)]
     pub instances: Vec<AnalogInstance>,
 }

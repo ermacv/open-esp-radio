@@ -22,17 +22,16 @@ pub fn read(registers: ResetCauseRegisters) -> ResetCauses {
 /// that reset ended, or by a fault that its record tells, where it had not called itself well.
 /// That one has the wide reset alone. A failure that comes of the PMU's or the modem's state
 /// outlives every narrower reset and comes again, and each start arms the watchdog anew long
-/// before its second stage. Of a hang after a failure the place is lost.
+/// before its second stage. Of a hang after a failure the place is lost. A start that came of
+/// the wide reset or of the supply begins clean, whatever ended the last one, so its hang is
+/// told by its place.
 pub fn hang_reset(causes: ResetCauses, before: Before) -> HangReset {
-    let hung = matches!(
-        causes.of(BOOT_HART),
-        ResetCause::Named(HpcoreResetCause::CoreRwdt)
-    );
-    match before {
-        Before::Failed => HangReset::Rtc,
-        // The bootstrap's own watchdog has the wide reset.
-        Before::Other if hung => HangReset::Rtc,
-        Before::Other => HangReset::SystemThenRtc,
+    match (causes.of(BOOT_HART), before) {
+        // The narrow reset came of a hang: nothing else asks for it.
+        (ResetCause::Named(HpcoreResetCause::CoreRwdt), _) => HangReset::Rtc,
+        (ResetCause::Named(HpcoreResetCause::SysRwdt | HpcoreResetCause::ChipPowerOn), _)
+        | (_, Before::Other) => HangReset::SystemThenRtc,
+        (_, Before::Failed) => HangReset::Rtc,
     }
 }
 
@@ -67,18 +66,24 @@ mod tests {
     }
 
     #[test]
-    fn a_hang_after_a_hang_or_a_recorded_failure_has_the_wide_reset_and_any_other_the_narrow_first()
-    {
-        // As a start after the narrow reset and one after a power-on read it.
+    fn a_hang_after_a_hang_or_a_recorded_failure_has_the_wide_reset_unless_the_chip_is_clean() {
+        // As a start after a hang's narrow reset reads it, after the watchdog's wide one, after
+        // a power-on and after the software's.
         const HUNG: u32 = 0x09;
+        const WIDE: u32 = 0x10;
         const POWER_ON: u32 = 0x01;
+        const SOFTWARE: u32 = 0x03;
         let of = |code, before| hang_reset(causes(code), before);
         let wide = (0..0x40)
             .filter(|code| of(*code, Before::Other) == HangReset::Rtc)
             .collect::<Vec<_>>();
         assert_eq!(wide, [HUNG]);
-        for code in [POWER_ON, HUNG] {
+        for code in [SOFTWARE, HUNG] {
             assert_eq!(of(code, Before::Failed), HangReset::Rtc);
+        }
+        // Whatever ended the last start, the chip is clean.
+        for code in [WIDE, POWER_ON] {
+            assert_eq!(of(code, Before::Failed), HangReset::SystemThenRtc);
         }
     }
 

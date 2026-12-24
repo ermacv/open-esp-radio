@@ -299,6 +299,11 @@ impl ChipModel {
         &self.root.clock_sources
     }
 
+    /// Where a read's selection has the first slave's bit, where the root says it.
+    pub fn read_select_shift(&self) -> Option<u8> {
+        self.root.analog_i2c.read_select_shift
+    }
+
     pub fn analog_instances(&self) -> &[AnalogInstance] {
         &self.root.analog_i2c.instances
     }
@@ -964,6 +969,7 @@ fn check_analog(
 ) -> Result<(), Error> {
     let mut codes = BTreeSet::new();
     let mut routes = BTreeSet::new();
+    let mut slaves = BTreeMap::new();
     for instance in &root.analog_i2c.instances {
         let fail = |kind: ErrorKind| refused(context, &instance.name, kind);
         check_name(&instance.name, false).map_err(|kind| fail(kind.into()))?;
@@ -994,16 +1000,32 @@ fn check_analog(
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
                 || route.host > 1
-                || route.read_select.count_ones() > 1
+                || route
+                    .read_select(root.analog_i2c.read_select_shift)
+                    .is_none()
                 || !matches!(route.read_mask_bits, 24 | 32)
             {
                 return Err(refused(
                 context,
                     &entity,
                     ErrorKind::Route(
-                        "needs a profile name, host 0 or 1, a one-hot or zero read-select and 24 or 32 read-mask bits"
+                        "needs a profile name, host 0 or 1, 24 or 32 read-mask bits, and for a slave-bit the root's read-select-shift, both within 16 bits"
                             .to_owned(),
                     ),
+                ));
+            }
+            if let Some(bit) = route.slave_bit
+                && slaves
+                    .insert((route.profile.clone(), bit), instance.code)
+                    .is_some_and(|other| other != instance.code)
+            {
+                return Err(refused(
+                    context,
+                    &entity,
+                    ErrorKind::Route(format!(
+                        "profile {} gives the slave-bit {bit} to two blocks",
+                        route.profile
+                    )),
                 ));
             }
             if !routes.insert((route.profile.clone(), route.request_code)) {

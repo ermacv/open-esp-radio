@@ -61,9 +61,10 @@ const RESET_THE_CHIP: u8 = 0x03;
 const WATCHDOG_OF_ALL: u8 = 0x10;
 /// How long after the order the next start answers: the watchdog's first stage nine seconds
 /// after the last feed, which came up to a second before the order, its second four later,
-/// and a start of less than a second and a half.
+/// the board's return to USB, some 1.6 s, the harness's pause between two looks for it, and a
+/// start of less than half a second.
 const BOTH_STAGES: core::ops::RangeInclusive<Duration> =
-    Duration::from_millis(11_900)..=Duration::from_millis(15_000);
+    Duration::from_millis(11_900)..=Duration::from_millis(16_000);
 
 const CASES: &[Case] = &[
     Case {
@@ -428,8 +429,7 @@ fn unlike_a_lock_up(told: &BootEvidence) -> Option<String> {
 }
 
 fn hart_1_stops_hart_0_and_locks(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    // The case before it ended by a recorded trap, after which a start has the wide reset
-    // alone. After the host's reset it has both stages.
+    // From the host's reset on the watchdog has both its stages, whatever case came before.
     cx.reset()?;
     cx.call(Lock, ANSWER)?;
     let ordered = Instant::now();

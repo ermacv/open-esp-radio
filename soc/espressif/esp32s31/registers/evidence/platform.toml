@@ -276,3 +276,7 @@ description = "SOURCE: s31-c rev0, tasks/744, 2026-12-24, hil/probes/esp32s31-la
 [[sources]]
 id = "ESP_IDF_B30AD8BA_S31_IEEE802154_ED"
 description = "SOURCE: ESP-IDF b30ad8bac20b2d768f14438f5ccce8fe98412223 components/soc/esp32s31/register/soc/ieee802154_reg.h sha256 8e5c1ecf8e462d7ac7d263e0eacb3729102c2116245e293f7b45784c11645a4c: ED_SCAN_CFG's bits 12:11 are IEEE802154_ED_SAMPLE_MODE and bit 13 is IEEE802154_ED_POWER_SEL_MODE; ieee802154_struct.h sha256 b9f5dc23cef43506650e060992e541b1114608bce9cdf2f008b512df596a4d79 calls them ed_sample_mode and ed_pwr_sel_mode."
+
+[[sources]]
+id = "ESP_IDF_B30AD8BA_S31_ACTIVE_STATE"
+description = "SOURCE: ESP-IDF b30ad8ba components/esp_hw_support/port/esp32s31/pmu_param.c:128-142 (PMU_HP_ACTIVE_CLOCK_CONFIG_DEFAULT: the system clock undivided bit 0, its gate 1, both sleep selects 0, its source SOC_CPU_CLK_SRC_XTAL, which is 0), :187-198 (PMU_HP_ACTIVE_DIGITAL_CONFIG_DEFAULT: c_channel 1, the wake by a UART 0, both pads' holds 0, the pads' sleep select 0, the watchdogs' pause 0, the CPU's stall 0) and :234-241 (PMU_HP_ACTIVE_ANALOG_CONFIG_DEFAULT: the bias's power 1, dbg_atten 0, pd_cur 0, bias_sleep 0). port/esp32s31/pmu_init.c:103-123 (pmu_hp_system_init) writes the three words field by field at every start, the clock's, the control's, the bias's, before the regulators, and ends with the modem gates' two immediate updates. The headers say of no field of the three more than its name."

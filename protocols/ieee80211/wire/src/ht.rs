@@ -278,13 +278,13 @@ impl HtAmpduParameters {
     /// octets.
     ///
     /// SOURCE: IEEE Std 802.11-2020, 9.4.2.55.3 (A-MPDU Parameters field).
-    pub const fn max_ampdu_length(self) -> u32 {
-        match self.exponent().get() {
+    pub const fn max_ampdu_length(self) -> crate::ampdu::PsduOctets {
+        crate::ampdu::PsduOctets::new(match self.exponent().get() {
             0 => (1 << 13) - 1,
             1 => (1 << 14) - 1,
             2 => (1 << 15) - 1,
             _ => (1 << 16) - 1,
-        }
+        })
     }
 }
 
@@ -336,10 +336,22 @@ oer_portable_values_wire::bitfield! {
     }
 }
 
+/// A time in quarters of a microsecond, the least Minimum MPDU Start Spacing: with it the octets
+/// that a rate sends in one are counted in a `u32`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct QuarterMicroseconds(u32);
+
+impl QuarterMicroseconds {
+    /// Their number, 64 at most.
+    pub(crate) const fn count(self) -> u32 {
+        self.0
+    }
+}
+
 impl MinimumMpduStartSpacing {
-    /// The time as quarters of a microsecond.
-    pub(crate) const fn quarters_of_a_microsecond(self) -> u32 {
-        match self {
+    /// The time.
+    pub(crate) const fn time(self) -> QuarterMicroseconds {
+        QuarterMicroseconds(match self {
             Self::NoRestriction => 0,
             Self::Us0_25 => 1,
             Self::Us0_5 => 2,
@@ -348,6 +360,6 @@ impl MinimumMpduStartSpacing {
             Self::Us4 => 16,
             Self::Us8 => 32,
             Self::Us16 => 64,
-        }
+        })
     }
 }

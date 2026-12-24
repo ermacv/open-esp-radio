@@ -85,7 +85,8 @@ pub enum EntropyError {
 /// This owner only reads the generator, spacing reads by [`READ_GAP`] with
 /// a named settle, and checks the health-error flag after every read;
 /// [`Entropy::status`] tells whether it runs. The counter's sample at the
-/// last read lives here, not in a global.
+/// last read lives here, not in a global: over a hart's own counter, whose
+/// readings do not leave their hart, the owner stays on its hart too.
 pub struct Entropy<K: SettleCounter, P: Placement = TrngPlacement, Q: Placement = RngClockPlacement>
 {
     registers: EntropyRegisters<P, Q>,

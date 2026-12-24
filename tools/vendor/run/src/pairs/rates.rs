@@ -6,9 +6,9 @@ use core::marker::PhantomData;
 
 use oer_protocols_ieee80211_contracts_lower_mac::owner::Station as Role;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AmpduCapabilities, AmpduLengthTable, Band, Channel, FormatWidths, Ieee80211Capabilities,
-    InterfaceLayout, LowerMacCapabilities, PhyFormat, PortBase, PortRates, RadioLayout,
-    RateSupport, ReceiveRule, Support, Width,
+    AmpduCapabilities, AmpduLengthTable, Band, ChainLength, Channel, FormatWidths,
+    Ieee80211Capabilities, InterfaceLayout, LongestAmpdu, LowerMacCapabilities, PhyFormat,
+    PortBase, PortRates, RadioLayout, RateSupport, ReceiveRule, Support, Width,
 };
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 use oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit;
@@ -38,7 +38,7 @@ impl Ieee80211Capabilities for Minted {
             spatial_streams: oer_protocols_ieee80211_wire::phy::SpatialStreams::ONE,
         },
         ampdu: AmpduCapabilities {
-            max_subframes: 64,
+            max_subframes: ChainLength::constant::<64>(),
             formats: PhyFormat::Ht.set().union(PhyFormat::He.set()),
             max_length: &LENGTHS,
         },
@@ -69,7 +69,8 @@ const CHANNEL: Ghz2_4Channel = match Ghz2_4Channel::new(1, ChannelWidth::Mhz40Ab
 };
 
 /// The longest A-MPDU, at every rate: a pair names its own.
-static LENGTHS: AmpduLengthTable = AmpduLengthTable::uniform(65_535);
+static LENGTHS: AmpduLengthTable =
+    AmpduLengthTable::uniform(Some(LongestAmpdu::constant::<65_535>()));
 
 /// What mints the rates, a marker: it has no installation and no radio.
 pub struct Minting<'id>(PhantomData<fn(&'id ()) -> &'id ()>);

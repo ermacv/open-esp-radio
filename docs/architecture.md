@@ -396,10 +396,11 @@ reset. The policy:
 - Retained diagnostics are best effort, in memory a reset may keep, beside each hart's
   raw reset cause; there is no guarantee after a loss of power. A record names its start,
   so an old one does not explain the latest reset.
-- A boot that fails again records and resets explicitly, the second in a row by the widest
-  reset, which the bootstrap makes at the program's request, and with the watchdog left as it is:
-  armed, by the bootstrap until the runtime arms its own. A watchdog's expiry is not this
-  mechanism.
+- A boot that fails again records and resets explicitly. At the second failure of a row, the
+  fourth, the eighth and so on by doubling the reset is the widest the chip has, which the
+  next bootstrap makes at the program's request; at every other it is the software's, over
+  which the console stays. A watchdog is armed at every step, the bootstrap's until the runtime
+  arms its own, but its expiry is not this mechanism.
 - The starts are counted in retained memory, and a program is told how the last one ended
   and how many came in a row since one that was well. What it does then, and when it is
   well, is the program's policy: no library says either for it.

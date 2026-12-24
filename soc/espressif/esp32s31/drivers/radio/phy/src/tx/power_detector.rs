@@ -54,13 +54,14 @@ const SAMPLES_PER_REFERENCE: core::num::NonZeroU8 =
 /// exit's seven and the work mode's two settles, and the two references'
 /// conversions.
 #[cfg(test)]
-pub(crate) const PWDET_BOUND: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        crate::tx::calibration::ENTER_TX_CALIBRATION_BOUND.as_micros()
-            + crate::tx::calibration::EXIT_TX_CALIBRATION_BOUND.as_micros()
-            + 2 * PHY_PWDET_SAMPLES_PER_REFERENCE as u64
-                * crate::tx::sar::REFERENCE_CONVERSION_BOUND.as_micros(),
-    );
+pub(crate) const PWDET_BOUND: oer_portable_time_values::Duration = crate::wait::bound::total([
+    (1, crate::tx::calibration::ENTER_TX_CALIBRATION_BOUND),
+    (1, crate::tx::calibration::EXIT_TX_CALIBRATION_BOUND),
+    (
+        2 * PHY_PWDET_SAMPLES_PER_REFERENCE as u64,
+        crate::tx::sar::REFERENCE_CONVERSION_BOUND,
+    ),
+]);
 
 /// `phy_pwdet_code_cal`, whole: nothing when the parameters say it is
 /// calibrated; otherwise PBUS in its debug mode with the entry's force

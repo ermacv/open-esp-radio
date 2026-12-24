@@ -103,6 +103,10 @@ fn judged(kind: Kind, windowed: &Windowed, sent: &Bursted, tally: PassTally) -> 
         Kind::Heavy if tally.recalibrated != tally.passes => {
             Err(format!("passes that recalibrated nothing: {tally:?}"))
         }
+        // A pass that recalibrates converts: a window that says of none was not told.
+        Kind::Heavy if tally.conversions.ready == 0 => {
+            Err(format!("no conversion was counted: {tally:?}"))
+        }
         Kind::Heavy => Ok(()),
         Kind::Control | Kind::Light if ended != acknowledged => {
             Err(format!("{acknowledged} of {ended} frames acknowledged"))
@@ -179,7 +183,7 @@ pub(crate) fn tracked(cx: &mut Cx<'_>) -> Result<(), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_hil_services_radio_pair::{Rounds, Signal, StreamUnits};
+    use oer_hil_services_radio_pair::{Conversions, Rounds, Signal, StreamUnits};
 
     fn window(patterns: u32, least_free: u8) -> Windowed {
         Windowed::Counted {
@@ -210,8 +214,31 @@ mod tests {
         PassTally {
             passes,
             recalibrated,
+            conversions: Conversions {
+                ready: 36 * recalibrated,
+                ..Conversions::default()
+            },
             ..PassTally::default()
         }
+    }
+
+    #[test]
+    fn a_heavy_window_without_a_conversion_or_with_one_not_ready_fails() {
+        let judged = |conversions| {
+            let tally = PassTally {
+                conversions,
+                ..passes(20, 20)
+            };
+            judged(Kind::Heavy, &window(100, 9), &sent(100, 100), tally)
+        };
+        let none = judged(Conversions::default());
+        assert!(none.is_err_and(|reason| reason.starts_with("no conversion was counted")));
+        let late = judged(Conversions {
+            ready: 719,
+            not_ready: 1,
+            ..Conversions::default()
+        });
+        assert!(late.is_err_and(|reason| reason.starts_with("conversions not ready")));
     }
 
     #[test]

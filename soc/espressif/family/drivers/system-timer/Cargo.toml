@@ -8,12 +8,9 @@ repository.workspace = true
 publish = false
 description = "The Espressif system timer's verified counter read over a chip's typed latch, for every context and both harts"
 
-[dependencies]
-oer-soc-espressif-family-boot = { path = "../../boot" }
+[dev-dependencies]
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
-
-[dev-dependencies]
 oer-portable-time-model = { path = "../../../../../portable/time/model" }
 
 [lints]

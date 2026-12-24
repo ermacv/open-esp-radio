@@ -270,14 +270,8 @@ const fn exit_pbus_transaction(index: u8) -> ForceTest {
 const COMPARATOR_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
     crate::wait::SETTLE_TWO_MICROS;
 /// The 5 µs between the tone's paths and its stop control.
-const TONE_STOP_MICROS: u64 = 5;
 const TONE_STOP_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
-    match oer_portable_time_contracts_settle::SettleLimit::new(
-        oer_portable_time_values::Duration::from_micros(TONE_STOP_MICROS),
-    ) {
-        Some(limit) => limit,
-        None => panic!("the tone's stop settle lies within the longest a settle may wait"),
-    };
+    oer_portable_time_contracts_settle::SettleLimit::constant::<5>();
 
 /// The longest [`tx_dc`] spins, its Wi-Fi graph the longer: the entry's
 /// eleven force tests; each gain's three force tests, its twelve
@@ -286,17 +280,25 @@ const TONE_STOP_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
 /// exit's seven force tests and the work mode's two settles.
 #[cfg(test)]
 pub(crate) const TX_DC_BOUND: oer_portable_time_values::Duration = {
-    let force = crate::analog::pbus::FORCE_TEST_BOUND.as_micros();
-    let iteration = 2 * force + 2 + crate::wait::poll::OBSERVATION_MICROS;
-    let gain =
-        3 * force + PHY_TX_DC_ITERATION_COUNT as u64 * iteration + 2 * force + TONE_STOP_MICROS;
-    oer_portable_time_values::Duration::from_micros(
-        ENTER_PBUS_COUNT as u64 * force
-            + PHY_TX_DC_GAIN_COUNT as u64 * gain
-            + EXIT_PBUS_COUNT as u64 * force
-            + 1
-            + 2,
-    )
+    use crate::{analog::pbus::FORCE_TEST_BOUND, wait::bound::total};
+    let iteration = total([
+        (2, FORCE_TEST_BOUND),
+        (1, COMPARATOR_SETTLE.limit()),
+        (1, crate::wait::poll::OBSERVATION.limit()),
+    ]);
+    let gain = total([
+        (3 + 2, FORCE_TEST_BOUND),
+        (PHY_TX_DC_ITERATION_COUNT as u64, iteration),
+        (1, TONE_STOP_SETTLE.limit()),
+    ]);
+    total([
+        (
+            ENTER_PBUS_COUNT as u64 + EXIT_PBUS_COUNT as u64,
+            FORCE_TEST_BOUND,
+        ),
+        (PHY_TX_DC_GAIN_COUNT as u64, gain),
+        (1, crate::analog::pbus::WORK_MODE_BOUND),
+    ])
 };
 
 /// PBUS in its debug mode with the entry's force tests, and in
@@ -615,11 +617,6 @@ pub fn tx_dc<
     )?;
     Ok(TxDcWritten { place })
 }
-
-// A settle the procedures spin lies within the spun limit.
-const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < TONE_STOP_MICROS {
-    panic!("the spun limit holds the tone's stop settle");
-};
 
 #[cfg(test)]
 mod tests;

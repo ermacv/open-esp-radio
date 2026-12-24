@@ -430,6 +430,8 @@ fn bench_over<'id, R>(
     .expect("each memory holds its block's window")
 }
 
+mod suite;
+
 const QUEUE: Index<TX_QUEUES> = Index::constant::<0>();
 const FIRST: Index<COUNT> = Index::constant::<0>();
 
@@ -481,7 +483,7 @@ fn asking_what_ended_reads_two_words_for_all_the_queues() {
         assert_eq!(bench.end(), Ending::Nothing);
         assert_eq!(bench.reads(), before, "no chain out: the MAC is not asked");
         for (chain, queue) in (0..).zip(Index::<TX_QUEUES>::every()) {
-            let buffer = queue.read(&Index::<COUNT>::every());
+            let buffer = queue.read(&Index::<COUNT>::array());
             bench.send::<Station>(queue, buffer, &TxLink::OPEN, TxResponse::Ack, chain);
         }
         let before = bench.reads();
@@ -498,7 +500,7 @@ fn an_anomaly_does_not_hide_the_other_queues_ends() {
     bench(|bench| {
         let queues = [QUEUE, Index::constant::<1>(), Index::constant::<2>()];
         for (chain, queue) in (0..).zip(queues) {
-            let buffer = queue.read(&Index::<COUNT>::every());
+            let buffer = queue.read(&Index::<COUNT>::array());
             bench.send::<Station>(queue, buffer, &TxLink::OPEN, TxResponse::Ack, chain);
         }
         let refused = status(4, 16);
@@ -821,7 +823,7 @@ fn nothing_is_out_only_when_no_queue_holds_a_chain() {
         assert!(bench.air.nothing_out().is_ok());
         bench.send::<Station>(QUEUE, FIRST, &TxLink::OPEN, TxResponse::Ack, 7);
         let out = bench.air.nothing_out().err().expect("the chain is out");
-        for (queue, is) in Index::<TX_QUEUES>::every().into_iter().zip(out.queues) {
+        for (queue, is) in Index::<TX_QUEUES>::every().zip(out.queues) {
             assert_eq!(is == QueueOut::Chain, queue == QUEUE, "{queue:?}");
         }
         bench.queues.take_on_air(MODEL_QUEUE);
@@ -997,7 +999,7 @@ fn assert_programmed<'id, M: MacPlacement>(
     let program = program::aggregate(
         &burst(bench.port, burst_rate(), SPACING, chain),
         Ampdu {
-            octets,
+            octets: PsduOctets::new(octets),
             count: MacTxDescriptorCount::of_head_and(rest),
         },
         settings(contention, lifetime, interface),

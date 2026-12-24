@@ -147,47 +147,5 @@ pub fn read(latch: &impl CounterLatch) -> Result<u64, Unverified> {
 #[cfg(test)]
 extern crate std;
 
-use oer_soc_espressif_family_boot::wait::{Boot, BootInstant};
-
 #[cfg(test)]
 mod tests;
-
-/// Bootstrap time over an owned latch, before the common boot deadline exists.
-pub struct Monotonic<L, const TICKS_PER_MICROSECOND: u64>(L);
-
-impl<L: CounterLatch, const TICKS_PER_MICROSECOND: u64> Monotonic<L, TICKS_PER_MICROSECOND> {
-    /// The initial bounded latch check, before a `BootDeadline` can be started.
-    /// The owner calls this after opening the timer clock.
-    ///
-    /// # Errors
-    /// [`LatchStuck`] when all settle polls see an invalid latch.
-    pub fn start_initial_latch_check(latch: L) -> Result<Self, LatchStuck> {
-        const {
-            if TICKS_PER_MICROSECOND == 0 {
-                panic!("a timer has nonzero tick frequency");
-            }
-        }
-        check(&latch)?;
-        Ok(Self(latch))
-    }
-
-    /// Transfer the same latch to the next time owner, without another check.
-    pub fn into_counter(self) -> L {
-        self.0
-    }
-}
-
-impl<L: CounterLatch, const TICKS_PER_MICROSECOND: u64>
-    oer_portable_time_contracts_clock::Clock<Boot> for Monotonic<L, TICKS_PER_MICROSECOND>
-{
-    fn now(&self) -> BootInstant {
-        let divisor = const {
-            match core::num::NonZeroU64::new(TICKS_PER_MICROSECOND) {
-                Some(divisor) => divisor,
-                None => panic!("a timer has nonzero tick frequency"),
-            }
-        };
-        let ticks = read(&self.0).unwrap_or_else(|unverified| unverified.floor);
-        BootInstant::from_micros(ticks / divisor)
-    }
-}

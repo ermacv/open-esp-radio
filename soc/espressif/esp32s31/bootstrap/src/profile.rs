@@ -11,7 +11,14 @@ use oer_soc_espressif_esp32s31_drivers_lp_clocks::{
     slow,
 };
 use oer_soc_espressif_esp32s31_drivers_psram as psram;
+use oer_soc_espressif_esp32s31_hal::peripherals::efuse::{MeasuredSupply, SupplyFuseRegisters};
 use oer_soc_espressif_esp32s31_hal::system::boot::{self, XTAL};
+use oer_soc_espressif_esp32s31_ip_pmu_block::PsramSupplyLevel;
+use oer_soc_espressif_esp32s31_knowledge::{
+    devices::PSRAM_SUPPLY,
+    supply::{Microvolts, SupplyRange},
+};
+use oer_soc_espressif_family_boot::psram::{SupplyCodes, SupplyTaken};
 use oer_soc_espressif_family_boot::{cache::CacheFailure, drivers::entropy, wait::BootWait};
 
 include!(concat!(env!("OUT_DIR"), "/lp-fast-source.rs"));
@@ -137,7 +144,8 @@ const _: () = {
     }
 };
 
-/// The board's PSRAM: the layout's PSRAM region's size (the module's).
+/// The board's PSRAM: the layout's PSRAM region's size (the module's), and the
+/// memory PLL's analog values the HAL names.
 pub const PSRAM: psram::PsramProfile = const {
     let size = match psram::Size::new(
         oer_soc_espressif_esp32s31_platform_layout::LAYOUT
@@ -147,9 +155,71 @@ pub const PSRAM: psram::PsramProfile = const {
         Ok(size) => size,
         Err(_) => panic!("the layout's PSRAM fits the PSRAM window"),
     };
-    match psram::PsramProfile::octal(size) {
+    match psram::PsramProfile::octal(
+        size,
+        psram::MemoryPllAnalog {
+            capacitor: boot::MEMORY_PLL_IR_CAL_EXT_CAP,
+            enable: boot::MEMORY_PLL_IR_CAL_ENX_CAP_SET,
+            reference: boot::MEMORY_PLL_DHREF,
+            disable: boot::MEMORY_PLL_IR_CAL_ENX_CAP_CLEAR,
+        },
+    ) {
         Ok(profile) => profile,
         Err(_) => panic!("the PSRAM holds a cache line"),
+    }
+};
+
+/// The PSRAM's owners as the bootstrap holds them until its bring-up: its devices, and
+/// beside them the word of the supply that the chip's maker measured.
+pub struct PsramOwners {
+    pub parts: boot::PsramParts,
+    pub supply_fuses: SupplyFuseRegisters,
+}
+
+/// The voltages that the maker's pair may name by the vendor's formula and be taken: a
+/// guard against nonsense in an eFuse and against nothing else. A policy value, with no
+/// datasheet behind it.
+///
+/// It is no range of the PSRAM's. A pair is burnt because this chip's regulator does not
+/// keep to the formula: the codes 6 and 4 name 1.60 V by it and give 1.8 V where they were
+/// measured, and there the computed pair would give 2.02 V, above the most the part bears.
+const MEASURED_SUPPLY_NAMES: SupplyRange = SupplyRange {
+    least: Microvolts::from_millivolts(1_500),
+    most: Microvolts::from_millivolts(2_100),
+};
+
+/// The level the PSRAM is supplied at on this chip, and which it is: the one `measured` by
+/// the chip's maker, or the computed one, on a chip that was not measured and on one whose
+/// pair is refused: a code of it is zero, or the pair names a voltage outside
+/// [`MEASURED_SUPPLY_NAMES`]. The codes come from outside this program: a chip whose eFuse
+/// holds nonsense starts as it did without them.
+///
+/// SOURCE: ESP-IDF b30ad8ba
+/// `components/esp_hal_pmu/esp32s31/include/hal/ldo_ll.h` (`ldo_ll_voltage_to_dref_mul`: the
+/// measured pair where neither code is zero, the computed one otherwise). The bound is ours.
+pub fn psram_supply(measured: Option<MeasuredSupply>) -> (PsramSupplyLevel, SupplyTaken) {
+    let Some(measured) = measured else {
+        return (PSRAM.supply(), SupplyTaken::Computed);
+    };
+    let level = PsramSupplyLevel {
+        dref: measured.reference,
+        mul: measured.multiplier,
+    };
+    let codes = SupplyCodes {
+        reference: measured.reference.to_u8(),
+        multiplier: measured.multiplier.to_u8(),
+    };
+    let burnt = codes.reference != 0 && codes.multiplier != 0;
+    if burnt && MEASURED_SUPPLY_NAMES.holds(level.voltage()) {
+        (level, SupplyTaken::Measured(codes))
+    } else {
+        (PSRAM.supply(), SupplyTaken::Refused(codes))
+    }
+}
+
+const _: () = {
+    if !PSRAM_SUPPLY.holds(PSRAM.supply().voltage()) {
+        panic!("the PSRAM runs at the computed supply");
     }
 };
 
@@ -175,6 +245,23 @@ pub const PSRAM_WAITS: psram::PsramWaits = psram::PsramWaits {
             Err(_) => panic!("a boot wait has a nonzero bound"),
         }
     },
+    // The longest a settle may be. SOURCE: ESP-IDF b30ad8ba `clk_tree_ll.h:549-553` and
+    // what follows it: his code takes at least 8.7 us from the divider's last write to the
+    // function clock, by a count of its instructions, and names no time.
+    memory_pll_rate: const {
+        match BootWait::new("psram-mpll-rate", Duration::from_micros(20)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("a boot wait has a nonzero bound"),
+        }
+    },
+    // Ours, as the threshold's of the brownout: the vendor's `regi2c_write_mask` waits
+    // without a bound.
+    memory_pll_transaction: const {
+        match BootWait::new("psram-mpll-analog", Duration::from_millis(1)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("a boot wait has a nonzero bound"),
+        }
+    },
     transaction: psram::TRANSACTION_WAIT,
     cache_sync: cache::SYNC,
 };
@@ -183,6 +270,8 @@ const _: () = {
     let budget = oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET;
     if !budget.admits(PSRAM_WAITS.supply_settle)
         || !budget.admits(PSRAM_WAITS.memory_pll_calibration)
+        || !budget.admits(PSRAM_WAITS.memory_pll_rate)
+        || !budget.admits(PSRAM_WAITS.memory_pll_transaction)
         || !budget.admits(PSRAM_WAITS.transaction)
     {
         panic!("the boot budget admits the PSRAM bring-up's waits");
@@ -241,6 +330,25 @@ const _: () = {
         .is_shorter_than(RTC_WATCHDOG_TIMEOUT)
     {
         panic!("the RTC watchdog's timeout lies past the boot's deadline and its failure line");
+    }
+};
+
+/// What a start takes from its first wait to its hand-off beside its lines, rounded up from the
+/// longest that a stand has shown.
+///
+/// SOURCE: the register evidence `HW_S31_START_UNREAD_20261224`.
+const BRING_UP: Duration = Duration::from_millis(500);
+
+// A start that nobody reads passes its deadline: every line it prints waits as long as a record
+// may, and at the slowest rate of the CPU, beside what the bring-up itself takes.
+const _: () = {
+    let lines = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::EARLY_RECORD_LONGEST
+        .saturating_mul(oer_soc_espressif_family_platform_bootstrap::line::Line::ALL.len() as u64);
+    if !lines
+        .saturating_add(BRING_UP)
+        .is_shorter_than(oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET.duration())
+    {
+        panic!("the lines of a start that nobody reads fit the boot's budget");
     }
 };
 
@@ -378,11 +486,14 @@ pub fn psram_failure(
     use psram::PsramStartFailure;
     match failure {
         PsramStartFailure::Wait(wait) => BootFailure::Wait(wait),
+        PsramStartFailure::Analog(fault) => BootFailure::Wait(fault.exhausted),
         PsramStartFailure::UnsupportedDensity(code) => {
             BootFailure::Psram(PsramFailure::UnsupportedDensity(code))
         }
         PsramStartFailure::DensityMismatch { found } => {
-            BootFailure::Psram(PsramFailure::DensityMismatch { found })
+            BootFailure::Psram(PsramFailure::DensityMismatch {
+                found: found.to_u32(),
+            })
         }
         PsramStartFailure::Mapping(failure) => failure,
         PsramStartFailure::NotDropped(refused) => lines_refused(refused),

@@ -86,7 +86,7 @@ fn a_watcher_is_told_the_poll_from_the_trigger_s_settle() {
     assert_eq!(
         seen.0,
         std::vec![crate::tx::sar::Readiness {
-            elapsed_micros: 1,
+            elapsed: crate::wait::PollSpan::from_micros(1),
             observations: 1,
             ready: crate::wait::Seen::Ready,
         }]

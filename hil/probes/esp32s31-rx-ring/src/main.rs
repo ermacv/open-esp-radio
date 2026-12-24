@@ -50,6 +50,9 @@ mod restore;
 mod seat;
 #[cfg(target_arch = "riscv32")]
 mod session;
+// The stamps between the handlers and the radio task: likewise.
+#[cfg(any(test, target_arch = "riscv32"))]
+mod stamp;
 #[cfg(target_arch = "riscv32")]
 #[path = "../../esp32s31-case-c-sender/src/usb.rs"]
 mod usb;

@@ -3,9 +3,10 @@
 //! The bootstrap counts the starts
 //! ([`starts`](oer_soc_espressif_family_contracts_layout::starts)): one that ends
 //! before this runtime counts as any other. The runtime reads the number once, as it
-//! enters, and has one word of its own: the last start that was well. A program says
-//! when it is ([`well`]); no library says it for one. What lies between the two is how
-//! many starts came in a row, this one among them.
+//! enters, and has two words of its own: the last start that was well, and the last that
+//! released a secondary hart. A program says when it is well ([`well`]); no library says it
+//! for one, but the HIL's agent for its images. What lies between the last well start and this
+//! one is how many came in a row, this one among them.
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -30,9 +31,14 @@ oer_soc_espressif_family_contracts_layout::zeroed_static! {
 }
 
 oer_soc_espressif_family_contracts_layout::zeroed_static! {
-    /// Whether a failure of this start is the second of a row: the last start failed by its
-    /// record, and neither that one nor this was well. A fatal path reads it.
-    static FAILS_AGAIN: AtomicBool = zeroed in critical_bss "start_fails_again";
+    /// Whether a recorded failure of this start ends in the widest reset ([`wide`]). A fatal
+    /// path reads it.
+    static ENDS_WIDE: AtomicBool = zeroed in critical_bss "start_ends_wide";
+}
+
+oer_soc_espressif_family_contracts_layout::retained_static! {
+    /// The last start that released a secondary hart, checked.
+    static RELEASED: [u32; 2];
 }
 
 /// Whether the retained memory had its supply since the last start.
@@ -76,9 +82,28 @@ fn rate(words: &RetainedCell<starts::StartWords>) -> Option<Hertz> {
 }
 
 /// The program counter each hart had when it was reset into this start, by its number; zero
-/// where the chip kept none.
+/// where the chip kept none, and for a secondary hart that the last start did not release: what
+/// is kept of it then is of an older one.
 pub fn stood() -> Stood {
-    starts::stood(held())
+    of_the_last(starts::stood(held()), this(), &RELEASED)
+}
+
+fn of_the_last(stood: Stood, this: Option<Start>, released: &RetainedCell<[u32; 2]>) -> Stood {
+    let last = this.and_then(Start::before).map(Start::get);
+    let [boot, secondary] = stood;
+    let kept = last.is_some() && read_checked(released) == last;
+    [boot, if kept { secondary } else { 0 }]
+}
+
+/// This start releases a secondary hart.
+#[cfg(all(target_arch = "riscv32", chip_vectors))]
+pub(crate) fn secondary_released() {
+    write(&RELEASED, THIS.load(Ordering::SeqCst));
+}
+
+fn read_checked(word: &RetainedCell<[u32; 2]>) -> Option<u32> {
+    word.try_lock()
+        .and_then(|held| starts::read(oer_portable_machine_mmio::read_volatile(&*held)))
 }
 
 /// The stage the start before this one reached last; none where memory held none.
@@ -98,24 +123,31 @@ pub fn count(supply: Supply) -> u32 {
     let count = counted(this, supply, &WELL);
     if this == Start::FIRST {
         crate::panic::forget();
+        write(&RELEASED, 0);
     }
-    let failed = Before::of(&crate::last::end(), count) == Before::Failed;
-    FAILS_AGAIN.store(failed, Ordering::SeqCst);
+    let before = Before::of(&crate::last::end(), count);
+    ENDS_WIDE.store(wide(before, count), Ordering::SeqCst);
     count
 }
 
-/// Ask the next start for the widest reset, where this one fails as the last did.
+/// Whether a recorded failure of the start that is `starts` in its row ends in the widest reset,
+/// by what came `before` it: at the second, the fourth, the eighth and so on by doubling. That
+/// reset takes the console's USB off the bus, which a board that fails at every start would
+/// otherwise never leave alone for as long as a new image takes to be written.
+const fn wide(before: Before, starts: u32) -> bool {
+    matches!(before, Before::Failed) && starts.is_power_of_two()
+}
+
+/// Ask the next start for the widest reset, where a failure of this one ends in it.
 #[cfg(target_arch = "riscv32")]
 pub(crate) fn failed() {
-    if FAILS_AGAIN.load(Ordering::SeqCst) {
+    if ENDS_WIDE.load(Ordering::SeqCst) {
         crate::boot_stage::ask_wide_reset();
     }
 }
 
 fn counted(this: Start, supply: Supply, well: &RetainedCell<[u32; 2]>) -> u32 {
-    let last = well
-        .try_lock()
-        .and_then(|held| starts::read(oer_portable_machine_mmio::read_volatile(&*held)));
+    let last = read_checked(well);
     match (supply, last.and_then(|last| this.get().checked_sub(last))) {
         (Supply::Kept, Some(rest)) if rest != 0 => rest,
         _ => {
@@ -128,11 +160,11 @@ fn counted(this: Start, supply: Supply, well: &RetainedCell<[u32; 2]>) -> u32 {
 /// This start is well: the next is the first of a new row.
 pub fn well() {
     write(&WELL, THIS.load(Ordering::SeqCst));
-    FAILS_AGAIN.store(false, Ordering::SeqCst);
+    ENDS_WIDE.store(false, Ordering::SeqCst);
 }
 
-fn write(well: &RetainedCell<[u32; 2]>, start: u32) {
-    if let Some(mut held) = well.try_lock() {
+fn write(word: &RetainedCell<[u32; 2]>, start: u32) {
+    if let Some(mut held) = word.try_lock() {
         // Volatile: the word is read after a reset, never later in this start.
         oer_portable_machine_mmio::write_volatile(&mut *held, starts::checked(start));
     }
@@ -141,6 +173,19 @@ fn write(well: &RetainedCell<[u32; 2]>, start: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_row_of_failures_ends_in_the_widest_reset_at_each_doubling() {
+        let row = (1..=20)
+            .filter(|&starts| {
+                let last = crate::last::End::<()>::InvalidHart { raw: 7 };
+                wide(Before::of(&last, starts), starts)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(row, [2, 4, 8, 16]);
+        // The last start hung, or restarted by its own word.
+        assert!(!wide(Before::Other, 4));
+    }
 
     fn start(number: u32) -> Start {
         Start::new(number).unwrap()
@@ -161,6 +206,20 @@ mod tests {
         assert_eq!(counted(start(14), Supply::Kept, &KEPT), 2);
         assert_eq!(counted(start(15), Supply::Lost, &KEPT), 1, "a power-on");
         assert_eq!(counted(start(16), Supply::Kept, &KEPT), 2);
+    }
+
+    #[test]
+    fn a_secondary_hart_s_counter_is_of_the_last_start_where_that_released_it() {
+        oer_soc_espressif_family_contracts_layout::retained_static! {
+            static KEPT: [u32; 2];
+        }
+        let of = |this| of_the_last([1, 2], this, &KEPT);
+        assert_eq!(of(None), [1, 0]);
+        assert_eq!(of(Some(Start::FIRST)), [1, 0], "none came before it");
+        write(&KEPT, 7);
+        assert_eq!(of(Some(start(8))), [1, 2]);
+        // The start in between failed before it came to the hart.
+        assert_eq!(of(Some(start(9))), [1, 0]);
     }
 
     #[test]

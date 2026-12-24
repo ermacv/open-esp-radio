@@ -267,6 +267,7 @@ fn terminal_api(name: &str) -> bool {
         "reset_fault",
         "fatal_halt",
         "software_reset",
+        "reset_all",
         "abort",
         "__oer_phy_transaction_fault",
     ]
@@ -1176,6 +1177,29 @@ fn scanner_finds_macros_callbacks_and_reasons_but_skips_tests_and_const_blocks()
     };
     scanner.visit_file(&parsed);
     assert_eq!(scanner.sites.len(), 6, "{:#?}", scanner.sites);
+}
+
+/// The bootstrap's reset of the whole chip ends a start as the fatal path's does, wherever it is
+/// called: by the runner, through a chip's binding or straight from the driver.
+#[test]
+fn a_call_of_the_whole_chip_s_reset_is_a_site() {
+    let source = r#"
+        fn run() { B::reset_all(watchdogs, asked); }
+        fn driver() { let _ = watchdog::reset_all(rtc); }
+        fn else_where() { watchdog::feed(rtc); }
+    "#;
+    let parsed = syn::parse_file(source).expect("fixture parses");
+    let mut scanner = Scanner {
+        file: "examples/fixture/src/lib.rs",
+        source,
+        item: vec!["crate".into()],
+        ordinals: BTreeMap::new(),
+        sites: ScannedSites::new(),
+        decoder: false,
+        aliases: BTreeMap::new(),
+    };
+    scanner.visit_file(&parsed);
+    assert_eq!(scanner.sites.len(), 2, "{:#?}", scanner.sites);
 }
 
 /// The build evaluates a constant, not the functions written in it: a root

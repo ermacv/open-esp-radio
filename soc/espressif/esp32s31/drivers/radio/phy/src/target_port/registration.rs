@@ -29,14 +29,20 @@ use crate::{
     record::WaitSite,
     scope::{Level, within_waiting},
     state::PhyState,
+    wait::poll::{BoundedPoll, Holds},
 };
 
-/// The samples of a busy I2C master after its reset pulse, each 1 µs
-/// apart, before the registration gives up on it.
+/// The poll of a busy I2C master after its reset pulse: a thousand samples, a
+/// microsecond before each, and the registration gives up on it.
 ///
-/// SOURCE: pinned libphy `phy_i2c_master_reset`: up to 1 000 polls of the
-/// host's busy bit after the pulse.
-pub const PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT: u16 = 1_000;
+/// The count and the hold are ours. SOURCE: rev0 ROM `phy_i2c_master_reset`
+/// (+0x3e..+0x46, +0x66..+0x6e) spins on the host's busy bit after the pulse with
+/// no bound and no delay. The wake asks the same of the same masters within one observation
+/// settle, 20 µs ([`super::radio_lifecycle`]'s `reset_wake_i2c_master`), for its stretch is
+/// held off from the level's other work. No run measured how long a master stays busy, so
+/// neither bound is a limit of the hardware's.
+const MASTER_RESET: BoundedPoll =
+    BoundedPoll::constant::<1_000>(crate::wait::SETTLE_ONE_MICRO, Holds::Before);
 
 /// The final read's byte: the SDM's update enable, as the analog bus
 /// routes it.
@@ -140,15 +146,14 @@ where
     for host in [Host::Host0, Host::Host1] {
         if i2c::sample_master_reset_busy(registers, host) {
             i2c::pulse_master_reset(registers, host);
-            let mut idle = false;
-            for _ in 0..PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT {
-                crate::wait::settle::<_>(timer, crate::wait::SETTLE_ONE_MICRO);
-                if !i2c::sample_master_reset_busy(registers, host) {
-                    idle = true;
-                    break;
-                }
-            }
-            if !idle {
+            let Ok(sampled) = MASTER_RESET.run_held(
+                |hold| crate::wait::settle::<_>(timer, hold),
+                || {
+                    let idle = !i2c::sample_master_reset_busy(registers, host);
+                    Ok::<_, core::convert::Infallible>(idle.then_some(()))
+                },
+            );
+            if sampled.seen() == crate::wait::Seen::NotReady {
                 record.exhausted(
                     WaitSite::RegistrationMasterReset,
                     crate::record::Transaction::MasterReset(host),

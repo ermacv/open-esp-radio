@@ -29,7 +29,9 @@ use oer_portable_memory_placement::{Occupied, Place, Program, Right, Rights};
 use oer_soc_espressif_esp32s31_ip_cache_block::L1Cache;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
-use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, LpFastClock};
+use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{
+    CpllDivider, LpFastClock, MemoryPllDivider,
+};
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, LpCore};
 use oer_soc_espressif_esp32s31_pac::{
     instances,
@@ -42,7 +44,7 @@ use oer_soc_espressif_esp32s31_pac::{
 use crate::{
     peripherals::{
         cache_counters::CacheCounters,
-        efuse::EfuseRegisters,
+        efuse::{EfuseRegisters, SupplyFuseRegisters},
         entropy::EntropyRegisters,
         reset_cause::{ResetCauseRegisters, ResetCauses},
         software_interrupt::{FromCpu1, SoftwareInterrupts},
@@ -180,6 +182,7 @@ impl Root {
             analog_bus,
             slow_clock_calibration,
             chip_clocks,
+            supply_fuses,
             ..
         } = self.partitions;
         let console = ConsoleRegisters::new(usb_serial_jtag);
@@ -196,6 +199,7 @@ impl Root {
         let BootPeripherals {
             hp_sys_clkrst_boot_clock,
             lp_aon_clkrst_cpll,
+            lp_aon_clkrst_memory_pll,
             pmu_boot_clock,
             pmu_lp_core,
             hp_alive_sys_pll_clock,
@@ -252,6 +256,7 @@ impl Root {
             clock: crate::system::boot::BootClockTree {
                 clocks: BootClocks::new(hp_sys_clkrst_boot_clock),
                 divider: CpllDivider::new(lp_aon_clkrst_cpll),
+                memory_divider: MemoryPllDivider::new(lp_aon_clkrst_memory_pll),
                 gates: PllGates::new(hp_alive_sys_pll_clock),
                 power: BootPower::new(pmu_boot_clock),
             },
@@ -269,6 +274,7 @@ impl Root {
                 ),
                 mmu: oer_soc_espressif_esp32s31_ip_memspi2_block::PsramMmu::new(memspi2_psram_mmu),
             },
+            supply_fuses: SupplyFuseRegisters::new(supply_fuses),
             cache: L1Cache::new(cache_boot),
             flash: BootFlashParts {
                 controller: oer_soc_espressif_esp32s31_ip_spi_mem_c_block::FlashController::new(
@@ -299,6 +305,9 @@ impl Root {
             core_control,
             uart0_clock,
             efuse,
+            // The measured supply: the bootstrap read it for the memory this program runs
+            // from.
+            supply_fuses: _,
             entropy,
             reset_cause,
             watchdog,
@@ -348,6 +357,9 @@ impl Root {
         let BootPeripherals {
             hp_sys_clkrst_boot_clock,
             lp_aon_clkrst_cpll,
+            // The memory PLL's divider: the bootstrap set it up for the memory this program
+            // runs from.
+            lp_aon_clkrst_memory_pll: _,
             // The PLLs' ties to the active state and the PSRAM's supply: the bootstrap
             // set them for the CPU's clock and the memory this program runs from.
             pmu_boot_clock: _,
@@ -482,12 +494,12 @@ impl Root {
                             clic_observer1,
                             pending1,
                             enables1,
+                            crate::peripherals::bus_monitor::BusMonitor::new(
+                                bus_monitor.bus_monitor_harts,
+                            ),
                         ),
                         line,
                         irq,
-                        monitor: crate::peripherals::bus_monitor::BusMonitor::new(
-                            bus_monitor.bus_monitor_harts,
-                        ),
                         monitor_clock: crate::peripherals::bus_monitor::BusMonitorClock::new(
                             bus_monitor.hp_sys_clkrst_bus_monitor,
                         ),
@@ -554,6 +566,8 @@ pub struct Bootstrap {
     pub active_power: ActivePower<oer_soc_espressif_esp32s31_ip_pmu_block::Plls>,
     /// The PSRAM's controller, command port, pads and MMU.
     pub psram: PsramParts,
+    /// The eFuse's word with the PSRAM supply's level as the chip's maker measured it.
+    pub supply_fuses: SupplyFuseRegisters,
     /// The L1 caches, which their driver takes.
     pub cache: L1Cache,
     /// The flash's two controllers, for its driver.
@@ -598,9 +612,7 @@ impl RadioPartitions {
     /// Compose the radio's owners from the root's partitions. This performs
     /// no MMIO.
     ///
-    /// The MAC local-time counter is a `Copy` reader: the radio PHY (its
-    /// SDM-stability deadline) and the Wi-Fi MAC (its receive timestamps)
-    /// each hold one. The shared baseband's RSSI word moves to the IEEE
+    /// The shared baseband's RSSI word moves to the IEEE
     /// 802.15.4 partition; the modem ETM channels go to their protocols.
     fn compose(parts: RadioParts) -> Self {
         let RadioParts {
@@ -615,9 +627,8 @@ impl RadioPartitions {
             temperature_sensor,
             chip_clocks,
         } = parts;
-        let local_time = MacLocalTime::new(mac_local_time);
         let shared = SharedRadioRegisters::new(
-            RadioPhyRegisters::new(radio_phy, local_time),
+            RadioPhyRegisters::new(radio_phy),
             coexistence,
             shared_radio,
             chip_clocks,
@@ -625,7 +636,11 @@ impl RadioPartitions {
         Self {
             shared,
             wifi: WifiPartition {
-                mac: WifiMacPartition::new(wifi_mac, wifi_mac_interface, local_time),
+                mac: WifiMacPartition::new(
+                    wifi_mac,
+                    wifi_mac_interface,
+                    MacLocalTime::new(mac_local_time),
+                ),
                 rx_dma: WifiRxDmaRegisters::new(wifi_rx_dma),
             },
             analog: oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus::new(

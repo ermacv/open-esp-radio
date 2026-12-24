@@ -453,6 +453,7 @@ mod launch {
         pending: Vec<u32>,
         /// Hart 1's enable bytes, apart as the pending bytes are.
         enables: Vec<u32>,
+        monitor: Vec<u32>,
     }
 
     impl Permit {
@@ -464,6 +465,7 @@ mod launch {
                 clic: vec![0; instances::clic::SIZE / 4],
                 pending: vec![0; instances::clic::SIZE / 4],
                 enables: vec![0; instances::clic::SIZE / 4],
+                monitor: vec![0; instances::bus_monitor::SIZE / 4],
             };
             let mut bank = InterruptCore1::host(&mut permit.routes).expect("host bank");
             for &source in connected {
@@ -481,6 +483,7 @@ mod launch {
             Host<'_>,
             Host<'_>,
             crate::system::platform::interrupt_controller::HostLines<'_, 1>,
+            Host<'_>,
         > {
             LaunchPermit::host(
                 &mut self.routes,
@@ -488,6 +491,7 @@ mod launch {
                 &mut self.clic,
                 &mut self.pending,
                 &mut self.enables,
+                &mut self.monitor,
             )
             .expect("host memory holds the permit")
         }
@@ -542,6 +546,16 @@ mod launch {
             assert_eq!(boot_word(&cell), 0, "the boot word is retired");
             drop(grant);
             assert_eq!(permit.routed(), 0, "every route was closed");
+            let monitor = oer_soc_espressif_esp32s31_pac::bus_monitor::BusMonitorHarts::host(
+                &mut permit.monitor,
+            )
+            .expect("host words");
+            let records = |hart: Hart| monitor.read_rcd_en(hart.index()).rcd_recorden();
+            assert_eq!(
+                Hart::ALL.map(records),
+                [false, true],
+                "its own recorder alone"
+            );
             assert_eq!(
                 oer_soc_espressif_esp32s31_pac::lp_system_reg::LpWakeStub::host(&mut permit.lp_sys)
                     .expect("host words")

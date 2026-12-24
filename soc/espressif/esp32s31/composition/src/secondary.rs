@@ -300,7 +300,6 @@ pub(crate) fn bring_up<S: Second>(
         permit,
         line,
         irq,
-        mut monitor,
         monitor_clock: _,
         mail,
         work,
@@ -327,8 +326,6 @@ pub(crate) fn bring_up<S: Second>(
         up,
     )
     .map_err(Hart1Failure)?;
-    // The hart's own reset took its recorder down, and nothing resets it from here on.
-    monitor.record(oer_soc_espressif_esp32s31_hal::system::platform::Hart::H1);
     Ok(Hart1 { asking, rows })
 }
 
