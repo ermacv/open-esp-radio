@@ -496,6 +496,17 @@ impl Hold {
     }
 }
 
+/// When a client was last heard ([`LinkedPeer::last_heard`]); before its first frame, when its
+/// link was made.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LastHeard {
+    /// By any frame in its name, which anybody can send.
+    pub frame: Instant,
+    /// By a data frame that its pairwise key verified and whose packet number was new: the
+    /// client holds its association. A frame that is played back says nothing.
+    pub verified: Instant,
+}
+
 /// What the engine keeps of a linked peer beside its link.
 struct Kept {
     carriage: Carriage,
@@ -505,6 +516,8 @@ struct Kept {
     accepted: RxDuplicateFilter,
     /// When a frame of it last came, or its link was made.
     heard: Instant,
+    /// When one last came that its key verified and no counter refused, or its link was made.
+    verified: Instant,
     sleep: Sleep,
 }
 
@@ -1618,6 +1631,7 @@ where
             hold: Hold::Nothing,
             accepted: RxDuplicateFilter::new(),
             heard: turn.now,
+            verified: turn.now,
             sleep: Sleep::Awake,
         };
         let ampdu = turn.port.ampdu_capabilities();
@@ -2853,11 +2867,14 @@ impl<
     const WINDOW: usize,
 > LinkedPeer<'a, engine!(), access_point!()>
 {
-    /// When a frame of the client last came, or else when its link was made.
-    /// `None` never for a linked peer's handle, which borrows the engine.
-    pub fn last_heard(&self) -> Option<Instant> {
-        let linked = self.engine.part().plane.linked(self.peer)?;
-        Some(linked.kept.heard)
+    /// When the client was last heard. `None` never for a linked peer's handle, which
+    /// borrows the engine.
+    pub fn last_heard(&self) -> Option<LastHeard> {
+        let kept = &self.engine.part().plane.linked(self.peer)?.kept;
+        Some(LastHeard {
+            frame: kept.heard,
+            verified: kept.verified,
+        })
     }
 }
 
@@ -3554,7 +3571,7 @@ impl Kept {
     fn key(&self) -> std::string::String {
         std::format!(
             "{:?} {:?} {:?} {:?}",
-            // When it was heard last no section reads, and no search holds two peers, whose
+            // When it was heard last, verified or not, no section reads, and no search holds two peers, whose
             // order would tell; nor has one two that sleep.
             match self.sleep {
                 Sleep::Awake => None,

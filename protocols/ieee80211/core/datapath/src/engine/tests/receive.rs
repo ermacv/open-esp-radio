@@ -3137,7 +3137,8 @@ fn data_without_a_link_is_a_strangers() {
 }
 
 /// A client was last heard with its last frame to the access point, of any
-/// kind, taken or refused; before the first, as its link was made.
+/// kind, taken or refused; before the first, as its link was made. On an open link none of them
+/// verifies it.
 #[test]
 fn a_client_was_last_heard_with_its_last_frame() {
     running::<AccessPointModel<2>, _>(|run| {
@@ -3165,9 +3166,13 @@ fn a_client_was_last_heard_with_its_last_frame() {
             around.pass(1_000);
             around.port.land(&frame, verified());
             let _ = engine.received(&mut around.turn());
-            assert_eq!(heard(engine, 0), Instant::from_micros(around.micros));
+            let now = LastHeard {
+                frame: Instant::from_micros(around.micros),
+                verified: made[0].verified,
+            };
+            assert_eq!(heard(engine, 0), now);
         }
-        assert!(heard(engine, 0) > made[0]);
+        assert!(heard(engine, 0).frame > made[0].frame);
         assert_eq!(heard(engine, 1), made[1], "client B said nothing");
     });
 }
@@ -3196,7 +3201,12 @@ fn a_new_link_is_heard_as_it_is_made() {
         let PeerPlace::Linked(peer) = flowing.client(Client::new(0).unwrap()) else {
             panic!("client A is linked again");
         };
-        assert_eq!(peer.last_heard(), Some(Instant::from_micros(around.micros)));
+        let made = Instant::from_micros(around.micros);
+        let heard = LastHeard {
+            frame: made,
+            verified: made,
+        };
+        assert_eq!(peer.last_heard(), Some(heard));
     });
 }
 

@@ -175,6 +175,8 @@ struct Bench<'p> {
     group: GroupTraffic,
     /// When a client was last heard.
     heard: u64,
+    /// And by a frame that its key verified.
+    verified: u64,
     did: Vec<String>,
     /// The last frame handed out and its number's writer.
     frame: Vec<u8>,
@@ -276,6 +278,7 @@ impl<'p> Bench<'p> {
             asleep: Vec::new(),
             group: GroupTraffic::Nothing,
             heard: 0,
+            verified: 0,
             did: Vec::new(),
             frame: Vec::new(),
             made: None,
@@ -330,7 +333,10 @@ impl<'p> Bench<'p> {
                     ask.answer(power)
                 }
                 Some(ApStep::Ask(ApAsk::LastHeard(ask))) => {
-                    ask.answer(at(self.heard));
+                    ask.answer(ApLastHeard {
+                        frame: at(self.heard),
+                        verified: at(self.verified),
+                    });
                     None
                 }
             };

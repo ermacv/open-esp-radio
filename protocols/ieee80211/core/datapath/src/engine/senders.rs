@@ -61,6 +61,8 @@ impl<I, const COUNT: usize> Copy for RxPeer<I, COUNT> {}
 pub(super) struct Sender<'s, 'id, I, const COUNT: usize, const GROUPS: usize> {
     pub(super) from: RxPeer<I, COUNT>,
     accepted: &'s mut RxDuplicateFilter,
+    /// When a frame of it was last verified.
+    pub(super) verified: &'s mut Instant,
     pairwise: &'s mut PeerKey<'id, I>,
     groups: &'s mut [GroupPlace<'id, I, GroupKey>; GROUPS],
 }
@@ -264,6 +266,7 @@ where
         Some(Sender {
             from: rx_peer(peer, linked, own)?,
             accepted: &mut linked.kept.accepted,
+            verified: &mut linked.kept.verified,
             pairwise: peer.index().slot(self.keys),
             groups: self.groups,
         })

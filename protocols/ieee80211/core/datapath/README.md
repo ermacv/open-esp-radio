@@ -217,8 +217,10 @@ met at a publication, a settlement or a renewal it is told as lost
 - a PS-Poll, with the identifier it names;
 - a data frame or a PS-Poll of an address that has no link.
 
-When a client was last heard is asked, not told (`LinkedPeer::last_heard`):
-any of these frames, or the link's making. None of this is authenticated:
+When a client was last heard is asked, not told (`LinkedPeer::last_heard`), and the answer has
+two instants: of any of these frames, and of a data frame that the client's key verified and
+whose packet number was new; before the first, of the link's making. But for the second none of
+this is authenticated:
 CCMP does not cover the Power Management bit, and a Null and a PS-Poll are not
 protected, so whoever sends in a client's name can put it to sleep, as at
 every access point. The engine has the interface's own address from its making

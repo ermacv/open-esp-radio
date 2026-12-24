@@ -4,11 +4,12 @@
 //! An association request comes open and in anybody's name. A client whose
 //! management frames are protected is therefore asked, under its key, whether
 //! it holds its association still, and the request is told to come back
-//! ([`Protection::passage`]). An answer keeps the client; without one the
-//! next request goes through.
+//! ([`Protection::passage`]). An answer keeps the client, and so does a frame of
+//! it that its key verified meanwhile, and a question that never reached the
+//! air. Else the next request goes through.
 
 use oer_portable_crypto_contracts_engine::random::RandomSource;
-use oer_portable_time_values::Instant;
+use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_core_security_rsn::management_ccmp::ManagementCcmpReceiver;
 use oer_protocols_ieee80211_core_security_rsn::sa_query::{
     RunningSaQuery, SaQueryMatch, SaQueryStep,
@@ -17,7 +18,7 @@ use oer_protocols_ieee80211_wire::management_protection::{SaQuery, SaQueryTransa
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 use oer_protocols_ieee80211_wire::tsf::ComebackTime;
 
-use super::Air;
+use super::{Air, ApFrameEnd};
 use crate::policy::ApPolicyValues;
 
 /// Where the SA Query Request that a procedure asks for stands.
@@ -29,16 +30,45 @@ enum Asking {
     Sleeps,
     /// The client asked by a PS-Poll: it goes.
     Polled,
+    /// It is on its way: until its end no other is asked for.
+    Out,
     Said,
+}
+
+/// Whether a Request of a procedure reached the air, so that its client could answer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Aired {
+    No,
+    Yes,
 }
 
 /// What an association request of a protected client meets.
 enum Query {
     /// No SA Query ran: one is started.
     Idle,
-    Running(RunningSaQuery, Asking),
-    /// The last one was not answered. Until this moment, or until the client
-    /// is heard under its key, an association request goes through.
+    /// One runs since the moment named.
+    ///
+    /// DEPARTURE: a procedure of which no Request reached the air ends as if none had run, and
+    /// the next association request starts another. IEEE Std 802.11-2020, 11.3.5.3, e) 4) and
+    /// 11.3.5.5, e) 4) count its time from its beginning, whatever became of the Requests. But a
+    /// Request waits for a client that sleeps, and that it sleeps is said by one bit that anybody
+    /// can send: a client in active mode, which reads no TIM and never polls, would not be asked,
+    /// and two forged frames would end its association. A client that has lost it sends its
+    /// request with that bit clear, and is asked.
+    Running {
+        query: RunningSaQuery,
+        since: Instant,
+        asking: Asking,
+        aired: Aired,
+    },
+    /// The one that began at this moment was not answered: the holder of the client's data is
+    /// asked whether a frame of it was verified since. One was: the client is there, and the
+    /// procedure is as answered (the same clauses, which let an access point refuse then, and
+    /// their NOTE 1).
+    Unheard(Instant),
+    /// The last one was not answered, and nothing of the client was verified
+    /// while it ran. Until this moment, or until a management frame of the client is
+    /// opened under its key, an association request goes through.
     ///
     /// DEPARTURE: an SA Query without an answer ends no association by
     /// itself: the association request that follows it does. A client that
@@ -95,42 +125,86 @@ impl Protection {
 
     /// Do what time does at `now`.
     pub fn settle(&mut self, now: Instant, policy: &ApPolicyValues) {
-        let unanswered = match &mut self.query {
-            Query::Running(query, asking @ Asking::Said) => {
-                match query.step(now, &policy.sa_query) {
-                    SaQueryStep::Wait => false,
-                    SaQueryStep::Request(_) => {
-                        *asking = Asking::Owed;
-                        false
+        let over = match &mut self.query {
+            Query::Running {
+                query,
+                since,
+                asking,
+                aired,
+            } => {
+                let ended = match asking {
+                    Asking::Said => match query.step(now, &policy.sa_query) {
+                        SaQueryStep::Wait => false,
+                        SaQueryStep::Request(_) => {
+                            *asking = Asking::Owed;
+                            false
+                        }
+                        SaQueryStep::Unanswered => true,
+                    },
+                    // The Request that waits, or is on its way, is the latest: no
+                    // other is asked for.
+                    Asking::Owed | Asking::Sleeps | Asking::Polled | Asking::Out => {
+                        query.timeout() <= now
                     }
-                    SaQueryStep::Unanswered => true,
-                }
+                };
+                ended.then_some(match aired {
+                    Aired::Yes => Query::Unheard(*since),
+                    Aired::No => Query::Idle,
+                })
             }
-            // The Request that waits is the latest: no other is asked for.
-            Query::Running(query, Asking::Owed | Asking::Sleeps | Asking::Polled) => {
-                query.timeout() <= now
-            }
-            Query::Unanswered(until) => {
-                if *until <= now {
-                    self.query = Query::Idle;
-                }
-                false
-            }
-            Query::Idle => false,
+            Query::Unanswered(until) => (*until <= now).then_some(Query::Idle),
+            Query::Idle | Query::Unheard(_) => None,
         };
-        if unanswered {
-            self.query = Query::Unanswered(now.saturating_add(policy.association));
+        if let Some(next) = over {
+            self.query = next;
+        }
+    }
+
+    /// Whether the holder of the client's data is asked when a frame of it was last verified.
+    pub const fn asks_last_heard(&self) -> bool {
+        matches!(self.query, Query::Unheard(_))
+    }
+
+    /// A data frame of the client was last verified at `verified`.
+    pub fn last_verified(&mut self, verified: Instant, now: Instant, policy: &ApPolicyValues) {
+        if let Query::Unheard(since) = self.query {
+            self.query = if since <= verified {
+                Query::Idle
+            } else {
+                Query::Unanswered(now.saturating_add(policy.association))
+            };
+        }
+    }
+
+    /// The client's frame ended: our Request, if it was the one, may have been heard unless it
+    /// did not go.
+    pub fn frame_ended(&mut self, end: ApFrameEnd) {
+        if let Query::Running { asking, aired, .. } = &mut self.query
+            && *asking == Asking::Out
+        {
+            *asking = Asking::Said;
+            match end {
+                ApFrameEnd::Acknowledged | ApFrameEnd::Unacknowledged => *aired = Aired::Yes,
+                ApFrameEnd::NotSent => {}
+            }
         }
     }
 
     /// When [`Self::settle`] is next due.
     pub const fn deadline(&self) -> Option<Instant> {
         match &self.query {
-            Query::Idle => None,
-            Query::Running(query, Asking::Said) => Some(query.next_deadline()),
-            Query::Running(query, Asking::Owed | Asking::Sleeps | Asking::Polled) => {
-                Some(query.timeout())
-            }
+            // An unheard client is asked after now.
+            Query::Idle | Query::Unheard(_) => None,
+            Query::Running {
+                query,
+                asking: Asking::Said,
+                ..
+            } => Some(query.next_deadline()),
+            Query::Running {
+                query,
+                asking: Asking::Owed | Asking::Sleeps | Asking::Polled | Asking::Out,
+                ..
+            } => Some(query.timeout()),
             Query::Unanswered(until) => Some(*until),
         }
     }
@@ -148,7 +222,9 @@ impl Protection {
         self.settle(now, policy);
         let left = match &self.query {
             Query::Unanswered(_) => return Passage::Begins,
-            Query::Running(query, _) => query.timeout().saturating_duration_since(now),
+            Query::Running { query, .. } => query.timeout().saturating_duration_since(now),
+            // The request comes back when the holder of its data has answered.
+            Query::Unheard(_) => Duration::ZERO,
             Query::Idle => {
                 let mut first = [0; 4];
                 // Without a random number, or at the end of time, no query
@@ -156,7 +232,12 @@ impl Protection {
                 if let Ok(()) = random.fill(&mut first)
                     && let Ok(query) = RunningSaQuery::begin(now, first, &policy.sa_query)
                 {
-                    self.query = Query::Running(query, Asking::Owed);
+                    self.query = Query::Running {
+                        query,
+                        since: now,
+                        asking: Asking::Owed,
+                        aired: Aired::No,
+                    };
                 }
                 policy.sa_query.timeout
             }
@@ -175,7 +256,7 @@ impl Protection {
                 air,
             }));
         }
-        let Query::Running(query, asking) = &mut self.query else {
+        let Query::Running { query, asking, .. } = &mut self.query else {
             return None;
         };
         let transaction = query.transaction();
@@ -193,13 +274,17 @@ impl Protection {
                 };
                 Some(OwedSaQuery::Goes(request.goes()))
             }
-            Asking::Sleeps | Asking::Said => None,
+            Asking::Sleeps | Asking::Out | Asking::Said => None,
         }
     }
 
     /// The client woke: our Request that waited for it goes.
     pub const fn woke(&mut self) {
-        if let Query::Running(_, asking @ Asking::Sleeps) = &mut self.query {
+        if let Query::Running {
+            asking: asking @ Asking::Sleeps,
+            ..
+        } = &mut self.query
+        {
             *asking = Asking::Owed;
         }
     }
@@ -216,7 +301,7 @@ impl Protection {
                 self.response = Owing::Owed(transaction);
                 Ok(())
             }
-            (SaQuery::Response { transaction }, Query::Running(query, _))
+            (SaQuery::Response { transaction }, Query::Running { query, .. })
                 if query.matches(transaction) == SaQueryMatch::Answered =>
             {
                 self.query = Query::Idle;
@@ -230,31 +315,43 @@ impl Protection {
     /// it.
     pub const fn polled(&mut self) -> BufferedTraffic {
         match &mut self.query {
-            Query::Running(_, asking @ (Asking::Owed | Asking::Sleeps | Asking::Polled)) => {
+            Query::Running {
+                asking: asking @ (Asking::Owed | Asking::Sleeps | Asking::Polled),
+                ..
+            } => {
                 *asking = Asking::Polled;
                 BufferedTraffic::Buffered
             }
-            Query::Running(_, Asking::Said) | Query::Idle | Query::Unanswered(_) => {
-                BufferedTraffic::Clear
+            Query::Running {
+                asking: Asking::Out | Asking::Said,
+                ..
             }
+            | Query::Idle
+            | Query::Unheard(_)
+            | Query::Unanswered(_) => BufferedTraffic::Clear,
         }
     }
 
     /// Whether our Request waits for a client that sleeps.
     pub const fn waiting(&self) -> BufferedTraffic {
         match self.query {
-            Query::Running(_, Asking::Owed | Asking::Sleeps | Asking::Polled) => {
-                BufferedTraffic::Buffered
+            Query::Running {
+                asking: Asking::Owed | Asking::Sleeps | Asking::Polled,
+                ..
+            } => BufferedTraffic::Buffered,
+            Query::Running {
+                asking: Asking::Out | Asking::Said,
+                ..
             }
-            Query::Running(_, Asking::Said) | Query::Idle | Query::Unanswered(_) => {
-                BufferedTraffic::Clear
-            }
+            | Query::Idle
+            | Query::Unheard(_)
+            | Query::Unanswered(_) => BufferedTraffic::Clear,
         }
     }
 
     /// A frame of the client was opened under its key: the client is there.
     pub const fn heard(&mut self) {
-        if let Query::Unanswered(_) = self.query {
+        if let Query::Unheard(_) | Query::Unanswered(_) = self.query {
             self.query = Query::Idle;
         }
     }
@@ -310,7 +407,7 @@ enum Part<'p> {
 impl SendSaQuery<'_> {
     pub const fn went(self) {
         match self.part {
-            Part::Ours(asking) => *asking = Asking::Said,
+            Part::Ours(asking) => *asking = Asking::Out,
             Part::Theirs(response) => *response = Owing::None,
         }
         *self.air = Air::Busy;

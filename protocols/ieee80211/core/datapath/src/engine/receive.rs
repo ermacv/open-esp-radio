@@ -932,7 +932,7 @@ impl<'id> Receive<'id> {
             self.delivery.refusals.count(RxRefusal::NoLink);
             return;
         };
-        if let Err(reason) = accept(&view, &mut sender) {
+        if let Err(reason) = accept(&view, &mut sender, section.now) {
             section.round.release(handle);
             self.delivery.refusals.count(reason);
             return;
@@ -1292,7 +1292,7 @@ fn joined<'m, M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
         return Err(RxRefusal::Fragment);
     }
     let number = numbered(view, header)?.map(|numbered| numbered.number);
-    accept(view, sender)?;
+    accept(view, sender, now)?;
     let (from, length) = payload_of(header, view.bytes).ok_or(RxRefusal::Fragment)?;
     let part = from
         .checked_add(length)
@@ -1424,23 +1424,35 @@ fn look<M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
 
 /// Take a data frame of `sender` in its order: its packet number is its
 /// lane's highest from now on, its Sequence Control the last accepted of
-/// its sequence space.
+/// its sequence space, and a frame under the sender's own key says that it was here at `now`.
 fn accept<M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
     sender: &mut Sender<'_, '_, I, COUNT, GROUPS>,
+    now: Instant,
 ) -> Result<(), RxRefusal> {
     let RxHead::Frame(header) = view.head else {
         return Ok(());
     };
     let numbered = numbered(view, header)?;
     let Checks { key, accepted } = sender.checks(numbered.as_ref().map(|numbered| numbered.under));
-    if let Some(Numbered { lane, number, .. }) = numbered {
-        key.ok_or(RxRefusal::NoKey)?
-            .commit_immediate(lane, number)
-            .map_err(|_| RxRefusal::Replayed)?;
-    }
+    let under = match numbered {
+        Some(Numbered {
+            under,
+            lane,
+            number,
+        }) => {
+            key.ok_or(RxRefusal::NoKey)?
+                .commit_immediate(lane, number)
+                .map_err(|_| RxRefusal::Replayed)?;
+            Some(under)
+        }
+        None => None,
+    };
     if individual(header) {
         accepted.accept(header.sequence_control, header.qos.map(|qos| qos.tid()));
+    }
+    if under == Some(KeyName::Pairwise) {
+        *sender.verified = now;
     }
     Ok(())
 }
