@@ -41,11 +41,21 @@ const LOAD_ACCESS_FAULT: u32 = 5;
 /// The bits of an address that [`LOADED_AT`] gives.
 const OFFSET: u32 = 0xfff;
 
+/// What a hart reads as the cause of its reset: a power-on, the software's reset of the
+/// harts' system, the RTC watchdog's of the same, the RTC watchdog's of its whole domain,
+/// and the harts' lock-up.
+const POWER_ON: u8 = 0x01;
+const SOFTWARE: u8 = 0x03;
+const WATCHDOG_OF_THE_SYSTEM: u8 = 0x09;
+const WATCHDOG_OF_ALL: u8 = 0x10;
+const LOCKUP: u8 = 0x1a;
+
 /// A step: what is done to the running program, and what the next start is told.
 struct Step {
     name: &'static str,
     act: Act,
-    cause: ResetReason,
+    /// The reason the protocol gives, and the chip's own code.
+    cause: (ResetReason, u8),
     end: Told,
     starts: u32,
 }
@@ -118,71 +128,80 @@ const STEPS: &[Step] = &[
     Step {
         name: "power-on",
         act: Act::PowerCycle,
-        cause: ResetReason::PowerOn,
+        cause: (ResetReason::PowerOn, POWER_ON),
         end: Told::Unrecorded,
         starts: 1,
+    },
+    // The first start of a row that hangs is reset with the harts' system alone, which
+    // keeps where it stood; one after it with the whole chip.
+    Step {
+        name: "hang",
+        act: Act::End(Way::Starved),
+        cause: (ResetReason::RtcWatchdog, WATCHDOG_OF_THE_SYSTEM),
+        end: Told::Unrecorded,
+        starts: 2,
+    },
+    Step {
+        name: "hang-again",
+        act: Act::End(Way::Starved),
+        cause: (ResetReason::RtcWatchdog, WATCHDOG_OF_ALL),
+        end: Told::Unrecorded,
+        starts: 3,
     },
     // The program restarts, the next start refuses, and the one after it answers.
     Step {
         name: "refused-start",
         act: Act::End(Way::RefusedStart),
-        cause: ResetReason::Software,
+        cause: (ResetReason::Software, SOFTWARE),
         end: Told::Refused(REFUSED),
         starts: 2,
     },
     Step {
         name: "trap",
         act: Act::End(Way::Trapped),
-        cause: ResetReason::Software,
+        cause: (ResetReason::Software, SOFTWARE),
         end: Told::IllegalInstruction,
         starts: 3,
     },
     Step {
-        name: "watchdog",
-        act: Act::End(Way::Starved),
-        cause: ResetReason::RtcWatchdog,
-        end: Told::Unrecorded,
-        starts: 4,
-    },
-    Step {
         name: "fault",
         act: Act::End(Way::Fault),
-        cause: ResetReason::Software,
+        cause: (ResetReason::Software, SOFTWARE),
         end: Told::Program(FAULT),
-        starts: 5,
+        starts: 4,
     },
     Step {
         name: "restart",
         act: Act::End(Way::Restart),
-        cause: ResetReason::Software,
+        cause: (ResetReason::Software, SOFTWARE),
         end: Told::Restart,
         starts: 1,
     },
     Step {
         name: "well-then-fault",
         act: Act::WellThen(Way::Fault),
-        cause: ResetReason::Software,
+        cause: (ResetReason::Software, SOFTWARE),
         end: Told::Program(FAULT),
         starts: 1,
     },
     Step {
         name: "unmapped-flash",
         act: Act::End(Way::Unmapped(Window::Flash)),
-        cause: ResetReason::Software,
+        cause: (ResetReason::Software, SOFTWARE),
         end: Told::Program(LOAD_ANSWERED),
         starts: 2,
     },
     Step {
         name: "unmapped-psram",
         act: Act::End(Way::Unmapped(Window::Psram)),
-        cause: ResetReason::Software,
+        cause: (ResetReason::Software, SOFTWARE),
         end: Told::RefusedLoad,
         starts: 3,
     },
     Step {
         name: "trap-in-an-interrupt",
         act: Act::End(Way::TrappedInAnInterrupt),
-        cause: ResetReason::Software,
+        cause: (ResetReason::Software, SOFTWARE),
         end: Told::IllegalInstructionInAnInterrupt,
         starts: 4,
     },
@@ -191,7 +210,7 @@ const STEPS: &[Step] = &[
     Step {
         name: "trap-in-the-handler",
         act: Act::End(Way::TrappedTwice),
-        cause: ResetReason::CpuLockup,
+        cause: (ResetReason::CpuLockup, LOCKUP),
         end: Told::IllegalInstruction,
         starts: 5,
     },
@@ -201,20 +220,13 @@ impl Step {
     /// What of `told` is not as the step expects; none where all of it is.
     fn differs(&self, told: &BootEvidence) -> Option<String> {
         let end = Told::of(&told.end);
-        (told.reset_reason != self.cause || end != self.end || told.starts != self.starts).then(
-            || {
-                format!(
-                    "{}: expected {:?}, {:?} and {} starts; read {:?}, {:?} and {}",
-                    self.name,
-                    self.cause,
-                    self.end,
-                    self.starts,
-                    told.reset_reason,
-                    told.end,
-                    told.starts
-                )
-            },
-        )
+        let cause = (told.reset_reason, told.raw_reset_reason);
+        (cause != self.cause || end != self.end || told.starts != self.starts).then(|| {
+            format!(
+                "{}: expected {:?}, {:?} and {} starts; read {:?}, {:?} and {}",
+                self.name, self.cause, self.end, self.starts, cause, told.end, told.starts
+            )
+        })
     }
 }
 
@@ -263,10 +275,10 @@ fn end(cx: &mut Cx<'_>, way: Way) -> Result<(), Failure> {
 mod tests {
     use super::*;
 
-    fn told(reset_reason: ResetReason, end: base::End, starts: u32) -> BootEvidence {
+    fn told(cause: (ResetReason, u8), end: base::End, starts: u32) -> BootEvidence {
         BootEvidence {
-            reset_reason,
-            raw_reset_reason: 0,
+            reset_reason: cause.0,
+            raw_reset_reason: cause.1,
             raw_reset_reason_hart1: 0,
             end,
             starts,
@@ -275,20 +287,24 @@ mod tests {
 
     #[test]
     fn a_step_names_what_differs_and_passes_only_on_all_three() {
-        let step = STEPS.iter().find(|step| step.name == "watchdog").unwrap();
+        let step = STEPS.iter().find(|step| step.name == "hang").unwrap();
         let read = |cause, end, starts| step.differs(&told(cause, end, starts));
-        assert_eq!(
-            read(ResetReason::RtcWatchdog, base::End::Unrecorded, 4),
-            None
-        );
+        let hung = (ResetReason::RtcWatchdog, WATCHDOG_OF_THE_SYSTEM);
+        assert_eq!(read(hung, base::End::Unrecorded, 2), None);
         for (cause, end, starts) in [
-            (ResetReason::Software, base::End::Unrecorded, 4),
-            (ResetReason::RtcWatchdog, base::End::Restart, 4),
+            ((ResetReason::Software, SOFTWARE), base::End::Unrecorded, 2),
+            // The same watchdog, by its wider reset.
+            (
+                (ResetReason::RtcWatchdog, WATCHDOG_OF_ALL),
+                base::End::Unrecorded,
+                2,
+            ),
+            (hung, base::End::Restart, 2),
             // The memory did not outlive that reset.
-            (ResetReason::RtcWatchdog, base::End::Unrecorded, 1),
+            (hung, base::End::Unrecorded, 1),
         ] {
             let differs = read(cause, end, starts).unwrap();
-            assert!(differs.starts_with("watchdog: expected"), "{differs}");
+            assert!(differs.starts_with("hang: expected"), "{differs}");
         }
     }
 

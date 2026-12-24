@@ -15,12 +15,6 @@ pub trait Binding {
     type Interrupts;
     type Controller: Controller;
 
-    /// The chip's arming step of its watchdogs, which the driver runs in
-    /// its order, after the core control and before anything that can refuse.
-    fn arm_watchdogs(
-        watchdogs: <Self::Driver as Port>::Watchdogs,
-    ) -> <Self::Driver as Port>::ArmedWatchdogs;
-
     fn split(parts: <Self::Driver as Port>::Output) -> (Self::Hardware, Self::Interrupts);
 
     /// Make the boot hart's controller from its grant, for the proof that the code
@@ -84,6 +78,8 @@ impl Error {
 
 /// Adopt hardware, then report the previous boot's fault and install the image's interrupt context. Interrupts stay disabled.
 ///
+/// `arm_watchdogs` is the chip's arming step of its watchdogs, which the driver runs in
+/// its order, after the core control and before anything that can refuse.
 /// `before_adoption` takes the hardware once the console and the watchdogs run
 /// and before the interrupt context: there an image reports how it started, and
 /// answers what of the hardware it keeps.
@@ -91,10 +87,11 @@ impl Error {
 pub fn run<B: Binding, H, T: oer_soc_espressif_family_interrupt_table::Table>(
     entered: crate::Entered<B::Platform>,
     owners: driver::Owners<B::Driver>,
+    arm_watchdogs: impl FnOnce(<B::Driver as Port>::Watchdogs) -> <B::Driver as Port>::ArmedWatchdogs,
     table: T,
     before_adoption: impl FnOnce(B::Hardware) -> H,
 ) -> Result<Runtime<H, B::Controller, T>, Error> {
-    complete::<B, _, _>(owners, before_adoption, |interrupts| {
+    complete::<B, _, _>(owners, arm_watchdogs, before_adoption, |interrupts| {
         entered.adopt(table, interrupts, B::controller, B::report_beside)
     })
 }
@@ -103,10 +100,11 @@ pub fn run<B: Binding, H, T: oer_soc_espressif_family_interrupt_table::Table>(
 // can publish a Runtime outside this crate. Host tests exercise this same order.
 fn complete<B: Binding, H, T: oer_soc_espressif_family_interrupt_table::Table>(
     owners: driver::Owners<B::Driver>,
+    arm_watchdogs: impl FnOnce(<B::Driver as Port>::Watchdogs) -> <B::Driver as Port>::ArmedWatchdogs,
     before_adoption: impl FnOnce(B::Hardware) -> H,
     adopt: impl FnOnce(B::Interrupts) -> Result<Adopted<B::Controller, T>, BootError>,
 ) -> Result<Runtime<H, B::Controller, T>, Error> {
-    let parts = driver::initialize(owners, B::arm_watchdogs).map_err(Error::CpuClock)?;
+    let parts = driver::initialize(owners, arm_watchdogs).map_err(Error::CpuClock)?;
     let (hardware, grant) = B::split(parts);
     let hardware = before_adoption(hardware);
     let interrupts = adopt(grant).map_err(Error::Context)?;

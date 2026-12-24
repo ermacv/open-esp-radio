@@ -26,6 +26,12 @@ know: the clock the bootstrap left, a counter that does not latch, the generator
 health, hart 1's start. Until the executor runs nothing could handle that, so it ends
 in `main`: the reason is recorded, the chip is reset, and the next boot prints it.
 
+A program that hangs is reset by the RTC watchdog, some nine seconds after its last feed.
+The first start of a row is reset with the harts' system alone, which keeps where each hart
+stood; four seconds later the whole chip is, where the board did not start. A later start of
+the row has the wide reset at once (`HangReset`), since the narrow one leaves the PMU and the
+modem's power as they were and may be what the row does not end by.
+
 What a program does with a start that fails is its own: `Last` tells it how the last one
 ended (a panic, an exception, a refused start, a fault of the program, its own restart, a
 start that ended in the bootstrap, or nothing that says) and how many came in a row. A

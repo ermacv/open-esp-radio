@@ -183,6 +183,13 @@ fn main(
     >(
         handoff,
         root.into_runtime(),
+        // One stage, whose reset the pair's cases know by its cause.
+        |parts| {
+            oer_soc_espressif_esp32s31_composition::arm_watchdogs(
+                parts,
+                oer_soc_espressif_esp32s31_drivers_watchdog::HangReset::Rtc,
+            )
+        },
         InterruptTable,
         |(hardware, table, _hart1)| {
             let reset_causes =

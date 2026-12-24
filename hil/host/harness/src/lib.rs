@@ -478,13 +478,16 @@ impl<'a> DeviceCx<'a> {
     /// the device did not restart. A console that does not answer leaves it
     /// incomplete.
     pub fn follow_restart(&mut self) -> Result<&Boot, Failure> {
-        let boot = self.dut.follow_restart().map_err(|reason| {
-            if reason.contains("did not restart") {
-                Failure::Fail(reason)
-            } else {
-                Failure::Incomplete(reason)
-            }
-        })?;
+        let boot = self
+            .dut
+            .follow_restart(self.boot.boot_id)
+            .map_err(|reason| {
+                if reason.contains("did not restart") {
+                    Failure::Fail(reason)
+                } else {
+                    Failure::Incomplete(reason)
+                }
+            })?;
         self.boot = boot;
         self.unconfirmed = None;
         Ok(&self.boot)

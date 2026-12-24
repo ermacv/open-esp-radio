@@ -47,7 +47,7 @@ one grant, so one controller and one router.
 `entry!` supplies that entry, the image's single panic handler and the common
 CPU-exception handler. The image
 passes the HAL reset root's unstarted runtime partition to `adoption::run`,
-with its composition binding, interrupt table, board mapping adapter and
+with its composition binding, the chip's arming of its watchdogs, interrupt table, board mapping adapter and
 previous-fault reporter. The runner calls `oer-soc-espressif-family-boot::adoption::initialize`
 for CPU-rate/clock adoption, console/core/debug installation, runtime watchdog
 arming and interrupt-owner publication. Isolated verifiers call that same driver
@@ -232,7 +232,7 @@ It is less than [the policy](../../../../../docs/architecture.md#fatal-decisions
 - `NOLOAD` prevents an initialization at startup and promises no retention.
   `HW1_S31_RESET_20261026` (the register evidence) observes a probe's record surviving
   `SYS_SW_RST`, and `HW_S31_LP_RAM_OUTLIVES_RTC_WATCHDOG_20261223` the count of the starts
-  surviving the watchdog's `ResetRtc`; nothing is established for the super watchdog,
+  surviving the watchdog's reset of the RTC domain; nothing is established for the super watchdog,
   a brownout or a loss of power. A checksum validates stored words, not their atomicity
   when the power fails.
 

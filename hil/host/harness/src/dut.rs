@@ -267,9 +267,9 @@ pub(crate) trait Device {
     fn reset(&mut self) -> Result<Boot, String>;
     /// Cycle the board's power and return the new boot of the built image.
     fn power_cycle(&mut self) -> Result<Boot, String>;
-    /// Return the new boot of the built image the device started by itself,
-    /// without a reset of the board.
-    fn follow_restart(&mut self) -> Result<Boot, String>;
+    /// Return the new boot of the built image the device started by itself
+    /// after the boot `left`, without a reset of the board.
+    fn follow_restart(&mut self, left: u64) -> Result<Boot, String>;
     /// Return the boot that was running, answering on a console the device
     /// opened again without a restart (its USB enumerated anew), and the
     /// reopenings that found no console before it.
@@ -333,14 +333,14 @@ impl Device for Dut<'_> {
         self.take(link, answered, previous, what)
     }
 
-    fn follow_restart(&mut self) -> Result<Boot, String> {
-        let previous = self.last_boot();
-        self.seen = previous;
-        // The console opens again on the device's new boot.
+    fn follow_restart(&mut self, left: u64) -> Result<Boot, String> {
+        // The console may have stayed through the reset, and the link have heard the new
+        // boot on it: what the restart is told by is the boot the case was on.
+        self.seen = self.last_boot();
         self.let_go_running();
         let what = "the device's restart";
         let (link, answered, _) = self.reopen(what)?;
-        self.take(link, answered, previous, what)
+        self.take(link, answered, Some(left), what)
     }
 
     fn reopen_console(&mut self) -> Result<(Boot, usize), Reopening> {
