@@ -14,7 +14,7 @@ use oer_protocols_ieee80211_wire::ap::PsPoll;
 use oer_protocols_ieee80211_wire::block_ack::frame::parse_compressed_block_ack_request;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::data::PeerQos;
-use oer_protocols_ieee80211_wire::frame::{FrameProtection, ManagementSubtype};
+use oer_protocols_ieee80211_wire::frame::{FrameControlFields, FrameProtection, ManagementSubtype};
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 
 use super::keys::PeerKey;
@@ -61,6 +61,8 @@ impl<I, const COUNT: usize> Copy for RxPeer<I, COUNT> {}
 pub(super) struct Sender<'s, 'id, I, const COUNT: usize, const GROUPS: usize> {
     pub(super) from: RxPeer<I, COUNT>,
     accepted: &'s mut RxDuplicateFilter,
+    /// When a frame of it was last verified.
+    pub(super) verified: &'s mut Instant,
     pairwise: &'s mut PeerKey<'id, I>,
     groups: &'s mut [GroupPlace<'id, I, GroupKey>; GROUPS],
 }
@@ -264,6 +266,7 @@ where
         Some(Sender {
             from: rx_peer(peer, linked, own)?,
             accepted: &mut linked.kept.accepted,
+            verified: &mut linked.kept.verified,
             pairwise: peer.index().slot(self.keys),
             groups: self.groups,
         })
@@ -310,8 +313,10 @@ where
         };
         linked.kept.heard = now;
         // It holds from the end of a frame exchange on: not while more
-        // fragments follow (IEEE Std 802.11-2020, 11.2.3.2).
-        if header.control.more_fragments() {
+        // fragments follow (IEEE Std 802.11-2020, 11.2.3.2). In a management
+        // frame to an access point that its sender is not associated with the
+        // bit is reserved (9.2.4.1.7), and who asks to join says that it is not.
+        if header.control.more_fragments() || asks_to_join(header.control.fields()) {
             return None;
         }
         match (
@@ -333,4 +338,12 @@ where
             (true, Sleep::Asleep { .. }) | (false, Sleep::Awake) => None,
         }
     }
+}
+
+/// Whether a frame asks an access point to take its sender in: an Authentication, an Association
+/// Request or a Reassociation Request.
+const fn asks_to_join(control: FrameControlFields) -> bool {
+    control.is_management(ManagementSubtype::Authentication)
+        || control.is_management(ManagementSubtype::AssociationRequest)
+        || control.is_management(ManagementSubtype::ReassociationRequest)
 }
