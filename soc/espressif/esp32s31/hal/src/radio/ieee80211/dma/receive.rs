@@ -60,6 +60,70 @@ mod tests;
 /// exits rang it under this limit, none unsettled.
 pub const RELOAD_SETTLE: SettleLimit = SettleLimit::constant::<20>();
 
+/// MEASURE (`tasks/750`, J): what the ring sees of its units' headers.
+pub mod headers {
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+    pub const WORDS: usize = 16;
+    /// What a buffer's header holds before the walker has the buffer.
+    pub const MARK: u32 = 0xa5c3_96b7;
+
+    pub struct Marked {
+        pub units: AtomicU32,
+        pub words: [AtomicU32; WORDS],
+    }
+
+    impl Marked {
+        const fn new() -> Self {
+            Self {
+                units: AtomicU32::new(0),
+                words: [const { AtomicU32::new(0) }; WORDS],
+            }
+        }
+
+        pub fn add(&self, header: &[u32; WORDS]) {
+            self.units.fetch_add(1, Relaxed);
+            for (count, word) in self.words.iter().zip(header) {
+                count.fetch_add(u32::from(*word == MARK), Relaxed);
+            }
+        }
+    }
+
+    pub static SINGLES: Marked = Marked::new();
+    pub static BEFORE: Marked = Marked::new();
+    pub static AFTER: Marked = Marked::new();
+    /// Whether an `RxSuccess` called this service.
+    pub static CALLED: AtomicU32 = AtomicU32::new(0);
+    /// The first buffer of the last unit joined before the cause, re-armed and marked again; zero
+    /// is none.
+    pub static PENDING: AtomicU32 = AtomicU32::new(0);
+    pub static COPIED: [AtomicU32; WORDS] = [const { AtomicU32::new(0) }; WORDS];
+
+    /// The header at `buffer`.
+    pub fn read(buffer: u32) -> [u32; WORDS] {
+        core::array::from_fn(|at| {
+            #[expect(unsafe_code, reason = "MEASURE: a header's word")]
+            // SAFETY: a word of a receive buffer of the ring's arena, by its descriptor's address;
+            // the walker may write it meanwhile, and the read is volatile.
+            unsafe {
+                core::ptr::with_exposed_provenance::<u32>(buffer as usize + 4 * at).read_volatile()
+            }
+        })
+    }
+
+    pub(super) fn mark(buffer: u32) {
+        for at in 0..WORDS {
+            #[expect(unsafe_code, reason = "MEASURE: a header's word")]
+            // SAFETY: as `read`'s; the buffer's descriptor is not armed yet, and no slice lies
+            // over a header.
+            unsafe {
+                core::ptr::with_exposed_provenance_mut::<u32>(buffer as usize + 4 * at)
+                    .write_volatile(MARK);
+            }
+        }
+    }
+}
+
 /// The descriptors of a receive ring. Placed by the image (`dma_static!`).
 pub type RxDescriptors<const N: usize> = [WifiRxDmaDescriptor; N];
 
@@ -279,6 +343,7 @@ where
             .map(|at| table.at.element(at));
         let slots = ring.map(|handle| {
             let (index, buffer) = arena.lend(handle);
+            headers::mark(buffer.get());
             if let Some(descriptor) = descriptor.next() {
                 descriptor.publish_owned(Self::ARMED, buffer, next.next());
             }
@@ -606,7 +671,11 @@ where
             // Not a case: an `Index<N>` is below `N`. Nothing exchanged.
             return spare;
         };
+        headers::SINGLES.add(&headers::read(
+            RxDescriptor::of(descriptor).buffer_address(),
+        ));
         let (spare, buffer) = self.arena.lend(spare);
+        headers::mark(buffer.get());
         RxDescriptor::of(descriptor).publish_owned(RxRing::<B, BYTES, N, W>::ARMED, buffer, None);
         #[expect(
             unsafe_code,
@@ -631,6 +700,15 @@ where
         let Some(lents) = self.run(unit) else {
             return 0;
         };
+        let header = headers::read(self.descriptor(unit.first()).buffer_address());
+        if headers::CALLED.load(core::sync::atomic::Ordering::Relaxed) == 0 {
+            headers::BEFORE.add(&header);
+            for (to, word) in headers::COPIED.iter().zip(header) {
+                to.store(word, core::sync::atomic::Ordering::Relaxed);
+            }
+        } else {
+            headers::AFTER.add(&header);
+        }
         Chain {
             arena: &self.arena,
             lents,
@@ -648,6 +726,18 @@ where
         self.descriptor(unit.last()).publish_next(None);
         if unit.count() > 1 {
             self.descriptor(unit.last().retreat()).publish_next(None);
+        }
+        for offset in 0..unit.count() {
+            headers::mark(
+                self.descriptor(unit.first().advance(offset))
+                    .buffer_address(),
+            );
+        }
+        if unit.count() > 1 && headers::CALLED.load(core::sync::atomic::Ordering::Relaxed) == 0 {
+            headers::PENDING.store(
+                self.descriptor(unit.first()).buffer_address(),
+                core::sync::atomic::Ordering::Relaxed,
+            );
         }
         for offset in 0..unit.count() {
             self.descriptor(unit.first().advance(offset))

@@ -164,8 +164,10 @@ impl port::KeeperRing for Stamped {
         self.tell();
         let cause = stamps::take_cause();
         let began = oer_portable_machine_riscv::cycle32();
+        again::look(cause, began.count());
         let spares = ends.spares.len();
         let service = self.ring.serve(ends);
+        again::copied(oer_portable_machine_riscv::cycle32().count());
         MOST_TAKEN.fetch_max(
             service.served.rebound.saturating_add(service.served.joined),
             core::sync::atomic::Ordering::Relaxed,
@@ -179,6 +181,90 @@ impl port::KeeperRing for Stamped {
             service.served.joined,
         );
         service
+    }
+}
+
+/// MEASURE (`tasks/750`, J): a joined unit's first buffer read again after a later `RxSuccess`.
+pub(crate) mod again {
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+    use oer_hil_services_radio_pair as service;
+    use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::headers::{
+        self, MARK, Marked, WORDS,
+    };
+
+    /// 100 us at 320 MHz.
+    const LATER: u32 = 32_000;
+
+    static WAITS: AtomicU32 = AtomicU32::new(0);
+    static AT: AtomicU32 = AtomicU32::new(0);
+    static UNITS: AtomicU32 = AtomicU32::new(0);
+    static WORD: [AtomicU32; WORDS] = [const { AtomicU32::new(0) }; WORDS];
+    static LAPPED: AtomicU32 = AtomicU32::new(0);
+    static LEAST: AtomicU32 = AtomicU32::new(u32::MAX);
+    static MOST: AtomicU32 = AtomicU32::new(0);
+    static CHANGED: [AtomicU32; WORDS] = [const { AtomicU32::new(0) }; WORDS];
+
+    /// Before a service, which an `RxSuccess` called or not.
+    pub(crate) fn look<T>(cause: Option<T>, now: u32) {
+        let called = cause.is_some();
+        headers::CALLED.store(u32::from(called), Relaxed);
+        let buffer = WAITS.load(Relaxed);
+        let span = now.wrapping_sub(AT.load(Relaxed));
+        if buffer == 0 || !called || span < LATER {
+            return;
+        }
+        WAITS.store(0, Relaxed);
+        let header = headers::read(buffer);
+        // The first word is the prefix's, which stood at the copy: another unit's now.
+        if header.first() != Some(&MARK) {
+            LAPPED.fetch_add(1, Relaxed);
+            return;
+        }
+        UNITS.fetch_add(1, Relaxed);
+        LEAST.fetch_min(span, Relaxed);
+        MOST.fetch_max(span, Relaxed);
+        if header.iter().any(|word| *word != MARK) {
+            for (to, word) in CHANGED.iter().zip(header) {
+                to.store(word, Relaxed);
+            }
+        }
+        for (count, word) in WORD.iter().zip(header) {
+            count.fetch_add(u32::from(word == MARK), Relaxed);
+        }
+    }
+
+    /// After a service: the unit it joined, if it did.
+    pub(crate) fn copied(now: u32) {
+        let buffer = headers::PENDING.swap(0, Relaxed);
+        if buffer != 0 {
+            WAITS.store(buffer, Relaxed);
+            AT.store(now, Relaxed);
+        }
+    }
+
+    fn marked(of: &Marked) -> service::Marked16 {
+        service::Marked16 {
+            units: of.units.swap(0, Relaxed),
+            words: of.words.each_ref().map(|word| word.swap(0, Relaxed)),
+        }
+    }
+
+    pub(crate) fn take() -> service::HeadersSeen {
+        service::HeadersSeen {
+            singles: marked(&headers::SINGLES),
+            joined_before: marked(&headers::BEFORE),
+            joined_after: marked(&headers::AFTER),
+            again: service::Marked16 {
+                units: UNITS.swap(0, Relaxed),
+                words: WORD.each_ref().map(|word| word.swap(0, Relaxed)),
+            },
+            lapped: LAPPED.swap(0, Relaxed),
+            least: LEAST.swap(u32::MAX, Relaxed),
+            most: MOST.swap(0, Relaxed),
+            copied: headers::COPIED.each_ref().map(|word| word.load(Relaxed)),
+            changed: CHANGED.each_ref().map(|word| word.swap(0, Relaxed)),
+        }
     }
 }
 

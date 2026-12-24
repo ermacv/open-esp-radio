@@ -34,7 +34,15 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 18] = [
+const CASES: [Case; 20] = [
+    Case {
+        name: "headers",
+        run: third::headers,
+    },
+    Case {
+        name: "strangers",
+        run: third::strangers,
+    },
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -216,10 +224,16 @@ const COUNT: [Case; 1] = [Case {
 }];
 
 /// The case of both boards built for a channel of 40 MHz (`ht40`).
-const HT40: [Case; 1] = [Case {
-    name: "stream-short-ht40",
-    run: stream::short_ht40,
-}];
+const HT40: [Case; 2] = [
+    Case {
+        name: "stream-short-ht40",
+        run: stream::short_ht40,
+    },
+    Case {
+        name: "narrow",
+        run: third::narrow,
+    },
+];
 
 /// One step that answers at once.
 pub(crate) const STEP: Duration = Duration::from_secs(5);
@@ -343,6 +357,7 @@ mod ring_full;
 mod silent;
 mod stream;
 mod take_down;
+mod third;
 mod tracked;
 mod whole_list;
 

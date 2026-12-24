@@ -342,3 +342,33 @@ pub(crate) fn standing_of<const N: usize>(standing: Standing<N>) -> service::Sta
         },
     }
 }
+
+/// MEASURE: a word of `WIFI_MAC` as the hardware holds it.
+pub(crate) fn word(offset: u16) -> u32 {
+    #[expect(unsafe_code, reason = "MEASURE: a word read whole")]
+    // SAFETY: a word of `WIFI_MAC`, whose clock is on while the run is up; the read changes nothing.
+    unsafe {
+        core::ptr::with_exposed_provenance::<u32>(0x2010_4000 + usize::from(offset & 0x1ffc))
+            .read_volatile()
+    }
+}
+
+/// MEASURE: the host's words written, then read.
+pub(crate) fn words(request: &service::Words) -> service::WordsAre {
+    let known = |offset: u16| offset < 0x2000 && offset.is_multiple_of(4);
+    if !request.writes.iter().all(|(offset, _)| known(*offset))
+        || !request.reads.iter().all(|offset| known(*offset))
+    {
+        return service::WordsAre::NoSuchWord;
+    }
+    for (offset, value) in &request.writes {
+        #[expect(unsafe_code, reason = "MEASURE: a word that the host names")]
+        // SAFETY: a word of `WIFI_MAC`, whose clock is on while the run is up; the radio level's one
+        // task alone calls this.
+        unsafe {
+            core::ptr::with_exposed_provenance_mut::<u32>(0x2010_4000 + usize::from(*offset))
+                .write_volatile(*value);
+        }
+    }
+    service::WordsAre::Read(request.reads.iter().map(|offset| word(*offset)).collect())
+}

@@ -175,6 +175,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             retried: u32::MAX,
             mismatched: u32::MAX,
             protected: u32::MAX,
+            wide: u32::MAX,
             air: Some(UnitAir {
                 format: UnitFormat::Other(u8::MAX),
                 sig_a1: u32::MAX,
@@ -220,9 +221,13 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             unanswered: u16::MAX,
             other: u16::MAX,
             raised: u32::MAX,
+            width_before: [u16::MAX; 4],
+            width_after: [u16::MAX; 4],
+            primary: [u32::MAX; 2],
         },
         intake: spans,
         publication: spans,
+        chain: spans,
         block_acks: core::iter::repeat_n(block_ack, BLOCK_ACKS).collect(),
     };
     let agreed = Agreed::Entry(AgreementEntry {
@@ -511,6 +516,42 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             }),
         ),
         (
+            "strangers",
+            encoded_length(&StrangersAre::Kinds(
+                core::iter::repeat_n(
+                    Stranger {
+                        control: [u8::MAX; 2],
+                        rx_state: u8::MAX,
+                        count: u16::MAX,
+                        signal_length: u16::MAX,
+                        octets: [u8::MAX; 32],
+                    },
+                    STRANGERS,
+                )
+                .collect(),
+            )),
+        ),
+        (
+            "headers",
+            encoded_length(&{
+                let marked = Marked16 {
+                    units: u32::MAX,
+                    words: [u32::MAX; HEADER_WORDS],
+                };
+                HeadersAre::Seen(HeadersSeen {
+                    singles: marked,
+                    joined_before: marked,
+                    joined_after: marked,
+                    again: marked,
+                    lapped: u32::MAX,
+                    least: u32::MAX,
+                    most: u32::MAX,
+                    copied: [u32::MAX; HEADER_WORDS],
+                    changed: [u32::MAX; HEADER_WORDS],
+                })
+            }),
+        ),
+        (
             "bursted",
             encoded_length(&Bursted::Sent {
                 ended: u16::MAX,
@@ -638,14 +679,14 @@ fn both_images_share_the_radio_s_endpoints_and_keep_their_own_apart() {
     // Six endpoints (two snapshots, the bring-up, the counters, the stop, the
     // level's restart) and their five answers: the two snapshots share their
     // page.
-    assert_eq!(shared.len(), 11);
+    assert_eq!(shared.len(), 13);
     // Each side's own: the sender seven endpoints and seven answers (the
     // keyed run's, the stream's and the transmit queues' among them),
     // the receiver eighteen and seventeen (the PHY's among them: the
     // registration's waits, the searches, the passes set; the power words
     // answer with the page).
-    assert_eq!(sender.len(), 11 + 14);
-    assert_eq!(receiver.len(), 11 + 35);
+    assert_eq!(sender.len(), 13 + 16);
+    assert_eq!(receiver.len(), 13 + 41);
 }
 
 fn signal_of(values: &[i8]) -> Signal {

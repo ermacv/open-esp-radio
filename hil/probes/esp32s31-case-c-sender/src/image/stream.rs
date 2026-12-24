@@ -80,6 +80,10 @@ pub(super) fn msdu() -> Result<&'static mut Msdu, Failure> {
     MSDU.try_take().ok_or((tx_phase::PLACE, 4))
 }
 
+/// MEASURE (W): the offset of queue 0's `PRIMARY`, which `libpp[hal_mac_tx.o]::hal_mac_tx_is_cbw40`
+/// reads.
+const PRIMARY: u16 = 0x153c;
+
 /// The most frames of a disturbed stream's first chain: the other buffers
 /// are for what waits behind it, of which one is withdrawn.
 const FIRST_CHAIN: u16 = 3;
@@ -447,6 +451,10 @@ impl<'id> Sender<'_, 'id> {
         streamed: &mut Streamed,
     ) {
         *streamed = Streamed::of(StreamEnded::Sent);
+        oer_protocols_ieee80211_core_datapath::MEASURE_OWN_WIDTH.store(
+            request.bound == service::Bound::ItsOwn,
+            core::sync::atomic::Ordering::Relaxed,
+        );
         let (link, rates) = match self.planned(to, request) {
             Ok(planned) => planned,
             Err(refusal) => {
@@ -584,6 +592,7 @@ impl<'id> Sender<'_, 'id> {
             tally,
             intake,
             publication,
+            chain,
             block_acks,
             ..
         } = streamed;
@@ -665,7 +674,9 @@ impl<'id> Sender<'_, 'id> {
                 .checked_add(Duration::from_millis(BOUND_MS))
                 .ok_or((tx_phase::END, 0))?;
             let mut told = Told::default();
+            let published = timer.sample();
             let window = loop {
+                let before = crate::pair::word(PRIMARY);
                 let now = timer.now();
                 let ended = self.with_transmit(access, timer, &mut seen, |tx| {
                     laying
@@ -674,6 +685,18 @@ impl<'id> Sender<'_, 'id> {
                         .map(|ended| ended.window)
                 });
                 if let Some(window) = ended {
+                    chain.add(timer.sample().since(published));
+                    let after = crate::pair::word(PRIMARY);
+                    let tally = &mut *seen.tally;
+                    tally.primary = [before, after];
+                    for (counts, word) in [
+                        (&mut tally.width_before, before),
+                        (&mut tally.width_after, after),
+                    ] {
+                        if let Some(count) = counts.get_mut((word >> 25 & 3) as usize) {
+                            *count = count.saturating_add(1);
+                        }
+                    }
                     break window;
                 }
                 if now >= end {

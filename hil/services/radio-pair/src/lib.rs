@@ -88,6 +88,16 @@ oer_protocols_hil_protocol::messages! {
     topic Moved = "radio-pair/moved";
     endpoint ResetWords = "radio-pair/reset-words" => ResetWordsRead;
     topic ResetWordsRead = "radio-pair/reset-words-read";
+    endpoint SendFrame = "radio-pair/send-frame" => FrameSent;
+    topic FrameSent = "radio-pair/frame-sent";
+    endpoint Words = "radio-pair/words" => WordsAre;
+    topic WordsAre = "radio-pair/words-are";
+    endpoint Network = "radio-pair/network" => NetworkIs;
+    topic NetworkIs = "radio-pair/network-is";
+    endpoint Strangers = "radio-pair/strangers" => StrangersAre;
+    topic StrangersAre = "radio-pair/strangers-are";
+    endpoint Headers = "radio-pair/headers" => HeadersAre;
+    topic HeadersAre = "radio-pair/headers-are";
 }
 
 /// The most waits one [`LevelWait`] answers.
@@ -1148,6 +1158,14 @@ pub struct Stream {
     pub ppdu: StreamPpdu,
     pub bss: StreamBss,
     pub disturb: Disturb,
+    pub bound: Bound,
+}
+
+/// MEASURE (`tasks/750`, W): the width at which a chain's time is bounded.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Bound {
+    At20,
+    ItsOwn,
 }
 
 /// The octets of a [`Stream`]'s MSDU after its Ethernet header: at most
@@ -1318,6 +1336,11 @@ pub struct StreamTally {
     pub other: u16,
     /// The anomalies the sender's device raised since its start.
     pub raised: u32,
+    /// MEASURE (W): the chains' ends by bits 26:25 of the queue's `PRIMARY`, read before the end was
+    /// settled and after, and the last word of either.
+    pub width_before: [u16; 4],
+    pub width_after: [u16; 4],
+    pub primary: [u32; 2],
 }
 
 impl StreamTally {
@@ -1334,6 +1357,9 @@ impl StreamTally {
         unanswered: 0,
         other: 0,
         raised: 0,
+        width_before: [0; 4],
+        width_after: [0; 4],
+        primary: [0; 2],
     };
 }
 
@@ -1386,7 +1412,7 @@ pub struct BlockAckSeen {
 }
 
 /// The BlockAcks a [`Streamed`] names: a stream's first ones.
-pub const BLOCK_ACKS: usize = 22;
+pub const BLOCK_ACKS: usize = 20;
 
 /// The answer to [`Stream`]: how it ended, and what it came to until then.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -1397,6 +1423,8 @@ pub struct Streamed {
     pub intake: CycleSpans,
     /// The plane's publication of one chain.
     pub publication: CycleSpans,
+    /// MEASURE (W): from a chain's publication to its end seen.
+    pub chain: CycleSpans,
     pub block_acks: heapless::Vec<BlockAckSeen, BLOCK_ACKS>,
 }
 
@@ -1408,6 +1436,7 @@ impl Streamed {
             tally: StreamTally::NONE,
             intake: CycleSpans::NONE,
             publication: CycleSpans::NONE,
+            chain: CycleSpans::NONE,
             block_acks: heapless::Vec::new(),
         }
     }
@@ -1420,6 +1449,123 @@ pub enum StreamEnded {
     Sent,
     /// A step failed: a chain may still be the hardware's.
     Failed(Failure),
+    Refused(Refusal),
+}
+
+/// The most octets of a frame that the host builds.
+pub const FRAME_OCTETS: usize = 112;
+
+/// MEASURE (`tasks/750`, U): a frame of the host's octets, sent `times` times at 6 Mb/s.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct SendFrame {
+    pub octets: heapless::Vec<u8, FRAME_OCTETS>,
+    pub times: u16,
+    pub gap_micros: u32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum FrameSent {
+    Ended {
+        acknowledged: u16,
+        unanswered: u16,
+        otherwise: u16,
+    },
+    Failed(Failure),
+    Refused(Refusal),
+}
+
+/// MEASURE: words of `WIFI_MAC` by their offsets: written in order, then read in order.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Words {
+    pub writes: heapless::Vec<(u16, u32), 8>,
+    pub reads: heapless::Vec<u16, 16>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum WordsAre {
+    Read(heapless::Vec<u32, 16>),
+    /// An offset outside the block's words.
+    NoSuchWord,
+    Refused(Refusal),
+}
+
+/// MEASURE (U): the receiver's access point's interface receives, as its network's start opens it,
+/// and its station's no more.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Network;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum NetworkIs {
+    Open([u8; 6]),
+    Refused(Refusal),
+}
+
+/// MEASURE (U): what the last window took of frames to the access point's address.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Strangers;
+
+/// The most kinds of them told apart.
+pub const STRANGERS: usize = 6;
+
+/// The frames of one Frame Control and one state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Stranger {
+    /// Frame Control's two octets.
+    pub control: [u8; 2],
+    pub rx_state: u8,
+    pub count: u16,
+    /// The first one's length by its header's tail, and its first octets.
+    pub signal_length: u16,
+    pub octets: [u8; 32],
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+#[expect(clippy::large_enum_variant, reason = "MEASURE: a message, made once")]
+pub enum StrangersAre {
+    Kinds(heapless::Vec<Stranger, STRANGERS>),
+    Refused(Refusal),
+}
+
+/// MEASURE (J): what the ring saw of its units' headers since the last call, by words. Each
+/// buffer's header holds a mark before the ring gets it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Headers;
+
+/// The words of a receive header.
+pub const HEADER_WORDS: usize = 16;
+
+/// The units of one kind: how many, and in how many each word still held the mark.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Marked16 {
+    pub units: u32,
+    pub words: [u32; HEADER_WORDS],
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct HeadersSeen {
+    /// Units sent down in their buffers.
+    pub singles: Marked16,
+    /// Joined ones, copied in a service that no `RxSuccess` had called, and in one that it had.
+    pub joined_before: Marked16,
+    pub joined_after: Marked16,
+    /// Of joined ones, their first buffer read again after a later `RxSuccess`, 100 us and more
+    /// from the copy: the words that no longer held the mark laid with the re-arm.
+    pub again: Marked16,
+    /// Those read again in vain: the ring had come round to the buffer.
+    pub lapped: u32,
+    /// The cycles from the copy to that reading: the least, the most.
+    pub least: u32,
+    pub most: u32,
+    /// The last header copied before the cause, and the buffer's words read again of the last one
+    /// with a word changed.
+    pub copied: [u32; HEADER_WORDS],
+    pub changed: [u32; HEADER_WORDS],
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+#[expect(clippy::large_enum_variant, reason = "MEASURE: a message, made once")]
+pub enum HeadersAre {
+    Seen(HeadersSeen),
     Refused(Refusal),
 }
 
@@ -1475,6 +1621,8 @@ pub struct StreamUnits {
     pub mismatched: u32,
     /// Protected frames, unread.
     pub protected: u32,
+    /// MEASURE (W): those of an HT PPDU whose HT-SIG says 40 MHz.
+    pub wide: u32,
     /// How the first of them all came.
     pub air: Option<UnitAir>,
     /// Those that came otherwise: in another format, or in an HE SU PPDU
@@ -2418,6 +2566,8 @@ oer_protocols_hil_agent::service! {
         Stream(Stream) => command stream,
         QueueRun(QueueRun) => command queue_run,
         LevelRestart(LevelRestart) => command level_restart,
+        SendFrame(SendFrame) => command send_frame,
+        Words(Words) => command words,
     }
 }
 
@@ -2448,6 +2598,10 @@ oer_protocols_hil_agent::service! {
         ResetWords(ResetWords) => command reset_words,
         Agreement(Agreement) => command agreement,
         Marks(Marks) => command marks,
+        Words(Words) => command words,
+        Network(Network) => command network,
+        Strangers(Strangers) => command strangers,
+        Headers(Headers) => command headers,
     }
 }
 

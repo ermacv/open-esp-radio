@@ -10,6 +10,10 @@ use oer_portable_time_values::Duration;
 use oer_protocols_ieee80211_contracts_lower_mac::{ChainLength, PhyRate};
 use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
 
+/// MEASURE (`tasks/750`, W): the bound at the rate's own width.
+pub static MEASURE_OWN_WIDTH: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
 /// The most one aggregate takes: subframes, and octets with delimiters and
 /// padding. The octets hold the length limits and the time limit at once,
 /// computed as the aggregate is published, at the rate it goes at.
@@ -36,10 +40,12 @@ impl PpduLimit {
     ) -> Self {
         let octets = match air {
             None => max_length,
-            Some(air) => rate
-                .at_20_mhz()
-                .max_psdu_within(air)
-                .map_or(PsduOctets::ZERO, |octets| octets.min(max_length)),
+            Some(air) => match MEASURE_OWN_WIDTH.load(core::sync::atomic::Ordering::Relaxed) {
+                true => rate,
+                false => rate.at_20_mhz(),
+            }
+            .max_psdu_within(air)
+            .map_or(PsduOctets::ZERO, |octets| octets.min(max_length)),
         };
         Self { subframes, octets }
     }

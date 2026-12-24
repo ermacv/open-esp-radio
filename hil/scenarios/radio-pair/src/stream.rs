@@ -62,6 +62,7 @@ const fn stream(frames: u16, length: u16, ppdu: StreamPpdu) -> Stream {
             threshold: RtsThreshold::Off,
         },
         disturb: Disturb::Nothing,
+        bound: oer_hil_services_radio_pair::Bound::At20,
     }
 }
 
@@ -992,6 +993,7 @@ mod tests {
             },
             intake: CycleSpans::NONE,
             publication: CycleSpans::NONE,
+            chain: CycleSpans::NONE,
             block_acks: answers().into_iter().collect(),
         }
     }

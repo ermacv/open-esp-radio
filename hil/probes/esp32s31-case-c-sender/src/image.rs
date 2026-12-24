@@ -439,6 +439,8 @@ pub(crate) enum Answer {
     Bursted(service::Bursted),
     KeyedSent(service::KeyedSent),
     Streamed(service::Streamed),
+    FrameSent(service::FrameSent),
+    WordsAre(service::WordsAre),
     QueueRan(service::QueueRan),
 }
 
@@ -514,6 +516,18 @@ impl From<service::SentOne> for Answer {
     }
 }
 
+impl From<service::FrameSent> for Answer {
+    fn from(answer: service::FrameSent) -> Self {
+        Self::FrameSent(answer)
+    }
+}
+
+impl From<service::WordsAre> for Answer {
+    fn from(answer: service::WordsAre) -> Self {
+        Self::WordsAre(answer)
+    }
+}
+
 impl From<service::KeyedSent> for Answer {
     fn from(answer: service::KeyedSent) -> Self {
         Self::KeyedSent(answer)
@@ -544,6 +558,8 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::SentOne(answer) => frame.write(answer),
             Self::KeyedSent(answer) => frame.write(answer),
             Self::Streamed(answer) => frame.write(answer),
+            Self::FrameSent(answer) => frame.write(answer),
+            Self::WordsAre(answer) => frame.write(answer),
             Self::QueueRan(answer) => frame.write(answer),
             Self::Bursted(answer) => frame.write(answer),
         }
@@ -821,6 +837,8 @@ fn refuse<'e>(identity: Reply<'e>, request: SenderCommand, refusal: Refusal) -> 
         SenderCommand::Round(_) => answer(identity, || service::Sent::Refused(refusal)),
         SenderCommand::Single(_) => answer(identity, || service::SentOne::Refused(refusal)),
         SenderCommand::Burst(_) => answer(identity, || service::Bursted::Refused(refusal)),
+        SenderCommand::SendFrame(_) => answer(identity, || service::FrameSent::Refused(refusal)),
+        SenderCommand::Words(_) => answer(identity, || service::WordsAre::Refused(refusal)),
         SenderCommand::Keyed(_) => answer(identity, || service::KeyedSent::Refused(refusal)),
         SenderCommand::Stream(_) => answer(identity, || {
             service::Streamed::of(service::StreamEnded::Refused(refusal))
@@ -1196,6 +1214,21 @@ async fn serving<'e, 'id>(
                             service::KeyedSent::Failed(service::Failure { phase, index })
                         });
                         // The frame may still be the hardware's.
+                        steps = Steps::Failed;
+                    }
+                }
+            }
+            SenderCommand::Words(request) => {
+                let _open: &mut _ = run.open();
+                inbox = answer(id, || pair::words(&request));
+            }
+            SenderCommand::SendFrame(request) => {
+                match apart!(sender.octets(run.open(), timer, &request)) {
+                    Ok(sent) => inbox = answer(id, || sent),
+                    Err((phase, index)) => {
+                        inbox = answer(id, || {
+                            service::FrameSent::Failed(service::Failure { phase, index })
+                        });
                         steps = Steps::Failed;
                     }
                 }

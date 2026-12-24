@@ -37,6 +37,7 @@ pub const fn calibrated_power<
 
 mod aggregate;
 pub use aggregate::AggregateRetry;
+pub use aggregate::MEASURE_OWN_WIDTH;
 pub mod cost;
 pub mod engine;
 pub mod events;

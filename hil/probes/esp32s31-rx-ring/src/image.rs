@@ -662,12 +662,50 @@ struct AirMarks {
     /// Every one of the window's, those past the list too.
     seen: u16,
     kept: heapless::Vec<u16, { service::WINDOW_MARKS }>,
+    /// MEASURE (U): the access point's address once its network is up, and what came to it.
+    own: [u8; 6],
+    strangers: heapless::Vec<service::Stranger, { service::STRANGERS }>,
 }
 
 impl AirMarks {
     fn clear(&mut self) {
         self.seen = 0;
         self.kept.clear();
+        self.strangers.clear();
+    }
+
+    fn stranger(&mut self, header: &[u8; FLOOR], frame: &[u8]) {
+        let (Some(&control), Some(to), Some(tail)) = (
+            frame.first_chunk::<2>(),
+            frame.get(4..10),
+            header.last_chunk::<8>(),
+        ) else {
+            return;
+        };
+        if to != self.own.as_slice() || self.own == [0; 6] {
+            return;
+        }
+        let rx_state = tail[4];
+        if let Some(seen) = self
+            .strangers
+            .iter_mut()
+            .find(|seen| seen.control == control && seen.rx_state == rx_state)
+        {
+            seen.count = seen.count.saturating_add(1);
+            return;
+        }
+        let mut octets = [0; 32];
+        for (to, from) in octets.iter_mut().zip(frame) {
+            *to = *from;
+        }
+        // The kinds past the list are not told.
+        let _kept = self.strangers.push(service::Stranger {
+            control,
+            rx_state,
+            count: 1,
+            signal_length: u16::from_le_bytes([tail[0], tail[1]]) & 0x3fff,
+            octets,
+        });
     }
 
     fn take(&mut self, mark: u16) {
@@ -1130,10 +1168,13 @@ async fn window(
 /// unit's and a joined one's lie the same.
 fn take(
     counts: &mut Counts,
-    marks: Option<&mut AirMarks>,
+    mut marks: Option<&mut AirMarks>,
     (header, frame): (&[u8; FLOOR], &[u8]),
     seen: &Seen,
 ) {
+    if let Some(marks) = marks.as_deref_mut() {
+        marks.stranger(header, frame);
+    }
     match seen {
         Seen::Foreign => {}
         Seen::Group { mark } => {
@@ -1240,6 +1281,10 @@ fn came(units: &mut service::StreamUnits, header: &[u8; FLOOR]) {
         RxEvidence::ProtocolValidated(_) | RxEvidence::Unavailable => &mut units.carried.untold,
     };
     *count = count.saturating_add(1);
+    // HT-SIG1's bit 7 (IEEE Std 802.11-2020, 19.3.9.4.3).
+    units.wide = units.wide.saturating_add(u32::from(
+        air.format == service::UnitFormat::Ht && air.sig_a1 & 0x80 != 0,
+    ));
     let Some(first) = units.air else {
         units.air = Some(air);
         return;
@@ -1486,11 +1531,39 @@ pub(crate) enum Answer {
     ResetWords(service::ResetWordsRead),
     Agreed(service::Agreed),
     Marked(service::Marked),
+    WordsAre(service::WordsAre),
+    NetworkIs(service::NetworkIs),
+    StrangersAre(service::StrangersAre),
+    HeadersAre(service::HeadersAre),
 }
 
 impl From<service::Agreed> for Answer {
     fn from(answer: service::Agreed) -> Self {
         Self::Agreed(answer)
+    }
+}
+
+impl From<service::WordsAre> for Answer {
+    fn from(answer: service::WordsAre) -> Self {
+        Self::WordsAre(answer)
+    }
+}
+
+impl From<service::NetworkIs> for Answer {
+    fn from(answer: service::NetworkIs) -> Self {
+        Self::NetworkIs(answer)
+    }
+}
+
+impl From<service::StrangersAre> for Answer {
+    fn from(answer: service::StrangersAre) -> Self {
+        Self::StrangersAre(answer)
+    }
+}
+
+impl From<service::HeadersAre> for Answer {
+    fn from(answer: service::HeadersAre) -> Self {
+        Self::HeadersAre(answer)
     }
 }
 
@@ -1669,6 +1742,10 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::ResetWords(answer) => frame.write(answer),
             Self::Agreed(answer) => frame.write(answer),
             Self::Marked(answer) => frame.write(answer),
+            Self::WordsAre(answer) => frame.write(answer),
+            Self::NetworkIs(answer) => frame.write(answer),
+            Self::StrangersAre(answer) => frame.write(answer),
+            Self::HeadersAre(answer) => frame.write(answer),
         }
     }
 }
@@ -2054,6 +2131,10 @@ pub(crate) fn refused(request: ReceiverCommand, refusal: Refusal) -> Answer {
         ReceiverCommand::LastPass(_) => service::LastPassed::Refused(refusal).into(),
         ReceiverCommand::SetPasses(_) => service::PassesSet::Refused(refusal).into(),
         ReceiverCommand::Marks(_) => service::Marked::Refused(refusal).into(),
+        ReceiverCommand::Words(_) => service::WordsAre::Refused(refusal).into(),
+        ReceiverCommand::Network(_) => service::NetworkIs::Refused(refusal).into(),
+        ReceiverCommand::Strangers(_) => service::StrangersAre::Refused(refusal).into(),
+        ReceiverCommand::Headers(_) => service::HeadersAre::Refused(refusal).into(),
         ReceiverCommand::Agreement(_) => service::Agreed::Refused(refusal).into(),
     }
 }
@@ -2518,6 +2599,21 @@ async fn running<'x>(
                 id.answer(Outcome::Marks(Marks { taken, answering }))
             }
             ReceiverCommand::Marks(request) => answer(id, || kept.marks.page(request.page)),
+            ReceiverCommand::Words(request) => answer(id, || pair::words(&request)),
+            ReceiverCommand::Network(_) => {
+                let own = kept.identity.ap;
+                let mut hal = up.run.access().wifi_mac_hal();
+                hal.disable_station_receive_policy();
+                hal.configure_access_point_receive_policy(own);
+                kept.marks.own = own;
+                answer(id, || service::NetworkIs::Open(own))
+            }
+            ReceiverCommand::Strangers(_) => answer(id, || {
+                service::StrangersAre::Kinds(kept.marks.strangers.clone())
+            }),
+            ReceiverCommand::Headers(_) => answer(id, || {
+                service::HeadersAre::Seen(crate::receive::again::take())
+            }),
             ReceiverCommand::ResetWords(_) => {
                 answer(id, || match (kept.first_words, kept.stop_words) {
                     (Some(first), Some((running, reset))) => service::ResetWordsRead::Read {

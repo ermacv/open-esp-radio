@@ -793,6 +793,37 @@ impl<'id> Sender<'_, 'id> {
         Ok(ended.first)
     }
 
+    /// MEASURE: the host's octets, sent as often as it asks.
+    pub(super) async fn octets(
+        &mut self,
+        access: &mut OpenMac,
+        timer: &(impl Timer + SettleCounter),
+        request: &service::SendFrame,
+    ) -> Result<service::FrameSent, Failure> {
+        let (mut acknowledged, mut unanswered, mut otherwise) = (0_u16, 0_u16, 0_u16);
+        for time in 0..request.times {
+            if time != 0 {
+                wait_micros(timer, u64::from(request.gap_micros)).await;
+            }
+            let end = self
+                .frame(access, timer, request.octets.len(), |offset| {
+                    request.octets.get(offset).copied().unwrap_or(0)
+                })
+                .await?;
+            let count = match end {
+                service::FrameEnd::Acknowledged => &mut acknowledged,
+                service::FrameEnd::AckTimeout => &mut unanswered,
+                _ => &mut otherwise,
+            };
+            *count = count.saturating_add(1);
+        }
+        Ok(service::FrameSent::Ended {
+            acknowledged,
+            unanswered,
+            otherwise,
+        })
+    }
+
     /// The keyed check: the peer's pairwise key in
     /// key entry zero, then `frames` open frames of `data`'s shape and
     /// `frames` protected ones, each sealed by the MAC, alternately, the
