@@ -301,6 +301,15 @@ impl<P: Placement> BootClocks<P> {
         });
     }
 
+    /// Whether the memory PLL's calibration has ended (`MSPI_CAL_END`).
+    ///
+    /// SOURCE: ESP-IDF b30ad8ba
+    /// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:519-527`
+    /// (`clk_ll_mpll_calibration_is_done`).
+    pub fn memory_pll_calibrated(&self) -> bool {
+        self.part.read_ana_pll_ctrl0().reg_mspi_cal_end()
+    }
+
     /// Hold the clocks of the CPU's and the ROM's path to the caches open
     /// (`REG_*_CLK_FORCE_ON`), so that none closes by itself while the caches
     /// rest; the word's gates and resets stay as they are.

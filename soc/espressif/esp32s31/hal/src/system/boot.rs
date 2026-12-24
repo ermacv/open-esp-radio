@@ -16,9 +16,7 @@ mod radio_power;
 mod soc;
 
 pub use analog_clock::{AnalogBus, AnalogBusOn, AnalogMasterClock, AnalogMasterClockOn};
-pub use clock::{
-    CPU_RATES, FASTEST_CPU, MEMORY_PLL_IR_CAL_EXT_CAP, RuntimeCpuClock, SLOWEST_CPU, XTAL_HZ,
-};
+pub use clock::{CPU_RATES, FASTEST_CPU, RuntimeCpuClock, SLOWEST_CPU, XTAL_HZ};
 pub use clock_tree::BootClockTree;
 pub use oer_soc_espressif_family_boot::{
     BootFailure,

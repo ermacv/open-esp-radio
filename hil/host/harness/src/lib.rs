@@ -544,6 +544,10 @@ struct Arguments {
     /// or repeated; a bare `<feature>` for a scenario of one device.
     #[arg(long, value_delimiter = ',')]
     features: Vec<String>,
+    /// Shuffle the ordinary code and read-only data of every image by this
+    /// number, from 1 up: another placement of the same source.
+    #[arg(long, value_name = "NUMBER")]
+    layout_seed: Option<std::num::NonZeroU32>,
     /// Print which functions each device's hart was in during each case, by a
     /// tick every so many microseconds. The image serves `profile/sampler`.
     #[arg(
@@ -610,6 +614,7 @@ fn scenario_main(
     let choice = stand::Choice {
         features,
         default_features: !arguments.no_default_features,
+        layout_seed: arguments.layout_seed,
     };
     let selection = stand::Selection {
         boards: arguments.boards.clone(),
@@ -671,7 +676,11 @@ fn scenario_main(
             let boards = session
                 .devices()
                 .iter()
-                .map(|device| (device.board_id().to_owned(), device.built().clone()))
+                .map(|device| run::Ran {
+                    board: device.board_id().to_owned(),
+                    built: device.built().clone(),
+                    layout_seed: device.layout_seed(),
+                })
                 .collect::<Vec<_>>();
             ran = Some((
                 session.root().to_owned(),

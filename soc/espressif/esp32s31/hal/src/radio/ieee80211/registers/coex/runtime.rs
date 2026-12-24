@@ -1,6 +1,7 @@
 //! Closed runtime Wi-Fi COEX/PTI register leaves.
 
-use super::super::{MacPlacement, MacPti, WifiRadioRegisters};
+use super::super::{MacPlacement, WifiRadioRegisters};
+use oer_ip_espressif_wifi_mac_block::Pti;
 
 impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Publish the receive beacon's two priorities in the vendor's order. A wake
@@ -9,7 +10,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     ///
     /// SOURCE: complete pinned
     /// `libpp.a[hal_coex.o]::hal_set_rx_beacon_pti`.
-    pub fn set_rx_beacon_pti(&mut self, first: MacPti, second: MacPti) {
+    pub fn set_rx_beacon_pti(&mut self, first: Pti, second: Pti) {
         let runtime = &mut self.power.coex_runtime;
         runtime.modify_rx_beacon_pti(|w| {
             w.set_pti(first.field());

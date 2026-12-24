@@ -93,6 +93,17 @@ pub struct Provenance {
     pub flags: BTreeMap<String, BTreeMap<String, String>>,
 }
 
+impl Provenance {
+    /// Which build of its image this is, as a comparison names it: the
+    /// commit, and the seed it was shuffled by.
+    pub(crate) fn build(&self) -> String {
+        match self.layout_seed {
+            None => self.commit.clone(),
+            Some(seed) => format!("{}, layout {seed}", self.commit),
+        }
+    }
+}
+
 /// The memory of the image's ELF files and the sizes of its files.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]

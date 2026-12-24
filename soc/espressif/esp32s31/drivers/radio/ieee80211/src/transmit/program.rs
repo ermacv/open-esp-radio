@@ -12,7 +12,19 @@
 //! [`HeRates`]).
 
 use core::marker::PhantomData;
+use oer_ip_espressif_wifi_mac_block::registers::dictionaries::{
+    FecCoding, GuardInterval, HtChannelWidth,
+};
+use oer_ip_espressif_wifi_mac_block::{
+    MacDsssPreamble, MacHeApepLength, MacHeBssColor, MacHeDcm, MacHeMcs, MacHeRate,
+    MacHeSpatialReuse, MacHeTxFormat, MacHeTxParameters, MacHeTxProgram, MacHtLength, MacHtMcs,
+    MacHtRate, MacHtTxFormat, MacHtTxParameters, MacHtTxProgram, MacLegacyLength, MacLegacyRate,
+    MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse, MacMinimumMpduLength,
+    MacTxControlFrame, MacTxDescriptorCount, MacTxPowerCode, MacTxProgram, MacTxProtection,
+    MacTxQueueSettings, TxPsdu,
+};
 
+use oer_ip_espressif_wifi_mac_block::registers::{he_su_signal_a1::GiLtf, pti::Txop};
 use oer_ip_espressif_wifi_mac_block::{TxPowerPair, TxPowerTable};
 use oer_portable_values_bounded::bits::U32;
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -23,16 +35,7 @@ use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{
     DsssPreamble, FecCoding as Fec, HeGiLtf, HeRate, HtRate, LegacyRate, PpduBandwidth,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{TxContainer, TxPsdu};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
-    FecCoding, GuardInterval, HtChannelWidth, MacDsssPreamble, MacHeApepLength, MacHeDcm, MacHeMcs,
-    MacHeRate, MacHeSpatialReuse, MacHeTxFormat, MacHeTxParameters, MacHeTxProgram, MacHtLength,
-    MacHtMcs, MacHtRate, MacHtTxFormat, MacHtTxParameters, MacHtTxProgram, MacLegacyLength,
-    MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse,
-    MacMinimumMpduLength, MacTxControlFrame, MacTxDescriptorCount, MacTxPowerCode, MacTxProgram,
-    MacTxProtection, MacTxQueueSettings,
-};
-use oer_soc_espressif_esp32s31_hal::types::{MacHeBssColor, MacHeGiLtf, MacTxop};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::TxContainer;
 
 /// The program of the single `ppdu` whose frame is `psdu`, with the queue's
 /// `settings`.
@@ -160,7 +163,7 @@ fn ht(
         data_power_primary: MacTxPowerCode::of_index(primary),
         data_power_alternate: MacTxPowerCode::of_index(alternate),
         minimum_mpdu_length,
-        txop: MacTxop::None,
+        txop: Txop::None,
         queue,
     }))
 }
@@ -383,10 +386,10 @@ impl<K: Ieee80211Capabilities> HeRates<K> {
                 _ => MacHeMcs::Mcs9,
             },
             guard_interval_and_ltf: match rate.gi_ltf() {
-                HeGiLtf::Ltf1xGi800Ns => MacHeGiLtf::OneLtf800ns,
-                HeGiLtf::Ltf2xGi800Ns => MacHeGiLtf::TwoLtf800ns,
-                HeGiLtf::Ltf2xGi1600Ns => MacHeGiLtf::TwoLtf1600ns,
-                HeGiLtf::Ltf4xGi3200Ns => MacHeGiLtf::FourLtf3200ns,
+                HeGiLtf::Ltf1xGi800Ns => GiLtf::OneLtf800ns,
+                HeGiLtf::Ltf2xGi800Ns => GiLtf::TwoLtf800ns,
+                HeGiLtf::Ltf2xGi1600Ns => GiLtf::TwoLtf1600ns,
+                HeGiLtf::Ltf4xGi3200Ns => GiLtf::FourLtf3200ns,
             },
             fec_coding: match rate.fec() {
                 Fec::Bcc => FecCoding::Bcc,

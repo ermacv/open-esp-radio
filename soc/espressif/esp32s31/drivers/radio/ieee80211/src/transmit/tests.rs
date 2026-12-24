@@ -30,7 +30,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::TxPlace;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, with_mac, with_mac_parts,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::tx::model::{
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::tx_model::{
     MacTransmitQueues, QueueIs,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
@@ -873,8 +873,8 @@ fn a_start_programs_the_heads_interface_key_entry_zero_and_the_publications_valu
     let (contention, lifetime) = contention();
     let settings = |interface| MacTxQueueSettings {
         timeout: MacTxTimeout::time_units(lifetime.time_units()),
-        scheduler_priority: MacPti::from_bits(U32::constant::<1>()),
-        packet_priority: MacPti::from_bits(U32::constant::<1>()),
+        scheduler_priority: Pti::from_bits(U32::constant::<1>()),
+        packet_priority: Pti::from_bits(U32::constant::<1>()),
         priority_count: MacTxPtiCount::from_bits(U32::constant::<1>()),
         aifsn: MacAifsn::slots(contention.aifsn),
         backoff: MacBackoff::slots(contention.backoff.field::<{ MacBackoff::WIDTH }>()),

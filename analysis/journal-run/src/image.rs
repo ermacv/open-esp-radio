@@ -365,6 +365,16 @@ impl Image {
         Ok(())
     }
 
+    /// The image with `octet` in every octet of its stack that nothing wrote.
+    /// A run of code that loads such an octet and uses none of it goes on then;
+    /// that it uses none is shown by a second run with another octet and the
+    /// same steps. An image as it is loaded stops there.
+    #[must_use]
+    pub fn with_unwritten_stack(mut self, octet: u8) -> Self {
+        self.memory = self.memory.with_unwritten(octet);
+        self
+    }
+
     /// An image of `memory` alone, its stack's top at `stack_top` and no
     /// function named: a test's hand-built image.
     #[cfg(test)]

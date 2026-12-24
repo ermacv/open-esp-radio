@@ -12,6 +12,7 @@ description = "Ownership and async HAL boundaries for the ESP32-S31 radio"
 # The journal of register accesses, over which the PHY's operations run on
 # the host, and the device models that answer its reads.
 test-support = [
+    "oer-ip-espressif-wifi-mac-block/test-support",
     "oer-portable-machine-riscv/test-support",
     "oer-portable-machine-mmio/test-support",
     "oer-portable-memory-dma/test-support",

@@ -6,27 +6,16 @@
 
 /// The Wi-Fi MAC value types of the HAL's register operations.
 pub use crate::radio::ieee80211::registers::{
-    FecCoding, GuardInterval, HtChannelWidth, MAC_TX_ABORT_SETTLE, MacAckSnr, MacAifsn,
-    MacAssociationId, MacBackoff, MacCcmpKeyIdentity, MacCryptoInterface, MacDsssPreamble,
-    MacExtraSoftApRxBlockAckEntryIndex, MacHeApepLength, MacHeAssociation,
-    MacHeBeamformingReportProfile, MacHeBeamformingReportProfileError, MacHeBssColor, MacHeDcm,
-    MacHeDefaultPacketExtensionDuration, MacHeMcs, MacHeMpduLength, MacHePacketPaddingDuration,
-    MacHePeerConfig, MacHeRate, MacHeSpatialReuse, MacHeTbLinkReservation, MacHeTbProgramError,
-    MacHeTbStatistics, MacHeTbTidLimit, MacHeTid, MacHeTriggerTxQueueSnapshot, MacHeTxFormat,
-    MacHeTxParameters, MacHeTxProgram, MacHtAmpduCompletionObservation, MacHtLength, MacHtMcs,
-    MacHtRate, MacHtTxFormat, MacHtTxParameters, MacHtTxProgram, MacInterface, MacInterruptCause,
+    MacAssociationId, MacCcmpKeyIdentity, MacCryptoInterface, MacExtraSoftApRxBlockAckEntryIndex,
+    MacHeAssociation, MacHeBeamformingReportProfile, MacHeBeamformingReportProfileError,
+    MacHeDefaultPacketExtensionDuration, MacHeMpduLength, MacHePacketPaddingDuration,
+    MacHePeerConfig, MacHeTbLinkReservation, MacHeTbProgramError, MacHeTbStatistics,
+    MacHeTbTidLimit, MacHeTid, MacHeTriggerTxQueueSnapshot, MacInterface, MacInterruptCause,
     MacInterruptEvents, MacInterruptMask, MacInterruptObservation, MacInterruptRawSnapshot,
-    MacInterruptSideEvent, MacInterruptSnapshot, MacKeyEntryIndex, MacKeyInstallOutcome,
-    MacLegacyLength, MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse,
-    MacMinimumMpduLength, MacMinimumMpduStartSpacing, MacOrdinaryTxQueueSnapshot,
-    MacPowerInterruptCause, MacPowerInterruptObservation, MacPowerInterruptSnapshot, MacPti,
+    MacInterruptSideEvent, MacInterruptSnapshot, MacKeyInstallOutcome, MacMinimumMpduStartSpacing,
+    MacPowerInterruptCause, MacPowerInterruptObservation, MacPowerInterruptSnapshot,
     MacRtcCalibration, MacRxBlockAckEntryIndex, MacRxBlockAckStartingSequence, MacRxBlockAckTid,
-    MacRxBlockAckWindow, MacRxLane, MacSppMode, MacTxAbortOutcome, MacTxCompleted,
-    MacTxCompletionObservation, MacTxCompletionStatus, MacTxControlFrame, MacTxDescriptorCount,
-    MacTxDetachStuck, MacTxEnd, MacTxEnds, MacTxFlow, MacTxKey, MacTxPowerCode, MacTxProgram,
-    MacTxProtection, MacTxPtiCount, MacTxPtiProgram, MacTxQueueAborted, MacTxQueueIndex,
-    MacTxQueueOwnership, MacTxQueuePending, MacTxQueueSettings, MacTxTimedOut, MacTxTimeout,
-    RxBlockAckEntrySnapshot, StaTbttSchedule, TxBlockAckPayload,
+    MacRxBlockAckWindow, MacRxLane, MacSppMode, RxBlockAckEntrySnapshot, StaTbttSchedule,
 };
 
 /// The entries of the Wi-Fi MAC's power table, which the PHY gives a power
@@ -48,13 +37,9 @@ pub use oer_ip_espressif_wifi_mac_block::registers::{
         UlMuDataDisable as MacHeUplinkMultiUserDataDisable,
         UlMuDisable as MacHeUplinkMultiUserDisable,
     },
-    he_su_signal_a1::GiLtf as MacHeGiLtf,
-    length_control::RtsRate as MacRtsRate,
     multi_bssid_control::{
         BssColorEnable as MacHeBssColorEnable, PartialBssColorEnable as MacHePartialBssColorEnable,
     },
-    plcp1::Rate as MacPlcpRate,
-    pti::Txop as MacTxop,
 };
 
 /// The generated names the HAL's public functions and fields take, under

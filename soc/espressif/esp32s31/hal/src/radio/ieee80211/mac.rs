@@ -4,9 +4,9 @@
 //! physical registers belong to the 802.11 MAC and are not reusable by
 //! Bluetooth, BLE or IEEE 802.15.4 PHY paths.
 
-pub use crate::types::{
-    MacInterface, MacKeyInstallOutcome, MacPti, MacTxPtiCount, MacTxPtiProgram, MacTxQueueIndex,
-    RxBlockAckEntrySnapshot,
+pub use crate::types::{MacInterface, MacKeyInstallOutcome, RxBlockAckEntrySnapshot};
+use oer_ip_espressif_wifi_mac_block::{
+    MacKeyEntryIndex, MacOrdinaryTxQueueSnapshot, MacTxPtiProgram, MacTxQueueIndex, Pti,
 };
 
 pub use crate::radio::ieee80211::registers::channel::MacActivity;
@@ -14,8 +14,8 @@ pub use crate::radio::ieee80211::registers::channel::MacActivity;
 use crate::types::{
     MacExtraSoftApRxBlockAckEntryIndex, MacHeAssociation, MacHeBeamformingReportProfile,
     MacHeMpduLength, MacHeTbLinkReservation, MacHeTbProgramError, MacHeTbTidLimit, MacHeTid,
-    MacHeTriggerTxQueueSnapshot, MacKeyEntryIndex, MacOrdinaryTxQueueSnapshot,
-    MacRxBlockAckEntryIndex, MacRxBlockAckStartingSequence, MacRxBlockAckTid, MacRxBlockAckWindow,
+    MacHeTriggerTxQueueSnapshot, MacRxBlockAckEntryIndex, MacRxBlockAckStartingSequence,
+    MacRxBlockAckTid, MacRxBlockAckWindow,
 };
 use oer_ip_espressif_wifi_mac_block::{
     ReceivePolicy, ReceiveStatistics, StationAccessPointPlan, StationPolicyMode, TransmitStatistics,
@@ -329,7 +329,7 @@ impl<'registers> WifiMacHal<'registers> {
     }
 
     /// Publish the complete two-edge receive-beacon PTI transaction.
-    pub fn set_rx_beacon_pti(&mut self, beacon: MacPti, shared: MacPti) {
+    pub fn set_rx_beacon_pti(&mut self, beacon: Pti, shared: Pti) {
         self.pac_mut().set_rx_beacon_pti(beacon, shared);
     }
 
@@ -351,13 +351,13 @@ impl<'registers> WifiMacHal<'registers> {
 
     /// Publish the complete scheduler and queue-vector PTI transaction.
     pub fn set_tx_pti(&mut self, queue: MacTxQueueIndex, program: MacTxPtiProgram) {
-        self.pac_mut().set_tx_pti(queue, program);
+        self.pac_mut().mac.set_tx_pti(queue, program);
     }
 
     /// Begin an HE BSS's connection before authentication.
     pub fn connect_he_bss(
         &mut self,
-        color: crate::types::MacHeBssColor,
+        color: oer_ip_espressif_wifi_mac_block::MacHeBssColor,
         enabled: crate::types::MacHeBssColorEnable,
         partial: crate::types::MacHePartialBssColorEnable,
     ) {
@@ -396,7 +396,7 @@ impl<'registers> WifiMacHal<'registers> {
     }
 
     pub fn ordinary_tx_queue_snapshot(&self, queue: MacTxQueueIndex) -> MacOrdinaryTxQueueSnapshot {
-        self.pac().ordinary_tx_queue_snapshot(queue)
+        self.pac().mac.ordinary_tx_queue_snapshot(queue)
     }
 
     pub fn prepare_he_trigger_based_queue(

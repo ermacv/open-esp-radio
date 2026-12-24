@@ -17,16 +17,15 @@
 //! [`OpenMac::without_transmit`]: crate::radio::ieee80211::client::OpenMac::without_transmit
 //! [`ResetMac`]: crate::radio::ieee80211::client::ResetMac
 
+use oer_ip_espressif_wifi_mac_block::{
+    MacHtAmpduCompletionObservation, MacTxAbortOutcome, MacTxCompleted, MacTxCompletionObservation,
+    MacTxDetachStuck, MacTxEnds, MacTxProgram, MacTxQueueAborted, MacTxQueueIndex, MacTxTimedOut,
+};
 use oer_portable_values_bounded::Index;
 
+use crate::layouts::DmaWindow;
 use crate::radio::ieee80211::dma::transmit::TxInstallation;
-use crate::radio::ieee80211::registers::{
-    Chip, MacPlacement, MacTxDetachStuck, MacTxProgram, WifiRadioRegisters,
-};
-use crate::types::{
-    MacHtAmpduCompletionObservation, MacTxAbortOutcome, MacTxCompleted, MacTxCompletionObservation,
-    MacTxEnds, MacTxQueueAborted, MacTxQueueIndex, MacTxTimedOut,
-};
+use crate::radio::ieee80211::registers::{Chip, MacPlacement, WifiRadioRegisters};
 
 /// The right to the four queues, as the type of an open MAC that sends names
 /// it.
@@ -77,7 +76,7 @@ impl<'m, M: MacPlacement> MacTransmit<'m, M> {
     /// Program `queue` for the chain of `installation` whose first frame lies
     /// in buffer `head` and start it. The caller's own state is the proof that
     /// the queue holds no chain: nothing is read.
-    /// [`WifiRadioRegisters::start_chain_mac_tx`](crate::radio::ieee80211::registers::WifiRadioRegisters::start_chain_mac_tx).
+    /// [`Mac::start_chain_mac_tx`](oer_ip_espressif_wifi_mac_block::Mac::start_chain_mac_tx).
     pub fn start_chain_tx<const N: usize, const BYTES: usize>(
         &mut self,
         queue: MacTxQueueIndex,
@@ -86,47 +85,52 @@ impl<'m, M: MacPlacement> MacTransmit<'m, M> {
         program: MacTxProgram,
     ) {
         self.registers
+            .mac
             .start_chain_mac_tx(queue, installation.head(head), program);
     }
 
     /// What ended on the four queues, each of the MAC's two words read once.
     pub fn tx_ends(&self) -> MacTxEnds {
-        self.registers.mac_tx_ends()
+        self.registers.mac.mac_tx_ends()
     }
 
     /// The completion of a queue read completed, taken and acknowledged.
     pub fn take_tx_completion(&mut self, completed: MacTxCompleted) -> MacTxCompletionObservation {
-        self.registers.take_mac_tx_completion(completed)
+        self.registers.mac.take_mac_tx_completion(completed)
     }
 
     /// The completion of a queue read completed with the BlockAck it
     /// captured, taken and acknowledged.
-    /// [`WifiRadioRegisters::take_mac_block_ack_completion`](crate::radio::ieee80211::registers::WifiRadioRegisters::take_mac_block_ack_completion).
+    /// [`Mac::take_mac_block_ack_completion`](oer_ip_espressif_wifi_mac_block::Mac::take_mac_block_ack_completion).
     pub fn take_block_ack_completion(
         &mut self,
         completed: MacTxCompleted,
     ) -> MacHtAmpduCompletionObservation {
-        self.registers.take_mac_block_ack_completion(completed)
+        self.registers.mac.take_mac_block_ack_completion(completed)
     }
 
     /// Detach `queue` after its completion was taken.
-    /// [`WifiRadioRegisters::detach_completed_mac_tx`](crate::radio::ieee80211::registers::WifiRadioRegisters::detach_completed_mac_tx).
+    /// [`Mac::detach_completed_mac_tx`](oer_ip_espressif_wifi_mac_block::Mac::detach_completed_mac_tx).
     ///
     /// # Errors
     ///
     /// [`MacTxDetachStuck`]: ENABLE or VALID still set after the disable,
     /// which the hardware must not do; the queue keeps its chain.
     pub fn detach_completed_tx(&mut self, queue: MacTxQueueIndex) -> Result<(), MacTxDetachStuck> {
-        self.registers.detach_completed_mac_tx(queue)
+        self.registers
+            .mac
+            .detach_completed_mac_tx::<DmaWindow>(queue)
     }
 
-    /// [`WifiRadioRegisters::abort_mac_tx`](crate::radio::ieee80211::registers::WifiRadioRegisters::abort_mac_tx).
+    /// [`Mac::abort_mac_tx`](oer_ip_espressif_wifi_mac_block::Mac::abort_mac_tx).
     pub fn abort_tx_queue<K: oer_portable_time_contracts_settle::SettleCounter + ?Sized, R>(
         &mut self,
         timed_out: MacTxTimedOut,
         counter: &K,
         aborted: impl for<'aborted> FnOnce(MacTxQueueAborted<'aborted>) -> R,
     ) -> MacTxAbortOutcome<R> {
-        self.registers.abort_mac_tx(timed_out, counter, aborted)
+        self.registers
+            .mac
+            .abort_mac_tx::<DmaWindow, _, _>(timed_out, counter, aborted)
     }
 }

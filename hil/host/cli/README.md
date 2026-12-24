@@ -8,6 +8,7 @@
 cargo hil list
 cargo hil run aes --list
 cargo hil run aes --board dut --case reference-wraps
+cargo hil run aes --board dut --layout-seed 7
 ```
 
 `run NAME ARGUMENTS` builds and runs the scenario's program with the

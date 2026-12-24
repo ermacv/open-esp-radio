@@ -182,13 +182,17 @@ pub fn render(report: &Report) -> String {
     let provenance = &report.provenance;
     let mut out = String::new();
     out.push_str(&format!("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{}: image report</title><style>{STYLE}</style></head><body><main>\
-         <h1>{}</h1><div class=\"meta\">{} · profile {} · commit <code>{}</code>{} · {}</div>",
+         <h1>{}</h1><div class=\"meta\">{} · profile {} · commit <code>{}</code>{}{} · {}</div>",
         escape(&provenance.package),
         escape(&provenance.package),
         escape(&provenance.chip),
         escape(&provenance.profile),
         escape(provenance.commit.get(..12).unwrap_or(&provenance.commit)),
         if provenance.dirty { " (dirty)" } else { "" },
+        provenance
+            .layout_seed
+            .map(|seed| format!(" · layout {seed}"))
+            .unwrap_or_default(),
         escape(provenance.rustc.lines().next().unwrap_or("")),
     ));
     match &report.analysis {
