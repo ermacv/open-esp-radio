@@ -102,7 +102,7 @@ type Journalled<'h, 'a, A = Devices> = runs::Journalled<'h, 'a, A>;
 /// ready, the arm cleared when `cleared` and the sample read. A tone's poll
 /// reads up to forty times, 1 µs between, a reference's for one
 /// observation settle of 20 µs: the counts and the holds are ours
-/// (`READY_SAMPLES`, `READY_HOLD`, the observation settle). None: never
+/// (`READY_POLL`, the observation settle). None: never
 /// ready.
 ///
 /// SOURCE: ROM_REV0_PHY_POWER_DETECTOR (`phy_pwdet_tone_start`, which
@@ -418,14 +418,14 @@ pub(super) mod bounds {
     pub(in crate::target_port::journal_tests) fn slow_pbus() -> PbusScript {
         PbusScript::Idle(HostIdle::AfterEachCommand(
             oer_portable_time_values::Duration::from_micros(
-                crate::wait::poll::OBSERVATION_MICROS + 1,
+                crate::wait::poll::OBSERVATION.limit().as_micros() + 1,
             ),
         ))
     }
 
     /// A conversion ready at its poll's last read.
     fn last_read() -> Conversion {
-        Conversion::After(u32::from(crate::tx::sar::READY_SAMPLES) - 1)
+        Conversion::After(crate::tx::sar::READY_POLL.samples() - 1)
     }
 
     /// Answers whose SAR samples stay at zero: a measured power never

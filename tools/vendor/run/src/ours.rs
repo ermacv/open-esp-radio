@@ -7,9 +7,9 @@ use core::cell::RefCell;
 use oer_portable_machine_model::{Answers, JournalLog};
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_contracts_settle::{Ask, SettleCounter, SettleLimit};
-use oer_portable_time_values::Instant;
+use oer_portable_time_values::{Duration, Instant};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{
-    Departure, Edge, Kinds, Polled, Seen, Span, WaitTally, Waited,
+    Departure, Edge, Kinds, PollSpan, Polled, Seen, Span, WaitTally, Waited,
 };
 
 use oer_analysis_journal_run::planes::{self, Mark};
@@ -61,9 +61,9 @@ impl<A: Answers + Models> WaitTally for Counting<'_, A> {
     const COUNTS: bool = true;
 
     /// What was asked stands in the journal already.
-    fn waited(&self, _kind: Waited, _asked_micros: u64, _taken_micros: u64) {}
+    fn waited(&self, _kind: Waited, _asked: Duration, _taken: Duration) {}
 
-    fn polled(&self, _kind: Polled, reads: u32, ready: Seen, _taken_micros: u64) {
+    fn polled(&self, _kind: Polled, reads: u32, ready: Seen, _taken: PollSpan) {
         // The journal's mark keeps a word of the record: ready or not.
         self.log.mark(Mark::Polled {
             reads,
@@ -125,7 +125,6 @@ pub fn to_end<F: Future>(future: F, polls: u32) -> Option<F::Output> {
 mod tests {
     use super::*;
     use oer_portable_machine_model::Entry;
-    use oer_portable_time_values::Duration;
     use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c;
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;
 
@@ -146,10 +145,23 @@ mod tests {
         ));
         // A tally's conversion, then the poll's end.
         counter.cycles(limit(1));
-        counter.polled(Polled::PbusForceTest, 3, Seen::Ready, 0);
+        counter.polled(
+            Polled::PbusForceTest,
+            3,
+            Seen::Ready,
+            PollSpan::from_micros(0),
+        );
         // The tally's own words of a wait leave no second entry.
-        counter.waited(Waited::SettleSpun, 2, 2);
-        counter.waited(Waited::Completion, 50, 50);
+        counter.waited(
+            Waited::SettleSpun,
+            Duration::from_micros(2),
+            Duration::from_micros(2),
+        );
+        counter.waited(
+            Waited::Completion,
+            Duration::from_micros(50),
+            Duration::from_micros(50),
+        );
         let at = Instant::from_micros(10);
         assert_eq!(to_end(counter.wait_until(at), 1), Some(()));
         assert_eq!(counter.now(), at);

@@ -375,9 +375,8 @@ pub(crate) struct HostOwners<'a> {
 /// The read of the free-running Wi-Fi MAC local-time counter.
 ///
 /// The generated part is a `Copy` reader: reading the counter has no side
-/// effect and no part writes it, so the radio PHY (its SDM-stability
-/// deadline) and the Wi-Fi MAC (the time its receive timestamps count in)
-/// each hold a copy.
+/// effect and no part writes it, so the Wi-Fi MAC's owner, whose receive
+/// timestamps count in it, gives copies of it to what asks the time.
 pub struct MacLocalTime<P: Placement = At<instances::ModemPwr>>(WifiMacLocalTime<P>);
 
 impl<P: Placement> Clone for MacLocalTime<P> {
@@ -395,15 +394,6 @@ impl MacLocalTime {
             wifi_mac_local_time,
         } = partition;
         Self(wifi_mac_local_time)
-    }
-}
-
-#[cfg(test)]
-impl<'a> MacLocalTime<oer_portable_machine_mmio::Host<'a>> {
-    pub(crate) fn host(
-        words: &'a mut [u32],
-    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
-        WifiMacLocalTime::host(words).map(Self)
     }
 }
 

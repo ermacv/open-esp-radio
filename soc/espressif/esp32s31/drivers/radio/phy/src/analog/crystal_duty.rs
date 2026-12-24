@@ -104,9 +104,8 @@ const PASS_FREQUENCIES: [crate::analog::rfpll::SynthesizerFrequency; 2] = [
 /// A candidate's settle after its write.
 ///
 /// SOURCE: libphy `phy_rx_cal.o::phy_xtal_duty_cal`, `ets_delay_us(20)`.
-pub(crate) const CANDIDATE_SETTLE_MICROS: u64 = 20;
-const CANDIDATE_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
-    oer_portable_time_contracts_settle::SettleLimit::constant::<CANDIDATE_SETTLE_MICROS>();
+pub(crate) const CANDIDATE_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
+    oer_portable_time_contracts_settle::SettleLimit::constant::<20>();
 /// The measurements one candidate takes at most: its four samples, and
 /// two more for each that lies outside its bounds.
 #[cfg(test)]
@@ -117,31 +116,37 @@ pub(crate) const CANDIDATE_MEASUREMENTS: u64 = 3 * INITIAL_SAMPLE_COUNT as u64;
 /// each candidate's write, settle and measurements, the restored duty's
 /// write, then the take-down's three force tests and two settles.
 #[cfg(test)]
-const PASS_BOUND: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        (crate::analog::i2c::FIELD_WRITE_WAITS + 2 * crate::analog::i2c::COMMAND_WAITS)
-            * crate::wait::poll::OBSERVATION_MICROS
-            + crate::analog::rfpll::SET_FREQUENCY_BOUND.as_micros()
-            + 13 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros()
-            + crate::rx::dc_offset::RX_DCO_BOUND.as_micros()
-            + CANDIDATE_COUNT as u64
-                * (crate::analog::i2c::COMMAND_WAITS * crate::wait::poll::OBSERVATION_MICROS
-                    + CANDIDATE_SETTLE_MICROS
-                    + CANDIDATE_MEASUREMENTS
-                        * crate::rx::signal_power::SIGNAL_POWER_BOUND.as_micros())
-            + 1
-            + 2,
-    );
+const PASS_BOUND: oer_portable_time_values::Duration = crate::wait::bound::total([
+    (
+        crate::analog::i2c::FIELD_WRITE_WAITS + 2 * crate::analog::i2c::COMMAND_WAITS,
+        crate::wait::poll::OBSERVATION.limit(),
+    ),
+    (1, crate::analog::rfpll::SET_FREQUENCY_BOUND),
+    (13, crate::analog::pbus::FORCE_TEST_BOUND),
+    (1, crate::rx::dc_offset::RX_DCO_BOUND),
+    (
+        CANDIDATE_COUNT as u64 * crate::analog::i2c::COMMAND_WAITS,
+        crate::wait::poll::OBSERVATION.limit(),
+    ),
+    (CANDIDATE_COUNT as u64, CANDIDATE_SETTLE.limit()),
+    (
+        CANDIDATE_COUNT as u64 * CANDIDATE_MEASUREMENTS,
+        crate::rx::signal_power::SIGNAL_POWER_BOUND,
+    ),
+    (1, crate::analog::pbus::WORK_MODE_BOUND),
+]);
 
 /// The longest [`crystal_duty`] spins: the initial duty's read, the path's
 /// write and both passes.
 #[cfg(test)]
 pub(crate) const CRYSTAL_DUTY_BOUND: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        (crate::analog::i2c::COMMAND_WAITS + crate::analog::i2c::FIELD_WRITE_WAITS)
-            * crate::wait::poll::OBSERVATION_MICROS
-            + 2 * PASS_BOUND.as_micros(),
-    );
+    crate::wait::bound::total([
+        (
+            crate::analog::i2c::COMMAND_WAITS + crate::analog::i2c::FIELD_WRITE_WAITS,
+            crate::wait::poll::OBSERVATION.limit(),
+        ),
+        (2, PASS_BOUND),
+    ]);
 
 /// The crystal-duty calibration, whole: pinned libphy
 /// `phy_xtal_duty_cal_init(0)`. The initial duty's read, the path off,
@@ -450,8 +455,3 @@ impl<
         first
     }
 }
-
-// A settle the procedures spin lies within the spun limit.
-const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < CANDIDATE_SETTLE_MICROS {
-    panic!("the spun limit holds a candidate's settle");
-};

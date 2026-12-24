@@ -22,7 +22,7 @@ use crate::{
     analog::{
         i2c::{Address, analog_i2c},
         rfpll::{
-            FREQUENCY_READY_SAMPLES, SET_TABLE_FREQUENCY_BOUND,
+            FREQUENCY_READY, SET_TABLE_FREQUENCY_BOUND,
             journal_tests::{COMMAND_LONGEST, CountedSpace, OBSERVATION_BOUND, SAMPLE_PAST},
         },
     },
@@ -267,13 +267,13 @@ fn the_dcode_waits_at_most_its_bound() {
     let mut done = 0;
     for idle in HostIdle::every_for(OBSERVATION_BOUND) {
         let run = run(devices(
-            FrequencyReadiness::After(FREQUENCY_READY_SAMPLES - 1),
+            FrequencyReadiness::After(FREQUENCY_READY.samples() - 1),
             HostScript::Idle(idle),
         ));
         // A table's settles and samples a channel, and each wait of the bus,
         // past its limit by its last sample.
         let commands = run.analog().commands() as u64 * crate::analog::i2c::COMMAND_WAITS;
-        let slack = (4 * (u64::from(FREQUENCY_READY_SAMPLES) + 2) + commands) * SAMPLE_PAST;
+        let slack = (4 * (u64::from(FREQUENCY_READY.samples()) + 2) + commands) * SAMPLE_PAST;
         assert!(
             u64::from(run.micros) <= DCODE_BOUND.as_micros() + slack,
             "{idle:?}: {} µs",
@@ -302,7 +302,7 @@ fn the_dcode_s_bound_is_its_longest_run_with_each_wait_at_its_longest() {
     // frequency's bound for each of the four switches the order test
     // holds, and a command's two waits a command.
     let run = run(devices(
-        FrequencyReadiness::After(FREQUENCY_READY_SAMPLES - 1),
+        FrequencyReadiness::After(FREQUENCY_READY.samples() - 1),
         AT_ONCE,
     ));
     assert!(run.result.is_ok());

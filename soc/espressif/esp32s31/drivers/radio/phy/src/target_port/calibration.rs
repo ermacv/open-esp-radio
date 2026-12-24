@@ -92,11 +92,7 @@ impl<O: PhyObserver> crate::tx::sar::Watch for Conversions<'_, '_, O> {
     const WATCHES: bool = true;
     fn conversion(&mut self, readiness: crate::tx::sar::Readiness) {
         self.0.with(|observer| {
-            observer.tx_sar_wait(
-                readiness.elapsed_micros,
-                readiness.observations,
-                readiness.ready,
-            )
+            observer.tx_sar_wait(readiness.elapsed, readiness.observations, readiness.ready)
         });
     }
 }

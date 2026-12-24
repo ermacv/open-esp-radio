@@ -12,7 +12,7 @@
 //! register ordering and arithmetic as caller-driven actions. It can advance
 //! only from externally delivered readiness/timer completions.
 
-use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
+use oer_portable_time_contracts_settle::SettleCounter;
 #[cfg(test)]
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::{
@@ -25,7 +25,7 @@ use crate::{
     record::{PhyRecord, Transaction, WaitSite},
     wait::{
         Polled, WaitTally,
-        poll::{poll_ended, poll_started},
+        poll::{BoundedPoll, Holds},
     },
 };
 
@@ -120,32 +120,26 @@ pub(crate) fn read_accumulators_target(
     }
 }
 
-/// The readiness poll's samples, each a read of the ready status: the
-/// first at once after the measurement's enable, each later one after
-/// [`READINESS_HOLD_MICROS`]. A poll that never sees ready spins
-/// `READINESS_SAMPLES` × (the hold and a read), about 10 ms: the longest
+/// The readiness poll, each sample a read of the ready status: the
+/// first at once after the measurement's enable, a microsecond held after each
+/// that is not ready. A poll that never sees ready spins about 10 ms, the longest
 /// stretch of every procedure over the estimator.
 ///
 /// The count is ours. SOURCE: rev0 ROM `phy_iq_est_enable` (0x2f82_89d4)
 /// spins on the ready bit with no bound and no delay between its reads.
-pub(crate) const READINESS_SAMPLES: u32 = 10_000;
-/// The hold after a sample that is not ready.
-pub(crate) const READINESS_HOLD_MICROS: u64 = 1;
-const READINESS_HOLD: SettleLimit =
-    oer_portable_time_contracts_settle::SettleLimit::constant::<READINESS_HOLD_MICROS>();
+pub(crate) const READINESS_POLL: BoundedPoll =
+    BoundedPoll::constant::<10_000>(crate::wait::SETTLE_ONE_MICRO, Holds::After);
 /// The vendor's delay after the start's enable and after the
 /// measurement's disable. SOURCE: rev0 ROM `phy_iq_est_enable` and
 /// `phy_iq_est_disable`, `ets_delay_us(1)` each.
-pub(crate) const ENABLE_SETTLE_MICROS: u64 = 1;
-const ENABLE_SETTLE: SettleLimit =
-    oer_portable_time_contracts_settle::SettleLimit::constant::<ENABLE_SETTLE_MICROS>();
+pub(crate) const ENABLE_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
+    oer_portable_time_contracts_settle::SettleLimit::constant::<1>();
 
 /// The longest [`dc_iq`] spins: its two enable settles and a poll that
 /// never sees ready, every sample with its hold.
 #[cfg(test)]
-pub(crate) const DC_IQ_BOUND: Duration = Duration::from_micros(
-    2 * ENABLE_SETTLE_MICROS + READINESS_SAMPLES as u64 * READINESS_HOLD_MICROS,
-);
+pub(crate) const DC_IQ_BOUND: Duration =
+    crate::wait::bound::total([(2, ENABLE_SETTLE.limit()), (1, READINESS_POLL.longest())]);
 
 /// What the readiness poll saw: ready or not, and how many samples that
 /// were not ready showed the activity indication, counted with the
@@ -157,44 +151,29 @@ pub(crate) struct Readiness {
 }
 
 /// The estimator's readiness poll, the one every procedure over the
-/// estimator takes: [`READINESS_SAMPLES`] reads at most, a hold of
-/// [`READINESS_HOLD_MICROS`] after each that is not ready, tallied as one
-/// poll of [`Polled::DcIqReadiness`].
+/// estimator takes: [`READINESS_POLL`], tallied as one poll of
+/// [`Polled::DcIqReadiness`].
 pub(crate) fn await_ready<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
 ) -> Readiness {
-    let started = poll_started(counter);
-    let mut reads = 0_u32;
-    let mut readiness = Readiness {
-        ready: crate::wait::Seen::NotReady,
-        activity_edges: 0,
+    use oer_soc_espressif_esp32s31_hal::radio::phy::iq_estimator::{
+        EstimatorReadiness, sample_readiness,
     };
-    for _ in 0..READINESS_SAMPLES {
-        reads = reads.saturating_add(1);
-        use oer_soc_espressif_esp32s31_hal::radio::phy::iq_estimator::{
-            EstimatorReadiness, sample_readiness,
-        };
+    let mut activity_edges = 0_u16;
+    let Ok(sampled) = READINESS_POLL.tallied(counter, Polled::DcIqReadiness, || {
         let sample = sample_readiness(registers);
-        if sample == EstimatorReadiness::Ready {
-            readiness.ready = crate::wait::Seen::Ready;
-            break;
-        }
         if sample == EstimatorReadiness::Active {
             // SOURCE: rev0 ROM `phy_iq_est_enable` counts the indication
             // in a halfword that wraps.
-            readiness.activity_edges = readiness.activity_edges.wrapping_add(1);
+            activity_edges = activity_edges.wrapping_add(1);
         }
-        crate::wait::short_settle(counter, READINESS_HOLD);
+        Ok::<_, core::convert::Infallible>((sample == EstimatorReadiness::Ready).then_some(()))
+    });
+    Readiness {
+        ready: sampled.seen(),
+        activity_edges,
     }
-    poll_ended(
-        counter,
-        Polled::DcIqReadiness,
-        started,
-        reads,
-        readiness.ready,
-    );
-    readiness
 }
 
 /// The estimator's start, as the vendor's `phy_iq_est_enable` begins it:
@@ -359,21 +338,6 @@ pub fn calculate_dc_iq_estimate(
     let power = phy_linear_to_db(linear, 0).wrapping_add(8) >> 4;
     PhyDcIqEstimate { i, q, power }
 }
-
-// A settle the procedures spin lies within the spun limit.
-const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < READINESS_HOLD_MICROS {
-    panic!("the spun limit holds the estimator poll's hold");
-};
-
-// A settle the procedures spin lies within the spun limit.
-const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < ENABLE_SETTLE_MICROS {
-    panic!("the spun limit holds the estimator's enable settle");
-};
-
-// A settle the procedures spin lies within the spun limit.
-const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < ENABLE_SETTLE_MICROS {
-    panic!("the spun limit holds the estimator's disable settle");
-};
 
 #[cfg(test)]
 mod tests;

@@ -77,16 +77,28 @@ impl<A: Answers> Timer for RunCounter<'_, A> {
 
 impl<A: Answers> WaitTally for RunCounter<'_, A> {
     const COUNTS: bool = false;
-    fn waited(&self, _kind: Waited, _asked: u64, _taken: u64) {}
-    fn polled(&self, _kind: Polled, _reads: u32, _ready: Seen, _taken: u64) {}
+    fn waited(
+        &self,
+        _kind: Waited,
+        _asked: oer_portable_time_values::Duration,
+        _taken: oer_portable_time_values::Duration,
+    ) {
+    }
+    fn polled(&self, _kind: Polled, _reads: u32, _ready: Seen, _taken: crate::wait::PollSpan) {}
 }
 
 /// The journal alone counts no wait's kind: what is asked of time is in its
 /// record.
 impl<A: Answers, M: Copy> WaitTally for JournalLog<A, M> {
     const COUNTS: bool = false;
-    fn waited(&self, _kind: Waited, _asked: u64, _taken: u64) {}
-    fn polled(&self, _kind: Polled, _reads: u32, _ready: Seen, _taken: u64) {}
+    fn waited(
+        &self,
+        _kind: Waited,
+        _asked: oer_portable_time_values::Duration,
+        _taken: oer_portable_time_values::Duration,
+    ) {
+    }
+    fn polled(&self, _kind: Polled, _reads: u32, _ready: Seen, _taken: crate::wait::PollSpan) {}
 }
 
 /// A settle of `micros` on `counter`, as an expectation writes the

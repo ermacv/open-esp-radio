@@ -212,8 +212,21 @@ impl oer_portable_time_contracts_settle::SettleCounter for Time {
 
 impl WaitTally for Time {
     const COUNTS: bool = false;
-    fn waited(&self, _kind: Waited, _asked: u64, _taken: u64) {}
-    fn polled(&self, _kind: Polled, _reads: u32, _ready: Seen, _taken: u64) {}
+    fn waited(
+        &self,
+        _kind: Waited,
+        _asked: oer_portable_time_values::Duration,
+        _taken: oer_portable_time_values::Duration,
+    ) {
+    }
+    fn polled(
+        &self,
+        _kind: Polled,
+        _reads: u32,
+        _ready: Seen,
+        _taken: oer_soc_espressif_esp32s31_drivers_radio_phy::wait::PollSpan,
+    ) {
+    }
 }
 
 /// Whether a task was woken since the last look.

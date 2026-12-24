@@ -105,7 +105,7 @@ pub const ARGUMENTS: [(Reg, u32); 3] = [
 /// - the RFPLL charge pump's status reads locked, its result field as
 ///   written. SOURCE: rev0 ROM `phy_rfpll_chgp_cal` reads the lock status
 ///   up to 100 times, 20 µs apart, and prints when it never sees it
-///   (`CHARGE_PUMP_LOCK_ATTEMPTS` in the PHY crate).
+///   (`CHARGE_PUMP_POLL` in the PHY crate).
 pub struct Settled(pub AnalogAsWritten);
 
 impl AnalogSpace for Settled {

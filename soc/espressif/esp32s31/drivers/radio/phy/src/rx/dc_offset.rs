@@ -197,20 +197,24 @@ const fn output_configuration(configuration: [u32; 2], i: i16, q: i16) -> [u32; 
 /// `phy_pbus_rx_dco_cal(4000, …, 10, 0, 0)`.
 const RX_DCO_CONTROL: u16 = 0x0fa0;
 /// The settle before each estimate, the same calls' third argument.
-pub(crate) const RX_DCO_SETTLE_MICROS: u64 = 10;
 const RX_DCO_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
-    oer_portable_time_contracts_settle::SettleLimit::constant::<RX_DCO_SETTLE_MICROS>();
+    oer_portable_time_contracts_settle::SettleLimit::constant::<10>();
 
 /// The longest [`rx_dco`] spins: every iteration's two force tests, its
 /// settle and a DC/IQ estimate whose poll never sees ready, after the four
 /// set-up force tests.
 #[cfg(test)]
-pub(crate) const RX_DCO_BOUND: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        (4 + 2 * MAX_ITERATIONS as u64) * crate::analog::pbus::FORCE_TEST_BOUND.as_micros()
-            + MAX_ITERATIONS as u64
-                * (RX_DCO_SETTLE_MICROS + crate::calibration::estimator::DC_IQ_BOUND.as_micros()),
-    );
+pub(crate) const RX_DCO_BOUND: oer_portable_time_values::Duration = crate::wait::bound::total([
+    (
+        4 + 2 * MAX_ITERATIONS as u64,
+        crate::analog::pbus::FORCE_TEST_BOUND,
+    ),
+    (MAX_ITERATIONS as u64, RX_DCO_SETTLE.limit()),
+    (
+        MAX_ITERATIONS as u64,
+        crate::calibration::estimator::DC_IQ_BOUND,
+    ),
+]);
 
 /// The RX DCO's control field held cleared (pinned libphy
 /// `phy_xtal_duty_cal`, rev0 ROM `phy_pbus_rx_dco_cal`), a level run by
@@ -387,9 +391,10 @@ fn rx_dco_rounds<
 /// whose poll never sees ready.
 #[cfg(test)]
 pub(crate) const RX_DC_MINIMUM_BOUND: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        RX_DC_MINIMUM_MAX_ATTEMPTS as u64 * crate::calibration::estimator::DC_IQ_BOUND.as_micros(),
-    );
+    crate::wait::bound::total([(
+        RX_DC_MINIMUM_MAX_ATTEMPTS as u64,
+        crate::calibration::estimator::DC_IQ_BOUND,
+    )]);
 
 /// The search for the RX DC estimate of least power, whole:
 /// `phy_rxdc_est_min`. Up to eight DC/IQ estimates; an estimate below the power found so far is kept when no
@@ -427,11 +432,6 @@ pub(crate) fn rx_dc_minimum<
         }
     }
 }
-
-// A settle the procedures spin lies within the spun limit.
-const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < RX_DCO_SETTLE_MICROS {
-    panic!("the spun limit holds the RX DCO's settle");
-};
 
 #[cfg(test)]
 mod tests;

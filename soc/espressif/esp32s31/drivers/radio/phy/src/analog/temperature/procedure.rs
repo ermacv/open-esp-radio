@@ -164,10 +164,10 @@ pub const fn selected_from(found: TemperatureRange, code: u8) -> TemperatureRang
 /// DAC's write and the range's write.
 #[cfg(test)]
 pub(crate) const TEMPERATURE_BOUND: oer_portable_time_values::Duration =
-    oer_portable_time_values::Duration::from_micros(
-        (crate::analog::i2c::COMMAND_WAITS + 2 * crate::analog::i2c::FIELD_WRITE_WAITS)
-            * crate::wait::poll::OBSERVATION_MICROS,
-    );
+    crate::wait::bound::total([(
+        crate::analog::i2c::COMMAND_WAITS + 2 * crate::analog::i2c::FIELD_WRITE_WAITS,
+        crate::wait::poll::OBSERVATION.limit(),
+    )]);
 
 /// Rev0 ROM `phy_tsens_temp_read`, whole. The vendor writes the range's
 /// DAC on every sample outside the range, even when it selects the same

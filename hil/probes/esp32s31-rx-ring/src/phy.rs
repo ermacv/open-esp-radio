@@ -4,13 +4,16 @@
 //! reads them between its scopes and its turns.
 
 use crate::pair::{Readings, cause_and_power, power, push};
-use crate::radio::{Radio, poll_apart, saturated};
+use crate::radio::{Radio, poll_apart};
 use oer_hil_services_radio_pair::{self as service, Item, Reading, Value};
 use oer_portable_time_embassy::EmbassyClock;
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::record::{
     PhyRecord, RxDcSearches, Transaction, Vertices, WaitSite,
 };
-use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{Polled, Seen, WaitTally, Waited};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{
+    PollSpan, Polled, Seen, WaitTally, Waited,
+};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{PhyCalibrationSnapshot, PhyObserver, Rf};
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
 use oer_soc_espressif_esp32s31_hal::power::ChipClockWords;
@@ -67,7 +70,7 @@ impl WaitBook {
 
 impl WaitTally for WaitBook {
     const COUNTS: bool = true;
-    fn waited(&self, kind: Waited, asked_micros: u64, taken_micros: u64) {
+    fn waited(&self, kind: Waited, asked: Duration, taken: Duration) {
         use crate::book::WaitKind;
         let kind = match kind {
             Waited::SettleSpun => WaitKind::SettleSpun,
@@ -75,9 +78,9 @@ impl WaitTally for WaitBook {
             Waited::Completion => WaitKind::Completion,
         };
         self.running
-            .waited(kind, saturated(asked_micros), saturated(taken_micros));
+            .waited(kind, asked.record_micros(), taken.record_micros());
     }
-    fn polled(&self, kind: Polled, reads: u32, ready: Seen, taken_micros: u64) {
+    fn polled(&self, kind: Polled, reads: u32, ready: Seen, taken: PollSpan) {
         use crate::book::PollKind;
         let kind = match kind {
             Polled::DcIqReadiness => PollKind::DcIqReadiness,
@@ -96,7 +99,7 @@ impl WaitTally for WaitBook {
             Seen::NotReady => crate::book::Seen::NotReady,
         };
         self.running
-            .polled(kind, reads, seen, saturated(taken_micros));
+            .polled(kind, reads, seen, taken.record_micros());
     }
 }
 
@@ -683,16 +686,18 @@ pub(crate) fn record_of(
 /// One conversion of the power detector, counted into `conversions`.
 pub(crate) fn converted(
     conversions: &mut service::Conversions,
-    elapsed_micros: u64,
-    observations: u16,
+    elapsed: PollSpan,
+    observations: u32,
     ready: Seen,
 ) {
+    // The record's cell is a halfword, held at its greatest.
+    let observations = u16::try_from(observations).unwrap_or(u16::MAX);
     conversions.most_observations = conversions.most_observations.max(observations);
     if ready == Seen::NotReady {
         conversions.not_ready = conversions.not_ready.saturating_add(1);
         return;
     }
-    let elapsed = saturated(elapsed_micros);
+    let elapsed = elapsed.record_micros();
     if conversions.ready == 0 {
         conversions.earliest_micros = elapsed;
         conversions.latest_micros = elapsed;

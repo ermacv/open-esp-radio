@@ -33,6 +33,7 @@ use crate::ours::Counting;
 
 pub mod ampdu_delimiters;
 pub mod bt_tx_pwctrl;
+pub mod dis_hw_set_freq;
 pub mod he_ampdu_length;
 pub mod mac_quiet;
 pub mod mac_start;
@@ -654,6 +655,9 @@ pub enum Paired {
     TsensTempRead,
     /// `phy_open_i2c_xpd_new` against our opening of the bus's power.
     OpenI2cXpd,
+    /// `phy_dis_hw_set_freq_new` against our switch of the hardware frequency
+    /// control off.
+    DisHwSetFreq,
     /// `phy_tsens_read_init` against the sensor's power-on for a
     /// registration.
     TsensReadInit,
@@ -683,9 +687,10 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
+        Self::DisHwSetFreq,
         Self::TsensReadInit,
         Self::TxdcPwdet,
         Self::BtTxPwctrl,
@@ -702,6 +707,7 @@ impl Paired {
         match self {
             Self::TsensTempRead => tsens::PAIR.name,
             Self::OpenI2cXpd => open_i2c::PAIR.name,
+            Self::DisHwSetFreq => dis_hw_set_freq::PAIR.name,
             Self::TsensReadInit => tsens_init::PAIR.name,
             Self::TxdcPwdet => txdc_pwdet::PAIR.name,
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.name,
@@ -719,6 +725,7 @@ impl Paired {
         match self {
             Self::TsensTempRead => tsens::PAIR.vendor,
             Self::OpenI2cXpd => open_i2c::PAIR.vendor,
+            Self::DisHwSetFreq => dis_hw_set_freq::PAIR.vendor,
             Self::TsensReadInit => tsens_init::PAIR.vendor,
             Self::TxdcPwdet => txdc_pwdet::PAIR.vendor,
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.vendor,
@@ -736,6 +743,7 @@ impl Paired {
         match self {
             Self::TsensTempRead => tsens::PAIR.standing(),
             Self::OpenI2cXpd => open_i2c::PAIR.standing(),
+            Self::DisHwSetFreq => dis_hw_set_freq::PAIR.standing(),
             Self::TsensReadInit => tsens_init::PAIR.standing(),
             Self::TxdcPwdet => txdc_pwdet::PAIR.standing(),
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.standing(),
@@ -753,6 +761,7 @@ impl Paired {
         match self {
             Self::TsensTempRead => tsens::PAIR.differences.len(),
             Self::OpenI2cXpd => open_i2c::PAIR.differences.len(),
+            Self::DisHwSetFreq => dis_hw_set_freq::PAIR.differences.len(),
             Self::TsensReadInit => tsens_init::PAIR.differences.len(),
             Self::TxdcPwdet => txdc_pwdet::PAIR.differences.len(),
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.differences.len(),
@@ -770,6 +779,7 @@ impl Paired {
         match self {
             Self::TsensTempRead => tsens::PAIR.start,
             Self::OpenI2cXpd => open_i2c::PAIR.start,
+            Self::DisHwSetFreq => dis_hw_set_freq::PAIR.start,
             Self::TsensReadInit => tsens_init::PAIR.start,
             Self::TxdcPwdet => txdc_pwdet::PAIR.start,
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.start,
@@ -799,6 +809,9 @@ impl Paired {
                 format!("DAC {} code {}", case.dac, case.code)
             }),
             Self::OpenI2cXpd => report(&open_i2c::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::DisHwSetFreq => report(&dis_hw_set_freq::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
             Self::TsensReadInit => report(&tsens_init::PAIR, image, functions, hold, |case| {

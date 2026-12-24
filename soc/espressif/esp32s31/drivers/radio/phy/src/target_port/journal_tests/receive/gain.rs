@@ -1128,12 +1128,14 @@ fn the_rx_gain_spins_within_its_bound() {
         calibration::estimator::DC_IQ_BOUND,
         rx::{
             dc_offset::{RX_DC_MINIMUM_BOUND, RX_DC_MINIMUM_MAX_ATTEMPTS},
-            gain::{BASEBAND_ROUNDS, RADIO_ROUNDS, RX_GAIN_BOUND, SEARCH_SETTLE_MICROS},
+            gain::{BASEBAND_ROUNDS, RADIO_ROUNDS, RX_GAIN_BOUND, SEARCH_SETTLE},
         },
     };
     let mut devices = models(Receiver::Loud);
     devices.fe.pbus = Pbus::new(PbusScript::Idle(HostIdle::AfterEachCommand(
-        oer_portable_time_values::Duration::from_micros(crate::wait::poll::OBSERVATION_MICROS + 1),
+        oer_portable_time_values::Duration::from_micros(
+            crate::wait::poll::OBSERVATION.limit().as_micros() + 1,
+        ),
     )));
     let mut log = JournalLog::new(devices);
     let ((result, _), _) = journalled(&mut log, |counter, hardware, record| {
@@ -1166,12 +1168,13 @@ fn the_rx_gain_spins_within_its_bound() {
             + 2 * 2 * 7
     );
     let settles = 2 * baseband + radio;
-    let field = crate::analog::i2c::FIELD_WRITE_WAITS * crate::wait::poll::OBSERVATION_MICROS;
+    let field =
+        crate::analog::i2c::FIELD_WRITE_WAITS * crate::wait::poll::OBSERVATION.limit().as_micros();
     assert_eq!(
         RX_GAIN_BOUND.as_micros(),
         forces * FORCE_TEST_BOUND.as_micros()
             + minimums * RX_DC_MINIMUM_BOUND.as_micros()
-            + settles * SEARCH_SETTLE_MICROS
+            + settles * SEARCH_SETTLE.limit().as_micros()
             + 2 * field
             + 2 * crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND.as_micros()
             // Each bank's and each publication's work mode: its two

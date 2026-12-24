@@ -107,13 +107,7 @@ pub(crate) const SHARED_CALIBRATION_ON: FieldValue = routed!(
 const SEARCH_CONTROL: u16 = 0x800;
 
 /// The settle before each search's estimate.
-pub(crate) const SEARCH_SETTLE_MICROS: u64 = 10;
-const SEARCH_SETTLE: SettleLimit = match SettleLimit::new(
-    oer_portable_time_values::Duration::from_micros(SEARCH_SETTLE_MICROS),
-) {
-    Some(limit) => limit,
-    None => panic!("the search's settle lies within the longest a settle may wait"),
-};
+pub(crate) const SEARCH_SETTLE: SettleLimit = SettleLimit::constant::<10>();
 
 /// A search round's measurements: whether each is the high one, and the
 /// level forced before it. A baseband round measures at its low level and
@@ -130,28 +124,46 @@ const DCO_UNSET: u16 = 0x100;
 /// fine searches, then both banks' publication.
 #[cfg(test)]
 pub(crate) const RX_GAIN_BOUND: oer_portable_time_values::Duration = {
-    use crate::analog::pbus::FORCE_TEST_BOUND;
-    let force = FORCE_TEST_BOUND.as_micros();
-    let field = crate::analog::i2c::FIELD_WRITE_WAITS * crate::wait::poll::OBSERVATION_MICROS;
-    let minimum = crate::rx::dc_offset::RX_DC_MINIMUM_BOUND.as_micros();
+    use crate::{analog::pbus::FORCE_TEST_BOUND, wait::bound::total};
+    let minimum = crate::rx::dc_offset::RX_DC_MINIMUM_BOUND;
     // A baseband search's round: two DCO forces, two levels, two settles and
     // two minimums; a radio search's: two forces, a settle and a minimum.
-    let baseband =
-        BASEBAND_ROUNDS as u64 * (4 * force + 2 * SEARCH_SETTLE_MICROS + 2 * minimum) + 2 * force;
-    let radio = RADIO_ROUNDS as u64 * (2 * force + SEARCH_SETTLE_MICROS + minimum) + 2 * force;
+    let baseband = total([
+        (BASEBAND_ROUNDS as u64 * 4 + 2, FORCE_TEST_BOUND),
+        (BASEBAND_ROUNDS as u64 * 2, SEARCH_SETTLE.limit()),
+        (BASEBAND_ROUNDS as u64 * 2, minimum),
+    ]);
+    let radio = total([
+        (RADIO_ROUNDS as u64 * 2 + 2, FORCE_TEST_BOUND),
+        (RADIO_ROUNDS as u64, SEARCH_SETTLE.limit()),
+        (RADIO_ROUNDS as u64, minimum),
+    ]);
     let wifi = WIFI_CALIBRATION_GAIN.len() as u64;
     let shared = SHARED_CALIBRATION_GAIN.len() as u64;
-    // Each gain's four DCO forces and three gain forces, and the shared
-    // bank's mixer force.
-    let gains = wifi * (7 * force + baseband) + shared * (8 * force + baseband);
-    let fine = FINE_CODES as u64 * (force + radio);
-    let bank = crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND.as_micros()
-        + (RX_ON.len() + RX_OFF.len()) as u64 * force
-        + 3;
-    let publish = 2 * (2 * RX_ON.len() as u64 * force + 3);
-    oer_portable_time_values::Duration::from_micros(
-        2 * bank + force + 2 * field + gains + fine + publish,
-    )
+    let bank = total([
+        (1, crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND),
+        ((RX_ON.len() + RX_OFF.len()) as u64, FORCE_TEST_BOUND),
+        (1, crate::analog::pbus::WORK_MODE_BOUND),
+    ]);
+    let publication = total([
+        (2 * RX_ON.len() as u64, FORCE_TEST_BOUND),
+        (1, crate::analog::pbus::WORK_MODE_BOUND),
+    ]);
+    total([
+        (2, bank),
+        (1, FORCE_TEST_BOUND),
+        (
+            2 * crate::analog::i2c::FIELD_WRITE_WAITS,
+            crate::wait::poll::OBSERVATION.limit(),
+        ),
+        // Each gain's four DCO forces and three gain forces, and the shared
+        // bank's mixer force.
+        (wifi * 7 + shared * 8, FORCE_TEST_BOUND),
+        (wifi + shared, baseband),
+        (FINE_CODES as u64, FORCE_TEST_BOUND),
+        (FINE_CODES as u64, radio),
+        (2, publication),
+    ])
 };
 #[cfg(test)]
 pub(crate) const BASEBAND_ROUNDS: u8 = 12;
@@ -813,11 +825,6 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Force
         first
     }
 }
-
-// A settle the procedures spin lies within the spun limit.
-const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < SEARCH_SETTLE_MICROS {
-    panic!("the spun limit holds the search's settle");
-};
 
 #[cfg(test)]
 mod tests {

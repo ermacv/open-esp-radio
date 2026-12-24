@@ -1,10 +1,11 @@
-//! Direct hardware observation: a named settle bounded in time, and the
-//! the time bounds of measured direct observations.
+//! Direct hardware observation: a named settle bounded in time, and a poll bounded in
+//! samples ([`BoundedPoll`]).
 
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, SettleLimit, Unsettled};
+use oer_portable_time_values::Duration;
 use oer_portable_values_counter::{Reading, Ticks};
 
-use super::{Polled, WaitTally};
+use super::{PollSpan, Polled, Seen, WaitTally};
 
 /// The longest a direct observation of a measured site may wait: the worst
 /// measured direct wait was 87 reads, 2976 cycles (18.6 µs at 160 MHz)
@@ -16,16 +17,14 @@ use super::{Polled, WaitTally};
 /// in 18.6 µs, about 0.2 µs a pass). It holds its level off for at most
 /// its 20 µs and a pass past them. Each site says how many such polls it
 /// makes and the longest stretch they make together.
-pub(crate) const OBSERVATION_MICROS: u64 = 20;
-const OBSERVATION_SETTLE_LIMIT: SettleLimit =
-    oer_portable_time_contracts_settle::SettleLimit::constant::<OBSERVATION_MICROS>();
+pub(crate) const OBSERVATION: SettleLimit = SettleLimit::constant::<20>();
 
 /// The observation settle on `counter`: a device's wait, each use counted
 /// from its own start. A command of the analog bus waits in two (before its
 /// start and for its completion), a field write in four, a force test in
 /// one.
 pub(crate) const fn observation_settle<K: SettleCounter + ?Sized>(counter: &K) -> Settle<'_, K> {
-    Settle::new(OBSERVATION_SETTLE_LIMIT, counter)
+    Settle::new(OBSERVATION, counter)
 }
 
 /// One wait of a device on `counter`, an observation settle, reported to
@@ -104,19 +103,155 @@ pub(crate) fn poll_ended<K: SettleCounter + WaitTally + ?Sized>(
 ) {
     if let Some(started) = started {
         let taken = counter.sample().since(started);
-        counter.polled(kind, reads, ready, micros_of(counter, taken));
+        counter.polled(kind, reads, ready, told(counter, taken));
     }
 }
 
-/// `span` of `counter` in whole microseconds, rounded down: how many of its
-/// one-microsecond limits lie in it.
-pub(crate) fn micros_of<K: SettleCounter + ?Sized>(counter: &K, span: Ticks<K::Counter>) -> u64 {
+/// `span` of `counter` as its time, in whole microseconds, rounded down: how many of
+/// its one-microsecond limits lie in it.
+pub(crate) fn told<K: SettleCounter + ?Sized>(counter: &K, span: Ticks<K::Counter>) -> PollSpan {
     // A limit of a microsecond has a tick on every counter: it is rounded up.
-    span.whole(counter.cycles(super::SETTLE_ONE_MICRO))
-        .map_or(0, u64::from)
+    PollSpan::from_micros(
+        span.whole(counter.cycles(super::SETTLE_ONE_MICRO))
+            .map_or(0, u64::from),
+    )
 }
 
-/// Observe until `attempt` yields a value or [`OBSERVATION_SETTLE_LIMIT`] has
+/// Where a bounded poll's hold stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Holds {
+    /// Before every sample, the first too.
+    Before,
+    /// After every sample that did not answer, the last too.
+    After,
+    /// Between each two samples: none before the first, none after the last.
+    Between,
+}
+
+/// A poll bounded in samples: how many it takes at most, the hold and where the hold
+/// stands. The loop and the longest time it holds are both read of this value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct BoundedPoll {
+    samples: core::num::NonZeroU32,
+    hold: SettleLimit,
+    holds: Holds,
+}
+
+/// How a bounded poll ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Sampled<T> {
+    /// What a sample answered; none where the samples ran out.
+    pub(crate) answer: Option<T>,
+    /// The samples taken, the one that answered among them.
+    pub(crate) reads: u32,
+}
+
+impl<T> Sampled<T> {
+    /// Whether a sample answered.
+    pub(crate) const fn seen(&self) -> Seen {
+        match self.answer {
+            Some(_) => Seen::Ready,
+            None => Seen::NotReady,
+        }
+    }
+}
+
+impl BoundedPoll {
+    /// `SAMPLES` samples at most, with `hold` where `holds` says. No samples refuse to
+    /// build.
+    pub(crate) const fn constant<const SAMPLES: u32>(hold: SettleLimit, holds: Holds) -> Self {
+        Self {
+            samples: const {
+                match core::num::NonZeroU32::new(SAMPLES) {
+                    Some(samples) => samples,
+                    None => panic!("a poll takes a sample"),
+                }
+            },
+            hold,
+            holds,
+        }
+    }
+
+    /// The most samples it takes.
+    #[cfg(test)]
+    pub(crate) const fn samples(self) -> u32 {
+        self.samples.get()
+    }
+
+    /// How long a poll that no sample answers holds; the samples come beside it.
+    pub(crate) const fn longest(self) -> Duration {
+        let holds = match self.holds {
+            Holds::Before | Holds::After => self.samples.get(),
+            Holds::Between => self.samples.get().saturating_sub(1),
+        };
+        self.hold.limit().saturating_mul(holds as u64)
+    }
+
+    /// Sample until one answers or they run out, each hold spun on `counter`.
+    ///
+    /// # Errors
+    ///
+    /// A sample's own failure, at once: nothing is held after it.
+    pub(crate) fn run<K: SettleCounter + ?Sized, T, E>(
+        self,
+        counter: &K,
+        sample: impl FnMut() -> Result<Option<T>, E>,
+    ) -> Result<Sampled<T>, E> {
+        self.run_held(|hold| super::short_settle(counter, hold), sample)
+    }
+
+    /// [`run`](Self::run), each hold made by `held`.
+    ///
+    /// # Errors
+    ///
+    /// As [`run`](Self::run).
+    pub(crate) fn run_held<T, E>(
+        self,
+        held: impl Fn(SettleLimit),
+        mut sample: impl FnMut() -> Result<Option<T>, E>,
+    ) -> Result<Sampled<T>, E> {
+        let mut reads = 0_u32;
+        loop {
+            if self.holds == Holds::Before {
+                held(self.hold);
+            }
+            reads = reads.saturating_add(1);
+            let answer = sample()?;
+            if answer.is_some() {
+                return Ok(Sampled { answer, reads });
+            }
+            let last = reads >= self.samples.get();
+            match self.holds {
+                Holds::After => held(self.hold),
+                Holds::Between if !last => held(self.hold),
+                Holds::Before | Holds::Between => {}
+            }
+            if last {
+                return Ok(Sampled { answer, reads });
+            }
+        }
+    }
+
+    /// [`run`](Self::run), told to the counter's tally as one poll of `kind`; one a
+    /// sample's failure ends is not told.
+    ///
+    /// # Errors
+    ///
+    /// As [`run`](Self::run).
+    pub(crate) fn tallied<K: SettleCounter + WaitTally + ?Sized, T, E>(
+        self,
+        counter: &K,
+        kind: Polled,
+        sample: impl FnMut() -> Result<Option<T>, E>,
+    ) -> Result<Sampled<T>, E> {
+        let started = poll_started(counter);
+        let sampled = self.run(counter, sample)?;
+        poll_ended(counter, kind, started, sampled.reads, sampled.seen());
+        Ok(sampled)
+    }
+}
+
+/// Observe until `attempt` yields a value or [`OBSERVATION`] has
 /// passed on `counter`; the first observation always runs, and so does one
 /// after the limit was seen.
 #[inline]
@@ -219,8 +354,8 @@ mod tests {
 
     impl WaitTally for Told {
         const COUNTS: bool = true;
-        fn waited(&self, _: super::super::Waited, _: u64, _: u64) {}
-        fn polled(&self, _: Polled, _: u32, _: super::super::Seen, _: u64) {
+        fn waited(&self, _: super::super::Waited, _: Duration, _: Duration) {}
+        fn polled(&self, _: Polled, _: u32, _: super::super::Seen, _: PollSpan) {
             self.0.borrow_mut().push("polled");
         }
     }
