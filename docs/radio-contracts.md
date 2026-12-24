@@ -15,23 +15,21 @@ Work the backend performs without software on the air timeline
 (acknowledgement turnaround, FCS or CRC, hardware retransmission, hardware
 ciphers) lies below the port. Work that software decides (retry policy, rate
 selection, reordering, sequence numbers, scanning, beacons, power-save policy)
-lies above it, in portable code. A backend that also performs work above the
-port reports it in its capabilities, and the portable owner delegates instead
-of doing it. For IEEE 802.11 one publication is one hardware transmission
-attempt and the caller chooses the retry plan; the backend always draws
-contention below the port. The core allocates protected MPDU packet numbers
+lies above it, in portable code, once for every backend: no backend reports
+that it does such work itself. For IEEE 802.11 one publication is one hardware
+transmission attempt, and the caller chooses the retry plan and draws the
+contention; the backend writes the count it is given. The core allocates protected MPDU packet numbers
 before handoff; the backend formats the supplied PN with the installed key ID
 in the CCMP header, which retries retain.
 
-## Five parts of every port
+## The parts of every port
 
 | Part | Semantics |
 | --- | --- |
 | Submission | Immediate admission of one request with a caller-chosen correlation identity. A refusal is the call's result, never a later event, and a value, not a fault. Synchronous when the backend can decide without waiting; asynchronous only if the backend needs a fresh hardware reading, with a bounded wait that depends on no other submission or event |
 | Events | One asynchronous stream of owned events with exactly one consumer; loss is counted, never silent (the receive port's keeper counts each frame it had no place for) |
-| Capabilities | What the backend supports and does autonomously, read before submission |
+| Capabilities | What the backend supports, read before submission |
 | Lifecycle | Enable, disable and cancellation of submitted work, each with a terminal event; disable ends the work in flight first |
-| Clock | The backend's radio time with its resolution and its relation to monotonic time (`ClockInfo`), see [time](time.md) |
 
 - **Correlation identities.** Each port has its own identity type, so a
   completion of one port cannot be taken for another's work.
@@ -43,12 +41,14 @@ in the CCMP header, which retries retain.
   out the port (for the protocol's consumer) and a control (for the
   composition: the backend's own operations such as statistics and diagnostic
   reads); uninstall consumes both, so "not installed" is never a refusal.
-- **Capabilities in three places.** A structural optional feature (aggregate
-  transmission, TBTT reporting) is an extension trait: a backend without it
-  does not implement it, so it cannot be requested. Parametric limits (bands,
-  rates, queues, key slots, window sizes) are capabilities; a value outside
-  them is refused as unsupported and that refusal means nothing else. Why a
-  backend lacks something is written in its documentation, not in code.
+- **Capabilities are limits.** What a backend sends and receives (bands, rates,
+  the longest aggregate, window sizes) is a constant record of its type, and a
+  backend that does not do a thing says so there: one that aggregates nothing
+  has the limit of one subframe. A value outside a limit is refused as
+  unsupported, at build where it is a constant, and that refusal means nothing
+  else. What an installation has places for (key places, group key slots,
+  agreements) is its layout. Why a backend lacks something is written in its
+  documentation, not in code.
 - **Shared RF path.** Protocols name themselves with `RadioClient`
   (`oer-protocols-radio-contracts-coex`) and name each request by the port's own `Operation`
   enum; the chip family's coexistence owner maps both onto its arbitration

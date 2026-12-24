@@ -219,14 +219,16 @@ pub enum StartFailure {
 /// A start's poll.
 #[derive(Debug)]
 pub enum StartPoll<'id> {
-    /// Still in progress; the port's facts wake.
+    /// Still in progress: the port wakes its caller when it may go on, which no fact says.
     Pending(Starting<'id>),
     /// The radio runs: the machine's half and the controller's.
     Running(Running<'id>, LiveRunning<'id>),
 }
 
 /// A start that failed: the port stopped what it began before it
-/// answered, and the radio is stopped.
+/// answered, and the radio is stopped. What the port saw meanwhile has its answer
+/// with it: no fact stands that it needs a stop
+/// ([`Facts::needs_stop`](crate::Facts::needs_stop)), and no deadline of that start.
 #[derive(Debug)]
 pub struct StartFailed<'id> {
     /// The radio's position: stopped.
@@ -238,7 +240,7 @@ pub struct StartFailed<'id> {
 /// A retune's poll.
 #[derive(Debug)]
 pub enum RetunePoll<'id> {
-    /// Still in progress; the port's facts wake.
+    /// Still in progress: the port wakes its caller when it may go on, which no fact says.
     Pending(Retuning<'id>),
     /// The radio runs on the new channel: the machine's half and the
     /// controller's.
@@ -258,7 +260,7 @@ pub struct RetuneFailure<'id> {
 /// A stop's poll. A stop always ends.
 #[derive(Debug)]
 pub enum StopPoll<'id> {
-    /// Still in progress; the port's facts wake.
+    /// Still in progress: the port wakes its caller when it may go on, which no fact says.
     Pending(Stopping<'id>),
     /// The radio is stopped.
     Stopped(Stopped<'id>),
@@ -401,12 +403,13 @@ pub trait RadioPort<'id>: PortBase<'id> {
 
     /// Release the retired installation, with the stop's right.
     fn release(&mut self, retired: Retired<'id>, right: StopRight<'id>) -> Self::Released<'_>;
+}
 
+/// The rates a port sends on the channel it runs on: what a rate policy and a controller
+/// make their rates by. The engine is given checked ones and asks for none.
+pub trait PortRates<'id>: PortBase<'id> {
     /// The channel the port runs on.
     fn channel(&self) -> crate::Channel;
-
-    /// What the port aggregates.
-    fn ampdu_capabilities(&self) -> crate::AmpduCapabilities;
 
     /// The rate, when the port's capabilities send it on its channel: a
     /// check of the caller's value. Only this mints a [`PortRate`], which
@@ -421,6 +424,9 @@ pub trait RadioPort<'id>: PortBase<'id> {
 
     /// The rate, when the port aggregates at it.
     fn ampdu_rate(&self, rate: PortRate<'id, Self::Caps>) -> Option<AmpduRate<'id, Self::Caps>> {
-        AmpduRate::checked(rate, &self.ampdu_capabilities())
+        AmpduRate::checked(
+            rate,
+            &<Self::Caps as crate::Ieee80211Capabilities>::CAPS.ampdu,
+        )
     }
 }

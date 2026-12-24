@@ -1,11 +1,11 @@
 #![no_std]
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, ControlCommands, GroupKeyId, GroupNow, GroupPlace, GroupSlot, Station,
+    AccessPoint, GroupKeyId, GroupNow, GroupPlace, GroupSlot, LinkCommands, Station,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 // A key slot names its interface by its type: a station's slot is not an
 // access point's key place's.
-pub fn install<'id, P: ControlCommands<'id>>(
+pub fn install<'id, P: LinkCommands<'id>>(
     port: &mut P,
     station: GroupSlot<'id, Station>,
     access_point: GroupSlot<'id, AccessPoint>,

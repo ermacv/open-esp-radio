@@ -98,6 +98,8 @@ enum Fact {
     ShutAtAChainsEnd,
     /// A named TID's number was told at the end of its last frame.
     NamedAtAChainsEnd,
+    /// A named TID's number was told as its last buffer came back unused.
+    NamedAtAnUnusedBuffer,
     /// What waited through a hold went with its release.
     WentWithTheRelease,
     /// A link ended while its chain was on the air.
@@ -140,10 +142,13 @@ enum Move {
     Ended(Answer),
     /// A request.
     Asked(Ask),
-    /// The pump's turn: a round owed, or what waits for the air polled.
+    /// The pump's turn: a round owed.
     Turn,
     /// The network answers the oldest grant it holds.
     Answers,
+    /// The oldest grant is of a TID that was named meanwhile, and the MSDU it was for ended at
+    /// the network: its buffer comes back unused.
+    Declines,
 }
 
 /// The stop's last answer.
@@ -280,7 +285,7 @@ impl<'w, 'id> World<'w, 'id> {
             right,
             left: bounds,
             offered: 0,
-            owed: Rest::Wake(None),
+            owed: Rest::Event,
             stop: Stop::NotAsked,
             agreed: [false; 2],
             hold: None,
@@ -380,6 +385,12 @@ impl<'w, 'id> World<'w, 'id> {
         }
         if !self.around.net.held.is_empty() {
             moves.push(Move::Answers);
+            // One TID is named, so a grant that goes its way is of it alone.
+            if let Some(Naming::Draining(tid)) = self.naming()
+                && self.around.net.held[0].priorities().has(TIDS[tid])
+            {
+                moves.push(Move::Declines);
+            }
         }
         if self.on_air() {
             moves.push(Move::Ended(Answer::Ack));
@@ -400,10 +411,7 @@ impl<'w, 'id> World<'w, 'id> {
         if self.left.requests > 0 {
             moves.extend(self.requests().into_iter().map(Move::Asked));
         }
-        // A waiting write's end, the gate's closing and a stop's answer wait
-        // for the air to be quiet, as the model's "gate_closed" and
-        // "command_done": a turn before it changes nothing.
-        if self.owed == Rest::Round || (self.awaits_an_end() && !self.on_air()) {
+        if self.owed == Rest::Round {
             moves.push(Move::Turn);
         }
         moves
@@ -490,10 +498,7 @@ impl<'w, 'id> World<'w, 'id> {
                         port.acknowledge(FrameSet::from_bits(u64::MAX << 1));
                     }
                 }
-                Some(
-                    self.engine
-                        .transmitted(TxFacts::DUE, Signal::Quiet, &mut self.around.turn()),
-                )
+                Some(self.engine.transmitted(&mut self.around.turn()))
             }
             Move::Asked(ask) => {
                 self.left.requests -= 1;
@@ -504,8 +509,12 @@ impl<'w, 'id> World<'w, 'id> {
                 self.around.net.answer_oldest();
                 Some(self.engine.offered(&mut self.around.turn()))
             }
+            Move::Declines => {
+                self.around.net.decline_oldest();
+                Some(self.engine.offered(&mut self.around.turn()))
+            }
         };
-        self.owed = rest.unwrap_or(Rest::Wake(None));
+        self.owed = rest.unwrap_or(Rest::Event);
         self.read_the_gate();
         for end in &self.around.told.keys[self.keys_told..] {
             self.keying = Awaited::No;
@@ -589,6 +598,10 @@ impl<'w, 'id> World<'w, 'id> {
                 ended && before.closing == Awaited::Yes && self.closing == Awaited::No,
             ),
             (Fact::NamedAtAChainsEnd, ended && !before.told && self.told),
+            (
+                Fact::NamedAtAnUnusedBuffer,
+                step == Move::Declines && !before.told && self.told,
+            ),
             (
                 Fact::WentWithTheRelease,
                 step == Move::Asked(Ask::Release) && !went.is_empty(),
@@ -1088,17 +1101,19 @@ impl<'w, 'id> World<'w, 'id> {
         // consecutive numbers, a number a sequence request took aside.
         self.check_order();
         // Nothing waits for a call nobody makes.
-        if rest == Some(Rest::Wake(None)) && !self.awaits_an_end() && self.flowing() {
+        if rest == Some(Rest::Event) && self.flowing() {
             let before = (
                 self.around.net.home().len(),
                 self.around.port.published().len(),
                 self.places(),
+                self.engine.key(),
             );
             let again = self.engine.round(&mut self.around.turn());
             let after = (
                 self.around.net.home().len(),
                 self.around.port.published().len(),
                 self.places(),
+                self.engine.key(),
             );
             if before != after || again == Rest::Round {
                 self.problems.push("work waits for a call nobody makes");
@@ -1328,7 +1343,8 @@ const EVERY: [Fact; 11] = [
 ];
 
 /// And one beside a network that answers later.
-const LATER: [Fact; 6] = [
+const LATER: [Fact; 7] = [
+    Fact::NamedAtAnUnusedBuffer,
     Fact::WrittenForNobody,
     Fact::WrittenForAHeldLink,
     Fact::WrittenForANamedTid,

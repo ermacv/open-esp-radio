@@ -50,10 +50,14 @@ fn every_valid_header_shape_round_trips_and_leaves_its_tail_untouched() {
         let mut out = [0xa5; 40];
         assert_eq!(
             header.encode(&mut out),
-            Ok(expected.len()),
+            Ok(crate::frame::MacHeaderLength::new(expected.len()).unwrap()),
             "control {raw:#06x}"
         );
-        assert_eq!(header.header_len(), expected.len(), "control {raw:#06x}");
+        assert_eq!(
+            header.header_len().get(),
+            expected.len(),
+            "control {raw:#06x}"
+        );
         assert_eq!(&out[..expected.len()], expected, "control {raw:#06x}");
         assert!(out[expected.len()..].iter().all(|byte| *byte == 0xa5));
         assert_eq!(MacHeader::decode(&out), Some(header));
@@ -137,8 +141,8 @@ fn a_header_s_layout_is_the_one_its_frame_control_names() {
 fn a_short_buffer_is_refused_unwritten_and_a_short_frame_undecoded() {
     let bytes = header_octets(0x8388).unwrap();
     let header = MacHeader::decode(&bytes).unwrap();
-    assert_eq!(header.header_len(), 36);
-    for len in 0..header.header_len() {
+    assert_eq!(header.header_len().get(), 36);
+    for len in 0..header.header_len().get() {
         let mut short = [0xa5; 36];
         assert!(header.encode(&mut short[..len]).is_err());
         assert_eq!(short, [0xa5; 36]);

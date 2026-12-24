@@ -359,7 +359,7 @@ impl<K: Ieee80211Capabilities> HeRates<K> {
             if most.index() > 9 {
                 panic!("the capabilities name an HE MCS past the MAC's 9");
             }
-            if caps.rates.spatial_streams > 1 {
+            if caps.rates.spatial_streams.count() > 1 {
                 panic!("the capabilities name a second spatial stream");
             }
             if !Width::Mhz20.set().includes(caps.formats.he) {

@@ -61,18 +61,17 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AggregateEnd, AggregateOutcome, AggregatePpdu, Agreement, AgreementSlot,
     Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, AmpduPhy, BlockAckReport, ByCategory,
     CHAIN_FRAMES, ChainLength, Channel, ChannelWidth, ControlCommands, Delivery, EthernetAddresses,
-    Facts, FrameRoom, FrameSet, FrontLength, GatePort, GroupSlot, HardwareIs, HardwareService,
-    HeSu, Ieee80211Capabilities, Ieee80211Instant, IndeterminateCause, InstalledGroup,
-    InstalledPairwise, InterfaceLayout, InterfaceRole, Joins, Laying, Layout, LayoutRights,
-    Lendable, LinkCommands, LiveRunning, LowerMacCapabilities, NoBuffer, NotLaid, OutsideTheUnit,
-    PairwiseSlot, PortBase, PortKey, PortPools, PortSink, PortWake, Ppdu, Protection, Publish,
-    Published, QueueNow, RadioLayout, RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving,
-    RegulatedChannel, Rest, Retired, RetuneFailure, RetunePoll, Retuning, Running, RxHead, RxMeta,
-    Sent, SentOf, Settlement, Signal, SingleEnd, SingleOutcome, SinglePhy, SinglePpdu,
-    SingleResponse, Staged, StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station,
-    StationHe, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck,
-    SupportedChannel, TxFacts, TxOutcome, TxPort, TxQueue, TxTypes, UnitsHome, ValueCommand,
-    VifRole, Waiting,
+    Facts, FrameRoom, FrameSet, FrontLength, GatePort, GroupSlot, HardwareIs, HeSu,
+    Ieee80211Capabilities, IndeterminateCause, InstalledGroup, InstalledPairwise, InterfaceLayout,
+    InterfaceRole, Joins, Laying, Layout, LayoutRights, Lendable, LinkCommands, LiveRunning,
+    LowerMacCapabilities, NoBuffer, NotLaid, OutsideTheUnit, PairwiseSlot, PortBase, PortKey,
+    PortPools, PortRates, PortWake, Ppdu, Protection, Publish, Published, QueueNow, RadioLayout,
+    RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving, RegulatedChannel, Rest, Retired,
+    RetuneFailure, RetunePoll, Retuning, RingUnits, Running, RxHead, RxMeta, Sent, SentOf,
+    Settlement, Signal, SingleEnd, SingleOutcome, SinglePhy, SinglePpdu, SingleResponse, Staged,
+    StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station, StationHe, StopFrom,
+    StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, TxOutcome, TxPort,
+    TxQueue, TxTypes, UnitsHome, ValueCommand, VifRole, Waiting,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId, GroupKeyId};
@@ -82,7 +81,7 @@ use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, PhyRate};
 use oer_protocols_ieee80211_wire::security::Spp;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
-use oer_protocols_radio_contracts_installation::{ClockError, Mint, branded};
+use oer_protocols_radio_contracts_installation::{Mint, branded};
 use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
 
 /// The longest MPDU the model carries.
@@ -114,6 +113,13 @@ pub static MODEL_AMPDU_LENGTHS: AmpduLengthTable = {
     }
 };
 
+/// What the model aggregates.
+const MODEL_AMPDU: AmpduCapabilities = AmpduCapabilities {
+    max_subframes: MODEL_MAX_SUBFRAMES as u16,
+    formats: PhyFormat::Ht.set().union(PhyFormat::He.set()),
+    max_length: &MODEL_AMPDU_LENGTHS,
+};
+
 /// What the model serves.
 pub const MODEL_CAPABILITIES: LowerMacCapabilities = LowerMacCapabilities {
     bands: Band::Ghz2_4.set().union(Band::Ghz5.set()),
@@ -130,24 +136,23 @@ pub const MODEL_CAPABILITIES: LowerMacCapabilities = LowerMacCapabilities {
 
         he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
         he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
-        spatial_streams: 1,
+        spatial_streams: oer_protocols_ieee80211_wire::phy::SpatialStreams::ONE,
     },
-    services: HardwareService::Fcs
-        .set()
-        .union(HardwareService::ImmediateAck.set())
-        .union(HardwareService::CipherTransform.set())
-        .union(HardwareService::RxBlockAckMatching.set()),
-    tx_queues: 4,
-    max_mpdu_length: MODEL_MAX_MPDU as u16,
+    ampdu: MODEL_AMPDU,
+    max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<
+        MODEL_MAX_MPDU,
+    >(),
     tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
     individual_no_ack: PhyFormat::NonHt.set(),
     station_receive_filters: ReceiveRule::BSS_MEMBER.union(ReceiveRule::OtherBssManagement.set()),
     access_point_receive_filters: ReceiveRule::BSS_MEMBER.union(ReceiveRule::ProbeRequests.set()),
     rx_block_ack_max_tid: Tid::constant::<7>(),
-    rx_block_ack_max_window: 64,
+    rx_block_ack_max_window: Some(
+        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
+    ),
     rx_amsdu_in_ampdu: true,
-    edca_max_aifsn: 15,
-    edca_max_cw_exponent: 10,
+    edca_max_aifsn: oer_portable_values_bounded::bits::U8::constant::<15>(),
+    edca_max_cw_exponent: oer_portable_values_bounded::bits::U8::constant::<10>(),
     edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(u16::MAX),
 };
 
@@ -411,6 +416,8 @@ pub enum Part {
     NeedsStop,
     /// The lever: the next stop's busy bits hold, so its last resort runs.
     Busy,
+    /// The lever: the next stop's first poll answers "not yet".
+    StopHeld,
 }
 
 /// A key or agreement slot of the modelled hardware.
@@ -425,7 +432,7 @@ enum Slot {
 pub struct Parts(u16);
 
 impl Parts {
-    const LEVERS: u16 = Self::bit(Part::Busy);
+    const LEVERS: u16 = Self::bit(Part::Busy) | Self::bit(Part::StopHeld);
 
     const fn bit(part: Part) -> u16 {
         1 << part as u16
@@ -696,6 +703,8 @@ pub enum Fault {
     /// A stop leaves the values (EDCA, the BSS color, HE) as the run wrote
     /// them: the next run starts from the last one's.
     StopLeavesValues,
+    /// A fact is said once: a poll takes it.
+    FactsOnce,
 }
 
 /// What an arena's publication put on the air.
@@ -778,6 +787,10 @@ pub struct ModelPort<
     /// The values written since the start.
     values: Values,
     anomaly: Option<Anomaly>,
+    /// The lever: what the port waits for by the clock, and what it sees then.
+    due: Option<(Instant, Anomaly)>,
+    /// What the last poll of the facts said, for the fault that says each once.
+    said: Facts,
     /// The frames laid, a list a logical queue: a chain is its list's first
     /// frames.
     lists: Lists<Q, R>,
@@ -867,6 +880,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             access_point: InterfaceState::empty(L::ACCESS_POINT_PAIRWISE),
             values: Values::default(),
             anomaly: None,
+            due: None,
+            said: Facts::default(),
             lists: Lists(Vec::new()),
             lent: Lent {
                 out: Vec::new(),
@@ -1092,11 +1107,26 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     }
 
     /// The hardware sees `anomaly`: the port needs a stop.
+    ///
+    /// While a stop is under way it is the answer already, and a stopped radio sees nothing.
     pub fn raise(&mut self, anomaly: Anomaly) {
-        if self.phase != Phase::Stopped {
-            self.parts.on(Part::NeedsStop);
-            self.anomaly = Some(anomaly);
+        if self.phase == Phase::Stopped {
+            return;
         }
+        self.anomaly = Some(anomaly);
+        if self.phase != Phase::Stopping {
+            self.parts.on(Part::NeedsStop);
+        }
+    }
+
+    /// The port waits by the clock: at `at` it sees `anomaly`.
+    pub const fn raise_at(&mut self, at: Instant, anomaly: Anomaly) {
+        self.due = Some((at, anomaly));
+    }
+
+    /// The next stop's first poll answers "not yet".
+    pub fn hold_stop(&mut self) {
+        self.parts.on(Part::StopHeld);
     }
 
     /// Let the next aggregate's BlockAck acknowledge only the frames of
@@ -1181,7 +1211,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             self.station,
             self.access_point,
             self.values,
-            self.anomaly,
+            (self.anomaly, self.due),
             lists,
             // Which lending is history.
             self.lent.out.iter().map(|(_, of)| of).collect::<Vec<_>>(),
@@ -1394,7 +1424,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
                 | Fault::EndLeavesReceive
                 | Fault::EndClearsOtherAgreements
                 | Fault::DetachStuck
-                | Fault::StopLeavesValues,
+                | Fault::StopLeavesValues
+                | Fault::FactsOnce,
             ) => category,
         }
     }
@@ -1560,6 +1591,9 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
         self.call();
         if let Some(cause) = self.start_failure.take() {
             self.take_down();
+            self.parts.off(Part::NeedsStop);
+            self.anomaly = None;
+            self.due = None;
             self.phase = Phase::Stopped;
             return Err(StartFailed {
                 stopped: self.key.start_failed(starting),
@@ -1608,6 +1642,9 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
 
     fn stop(&mut self, _right: &mut StopRight<'id>, from: StopFrom<'id>) -> Stopping<'id> {
         self.call();
+        // The indication has its answer.
+        self.parts.off(Part::NeedsStop);
+        self.due = None;
         self.phase = Phase::Stopping;
         self.key.stop(from)
     }
@@ -1619,6 +1656,9 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
         _now: Instant,
     ) -> StopPoll<'id> {
         self.call();
+        if self.parts.take(Part::StopHeld) {
+            return StopPoll::Pending(stopping);
+        }
         self.abort_air();
         self.take_down();
         if self.parts.take(Part::Busy) {
@@ -1630,7 +1670,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
             self.access_point.clear();
             self.program(Programmed::OwnerTaking);
         }
-        self.parts.off(Part::NeedsStop);
+        if self.fault == Some(Fault::DetachStuck) {
+            // The reset frees the queue that did not let its chain go.
+            self.fault = None;
+        }
         self.anomaly = None;
         self.phase = Phase::Stopped;
         StopPoll::Stopped(self.key.stopped(stopping))
@@ -1660,68 +1703,65 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
         self.call();
         self.key.release(retired, right);
     }
+}
 
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> PortRates<'id>
+    for ModelPort<'id, L, PLACES, R, Q>
+{
     fn channel(&self) -> Channel {
         self.channel.channel()
-    }
-
-    fn ampdu_capabilities(&self) -> AmpduCapabilities {
-        AmpduCapabilities {
-            max_subframes: u16::from(MODEL_MAX_SUBFRAMES),
-            formats: PhyFormat::Ht.set().union(PhyFormat::He.set()),
-            max_length: &MODEL_AMPDU_LENGTHS,
-        }
     }
 }
 
 impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> PortWake<'id>
     for ModelPort<'id, L, PLACES, R, Q>
 {
-    fn poll_facts(&mut self, _cx: &mut Context<'_>) -> Facts {
+    fn poll_facts(&mut self, _cx: &mut Context<'_>, now: Instant) -> Facts {
         self.call();
+        if let Some((_, anomaly)) = self.due.take_if(|(at, _)| *at <= now) {
+            self.raise(anomaly);
+        }
         // A chain on the air raises once its queue's air, as it is set now,
         // answers; an end not yet settled stays raised.
         self.answer();
-        let ended = self
-            .chains
-            .iter()
-            .any(|chain| matches!(chain.is, ChainIs::Ended(_)));
-        let staging = self.anomaly != Some(Anomaly::WalkerLast);
+        // The place that saw an anomaly gives nothing, and says nothing of what it holds.
+        let ended = self.anomaly != Some(Anomaly::DetachStuck)
+            && self
+                .chains
+                .iter()
+                .any(|chain| matches!(chain.is, ChainIs::Ended(_)));
+        let lies = self.anomaly != Some(Anomaly::WalkerLast)
+            && !self.ring.is_empty()
+            && self.free_places() > 0;
+        let signal = |stands| match stands {
+            true => Signal::Raised,
+            false => Signal::Quiet,
+        };
+        let facts = Facts {
+            tx: signal(ended),
+            rx: signal(lies || self.returns.get() != 0),
+            needs_stop: signal(self.parts.has(Part::NeedsStop)),
+        };
+        if self.fault != Some(Fault::FactsOnce) {
+            return facts;
+        }
+        let said = core::mem::replace(&mut self.said, facts);
+        let once = |stands: Signal, said: Signal| signal(stands.is_raised() && !said.is_raised());
         Facts {
-            tx: ended.then_some(TxFacts::events(1)),
-            tbtt: Signal::Quiet,
-            rx: if staging && !self.ring.is_empty() && self.free_places() > 0 {
-                Signal::Raised
-            } else {
-                Signal::Quiet
-            },
-            needs_stop: if self.parts.has(Part::NeedsStop) {
-                Signal::Raised
-            } else {
-                Signal::Quiet
-            },
+            tx: once(facts.tx, said.tx),
+            rx: once(facts.rx, said.rx),
+            needs_stop: once(facts.needs_stop, said.needs_stop),
         }
     }
 
     fn deadline(&self) -> Option<Instant> {
-        None
+        self.due.map(|(at, _)| at)
     }
 }
 
 impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> GatePort<'id>
     for ModelPort<'id, L, PLACES, R, Q>
 {
-    fn serve(
-        &mut self,
-        _facts: TxFacts,
-        // The model has no station TBTT schedule.
-        _tbtt: Signal,
-        _now: Instant,
-        _sink: &mut impl PortSink,
-    ) {
-        self.call();
-    }
-
     fn gate_opened(&mut self, _token: Sealed) {
         self.call();
         self.gate_used();
@@ -1734,8 +1774,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> GatePort<'id>
         self.counts.closings = self.counts.closings.saturating_add(1);
     }
 
-    fn poll_close(&mut self, _token: Sealed, now: Instant, sink: &mut impl PortSink) -> Poll<()> {
-        let (_, _) = (now, sink);
+    fn poll_close(&mut self, _token: Sealed, _now: Instant) -> Poll<()> {
         self.call();
         self.answer();
         if self.on_air() {
@@ -1929,6 +1968,8 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
             // The queue does not let the chain go: the port raises its
             // anomaly and the chain stays, giving nothing.
             self.raise(Anomaly::DetachStuck);
+        }
+        if self.anomaly == Some(Anomaly::DetachStuck) {
             return None;
         }
         let chain = self.chains.remove(at);
@@ -2071,30 +2112,6 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         self.unstamp_key(I::ROLE, key.index(), |of| matches!(of, KeyOf::Pairwise(_)));
     }
 
-    fn add_agreement<I: InterfaceRole>(
-        &mut self,
-        _token: Sealed,
-        slot: &AgreementSlot<'id, I>,
-        _agreement: &SupportedBlockAck<Self::Caps>,
-    ) {
-        self.call();
-        self.set_agreement::<I>(slot.index(), Slot::Held);
-    }
-
-    fn end_agreement<I: InterfaceRole>(&mut self, _token: Sealed, agreement: &Agreement<'id, I>) {
-        self.call();
-        self.set_agreement::<I>(agreement.index(), Slot::Empty);
-    }
-}
-
-impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
-    for ModelPort<'id, L, PLACES, R, Q>
-{
-    fn sample_clock(&mut self) -> Result<Ieee80211Instant, ClockError> {
-        self.call();
-        Ok(Ieee80211Instant::from_micros(0))
-    }
-
     fn install_group<I: InterfaceRole>(
         &mut self,
         _token: Sealed,
@@ -2119,6 +2136,25 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
         });
     }
 
+    fn add_agreement<I: InterfaceRole>(
+        &mut self,
+        _token: Sealed,
+        slot: &AgreementSlot<'id, I>,
+        _agreement: &SupportedBlockAck<Self::Caps>,
+    ) {
+        self.call();
+        self.set_agreement::<I>(slot.index(), Slot::Held);
+    }
+
+    fn end_agreement<I: InterfaceRole>(&mut self, _token: Sealed, agreement: &Agreement<'id, I>) {
+        self.call();
+        self.set_agreement::<I>(agreement.index(), Slot::Empty);
+    }
+}
+
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
+    for ModelPort<'id, L, PLACES, R, Q>
+{
     fn set_receive<I: InterfaceRole>(
         &mut self,
         _token: Sealed,
@@ -2238,6 +2274,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
     type Meta = RxMeta;
     type Lent = ModelLent;
     const STAGING: usize = PLACES;
+    const RING: RingUnits = RingUnits::constant::<{ MODEL_RING as u8 }>();
 
     fn round_open(&mut self, _seal: &Sealed, _now: Instant) -> usize {
         self.call();

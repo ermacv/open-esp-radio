@@ -37,7 +37,7 @@ fn header_to<R: ReceiverAddress>(
     );
     octets.extend(ht_control.into_iter().flatten());
     let decoded = MacHeader::decode(&octets)?;
-    (decoded.header_len() == octets.len()).then_some(())?;
+    (decoded.header_len().get() == octets.len()).then_some(())?;
     HeaderSpec::from_mac_header(decoded, kind)
 }
 
@@ -95,7 +95,7 @@ fn a_decoded_header_keeps_its_receiver_kind() {
 #[test]
 fn the_qos_ack_policy_follows_the_frames_response() {
     let header = header(0x0388, Some(A), Some(qos(6)), None).unwrap();
-    assert_eq!(header.header_len(), 32);
+    assert_eq!(header.header_len().get(), 32);
     let mut out = [0; 32];
     AckHeader::new(header).unwrap().encode(&mut out).unwrap();
     assert_eq!(out[30] & 0b0110_0000, 0, "Normal Ack");
@@ -152,11 +152,11 @@ fn a_header_decodes_as_it_was_encoded() {
         let mut bytes = [0; 36];
         AckHeader::new(spec).unwrap().encode(&mut bytes).unwrap();
         let decoded = HeaderSpec::from_mac_header(
-            MacHeader::decode(&bytes[..spec.header_len()]).unwrap(),
+            MacHeader::decode(&bytes[..spec.header_len().get()]).unwrap(),
             IndividualAddress::new,
         )
         .unwrap();
-        for len in 0..spec.header_len() {
+        for len in 0..spec.header_len().get() {
             let mut short = [0xa5; 36];
             assert_eq!(
                 AckHeader::new(spec).unwrap().encode(&mut short[..len]),
@@ -208,20 +208,21 @@ impl Ieee80211Capabilities for NonHtNoAck {
 
             he_dcm: crate::Support::Unsupported,
             he_ldpc: crate::Support::Unsupported,
-            spatial_streams: 1,
+            spatial_streams: oer_protocols_ieee80211_wire::phy::SpatialStreams::ONE,
         },
-        services: crate::HardwareService::Fcs.set(),
-        tx_queues: 4,
-        max_mpdu_length: 2304,
+        ampdu: crate::AmpduCapabilities::NONE,
+        max_mpdu_length: crate::MpduOctets::constant::<2304>(),
         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
         individual_no_ack: crate::PhyFormat::NonHt.set(),
         station_receive_filters: crate::ReceiveRule::BSS_MEMBER,
         access_point_receive_filters: crate::ReceiveRule::BSS_MEMBER,
         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
-        rx_block_ack_max_window: 64,
+        rx_block_ack_max_window: Some(
+            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
+        ),
         rx_amsdu_in_ampdu: true,
-        edca_max_aifsn: 15,
-        edca_max_cw_exponent: 10,
+        edca_max_aifsn: oer_portable_values_bounded::bits::U8::constant::<15>(),
+        edca_max_cw_exponent: oer_portable_values_bounded::bits::U8::constant::<10>(),
         edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(
             u16::MAX,
         ),

@@ -33,12 +33,12 @@ use std::vec::Vec;
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AgreementIs, AgreementNow, AgreementPlace, ControlCommands, GateIs, GateNow,
-    GatePort, GroupIs, GroupNow, GroupPlace, InterfaceLayout, InterfaceRights, InterfaceRole,
-    KeyIs, KeyPlace, KeyWritten, Layout, LayoutRights, LinkCommands, LiveRunning, NewPairwise,
-    PairwiseSlot, PortBase, PortSink, PortWake, RadioLayout, RadioPort, RetunePoll, Round, RuleIs,
-    RuleNow, RulePlace, RxCryptoStatus, RxEvidence, RxMetadata, StartPoll, Station, StationHe,
-    StationReceive, StopFrom, StopPoll, StopRight, Stopped, TbttEvent, TransmitGate, TxFacts,
-    ValueCommand,
+    GroupIs, GroupNow, GroupPlace, InterfaceLayout, InterfaceRights, InterfaceRole, KeyIs,
+    KeyPlace, KeyWritten, Layout, LayoutRights, LinkCommands, LiveRunning, NewPairwise,
+    PairwiseSlot, PortBase, PortWake, RadioLayout, RadioPort, ReceivePort, Rest, RetunePoll, Round,
+    RuleIs, RuleNow, RulePlace, RxCryptoStatus, RxEvidence, RxMetadata, Signal, StartFailed,
+    StartPoll, Station, StationHe, StationReceive, StopFrom, StopPoll, StopRight, Stopped,
+    TransmitGate, ValueCommand,
 };
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
@@ -77,6 +77,8 @@ pub trait Harness<'id, L: Layout> {
     fn raise(&mut self, index: usize);
     /// Keep the MAC busy: the next stop's last resort runs.
     fn hold_busy(&mut self);
+    /// The next start fails.
+    fn fail_start(&mut self);
     /// Keep the next frames on the air until [`Self::release_air`].
     fn hold_air(&mut self);
     /// Let the air end what it holds.
@@ -170,13 +172,6 @@ pub struct Rights<'id, L: Layout> {
     pub gate: TransmitGate<'id>,
 }
 
-/// A sink of the TBTT, which the suite does not read.
-struct Ends;
-
-impl PortSink for Ends {
-    fn tbtt(&mut self, _event: TbttEvent) {}
-}
-
 fn cx() -> Context<'static> {
     Context::from_waker(Waker::noop())
 }
@@ -256,18 +251,11 @@ where
         panic!("the gate is open");
     };
     let mut closing = open.begin_close(harness.port(), NOW);
-    let mut ends = Ends;
     for _ in 0..16 {
-        match closing.poll(harness.port(), NOW, &mut ends) {
+        match closing.poll(harness.port(), NOW) {
             Ok(_shut) => return,
             Err(again) => closing = again,
         }
-        harness.port().serve(
-            TxFacts::DUE,
-            oer_protocols_ieee80211_contracts_lower_mac::Signal::Quiet,
-            NOW,
-            &mut ends,
-        );
     }
     panic!("the gate closes within its bound");
 }
@@ -331,7 +319,7 @@ fn home_slot<I: InterfaceRole>(place: KeyPlace<'_, I>) -> PairwiseSlot<'_, I> {
 }
 
 /// Install a group key of `byte` in the empty `place`.
-fn install_group<'id, P: ControlCommands<'id>, I: InterfaceRole>(
+fn install_group<'id, P: LinkCommands<'id>, I: InterfaceRole>(
     port: &mut P,
     place: &mut GroupPlace<'id, I>,
     byte: u8,
@@ -344,7 +332,7 @@ fn install_group<'id, P: ControlCommands<'id>, I: InterfaceRole>(
 }
 
 /// Remove the group key `place` holds.
-fn remove_group<'id, P: ControlCommands<'id>, I: InterfaceRole>(
+fn remove_group<'id, P: LinkCommands<'id>, I: InterfaceRole>(
     port: &mut P,
     place: &mut GroupPlace<'id, I>,
 ) {
@@ -977,9 +965,8 @@ pub fn the_gates_closing_waits_for_the_air<'id, H, const G: usize, const A: usiz
         panic!("the gate is open");
     };
     let mut closing = open.begin_close(harness.port(), NOW);
-    let mut ends = Ends;
     for _ in 0..4 {
-        closing = match closing.poll(harness.port(), NOW, &mut ends) {
+        closing = match closing.poll(harness.port(), NOW) {
             Ok(_) => panic!("a poll while the chain is on the air shuts no gate"),
             Err(again) => again,
         };
@@ -993,7 +980,7 @@ pub fn the_gates_closing_waits_for_the_air<'id, H, const G: usize, const A: usiz
     let GateNow::Closing(closing) = rights.gate.now() else {
         panic!("the gate is closing");
     };
-    let Ok(_shut) = closing.poll(harness.port(), NOW, &mut ends) else {
+    let Ok(_shut) = closing.poll(harness.port(), NOW) else {
         panic!("the gate closes once the air is quiet");
     };
     assert_eq!(rights.gate.is(), GateIs::Shut);
@@ -1027,12 +1014,11 @@ pub fn a_retune_begins_under_a_gate_the_port_shut<'id, H, const G: usize, const 
         panic!("the gate is open");
     };
     let mut closing = open.begin_close(harness.port(), NOW);
-    let mut ends = Ends;
     // The closing is polled until it answers; the chain ends between two
     // polls. Which poll answers is the place's to say, not this case's.
     let mut released = false;
     loop {
-        match closing.poll(harness.port(), NOW, &mut ends) {
+        match closing.poll(harness.port(), NOW) {
             Ok(_shut) => break,
             Err(again) => closing = again,
         }
@@ -1098,7 +1084,11 @@ pub fn a_stop_takes_every_place_in_any_state<'id, H, const G: usize, const A: us
         if let Some(anomaly) = anomaly {
             harness.raise(anomaly);
             assert!(
-                harness.port().poll_facts(&mut cx()).needs_stop.is_raised(),
+                harness
+                    .port()
+                    .poll_facts(&mut cx(), NOW)
+                    .needs_stop
+                    .is_raised(),
                 "the anomaly is indicated after the writes"
             );
         }
@@ -1137,25 +1127,206 @@ pub fn a_stop_takes_every_place_in_any_state<'id, H, const G: usize, const A: us
 }
 
 /// **5. The indication**: an anomaly raises "the port needs a stop" in the
-/// port's facts, with no payload, until the stop that follows.
+/// port's facts, with no payload, until the stop that follows is asked. From there to the next
+/// start none stands, whatever is seen meanwhile: a pump that was told waits for the stop's end.
 pub fn the_indication_holds_until_the_stop<'id, H, const G: usize, const A: usize>(
     harness: &mut H,
     mut rights: Rights<'id, StationLayout<G, A>>,
 ) where
     H: Harness<'id, StationLayout<G, A>>,
 {
+    fn stands<'id, H, L: Layout>(harness: &mut H) -> bool
+    where
+        H: Harness<'id, L>,
+    {
+        harness
+            .port()
+            .poll_facts(&mut cx(), NOW)
+            .needs_stop
+            .is_raised()
+    }
     for anomaly in 0..harness.anomalies() {
         let (running, _live) = run(harness, &mut rights);
-        assert!(!harness.port().poll_facts(&mut cx()).needs_stop.is_raised());
+        assert!(!stands(harness));
         harness.raise(anomaly);
-        assert!(harness.port().poll_facts(&mut cx()).needs_stop.is_raised());
-        assert!(
-            harness.port().poll_facts(&mut cx()).needs_stop.is_raised(),
-            "the indication is latched"
-        );
-        stop(harness, &mut rights, running);
-        assert!(!harness.port().poll_facts(&mut cx()).needs_stop.is_raised());
+        assert!(stands(harness));
+        assert!(stands(harness), "the indication is a level");
+        let mut stopping = harness
+            .port()
+            .stop(&mut rights.right, StopFrom::Running(running));
+        assert!(!stands(harness), "the stop that was asked is its answer");
+        harness.raise(anomaly);
+        assert!(!stands(harness), "the stop under way answers that too");
+        rights.stopped = Some(loop {
+            match harness.port().poll_stop(stopping, &mut cx(), NOW) {
+                StopPoll::Stopped(stopped) => break stopped,
+                StopPoll::Pending(again) => stopping = again,
+            }
+            assert!(!stands(harness), "the stop is under way");
+        });
+        assert!(!stands(harness));
     }
+}
+
+/// **A failed start is an answer too**: the indication that rose between a start and its failure
+/// stands no longer, since no stop is asked of a stopped radio, and the next run is as the first.
+pub fn a_failed_start_answers_its_indication<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    let before = harness.state();
+    let (running, _live) = run(harness, &mut rights);
+    let first = harness.record();
+    stop(harness, &mut rights, running);
+    for anomaly in 0..harness.anomalies() {
+        harness.fail_start();
+        let channel = harness.channel();
+        let stopped = rights.stopped.take().expect("the radio is stopped");
+        let mut starting = harness.port().start(stopped, channel, NOW);
+        harness.raise(anomaly);
+        assert!(
+            harness
+                .port()
+                .poll_facts(&mut cx(), NOW)
+                .needs_stop
+                .is_raised()
+        );
+        rights.stopped = Some(loop {
+            match harness.port().poll_start(starting, &mut cx(), NOW) {
+                Err(StartFailed { stopped, .. }) => break stopped,
+                Ok(StartPoll::Pending(again)) => starting = again,
+                Ok(StartPoll::Running(..)) => panic!("the start fails"),
+            }
+        });
+        assert!(
+            harness.port().poll_facts(&mut cx(), NOW).is_empty(),
+            "the failure is the answer"
+        );
+        assert_eq!(harness.port().deadline(), None);
+        assert_eq!(harness.state(), before);
+        let (running, _live) = run(harness, &mut rights);
+        assert_eq!(harness.record(), first, "the next run is as the first");
+        assert!(harness.port().poll_facts(&mut cx(), NOW).is_empty());
+        stop(harness, &mut rights, running);
+    }
+}
+
+/// What the port says of its receive side.
+fn receive_fact<'id, H, L: Layout>(harness: &mut H) -> Signal
+where
+    H: Harness<'id, L>,
+{
+    harness.port().poll_facts(&mut cx(), NOW).rx
+}
+
+/// **The receive fact is a level**: it stands while a unit lies before the rounds and a place is
+/// free for it, after a round that asked for another one too, and is quiet without a free place.
+/// A lent unit that comes home raises it until a round took it.
+pub fn the_receive_fact_stands_while_a_round_has_work<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    let staging = <H::Port as ReceivePort<'id>>::STAGING;
+    let (running, _live) = run(harness, &mut rights);
+    assert_eq!(receive_fact(harness), Signal::Quiet, "nothing waits");
+    for _ in 0..staging + 1 {
+        harness.land(&data_mpdu(20));
+    }
+    for _ in 0..2 {
+        assert_eq!(receive_fact(harness), Signal::Raised, "units wait");
+    }
+    // Every place is taken, by as many rounds as that needs.
+    let mut taken = Vec::new();
+    while taken.len() < staging {
+        let mut round = Round::open(harness.port(), NOW);
+        let before = taken.len();
+        while let Some(unit) = round.staged() {
+            taken.push(unit.take());
+        }
+        assert!(
+            taken.len() > before,
+            "a round takes one while a place is free"
+        );
+        let rest = round.close();
+        let (asks, stands) = match taken.len() < staging {
+            true => (Rest::Round, Signal::Raised),
+            false => (Rest::Signal, Signal::Quiet),
+        };
+        assert_eq!(rest, asks);
+        assert_eq!(
+            receive_fact(harness),
+            stands,
+            "it stands while a place is free"
+        );
+    }
+    let mut round = Round::open(harness.port(), NOW);
+    assert!(round.staged().is_none(), "no place is free");
+    for unit in taken {
+        round.release(unit);
+    }
+    assert_eq!(round.close(), Rest::Round, "the places are free again");
+    for _ in 0..2 {
+        assert_eq!(
+            receive_fact(harness),
+            Signal::Raised,
+            "what the round left stands behind it"
+        );
+    }
+    let mut round = Round::open(harness.port(), NOW);
+    let unit = round.staged().expect("the last unit").take();
+    let lendable = round.unit(&unit).lendable().expect("a unit can be lent");
+    let lent = round.lend(unit, lendable);
+    assert_eq!(round.close(), Rest::Signal, "nothing waits");
+    assert_eq!(receive_fact(harness), Signal::Quiet, "it is the network's");
+    drop(lent);
+    for _ in 0..2 {
+        assert_eq!(receive_fact(harness), Signal::Raised, "it came home");
+    }
+    let round = Round::open(harness.port(), NOW);
+    assert_eq!(round.reclaimed(), 1);
+    let _ = round.close();
+    assert_eq!(receive_fact(harness), Signal::Quiet, "a round took it");
+    stop(harness, &mut rights, running);
+}
+
+/// **The transmit fact is a level**: quiet while a chain is on the air, it stands from the
+/// chain's end until the settlement.
+pub fn the_transmit_fact_stands_until_the_settlement<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    use WmmAccessCategory as Ac;
+    fn fact<'id, H, L: Layout>(harness: &mut H) -> Signal
+    where
+        H: Harness<'id, L>,
+    {
+        harness.port().poll_facts(&mut cx(), NOW).tx
+    }
+    let (running, live) = run(harness, &mut rights);
+    open_gate(harness, &mut rights.gate, &live);
+    assert_eq!(fact(harness), Signal::Quiet, "nothing is on the air");
+    harness.hold_air();
+    harness.send::<Station>(Ac::Voice);
+    assert_eq!(fact(harness), Signal::Quiet, "the chain is on the air");
+    harness.release_air();
+    for _ in 0..2 {
+        assert_eq!(fact(harness), Signal::Raised, "it ended and is not settled");
+        // The air of the next chain says nothing of the one that ended.
+        harness.hold_air();
+    }
+    assert_eq!(harness.settle(), Some((Ac::Voice, Acknowledged::Yes)));
+    assert_eq!(fact(harness), Signal::Quiet, "nothing is left to settle");
+    stop(harness, &mut rights, running);
+    rights
+        .gate
+        .rest(rights.stopped.as_ref().expect("the radio is stopped"));
+    retire_whole(harness, rights);
 }
 
 /// **6. A unit is in one of** the ring, a staging place (staged, taken or

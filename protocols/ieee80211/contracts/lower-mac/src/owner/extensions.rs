@@ -2,7 +2,7 @@
 //!
 //! - [`AmpduRate`]: a rate the backend aggregates at, with the longest A-MPDU
 //!   it sends there, which an A-MPDU publication takes ([`AmpduRate::in_bss`]) and only
-//!   [`RadioPort::ampdu_rate`](crate::RadioPort::ampdu_rate) checks.
+//!   [`PortRates::ampdu_rate`](crate::PortRates::ampdu_rate) checks.
 //! - [`MinimumSubframe`]: what the recipient's Minimum MPDU Start Spacing is
 //!   in octets at that rate.
 
@@ -17,7 +17,7 @@ use super::{Ieee80211Capabilities, PortRate};
 use crate::{AmpduCapabilities, PhyFormat};
 
 /// A rate the backend aggregates at, checked by
-/// [`RadioPort::ampdu_rate`](crate::RadioPort::ampdu_rate).
+/// [`PortRates::ampdu_rate`](crate::PortRates::ampdu_rate).
 #[derive(Debug)]
 pub struct AmpduRate<'p, K> {
     phy: AmpduPhy,

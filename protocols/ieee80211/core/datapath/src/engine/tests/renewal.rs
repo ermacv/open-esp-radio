@@ -31,7 +31,7 @@ pub(super) fn ends<'id, const LENT: usize>(
     air: Air,
 ) {
     around.port.set_air(BEST_EFFORT, air);
-    let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+    let _ = engine.transmitted(&mut around.turn());
     around.port.set_air(BEST_EFFORT, Air::Hold);
 }
 

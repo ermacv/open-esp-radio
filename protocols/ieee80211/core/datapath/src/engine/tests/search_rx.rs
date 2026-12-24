@@ -187,7 +187,7 @@ enum Move {
     Release,
     /// The data's stop.
     Stop,
-    /// A round owed.
+    /// The round that the port's receive fact asks for.
     Round,
 }
 
@@ -314,7 +314,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             stopped: false,
             link: Link::Carrying,
             waits: Vec::new(),
-            owed: Rest::Wake(None),
+            owed: Rest::Event,
             reached: Vec::new(),
             problems: Vec::new(),
         }
@@ -481,7 +481,15 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         self.waiting_places().len().saturating_sub(self.waiting())
     }
 
-    fn moves(&self) -> Vec<Move> {
+    /// Whether the port's receive fact stands: what a round left in the ring has its wake there.
+    fn receive_fact(&mut self) -> bool {
+        use oer_protocols_ieee80211_contracts_lower_mac::PortWake;
+        let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+        let now = Instant::from_micros(self.around.micros);
+        self.around.port.poll_facts(&mut cx, now).rx.is_raised()
+    }
+
+    fn moves(&mut self) -> Vec<Move> {
         let mut moves = Vec::new();
         if self.left.units > 0 {
             moves.extend(self.sends().into_iter().map(Move::Arrives));
@@ -507,7 +515,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         if !self.stopped && self.left.stops > 0 {
             moves.push(Move::Stop);
         }
-        if self.owed == Rest::Round {
+        if self.receive_fact() {
             moves.push(Move::Round);
         }
         moves
@@ -625,7 +633,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                 self.left.holds -= 1;
                 self.link = Link::Held;
                 let around = &mut self.around;
-                let mut rest = Rest::Wake(None);
+                let mut rest = Rest::Event;
                 linked(&mut *self.engine, |peer| {
                     rest = peer.hold(&mut around.turn())
                 });
@@ -634,7 +642,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             Move::Release => {
                 self.link = Link::Carrying;
                 let around = &mut self.around;
-                let mut rest = Rest::Wake(None);
+                let mut rest = Rest::Event;
                 linked(&mut *self.engine, |peer| {
                     rest = peer.release(&mut around.turn())
                 });
@@ -648,7 +656,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             }
             Move::Round => Some(self.engine.received(&mut self.around.turn())),
         };
-        self.owed = rest.unwrap_or(Rest::Wake(None));
+        self.owed = rest.unwrap_or(Rest::Event);
         self.read(action);
         // With nothing held and nothing lent, a frame the world still
         // expects has its place in the reorder, however many units went and
@@ -943,15 +951,6 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         if !self.stopped && self.around.port.places_held() >= places {
             self.problems.push("P6 a round closed with no place free");
         }
-        // P5: the ring is serviced in every round that finds a free place.
-        if !self.stopped
-            && self.owed != Rest::Round
-            && self.around.port.ring_len() > 0
-            && self.around.port.places_held() < places
-        {
-            self.problems
-                .push("P5 a round found a free place and did not service the ring");
-        }
         // P4: every management frame and EAPOL that left the ring while the
         // data flows was read in its round (without an agreement EAPOL is
         // read at once; under one it takes its number first).
@@ -1073,14 +1072,12 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                 .iter()
                 .map(|(_, since)| Instant::from_micros(since + LATE.as_micros()))
                 .min();
-            match (self.owed, bound) {
-                (Rest::Wake(Some(at)), Some(bound))
-                    if at == bound || (self.retained() > 0 && at < bound) => {}
-                (Rest::Round, _) => {}
-                (Rest::Wake(Some(_)), _) => {
+            match (self.engine.deadline(), bound) {
+                (Some(at), Some(bound)) if at == bound || (self.retained() > 0 && at < bound) => {}
+                (Some(_), _) => {
                     self.problems.push("P14 the head's bound is not its own");
                 }
-                _ => self
+                (None, _) => self
                     .problems
                     .push("P14 a unit waits for the network and no bound is armed"),
             }
@@ -1176,11 +1173,19 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             self.problems
                 .push("a stopping engine took a unit from the ring");
         }
-        // Work left has a wake: a round, an instant, or the network's
+        // A deadline that stood is dealt with by the round that comes at it: a pump that asks
+        // again is not called for the same one for ever.
+        if let Some(at) = self.engine.deadline()
+            && at <= Instant::from_micros(self.around.micros)
+            && matches!(action, Move::Late | Move::Gap)
+        {
+            self.problems.push("P14 a deadline stands that is over");
+        }
+        // Work left has a wake: the port's fact, an instant, or the network's
         // return.
-        if self.owed != Rest::Round && !self.stopped {
+        if self.owed != Rest::Round && !self.receive_fact() && !self.stopped {
             let work = self.around.port.ring_len() > 0 || waiting > 0;
-            let wake = matches!(self.owed, Rest::Wake(Some(_))) || !self.around.net.lent.is_empty();
+            let wake = self.engine.deadline().is_some() || !self.around.net.lent.is_empty();
             if work && !wake {
                 self.problems
                     .push("P14 work is left and nothing wakes for it");

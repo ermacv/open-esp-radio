@@ -685,9 +685,7 @@ fn read_record(record: &ScanRecord) {
     let _ = record.supported_rates_bytes();
     let _ = record.extended_supported_rates_bytes();
     let _ = record.ht_capability_ie_bytes();
-    let _ = record
-        .ht_peer_capabilities()
-        .map(|peer| peer.highest_rx_mcs());
+    let _ = record.ht_peer_capabilities();
     let _ = record.supports_ht_duplicate_mcs32();
     let _ = record.ht_operation_ie_bytes();
     let _ = record.supports_ht_short_guard_interval_20mhz();

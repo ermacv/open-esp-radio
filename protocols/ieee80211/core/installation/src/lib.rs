@@ -277,8 +277,8 @@ pub enum Rest {
     /// An input, or the wake of whoever answered "not yet", or a turn at
     /// the request's deadline.
     Wake(Option<Instant>),
-    /// A turn in the pump's next bounded round: the port moved, and the
-    /// pass is made again.
+    /// A turn at once ([`Input::Turn`]), which whoever carries the steps makes: the port moved,
+    /// and nobody will wake the machine.
     Round,
 }
 

@@ -29,7 +29,7 @@ use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee80211_contracts_lower_mac::owner::Station;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Backoff, BackoffDraw, ByCategory, Contention, Delivery, EdcaParameterSet, FrameRoom,
-    IndeterminateCause, Joins, Laying, PhyRate, Ppdu, Protection, Publish, Published, RadioPort,
+    IndeterminateCause, Joins, Laying, PhyRate, PortRates, Ppdu, Protection, Publish, Published,
     RemainingLifetime, Sent, Settlement, SingleEnd, SingleOutcome, SingleResponse, SupportedEdca,
     TxOutcome, TxPort, TxResponse, TxStage,
 };

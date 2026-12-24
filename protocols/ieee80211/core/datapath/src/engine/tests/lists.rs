@@ -37,7 +37,7 @@ fn chains_end<'id, const CLIENTS: usize, const PEERS: usize>(
     for category in WmmAccessCategory::ALL {
         around.port.set_air(category, Air::Ack);
     }
-    let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+    let _ = engine.transmitted(&mut around.turn());
     for category in WmmAccessCategory::ALL {
         around.port.set_air(category, Air::Hold);
     }
@@ -263,7 +263,7 @@ fn the_next_links_frames_wait_behind_the_ended_links_chain_and_go() {
         let _ = engine.offered(&mut around.turn());
         assert_eq!(laid(&around), [1, 3]);
         around.port.set_air(BEST_EFFORT, Air::NoAck);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(went(&around)[..2], [1, 3], "1 is not sent again");
         assert_eq!(lost(&around, DataLoss::LeftBehind), 1);
     });
@@ -321,7 +321,7 @@ fn two_tids_of_a_category_share_its_air() {
         let _ = engine.offered(&mut around.turn());
         for _ in 0..8 {
             around.port.set_air(BEST_EFFORT, Air::Ack);
-            let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+            let _ = engine.transmitted(&mut around.turn());
             around.port.set_air(BEST_EFFORT, Air::Hold);
             let _ = engine.round(&mut around.turn());
         }
@@ -350,7 +350,7 @@ fn a_link_that_ends_gives_its_place_to_who_waited_for_it() {
         let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         let _ = close_gate!(ap_flowing(&mut *engine), around);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(around.told.gates, 1, "the gate is shut");
         around.net.offer(1, WmmUserPriority::UP0, CLIENT_A);
         let _ = engine.offered(&mut around.turn());
@@ -372,7 +372,7 @@ fn a_dropped_frame_gives_its_place_to_the_msdu_that_waited_for_it() {
         let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         let _ = close_gate!(ap_flowing(&mut *engine), around);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(around.told.gates, 1, "the gate is shut");
         around.net.offer(1, WmmUserPriority::UP0, CLIENT_A);
         let _ = engine.offered(&mut around.turn());
@@ -394,7 +394,7 @@ fn a_stations_dropped_frame_gives_its_place_to_the_next_msdu() {
         let lifetime = Duration::from_millis(100);
         let (engine, mut around) = station(run, &mut slot, 4, 2, lifetime);
         let _ = close_gate!(station_flowing(&mut *engine), around);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(around.told.gates, 1, "the gate is shut");
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
@@ -423,7 +423,7 @@ fn a_kept_frame_goes_after_a_client_of_less_air() {
             around.net.offer(2, WmmUserPriority::UP0, second);
             let _ = engine.offered(&mut around.turn());
             around.port.set_air(BEST_EFFORT, Air::NoAck);
-            let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+            let _ = engine.transmitted(&mut around.turn());
             assert_eq!(went(&around)[..2], [1, 2]);
         });
     }
@@ -444,7 +444,7 @@ fn a_kept_frame_goes_after_a_tid_of_less_air() {
             let _ = engine.offered(&mut around.turn());
             assert_eq!(laid(&around).len(), 2);
             around.port.set_air(BEST_EFFORT, Air::NoAck);
-            let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+            let _ = engine.transmitted(&mut around.turn());
             assert_eq!(went(&around)[..2], [1, 2]);
         });
     }
@@ -496,7 +496,7 @@ fn a_queue_that_cannot_go_gives_its_turn_to_the_next() {
         }
         let _ = close_gate!(station_flowing(&mut *engine), around);
         around.port.set_air(BEST_EFFORT, Air::NoAck);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(laid(&around).len(), 2, "both wait, the air quiet");
         let mut asked = Vec::new();
         let did = publish_chosen(

@@ -3,7 +3,7 @@
 //!
 //! A step of the machine yields one thing at a time; `drive` answers each
 //! ask on the port, or on the data plane, at once, passes each message and
-//! end on to its party, and returns the step's [`Rest`]. It holds nothing:
+//! end on to its party, and makes the machine's own rounds, until it waits. It holds nothing:
 //! a loop of one `match` with no field. It is the only caller of the
 //! port's life transitions in the repository, by type: each takes a right
 //! only the machine holds, and the stop takes the stop's right the step
@@ -16,12 +16,14 @@
 //! The data's stop answers at once, and the radio's stop is asked in the
 //! same step. The data's places stay with the data for the installation's
 //! life: at each stop's end they are lent the radio's `Stopped` and rest
-//! ([`Parties::rest`]).
+//! ([`Parties::rest`]). For both the data plane is lent the port, which it works
+//! through and which `drive` holds for the step.
 
 use core::task::{Context, Poll};
 
 use oer_portable_time_values::Instant;
-use oer_protocols_ieee80211_contracts_lower_mac::{DataPlanePort, RadioPort, StopFrom, Stopped};
+use oer_protocols_ieee80211_contracts_lower_mac::{RadioPort, StopFrom, Stopped};
+use oer_protocols_ieee80211_core_datapath::engine::Rest as DataRest;
 use oer_protocols_ieee80211_core_installation::{
     Ended, Input, Machine, Rest, RetuneAsk, StartAsk, Step, StopAsk, Tell, Waited,
 };
@@ -31,14 +33,16 @@ pub type MachineOf<'id, P> = Machine<'id, <P as RadioPort<'id>>::Channel>;
 
 /// The parties a step speaks to beside the port: the data plane, the
 /// controller and the network, as the composition binds them.
-pub trait Parties<'id, P: DataPlanePort<'id>> {
-    /// The data plane: stop the data, answered at once (intake closed,
-    /// each frame in flight reported lost of unknown fate).
-    fn stop_data(&mut self);
+pub trait Parties<'id, P: RadioPort<'id>> {
+    /// The data plane: stop the data on `port`, answered at once (intake closed,
+    /// each frame in flight reported lost of unknown fate), with what that leaves to do.
+    fn stop_data(&mut self, port: &mut P) -> DataRest;
     /// The data plane: each place writes its rest by the radio's
     /// `Stopped`, lent, the gate's shut. What the port's chains held came up
-    /// inside the radio's stop.
-    fn rest(&mut self, stopped: &Stopped<'id>);
+    /// inside the radio's stop, and is settled on `port`. It comes also after a start that was
+    /// given up, with no stop of the data before it: data that never flowed rests already, and
+    /// nothing is to be done for it.
+    fn rest(&mut self, stopped: &Stopped<'id>, port: &mut P);
     /// A message to its party: the controller's tokens' end, the network's
     /// stop, the binding's end, or the data plane's flow.
     fn tell(&mut self, tell: Tell<'id>);
@@ -50,15 +54,30 @@ pub trait Parties<'id, P: DataPlanePort<'id>> {
     fn held(&mut self, waiting: Waited);
 }
 
-/// Carry one step of `machine` out, from `input` at `now`, to its rest.
-pub fn drive<'id, P: DataPlanePort<'id>>(
+/// What a carried step leaves to do. The machine itself waits: a round of its own is made in the
+/// step ([`drive`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[must_use = "what a step leaves to do is its caller's to have done"]
+pub struct Carried {
+    /// The instant at which the machine has its turn though nobody woke: its open request's
+    /// deadline.
+    pub until: Option<Instant>,
+    /// The data plane's, when the step stopped it: a round it owes is the next pass's
+    /// ([`crate::data::turn`]).
+    pub data: DataRest,
+}
+
+/// Carry one step of `machine` out, from `input` at `now`, to where it waits for somebody. A
+/// round that it asks for itself (a retired installation goes on to its release) is made here.
+pub fn drive<'id, P: RadioPort<'id>>(
     machine: &mut MachineOf<'id, P>,
     input: Input<'id, P::Channel>,
     port: &mut P,
     parties: &mut impl Parties<'id, P>,
     cx: &mut Context<'_>,
     now: Instant,
-) -> Rest {
+) -> Carried {
+    let mut data = DataRest::Event;
     let mut step = machine.step(input, now);
     loop {
         step = match step {
@@ -97,11 +116,11 @@ pub fn drive<'id, P: DataPlanePort<'id>>(
                 resume.answer(port.poll_stop(stopping, cx, now))
             }
             Step::StopData(resume) => {
-                parties.stop_data();
+                data = data.and(parties.stop_data(port));
                 resume.answer()
             }
             Step::PlacesRest(resume) => {
-                parties.rest(resume.stopped());
+                parties.rest(resume.stopped(), port);
                 resume.go()
             }
             Step::MemoryHome(resume) => match port.poll_units_home(cx) {
@@ -117,7 +136,7 @@ pub fn drive<'id, P: DataPlanePort<'id>>(
             }
             Step::Released(ended, rest) => {
                 parties.ended(ended);
-                return rest;
+                Step::Rest(rest)
             }
             Step::Tell(tell, resume) => {
                 parties.tell(tell);
@@ -135,7 +154,9 @@ pub fn drive<'id, P: DataPlanePort<'id>>(
                 parties.held(resume.waiting());
                 resume.go()
             }
-            Step::Rest(rest) => return rest,
+            // The port moved and the machine goes on by itself: nobody would wake it.
+            Step::Rest(Rest::Round) => machine.step(Input::Turn, now),
+            Step::Rest(Rest::Wake(until)) => return Carried { until, data },
         };
     }
 }

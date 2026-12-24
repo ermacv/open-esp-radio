@@ -147,6 +147,14 @@ pub enum AgreementStop {
 /// `rx_block_ack_max_window`, and at most the retained frames.
 pub const RX_BLOCK_ACK_WINDOW: usize = 16;
 
+/// The MPDUs of the largest window; none when no agreement runs.
+const fn most_of(max_window: Option<BlockAckWindow>) -> usize {
+    match max_window {
+        Some(window) => window.get() as usize,
+        None => 0,
+    }
+}
+
 /// What is wrong with a receive window of `window` over `frames` retained
 /// frames under a capability of `max_window`, if anything: the window is 1
 /// to the capability, the retained frames hold a whole window, and each has
@@ -154,9 +162,9 @@ pub const RX_BLOCK_ACK_WINDOW: usize = 16;
 pub(crate) const fn window_refusal(
     window: usize,
     frames: usize,
-    max_window: u16,
+    max_window: Option<BlockAckWindow>,
 ) -> Option<&'static str> {
-    if window == 0 || window > max_window as usize {
+    if window == 0 || window > most_of(max_window) {
         Some("the receive window is 1 to the capabilities' rx_block_ack_max_window")
     } else if frames < window {
         Some("the retained frames hold a whole window: WINDOW <= FRAMES")
@@ -873,7 +881,7 @@ impl<
         // goes out at once: it takes no cell and no place in delivery
         // order. Any other MPDU, or a refusal, takes the full ingest.
         if ready == 0
-            && let Ok(true) = session.try_ingest_immediate(now, mpdu)
+            && let Ok(true) = session.try_ingest_immediate(now, mpdu, self.gap_timeout)
         {
             report(events, || RxBlockAckEvent::Reordered {
                 lane,
