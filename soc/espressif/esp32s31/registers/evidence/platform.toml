@@ -250,3 +250,7 @@ description = "SOURCE: ESP-IDF b30ad8ba (Apache-2.0) components/soc/esp32s31/inc
 [[sources]]
 id = "ROM_REV0_BOOT_CACHE_ACCESS_FAIL"
 description = "SOURCE: esp-rom-elfs@20260528 esp32s31_rev0_rom.elf, Blobray register-accesses and function-records: `ROM_Boot_Cache_Init` at 0x2f801bd4 is the ROM's one function that reaches CACHE.L1_CACHE_ACS_FAIL_CTRL; it reads the word and stores it with bits 0, 1 and 4 set. ESP-IDF 4d80c1b2 components/soc/esp32s31/register/soc/cache_struct.h:3942-3970 says of the three bits, of instruction caches 0 and 1 and of the data cache: 0, an access fail is not propagated to the request; 1, it is."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_ACTIVE_REGULATOR"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d (Apache-2.0). components/esp_hw_support/port/esp32s31/private_include/pmu_param.h:22-23: HP_CALI_DBIAS_DEFAULT and LP_CALI_DBIAS_DEFAULT are 26. port/esp32s31/pmu_param.c:233-256 (PMU_HP_ACTIVE_ANALOG_CONFIG_DEFAULT): the active state's regulator 0 is on, its output HP_CALI_DBIAS_DEFAULT, its sleep connection and its two sleep supplies off with codes 0, the output's source the PMU's (dbias_sel 1), dig_dbias_init 1. port/esp32s31/pmu_init.c:106-131 (pmu_hp_system_init) writes them field by field; esp_rtc_init calls it before esp_clk_init raises the CPU's clock. pmu_pvt.c:122-127 names dig_dbias_init the start of the calibration that the automatic voltage uses. The same at b30ad8ba."

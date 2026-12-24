@@ -5,8 +5,9 @@
 //!
 //! - [`BootPower`] (`PmuBootClock`): the PLLs' immediate ties and the PSRAM
 //!   PHY's supply, the bootstrap's;
-//! - [`ActivePower`] (`PmuActiveCkPower`): the active state's clock power,
-//!   in the bootstrap's stage ([`Plls`]) or the radio's ([`Radio`]).
+//! - [`ActivePower`] (`PmuActiveCkPower`): the active state's clock power and
+//!   the harts' supply, in the bootstrap's stage ([`Plls`]) or the radio's
+//!   ([`Radio`]).
 //!
 //! Each field has one writer: the CPU clock's lane and the memory PLL's
 //! lane of the ties are two atoms, each with its own order.
@@ -16,7 +17,7 @@ extern crate std;
 
 mod active;
 
-pub use active::{ActivePower, Plls, Radio};
+pub use active::{ACTIVE_OUTPUT, ActivePower, Plls, Radio};
 
 use oer_portable_machine_mmio::{At, Placement};
 use oer_portable_values_bounded::bits::U32;

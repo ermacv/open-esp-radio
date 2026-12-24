@@ -100,3 +100,35 @@ fn the_radio_s_stage_takes_the_baseband_i2c_power_down_alone() {
         );
     }
 }
+
+/// The harts' supply as the vendor's table has it, whatever stood there: the code
+/// 26, the regulator on, nothing for a sleep; the output's source as it was.
+///
+/// SOURCE: ESP_IDF_4D80C1B2_S31_ACTIVE_REGULATOR.
+#[test]
+fn the_harts_supply_is_the_vendor_s_active_state() {
+    for fill in [0, u32::MAX, 0xc667_f180] {
+        let before = memory(fill);
+        let mut after = before.clone();
+        let mut owner = ActivePower::<Plls, _>::host(&mut after).expect("memory holds the PMU");
+        let source = |owner: &ActivePower<Plls, _>| {
+            owner
+                .part
+                .read_hp_active_hp_regulator0()
+                .dig_regulator0_dbias_sel()
+        };
+        let stood = source(&owner);
+        owner.supply_harts();
+        assert_eq!(source(&owner), stood, "{fill:#x}");
+        let word = owner.part.read_hp_active_hp_regulator0();
+        assert_eq!(word.hp_active_hp_regulator_dbias().get(), 26);
+        assert!(word.hp_active_hp_regulator_xpd());
+        assert!(!word.hp_active_hp_regulator_slp_connect_en());
+        assert!(!word.hp_active_hp_regulator_slp_mem_xpd());
+        assert!(!word.hp_active_hp_regulator_slp_logic_xpd());
+        assert_eq!(word.hp_active_hp_regulator_slp_mem_dbias().get(), 0);
+        assert_eq!(word.hp_active_hp_regulator_slp_logic_dbias().get(), 0);
+        drop(owner);
+        assert_eq!(changed(&before, &after).len(), 1, "one word");
+    }
+}

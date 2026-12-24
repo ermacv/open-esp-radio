@@ -7,7 +7,7 @@ mod model;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{Direction, JournalLog};
+use oer_portable_machine_model::{Access, Direction, JournalLog};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
@@ -88,14 +88,32 @@ impl Run {
             .collect()
     }
 
-    /// The bring-up's writes.
-    fn writes(&self) -> usize {
+    /// The bring-up's writes, in order.
+    fn writes(&self) -> Vec<Access> {
         self.log
             .accesses()
-            .iter()
+            .into_iter()
             .skip(self.found)
             .filter(|access| access.direction == Direction::Write)
-            .count()
+            .collect()
+    }
+
+    /// The bring-up's first write is the harts' supply, the vendor's code 26
+    /// with the regulator on and no sleep supply; what it writes after it.
+    fn after_the_supply(&self) -> Vec<Access> {
+        let writes = self.writes();
+        let Some((first, rest)) = writes.split_first() else {
+            panic!("the supply is written");
+        };
+        assert_eq!(first.region, PMU);
+        let mut words = std::vec![0_u32; PMU.bytes() / 4];
+        words[first.offset.get() as usize / 4] = first.value;
+        let word = PmuActiveCkPower::host(&mut words)
+            .expect("the copy holds the block")
+            .read_hp_active_hp_regulator0();
+        assert_eq!(word.hp_active_hp_regulator_dbias().get(), 26);
+        assert!(word.hp_active_hp_regulator_xpd());
+        rest.to_vec()
     }
 }
 
@@ -212,7 +230,7 @@ fn assert_set_up(seen: &[Seen]) {
 fn a_clock_already_as_wanted_is_kept_unwritten() {
     let run = run(tree(Update::Completes, Calibration::Ends), Found::Wanted);
     assert_eq!(run.answered, Ok(ClockStart::Kept));
-    assert_eq!(run.writes(), 0);
+    assert_eq!(run.after_the_supply(), []);
     assert_eq!(run.seen(), []);
 }
 
@@ -226,6 +244,7 @@ fn every_difference_runs_the_one_set_up_from_the_reset_clock() {
     ] {
         let run = run(tree(Update::Completes, Calibration::Ends), found);
         assert_eq!(run.answered, Ok(ClockStart::SetUp), "{found:?}");
+        assert!(!run.after_the_supply().is_empty(), "{found:?}");
         let seen = run.seen();
         assert_set_up(&seen);
         assert!(!seen.contains(&Seen::OtherTie), "{found:?}");
