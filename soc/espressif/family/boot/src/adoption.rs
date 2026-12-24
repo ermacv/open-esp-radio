@@ -30,8 +30,7 @@ pub enum CpuRate {
     Unsupported(UnsupportedCpuClock),
 }
 
-/// Why the CPU's clock is one no settle can be counted on: the adoption's
-/// one failure.
+/// Why the CPU's clock is one no settle can be counted on.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UnsupportedCpuClock {
     /// The root, or the root and its dividers, give no known rate; the
@@ -113,6 +112,19 @@ pub struct Owners<P: Port> {
     pub resources: P::Resources,
 }
 
+/// The bootstrap left no rate of the slow clock that a watchdog's hold can be counted at.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NoSlowClock;
+
+/// Why the chip was not adopted.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Unadopted {
+    /// The watchdogs are not armed.
+    SlowClock(NoSlowClock),
+    /// No settle can be counted on the CPU's clock.
+    CpuClock(UnsupportedCpuClock),
+}
+
 /// Adopt existing clocks and install runtime owners: the core control, then
 /// `arm_watchdogs`, the chip's arming step, then the CPU clock's sample, the console
 /// and the debug status, then the port's finish. This neither resets/remaps PSRAM nor
@@ -120,12 +132,12 @@ pub struct Owners<P: Port> {
 /// not a staged `Runtime`.
 ///
 /// # Errors
-/// [`UnsupportedCpuClock`]. The chip can be reset by then and its watchdog is armed, so
-/// a refusal never ends in a halt.
+/// [`Unadopted`]. The chip can be reset by then, so a refusal never ends in a halt; all but
+/// the first come with the watchdog armed.
 pub fn initialize<P: Port>(
     owners: Owners<P>,
-    arm_watchdogs: impl FnOnce(P::Watchdogs) -> P::ArmedWatchdogs,
-) -> Result<P::Output, UnsupportedCpuClock> {
+    arm_watchdogs: impl FnOnce(P::Watchdogs) -> Result<P::ArmedWatchdogs, NoSlowClock>,
+) -> Result<P::Output, Unadopted> {
     let Owners {
         cpu_clock,
         console,
@@ -135,10 +147,10 @@ pub fn initialize<P: Port>(
         resources,
     } = owners;
     // First what a refusal below needs: the words its fatal path resets the chip with,
-    // and a watchdog that does it where they do not.
+    // and then a watchdog that does it where they do not.
     let cores = P::install_core_control(core_control);
-    let watchdogs = arm_watchdogs(watchdogs);
-    let cpu = adopt_cpu_clock(&cpu_clock)?;
+    let watchdogs = arm_watchdogs(watchdogs).map_err(Unadopted::SlowClock)?;
+    let cpu = adopt_cpu_clock(&cpu_clock).map_err(Unadopted::CpuClock)?;
     P::install_console(console);
     P::publish_debug_status(debug);
     Ok(P::finish(resources, cores, watchdogs, cpu, cpu_clock))

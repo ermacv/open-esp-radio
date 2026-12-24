@@ -169,6 +169,11 @@ fn hold() -> Stage0Hold {
         .expect("the word carries it")
 }
 
+/// The runtime's holds on the same clock.
+fn holds() -> Holds {
+    Holds::at(Hertz::new(151_755).expect("a rate")).expect("the words carry them")
+}
+
 #[test]
 fn the_bootstrap_takes_over_arms_its_own_backstop_and_disarms_it_last() {
     let (log, memories) = journal(0);
@@ -215,9 +220,16 @@ fn the_bootstrap_takes_over_arms_its_own_backstop_and_disarms_it_last() {
 
 #[test]
 fn the_runtime_runs_the_groups_then_stops_both_main_watchdogs_then_arms_the_rtc_watchdog() {
-    let one = arm(612_000, None, [RESET_RTC, OFF], 0);
-    // Four seconds of 136 kHz, which the hardware does not double.
-    let two = |fill| arm(612_000, Some(544_000), [RESET_SYSTEM, RESET_RTC], fill);
+    let one = arm(1_365_795 >> 1, None, [RESET_RTC, OFF], 0);
+    // Four seconds, which the hardware does not double.
+    let two = |fill| {
+        arm(
+            1_365_795 >> 1,
+            Some(607_020),
+            [RESET_SYSTEM, RESET_RTC],
+            fill,
+        )
+    };
     for (fill, hang, armed) in [
         (0, HangReset::SystemThenRtc, two(0)),
         (u32::MAX, HangReset::SystemThenRtc, two(u32::MAX)),
@@ -226,7 +238,7 @@ fn the_runtime_runs_the_groups_then_stops_both_main_watchdogs_then_arms_the_rtc_
         (
             u32::MAX,
             HangReset::Rtc,
-            arm(612_000, None, [RESET_RTC, OFF], u32::MAX),
+            arm(1_365_795 >> 1, None, [RESET_RTC, OFF], u32::MAX),
         ),
     ] {
         let (log, memories) = journal(fill);
@@ -245,8 +257,15 @@ fn the_runtime_runs_the_groups_then_stops_both_main_watchdogs_then_arms_the_rtc_
         let rtc = RtcWatchdog::new(LpWdt::new(
             Block::hooked(&log, memories.lp_wdt).expect("the words"),
         ));
-        let (_running, _armed) =
-            arm_runtime(&mut group0, group1, &mut main0, &mut main1, rtc, hang);
+        let (_running, _armed) = arm_runtime(
+            &mut group0,
+            group1,
+            &mut main0,
+            &mut main1,
+            rtc,
+            holds(),
+            hang,
+        );
         let mut expected = std::vec![Step::GroupClock(0); 1];
         expected.extend([Step::GroupClock(1); 4]);
         expected.extend(stop(0));
@@ -279,6 +298,7 @@ fn the_armed_rtc_watchdog_is_fed_every_period_while_its_task_is_polled() {
         RtcWatchdog::new(LpWdt::new(
             Block::hooked(&log, memories.lp_wdt).expect("the words"),
         )),
+        holds(),
         HangReset::Rtc,
     );
     let mut feeding = pin!(feed_every(armed, &clock, RTC_WATCHDOG_FEED_PERIOD));
@@ -308,15 +328,6 @@ fn the_hold_is_the_timeout_s_ticks_at_the_measured_rate_halved() {
         stage0_hold(rate(151_755), Duration::from_secs(9)),
         Stage0Hold::of(SlowTicks::new(1_365_795))
     );
-    // At the vendor's approximate rate it is the runtime's hold.
-    assert_eq!(
-        stage0_hold(rate(136_000), RTC_WATCHDOG_BUDGET),
-        Some(RUNTIME_HOLD)
-    );
-    assert_eq!(
-        Some(RUNTIME_HOLD),
-        Stage0Hold::of(SlowTicks::new(1_224_000))
-    );
     // A part of a tick rounds up: the reset never comes early.
     assert_eq!(
         stage0_hold(rate(3), Duration::from_micros(1_000_000 / 3 * 4 + 1)),
@@ -333,4 +344,5 @@ fn a_hold_the_word_cannot_carry_is_refused() {
         ),
         None
     );
+    assert_eq!(Holds::at(Hertz::new(u32::MAX).expect("a rate")), None);
 }

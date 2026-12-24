@@ -10,6 +10,7 @@
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use oer_portable_memory_placement::retained::RetainedCell;
+use oer_soc_espressif_family_boot::slow_clock::Hertz;
 pub use oer_soc_espressif_family_contracts_layout::starts::Start;
 use oer_soc_espressif_family_contracts_layout::{boot_stage::BootStage, starts};
 
@@ -42,7 +43,7 @@ pub(crate) fn entered() {
 }
 
 fn held() -> starts::StartWords {
-    WORDS.try_lock().map_or([0; 3], |words| {
+    WORDS.try_lock().map_or([0; 5], |words| {
         oer_portable_machine_mmio::read_volatile(&*words)
     })
 }
@@ -50,6 +51,12 @@ fn held() -> starts::StartWords {
 /// This start's number; none where the bootstrap left none.
 pub fn this() -> Option<Start> {
     Start::new(THIS.load(Ordering::SeqCst))
+}
+
+/// The slow clock's rate as the bootstrap of this start measured it; none where it left
+/// none.
+pub fn slow_clock() -> Option<Hertz> {
+    starts::slow_clock_hertz(held()).and_then(Hertz::new)
 }
 
 /// The stage the start before this one reached last; none where memory held none.

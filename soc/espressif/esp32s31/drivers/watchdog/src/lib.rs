@@ -20,7 +20,7 @@
 //!
 //! **The runtime.** [`arm_runtime`] runs timer group zero's T0 on the
 //! crystal and timer group one from its reset, stops both main watchdogs
-//! and arms the RTC watchdog with [`RUNTIME_HOLD`], in the stages that a
+//! and arms the RTC watchdog with its [`Holds`], in the stages that a
 //! [`HangReset`] names; the super watchdog stays as the bootstrap left it. The image's executor feeds the RTC watchdog
 //! from a task ([`feed_every`], every [`RTC_WATCHDOG_FEED_PERIOD`]) for
 //! good: its end is the chip's reset.
@@ -68,7 +68,7 @@ pub enum HangReset {
     /// Stage 0 resets the HP system, which keeps where each hart stood for
     /// the ROM to say and leaves the console on its line. It leaves the PMU
     /// too: a boot hart that is held there does not start, so stage 1 resets
-    /// the RTC domain [`NEXT_HOLD`] after it. A start that runs arms the
+    /// the RTC domain [`NEXT_BUDGET`] after it. A start that runs arms the
     /// watchdog anew before that.
     ///
     /// SOURCE: the register evidence `HW_S31_WATCHDOG_TWO_STAGES_20261224`
@@ -105,24 +105,6 @@ pub const RTC_WATCHDOG_BUDGET: Duration = Duration::from_millis(9_000);
 /// budget, so a late poll of a few seconds still feeds in time.
 pub const RTC_WATCHDOG_FEED_PERIOD: Duration = Duration::from_millis(1_000);
 
-/// The RTC slow clock the RTC watchdog counts, at reset the internal RC
-/// oscillator, at the vendor's approximate rate.
-///
-/// SOURCE: ESP-IDF 4d80c1b2 `components/soc/esp32s31/include/soc/clk_tree_defs.h:52,101-104`
-/// (`SOC_CLK_RC_SLOW_FREQ_APPROX` 136 kHz, the default `RTC_SLOW_CLK`
-/// source).
-const RTC_SLOW_CLOCK: Hertz = match Hertz::new(136_000) {
-    Some(rate) => rate,
-    None => panic!("the slow clock runs"),
-};
-
-/// Stage 0's hold for [`RTC_WATCHDOG_BUDGET`] at [`RTC_SLOW_CLOCK`]: the
-/// runtime's.
-pub const RUNTIME_HOLD: Stage0Hold = match stage0_hold(RTC_SLOW_CLOCK, RTC_WATCHDOG_BUDGET) {
-    Some(hold) => hold,
-    None => panic!("the word carries the budget"),
-};
-
 /// How long after stage 0's reset the RTC domain's follows, on a chip that
 /// did not start by then. One that starts arms the watchdog anew well inside
 /// a second, so this is only waited out by one that cannot.
@@ -130,15 +112,30 @@ pub const RUNTIME_HOLD: Stage0Hold = match stage0_hold(RTC_SLOW_CLOCK, RTC_WATCH
 /// SOURCE: the register evidence `HW_S31_WATCHDOG_TWO_STAGES_20261224`.
 pub const NEXT_BUDGET: Duration = Duration::from_millis(4_000);
 
-/// Stage 1's hold for [`NEXT_BUDGET`] at [`RTC_SLOW_CLOCK`]. The hardware
-/// does not double it as it does stage 0's.
-pub const NEXT_HOLD: Stage1Hold = match ticks(RTC_SLOW_CLOCK, NEXT_BUDGET) {
-    Some(ticks) => match Stage1Hold::of(ticks) {
-        Some(hold) => hold,
-        None => panic!("the word carries the budget"),
-    },
-    None => panic!("the budget has a count of ticks"),
-};
+/// The holds of the runtime's watchdog, counted on the slow clock at the rate the
+/// bootstrap measured.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Holds {
+    first: Stage0Hold,
+    next: Stage1Hold,
+}
+
+impl Holds {
+    /// [`RTC_WATCHDOG_BUDGET`] and [`NEXT_BUDGET`] at `rate`; `None` when a word cannot
+    /// carry one.
+    pub const fn at(rate: Hertz) -> Option<Self> {
+        let (Some(first), Some(next)) = (
+            stage0_hold(rate, RTC_WATCHDOG_BUDGET),
+            ticks(rate, NEXT_BUDGET),
+        ) else {
+            return None;
+        };
+        match Stage1Hold::of(next) {
+            Some(next) => Some(Self { first, next }),
+            None => None,
+        }
+    }
+}
 
 const MICROS_PER_SECOND: u64 = 1_000_000;
 
@@ -245,7 +242,7 @@ impl<P: Placement, Q: Placement, R: Placement>
 /// Arm the runtime's watchdogs: timer group zero's T0 on the crystal, timer
 /// group one run from its reset, both main watchdogs stopped (after the
 /// reset, which restores the flash boot protection), then the RTC watchdog
-/// armed with [`RUNTIME_HOLD`] in the stages of `hang`. Timer group one's
+/// armed with `holds` in the stages of `hang`. Timer group one's
 /// word comes back running, and the RTC watchdog armed.
 pub fn arm_runtime<A: Placement, B: Placement, C: Placement, D: Placement, E: Placement>(
     group0: &mut TimerGroup0Clock<A>,
@@ -253,22 +250,23 @@ pub fn arm_runtime<A: Placement, B: Placement, C: Placement, D: Placement, E: Pl
     main0: &mut MainWatchdog<C>,
     main1: &mut MainWatchdog<D>,
     rtc: RtcWatchdog<E>,
+    holds: Holds,
     hang: HangReset,
 ) -> (TimerGroup1Running<B>, ArmedRtcWatchdog<E>) {
     group0.start_timer0_clock();
     let group1 = group1.run_from_reset();
     main0.stop();
     main1.stop();
-    (group1, arm(rtc, hang))
+    (group1, arm(rtc, holds, hang))
 }
 
 /// Arm `rtc` for the runtime in the stages of `hang`.
-fn arm<P: Placement>(rtc: RtcWatchdog<P>, hang: HangReset) -> ArmedRtcWatchdog<P> {
+fn arm<P: Placement>(rtc: RtcWatchdog<P>, holds: Holds, hang: HangReset) -> ArmedRtcWatchdog<P> {
     let (action, second) = match hang {
         HangReset::SystemThenRtc => (
             StageAction::ResetSystem,
             Some(Stage1 {
-                hold: NEXT_HOLD,
+                hold: holds.next,
                 action: WIDEST,
             }),
         ),
@@ -276,7 +274,7 @@ fn arm<P: Placement>(rtc: RtcWatchdog<P>, hang: HangReset) -> ArmedRtcWatchdog<P
     };
     rtc.arm(
         Stage0 {
-            hold: RUNTIME_HOLD,
+            hold: holds.first,
             action,
         },
         second,

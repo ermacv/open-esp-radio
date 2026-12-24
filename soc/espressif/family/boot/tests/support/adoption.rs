@@ -70,9 +70,9 @@ pub struct Hardware<'a> {
 }
 
 /// The chip's arming step: it logs once and gives the part back.
-pub fn arm(part: Part<'_>) -> Part<'_> {
+pub fn arm(part: Part<'_>) -> Result<Part<'_>, adoption::NoSlowClock> {
     part.log.push(Op::Arm);
-    part
+    Ok(part)
 }
 impl<'a> Port for Fake<'a> {
     type CpuClock = Part<'a>;

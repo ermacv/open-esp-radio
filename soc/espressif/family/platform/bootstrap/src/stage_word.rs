@@ -11,8 +11,10 @@
 //!
 //! Beside it the bootstrap counts the starts
 //! ([`oer_soc_espressif_family_contracts_layout::starts`]): the number it raises and
-//! the stage it found are its own words, which the runtime reads.
+//! the stage it found are its own words, which the runtime reads, and so is the slow
+//! clock's rate that it measured.
 
+use oer_soc_espressif_family_boot::slow_clock::SlowClockRate;
 use oer_soc_espressif_family_contracts_layout::{
     boot_stage::BootStage,
     starts::{self, Start},
@@ -71,6 +73,18 @@ pub fn count(previous: Previous) -> Option<Start> {
     // Volatile: the words are read after a reset or by the runtime, never later here.
     oer_portable_machine_mmio::write_volatile(&mut *held, words);
     starts::number(words)
+}
+
+/// Hand the slow clock's measured `rate` on to the runtime.
+pub fn slow_clock(rate: SlowClockRate) {
+    if let Some(mut held) = STARTS.try_lock() {
+        let words = starts::measured(
+            oer_portable_machine_mmio::read_volatile(&*held),
+            rate.rate().get(),
+        );
+        // Volatile: the runtime reads the words, nothing here does.
+        oer_portable_machine_mmio::write_volatile(&mut *held, words);
+    }
 }
 
 /// Write `stage` into the word. A held cell, which the bootstrap's one hart

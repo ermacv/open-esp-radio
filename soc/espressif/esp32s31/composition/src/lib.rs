@@ -91,12 +91,21 @@ impl oer_soc_espressif_family_platform_runtime::adoption::Binding for Esp32s31 {
 
 /// The runtime's arming by the watchdogs' driver, in the adoption's order:
 /// the groups' clocks, both stops, then the RTC watchdog armed, in the
-/// stages of `hang`.
+/// stages of `hang`, counted on the slow clock as the bootstrap measured it.
+///
+/// # Errors
+/// The bootstrap left no rate, or one the hold's word cannot carry: nothing is written.
 #[cfg(target_arch = "riscv32")]
 pub fn arm_watchdogs(
     parts: oer_soc_espressif_esp32s31_hal::system::root::WatchdogParts,
     hang: oer_soc_espressif_esp32s31_drivers_watchdog::HangReset,
-) -> oer_soc_espressif_esp32s31_hal::system::root::Watchdogs {
+) -> Result<
+    oer_soc_espressif_esp32s31_hal::system::root::Watchdogs,
+    oer_soc_espressif_family_boot::adoption::NoSlowClock,
+> {
+    let holds = oer_soc_espressif_family_platform_runtime::starts::slow_clock()
+        .and_then(oer_soc_espressif_esp32s31_drivers_watchdog::Holds::at)
+        .ok_or(oer_soc_espressif_family_boot::adoption::NoSlowClock)?;
     let oer_soc_espressif_esp32s31_hal::system::root::WatchdogParts {
         mut main0,
         mut main1,
@@ -111,16 +120,17 @@ pub fn arm_watchdogs(
         &mut main0,
         &mut main1,
         rtc,
+        holds,
         hang,
     );
-    oer_soc_espressif_esp32s31_hal::system::root::Watchdogs {
+    Ok(oer_soc_espressif_esp32s31_hal::system::root::Watchdogs {
         main0,
         main1,
         group0,
         group1,
         rtc,
         super_watchdog,
-    }
+    })
 }
 
 pub mod reset_causes;

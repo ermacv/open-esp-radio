@@ -114,6 +114,12 @@ fn context_failure_returns_the_original_observation_without_replaying_initializa
     );
     assert_eq!(log.operations().last(), Some(&Op::Context));
     assert_eq!(Error::Context(failure).name().as_str(), "interrupt-stack");
+    assert_eq!(
+        Error::SlowClock(oer_soc_espressif_family_boot::adoption::NoSlowClock)
+            .name()
+            .as_str(),
+        "slow-clock-rate-unknown"
+    );
     for (clock, name) in [
         (UnsupportedCpuClock::UnknownRate, "cpu-clock-rate-unknown"),
         (

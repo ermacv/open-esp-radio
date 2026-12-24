@@ -191,12 +191,16 @@ and it is that record which tells the end. Each word is checked by itself and ha
 | Word | Writer | Where |
 | --- | --- | --- |
 | this start's number, and the stage found | the bootstrap, once it holds the core beside the harts | right below the boot's stage word ([`starts`](../../contracts/layout/src/starts.rs)) |
+| the slow clock's rate, which this start measured | the bootstrap, once it measured it; it clears the last start's as it counts | beside the number |
 | the boot's stage | the bootstrap, then the runtime | the chip's fixed address |
 | the last start that was well | the runtime (`starts`) | its retained records |
 
 - **The number** goes up by one a start, whatever it ends by. Where memory holds none it
   begins at one, and the runtime lets go every record: they name starts of a count that is
   gone.
+- **The rate** (`starts::slow_clock`) is what the watchdogs' holds are counted at. Without
+  one the adoption refuses (`slow-clock-rate-unknown`) before it arms them, once the chip
+  can be reset.
 - **How many in a row** (`starts::count`) is the distance to the last well start. A
   program says when it is well (`starts::well`); no library does. A power-on and a
   program's own restart begin a new row.
