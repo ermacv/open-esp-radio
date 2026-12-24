@@ -1,12 +1,13 @@
 //! The interface-zero HE20 association: its BSS before authentication, its
 //! installation after a successful Association Response and its removal.
 
+use oer_ip_espressif_wifi_mac_block::MacHeBssColor;
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
 
 use crate::radio::ieee80211::registers::{
-    MacAssociationId, MacHeBssColor, MacHeDefaultPacketExtensionDuration,
-    MacHePacketPaddingDuration, MacMinimumMpduStartSpacing, MacPlacement, WifiRadioRegisters,
+    MacAssociationId, MacHeDefaultPacketExtensionDuration, MacHePacketPaddingDuration,
+    MacMinimumMpduStartSpacing, MacPlacement, WifiRadioRegisters,
 };
 
 /// Hardware-visible subset of one parsed HE20 peer.
@@ -237,9 +238,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // 0 first; `ieee80211_parse_heopr` +0x19e..0x1a4 calls it for a
         // threshold of 0 or 1023, and `ic_set_sta` +0x2ca for a node without
         // HE.
-        crate::radio::ieee80211::registers::tx::queue::disable_he_rts_threshold(
-            &mut self.mac.tx_queue_vector,
-        );
+        self.mac.disable_he_rts_threshold();
         // SOURCE: complete pinned `libpp[hal_mac_ctl.o]::hal_he_set_ersu` (size
         // `0x22`): clear bit 10 of `0x2010_4c7c` when ER-SU is disabled, else set it
         // and tail-call `libpp[hal_mac_ctl.o]::hal_he_set_ersu_ack_rate`, whose one

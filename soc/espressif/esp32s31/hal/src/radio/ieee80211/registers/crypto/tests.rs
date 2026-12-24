@@ -1,5 +1,6 @@
 //! The CCMP key-table transactions over host memory.
 
+use oer_ip_espressif_wifi_mac_block::MacKeyEntryIndex;
 use oer_ip_espressif_wifi_mac_block::registers::{
     context2_crypto_control, entry_key_word_0, entry_key_word_1, entry_key_word_2,
     entry_key_word_3, entry_key_word_4, entry_key_word_5, entry_key_word_6, entry_key_word_7,
@@ -9,7 +10,7 @@ use oer_ip_espressif_wifi_mac_block::registers::{
 use oer_portable_values_bounded::Index;
 
 use super::{MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, MacSppMode};
-use crate::radio::ieee80211::registers::{HostWords, MacInterface, MacKeyEntryIndex};
+use crate::radio::ieee80211::registers::{HostWords, MacInterface};
 
 const PEER: [u8; 6] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
 const KEY: [u8; 16] = [

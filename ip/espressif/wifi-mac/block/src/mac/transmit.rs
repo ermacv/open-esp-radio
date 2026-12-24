@@ -4,34 +4,38 @@
 //! accessors; the descriptor head reaches `CONTROL%s` only through the typed
 //! pointer setter, from a [`DmaRef`] the prepared DMA authority holds.
 
-use crate::layouts::{DmaRef, WifiTxDmaDescriptor};
-use oer_ip_espressif_wifi_mac_block::TxPowerEntry;
-use oer_portable_machine_mmio::Fence;
-
 use core::marker::PhantomData;
 
-use crate::types::{MacPlcpRate as PlcpRate, MacRtsRate as RtsRate};
-use oer_ip_espressif_wifi_mac_block::registers::{
-    control_n::{self, PlcpFormat},
-    data_length, he_control, he_su_signal_a1, he_su_signal_a2_length, ht_descriptor_counts,
-    ht_signal,
-    length_control::{self, TxopListSelect},
-    plcp1::{self, VectorFormat},
-    power,
-};
+use oer_portable_machine_mmio::{Fence, Placement, Reaches};
+use oer_portable_memory_dma::{DmaRef, DmaWindow};
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_bounded::{Index, Set};
 
-use crate::radio::ieee80211::registers::{
-    MacHeBssColor, MacInterface, MacPlacement, MacPti, MacTxPtiCount, MacTxQueueIndex,
-    WifiRadioRegisters,
+use super::values::{MacHeBssColor, MacTxPtiCount, MacTxQueueIndex, interface_bssid_select};
+use super::{HangStatistics, Mac, Pti, TxPowerEntry};
+use crate::registers::{
+    control_n::{self, PlcpFormat},
+    data_length,
+    dictionaries::{FecCoding, GuardInterval, HtChannelWidth, Interface, TxCompletionStatus},
+    he_control,
+    he_su_signal_a1::{self, GiLtf},
+    he_su_signal_a2_length, ht_descriptor_counts, ht_signal,
+    layouts::WifiTxDmaDescriptor,
+    length_control::{self, RtsRate, TxopListSelect},
+    plcp1::{self, Rate as PlcpRate, VectorFormat},
+    power, protection,
+    pti::Txop,
 };
 
+mod block_ack;
 mod quantities;
+mod queue;
+
+pub use block_ack::TX_BLOCK_ACK_BITMAP_BITS;
 pub use quantities::{
     MacAifsn, MacBackoff, MacHeApepLength, MacHeDcm, MacHeSpatialReuse, MacHtLength,
     MacLegacyLength, MacMinimumMpduLength, MacTxDescriptorCount, MacTxKey, MacTxPowerCode,
-    MacTxTimeout,
+    MacTxTimeout, TX_CCMP_MIC_BYTES, TX_FCS_BYTES, TX_TAIL_BYTES, TxMic, TxPsdu,
 };
 
 /// Read-only state of one ordinary hardware TX queue.
@@ -49,7 +53,7 @@ pub struct MacOrdinaryTxQueueSnapshot {
     pub key_entry_index: u8,
     pub bssid_select: u8,
     pub vector_format: u8,
-    pub interface: MacInterface,
+    pub interface: Interface,
     pub aifsn: u8,
     pub contention_window: u16,
     pub scheduler_priority: u8,
@@ -63,7 +67,7 @@ pub struct MacOrdinaryTxQueueSnapshot {
     /// The snapshot is a sequence of reads, not an atomic hardware capture.
     pub mac_active_state: u8,
     /// Cumulative hang counters sampled independently of queue/activity state.
-    pub hang: oer_ip_espressif_wifi_mac_block::HangStatistics,
+    pub hang: HangStatistics,
     /// Global wrapping 16-bit RX progress counters, sampled independently.
     pub rx_mpdu_count: u16,
     pub rx_signal_count: u16,
@@ -87,48 +91,34 @@ pub enum MacTxQueueOwnership {
     Published,
 }
 
-impl MacTxQueueOwnership {
-    const fn observed(enabled: bool, valid: bool) -> Self {
-        match (enabled, valid) {
-            (false, false) => Self::Idle,
-            (true, false) => Self::Enabled,
-            (false, true) => Self::Valid,
-            (true, true) => Self::Published,
-        }
+oer_portable_values_bounded::members! {
+    /// A result event of a queue.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum ResultEvent {
+        Completion,
+        Timeout,
+        Collision,
     }
 }
 
 /// The queue's raised result events, each one independent of the others.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct MacTxQueuePending(u8);
+pub struct MacTxQueuePending(Set<ResultEvent>);
 
 impl MacTxQueuePending {
-    const COMPLETION: u8 = 1;
-    const TIMEOUT: u8 = 1 << 1;
-    const COLLISION: u8 = 1 << 2;
-
-    /// The set of the raised events among the three.
-    const fn observed(completion: bool, timeout: bool, collision: bool) -> Self {
-        Self(
-            (if completion { Self::COMPLETION } else { 0 })
-                | (if timeout { Self::TIMEOUT } else { 0 })
-                | (if collision { Self::COLLISION } else { 0 }),
-        )
-    }
-
     /// Whether the completion event is raised.
-    pub const fn completion(self) -> bool {
-        self.0 & Self::COMPLETION != 0
+    pub fn completion(self) -> bool {
+        self.0.contains(ResultEvent::Completion)
     }
 
     /// Whether the timeout event is raised.
-    pub const fn timeout(self) -> bool {
-        self.0 & Self::TIMEOUT != 0
+    pub fn timeout(self) -> bool {
+        self.0.contains(ResultEvent::Timeout)
     }
 
     /// Whether the collision event is raised.
-    pub const fn collision(self) -> bool {
-        self.0 & Self::COLLISION != 0
+    pub fn collision(self) -> bool {
+        self.0.contains(ResultEvent::Collision)
     }
 }
 
@@ -139,11 +129,11 @@ impl MacTxQueuePending {
 /// edges after the scheduler priority edge.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacTxPtiProgram {
-    pub scheduler_priority: MacPti,
-    pub pti_2: MacPti,
-    pub pti_1: MacPti,
-    pub pti_0: MacPti,
-    pub pti_3: MacPti,
+    pub scheduler_priority: Pti,
+    pub pti_2: Pti,
+    pub pti_1: Pti,
+    pub pti_0: Pti,
+    pub pti_3: Pti,
     pub count: MacTxPtiCount,
 }
 
@@ -292,30 +282,18 @@ pub enum MacTxProtection {
 
 impl MacTxProtection {
     /// The request's `PROTECTION%s.SOFTWARE_CTS` value.
-    pub(crate) const fn software_cts(
-        self,
-    ) -> oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareCts {
+    const fn software_cts(self) -> protection::SoftwareCts {
         match self {
-            Self::CtsToSelf => {
-                oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareCts::Requested
-            }
-            Self::None | Self::RtsCts => {
-                oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareCts::None
-            }
+            Self::CtsToSelf => protection::SoftwareCts::Requested,
+            Self::None | Self::RtsCts => protection::SoftwareCts::None,
         }
     }
 
     /// The request's `PROTECTION%s.SOFTWARE_RTS` value.
-    pub(crate) const fn software_rts(
-        self,
-    ) -> oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareRts {
+    const fn software_rts(self) -> protection::SoftwareRts {
         match self {
-            Self::RtsCts => {
-                oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareRts::Requested
-            }
-            Self::None | Self::CtsToSelf => {
-                oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareRts::None
-            }
+            Self::RtsCts => protection::SoftwareRts::Requested,
+            Self::None | Self::CtsToSelf => protection::SoftwareRts::None,
         }
     }
 }
@@ -339,7 +317,7 @@ pub struct MacTxControlFrame {
 /// Response the MAC awaits after one legacy PPDU, published as the PLCP0
 /// format selector.
 ///
-/// SOURCE: complete `libpp[hal_mac_tx.o]::mac_tx_set_plcp0` derives
+/// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::mac_tx_set_plcp0` derives
 /// the selector from descriptor flags: a group-addressed frame (flag
 /// `0x2`) keeps format zero; an individually addressed frame selects
 /// `1 + bit19`, bit 19 marking the BlockAckReq built by
@@ -360,15 +338,9 @@ pub enum MacLegacyTxResponse {
 impl MacLegacyTxResponse {
     const fn plcp_format(self) -> PlcpFormat {
         match self {
-            Self::None => {
-                oer_ip_espressif_wifi_mac_block::registers::control_n::PlcpFormat::NoResponse
-            }
-            Self::Ack => {
-                oer_ip_espressif_wifi_mac_block::registers::control_n::PlcpFormat::AckResponse
-            }
-            Self::BlockAck => {
-                oer_ip_espressif_wifi_mac_block::registers::control_n::PlcpFormat::BlockAckResponse
-            }
+            Self::None => control_n::PlcpFormat::NoResponse,
+            Self::Ack => control_n::PlcpFormat::AckResponse,
+            Self::BlockAck => control_n::PlcpFormat::BlockAckResponse,
         }
     }
 }
@@ -381,13 +353,13 @@ impl MacLegacyTxResponse {
 pub struct MacTxQueueSettings {
     pub timeout: MacTxTimeout,
     /// The scheduler's priority, `CONFIG.SCHEDULER_PRIORITY`.
-    pub scheduler_priority: MacPti,
+    pub scheduler_priority: Pti,
     /// The packet's PTI, the four lanes of `PTI%s`.
-    pub packet_priority: MacPti,
+    pub packet_priority: Pti,
     pub priority_count: MacTxPtiCount,
     pub aifsn: MacAifsn,
     pub backoff: MacBackoff,
-    pub interface: MacInterface,
+    pub interface: Interface,
     pub key: MacTxKey,
 }
 
@@ -438,22 +410,22 @@ pub enum MacHtMcs {
 }
 
 impl MacHtMcs {
-    const fn signal_mcs(self) -> oer_ip_espressif_wifi_mac_block::registers::ht_signal::Mcs {
+    const fn signal_mcs(self) -> ht_signal::Mcs {
         match self {
-            Self::Mcs0 => oer_ip_espressif_wifi_mac_block::registers::ht_signal::Mcs::Mcs0,
-            Self::Mcs1 => oer_ip_espressif_wifi_mac_block::registers::ht_signal::Mcs::Mcs1,
-            Self::Mcs2 => oer_ip_espressif_wifi_mac_block::registers::ht_signal::Mcs::Mcs2,
-            Self::Mcs3 => oer_ip_espressif_wifi_mac_block::registers::ht_signal::Mcs::Mcs3,
-            Self::Mcs4 => oer_ip_espressif_wifi_mac_block::registers::ht_signal::Mcs::Mcs4,
-            Self::Mcs5 => oer_ip_espressif_wifi_mac_block::registers::ht_signal::Mcs::Mcs5,
-            Self::Mcs6 => oer_ip_espressif_wifi_mac_block::registers::ht_signal::Mcs::Mcs6,
-            Self::Mcs7 => oer_ip_espressif_wifi_mac_block::registers::ht_signal::Mcs::Mcs7,
+            Self::Mcs0 => ht_signal::Mcs::Mcs0,
+            Self::Mcs1 => ht_signal::Mcs::Mcs1,
+            Self::Mcs2 => ht_signal::Mcs::Mcs2,
+            Self::Mcs3 => ht_signal::Mcs::Mcs3,
+            Self::Mcs4 => ht_signal::Mcs::Mcs4,
+            Self::Mcs5 => ht_signal::Mcs::Mcs5,
+            Self::Mcs6 => ht_signal::Mcs::Mcs6,
+            Self::Mcs7 => ht_signal::Mcs::Mcs7,
         }
     }
 
     /// The MCS's `DATA_LENGTH%s.HT40_MCS` value: the same index.
-    const fn ht40_mcs(self) -> oer_ip_espressif_wifi_mac_block::registers::data_length::Ht40Mcs {
-        use oer_ip_espressif_wifi_mac_block::registers::data_length::Ht40Mcs;
+    const fn ht40_mcs(self) -> data_length::Ht40Mcs {
+        use data_length::Ht40Mcs;
         match self {
             Self::Mcs0 => Ht40Mcs::Mcs0,
             Self::Mcs1 => Ht40Mcs::Mcs1,
@@ -466,10 +438,6 @@ impl MacHtMcs {
         }
     }
 }
-
-pub use oer_ip_espressif_wifi_mac_block::registers::dictionaries::{
-    FecCoding, GuardInterval, HtChannelWidth, RtsErrorDetail, TxCompletionStatus, TxErrorDetail,
-};
 
 /// The PPDU's MPDUs: one, or an aggregate of its count.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -514,22 +482,22 @@ impl MacHtRate {
 
     const fn plcp_rate(self) -> PlcpRate {
         match (self.guard_interval, self.mcs) {
-            (GuardInterval::Normal, MacHtMcs::Mcs0) => crate::types::MacPlcpRate::HtLongMcs0,
-            (GuardInterval::Normal, MacHtMcs::Mcs1) => crate::types::MacPlcpRate::HtLongMcs1,
-            (GuardInterval::Normal, MacHtMcs::Mcs2) => crate::types::MacPlcpRate::HtLongMcs2,
-            (GuardInterval::Normal, MacHtMcs::Mcs3) => crate::types::MacPlcpRate::HtLongMcs3,
-            (GuardInterval::Normal, MacHtMcs::Mcs4) => crate::types::MacPlcpRate::HtLongMcs4,
-            (GuardInterval::Normal, MacHtMcs::Mcs5) => crate::types::MacPlcpRate::HtLongMcs5,
-            (GuardInterval::Normal, MacHtMcs::Mcs6) => crate::types::MacPlcpRate::HtLongMcs6,
-            (GuardInterval::Normal, MacHtMcs::Mcs7) => crate::types::MacPlcpRate::HtLongMcs7,
-            (GuardInterval::Short, MacHtMcs::Mcs0) => crate::types::MacPlcpRate::HtShortMcs0,
-            (GuardInterval::Short, MacHtMcs::Mcs1) => crate::types::MacPlcpRate::HtShortMcs1,
-            (GuardInterval::Short, MacHtMcs::Mcs2) => crate::types::MacPlcpRate::HtShortMcs2,
-            (GuardInterval::Short, MacHtMcs::Mcs3) => crate::types::MacPlcpRate::HtShortMcs3,
-            (GuardInterval::Short, MacHtMcs::Mcs4) => crate::types::MacPlcpRate::HtShortMcs4,
-            (GuardInterval::Short, MacHtMcs::Mcs5) => crate::types::MacPlcpRate::HtShortMcs5,
-            (GuardInterval::Short, MacHtMcs::Mcs6) => crate::types::MacPlcpRate::HtShortMcs6,
-            (GuardInterval::Short, MacHtMcs::Mcs7) => crate::types::MacPlcpRate::HtShortMcs7,
+            (GuardInterval::Normal, MacHtMcs::Mcs0) => PlcpRate::HtLongMcs0,
+            (GuardInterval::Normal, MacHtMcs::Mcs1) => PlcpRate::HtLongMcs1,
+            (GuardInterval::Normal, MacHtMcs::Mcs2) => PlcpRate::HtLongMcs2,
+            (GuardInterval::Normal, MacHtMcs::Mcs3) => PlcpRate::HtLongMcs3,
+            (GuardInterval::Normal, MacHtMcs::Mcs4) => PlcpRate::HtLongMcs4,
+            (GuardInterval::Normal, MacHtMcs::Mcs5) => PlcpRate::HtLongMcs5,
+            (GuardInterval::Normal, MacHtMcs::Mcs6) => PlcpRate::HtLongMcs6,
+            (GuardInterval::Normal, MacHtMcs::Mcs7) => PlcpRate::HtLongMcs7,
+            (GuardInterval::Short, MacHtMcs::Mcs0) => PlcpRate::HtShortMcs0,
+            (GuardInterval::Short, MacHtMcs::Mcs1) => PlcpRate::HtShortMcs1,
+            (GuardInterval::Short, MacHtMcs::Mcs2) => PlcpRate::HtShortMcs2,
+            (GuardInterval::Short, MacHtMcs::Mcs3) => PlcpRate::HtShortMcs3,
+            (GuardInterval::Short, MacHtMcs::Mcs4) => PlcpRate::HtShortMcs4,
+            (GuardInterval::Short, MacHtMcs::Mcs5) => PlcpRate::HtShortMcs5,
+            (GuardInterval::Short, MacHtMcs::Mcs6) => PlcpRate::HtShortMcs6,
+            (GuardInterval::Short, MacHtMcs::Mcs7) => PlcpRate::HtShortMcs7,
         }
     }
 }
@@ -544,7 +512,7 @@ pub struct MacHtTxParameters {
     pub data_power_primary: MacTxPowerCode,
     pub data_power_alternate: MacTxPowerCode,
     pub minimum_mpdu_length: MacMinimumMpduLength,
-    pub txop: crate::types::MacTxop,
+    pub txop: Txop,
     pub queue: MacTxQueueSettings,
 }
 
@@ -585,18 +553,18 @@ pub enum MacHeMcs {
 }
 
 impl MacHeMcs {
-    const fn signal_mcs(self) -> oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Mcs {
+    const fn signal_mcs(self) -> he_su_signal_a1::Mcs {
         match self {
-            Self::Mcs0 => oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Mcs::Mcs0,
-            Self::Mcs1 => oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Mcs::Mcs1,
-            Self::Mcs2 => oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Mcs::Mcs2,
-            Self::Mcs3 => oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Mcs::Mcs3,
-            Self::Mcs4 => oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Mcs::Mcs4,
-            Self::Mcs5 => oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Mcs::Mcs5,
-            Self::Mcs6 => oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Mcs::Mcs6,
-            Self::Mcs7 => oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Mcs::Mcs7,
-            Self::Mcs8 => oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Mcs::Mcs8,
-            Self::Mcs9 => oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Mcs::Mcs9,
+            Self::Mcs0 => he_su_signal_a1::Mcs::Mcs0,
+            Self::Mcs1 => he_su_signal_a1::Mcs::Mcs1,
+            Self::Mcs2 => he_su_signal_a1::Mcs::Mcs2,
+            Self::Mcs3 => he_su_signal_a1::Mcs::Mcs3,
+            Self::Mcs4 => he_su_signal_a1::Mcs::Mcs4,
+            Self::Mcs5 => he_su_signal_a1::Mcs::Mcs5,
+            Self::Mcs6 => he_su_signal_a1::Mcs::Mcs6,
+            Self::Mcs7 => he_su_signal_a1::Mcs::Mcs7,
+            Self::Mcs8 => he_su_signal_a1::Mcs::Mcs8,
+            Self::Mcs9 => he_su_signal_a1::Mcs::Mcs9,
         }
     }
 }
@@ -604,7 +572,7 @@ impl MacHeMcs {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacHeRate {
     pub mcs: MacHeMcs,
-    pub guard_interval_and_ltf: crate::types::MacHeGiLtf,
+    pub guard_interval_and_ltf: GiLtf,
     pub fec_coding: FecCoding,
     pub dcm: MacHeDcm,
 }
@@ -628,16 +596,16 @@ impl MacHeRate {
 
     const fn plcp_rate(self) -> PlcpRate {
         match self.mcs {
-            MacHeMcs::Mcs0 => crate::types::MacPlcpRate::HeMcs0,
-            MacHeMcs::Mcs1 => crate::types::MacPlcpRate::HeMcs1,
-            MacHeMcs::Mcs2 => crate::types::MacPlcpRate::HeMcs2,
-            MacHeMcs::Mcs3 => crate::types::MacPlcpRate::HeMcs3,
-            MacHeMcs::Mcs4 => crate::types::MacPlcpRate::HeMcs4,
-            MacHeMcs::Mcs5 => crate::types::MacPlcpRate::HeMcs5,
-            MacHeMcs::Mcs6 => crate::types::MacPlcpRate::HeMcs6,
-            MacHeMcs::Mcs7 => crate::types::MacPlcpRate::HeMcs7,
-            MacHeMcs::Mcs8 => crate::types::MacPlcpRate::HeMcs8,
-            MacHeMcs::Mcs9 => crate::types::MacPlcpRate::HeMcs9,
+            MacHeMcs::Mcs0 => PlcpRate::HeMcs0,
+            MacHeMcs::Mcs1 => PlcpRate::HeMcs1,
+            MacHeMcs::Mcs2 => PlcpRate::HeMcs2,
+            MacHeMcs::Mcs3 => PlcpRate::HeMcs3,
+            MacHeMcs::Mcs4 => PlcpRate::HeMcs4,
+            MacHeMcs::Mcs5 => PlcpRate::HeMcs5,
+            MacHeMcs::Mcs6 => PlcpRate::HeMcs6,
+            MacHeMcs::Mcs7 => PlcpRate::HeMcs7,
+            MacHeMcs::Mcs8 => PlcpRate::HeMcs8,
+            MacHeMcs::Mcs9 => PlcpRate::HeMcs9,
         }
     }
 }
@@ -701,24 +669,13 @@ pub enum MacTxFlow {
     TriggerBased,
 }
 
-impl MacTxFlow {
-    /// The flow an observed bit names.
-    const fn observed(trigger_based: bool) -> Self {
-        if trigger_based {
-            Self::TriggerBased
-        } else {
-            Self::Ordinary
-        }
-    }
-}
-
 /// A completion's top-level status as the queue's result word holds it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MacTxCompletionStatus {
     /// A status the register model names.
     Named(TxCompletionStatus),
     /// A status the model does not name: 3 or above 5, which end in the
-    /// vendor's assertion (SOURCE: the dictionary's
+    /// vendor's assertion (SOURCE(esp32s31): the dictionary's
     /// `BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221`). The hardware must
     /// not give it; the bits are kept for the diagnostic record.
     Unnamed(U32<4>),
@@ -766,7 +723,7 @@ pub struct MacTxCompletionObservation {
     detail: u8,
     /// This queue completed as part of a hardware Trigger-based transmit flow.
     ///
-    /// SOURCE: complete `libpp[hal_mac_tx.o]::hal_mac_get_txq_in_trig_flow_state` and
+    /// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::hal_mac_get_txq_in_trig_flow_state` and
     /// `libpp[lmac.o]::lmacProcessTxComplete`. The HAL returns
     /// `QUEUE_STATE[31:24]` as one bitmap; the completion dispatcher selects
     /// the completed queue's bit.
@@ -822,25 +779,6 @@ impl MacTxCompletionObservation {
             secondary_trigger_based_packet_count: 0,
             ack_snr: MacAckSnr(0),
         }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub const fn with_flow_model(mut self, flow: MacTxFlow) -> Self {
-        self.flow = flow;
-        self
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub const fn with_trigger_packet_counts_model(
-        mut self,
-        primary: u8,
-        last_transmission: MacTxFlow,
-        secondary: u8,
-    ) -> Self {
-        self.trigger_based_packet_count = primary;
-        self.last_transmission = last_transmission;
-        self.secondary_trigger_based_packet_count = secondary;
-        self
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -908,12 +846,12 @@ impl MacHtAmpduCompletionObservation {
 /// The fixed settle of a queue's abort, between forcing CCA and the
 /// queue's detach.
 ///
-/// SOURCE: complete `libpp[lmac.o]::lmacStopTransmit` (`PROMOTED_LMAC_TX`)
+/// SOURCE(esp32s31): complete `libpp[lmac.o]::lmacStopTransmit` (`PROMOTED_LMAC_TX`)
 /// forces CCA to three and delays 16 us before it samples VALID.
 pub const MAC_TX_ABORT_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
     oer_portable_time_contracts_settle::SettleLimit::constant::<16>();
 
-/// How one queue's abort ([`WifiRadioRegisters::abort_mac_tx`]) ended.
+/// How one queue's abort ([`Mac::abort_mac_tx`]) ended.
 #[derive(Debug, Eq, PartialEq)]
 pub enum MacTxAbortOutcome<T> {
     /// VALID was already clear: the MAC took the PPDU before CCA was forced.
@@ -926,7 +864,7 @@ pub enum MacTxAbortOutcome<T> {
 /// Proof that an abort disabled one queue while it was still valid, so the
 /// queue no longer owns its TX chain.
 ///
-/// It borrows the register owner and is made only by [`WifiRadioRegisters::abort_mac_tx`]. It carries no
+/// It borrows the register owner and is made only by [`Mac::abort_mac_tx`]. It carries no
 /// descriptor address: the abort reads none back to decide.
 pub struct MacTxQueueAborted<'registers> {
     _registers: PhantomData<&'registers mut ()>,
@@ -938,16 +876,10 @@ impl MacTxQueueAborted<'_> {
             _registers: PhantomData,
         }
     }
-
-    /// Construct an abort's proof in a native model with no asynchronous DMA.
-    #[cfg(any(test, feature = "test-support"))]
-    pub const fn new_model() -> Self {
-        Self::new()
-    }
 }
 
 /// One read of what ended on the ordinary queues: the completions of all
-/// four, then their timeout edges ([`WifiRadioRegisters::mac_tx_ends`]).
+/// four, then their timeout edges ([`Mac::mac_tx_ends`]).
 /// Reading acknowledges nothing.
 #[derive(Debug, Eq, PartialEq)]
 pub struct MacTxEnds {
@@ -996,19 +928,19 @@ impl MacTxEnds {
 const ZERO: U32<1> = U32::ZERO;
 const ONE: U32<1> = U32::constant::<1>();
 
-impl<M: MacPlacement> WifiRadioRegisters<M> {
+impl<P: Placement> Mac<P> {
     /// Sample one ordinary queue without acknowledging or changing it.
     pub fn ordinary_tx_queue_snapshot(&self, queue: MacTxQueueIndex) -> MacOrdinaryTxQueueSnapshot {
-        let bank = queue::bank(queue);
-        let control_bank = &self.mac.tx_queue_control;
+        let bank = queue.bank();
+        let control_bank = &self.tx_queue_control;
         let control = control_bank.read_control_n(bank);
         let config = control_bank.read_config(bank);
-        let vectors = &self.mac.tx_queue_vector;
+        let vectors = &self.tx_queue_vector;
         let plcp1 = vectors.read_plcp1(bank);
         let power = vectors.read_power(bank);
-        let common = &self.mac.tx_common;
+        let common = &self.tx_common;
         let cca = common.read_cca_control();
-        let rx = &self.mac.rx_statistics;
+        let rx = &self.rx_statistics;
         MacOrdinaryTxQueueSnapshot {
             descriptor_address_low: control.descriptor_address_low().get(),
             plcp_format: control.plcp_format().to_u8(),
@@ -1022,36 +954,47 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             contention_window: config.contention_window().to_u16(),
             scheduler_priority: config.scheduler_priority().to_u8(),
             power_codes: [
-                power.data_primary() as i8,
-                power.data_alternate() as i8,
-                power.rts_primary() as i8,
-                power.rts_alternate() as i8,
+                power.data_primary().cast_signed(),
+                power.data_alternate().cast_signed(),
+                power.rts_primary().cast_signed(),
+                power.rts_alternate().cast_signed(),
             ],
             cca_force: cca.force().to_u8(),
             cca_aux_force: cca.phy_aux_force().to_u8(),
-            mac_active_state: self.mac_activity().number(),
-            hang: self.mac.hang_statistics(),
+            mac_active_state: self.control.read_control().active_state().to_u8(),
+            hang: self.hang_statistics(),
             rx_mpdu_count: rx.read_mpdu_and_cfo().mpdu_count(),
             rx_signal_count: rx.read_signal_field().count(),
             rx_end_count: rx.read_end().count(),
             rx_fcs_error_count: rx.read_fcs_error().count(),
             rx_abort_count: rx.read_abort().count(),
-            ownership: MacTxQueueOwnership::observed(control.enable(), control.valid()),
-            pending: MacTxQueuePending::observed(
-                queue::completion_pending(common, queue),
-                queue::timeout_pending(common, queue),
-                queue::collision_pending(common, queue),
-            ),
+            ownership: match (control.enable(), control.valid()) {
+                (false, false) => MacTxQueueOwnership::Idle,
+                (true, false) => MacTxQueueOwnership::Enabled,
+                (false, true) => MacTxQueueOwnership::Valid,
+                (true, true) => MacTxQueueOwnership::Published,
+            },
+            pending: MacTxQueuePending(Set::of_present([
+                (
+                    queue::completion_pending(common, queue),
+                    ResultEvent::Completion,
+                ),
+                (queue::timeout_pending(common, queue), ResultEvent::Timeout),
+                (
+                    queue::collision_pending(common, queue),
+                    ResultEvent::Collision,
+                ),
+            ])),
         }
     }
 
     /// Execute complete `hal_set_tx_pti` over one bounded logical queue.
     pub fn set_tx_pti(&mut self, queue: MacTxQueueIndex, program: MacTxPtiProgram) {
-        let bank = queue::bank(queue);
-        self.mac.tx_queue_control.modify_config(bank, |w| {
+        let bank = queue.bank();
+        self.tx_queue_control.modify_config(bank, |w| {
             w.set_scheduler_priority(program.scheduler_priority.field());
         });
-        let vectors = &mut self.mac.tx_queue_vector;
+        let vectors = &mut self.tx_queue_vector;
         vectors.modify_pti(bank, |w| {
             w.set_pti_2(program.pti_2.field());
         });
@@ -1069,33 +1012,47 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         });
     }
 
+    /// Take the HE threshold off every queue, in the queues' order; what it
+    /// counts in octets stays.
+    ///
+    /// SOURCE(esp32s31): complete `libpp[hal_mac_ctl.o]::hal_he_disable_rts_threshold`; it does not clear a
+    /// software RTS request.
+    pub fn disable_he_rts_threshold(&mut self) {
+        for queue in MacTxQueueIndex::ALL {
+            self.tx_queue_vector
+                .modify_he_rts_control(queue.bank(), |w| {
+                    w.set_he_rts_disabled();
+                });
+        }
+    }
+
     /// `hal_mac_tx_config_timeout`: the queue's timeout, before any vector
     /// write.
     ///
-    /// SOURCE: complete hal_mac_tx_config_timeout. This precedes every
+    /// SOURCE(esp32s31): complete hal_mac_tx_config_timeout. This precedes every
     /// vector write in the recovered libpp[lmac.o]::lmacSetTxFrame parent.
     fn write_mac_tx_timeout(
         &mut self,
         queue: MacTxQueueIndex,
-        timeout: U32<{ oer_ip_espressif_wifi_mac_block::registers::config::TIMEOUT_WIDTH }>,
+        timeout: U32<{ crate::registers::config::TIMEOUT_WIDTH }>,
     ) {
-        self.mac
-            .tx_queue_control
-            .modify_config(queue::bank(queue), |w| {
-                w.set_timeout(timeout);
-            });
+        self.tx_queue_control.modify_config(queue.bank(), |w| {
+            w.set_timeout(timeout);
+        });
     }
 
     /// Program one ordinary queue up to, but excluding, its ENABLE|VALID edge.
     ///
     /// Keeping the final edge separate lets the MAC publish its software
     /// ownership state before hardware can complete the queue.
-    fn write_legacy_mac_tx(
+    fn write_legacy_mac_tx<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,
-        head: DmaRef<WifiTxDmaDescriptor>,
+        head: DmaRef<WifiTxDmaDescriptor<M>>,
         program: MacLegacyTxProgram,
-    ) {
+    ) where
+        P: Reaches<M>,
+    {
         let parameters = program.parameters;
 
         self.write_mac_tx_timeout(queue, parameters.queue.timeout.field());
@@ -1103,7 +1060,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.program_legacy_mac_tx_ppdu(queue, head, program);
 
         queue::configure_edca(
-            &mut self.mac.tx_queue_control,
+            &mut self.tx_queue_control,
             queue,
             parameters.queue.aifsn.field(),
             parameters.queue.backoff.field(),
@@ -1117,15 +1074,17 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// opaque lanes zero. The software RTS request is then cleared through
     /// one fresh-read protection update.
     ///
-    /// SOURCE: complete `libpp[hal_mac_tx.o]::mac_tx_set_plcp0`.
-    fn publish_prepared_control(
+    /// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::mac_tx_set_plcp0`.
+    fn publish_prepared_control<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,
-        descriptor_head: DmaRef<WifiTxDmaDescriptor>,
+        descriptor_head: DmaRef<WifiTxDmaDescriptor<M>>,
         plcp_format: PlcpFormat,
-    ) {
-        self.mac.tx_queue_control.store_control_n(
-            queue::bank(queue),
+    ) where
+        P: Reaches<M>,
+    {
+        self.tx_queue_control.store_control_n(
+            queue.bank(),
             control_n::Whole {
                 descriptor_address_low: descriptor_head,
                 bits_20_21_opaque: U32::constant::<2>(),
@@ -1137,18 +1096,18 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 enable: ZERO,
             },
         );
-        queue::clear_software_rts(&mut self.mac.tx_queue_control, queue);
+        queue::clear_software_rts(&mut self.tx_queue_control, queue);
     }
 
     /// The PLCP1%s image, stored whole (complete `mac_tx_set_plcp1`).
     fn publish_plcp1(&mut self, queue: MacTxQueueIndex, plcp1: Plcp1) {
-        self.mac.tx_queue_vector.store_plcp1(
-            queue::bank(queue),
+        self.tx_queue_vector.store_plcp1(
+            queue.bank(),
             plcp1::Whole {
                 legacy_signal: plcp1.legacy_signal,
                 rate: plcp1.rate.into(),
                 key_entry_index: plcp1.key_entry_index,
-                bssid_select: super::values::interface_bssid_select(plcp1.interface),
+                bssid_select: interface_bssid_select(plcp1.interface),
                 vector_format: plcp1.vector_format.into(),
                 high_control_28: ZERO,
                 cbw40: plcp1.channel_width,
@@ -1159,20 +1118,17 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
     /// Clear trigger-based transmission on the queue's HE queue control.
     fn clear_trigger_based_enable(&mut self, queue: MacTxQueueIndex) {
-        self.mac
-            .he_init_suffix
+        self.he_init_suffix
             .modify_queue_control(queue::he_queue_control(queue), |w| {
                 w.clear_trigger_based_enable();
             });
     }
 
     /// The parent's independent PTI-low edge.
-    fn set_txop(&mut self, queue: MacTxQueueIndex, txop: crate::types::MacTxop) {
-        self.mac
-            .tx_queue_vector
-            .modify_pti(queue::bank(queue), |w| {
-                w.set_txop(txop);
-            });
+    fn set_txop(&mut self, queue: MacTxQueueIndex, txop: Txop) {
+        self.tx_queue_vector.modify_pti(queue.bank(), |w| {
+            w.set_txop(txop);
+        });
     }
 
     /// LENGTH_CONTROL%s stored whole (complete `mac_tx_set_len`): the TX/RX queue antenna
@@ -1181,12 +1137,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         &mut self,
         queue: MacTxQueueIndex,
         rts_rate: RtsRate,
-        ht20_eof_count: U32<
-            { oer_ip_espressif_wifi_mac_block::registers::length_control::HT20_EOF_COUNT_WIDTH },
-        >,
+        ht20_eof_count: U32<{ crate::registers::length_control::HT20_EOF_COUNT_WIDTH }>,
     ) {
-        self.mac.tx_queue_vector.store_length_control(
-            queue::bank(queue),
+        self.tx_queue_vector.store_length_control(
+            queue.bank(),
             length_control::Whole {
                 txrx_queue_antenna_last: ZERO,
                 txrx_queue_antenna_value: ZERO,
@@ -1212,8 +1166,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         data_alternate: MacTxPowerCode,
         control: MacTxControlFrame,
     ) {
-        self.mac.tx_queue_vector.store_power(
-            queue::bank(queue),
+        self.tx_queue_vector.store_power(
+            queue.bank(),
             power::Whole {
                 data_primary: data_primary.get(),
                 data_alternate: data_alternate.get(),
@@ -1223,7 +1177,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         );
     }
 
-    /// SOURCE: complete
+    /// SOURCE(esp32s31): complete
     /// `libpp[hal_mac.o]::mac_tx_set_pti` and
     /// `libpp[hal_coex.o]::hal_set_tx_pti`. The scheduler
     /// priority in CONFIG is the unsigned minimum of the packet PTI and
@@ -1232,11 +1186,11 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Each field is intentionally a separate fresh-read RMW and must not
     /// be coalesced.
     fn publish_packet_pti(&mut self, queue: MacTxQueueIndex, settings: MacTxQueueSettings) {
-        let bank = queue::bank(queue);
-        self.mac.tx_queue_control.modify_config(bank, |w| {
+        let bank = queue.bank();
+        self.tx_queue_control.modify_config(bank, |w| {
             w.set_scheduler_priority(settings.scheduler_priority.field());
         });
-        let vectors = &mut self.mac.tx_queue_vector;
+        let vectors = &mut self.tx_queue_vector;
         let packet = settings.packet_priority.field();
         vectors.modify_pti(bank, |w| {
             w.set_pti_2(packet);
@@ -1261,12 +1215,14 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Queue readiness, timeout, EDCA and the final ENABLE|VALID ownership
     /// edge belong to the surrounding production transaction, as for
     /// [`Self::program_ht_mac_tx_ppdu`].
-    pub(crate) fn program_legacy_mac_tx_ppdu(
+    fn program_legacy_mac_tx_ppdu<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,
-        head: DmaRef<WifiTxDmaDescriptor>,
+        head: DmaRef<WifiTxDmaDescriptor<M>>,
         program: MacLegacyTxProgram,
-    ) {
+    ) where
+        P: Reaches<M>,
+    {
         let parameters = program.parameters;
         self.publish_prepared_control(queue, head, parameters.response.plcp_format());
         self.publish_plcp1(
@@ -1276,14 +1232,13 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 rate: parameters.rate.plcp_rate(),
                 key_entry_index: parameters.queue.key.field(),
                 interface: parameters.queue.interface,
-                vector_format:
-                    oer_ip_espressif_wifi_mac_block::registers::plcp1::VectorFormat::Legacy,
+                vector_format: plcp1::VectorFormat::Legacy,
                 channel_width: HtChannelWidth::Mhz20,
             },
         );
         self.clear_trigger_based_enable(queue);
         // The parent's independent PTI-low edge; a legacy PPDU holds no TXOP.
-        self.set_txop(queue, crate::types::MacTxop::None);
+        self.set_txop(queue, Txop::None);
         self.publish_length_control(
             queue,
             parameters.control.rate.rts_rate(),
@@ -1292,9 +1247,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // `mac_tx_set_txop_q` of a queue without a granted TXOP slot: the
         // slot `lmacInitAc` leaves (and `lmacReleaseTxopQueue` restores)
         // clears the TXOP count through one fresh-read update.
-        self.mac
-            .tx_queue_vector
-            .modify_length_control(queue::bank(queue), |w| {
+        self.tx_queue_vector
+            .modify_length_control(queue.bank(), |w| {
                 w.set_ht20_txop_count(U32::constant::<0>());
             });
         // A legacy PPDU has no alternate data power: code zero.
@@ -1312,22 +1266,24 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// This is deliberately separate from the legacy routine: an HT PPDU has
     /// two additional vector words and three descriptor-count RMW edges which
     /// must not be silently omitted by a shared "mostly legacy" formatter.
-    pub(crate) fn write_ht_mac_tx(
+    fn write_ht_mac_tx<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,
-        head: DmaRef<WifiTxDmaDescriptor>,
+        head: DmaRef<WifiTxDmaDescriptor<M>>,
         program: MacHtTxProgram,
-    ) {
+    ) where
+        P: Reaches<M>,
+    {
         let parameters = program.parameters;
 
-        // SOURCE: complete hal_mac_tx_config_timeout, followed by the
+        // SOURCE(esp32s31): complete hal_mac_tx_config_timeout, followed by the
         // libpp[hal_mac_tx.o]::hal_mac_tx_set_ppdu non-HE HT branch.
         self.write_mac_tx_timeout(queue, parameters.queue.timeout.field());
 
         self.program_ht_mac_tx_ppdu(queue, head, program);
 
         queue::configure_edca(
-            &mut self.mac.tx_queue_control,
+            &mut self.tx_queue_control,
             queue,
             parameters.queue.aifsn.field(),
             parameters.queue.backoff.field(),
@@ -1342,25 +1298,23 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// edge belong to the surrounding production transaction. Keeping this
     /// slice explicit lets the compiled production implementation be compared
     /// to the same vendor responsibility without a shadow register model.
-    pub(crate) fn program_ht_mac_tx_ppdu(
+    fn program_ht_mac_tx_ppdu<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,
-        head: DmaRef<WifiTxDmaDescriptor>,
+        head: DmaRef<WifiTxDmaDescriptor<M>>,
         program: MacHtTxProgram,
-    ) {
+    ) where
+        P: Reaches<M>,
+    {
         let parameters = program.parameters;
 
-        let bank = queue::bank(queue);
+        let bank = queue.bank();
         self.publish_prepared_control(
             queue,
             head,
             match parameters.format {
-                MacHtTxFormat::SingleMpdu => {
-                    oer_ip_espressif_wifi_mac_block::registers::control_n::PlcpFormat::HtSingleMpdu
-                }
-                MacHtTxFormat::Ampdu(_) => {
-                    oer_ip_espressif_wifi_mac_block::registers::control_n::PlcpFormat::HtAmpdu
-                }
+                MacHtTxFormat::SingleMpdu => control_n::PlcpFormat::HtSingleMpdu,
+                MacHtTxFormat::Ampdu(_) => control_n::PlcpFormat::HtAmpdu,
             },
         );
         self.publish_plcp1(
@@ -1370,7 +1324,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 rate: parameters.rate.plcp_rate(),
                 key_entry_index: parameters.queue.key.field(),
                 interface: parameters.queue.interface,
-                vector_format: oer_ip_espressif_wifi_mac_block::registers::plcp1::VectorFormat::Ht,
+                vector_format: plcp1::VectorFormat::Ht,
                 channel_width: parameters.rate.channel_width,
             },
         );
@@ -1385,7 +1339,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // HT-SIG (stored whole), the
         // three descriptor-count edges, the three negotiated minimum-MPDU
         // spacing edges and the two length words.
-        let vectors = &mut self.mac.tx_queue_vector;
+        let vectors = &mut self.tx_queue_vector;
         vectors.store_ht_signal(
             bank,
             ht_signal::Whole {
@@ -1416,7 +1370,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         });
 
         let spacing = parameters.minimum_mpdu_length.ht_field();
-        let control_bank = &mut self.mac.tx_queue_control;
+        let control_bank = &mut self.tx_queue_control;
         control_bank.modify_protection(bank, |w| {
             w.set_minimum_mpdu_length_cbw20(spacing);
         });
@@ -1433,7 +1387,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         };
         self.publish_length_control(queue, parameters.control.rate.rts_rate(), entry_class);
         // DATA_LENGTH%s stored whole (complete `mac_tx_set_len`).
-        self.mac.tx_queue_vector.store_data_length(
+        self.tx_queue_vector.store_data_length(
             bank,
             data_length::Whole {
                 ht40_length: parameters.length.ht40_field(),
@@ -1456,19 +1410,21 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     ///
     /// This is separate from HT because HE publishes two different vector
     /// words and deliberately does not write the non-HE DATA_LENGTH word.
-    fn write_he_mac_tx(
+    fn write_he_mac_tx<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,
-        head: DmaRef<WifiTxDmaDescriptor>,
+        head: DmaRef<WifiTxDmaDescriptor<M>>,
         program: MacHeTxProgram,
-    ) {
+    ) where
+        P: Reaches<M>,
+    {
         let parameters = program.parameters;
 
         self.write_mac_tx_timeout(queue, parameters.queue.timeout.field());
         self.program_he_mac_tx_ppdu(queue, head, program);
 
         queue::configure_edca(
-            &mut self.mac.tx_queue_control,
+            &mut self.tx_queue_control,
             queue,
             parameters.queue.aifsn.field(),
             parameters.queue.backoff.field(),
@@ -1482,24 +1438,22 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Queue readiness, timeout, EDCA and the final ENABLE|VALID ownership
     /// edge belong to the surrounding production transaction, as for
     /// [`Self::program_ht_mac_tx_ppdu`].
-    pub(crate) fn program_he_mac_tx_ppdu(
+    fn program_he_mac_tx_ppdu<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,
-        head: DmaRef<WifiTxDmaDescriptor>,
+        head: DmaRef<WifiTxDmaDescriptor<M>>,
         program: MacHeTxProgram,
-    ) {
+    ) where
+        P: Reaches<M>,
+    {
         let parameters = program.parameters;
-        let bank = queue::bank(queue);
+        let bank = queue.bank();
         self.publish_prepared_control(
             queue,
             head,
             match parameters.format {
-                MacHeTxFormat::Smpdu => {
-                    oer_ip_espressif_wifi_mac_block::registers::control_n::PlcpFormat::HeSmpdu
-                }
-                MacHeTxFormat::Ampdu(_) => {
-                    oer_ip_espressif_wifi_mac_block::registers::control_n::PlcpFormat::HeAmpdu
-                }
+                MacHeTxFormat::Smpdu => control_n::PlcpFormat::HeSmpdu,
+                MacHeTxFormat::Ampdu(_) => control_n::PlcpFormat::HeAmpdu,
             },
         );
         self.publish_plcp1(
@@ -1509,18 +1463,18 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 rate: parameters.rate.plcp_rate(),
                 key_entry_index: parameters.queue.key.field(),
                 interface: parameters.queue.interface,
-                vector_format: oer_ip_espressif_wifi_mac_block::registers::plcp1::VectorFormat::He,
+                vector_format: plcp1::VectorFormat::He,
                 channel_width: HtChannelWidth::Mhz20,
             },
         );
         self.clear_trigger_based_enable(queue);
         // The parent's independent PTI-low edge; this SU profile holds no
         // TXOP.
-        self.set_txop(queue, crate::types::MacTxop::None);
+        self.set_txop(queue, Txop::None);
 
-        // SOURCE: complete libpp[hal_mac_tx.o]::mac_tx_set_hesig stores A1
+        // SOURCE(esp32s31): complete libpp[hal_mac_tx.o]::mac_tx_set_hesig stores A1
         // then A2/length, each whole, before publishing the descriptor counts.
-        let vectors = &mut self.mac.tx_queue_vector;
+        let vectors = &mut self.tx_queue_vector;
         vectors.store_he_su_signal_a1(
             bank,
             he_su_signal_a1::Whole {
@@ -1546,7 +1500,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 fec_coding: parameters.rate.fec_coding,
                 control_required_2: ONE,
                 bits_3_4_opaque: U32::ZERO,
-                // SOURCE: BLOB_LIBPP_HE_SU_A2_METADATA_COPY_20261108. The
+                // SOURCE(esp32s31): BLOB_LIBPP_HE_SU_A2_METADATA_COPY_20261108. The
                 // vendor formatter copies TX metadata head bits 26:25 and 28
                 // here and keeps bit 8 set unless head bits 27:25 are 0b100;
                 // every ordinary vendor TX path clears those head bits, so an
@@ -1578,17 +1532,15 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 bits_22_31_opaque: U32::ZERO,
             },
         );
-        // SOURCE: complete libpp[hal_mac_tx.o]::mac_tx_set_hesig then replaces the three finite
+        // SOURCE(esp32s31): complete libpp[hal_mac_tx.o]::mac_tx_set_hesig then replaces the three finite
         // channel-width minimum-MPDU lanes and clears software CTS in one
         // fresh-read update that keeps only software RTS.
         let spacing = parameters.minimum_mpdu_length.field();
-        self.mac.tx_queue_control.modify_protection(bank, |w| {
+        self.tx_queue_control.modify_protection(bank, |w| {
             w.set_minimum_mpdu_length_cbw20(spacing)
                 .set_minimum_mpdu_length_cbw40(spacing)
                 .set_minimum_mpdu_length_cbw80(spacing)
-                .set_software_cts(
-                    oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareCts::None,
-                );
+                .set_software_cts(protection::SoftwareCts::None);
         });
 
         // HE reaches mac_tx_set_len for LENGTH_CONTROL, but its flag-bit-31
@@ -1598,7 +1550,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             parameters.control.rate.rts_rate(),
             U32::constant::<1>(),
         );
-        // SOURCE: complete `libpp[hal_mac_tx.o]::hal_mac_tx_set_ppdu` calls complete
+        // SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::hal_mac_tx_set_ppdu` calls complete
         // `libpp[hal_mac_ctl.o]::hal_he_set_htc` immediately after
         // `libpp[hal_mac_tx.o]::mac_tx_set_hesig`. That leaf always publishes the complete word,
         // then sets or clears bit 28 through a fresh-read RMW. A missing
@@ -1607,7 +1559,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let (he_control, software_he_control_enabled) = parameters
             .software_he_control
             .map_or((0, false), |image| (image, true));
-        let vectors = &mut self.mac.tx_queue_vector;
+        let vectors = &mut self.tx_queue_vector;
         vectors.store_he_control(bank, he_control::Whole { value: he_control });
         vectors.modify_he_control_config(bank, |w| {
             w.assign_software_he_control_enable(software_he_control_enabled);
@@ -1626,7 +1578,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// What ended on the ordinary queues: `COMPLETE_STATE` read once, then
     /// `QUEUE_STATE` once.
     pub fn mac_tx_ends(&self) -> MacTxEnds {
-        let common = &self.mac.tx_common;
+        let common = &self.tx_common;
         MacTxEnds {
             completed: queue::completed(common),
             timed_out: queue::timed_out(common),
@@ -1640,8 +1592,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     ) -> MacTxCompletionObservation {
         let MacTxCompleted { queue } = completed;
 
-        let bank = queue::bank(queue);
-        let tx_results = &self.mac.block_ack;
+        let bank = queue.bank();
+        let tx_results = &self.block_ack;
         let (trigger_based_packet_count, last_tx_was_trigger_based) = match queue {
             MacTxQueueIndex::Zero => {
                 let information = tx_results.read_tx_queue_information_q0();
@@ -1672,22 +1624,30 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 )
             }
         };
-        let completion = &self.mac.tx_completion;
+        let completion = &self.tx_completion;
         let secondary_trigger_based_packet_count = (completion
             .read_aux_c(bank)
             .secondary_trigger_based_packet_count())
         .to_u8();
         let primary = completion.read_primary(bank);
         let alternate = completion.read_alternate(bank);
-        let last_transmission = MacTxFlow::observed(last_tx_was_trigger_based);
+        let last_transmission = if last_tx_was_trigger_based {
+            MacTxFlow::TriggerBased
+        } else {
+            MacTxFlow::Ordinary
+        };
         let (status, detail) = if matches!(last_transmission, MacTxFlow::TriggerBased) {
             (alternate.status(), alternate.detail())
         } else {
             (primary.status(), primary.detail())
         };
         let status = MacTxCompletionStatus::observed(status);
-        let common = &mut self.mac.tx_common;
-        let flow = MacTxFlow::observed(queue::queue_in_trigger_flow(common, queue));
+        let common = &mut self.tx_common;
+        let flow = if queue::queue_in_trigger_flow(common, queue) {
+            MacTxFlow::TriggerBased
+        } else {
+            MacTxFlow::Ordinary
+        };
         queue::acknowledge_completion(common, queue);
         common.order(Fence::All);
         MacTxCompletionObservation {
@@ -1704,7 +1664,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Sample the BlockAck solicited by an A-MPDU or a BlockAckReq before
     /// acknowledging its TX-complete edge.
     ///
-    /// SOURCE: complete `libpp[hal_mac_tx.o]::hal_mac_tx_get_blockack` and the recovered event-23 completion order.
+    /// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::hal_mac_tx_get_blockack` and the recovered event-23 completion order.
     /// The three BlockAck words belong to the completed queue and must be read
     /// while that completion edge still owns the result registers.
     pub fn take_mac_block_ack_completion(
@@ -1730,11 +1690,12 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Nothing is read back to decide: a queue that was valid is disabled and
     /// its chain returns through `aborted`; one that was not is on the air.
     ///
-    /// SOURCE: complete `libpp[lmac.o]::lmacStopTransmit`
+    /// SOURCE(esp32s31): complete `libpp[lmac.o]::lmacStopTransmit`
     /// (`PROMOTED_LMAC_TX`): CCA forced, the 16 us delay, VALID sampled and
     /// cleared, CCA released, the queue disabled only if it was valid.
     pub fn abort_mac_tx<
         'registers,
+        M: DmaWindow,
         K: oer_portable_time_contracts_settle::SettleCounter + ?Sized,
         R,
     >(
@@ -1742,11 +1703,14 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         timed_out: MacTxTimedOut,
         counter: &K,
         aborted: impl FnOnce(MacTxQueueAborted<'registers>) -> R,
-    ) -> MacTxAbortOutcome<R> {
+    ) -> MacTxAbortOutcome<R>
+    where
+        P: Reaches<M>,
+    {
         let MacTxTimedOut { queue } = timed_out;
-        let common = &mut self.mac.tx_common;
-        let queue_control = &mut self.mac.tx_queue_control;
-        let _ = queue::set_cca_force(common, U32::constant::<3>());
+        let common = &mut self.tx_common;
+        let queue_control = &mut self.tx_queue_control;
+        queue::set_cca_force(common, U32::constant::<3>());
         common.order(Fence::All);
         // The vendor's fixed delay.
         oer_portable_time_contracts_settle::hold(oer_portable_time_contracts_settle::Settle::new(
@@ -1754,10 +1718,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             counter,
         ));
         let was_valid = queue::queue_valid(queue_control, queue);
-        queue::invalidate_queue(queue_control, queue);
-        let _ = queue::set_cca_force(common, U32::constant::<0>());
+        queue::invalidate_queue::<M, P>(queue_control, queue);
+        queue::set_cca_force(common, U32::constant::<0>());
         if was_valid {
-            queue::disable_queue(queue_control, queue);
+            queue::disable_queue::<M, P>(queue_control, queue);
         }
         // Sampled after the disable: an edge rising until then would
         // otherwise stay for the queue's next publication.
@@ -1778,16 +1742,18 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// queue holds no chain
     /// ([`MacTransmit::start_chain_tx`](crate::radio::ieee80211::tx_queue::MacTransmit::start_chain_tx)).
     ///
-    /// SOURCE: the recovered `libpp[lmac.o]::lmacSetTxFrame` parent's order
+    /// SOURCE(esp32s31): the recovered `libpp[lmac.o]::lmacSetTxFrame` parent's order
     /// (`hal_mac_tx_config_timeout`, `hal_mac_tx_set_ppdu`, the EDCA and
     /// protection writes), then the publication prefix of
     /// `libpp[hal_mac_tx.o]::hal_mac_txq_enable`.
-    pub fn start_chain_mac_tx(
+    pub fn start_chain_mac_tx<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,
-        head: DmaRef<WifiTxDmaDescriptor>,
+        head: DmaRef<WifiTxDmaDescriptor<M>>,
         program: MacTxProgram,
-    ) {
+    ) where
+        P: Reaches<M>,
+    {
         let protection = match program {
             MacTxProgram::Legacy(program) => {
                 self.write_legacy_mac_tx(queue, head, program);
@@ -1802,10 +1768,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 program.control().protection
             }
         };
-        queue::configure_protection(&mut self.mac.tx_queue_control, queue, protection);
-        self.mac.tx_queue_control.order(Fence::All);
-        queue::publish_queue(&mut self.mac.tx_queue_control, queue);
-        self.mac.tx_queue_control.order(Fence::All);
+        queue::configure_protection(&mut self.tx_queue_control, queue, protection);
+        self.tx_queue_control.order(Fence::All);
+        queue::publish_queue::<M, P>(&mut self.tx_queue_control, queue);
+        self.tx_queue_control.order(Fence::All);
     }
 
     /// Detach `queue` after its completion was taken: disable it, then read
@@ -1816,15 +1782,18 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// [`MacTxDetachStuck`]: a bit still set after the disable, which the
     /// hardware must not do; the queue keeps its chain.
     ///
-    /// SOURCE: `libpp[lmac.o]::lmacProcessTxopQComplete`'s disable after a
+    /// SOURCE(esp32s31): `libpp[lmac.o]::lmacProcessTxopQComplete`'s disable after a
     /// completion; the read of the two bits is this HAL's observation of the
     /// disable.
-    pub fn detach_completed_mac_tx(
+    pub fn detach_completed_mac_tx<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,
-    ) -> Result<(), MacTxDetachStuck> {
-        let queue_control = &mut self.mac.tx_queue_control;
-        queue::disable_queue(queue_control, queue);
+    ) -> Result<(), MacTxDetachStuck>
+    where
+        P: Reaches<M>,
+    {
+        let queue_control = &mut self.tx_queue_control;
+        queue::disable_queue::<M, P>(queue_control, queue);
         queue_control.order(Fence::All);
         if queue::queue_enabled(queue_control, queue) || queue::queue_valid(queue_control, queue) {
             return Err(MacTxDetachStuck);
@@ -1849,18 +1818,13 @@ pub struct MacTxDetachStuck;
 /// The fields of one PLCP1%s publication.
 #[derive(Clone, Copy)]
 struct Plcp1 {
-    legacy_signal: U32<{ oer_ip_espressif_wifi_mac_block::registers::plcp1::LEGACY_SIGNAL_WIDTH }>,
+    legacy_signal: U32<{ plcp1::LEGACY_SIGNAL_WIDTH }>,
     rate: PlcpRate,
-    key_entry_index:
-        U32<{ oer_ip_espressif_wifi_mac_block::registers::plcp1::KEY_ENTRY_INDEX_WIDTH }>,
-    interface: MacInterface,
+    key_entry_index: U32<{ plcp1::KEY_ENTRY_INDEX_WIDTH }>,
+    interface: Interface,
     vector_format: VectorFormat,
     channel_width: HtChannelWidth,
 }
-
-#[cfg(any(test, feature = "test-support"))]
-pub mod model;
-pub mod queue;
 
 #[cfg(test)]
 mod start_tests;

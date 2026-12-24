@@ -41,6 +41,15 @@
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::num::NonZeroU16;
+use oer_ip_espressif_wifi_mac_block::registers::dictionaries::{
+    RtsErrorDetail, TxCompletionStatus, TxErrorDetail,
+};
+use oer_ip_espressif_wifi_mac_block::{
+    MacAckSnr, MacAifsn, MacBackoff, MacHtAmpduCompletionObservation, MacHtLength,
+    MacKeyEntryIndex, MacMinimumMpduLength, MacTxAbortOutcome, MacTxCompletionObservation,
+    MacTxCompletionStatus, MacTxDescriptorCount, MacTxEnd, MacTxKey, MacTxPtiCount,
+    MacTxQueueIndex, MacTxQueueSettings, MacTxTimeout, Pti, TxMic, TxPsdu,
+};
 
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_portable_memory_placement::Occupied;
@@ -57,17 +66,10 @@ use oer_protocols_ieee80211_wire::ampdu::AmpduLength;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
-    TxContainer, TxExtraDelimiters, TxInstallation, TxMic, TxPsdu, TxPublication, TxRoom,
+    TxContainer, TxExtraDelimiters, TxInstallation, TxPublication, TxRoom,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
-    MacAckSnr, MacAifsn, MacBackoff, MacHtAmpduCompletionObservation, MacHtLength, MacInterface,
-    MacKeyEntryIndex, MacMinimumMpduLength, MacPlacement, MacPti, MacTxAbortOutcome,
-    MacTxCompletionObservation, MacTxCompletionStatus, MacTxDescriptorCount, MacTxEnd, MacTxKey,
-    MacTxPtiCount, MacTxQueueSettings, MacTxTimeout, RtsErrorDetail, TxCompletionStatus,
-    TxErrorDetail,
-};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{MacInterface, MacPlacement};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::MacTransmit;
-use oer_soc_espressif_esp32s31_hal::types::MacTxQueueIndex;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
     AirIs, Device, DeviceTypes, Ended, Free, Linked, Settled,
 };
@@ -713,8 +715,8 @@ fn settings<K: Ieee80211Capabilities>(
         // on the stand used; the fields are those of
         // `libpp[hal_coex.o]::hal_set_tx_pti`. The vendor's value a
         // category is not read.
-        scheduler_priority: MacPti::from_bits(U32::constant::<1>()),
-        packet_priority: MacPti::from_bits(U32::constant::<1>()),
+        scheduler_priority: Pti::from_bits(U32::constant::<1>()),
+        packet_priority: Pti::from_bits(U32::constant::<1>()),
         priority_count: MacTxPtiCount::from_bits(U32::constant::<1>()),
         aifsn: MacAifsn::slots(contention.aifsn),
         backoff: MacBackoff::slots(contention.backoff.field::<{ MacBackoff::WIDTH }>()),

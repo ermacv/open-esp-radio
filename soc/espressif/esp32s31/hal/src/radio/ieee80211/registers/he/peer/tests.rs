@@ -2,9 +2,10 @@
 
 use super::{MacHeAssociation, MacHePeerConfig};
 use crate::radio::ieee80211::registers::{
-    HostWords, MacAssociationId, MacHeBssColor, MacHeDefaultPacketExtensionDuration,
-    MacHePacketPaddingDuration, MacMinimumMpduStartSpacing, element,
+    HostWords, MacAssociationId, MacHeDefaultPacketExtensionDuration, MacHePacketPaddingDuration,
+    MacMinimumMpduStartSpacing, element,
 };
+use oer_ip_espressif_wifi_mac_block::MacHeBssColor;
 
 fn peer(extended_range_single_user: crate::types::MacHeAutoAckErsu) -> MacHePeerConfig {
     MacHePeerConfig {

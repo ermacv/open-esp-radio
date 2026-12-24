@@ -6,27 +6,29 @@
 
 use core::num::NonZeroU16;
 
-use oer_ip_espressif_wifi_mac_block::registers::{
-    control_n, data_length, dictionaries, he_control, he_su_signal_a1, he_su_signal_a2_length,
-    ht_descriptor_counts, ht_signal, length_control, plcp1, power, protection, pti,
-};
-use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
+use oer_portable_machine_mmio::Fence;
+use oer_portable_memory_dma::{DmaRef, DmaWindow};
 use oer_portable_values_bounded::bits::{U8, U16, U32};
 use oer_portable_values_bounded::{Index, Length};
 
 use super::*;
-use crate::layouts::DmaWindow;
-use crate::radio::ieee80211::dma::transmit::{TxMic, TxPsdu};
-use crate::radio::ieee80211::registers::MacKeyEntryIndex;
-use crate::radio::ieee80211::registers::journal::with_mac;
-use crate::radio::phy::registers::journal::{JournalPlacement, RadioMemories};
+use crate::mac::tests::{Registers, same};
+use crate::mac::values::MacKeyEntryIndex;
+use crate::registers::{
+    control_n, data_length, dictionaries, he_control, he_su_signal_a1, he_su_signal_a2_length,
+    ht_descriptor_counts, ht_signal, length_control, plcp1, power, protection, pti,
+};
 
-type Log = JournalLog<AsWritten, Unmarked>;
-type Registers<'l> = WifiRadioRegisters<JournalPlacement<'l, AsWritten, Unmarked>>;
+/// The memory a chain lies in.
+pub(super) struct Memory;
+
+impl DmaWindow for Memory {
+    const RANGE: core::ops::Range<u32> = 0x2f00_0000..0x2f08_0000;
+}
 
 /// The descriptor head; its low twenty bits are the queue's.
-fn head() -> DmaRef<WifiTxDmaDescriptor> {
-    oer_portable_memory_dma::DmaRef::model(0x2f01_2344)
+fn head() -> DmaRef<WifiTxDmaDescriptor<Memory>> {
+    DmaRef::model(0x2f01_2344)
 }
 
 /// `program` started on `queue` makes the accesses `expected` makes, in its
@@ -36,31 +38,18 @@ fn started_as(
     program: MacTxProgram,
     expected: impl Fn(&mut Registers<'_>),
 ) {
-    for fill in [0, u32::MAX] {
-        let over = |log: &mut Log, run: &dyn Fn(&mut Registers<'_>)| {
-            let memories = RadioMemories::new(log, fill);
-            with_mac(&*log, memories, |registers| run(registers))
-                .expect("each memory holds its block's window");
-        };
-        let parted = compare_runs(
-            || AsWritten,
-            |log| {
-                over(log, &|registers| {
-                    registers.start_chain_mac_tx(queue, head(), program);
-                });
-            },
-            |log| over(log, &expected),
-        );
-        assert_eq!(parted, None, "over {fill:#x}");
-    }
+    same(
+        |mac| mac.start_chain_mac_tx(queue, head(), program),
+        expected,
+    );
 }
 
 /// The queue's values, each another number.
-fn settings(interface: MacInterface) -> MacTxQueueSettings {
+fn settings(interface: Interface) -> MacTxQueueSettings {
     MacTxQueueSettings {
         timeout: MacTxTimeout::time_units(U16::<11>::constant::<0x456>()),
-        scheduler_priority: MacPti::from_bits(U32::constant::<0x5>()),
-        packet_priority: MacPti::from_bits(U32::constant::<0x6>()),
+        scheduler_priority: Pti::from_bits(U32::constant::<0x5>()),
+        packet_priority: Pti::from_bits(U32::constant::<0x6>()),
         priority_count: MacTxPtiCount::from_bits(U32::constant::<0x789>()),
         aifsn: MacAifsn::slots(U8::<4>::constant::<0x2>()),
         backoff: MacBackoff::slots(U16::<10>::constant::<0x0f>()),
@@ -84,17 +73,17 @@ const fn control(protection: MacTxProtection, rate: MacLegacyRate) -> MacTxContr
 /// count; the three of EDCA; the protection; ENABLE and VALID between two
 /// fences, which are this HAL's.
 ///
-/// SOURCE: complete `libpp[hal_mac.o]::mac_tx_set_pti`,
+/// SOURCE(esp32s31): complete `libpp[hal_mac.o]::mac_tx_set_pti`,
 /// `libpp[hal_mac_tx.o]::hal_mac_tx_config_edca` and the publication of
 /// `hal_mac_txq_enable`.
 fn ends(
     registers: &mut Registers<'_>,
     bank: Index<4>,
-    interface: MacInterface,
+    interface: Interface,
     (cts, rts): (protection::SoftwareCts, protection::SoftwareRts),
 ) {
-    let control = &mut registers.mac.tx_queue_control;
-    let vectors = &mut registers.mac.tx_queue_vector;
+    let control = &mut registers.tx_queue_control;
+    let vectors = &mut registers.tx_queue_vector;
     control.modify_config(bank, |w| {
         w.set_scheduler_priority(U32::constant::<5>());
     });
@@ -126,7 +115,7 @@ fn ends(
         w.set_software_cts(cts).set_software_rts(rts);
     });
     control.order(Fence::All);
-    control.modify_control_n(bank, |w: &mut control_n::W<DmaWindow>| {
+    control.modify_control_n(bank, |w: &mut control_n::W<Memory>| {
         w.set_valid().set_enable();
     });
     control.order(Fence::All);
@@ -135,10 +124,10 @@ fn ends(
 /// What every start begins with: the timeout, the descriptor's head with its
 /// format and the RTS request cleared.
 ///
-/// SOURCE: complete `libpp[hal_mac_tx.o]::hal_mac_tx_config_timeout` and
+/// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::hal_mac_tx_config_timeout` and
 /// `mac_tx_set_plcp0`.
 fn begins(registers: &mut Registers<'_>, bank: Index<4>, format: control_n::PlcpFormat) {
-    let control = &mut registers.mac.tx_queue_control;
+    let control = &mut registers.tx_queue_control;
     control.modify_config(bank, |w| {
         w.set_timeout(U32::constant::<0x456>());
     });
@@ -163,14 +152,14 @@ fn begins(registers: &mut Registers<'_>, bank: Index<4>, format: control_n::Plcp
 /// `LENGTH_CONTROL`, whole: the antenna's enable, the control frame's rate, one
 /// end of frame at 20 MHz where `eof`.
 ///
-/// SOURCE: complete `libpp[hal_mac_tx.o]::mac_tx_set_len`.
+/// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::mac_tx_set_len`.
 fn length_word(
     registers: &mut Registers<'_>,
     bank: Index<4>,
     rate: length_control::RtsRate,
     eof: U32<2>,
 ) {
-    registers.mac.tx_queue_vector.store_length_control(
+    registers.tx_queue_vector.store_length_control(
         bank,
         length_control::Whole {
             txrx_queue_antenna_last: ZERO,
@@ -191,7 +180,7 @@ fn length_word(
 
 /// `POWER`, whole: the data's two codes and the control frame's.
 fn powers(registers: &mut Registers<'_>, bank: Index<4>, primary: u8, alternate: u8) {
-    registers.mac.tx_queue_vector.store_power(
+    registers.tx_queue_vector.store_power(
         bank,
         power::Whole {
             data_primary: primary,
@@ -216,7 +205,7 @@ fn a_non_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
         )),
         data_power: MacTxPowerCode::new(0x33),
         response: MacLegacyTxResponse::Ack,
-        queue: settings(MacInterface::Station),
+        queue: settings(Interface::Station),
     });
     started_as(
         MacTxQueueIndex::constant::<0>(),
@@ -224,7 +213,7 @@ fn a_non_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
         |registers| {
             let bank = Index::constant::<3>();
             begins(registers, bank, control_n::PlcpFormat::AckResponse);
-            registers.mac.tx_queue_vector.store_plcp1(
+            registers.tx_queue_vector.store_plcp1(
                 bank,
                 plcp1::Whole {
                     legacy_signal: U32::constant::<0x123>(),
@@ -238,12 +227,11 @@ fn a_non_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
                 },
             );
             registers
-                .mac
                 .he_init_suffix
                 .modify_queue_control(Index::constant::<7>(), |w| {
                     w.clear_trigger_based_enable();
                 });
-            let vectors = &mut registers.mac.tx_queue_vector;
+            let vectors = &mut registers.tx_queue_vector;
             vectors.modify_pti(bank, |w| {
                 w.set_txop(pti::Txop::None);
             });
@@ -253,17 +241,14 @@ fn a_non_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
                 length_control::RtsRate::Ofdm6m,
                 U32::constant::<1>(),
             );
-            registers
-                .mac
-                .tx_queue_vector
-                .modify_length_control(bank, |w| {
-                    w.set_ht20_txop_count(U32::constant::<0>());
-                });
+            registers.tx_queue_vector.modify_length_control(bank, |w| {
+                w.set_ht20_txop_count(U32::constant::<0>());
+            });
             powers(registers, bank, 0x33, 0);
             ends(
                 registers,
                 bank,
-                MacInterface::Station,
+                Interface::Station,
                 (protection::SoftwareCts::None, protection::SoftwareRts::None),
             );
         },
@@ -289,8 +274,8 @@ fn an_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
         data_power_primary: MacTxPowerCode::new(0x31),
         data_power_alternate: MacTxPowerCode::new(0x32),
         minimum_mpdu_length: MacMinimumMpduLength::octets(U32::constant::<300>()),
-        txop: crate::types::MacTxop::Held,
-        queue: settings(MacInterface::AccessPoint),
+        txop: pti::Txop::Held,
+        queue: settings(Interface::AccessPoint),
     });
     started_as(
         MacTxQueueIndex::constant::<1>(),
@@ -298,7 +283,7 @@ fn an_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
         |registers| {
             let bank = Index::constant::<2>();
             begins(registers, bank, control_n::PlcpFormat::HtAmpdu);
-            registers.mac.tx_queue_vector.store_plcp1(
+            registers.tx_queue_vector.store_plcp1(
                 bank,
                 plcp1::Whole {
                     legacy_signal: U32::constant::<0>(),
@@ -312,16 +297,15 @@ fn an_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
                 },
             );
             registers
-                .mac
                 .he_init_suffix
                 .modify_queue_control(Index::constant::<6>(), |w| {
                     w.clear_trigger_based_enable();
                 });
-            let vectors = &mut registers.mac.tx_queue_vector;
+            let vectors = &mut registers.tx_queue_vector;
             vectors.modify_pti(bank, |w| {
                 w.set_txop(pti::Txop::Held);
             });
-            // SOURCE: complete `libpp[hal_mac_tx.o]::mac_tx_set_htsig`; the
+            // SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::mac_tx_set_htsig`; the
             // fields, IEEE Std 802.11-2020, 19.3.9.4.3.
             vectors.store_ht_signal(
                 bank,
@@ -347,7 +331,7 @@ fn an_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
             vectors.modify_ht_descriptor_counts(bank, |w| {
                 w.set_descriptor_count_a_copy(U32::constant::<4>());
             });
-            let control = &mut registers.mac.tx_queue_control;
+            let control = &mut registers.tx_queue_control;
             control.modify_protection(bank, |w| {
                 w.set_minimum_mpdu_length_cbw20(U32::constant::<300>());
             });
@@ -363,7 +347,7 @@ fn an_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
                 length_control::RtsRate::Ofdm12m,
                 U32::constant::<1>(),
             );
-            registers.mac.tx_queue_vector.store_data_length(
+            registers.tx_queue_vector.store_data_length(
                 bank,
                 data_length::Whole {
                     ht40_length: U32::constant::<0x1234>(),
@@ -377,7 +361,7 @@ fn an_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
             ends(
                 registers,
                 bank,
-                MacInterface::AccessPoint,
+                Interface::AccessPoint,
                 (
                     protection::SoftwareCts::None,
                     protection::SoftwareRts::Requested,
@@ -410,7 +394,7 @@ fn an_he_chain_starts_with_every_word_in_the_vendor_s_order() {
         data_power_primary: MacTxPowerCode::new(0x31),
         data_power_alternate: MacTxPowerCode::new(0x32),
         minimum_mpdu_length: MacMinimumMpduLength::octets(U32::constant::<13>()),
-        queue: settings(MacInterface::Station),
+        queue: settings(Interface::Station),
     });
     started_as(
         MacTxQueueIndex::constant::<3>(),
@@ -418,7 +402,7 @@ fn an_he_chain_starts_with_every_word_in_the_vendor_s_order() {
         |registers| {
             let bank = Index::constant::<0>();
             begins(registers, bank, control_n::PlcpFormat::HeAmpdu);
-            registers.mac.tx_queue_vector.store_plcp1(
+            registers.tx_queue_vector.store_plcp1(
                 bank,
                 plcp1::Whole {
                     legacy_signal: U32::constant::<0>(),
@@ -432,16 +416,15 @@ fn an_he_chain_starts_with_every_word_in_the_vendor_s_order() {
                 },
             );
             registers
-                .mac
                 .he_init_suffix
                 .modify_queue_control(Index::constant::<4>(), |w| {
                     w.clear_trigger_based_enable();
                 });
-            let vectors = &mut registers.mac.tx_queue_vector;
+            let vectors = &mut registers.tx_queue_vector;
             vectors.modify_pti(bank, |w| {
                 w.set_txop(pti::Txop::None);
             });
-            // SOURCE: complete `libpp[hal_mac_tx.o]::mac_tx_set_hesig`; the
+            // SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::mac_tx_set_hesig`; the
             // fields, IEEE Std 802.11ax-2021, 27.3.11.7.2.
             vectors.store_he_su_signal_a1(
                 bank,
@@ -489,7 +472,7 @@ fn an_he_chain_starts_with_every_word_in_the_vendor_s_order() {
                 },
             );
             // HE's lanes hold the length as it is asked; HT's have a least.
-            registers.mac.tx_queue_control.modify_protection(bank, |w| {
+            registers.tx_queue_control.modify_protection(bank, |w| {
                 w.set_minimum_mpdu_length_cbw20(U32::constant::<13>())
                     .set_minimum_mpdu_length_cbw40(U32::constant::<13>())
                     .set_minimum_mpdu_length_cbw80(U32::constant::<13>())
@@ -501,7 +484,7 @@ fn an_he_chain_starts_with_every_word_in_the_vendor_s_order() {
                 length_control::RtsRate::Ofdm24m,
                 U32::constant::<1>(),
             );
-            let vectors = &mut registers.mac.tx_queue_vector;
+            let vectors = &mut registers.tx_queue_vector;
             vectors.store_he_control(bank, he_control::Whole { value: 0x1234_5678 });
             vectors.modify_he_control_config(bank, |w| {
                 w.set_software_he_control_enable();
@@ -510,7 +493,7 @@ fn an_he_chain_starts_with_every_word_in_the_vendor_s_order() {
             ends(
                 registers,
                 bank,
-                MacInterface::Station,
+                Interface::Station,
                 (
                     protection::SoftwareCts::Requested,
                     protection::SoftwareRts::None,

@@ -573,9 +573,10 @@ pub mod rx;
 pub mod slow_clock;
 pub mod softap_tsf;
 pub mod tsf;
-pub mod tx;
+#[cfg(any(test, feature = "test-support"))]
+pub mod tx_model;
 
-pub use block_ack::{InternalTxBlockAckSnapshot, RxBlockAckEntrySnapshot, TxBlockAckPayload};
+pub use block_ack::{InternalTxBlockAckSnapshot, RxBlockAckEntrySnapshot};
 pub use crypto::{MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, MacSppMode};
 pub use he::{
     beamforming::{MacHeBeamformingReportProfile, MacHeBeamformingReportProfileError},
@@ -597,16 +598,3 @@ pub use rx::dma::MacRxNextDescriptorObservation;
 pub use rx::walker::{Reload, Walker};
 pub use slow_clock::MacRtcCalibration;
 pub use tsf::StaTbttSchedule;
-pub use tx::{
-    FecCoding, GuardInterval, HtChannelWidth, MAC_TX_ABORT_SETTLE, MacAckSnr, MacAifsn, MacBackoff,
-    MacDsssPreamble, MacHeApepLength, MacHeDcm, MacHeMcs, MacHeRate, MacHeSpatialReuse,
-    MacHeTxFormat, MacHeTxParameters, MacHeTxProgram, MacHtAmpduCompletionObservation, MacHtLength,
-    MacHtMcs, MacHtRate, MacHtTxFormat, MacHtTxParameters, MacHtTxProgram, MacLegacyLength,
-    MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse,
-    MacMinimumMpduLength, MacOrdinaryTxQueueSnapshot, MacTxAbortOutcome, MacTxCompleted,
-    MacTxCompletionObservation, MacTxCompletionStatus, MacTxControlFrame, MacTxDescriptorCount,
-    MacTxDetachStuck, MacTxEnd, MacTxEnds, MacTxFlow, MacTxKey, MacTxPowerCode, MacTxProgram,
-    MacTxProtection, MacTxPtiProgram, MacTxQueueAborted, MacTxQueueOwnership, MacTxQueuePending,
-    MacTxQueueSettings, MacTxTimedOut, MacTxTimeout, RtsErrorDetail, TxCompletionStatus,
-    TxErrorDetail,
-};

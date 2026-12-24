@@ -17,9 +17,11 @@ mod receive_policy;
 mod receive_statistics;
 mod stop;
 mod tail;
+mod transmit;
 mod transmit_power;
 mod transmit_statistics;
 mod txrx_init;
+mod values;
 
 pub use coex_init::{ColdPriorities, Priorities, Pti};
 pub use cold_start::ColdStart;
@@ -30,11 +32,25 @@ pub use receive_statistics::{
     DecodeErrorStatistics, DecodeErrorStatisticsDelta, HangStatistics, HangStatisticsDelta,
     PrimaryStatistics, PrimaryStatisticsDelta, ReceiveStatistics,
 };
+pub use transmit::{
+    MAC_TX_ABORT_SETTLE, MacAckSnr, MacAifsn, MacBackoff, MacDsssPreamble, MacHeApepLength,
+    MacHeDcm, MacHeMcs, MacHeRate, MacHeSpatialReuse, MacHeTxFormat, MacHeTxParameters,
+    MacHeTxProgram, MacHtAmpduCompletionObservation, MacHtLength, MacHtMcs, MacHtRate,
+    MacHtTxFormat, MacHtTxParameters, MacHtTxProgram, MacLegacyLength, MacLegacyRate,
+    MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse, MacMinimumMpduLength,
+    MacOrdinaryTxQueueSnapshot, MacTxAbortOutcome, MacTxCompleted, MacTxCompletionObservation,
+    MacTxCompletionStatus, MacTxControlFrame, MacTxDescriptorCount, MacTxDetachStuck, MacTxEnd,
+    MacTxEnds, MacTxFlow, MacTxKey, MacTxPowerCode, MacTxProgram, MacTxProtection, MacTxPtiProgram,
+    MacTxQueueAborted, MacTxQueueOwnership, MacTxQueuePending, MacTxQueueSettings, MacTxTimedOut,
+    MacTxTimeout, TX_BLOCK_ACK_BITMAP_BITS, TX_CCMP_MIC_BYTES, TX_FCS_BYTES, TX_TAIL_BYTES, TxMic,
+    TxPsdu,
+};
 pub use transmit_power::{
     PartialRu, TX_POWER_ENTRY_COUNT, TxPowerEntry, TxPowerIndex, TxPowerPair, TxPowerTable,
 };
 pub use transmit_statistics::TransmitStatistics;
 pub use txrx_init::DelaySlot;
+pub use values::{MacHeBssColor, MacKeyEntryIndex, MacTxPtiCount, MacTxQueueIndex};
 
 macro_rules! divisions {
     ($($name:ident: $division:ident,)*) => {
