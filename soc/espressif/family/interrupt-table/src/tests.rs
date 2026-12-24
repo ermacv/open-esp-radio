@@ -109,7 +109,7 @@ fn enter(vector: crate::Vector) {
 #[test]
 fn a_binding_places_the_part_and_gives_the_right_to_the_line() {
     let timer_handler = INTERRUPT_TABLE[0].handler.unwrap();
-    let tokens = crate::__tokens!();
+    let (tokens, _) = crate::__tokens!();
     let hart = OnHart::<0>::host();
     let handled = || {
         <TimerToken as Entry>::PROOF

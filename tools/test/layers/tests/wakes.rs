@@ -76,6 +76,8 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
     let expected = [
         ("hil/images/network/src/channel.rs", 2),
         ("hil/probes/esp32s31-hart-1/src/harts.rs", 3),
+        // Hart 0's task asks hart 1: neither interrupts the other.
+        ("soc/espressif/esp32s31/composition/src/secondary.rs", 2),
         ("hil/probes/esp32s31-hart-1/src/image.rs", 2),
         ("hil/probes/esp32s31-last-boot/src/image.rs", 2),
         ("hil/probes/esp32s31-case-c-sender/src/radio.rs", 6),

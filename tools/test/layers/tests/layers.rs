@@ -8486,7 +8486,7 @@ const CLAIMS: &[(&str, usize, &str)] = &[
     ),
     (
         "soc/espressif/family/platform/runtime/src/secondary.rs",
-        2,
+        1,
         BY_HART1,
     ),
 ];
@@ -10534,10 +10534,6 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
         "soc/espressif/esp32s31/hal/src/radio/ieee80211/dma/receive.rs::Standing.last",
         BY_MAC_UNIT,
     ),
-    (
-        "soc/espressif/esp32s31/hal/src/system/cores/launch.rs::Released.interrupts",
-        BY_HART1,
-    ),
 ];
 
 // ---- S8d: an attribute that silences a lint is listed --------------------
@@ -11332,12 +11328,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the one mailbox is a static, built in a const context",
     ),
     (
-        "soc/espressif/family/platform/runtime/src/secondary.rs",
-        "clippy::too_many_arguments",
-        1,
-        "the launch's ordered steps",
-    ),
-    (
         "soc/espressif/family/platform/runtime/src/retained_fault.rs",
         "clippy::mem_forget",
         1,
@@ -11346,8 +11336,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/runtime/src/secondary.rs",
         "dead_code",
-        3,
-        "the chip's launch hands over / the hart's code alone reports",
+        2,
+        "the hart's code alone reports",
     ),
     (
         "soc/espressif/family/platform/runtime/src/secondary.rs",
@@ -11492,6 +11482,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::arithmetic_side_effects",
         1,
         BY_RADIO_PROBES,
+    ),
+    (
+        "hil/probes/esp32s31-hart-1/src/words.rs",
+        "clippy::disallowed_methods",
+        1,
+        "the probe's second claim of hart 1's controller, which it only reads",
+    ),
+    (
+        "hil/probes/esp32s31-hart-1/src/words.rs",
+        "unsafe_code",
+        1,
+        "the probe's second claim of hart 1's controller, which it only reads",
     ),
     (
         "hil/probes/esp32s31-timer-facts/src/comparators.rs",
@@ -12571,6 +12573,8 @@ mod pac_authority {
     /// The timer facts probe: its one second claim of the system timer
     /// names the PAC's part types.
     const TIMER_FACTS: &str = "hil/probes/esp32s31-timer-facts";
+    /// It reads hart 1's own words beside their owner.
+    const HART_1: &str = "hil/probes/esp32s31-hart-1";
     /// The receive ring's probe: its one claim of the modem's bus clock word,
     /// opened behind the HAL to read the modem's words at rest, names the PAC's
     /// part type.
@@ -12635,7 +12639,7 @@ mod pac_authority {
                         .unwrap_or(alias);
                     let admitted = matches!(
                         owner,
-                        "soc/espressif/esp32s31/hal" | TIMER_FACTS | RX_RING | SENDER
+                        "soc/espressif/esp32s31/hal" | TIMER_FACTS | HART_1 | RX_RING | SENDER
                     ) || matches!(
                         super::role(owner),
                         Some(super::Role::Ip | super::Role::ChipModels | super::Role::BlockModel)

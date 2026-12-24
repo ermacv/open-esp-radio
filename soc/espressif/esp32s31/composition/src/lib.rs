@@ -31,9 +31,8 @@
 //!
 //! `start` is a program's start: what its `main` is given, and the steps it writes.
 //!
-//! [`secondary`] launches hart 1 during boot, under its own deadline over the
-//! system timer, before the image starts its executor, and hands it its
-//! interrupt grant and the image's parts for it.
+//! [`secondary`] is hart 1: its bring-up by the image's start, and the runs a program
+//! lends it.
 
 pub mod crypto;
 pub mod diagnostic_text;
@@ -58,10 +57,12 @@ oer_soc_espressif_family_platform_executor::bind!(
 impl oer_soc_espressif_family_platform_runtime::adoption::Binding for Esp32s31 {
     type Platform = oer_soc_espressif_esp32s31_hal::system::platform::Port;
     type Driver = oer_soc_espressif_esp32s31_hal::system::root::RuntimePort;
-    /// The devices, and the right to the tokens of the program's table.
+    /// The devices, the right to the tokens of the program's table, and what hart 1 is
+    /// brought up with.
     type Hardware = (
         oer_soc_espressif_esp32s31_hal::system::root::Hardware,
         oer_portable_memory_placement::Right<oer_soc_espressif_family_interrupt_table::TableRight>,
+        oer_soc_espressif_esp32s31_hal::system::root::Hart1Parts,
     );
     type Interrupts = oer_soc_espressif_esp32s31_hal::system::platform::Hart0Grant;
     type Controller = oer_soc_espressif_esp32s31_hal::system::platform::InterruptController;
@@ -99,7 +100,10 @@ impl oer_soc_espressif_family_platform_runtime::adoption::Binding for Esp32s31 {
     fn split(
         parts: oer_soc_espressif_esp32s31_hal::system::root::PlatformParts,
     ) -> (Self::Hardware, Self::Interrupts) {
-        ((parts.hardware, parts.table), parts.interrupts.grant)
+        (
+            (parts.hardware, parts.table, parts.hart1),
+            parts.interrupts.grant,
+        )
     }
 
     fn controller(

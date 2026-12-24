@@ -1,9 +1,11 @@
 //! Owned adapters of the family adoption driver. Startup order is not HAL policy.
+use super::rights::{Hart1Mail, Hart1Work};
 use super::{
     CacheCounters, CoreControlRegisters, EfuseRegisters, EntropyRegisters, InterruptBlocks,
     MainWatchdog0, MainWatchdog1, RadioHardware, ResetCauseRegisters, SoftwareInterrupts,
     SystemTimer, Timg0AlarmParts, Timg1AlarmParts, Uart0ClockRegisters, WifiInterruptBanks,
 };
+use crate::peripherals::software_interrupt::{FromCpu1, FromCpu1Irq};
 use crate::peripherals::usb_serial_jtag::{self, ConsoleSetup};
 use crate::system::cores::{self, Cores};
 use oer_portable_memory_placement::Right;
@@ -75,7 +77,7 @@ pub struct RuntimeResources {
     pub(super) entropy: EntropyRegisters,
     pub(super) sleep: crate::power::sleep::SleepRegisters,
     pub(super) reset_cause: ResetCauseRegisters,
-    pub(super) hart1: crate::system::cores::LaunchPermit,
+    pub(super) hart1: Hart1Parts,
     pub(super) wifi_interrupts: WifiInterruptBanks,
     pub(super) radio: RadioHardware,
     pub(super) flash: FlashParts,
@@ -99,6 +101,25 @@ pub struct PlatformParts {
     /// The right to the tokens of the program's interrupt table
     /// ([`Table::tokens`](oer_soc_espressif_family_interrupt_table::Table::tokens)).
     pub table: Right<TableRight>,
+    /// What hart 1 is brought up with, for an image that runs it.
+    pub hart1: Hart1Parts,
+}
+
+/// What an image's start brings hart 1 up with.
+#[must_use = "without its parts hart 1 is not started before the next reset"]
+pub struct Hart1Parts {
+    /// The one-shot authority to start the hart (`Cores::start_secondary`):
+    /// its interrupt grant (its route bank and CLIC parts) and the ROM's
+    /// wake-stub word.
+    pub permit: crate::system::cores::LaunchPermit,
+    /// The hart's own software line, which wakes it where it rests.
+    pub line: FromCpu1,
+    /// That line's part for its handler.
+    pub irq: FromCpu1Irq,
+    /// The place of what the hart is handed at its bring-up.
+    pub mail: Right<Hart1Mail>,
+    /// The place of what crosses between a program and the hart.
+    pub work: Right<Hart1Work>,
 }
 
 /// Hardware consumed by tasks or a verifier session after driver adoption.
@@ -134,10 +155,6 @@ pub struct Hardware {
     /// The PMU's light-sleep request and the LP timer that wakes it.
     pub sleep: crate::power::sleep::SleepRegisters,
     pub reset_cause: ResetCauseRegisters,
-    /// The one-shot authority to start hart 1 (`Cores::start_secondary`):
-    /// hart 1's interrupt grant (its route bank and CLIC parts), the ROM
-    /// wake-stub word and the cache bus observer.
-    pub hart1: crate::system::cores::LaunchPermit,
     pub wifi_interrupts: WifiInterruptBanks,
     pub radio: RadioHardware,
     /// The settle counter at the adopted CPU rate: a copy for each driver
@@ -214,6 +231,7 @@ impl Port for RuntimePort {
         } = resources;
         PlatformParts {
             table,
+            hart1,
             interrupts: InterruptBlocks::new(interrupt_matrix),
             hardware: Hardware {
                 rights,
@@ -234,7 +252,6 @@ impl Port for RuntimePort {
                 entropy,
                 sleep,
                 reset_cause,
-                hart1,
                 wifi_interrupts,
                 radio,
                 cycles: crate::system::cycles::CycleCounter::new(cpu),

@@ -28,7 +28,6 @@ struct Fake {
     samples: RefCell<std::collections::VecDeque<bool>>,
     clock: VirtualClock,
     boot_words: [u32; 3],
-    stuck_boot_word: Option<u32>,
 }
 impl Fake {
     fn new(samples: impl IntoIterator<Item = bool>) -> Self {
@@ -38,7 +37,6 @@ impl Fake {
             samples: RefCell::new(samples.into_iter().collect()),
             clock: VirtualClock::starting_at(Instant::EPOCH),
             boot_words: [0; 3],
-            stuck_boot_word: None,
         }
     }
     fn event(&self, event: Event) {
@@ -108,11 +106,7 @@ impl LaunchRegisters for Fake {
     }
     fn set_boot_address(&mut self, hart: usize, entry: u32) {
         self.event(Event::BootWord(hart, entry));
-        *self.boot_words.get_mut(hart).expect("fake hart exists") =
-            self.stuck_boot_word.unwrap_or(entry);
-    }
-    fn boot_address(&self, hart: usize) -> u32 {
-        *self.boot_words.get(hart).expect("fake hart exists")
+        *self.boot_words.get_mut(hart).expect("fake hart exists") = entry;
     }
 }
 
@@ -152,19 +146,12 @@ fn an_unconfirmed_run_writes_no_clock_reset_or_boot_word() {
 }
 
 #[test]
-fn retirement_clears_fences_and_refuses_a_nonzero_read_back() {
+fn retirement_clears_the_boot_word_and_fences() {
     let mut fake = Fake::new([]);
     fake.boot_words[1] = 0x2f00_1000;
-    assert_eq!(retire_boot_address(&mut fake, 1), Ok(()));
+    retire_boot_address(&mut fake, 1);
     assert_eq!(*fake.events.borrow(), [Event::BootWord(1, 0), Event::Fence]);
-    let mut fake = Fake::new([]);
-    fake.stuck_boot_word = Some(0x2f00_1000);
-    assert_eq!(
-        retire_boot_address(&mut fake, 1),
-        Err(BootWordKept {
-            readback: 0x2f00_1000
-        })
-    );
+    assert_eq!(fake.boot_words, [0; 3]);
 }
 
 #[test]

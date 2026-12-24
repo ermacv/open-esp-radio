@@ -245,8 +245,7 @@ CAS election, `ClaimCell` quarantine, masked fatal proof and final system-reset
 trigger. Its containment port only clears ROM entries; the launch port
 (`drivers::cores::release`, boot word last, and `retire_boot_address`) is
 reached only through `Cores::start_secondary`, which consumes the runtime
-root's one-shot `LaunchPermit`; the released hart's grant moves out once
-(`Released::take_interrupts`). Confirmation counts at most 10,000 completed status reads, with a fence
+root's one-shot `LaunchPermit` and gives the hart's grant. Confirmation counts at most 10,000 completed status reads, with a fence
 before sampling and after success, and no peripheral takeover authority.
 
 `oer-soc-espressif-family-drivers-system-timer` owns latch settling and LO/HI/LO verification: 64

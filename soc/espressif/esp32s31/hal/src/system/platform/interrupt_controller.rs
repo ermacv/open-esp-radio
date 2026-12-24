@@ -42,7 +42,7 @@ use oer_soc_espressif_esp32s31_pac::{
     instances,
     interrupt_core::{self, InterruptCore0, InterruptCore0Observer, InterruptCore1},
 };
-use oer_soc_espressif_family_interrupt_table::Controller;
+use oer_soc_espressif_family_interrupt_table::{Controller, LineBytes};
 
 /// A source of the interrupt matrix: its route word's index.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -412,12 +412,9 @@ impl<const H: u8> HartLines<H> {
 /// A hart's pending and enable bytes, as its controller stores them:
 /// [`HartLines`] on the chip, or a host test's two owners over their memory.
 /// Sealed: only a hart's line bytes are.
-pub trait LineStores<const H: u8>: line_stores::Sealed {
-    /// The enable byte of one line, for the holder of its right.
-    #[doc(hidden)]
-    type Byte: Clone + Send + Sync + 'static;
-    #[doc(hidden)]
-    fn byte(&self, index: Index<{ clic::ip::COUNT }>) -> Self::Byte;
+pub trait LineStores<const H: u8>:
+    line_stores::Sealed + LineBytes<Line, Byte: Clone + Send + Sync + 'static>
+{
     #[doc(hidden)]
     fn clear(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<H>);
     #[doc(hidden)]
@@ -429,11 +426,14 @@ mod line_stores {
     impl<const H: u8> Sealed for super::HartLines<H> {}
 }
 
-impl<const H: u8> LineStores<H> for HartLines<H> {
+impl<const H: u8> LineBytes<Line> for HartLines<H> {
     type Byte = LineEnable<H>;
-    fn byte(&self, index: Index<{ clic::ip::COUNT }>) -> LineEnable<H> {
-        EnableByte::new(self.enables, index)
+    fn byte(&self, line: Line) -> LineEnable<H> {
+        EnableByte::new(self.enables, line.ctrl)
     }
+}
+
+impl<const H: u8> LineStores<H> for HartLines<H> {
     #[inline(always)]
     fn clear(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<H>) {
         self.pending.clear_line(index, hart);
@@ -469,11 +469,15 @@ impl<'a, const H: u8> HostLines<'a, H> {
 impl<const H: u8> line_stores::Sealed for HostLines<'_, H> {}
 
 #[cfg(test)]
-impl<const H: u8> LineStores<H> for HostLines<'_, H> {
+impl<const H: u8> LineBytes<Line> for HostLines<'_, H> {
     type Byte = tests::HostByte<H>;
-    fn byte(&self, _: Index<{ clic::ip::COUNT }>) -> tests::HostByte<H> {
+    fn byte(&self, _: Line) -> tests::HostByte<H> {
         tests::HostByte
     }
+}
+
+#[cfg(test)]
+impl<const H: u8> LineStores<H> for HostLines<'_, H> {
     fn clear(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<H>) {
         self.pending.clear_line(index, hart);
     }
@@ -601,6 +605,17 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> InterruptGrant<B
 }
 
 impl<B: RouteBank, const H: u8, C: Placement> InterruptGrant<B, H, C> {
+    /// The hart's rows of table `T`, for who binds them before the hart has its
+    /// controller, or from another hart: a bind writes no register.
+    pub(crate) fn rows<T: oer_soc_espressif_family_interrupt_table::Table>(
+        &self,
+    ) -> oer_soc_espressif_family_interrupt_table::Rows<InterruptController<B, H, C>, H, T> {
+        oer_soc_espressif_family_interrupt_table::Rows::new(HartLines::new(
+            self.bytes.pending,
+            self.bytes.enables,
+        ))
+    }
+
     /// The hart's pend lines, over the pending bytes the grant holds for
     /// its controller.
     pub(crate) const fn pend_lines(&self) -> PendLines<'static, H> {
@@ -751,9 +766,10 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> Controller
     }
 
     type Byte = P::Byte;
+    type Bytes = P;
 
-    fn byte(&self, line: Line) -> P::Byte {
-        self.bytes.byte(line.ctrl)
+    fn bytes(&self) -> &P {
+        &self.bytes
     }
 
     fn wire(&mut self, line: Line, control: Control) {

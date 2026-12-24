@@ -209,7 +209,8 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
             });
     }
 
-    /// The selected secondary's ROM boot word.
+    /// The selected secondary's ROM boot word, for a test of what was written.
+    #[cfg(test)]
     pub(crate) fn boot_address(&self, hart: SecondaryHart) -> u32 {
         self.system
             .read_boot_addr_hp_core(hart.index())
@@ -372,8 +373,5 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
     }
     fn set_boot_address(&mut self, hart: SecondaryHart, entry: u32) {
         self.set_boot_address(hart, entry);
-    }
-    fn boot_address(&self, hart: SecondaryHart) -> u32 {
-        self.boot_address(hart)
     }
 }

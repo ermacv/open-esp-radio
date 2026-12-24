@@ -244,7 +244,7 @@ own_line!(1, One, Line1, own_line_1, line1);
 own_line!(2, Two, Line2, own_line_2, line2);
 own_line!(3, Three, Line3, own_line_3, line3);
 
-/// Install software interrupt `swi`'s line for its executor.
+/// Install software interrupt `swi`'s line for its executor, lowered.
 pub(crate) fn install_line<B: Binding>(swi: SoftwareInterrupt, line: Line<PortOf<B>>) {
     let slot = swi.at(&B::storage().lines);
     line.lower();

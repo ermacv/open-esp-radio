@@ -61,12 +61,25 @@ it only after every note was written whole; `peek_previous` reads it first
 without clearing, for an image that serves it. `report_stack_guard` prints
 the task stack's watchpoint.
 
-`secondary::launch_hart1` starts hart 1 during boot under its own deadline
-on the time's clock: it borrows the `Time`, so an image starts its timer, and may grant hart 1's
-executor its comparator (`oer_soc_espressif_family_platform_executor::grant`), before the
-launch hands hart 1 its parts. The image's composition places hardware on
-hart 1 by moving it into those parts. `AlarmGrant::bind` there gives hart 1's
-timer to its tasks.
+`secondary` is hart 1, in two levels with two owners. **The image's start brings it up**:
+`Chip::adopt_both`, for a program that names its side of hart 1 by `second!`, adopts the
+chip as `adopt` does and releases hart 1 under a boot deadline on the system timer's
+counter. What the hardware may refuse is refused there. Hart 1's root then rests:
+interrupts masked, it looks for work and waits in `wfi` for its own software line
+(`FROM_CPU1`), whose row in the program's table is of class `Rest` and whose token no
+program is given. **A run is the program's**: `Hart1::run` has hart 1 do the program's
+`main` for it with what it is lent, and refuses nothing. `Hart1Running` has nothing but
+the end, which gives hart 1 at rest and what was lent. Let go, the run goes on for the
+program's life.
+
+- The program binds hart 1's rows on hart 0 (`Hart1::rows`) and lends the lines; the
+  run opens them, by guards that close them.
+- `OnHart1::run` runs roots on hart 1's executor until each has finished. Its interrupts
+  are enabled meanwhile and masked otherwise.
+- The question and the answer are one `Exchange` in SRAM. It orders memory; lines and
+  devices cross too, so a full fence stands before and after each crossing.
+- What a run opened or drove and did not close is the program's, as on hart 0: the end
+  resets nothing.
 
 `console::Binding` mounts the family USB driver on image-selected interrupt and
 executor entries. The nominal `Console` implements async Read/Write, and `Pads`

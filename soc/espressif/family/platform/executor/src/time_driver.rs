@@ -59,7 +59,8 @@ use oer_portable_time_values::Duration;
 use oer_soc_espressif_family_interrupt_table::{ContextCell, ContextProof, Leaves};
 
 use embassy_time_driver::Driver;
-use oer_soc_espressif_family_interrupt_table::{Entry, SourceNumber};
+use oer_portable_machine_riscv::OnHart;
+use oer_soc_espressif_family_interrupt_table::{Entry, Line, LineByte, Open, Rows, SourceNumber};
 use portable_atomic::{AtomicBool, AtomicU8, Ordering};
 
 use crate::{
@@ -321,69 +322,71 @@ where
     })
 }
 
-/// Executor `SWI`'s comparator, bound by the writer and ready to be routed
-/// on the alarm entry's hart: the alarm's table token and part. It is
-/// affine; it moves to that hart (`Send` with its token and part) and only
-/// [`AlarmGrant::bind`] there, with that hart's router, consumes it.
-#[must_use = "an unbound grant leaves its executor's alarm unrouted"]
+/// The alarm of an executor of another hart: its comparator is the executor's in the
+/// writer's bank, and this the right to its line, closed. It crosses to that hart (`Send`
+/// with its line), which opens it for as long as it waits ([`AlarmGrant::open`]).
+#[must_use = "without its line open an alarm wakes nobody"]
 pub struct AlarmGrant<B: Binding, const SWI: u8, A: Entry> {
-    alarm: A,
-    part: A::Part,
+    line: Line<A>,
     _binding: PhantomData<fn() -> B>,
 }
 
-/// Give executor `SWI`, which runs on the hart of `alarm`'s table entry,
-/// the comparator of `alarm`'s source: on the writer's hart, publish the
-/// assignment and bind the comparator in the writer's bank, and return the
-/// grant that hart routes with [`AlarmGrant::bind`].
-///
-/// Borrow the authority returned by [`init`], before the writer's
-/// interrupts are enabled and before the executor's hart binds the grant.
+/// Give executor `SWI`, which runs on the hart of `alarm`'s table entry, the comparator of
+/// `alarm`'s source: on the writer's hart, publish the assignment, bind the comparator in
+/// the writer's bank and bind the entry among that hart's `rows`.
 ///
 /// Duplicate assignment or an unavailable timer bank records a fault and
 /// resets.
-pub fn grant<B: Binding, const SWI: u8, A>(
+pub fn grant<B: Binding, const SWI: u8, A, C, const H: u8, IT>(
     ready: &mut Time<B>,
+    rows: &Rows<C, H, IT>,
     alarm: A,
     mut part: A::Part,
 ) -> AlarmGrant<B, SWI, A>
 where
-    A: Entry,
+    A: Entry<Table = IT, Byte = C::Byte>,
     A::Part: AlarmPart,
+    C: oer_soc_espressif_family_interrupt_table::Controller,
+    IT: oer_soc_espressif_family_interrupt_table::Table,
 {
     assign::<B, SWI, A>(ready.writer, &mut part);
     AlarmGrant {
-        alarm,
-        part,
+        line: rows.bind(alarm, part),
         _binding: PhantomData,
     }
 }
 
-impl<B: Binding, const SWI: u8, A> AlarmGrant<B, SWI, A>
-where
-    A: Entry,
-    A::Part: AlarmPart,
-{
-    /// Route the granted alarm on hart `H`, the alarm entry's (checked when
-    /// the image compiles), with that hart's router, before the hart's
-    /// interrupts are enabled. `hart` is the hart's own execution token, so
-    /// the call runs there. The timer it gives is that hart's tasks': the time
-    /// does not end, and the timer never leaves the hart.
-    pub fn bind<const H: u8, C, IT>(
-        self,
-        hart: &oer_soc_espressif_family_platform_runtime::Hart<H>,
-        router: &oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
-    ) -> Timer<'static, B>
+impl<B: Binding, const SWI: u8, A: Entry> AlarmGrant<B, SWI, A> {
+    /// Open the alarm's line on its hart. The timers of the hart's tasks last as long as
+    /// what this gives, whose end closes the line.
+    pub fn open<'l, const H: u8>(&'l mut self, hart: &'l OnHart<H>) -> OpenAlarm<'l, B, A, H>
     where
-        A: Entry<Table = IT, Byte = C::Byte>,
-        C: oer_soc_espressif_family_interrupt_table::Controller,
-        C::Byte: oer_soc_espressif_family_interrupt_table::LineByte<H>,
-        IT: oer_soc_espressif_family_interrupt_table::Table,
+        A::Byte: LineByte<H>,
     {
         crate::hart_binding::check::<H, A>();
-        router
-            .bind(self.alarm, self.part)
-            .open_for_good(&hart.on_hart());
+        OpenAlarm {
+            _open: self.line.open(hart),
+            _binding: PhantomData,
+        }
+    }
+}
+
+/// An alarm whose line is open: it lends the timers of its hart's tasks.
+#[must_use = "the alarm's line is closed when this ends"]
+pub struct OpenAlarm<'l, B: Binding, A: Entry, const H: u8>
+where
+    A::Byte: LineByte<H>,
+{
+    _open: Open<'l, A, H>,
+    _binding: PhantomData<fn() -> B>,
+}
+
+impl<B: Binding, A: Entry, const H: u8> OpenAlarm<'_, B, A, H>
+where
+    A::Byte: LineByte<H>,
+{
+    /// A timer for this hart's tasks: `Copy`, and never off the hart.
+    pub const fn timer(&self) -> Timer<'_, B> {
         Timer::of(SystemClock::started())
     }
 }
@@ -556,6 +559,25 @@ pub(crate) fn service<B: Binding, T: crate::Tasks<Binding = B>>(swi: SoftwareInt
         if swi == assignment.writer {
             program_published::<B>(slot);
         }
+    });
+}
+
+/// Executor `swi` runs no more: its queue emptied in its context, and no deadline of its
+/// published. The writer switches the comparator off in its next round.
+pub(crate) fn forget<B: Binding>(swi: SoftwareInterrupt) {
+    let Some(assignment) = swi.at(&COMPARATOR_OF).get().copied() else {
+        return;
+    };
+    let _ = with_slot::<B, _>(swi, |slot| {
+        slot.queue.clear();
+        rearm::<B, _>(
+            swi,
+            assignment,
+            slot,
+            now::<B>(),
+            Alarm::Quiet,
+            &oer_portable_records_contracts_observer::Noop,
+        );
     });
 }
 

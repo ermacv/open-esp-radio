@@ -1,5 +1,4 @@
 use oer_soc_espressif_esp32s31_hal::{
-    system::cores::Released,
     system::platform::{
         Hart1Controller, Hart1Grant, Hart1Routes, HartLines, InterruptController, InterruptGrant,
     },
@@ -9,13 +8,11 @@ use oer_soc_espressif_family_interrupt_table::{NoBindings, Router};
 fn send<T: Send>() {}
 fn keep(_: Hart1Grant) {}
 
-/// A released hart's grant moves out once and is not copied.
-pub fn hand_over(released: &mut Released) {
-    if let Some(grant) = released.take_interrupts() {
-        keep(grant);
-        #[cfg(ui_reject)]
-        keep(grant); // ui-error: E0382
-    }
+/// A started hart's grant is not copied.
+pub fn hand_over(grant: Hart1Grant) {
+    keep(grant);
+    #[cfg(ui_reject)]
+    keep(grant); // ui-error: E0382
 }
 
 /// Only the root pairs a hart's bank with its own CLIC parts.

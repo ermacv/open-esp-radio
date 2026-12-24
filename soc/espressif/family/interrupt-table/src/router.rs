@@ -48,8 +48,10 @@ pub trait Controller {
     fn silence(&mut self, source: Self::Source);
     /// The enable byte of a line of this hart ([`LineByte`](crate::LineByte)).
     type Byte: Clone + Send + Sync + 'static;
-    /// The enable byte of `line`.
-    fn byte(&self, line: Self::Line) -> Self::Byte;
+    /// The enable bytes of this hart's lines.
+    type Bytes: LineBytes<Self::Line, Byte = Self::Byte>;
+    /// They.
+    fn bytes(&self) -> &Self::Bytes;
     /// Write a closed `line` at the level of `control`: hardware-vectored, with the
     /// trigger the chip's lines have. It stays closed.
     fn wire(&mut self, line: Self::Line, control: Control);
@@ -60,6 +62,68 @@ pub trait Controller {
     fn wire_task(&mut self, line: Self::Line, control: Control);
     /// Disable `line`, keeping its pending bit.
     fn disable(&mut self, line: Self::Line);
+}
+
+/// The enable bytes of a hart's lines, of which a bind takes one. To name a byte needs
+/// no hart: to store it does ([`LineByte`](crate::LineByte)).
+pub trait LineBytes<L> {
+    /// One line's.
+    type Byte;
+    /// The enable byte of `line`.
+    fn byte(&self, line: L) -> Self::Byte;
+}
+
+/// Hart `H`'s rows of table `T`, bound by who starts that hart: a bind writes no register,
+/// so it asks for no controller. The rights it gives are opened on the hart alone.
+pub struct Rows<C: Controller, const H: u8, T: Table> {
+    bytes: C::Bytes,
+    _table: core::marker::PhantomData<fn() -> T>,
+}
+
+impl<C: Controller, const H: u8, T: Table> Rows<C, H, T> {
+    /// The rows of the hart whose lines have `bytes`.
+    pub const fn new(bytes: C::Bytes) -> Self {
+        Self {
+            bytes,
+            _table: core::marker::PhantomData,
+        }
+    }
+
+    /// Bind `token`'s entry, as [`Router::bind`] does.
+    pub fn bind<E: Entry<Table = T, Byte = C::Byte>>(&self, token: E, part: E::Part) -> Line<E> {
+        bind::<E, C, H>(&self.bytes, token, part)
+    }
+}
+
+/// Fill `E`'s cell with `part` and its line's byte, and give the right to the line.
+fn bind<E: Entry<Byte = C::Byte>, C: Controller, const H: u8>(
+    bytes: &C::Bytes,
+    token: E,
+    part: E::Part,
+) -> Line<E> {
+    const {
+        // A level task's part lists no source (the table's rule).
+        if !matches!(E::CLASS, crate::Class::LevelTask)
+            && !inside_matrix(<E::Part as InterruptSources>::SOURCES, C::SOURCES.len())
+        {
+            panic!("the entry's source is no source of the controller")
+        }
+        if E::LEVEL < 1 || E::LEVEL as u16 > C::LEVEL_BITS.levels() {
+            panic!("the entry's level is no level of the controller's lines")
+        }
+        if E::HART != H || C::HART != H {
+            panic!("the entry belongs to the router's hart")
+        }
+    };
+    let byte = bytes.byte(line_of::<E, C>());
+    E::PROOF.cell().fill(
+        token,
+        Placed {
+            part,
+            byte: byte.clone(),
+        },
+    );
+    Line::new(byte)
 }
 
 /// A part whose sources are exactly part `P`'s: `P` itself, or `P` with
@@ -335,7 +399,7 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
     /// }
     /// // A router of the table of no entry.
     /// fn bind(router: &oer_soc_espressif_family_interrupt_table::Router<FakeController, 0, oer_soc_espressif_family_interrupt_table::NoBindings>) {
-    ///     let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
+    ///     let (tokens, _) = oer_soc_espressif_family_interrupt_table::__tokens!();
     ///     let _ = router.bind(tokens.timer, TimerIrq::default());
     /// }
     /// ```
@@ -355,7 +419,7 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
     /// }
     /// // Hart zero's router.
     /// fn bind(router: &oer_soc_espressif_family_interrupt_table::Router<FakeController, 0, InterruptTable>) {
-    ///     let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
+    ///     let (tokens, _) = oer_soc_espressif_family_interrupt_table::__tokens!();
     ///     let _ = router.bind(tokens.timer, TimerIrq::default());
     /// }
     /// # bind(&oer_soc_espressif_family_interrupt_table::Router::install(FakeController::<0>::new(), InterruptTable));
@@ -364,29 +428,7 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
     /// Nothing refuses it: the token is the one right to its entry's cell. Nothing is
     /// written to the controller, so an entry is bound at any time.
     pub fn bind<E: Entry<Table = T, Byte = C::Byte>>(&self, token: E, part: E::Part) -> Line<E> {
-        const {
-            // A level task's part lists no source (the table's rule).
-            if !matches!(E::CLASS, crate::Class::LevelTask)
-                && !inside_matrix(<E::Part as InterruptSources>::SOURCES, C::SOURCES.len())
-            {
-                panic!("the entry's source is no source of the controller")
-            }
-            if E::LEVEL < 1 || E::LEVEL as u16 > C::LEVEL_BITS.levels() {
-                panic!("the entry's level is no level of the controller's lines")
-            }
-            if E::HART != H {
-                panic!("the entry belongs to the router's hart")
-            }
-        };
-        let byte = self.controller.byte(line_of::<E, C>());
-        E::PROOF.cell().fill(
-            token,
-            Placed {
-                part,
-                byte: byte.clone(),
-            },
-        );
-        Line::new(byte)
+        bind::<E, C, H>(self.controller.bytes(), token, part)
     }
 
     /// The pend and the control of level task `E`'s line, which the install wrote as a

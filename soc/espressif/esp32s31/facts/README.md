@@ -58,27 +58,27 @@ which never touch the data cache; the data bus (`SHUT_DBUS0`) serves every
 hart.
 
 `Root::into_runtime` mints one `LaunchPermit`: hart 1's interrupt grant (its
-interrupt-matrix route bank and its own CLIC's parts), the ROM wake-stub word
-`LP_STORE8` and the cache-bus observer.
-During boot, before any executor, the staged runtime's `launch` consumes it
-through `Cores::start_secondary`, which refuses unless hart 1 is held, its
-instruction bus and the data bus are open and the ROM would not take its
-light-sleep wake stub (HP core 0 reset cause 5 or 6, `LP_STORE8` bit 0 clear
-and an address set); it then disconnects every hart-1 route, clears the ROM's
-`ets_printf` slots and releases the hart in ESP-IDF's `start_other_core`
-order with the boot word last. The ROM `main` path enters the generated
+interrupt-matrix route bank and its own CLIC's parts) and the ROM wake-stub word
+`LP_STORE8`.
+In the image's start, before any executor, the staged runtime's `launch` consumes it
+through `Cores::start_secondary`. It clears `LP_STORE8`, so that the ROM takes its boot
+word and not its light-sleep wake stub (which it takes after HP core 0's reset cause 5 or
+6 with bit 0 clear and an address set), closes every hart-1 route
+and releases the hart in ESP-IDF's `start_other_core`
+order with the boot word last. That the hart is held and its instruction bus open are the
+bootstrap's own writes, and are not asked. The ROM `main` path enters the generated
 `_runtime_start_h1` in SRAM (boot word bit 31 clear). The entry masks
 interrupts first, installs a stack-free fault stub, reports ENTERED and waits
-for the boot hart's ACK, which follows the boot word's retirement and its
-read-back of zero. It refuses any PMP entry, disables every PMA entry and
+for the boot hart's ACK, which follows the boot word's retirement. It refuses any PMP
+entry, disables every PMA entry and
 programs `[pma-chain] ranges` as an ascending top-of-range chain with a
 read-back of each write, then installs `gp`, its PSRAM task stack and the FPU
 and calls `runtime_secondary_main_h1`, the image's root (`secondary_entry!`).
-Before its ACK the boot hart moves hart 1's grant and the image's parts into
+Before its ACK the boot hart lays hart 1's grant and the image's parts into
 the image's SRAM mailbox; the root takes them, installs hart 1's interrupt
-stack and the common exception path, reports READY and calls the image's
-hart-1 main, which makes hart 1's own controller and router on hart 1 and
-may start an executor there. The boot hart waits for each report as a named
+stack and the common exception path, reports READY, makes hart 1's own controller and
+router and rests until a program lends it a run
+([composition](../composition/README.md)). The boot hart waits for each report as a named
 boot wait (`secondary-entered` 10 ms, `secondary-ready` 50 ms) under a 100
 ms launch deadline; any failure after the release records its stage and
 observations and resets.

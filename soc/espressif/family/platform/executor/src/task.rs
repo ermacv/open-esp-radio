@@ -505,6 +505,13 @@ impl Ready {
         }
     }
 
+    /// No task is ready: as before the executor's first run.
+    pub(crate) fn clear(&self) {
+        // ORDERING: Relaxed: nothing runs by the marks here. A mark of a waker that
+        // outlived its task may come after it, and only polls a task once more.
+        self.0.store(0, Ordering::Relaxed);
+    }
+
     /// Whether any task is ready.
     pub(crate) fn any(&self) -> bool {
         // ORDERING: Acquire: pairs with a mark's `Release`, so a wait that
@@ -616,7 +623,7 @@ pub(crate) const fn root_end<T: Tasks, R: Roots>() -> u8 {
 }
 
 /// Futures an executor polls where they are: pinned in the frame
-/// of the function that runs it, which never returns. They are the image's
+/// of the function that runs it. They are the image's
 /// own futures, whose types only the image knows (its application and the
 /// services sized for it), so no static slot names them.
 ///
@@ -631,12 +638,27 @@ pub trait Roots {
     /// Poll root `index` once, unless it finished.
     #[doc(hidden)]
     fn poll(&mut self, index: u8, cx: &mut Context<'_>);
+    /// How they stand.
+    #[doc(hidden)]
+    fn standing(&self) -> Standing;
+}
+
+/// How an executor's roots stand.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Standing {
+    /// At least one has not finished.
+    Running,
+    /// Each has finished.
+    Ended,
 }
 
 /// No roots: an executor of its set's tasks alone.
 impl Roots for () {
     const COUNT: u8 = 0;
     fn poll(&mut self, _: u8, _: &mut Context<'_>) {}
+    fn standing(&self) -> Standing {
+        Standing::Ended
+    }
 }
 
 /// One root: a pinned future, polled until it finishes.
@@ -665,6 +687,12 @@ impl<F: Future<Output = ()>> Roots for Root<'_, F> {
             self.future = None;
         }
     }
+    fn standing(&self) -> Standing {
+        match self.future {
+            Some(_) => Standing::Running,
+            None => Standing::Ended,
+        }
+    }
 }
 
 impl<A: Roots, B: Roots> Roots for (A, B) {
@@ -673,6 +701,12 @@ impl<A: Roots, B: Roots> Roots for (A, B) {
         match index.checked_sub(A::COUNT) {
             None => self.0.poll(index, cx),
             Some(index) => self.1.poll(index, cx),
+        }
+    }
+    fn standing(&self) -> Standing {
+        match (self.0.standing(), self.1.standing()) {
+            (Standing::Ended, Standing::Ended) => Standing::Ended,
+            _ => Standing::Running,
         }
     }
 }
