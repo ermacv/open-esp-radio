@@ -3,7 +3,7 @@ name = "oer-protocols-ieee80211-core-datapath"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "Apache-2.0"
+license.workspace = true
 repository.workspace = true
 description = "Executor- and chip-independent IEEE 802.11 data plane: the link's numbering, the transmit queues and the data arenas"
 

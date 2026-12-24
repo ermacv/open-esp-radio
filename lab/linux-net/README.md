@@ -154,7 +154,7 @@ the fixture's ordinary managed-interface/rfkill state, with the permanent
 NetworkManager exclusion still in place.
 
 The DHCP binary is BusyBox 1.38.0 with only its `udhcpc` applet. BusyBox is
-GPL-2.0-only, built locally from verified source and run only on this
+built locally from verified source and run only on this
 host; it is not committed, included in CI artifacts or redistributed.
 Its source archive is verified by SHA-256, with the build configuration in provenance.
 The [upstream-derived source hash](https://raw.githubusercontent.com/buildroot/buildroot/master/package/busybox/busybox.hash)

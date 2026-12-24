@@ -3,7 +3,7 @@ name = "oer-soc-espressif-esp32s31-ip-lp-ana-block"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "Apache-2.0"
+license.workspace = true
 repository.workspace = true
 description = "ESP32-S31 IP block: the brownout detector's words of LP_ANA: mode 0's configuration, its event's enable, and its threshold's field in the analog register space"
 

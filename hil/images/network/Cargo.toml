@@ -3,7 +3,7 @@ name = "oer-hil-images-network"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "Apache-2.0"
+license.workspace = true
 publish.workspace = true
 description = "The HIL image of a network whose Ethernet frames come over the HIL console: a lease, an echo over UDP and over TCP, and what the network counted"
 
