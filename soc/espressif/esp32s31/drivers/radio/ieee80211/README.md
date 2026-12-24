@@ -8,14 +8,13 @@ ring, its transmit device (`transmit`) and the MAC's run (`run`).
   level, between the MAC handler above it and the port's task below it.
   - It is started with the published ring in its place, its walker enabled
     by the port's start.
-  - Each entry answers the port's question of the ring's state, if one is
-    out, and serves the ring once through `oer-soc-espressif-family-radio-ieee80211-receive-keeper`'s
+  - Each entry serves the ring once through `oer-soc-espressif-family-radio-ieee80211-receive-keeper`'s
     three queues: units down, spares and long places up.
-  - It raises the port's task for what went down and for an answer.
+  - It raises the port's task for what went down.
   - An anomaly of the walk raises one indication with no payload and ends
     its service: its end's outcome (`KeeperOutcome`) keeps it. After it the
-    keeper serves nothing more and raises nothing more for it; it still
-    answers the port's question and waits for its stop.
+    keeper serves nothing more and raises nothing more for it; it waits for
+    its stop.
   - A stop order makes the walker's edge and ends it. The end gives back
     the ring, the edge, the queues' and latches' ends, its counts and its
     outcome.
@@ -24,8 +23,7 @@ ring, its transmit device (`transmit`) and the MAC's run (`run`).
   MAC bank's mask; its stop masks the bank, orders the keeper to stop
   (`Order::Stop`), pends its line, awaits its end, retires the line and
   takes the indication its life raised. It refuses nothing: what is still
-  down is its reader's to give back. Its question of the ring's state
-  (`report`) takes the permit only from a running keeper. It works over the
+  down is its reader's to give back. It works over the
   keeper's line as the platform's contract gives it (`LevelTaskLine` of
   `oer-soc-espressif-family-contracts-platform`), which the executor implements for its
   level task's line.
@@ -61,22 +59,18 @@ ring, its transmit device (`transmit`) and the MAC's run (`run`).
   stop is needed, is a latch the port empties when it asks for its MAC.
 - **The receive header** (`received`) is the port's to read: how a frame was
   carried in its PPDU, as the port contract's evidence, and none for a format no
-  run showed.
-- **The ring's state** is the keeper's to read: the port asks with its one
-  permit (`oer_portable_memory_hand_over::Question`) and takes the one answer, which
-  gives the permit back.
+  run showed. A joined unit has its header as a rebound one has: a long place
+  holds the unit from its first octet, the header's 64, then the frame.
 
 The crate names no executor and no hart. It is written over the
 platform's level-task contract: the keeper raises the port and waits for
 its next entry through `LevelRun`, and the port reaches the keeper's line
 through `LevelTaskLine`. Each waits through its own level (`LevelWait`),
 never through what it holds of another task: a task's own level is made
-in its future and never crosses a task, so the port's `report` takes it
-as an argument, and the keeper's start carries the pend of the port's
-task, a datum, of which the keeper's future makes its raise (`keep`'s
+in its future and never crosses a task, and the keeper's start carries the
+pend of the port's task, a datum, of which the keeper's future makes its raise (`keep`'s
 `raise`) and which its end gives back. The executor implements them, once,
 for its `LevelLine`, `OwnLevel` and `LevelRaise`; the composition writes no
 adapter. Its code
 builds and is tested on the host over a scripted ring (`KeeperRing`). The
-HAL's ring implements `KeeperRing` (`HalRing`); how the ring's state is
-told in words is the composition's (`RingWords`).
+HAL's ring implements `KeeperRing` (`HalRing`).

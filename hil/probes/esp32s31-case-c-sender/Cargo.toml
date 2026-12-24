@@ -40,6 +40,7 @@ oer-soc-espressif-esp32s31-pac = { path = "../../../soc/espressif/esp32s31/pac" 
 oer-portable-machine-mmio = { path = "../../../portable/machine/mmio" }
 oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../../../soc/espressif/esp32s31/drivers/radio/phy" }
 oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../../../soc/espressif/esp32s31/drivers/radio/ieee80211" }
+oer-soc-espressif-family-radio-ieee80211-receive-list.workspace = true
 oer-soc-espressif-family-radio-ieee80211-transmit-book = { path = "../../../soc/espressif/family/radio/ieee80211/transmit-book" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../protocols/ieee80211/contracts/lower-mac" }
 oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }

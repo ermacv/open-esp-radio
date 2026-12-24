@@ -31,7 +31,7 @@ pub(crate) fn burst_bound(frames: u16) -> std::time::Duration {
 /// The tail written: LAST the ring's last descriptor, NEXT zero, its word
 /// completed.
 fn tail_written(standing: service::Standing) -> bool {
-    standing.next == service::NextAt::Zero && standing.tail_word == service::TailWord::Completed
+    standing.next == service::PointsAt::Zero && standing.tail_word == service::TailWord::Completed
 }
 
 /// A window's and a burst's own story, for a verdict that failed: the frames
@@ -158,9 +158,9 @@ pub(crate) fn ring_full(cx: &mut Cx<'_>) -> Result<(), Failure> {
 mod tests {
     use super::*;
 
-    fn standing(next: service::NextAt, tail_word: service::TailWord) -> service::Standing {
+    fn standing(next: service::PointsAt, tail_word: service::TailWord) -> service::Standing {
         service::Standing {
-            last: Some(15),
+            last: service::PointsAt::Ring(15),
             next,
             tail: 15,
             tail_word,
@@ -189,10 +189,10 @@ mod tests {
 
     #[test]
     fn only_a_completed_tail_with_next_zero_is_the_tail_written() {
-        use service::{NextAt, TailWord};
-        assert!(tail_written(standing(NextAt::Zero, TailWord::Completed)));
-        assert!(!tail_written(standing(NextAt::Ring(15), TailWord::Armed)));
-        assert!(!tail_written(standing(NextAt::Zero, TailWord::Armed)));
+        use service::{PointsAt, TailWord};
+        assert!(tail_written(standing(PointsAt::Zero, TailWord::Completed)));
+        assert!(!tail_written(standing(PointsAt::Ring(15), TailWord::Armed)));
+        assert!(!tail_written(standing(PointsAt::Zero, TailWord::Armed)));
     }
 
     #[test]

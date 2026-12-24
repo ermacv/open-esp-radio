@@ -7077,7 +7077,7 @@ const TX_INSTALLATION_ATOMS: &str =
 /// production file has an entry of its own, so no new file joins there.
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/descriptor.rs", 236, BY_MAC_UNIT),
-    ("radio/ieee80211/dma/receive.rs", 776, BY_MAC_UNIT),
+    ("radio/ieee80211/dma/receive.rs", 749, BY_MAC_UNIT),
     (
         "radio/ieee80211/dma/transmit.rs",
         323,
@@ -10470,14 +10470,6 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
     (
         "soc/espressif/esp32s31/hal/src/radio/domain.rs::SharedRadioState.last_phy_take_down",
         RECORD,
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/radio/ieee80211/dma/receive.rs::Frame.last",
-        BY_MAC_UNIT,
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/radio/ieee80211/dma/receive.rs::Standing.last",
-        BY_MAC_UNIT,
     ),
 ];
 
