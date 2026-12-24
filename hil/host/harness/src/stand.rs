@@ -8,6 +8,7 @@
 //! goes through it, and it alone brings the board to its end state.
 
 use std::{
+    num::NonZeroU32,
     path::Path,
     path::PathBuf,
     sync::{Mutex, PoisonError},
@@ -42,6 +43,8 @@ pub(crate) const WAITS: Waits = Waits {
 pub(crate) struct Choice {
     pub(crate) features: crate::build::RoleFeatures,
     pub(crate) default_features: bool,
+    /// The seed every image is shuffled by.
+    pub(crate) layout_seed: Option<NonZeroU32>,
 }
 
 /// What the command line names of the stand: each role's board.
@@ -58,6 +61,8 @@ pub(crate) struct SessionDevice {
     image_crc32: u32,
     /// What the image was built with, as its bundle records it.
     built: oer_build_image_bundle::BuildChoice,
+    /// The seed the image was shuffled by, as its bundle records it.
+    layout_seed: Option<NonZeroU32>,
     board: StandBoard,
     /// The board's stand-file id.
     board_id: String,
@@ -84,6 +89,11 @@ impl SessionDevice {
     /// What the image was built with.
     pub(crate) fn built(&self) -> &oer_build_image_bundle::BuildChoice {
         &self.built
+    }
+
+    /// The seed the image was shuffled by, as its bundle records it.
+    pub(crate) fn layout_seed(&self) -> Option<NonZeroU32> {
+        self.layout_seed
     }
 
     /// The board's stand-file id.
@@ -196,6 +206,7 @@ impl Session {
                 role.image,
                 choice.features.of(at),
                 choice.default_features,
+                choice.layout_seed,
             )?;
             let built = package_choice(&bundle.build)?;
             let image_crc32 = bundle
@@ -245,6 +256,7 @@ impl Session {
                 link: Some(link),
                 image_crc32,
                 built,
+                layout_seed: bundle.layout_seed,
                 board: stand_board,
                 board_id: board.id.clone(),
                 images: images(&bundle),
@@ -414,6 +426,7 @@ fn build(
     image: &str,
     features: &[String],
     default_features: bool,
+    layout_seed: Option<NonZeroU32>,
 ) -> Result<ImageBundle> {
     eprintln!("hil: building {image}");
     // The tree is the host's.
@@ -425,6 +438,7 @@ fn build(
         image,
         oer_build_image_checks::Enforced::Reported,
         oer_build_image_build::Level::Size,
+        layout_seed,
     )?;
     spec.application.features.extend(features.iter().cloned());
     spec.application.default_features = default_features;

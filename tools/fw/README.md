@@ -12,11 +12,11 @@ on `oer` names its chip in its start alone: the build selects the board's chip
 cargo fw sizes <base-output-directory> <head-output-directory>
 cargo fw sizes <base-image> <new-composition> --add-base <second-base-image>
 cargo fw decode-console <console.raw.txt>
-cargo fw build <image> [--no-default-features] [--features <a,b>]
+cargo fw build <image> [--no-default-features] [--features <a,b>] [--layout-seed <number>]
 cargo fw cfgs <package> [--no-default-features] [--features <a,b>]
 cargo fw build <probe-image> --bin <binary> --diagnostic
-cargo fw flash <image> --board <id|MAC>
-cargo fw run <image> --board <id|MAC> [--timeout <duration>]
+cargo fw flash <image> --board <id|MAC> [--layout-seed <number>]
+cargo fw run <image> --board <id|MAC> [--timeout <duration>] [--layout-seed <number>]
 cargo fw monitor --board <id|MAC> [--start]
 cargo fw boards
 cargo fw power-cycle --board <id|MAC>
@@ -33,6 +33,14 @@ boot chain: its ROM, the vendor SDK's second stage and partition table
 `target/fw/<image>/`, described by its `bundle.json`; `flash` and `run`
 write its flash files in `ImageBundle::segments` order, checked against the
 digests the manifest records.
+
+`--layout-seed <number>` shuffles the ordinary code and read-only data of the
+runtime: another placement of the same source, for a measurement that is to
+hold over placements
+([layout seed](../../soc/espressif/family/contracts/layout/README.md#layout-seed)).
+Its bundle lands in `target/fw/layout-<number>/<image>/`, beside the plain one
+and those of other seeds; `flash` with the option writes that bundle, and
+`compare` names the seed of each side, whose memory it does not compare.
 
 Every image builds with the compiler's frame records (`-Z emit-stack-sizes`),
 implicit moves above the stack policy's `max_move_bytes` reported (`-W
