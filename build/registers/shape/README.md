@@ -46,6 +46,15 @@ The type is refused when a bit is neither a field nor reserved, when a store
 can give a field no value, when a one-bit field of the struct does not name
 both its values, and when the hardware changes none of the fields it takes.
 
+A word whose vendor stores it without reading it first states
+`store-without-read`, with its sources: beside `modify_<register>` it has
+`store_<register>`, which reads nothing and whose argument is a struct of every
+field, the opaque ones too. It is the other half of `stored-whole`: there the
+hardware changes the word, so nothing may write back what was read, and the
+bits no store gives are kept; here nothing is kept, so the type is refused when
+a bit is no field or a field is not a plain one. A bit without named values is
+a `U32<1>` of the struct. A shared word has no such store.
+
 ## A unit's directory
 
 A unit (`unit`) is a block inside a SoC that names no chip. Its directory,

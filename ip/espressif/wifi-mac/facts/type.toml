@@ -7080,6 +7080,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "ADDRESS_LOW%s"
 offset = 0x5c
 dim = { count = 4, stride = 0x8 }
+store-without-read = { sources = ["BLOB_LIBPP_HAL_MAC_SET_ADDR"] }
 description = "Interface MAC bytes 0..3 in little-endian order, published by the first full-word store."
 
 [[registers.fields]]
@@ -7092,6 +7093,7 @@ write-range = { min = 0x0, max = 0xffffffff }
 name = "ADDRESS_HIGH%s"
 offset = 0x60
 dim = { count = 4, stride = 0x8 }
+store-without-read = { sources = ["BLOB_LIBPP_HAL_MAC_SET_ADDR"] }
 description = "Interface MAC bytes 4..5 are published as a full-word store before a separate fresh-read RMW sets receive-policy enable bit 16."
 
 [[registers.fields]]

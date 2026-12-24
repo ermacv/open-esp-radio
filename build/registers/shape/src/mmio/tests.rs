@@ -279,6 +279,119 @@ fn a_word_stored_whole_takes_every_named_field_and_keeps_the_reserved_bits() {
     assert!(!methods.contains("modify_config"), "{methods}");
 }
 
+/// The type with a word of every kind of field a store without a read gives:
+/// an address, a bit without names and an opaque rest.
+fn store_without_read(from: &str, to: &str) -> String {
+    let text = TYPE
+        .replacen(
+            "name = \"BUFFER\"\noffset = 0x8\n",
+            "name = \"BUFFER\"\noffset = 0x8\nstore-without-read = { sources = [\"SRC\"] }\n",
+            1,
+        )
+        .replacen(
+            "[[registers]]\nname = \"WINDOW\"",
+            "[[registers.fields]]\nname = \"VALID\"\nbits = \"20\"\nclass = \"plain\"\n\n\
+             [[registers.fields]]\nname = \"REST\"\nbits = \"31:21\"\nclass = \"plain\"\n\n\
+             [[registers]]\nname = \"WINDOW\"",
+            1,
+        );
+    assert!(text.contains(from), "the word holds no {from:?}");
+    text.replacen(from, to, 1)
+}
+
+#[test]
+fn a_store_without_a_read_stands_beside_the_word_s_read_modify_write() {
+    let block = read(&store_without_read("", "")).expect("the word has its store");
+    for (addressed, value) in [
+        (Addressed::Chip(WINDOW), "buffer::Whole)"),
+        (Addressed::Instance, "buffer::Whole<M>)"),
+    ] {
+        let plan = TypePlan::new(&block, addressed, &BTreeMap::new(), &[]).expect("the type plans");
+        let buffer = plan
+            .templates
+            .iter()
+            .find(|template| template.key == "BUFFER")
+            .expect("the register is there");
+        let mut module = String::new();
+        render_register_module(&mut module, buffer);
+        let whole = module
+            .split_once("pub struct Whole")
+            .expect("the value of the store")
+            .1;
+        for field in [
+            "head: ",
+            "valid: oer_portable_values_bounded::bits::U32<1>,",
+            "rest: ",
+        ] {
+            assert!(whole.contains(&format!("pub {field}")), "{whole}");
+        }
+        let methods = |mode| {
+            let mut methods = String::new();
+            render_methods(
+                &mut methods,
+                buffer,
+                "buffer",
+                Call::Fixed(buffer.elements.first().expect("one element").offset),
+                mode,
+            )
+            .map(|()| methods)
+        };
+        let owned = methods(Mode::Owned).expect("the owner's methods render");
+        assert!(owned.contains("pub fn modify_buffer"), "{owned}");
+        let store = owned
+            .split_once("pub fn store_buffer")
+            .expect("the store")
+            .1
+            .split_once("\n}")
+            .expect("its end")
+            .0;
+        assert!(store.contains(value), "{store}");
+        assert!(!store.contains("read::<"), "{store}");
+        // A shared word is written through `&self`: it has no such store.
+        methods(Mode::Shared).expect_err("the shared word is refused");
+    }
+}
+
+#[test]
+fn a_store_without_a_read_gives_every_bit_of_the_word_its_value() {
+    let key = "store-without-read = ";
+    for (from, to, reason) in [
+        ("bits = \"31:21\"", "bits = \"30:21\"", "0x80000000"),
+        (
+            "bits = \"20\"\nclass = \"plain\"",
+            "bits = \"20\"\nclass = \"read-only\"",
+            "gives VALID no value",
+        ),
+        (
+            key,
+            "stored-whole = { reason = \"R\", sources = [\"SRC\"] }\nstore-without-read = ",
+            "it has one store",
+        ),
+        (
+            key,
+            "data-port = { sources = [\"SRC\"] }\nstore-without-read = ",
+            "a port has its own store",
+        ),
+        (
+            key,
+            "read-side-effect = { sources = [\"SRC\"] }\nstore-without-read = ",
+            "a read changes the word",
+        ),
+    ] {
+        let error = read(&store_without_read(from, to)).expect_err("the word is refused");
+        assert!(
+            matches!(&error.kind, ErrorKind::StoreWithoutRead(text) if text.contains(reason)),
+            "{error}"
+        );
+    }
+    let error = read(&store_without_read(
+        "store-without-read = { sources = [\"SRC\"] }",
+        "store-without-read = { sources = [] }",
+    ))
+    .expect_err("the store has its source");
+    assert!(matches!(error.kind, ErrorKind::InvalidSources), "{error}");
+}
+
 #[test]
 fn a_store_of_a_whole_word_keeps_its_read_only_field_as_read() {
     // The divider, two bits of the word, is only read now.
