@@ -43,7 +43,6 @@ fn ht20_records_are_complete_and_bounded() {
         Some(HtPeerCapabilities {
             capability_info: HtCapabilityInfo::from_bytes([0x2c, 0x10]),
             ampdu_parameters: 0x03,
-            rx_mcs_0_to_7: core::num::NonZeroU8::new(0xff).unwrap(),
             rx_ht_duplicate_mcs32: false,
         })
     );
@@ -69,7 +68,6 @@ fn ht40_records_keep_width_geometry_and_peer_facts_coherent() {
     let peer = ht_peer_capabilities(&capability).unwrap();
     assert!(peer.supports_40_mhz());
     assert!(peer.supports_short_guard_interval(ChannelWidth::Mhz40Above));
-    assert_eq!(peer.highest_rx_mcs(), 7);
     assert!(!peer.supports_ht_duplicate_mcs32());
     assert_eq!(capability[HtDuplicateMcs32::CAPABILITY_IE_BYTE], 0);
     assert_eq!(capability[17], 0x01);
@@ -204,7 +202,6 @@ fn ht_peer_capabilities_never_panics(count: usize) {
             let _ = peer.supports_short_guard_interval(ChannelWidth::Mhz40Below);
             let _ = peer.ampdu_parameters();
             let _ = peer.ht_duplicate_mcs32();
-            let _ = peer.highest_rx_mcs();
             let _ = ht_capability_ie_for_peer(TEST_HT_CAPABILITIES, above, Some(peer));
         }
     });
@@ -223,8 +220,6 @@ fn ht_peer_capabilities_never_panics_on_received_bytes_full() {
 
 #[test]
 fn a_zero_receive_mcs_bitmap_is_refused() {
-    // `highest_rx_mcs` expects a nonzero MCS bitmap: the parser, its only
-    // constructor, refuses a zero one.
     let channel = crate::channel::Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap();
     let mut record = ht_capability_ie(TEST_HT_CAPABILITIES, channel);
     assert!(ht_peer_capabilities(&record).is_some());
@@ -233,17 +228,9 @@ fn a_zero_receive_mcs_bitmap_is_refused() {
 }
 
 #[test]
-fn the_highest_receive_mcs_is_the_top_bit_of_the_bitmap() {
+fn a_truncated_element_ends_the_stream_and_a_shorter_one_does_not() {
     let channel = crate::channel::Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap();
-    let mut record = ht_capability_ie(TEST_HT_CAPABILITIES, channel);
-    for (bitmap, highest) in [(0x01, 0), (0x0f, 3), (0x10, 4), (0x80, 7)] {
-        record[5] = bitmap;
-        assert_eq!(
-            ht_peer_capabilities(&record).unwrap().highest_rx_mcs(),
-            highest
-        );
-    }
-    // A truncated element ends the stream without capabilities.
+    let record = ht_capability_ie(TEST_HT_CAPABILITIES, channel);
     assert_eq!(ht_peer_capabilities(&record[..27]), None);
     // A later element follows a shorter one with the same ID.
     let mut stream = std::vec![45, 1, 0];

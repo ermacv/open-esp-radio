@@ -24,9 +24,8 @@ use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, ControlCommands, EmptyGroup, GroupNow, GroupPlace, GroupSlot, KeyWritten,
-    LiveGroup, NotLaid, OpenGate, PortBase, PortRate, Protection, RetryPlan, RetryStage, Stopped,
-    TxTypes,
+    AccessPoint, EmptyGroup, GroupNow, GroupPlace, GroupSlot, KeyWritten, LinkCommands, LiveGroup,
+    NotLaid, OpenGate, PortBase, PortRate, Protection, RetryPlan, RetryStage, Stopped, TxTypes,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_upper_mac::ccmp::{CcmpPacketNumberStep, CcmpTxPacketNumber};
@@ -182,11 +181,7 @@ impl<'id, P: TxTypes + PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GRO
     }
 
     /// Link the group as `link` says.
-    pub(super) fn link(
-        &mut self,
-        link: NewGroupLink<'id, P::Caps, P::Link<AccessPoint>>,
-        ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities,
-    ) {
+    pub(super) fn link(&mut self, link: NewGroupLink<'id, P::Caps, P::Link<AccessPoint>>) {
         let NewGroupLink {
             access_point,
             protection,
@@ -212,7 +207,7 @@ impl<'id, P: TxTypes + PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GRO
         };
         // COPY: built here and moved into its variant, some 150 octets once a run, for the
         // audit of copies and frames.
-        self.link = GroupLink::Linked(Linked::new(link, ampdu, self.generation, kept));
+        self.link = GroupLink::Linked(Linked::new(link, self.generation, kept));
     }
 
     /// The group's link ends: what waits of it in the port is withdrawn, and its key leaves
@@ -487,7 +482,7 @@ impl<'id, P: TxTypes + PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GRO
     /// Remove the key that leaves, the group's air being quiet: whether one did.
     pub(super) fn write_key(&mut self, port: &mut P) -> Option<KeyWritten>
     where
-        P: ControlCommands<'id>,
+        P: LinkCommands<'id>,
     {
         for place in &mut self.keys {
             if place.live().is_some_and(|key| key.stay == Stay::Leaves)
@@ -538,7 +533,7 @@ pub struct EmptyGroupTxKey<'a, 'id, P: TxTypes + PortBase<'id>, const PEERS: usi
     group: Peer<PEERS>,
 }
 
-impl<'id, P: TxTypes + PortBase<'id> + ControlCommands<'id>, const PEERS: usize>
+impl<'id, P: TxTypes + PortBase<'id> + LinkCommands<'id>, const PEERS: usize>
     EmptyGroupTxKey<'_, 'id, P, PEERS>
 {
     /// Install `key` at once: its packet numbers begin anew, `step` apart. The group's data goes

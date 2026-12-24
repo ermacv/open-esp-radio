@@ -144,11 +144,7 @@ fn management(count: usize) {
                     ht_capabilities,
                     ..
                 } => {
-                    let _ = (
-                        security.rsn_ie,
-                        security.rsnxe,
-                        ht_capabilities.map(|ht| ht.highest_rx_mcs()),
-                    );
+                    let _ = (security.rsn_ie, security.rsnxe, ht_capabilities);
                 }
                 ApManagementRequest::Probe { ssid, .. } => {
                     let _ = ssid.len();

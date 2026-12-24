@@ -69,7 +69,6 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     PhyRate, ReceivePort, Received, Rest as PortRest, Round, RxCryptoStatus, RxEvidence, RxHead,
     RxHeader, RxMeta, RxMetadata, UnitHandle, VifRole,
 };
-use oer_protocols_ieee80211_core_installation::Rest;
 use oer_protocols_ieee80211_wire::ccmp::{
     CCMP_HEADER_LEN, CcmpHeader, CcmpKeyId, CcmpPacketNumber, GroupKeyId,
 };
@@ -79,7 +78,7 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 use super::part::{LastPlace, Parts};
 use super::senders::{Checks, KeyName, RxPeer, Sender, Senders};
-use super::{Agreements, Carrying, ClientEvent, EnginePort, FrameOf, Peer, Told};
+use super::{Agreements, Carrying, ClientEvent, EnginePort, FrameOf, Peer, Rest, Told};
 use crate::names::PeerOf;
 use oer_protocols_ieee802_wire::IndividualAddress;
 
@@ -545,6 +544,11 @@ impl<'id> Receive<'id> {
         )
     }
 
+    /// When the oldest of what waits for the network is late.
+    pub(super) fn bound(&self) -> Option<Instant> {
+        self.delivery.pressure.bound()
+    }
+
     /// One round over `port` for the interfaces `parts`. A Block Ack Action of a peer the
     /// controller `verified` is offered to its agreements first.
     pub(super) fn round<P, N, C, S, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
@@ -562,9 +566,9 @@ impl<'id> Receive<'id> {
         C: Told<'id>,
         S: Parts<'id, P, PEERS, BYTES, FRAMES>,
     {
+        network.round_begins();
         let mut section = Section::open(port, network, told, now);
         self.delivery.pressure.reclaimed(section.round.reclaimed());
-        parts.tick(&mut section);
         if let Some((peer, action)) = verified {
             parts.verified(&mut section, peer, action);
         }
@@ -614,25 +618,18 @@ impl<'id> Receive<'id> {
             // nothing that was released to the next.
             parts.ready(self, &mut section);
         }
+        // Behind the ring: a hole whose time is over is filled by the frame that just landed,
+        // and an agreement that was idle too long by the one that shows it is not.
+        parts.tick(&mut section);
+        parts.ready(self, &mut section);
         let clients = section.clients;
-        let rest = section.round.close();
-        // The head's bound: the oldest waiting unit's moment and `late`.
-        let bound = self.delivery.pressure.bound();
-        let soonest = |first: Option<Instant>, second: Option<Instant>| match (first, second) {
-            (Some(first), Some(second)) => Some(first.min(second)),
-            (first, None) => first,
-            (None, second) => second,
-        };
-        // The reorder's gap and the agreements' inactivity wake too.
-        let bound = soonest(bound, parts.deadline());
-        // What waits wakes at the network's return or at the head's bound.
-        let (rest, ring) = match rest {
-            PortRest::Round => (Rest::Round, Ring::Holds),
-            PortRest::At(at) => (Rest::Wake(soonest(Some(at), bound)), Ring::Holds),
-            PortRest::Signal => (Rest::Wake(bound), Ring::Empty),
+        // What the ring holds yet is the port's to say: its receive fact stands.
+        let ring = match section.round.close() {
+            PortRest::Round => Ring::Holds,
+            PortRest::Signal => Ring::Empty,
         };
         let rest = match clients {
-            Clients::AsTheyWere => rest,
+            Clients::AsTheyWere => Rest::Event,
             Clients::Woke => Rest::Round,
         };
         Rounded { rest, staged, ring }

@@ -98,8 +98,8 @@ enum Slot<H> {
     Waits(Waiting<H>),
 }
 
-/// The slots of `N` that may wait, and how many do: a received frame asks that
-/// first, and looks at no slot while none does.
+/// The slots of `N` that may wait, and how many do: a received frame and the pump's
+/// deadline ask that first, and look at no slot while none does.
 #[derive(Clone, Debug)]
 struct Slots<H, const N: usize> {
     at: [Slot<H>; N],
@@ -119,6 +119,14 @@ impl<H: Slotted<N>, const N: usize> Slots<H, N> {
         let own = waiting.handle.slot();
         *own.slot(&mut self.at) = Slot::Waits(waiting);
         self.wait = self.wait.saturating_add(1);
+    }
+
+    /// Since when the one that waits longest does.
+    fn oldest(&self) -> Option<Instant> {
+        if self.wait == 0 {
+            return None;
+        }
+        self.iter().map(|waiting| waiting.since).min()
     }
 
     fn iter(&self) -> impl Iterator<Item = &Waiting<H>> {
@@ -268,9 +276,12 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
 
     /// The first bound of what waits: its moment and `late`.
     pub(super) fn bound(&self) -> Option<Instant> {
-        let units = self.units.iter().map(|waiting| waiting.since);
-        let asides = self.asides.iter().map(|waiting| waiting.since);
-        units.chain(asides).min()?.checked_add(self.late)
+        let (units, asides) = (self.units.oldest(), self.asides.oldest());
+        units
+            .into_iter()
+            .chain(asides)
+            .min()?
+            .checked_add(self.late)
     }
 
     /// One of what waits in `line`, its head first: an interface's go back as its data

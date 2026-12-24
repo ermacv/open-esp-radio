@@ -174,7 +174,7 @@ impl WifiConfig {
         {
             return Err(WifiConfigError::UnspecifiedInterfaceAddress);
         }
-        if capabilities.resources.channel_contexts == 0 {
+        if capabilities.channel_contexts == 0 {
             return Err(WifiConfigError::NoChannelContext);
         }
         if let Some(monitor) = self.monitor

@@ -517,7 +517,7 @@ mod tests {
                     },
                     &mut prefix,
                 );
-                let expected = MacHeader::decode(&plan.header[..usize::from(plan.header_len)])
+                let expected = MacHeader::decode(&plan.header[..plan.header_len.get()])
                     .unwrap()
                     .with_sequence_control(sequence_number.sequence_control())
                     .with_protected(protection.frame_protection());

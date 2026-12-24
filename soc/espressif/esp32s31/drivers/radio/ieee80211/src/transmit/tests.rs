@@ -12,7 +12,7 @@ use oer_portable_memory_dma::placed::Placed;
 use oer_portable_memory_placement::zeroed::ZeroedStatic;
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    BackoffDraw, EdcaParameterSet, Protection, RadioPort, SupportedEdca,
+    BackoffDraw, EdcaParameterSet, PortRates, Protection, SupportedEdca,
 };
 use oer_protocols_ieee80211_testing_model::{
     MODEL_PLACES, ModelCaps, ModelPort, StationModel, with_port,

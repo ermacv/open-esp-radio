@@ -196,7 +196,7 @@ fn received_data_is_lent_to_the_network_as_an_ethernet_frame_and_the_controller_
         let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.port.land(&data(1, IPV4, 9), meta());
-        assert_eq!(engine.received(&mut around.turn()), Rest::Wake(None));
+        assert_eq!(engine.received(&mut around.turn()), Rest::Event);
         assert_eq!(around.net.lent.len(), 1);
         assert_eq!(lent_frame(&around, 0), ethernet(IPV4, 9));
         assert!(around.told.frames.is_empty());
@@ -317,40 +317,35 @@ fn above_the_lend_limit_a_unit_is_copied_then_waits_from_its_own_moment() {
         );
         assert_eq!(around.told.frames, [(Some(0), beacon(9))]);
         let bound = |start: u64| Instant::from_micros(start).checked_add(LATE).unwrap();
-        assert_eq!(rest, Rest::Wake(Some(bound(start))));
+        assert_eq!(rest, Rest::Event);
+        assert_eq!(engine.deadline(), Some(bound(start)));
         // The network consumed the copy: its room for one is back, 3 goes.
         around.net.copy_room = 1;
-        assert_eq!(engine.returned(&mut around.turn()), Rest::Wake(None));
+        assert_eq!(engine.returned(&mut around.turn()), Rest::Event);
         assert_eq!(around.net.received[2], Got::Copied(ethernet(IPV4, 3)));
         // No room to copy now: 4 waits from its moment.
         around.port.land(&data(4, IPV4, 4), meta());
         let four = around.micros + 1;
-        assert_eq!(
-            engine.received(&mut around.turn()),
-            Rest::Wake(Some(bound(four)))
-        );
+        assert_eq!(engine.received(&mut around.turn()), Rest::Event);
+        assert_eq!(engine.deadline(), Some(bound(four)));
         // Later, 5 waits behind it from its own moment; a beacon landed
         // with it is read in the same round, past what waits.
         around.pass(LATE.as_micros() / 2);
         around.port.land(&data(5, IPV4, 5), meta());
         around.port.land(&beacon(10), meta());
         let five = around.micros + 1;
-        assert_eq!(
-            engine.received(&mut around.turn()),
-            Rest::Wake(Some(bound(four)))
-        );
+        assert_eq!(engine.received(&mut around.turn()), Rest::Event);
+        assert_eq!(engine.deadline(), Some(bound(four)));
         assert_eq!(around.told.frames[1], (Some(0), beacon(10)));
         // The network gives 1 back: 4 is lent; the head is 5, and the bound
         // is its own.
         around.net.lent.clear();
-        assert_eq!(
-            engine.returned(&mut around.turn()),
-            Rest::Wake(Some(bound(five)))
-        );
+        assert_eq!(engine.returned(&mut around.turn()), Rest::Event);
+        assert_eq!(engine.deadline(), Some(bound(five)));
         assert_eq!(around.net.received.len(), 4);
         // At 5's bound: it has no room and is refused late.
         around.pass(LATE.as_micros());
-        assert_eq!(engine.due(&mut around.turn()), Rest::Wake(None));
+        assert_eq!(engine.due(&mut around.turn()), Rest::Event);
         assert_eq!(
             refusals(&mut *engine),
             RxRefusals {
@@ -915,6 +910,32 @@ fn the_reorder_keeps_a_place_for_the_frame_that_closes_its_hole() {
         let _ = engine.received(&mut around.turn());
         assert_eq!(tags(&around), (100..108).collect::<Vec<_>>());
         assert_eq!(refusals(engine), RxRefusals::default());
+    });
+}
+
+/// The hole's frame lies in the ring as the hole's time ends: the round reads the ring before
+/// it judges the time, and gives nothing up that is there.
+#[test]
+fn a_frame_in_the_ring_closes_a_hole_whose_time_is_over() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        agreed(&mut *engine, &mut around, 100);
+        around.port.land(&qos_data(101, 101), meta());
+        let _ = engine.received(&mut around.turn());
+        assert!(tags(&around).is_empty(), "101 waits behind the hole");
+        around.port.land(&qos_data(100, 100), meta());
+        around.pass(POLICY.gap.as_micros());
+        assert!(engine.deadline().unwrap() <= Instant::from_micros(around.micros));
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [100, 101]);
+        assert_eq!(refusals(engine), RxRefusals::default());
+        // Without it the round gives the hole up.
+        around.port.land(&qos_data(103, 103), meta());
+        let _ = engine.received(&mut around.turn());
+        around.pass(POLICY.gap.as_micros());
+        let _ = engine.due(&mut around.turn());
+        assert_eq!(tags(&around), [100, 101, 103]);
     });
 }
 
@@ -2069,19 +2090,21 @@ fn what_a_removed_keys_round_leaves_is_answered() {
                 .port
                 .land(&ciphered(&data(1, IPV4, 1), 1), verified());
             let since = around.micros + 1;
-            let waits = Rest::Wake(Some(Instant::from_micros(since + LATE.as_micros())));
-            assert_eq!(engine.received(&mut around.turn()), waits);
+            let waits = Some(Instant::from_micros(since + LATE.as_micros()));
+            assert_eq!(engine.received(&mut around.turn()), Rest::Event);
+            assert_eq!(engine.deadline(), waits);
             let mut rest = remove_key(&mut *engine, &mut around);
             if on_air {
                 assert!(key_waits(&mut *engine), "the chain is on the air");
                 around.port.set_air(BEST_EFFORT, Air::Ack);
-                rest = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+                rest = engine.transmitted(&mut around.turn());
             }
             assert_eq!(
                 around.told.keys,
                 [KeyWritten::Installed, KeyWritten::Removed]
             );
-            assert_eq!(rest, waits);
+            assert_eq!(rest, Rest::Event);
+            assert_eq!(engine.deadline(), waits);
         });
     }
 }
@@ -2367,7 +2390,7 @@ fn a_key_that_waits_for_the_air_is_heard_no_more_on_the_next_link() {
         assert!(around.net.received.is_empty());
         assert_eq!(refusals(&mut *engine).no_key, 1);
         around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         assert_eq!(
             around.told.keys,
             [KeyWritten::Installed, KeyWritten::Removed]
@@ -2555,7 +2578,7 @@ fn read_all<'id>(
     around: &mut Around<'id, StationModel>,
     frames: &[Vec<u8>],
 ) -> Rest {
-    let mut rest = Rest::Wake(None);
+    let mut rest = Rest::Event;
     for frame in frames {
         let meta = if frame[1] & 0x40 != 0 {
             verified()
@@ -2621,7 +2644,8 @@ fn a_whole_msdu_waits_in_its_order_and_holds_no_place() {
         let parts = cut_ciphered(&data(2, IPV4, 2), 2, 1);
         let rest = read_all(engine, &mut around, &parts);
         let bound = Instant::from_micros(around.micros + LATE.as_micros());
-        assert_eq!(rest, Rest::Wake(Some(bound)));
+        assert_eq!(rest, Rest::Event);
+        assert_eq!(engine.deadline(), Some(bound));
         around.pass(LATE.as_micros());
         let _ = engine.due(&mut around.turn());
         assert_eq!(
@@ -3510,4 +3534,32 @@ fn relink<'id>(
         panic!("client A is free");
     };
     let _ = free.link(link, Carrying::Carrying, &mut around.turn());
+}
+
+/// The hole of a reorder has its time, and so has a unit that waits: the engine names the first of
+/// them whichever section ran last, also one that read nothing.
+#[test]
+fn the_deadline_is_of_what_stands_and_not_of_the_last_section() {
+    on_open(|engine, mut around| {
+        assert_eq!(engine.deadline(), None);
+        around.port.land(&addba(0), meta());
+        let _ = engine.received(&mut around.turn());
+        // The first of the window is missing.
+        around.port.land(&qos_data(1, 1), meta());
+        let _ = engine.received(&mut around.turn());
+        let gap = Instant::from_micros(around.micros)
+            .checked_add(POLICY.gap)
+            .unwrap();
+        assert_eq!(engine.deadline(), Some(gap));
+        around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
+        assert_eq!(engine.offered(&mut around.turn()), Rest::Event);
+        assert_eq!(engine.round(&mut around.turn()), Rest::Event);
+        around.port.set_air(BEST_EFFORT, Air::Ack);
+        assert_eq!(engine.transmitted(&mut around.turn()), Rest::Event);
+        assert_eq!(engine.deadline(), Some(gap));
+        around.micros = gap.as_micros();
+        let _ = engine.due(&mut around.turn());
+        assert_eq!(tags(&around), [1]);
+        assert_eq!(engine.deadline(), None);
+    });
 }

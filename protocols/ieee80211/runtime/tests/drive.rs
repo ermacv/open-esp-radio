@@ -8,12 +8,13 @@ use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Channel, ChannelWidth, PortPools, RegulatedChannel, Round, Stopped, SupportedChannel,
 };
+use oer_protocols_ieee80211_core_datapath::engine::Rest as DataRest;
 use oer_protocols_ieee80211_core_installation::{
-    End, Ended, Input, Live, Network, Order, Permit, Request, Rest, Tell, Waited,
+    End, Ended, Input, Live, Network, Order, Permit, Request, Tell, Waited,
 };
 use oer_protocols_ieee80211_runtime::installation::{MachineOf, Parties, drive};
 use oer_protocols_ieee80211_testing_conformance::data_mpdu;
-use oer_protocols_ieee80211_testing_model::{ModelCaps, ModelPort, StationModel};
+use oer_protocols_ieee80211_testing_model::{Anomaly, ModelCaps, ModelPort, StationModel};
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 
 const NOW: Instant = Instant::from_micros(0);
@@ -36,11 +37,15 @@ struct Party<'id> {
     order: Option<Order<'id>>,
     permit: Option<Permit<'id>>,
     heard: Vec<Heard>,
+    /// What the data's stop leaves to do.
+    owes: DataRest,
 }
 
 impl<'id> Parties<'id, Port<'id>> for Party<'id> {
-    fn stop_data(&mut self) {}
-    fn rest(&mut self, _stopped: &Stopped<'id>) {}
+    fn stop_data(&mut self, _port: &mut Port<'id>) -> DataRest {
+        self.owes
+    }
+    fn rest(&mut self, _stopped: &Stopped<'id>, _port: &mut Port<'id>) {}
     fn tell(&mut self, tell: Tell<'id>) {
         match tell {
             Tell::EndTokens(order) => {
@@ -76,7 +81,7 @@ fn channel() -> Option<SupportedChannel<ModelCaps>> {
     SupportedChannel::new(permitted)
 }
 
-/// A step and every round it asks for, from `input`.
+/// A step from `input`.
 fn step<'id>(
     machine: &mut MachineOf<'id, Port<'id>>,
     input: Input<'id, SupportedChannel<ModelCaps>>,
@@ -84,10 +89,7 @@ fn step<'id>(
     party: &mut Party<'id>,
 ) {
     let mut cx = Context::from_waker(Waker::noop());
-    let mut rest = drive(machine, input, port, party, &mut cx, NOW);
-    while rest == Rest::Round {
-        rest = drive(machine, Input::Turn, port, party, &mut cx, NOW);
-    }
+    let _ = drive(machine, input, port, party, &mut cx, NOW);
 }
 
 /// Run `body` with a fresh installation of the model, its machine placed
@@ -107,6 +109,7 @@ fn installed(
                 order: None,
                 permit: None,
                 heard: Vec::new(),
+                owes: DataRest::Event,
             };
             body(machine, port, party, Live::Stopped(live));
         }
@@ -173,4 +176,30 @@ fn a_release_waits_for_the_units() {
             "the units home: the port is released"
         );
     });
+}
+
+/// What the data's stop leaves to do comes back with the machine's rest: a round that it owes is
+/// the pump's to make.
+#[test]
+fn what_the_datas_stop_owes_comes_back() {
+    let channel = channel().expect("channel 1 is supported");
+    for owes in [DataRest::Event, DataRest::Round] {
+        installed(channel, |machine, mut port, mut party, live| {
+            let Live::Stopped(stopped) = live else {
+                panic!("the first permit is of a stopped radio");
+            };
+            step(
+                machine,
+                Input::Request(Request::run(stopped, channel, None)),
+                &mut port,
+                &mut party,
+            );
+            party.owes = owes;
+            port.raise(Anomaly::MacFatal);
+            let mut cx = Context::from_waker(Waker::noop());
+            let input = Input::NeedsStop;
+            let carried = drive(machine, input, &mut port, &mut party, &mut cx, NOW);
+            assert_eq!(carried.data, owes);
+        });
+    }
 }

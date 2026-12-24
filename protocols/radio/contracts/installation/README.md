@@ -7,7 +7,7 @@ issued once, and the radio clock.
 | --- | --- |
 | `Mint`, `branded`, `PoolSet`, `PoolBuilder`, `Pools` | The one issuance of an installation's parts: `branded` runs an installation with a fresh brand, one `Mint` of its layout, which issues the whole set once, and the brand's one `Grant` (`oer-portable-memory-hand-over`), which its circulation of memory consumes |
 | `PoolPath`, `Root<Id>`, `Child<Parent, INDEX>`, `PathIdentity`, `LocalId` | Sealed component paths of a layout and the identity at their root. A type alone grants nothing |
-| `ClockInfo<D>`, `RadioStamp<D>`, `ClockSample<D>`, `ClockError` | `ClockInfo<D>` states a port's resolution and its relation to monotonic time (`monotonic`, `None` when none exists); `RadioStamp<D>` and `ClockSample<D>` are the radio-to-monotonic `Stamp` and `RelationSample` of `oer-portable-time-values`, which holds the relation of two clock domains and its one projection both ways ([time](../../../../docs/time.md)); `ClockError` says why a reading could not be taken |
+| `RadioStamp<D>` | an instant of a port's radio clock with the generation of its relation to monotonic time: the `Stamp` of `oer-portable-time-values` ([time](../../../../docs/time.md)) |
 
 ## Component authority and cost
 

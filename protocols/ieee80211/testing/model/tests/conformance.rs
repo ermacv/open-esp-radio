@@ -4,11 +4,11 @@ use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregatePpdu, Channel, ChannelWidth, Contention, Delivery, EthernetAddresses,
-    FrameSet, FrontLength, InterfaceRole, Joins, Laying, LayoutRights, PhyRate, PortPools, Ppdu,
-    Protection, Publish, Published, RadioPort, ReceiveRule, RegulatedChannel, Round, Running,
-    RxMeta, Sent, Settlement, SingleEnd, SingleResponse, StartPoll, Station, StationReceive,
-    StopFrom, StopPoll, StopRight, SupportedChannel, SupportedFilter, TxOutcome, TxPort,
-    TxResponse, TxStage,
+    FrameSet, FrontLength, InterfaceRole, Joins, Laying, LayoutRights, PhyRate, PortPools,
+    PortRates, Ppdu, Protection, Publish, Published, RadioPort, ReceiveRule, RegulatedChannel,
+    Round, Running, RxMeta, Sent, Settlement, SingleEnd, SingleResponse, StartPoll, Station,
+    StationReceive, StopFrom, StopPoll, StopRight, SupportedChannel, SupportedFilter, TxOutcome,
+    TxPort, TxResponse, TxStage,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{
@@ -200,6 +200,10 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
     fn hold_busy(&mut self) {
         self.port.hold_busy();
     }
+    fn fail_start(&mut self) {
+        self.port
+            .fail_start(oer_protocols_ieee80211_contracts_lower_mac::StartFailure::Bound);
+    }
     fn hold_air(&mut self) {
         for category in WmmAccessCategory::ALL {
             self.port.set_air(category, Air::Hold);
@@ -310,6 +314,36 @@ fn a_second_run_is_as_the_first_fails_when_a_stop_leaves_the_values() {
 #[test]
 fn the_indication_holds_until_the_stop() {
     installed(|mut model, rights| suite::the_indication_holds_until_the_stop(&mut model, rights));
+    installed(|mut model, rights| {
+        model.port.hold_stop();
+        suite::the_indication_holds_until_the_stop(&mut model, rights);
+    });
+}
+
+#[test]
+fn a_failed_start_answers_its_indication() {
+    installed(|mut model, rights| {
+        suite::a_failed_start_answers_its_indication(&mut model, rights);
+    });
+}
+
+#[test]
+fn the_receive_fact_stands_while_a_round_has_work() {
+    installed(|mut model, rights| {
+        suite::the_receive_fact_stands_while_a_round_has_work(&mut model, rights);
+    });
+    // A service of the ring that stages one unit: a place is free after each round but the last.
+    installed(|mut model, rights| {
+        model.port.set_frontier(1);
+        suite::the_receive_fact_stands_while_a_round_has_work(&mut model, rights);
+    });
+}
+
+#[test]
+fn the_transmit_fact_stands_until_the_settlement() {
+    installed(|mut model, rights| {
+        suite::the_transmit_fact_stands_until_the_settlement(&mut model, rights);
+    });
 }
 
 #[test]
@@ -558,49 +592,43 @@ fn the_receive_rule_is_a_right_fails_when_an_ended_rule_stays() {
     });
 }
 
-/// The receive fact follows the ring and the staging places: raised while
-/// a frame waits and a place is free, quiet without a free place; a round's
-/// close asks for another round while frames wait and a place is free.
+/// The facts' cases fail on a model whose poll takes what it says.
 #[test]
-fn the_receive_fact_follows_the_ring_and_its_places() {
-    use oer_protocols_ieee80211_contracts_lower_mac::{PortWake, Rest, Signal};
-    let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-    port_of::<MODEL_PLACES>(|mut port| {
-        assert_eq!(port.poll_facts(&mut cx).rx, Signal::Quiet, "nothing waits");
-        for _ in 0..MODEL_PLACES + 2 {
-            port.land(
-                &suite::data_mpdu(20),
-                RxMeta::unavailable(channel(6).channel()),
-            );
-        }
-        assert_eq!(port.poll_facts(&mut cx).rx, Signal::Raised, "frames wait");
-        let mut round = Round::open(&mut port, suite::NOW);
-        while let Some(_unit) = round.staged() {}
-        assert_eq!(
-            round.close(),
-            Rest::Round,
-            "frames wait and places are free"
-        );
+#[should_panic(expected = "units wait")]
+fn the_receive_fact_fails_when_a_poll_takes_it() {
+    installed(|mut model, rights| {
+        model.port.fault(Fault::FactsOnce);
+        suite::the_receive_fact_stands_while_a_round_has_work(&mut model, rights);
     });
-    port_of::<1>(|mut port| {
-        for _ in 0..2 {
-            port.land(
-                &suite::data_mpdu(20),
-                RxMeta::unavailable(channel(6).channel()),
-            );
-        }
-        let mut round = Round::open(&mut port, suite::NOW);
-        let taken = round.staged().expect("the one place").take();
-        assert!(round.staged().is_none(), "no second place");
-        assert_eq!(round.close(), Rest::Signal, "no place is free");
-        assert_eq!(
-            port.poll_facts(&mut cx).rx,
-            Signal::Quiet,
-            "no place is free to stage it"
-        );
-        let mut round = Round::open(&mut port, suite::NOW);
-        round.release(taken);
-        assert_eq!(round.close(), Rest::Round, "the place is free again");
+}
+
+/// See [`the_receive_fact_fails_when_a_poll_takes_it`].
+#[test]
+#[should_panic(expected = "it ended and is not settled")]
+fn the_transmit_fact_fails_when_a_poll_takes_it() {
+    installed(|mut model, rights| {
+        model.port.fault(Fault::FactsOnce);
+        suite::the_transmit_fact_stands_until_the_settlement(&mut model, rights);
+    });
+}
+
+/// A queue that does not let its chain go raises the indication at the settlement, and its
+/// chain raises nothing from there: no section can take it. The stop's reset frees it.
+#[test]
+fn a_chain_that_is_stuck_raises_no_fact() {
+    transmitting(|model, _| {
+        let facts = |model: &mut TxModel<'_>| {
+            use oer_protocols_ieee80211_contracts_lower_mac::PortWake;
+            let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+            let facts = model.port.poll_facts(&mut cx, suite::NOW);
+            (facts.tx.is_raised(), facts.needs_stop.is_raised())
+        };
+        model.port.fault(Fault::DetachStuck);
+        model.port.set_air(WmmAccessCategory::Voice, Air::Ack);
+        send_one(model, WmmAccessCategory::Voice, ModelLink { key: None });
+        assert_eq!(facts(model), (true, false));
+        assert_eq!(settle_one(model), None);
+        assert_eq!(facts(model), (false, true));
     });
 }
 
@@ -916,46 +944,6 @@ fn a_frame_goes_as_it_was_laid_fails_when_the_chain_is_stuck() {
     transmitting(|model, _| {
         model.port.fault(Fault::DetachStuck);
         suite::transmit::a_frame_goes_as_it_was_laid(model);
-    });
-}
-
-/// The transmit fact follows the air: quiet while a chain is held, raised
-/// once its air answers and while its end waits to be settled, quiet once
-/// it is settled.
-#[test]
-fn the_transmit_fact_follows_the_air() {
-    use WmmAccessCategory as Ac;
-    use oer_protocols_ieee80211_contracts_lower_mac::PortWake;
-    transmitting(|model, _| {
-        let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-        assert_eq!(
-            model.port.poll_facts(&mut cx).tx,
-            None,
-            "nothing is on the air"
-        );
-        model.port.set_air(Ac::Voice, Air::Hold);
-        send_one(model, Ac::Voice, ModelLink { key: None });
-        assert_eq!(
-            model.port.poll_facts(&mut cx).tx,
-            None,
-            "a held chain raises nothing"
-        );
-        model.port.set_air(Ac::Voice, Air::Ack);
-        assert!(
-            model.port.poll_facts(&mut cx).tx.is_some(),
-            "an answered air raises"
-        );
-        model.port.set_air(Ac::Voice, Air::Hold);
-        assert!(
-            model.port.poll_facts(&mut cx).tx.is_some(),
-            "an end not yet settled stays raised"
-        );
-        assert_eq!(settle_one(model), Some(Ac::Voice));
-        assert_eq!(
-            model.port.poll_facts(&mut cx).tx,
-            None,
-            "nothing is on the air again"
-        );
     });
 }
 
