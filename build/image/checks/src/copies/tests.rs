@@ -539,7 +539,7 @@ fn a_copy_that_ends_its_function_has_its_size() {
             frame: Some(0),
         },
     ];
-    let image = image(&program);
+    let image = image(&program, &[]);
     let found: Vec<_> = sites(&image, &[], None)
         .into_iter()
         .map(|site| (site.bytes.map(Offset::get), site.tail))

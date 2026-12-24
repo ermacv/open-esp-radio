@@ -297,6 +297,10 @@ impl Stretch {
         let made = instruction.value().single().and_then(|computation| {
             computation.constant(pc).or_else(|| {
                 match (computation.op, computation.left, computation.right) {
+                    // `li` adds to the register that is always zero.
+                    (IntegerOp::Add, Input::Register(Reg::ZERO), Input::Immediate(value)) => {
+                        Some(value)
+                    }
                     (IntegerOp::Add, Input::Register(from), Input::Immediate(more)) => self
                         .0
                         .get(from.get())
