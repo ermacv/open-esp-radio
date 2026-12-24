@@ -12,8 +12,7 @@ use oer_soc_espressif_esp32s31_hal::{
 use oer_soc_espressif_esp32s31_pac::{
     clic::{ClicDivisionClaim, ClicEnables, ClicEnablesClaim, ClicObserver, clic_divide, ip},
     interrupt_core::{
-        InterruptCore0, InterruptCore0DivisionClaim, InterruptCore1, InterruptCore1Claim,
-        interrupt_core0_divide, route,
+        InterruptCore0, InterruptCore0Claim, InterruptCore1, InterruptCore1Claim, route,
     },
 };
 
@@ -58,13 +57,13 @@ fn claimed() -> (Claimed, InterruptCore0, InterruptCore1) {
         assume_owned::<(
             ClicDivisionClaim,
             ClicEnablesClaim,
-            InterruptCore0DivisionClaim,
+            InterruptCore0Claim,
             InterruptCore1Claim,
         )>()
     };
     (
         (clic, enables),
-        interrupt_core0_divide(bank0).0,
+        InterruptCore0::new(bank0),
         InterruptCore1::new(bank1),
     )
 }

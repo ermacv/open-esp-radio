@@ -55,11 +55,18 @@ macro_rules! __exception_handler {
             extern "C" fn __oer_exception_handler(context: &$crate::trap::TrapFrame) -> ! {
                 $crate::trap::handle::<$platform>(context, $hook)
             }
-            // The export is sound: `_runtime_isr_unserved` calls it with the C ABI and no
-            // argument; a second binding is a link error.
+            // The export is sound: `_runtime_isr_unserved` calls it with the C ABI and its
+            // initialized, aligned SRAM frame; a second binding is a link error.
             #[unsafe(export_name = "oer_unserved_interrupt")]
-            extern "C" fn __oer_unserved_interrupt() {
-                <$platform as $crate::__port::Platform>::close_unserved()
+            extern "C" fn __oer_unserved_interrupt(frame: &$crate::trap::TrapFrame) {
+                // SAFETY: that entry alone calls this, and the frame holds the cause that its
+                // trap left.
+                unsafe {
+                    $crate::__interrupt_table::__private::unserved(
+                        frame.mcause as usize,
+                        <$platform as $crate::__port::Platform>::close_unserved,
+                    );
+                }
             }
         };
     };

@@ -41,6 +41,8 @@ pub struct DataHeaderTemplate {
 enum LinkEnd {
     Station,
     AccessPoint,
+    /// An access point to its group: Address 1 is each MSDU's destination.
+    Group,
 }
 
 /// What changes from one data MPDU of a link to the next.
@@ -80,6 +82,13 @@ impl DataHeaderTemplate {
         Self::of(LinkEnd::AccessPoint, addresses, peer_qos, protection)
     }
 
+    /// What the access point of `bssid` sends its group: without QoS, as a receiver may have
+    /// none, and to the group address that each MSDU names (IEEE Std 802.11-2020, 9.3.2.1).
+    pub const fn to_group(bssid: IndividualAddress, protection: LinkProtection) -> Self {
+        let addresses = [Eui48::BROADCAST, bssid.get()];
+        Self::of(LinkEnd::Group, addresses, PeerQos::NonQos, protection)
+    }
+
     const fn of(
         end: LinkEnd,
         [receiver, transmitter]: [Eui48; 2],
@@ -88,7 +97,7 @@ impl DataHeaderTemplate {
     ) -> Self {
         let direction = match end {
             LinkEnd::Station => DataDirection::ToDs,
-            LinkEnd::AccessPoint => DataDirection::FromDs,
+            LinkEnd::AccessPoint | LinkEnd::Group => DataDirection::FromDs,
         };
         let qos = match peer_qos {
             PeerQos::Qos => {
@@ -118,7 +127,8 @@ impl DataHeaderTemplate {
         self.protection
     }
 
-    /// The peer the data goes to: Address 1.
+    /// The peer the data goes to: Address 1. Of a group's the broadcast address, though each
+    /// MPDU has its MSDU's destination.
     pub const fn receiver(&self) -> Eui48 {
         self.header.address1()
     }
@@ -151,12 +161,14 @@ impl DataHeaderTemplate {
 
     /// The MAC header of the MPDU of `fields`.
     fn header(&self, fields: DataHeaderFields) -> MacHeader {
-        let address3 = match self.end {
-            LinkEnd::Station => fields.msdu.destination,
-            LinkEnd::AccessPoint => fields.msdu.source,
+        let (address1, address3) = match self.end {
+            LinkEnd::Station => (self.header.address1(), fields.msdu.destination),
+            LinkEnd::AccessPoint => (self.header.address1(), fields.msdu.source),
+            LinkEnd::Group => (fields.msdu.destination, fields.msdu.source),
         };
         let header = self
             .header
+            .with_address1(address1)
             .with_address3(address3)
             .with_sequence_control(fields.sequence_number.sequence_control());
         header.map_qos(|qos| qos.with_tid(fields.priority.tid()))
@@ -255,6 +267,35 @@ mod tests {
             destination,
             source: Eui48::new(LOCAL),
             ether_type,
+        }
+    }
+
+    /// A frame to a group goes to the group its MSDU names, from the access point, and names the
+    /// MSDU's source (IEEE Std 802.11-2020, 9.3.2.1, Table 9-26).
+    #[test]
+    fn a_frame_to_a_group_has_its_msdus_destination_for_address_1() {
+        let access_point = IndividualAddress::new(Eui48::new(BSSID)).unwrap();
+        for (protection, length) in [(LinkProtection::Open, 32), (LinkProtection::Ccmp, 40)] {
+            let template = DataHeaderTemplate::to_group(access_point, protection);
+            let group = Eui48::new([1, 0, 0x5e, 0, 0, 0xfb]);
+            let mut front = [0; DataHeaderTemplate::MAX_PREFIX_LEN];
+            let fields = DataHeaderFields {
+                msdu: msdu(group, EtherType::IPV4),
+                sequence_number: SequenceNumber::ZERO,
+                priority: WmmUserPriority::UP0,
+            };
+            let _ = template.write_before(fields, &mut front);
+            assert_eq!(template.prefix_len().get(), length);
+            let frame = &front[front.len() - length..];
+            let protected = if protection == LinkProtection::Ccmp {
+                0x40
+            } else {
+                0
+            };
+            assert_eq!(frame[..2], [0x08, 0x02 | protected]);
+            assert_eq!(frame[4..10], group.octets());
+            assert_eq!(frame[10..16], BSSID);
+            assert_eq!(frame[16..22], LOCAL);
         }
     }
 

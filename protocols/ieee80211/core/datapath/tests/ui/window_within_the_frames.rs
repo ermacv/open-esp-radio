@@ -1,16 +1,13 @@
 #![no_std]
-use oer_protocols_ieee80211_contracts_lower_mac::Station;
 use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_core_datapath::record::Frame;
-use oer_protocols_ieee80211_core_datapath::engine::{EngineOfOne, EngineAgreements};
+use oer_protocols_ieee80211_core_datapath::engine::{EngineOfStation, EngineAgreements};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::RxBlockAckStorage;
 use oer_protocols_ieee80211_testing_model::{MODEL_AGREEMENTS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, MODEL_GROUPS, ModelCaps, ModelPort, StationModel};
 
-pub type StationEngine<const WINDOW: usize> = EngineOfOne<
+pub type StationEngine<const WINDOW: usize> = EngineOfStation<
     'static,
     ModelPort<'static, StationModel, MODEL_PLACES, Frame, QueueId<1>>,
-    Station,
-    1,
     8,
     MODEL_GROUPS,
     MODEL_AGREEMENTS,

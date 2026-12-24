@@ -17,13 +17,8 @@ use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use crate::engine::Peer;
 use crate::network::Priorities;
 
-/// The bits of a TID in a queue's position.
-const TID_BITS: u32 = 3;
 /// TIDs, hence queues, of one peer.
-const TIDS: usize = 1 << TID_BITS;
-/// The positions a mask's lowest set bit has: a bit of a `u128`, or 128
-/// for an empty mask.
-const POSITIONS: usize = 129;
+const TIDS: usize = 8;
 
 /// One logical queue: a peer's TID.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -65,18 +60,6 @@ impl<const PEERS: usize> QueueId<PEERS> {
         Index::residue(usize::from(self.tid.value()))
     }
 
-    /// The queue's position in the masks: its peer's eight bits, then its
-    /// TID's. Every queue of `PEERS` peers has a bit of a `u128`, or the
-    /// queues refuse to build.
-    fn position(self) -> u32 {
-        const {
-            if PEERS == 0 || PEERS * TIDS > 128 {
-                panic!("one to sixteen peers: a queue is a bit of a u128");
-            }
-        };
-        u32::from(self.peer.to_u8()).wrapping_shl(TID_BITS) | u32::from(self.tid.value())
-    }
-
     /// `table`'s entry of this queue.
     fn read<T: Copy>(self, table: &[[T; TIDS]; PEERS]) -> T {
         self.tid_index().read(self.peer.entry(table))
@@ -86,20 +69,9 @@ impl<const PEERS: usize> QueueId<PEERS> {
         self.tid_index().slot(self.peer.slot(table))
     }
 
-    fn bit(self) -> u128 {
-        1_u128.wrapping_shl(self.position())
-    }
-
-    /// The queue of a mask's lowest set bit, `position` its index. A mask
-    /// holds the bits of queues alone and is not empty where it is read,
-    /// so its position's peer is one of the `PEERS` (the reduction below
-    /// `PEERS` is the reads' own).
-    fn of_bit(position: Index<POSITIONS>) -> Self {
-        let position = position.get();
-        Self {
-            peer: Peer::of_index(Index::residue(position.wrapping_shr(TID_BITS))),
-            tid: Index::<TIDS>::residue(position).read(&WmmUserPriority::ALL),
-        }
+    /// Its TID's bit of its peer's octet of a set.
+    fn bit(self) -> u8 {
+        1_u8.wrapping_shl(u32::from(self.tid.value()))
     }
 }
 
@@ -126,61 +98,66 @@ impl<const PEERS: usize, const QUEUES: usize> TxQueuePlace<QUEUES> for QueueId<P
     }
 }
 
-/// A set of queues.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct QueueSet<const PEERS: usize>(u128);
+/// A set of queues: an octet a peer, a bit a TID.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct QueueSet<const PEERS: usize>([u8; PEERS]);
 
 impl<const PEERS: usize> QueueSet<PEERS> {
-    pub const EMPTY: Self = Self(0);
-
-    pub const fn is_empty(self) -> bool {
-        self.0 == 0
-    }
+    pub const EMPTY: Self = Self([0; PEERS]);
 
     pub fn insert(&mut self, queue: QueueId<PEERS>) {
-        self.0 |= queue.bit();
+        *queue.peer.slot(&mut self.0) |= queue.bit();
     }
 
     /// Every queue of `peer`.
     pub(crate) fn insert_all(&mut self, peer: Peer<PEERS>) {
-        for tid in WmmUserPriority::ALL {
-            self.insert(QueueId::new(peer, tid));
-        }
+        *peer.slot(&mut self.0) = u8::MAX;
     }
 
     pub fn remove(&mut self, queue: QueueId<PEERS>) {
-        self.0 &= !queue.bit();
+        *queue.peer.slot(&mut self.0) &= !queue.bit();
+    }
+
+    /// The set without the queues of `other`.
+    #[must_use]
+    pub(crate) fn less(mut self, other: &Self) -> Self {
+        for (queues, others) in self.0.iter_mut().zip(&other.0) {
+            *queues &= !others;
+        }
+        self
+    }
+
+    /// Every queue of `peer` leaves.
+    pub(crate) fn remove_all(&mut self, peer: Peer<PEERS>) {
+        *peer.slot(&mut self.0) = 0;
     }
 
     /// Whether `queue` is of the set.
-    pub fn has(self, queue: QueueId<PEERS>) -> bool {
-        self.0 & queue.bit() != 0
+    pub fn has(&self, queue: QueueId<PEERS>) -> bool {
+        queue.peer.read(&self.0) & queue.bit() != 0
     }
 
     /// Whether any queue of `peer` is of the set.
-    pub fn of(self, peer: Peer<PEERS>) -> bool {
-        WmmUserPriority::ALL
-            .into_iter()
-            .any(|tid| self.has(QueueId::new(peer, tid)))
+    pub fn of(&self, peer: Peer<PEERS>) -> bool {
+        peer.read(&self.0) != 0
     }
 
     /// Whether any queue of `peer` and `category` is of the set.
-    fn in_category(self, peer: Peer<PEERS>, category: WmmAccessCategory) -> bool {
+    fn in_category(&self, peer: Peer<PEERS>, category: WmmAccessCategory) -> bool {
         QueueId::of_category(peer, category).any(|queue| self.has(queue))
     }
 
-    /// Its queues.
-    pub fn each(mut self) -> impl Iterator<Item = QueueId<PEERS>> {
-        core::iter::from_fn(move || {
-            let first = self.first()?;
-            self.remove(first);
-            Some(first)
-        })
+    /// Its queues, by peer and TID.
+    pub fn each(&self) -> impl Iterator<Item = QueueId<PEERS>> {
+        Peer::every()
+            .filter(|peer| self.of(*peer))
+            .flat_map(|peer| WmmUserPriority::ALL.map(|tid| QueueId::new(peer, tid)))
+            .filter(|queue| self.has(*queue))
     }
 
     /// The first of them by peer and TID.
-    pub fn first(self) -> Option<QueueId<PEERS>> {
-        (!self.is_empty()).then(|| QueueId::of_bit(Index::trailing_zeros(self.0)))
+    pub fn first(&self) -> Option<QueueId<PEERS>> {
+        self.each().next()
     }
 }
 
@@ -199,6 +176,8 @@ impl QueueId<1> {
 /// nobody stayed, every account begins anew. So nobody is owed the air that others took while
 /// it was away, and a wait has a bound. An account is a difference: the least of those that
 /// stayed is nought, and what a queue that is away owes falls as the others go on.
+/// The clients that wait behind the group's window ask for nothing, so a DTIM beacon may be the
+/// moment when nobody stayed: a debt of a few chains at most is forgiven then.
 ///
 /// Each category has its own accounts and its own set, as each contends for the air by
 /// itself: one account of a peer over all of them would grow apart from another's without a
@@ -259,8 +238,8 @@ impl<const PEERS: usize> TxQueues<PEERS> {
     }
 
     /// Where something may wait: a peer and the user priority asked for.
-    pub const fn waits(&self) -> QueueSet<PEERS> {
-        self.waits
+    pub const fn waits(&self) -> &QueueSet<PEERS> {
+        &self.waits
     }
 
     /// Something waits for `peer`, of `priority` as it was asked for.
@@ -277,18 +256,15 @@ impl<const PEERS: usize> TxQueues<PEERS> {
 
     /// `peer`'s link ended: nothing waits for it. Its accounts stay its place's.
     pub fn left(&mut self, peer: Peer<PEERS>) {
-        for tid in WmmUserPriority::ALL {
-            self.waits.remove(QueueId::new(peer, tid));
-        }
+        self.waits.remove_all(peer);
     }
 
     /// Level the accounts: `asking` are the queues that may go and have something still to
     /// go, now. A queue whose last frame is on the air asks for nothing.
-    pub fn level(&mut self, asking: QueueSet<PEERS>) {
-        let asked = core::mem::replace(&mut self.asked, asking);
+    pub fn level(&mut self, asking: &QueueSet<PEERS>) {
         for category in WmmAccessCategory::ALL {
             let stayed = |peer: &Peer<PEERS>| {
-                asked.in_category(*peer, category) && asking.in_category(*peer, category)
+                self.asked.in_category(*peer, category) && asking.in_category(*peer, category)
             };
             let least = Peer::every()
                 .filter(stayed)
@@ -299,7 +275,7 @@ impl<const PEERS: usize> TxQueues<PEERS> {
             }
             for peer in Peer::every() {
                 let least = QueueId::of_category(peer, category)
-                    .filter(|queue| asked.has(*queue) && asking.has(*queue))
+                    .filter(|queue| self.asked.has(*queue) && asking.has(*queue))
                     .map(|queue| self.air(queue))
                     .min();
                 for queue in QueueId::of_category(peer, category) {
@@ -307,6 +283,7 @@ impl<const PEERS: usize> TxQueues<PEERS> {
                 }
             }
         }
+        self.asked.clone_from(asking);
     }
 
     /// The air `queue` took: its peer's in its category, then its own among its peer's. Who
@@ -325,12 +302,7 @@ impl<const PEERS: usize> TxQueues<PEERS> {
     /// transmission starts from: of the highest access
     /// category there the peer that had the least air, and of its queues the
     /// one that had the least.
-    pub fn least_air(&self, among: QueueSet<PEERS>) -> Option<QueueId<PEERS>> {
-        let QueueSet(ready) = among;
-        // None, or only one: no comparison.
-        if ready == 0 || ready.is_power_of_two() {
-            return among.first();
-        }
+    pub fn least_air(&self, among: &QueueSet<PEERS>) -> Option<QueueId<PEERS>> {
         // The highest category any ready queue holds.
         let highest = among.each().map(|queue| rank(queue.tid())).max()?;
         among

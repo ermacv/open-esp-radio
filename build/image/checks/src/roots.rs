@@ -298,10 +298,13 @@ pub fn check(view: &View, roots: &[Root], bounds: &[String], slots: u32) -> Resu
                 range(RootKind::StageEntry).is_some_and(|within| view.makes(address, Some(within)))
             }
             RootKind::VectorEntry { hart, line } => word(hart, line) == Some(address),
-            // The word of every line without an entry of its own.
+            // The word of every line without an entry of its own, line 0 of each hart
+            // among them.
             RootKind::UnservedEntry => roots.iter().all(|other| match other.kind {
                 RootKind::VectorEntry { hart, line } => {
-                    view.functions.contains_key(&other.symbol) || word(hart, line) == Some(address)
+                    word(hart, 0) == Some(address)
+                        && (view.functions.contains_key(&other.symbol)
+                            || word(hart, line) == Some(address))
                 }
                 _ => true,
             }),

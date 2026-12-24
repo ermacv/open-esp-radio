@@ -42,6 +42,8 @@
 use oer_portable_machine_mmio::InterruptSource;
 #[cfg(chip_geometry)]
 use oer_portable_machine_mmio::SourceNumber;
+#[cfg(chip_geometry)]
+use oer_soc_espressif_family_interrupt_table::Unserved;
 
 mod level;
 pub use level::{LevelRun, LevelTaskLine, LevelWait};
@@ -165,10 +167,11 @@ pub trait Platform: EarlyText + 'static {
     /// the path records and resets all the same.
     fn stop_the_world<'a>(fatal: &Self::Fatal<'a>) -> Result<Self::Stop<'a>, Self::StopError>;
 
-    /// Close the line whose interrupt the code runs in, and mark it in the platform's
+    /// Close the line whose interrupt was `entered`, and mark it in the platform's
     /// diagnostic record: the answer to an interrupt of a line that the image's table has no
-    /// row for. The line stays closed.
-    fn close_unserved();
+    /// row for. The line stays closed. The runtime's one entry of such lines alone has the
+    /// witness.
+    fn close_unserved(entered: &Unserved<'_>);
 
     /// Reset the chip from `fatal`'s path. It returns only when the reset
     /// could not be prepared and is left to the armed watchdog.

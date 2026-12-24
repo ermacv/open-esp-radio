@@ -290,13 +290,13 @@ values = [{ name = "IEEE802154_ED_TRIG_TX", value = 84 }, { name = "IEEE802154_R
 [[registers]]
 name = "VALUE"
 offset = 0x11c
-description = "BLE resource helpers issue separate one-hot writes for resource IDs 49 and 50: images 0x20 and 0x40 at +0x11c. Their indexed address relation is 0x20108910 + 12*((id-12)>>5), bit (id-12)&31; paired helpers address the +0x120 family. This supports an inferred resource SET/CLEAR command family, not a replacing two-value configuration. Physical gate identities and readback/status behavior remain unknown. SOURCE: VENDOR_BLE_ETM_RESOURCE_COMMANDS."
+description = "BLE resource helpers issue separate one-hot writes for resource IDs 49 and 50: images 0x20 and 0x40 at +0x11c. The IDs are the vendor's own bookkeeping above the twelve channels of the matrix, and name none of them. Their indexed address relation is 0x20108910 + 12*((id-12)>>5), bit (id-12)&31; paired helpers address the +0x120 family. This supports an inferred resource SET/CLEAR command family, not a replacing two-value configuration. Physical gate identities and readback/status behavior remain unknown. SOURCE: VENDOR_BLE_ETM_RESOURCE_COMMANDS."
 
 [[registers.fields]]
 name = "BITS_5_6_OPAQUE"
 bits = "6:5"
 class = "write-only"
-description = "BLE resource helpers issue separate one-hot writes for resource IDs 49 and 50: images 0x20 and 0x40 at +0x11c. Their indexed address relation is 0x20108910 + 12*((id-12)>>5), bit (id-12)&31; paired helpers address the +0x120 family. This supports an inferred resource SET/CLEAR command family, not a replacing two-value configuration. Physical gate identities and readback/status behavior remain unknown. SOURCE: VENDOR_BLE_ETM_RESOURCE_COMMANDS."
+description = "BLE resource helpers issue separate one-hot writes for resource IDs 49 and 50: images 0x20 and 0x40 at +0x11c. The IDs are the vendor's own bookkeeping above the twelve channels of the matrix, and name none of them. Their indexed address relation is 0x20108910 + 12*((id-12)>>5), bit (id-12)&31; paired helpers address the +0x120 family. This supports an inferred resource SET/CLEAR command family, not a replacing two-value configuration. Physical gate identities and readback/status behavior remain unknown. SOURCE: VENDOR_BLE_ETM_RESOURCE_COMMANDS."
 
 [[registers]]
 name = "WORD_0144_OPAQUE"

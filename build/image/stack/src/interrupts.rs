@@ -125,14 +125,14 @@ impl std::fmt::Display for TableEntry {
     }
 }
 
-/// The level of a line without a row: the lowest, which the interrupt controller's owner
-/// writes to every line before the rows (`Router::install`).
-const UNSERVED_LEVEL: u32 = 1;
-
 /// For each hart of `vectors` with a line whose vector is `unserved`, the entry of the lines
-/// without a row, one member of its level: the first such line stands for all, which share
+/// without a row, one member of their `level`: the first such line stands for all, which share
 /// the entry and the level.
-pub fn unserved_entries(vectors: &[crate::Vector], unserved: Address<Image>) -> Vec<TableEntry> {
+pub fn unserved_entries(
+    vectors: &[crate::Vector],
+    unserved: Address<Image>,
+    level: u32,
+) -> Vec<TableEntry> {
     let mut entries: Vec<TableEntry> = Vec::new();
     for vector in vectors
         .iter()
@@ -142,7 +142,7 @@ pub fn unserved_entries(vectors: &[crate::Vector], unserved: Address<Image>) -> 
             entries.push(TableEntry {
                 kind: Kind::Unserved,
                 line: vector.line,
-                level: UNSERVED_LEVEL,
+                level,
                 core: vector.hart,
                 handler: Some(vector.entry.handler),
             });

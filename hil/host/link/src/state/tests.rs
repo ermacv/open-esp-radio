@@ -26,6 +26,7 @@ const HEALTH: LinkHealth = LinkHealth {
 const EVIDENCE: BootEvidence = BootEvidence {
     reset_reason: ResetReason::PowerOn,
     raw_reset_reason: 1,
+    raw_reset_reason_hart1: 0,
     end: End::Unrecorded,
     starts: 1,
 };

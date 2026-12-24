@@ -4032,6 +4032,7 @@ dependencies = [
  "oer-portable-machine-mmio",
  "oer-portable-values-bounded",
  "oer-soc-espressif-family-contracts-layout",
+ "oer-soc-espressif-family-interrupt-table",
 ]
 
 [[package]]

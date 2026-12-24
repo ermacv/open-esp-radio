@@ -319,12 +319,7 @@ topics! {
     /// driver held the USB block.
     FatalFail = 17, fatal_fail, "OPEN_RADIO_HIL runtime=FAIL boot=previous"
         ("hart" hart: dec, "reason" reason: name);
-    FatalIrqVector = 4, fatal_irq_vector, "fatal irq_vector"
-        ("vector" vector: dec, "line" line: hex8, "mtvec" mtvec: hex8, "mtvt" mtvt: hex8,
-         "slot" slot: hex8);
     FatalIrqPending = 5, fatal_irq_pending, "fatal irq_pending words="
-        ("" w0: hex8, "" w1: hex8, "" w2: hex8, "" w3: hex8, "" w4: hex8, "" w5: hex8);
-    FatalIrqRouted = 6, fatal_irq_routed, "fatal irq_routed words="
         ("" w0: hex8, "" w1: hex8, "" w2: hex8, "" w3: hex8, "" w4: hex8, "" w5: hex8);
     /// Bytes the synchronous USB writer had to drop because the FIFO was full.
     DiagLost = 9, diag_lost, "OPEN_RADIO_HIL diag-lost"

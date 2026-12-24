@@ -96,7 +96,7 @@ pub use execution_context::HostContext;
 pub use execution_context::{Entered, ExecutionContext, Never};
 pub use link::{__FakeClockSlot, LinkSlot, NamePart, SlotKind, SlotName};
 mod here;
-pub use here::Here;
+pub use here::{Here, Unserved};
 mod pend;
 pub use pend::{Pend, PendLine};
 mod line;
@@ -1097,9 +1097,9 @@ pub mod __private {
     /// The entry point of every other entry's vector: lend the entry's part
     /// and the witness of the call ([`Here`](crate::Here)) to `handler`, and close the
     /// entry's own line under what the handler leaves standing.
-    /// Before the binding placed the part the line is disabled and silent,
-    /// so the cell always holds it; a cell found empty or lent runs nothing
-    /// and never panics.
+    /// Before the binding placed the part nobody has the right to open the line, so an
+    /// interrupt there is what no hardware of ours must do: the line is closed and marked, as
+    /// one without a row. A cell found lent runs nothing. Neither panics.
     ///
     /// # Safety
     ///
@@ -1111,7 +1111,22 @@ pub mod __private {
     ) where
         E::Byte: crate::LineByte<H>,
     {
-        E::PROOF.cell().visit(|placed| placed.enter::<H>(handler));
+        E::PROOF.cell().visit_or(
+            |placed| placed.enter::<H>(handler),
+            || <E::Byte as crate::LineByte<H>>::close_unbound(&crate::Here::<E>::new()),
+        );
+    }
+
+    /// The entry point of the one entry of the lines without a row: the witness of the call
+    /// ([`Unserved`](crate::Unserved)) to `close`, of the `cause` in the entry's frame.
+    ///
+    /// # Safety
+    ///
+    /// The caller is that entry, and `cause` is the `mcause` that its trap left.
+    #[inline(always)]
+    #[expect(unsafe_code, reason = "the call is the entry's by contract")]
+    pub unsafe fn unserved(cause: usize, close: impl FnOnce(&crate::Unserved<'_>)) {
+        close(&crate::Unserved::new(cause));
     }
 
     /// A type-specific handler/cell mapping. No conversion between entries.
@@ -1632,6 +1647,9 @@ macro_rules! __fake_parts {
 #[macro_export]
 macro_rules! __fake_byte {
     () => {
+        /// The lines closed by an entry that found no part.
+        pub static UNBOUND: ::std::sync::Mutex<::std::vec::Vec<u8>> =
+            ::std::sync::Mutex::new(::std::vec::Vec::new());
         /// The enable byte of a fake line: what was stored, in order.
         #[derive(Clone, Default)]
         pub struct FakeByte<const H: u8> {
@@ -1660,6 +1678,11 @@ macro_rules! __fake_byte {
             }
             fn close(&self, _: &$crate::__private::OnHart<H>) {
                 self.store(false);
+            }
+            fn close_unbound<E: $crate::Entry>(_: &$crate::Here<'_, E>) {
+                if let Ok(mut lines) = UNBOUND.lock() {
+                    lines.push(E::LINE);
+                }
             }
         }
     };
@@ -1835,7 +1858,7 @@ macro_rules! __fake_controller {
                 self.lines[usize::from(line)] = FakeLine::Task(control);
                 self.writes.push(Write::WireTask { line, control });
             }
-            fn disable(&mut self, line: u8) {
+            fn vacate(&mut self, line: u8) {
                 self.lines[usize::from(line)] = FakeLine::Disabled;
                 self.writes.push(Write::Disable { line });
             }

@@ -383,7 +383,7 @@ pub(crate) mod tests {
             context: 0,
             start: 0,
         };
-        panic.write::<1>(head, &[&[7]]);
+        panic.write_in(head, |octets: &mut [u8; 1]| *octets = [7]);
         assert_eq!(previous_exception(&panic.peek().unwrap()), None);
     }
 }

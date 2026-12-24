@@ -101,6 +101,16 @@ impl DtimPeriod {
     }
 }
 
+/// What of an access point's group-addressed frames has not gone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GroupTraffic {
+    Nothing,
+    /// Frames wait for the next DTIM beacon.
+    Waits,
+    /// What a DTIM beacon announced has not all gone yet.
+    Going,
+}
+
 /// The beacons that go before the next DTIM one; zero is that one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DtimCount(u8);
@@ -111,13 +121,23 @@ impl DtimCount {
         self.0
     }
 
-    /// The group traffic the beacon of this count announces while `group`
-    /// waits: only a DTIM one does (IEEE Std 802.11-2020, 9.4.2.5, the
-    /// Bitmap Control's bit 0).
-    pub const fn announced(self, group: BufferedTraffic) -> BufferedTraffic {
+    /// The group's bit in the beacon of this count, the Bitmap Control's bit 0. A DTIM beacon
+    /// says that frames wait (IEEE Std 802.11-2020, 9.4.2.5), and every beacon that what
+    /// the last DTIM one announced has not all gone (11.2.3.6, f)). Frames that came
+    /// since are no matter of a beacon between: its bit would wake every sleeper for nothing.
+    pub const fn announced(self, group: GroupTraffic) -> BufferedTraffic {
         match (self.0, group) {
-            (0, BufferedTraffic::Buffered) => BufferedTraffic::Buffered,
-            (_, BufferedTraffic::Buffered | BufferedTraffic::Clear) => BufferedTraffic::Clear,
+            (_, GroupTraffic::Going) | (0, GroupTraffic::Waits) => BufferedTraffic::Buffered,
+            (_, GroupTraffic::Waits | GroupTraffic::Nothing) => BufferedTraffic::Clear,
+        }
+    }
+
+    /// Whether the group's frames go behind the beacon of this count: behind a DTIM one that
+    /// announced any.
+    pub const fn opens(self, group: GroupTraffic) -> BufferedTraffic {
+        match self.0 {
+            0 => self.announced(group),
+            _ => BufferedTraffic::Clear,
         }
     }
 }
@@ -184,8 +204,8 @@ pub struct ApBeaconNow<'a> {
     pub sequence: SequenceNumber,
     pub dtim_period: DtimPeriod,
     pub dtim_count: DtimCount,
-    /// Whether the group's frames wait; a DTIM beacon alone says so.
-    pub group: BufferedTraffic,
+    /// What of the group's frames has not gone ([`DtimCount::announced`]).
+    pub group: GroupTraffic,
     pub waiting: &'a ApWaiting,
 }
 

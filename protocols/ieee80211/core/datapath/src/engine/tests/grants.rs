@@ -313,7 +313,7 @@ fn a_grant_names_every_priority_that_goes_its_way() {
 #[test]
 fn a_busy_queue_whose_bit_falls_keeps_the_air_it_is_owed() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         let queue = |peer: u8| QueueId::new(Peer::new(peer).unwrap(), UP0);
         for id in 0..8 {

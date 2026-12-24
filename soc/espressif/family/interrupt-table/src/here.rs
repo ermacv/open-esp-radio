@@ -104,3 +104,33 @@ impl<E: Entry> Here<'_, E> {
         }
     }
 }
+
+/// The witness that the code runs as the one entry of the lines without a row in the image's
+/// table, for one call: zero marks of an entry, since no table names one, and the cause that
+/// the trap left in the entry's frame. The register keeps the last cause after an `mret`, so
+/// it names no line of its own to code outside an interrupt.
+///
+/// ```compile_fail,E0624
+/// // Only the runtime's entry of such lines makes one.
+/// let _ = oer_soc_espressif_family_interrupt_table::Unserved::new(0);
+/// ```
+pub struct Unserved<'call> {
+    cause: usize,
+    _call: PhantomData<(&'call (), *mut ())>,
+}
+
+impl Unserved<'_> {
+    #[inline(always)]
+    pub(crate) const fn new(cause: usize) -> Self {
+        Self {
+            cause,
+            _call: PhantomData,
+        }
+    }
+
+    /// The line whose interrupt was entered.
+    #[inline(always)]
+    pub const fn line(&self) -> Option<usize> {
+        oer_portable_machine_riscv::clic::line_of_cause(self.cause)
+    }
+}

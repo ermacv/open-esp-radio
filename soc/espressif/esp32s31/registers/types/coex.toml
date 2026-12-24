@@ -4,8 +4,8 @@ schema = 3
 
 [type]
 name = "COEX"
-description = "The coexistence block: its timer bank and external coexistence control. Known only from vendor binaries.\n\nWords 0x0-0xc: Six-entry coexistence timer bank. Complete libcoexist leaves address entry index as 0x2010f400 + index*0x10. The 48-event libcoexist[coexist_core.o]::coex_core_timer_idx_get table of the pinned archive returns timer indices zero through five or 0xff; index five is used only by the PHY grant-protect event 48.\n\nWords 0x9c-0xd8: External coexistence control beside the coexistence timer bank. The complete hal_external_coexist.o leaves of the pinned libcoexist address these words at 0x2010f49c, 0x2010f4a0, 0x2010f4a4, 0x2010f4d0 and 0x2010f4d8 through fresh-read RMW operations; the GPIO matrix routing of the request, priority, grant and TX-line signals belongs to the platform, not to this block.\n\nWords 0xb4-0xb8: Sparse source-qualified word views in the existing owned MMIO aperture; individual meanings and side effects remain unknown."
-sources = ["BLOB_LIBCOEX_HW_TIMER", "BLOB_LIBCOEX_PHY_GRANT_PROTECT", "BLOB_LIBCOEX_EXTERNAL", "S31_MMIO_COEX_EXTERNAL"]
+description = "The coexistence block: its timer bank and external coexistence control. Known only from vendor binaries.\n\nWords 0x0-0xc: Seven-entry coexistence timer bank. Complete libcoexist leaves address entry index as 0x2010f400 + index*0x10. The 48-event libcoexist[coexist_core.o]::coex_core_timer_idx_get table of the pinned archive returns timer indices zero through six or 0xff; index five is used only by the PHY grant-protect event 48, and index six only by event 9, a transmitted Null (BLOB_LIBCOEX_SEVENTH_TIMER).\n\nWords 0x9c-0xd8: External coexistence control beside the coexistence timer bank. The complete hal_external_coexist.o leaves of the pinned libcoexist address these words at 0x2010f49c, 0x2010f4a0, 0x2010f4a4, 0x2010f4d0 and 0x2010f4d8 through fresh-read RMW operations; the GPIO matrix routing of the request, priority, grant and TX-line signals belongs to the platform, not to this block.\n\nWords 0xb4-0xb8: Sparse source-qualified word views in the existing owned MMIO aperture; individual meanings and side effects remain unknown."
+sources = ["BLOB_LIBCOEX_HW_TIMER", "BLOB_LIBCOEX_SEVENTH_TIMER", "BLOB_LIBCOEX_PHY_GRANT_PROTECT", "BLOB_LIBCOEX_EXTERNAL", "S31_MMIO_COEX_EXTERNAL"]
 
 [review]
 sources = ["BLOB_LIBCOEX_EXTERNAL"]
@@ -89,7 +89,7 @@ completeness = "partial"
 [[registers]]
 name = "CONFIGURATION%s"
 offset = 0x0
-dim = { count = 6, stride = 0x10 }
+dim = { count = 7, stride = 0x10 }
 description = "Primary timer word. libcoexist[coexist_hw.o]::coex_hw_timer_set replaces both high nibbles and the low 24-bit tick image through separate fresh-read RMW operations. coex_hw_timer_force clears the low 24 bits; coex_hw_timer_unforce replaces them with 1000."
 
 [[registers.fields]]
@@ -122,7 +122,7 @@ description = "Bits preserved by libcoexist[coexist_hw.o]::coex_hw_timer_set whi
 [[registers]]
 name = "SECONDARY_TARGET%s"
 offset = 0x4
-dim = { count = 6, stride = 0x10 }
+dim = { count = 7, stride = 0x10 }
 description = "Secondary timer word. libcoexist[coexist_hw.o]::coex_hw_timer_set preserves the high byte and replaces the low 24 bits with the converted fourth timer-value argument."
 
 [[registers.fields]]
@@ -139,7 +139,7 @@ class = "plain"
 [[registers]]
 name = "ENABLE_CONTROL%s"
 offset = 0x8
-dim = { count = 6, stride = 0x10 }
+dim = { count = 7, stride = 0x10 }
 description = "libcoexist[coexist_hw.o]::coex_hw_timer_enable sets bit zero here after clearing bit zero in the paired disable-control word. libcoexist[coexist_hw.o]::coex_hw_timer_disable performs the inverse transaction."
 
 [[registers.fields]]
@@ -150,7 +150,7 @@ class = "plain"
 [[registers]]
 name = "DISABLE_CONTROL%s"
 offset = 0xc
-dim = { count = 6, stride = 0x10 }
+dim = { count = 7, stride = 0x10 }
 description = "libcoexist[coexist_hw.o]::coex_hw_timer_disable sets bit zero here after clearing bit zero in the paired enable-control word. libcoexist[coexist_hw.o]::coex_hw_timer_enable performs the inverse transaction."
 
 [[registers.fields]]

@@ -92,6 +92,8 @@ enum Fact {
     AnsweredByALateNetwork,
     /// What a poll was to bring was gone.
     AnsweredByNothing,
+    /// A chain from before the sleep was delivered as the poll was owed.
+    AnsweredByAnother,
     /// The answer missed and went again.
     WentAgain,
     WokeAsItWent,
@@ -325,6 +327,12 @@ impl World<'_, '_> {
         if !delivered && self.slept_over == Some(ended) && matches!(self.is, Is::Asleep(_)) {
             self.reached.push(Fact::MissedAsItSlept);
         }
+        // A chain from before the sleep, delivered while the poll is owed: the client takes it
+        // for the answer.
+        if delivered && of_a(ended) && self.is == Is::Asleep(Open::Asked) {
+            self.is = Is::Asleep(Open::None);
+            self.reached.push(Fact::AnsweredByAnother);
+        }
         if self.slept_over == Some(ended) {
             self.slept_over = None;
         }
@@ -477,6 +485,7 @@ fn search_every_order_of_a_clients_sleep_beside_another() {
         Fact::PastASleeper,
         Fact::PolledAsItWent,
         Fact::AnsweredByALateNetwork,
+        Fact::AnsweredByAnother,
         Fact::WentAgain,
         Fact::WokeAsItWent,
         Fact::WokeToWhatWaited,
@@ -493,6 +502,7 @@ fn search_every_order_of_a_clients_sleep_over_two_categories() {
         Fact::SleptOverALaidFrame,
         Fact::SleptOverAGrant,
         Fact::AnsweredByALateNetwork,
+        Fact::AnsweredByAnother,
         Fact::AnsweredByNothing,
         Fact::WentAgain,
         Fact::WokeAsItWent,

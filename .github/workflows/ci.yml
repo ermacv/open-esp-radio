@@ -445,8 +445,9 @@ jobs:
     # Once a day and by hand: every comparison of `cargo vendor-run`
     # (tools/vendor/run), its exit code and counts in one table in the
     # summary, each comparison whose exit code or counts changed since the
-    # base marked. A report, never a gate: the job fails only where the tool
-    # could not run. The base is the rows (`table.tsv`) of this job's
+    # base marked. A report, never a gate: the job fails where the tool could
+    # not run, and where a fact's provenance is not true (its last step). The
+    # base is the rows (`table.tsv`) of this job's
     # artifact from the latest run of `main` that has one.
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mutants-package == '')
     runs-on: ubuntu-latest

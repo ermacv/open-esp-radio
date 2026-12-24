@@ -152,7 +152,8 @@ image linker's analysis specification carries the same set.
 `cargo fw probe` emits reachability reports only, even for runtime-linked binaries;
 it does not run this gate. Its stacks are sized as an image's: a proven
 bound, else the size the probe declares.
-`cargo fw flash` uses an existing bundle without rerunning its checks.
+`cargo fw flash` uses an existing bundle without rerunning its checks. An image of the
+ESP-IDF catalog it builds where the build is not current, and bundles beside it.
 For app `build`, a `partial + ?` interrupt stack or an exceeded budget fails
 the build and CI. A task stack follows the interrupt stacks' rule of size: a
 proven bound sizes it with the margin, at link time by the image linker (see the [image linker](../linker/README.md)); a task stack whose
@@ -188,7 +189,7 @@ happened and execution cost: values and events collected by the image),
 one-shot fault on a real path, nothing else), `cpu-load` (each hart's
 idle account: two clock reads and three stores a wake, nothing a poll or a
 frame) and `profile` (who called the code that a sampler of the program
-counter interrupted: one store at every interrupt's entry, and four octets of
+counter interrupted: one store at the entry of every row's interrupt, and four octets of
 SRAM a hart). The
 pipeline reads the declaration with `cargo metadata` and compiles the
 runtime and the bootstrap with the classes' cfgs (`oer_trace`,

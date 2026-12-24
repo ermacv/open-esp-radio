@@ -64,7 +64,11 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."ED_CONFIG.ED_SAMPLE_MODE"]
-sources = ["ESP_IDF_7B9CC1AC_S31_IEEE802154_REG"]
+sources = ["ESP_IDF_7B9CC1AC_S31_IEEE802154_REG", "ESP_IDF_B30AD8BA_S31_IEEE802154_ED"]
+naming = "vendor"
+
+[review.entity."ED_CONFIG.ED_POWER_SEL_MODE"]
+sources = ["ESP_IDF_B30AD8BA_S31_IEEE802154_ED"]
 naming = "vendor"
 
 [review.entity."ED_CONFIG.CCA_MODE"]
@@ -763,7 +767,7 @@ description = "Open vendor ed_duration.delay field. SOURCE: ESP_IDF_7B9CC1AC_S31
 [[registers]]
 name = "ED_CONFIG"
 offset = 0x54
-description = "Energy-detection and clear-channel-assessment configuration plus read-only result fields used by the public common LL. The pinned reg macros call bits 12:11 ED_SAMPLE_MODE and bit 13 DIS_ED_POWER_SEL, while the pinned struct/common LL operate them as ED_SAMPLE_RATE and ED_SAMPLE_MODE respectively; this model follows the operational struct/common-LL pair and leaves the naming conflict explicit."
+description = "Energy-detection and clear-channel-assessment configuration plus read-only result fields. Bits 12:11 and 13 have the names of the vendor's two headers since ESP-IDF 34259c03 of 2026-10-22; before it they disagreed, and the struct and the common LL called the two ED_SAMPLE_RATE and ED_SAMPLE_MODE."
 reserved = { mask = 0xfe000700, sources = ["ESP_IDF_7B9CC1AC_S31_IEEE802154_STRUCT"] }
 
 [[registers.fields]]
@@ -774,14 +778,14 @@ description = "Eight-bit code written from an int8_t; signed physical units are 
 write-range = { min = 0x0, max = 0xff }
 
 [[registers.fields]]
-name = "ED_SAMPLE_RATE"
+name = "ED_SAMPLE_MODE"
 bits = "12:11"
 class = "plain"
 values = [{ name = "ONE_PER_US", value = 0 }, { name = "TWO_PER_US", value = 1 }, { name = "FOUR_PER_US", value = 2 }, { name = "EIGHT_PER_US", value = 3 }]
 write-values-only = true
 
 [[registers.fields]]
-name = "ED_SAMPLE_MODE"
+name = "ED_POWER_SEL_MODE"
 bits = "13"
 class = "plain"
 values = [{ name = "MAXIMUM", value = 0 }, { name = "AVERAGE", value = 1 }]

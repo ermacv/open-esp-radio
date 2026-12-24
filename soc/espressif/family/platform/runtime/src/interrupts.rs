@@ -54,7 +54,7 @@ macro_rules! interrupt_table {
             // definition fails the link. `_runtime_start` copies the section into SRAM
             // before it writes `mtvt`.
             #[unsafe(export_name = "_runtime_mtvt")]
-            #[unsafe(link_section = ".trap.mtvt")]
+            #[unsafe(link_section = $crate::section!(".trap", "mtvt"))]
             static VECTORS: $crate::interrupts::VectorTables = $crate::interrupts::vector_tables(
                 <InterruptTable as $crate::__interrupt_table::Table>::DECLARED,
             );

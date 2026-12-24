@@ -138,7 +138,7 @@ impl Protection {
     /// An association request in the client's name was admitted.
     ///
     /// SOURCE(esp32s31): status 30 and an SA Query, pinned
-    /// `libnet80211.a[ieee80211_hostap.o]::hostap_recv_mgmt` +0x96a..0x9f8.
+    /// `libnet80211.a[ieee80211_hostap.o]::hostap_recv_mgmt` +0x97e..0xa0c.
     pub fn passage<R: RandomSource>(
         &mut self,
         now: Instant,

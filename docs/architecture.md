@@ -197,7 +197,8 @@ levels and timers are counted against every radio and both harts.
   behind the chip's controller. A level's `Waker` woken on the other hart is a
   fault, since a line's pending byte is its own hart's alone. A hart's controller proves
   its hart once, by reading `mhartid`, and the executor at each wake that carries no
-  proof; an entry's vector and the runtime's hand-off know theirs by construction.
+  proof, as does the one entry of the lines without a row, which both harts share; a row's
+  vector and the runtime's hand-off know theirs by construction.
 - **A signal names its raisers** at compile time, and the build checks them against the
   table: a handler of the woken executor's hart, above it as every handler is
   (`FromHandler`), or a task of that executor itself (`FromOwnTask`). A raise does not

@@ -680,6 +680,12 @@ impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES, MODEL_TX_BUFFERS> for TxMod
     fn single(&self) -> Self::Single {
         single(&self.port)
     }
+    fn unsolicited(&self) -> Self::Single {
+        TxStage {
+            response: TxResponse::None,
+            ..single(&self.port)
+        }
+    }
     fn aggregate(&self) -> Self::Aggregate {
         aggregate(&self.port)
     }

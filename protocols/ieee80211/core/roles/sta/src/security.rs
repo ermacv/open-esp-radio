@@ -111,7 +111,7 @@ pub fn matches_security(record: &ScanRecord, mode: LinkProtection) -> bool {
 /// capable is asked so, and SAE needs the protection all the same.
 ///
 /// SOURCE(esp32s31): complete pinned `libnet80211.a[ieee80211_input.o]::
-/// ieee80211_parse_rsn` (AKM switch table `CSWTCH.76`, PMF flag
+/// ieee80211_parse_rsn` (AKM switch table `CSWTCH.75`, PMF flag
 /// `g_ic+0x210`); ESP-IDF `wpa_gen_wpa_ie_rsn` and `wpa_gen_rsnxe`.
 fn select_personal_rsn(
     access_point: &ScanRecord,

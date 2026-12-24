@@ -259,8 +259,16 @@ impl<T, G> ClaimCell<T, G> {
     /// value or inside its loan and has nothing to do then. Never waits.
     #[inline(always)]
     pub fn visit(&self, f: impl FnOnce(&mut T)) {
-        if self.claim(LENT).is_ok() {
-            self.lent(f);
+        self.visit_or(f, || ());
+    }
+
+    /// As [`Self::visit`], and `empty` where the cell has held no value yet.
+    #[inline(always)]
+    pub fn visit_or(&self, f: impl FnOnce(&mut T), empty: impl FnOnce()) {
+        match self.claim(LENT) {
+            Ok(()) => self.lent(f),
+            Err(Claim::Empty) => empty(),
+            Err(Claim::Lent | Claim::Kept) => {}
         }
     }
 

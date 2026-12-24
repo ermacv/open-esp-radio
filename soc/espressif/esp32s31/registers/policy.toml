@@ -342,7 +342,7 @@ instance = "CLIC"
 registers = ["IP%s"]
 shared = true
 hart-proof = "oer_portable_machine_riscv::OnHart"
-description = "Each hart's copy is that hart's own CLIC pending bytes, one a line: every context of that hart stores a line's whole byte, pended or cleared, through `&self` with that hart's proof, and reads none. A level task's raisers pend its line and the router clears it at its bind; the router and the fatal path read the bytes as observers."
+description = "Each hart's copy is that hart's own CLIC pending bytes, one a line: every context of that hart stores a line's whole byte, pended or cleared, through `&self` with that hart's proof, and reads none. A level task's raisers pend its line and the router clears it at its bind; the bytes are read through the part that observes them."
 sources = ["ESP_IDF_4D59230D_S31_CLIC", "HW_S31_CLIC_LINE_BYTES_20261119"]
 
 [[partitions.parts]]
@@ -351,7 +351,7 @@ instance = "CLIC"
 registers = ["IE%s"]
 shared = true
 hart-proof = "oer_portable_machine_riscv::OnHart"
-description = "Each hart's copy is that hart's own CLIC enable bytes, one a line: a line's whole byte is stored, enabled or disabled, through `&self` with that hart's proof, and read by none of its writers. The router enables and disables the lines it binds; its checks and the fatal path read the bytes through the CLIC's parts that observe them."
+description = "Each hart's copy is that hart's own CLIC enable bytes, one a line: a line's whole byte is stored, enabled or disabled, through `&self` with that hart's proof, and read by none of its writers. The router enables and disables the lines it binds; the bytes are read through the CLIC's part that observes them."
 sources = ["ESP_IDF_4D59230D_S31_CLIC", "HW_S31_CLIC_LINE_BYTES_20261119"]
 
 [[partitions.parts]]
@@ -359,22 +359,13 @@ name = "ClicObserver"
 instance = "CLIC"
 registers = ["INT_CONFIG", "INT_THRESH"]
 observes = ["IP%s", "IE%s", "ATTR%s", "CTL%s"]
-description = "Each hart's element is that hart's own CLIC: its level bits, set by that hart when its controller is built, and its lines as that hart's fatal path reads them; it writes no line."
+description = "Each hart's element is that hart's own CLIC: its level bits, set by that hart when its controller is built, and its lines as they stand, which a probe reads; it writes no line."
 sources = ["ESP_IDF_4D59230D_S31_CLIC"]
 
 [[partitions.parts]]
 name = "InterruptCore0"
 instance = "INTERRUPT_CORE0"
 registers = ["ROUTE%s"]
-
-[[partitions.parts]]
-name = "InterruptCore0Observer"
-instance = "INTERRUPT_CORE0"
-registers = ["INTERRUPT_DATE"]
-observes = ["ROUTE%s"]
-read-only = true
-description = "Hart 0's routes as a fatal path reads them after the other hart stopped, and the matrix's version word; it writes nothing."
-sources = ["ESP_IDF_4D59230D_S31_INTERRUPT_MATRIX"]
 
 [[partitions.parts]]
 name = "InterruptCore0Status"
@@ -1418,6 +1409,11 @@ description = "Every context reads whether a debugger is attached to HP core 0; 
 sources = ["ESP_IDF_4D59230D_S31_BUS_MONITOR_DEBUG_MODE"]
 
 [[unclaimed]]
+instance = "COEX"
+elements = [{ register = "CONFIGURATION%s", first = 6, count = 1 }, { register = "SECONDARY_TARGET%s", first = 6, count = 1 }, { register = "ENABLE_CONTROL%s", first = 6, count = 1 }, { register = "DISABLE_CONTROL%s", first = 6, count = 1 }]
+reason = "Coexistence timer six, the vendor's for a transmitted Null: no owner uses it."
+
+[[unclaimed]]
 instances = ["UART0", "SOC_ETM"]
 reason = "No owner yet."
 
@@ -1503,7 +1499,7 @@ reason = "No owner yet: no driver reaches these words."
 
 [[unclaimed]]
 instance = "INTERRUPT_CORE0"
-registers = ["SIG_IDX_ASSERT_IN_SEC", "SRC_PASS_IN_S_STATUS_0", "SRC_PASS_IN_S_STATUS_1", "SRC_PASS_IN_S_STATUS_2", "SRC_PASS_IN_S_STATUS_3", "SRC_PASS_IN_S_STATUS_4", "SRC_PASS_IN_S_STATUS_5", "SRC_PASS_IN_M_STATUS_0", "SRC_PASS_IN_M_STATUS_1", "SRC_PASS_IN_M_STATUS_2", "SRC_PASS_IN_M_STATUS_3", "SRC_PASS_IN_M_STATUS_4", "SRC_PASS_IN_M_STATUS_5", "CONFIG_STATE", "S_STATUS", "M_STATUS", "CLOCK_GATE"]
+registers = ["SIG_IDX_ASSERT_IN_SEC", "SRC_PASS_IN_S_STATUS_0", "SRC_PASS_IN_S_STATUS_1", "SRC_PASS_IN_S_STATUS_2", "SRC_PASS_IN_S_STATUS_3", "SRC_PASS_IN_S_STATUS_4", "SRC_PASS_IN_S_STATUS_5", "SRC_PASS_IN_M_STATUS_0", "SRC_PASS_IN_M_STATUS_1", "SRC_PASS_IN_M_STATUS_2", "SRC_PASS_IN_M_STATUS_3", "SRC_PASS_IN_M_STATUS_4", "SRC_PASS_IN_M_STATUS_5", "CONFIG_STATE", "S_STATUS", "M_STATUS", "CLOCK_GATE", "INTERRUPT_DATE"]
 reason = "No owner yet: no driver reaches these words."
 
 [[unclaimed]]

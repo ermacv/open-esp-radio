@@ -115,13 +115,13 @@ pub(crate) fn select(
         .harts
         .iter()
         .map(|hart| {
-            // A bound is proven where it is complete, drops no level and
-            // reaches no function of unknown frame: the stack check's
+            // A bound is proven where it is complete, drops no level, enters no
+            // exception's handler again and reaches no function of unknown frame: the stack check's
             // coverage, as a task stack's.
             let frames = unknown_frames(hart, unknown);
             let proven = hart
                 .bytes
-                .filter(|_| hart.level_drops().is_empty() && frames.is_empty());
+                .filter(|_| !stacks.may_nest(hart) && frames.is_empty());
             let name = hart_name(stacks, hart.core);
             let declaration = declared
                 .iter()
@@ -363,6 +363,23 @@ mod tests {
             &BTreeMap::new(),
         )?;
         assert!(!planned[0].from_bound);
+        Ok(())
+    }
+
+    #[test]
+    fn a_bound_whose_exception_enters_its_handler_again_is_not_proven() -> Result<()> {
+        let mut stacks = partial(1000);
+        stacks.harts[0].bytes = Some(Offset::new(1000));
+        stacks.enters_again = vec![(Address::new(0x2f00_1000), Address::new(0x2f00_1004))];
+        let error = select(&stacks, &[], &BTreeMap::new())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("no proven bound"), "{error}");
+        let declared = [DeclaredIsrStack {
+            hart: 0,
+            bytes: 0x8000,
+        }];
+        assert!(!select(&stacks, &declared, &BTreeMap::new())?[0].from_bound);
         Ok(())
     }
 

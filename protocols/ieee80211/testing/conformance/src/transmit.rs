@@ -14,7 +14,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, BackoffDraw, BlockAckReport, Contention, Delivery, EdcaParameterSet, FrameRoom,
     FrameSet, FrontLength, HardwareIs, Ieee80211Capabilities, IndeterminateCause, Joins, Laying,
     NoBuffer, NotLaid, Ppdu, Publish, Published, QueueNow, RemainingLifetime, Sent, Settlement,
-    Station, SupportedEdca, TxOutcome, TxPort, TxTypes, Waiting,
+    SingleEnd, SingleResponse, Station, SupportedEdca, TxOutcome, TxPort, TxTypes, Waiting,
 };
 use oer_protocols_ieee80211_wire::frame::{sequence_control, write_sequence_control};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
@@ -55,6 +55,8 @@ pub trait TxHarness<const BYTES: usize, const FRAMES: usize> {
     fn link(&self) -> <Self::Port as TxTypes>::Link<Station>;
     /// A single's publication.
     fn single(&self) -> Self::Single;
+    /// The same of one that solicits no response, as a frame to a group.
+    fn unsolicited(&self) -> Self::Single;
     /// An aggregate's publication.
     fn aggregate(&self) -> Self::Aggregate;
     /// What tells one publication from another.
@@ -366,6 +368,8 @@ impl<S: Copy, A: Copy, K> Publish<Record, S, A, K> for Choice<S, A, K> {
 struct Settle {
     category: WmmAccessCategory,
     single: bool,
+    /// The response of a single that was delivered.
+    response: Option<Response>,
     /// The cause of an indeterminate end.
     unknown: Option<IndeterminateCause>,
     /// The BlockAck's report of an aggregate one answered.
@@ -375,12 +379,29 @@ struct Settle {
     seen: Vec<Record>,
 }
 
+/// What a delivered single's end says of its response.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Response {
+    Solicited,
+    Unsolicited,
+}
+
 impl Settle {
     fn of<S, A, K, B, D>(
         keep: &[u8],
     ) -> impl FnOnce(WmmAccessCategory, Sent<S, A, K, B, D>) -> Self {
         let keep = keep.to_vec();
         move |category, sent| {
+            let response = match &sent {
+                Sent::Single {
+                    outcome: TxOutcome::Ended(SingleEnd::Delivered { response, .. }),
+                    ..
+                } => Some(match response {
+                    SingleResponse::Unsolicited => Response::Unsolicited,
+                    SingleResponse::Ack(_) | SingleResponse::BlockAck { .. } => Response::Solicited,
+                }),
+                Sent::Single { .. } | Sent::Aggregate { .. } => None,
+            };
             let (single, report, unknown) = match sent {
                 Sent::Single { outcome, .. } => (
                     true,
@@ -401,6 +422,7 @@ impl Settle {
             Self {
                 category,
                 single,
+                response,
                 unknown,
                 report,
                 keep,
@@ -1331,6 +1353,40 @@ pub fn an_unanswered_chain_acknowledges_nothing<
     drop(harness.went());
 }
 
+/// **What solicits nothing went**: a frame that solicits no response ends as delivered and
+/// unsolicited whatever the air answers, since nobody owes it an answer (IEEE Std 802.11-2020,
+/// 10.3.6). One that solicits an ACK and has none does not.
+pub fn a_frame_that_solicits_nothing_ends_as_delivered<
+    const BYTES: usize,
+    const FRAMES: usize,
+    H: TxHarness<BYTES, FRAMES>,
+>(
+    harness: &mut H,
+) {
+    use WmmAccessCategory as Ac;
+    let (unsolicited, solicited) = (harness.unsolicited(), harness.single());
+    for (single, answer, response) in [
+        (unsolicited, Answer::Nothing, Some(Response::Unsolicited)),
+        (unsolicited, Answer::Ack, Some(Response::Unsolicited)),
+        (solicited, Answer::Nothing, None),
+        (solicited, Answer::Ack, Some(Response::Solicited)),
+    ] {
+        harness.answer(Ac::BestEffort, answer);
+        lay(harness, Ac::BestEffort, 1, 24).expect("a buffer is free");
+        let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
+        assert_eq!(
+            harness.port().publish(Ac::BestEffort, &mut choice),
+            Published::Sent
+        );
+        let settled = settle_all(harness, &[]);
+        assert_eq!(settled.len(), 1);
+        assert_eq!(settled[0].response, response, "answered by {answer:?}");
+        assert_eq!(now(harness, Ac::BestEffort), (0, 0, HardwareIs::Free));
+    }
+    harness.answer(Ac::BestEffort, Answer::Ack);
+    drop(harness.went());
+}
+
 /// Every case of the transmit side, each on the port as the last left it.
 pub fn every_case<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
     harness: &mut H,
@@ -1347,6 +1403,7 @@ pub fn every_case<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, F
     a_withdrawal_takes_the_oldest_that_waits(harness);
     a_rewrite_lends_each_frame_that_waits_whatever_is_on_the_air(harness);
     an_unanswered_chain_acknowledges_nothing(harness);
+    a_frame_that_solicits_nothing_ends_as_delivered(harness);
     a_read_counts_the_frames_and_names_the_air(harness);
     a_stop_ends_the_air_and_drops_nothing(harness);
 }

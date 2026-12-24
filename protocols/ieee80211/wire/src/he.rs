@@ -771,7 +771,7 @@ pub struct HePeerState {
     /// when its Co-Hosted BSS bit is set.
     ///
     /// SOURCE(esp32s31): complete pinned
-    /// `libnet80211[ieee80211_he.o]::ieee80211_parse_heopr` +0xd2..0xfa passes
+    /// `libnet80211[ieee80211_he.o]::ieee80211_parse_heopr` +0x106..0x12e passes
     /// complete-IE byte four bit seven (Co-Hosted BSS) and, when it is set,
     /// the byte at element offset 12 with the VHT Operation Information
     /// (byte four bit six) or 9 without it to `hal_he_set_co_hosted_bss`.
@@ -1222,7 +1222,7 @@ oer_portable_values_wire::bitfield! {
         ///
         /// SOURCE(esp32s31)\[BLOB_LIBNET80211_HE_CAP_LDPC]: complete
         /// `libnet80211[ieee80211_he.o]::ieee80211_parse_hecap`
-        /// (size `0x2d8`) reads HE PHY capability byte one at element offset ten,
+        /// (size `0x362`) reads HE PHY capability byte one at element offset ten,
         /// shifts it by five and masks one before publishing the decoded field in
         /// its complete capability diagnostic. The same function subsequently
         /// copies the complete 24-byte bounded prefix into peer state. This is

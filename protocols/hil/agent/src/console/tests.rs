@@ -68,6 +68,7 @@ impl Platform for Chip {
         BootEvidence {
             reset_reason: ResetReason::Software,
             raw_reset_reason: 3,
+            raw_reset_reason_hart1: 0,
             end: End::Restart,
             starts: 1,
         }
@@ -707,7 +708,7 @@ fn boot_evidence_acknowledges_retained_data_only_after_frame_and_trailer_are_wri
             context: 0,
             start: 0,
         };
-        retained.write::<44>(head, &[&[7; 44]]);
+        retained.write_in(head, |octets: &mut [u8; 44]| *octets = [7; 44]);
         let platform = Observed {
             retained: RefCell::new(retained),
         };

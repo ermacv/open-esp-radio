@@ -34,9 +34,7 @@ pending bytes lie in one static place that its grant holds for its
 controller; the image reaches them only as the hart's `PendLines` (hart
 0's in `Hardware`, hart 1's from its `LaunchPermit`), which gives the pend
 handle of a line fixed at build (`LinePend`) and nothing else: no clear,
-no index made at run time, no access to the part. `fatal_view`
-observes hart 0's routes and lines in hart 0's fatal path only: hart 1's
-routes have no claimed observer and its lines are reachable only from it. Ordinary blocks are `peripherals::<block>`:
+no index made at run time, no access to the part. Ordinary blocks are `peripherals::<block>`:
 `aes`, `analog_bus`, `cache_counters`, `efuse`, `entropy`, `reset_cause`, `software_interrupt`,
 `system_timer`, `timg0_alarm`, `timg1_alarm`, `usb_serial_jtag` and `watchdog`. `system`
 holds what lies below every block: the reset root (`root`), ownership

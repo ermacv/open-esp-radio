@@ -59,21 +59,21 @@ use crate::names::{PeerOf, QueueOf};
 use crate::numbers::{LinkSpace, TxNumbers};
 use crate::queues::{QueueId, QueueSet};
 use crate::record::{
-    AggregatePlan, Attempt, Ended, EngineTx, Frame, Holds, LinkSerial, NextWindow, Settling,
-    SinglePlan, engaged, expired, publish_chosen, settle_one, withdraw_waiting,
+    AggregatePlan, Attempt, Ended, EngineTx, Frame, Holds, LinkSerial, Miss, NextWindow, Settling,
+    SinglePlan, Tries, engaged, expired, publish_chosen, settle_one, withdraw_waiting,
 };
 use core::marker::PhantomData;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::ethernet::{EthernetHeader, HEADER_LEN as ETHERNET_HEADER_LEN};
-use oer_protocols_ieee802_wire::{EtherType, Eui48};
+use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateOutcome, AggregatePpdu, AmpduCapabilities, AmpduRate, BackoffSource, ByCategory,
     Contention, EdcaParameterSet, FrontLength, Ieee80211Capabilities, InterfaceRole, Joins, Laying,
-    NotLaid, OpenGate, PortRate, Ppdu, Publish, Published, RemainingLifetime, RetryPlan,
-    RxMetadata, SingleEnd, SingleOutcome, SingleResponse, SupportedEdca, TxOutcome, TxQueue,
-    TxResponse, TxTypes, VifRole, Waiting, WindowExponent,
+    NotLaid, OpenGate, PortRate, Ppdu, Protection, Publish, Published, RemainingLifetime,
+    RetryPlan, RxMetadata, SingleEnd, SingleOutcome, SingleResponse, Station, SupportedEdca,
+    TxOutcome, TxQueue, TxResponse, TxTypes, VifRole, Waiting, WindowExponent,
 };
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpTxPacketNumber;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceSpace;
@@ -384,6 +384,39 @@ pub(crate) struct Linked<L, X> {
 }
 
 impl<L, X> Linked<L, X> {
+    /// The peer of `link`, of `generation`, on a port that aggregates as `ampdu` says.
+    pub(crate) fn new(
+        link: NewLink<L>,
+        ampdu: AmpduCapabilities,
+        generation: LinkSerial,
+        kept: X,
+    ) -> Self {
+        let NewLink {
+            data,
+            port,
+            numbers,
+        } = link;
+        Self {
+            link: data,
+            port,
+            numbers,
+            kept,
+            ampdu,
+            generation,
+            // Nothing of it is laid: each frame's own time is later.
+            let_go: Instant::EPOCH,
+        }
+    }
+
+    /// What a settlement reads of the link, when `record` is of it and it still holds.
+    pub(crate) fn current(&self, record: &Frame) -> Option<Holds> {
+        (self.generation == record.link).then_some(Holds {
+            retry: self.link.retry,
+            let_go: self.let_go,
+            miss: Miss::Counts,
+        })
+    }
+
     /// The link's data goes from `now` on.
     pub(crate) const fn goes_from(&mut self, now: Instant) {
         self.let_go = now;
@@ -402,6 +435,226 @@ impl<L, X> Linked<L, X> {
             more if more > MAX_AGGREGATE => MAX_AGGREGATE,
             most => most,
         }
+    }
+
+    /// Whether a buffer may be lent for the next frame of `queue`, which is the link's
+    /// ([`DataPlane::may_lend`]).
+    pub(crate) fn may_lend<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &self,
+        port: &P,
+        bars: impl Fn(QueueId<PEERS>) -> bool,
+        queue: QueueId<PEERS>,
+    ) -> Result<FrontLength, Waits>
+    where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+    {
+        let tid = queue.tid();
+        // A TID is laid while the frames that wait in its list, those not in
+        // the chain out, are fewer than its next publication takes: what a
+        // settlement kept counts, and the hardware queue may be sending, so
+        // that the next chain is ready at the end of this one. Another queue
+        // of its category with frames that wait, or that are being written, has the
+        // next chain.
+        let mut others = engaged(port, queue.category());
+        others.remove(queue);
+        let now = port.queue(queue);
+        let lent = now.lent.get();
+        if others.each().any(bars)
+            || now.waiting().get().saturating_add(lent) >= self.publication_size(tid)
+        {
+            return Err(Waits::Queue);
+        }
+        let sequence = self
+            .numbers
+            .next(tid)
+            .wrapping_add(Length::<FRAMES>::clamped(lent).to_u16());
+        if (*tid.select(&self.link.windows)).is_some_and(|window| window.ahead(sequence)) {
+            return Err(Waits::Window);
+        }
+        Ok(self.link.header.prefix_len())
+    }
+
+    /// Lay the frame the network wrote in `room` as one MPDU of the link ([`DataPlane::lay`]).
+    /// `ccmp` gives the CCMP header of a protected one, or refuses the frame by its Ethernet
+    /// header.
+    ///
+    /// # Errors
+    ///
+    /// [`NotLaid`]: the frame is lost.
+    pub(crate) fn lay<
+        'id,
+        I: InterfaceRole,
+        P,
+        const MSDU: usize,
+        const PEERS: usize,
+        const BYTES: usize,
+        const FRAMES: usize,
+    >(
+        &mut self,
+        port: &mut P,
+        room: P::Room,
+        payload: Length<MSDU>,
+        now: Instant,
+        ccmp: impl FnOnce(
+            &DataHeaderTemplate,
+            &EthernetHeader,
+        ) -> Result<Option<CcmpHeader>, IntakeRefusal>,
+    ) -> Result<(), NotLaid<IntakeRefusal>>
+    where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES> + TxTypes<Link<I> = L>,
+    {
+        const {
+            match MSDU.checked_add(FRONT) {
+                Some(mpdu) if mpdu <= BYTES && mpdu <= P::Caps::CAPS.max_mpdu_length as usize => {}
+                _ => panic!("the longest front and payload fit a buffer and what the port sends"),
+            }
+        }
+        port.lay::<I, _>(room, move |queue, octets| {
+            let tid = queue.tid();
+            let header = self.link.header;
+            if (header.peer_qos() == PeerQos::Qos) != self.numbers.qos() {
+                return Err(IntakeRefusal::Numbering);
+            }
+            // The Ethernet header lies at the end of the front's octets.
+            let Some(ethernet) = octets.last_chunk::<ETHERNET_HEADER_LEN>() else {
+                return Err(IntakeRefusal::ShortFront);
+            };
+            let ethernet = EthernetHeader::from_bytes(ethernet);
+            if I::ROLE == VifRole::AccessPoint && ethernet.ether_type == EtherType::EAPOL {
+                return Err(IntakeRefusal::ForwardedEapol);
+            }
+            let mic = match header.protection() {
+                LinkProtection::Open => 0,
+                LinkProtection::Ccmp => CCMP_MIC_LEN,
+            };
+            let ccmp = ccmp(&header, &ethernet)?.map(CcmpHeader::encode);
+            let sequence = self.numbers.counter(tid).take();
+            let fields = DataHeaderFields {
+                msdu: ethernet.into(),
+                sequence_number: sequence,
+                priority: tid,
+            };
+            let mut front = [0_u8; FRONT];
+            write_front(&mut front, &header, fields, ccmp);
+            // The front is flush against the end of its array, and ends with the
+            // octets it was lent.
+            for (place, octet) in octets.iter_mut().rev().zip(front.into_iter().rev()) {
+                *place = octet;
+            }
+            // Within the buffer, and with its MIC and FCS within a PSDU's 16 bits: the build
+            // checked it of the longest of both.
+            let mpdu = octets.len().saturating_add(payload.get());
+            let psdu = mpdu.saturating_add(mic).saturating_add(FCS_LEN);
+            Ok(Laying {
+                link: &self.port,
+                record: Frame {
+                    sequence,
+                    link: self.generation,
+                    psdu: Length::<{ u16::MAX as usize }>::clamped(psdu).to_u16(),
+                    admitted: now,
+                    tries: Tries::Never,
+                },
+                length: Length::clamped(mpdu),
+            })
+        })
+    }
+
+    /// Publish the frames at the head of `queue`, which is the link's, as `form` says, in the
+    /// `air` of its interface, or withdraw a head that is not to go any more.
+    pub(crate) fn publish_head<
+        'id,
+        P,
+        K: Ieee80211Capabilities,
+        R,
+        E,
+        D,
+        const PEERS: usize,
+        const BYTES: usize,
+        const FRAMES: usize,
+    >(
+        &mut self,
+        port: &mut P,
+        air: Air<'_, K>,
+        queue: QueueId<PEERS>,
+        form: Form,
+        starting: &mut Starting<'_, R, D>,
+        events: &mut E,
+    ) -> Attempt
+    where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES, Caps = K>,
+        R: PlanRates<'id, K, PEERS>,
+        E: EventSink<DataEvent>,
+        D: BackoffSource,
+    {
+        let now = starting.now;
+        let (rates, draws) = (&mut *starting.rates, &mut *starting.draws);
+        let category = queue.category();
+        let mut publication = Publication {
+            bss: air.bss,
+            linked: self,
+            queue,
+            rates,
+            form,
+            now,
+            head: Head::Asked,
+            contention: Contending {
+                edca: &air.bss.edca,
+                category,
+                window: air.window,
+            },
+            draws,
+            brand: PhantomData,
+        };
+        match port.publish(queue, &mut publication) {
+            Published::Sent => return Attempt::Went,
+            Published::Busy => return Attempt::Busy,
+            Published::Lost(record) => {
+                report(events, || DataEvent::DataLost(DataLoss::BufferLost));
+                self.passed(queue.tid(), record.sequence.wrapping_add(1));
+                return Attempt::Dropped;
+            }
+            Published::Nothing => {}
+        }
+        let (loss, sequence) = match publication.head {
+            Head::Expired(sequence) => (DataLoss::Expired, sequence),
+            Head::RetryLimit(sequence) => (DataLoss::RetryLimit, sequence),
+            Head::Asked | Head::Joining(_) => return Attempt::Waits,
+        };
+        // No chain of the category is out, so the head is the oldest that
+        // waits, and every number of the TID before it left the port settled:
+        // the one after it is the oldest the window can still wait for.
+        if port.withdraw(queue).is_some() {
+            report(events, || DataEvent::DataLost(loss));
+            self.passed(queue.tid(), sequence.wrapping_add(1));
+        }
+        Attempt::Dropped
+    }
+
+    /// Lend the head of `queue` to `write`, as [`Self::rewrite`] each frame.
+    pub(crate) fn rewrite_head<
+        'id,
+        P,
+        E,
+        const PEERS: usize,
+        const BYTES: usize,
+        const FRAMES: usize,
+    >(
+        &mut self,
+        queue: QueueId<PEERS>,
+        port: &mut P,
+        events: &mut E,
+        write: impl FnOnce(&DataHeaderTemplate, &mut [u8]),
+    ) -> Rewritten
+    where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+        E: EventSink<DataEvent>,
+    {
+        let mut write = Some(write);
+        self.rewrite(queue, port, events, |header, mpdu| {
+            if let Some(write) = write.take() {
+                write(header, mpdu);
+            }
+        })
     }
 
     /// Lend each frame that waits in `queue` to `write`, oldest first, with the link's template.
@@ -459,9 +712,15 @@ impl<L, X> Linked<L, X> {
     }
 }
 
+/// What a chain contends by: its interface's BSS, and the contention window of its category.
+pub(crate) struct Air<'a, K> {
+    bss: &'a BssData<K>,
+    window: WindowExponent<K>,
+}
+
 /// Whether every frame that waited was there to be rewritten.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Rewritten {
+pub(crate) enum Rewritten {
     All,
     /// One had no buffer, and is lost.
     Lost,
@@ -485,6 +744,9 @@ pub enum IntakeRefusal {
     /// of EAPOL is the controller's alone (Wi-Fi Alliance WPA3 Specification
     /// 4.0, 14.9).
     ForwardedEapol,
+    /// A frame to one device, raised for an access point's group: the group's key would open it
+    /// to everybody.
+    NotToAGroup,
     /// The key's packet numbers are used up.
     PacketNumberExhausted,
 }
@@ -507,7 +769,7 @@ pub enum Waits {
 /// gives it its rate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PpduKind {
-    /// One MPDU that solicits an ACK.
+    /// One MPDU, which solicits an ACK of one device and none of a group.
     Single,
     /// An A-MPDU under the TID's agreement.
     Aggregate,
@@ -643,8 +905,9 @@ fn single_with<A, E, D>(
 pub enum Form {
     /// What its agreement lets: an aggregate, or one MPDU.
     Fits,
-    /// One MPDU, to a client that sleeps and polled: whether more waits for it.
-    Polled(BufferedTraffic),
+    /// One MPDU, to a client that sleeps and polled, or to the group: whether more of theirs
+    /// waits.
+    Alone(BufferedTraffic),
 }
 
 /// What a chain's start asks for: the time, its rates and its backoff.
@@ -832,22 +1095,9 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
         ampdu: AmpduCapabilities,
         kept: X,
     ) {
-        let NewLink {
-            data,
-            port,
-            numbers,
-        } = link;
         self.generation = self.generation.next();
-        *peer.index().slot(&mut self.peers) = Linkage::Linked(Linked {
-            link: data,
-            port,
-            numbers,
-            kept,
-            ampdu,
-            generation: self.generation,
-            // Nothing of it is laid: each frame's own time is later.
-            let_go: Instant::EPOCH,
-        });
+        *peer.index().slot(&mut self.peers) =
+            Linkage::Linked(Linked::new(link, ampdu, self.generation, kept));
     }
 
     /// The BSS's EDCA set is `edca` from now on: an access point's beacons
@@ -862,7 +1112,7 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
     }
 
     /// The window of `category` after a chain of it ended as `next` says.
-    fn contended(&mut self, category: WmmAccessCategory, next: NextWindow) {
+    pub(crate) fn contended(&mut self, category: WmmAccessCategory, next: NextWindow) {
         let window = self.windows.at_mut(category);
         *window = match next {
             NextWindow::Least => self.bss.edca.least(category),
@@ -1021,30 +1271,7 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
     {
         let linked = self.linked(queue.peer()).ok_or(Waits::Link)?;
-        let tid = queue.tid();
-        // A TID is laid while the frames that wait in its list, those not in
-        // the chain out, are fewer than its next publication takes: what a
-        // settlement kept counts, and the hardware queue may be sending, so
-        // that the next chain is ready at the end of this one. Another queue
-        // of its category with frames that wait, or that are being written, has the
-        // next chain.
-        let mut others = engaged(port, queue.category());
-        others.remove(queue.id());
-        let now = port.queue(queue.id());
-        let lent = now.lent.get();
-        if others.each().any(bars)
-            || now.waiting().get().saturating_add(lent) >= linked.publication_size(tid)
-        {
-            return Err(Waits::Queue);
-        }
-        let sequence = linked
-            .numbers
-            .next(tid)
-            .wrapping_add(Length::<FRAMES>::clamped(lent).to_u16());
-        if (*tid.select(&linked.link.windows)).is_some_and(|window| window.ahead(sequence)) {
-            return Err(Waits::Window);
-        }
-        Ok(linked.link.header.prefix_len())
+        linked.may_lend(port, bars, queue.id())
     }
 
     /// Lay the frame the network wrote in `room`, of `payload` octets behind its
@@ -1077,103 +1304,21 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES> + TxTypes<Link<I> = L>,
     {
-        const {
-            match MSDU.checked_add(FRONT) {
-                Some(mpdu) if mpdu <= BYTES && mpdu <= P::Caps::CAPS.max_mpdu_length as usize => {}
-                _ => panic!("the longest front and payload fit a buffer and what the port sends"),
-            }
-        }
-        port.lay::<I, _>(room, move |queue, octets| {
-            let tid = queue.tid();
-            let Linkage::Linked(linked) = peer.index().slot(&mut self.peers) else {
-                return Err(IntakeRefusal::NoLink);
-            };
-            let header = linked.link.header;
-            if (header.peer_qos() == PeerQos::Qos) != linked.numbers.qos() {
-                return Err(IntakeRefusal::Numbering);
-            }
-            // The Ethernet header lies at the end of the front's octets.
-            let Some(ethernet) = octets.last_chunk::<ETHERNET_HEADER_LEN>() else {
-                return Err(IntakeRefusal::ShortFront);
-            };
-            let ethernet = EthernetHeader::from_bytes(ethernet);
-            if I::ROLE == VifRole::AccessPoint && ethernet.ether_type == EtherType::EAPOL {
-                return Err(IntakeRefusal::ForwardedEapol);
-            }
-            let (ccmp, mic) = match header.protection() {
-                LinkProtection::Open => (None, 0),
+        let Linkage::Linked(linked) = peer.index().slot(&mut self.peers) else {
+            // The room is the port's again.
+            return port.lay::<I, _>(room, |_, _| Err(IntakeRefusal::NoLink));
+        };
+        linked.lay::<I, _, MSDU, _, _, _>(port, room, payload, now, |header, _| {
+            match header.protection() {
+                LinkProtection::Open => Ok(None),
                 LinkProtection::Ccmp => {
                     let key = keyed().ok_or(IntakeRefusal::NoKey)?;
                     let Ok(number) = key.allocate() else {
                         return Err(IntakeRefusal::PacketNumberExhausted);
                     };
-                    let ccmp = CcmpHeader::new(number, CcmpKeyId::PAIRWISE).encode();
-                    (Some(ccmp), CCMP_MIC_LEN)
+                    Ok(Some(CcmpHeader::new(number, CcmpKeyId::PAIRWISE)))
                 }
-            };
-            let sequence = linked.numbers.counter(tid).take();
-            let fields = DataHeaderFields {
-                msdu: ethernet.into(),
-                sequence_number: sequence,
-                priority: tid,
-            };
-            let mut front = [0_u8; FRONT];
-            write_front(&mut front, &header, fields, ccmp);
-            // The front is flush against the end of its array, and ends with the
-            // octets it was lent.
-            for (place, octet) in octets.iter_mut().rev().zip(front.into_iter().rev()) {
-                *place = octet;
             }
-            // Within the buffer, and with its MIC and FCS within a PSDU's 16 bits: the build
-            // checked it of the longest of both.
-            let mpdu = octets.len().saturating_add(payload.get());
-            let psdu = mpdu.saturating_add(mic).saturating_add(FCS_LEN);
-            Ok(Laying {
-                link: &linked.port,
-                record: Frame {
-                    sequence,
-                    link: linked.generation,
-                    psdu: Length::<{ u16::MAX as usize }>::clamped(psdu).to_u16(),
-                    admitted: now,
-                    attempts: 0,
-                    singles: 0,
-                },
-                length: Length::clamped(mpdu),
-            })
-        })
-    }
-
-    /// Publish each access category whose hardware queue is free, as
-    /// `starting`'s rates give the plans theirs, behind the open gate: a head
-    /// whose MSDU outlived its lifetime is withdrawn, expired, and its list
-    /// asked again; a head whose single plan is shorter now than its
-    /// transmissions is withdrawn at its retry limit. A withdrawn frame of a
-    /// TID with a window moves the window past it and owes the recipient a
-    /// BlockAckReq. A chain that goes contends by its category's AIFSN,
-    /// TXOP limit and window, its backoff drawn as it starts.
-    /// Of a category's queues with frames that wait, of the peers whose data
-    /// `goes`, `choose` names the one that goes. Whether a chain went
-    /// ([`Publishing`]). The interface is its radio's only one: of several, the engine
-    /// chooses.
-    pub fn publish<'id, P, R, E, D, const BYTES: usize, const FRAMES: usize>(
-        &mut self,
-        port: &mut P,
-        gate: &OpenGate<'_, 'id>,
-        goes: impl Fn(Peer<COUNT>) -> bool,
-        choose: impl Fn(QueueSet<COUNT>) -> Option<QueueId<COUNT>>,
-        mut starting: Starting<'_, R, D>,
-        events: &mut E,
-    ) -> Publishing
-    where
-        P: EngineTx<'id, COUNT, BYTES, FRAMES, Caps = K>,
-        R: PlanRates<'id, K, COUNT>,
-        E: EventSink<DataEvent>,
-        D: BackoffSource,
-    {
-        let goes = |queue: QueueId<COUNT>| goes(queue.peer());
-        publish_chosen(port, goes, choose, |port, queue| {
-            let queue = QueueOf::alone(queue);
-            self.attempt(port, gate, queue, Form::Fits, &mut starting, events)
         })
     }
 
@@ -1204,11 +1349,17 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
         E: EventSink<DataEvent>,
         D: BackoffSource,
     {
-        if let (Form::Polled(more), Some(linked)) = (form, self.linked_mut(queue.peer())) {
+        let Linkage::Linked(linked) = queue.peer().index().slot(&mut self.peers) else {
+            return Attempt::Waits;
+        };
+        let air = Air {
+            bss: &self.bss,
+            window: *self.windows.at(queue.category()),
+        };
+        if let Form::Alone(more) = form {
             // The head's alone is read: the others are written as they go.
-            let mut head = Some(more);
-            let rewritten = linked.rewrite(queue.id(), port, events, |_, mpdu| {
-                if let (Some(more), Some(field)) = (head.take(), mpdu.first_chunk_mut::<2>()) {
+            let rewritten = linked.rewrite_head(queue.id(), port, events, |_, mpdu| {
+                if let Some(field) = mpdu.first_chunk_mut::<2>() {
                     set_more_data(field, more);
                 }
             });
@@ -1216,82 +1367,15 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
                 return Attempt::Dropped;
             }
         }
-        let Some(linked) = self.linked(queue.peer()) else {
-            return Attempt::Waits;
-        };
-        let now = starting.now;
-        let (rates, draws) = (&mut *starting.rates, &mut *starting.draws);
-        let category = queue.category();
-        let mut publication = Publication {
-            bss: &self.bss,
-            linked,
-            queue: queue.id(),
-            rates,
-            form,
-            now,
-            head: Head::Asked,
-            contention: Contending {
-                edca: &self.bss.edca,
-                category,
-                window: *self.windows.at(category),
-            },
-            draws,
-            brand: PhantomData,
-        };
-        match port.publish(queue.id(), &mut publication) {
-            Published::Sent => return Attempt::Went,
-            Published::Busy => return Attempt::Busy,
-            Published::Lost(record) => {
-                report(events, || DataEvent::DataLost(DataLoss::BufferLost));
-                self.gave_up(queue, record.sequence);
-                return Attempt::Dropped;
-            }
-            Published::Nothing => {}
-        }
-        let (loss, sequence) = match publication.head {
-            Head::Expired(sequence) => (DataLoss::Expired, sequence),
-            Head::RetryLimit(sequence) => (DataLoss::RetryLimit, sequence),
-            Head::Asked | Head::Joining(_) => return Attempt::Waits,
-        };
-        // No chain of the category is out, so the head is the oldest that
-        // waits, and every number of the TID before it left the port settled:
-        // the one after it is the oldest the window can still wait for.
-        if port.withdraw(queue.id()).is_some() {
-            report(events, || DataEvent::DataLost(loss));
-            self.gave_up(queue, sequence);
-        }
-        Attempt::Dropped
+        linked.publish_head(port, air, queue.id(), form, starting, events)
     }
 
-    /// Settle the first chain the port ended, at `now`: its tally, its
-    /// window moved, and a BlockAckReq owed when it dropped a frame under
-    /// the TID's agreement. `None` while no chain ended.
-    /// A kept single's end is the plan `rates` gives now: lost once its
-    /// attempts reach the plan's transmissions. The interface is its radio's only one.
-    pub fn completed<'id, P, R, E, const BYTES: usize, const FRAMES: usize>(
-        &mut self,
-        port: &mut P,
-        now: Instant,
-        rates: &mut R,
-        events: &mut E,
-    ) -> Option<Ended<P::Ack, P::BlockAck, P::Denial, COUNT>>
-    where
-        P: EngineTx<'id, COUNT, BYTES, FRAMES, Caps = K>,
-        P::Ack: Copy,
-        P::BlockAck: Copy,
-        P::Denial: Copy,
-        R: PlanRates<'id, K, COUNT>,
-        E: EventSink<DataEvent>,
-    {
-        let ended = settle_one(
-            port,
-            |_| self.settling(now),
-            |queue, record| self.current(PeerOf::alone(queue.peer()), record),
-            |queue| transmissions(rates, queue),
-            events,
-        )?;
-        self.settled(QueueOf::alone(ended.queue), &ended);
-        Some(ended)
+    /// What a chain of the interface in `category` contends by.
+    pub(crate) fn air(&self, category: WmmAccessCategory) -> Air<'_, K> {
+        Air {
+            bss: &self.bss,
+            window: *self.windows.at(category),
+        }
     }
 
     /// How a chain of the interface that ended is settled at `now`.
@@ -1303,13 +1387,9 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
     }
 
     /// What a settlement reads of `peer`'s link, when `record` is of it and it still holds.
+    /// Its misses count: whether the peer slept its holder says.
     pub(crate) fn current(&self, peer: PeerOf<I, COUNT>, record: &Frame) -> Option<Holds> {
-        self.linked(peer)
-            .filter(|linked| linked.generation == record.link)
-            .map(|linked| Holds {
-                retry: linked.link.retry,
-                let_go: linked.let_go,
-            })
+        self.linked(peer)?.current(record)
     }
 
     /// A chain of `queue` ended so: the category's window and the TID's move.
@@ -1331,6 +1411,74 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
                 linked.passed(tid, head);
             }
         }
+    }
+}
+
+/// The plane of a station that is its radio's only interface: an engine asks the port itself.
+impl<K: Ieee80211Capabilities, L, X> DataPlane<K, L, X, Station, 1> {
+    /// Publish each access category whose hardware queue is free, as
+    /// `starting`'s rates give the plans theirs, behind the open gate: a head
+    /// whose MSDU outlived its lifetime is withdrawn, expired, and its list
+    /// asked again; a head whose single plan is shorter now than its
+    /// transmissions is withdrawn at its retry limit. A withdrawn frame of a
+    /// TID with a window moves the window past it and owes the recipient a
+    /// BlockAckReq. A chain that goes contends by its category's AIFSN,
+    /// TXOP limit and window, its backoff drawn as it starts.
+    /// Of a category's queues with frames that wait, of the peers whose data
+    /// `goes`, `choose` names the one that goes. Whether a chain went
+    /// ([`Publishing`]). The interface is its radio's only one: of several, the engine
+    /// chooses.
+    pub fn publish<'id, P, R, E, D, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        port: &mut P,
+        gate: &OpenGate<'_, 'id>,
+        goes: impl Fn(Peer<1>) -> bool,
+        choose: impl Fn(&QueueSet<1>) -> Option<QueueId<1>>,
+        mut starting: Starting<'_, R, D>,
+        events: &mut E,
+    ) -> Publishing
+    where
+        P: EngineTx<'id, 1, BYTES, FRAMES, Caps = K>,
+        R: PlanRates<'id, K, 1>,
+        E: EventSink<DataEvent>,
+        D: BackoffSource,
+    {
+        let goes = |queue: QueueId<1>| goes(queue.peer());
+        publish_chosen(port, goes, choose, |port, queue| {
+            let queue = QueueOf::alone(queue);
+            self.attempt(port, gate, queue, Form::Fits, &mut starting, events)
+        })
+    }
+
+    /// Settle the first chain the port ended, at `now`: its tally, its
+    /// window moved, and a BlockAckReq owed when it dropped a frame under
+    /// the TID's agreement. `None` while no chain ended.
+    /// A kept single's end is the plan `rates` gives now: lost once its
+    /// attempts reach the plan's transmissions. The interface is its radio's only one.
+    pub fn completed<'id, P, R, E, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        port: &mut P,
+        now: Instant,
+        rates: &mut R,
+        events: &mut E,
+    ) -> Option<Ended<P::Ack, P::BlockAck, P::Denial, 1>>
+    where
+        P: EngineTx<'id, 1, BYTES, FRAMES, Caps = K>,
+        P::Ack: Copy,
+        P::BlockAck: Copy,
+        P::Denial: Copy,
+        R: PlanRates<'id, K, 1>,
+        E: EventSink<DataEvent>,
+    {
+        let ended = settle_one(
+            port,
+            |_| self.settling(now),
+            |queue, record| self.current(PeerOf::alone(queue.peer()), record),
+            |queue| transmissions(rates, queue),
+            events,
+        )?;
+        self.settled(QueueOf::alone(ended.queue), &ended);
+        Some(ended)
     }
 }
 
@@ -1530,7 +1678,7 @@ where
         policy.install_bss(bss.protection);
         let next = match self.form {
             Form::Fits => next,
-            Form::Polled(_) => None,
+            Form::Alone(_) => None,
         };
         // An aggregate under the TID's agreement on an HT link, when the
         // record after the head may stand in it, the rate selection gives
@@ -1578,21 +1726,31 @@ where
         // The plan is asked at each publication: the head's singles pick its
         // stage of the plan as it is now. A plan shorter now than the head's
         // single transmissions has spent them, and the head is withdrawn.
-        // A queue is a linked peer's, an individual address: each of its
-        // frames solicits an Ack.
+        // Who is one device acknowledges each of its frames. A group does not, and answers no
+        // RTS (IEEE Std 802.11-2020, 10.3.6).
+        let individual = IndividualAddress::new(link.header.receiver()).is_some();
+        let response = if individual {
+            TxResponse::Ack
+        } else {
+            TxResponse::None
+        };
+        let (_, singles) = head.attempts();
         let Some(stage) = self
             .rates
             .single(PpduPlan {
                 queue,
                 kind: PpduKind::Single,
             })
-            .stage_at(head.singles, TxResponse::Ack)
+            .stage_at(singles, response)
         else {
             self.head = Head::RetryLimit(head.sequence);
             return None;
         };
         Some(Ppdu::Single(SinglePlan {
-            protection: policy.every_he_txop_protection(stage.rate.get()),
+            protection: match response {
+                TxResponse::None => Protection::None,
+                _ => policy.every_he_txop_protection(stage.rate.get()),
+            },
             ..stage.in_bss(bss.color)
         }))
     }

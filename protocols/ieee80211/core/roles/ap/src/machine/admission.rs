@@ -45,7 +45,7 @@ pub(super) enum Admission<'m, const EXCHANGES: usize> {
 /// refuses the newcomer while its node table is full (pinned
 /// `libnet80211.a[ieee80211_hostap.o]::hostap_auth_open` +0x94..0xd4) and
 /// keeps an unassociated node for 15 s (`hostap_handle_timer_process`
-/// +0x192..0x1b8).
+/// +0x196..0x1bc).
 pub(super) fn place_for_newcomer<const CLIENTS: usize>(
     places: &[Place; CLIENTS],
     limit: ApClientLimit<CLIENTS>,

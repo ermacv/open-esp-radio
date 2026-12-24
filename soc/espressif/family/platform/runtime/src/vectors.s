@@ -204,7 +204,10 @@ _runtime_isr_h\hart\()_l\line:
     // The one entry of every line the image's table has no row for, on every hart. No code
     // has a right to such a line, so it is closed: an interrupt of it is what no hardware
     // of ours must do. Its handler closes the line and marks it, and the interrupted code
-    // goes on. It admits no nesting: it is a few stores long. It records no `ra`: the
+    // goes on. It runs with interrupts masked from the trap to its `mret`, some 105
+    // instructions, which hold off every line of the hart: too few to be worth admitting
+    // nesting. Its handler takes the line from the frame, which holds the trap's cause. It
+    // records no `ra`: the
     // record's reader runs in an entry of its own.
     .balign 4
     .global _runtime_isr_unserved
@@ -215,6 +218,7 @@ _runtime_isr_unserved:
     srli t1, t1, {mpte_shift}
     andi t1, t1, {mte}
     csrs {tcontrol}, t1
+    mv a0, sp
     call oer_unserved_interrupt
     j _runtime_isr_exit
     .size _runtime_isr_unserved, . - _runtime_isr_unserved

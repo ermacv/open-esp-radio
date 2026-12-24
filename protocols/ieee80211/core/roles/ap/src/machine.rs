@@ -60,7 +60,7 @@ use oer_protocols_ieee80211_wire::ap::{
     write_ap_peer_disconnect, write_open_authentication_response, write_sae_authentication,
 };
 use oer_protocols_ieee80211_wire::beacon::{
-    AP_BEACON_CAPACITY, ApBeaconNow, ApBss, ApWaiting, DtimPeriod,
+    AP_BEACON_CAPACITY, ApBeaconNow, ApBss, ApWaiting, DtimPeriod, GroupTraffic,
 };
 use oer_protocols_ieee80211_wire::bip::IgtkKeyId;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpPacketNumber, GroupKeyId};
@@ -200,7 +200,7 @@ enum Tsf {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum BeaconAir {
     Quiet,
-    /// It announced group traffic or not.
+    /// Whether the group's frames go behind it.
     Out(BufferedTraffic),
 }
 
@@ -728,8 +728,8 @@ impl<'a> BeaconDue<'a> {
         }
     }
 
-    /// It is handed out at `now` and announces `group`: until when it is of
-    /// use, and the channel switch it carries.
+    /// It is handed out at `now`, and `group` says whether the group's frames go behind it:
+    /// until when it is of use, and the channel switch it carries.
     fn went(
         self,
         now: Instant,
@@ -1189,7 +1189,7 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
     /// `association`.
     pub fn polled(&mut self, client: Index<CLIENTS>, association: AssociationId) -> ApPolled {
         // SOURCE(esp32s31): pinned `libnet80211.a[ieee80211_hostap.o]::hostap_recv_ctl`
-        // +0x70..+0xcc: a poll by another identifier is ignored.
+        // +0x6e..+0xc6: a poll by another identifier is ignored.
         if association != AssociationId::of_place(client.to_u8()) {
             return ApPolled::NotIts;
         }
@@ -1229,7 +1229,7 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
     ///
     /// SOURCE(esp32s31): reasons 6 and 7, pinned
     /// `libnet80211.a[ieee80211_hostap.o]::hostap_input` +0x1f0..0x20a and
-    /// +0x5e6..0x5fa.
+    /// +0x5ea..0x5fe.
     pub fn stranger(&mut self, address: IndividualAddress) -> ApReceived {
         let Some(mut door) = self.door() else {
             return ApReceived::Dropped(ApDrop::NotServing);
@@ -1332,7 +1332,7 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
             {
                 // Neither does it start an SA Query. SOURCE(esp32s31): pinned
                 // `libnet80211.a[ieee80211_hostap.o]::hostap_recv_mgmt`
-                // +0x11ee..0x1204.
+                // +0x133e..0x1354.
                 ApReceived::Dropped(ApDrop::Unprotected)
             }
             ApManagementRequest::Deauthentication { peer, .. } => door.departed(peer),
@@ -1843,7 +1843,7 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> Door<'_, CLIENTS, EXCHANGES> 
     /// A management frame that says it is protected: opened under the key of
     /// its sender, or nothing. Whatever the port says of its integrity, it
     /// has no key for these frames. SOURCE(esp32s31): pinned
-    /// `libnet80211.a[ieee80211_hostap.o]::hostap_recv_mgmt` +0x1216 (the
+    /// `libnet80211.a[ieee80211_hostap.o]::hostap_recv_mgmt` +0x1366 (the
     /// vendor opens them in software, by `ieee80211_ccmp_decrypt`).
     fn receive_protected<E: Aes128Engine>(
         &mut self,
@@ -1911,7 +1911,7 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> Door<'_, CLIENTS, EXCHANGES> 
     ) -> ApReceived {
         let Some(client) = client_of(self.places, address.get()) else {
             // SOURCE(esp32s31): pinned `libnet80211.a[ieee80211_hostap.o]::
-            // hostap_recv_mgmt` +0x184..0x198: reason 9 to an address that
+            // hostap_recv_mgmt` +0x182..0x194: reason 9 to an address that
             // did not authenticate.
             return self.say(
                 address,
@@ -2054,11 +2054,11 @@ fn eapol<'f>(header: &DecodedHeader<'f>) -> Option<&'f [u8]> {
 
 impl<'a, const CLIENTS: usize> AskWaiting<'a, CLIENTS> {
     /// `clients` says of each whether it sleeps and whether an MSDU waits for it, `group`
-    /// whether the group's does: the beacon that says so.
+    /// what of the group's has not gone: the beacon that says so.
     pub fn answer(
         self,
         clients: impl Fn(Index<CLIENTS>) -> (StaPowerManagement, BufferedTraffic),
-        group: BufferedTraffic,
+        group: GroupTraffic,
     ) -> ApAction<'a, CLIENTS> {
         let Self {
             desk,
@@ -2081,7 +2081,7 @@ impl<'a, const CLIENTS: usize> AskWaiting<'a, CLIENTS> {
         let dtim_count = network
             .dtim_period
             .count_at(network.beacon_interval, due.link.tsf(now));
-        let (until, switch) = due.went(now, network.beacon_interval, dtim_count.announced(group));
+        let (until, switch) = due.went(now, network.beacon_interval, dtim_count.opens(group));
         let sequence = desk.sequence.take();
         let length = network.bss(desk.config, security, switch).write_beacon(
             desk.frame,

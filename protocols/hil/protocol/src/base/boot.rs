@@ -34,6 +34,9 @@ pub struct BootEvidence {
     pub reset_reason: ResetReason,
     /// The chip's reset reason code; 0 when the target did not report one.
     pub raw_reset_reason: u8,
+    /// Hart 1's own code, by which a run tells which hart reset the chip; 0 where the target
+    /// has one hart or did not report it.
+    pub raw_reset_reason_hart1: u8,
     /// How the start before this one ended.
     pub end: End,
     /// The starts since the last one that called itself well, this one among them.
@@ -97,8 +100,8 @@ pub struct ExceptionFault {
     /// stopped the other hart.
     pub trap: TrapState,
     /// What the image's exception hook read after that stop; `None` when
-    /// the image's hook reads nothing, or its path ended before that was whole. A source may have become pending, or
-    /// a route changed, between the trap and these reads.
+    /// the image's hook reads nothing, or its path ended before that was whole. A source
+    /// may have become pending between the trap and these reads.
     pub observed: Option<TrapObservation>,
 }
 
@@ -117,32 +120,13 @@ pub struct TrapState {
 /// The interrupt controller as an exception hook read it after the trap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
 pub struct TrapObservation {
-    /// Whether the other hart was stopped for the reads; without the stop
-    /// no route or line is read.
+    /// Whether the other hart was stopped for the reads.
     pub stopped: bool,
     pub mtvec: u32,
     pub mtvt: u32,
     /// The sources pending on the trapping hart, one bit each.
     pub pending: [u32; TRAP_SOURCE_WORDS],
-    /// For an interrupt of a line without a handler, that line; `None` for
-    /// an exception, which names no line.
-    pub line: Option<TrapLine>,
 }
 
 /// Words of a source bit set: 32 sources each.
 pub const TRAP_SOURCE_WORDS: usize = 6;
-
-/// An interrupt line as an exception hook read it after the trap.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
-pub struct TrapLine {
-    /// The line's number.
-    pub vector: u16,
-    /// The handler address the vector table holds for it.
-    pub slot: u32,
-    /// The line's CLIC word as the hardware has it, rendered against the
-    /// chip's register model; zero when nothing is routed to it or the stop
-    /// failed.
-    pub state: u32,
-    /// The sources routed to it on the trapping hart.
-    pub routed: [u32; TRAP_SOURCE_WORDS],
-}

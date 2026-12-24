@@ -120,6 +120,10 @@ impl Vectors {
     /// for.
     pub const UNSERVED: &'static str = "_runtime_isr_unserved";
 
+    /// The level of such a line, the lowest: the HAL's controller writes it, and the stack
+    /// analysis counts the entry as a member of it.
+    pub const UNSERVED_LEVEL: u32 = 1;
+
     /// The handler the entry of `line` on `hart` calls: the interrupt table's
     /// handler of the entry bound to that line.
     pub fn handler(hart: u32, line: u32) -> String {

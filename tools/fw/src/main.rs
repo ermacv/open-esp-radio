@@ -137,7 +137,8 @@ enum Command {
         jobs: Option<usize>,
     },
     /// Write a built image into a board's flash and start it; it runs until
-    /// the command ends, then the board rests in its ROM's download mode.
+    /// the command ends, then the board rests in its ROM's download mode. An
+    /// image of the ESP-IDF catalog is built first where its build is not current.
     Flash {
         image: String,
         /// The board's stand id or MAC.

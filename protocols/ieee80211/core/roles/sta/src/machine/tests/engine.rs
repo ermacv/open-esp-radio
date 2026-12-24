@@ -11,10 +11,10 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     RxMetadata, StartPoll, TbttEvent, TxFacts,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    ClientEvent, CopyPermit, DataPlace, EngineOfOne, EthernetSpan, FlowingData, FragmentContext,
-    FrameOf, GroupKeyPlace, InterfacePolicy, KeyPlace, LendPermit, NewKey, NewLink, Part,
-    Peer as At, PeerPlace, Rates, ReceivePolicy, RingUnits, Room, RxRefusals, StationLink, Told,
-    Turn,
+    ClientEvent, CopyPermit, DataPlace, EngineOfStation, EthernetSpan, FlowingData,
+    FragmentContext, FrameOf, GroupKeyPlace, InterfacePolicy, KeyPlace, LendPermit, NewKey,
+    NewLink, Part, Peer as At, PeerPlace, Rates, ReceivePolicy, RingUnits, Room, RxRefusals,
+    StationLink, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::DataEvent;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
@@ -31,11 +31,9 @@ use oer_protocols_ieee80211_wire::security::LinkProtection;
 use std::collections::VecDeque;
 
 type Port<'m> = ModelPort<'m, StationModel, MODEL_PLACES, Frame, QueueId<1>>;
-type StationEngine<'m> = EngineOfOne<
+type StationEngine<'m> = EngineOfStation<
     'm,
     Port<'m>,
-    oer_protocols_ieee80211_contracts_lower_mac::Station,
-    1,
     8,
     MODEL_GROUPS,
     MODEL_AGREEMENTS,
@@ -118,6 +116,9 @@ impl Receives<ModelLent, 1> for Net {
 }
 
 impl Sends<ModelRoom, 1, MSDU> for Net {
+    /// A station's frames to a group go to its access point.
+    const GROUP_FRAMES: u8 = 0;
+
     fn linked(&mut self, _peer: At<1>, _station: Eui48) {
         self.linked = true;
     }

@@ -15,6 +15,7 @@ use oer_lab_records::claims::Claim;
 
 use crate::image;
 use oer_build_image_build::{Check, Enforced, Result};
+use oer_build_image_bundle::ImageBundle;
 
 /// The chips whose boards this tool resets and writes. Another chip's board
 /// is only listed: its reset lines may mean something else (an ESP32-C5's
@@ -75,16 +76,16 @@ fn lease(parent: oer_os_process::Parent, board: &stand::Board) -> Result<Client>
     Ok(client)
 }
 
-/// Write `image`'s bundle into `board` through the service, which records
+/// Write `image`'s `bundle` into `board` through the service, which records
 /// the board's receipt, journals the write and starts the image.
 fn write_image(
     parent: oer_os_process::Parent,
     root: &Path,
     image: &str,
+    bundle: &ImageBundle,
     board: &stand::Board,
     client: &mut Client,
 ) -> Result<()> {
-    let bundle = image::bundle(&oer_os_files::Host, root, image)?;
     eprintln!("fw: writing {image} to {}", board.id);
     let git =
         |arguments: &[&str]| oer_build_repository_checkout::git::text(parent, root, arguments).ok();
@@ -226,7 +227,7 @@ pub fn run(
     let board = board(selector)?;
     let bundle = image::build(parent, root, image, Enforced::Reported, None, choice)?;
     let mut client = lease(parent, &board)?;
-    write_image(parent, root, image, &board, &mut client)?;
+    write_image(parent, root, image, &bundle, &board, &mut client)?;
     if oer_build_image_build::console::of_image(parent, root, image)?
         == oer_build_image_build::console::Console::Hil
     {
@@ -482,8 +483,13 @@ pub fn flash_image(
     selector: &str,
 ) -> Result<ExitCode> {
     let board = board(selector)?;
+    // An ESP-IDF build may take minutes: before the board is held.
+    let bundle = match crate::idf::bundle(parent, root, image_name)? {
+        Some(bundle) => bundle,
+        None => image::bundle(&oer_os_files::Host, root, image_name)?,
+    };
     let mut client = lease(parent, &board)?;
-    write_image(parent, root, image_name, &board, &mut client)?;
+    write_image(parent, root, image_name, &bundle, &board, &mut client)?;
     Ok(end_lease(&mut client, ExitCode::SUCCESS))
 }
 
