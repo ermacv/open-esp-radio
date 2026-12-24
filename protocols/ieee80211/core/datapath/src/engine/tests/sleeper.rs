@@ -60,6 +60,19 @@ fn asleep<'id>(
     });
 }
 
+/// Every buffer has a frame of best effort: one of client B, on the air, and the rest of
+/// client A, from 100 on, which falls asleep over them.
+fn asleep_on_every_buffer<'id>(engine: &mut BothEngine<'id>, around: &mut Around<'id, Layout>) {
+    linked!(engine, 0, |mut client| agrees!(client, 64, around));
+    offer(engine, around, CLIENT_B, 90..91);
+    offer(engine, around, CLIENT_A, 100..99 + MODEL_TX_BUFFERS as u32);
+    assert_eq!(laid(around).len(), MODEL_TX_BUFFERS);
+    let mut asleep = super::receive::uplink(0x1148, CLIENT_A);
+    asleep[4..10].copy_from_slice(&OWN);
+    around.port.land(&asleep, super::receive::meta());
+    let _ = engine.received(&mut around.turn());
+}
+
 fn held_too_long(around: &Around<'_, Layout>) -> usize {
     let seen = around.seen.0.iter();
     seen.filter(|event| **event == Event::Lost(DataLoss::HeldTooLong))
@@ -209,15 +222,7 @@ fn a_run_begins_with_the_least_contention_window() {
 #[test]
 fn a_polls_msdu_is_not_given_up_for_its_buffer() {
     on_both(|engine, mut around| {
-        let buffers = MODEL_TX_BUFFERS as u32;
-        linked!(engine, 0, |mut client| agrees!(client, 64, around));
-        offer(engine, &mut around, CLIENT_B, 90..91);
-        offer(engine, &mut around, CLIENT_A, 100..99 + buffers);
-        assert_eq!(laid(&around).len(), MODEL_TX_BUFFERS);
-        let mut asleep = super::receive::uplink(0x1148, CLIENT_A);
-        asleep[4..10].copy_from_slice(&OWN);
-        around.port.land(&asleep, super::receive::meta());
-        let _ = engine.received(&mut around.turn());
+        asleep_on_every_buffer(engine, &mut around);
         offer(engine, &mut around, ACCESS_POINT_ADDRESS, 1..2);
         assert_eq!(held_too_long(&around), 1, "asleep it gives a buffer");
         linked!(engine, 0, |mut client| {
@@ -233,5 +238,28 @@ fn a_polls_msdu_is_not_given_up_for_its_buffer() {
         let polled: Vec<u32> = went.iter().copied().filter(|id| *id >= 100).collect();
         assert_eq!(polled, [101], "one for the poll: {went:?}");
         assert!(went.contains(&2));
+    });
+}
+
+/// Every buffer has a frame of a client that sleeps, and voice waits for it at the network. Its
+/// poll asks for the voice, which takes a buffer of the client's own best effort, and the
+/// station gets one beside it.
+#[test]
+fn a_poll_whose_answer_needs_a_buffer_shuts_nobody_out() {
+    on_both(|engine, mut around| {
+        around.port.set_air(WmmAccessCategory::Voice, Air::Hold);
+        asleep_on_every_buffer(engine, &mut around);
+        around.net.offer(50, WmmUserPriority::UP6, CLIENT_A);
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(went(&around), [90], "it sleeps");
+        linked!(engine, 0, |mut client| {
+            let _ = client.polled(&mut around.turn());
+        });
+        assert_eq!(went(&around), [90, 50]);
+        assert_eq!(held_too_long(&around), 1);
+        offer(engine, &mut around, ACCESS_POINT_ADDRESS, 1..2);
+        assert_eq!(held_too_long(&around), 2);
+        ends(engine, &mut around, Air::Ack);
+        assert_eq!(went(&around), [90, 50, 1]);
     });
 }

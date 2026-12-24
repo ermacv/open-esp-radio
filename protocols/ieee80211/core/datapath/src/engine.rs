@@ -1337,7 +1337,7 @@ where
                     return done;
                 }
                 let Ok(room) = turn.port.lend(queue, front) else {
-                    if certain && give_up_held(turn.port, &mut self.parts, turn.events) {
+                    if certain && give_up_held(turn.port, &mut self.parts, going, turn.events) {
                         continue;
                     }
                     return done;
@@ -3063,6 +3063,10 @@ where
 /// Of a queue whose chain is on the air none is taken: the chain's frames are older, and
 /// the window would pass them. Its end makes them ask again.
 ///
+/// Nor is one taken of a queue in `going`, which a client's poll is answered from. Its other
+/// queues give theirs: the answer may wait for a buffer itself, and with every buffer the
+/// client's own nobody would ever be sent anything.
+///
 /// Such a peer's frames stay in the port, since their memory went home
 /// as they were laid: without this, enough sleepers would leave no buffer
 /// to anyone.
@@ -3082,6 +3086,7 @@ fn give_up_held<
 >(
     port: &mut P,
     parts: &mut S,
+    going: QueueSet<PEERS>,
     events: &mut E,
 ) -> bool
 where
@@ -3094,7 +3099,7 @@ where
             .map(move |tid| QueueId::new(peer, tid))
             .filter(|queue| {
                 let now = port.queue(*queue);
-                now.waiting().get() != 0 && now.out.get() == 0
+                !going.has(*queue) && now.waiting().get() != 0 && now.out.get() == 0
             })
             .min_by_key(|queue| rank(queue.tid()))
     };

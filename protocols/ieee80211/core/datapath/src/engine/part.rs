@@ -215,7 +215,8 @@ pub trait Parts<
     fn link_of(&self, peer: Peer<PEERS>) -> Option<&PeerLink>;
 
     /// Since when `peer`'s data waits, its link held or the client asleep; `None` for one
-    /// whose data goes, a poll's one frame too, or that has no link.
+    /// that listens and carries, or that has no link. Of a client that polled one queue goes
+    /// meanwhile ([`Parts::goes`]).
     fn waits_since(&self, peer: Peer<PEERS>) -> Option<Instant>;
 
     /// The TID that what the network asked for goes by to `peer` now
@@ -955,14 +956,8 @@ impl<
             (Carriage::Held { since }, Sleep::Asleep { since: slept, .. }) => {
                 Some(since.min(slept))
             }
-            (
-                Carriage::Carrying,
-                Sleep::Asleep {
-                    since,
-                    poll: Retrieval::Nothing,
-                },
-            ) => Some(since),
-            (Carriage::Carrying, _) => None,
+            (Carriage::Carrying, Sleep::Asleep { since, .. }) => Some(since),
+            (Carriage::Carrying, Sleep::Awake) => None,
         }
     }
 
