@@ -107,12 +107,13 @@ inside this path finds the claim held: it records nothing, calls no hook and
 resets, so the first record stays.
 
 The exception entry captures `mcause`, `mepc` and `mtval` in the existing
-96-byte frame before Rust/platform work. It commits that frame before peer stop
-and optional image observations, then resets. Reentry preserves the first
-committed minimum and skips the recorder. One reset-attempt gate bounds the
-handler nesting; a fault in reset reaches the architectural halt and preserved
-watchdog. The exported bound of three exception frames participates in IRQ stack
-sums. These guarantees require intact SRAM, trap entry and local mask code;
+96-byte frame before Rust/platform work. It writes the record in its slot before the
+other hart's stop and the image's hook, then resets. What the hook reads goes beside the
+record, as its supplement, and never touches it. A second exception inside the handler does
+not enter it: the hart locks and is reset alone (`HW_S31_NESTED_EXCEPTION_LOCKS_20261224`),
+and the record stays. So one exception frame counts in an interrupt stack's bound. An
+exception inside a panic's path or a named end's finds its own hart's claim and resets.
+These guarantees require intact SRAM, trap entry and local mask code;
 capture and retention remain best effort.
 
 The hart's debug triggers (`debug-triggers` in the chip facts, 4 on the S31)
@@ -147,18 +148,22 @@ trigger 0 remain); an overflow of a task stack then runs into what lies
 below it. Over a proven bound an overflow is not a case: the guards are
 reported, never a gate.
 
-`retained_fault` owns a boot-initialized SRAM election. `claim` returns an
-exclusive terminal claim or typed `Reentered`, without waiting. The winning
-claim and every slot it commits remain held until reset. The same terminal
-may commit supplemental hook observations in separate slots of the same format.
-A losing terminal requests reset without invoking another recorder.
+`retained_fault` owns a boot-initialized SRAM election, which holds the hart that came
+first. `claim` answers at once: the exclusive terminal claim, or `Taken`. A path that finds
+the other hart's claim halts, masked: the claimant stops its hart or resets the chip, and the
+record it writes is not torn by a second reset; the RTC watchdog is the last resort. A path
+that finds its own hart's claim, or the claim of a hart that halted (`fatal_halt`), resets
+at once and records nothing. The winning claim stands until the reset.
 
-Every staged fault slot uses `oer-portable-records-diagnostics::fault::Record`, layout version 2:
+Every staged fault slot uses `oer-portable-records-diagnostics::fault::Record`, layout version 3:
 nine numeric header words (completion, version, payload length, registry class,
 domain, reason, captured hart or an unavailable sentinel, context, and the number of the
 start it was made in), 280
-payload bytes and a checksum, 320 bytes in total. Commit publishes completion last; unsupported versions, oversized payloads and corrupt
-records return typed errors. There is no previous-layout decoder.
+payload bytes and a checksum, 320 bytes in total. It is written where it lies, its mark
+last; unsupported versions, oversized payloads and corrupt records return typed errors. A
+supplement lies in the payload's octets past the record's own, with a mark and a sum of its
+own: it is read whole or is absent, and the record is whole either way. There is no
+previous-layout decoder.
 
 `panic::peek_previous` only reads: it returns a retained panic and writes or
 clears nothing. Every other retained fault is reported by `adoption::run`

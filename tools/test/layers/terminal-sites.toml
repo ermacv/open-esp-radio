@@ -24,9 +24,6 @@ asked = "an end that a probe's host asks for: it is the case itself"
 
 [sites]
 
-# soc/espressif/esp32s31/composition/src/exception.rs
-"soc/espressif/esp32s31/composition/src/exception.rs:crate::exception:retained-slot:retained_static:1" = { owner = "soc/espressif/esp32s31/composition", classes = ["cpu-exception"], stays = "hardware" }
-
 # soc/espressif/esp32s31/composition/src/secondary.rs
 "soc/espressif/esp32s31/composition/src/secondary.rs:crate::secondary::impl Hart1Failure::reset:terminal-entry:reset:1" = { owner = "soc/espressif/esp32s31/composition", classes = ["configuration-boot", "unexpected-hardware"], leaves = "hart1", stays = "hardware" }
 "soc/espressif/esp32s31/composition/src/secondary.rs:crate::secondary::impl Hart1Failure::reset:reset-method:reset:1" = { owner = "soc/espressif/esp32s31/composition", classes = ["configuration-boot", "unexpected-hardware"], leaves = "hart1", stays = "hardware" }
@@ -108,12 +105,9 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::program_fault:terminal-entry:program_fault:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware"], stays = "mechanism" }
 "soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::restart_chip:terminal-entry:restart_chip:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["requested-reset"], stays = "mechanism" }
 "soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::end:terminal-entry:end:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware", "requested-reset"], stays = "mechanism" }
-"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::end:terminal-reference:reset_claimed:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware", "requested-reset"], stays = "mechanism" }
-"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::end:terminal-reference:reset_platform_once:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware", "requested-reset"], stays = "mechanism" }
-"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::fatal_halt:terminal-reference:reset_platform_once:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
+"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::lost:terminal-reference:reset_platform_once:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
 "soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset_claimed_with:terminal-reference:reset_platform_once:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
 "soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset_platform_once:terminal-reference:software_reset:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
-"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset_recording_with:terminal-reference:reset_platform_once:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
 
 # soc/espressif/family/platform/runtime/src/lib.rs
 "soc/espressif/family/platform/runtime/src/lib.rs:crate::idle:terminal-entry:idle:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
@@ -138,7 +132,6 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "soc/espressif/family/platform/runtime/src/panic.rs:crate::panic::reset_fault:terminal-reference:reset_recording:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
 "soc/espressif/family/platform/runtime/src/panic.rs:crate::panic::INVALID_HART:retained-reason:INVALID_HART:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible"], proof = "invalid-hart", stays = "hardware" }
 "soc/espressif/family/platform/runtime/src/panic.rs:crate::panic::handle:terminal-entry:handle:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "exception-path" }
-"soc/espressif/family/platform/runtime/src/panic.rs:crate::panic::handle:terminal-reference:reset:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "exception-path" }
 "soc/espressif/family/platform/runtime/src/panic.rs:crate::panic::handle:terminal-reference:reset_claimed:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "exception-path" }
 
 # soc/espressif/family/platform/runtime/src/panic/fault.rs
@@ -181,6 +174,8 @@ asked = "an end that a probe's host asks for: it is the case itself"
 # hil/probes/esp32s31-hart-extensions/src/image.rs
 "hil/probes/esp32s31-hart-extensions/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-hart-extensions", classes = ["rust-panic"], leaves = "exception-path" }
 "hil/probes/esp32s31-hart-extensions/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-hart-extensions", classes = ["unexpected-hardware"], stays = "mechanism" }
+# hil/probes/esp32s31-hart-1/src/harts.rs
+"hil/probes/esp32s31-hart-1/src/harts.rs:crate::harts::trap:terminal-entry:trap:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["requested-reset"], stays = "asked" }
 # hil/probes/esp32s31-hart-1/src/image.rs
 "hil/probes/esp32s31-hart-1/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["rust-panic"], leaves = "exception-path" }
 "hil/probes/esp32s31-hart-1/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["unexpected-hardware"], stays = "mechanism" }
@@ -234,8 +229,6 @@ asked = "an end that a probe's host asks for: it is the case itself"
 # soc/espressif/family/platform/runtime/src/trap.rs
 "soc/espressif/family/platform/runtime/src/trap.rs:crate::trap::CPU_EXCEPTION:retained-reason:CPU_EXCEPTION:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["cpu-exception"], stays = "hardware" }
 "soc/espressif/family/platform/runtime/src/trap.rs:crate::trap::handle:terminal-entry:handle:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["cpu-exception"], stays = "hardware" }
-"soc/espressif/family/platform/runtime/src/trap.rs:crate::trap::handle:terminal-reference:reset_claimed:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["cpu-exception"], stays = "hardware" }
-"soc/espressif/family/platform/runtime/src/trap.rs:crate::trap::handle:terminal-reference:reset_platform_once:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["cpu-exception"], stays = "hardware" }
 
 # examples/formatted-text/src/start.rs
 "examples/formatted-text/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "examples/formatted-text", classes = ["rust-panic", "cpu-exception"], leaves = "exception-path", stays = "hardware" }

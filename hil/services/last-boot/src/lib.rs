@@ -25,6 +25,8 @@ pub enum Way {
     RefusedStart,
     /// By a CPU exception: an instruction that is none.
     Trapped,
+    /// By a CPU exception, and by another while the first is handled.
+    TrappedTwice,
     /// It keeps its hart, so that nothing feeds the watchdog.
     Starved,
     /// By a fault of its own, [`FAULT`].

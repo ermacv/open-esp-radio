@@ -52,11 +52,12 @@ const _: () = {
     }
 };
 
-/// Maximum simultaneous exception frames with intact SRAM and trap/mask code:
-/// capture/hook, a reentry requesting reset, and a fault in that one reset
-/// attempt. Further attempts return directly to the architectural halt.
+/// The exception frames that stand on a hart's interrupt stack at once: one. A second
+/// exception inside the handler does not enter it: the hart locks, and is reset alone.
 /// The stack analyser reads the assembly-exported value of this constant.
-pub const MAX_EXCEPTION_FRAMES: u32 = 3;
+///
+/// SOURCE(esp32s31): HW_S31_NESTED_EXCEPTION_LOCKS_20261224.
+pub const MAX_EXCEPTION_FRAMES: u32 = 1;
 
 /// Vectors of a hart's CLIC vector table (MTVT) that hold an entry.
 #[cfg(chip_vectors)]
@@ -115,22 +116,21 @@ pub fn current_hart_vector_slot(vector: usize) -> Option<u32> {
     Some(unsafe { entry.read_volatile() })
 }
 
-use crate::{
-    retained_fault::{Claim, Reentered},
-    starts::Start,
-};
-use oer_portable_records_diagnostics::fault::{Class, Domain, Record, View};
+#[cfg(all(target_arch = "riscv32", chip_vectors))]
+use crate::retained_fault::{Claim, Ends, Recorded};
+use crate::starts::Start;
+#[cfg(any(test, all(target_arch = "riscv32", chip_vectors)))]
+use oer_portable_records_diagnostics::fault::Head;
+use oer_portable_records_diagnostics::fault::{Class, Domain, View};
 
 /// Numeric reason in the CPU-exception namespace.
 const CPU_EXCEPTION: u32 = 1;
 /// The exception record's words: the frame and `mscratch`.
 const EXCEPTION_WORDS: usize = 25;
 
-pub(crate) fn encode_exception(
-    frame: &TrapFrame,
-    hart: u32,
-    mscratch: u32,
-) -> Result<Record, oer_portable_records_diagnostics::fault::Error> {
+/// The record of an exception on `hart`: its head and its words.
+#[cfg(any(test, all(target_arch = "riscv32", chip_vectors)))]
+fn exception_record(frame: &TrapFrame, hart: u32, mscratch: u32) -> (Head, [u32; EXCEPTION_WORDS]) {
     let words = [
         frame.ra,
         frame.t0,
@@ -158,52 +158,61 @@ pub(crate) fn encode_exception(
         frame.mtval,
         mscratch,
     ];
-    Record::encode(
-        Class::CpuException,
-        Domain::CpuException,
-        CPU_EXCEPTION,
+    let head = Head {
+        class: Class::CpuException,
+        domain: Domain::CpuException,
+        reason: CPU_EXCEPTION,
         hart,
-        frame.outermost,
-        &words,
-    )
-}
-
-// Reentry never recurses into the recorder or overwrites the first terminal.
-fn capture_first<'a>(
-    claim: Result<Claim<'a>, Reentered>,
-    record: impl FnOnce(&Claim<'_>),
-) -> Result<Claim<'a>, Reentered> {
-    let claim = claim?;
-    record(&claim);
-    Ok(claim)
+        context: frame.outermost,
+        start: 0,
+    };
+    (head, words)
 }
 
 /// Common terminal exception path. The entry has captured the CSRs and disabled
-/// the FPU. Commit the minimum before stop/MMIO/supplemental diagnostics. A
-/// repeated fault skips those operations and requests reset directly, retaining
-/// the first committed frame. A fault before frame/commit completion remains
-/// subject to hardware protection and the preserved watchdog (best effort).
+/// the FPU. The record is written before the other hart's stop, any register of a
+/// peripheral and the hook, whose reading goes beside it. A fault in any of them locks this
+/// hart and leaves the record ([`MAX_EXCEPTION_FRAMES`]); a fault before the record is whole
+/// remains subject to hardware protection and the preserved watchdog (best effort).
+///
+/// An exception that interrupted this hart's own fatal path (a panic's) resets at once, and
+/// one that finds the other hart's waits for its reset ([`retained_fault`](crate::retained_fault)).
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
 pub fn handle<P: oer_soc_espressif_family_contracts_platform::Platform>(
     frame: &TrapFrame,
-    hook: impl for<'a, 'b> FnOnce(&Claim<'_>, &TrapFrame, Result<&'b P::Stop<'a>, P::StopError>),
+    hook: impl for<'a, 'b> FnOnce(
+        &Claim<'_>,
+        &TrapFrame,
+        Result<&'b P::Stop<'a>, P::StopError>,
+        &mut Recorded<'_>,
+    ),
 ) -> ! {
     P::fatal(|fatal| {
-        let captured = capture_first(crate::retained_fault::claim(), |claim| {
-            if let Ok(record) = encode_exception(
+        let claim = match crate::retained_fault::claim(Ends::Reset) {
+            Ok(claim) => claim,
+            Err(taken) => return crate::fatal::lost::<P>(fatal, taken),
+        };
+        let mut recorded = {
+            let (head, words) = exception_record(
                 frame,
                 oer_portable_machine_riscv::hart_id() as u32,
                 oer_portable_machine_riscv::read_mscratch() as u32,
-            ) {
-                let _committed = claim.commit(&crate::panic::SLOT, record);
-            }
-        });
-        let Ok(claim) = captured else {
-            crate::fatal::reset_platform_once::<P>(fatal);
-            return;
+            );
+            claim.record(&crate::panic::SLOT, head, &[bytemuck::cast_slice(&words)])
         };
-        crate::fatal::reset_claimed::<P>(&claim, |claim, stop| hook(claim, frame, stop))
+        crate::fatal::reset_claimed_with::<P>(fatal, &claim, |claim, stop| {
+            hook(claim, frame, stop, &mut recorded);
+        });
     })
+}
+
+/// The exception that lies in the retained slot, of whatever start, and what was read after
+/// it, given to `read`, without writing or clearing anything; none where the slot holds no
+/// exception. What was read after it is absent where its path ended before that was whole.
+pub fn peek_previous<R>(read: impl FnOnce(&PreviousException, Option<&[u8]>) -> R) -> Option<R> {
+    let slot = crate::retained_fault::peek(&crate::panic::SLOT)?;
+    let view = slot.peek().ok()?;
+    Some(read(&previous_exception(&view)?, view.supplement))
 }
 
 /// The previous boot's CPU exception as the trap left it: the registers the
@@ -218,8 +227,7 @@ pub struct PreviousException {
     pub ra: u32,
     pub sp: u32,
     pub mscratch: u32,
-    /// The start it ended; a record another slot holds belongs
-    /// to this trap only when it names the same one.
+    /// The start it ended.
     pub start: Option<Start>,
 }
 
@@ -265,6 +273,14 @@ pub(crate) fn report_exception(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use oer_portable_records_diagnostics::fault::Record;
+    /// The record of `frame()` on `hart`, made in start `start`.
+    pub(crate) fn record(hart: u32, start: u32) -> Record {
+        let (head, words) = exception_record(&frame(), hart, 0x4ff12340);
+        let mut record = Record::EMPTY;
+        record.write_words(Head { start, ..head }, &words);
+        record
+    }
     pub(crate) fn frame() -> TrapFrame {
         TrapFrame {
             ra: 1,
@@ -296,7 +312,7 @@ pub(crate) mod tests {
     #[test]
     fn entry_snapshot_round_trips_and_refused_output_keeps_it() {
         let frame = frame();
-        let mut record = encode_exception(&frame, 1, 0x4ff12340).unwrap().of_start(7);
+        let mut record = record(1, 7);
         let view = record.peek().unwrap();
         assert_eq!(
             (view.class, view.hart, view.context),
@@ -334,7 +350,7 @@ pub(crate) mod tests {
     #[test]
     fn the_previous_exception_is_read_without_clearing_and_only_from_its_record() {
         let frame = frame();
-        let record = encode_exception(&frame, 1, 0x4ff12340).unwrap().of_start(9);
+        let record = record(1, 9);
         assert_eq!(
             previous_exception(&record.peek().unwrap()),
             Some(PreviousException {
@@ -350,27 +366,16 @@ pub(crate) mod tests {
         );
         // Reading it leaves the record for the boot's report.
         assert!(record.peek().is_ok());
-        let panic = Record::new(Class::RustPanic, Domain::Panic, 1, 0, 0, &[7]).unwrap();
+        let mut panic = Record::EMPTY;
+        let head = Head {
+            class: Class::RustPanic,
+            domain: Domain::Panic,
+            reason: 1,
+            hart: 0,
+            context: 0,
+            start: 0,
+        };
+        panic.write(head, &[&[7]]).unwrap();
         assert_eq!(previous_exception(&panic.peek().unwrap()), None);
-    }
-    #[test]
-    fn repeated_exception_skips_capture_and_keeps_the_first_minimum() {
-        let election = crate::retained_fault::Election::new();
-        let mut minimum = Record::EMPTY;
-        let mut order = Vec::new();
-        let _first = capture_first(election.claim(None), |_| {
-            minimum
-                .commit(encode_exception(&frame(), 0, 0x4ff12340).unwrap())
-                .unwrap();
-            order.push("commit");
-        })
-        .unwrap();
-        // Model a fault during stop/the supplemental callback.
-        order.push("stop");
-        let first = minimum;
-        assert!(capture_first(election.claim(None), |_| panic!("recursive recorder")).is_err());
-        order.push("reset");
-        assert_eq!(minimum, first);
-        assert_eq!(order, ["commit", "stop", "reset"]);
     }
 }

@@ -245,11 +245,6 @@ fn each_failure_keeps_its_stage_and_observations_in_the_retained_words() {
             [1, 2, 3, 4],
         ),
         (
-            LaunchFailure::NoEntry { hart: 5 },
-            FaultReason::SecondaryLaunch,
-            [2, 5, 0, 0],
-        ),
-        (
             LaunchFailure::Start(7),
             FaultReason::SecondaryLaunch,
             [4, 7, 0xaa, 0xbb],

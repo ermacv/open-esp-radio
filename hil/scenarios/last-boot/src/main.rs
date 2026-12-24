@@ -60,7 +60,7 @@ enum Act {
 enum Told {
     Unrecorded,
     Refused(&'static str),
-    /// An exception on an instruction that is none.
+    /// An exception on an instruction that is none, with what was read after it.
     IllegalInstruction,
     Program(&'static str),
     Restart,
@@ -72,7 +72,9 @@ impl Told {
         match end {
             base::End::Unrecorded => Self::Unrecorded,
             base::End::Refused { reason } if reason.as_str() == REFUSED => Self::Refused(REFUSED),
-            base::End::Exception(fault) if fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION => {
+            base::End::Exception(fault)
+                if fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION && fault.observed.is_some() =>
+            {
                 Self::IllegalInstruction
             }
             base::End::Program { reason } if reason.as_str() == FAULT => Self::Program(FAULT),
@@ -138,6 +140,15 @@ const STEPS: &[Step] = &[
         cause: ResetReason::Software,
         end: Told::Program(FAULT),
         starts: 1,
+    },
+    // The second exception locks the hart, whose own reset ends it; the first one's record
+    // is whole.
+    Step {
+        name: "trap-in-the-handler",
+        act: Act::End(Way::TrappedTwice),
+        cause: ResetReason::CpuLockup,
+        end: Told::IllegalInstruction,
+        starts: 2,
     },
 ];
 

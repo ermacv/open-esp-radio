@@ -8598,11 +8598,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         BY_COMPARATOR,
     ),
     (
-        "soc/espressif/esp32s31/composition/src/exception.rs::_committed",
-        1,
-        BY_EXCEPTION_PATH,
-    ),
-    (
         "soc/espressif/esp32s31/composition/src/exception.rs::_observed",
         1,
         BY_EXCEPTION_PATH,
@@ -8643,29 +8638,19 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         BY_SMALL_BLOCKS,
     ),
     (
-        "soc/espressif/family/platform/runtime/src/fatal.rs::_committed",
-        1,
-        BY_EXCEPTION_PATH,
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/panic.rs::_committed",
-        3,
-        BY_EXCEPTION_PATH,
-    ),
-    (
         "soc/espressif/family/platform/runtime/src/panic.rs::_reported",
         2,
         BY_EXCEPTION_PATH,
     ),
     (
+        "soc/espressif/family/platform/runtime/src/retained_fault.rs::_fits",
+        1,
+        "correct: what does not fit beside a record is absent, and the record tells so",
+    ),
+    (
         "soc/espressif/family/platform/runtime/src/secondary.rs::_never",
         1,
         BY_HART1,
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/trap.rs::_committed",
-        1,
-        BY_EXCEPTION_PATH,
     ),
     (
         "soc/espressif/family/radio/ieee80211/policy/src/rate_selection.rs::_unavailable",
@@ -8752,11 +8737,6 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
         "soc/espressif/family/interrupt-table/src/signal.rs",
         7,
         BY_TESTS,
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/retained_fault.rs",
-        1,
-        BY_EXCEPTION_PATH,
     ),
 ];
 /// S7: compatibility layers (`#[serde(default)]`, `#[serde(alias)]`,
@@ -9674,12 +9654,6 @@ const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
         1,
         0,
         BY_SMALL_BLOCKS,
-    ),
-    (
-        "soc/espressif/family/platform/runtime",
-        0,
-        1,
-        BY_EXCEPTION_PATH,
     ),
     ("soc/espressif/family/radio/phy", 0, 7, BY_PHY_BLOCKS),
 ];
@@ -11299,12 +11273,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "soc/espressif/family/platform/runtime/src/lib.rs",
-        "clippy::fn_params_excessive_bools",
-        1,
-        BY_EXCEPTION_PATH,
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/lib.rs",
         "dead_code",
         1,
         "the host builds the chip-independent parts for their tests",
@@ -11326,12 +11294,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::new_without_default",
         1,
         "the one mailbox is a static, built in a const context",
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/retained_fault.rs",
-        "clippy::mem_forget",
-        1,
-        "the record keeps the cell's claim, so that no later commit of this boot overwrites it; the CPU exception path as one module",
     ),
     (
         "soc/espressif/family/platform/runtime/src/secondary.rs",

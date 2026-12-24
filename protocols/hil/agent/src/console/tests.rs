@@ -661,7 +661,7 @@ fn note_length_overflow_refuses_the_whole_line() {
 
 #[test]
 fn boot_evidence_acknowledges_retained_data_only_after_frame_and_trailer_are_written() {
-    use oer_portable_records_diagnostics::fault::{Class, Domain, Record};
+    use oer_portable_records_diagnostics::fault::{Class, Domain, Head, Record};
     struct Observed {
         retained: RefCell<Record>,
     }
@@ -698,8 +698,16 @@ fn boot_evidence_acknowledges_retained_data_only_after_frame_and_trailer_are_wri
         .unwrap()
         .to_vec();
     for stuck in [1, 2, 3] {
-        let retained =
-            Record::new(Class::RustPanic, Domain::Postmortem, 2, 0, 0, &[7; 44]).unwrap();
+        let mut retained = Record::EMPTY;
+        let head = Head {
+            class: Class::RustPanic,
+            domain: Domain::Postmortem,
+            reason: 2,
+            hart: 0,
+            context: 0,
+            start: 0,
+        };
+        retained.write(head, &[&[7; 44]]).unwrap();
         let platform = Observed {
             retained: RefCell::new(retained),
         };
