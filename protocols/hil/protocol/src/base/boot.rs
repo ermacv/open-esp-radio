@@ -14,6 +14,8 @@ pub enum ResetReason {
     /// watchdog; an end that was recorded tells them apart.
     PowerOn,
     Brownout,
+    /// A glitch of the supply, seen by a detector of its own.
+    PowerGlitch,
     MainWatchdog0,
     RtcWatchdog,
     SuperWatchdog,

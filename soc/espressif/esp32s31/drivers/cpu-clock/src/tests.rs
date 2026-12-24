@@ -99,7 +99,7 @@ impl Run {
     }
 
     /// The bring-up's first write is the harts' supply, the vendor's code 26
-    /// with the regulator on and no sleep supply; what it writes after it.
+    /// driving a regulator that is on; what it writes after it.
     fn after_the_supply(&self) -> Vec<Access> {
         let writes = self.writes();
         let Some((first, rest)) = writes.split_first() else {
@@ -112,6 +112,7 @@ impl Run {
             .expect("the copy holds the block")
             .read_hp_active_hp_regulator0();
         assert_eq!(word.hp_active_hp_regulator_dbias().get(), 26);
+        assert!(word.dig_regulator0_dbias_sel());
         assert!(word.hp_active_hp_regulator_xpd());
         rest.to_vec()
     }

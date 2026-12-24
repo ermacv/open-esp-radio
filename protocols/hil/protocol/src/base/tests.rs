@@ -70,6 +70,7 @@ fn boot_evidence_round_trips() {
         ResetReason::Other,
         ResetReason::Software,
         ResetReason::MainWatchdog1,
+        ResetReason::PowerGlitch,
     ] {
         let expected = Envelope::new(
             7,

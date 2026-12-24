@@ -36,11 +36,10 @@ mod tests;
 
 /// The code of the regulators' output in the active state, the harts' domain's
 /// and the LP system's alike: the one a sleep that keeps the crystal on keeps
-/// too. The reset's is 24, by which no clock of the vendor's is raised.
+/// too. The reset's is 24, at which the vendor raises no clock.
 ///
 /// SOURCE: ESP_IDF_4D80C1B2_S31_ACTIVE_REGULATOR;
-/// HW_S31_WORDS_AT_BOOT_20261224 (24 in the field and in force at the image's
-/// entry).
+/// HW_S31_WORDS_AT_BOOT_20261224 (24 in the field at the image's entry).
 pub const ACTIVE_OUTPUT: U32<5> = U32::constant::<26>();
 
 /// The bootstrap's stage: the harts' supply and the PLLs' power.
@@ -146,17 +145,24 @@ impl<P: Placement> ActivePower<Plls, P> {
 
 impl<P: Placement> ActivePower<Plls, P> {
     /// Supply the harts' domain in the active state as the vendor's `pmu_init`
-    /// does: the regulator on at [`ACTIVE_OUTPUT`], its sleep connection and its
-    /// two sleep supplies off, their codes zero; the output's source, the PMU, as
-    /// it stands at a reset. One store, so that no field stands without another.
+    /// does: the regulator on at [`ACTIVE_OUTPUT`], driven by this register's code,
+    /// its sleep connection and its two sleep supplies off, their codes zero. One
+    /// store, so that no field stands without another.
     ///
-    /// The vendor sets `DIG_DBIAS_INIT` beside them, the start of the automatic
-    /// voltage's calibration, which nothing of ours uses: it takes zero here.
+    /// The select is written because a reset of the core keeps this word: a
+    /// program of the vendor's leaves it at the automatic voltage's code, which
+    /// nothing of ours tunes.
     ///
-    /// SOURCE: ESP_IDF_4D80C1B2_S31_ACTIVE_REGULATOR.
+    /// The vendor also sets `DIG_DBIAS_INIT`, which copies the code into the
+    /// automatic voltage's: nothing of ours uses that, so no copy is asked for.
+    ///
+    /// SOURCE: ESP_IDF_4D80C1B2_S31_ACTIVE_REGULATOR,
+    /// ESP_IDF_B30AD8BA_S31_PVT_GEAR; HW_S31_HARTS_SUPPLY_20261224 (the word is
+    /// kept).
     pub fn supply_harts(&mut self) {
         self.part.modify_hp_active_hp_regulator0(|w| {
-            w.clear_hp_active_hp_regulator_slp_connect_en()
+            w.set_dig_regulator0_dbias_sel()
+                .clear_hp_active_hp_regulator_slp_connect_en()
                 .clear_hp_active_hp_regulator_slp_mem_xpd()
                 .clear_hp_active_hp_regulator_slp_logic_xpd()
                 .set_hp_active_hp_regulator_xpd()
