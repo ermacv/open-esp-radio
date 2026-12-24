@@ -88,7 +88,7 @@ pub use capabilities::{
 };
 pub use control::{ReceiveFilter, ReceiveRule, VifRole};
 pub use extensions::{
-    AmpduCapabilities, AmpduLengthTable, BeaconTimingCapabilities, TSF_DRIFT_PPM, TSF_RELATION,
+    AmpduCapabilities, AmpduLengthTable, BeaconTimingCapabilities, TSF_DRIFT, TSF_RELATION,
     TbttEvent, TsfArithmeticError, TsfGeneration, TsfProjectionError, TsfSample, TsfVifMismatch,
     VifTsf,
 };

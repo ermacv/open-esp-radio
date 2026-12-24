@@ -54,7 +54,7 @@ pub use oer_soc_espressif_esp32s31_ip_cache_block::{
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 use oer_soc_espressif_family_boot::{
     WaitFailure,
-    wait::{BootDeadline, BootWait},
+    wait::{Boot, BootDeadline, BootWait},
 };
 
 #[cfg(test)]
@@ -174,7 +174,7 @@ pub fn take<P: Placement, K: Placement>(
 /// # Errors
 ///
 /// The first wait that ran out: the cache is thawed and the bus open.
-pub fn suspend<'a, const CORE: usize, P: Placement, C: Clock + ?Sized>(
+pub fn suspend<'a, const CORE: usize, P: Placement, C: Clock<Boot> + ?Sized>(
     cache: InstructionCache<'a, CORE, P>,
     waits: &SuspendWaits,
     deadline: &BootDeadline<'_, C>,
@@ -196,7 +196,7 @@ pub fn suspend<'a, const CORE: usize, P: Placement, C: Clock + ?Sized>(
 ///
 /// The wait that ran out. The work ends with it: the engine may still hold
 /// it, so a memory given to be dropped does not come back.
-pub fn sync<W: Work, P: Placement, C: Clock + ?Sized>(
+pub fn sync<W: Work, P: Placement, C: Clock<Boot> + ?Sized>(
     engine: SyncEngine<'_, P>,
     work: W,
     wait: BootWait,
@@ -213,7 +213,7 @@ pub fn sync<W: Work, P: Placement, C: Clock + ?Sized>(
 /// # Errors
 ///
 /// The wait that ran out: no command follows it.
-pub fn publish<P: Placement, C: Clock + ?Sized>(
+pub fn publish<P: Placement, C: Clock<Boot> + ?Sized>(
     cache: &mut L1Cache<P>,
     lines: Lines,
     wait: BootWait,
@@ -234,7 +234,7 @@ pub fn publish<P: Placement, C: Clock + ?Sized>(
 /// # Errors
 ///
 /// The first wait that ran out.
-pub fn open_second_core<P: Placement, C: Clock + ?Sized>(
+pub fn open_second_core<P: Placement, C: Clock<Boot> + ?Sized>(
     cache: &mut L1Cache<P>,
     waits: &SuspendWaits,
     deadline: &BootDeadline<'_, C>,

@@ -15,6 +15,22 @@ use core::{
 
 use crate::{DomainDuration, DomainInstant, Duration};
 
+/// A share in parts per million: how far two clocks' rates lie apart at most.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct PartsPerMillion(u32);
+
+impl PartsPerMillion {
+    /// `parts` of a million.
+    pub const fn new(parts: u32) -> Self {
+        Self(parts)
+    }
+
+    /// The parts.
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
 /// How the clocks of two domains advance relative to each other.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum RelationRate {
@@ -22,13 +38,13 @@ pub enum RelationRate {
     /// time as the other domain's coordinate with the same microseconds. A
     /// projection needs no sample.
     Identical,
-    /// The source clock advances at the target's rate within `drift_ppm`
-    /// parts per million, from an offset only a [`RelationSample`] gives. A
+    /// The source clock advances at the target's rate within `drift`,
+    /// from an offset only a [`RelationSample`] gives. A
     /// caller that reads both clocks together projects between them over a
     /// bounded span, widened by the drift.
     Affine {
-        /// The largest rate difference, in parts per million.
-        drift_ppm: u32,
+        /// The largest rate difference.
+        drift: PartsPerMillion,
     },
 }
 
@@ -39,12 +55,13 @@ pub enum RelationRate {
 ///
 /// ```compile_fail,E0308
 /// use oer_portable_time_values::{
-///     ClockRelation, DomainInstant, Duration, GenerationSource, Instant, RelationSample,
+///     ClockRelation, DomainInstant, Duration, GenerationSource, Instant, PartsPerMillion,
+///     RelationSample,
 /// };
 ///
 /// enum Radio {}
 /// enum Tsf {}
-/// let tsf = ClockRelation::<Tsf, Radio>::affine(200);
+/// let tsf = ClockRelation::<Tsf, Radio>::affine(PartsPerMillion::new(200));
 /// let sample = RelationSample {
 ///     source: DomainInstant::<Radio>::from_micros(0),
 ///     target: Instant::from_micros(0),
@@ -62,10 +79,10 @@ impl<A, B> ClockRelation<A, B> {
     /// The two clocks are one ([`RelationRate::Identical`]).
     pub const IDENTICAL: Self = Self::new(RelationRate::Identical);
 
-    /// The source advances at the target's rate within `drift_ppm`
+    /// The source advances at the target's rate within `drift`
     /// ([`RelationRate::Affine`]).
-    pub const fn affine(drift_ppm: u32) -> Self {
-        Self::new(RelationRate::Affine { drift_ppm })
+    pub const fn affine(drift: PartsPerMillion) -> Self {
+        Self::new(RelationRate::Affine { drift })
     }
 
     const fn new(rate: RelationRate) -> Self {
@@ -371,7 +388,7 @@ impl<A, B> ClockRelation<A, B> {
                 at: DomainInstant::from_micros(at.as_micros()),
                 uncertainty: DomainDuration::from_micros(0),
             }),
-            RelationRate::Affine { drift_ppm } => {
+            RelationRate::Affine { drift } => {
                 if generation != sample.generation {
                     return Err(ProjectionError::StaleSample);
                 }
@@ -385,7 +402,7 @@ impl<A, B> ClockRelation<A, B> {
                     uncertainty: DomainDuration::from_micros(drift_bound(
                         sample.uncertainty.as_micros(),
                         distance,
-                        drift_ppm,
+                        drift,
                     )?),
                 })
             }
@@ -410,7 +427,7 @@ impl<A, B> ClockRelation<A, B> {
                 },
                 uncertainty: DomainDuration::from_micros(0),
             }),
-            RelationRate::Affine { drift_ppm } => {
+            RelationRate::Affine { drift } => {
                 let (at, distance) = shift(
                     sample.source.as_micros(),
                     sample.target.as_micros(),
@@ -424,7 +441,7 @@ impl<A, B> ClockRelation<A, B> {
                     uncertainty: DomainDuration::from_micros(drift_bound(
                         sample.uncertainty.as_micros(),
                         distance,
-                        drift_ppm,
+                        drift,
                     )?),
                 })
             }
@@ -441,7 +458,7 @@ impl<A, B> ClockRelation<A, B> {
         let micros = span.as_micros();
         let uncertainty = match self.rate {
             RelationRate::Identical => 0,
-            RelationRate::Affine { drift_ppm } => drift_bound(0, micros, drift_ppm)?,
+            RelationRate::Affine { drift } => drift_bound(0, micros, drift)?,
         };
         Ok(Projected {
             at: DomainDuration::from_micros(micros),
@@ -462,17 +479,20 @@ fn shift(target_base: u64, source_base: u64, at: u64) -> Result<(u64, u64), Proj
         .ok_or(ProjectionError::OutOfRange)
 }
 
-/// `uncertainty` plus `drift_ppm` parts per million of `distance`, rounded
-/// up, in microseconds.
-fn drift_bound(uncertainty: u64, distance: u64, drift_ppm: u32) -> Result<u64, ProjectionError> {
+/// `uncertainty` plus `drift` of `distance`, rounded up, in microseconds.
+fn drift_bound(
+    uncertainty: u64,
+    distance: u64,
+    drift: PartsPerMillion,
+) -> Result<u64, ProjectionError> {
     let product = u128::from(distance)
-        .checked_mul(u128::from(drift_ppm))
+        .checked_mul(u128::from(drift.get()))
         .ok_or(ProjectionError::OutOfRange)?;
-    let drift = product
+    let widened = product
         .checked_div(1_000_000)
         .and_then(|whole| whole.checked_add(u128::from(product % 1_000_000 != 0)))
         .ok_or(ProjectionError::OutOfRange)?;
-    u64::try_from(drift)
+    u64::try_from(widened)
         .ok()
         .and_then(|drift| uncertainty.checked_add(drift))
         .ok_or(ProjectionError::OutOfRange)

@@ -41,7 +41,7 @@ use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::InputTiming;
 use oer_soc_espressif_family_boot::{
     BootFailure, FlashFailure,
     flash::FlashTiming,
-    wait::{BootDeadline, BootWait},
+    wait::{Boot, BootDeadline, BootWait},
 };
 
 use crate::{FLASH_START, FetchSuspended, Flash, FlashGeometry, read, rest::TimedReads};
@@ -186,7 +186,7 @@ impl<P: Placement, Q: Placement> Flash<P, Q> {
     where
         K: Placement,
         S: Placement,
-        C: Clock + ?Sized,
+        C: Clock<Boot> + ?Sized,
     {
         let TuningRegion {
             flash_address,
@@ -241,7 +241,7 @@ impl<P: Placement, Q: Placement> Flash<P, Q> {
     where
         K: Placement,
         S: Placement,
-        C: Clock + ?Sized,
+        C: Clock<Boot> + ?Sized,
     {
         let TuningProfile {
             flash,

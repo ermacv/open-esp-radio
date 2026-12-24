@@ -54,7 +54,7 @@ crosses the link.
 | --- | --- | --- | --- |
 | Monotonic CPU time (`Monotonic`) | the system timer, through `oer-portable-time-embassy` | `oer_portable_time_values::Instant` | itself |
 | ESP32-S31 Wi-Fi MAC local time | `WIFI_MAC_LOCAL_TIME` (`MacLocalTime`), widened by `MacTimeline` | `Ieee80211Instant`, `Ieee80211Stamp` | affine; its relation owner is the lower-MAC port backend, generations `Ieee80211ClockGeneration` |
-| An interface's TSF | the MAC's TSF of that interface | `TsfInstant`, as `VifTsf` with its interface | affine to the port's radio clock (`TSF_RELATION`, `TSF_DRIFT_PPM` = 200 ppm: the AP's timer and the station's crystal), sampled by `TsfSample` |
+| An interface's TSF | the MAC's TSF of that interface | `TsfInstant`, as `VifTsf` with its interface | affine to the port's radio clock (`TSF_RELATION`, `TSF_DRIFT` = 200 ppm: the AP's timer and the station's crystal), sampled by `TsfSample` |
 | FTM | the exchange's timestamps | `FtmTimestampPs`, 48-bit picosecond wire values | none |
 
 A TSF generation (`TsfGeneration`) starts with the epoch each relation owner

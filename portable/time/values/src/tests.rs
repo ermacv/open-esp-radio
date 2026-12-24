@@ -63,6 +63,81 @@ fn a_saturating_deadline_past_the_range_never_comes() {
     );
 }
 
+enum Radio {}
+
+fn radio(micros: u64) -> crate::DomainDuration<Radio> {
+    crate::DomainDuration::from_micros(micros)
+}
+
+#[test]
+fn spans_compare_and_the_lesser_and_the_greater_are_one_of_the_two() {
+    let (short, long) = (radio(3), radio(5));
+    assert!(short.is_shorter_than(long) && !long.is_shorter_than(short));
+    assert!(!short.is_shorter_than(short));
+    assert_eq!((short.lesser(long), long.lesser(short)), (short, short));
+    assert_eq!((short.greater(long), long.greater(short)), (long, long));
+    assert!(radio(0).is_zero() && !radio(1).is_zero());
+    let (earlier, later) = (Instant::from_micros(3), Instant::from_micros(5));
+    assert!(earlier.is_before(later) && !later.is_before(earlier));
+    assert!(!earlier.is_before(earlier));
+    assert_eq!(
+        (earlier.earlier(later), later.earlier(earlier)),
+        (earlier, earlier)
+    );
+}
+
+#[test]
+fn a_span_counts_periods_down_and_up() {
+    let period = crate::NonZeroDomainDuration::<Radio>::constant::<1_024>();
+    for (micros, whole, covering) in [
+        (0, 0, 0),
+        (1, 0, 1),
+        (1_023, 0, 1),
+        (1_024, 1, 1),
+        (1_025, 1, 2),
+        (u64::MAX, u64::MAX / 1_024, u64::MAX / 1_024 + 1),
+    ] {
+        assert_eq!(radio(micros).whole(period), whole, "{micros}");
+        assert_eq!(radio(micros).covering(period), covering, "{micros}");
+        assert_eq!(
+            crate::DomainInstant::<Radio>::from_micros(micros).periods(period),
+            whole
+        );
+    }
+    let one = crate::NonZeroDomainDuration::<Radio>::constant::<1>();
+    assert_eq!(radio(u64::MAX).covering(one), u64::MAX);
+}
+
+#[test]
+fn a_span_is_cut_rounded_down() {
+    let by = |parts| core::num::NonZeroU64::new(parts).unwrap();
+    assert_eq!(radio(7).divided(by(2)), radio(3));
+    assert_eq!(radio(7).divided(by(8)), radio(0));
+    assert_eq!(radio(1_999_999).whole_secs(), 1);
+    assert_eq!(radio(999_999).whole_secs(), 0);
+}
+
+#[test]
+fn a_record_s_word_holds_the_greatest_for_a_longer_span() {
+    let word = u64::from(u32::MAX);
+    assert_eq!(radio(0).record_micros(), 0);
+    assert_eq!(radio(word).record_micros(), u32::MAX);
+    // One whose low half is small, and one whose low half is zero.
+    assert_eq!(radio(word + 1).record_micros(), u32::MAX);
+    assert_eq!(radio(word + 8).record_micros(), u32::MAX);
+}
+
+#[test]
+fn a_deadline_s_sums_and_products_end_at_the_longest_span() {
+    let most = Duration::from_micros(u64::MAX);
+    assert_eq!(most.saturating_add(Duration::from_micros(1)), most);
+    assert_eq!(most.saturating_mul(2), most);
+    assert_eq!(
+        Duration::from_micros(3).saturating_mul(2),
+        Duration::from_micros(6)
+    );
+}
+
 /// `oer-portable-time-values` depends on what its rate is of, a counter's ticks,
 /// which depends on nothing, and has no feature that could add more.
 #[test]

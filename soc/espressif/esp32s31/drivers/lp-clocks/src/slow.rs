@@ -27,7 +27,7 @@ use oer_portable_values_counter::Hertz;
 pub use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CalibrationClock;
 use oer_soc_espressif_family_boot::{
     slow_clock::{SlowClockFailure, SlowClockRate},
-    wait::{BootDeadline, BootWait, WaitFailure},
+    wait::{Boot, BootDeadline, BootWait, WaitFailure},
 };
 
 #[cfg(test)]
@@ -106,7 +106,7 @@ pub enum MeasureFailure {
 /// [`MeasureFailure::Wait`]: a wait passed its bound or the deadline;
 /// [`MeasureFailure::Count`]: the counter's own timeout, or a count that
 /// gives no rate.
-pub fn measure<P: Placement, Q: Placement, C: Clock + ?Sized>(
+pub fn measure<P: Placement, Q: Placement, C: Clock<Boot> + ?Sized>(
     counter: &mut FrequencyCounter<P>,
     clock: &mut CalibrationClock<Q>,
     profile: &Profile,

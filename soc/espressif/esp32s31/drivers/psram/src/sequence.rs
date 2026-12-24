@@ -27,7 +27,7 @@ use oer_soc_espressif_esp32s31_ip_pmu_block::{CurrentLimit, PsramSupplyLevel};
 use oer_soc_espressif_esp32s31_knowledge::devices::PSRAM_CHIP_SELECT;
 use oer_soc_espressif_family_boot::{
     mmu::{self, MappedRange, MmuRegisters, MmuWindow},
-    wait::{BootDeadline, BootWait, WaitFailure},
+    wait::{Boot, BootDeadline, BootWait, WaitFailure},
 };
 
 use crate::{
@@ -223,7 +223,7 @@ impl<P: Placement> MmuRegisters<{ memspi2::ENTRIES }, { memspi2::PAGE_BITS }> fo
 /// ([`NotMapped`]). A failure of the mapping itself keeps the owner too; no
 /// byte is lent.
 #[cfg(target_arch = "riscv32")]
-pub fn bring_up<K: Clock + ?Sized>(
+pub fn bring_up<K: Clock<Boot> + ?Sized>(
     devices: PsramDevices<'_>,
     mmu: PsramMmu,
     cache: SyncEngine<'_>,
@@ -294,7 +294,7 @@ where
     G: Placement,
     N: Placement,
     S: Placement,
-    K: Clock + ?Sized,
+    K: Clock<Boot> + ?Sized,
     P: Placement,
 {
     let mut mmu = mmu;
@@ -335,7 +335,7 @@ fn drop_lines<S, K>(
 ) -> Result<&'static mut [Line], PsramStartFailure>
 where
     S: Placement,
-    K: Clock + ?Sized,
+    K: Clock<Boot> + ?Sized,
 {
     let memory = Discarded::new(memory)
         .map_err(|not_discarded| PsramStartFailure::NotDropped(not_discarded.refused))?;
@@ -361,7 +361,7 @@ where
     F: Placement,
     G: Placement,
     N: Placement,
-    K: Clock + ?Sized,
+    K: Clock<Boot> + ?Sized,
 {
     let PsramDevices {
         clocks,
@@ -439,7 +439,7 @@ where
 /// The command port and the boot's deadline, as the die's operations take
 /// a port: each transaction's polls (the port idle, its end) run under
 /// one named wait, each from its own start.
-pub(crate) struct Port<'p, 'd, 'c, F: Placement, K: Clock + ?Sized> {
+pub(crate) struct Port<'p, 'd, 'c, F: Placement, K: Clock<Boot> + ?Sized> {
     pub(crate) port: &'p mut PsramCommandPort<F>,
     pub(crate) deadline: &'d BootDeadline<'c, K>,
 }
@@ -453,7 +453,7 @@ impl<F: Placement> Input for Read<'_, F> {
     }
 }
 
-impl<F: Placement, K: Clock + ?Sized> CommandPort for Port<'_, '_, '_, F, K> {
+impl<F: Placement, K: Clock<Boot> + ?Sized> CommandPort for Port<'_, '_, '_, F, K> {
     type Mode = OctalDdr;
     type Wait = BootWait;
     type Exhausted = WaitFailure;

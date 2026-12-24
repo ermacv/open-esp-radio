@@ -8,7 +8,7 @@ use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::{Closed, Drained, InputTiming
 use oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
 use oer_soc_espressif_family_boot::{
     WaitFailure,
-    wait::{BootDeadline, BootWait},
+    wait::{Boot, BootDeadline, BootWait},
 };
 
 use crate::{FLASH_TUNING, FetchSuspended, Flash, SET_UP};
@@ -53,7 +53,7 @@ impl<P: Placement, Q: Placement> Flash<P, Q> {
     where
         K: Placement,
         S: Placement,
-        C: Clock + ?Sized,
+        C: Clock<Boot> + ?Sized,
     {
         Ok(AtRest {
             controller: deadline.carry(idle, self.controller.close(), Closed::drained)?,

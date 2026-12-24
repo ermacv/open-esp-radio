@@ -168,7 +168,8 @@ pub struct TbttEvent {
 /// radio clock runs on the station's own crystal, and the two may err in
 /// opposite directions: the bound is the sum of both sides. A narrower
 /// bound needs a cited tolerance of the station's crystal.
-pub const TSF_DRIFT_PPM: u32 = 200;
+pub const TSF_DRIFT: oer_portable_time_values::PartsPerMillion =
+    oer_portable_time_values::PartsPerMillion::new(200);
 
 /// One paired reading of an interface's TSF and the port's radio clock,
 /// taken back to back by the backend, in the generation of their relation.
@@ -197,12 +198,12 @@ pub struct TsfSample {
 pub type TsfGeneration = oer_portable_time_values::Generation<Ieee80211Tsf, crate::Ieee80211Radio>;
 
 /// How an interface's TSF advances against the port's radio clock: at its
-/// rate within [`TSF_DRIFT_PPM`] (the access point's timer and the
+/// rate within [`TSF_DRIFT`] (the access point's timer and the
 /// station's crystal).
 pub const TSF_RELATION: oer_portable_time_values::ClockRelation<
     Ieee80211Tsf,
     crate::Ieee80211Radio,
-> = oer_portable_time_values::ClockRelation::affine(TSF_DRIFT_PPM);
+> = oer_portable_time_values::ClockRelation::affine(TSF_DRIFT);
 
 /// Why a TSF projection has no value.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

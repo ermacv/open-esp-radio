@@ -291,7 +291,9 @@ const _: () = {
 /// # Errors
 ///
 /// The driver's failure, as the bootstrap reports it.
-pub fn measure_slow_clock<C: oer_portable_time_contracts_clock::Clock + ?Sized>(
+pub fn measure_slow_clock<
+    C: oer_portable_time_contracts_clock::Clock<oer_soc_espressif_family_boot::wait::Boot> + ?Sized,
+>(
     (counter, clock): &mut SlowClockDevices,
     deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, C>,
 ) -> Result<
@@ -345,7 +347,9 @@ pub const fn uses_second_core(harts: u32) -> bool {
 ///
 /// The threshold's write did not end: the boot's failure by its named
 /// wait.
-pub fn apply_brownout<C: oer_portable_time_contracts_clock::Clock + ?Sized>(
+pub fn apply_brownout<
+    C: oer_portable_time_contracts_clock::Clock<oer_soc_espressif_family_boot::wait::Boot> + ?Sized,
+>(
     detector: &mut brownout::BrownoutDetector,
     bus: &mut oer_soc_espressif_esp32s31_hal::system::boot::AnalogBusOn<'_>,
     deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, C>,

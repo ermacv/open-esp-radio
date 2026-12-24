@@ -17,7 +17,7 @@ use oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::{Ended, FlashCommandPort};
 use oer_soc_espressif_esp32s31_knowledge::devices::FLASH_CHIP_SELECT;
 use oer_soc_espressif_family_boot::{
     BootFailure, FlashFailure, WaitFailure,
-    wait::{BootDeadline, BootWait},
+    wait::{Boot, BootDeadline, BootWait},
 };
 
 use crate::{BOOT_READ, BootRead};
@@ -58,7 +58,7 @@ pub fn read<Q, C>(
 ) -> Result<(), BootFailure>
 where
     Q: Placement,
-    C: Clock + ?Sized,
+    C: Clock<Boot> + ?Sized,
 {
     if !address.is_multiple_of(4) {
         return Err(FlashFailure::Misaligned.into());
@@ -99,7 +99,7 @@ fn transact<'a, Q, C>(
 ) -> Result<Ended<'a, Q>, WaitFailure>
 where
     Q: Placement,
-    C: Clock + ?Sized,
+    C: Clock<Boot> + ?Sized,
 {
     let mut idle = deadline.carry(wait, port, |port| port.idle())?;
     // The flash's chip select is where the module wires it (the facts'

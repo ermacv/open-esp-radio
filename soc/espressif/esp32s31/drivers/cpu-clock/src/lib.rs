@@ -48,7 +48,7 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
 };
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, CpllDividers};
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls};
-use oer_soc_espressif_family_boot::wait::{BootDeadline, BootWait, WaitFailure};
+use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline, BootWait, WaitFailure};
 
 #[cfg(test)]
 mod tests;
@@ -137,7 +137,7 @@ where
     R: Placement,
     S: Placement,
     T: Placement,
-    C: Clock + ?Sized,
+    C: Clock<Boot> + ?Sized,
 {
     let CpuClockDevices {
         clocks,
@@ -173,7 +173,7 @@ where
 }
 
 /// Stage `root` and `dividers` and apply them with one update, waited for.
-fn apply<P: Placement, C: Clock + ?Sized>(
+fn apply<P: Placement, C: Clock<Boot> + ?Sized>(
     clocks: &mut BootClocks<P>,
     root: CpuRoot,
     dividers: BusDividers,

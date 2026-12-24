@@ -1,6 +1,6 @@
 //! The existing SoC-init boundary, before watchdog takeover and brownout.
 use super::{access_control, cores, entropy};
-use crate::wait::{BootDeadline, WaitFailure};
+use crate::wait::{Boot, BootDeadline, WaitFailure};
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::Duration;
 
@@ -17,7 +17,7 @@ pub fn initialize<R, C>(
 ) -> Result<(), SocFailure>
 where
     R: cores::Registers + access_control::Registers + entropy::Registers,
-    C: Clock + ?Sized,
+    C: Clock<Boot> + ?Sized,
 {
     if deadline.remaining() == Duration::ZERO {
         return Err(SocFailure::Deadline(WaitFailure::DeadlineExceeded(
