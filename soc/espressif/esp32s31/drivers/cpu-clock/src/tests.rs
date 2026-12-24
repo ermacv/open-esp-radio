@@ -173,7 +173,8 @@ fn run(tree: ClockTree, found: Found) -> Run {
         let ticking = log.read_time();
         let budget = BootBudget::below(Duration::from_millis(10), Duration::from_secs(9))
             .expect("below the watchdog");
-        let deadline = BootDeadline::start(&ticking, budget);
+        let deadline =
+            BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&ticking, budget);
         let answered = bring_up(
             CpuClockDevices {
                 clocks: &mut clocks,

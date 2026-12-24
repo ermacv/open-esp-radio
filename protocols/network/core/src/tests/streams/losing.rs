@@ -100,7 +100,9 @@ impl Stream<'_, '_, '_> {
     /// A round trip after round trip until `count` segments go at once, all
     /// before them acknowledged.
     fn warms(&mut self, count: usize) {
+        let mut passes = super::super::Passes::default();
         loop {
+            passes.one();
             self.fills();
             let sent = self.goes();
             if sent.len() >= count {

@@ -110,9 +110,8 @@ fn a_span_counts_periods_down_and_up() {
 
 #[test]
 fn a_span_is_cut_rounded_down() {
-    let by = |parts| core::num::NonZeroU64::new(parts).unwrap();
-    assert_eq!(radio(7).divided(by(2)), radio(3));
-    assert_eq!(radio(7).divided(by(8)), radio(0));
+    assert_eq!(radio(7).divided::<2>(), radio(3));
+    assert_eq!(radio(7).divided::<8>(), radio(0));
     assert_eq!(radio(1_999_999).whole_secs(), 1);
     assert_eq!(radio(999_999).whole_secs(), 0);
 }

@@ -1,3 +1,4 @@
+use crate::wait::Boot;
 use core::cell::Cell;
 
 use oer_portable_time_contracts_clock::Clock;
@@ -42,7 +43,7 @@ fn a_wait_without_a_bound_is_refused() {
 fn a_ready_wait_returns_at_its_first_attempt() {
     let virtual_clock = VirtualClock::new();
     let clock = Ticking::new(&virtual_clock);
-    let deadline = BootDeadline::start(&clock, budget(1_000));
+    let deadline = BootDeadline::<_, Boot>::start(&clock, budget(1_000));
     let attempts = Cell::new(0);
     let value = deadline.poll(WAIT, || {
         attempts.set(attempts.get() + 1);
@@ -56,7 +57,7 @@ fn a_ready_wait_returns_at_its_first_attempt() {
 fn a_carried_state_is_each_next_attempt_s_own_until_one_advances_it() {
     let virtual_clock = VirtualClock::new();
     let clock = Ticking::new(&virtual_clock);
-    let deadline = BootDeadline::start(&clock, budget(1_000));
+    let deadline = BootDeadline::<_, Boot>::start(&clock, budget(1_000));
     // Each refusal gives back the state it was handed, one more: the next
     // attempt takes exactly that.
     let mut seen = std::vec::Vec::new();
@@ -76,14 +77,14 @@ fn a_carried_state_is_each_next_attempt_s_own_until_one_advances_it() {
 fn a_carried_state_never_advanced_fails_as_a_poll_does() {
     let virtual_clock = VirtualClock::new();
     let clock = Ticking::new(&virtual_clock);
-    let deadline = BootDeadline::start(&clock, budget(1_000));
+    let deadline = BootDeadline::<_, Boot>::start(&clock, budget(1_000));
     let start = virtual_clock.now();
     let value = deadline.carry(WAIT, (), Err::<(), ()>);
     assert_eq!(value, Err(WaitFailure::TimedOut("test-wait")));
     let waited = virtual_clock.now().saturating_duration_since(start);
     assert!(waited >= WAIT.bound(), "{waited:?}");
     assert!(waited < Duration::from_micros(60), "{waited:?}");
-    let short = BootDeadline::start(&clock, budget(20));
+    let short = BootDeadline::<_, Boot>::start(&clock, budget(20));
     assert_eq!(
         short.carry(WAIT, (), Err::<(), ()>),
         Err(WaitFailure::DeadlineExceeded("test-wait"))
@@ -94,7 +95,7 @@ fn a_carried_state_never_advanced_fails_as_a_poll_does() {
 fn a_wait_past_its_bound_fails_with_its_name() {
     let virtual_clock = VirtualClock::new();
     let clock = Ticking::new(&virtual_clock);
-    let deadline = BootDeadline::start(&clock, budget(1_000));
+    let deadline = BootDeadline::<_, Boot>::start(&clock, budget(1_000));
     let start = virtual_clock.now();
     let value = deadline.poll(WAIT, || None::<()>);
     assert_eq!(value, Err(WaitFailure::TimedOut("test-wait")));
@@ -108,7 +109,7 @@ fn a_wait_past_its_bound_fails_with_its_name() {
 fn hardware_that_completes_at_the_bound_is_seen_by_the_last_attempt() {
     let virtual_clock = VirtualClock::new();
     let clock = Ticking::new(&virtual_clock);
-    let deadline = BootDeadline::start(&clock, budget(1_000));
+    let deadline = BootDeadline::<_, Boot>::start(&clock, budget(1_000));
     let ready_at = virtual_clock
         .now()
         .saturating_add(WAIT.bound())
@@ -121,7 +122,7 @@ fn hardware_that_completes_at_the_bound_is_seen_by_the_last_attempt() {
 fn the_boot_deadline_ends_a_wait_before_its_own_bound() {
     let virtual_clock = VirtualClock::new();
     let clock = Ticking::new(&virtual_clock);
-    let deadline = BootDeadline::start(&clock, budget(20));
+    let deadline = BootDeadline::<_, Boot>::start(&clock, budget(20));
     let value = deadline.poll(WAIT, || None::<()>);
     assert_eq!(value, Err(WaitFailure::DeadlineExceeded("test-wait")));
     assert_eq!(deadline.remaining(), Duration::from_micros(0));
@@ -131,7 +132,7 @@ fn the_boot_deadline_ends_a_wait_before_its_own_bound() {
 fn a_hold_lasts_its_bound() {
     let virtual_clock = VirtualClock::new();
     let clock = Ticking::new(&virtual_clock);
-    let deadline = BootDeadline::start(&clock, budget(1_000));
+    let deadline = BootDeadline::<_, Boot>::start(&clock, budget(1_000));
     let start = virtual_clock.now();
     assert_eq!(deadline.hold(WAIT), Ok(()));
     let held = virtual_clock.now().saturating_duration_since(start);
@@ -145,7 +146,7 @@ fn a_hold_lasts_its_bound() {
 fn a_hold_past_the_deadline_fails_without_waiting() {
     let virtual_clock = VirtualClock::new();
     let clock = Ticking::new(&virtual_clock);
-    let deadline = BootDeadline::start(&clock, budget(10));
+    let deadline = BootDeadline::<_, Boot>::start(&clock, budget(10));
     let start = virtual_clock.now();
     assert_eq!(
         deadline.hold(WAIT),
@@ -168,7 +169,7 @@ fn a_hold_that_overflows_time_is_refused_without_shortening_it() {
     let clock: VirtualClock =
         VirtualClock::starting_at(oer_portable_time_values::Instant::from_micros(u64::MAX));
     let boot = clock.lent();
-    let deadline = BootDeadline::start(&boot, budget(1_000));
+    let deadline = BootDeadline::<_, Boot>::start(&boot, budget(1_000));
     assert_eq!(
         deadline.hold(WAIT),
         Err(WaitFailure::DeadlineExceeded("test-wait"))
@@ -181,7 +182,7 @@ fn an_exhausted_time_domain_still_runs_the_final_poll_attempt() {
     let clock: VirtualClock =
         VirtualClock::starting_at(oer_portable_time_values::Instant::from_micros(u64::MAX));
     let boot = clock.lent();
-    let deadline = BootDeadline::start(&boot, budget(1_000));
+    let deadline = BootDeadline::<_, Boot>::start(&boot, budget(1_000));
     assert_eq!(deadline.poll(WAIT, || Some(7)), Ok(7));
     assert_eq!(
         deadline.poll(WAIT, || None::<()>),
@@ -201,7 +202,7 @@ fn a_device_s_wait_counts_its_bound_from_its_own_start() {
     };
     let virtual_clock = VirtualClock::new();
     let clock = Ticking::new(&virtual_clock);
-    let deadline = BootDeadline::start(&clock, budget(1_000));
+    let deadline = BootDeadline::<_, Boot>::start(&clock, budget(1_000));
     let wait = deadline.bounded(SHORT);
     // The start is idle only at the attempt that sees the bound.
     let mut starts = 0;
@@ -257,7 +258,7 @@ fn a_one_tick_wait_begun_at_a_tick_s_end_gives_its_hardware_the_whole_tick() {
         nanos: Cell::new(899),
         step_nanos: Cell::new(0),
     };
-    let deadline = BootDeadline::start(&clock, budget(1_000));
+    let deadline = BootDeadline::<_, Boot>::start(&clock, budget(1_000));
     clock.step_nanos.set(100);
     // The wait's first read, which starts it, sees 999 ns.
     let started = clock.nanos.get() + 100;

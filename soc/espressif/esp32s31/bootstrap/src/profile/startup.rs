@@ -11,7 +11,8 @@ use oer_soc_espressif_esp32s31_hal::{
     system::boot,
     system::root::{Bootstrap, MainWatchdog0, Root},
 };
-use oer_soc_espressif_family_drivers_system_timer::{LatchStuck, Monotonic};
+use oer_soc_espressif_family_boot::boot_clock::BootClock;
+use oer_soc_espressif_family_drivers_system_timer::LatchStuck;
 use oer_soc_espressif_family_platform_bootstrap::startup::{BootProfile, Owners, Tuning};
 
 type WatchdogParts = (
@@ -33,7 +34,7 @@ impl BootProfile for S31 {
     type Console = usb_serial_jtag::ConsoleSetup;
     type Timer = system_timer::BootstrapTimer;
     type Monotonic =
-        Monotonic<system_timer::SystimerCounter, { system_timer::TICKS_PER_MICROSECOND }>;
+        BootClock<system_timer::SystimerCounter, { system_timer::TICKS_PER_MICROSECOND }>;
     type Soc = boot::Soc;
     type RadioPower = boot::RadioPower;
     type Brownout = oer_soc_espressif_esp32s31_drivers_brownout::BrownoutDetector;
@@ -107,7 +108,7 @@ impl BootProfile for S31 {
         usb_serial_jtag::install(console);
     }
     fn start_timer(timer: Self::Timer) -> Result<Self::Monotonic, LatchStuck> {
-        Monotonic::start_initial_latch_check(timer.open_clock())
+        BootClock::start_initial_latch_check(timer.open_clock())
     }
     fn hold_lp_core(core: &mut Self::LpCore) {
         core.hold();

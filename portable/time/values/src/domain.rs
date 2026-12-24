@@ -274,10 +274,20 @@ impl<D> DomainDuration<D> {
         }
     }
 
-    /// A part of it: divided by `parts`, rounded down.
+    /// One of `PARTS` parts of it, rounded down. No parts refuse to build:
+    ///
+    /// ```compile_fail,E0080
+    /// let none = oer_portable_time_values::Duration::from_micros(7).divided::<0>();
+    /// # let _ = none;
+    /// ```
     #[must_use]
-    pub const fn divided(self, parts: NonZeroU64) -> Self {
-        match self.micros.checked_div(parts.get()) {
+    pub const fn divided<const PARTS: u64>(self) -> Self {
+        const {
+            if PARTS == 0 {
+                panic!("a span is cut into parts");
+            }
+        }
+        match self.micros.checked_div(PARTS) {
             Some(micros) => Self::from_micros(micros),
             None => Self::ZERO,
         }

@@ -47,7 +47,8 @@ fn port(words: &mut [u32]) -> FlashCommandPort<oer_portable_machine_mmio::Host<'
 fn read_over(words: &mut [u32], address: u32, destination: &mut [u32]) -> Result<(), BootFailure> {
     let time = RunTime::default();
     let ticking = time.read();
-    let deadline = BootDeadline::start(&ticking, budget());
+    let deadline =
+        BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&ticking, budget());
     read(
         &mut port(words),
         FLASH,

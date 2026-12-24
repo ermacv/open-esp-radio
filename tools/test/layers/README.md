@@ -430,8 +430,8 @@ identifiers `async`, `await`, `Poll`, `Waker`, `poll_fn`, `loop`,
 `deadline`. Each file with markers is listed with its exact count:
 `HAL_SEQUENCES` with the module change that removes it
 (`HAL_SEQUENCE_REMOVAL`), or `HAL_MARKERS_IN_ATOMS` with what a review found
-each marker to be (a terminal halt, a register named for a deadline, a clock
-reading, a re-exported driver type). A new file, a higher count, a lower
+each marker to be (a terminal halt, a scope that awaits its caller's body and waits for
+nothing itself). A new file, a higher count, a lower
 count and a stale entry all fail.
 
 The scan is lexical and proves no absence of sequences:

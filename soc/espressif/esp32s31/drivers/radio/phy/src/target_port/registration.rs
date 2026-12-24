@@ -37,7 +37,10 @@ use crate::{
 ///
 /// The count and the hold are ours. SOURCE: rev0 ROM `phy_i2c_master_reset`
 /// (+0x3e..+0x46, +0x66..+0x6e) spins on the host's busy bit after the pulse with
-/// no bound and no delay.
+/// no bound and no delay. The wake asks the same of the same masters within one observation
+/// settle, 20 µs ([`super::radio_lifecycle`]'s `reset_wake_i2c_master`), for its stretch is
+/// held off from the level's other work. No run measured how long a master stays busy, so
+/// neither bound is a limit of the hardware's.
 const MASTER_RESET: BoundedPoll =
     BoundedPoll::constant::<1_000>(crate::wait::SETTLE_ONE_MICRO, Holds::Before);
 

@@ -580,6 +580,12 @@ fn the_table_frequency_s_bound_is_its_switch_s_settles_and_one_between_each_two_
 }
 
 #[test]
+fn the_lock_is_read_a_hundred_times_at_most() {
+    // SOURCE: rev0 ROM `phy_wait_rfpll_cal_end`: 100 reads, each after its 20 µs.
+    assert_eq!(LOCK_POLL.samples(), 100);
+}
+
+#[test]
 fn the_direct_frequency_waits_at_most_its_bound() {
     // The longest runs: the lock never seen, both directions to their
     // bound, over every host answer. Each wait of the bus has its own

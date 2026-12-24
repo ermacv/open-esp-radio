@@ -50,7 +50,8 @@ use oer_soc_espressif_esp32s31_hal::{
         root::{Hardware, Hart1Parts, Root as ChipRoot},
     },
 };
-use oer_soc_espressif_family_drivers_system_timer::{LatchStuck, Monotonic};
+use oer_soc_espressif_family_boot::boot_clock::BootClock;
+use oer_soc_espressif_family_drivers_system_timer::LatchStuck;
 use oer_soc_espressif_family_interrupt_table::{Entry, Router, Table};
 use oer_soc_espressif_family_platform_executor::{
     self as executor, Executor, Fault, Root, Roots, Tasks,
@@ -240,7 +241,7 @@ impl<O> Chip<O> {
         let (mut hardware, (tokens, own), hart, hart1) = self.ground(table)?;
         // The counter runs since the bootstrap; it is the program's again after the
         // bring-up, which counts its waits by it.
-        let clock = BootClock::start_initial_latch_check(hardware.system_timer.counter)
+        let clock = BringUpClock::start_initial_latch_check(hardware.system_timer.counter)
             .map_err(|LatchStuck| Fault::CounterLatchStuck)?;
         let hart1 = secondary::bring_up::<S>(hart1, own, &mut hardware.cores, &clock)?;
         hardware.system_timer.counter = clock.into_counter();
@@ -288,7 +289,7 @@ type Ground<T> = (
 );
 
 /// The clock of the bring-up: the system timer's counter, before the program has its time.
-type BootClock = Monotonic<SystimerCounter, { system_timer::TICKS_PER_MICROSECOND }>;
+type BringUpClock = BootClock<SystimerCounter, { system_timer::TICKS_PER_MICROSECOND }>;
 
 /// Hart 0 before its interrupts are enabled: its entries are bound, nothing runs.
 pub struct Hart0<T: Table> {

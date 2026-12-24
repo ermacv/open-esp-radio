@@ -35,13 +35,14 @@
 
 use oer_portable_machine_mmio::{Placement, read_volatile};
 use oer_portable_time_contracts_clock::Clock;
+use oer_portable_time_values::Deadlines;
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::InputTiming;
 use oer_soc_espressif_family_boot::{
     BootFailure, FlashFailure,
     flash::FlashTiming,
-    wait::{Boot, BootDeadline, BootWait},
+    wait::{BootDeadline, BootWait},
 };
 
 use crate::{FLASH_START, FetchSuspended, Flash, FlashGeometry, read, rest::TimedReads};
@@ -175,18 +176,19 @@ impl<P: Placement, Q: Placement> Flash<P, Q> {
     /// A read, a wait or the comparison failed, as the module says: the
     /// controllers and the clock are the take's again, but where the
     /// controllers did not come to rest.
-    pub fn tune<K, S, C, const PAGES: usize, const CANDIDATES: usize>(
+    pub fn tune<K, S, C, D, const PAGES: usize, const CANDIDATES: usize>(
         &mut self,
         suspended: &FetchSuspended<'_, S>,
         keeper: &mut BootClocks<K>,
         region: TuningRegion<'_, PAGES>,
         profile: TuningProfile<'_, CANDIDATES>,
-        deadline: &BootDeadline<'_, C>,
+        deadline: &BootDeadline<'_, C, D>,
     ) -> Result<FlashTiming, BootFailure>
     where
         K: Placement,
         S: Placement,
-        C: Clock<Boot> + ?Sized,
+        C: Clock<D> + ?Sized,
+        D: Deadlines,
     {
         let TuningRegion {
             flash_address,
@@ -231,17 +233,18 @@ impl<P: Placement, Q: Placement> Flash<P, Q> {
 
     /// The clock's change, the candidates' reads, the chosen one applied
     /// and the pages no candidate read compared.
-    fn sweep<K, S, C, const PAGES: usize, const CANDIDATES: usize>(
+    fn sweep<K, S, C, D, const PAGES: usize, const CANDIDATES: usize>(
         &mut self,
         suspended: &FetchSuspended<'_, S>,
         keeper: &mut BootClocks<K>,
         sweep: &Sweep<'_, PAGES, CANDIDATES>,
-        deadline: &BootDeadline<'_, C>,
+        deadline: &BootDeadline<'_, C, D>,
     ) -> Result<FlashTiming, BootFailure>
     where
         K: Placement,
         S: Placement,
-        C: Clock<Boot> + ?Sized,
+        C: Clock<D> + ?Sized,
+        D: Deadlines,
     {
         let TuningProfile {
             flash,

@@ -121,7 +121,8 @@ pub fn execute_rf_close_with_hal<
 
 /// The wake's reset of the analog master: each busy host pulsed and polled
 /// until idle, one observation settle a host, so at most two polls and a
-/// longest stretch of 40 µs of polls and the pulses.
+/// longest stretch of 40 µs of polls and the pulses. The registration gives the same poll a
+/// thousand microseconds; neither bound is measured (`registration::MASTER_RESET`).
 pub(crate) fn reset_wake_i2c_master<
     C: oer_portable_time_contracts_clock::Clock
         + ?Sized
