@@ -58,40 +58,60 @@ const CAUSE: u32 = 0xfff;
 /// which that path reset it before, or this too, where the chip's reset wrote over it.
 const RESET_THE_CHIP: u8 = 0x03;
 
-const CASES: &[Case] = &[Case {
-    name: "hart-1-stops-hart-0-and-locks",
-    run: hart_1_locks,
-}];
+const CASES: &[Case] = &[
+    Case {
+        name: "hart-0-hangs",
+        run: hart_0_hangs,
+    },
+    Case {
+        name: "hart-1-stops-hart-0-and-locks",
+        run: hart_1_locks,
+    },
+];
+
+fn hart_0_hangs(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    ends(cx, 2)
+}
 
 fn hart_1_locks(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let before = cx.call(GetBootStatus, ANSWER)?;
-    cx.measure(
-        "before",
-        serde_json::json!({ "cause": before.raw_reset_reason, "starts": before.starts }),
-    );
-    for time in 0..2 {
-        let found = cx.call(oer_hil_services_hart_1::Lock(u8::from(time == 0)), ANSWER)?;
+    ends(cx, 1)
+}
+
+fn wall() -> String {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|at| format!("{:.3}", at.as_secs_f64()))
+        .unwrap_or_default()
+}
+
+fn ends(cx: &mut Cx<'_>, how: u8) -> Result<(), Failure> {
+    cx.reset()?;
+    for time in 0..2_u8 {
+        let told = cx.call(GetBootStatus, ANSWER)?;
+        let found = cx.call(
+            oer_hil_services_hart_1::Lock(if time == 0 { how } else { 0 }),
+            ANSWER,
+        )?;
         cx.measure(
-            format!("found-{time}"),
+            format!("start-{how}-{time}"),
             serde_json::json!({
+                "wall": wall(),
+                "causes": [told.raw_reset_reason, told.raw_reset_reason_hart1],
+                "end": format!("{:?}", told.end).chars().take(120).collect::<String>(),
+                "starts": told.starts,
                 "saved": found.saved.map(|pc| format!("{pc:#010x}")),
                 "stall": format!("{:#010x}", found.stall),
+                "watchdog": found.watchdog.map(|word| format!("{word:#010x}")),
             }),
         );
-        if time == 1 {
-            break;
+        if time == 0 {
+            std::thread::sleep(Duration::from_secs(25));
+            // Over a reset of the system alone the console stays, and the new start has
+            // answered already.
+            if let Err(Failure::Fail(why) | Failure::Incomplete(why)) = cx.follow_restart() {
+                cx.measure(format!("follow-{how}"), serde_json::json!(why));
+            }
         }
-        std::thread::sleep(Duration::from_secs(25));
-        cx.follow_restart()?;
-        let told = cx.call(GetBootStatus, ANSWER)?;
-        cx.measure(
-            "told",
-            serde_json::json!({
-                "causes": [told.raw_reset_reason, told.raw_reset_reason_hart1],
-                "end": format!("{:?}", told.end),
-                "starts": told.starts,
-            }),
-        );
     }
     Ok(())
 }

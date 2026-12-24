@@ -177,6 +177,7 @@ pub struct Lock(pub u8);
 pub struct Locking {
     pub saved: [u32; 2],
     pub stall: u32,
+    pub watchdog: [u32; 3],
 }
 
 /// Hart 1 keeps its executor for good.

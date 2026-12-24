@@ -86,6 +86,7 @@ enum Order {
     Stray(Which),
     Trap,
     Lock,
+    Starve,
     Hang,
 }
 
@@ -443,6 +444,14 @@ impl Bench<'_> {
                         .await;
                     harts::trap(&self.timer, at)
                 }
+                Order::Starve => {
+                    self.timer
+                        .wait_until(self.after(Duration::from_millis(100)))
+                        .await;
+                    loop {
+                        let _ = self.timer.now();
+                    }
+                }
                 Order::Lock => {
                     // The answer goes out before it.
                     let at = self.after(Duration::from_millis(100));
@@ -652,17 +661,26 @@ impl service::Commander for Ordering {
 
     async fn lock(&mut self, go: service::Lock) -> service::Locking {
         if go.0 != 0 {
-            self.order.ready().await.send(Order::Lock);
+            self.order.ready().await.send(if go.0 == 1 {
+                Order::Lock
+            } else {
+                Order::Starve
+            });
         }
         #[allow(unsafe_code)]
         // SAFETY: two words of SRAM that nobody writes, and a PMU word without a read's effect.
-        let (saved, stall) = unsafe {
+        let (saved, stall, watchdog) = unsafe {
             (
                 core::ptr::read_volatile(0x2f07_fff8 as *const [u32; 2]),
                 core::ptr::read_volatile(0x2070_41ec as *const u32),
+                core::ptr::read_volatile(0x2080_1000 as *const [u32; 3]),
             )
         };
-        service::Locking { saved, stall }
+        service::Locking {
+            saved,
+            stall,
+            watchdog,
+        }
     }
 
     async fn hang(&mut self, _: Hang) -> Hanging {
