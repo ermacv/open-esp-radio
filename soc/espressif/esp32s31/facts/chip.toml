@@ -167,7 +167,9 @@ starters = ["*Cores*::start*", "_runtime_start_h*"]
 # `components/esp_hw_support/port/esp32s31/cpu_region_protect.c`: "without
 # setting this, psram cannot be reached"). An entry disables every entry,
 # then programs this ascending top-of-range chain, each gap between two
-# ranges an enabled entry without access, as ESP-IDF's invalid regions are.
+# ranges and what lies above the last one an enabled entry without access, as
+# ESP-IDF's invalid regions are. Above the PSRAM lie the flash's and the PSRAM's
+# windows past the data cache, which nothing of ours uses.
 # A `region` names a `[memory]` region and takes its bounds and attributes
 # (`internal-sram` the whole internal SRAM, with `sram`'s attributes); a
 # range without one states its bounds, access and cacheability.

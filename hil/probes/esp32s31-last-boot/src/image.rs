@@ -6,7 +6,7 @@ use core::{convert::Infallible, pin::pin};
 
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_last_boot::{
-    self as service, End, Ending, FAULT, REFUSED, Request, SayWell, Way,
+    self as service, End, Ending, FAULT, LOAD_ANSWERED, REFUSED, Request, SayWell, Way,
 };
 use oer_portable_memory_hand_over::{
     AtomicWaker, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
@@ -190,5 +190,10 @@ async fn end(
             program_fault(cores, name!(REASON; 32))
         }
         Way::Restart => restart_chip(cores),
+        Way::Unmapped(window) => {
+            const REASON: &str = LOAD_ANSWERED;
+            crate::unmapped::load(window);
+            program_fault(cores, name!(REASON; 32))
+        }
     }
 }

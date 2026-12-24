@@ -8,7 +8,9 @@
 use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
-use oer_hil_services_last_boot::{End, FAULT, REFUSED, Request, SayWell, Way};
+use oer_hil_services_last_boot::{
+    End, FAULT, LOAD_ANSWERED, LOADED_AT, REFUSED, Request, SayWell, Way, Window,
+};
 use oer_protocols_hil_protocol::{
     Service as _,
     base::{self, BootEvidence, GetBootStatus, ResetReason},
@@ -31,10 +33,13 @@ fn main() -> oer_hil_host_harness::Main {
     oer_hil_host_harness::main(&SCENARIO, &[oer_hil_host_harness::Group::any(CASES)])
 }
 
-/// `mcause`'s exception code, its lower twelve bits under the CLIC, and the code of an
-/// illegal instruction (RISC-V Privileged ISA, `mcause`).
+/// `mcause`'s exception code, its lower twelve bits under the CLIC, and the codes of an
+/// illegal instruction and of a load access fault (RISC-V Privileged ISA, `mcause`).
 const CAUSE: u32 = 0xfff;
 const ILLEGAL_INSTRUCTION: u32 = 2;
+const LOAD_ACCESS_FAULT: u32 = 5;
+/// The bits of an address that [`LOADED_AT`] gives.
+const OFFSET: u32 = 0xfff;
 
 /// A step: what is done to the running program, and what the next start is told.
 struct Step {
@@ -62,6 +67,8 @@ enum Told {
     Refused(&'static str),
     /// An exception on an instruction that is none.
     IllegalInstruction,
+    /// An access fault of the load from an unmapped page, by its address.
+    RefusedLoad,
     Program(&'static str),
     Restart,
     Another,
@@ -75,7 +82,16 @@ impl Told {
             base::End::Exception(fault) if fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION => {
                 Self::IllegalInstruction
             }
+            base::End::Exception(fault)
+                if fault.trap.mcause & CAUSE == LOAD_ACCESS_FAULT
+                    && fault.trap.mtval & OFFSET == LOADED_AT =>
+            {
+                Self::RefusedLoad
+            }
             base::End::Program { reason } if reason.as_str() == FAULT => Self::Program(FAULT),
+            base::End::Program { reason } if reason.as_str() == LOAD_ANSWERED => {
+                Self::Program(LOAD_ANSWERED)
+            }
             base::End::Restart => Self::Restart,
             base::End::Refused { .. }
             | base::End::Program { .. }
@@ -138,6 +154,20 @@ const STEPS: &[Step] = &[
         cause: ResetReason::Software,
         end: Told::Program(FAULT),
         starts: 1,
+    },
+    Step {
+        name: "unmapped-flash",
+        act: Act::End(Way::Unmapped(Window::Flash)),
+        cause: ResetReason::Software,
+        end: Told::Program(LOAD_ANSWERED),
+        starts: 2,
+    },
+    Step {
+        name: "unmapped-psram",
+        act: Act::End(Way::Unmapped(Window::Psram)),
+        cause: ResetReason::Software,
+        end: Told::RefusedLoad,
+        starts: 3,
     },
 ];
 
@@ -242,5 +272,29 @@ mod tests {
         };
         assert_eq!(Told::of(&refused(REFUSED)), Told::Refused(REFUSED));
         assert_eq!(Told::of(&refused("console-retire")), Told::Another);
+    }
+
+    /// A load access fault is the one that was asked for only at its address.
+    #[test]
+    fn a_load_s_fault_at_another_address_is_another() {
+        let fault = |mcause, mtval| {
+            Told::of(&base::End::Exception(base::ExceptionFault {
+                trap: base::TrapState {
+                    hart: 0,
+                    mcause,
+                    mepc: 0,
+                    mtval,
+                    ra: 0,
+                    sp: 0,
+                    mscratch: 0,
+                },
+                observed: None,
+            }))
+        };
+        let clic = 0x3800_0000;
+        let address = 0x53ff_f000 | LOADED_AT;
+        assert_eq!(fault(clic | LOAD_ACCESS_FAULT, address), Told::RefusedLoad);
+        assert_eq!(fault(clic | LOAD_ACCESS_FAULT, 0), Told::Another);
+        assert_eq!(fault(clic | 7, address), Told::Another);
     }
 }

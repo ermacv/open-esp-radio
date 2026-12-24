@@ -81,6 +81,8 @@ pub struct PmaCsrs {
     pub entries: u16,
     /// An address CSR holds the byte address shifted right by this.
     pub address_shift: u8,
+    /// The bytes every bound is a multiple of: an address CSR keeps no lower bits.
+    pub granule: u32,
     /// Configuration bits.
     pub enable: u32,
     pub execute: u32,
