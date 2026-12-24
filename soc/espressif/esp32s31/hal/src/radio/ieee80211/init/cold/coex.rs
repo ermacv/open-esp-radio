@@ -1,10 +1,7 @@
 //! Ownership boundary for the complete cold COEX/PTI transaction.
 
-use crate::{
-    radio::coex::{CoexEventId, CoexPti},
-    types::MacPti,
-};
-use oer_ip_espressif_wifi_mac_block::ColdPriorities;
+use crate::radio::coex::{CoexEventId, CoexPti};
+use oer_ip_espressif_wifi_mac_block::{ColdPriorities, Pti};
 use oer_portable_values_bounded::bits::U32;
 
 /// The four OSI coexistence event numbers queried by complete cold init.
@@ -52,10 +49,10 @@ const fn numbered<const NUMBER: u8>() -> CoexEventId {
 
 /// One four-bit priority returned by `_coex_pti_get`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacCoexPti(MacPti);
+pub struct MacCoexPti(Pti);
 
 impl MacCoexPti {
-    const fn pti(self) -> MacPti {
+    const fn pti(self) -> Pti {
         self.0
     }
 }
@@ -64,7 +61,7 @@ impl From<CoexPti> for MacCoexPti {
     fn from(pti: CoexPti) -> Self {
         // The field holds every number below sixteen, checked by the `From`
         // where it is monomorphized.
-        Self(MacPti::from_bits(U32::from(pti.index())))
+        Self(Pti::from_bits(U32::from(pti.index())))
     }
 }
 

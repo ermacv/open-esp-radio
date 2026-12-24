@@ -8,9 +8,6 @@
 /// every interface field of the MAC takes.
 pub use oer_ip_espressif_wifi_mac_block::registers::dictionaries::Interface as MacInterface;
 
-/// A priority of the packet-traffic information, under the HAL's name.
-pub use oer_ip_espressif_wifi_mac_block::Pti as MacPti;
-
 /// The interface's selector in a TX queue's `PLCP1.BSSID_SELECT`, which the
 /// model leaves a number: the HAL writes the interface's own value there.
 ///
@@ -139,6 +136,54 @@ impl WifiDescriptorAddressLow {
 
     /// Return the checked numeric value.
     pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+/// One reviewed four-bit Wi-Fi packet-traffic-information value. Its scheduling policy remains outside the PAC.
+///
+/// The transmission's and the beacon's, until their files are the unit's: the
+/// cold start takes the unit's own.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct MacPti(
+    oer_portable_values_bounded::bits::U32<
+        { oer_ip_espressif_wifi_mac_block::registers::default_control::WIFI_DEFAULT_PTI_WIDTH },
+    >,
+);
+
+impl MacPti {
+    pub const MIN: u32 = 0x00000000;
+    pub const MAX: u32 =
+        oer_ip_espressif_wifi_mac_block::registers::default_control::WIFI_DEFAULT_PTI_MAX;
+
+    /// Construct a value only when it lies in the reviewed inclusive range.
+    pub const fn new(value: u32) -> Option<Self> {
+        match oer_portable_values_bounded::bits::U32::new(value) {
+            Ok(bits) => Some(Self(bits)),
+            Err(_) => None,
+        }
+    }
+
+    /// The value of a 4-bit field, which the range holds whole.
+    pub const fn from_bits(
+        bits: oer_portable_values_bounded::bits::U32<
+            { oer_ip_espressif_wifi_mac_block::registers::default_control::WIFI_DEFAULT_PTI_WIDTH },
+        >,
+    ) -> Self {
+        Self(bits)
+    }
+
+    /// Return the checked numeric value.
+    pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+
+    /// The priority as the four-bit PTI fields hold it.
+    pub const fn field(
+        self,
+    ) -> oer_portable_values_bounded::bits::U32<
+        { oer_ip_espressif_wifi_mac_block::registers::default_control::WIFI_DEFAULT_PTI_WIDTH },
+    > {
         self.0
     }
 }

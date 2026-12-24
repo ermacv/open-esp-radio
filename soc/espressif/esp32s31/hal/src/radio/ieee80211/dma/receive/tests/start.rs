@@ -11,6 +11,7 @@
 use core::future::Future as _;
 use core::mem::MaybeUninit;
 use core::task::{Context, Poll, Waker};
+use oer_ip_espressif_wifi_mac_block::Pti;
 use std::boxed::Box;
 use std::vec::Vec;
 
@@ -38,8 +39,7 @@ use crate::radio::ieee80211::init::{
 use crate::radio::ieee80211::registers::journal::{MacParts, with_mac_parts, words};
 use crate::radio::phy::registers::journal::RadioMemories;
 use crate::types::{
-    MacInterface, MacPti, MacRtcCalibration, MacTxPowerEntry, MacTxPowerPair, MacTxPowerTable,
-    PhyLowRate,
+    MacInterface, MacRtcCalibration, MacTxPowerEntry, MacTxPowerPair, MacTxPowerTable, PhyLowRate,
 };
 
 type Answer = fn(&Read) -> u32;
@@ -183,10 +183,10 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     walker.enable_mac_rx_hw_beacon_reload();
     registers.start_timer_update_by_slow_clock(MacRtcCalibration::from_osi_value(0x1_2345));
     let [one, two, three, four] = [
-        MacPti::from_bits(U32::constant::<1>()),
-        MacPti::from_bits(U32::constant::<2>()),
-        MacPti::from_bits(U32::constant::<3>()),
-        MacPti::from_bits(U32::constant::<4>()),
+        Pti::from_bits(U32::constant::<1>()),
+        Pti::from_bits(U32::constant::<2>()),
+        Pti::from_bits(U32::constant::<3>()),
+        Pti::from_bits(U32::constant::<4>()),
     ];
     registers.mac.init_priorities(ColdPriorities {
         receive_ack: two,
