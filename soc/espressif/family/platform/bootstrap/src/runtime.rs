@@ -324,7 +324,7 @@ impl<'a> Published<'a> {
 ///     layout: &Layout,
 ///     payload: &[u8],
 ///     psram: &mut [u8],
-///     deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, impl oer_portable_time_contracts_clock::Clock>,
+///     deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, impl oer_portable_time_contracts_clock::Clock<oer_soc_espressif_family_boot::wait::Boot>>,
 /// ) {
 ///     let staged = stage(layout, payload, psram, deadline, |_| {}).expect("valid image");
 ///     psram.fill(0);
