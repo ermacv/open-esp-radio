@@ -100,7 +100,7 @@ use oer_protocols_ieee80211_core_security_rsn::{
     sae::computation::SaeCredential,
     sae::station::{SaeComputing, StationAsker},
     supplicant::{
-        RsnConnectedAction, RsnConnectedMessage3, RsnConnectedProcessError, RsnConnectedSupplicant,
+        RsnConnectedMessage3, RsnConnectedProcessError, RsnConnectedSupplicant,
         RsnConnectedSupplicantError, RsnGroupKeyFrame, RsnGroupKeyInstallRequest,
         RsnPairwiseRenewal, RsnStaDeadlineEvent, RsnStaEapol, RsnStaError, RsnStaGroupInstall,
         RsnStaHandshake, RsnStaKeyInstallRequest, RsnStaResponseDeadline, RsnStaResponseWait,
@@ -324,6 +324,10 @@ pub enum StaInput<'id, T: StaTypes, K> {
     /// does ([`LinkAction::Return`]). A write out at the port's stop has no
     /// end: the stop is the end of the run's keys ([`Station::finish`]).
     PairwiseKeyEnded(KeyWritten),
+    /// A frame to the group was verified under the installed group key of this ID while another
+    /// is installed. The older ones go ([`StaAction::RemoveGroupKey`]): the access point sends
+    /// under this one now, and under theirs who left the network may.
+    GroupKeyHeard(GroupKeyId),
     /// The operation of [`StaAction::Compute`] ended. It comes for every one,
     /// also after the join that asked for it, a stop or a restart.
     Computed(Completion<StationAsker>),
@@ -407,6 +411,14 @@ pub enum StaAction<'a, 'id, T: StaTypes, K> {
         key: Ccmp128Key,
         /// The highest packet number the access point says it used: a frame
         /// is received above it.
+        received: CcmpPacketNumber,
+    },
+    /// The access point told the installed group key of `key_id` again, with a higher packet
+    /// number: no frame at or below it is received any more. At once.
+    RaiseGroupKey {
+        /// Its key ID.
+        key_id: GroupKeyId,
+        /// The highest packet number the access point says it used.
         received: CcmpPacketNumber,
     },
     /// Remove the installed group key of `key_id`, at once.
@@ -1870,7 +1882,7 @@ impl ConnectedRsn {
             .key_frame()
             .map_err(RsnConnectedSupplicantError::from)?
             .message();
-        let action = match (message, protection) {
+        let request = match (message, protection) {
             // It carries no MIC: one that came open may be anybody's.
             (EapolKeyMessage::PairwiseMessage1, EapolProtection::Pairwise) => {
                 let nonce = Nonce::new(callbacks.nonce());
@@ -1891,7 +1903,7 @@ impl ConnectedRsn {
                         self.renewed(keys, now);
                         return Ok(());
                     }
-                    Ok(RsnConnectedMessage3::Repeat(action)) => Ok(action),
+                    Ok(RsnConnectedMessage3::Again(request)) => Ok(request),
                     Err(error) => Err(error),
                 }
             }
@@ -1900,55 +1912,9 @@ impl ConnectedRsn {
                 .on_group_message1(eapol, callbacks.aes_engine()),
             _ => Err(RsnConnectedSupplicantError::UnsupportedMessage),
         };
-        let result = match action {
+        let result = match request {
             Err(error) => Err(error),
-            Ok(RsnConnectedAction::Retransmit(frame))
-                if message == EapolKeyMessage::PairwiseMessage3 =>
-            {
-                let repeated = frame
-                    .key_frame()
-                    .map_err(RsnConnectedSupplicantError::from)?
-                    .replay_counter();
-                // While its keys are being installed, its Message 4 is still
-                // to go.
-                let installing = matches!(
-                    &self.rekey,
-                    Rekey::Install(current, _) if current.replay_counter() == repeated
-                );
-                if let Rekey::Renewal(Renewal {
-                    step: RenewalStep::Message4 { answer, .. },
-                    ..
-                }) = &mut self.rekey
-                {
-                    *answer = answer.asked_again();
-                    Ok(())
-                } else if installing || self.deferred.has_newer_message3(repeated.get()) {
-                    Err(RsnConnectedSupplicantError::StaleReplayCounter)
-                } else {
-                    if matches!(self.pairwise, PairwiseResponse::None) {
-                        self.pairwise = PairwiseResponse::Send(EapolResponse { frame, protection });
-                    }
-                    Ok(())
-                }
-            }
-            Ok(RsnConnectedAction::Retransmit(frame)) => {
-                if self.deferred.has_newer_group(
-                    frame
-                        .key_frame()
-                        .map_err(RsnConnectedSupplicantError::from)?
-                        .replay_counter()
-                        .get(),
-                ) {
-                    Err(RsnConnectedSupplicantError::StaleReplayCounter)
-                } else {
-                    // An exact duplicate coalesces with its current GM2.
-                    if matches!(self.rekey, Rekey::None) {
-                        self.rekey = Rekey::Send(EapolResponse { frame, protection });
-                    }
-                    Ok(())
-                }
-            }
-            Ok(RsnConnectedAction::GroupKeyData(request)) => {
+            Ok(request) => {
                 let current = match &self.rekey {
                     Rekey::Unwrap(current, _) => current.replay_counter(),
                     _ => self.supplicant.replay_counter(),
@@ -2389,6 +2355,12 @@ impl LeaveStep {
     }
 }
 
+/// Whether `frame` is addressed to one device.
+fn to_one(frame: &[u8]) -> bool {
+    oer_protocols_ieee80211_wire::frame::DecodedHeader::decode(frame)
+        .is_some_and(|header| IndividualAddress::new(header.receiver()).is_some())
+}
+
 /// A checked management disconnect from the selected BSS.
 fn peer_disconnect(frame: &[u8], local: OwnAddress, bssid: Bssid) -> Option<ReasonCode> {
     oer_protocols_ieee80211_wire::station::parse_sta_disconnect(frame, local, bssid)
@@ -2401,7 +2373,7 @@ struct NoGroupKey;
 
 /// A group key's checked wire ID and temporal key.
 fn group_key(install: &RsnKeyInstall) -> Option<(GroupKeyId, Ccmp128Key)> {
-    let RsnKeyKind::Group { key_id, .. } = install.kind() else {
+    let RsnKeyKind::Group(key_id) = install.kind() else {
         return None;
     };
     Some((key_id, Ccmp128Key::new(install.key().as_bytes())))
@@ -2439,6 +2411,7 @@ enum Owed<'id, T: StaTypes, K> {
         key: Ccmp128Key,
         received: CcmpPacketNumber,
     },
+    RaiseGroup(GroupKeyId, CcmpPacketNumber),
     RemoveGroup(GroupKeyId),
     /// A request, with the place it takes.
     Request(ChannelRequest<K>, LeasePlace<'id, T::ArbiterPath>),
@@ -3068,6 +3041,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                 key,
                 received,
             },
+            Owed::RaiseGroup(key_id, received) => StaAction::RaiseGroupKey { key_id, received },
             Owed::RemoveGroup(key_id) => StaAction::RemoveGroupKey { key_id },
             Owed::Exchange(lease) => StaAction::ExchangeLease(lease),
             Owed::Request(request, place) => StaAction::RequestChannel(request, place),
@@ -3464,6 +3438,10 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         }
                     }
                 }
+                return;
+            }
+            StaInput::GroupKeyHeard(key_id) => {
+                self.keys.groups.heard(key_id);
                 return;
             }
             StaInput::PairwiseKeyEnded(end) => {
@@ -4696,14 +4674,19 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         None
                     }
                     None => {
-                        if matches!(
-                            peer_disconnect(frame, self.config.address, connected.bssid),
-                            Some(
-                                ReasonCode::INVALID_CLASS2_FRAME | ReasonCode::INVALID_CLASS3_FRAME
+                        // To the station alone: one to everybody would have every station ask
+                        // at once (IEEE Std 802.11-2024, 11.13).
+                        if to_one(frame)
+                            && matches!(
+                                peer_disconnect(frame, self.config.address, connected.bssid),
+                                Some(
+                                    ReasonCode::INVALID_CLASS2_FRAME
+                                        | ReasonCode::INVALID_CLASS3_FRAME
+                                )
                             )
-                        ) && management
-                            .start_query(now, || self.config.callbacks.nonce())
-                            .is_err()
+                            && management
+                                .start_query(now, || self.config.callbacks.nonce())
+                                .is_err()
                         {
                             return leave_connected(
                                 connected,
@@ -5181,6 +5164,11 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 ActionProgress::Transition,
             );
         }
+        // Before a key that comes: what is replaced is no more there to be compared with.
+        if let Some(key_id) = self.keys.groups.replaced() {
+            let owed = self.remove_group(key_id);
+            return (Change::Keep, ActionProgress::Action(owed));
+        }
         if let Some(action) = connected.block_ack.take()
             && let Some(epoch) = (*self.epoch)
         {
@@ -5498,14 +5486,18 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         request: &RsnKeyInstall,
     ) -> Result<Option<Owed<'id, T, K>>, NoGroupKey> {
         let (key_id, key) = group_key(request).ok_or(NoGroupKey)?;
-        Ok(match self.keys.groups.next(key_id, &key) {
+        let received = CcmpPacketNumber::from_receive_sequence(*request.receive_sequence())
+            .map_err(|_| NoGroupKey)?;
+        Ok(match self.keys.groups.next(key_id, &key, received) {
             Next::Installed => None,
+            Next::Raise => {
+                self.keys.groups.raised(key_id, received);
+                Some(Owed::RaiseGroup(key_id, received))
+            }
             Next::Remove(key_id) => Some(self.remove_group(key_id)),
             Next::Install => {
-                let received = CcmpPacketNumber::from_receive_sequence(*request.receive_sequence())
-                    .map_err(|_| NoGroupKey)?;
                 let kept = Ccmp128Key::new(key.as_bytes());
-                self.keys.groups.installed(key_id, kept);
+                self.keys.groups.installed(key_id, kept, received);
                 Some(Owed::InstallGroup {
                     key_id,
                     key,

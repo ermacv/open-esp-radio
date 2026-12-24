@@ -111,15 +111,20 @@ impl FrameControl {
         self.fields().type_and_subtype() == 0b11_1000
     }
 
-    /// A Null or a QoS Null data frame: a data frame with no frame body.
+    /// A data frame whose body is an MSDU behind its LLC/SNAP header, or an A-MSDU: Data, and
+    /// QoS Data with any of its CF bits. A Null has no body; an EBCS Data frame's (subtype 1) is
+    /// not laid out so, and the rest are reserved or have none.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 9.2.4.1.3, Table 9-1 (data subtypes 4,
-    /// Null, and 12, QoS Null).
-    pub const fn is_null_data(self) -> bool {
+    /// SOURCE: IEEE Std 802.11-2024, 9.2.4.1.3, Table 9-1.
+    pub const fn carries_msdu(self) -> bool {
         self.is_data()
             && matches!(
                 self.data_subtype(),
-                DataSubtype::Null | DataSubtype::QosNull
+                DataSubtype::Data
+                    | DataSubtype::QosData
+                    | DataSubtype::QosDataCfAck
+                    | DataSubtype::QosDataCfPoll
+                    | DataSubtype::QosDataCfAckCfPoll
             )
     }
 

@@ -237,6 +237,12 @@ impl<'id> Told<'id> for Controller {
     }
     fn key_ended<const PEERS: usize>(&mut self, _peer: Peer<PEERS>, _end: KeyWritten) {}
     fn reply_owed<const PEERS: usize>(&mut self, _peer: Peer<PEERS>) {}
+    fn group_heard<const PEERS: usize>(
+        &mut self,
+        _peer: Peer<PEERS>,
+        _key_id: oer_protocols_ieee80211_wire::ccmp::GroupKeyId,
+    ) {
+    }
     fn frame<M: RxMetadata, const PEERS: usize>(
         &mut self,
         _of: FrameOf<PEERS>,

@@ -43,6 +43,7 @@ pub struct AdmittedData<'a> {
 impl<'a> AdmittedData<'a> {
     /// Admit one infrastructure downlink. Protected MPDUs require explicit
     /// integrity evidence. Null, QoS Null and other subtypes without an MSDU
+    /// ([`carries_msdu`](oer_protocols_ieee80211_wire::frame::FrameControl::carries_msdu))
     /// are rejected, even when bytes resembling LLC/SNAP follow the header.
     pub fn admit(
         header: DecodedHeader<'a>,
@@ -52,7 +53,7 @@ impl<'a> AdmittedData<'a> {
     ) -> Result<Self, RxDropReason> {
         let control = header.control();
         let fields = control.fields();
-        if !control.is_data() || fields.no_data() || !fields.from_ds() || fields.to_ds() {
+        if !control.carries_msdu() || !fields.from_ds() || fields.to_ds() {
             return Err(RxDropReason::FrameKind);
         }
         let receiver = header.receiver();
@@ -225,7 +226,7 @@ mod tests {
                 );
                 frame[0] = 0x08 | (subtype << 4);
                 let result = admit(&frame, Integrity::DecryptedAndVerified);
-                if matches!(subtype, 0..=3 | 8..=11) {
+                if matches!(subtype, 0 | 8..=11) {
                     let admitted = result.unwrap();
                     let parts = admitted.msdus().unwrap().next().unwrap().unwrap();
                     assert_eq!(parts.ether_type, EtherType::new(0x888e));

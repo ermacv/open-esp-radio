@@ -12,8 +12,8 @@ use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::bip::IgtkKeyId;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::eapol::{
-    GTK_KDE_LEN, GtkKde, GtkKdeInfo, GtkTx, IGTK_KDE_LEN, IgtkKde, Kde, KeyDataElements,
-    key_data_padding, write_key_data_padding,
+    GTK_KDE_LEN, GtkKde, GtkKdeInfo, IGTK_KDE_LEN, IgtkKde, Kde, KeyDataElements, key_data_padding,
+    write_key_data_padding,
 };
 use oer_protocols_ieee80211_wire::element::ElementId;
 use oer_protocols_ieee80211_wire::security::GroupManagementCipher;
@@ -24,17 +24,14 @@ use zeroize::Zeroizing;
 pub struct RsnGtk {
     #[zeroize(skip)]
     key_id: GroupKeyId,
-    #[zeroize(skip)]
-    tx: GtkTx,
     key: Ccmp128Key,
 }
 
 impl RsnGtk {
     /// Copy borrowed key data straight into its zeroizing protocol owner.
-    pub const fn new(key_id: GroupKeyId, tx: GtkTx, key: &[u8; RSN_GTK_LEN]) -> Self {
+    pub const fn new(key_id: GroupKeyId, key: &[u8; RSN_GTK_LEN]) -> Self {
         Self {
             key_id,
-            tx,
             key: Ccmp128Key::new(key),
         }
     }
@@ -46,21 +43,15 @@ impl RsnGtk {
     /// The source refused the draw.
     pub fn draw<R: RandomSource>(
         key_id: GroupKeyId,
-        tx: GtkTx,
         random: &mut R,
     ) -> Result<Self, RandomRefused> {
         let mut octets = Zeroizing::new([0; RSN_GTK_LEN]);
         random.fill(octets.as_mut_slice())?;
-        Ok(Self::new(key_id, tx, &octets))
+        Ok(Self::new(key_id, &octets))
     }
 
     pub const fn key_id(&self) -> GroupKeyId {
         self.key_id
-    }
-
-    /// The GTK KDE's Tx bit.
-    pub const fn tx(&self) -> GtkTx {
-        self.tx
     }
 
     /// The GTK, a CCMP-128 temporal key, lent.
@@ -207,7 +198,7 @@ impl<const N: usize> RsnPlainKeyData<N> {
             .split_first_chunk_mut::<GTK_KDE_LEN>()
             .ok_or(RsnFrameError::CapacityExceeded)?;
         *gtk_kde = GtkKde {
-            info: GtkKdeInfo::new(gtk.key_id).with_tx(gtk.tx),
+            info: GtkKdeInfo::new(gtk.key_id),
             key: gtk.key().as_bytes(),
         }
         .encode();
@@ -338,8 +329,7 @@ fn parse_key_data(
                         if gtk.is_some() {
                             return Err(RsnFrameError::DuplicateGtk);
                         }
-                        let key_id = info.group_key_id().ok_or(RsnFrameError::InvalidKeyId)?;
-                        gtk = Some(RsnGtk::new(key_id, info.tx(), key));
+                        gtk = Some(RsnGtk::new(info.group_key_id(), key));
                     }
                     KdeDataType::IGTK => {
                         if group_management.is_none() {

@@ -6,16 +6,12 @@ use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 
 use crate::{Ptk, RsnInterface, frames::RsnGtk};
-use oer_protocols_ieee80211_wire::eapol::GtkTx;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RsnKeyKind {
     Pairwise,
-    /// A group key and its GTK KDE's Tx bit.
-    Group {
-        key_id: GroupKeyId,
-        tx: GtkTx,
-    },
+    /// The group key of this ID.
+    Group(GroupKeyId),
 }
 
 /// One key installation request with all key material owned by the request.
@@ -47,10 +43,7 @@ impl RsnKeyInstall {
         Self {
             interface,
             peer: Eui48::BROADCAST,
-            kind: RsnKeyKind::Group {
-                key_id: gtk.key_id(),
-                tx: gtk.tx(),
-            },
+            kind: RsnKeyKind::Group(gtk.key_id()),
             receive_sequence,
             key: gtk.install_key(),
         }

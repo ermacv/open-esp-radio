@@ -591,6 +591,8 @@ pub(super) struct Controller {
     pub frames_at_client: Vec<usize>,
     /// The peers a reply of the receive agreements was told owed to.
     pub replies: Vec<u8>,
+    /// The key ID of each group frame told as taken while two group keys were installed.
+    pub groups_heard: Vec<u8>,
 }
 
 /// A [`ClientEvent`], its peer by its index.
@@ -642,6 +644,10 @@ impl<'id> Told<'id> for Controller {
 
     fn reply_owed<const PEERS: usize>(&mut self, peer: Peer<PEERS>) {
         self.replies.push(peer.to_u8());
+    }
+
+    fn group_heard<const PEERS: usize>(&mut self, _peer: Peer<PEERS>, key_id: GroupKeyId) {
+        self.groups_heard.push(key_id.get());
     }
 
     fn frame<M: RxMetadata, const PEERS: usize>(
@@ -813,6 +819,7 @@ impl<'id, L: Queues, const P: usize> Around<'id, L, P> {
                 clients: Vec::new(),
                 frames_at_client: Vec::new(),
                 replies: Vec::new(),
+                groups_heard: Vec::new(),
             },
             micros: 1,
         }

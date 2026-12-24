@@ -355,22 +355,20 @@ fn every_control_subtype_has_a_known_or_refused_layout() {
     );
 }
 
-/// A Null and a QoS Null are data frames with no body; Data, QoS Data and a
-/// management frame of the same subtype numbers are not (IEEE Std
-/// 802.11-2020, 9.2.4.1.3, Table 9-1).
+/// Of the data subtypes 0 and 8 to 11 carry an MSDU, and a management frame of the same numbers
+/// none (IEEE Std 802.11-2024, 9.2.4.1.3, Table 9-1).
 #[test]
-fn a_null_and_a_qos_null_are_the_data_frames_with_no_body() {
-    let control = |byte: u8| FrameControl::new(FrameControlFields::from_bytes([byte, 0])).unwrap();
+fn five_data_subtypes_carry_an_msdu() {
     // Type in bits 2-3, subtype in bits 4-7.
-    assert!(control(0x48).is_null_data(), "Null");
-    assert!(control(0xc8).is_null_data(), "QoS Null");
-    assert!(!control(0x08).is_null_data(), "Data");
-    assert!(!control(0x88).is_null_data(), "QoS Data");
-    assert!(!control(0x40).is_null_data(), "a probe request, subtype 4");
-    assert!(
-        !control(0xc0).is_null_data(),
-        "a deauthentication, subtype 12"
-    );
+    let carries = |kind: u8, subtype: u8| {
+        let fields = FrameControlFields::from_bytes([subtype << 4 | kind << 2, 0]);
+        FrameControl::new(fields).unwrap().carries_msdu()
+    };
+    for subtype in 0..16 {
+        let expected = matches!(subtype, 0 | 8..=11);
+        assert_eq!(carries(2, subtype), expected, "data subtype {subtype}");
+        assert!(!carries(0, subtype), "management subtype {subtype}");
+    }
 }
 
 /// A decoded header's every field is the one at its place in the octets.

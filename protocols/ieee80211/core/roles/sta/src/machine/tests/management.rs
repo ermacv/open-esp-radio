@@ -100,20 +100,28 @@ fn associated<'id>(mint: Mint<'id, TestPools>) -> (World<'id>, Ptk, Vec<u8>) {
     let mut beacon = wpa2_beacon();
     beacon[55..].copy_from_slice(&rsn);
     let (world, ptk) = wpa2_associated_by::<2>(mint, &beacon);
+    let m3 = message3(&ptk, 2);
+    (world, ptk, m3)
+}
+
+/// The access point's Message 3 under `counter`.
+fn message3(ptk: &Ptk, counter: u64) -> Vec<u8> {
+    let mut rsn = RSN;
+    rsn[20] |= 0x80;
     let plain = key_data(Some(&rsn), 0x99, 0x77);
     let wrapped = software_wrap(ptk.kek(), &plain).unwrap();
     let m3 = RsnTxFrame::<512>::message3(
         Akm::Psk,
         Eui48::new(LOCAL),
-        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(2),
+        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(counter),
         ANONCE,
         [0; 8],
         wrapped.as_bytes(),
     )
     .unwrap()
-    .authenticate(&ptk, &mut SoftwareAes128)
+    .authenticate(ptk, &mut SoftwareAes128)
     .unwrap();
-    (world, ptk, eapol_frame(m3.as_bytes()))
+    eapol_frame(m3.as_bytes())
 }
 
 pub(super) fn connected<'id>(mint: Mint<'id, TestPools>) -> (World<'id>, Ptk, Vec<u8>) {
@@ -241,7 +249,7 @@ fn a_refused_engine_drops_a_protected_disconnect_without_advancing_its_replay_st
 #[test]
 fn query_requests_are_protected_and_replays_cannot_create_another_response() {
     installed(|mint| {
-        let (mut world, _, m3) = connected(mint);
+        let (mut world, ptk, _) = connected(mint);
         let first = wire(QUERY_REQUEST);
         world.receive(at(40), &first);
         let response = world.frames.last().unwrap();
@@ -250,8 +258,8 @@ fn query_requests_are_protected_and_replays_cannot_create_another_response() {
         let count = world.frames.len();
         world.receive(at(41), &first);
         assert_eq!(world.frames.len(), count);
-        // Exact completed M3 recovery must not reset PMF's pairwise PN.
-        world.receive(at(42), &m3);
+        // A Message 3 that comes again must not reset PMF's pairwise PN.
+        world.receive(at(42), &message3(&ptk, 3));
         let count = world.frames.len();
         world.receive(at(43), &first);
         assert_eq!(world.frames.len(), count);
@@ -626,16 +634,36 @@ fn an_sa_query_begun_away_waits_for_the_stations_return() {
     });
 }
 
+/// The station asks its access point whether the link stands for a frame to itself alone: one
+/// to everybody would have every station of the network ask at once (IEEE Std 802.11-2024, 11.13).
+#[test]
+fn a_disconnect_to_everybody_begins_no_query() {
+    for (to_all, asks) in [(true, false), (false, true)] {
+        installed(|mint| {
+            let (mut world, _, _) = connected(mint);
+            let before = world.frames.len();
+            let mut frame = plain_disconnect(0xc0, 7);
+            if to_all {
+                frame[4..10].fill(0xff);
+            }
+            world.receive(at(50), &frame);
+            assert!(world.station.is_connected());
+            let mut sent = world.frames[before..].iter();
+            assert_eq!(sent.any(|frame| is_sa_query_request(frame)), asks);
+        });
+    }
+}
+
 /// A repeated Message 3 that arrives while the station is away (IEEE
 /// 802.11-2020, 12.7.6.4: the Supplicant answers it with Message 4) gets its
 /// Message 4 once the station is home, not while it listens elsewhere.
 #[test]
 fn a_repeated_message_3_received_away_is_answered_once_home() {
     installed(|mint| {
-        let (mut world, _, m3) = connected(mint);
+        let (mut world, ptk, _) = connected(mint);
         let now = away(&mut world, at(40));
         let before = world.eapol.len();
-        world.receive(now, &m3);
+        world.receive(now, &message3(&ptk, 3));
         assert!(world.station.is_connected());
         assert_eq!(world.eapol.len(), before, "no Message 4 while away");
         let back = home(&mut world);

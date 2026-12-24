@@ -337,6 +337,9 @@ pub trait Parts<
     /// `None` for one of no link of ours.
     fn sender(&self, receiver: Eui48, transmitter: Eui48) -> Option<(Peer<PEERS>, Carrying)>;
 
+    /// The own addresses of the interfaces.
+    fn own(&self) -> OwnAddresses;
+
     /// Take the staged unit of `handle`: the part it is for does ([`Receive::staged`]), or it
     /// is nobody's ([`Receive::foreign`]).
     fn staged<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
@@ -793,14 +796,18 @@ where
         self.0.sender(receiver, transmitter)
     }
 
+    fn own(&self) -> OwnAddresses {
+        OwnAddresses::One(VifRole::Station, self.0.own)
+    }
+
     fn staged<N: Receives<P::Lent, 1>, C: Told<'id>>(
         &mut self,
         receive: &mut Receive<'id>,
         section: &mut Section<'_, '_, 'id, P, N, C, 1>,
         handle: UnitHandle<'id>,
     ) -> LastPlace {
+        let own = self.own();
         let part = &mut self.0;
-        let own = OwnAddresses::One(VifRole::Station, part.own);
         match own.whose(&section.view(&handle)) {
             Some(_) if part.data == Data::Flowing => {
                 receive.staged(section, part.links(), Length::ZERO, handle)
@@ -878,14 +885,18 @@ where
         self.0.sender(receiver, transmitter)
     }
 
+    fn own(&self) -> OwnAddresses {
+        OwnAddresses::One(VifRole::AccessPoint, self.0.own)
+    }
+
     fn staged<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
         receive: &mut Receive<'id>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
         handle: UnitHandle<'id>,
     ) -> LastPlace {
+        let own = self.own();
         let part = &mut self.0;
-        let own = OwnAddresses::One(VifRole::AccessPoint, part.own);
         match own.whose(&section.view(&handle)) {
             Some(_) if part.data == Data::Flowing => {
                 receive.staged(section, part.links(), Length::ZERO, handle)
@@ -992,17 +1003,22 @@ where
             .or_else(|| access_point.sender(receiver, transmitter))
     }
 
+    fn own(&self) -> OwnAddresses {
+        let (station, access_point, _) = self;
+        OwnAddresses::Both(BothAddresses {
+            station: station.own,
+            access_point: access_point.own,
+        })
+    }
+
     fn staged<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
         receive: &mut Receive<'id>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
         handle: UnitHandle<'id>,
     ) -> LastPlace {
+        let own = self.own();
         let (station, access_point, _) = self;
-        let own = OwnAddresses::Both(BothAddresses {
-            station: station.own,
-            access_point: access_point.own,
-        });
         match own.whose(&section.view(&handle)) {
             Some(VifRole::Station) if station.data == Data::Flowing => {
                 let others = access_point.agreements.retained();

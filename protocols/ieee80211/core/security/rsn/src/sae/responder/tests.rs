@@ -844,6 +844,31 @@ fn a_reflected_commit_and_a_repeated_accepted_scalar_begin_nothing() {
     assert_eq!(words(refused), "NotServed");
 }
 
+/// A Commit with one of our two values and another beside it fails the exchange: it is refused,
+/// and its place is free.
+#[test]
+fn a_commit_with_one_of_our_two_values_fails_its_exchange() {
+    for ours_first in [true, false] {
+        let mut bench = Bench::new(PASSWORD);
+        let station = Station::new(1, SaePwe::HashToElement, PASSWORD);
+        bench.commit(&station);
+        bench.compute();
+        let ours = bench.responder.reply().unwrap().body.as_bytes().to_vec();
+        let mut body = [0; SAE_COMMIT_LEN];
+        let values = station.commit.values();
+        let length = values.encode(None, station.method, &mut body).unwrap();
+        let theirs = body[..length].to_vec();
+        // The group, the scalar and the element.
+        let (scalar, element) = (2..34, 34..98);
+        let mut half = theirs.clone();
+        let taken = if ours_first { scalar } else { element };
+        half[taken.clone()].copy_from_slice(&ours[taken]);
+        assert_eq!(bench.commit_body(&station, &half), "taken");
+        assert_eq!(bench.replies(), "1: commit 1");
+        assert_eq!(bench.places(), ["free", "free"]);
+    }
+}
+
 /// The token a station was given in the reply that is owed.
 fn token(bench: &mut Bench, method: SaePwe) -> Vec<u8> {
     let reply = bench.responder.reply().unwrap();

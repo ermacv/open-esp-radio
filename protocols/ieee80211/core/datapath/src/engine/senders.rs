@@ -88,6 +88,11 @@ pub(super) enum KeyName {
 impl<'id, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>
     Sender<'_, 'id, I, COUNT, GROUPS>
 {
+    /// How many group keys are installed.
+    pub(super) fn group_keys(&self) -> usize {
+        self.groups.iter().filter_map(GroupPlace::live).count()
+    }
+
     /// What is remembered, for a frame `under` a key.
     pub(super) fn checks(&mut self, under: Option<KeyName>) -> Checks<'_> {
         let key = match under {
@@ -109,7 +114,7 @@ impl<'id, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>
 
 /// The own addresses of an installation's interfaces.
 #[derive(Clone, Copy)]
-pub(super) enum OwnAddresses {
+pub enum OwnAddresses {
     /// Of an interface alone, of this role.
     One(VifRole, IndividualAddress),
     Both(BothAddresses),
@@ -117,7 +122,7 @@ pub(super) enum OwnAddresses {
 
 impl OwnAddresses {
     /// The address of the interface of `role`; `None`: there is none.
-    fn of(self, role: VifRole) -> Option<IndividualAddress> {
+    pub(super) fn of(self, role: VifRole) -> Option<IndividualAddress> {
         match (self, role) {
             (Self::One(of, own), role) => (of == role).then_some(own),
             (Self::Both(both), VifRole::Station) => Some(both.station()),
