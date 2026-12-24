@@ -1,6 +1,5 @@
 use core::convert::Infallible;
 use hmac::Mac;
-use oer_protocols_ieee80211_wire::eapol::GtkTx;
 
 use super::*;
 use crate::test_engine::Refusing;
@@ -49,7 +48,6 @@ fn message3_plain() -> RsnPlainKeyData<64> {
     let rsn = OwnedRsnIe::<64>::try_copy(&RSN).unwrap();
     let gtk = RsnGtk::new(
         oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(2).unwrap(),
-        oer_protocols_ieee80211_wire::eapol::GtkTx::ReceiveOnly,
         &[0x5a; 16],
     );
     RsnPlainKeyData::<64>::build(rsn.as_bytes(), &[], &gtk, None).unwrap()
@@ -107,25 +105,15 @@ fn group_key_data(ptk: &Ptk) -> KeyBytes {
     software_wrap(ptk.kek().as_bytes(), &group_kde(1, 0x6a)).unwrap()
 }
 
-enum GroupStep {
-    Install(RsnGroupKeyInstallRequest<512>),
-    Retransmit(RsnTxFrame<512>),
-}
-
 /// Process one Group Message 1, unwrapping its key data in software.
 fn group_message1(
     connected: &mut RsnConnectedSupplicant,
     frame: crate::OwnedEapolFrame<512>,
-) -> Result<GroupStep, RsnConnectedProcessError<Infallible>> {
-    match connected
+) -> Result<RsnGroupKeyInstallRequest<512>, RsnConnectedProcessError<Infallible>> {
+    let frame = connected
         .on_group_message1(frame, &mut SoftwareAes128)
-        .map_err(RsnConnectedProcessError::Supplicant)?
-    {
-        RsnConnectedAction::Retransmit(response) => Ok(GroupStep::Retransmit(response)),
-        RsnConnectedAction::GroupKeyData(frame) => connected
-            .prepare_group_key_install(frame, &mut SoftwareAes128)
-            .map(GroupStep::Install),
-    }
+        .map_err(RsnConnectedProcessError::Supplicant)?;
+    connected.prepare_group_key_install(frame, &mut SoftwareAes128)
 }
 
 fn connected(ptk: Ptk) -> RsnConnectedSupplicant {
@@ -154,7 +142,7 @@ fn connected(ptk: Ptk) -> RsnConnectedSupplicant {
         key_confirmation,
         key_encryption,
         completed_message3,
-        frontier: Frontier::Message3,
+        frontier: oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(2),
         renewal: Renewal::None,
     }
 }
@@ -242,10 +230,7 @@ fn resolves_m1_through_typed_install_and_authenticated_m4() {
     );
     assert_eq!(
         request.group().kind(),
-        RsnKeyKind::Group {
-            key_id: oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(2).unwrap(),
-            tx: GtkTx::ReceiveOnly,
-        }
+        RsnKeyKind::Group(oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(2).unwrap())
     );
     assert_eq!(request.group().receive_sequence(), &rsc);
     assert_eq!(request.group().key().as_bytes(), &[0x5a; 16]);
@@ -294,29 +279,45 @@ fn invalid_message3_mic_is_refused_and_valid_retry_can_install() {
     assert_eq!(request.replay_counter().get(), 2);
 }
 
+/// A Message 3 that was taken is dropped as it comes again, whatever it holds and before its MIC
+/// is computed: a recorded one draws no answer. The authenticator that did not hear Message 4
+/// counts on, and is answered.
 #[test]
-fn connected_exact_duplicate_message3_retransmits_authenticated_m4() {
+fn a_message3_under_a_counter_that_was_used_is_dropped() {
     let (mut connected, duplicate, ptk) = completed_connected();
-
-    let RsnConnectedMessage3::Repeat(RsnConnectedAction::Retransmit(message4)) = connected
-        .on_message3(duplicate, &mut SoftwareAes128)
-        .unwrap()
+    let bad_mic = resign_eapol_key_variant(&duplicate, &ptk, Mic::Stale, |bytes| {
+        bytes[81] ^= 1;
+    });
+    let changed = resign_eapol_key_variant(&duplicate, &ptk, Mic::Resigned, |bytes| {
+        bytes[65] ^= 1;
+    });
+    let older = resign_eapol_key_variant(&duplicate, &ptk, Mic::Resigned, |bytes| {
+        bytes[9..17].copy_from_slice(&1_u64.to_be_bytes());
+    });
+    for used in [duplicate.clone(), bad_mic, changed, older] {
+        // The engine that refuses shows that no MIC is computed.
+        let refused = connected.on_message3(used, &mut Refusing);
+        assert!(matches!(
+            refused,
+            Err(RsnConnectedSupplicantError::StaleReplayCounter)
+        ));
+    }
+    let counted = resign_eapol_key_variant(&duplicate, &ptk, Mic::Resigned, |bytes| {
+        bytes[9..17].copy_from_slice(&3_u64.to_be_bytes());
+    });
+    let Ok(RsnConnectedMessage3::Again(frame)) =
+        connected.on_message3(counted, &mut SoftwareAes128)
     else {
-        panic!("exact repeat produces M4")
+        panic!("the authenticator says it again")
     };
-
-    assert_eq!(
-        message4.key_frame().unwrap().message(),
-        crate::EapolKeyMessage::PairwiseMessage4
-    );
-    assert_eq!(message4.key_frame().unwrap().replay_counter().get(), 2);
-    assert!(
-        message4
-            .key_frame()
-            .unwrap()
-            .check_mic(&ptk, &mut SoftwareAes128)
-            .is_ok()
-    );
+    let request = connected
+        .prepare_group_key_install(frame, &mut SoftwareAes128)
+        .unwrap();
+    let message4 = request.installed();
+    let key = message4.key_frame().unwrap();
+    assert_eq!(key.message(), crate::EapolKeyMessage::PairwiseMessage4);
+    assert_eq!(key.replay_counter().get(), 3);
+    assert!(key.check_mic(&ptk, &mut SoftwareAes128).is_ok());
 }
 
 #[test]
@@ -388,35 +389,6 @@ fn connected_duplicate_message3_rejects_changed_protocol_fields() {
 }
 
 #[test]
-fn connected_duplicate_message3_rejects_bad_mic_and_changed_commitment() {
-    let (mut connected, duplicate, ptk) = completed_connected();
-
-    let bad_mic = resign_eapol_key_variant(&duplicate, &ptk, Mic::Stale, |bytes| {
-        bytes[81] ^= 1;
-    });
-    assert!(matches!(
-        connected.on_message3(bad_mic, &mut SoftwareAes128),
-        Err(RsnConnectedSupplicantError::InvalidMic)
-    ));
-
-    let changed_rsc = resign_eapol_key_variant(&duplicate, &ptk, Mic::Resigned, |bytes| {
-        bytes[65] ^= 1;
-    });
-    assert!(matches!(
-        connected.on_message3(changed_rsc, &mut SoftwareAes128),
-        Err(RsnConnectedSupplicantError::RetainedMessage3Mismatch)
-    ));
-
-    let changed_key_data = resign_eapol_key_variant(&duplicate, &ptk, Mic::Resigned, |bytes| {
-        bytes[99] ^= 1;
-    });
-    assert!(matches!(
-        connected.on_message3(changed_key_data, &mut SoftwareAes128),
-        Err(RsnConnectedSupplicantError::RetainedMessage3Mismatch)
-    ));
-}
-
-#[test]
 fn an_older_request_installed_late_does_not_move_the_frontier_back() {
     let pmk = {
         let mut derivation = crate::PmkDerivation::new(b"password", b"ssid").unwrap();
@@ -440,14 +412,8 @@ fn an_older_request_installed_late_does_not_move_the_frontier_back() {
         .authenticate(&ptk, &mut SoftwareAes128)
         .unwrap()
     };
-    let GroupStep::Install(older) = group_message1(&mut connected, owned(&frame(3))).unwrap()
-    else {
-        panic!()
-    };
-    let GroupStep::Install(newer) = group_message1(&mut connected, owned(&frame(4))).unwrap()
-    else {
-        panic!()
-    };
+    let older = group_message1(&mut connected, owned(&frame(3))).unwrap();
+    let newer = group_message1(&mut connected, owned(&frame(4))).unwrap();
     let response = newer.installed();
     assert_eq!(response.key_frame().unwrap().replay_counter().get(), 4);
     let response = older.installed();
@@ -462,7 +428,7 @@ fn an_older_request_installed_late_does_not_move_the_frontier_back() {
 }
 
 #[test]
-fn connected_group_rekey_installs_once_and_retransmits_idempotently() {
+fn a_group_message1_installs_once_and_a_copy_of_it_draws_no_answer() {
     let pmk = {
         let mut derivation = crate::PmkDerivation::new(b"password", b"ssid").unwrap();
         loop {
@@ -483,16 +449,11 @@ fn connected_group_rekey_installs_once_and_retransmits_idempotently() {
     .authenticate(&ptk, &mut SoftwareAes128)
     .unwrap();
     let mut connected = connected(pmk.derive_ptk(crate::Akm::Psk, context()));
-    let GroupStep::Install(request) = group_message1(&mut connected, owned(&frame)).unwrap() else {
-        panic!("new Group Message 1 must request one GTK replacement")
-    };
+    let request = group_message1(&mut connected, owned(&frame)).unwrap();
     assert_eq!(request.replay_counter().get(), 3);
     assert_eq!(
         request.group().kind(),
-        RsnKeyKind::Group {
-            key_id: oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(1).unwrap(),
-            tx: GtkTx::ReceiveOnly,
-        }
+        RsnKeyKind::Group(oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(1).unwrap())
     );
     assert_eq!(request.group().key().as_bytes(), &[0x6a; 16]);
     let response = request.installed();
@@ -509,146 +470,18 @@ fn connected_group_rekey_installs_once_and_retransmits_idempotently() {
     );
     assert_eq!(connected.replay_counter().get(), 3);
 
-    let GroupStep::Retransmit(repeated) = group_message1(&mut connected, owned(&frame)).unwrap()
-    else {
-        panic!("repeated Group Message 1 must not reinstall GTK")
-    };
-    assert!(
-        repeated
-            .key_frame()
-            .unwrap()
-            .check_mic(&ptk, &mut SoftwareAes128)
-            .is_ok()
-    );
-}
-
-#[test]
-fn connected_group_rekey_authenticates_duplicate_before_cached_response() {
-    let pmk = {
-        let mut derivation = crate::PmkDerivation::new(b"password", b"ssid").unwrap();
-        loop {
-            if let Some(pmk) = derivation.step() {
-                break pmk;
-            }
-        }
-    };
-    let ptk = pmk.derive_ptk(crate::Akm::Psk, context());
-    let frame = RsnTxFrame::<512>::group_message1(
-        crate::Akm::Psk,
-        Eui48::new(LOCAL),
-        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(3),
-        [9; 8],
-        group_key_data(&ptk).as_bytes(),
-    )
-    .unwrap()
-    .authenticate(&ptk, &mut SoftwareAes128)
-    .unwrap();
-    let mut connected = connected(pmk.derive_ptk(crate::Akm::Psk, context()));
-    let GroupStep::Install(request) = group_message1(&mut connected, owned(&frame)).unwrap() else {
-        panic!("new Group Message 1 must request one GTK replacement")
-    };
-    let _response = request.installed();
-
-    let mut bytes = [0; 512];
-    let length = frame.as_bytes().len();
-    bytes[..length].copy_from_slice(frame.as_bytes());
-    bytes[81] ^= 1;
-    let forged_duplicate = crate::OwnedEapolFrame::<512>::try_copy(
-        RsnInterface::Station,
-        Eui48::new(AP),
-        &bytes[..length],
-    )
-    .unwrap();
-    assert!(matches!(
-        group_message1(&mut connected, forged_duplicate),
-        Err(RsnConnectedProcessError::Supplicant(
-            RsnConnectedSupplicantError::InvalidMic
-        ))
-    ));
-}
-
-#[test]
-fn connected_group_rekey_rejects_authenticated_changed_same_replay() {
-    let pmk = {
-        let mut derivation = crate::PmkDerivation::new(b"password", b"ssid").unwrap();
-        loop {
-            if let Some(pmk) = derivation.step() {
-                break pmk;
-            }
-        }
-    };
-    let ptk = pmk.derive_ptk(crate::Akm::Psk, context());
-    let frame = RsnTxFrame::<512>::group_message1(
-        crate::Akm::Psk,
-        Eui48::new(LOCAL),
-        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(3),
-        [9; 8],
-        group_key_data(&ptk).as_bytes(),
-    )
-    .unwrap()
-    .authenticate(&ptk, &mut SoftwareAes128)
-    .unwrap();
-    let original = owned(&frame);
-    let mut connected = connected(pmk.derive_ptk(crate::Akm::Psk, context()));
-    let GroupStep::Install(request) = group_message1(&mut connected, original.clone()).unwrap()
-    else {
-        panic!("new Group Message 1 must request one GTK replacement")
-    };
-    let _response = request.installed();
-
-    let changed_rsc = resign_eapol_key_variant(&original, &ptk, Mic::Resigned, |bytes| {
-        bytes[65] ^= 1;
+    // A copy of it, forged or not, installs nothing and draws no answer.
+    let forged = resign_eapol_key_variant(&owned(&frame), &ptk, Mic::Stale, |bytes| {
+        bytes[81] ^= 1;
     });
-    assert!(matches!(
-        group_message1(&mut connected, changed_rsc),
-        Err(RsnConnectedProcessError::Supplicant(
-            RsnConnectedSupplicantError::RetainedGroupMessage1Mismatch
-        ))
-    ));
-
-    let changed_key_data = resign_eapol_key_variant(&original, &ptk, Mic::Resigned, |bytes| {
-        bytes[99] ^= 1;
-    });
-    assert!(matches!(
-        group_message1(&mut connected, changed_key_data),
-        Err(RsnConnectedProcessError::Supplicant(
-            RsnConnectedSupplicantError::RetainedGroupMessage1Mismatch
-        ))
-    ));
-}
-
-#[test]
-fn failed_group_rekey_does_not_retain_message1_commitment() {
-    let pmk = {
-        let mut derivation = crate::PmkDerivation::new(b"password", b"ssid").unwrap();
-        loop {
-            if let Some(pmk) = derivation.step() {
-                break pmk;
-            }
-        }
-    };
-    let ptk = pmk.derive_ptk(crate::Akm::Psk, context());
-    let frame = RsnTxFrame::<512>::group_message1(
-        crate::Akm::Psk,
-        Eui48::new(LOCAL),
-        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(3),
-        [9; 8],
-        group_key_data(&ptk).as_bytes(),
-    )
-    .unwrap()
-    .authenticate(&ptk, &mut SoftwareAes128)
-    .unwrap();
-    let mut connected = connected(pmk.derive_ptk(crate::Akm::Psk, context()));
-    let GroupStep::Install(request) = group_message1(&mut connected, owned(&frame)).unwrap() else {
-        panic!("new Group Message 1 must request one GTK replacement")
-    };
-    // Its keys are being installed, and a repeat has nothing to install.
-    assert!(matches!(
-        group_message1(&mut connected, owned(&frame)).unwrap(),
-        GroupStep::Retransmit(_)
-    ));
-    let response = request.installed();
-    assert_eq!(response.key_frame().unwrap().replay_counter().get(), 3);
+    for used in [owned(&frame), forged] {
+        assert!(matches!(
+            group_message1(&mut connected, used),
+            Err(RsnConnectedProcessError::Supplicant(
+                RsnConnectedSupplicantError::StaleReplayCounter
+            ))
+        ));
+    }
 }
 
 #[test]
@@ -898,12 +731,9 @@ fn an_authenticated_group_frame_waits_without_blocking_new_authentication() {
     .authenticate(&ptk, &mut SoftwareAes128)
     .unwrap();
     let mut connected = connected(pmk.derive_ptk(crate::Akm::Psk, context()));
-    let RsnConnectedAction::GroupKeyData(waiting) = connected
+    let waiting = connected
         .on_group_message1(owned(&frame), &mut SoftwareAes128)
-        .unwrap()
-    else {
-        panic!("new Group Message 1 must wait for its key-data unwrap")
-    };
+        .unwrap();
     assert_eq!(waiting.replay_counter().get(), 3);
     let newer = RsnTxFrame::<512>::group_message1(
         crate::Akm::Psk,
@@ -915,12 +745,9 @@ fn an_authenticated_group_frame_waits_without_blocking_new_authentication() {
     .unwrap()
     .authenticate(&ptk, &mut SoftwareAes128)
     .unwrap();
-    let RsnConnectedAction::GroupKeyData(newer_waiting) = connected
+    let newer_waiting = connected
         .on_group_message1(owned(&newer), &mut SoftwareAes128)
-        .unwrap()
-    else {
-        panic!("a newer frame must authenticate while the old one waits")
-    };
+        .unwrap();
     assert_eq!(newer_waiting.replay_counter().get(), 4);
 
     let install = connected
@@ -956,16 +783,10 @@ fn a_waiting_group_frame_behind_the_frontier_is_stale() {
         .unwrap()
     };
     let mut connected = connected(pmk.derive_ptk(crate::Akm::Psk, context()));
-    let RsnConnectedAction::GroupKeyData(older) = connected
+    let older = connected
         .on_group_message1(owned(&frame(3)), &mut SoftwareAes128)
-        .unwrap()
-    else {
-        panic!()
-    };
-    let GroupStep::Install(newer) = group_message1(&mut connected, owned(&frame(4))).unwrap()
-    else {
-        panic!()
-    };
+        .unwrap();
+    let newer = group_message1(&mut connected, owned(&frame(4))).unwrap();
     let _response = newer.installed();
     assert!(matches!(
         connected.prepare_group_key_install(older, &mut SoftwareAes128),
@@ -998,12 +819,9 @@ fn failed_group_key_data_unwrap_returns_the_error_and_releases_the_supplicant() 
     .unwrap();
     let mut connected = connected(pmk.derive_ptk(crate::Akm::Psk, context()));
 
-    let RsnConnectedAction::GroupKeyData(waiting) = connected
+    let waiting = connected
         .on_group_message1(owned(&frame), &mut SoftwareAes128)
-        .unwrap()
-    else {
-        panic!("new Group Message 1 must wait for its key-data unwrap")
-    };
+        .unwrap();
     assert!(matches!(
         connected.prepare_group_key_install(waiting, &mut Refusing),
         Err(RsnConnectedProcessError::KeyUnwrap(REFUSED))
@@ -1021,12 +839,9 @@ fn failed_group_key_data_unwrap_returns_the_error_and_releases_the_supplicant() 
     .unwrap()
     .authenticate(&ptk, &mut SoftwareAes128)
     .unwrap();
-    let RsnConnectedAction::GroupKeyData(waiting) = connected
+    let waiting = connected
         .on_group_message1(owned(&forged), &mut SoftwareAes128)
-        .unwrap()
-    else {
-        panic!("a failed unwrap must leave the frame eligible for retry")
-    };
+        .unwrap();
     assert!(matches!(
         connected.prepare_group_key_install(waiting, &mut SoftwareAes128),
         Err(RsnConnectedProcessError::KeyUnwrap(
@@ -1047,22 +862,17 @@ fn failed_group_key_data_unwrap_returns_the_error_and_releases_the_supplicant() 
     .unwrap()
     .authenticate(&ptk, &mut SoftwareAes128)
     .unwrap();
-    let RsnConnectedAction::GroupKeyData(waiting) = connected
+    let waiting = connected
         .on_group_message1(owned(&undecodable), &mut SoftwareAes128)
-        .unwrap()
-    else {
-        panic!()
-    };
+        .unwrap();
     assert!(matches!(
         connected.prepare_group_key_install(waiting, &mut SoftwareAes128),
         Err(RsnConnectedProcessError::Supplicant(
             RsnConnectedSupplicantError::Frame(_)
         ))
     ));
-    assert!(matches!(
-        connected.on_group_message1(owned(&frame), &mut SoftwareAes128),
-        Ok(RsnConnectedAction::GroupKeyData(_))
-    ));
+    let answered = connected.on_group_message1(owned(&frame), &mut SoftwareAes128);
+    assert!(answered.is_ok());
 }
 
 #[test]
@@ -1090,13 +900,12 @@ fn retained_authenticator_ies_fail_locally_during_connected_key_install() {
     let rsn = OwnedRsnIe::<64>::try_copy(&RSN).unwrap();
     let gtk = RsnGtk::new(
         oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(2).unwrap(),
-        oer_protocols_ieee80211_wire::eapol::GtkTx::ReceiveOnly,
         &[0x5a; 16],
     );
     let plain = RsnPlainKeyData::<64>::build(rsn.as_bytes(), &[], &gtk, None).unwrap();
     let message3 = encrypted_message3(&ptk, [0; 8], plain.as_bytes());
     let retry = resign_eapol_key_variant(&message3, &ptk, Mic::Resigned, |bytes| bytes[16] = 3);
-    let RsnConnectedMessage3::Repeat(RsnConnectedAction::GroupKeyData(waiting)) =
+    let RsnConnectedMessage3::Again(waiting) =
         connected.on_message3(retry, &mut SoftwareAes128).unwrap()
     else {
         panic!()
@@ -1314,7 +1123,6 @@ fn a_refused_message4_mic_ends_the_handshake() {
     let rsn_ie = OwnedRsnIe::<64>::try_copy(&rsn).unwrap();
     let gtk = RsnGtk::new(
         oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(2).unwrap(),
-        oer_protocols_ieee80211_wire::eapol::GtkTx::ReceiveOnly,
         &[0x5a; 16],
     );
     let plain = RsnPlainKeyData::<64>::build(rsn_ie.as_bytes(), &[], &gtk, None).unwrap();
@@ -1361,16 +1169,9 @@ fn a_newer_group_message1_after_an_installed_one_installs() {
         .unwrap()
     };
     let mut connected = connected(pmk.derive_ptk(crate::Akm::Psk, context()));
-    let GroupStep::Install(first) = group_message1(&mut connected, owned(&frame(3, 0x6a))).unwrap()
-    else {
-        panic!("the first Group Message 1 installs")
-    };
+    let first = group_message1(&mut connected, owned(&frame(3, 0x6a))).unwrap();
     let _response = first.installed();
-    let GroupStep::Install(second) =
-        group_message1(&mut connected, owned(&frame(4, 0x6b))).unwrap()
-    else {
-        panic!("a newer Group Message 1 installs")
-    };
+    let second = group_message1(&mut connected, owned(&frame(4, 0x6b))).unwrap();
     assert_eq!(second.replay_counter().get(), 4);
     assert_eq!(second.group().key().as_bytes(), &[0x6b; 16]);
     let _response = second.installed();
@@ -1457,28 +1258,6 @@ fn a_group_message1_at_the_message3_frontier_is_stale() {
         Some(RsnConnectedSupplicantError::StaleReplayCounter)
     );
     assert_eq!(connected.replay_counter().get(), 2);
-}
-
-/// A completed Message 3 erases what it erased before: its Key MIC. The
-/// Replay Counter and the ANonce, sent in clear in every EAPOL-Key frame
-/// (IEEE Std 802.11-2020, 12.7.2), are kept as the public codes beside them.
-#[test]
-fn a_completed_message3_erases_its_mic_and_keeps_the_fields_sent_in_clear() {
-    use zeroize::Zeroize;
-    let mut completed = RsnCompletedMessage3 {
-        protocol_version: oer_protocols_ieee80211_wire::eapol::EapolProtocolVersion::V2004,
-        key_info: crate::state::pairwise_message3_key_info(crate::Akm::Psk),
-        replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(7),
-        authenticator_nonce: ANONCE,
-        mic: [0xa5; 16],
-    };
-    completed.zeroize();
-    assert_eq!(completed.mic, [0; 16]);
-    assert_eq!(
-        completed.replay_counter,
-        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(7)
-    );
-    assert_eq!(completed.authenticator_nonce, ANONCE);
 }
 
 mod renewal;

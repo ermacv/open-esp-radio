@@ -22,6 +22,8 @@
 //! Two more, [`TimerGroup0Clock`] and [`TimerGroup1Clock`], hold the timer
 //! groups' clock and reset words; their user is the watchdogs' driver.
 //!
+//! One, [`BusMonitorClock`], holds the bus monitor's gate; its user is the runtime's start.
+//!
 //! And two for the crypto blocks (`crypto`): [`CryptoClocks`], the word of
 //! every crypto block's gate and reset, and [`Reference240`], a source of their
 //! clock.
@@ -46,6 +48,7 @@ use oer_soc_espressif_esp32s31_pac::{
 /// The clock and reset block's place in the chip: its instance's base.
 pub type Placed = At<instances::HpSysClkrst>;
 
+mod bus_monitor;
 mod calibration;
 mod crypto;
 #[cfg(test)]
@@ -53,6 +56,7 @@ mod tests;
 mod timer_group;
 mod voltage_monitor;
 
+pub use bus_monitor::BusMonitorClock;
 pub use calibration::{CalibrationClock, RcSlowSelected};
 pub use crypto::{
     AesClock, CryptoClocks, CryptoClocksOn, CryptoSource, CryptoViews, EccClock, Reference240,

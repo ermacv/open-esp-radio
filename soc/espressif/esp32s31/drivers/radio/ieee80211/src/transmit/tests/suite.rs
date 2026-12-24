@@ -13,6 +13,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_testing_conformance::transmit::{
     self, Answer, Contended, Record, TxHarness, a_contention, block_ack,
 };
+use oer_protocols_ieee80211_wire::ccmp::CCMP_MIC_LEN;
 use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::tx_model::{Captured, Started};
@@ -76,7 +77,8 @@ fn lifetime(time_units: u16) -> RemainingLifetime {
 
 impl<M: MacPlacement> OverTheDevice<'_, '_, '_, M> {
     /// The octets of the chain from the descriptor at `head`, as the hardware
-    /// reads them: each frame as long as its entry says, without its FCS.
+    /// reads them: each frame as long as its entry says, without its FCS and, of a sealed
+    /// one, the MIC, which the MAC writes.
     fn chain(&self, head: u32) -> Vec<Vec<u8>> {
         let installation = &*self.port.device.installation;
         let first = Index::<FRAMES>::every()
@@ -90,7 +92,9 @@ impl<M: MacPlacement> OverTheDevice<'_, '_, '_, M> {
                 let length = WifiTxMetadataEntryMut::new(&mut entry).control().mpdu_len();
                 let length = usize::from(length) - TX_FCS_BYTES;
                 let room = self.port.book.memory(at).expect("a laid frame's buffer");
-                room.bytes().mpdu[..length].to_vec()
+                let mpdu = &room.bytes().mpdu[..length];
+                let mic = if mpdu[1] & 0x40 == 0 { 0 } else { CCMP_MIC_LEN };
+                mpdu[..length - mic].to_vec()
             })
             .collect();
         assert!(mpdus.len() <= FRAMES, "a chain ends");
@@ -163,9 +167,6 @@ impl<'a, 'm, 'id, M: MacPlacement> TxHarness<BYTES, FRAMES> for OverTheDevice<'a
     fn port(&mut self) -> &mut Self::Port {
         self.answered();
         &mut self.port
-    }
-    fn link(&self) -> TxLink<Station> {
-        TxLink::OPEN
     }
     fn single(&self) -> Single<'id> {
         single(self.rates, RATE, TxResponse::Ack, 1)
@@ -329,6 +330,9 @@ impl<'id> Publish<Record, Single<'id>, Burst<'id>, ModelCaps> for Alone<'id> {
     fn joins(&mut self, _next: &Record) -> Joins {
         Joins::No
     }
+    fn key(&mut self, _head: &Record) -> ChainKey {
+        KEY
+    }
     fn contention(&mut self) -> Contention<ModelCaps> {
         a_contention()
     }
@@ -363,7 +367,7 @@ fn each_category_leaves_on_its_own_queue() {
                 .unwrap_or_else(|_| panic!("a buffer is free"));
             let laid = harness.port().lay::<Station, ()>(room, |_, _| {
                 Ok(Laying {
-                    link: &TxLink::OPEN,
+                    seal: Seal::Open,
                     record: Record::laid(1),
                     length: Length::constant::<24>(),
                 })

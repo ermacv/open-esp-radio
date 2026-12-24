@@ -4,11 +4,11 @@ schema = 3
 
 [type]
 name = "BUS_MONITOR"
-description = "The HP CPUs' bus monitor and assist-debug block (ESP-IDF's ASSIST_DEBUG): each core's debug-mode status. Debug status and PC/SP recording words are modeled."
-sources = ["ESP_IDF_4D59230D_S31_BUS_MONITOR_DEBUG_MODE", "ESP_IDF_4D59230D_S31_BUS_MONITOR_RECORD"]
+description = "The HP CPUs' bus monitor and assist-debug block (ESP-IDF's ASSIST_DEBUG): each core's debug-mode status. Debug status, PC/SP recording and the record of a lock-up are modeled."
+sources = ["ESP_IDF_4D59230D_S31_BUS_MONITOR_DEBUG_MODE", "ESP_IDF_4D59230D_S31_BUS_MONITOR_RECORD", "ESP_IDF_4D80C1B2_S31_BUS_MONITOR_LOCKUP"]
 
 [review]
-sources = ["ESP_IDF_4D59230D_S31_BUS_MONITOR_DEBUG_MODE", "ESP_IDF_4D59230D_S31_BUS_MONITOR_RECORD"]
+sources = ["ESP_IDF_4D59230D_S31_BUS_MONITOR_DEBUG_MODE", "ESP_IDF_4D59230D_S31_BUS_MONITOR_RECORD", "ESP_IDF_4D80C1B2_S31_BUS_MONITOR_LOCKUP"]
 provenance = "imported"
 accuracy = "exact"
 completeness = "partial"
@@ -75,3 +75,112 @@ name = "CORE_RCD_PDEBUGSP"
 bits = "31:0"
 class = "read-only"
 description = "The hart's sampled stack pointer."
+
+[[registers]]
+name = "CORE_%s_MONTR_ENA"
+offset = 0x0
+dim = { count = "harts", stride = 0x88 }
+description = "What the monitor watches of the hart; its other bits are not modeled."
+reset = { value = 0 }
+
+[[registers.fields]]
+name = "CORE_TRACE_LOCKUP_ENA"
+bits = "12"
+class = "plain"
+description = "Record the two exceptions of the hart's lock-up."
+
+[[registers]]
+name = "CORE_%s_TRACE_LOCKUP_CAUSE_0"
+offset = 0x68
+dim = { count = "harts", stride = 0x88 }
+reset = { value = 0 }
+
+[[registers.fields]]
+name = "CORE_TRACE_LOCKUP_RECORDING_CAUSE_0"
+bits = "11:0"
+class = "read-only"
+description = "The cause of the later exception of the hart's last lock-up, on which it stands."
+
+[[registers]]
+name = "CORE_%s_TRACE_LOCKUP_TVAL_0"
+offset = 0x6c
+dim = { count = "harts", stride = 0x88 }
+reset = { value = 0 }
+
+[[registers.fields]]
+name = "CORE_TRACE_LOCKUP_RECORDING_TVAL_0"
+bits = "31:0"
+class = "read-only"
+description = "The trap value of the later exception of the hart's last lock-up, on which it stands."
+
+[[registers]]
+name = "CORE_%s_TRACE_LOCKUP_IADDR_0"
+offset = 0x70
+dim = { count = "harts", stride = 0x88 }
+reset = { value = 0 }
+
+[[registers.fields]]
+name = "CORE_TRACE_LOCKUP_RECORDING_IADDR_0"
+bits = "31:0"
+class = "read-only"
+description = "The address of the instruction of the later exception of the hart's last lock-up, on which it stands."
+
+[[registers]]
+name = "CORE_%s_TRACE_LOCKUP_PRIV_0"
+offset = 0x74
+dim = { count = "harts", stride = 0x88 }
+reset = { value = 0 }
+
+[[registers.fields]]
+name = "CORE_TRACE_LOCKUP_RECORDING_PRIV_0"
+bits = "1:0"
+class = "read-only"
+description = "The privilege of the later exception of the hart's last lock-up, on which it stands."
+
+[[registers]]
+name = "CORE_%s_TRACE_LOCKUP_CAUSE_1"
+offset = 0x78
+dim = { count = "harts", stride = 0x88 }
+reset = { value = 0 }
+
+[[registers.fields]]
+name = "CORE_TRACE_LOCKUP_RECORDING_CAUSE_1"
+bits = "11:0"
+class = "read-only"
+description = "The cause of the first exception of the hart's last lock-up."
+
+[[registers]]
+name = "CORE_%s_TRACE_LOCKUP_TVAL_1"
+offset = 0x7c
+dim = { count = "harts", stride = 0x88 }
+reset = { value = 0 }
+
+[[registers.fields]]
+name = "CORE_TRACE_LOCKUP_RECORDING_TVAL_1"
+bits = "31:0"
+class = "read-only"
+description = "The trap value of the first exception of the hart's last lock-up."
+
+[[registers]]
+name = "CORE_%s_TRACE_LOCKUP_IADDR_1"
+offset = 0x80
+dim = { count = "harts", stride = 0x88 }
+reset = { value = 0 }
+
+[[registers.fields]]
+name = "CORE_TRACE_LOCKUP_RECORDING_IADDR_1"
+bits = "31:0"
+class = "read-only"
+description = "The address of the instruction of the first exception of the hart's last lock-up."
+
+[[registers]]
+name = "CORE_%s_TRACE_LOCKUP_PRIV_1"
+offset = 0x84
+dim = { count = "harts", stride = 0x88 }
+reset = { value = 0 }
+
+[[registers.fields]]
+name = "CORE_TRACE_LOCKUP_RECORDING_PRIV_1"
+bits = "1:0"
+class = "read-only"
+description = "The privilege of the first exception of the hart's last lock-up."

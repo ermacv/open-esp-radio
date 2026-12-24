@@ -10,8 +10,9 @@ description = "The receive ring's atoms on the stand: cold publication, serve wi
 build = "build.rs"
 
 [features]
-# The ring of six descriptors (960 bytes above the floors), for the cases of
-# a chain over the whole ring: the sender's frames fit no ring of sixteen so.
+# The ring of six descriptors, 1 280 bytes in the five that the walker's list has
+# at once, for the cases of a chain over that whole list: the sender's frames fill
+# no list of fifteen.
 small-ring = []
 # The decided geometry: thirty-two descriptors of 1 664 octets, one ordinary
 # MPDU a buffer, and twenty-four spares.
@@ -49,6 +50,7 @@ oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" 
 oer-ip-espressif-wifi-mac-block = { path = "../../../ip/espressif/wifi-mac/block" }
 oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block = { path = "../../../soc/espressif/esp32s31/ip/i2c-ana-mst/block" }
 oer-soc-espressif-esp32s31-pac = { path = "../../../soc/espressif/esp32s31/pac" }
+oer-portable-memory-hot = { path = "../../../portable/memory/hot" }
 oer-portable-machine-mmio = { path = "../../../portable/machine/mmio" }
 oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../../../soc/espressif/esp32s31/drivers/radio/phy" }
 oer-soc-espressif-family-radio-ieee80211-receive-keeper = { workspace = true }

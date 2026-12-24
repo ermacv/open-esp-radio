@@ -26,7 +26,7 @@ use oer_protocols_ieee80211_testing_model::StationModel;
 use oer_protocols_ieee80211_testing_model::{AccessPointModel, Part};
 use oer_protocols_ieee80211_testing_model::{
     Air, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelCaps,
-    ModelLent, ModelLink, ModelPort, ModelRoom, Went,
+    ModelLent, ModelPort, ModelRoom, Went,
 };
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, PeerQos};
@@ -591,6 +591,8 @@ pub(super) struct Controller {
     pub frames_at_client: Vec<usize>,
     /// The peers a reply of the receive agreements was told owed to.
     pub replies: Vec<u8>,
+    /// The key ID of each group frame told as taken while two group keys were installed.
+    pub groups_heard: Vec<u8>,
 }
 
 /// A [`ClientEvent`], its peer by its index.
@@ -644,6 +646,10 @@ impl<'id> Told<'id> for Controller {
         self.replies.push(peer.to_u8());
     }
 
+    fn group_heard<const PEERS: usize>(&mut self, _peer: Peer<PEERS>, key_id: GroupKeyId) {
+        self.groups_heard.push(key_id.get());
+    }
+
     fn frame<M: RxMetadata, const PEERS: usize>(
         &mut self,
         of: FrameOf<PEERS>,
@@ -695,7 +701,7 @@ fn ht_limits() -> HtLimits {
 
 /// Write a station's open QoS link with `attempts` an aggregate member may
 /// miss and a lifetime of `lifetime` into its places.
-pub(super) fn station_link(attempts: u8, lifetime: Duration) -> StationLink<ModelCaps, ModelLink> {
+pub(super) fn station_link(attempts: u8, lifetime: Duration) -> StationLink<ModelCaps> {
     StationLink {
         bss: BssData {
             edca: lives(lifetime),
@@ -717,7 +723,6 @@ pub(super) fn station_link(attempts: u8, lifetime: Duration) -> StationLink<Mode
             },
             // Protected: the model counts a key written while its chain is on
             // the air.
-            port: ModelLink { key: Some(0) },
             numbers: fresh_numbers(),
         },
     }
@@ -748,7 +753,7 @@ fn fresh_numbers() -> TxNumbers {
 }
 
 /// An access point's open link to `client`.
-pub(super) fn client_link(client: [u8; 6]) -> NewLink<ModelLink> {
+pub(super) fn client_link(client: [u8; 6]) -> NewLink {
     NewLink {
         data: PeerLink {
             header: DataHeaderTemplate::to_client(
@@ -762,7 +767,6 @@ pub(super) fn client_link(client: [u8; 6]) -> NewLink<ModelLink> {
             windows: [None; 8],
             management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
         },
-        port: ModelLink { key: None },
         numbers: fresh_numbers(),
     }
 }
@@ -815,6 +819,7 @@ impl<'id, L: Queues, const P: usize> Around<'id, L, P> {
                 clients: Vec::new(),
                 frames_at_client: Vec::new(),
                 replies: Vec::new(),
+                groups_heard: Vec::new(),
             },
             micros: 1,
         }
@@ -1019,7 +1024,6 @@ fn new_key(byte: u8) -> NewKey {
     NewKey {
         peer: IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap(),
         key: oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(&[byte; 16]),
-        spp: oer_protocols_ieee80211_wire::security::Spp::NotNegotiated,
         step: CcmpPacketNumberStep::ONE,
     }
 }
@@ -1142,7 +1146,7 @@ fn key_writes(around: &Around<'_, StationModel>) -> Vec<bool> {
         .record()
         .iter()
         .filter_map(|programmed| match *programmed {
-            Programmed::Pairwise(VifRole::Station, 0, installed) => Some(installed),
+            Programmed::Pairwise(VifRole::Station, _, installed) => Some(installed),
             _ => None,
         })
         .collect()
@@ -2864,15 +2868,13 @@ fn the_sizes_of_the_values_built_into_a_variant() {
     std::println!(
         "copies: StationLink {}, NewLink {}; places: \
          DataPlane {}, station {}, access point {}",
-        size_of::<StationLink<ModelCaps, ModelLink>>(),
-        size_of::<NewLink<ModelLink>>(),
-        size_of::<DataPlane<ModelCaps, ModelLink, Kept, StationRole, 1>>(),
+        size_of::<StationLink<ModelCaps>>(),
+        size_of::<NewLink>(),
+        size_of::<DataPlane<ModelCaps, Kept, StationRole, 1>>(),
         size_of::<Station>(),
         size_of::<Ap>(),
     );
-    assert!(
-        size_of::<DataPlane<ModelCaps, ModelLink, Kept, StationRole, 1>>() <= size_of::<Station>()
-    );
+    assert!(size_of::<DataPlane<ModelCaps, Kept, StationRole, 1>>() <= size_of::<Station>());
 }
 
 /// The lifetime: the search leaves it out (its paths last microseconds, the

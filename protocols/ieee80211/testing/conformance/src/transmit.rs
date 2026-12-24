@@ -8,13 +8,14 @@
 
 use std::vec::Vec;
 
-use oer_portable_values_bounded::Length;
+use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac as port;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, BackoffDraw, BlockAckReport, Contention, Delivery, EdcaParameterSet, FrameRoom,
-    FrameSet, FrontLength, HardwareIs, Ieee80211Capabilities, IndeterminateCause, Joins, Laying,
-    NoBuffer, NotLaid, Ppdu, Publish, Published, QueueNow, RemainingLifetime, Sent, Settlement,
-    SingleEnd, SingleResponse, Station, SupportedEdca, TxOutcome, TxPort, TxTypes, Waiting,
+    AggregateEnd, BackoffDraw, BlockAckReport, ChainKey, Contention, Delivery, EdcaParameterSet,
+    FrameRoom, FrameSet, FrontLength, HardwareIs, Ieee80211Capabilities, IndeterminateCause, Joins,
+    Laying, NoBuffer, NotLaid, PairwiseAt, Ppdu, Publish, Published, QueueNow, RemainingLifetime,
+    Seal, Sent, Settlement, SingleEnd, SingleResponse, Station, SupportedEdca, TxOutcome, TxPort,
+    TxTypes, Waiting,
 };
 use oer_protocols_ieee80211_wire::frame::{sequence_control, write_sequence_control};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
@@ -51,8 +52,6 @@ pub trait TxHarness<const BYTES: usize, const FRAMES: usize> {
 
     /// The port.
     fn port(&mut self) -> &mut Self::Port;
-    /// A link of the station.
-    fn link(&self) -> <Self::Port as TxTypes>::Link<Station>;
     /// A single's publication.
     fn single(&self) -> Self::Single;
     /// The same of one that solicits no response, as a frame to a group.
@@ -105,13 +104,17 @@ fn number(tag: u8) -> SequenceNumber {
         .wrapping_add(2 * u16::from(tag))
 }
 
-/// The MPDU of tag `tag`, `length` octets: its first octet the tag, its
+/// The Protected Frame bit of the second Frame Control octet (IEEE Std 802.11-2020, 9.2.4.1.9).
+const PROTECTED: u8 = 0x40;
+
+/// The MPDU of tag `tag`, `length` octets, laid open: its first octet the tag, its
 /// Sequence Control field, where it is long enough for one, of
-/// [`number`]`(tag)`, the rest the tag's complement.
+/// [`number`]`(tag)`, the rest the tag's complement but for the Protected Frame bit.
 fn mpdu(tag: u8, length: usize) -> Vec<u8> {
     let mut bytes = std::vec![!tag; length];
-    if let Some(first) = bytes.first_mut() {
+    if let [first, control, ..] = &mut bytes[..] {
         *first = tag;
+        *control &= !PROTECTED;
     }
     let _ = write_sequence_control(&mut bytes, number(tag).sequence_control());
     bytes
@@ -166,23 +169,43 @@ fn filled<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
     Some(room)
 }
 
+/// The same MPDU, laid with `seal`: its header says so.
+fn sealed_mpdu(tag: u8, length: usize, seal: Seal) -> Vec<u8> {
+    let mut bytes = mpdu(tag, length);
+    match seal {
+        Seal::Open => {}
+        Seal::Ccmp128 => bytes[1] |= PROTECTED,
+    }
+    bytes
+}
+
 /// Lay the frame of `tag` on the queue its `room` was lent for, its MPDU `length`
-/// octets: that queue, or `None` for a buffer that nobody owns.
+/// octets, open: that queue, or `None` for a buffer that nobody owns.
 fn lay_in<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
     harness: &mut H,
     room: <H::Port as TxTypes>::Room,
     tag: u8,
     length: usize,
 ) -> Option<WmmAccessCategory> {
-    let link = harness.link();
+    lay_sealed_in(harness, room, tag, length, Seal::Open)
+}
+
+/// The same, with `seal`.
+fn lay_sealed_in<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
+    harness: &mut H,
+    room: <H::Port as TxTypes>::Room,
+    tag: u8,
+    length: usize,
+    seal: Seal,
+) -> Option<WmmAccessCategory> {
     let mut lent_for = None;
     let laid = harness.port().lay::<Station, ()>(room, |category, octets| {
         lent_for = Some(category);
         let front = front(length).get();
         assert_eq!(octets.len(), front, "the front's octets and no more");
-        octets.copy_from_slice(&mpdu(tag, length)[..front]);
+        octets.copy_from_slice(&sealed_mpdu(tag, length, seal)[..front]);
         Ok(Laying {
-            link: &link,
+            seal,
             record: Record::laid(tag),
             length: Length::new(length).expect("the frame fits the buffer"),
         })
@@ -212,7 +235,7 @@ fn lay<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
 
 /// A publication the case decides: the kind, and the tags that join an
 /// aggregate; it keeps what it was asked, in order, and the tag shown
-/// after the head.
+/// after the head. The key of a frame is a place of its tag's own.
 /// A contention and a lifetime as a port started a chain with them, read
 /// whatever the capabilities they are of.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -276,7 +299,6 @@ const SUITE_CAPS: port::LowerMacCapabilities = port::LowerMacCapabilities {
 };
 
 impl Ieee80211Capabilities for SuiteCaps {
-    type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: port::LowerMacCapabilities = SUITE_CAPS;
 }
 
@@ -310,6 +332,8 @@ struct Choice<S, A, K> {
     contended: usize,
     /// The frames the port asked the lifetime of, each time, in order.
     lived: Vec<Vec<u8>>,
+    /// The frames the port asked the key of, in order.
+    keyed: Vec<u8>,
 }
 
 impl<S: Copy, A: Copy, K> Choice<S, A, K> {
@@ -322,6 +346,7 @@ impl<S: Copy, A: Copy, K> Choice<S, A, K> {
             contention,
             contended: 0,
             lived: Vec::new(),
+            keyed: Vec::new(),
         }
     }
 }
@@ -359,6 +384,11 @@ impl<S: Copy, A: Copy, K> Publish<Record, S, A, K> for Choice<S, A, K> {
         } else {
             Joins::No
         }
+    }
+
+    fn key(&mut self, head: &Record) -> ChainKey {
+        self.keyed.push(head.tag);
+        ChainKey::Pairwise(PairwiseAt::at(Index::<256>::residue(head.tag.into())))
     }
 }
 
@@ -459,7 +489,7 @@ impl Settle {
 
 /// The octet a settlement writes into a kept frame: what a retry's mark
 /// stands for.
-const REWRITTEN: u8 = 0x5a;
+const REWRITTEN: u8 = 0x1a;
 
 impl Settlement<Record> for Settle {
     fn frame(&mut self, record: &mut Record) -> Delivery {
@@ -1392,6 +1422,56 @@ pub fn a_frame_that_solicits_nothing_ends_as_delivered<
     drop(harness.went());
 }
 
+/// **A chain is of one seal**: the first frame of another seal than the head's ends the chain,
+/// and nobody is asked whether it joins, nor shown it as the one after the head. The key is
+/// asked of a sealed chain alone, once, of its head: an open one is started without a question.
+pub fn a_chain_is_of_one_seal<
+    const BYTES: usize,
+    const FRAMES: usize,
+    H: TxHarness<BYTES, FRAMES>,
+>(
+    harness: &mut H,
+) {
+    use WmmAccessCategory as Ac;
+    let laid = |tag: u8| {
+        let seal = if tag == 3 { Seal::Open } else { Seal::Ccmp128 };
+        (sealed_mpdu(tag, 40, seal), seal)
+    };
+    for tag in 1..=4 {
+        let room = filled(harness, Ac::BestEffort, tag, 40).expect("a buffer is free");
+        let queue = lay_sealed_in(harness, room, tag, 40, laid(tag).1);
+        assert_eq!(queue, Some(Ac::BestEffort));
+    }
+    drop(harness.went());
+    harness.answer(Ac::BestEffort, Answer::Ack);
+    let ppdus = [
+        Ppdu::Aggregate(harness.aggregate()),
+        Ppdu::Single(harness.single()),
+        Ppdu::Single(harness.single()),
+    ];
+    // The frames of each chain, the tag shown after its head, and whose key was asked.
+    let chains: [(&[u8], Option<u8>, &[u8]); 3] = [
+        (&[1, 2], Some(2), &[1]),
+        (&[3], None, &[]),
+        (&[4], None, &[4]),
+    ];
+    for (ppdu, (frames, next, keyed)) in ppdus.into_iter().zip(chains) {
+        let mut choice = Choice::new(Some(ppdu), &[1, 2, 3, 4], harness.contention());
+        assert_eq!(
+            harness.port().publish(Ac::BestEffort, &mut choice),
+            Published::Sent
+        );
+        assert_eq!(choice.asked, frames, "those of the head's seal alone");
+        assert_eq!(choice.next, [next]);
+        assert_eq!(choice.keyed, keyed);
+        let went: Vec<_> = frames.iter().map(|tag| laid(*tag).0).collect();
+        assert_eq!(harness.went(), [went]);
+        harness.acknowledge(FrameSet::from_bits(u64::MAX));
+        drop(settle_all(harness, &[]));
+    }
+    assert_eq!(now(harness, Ac::BestEffort), (0, 0, HardwareIs::Free));
+}
+
 /// Every case of the transmit side, each on the port as the last left it.
 pub fn every_case<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
     harness: &mut H,
@@ -1407,6 +1487,7 @@ pub fn every_case<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, F
     a_kept_frame_stays_at_the_front_as_rewritten(harness);
     a_withdrawal_takes_the_oldest_that_waits(harness);
     a_rewrite_lends_each_frame_that_waits_whatever_is_on_the_air(harness);
+    a_chain_is_of_one_seal(harness);
     an_unanswered_chain_acknowledges_nothing(harness);
     a_frame_that_solicits_nothing_ends_as_delivered(harness);
     a_read_counts_the_frames_and_names_the_air(harness);

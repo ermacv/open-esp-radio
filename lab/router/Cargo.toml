@@ -12,6 +12,7 @@ description = "The stand: its file, its OpenWrt lab router and the SSH that reac
 shlex = { workspace = true }
 hex = { workspace = true }
 oer-lab-records = { path = "../records" }
+oer-protocols-ieee80211-wire = { path = "../../protocols/ieee80211/wire" }
 oer-lab-model = { path = "../model" }
 oer-os-process = { path = "../../os/process" }
 rustix = { workspace = true, features = ["event"] }

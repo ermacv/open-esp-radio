@@ -230,11 +230,11 @@ fn run_cases(
         };
     }
     let mut boots = Vec::with_capacity(duts.len());
-    for (dut, role) in duts.iter().zip(roles) {
-        let ready = match dut.link() {
-            Some(link) => ready(link, role, dut.image_crc32()),
+    for (dut, role) in duts.iter_mut().zip(roles) {
+        let ready = dut.opened().and_then(|boot| match dut.link() {
+            Some(link) => ready(link, boot, role, dut.image_crc32()),
             None => Err("the device under test has no link".to_owned()),
-        };
+        });
         match ready {
             Ok(boot) => boots.push(boot),
             Err(reason) => {
@@ -574,11 +574,12 @@ pub(crate) fn print_link_probe(
 fn print_previous_boot(link: &Link, next: &Boot, out: &mut dyn Write) {
     let line = match link.call(next, GetBootStatus, HELLO_TIMEOUT) {
         Ok(evidence) => format!(
-            "boot {:016x}: the previous boot ended with reset {:?} (raw {}), {:?}; starts in a row: {}",
+            "boot {:016x}: the previous boot ended with reset {:?} (raw {}), {:?}, the harts {:x?}; starts in a row: {}",
             next.boot_id,
             evidence.reset_reason,
             evidence.raw_reset_reason,
             evidence.end,
+            evidence.stood,
             evidence.starts
         ),
         Err(error) => format!("boot {:016x}: no boot status: {error}", next.boot_id),
@@ -599,12 +600,9 @@ pub(crate) fn print(outcome: &Outcome, out: &mut dyn Write) {
     let _ = out.flush();
 }
 
-/// The running boot, once it runs the image of identity `image_crc32` and
+/// The running `boot` of `link`, once it runs the image of identity `image_crc32` and
 /// that image serves every service of `role`.
-fn ready(link: &Link, role: &Role, image_crc32: u32) -> Result<Boot, String> {
-    let boot = link
-        .boot(HELLO_TIMEOUT)
-        .map_err(|error| error.to_string())?;
+fn ready(link: &Link, boot: Boot, role: &Role, image_crc32: u32) -> Result<Boot, String> {
     if boot.hello.image_crc32 != image_crc32 {
         return Err(format!(
             "the board runs image {:08x}, not the built {image_crc32:08x}",

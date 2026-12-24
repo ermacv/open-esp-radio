@@ -1010,6 +1010,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_rom_s_saved_counters_are_words_of_what_it_keeps_until_stage_two() {
+        let s31 = tracked("esp32s31");
+        let memory = s31.memory.clone().expect("memory");
+        let rom = s31.rom.clone().expect("rom");
+        let kept = rom
+            .sram
+            .iter()
+            .find(|range| range.kept == Kept::Bootstrap)
+            .expect("the ROM's data")
+            .start;
+        let with = |origin, length| {
+            let mut rom = rom.clone();
+            rom.stood = Region::new(origin, length).ok();
+            assert!(rom.stood.is_some());
+            memory.validate(Some(&rom))
+        };
+        assert!(with(kept, 8).is_ok());
+        for (origin, length) in [(kept - 4, 8), (kept + 2, 8), (kept, 6)] {
+            let error = with(origin, length).expect_err("no words of the ROM's data");
+            assert!(error.to_string().contains("`[rom] stood`"), "{error}");
+        }
+    }
+
+    #[test]
     fn the_image_owns_the_whole_internal_sram_and_every_region_has_its_attributes() {
         let base = format!(
             "{CHIP}[memory]\ninternal-sram = {{ origin = 0x1000, length = 0x1000 }}\n\

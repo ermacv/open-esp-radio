@@ -6759,7 +6759,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."INTERFACE_CONTROL%s.MGMT_RX_CRYPTO_ENABLED"]
-sources = ["HW_WIFIMAC_MANAGEMENT_OPENED_20261224", "BLOB_MAC_MGMT_RX_CRYPTO_INDICATOR_20261104", "BLOB_MAC_MGMT_CCMP_CALLBACK_PATH_20261104"]
+sources = ["HW_WIFIMAC_MANAGEMENT_OPENED_20261224", "HW_WIFIMAC_MANAGEMENT_OPENED_BY_ROLE_20261224", "BLOB_MAC_MGMT_RX_CRYPTO_INDICATOR_20261104", "BLOB_MAC_MGMT_CCMP_CALLBACK_PATH_20261104"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "partial"
@@ -7333,13 +7333,13 @@ description = "wDev_AppendRxBlocks compares the entire RX_NEXT_DESCRIPTOR word w
 name = "RX_LAST_DESCRIPTOR"
 offset = 0x8c
 reset = { value = 0x0 }
-description = "Low 20 bits of the last descriptor accepted by the RX walker."
+description = "Low 20 bits of the last descriptor accepted by the RX walker; zero is none."
 
 [[registers.fields]]
 name = "ADDRESS_LOW"
 bits = "19:0"
 class = "read-only"
-pointer = { points-to = "WIFI_RX_DMA_DESCRIPTOR", placement = "dma-window", encoding = { width = 0x14, shift = 0x0, low-bits = true, high-field = "RX_DESCRIPTOR_HIGH_WINDOW.ADDRESS_HIGH" }, sources = ["ROM_REV0_WDEV_APPEND_RX_BLOCKS", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX"] }
+pointer = { points-to = "WIFI_RX_DMA_DESCRIPTOR", placement = "dma-window", encoding = { width = 0x14, shift = 0x0, low-bits = true, high-field = "RX_DESCRIPTOR_HIGH_WINDOW.ADDRESS_HIGH", zero-is-none = true }, sources = ["ROM_REV0_WDEV_APPEND_RX_BLOCKS", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "HW_WIFIMAC_RESET_SETS_WALKER_ENABLE_20261116"] }
 
 [[registers.fields]]
 name = "BITS_20_31_OPAQUE"
@@ -9991,7 +9991,7 @@ description = "Set in every inspected STA/AP enable, cold-init and disable profi
 name = "MGMT_RX_CRYPTO_ENABLED"
 bits = "17"
 class = "plain"
-description = "Set, the MAC opens a protected individually addressed management frame under the interface's key and gives it with its body clear and its MIC cut, and gives none whose MIC is wrong; clear, it gives the frame sealed as it came, whatever its MIC, with RX_STATE 0 (HW_WIFIMAC_MANAGEMENT_OPENED_20261224, a station's interface in the scan's receive state). Protected non-QoS Data with a right MIC was opened with the bit set and clear alike. Project-assigned name from hal_crypto_mgmt_rx_enabled and wdev_is_mgmt_hwdecr_enabled. In the inspected protected ESP-NOW management-action consumer, this indicator selects framing/key-metadata handling. That chain does not demonstrate a software-AES versus hardware-AES choice. The separate ieee80211_ccmp_decrypt path invokes a configurable CCMP callback; this getter branch does not prove whether that callback is avoided."
+description = "Set, the MAC opens a protected individually addressed management frame under the interface's key and gives it with its body clear and its MIC cut, and gives none whose MIC is wrong; clear, it gives the frame sealed as it came, whatever its MIC, with RX_STATE 0 (HW_WIFIMAC_MANAGEMENT_OPENED_20261224, a station's interface in the scan's receive state; HW_WIFIMAC_MANAGEMENT_OPENED_BY_ROLE_20261224, a joined station's and an access point's). The Management MIC element of a frame to a group it does not check. Protected non-QoS Data with a right MIC was opened with the bit set and clear alike. Project-assigned name from hal_crypto_mgmt_rx_enabled and wdev_is_mgmt_hwdecr_enabled. In the inspected protected ESP-NOW management-action consumer, this indicator selects framing/key-metadata handling. That chain does not demonstrate a software-AES versus hardware-AES choice. The separate ieee80211_ccmp_decrypt path invokes a configurable CCMP callback; this getter branch does not prove whether that callback is avoided."
 
 [[registers.fields]]
 name = "WEP_MODE"

@@ -351,8 +351,8 @@ pub const ENTROPY: entropy::Profile<U32<5>, U32<9>> = entropy::Profile {
 };
 
 /// The RTC watchdog's timeout while the bootstrap runs: the reset follows
-/// this long after the bootstrap arms it, unless the hand-off disables it
-/// first. A value of the owner's policy.
+/// this long after the bootstrap arms it, and again after the hand-off feeds it,
+/// unless the runtime arms its own first. A value of the owner's policy.
 pub const RTC_WATCHDOG_TIMEOUT: Duration = Duration::from_secs(9);
 
 // The watchdog resets the chip only after the boot's deadline and the
@@ -366,6 +366,25 @@ const _: () = {
         .is_shorter_than(RTC_WATCHDOG_TIMEOUT)
     {
         panic!("the RTC watchdog's timeout lies past the boot's deadline and its failure line");
+    }
+};
+
+/// What a start takes from its first wait to its hand-off beside its lines, rounded up from the
+/// longest that a stand has shown.
+///
+/// SOURCE: the register evidence `HW_S31_START_UNREAD_20261224`.
+const BRING_UP: Duration = Duration::from_millis(500);
+
+// A start that nobody reads passes its deadline: every line it prints waits as long as a record
+// may, and at the slowest rate of the CPU, beside what the bring-up itself takes.
+const _: () = {
+    let lines = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::EARLY_RECORD_LONGEST
+        .saturating_mul(oer_soc_espressif_family_platform_bootstrap::line::Line::ALL.len() as u64);
+    if !lines
+        .saturating_add(BRING_UP)
+        .is_shorter_than(oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET.duration())
+    {
+        panic!("the lines of a start that nobody reads fit the boot's budget");
     }
 };
 

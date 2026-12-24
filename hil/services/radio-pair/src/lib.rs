@@ -716,13 +716,9 @@ pub struct Conversions {
 pub struct ReceiveCounters;
 
 /// The answer to [`ReceiveCounters`]: the MAC's counters as the hardware
-/// holds them (cumulative, wrapping) and the ring's state, absent once a
-/// failed turn's stop took the ring down.
+/// holds them (cumulative, wrapping) and the ring's state; at rest the ring
+/// alone, as the last run left it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "a message: the image builds its answer once and publishes it"
-)]
 pub enum Counters {
     Counted {
         mac: MacCounters,
@@ -731,6 +727,11 @@ pub enum Counters {
         /// The ring's state; none from a board without a ring, and from a
         /// keeper that serves nothing more after its walk's anomaly.
         ring: Option<RingState>,
+    },
+    /// The port is at rest: the ring as its last run left it, read at the stop
+    /// before the block's reset, without descriptors where no run was.
+    AtRest {
+        ring: RingState,
     },
     Refused(Refusal),
 }
@@ -834,7 +835,10 @@ pub enum PointsAt {
     #[default]
     Zero,
     Ring(u8),
-    Elsewhere,
+    /// Another address: its low twenty bits.
+    Elsewhere {
+        low: u32,
+    },
 }
 
 /// Stop the radio: the walker's edge, the stop request and its hold, the
@@ -1851,6 +1855,9 @@ pub struct Counts {
     pub chains: u32,
     pub mismatched: u32,
     pub lengths: u32,
+    /// The sender's open units whose receive header says another length than the
+    /// ring gave, or a state that is not zero.
+    pub headers: u32,
     pub foreign: u32,
     /// The sender's broadcast Probe Requests ([`To::ProbeRequest`]).
     pub group: u32,
@@ -2064,8 +2071,10 @@ pub enum AnomalySeen {
     DoorbellPending,
     /// LAST zero after the walker had completed a descriptor.
     LastZero,
-    /// LAST at an address outside the ring.
-    LastElsewhere,
+    /// LAST at an address outside the ring: its low twenty bits.
+    LastElsewhere { low: u32 },
+    /// NEXT the same.
+    NextElsewhere { low: u32 },
 }
 
 /// Withhold the spares from the ring's keeper for `millis`, so that the

@@ -140,22 +140,33 @@ fn amsdu(tags: &[u8]) -> Vec<u8> {
 
 /// A QoS data MPDU of `sequence` carrying an A-MSDU of one subframe a tag.
 pub(super) fn amsdu_numbered(sequence: u16, tags: &[u8]) -> Vec<u8> {
-    let mut frame = std::vec![0x88, 0x02, 0, 0];
-    frame.extend_from_slice(&STATION);
-    frame.extend_from_slice(&ACCESS_POINT_ADDRESS);
-    frame.extend_from_slice(&SOURCE);
+    let msdus: Vec<_> = tags.iter().map(|tag| (STATION, SOURCE, *tag)).collect();
+    amsdu_of([STATION, ACCESS_POINT_ADDRESS, SOURCE], sequence, &msdus)
+}
+
+/// A QoS data MPDU of `sequence` with these Addresses 1 to 3, to the DS when it is for the
+/// access point and from it else, carrying an A-MSDU: the destination, the source and the tag
+/// of each MSDU.
+fn amsdu_of(addresses: [[u8; 6]; 3], sequence: u16, msdus: &[([u8; 6], [u8; 6], u8)]) -> Vec<u8> {
+    let ds = if addresses[0] == ACCESS_POINT_ADDRESS {
+        1
+    } else {
+        2
+    };
+    let mut frame = std::vec![0x88, ds, 0, 0];
+    frame.extend(addresses.into_iter().flatten());
     frame.extend_from_slice(&(sequence << 4).to_le_bytes());
     // QoS Control: TID 0, A-MSDU Present.
     frame.extend_from_slice(&[0x80, 0]);
-    for (index, tag) in tags.iter().enumerate() {
+    for (index, (destination, source, tag)) in msdus.iter().enumerate() {
         let mut msdu = std::vec![0xaa, 0xaa, 0x03, 0, 0, 0];
         msdu.extend_from_slice(&IPV4.to_be_bytes());
         msdu.extend_from_slice(&[*tag; 8]);
-        frame.extend_from_slice(&STATION);
-        frame.extend_from_slice(&SOURCE);
+        frame.extend_from_slice(destination);
+        frame.extend_from_slice(source);
         frame.extend_from_slice(&(msdu.len() as u16).to_be_bytes());
         frame.extend_from_slice(&msdu);
-        if index + 1 < tags.len() {
+        if index + 1 < msdus.len() {
             while frame.len() % 4 != 26 % 4 {
                 frame.push(0);
             }
@@ -621,6 +632,74 @@ fn an_a_msdus_msdus_are_copied_each_in_order() {
     });
 }
 
+/// A station is given an MSDU of an A-MSDU for itself or for a group, of one device, and of a
+/// frame to a group those for groups alone. One that breaks it takes the whole unit with it. A
+/// group's of its own source is left out, and the others go on (IEEE Std 802.11-2024, 10.11
+/// and 10.2.8).
+#[test]
+fn a_station_takes_no_msdu_that_its_frame_may_not_carry() {
+    const ALL: [u8; 6] = [0xff; 6];
+    const SOME: [u8; 6] = [1, 0, 0x5e, 0, 0, 1];
+    const ANOTHER: [u8; 6] = [2, 0, 0, 0, 9, 9];
+    let ours = (ALL, STATION, 2);
+    // The receiver, the second of three MSDUs and what the network is given.
+    type Msdu = ([u8; 6], [u8; 6], u8);
+    let cases: [([u8; 6], Msdu, &[u8]); 9] = [
+        (STATION, (STATION, SOURCE, 2), &[1, 2, 3]),
+        (STATION, (SOME, SOURCE, 2), &[1, 2, 3]),
+        (STATION, (ANOTHER, SOURCE, 2), &[]),
+        (STATION, (STATION, SOME, 2), &[]),
+        (STATION, ours, &[1, 3]),
+        (ALL, (SOME, SOURCE, 2), &[1, 2, 3]),
+        (ALL, (STATION, SOURCE, 2), &[]),
+        (ALL, (ALL, SOME, 2), &[]),
+        (ALL, ours, &[1, 3]),
+    ];
+    for (receiver, second, expected) in cases {
+        running::<StationModel, _>(|run| {
+            let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+            let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+            let msdus = [(receiver, SOURCE, 1), second, (receiver, SOURCE, 3)];
+            let addresses = [receiver, ACCESS_POINT_ADDRESS, ACCESS_POINT_ADDRESS];
+            around.port.land(&amsdu_of(addresses, 1, &msdus), meta());
+            let _ = engine.received(&mut around.turn());
+            assert_eq!(tags(&around), expected, "{receiver:?} {second:?}");
+            let refused = u16::from(expected.is_empty());
+            assert_eq!(engine.rx_refusals().amsdu_addresses, refused);
+            assert_eq!(around.port.places_held(), 0);
+        });
+    }
+    // Nothing but its own.
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        let addresses = [ALL, ACCESS_POINT_ADDRESS, ACCESS_POINT_ADDRESS];
+        around.port.land(&amsdu_of(addresses, 1, &[ours]), meta());
+        let _ = engine.received(&mut around.turn());
+        assert!(tags(&around).is_empty());
+        assert_eq!(engine.rx_refusals().own, 1);
+    });
+}
+
+/// An access point takes the MSDUs of an A-MSDU in the name of the client that sent it, to
+/// anybody, and refuses the unit whole when one has another's.
+#[test]
+fn an_access_point_takes_no_msdu_in_anothers_name() {
+    for (source, expected) in [(CLIENT_A, &[1, 2][..]), (CLIENT_B, &[])] {
+        running::<AccessPointModel<2>, _>(|run| {
+            let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
+            let (engine, mut around) = access_point(run, &mut slot, 8);
+            let addresses = [ACCESS_POINT_ADDRESS, CLIENT_A, ACCESS_POINT_ADDRESS];
+            let msdus = [(CLIENT_B, CLIENT_A, 1), ([0xff; 6], source, 2)];
+            around.port.land(&amsdu_of(addresses, 1, &msdus), meta());
+            let _ = engine.received(&mut around.turn());
+            assert_eq!(tags(&around), expected);
+            let refused = u16::from(expected.is_empty());
+            assert_eq!(engine.rx_refusals().amsdu_addresses, refused);
+        });
+    }
+}
+
 /// After the data's stop nothing is delivered: what waited for the network
 /// goes back at the stop, what lands after it is nobody's and goes back too, so that the
 /// port's signal is answered while the radio lives, and a lent unit is the machine's to wait
@@ -809,7 +888,9 @@ fn writes_of(record: &[Programmed], role: VifRole) -> Vec<(u8, bool)> {
     record
         .iter()
         .filter_map(|programmed| match *programmed {
-            Programmed::Agreement(of, slot, running) if of == role => Some((slot, running)),
+            Programmed::Agreement(of, slot, running) if of == role => {
+                Some((slot.number(), running))
+            }
             _ => None,
         })
         .collect()
@@ -1593,8 +1674,8 @@ fn a_packet_number_is_taken_once_and_in_rising_order() {
     });
 }
 
-/// Each TID counts by itself, and the frames without one by themselves: a
-/// lower number of another lane is fresh.
+/// Each TID counts by itself, a lower number of another is fresh; and the frames without one count
+/// with TID 0 (IEEE Std 802.11-2024, 12.5.2.4.4, note 3).
 #[test]
 fn each_lane_has_its_own_highest_number() {
     on_protected(|engine, mut around| {
@@ -1606,13 +1687,16 @@ fn each_lane_has_its_own_highest_number() {
             .land(&ciphered(&of_tid(qos_data(1, 2), 0), 2), verified());
         around
             .port
-            .land(&ciphered(&data(1, IPV4, 3), 1), verified());
+            .land(&ciphered(&data(1, IPV4, 3), 2), verified());
         around
             .port
-            .land(&ciphered(&of_tid(qos_data(2, 4), 6), 8), verified());
+            .land(&ciphered(&data(2, IPV4, 4), 3), verified());
+        around
+            .port
+            .land(&ciphered(&of_tid(qos_data(2, 5), 6), 8), verified());
         let _ = engine.received(&mut around.turn());
-        assert_eq!(tags(&around), [1, 2, 3]);
-        assert_eq!(refusals(&mut *engine).replayed, 1);
+        assert_eq!(tags(&around), [1, 2, 4]);
+        assert_eq!(refusals(&mut *engine).replayed, 2);
     });
 }
 
@@ -2134,6 +2218,9 @@ pub(super) fn group_key<'id, const LENT: usize>(
             CcmpPacketNumber::new(received).unwrap(),
             &mut around.port,
         ),
+        (GroupKeyPlace::Installed(installed), GroupAsk::Raise(used)) => {
+            installed.raise(CcmpPacketNumber::new(used).unwrap());
+        }
         (GroupKeyPlace::Installed(installed), GroupAsk::Remove) => {
             let _ = installed.remove(&mut around.turn());
         }
@@ -2147,6 +2234,8 @@ pub(super) fn group_key<'id, const LENT: usize>(
 pub(super) enum GroupAsk {
     /// Install it, its highest packet number used so far as given.
     Install(u64),
+    /// It is told again, its highest packet number used now as given.
+    Raise(u64),
     Remove,
     /// It has no slot.
     Full,
@@ -2228,7 +2317,9 @@ fn a_group_key_has_one_slot_of_the_interfaces() {
             .record()
             .iter()
             .filter_map(|programmed| match *programmed {
-                Programmed::Group(VifRole::Station, slot, installed) => Some((slot, installed)),
+                Programmed::Group(VifRole::Station, slot, installed) => {
+                    Some((slot.number(), installed))
+                }
                 _ => None,
             })
             .collect();
@@ -2245,6 +2336,60 @@ fn a_group_key_has_one_slot_of_the_interfaces() {
         let _ = engine.received(&mut around.turn());
         assert_eq!(tags(&around), [2, 3]);
         assert_eq!(refusals(&mut *engine).no_key, 1);
+    });
+}
+
+/// A data frame of a subtype that has no LLC/SNAP behind its header is nobody's, though its octets
+/// look like one: EBCS Data and the reserved ones (IEEE Std 802.11-2024, 9.2.4.1.3, Table 9-1).
+#[test]
+fn a_data_subtype_without_an_msdu_is_not_read_as_one() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        for subtype in 0..8_u8 {
+            let mut frame = data(u16::from(subtype) + 1, IPV4, subtype);
+            frame[0] |= subtype << 4;
+            around.port.land(&frame, meta());
+        }
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [0]);
+        assert_eq!(engine.rx_refusals(), RxRefusals::default());
+        assert!(around.told.frames.is_empty());
+    });
+}
+
+/// A frame taken under a group key is told while another is installed, and no more once one key
+/// is left; a key told again takes nothing at or below the number told, and one told with a lower
+/// number keeps what it had.
+#[test]
+fn a_group_key_is_told_as_heard_beside_another_and_is_raised_alone() {
+    fn hears<'id>(
+        engine: &mut StationEngine<'id, 8>,
+        around: &mut Around<'id, StationModel>,
+        number: u8,
+        key_id: u8,
+    ) {
+        let frame = to_all(&data(u16::from(number), IPV4, number), number, key_id);
+        around.port.land(&frame, verified());
+        let _ = engine.received(&mut around.turn());
+    }
+    on_protected(|engine, mut around| {
+        group_key(engine, &mut around, 1, GroupAsk::Install(0));
+        hears(engine, &mut around, 1, 1);
+        assert_eq!(around.told.groups_heard, [], "it is alone");
+        group_key(engine, &mut around, 2, GroupAsk::Install(0));
+        hears(engine, &mut around, 2, 1);
+        hears(engine, &mut around, 3, 2);
+        // Refused, so not taken: a packet number that was.
+        hears(engine, &mut around, 3, 2);
+        assert_eq!(around.told.groups_heard, [1, 2]);
+        group_key(engine, &mut around, 1, GroupAsk::Remove);
+        group_key(engine, &mut around, 2, GroupAsk::Raise(9));
+        group_key(engine, &mut around, 2, GroupAsk::Raise(5));
+        hears(engine, &mut around, 9, 2);
+        hears(engine, &mut around, 10, 2);
+        assert_eq!(tags(&around), [1, 2, 3, 10]);
+        assert_eq!(around.told.groups_heard, [1, 2]);
     });
 }
 
@@ -3527,7 +3672,7 @@ fn unlink<'id>(engine: &mut ApEngine<'id, 2, 3, 8>, around: &mut Around<'id, Acc
 fn relink<'id>(
     engine: &mut ApEngine<'id, 2, 3, 8>,
     around: &mut Around<'id, AccessPointModel<2>>,
-    link: NewLink<oer_protocols_ieee80211_testing_model::ModelLink>,
+    link: NewLink,
 ) {
     let mut flowing = ap_flowing(engine);
     let PeerPlace::Free(free) = flowing.client(Client::new(0).unwrap()) else {

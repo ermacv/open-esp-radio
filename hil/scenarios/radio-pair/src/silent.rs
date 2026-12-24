@@ -9,10 +9,10 @@
 use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{Burst, Bursted, MacCounters, Rate, To};
 
-use crate::figures::{mac, window};
-use crate::first_frame::{fresh_receiver, fresh_sender, stop_receiver, target};
+use crate::figures::{mac, stopped, window};
+use crate::first_frame::{fresh_receiver, fresh_sender, target};
 use crate::ring_full::burst_bound;
-use crate::{RECEIVER, SENDER, keep};
+use crate::{RECEIVER, SENDER, keep, kept};
 
 /// The singles of a burst, and their length.
 const FRAMES: u16 = 200;
@@ -33,6 +33,10 @@ struct Part {
     reclaimed: u16,
     /// The unicast frames of other stations.
     other_unicast: u16,
+    /// The rounds in which the ring's keeper told an anomaly.
+    indications: u32,
+    /// The sender's units in the window.
+    given: u32,
 }
 
 /// The case.
@@ -42,8 +46,9 @@ pub(crate) fn silent(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut counters = Vec::new();
     let answered = part(cx, station, &mut counters)?;
     let silent = part(cx, NOBODY, &mut counters)?;
-    stop_receiver(cx)?;
-    let failed = verdict(answered, silent);
+    let keeper = stopped(cx)?;
+    let mut failed = verdict(answered, silent);
+    failed.extend(kept(&keeper).err());
     keep(
         cx,
         RECEIVER,
@@ -53,6 +58,7 @@ pub(crate) fn silent(cx: &mut Cx<'_>) -> Result<(), Failure> {
             "answered": answered,
             "silent": silent,
             "counters": counters,
+            "keeper": keeper,
             "failed": failed,
         }),
     );
@@ -78,7 +84,7 @@ fn part(
         gap_micros: 0,
         rate: Rate::Ofdm6M,
     })?;
-    window(cx, WINDOW_MS)?;
+    let (counts, _, _) = window(cx, WINDOW_MS)?;
     let (ended, acknowledged, reclaimed) =
         match cx.device(SENDER)?.wait(posted, burst_bound(FRAMES))? {
             Bursted::Sent {
@@ -97,12 +103,15 @@ fn part(
         reclaimed,
         // The hardware's counter wraps.
         other_unicast: after.other_unicast.wrapping_sub(before.other_unicast),
+        indications: counts.indications,
+        given: counts.patterns,
     })
 }
 
 /// The verdict: every single to nobody ended, none acknowledged and none
 /// given back by the queue's timeout; the receiver acknowledged nine tenths
-/// of its own; and it counted one frame a single beyond the air's own, which
+/// of its own, which its ring gave, and a frame to nobody not once; no
+/// window told an anomaly of the ring; and it counted one frame a single beyond the air's own, which
 /// the burst to the receiver gave: a frame to the receiver is none of
 /// another station's. A second sending of each single adds [`FRAMES`]; half of
 /// that is left for what the receiver misses and for the air's change between
@@ -115,6 +124,20 @@ fn verdict(answered: Part, silent: Part) -> Vec<String> {
     if answered.acknowledged < FRAMES - FRAMES / 10 {
         failed.push(format!(
             "singles to the receiver: {answered:?}, nine tenths of {FRAMES} acknowledged"
+        ));
+    }
+    // An ACK the sender missed leaves a unit more than it saw acknowledged.
+    let of_its_own = u32::from(answered.acknowledged)..=u32::from(answered.ended);
+    if !of_its_own.contains(&answered.given) || silent.given != 0 {
+        failed.push(format!(
+            "{} units given of {} acknowledged, {} of the frames to nobody",
+            answered.given, answered.acknowledged, silent.given
+        ));
+    }
+    if (answered.indications, silent.indications) != (0, 0) {
+        failed.push(format!(
+            "an anomaly of the ring told in {} and {} rounds",
+            answered.indications, silent.indications
         ));
     }
     let own = answered.other_unicast;
@@ -140,6 +163,8 @@ mod tests {
             acknowledged,
             reclaimed: 0,
             other_unicast,
+            indications: 0,
+            given: u32::from(acknowledged),
         }
     }
 
@@ -150,6 +175,8 @@ mod tests {
             acknowledged: 0,
             reclaimed: 0,
             other_unicast,
+            indications: 0,
+            given: 0,
         }
     }
 
@@ -187,6 +214,17 @@ mod tests {
     fn frames_the_receiver_did_not_count_fail() {
         let failed = verdict(answered(FRAMES, 0), silent(0));
         assert_eq!(failed.len(), 1, "{failed:?}");
+    }
+
+    #[test]
+    fn a_ring_s_anomaly_and_a_unit_too_many_fail() {
+        let mut part = silent(FRAMES);
+        part.indications = 1;
+        let failed = verdict(answered(FRAMES, 0), part);
+        assert_eq!(failed, ["an anomaly of the ring told in 0 and 1 rounds"]);
+        let mut part = silent(FRAMES);
+        part.given = 1;
+        assert_eq!(verdict(answered(FRAMES, 0), part).len(), 1);
     }
 
     #[test]

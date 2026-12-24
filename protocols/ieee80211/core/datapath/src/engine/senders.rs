@@ -24,9 +24,9 @@ use crate::names::PeerOf;
 use crate::plane::{DataPlane, Linked};
 
 /// The linked peers of an interface, as a receive round reads them.
-pub(super) struct Senders<'a, 'id, K, L, I, const COUNT: usize, const GROUPS: usize> {
+pub(super) struct Senders<'a, 'id, K, I, const COUNT: usize, const GROUPS: usize> {
     pub(super) at: At,
-    pub(super) plane: &'a mut DataPlane<K, L, Kept, I, COUNT>,
+    pub(super) plane: &'a mut DataPlane<K, Kept, I, COUNT>,
     pub(super) keys: &'a mut [PeerKey<'id, I>; COUNT],
     pub(super) groups: &'a mut [GroupPlace<'id, I, GroupKey>; GROUPS],
 }
@@ -88,6 +88,11 @@ pub(super) enum KeyName {
 impl<'id, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>
     Sender<'_, 'id, I, COUNT, GROUPS>
 {
+    /// How many group keys are installed.
+    pub(super) fn group_keys(&self) -> usize {
+        self.groups.iter().filter_map(GroupPlace::live).count()
+    }
+
     /// What is remembered, for a frame `under` a key.
     pub(super) fn checks(&mut self, under: Option<KeyName>) -> Checks<'_> {
         let key = match under {
@@ -109,7 +114,7 @@ impl<'id, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>
 
 /// The own addresses of an installation's interfaces.
 #[derive(Clone, Copy)]
-pub(super) enum OwnAddresses {
+pub enum OwnAddresses {
     /// Of an interface alone, of this role.
     One(VifRole, IndividualAddress),
     Both(BothAddresses),
@@ -117,7 +122,7 @@ pub(super) enum OwnAddresses {
 
 impl OwnAddresses {
     /// The address of the interface of `role`; `None`: there is none.
-    fn of(self, role: VifRole) -> Option<IndividualAddress> {
+    pub(super) fn of(self, role: VifRole) -> Option<IndividualAddress> {
         match (self, role) {
             (Self::One(of, own), role) => (of == role).then_some(own),
             (Self::Both(both), VifRole::Station) => Some(both.station()),
@@ -226,9 +231,9 @@ impl At {
 }
 
 /// Who `linked`, at `peer` of the interface at `own`, is.
-fn rx_peer<L, I, const COUNT: usize>(
+fn rx_peer<I, const COUNT: usize>(
     peer: PeerOf<I, COUNT>,
-    linked: &Linked<L, Kept>,
+    linked: &Linked<Kept>,
     own: Eui48,
 ) -> Option<RxPeer<I, COUNT>> {
     let link = &linked.link;
@@ -246,7 +251,7 @@ fn rx_peer<L, I, const COUNT: usize>(
     })
 }
 
-impl<'id, K, L, I, const COUNT: usize, const GROUPS: usize> Senders<'_, 'id, K, L, I, COUNT, GROUPS>
+impl<'id, K, I, const COUNT: usize, const GROUPS: usize> Senders<'_, 'id, K, I, COUNT, GROUPS>
 where
     K: Ieee80211Capabilities,
     I: InterfaceRole,

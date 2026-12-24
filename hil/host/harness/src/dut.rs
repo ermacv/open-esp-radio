@@ -256,8 +256,9 @@ pub(crate) trait Device {
     /// Cycle the board's power and return the new boot of the built image.
     fn power_cycle(&mut self) -> Result<Boot, String>;
     /// Return the new boot of the built image the device started by itself
-    /// after the boot `left`, without a reset of the board.
-    fn follow_restart(&mut self, left: u64) -> Result<Boot, String>;
+    /// after the boot `left`, without a reset of the board. Its console is left alone for
+    /// `unread` first.
+    fn follow_restart(&mut self, left: u64, unread: Duration) -> Result<Boot, String>;
     /// What the image the device runs was built with.
     fn built(&self) -> &oer_build_image_bundle::BuildChoice;
     /// End the case's profile, for a case that judges it.
@@ -317,11 +318,12 @@ impl Device for Dut<'_> {
         self.take(link, answered, previous, what)
     }
 
-    fn follow_restart(&mut self, left: u64) -> Result<Boot, String> {
+    fn follow_restart(&mut self, left: u64, unread: Duration) -> Result<Boot, String> {
         // The console may have stayed through the reset, and the link have heard the new
         // boot on it: what the restart is told by is the boot the case was on.
         self.seen = self.last_boot();
         self.let_go_running();
+        std::thread::sleep(unread);
         let what = "the device's restart";
         let (link, answered) = self.reopen(what)?;
         self.take(link, answered, Some(left), what)
@@ -329,6 +331,24 @@ impl Device for Dut<'_> {
 }
 
 impl Dut<'_> {
+    /// The boot the opened link shows, or a new link where its line closed: the first start of
+    /// an image may be the reset of the whole chip that the program before it asked for, which
+    /// takes the board off USB.
+    pub(crate) fn opened(&mut self) -> Result<Boot, String> {
+        let link = self
+            .link
+            .as_ref()
+            .ok_or("the device under test has no link")?;
+        let mut answered = link.boot(self.reconnect.hello);
+        if let Err(LinkError::Transport(_)) = &answered {
+            self.let_go_running();
+            let link;
+            (link, answered) = self.reopen("the opening")?;
+            self.link = Some(link);
+        }
+        answered.map_err(|error| error.to_string())
+    }
+
     /// Open the console again, a bounded number of times with a pause before
     /// each, until one answers anything but a closed line: a board away from
     /// USB has no console to open yet, and a line that closes is the old

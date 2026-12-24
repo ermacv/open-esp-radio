@@ -39,8 +39,8 @@ use oer_portable_time_contracts_settle::{Settle, SettleCounter, SettleLimit, Uns
 
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_family_radio_ieee80211_receive_list::{
-    Completed, Exchangeable, Geometry, LeftRaw, Port, Raw, RawPointer, Rearmable, ReceiveList,
-    Rung, Walk, Word,
+    Completed, Cursor, Exchangeable, Geometry, Left, Pointer, Port, Rearmable, ReceiveList, Rung,
+    Stray, Walk, Word,
 };
 
 use crate::layouts::{DmaRef, DmaWindow, WifiRxDmaDescriptor, WifiRxDmaDescriptorControl};
@@ -65,9 +65,9 @@ pub type RxDescriptors<const N: usize> = [WifiRxDmaDescriptor; N];
 
 /// What [`RxRing::standing`] read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Standing {
+pub struct Standing<const N: usize> {
     /// LAST and NEXT, as the ring's order is given them.
-    pub cursor: Raw,
+    pub cursor: Cursor<N>,
     /// The accepted tail's index and whether its descriptor is completed.
     pub tail: usize,
     pub tail_done: bool,
@@ -76,17 +76,16 @@ pub struct Standing {
 }
 
 /// The walker's cursor registers, LAST and NEXT, read as `(last, next)`,
-/// resolved against the ring of `count` descriptors at `base`. Zero is no
+/// resolved against the ring of `N` descriptors at `base`. Zero is no
 /// descriptor's: the table lies off an address with zero low bits.
-fn cursor((last, next): (u32, u32), base: u32, count: usize) -> Raw {
-    let pointer = |low| match low {
-        0 => RawPointer::Zero,
-        low => cursor_ring_index(low, base, count).map_or(RawPointer::Elsewhere, RawPointer::At),
+fn cursor<const N: usize>((last, next): (u32, u32), base: u32) -> Cursor<N> {
+    let pointer = |low| match (low, cursor_ring_index(low, base)) {
+        (0, _) => Pointer::Zero,
+        (_, Some(at)) => Pointer::At(at),
+        (_, None) => Pointer::Elsewhere(Stray::new(low)),
     };
-    Raw {
-        last: pointer(last),
-        next: pointer(next),
-    }
+    let [last, next] = [last, next].map(pointer);
+    Cursor { last, next }
 }
 
 /// A ring's descriptor table, placed once: its descriptors, which the walker
@@ -396,7 +395,7 @@ where
     /// Where the walker stands: its cursor, the accepted tail's word, then
     /// its cursor again; an observation for a probe's record of a stall,
     /// which the ring decides nothing by.
-    pub fn standing(&mut self) -> Standing {
+    pub fn standing(&mut self) -> Standing<N> {
         let read = of(&mut self.walker).cursor();
         let tail = self.list.tail();
         let tail_done = RxDescriptor::of(tail.entry(&self.table.descriptors))
@@ -404,7 +403,7 @@ where
             .rx_done();
         let again = of(&mut self.walker).cursor();
         Standing {
-            cursor: cursor(read, self.table.base(), N),
+            cursor: cursor(read, self.table.base()),
             tail: tail.get(),
             tail_done,
             unchanged: again == read,
@@ -554,8 +553,8 @@ where
     type Single = Span<B>;
     type Last = LastBytes<B>;
 
-    fn cursor(&mut self) -> Raw {
-        cursor(of(self.walker).cursor(), self.at.address().get(), N)
+    fn cursor(&mut self) -> Cursor<N> {
+        cursor(of(self.walker).cursor(), self.at.address().get())
     }
 
     fn word(&self, at: Index<N>) -> Word {
@@ -670,7 +669,7 @@ where
         }
     }
 
-    fn ring_until_left(&mut self) -> LeftRaw {
+    fn ring_until_left(&mut self) -> Left<N> {
         let walker = of(self.walker);
         walker.fence();
         walker.ring();
@@ -679,9 +678,9 @@ where
             (walker.reload() == Reload::Accepted && walker.cursor().1 != 0).then_some(())
         });
         match left {
-            Ok(()) => LeftRaw::Moved(self.cursor()),
-            Err(Unsettled) if of(self.walker).reload() == Reload::Pending => LeftRaw::Pending,
-            Err(Unsettled) => LeftRaw::Stayed,
+            Ok(()) => Left::Moved(self.cursor()),
+            Err(Unsettled) if of(self.walker).reload() == Reload::Pending => Left::Pending,
+            Err(Unsettled) => Left::Stayed,
         }
     }
 }

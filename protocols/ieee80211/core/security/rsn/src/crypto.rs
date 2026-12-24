@@ -62,7 +62,8 @@ pub struct AssociationSecurityBinding([u8; 16]);
 
 impl AssociationSecurityBinding {
     /// Whether Message 2's `key_data` carries the association's RSN element and
-    /// RSNXE, each octet of them and in their order. What else a station puts there
+    /// RSNXE, each octet of them. They may come in any order (IEEE Std 802.11-2024, 12.7.6.1).
+    /// What else a station puts there
     /// is passed over, as whoever reads Key Data ignores what it does not understand
     /// (IEEE Std 802.11-2020, 12.7.2).
     pub fn matches(&self, pmk: &Pmk, key_data: &[u8]) -> bool {
@@ -77,15 +78,19 @@ impl AssociationSecurityBinding {
     }
 }
 
-/// Every RSN element and RSNXE of `key_data`.
+/// Every RSN element of `key_data` and then every RSNXE, the order in which the association's
+/// are bound ([`Pmk::bind_association_security_ies`]).
 fn security_ies(key_data: &[u8]) -> impl Iterator<Item = &[u8]> {
-    KeyDataElements::new(key_data)
-        .filter_map(Result::ok)
-        .filter(|element| {
-            element
-                .first()
-                .is_some_and(|id| matches!(ElementId::new(*id), ElementId::RSN | ElementId::RSNX))
-        })
+    let of = |wanted: ElementId| {
+        KeyDataElements::new(key_data)
+            .filter_map(Result::ok)
+            .filter(move |element| {
+                element
+                    .first()
+                    .is_some_and(|id| ElementId::new(*id) == wanted)
+            })
+    };
+    of(ElementId::RSN).chain(of(ElementId::RSNX))
 }
 
 impl Pmk {
@@ -160,6 +165,8 @@ impl Pmk {
         ptk
     }
 
+    /// The commitment to an association's `association_security_ies`: its RSN element and,
+    /// behind it, its RSNXE, if it has one.
     pub fn bind_association_security_ies(
         &self,
         association_security_ies: &[u8],

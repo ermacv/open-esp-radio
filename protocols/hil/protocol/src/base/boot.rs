@@ -37,10 +37,38 @@ pub struct BootEvidence {
     /// Hart 1's own code, by which a run tells which hart reset the chip; 0 where the target
     /// has one hart or did not report it.
     pub raw_reset_reason_hart1: u8,
+    /// Where each hart stood when it was reset, by its number.
+    pub stood: [Stood; 2],
     /// How the start before this one ended.
     pub end: End,
     /// The starts since the last one that called itself well, this one among them.
     pub starts: u32,
+}
+
+/// Where a hart stood when it was reset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
+pub enum Stood {
+    /// The image runs nothing on the hart, or the target has none of this number.
+    Held,
+    /// Nothing says.
+    Untold,
+    /// At this address.
+    At(u32),
+    /// In a lock-up, on the `later` of its two exceptions, which came inside the handler of
+    /// the first.
+    Locked {
+        first: LockupException,
+        later: LockupException,
+    },
+}
+
+/// An exception of a lock-up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
+pub struct LockupException {
+    /// `mcause`'s exception code alone.
+    pub cause: u32,
+    pub mtval: u32,
+    pub mepc: u32,
 }
 
 /// The octets of a stage's, a fault's and an end's name.

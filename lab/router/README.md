@@ -439,9 +439,18 @@ frames in mac80211's queue and never drops one.
 `monitor::capture` creates the monitor interface `oercap0` on the AP
 radio's PHY, still down; turns IPv6 off on it alone through its own
 `/proc/sys/net/ipv6/conf/oercap0/disable_ipv6` and reads that back, so
-the kernel sends nothing of its own on it; brings it up on one channel;
-and streams `tcpdump -Q in -y IEEE802_11_RADIO -w -` into a sink until it
-cancels. Once `tcpdump` says it listens (its stderr's `tcpdump: listening
+the kernel sends nothing of its own on it; brings it up on one channel at
+its width, and reads back what the radio took: another channel, another
+width or another side of the secondary refuses the capture; and streams
+`tcpdump -Q in -y IEEE802_11_RADIO -s <octets> -w -` into a sink until it
+cancels. It keeps the first octets of each frame, 128 where nobody asks for
+more: the headers, whatever the frame's length. A cancelled capture goes on
+for a second and a half, since `tcpdump` takes frames from the kernel in
+blocks that go up when they are full or a second old, and loses the one that
+is open at its stop. So what came before the ask is in the stream; its report
+says how long it went on, the channel, width and centre as the radio said
+them, and the three counts of `tcpdump` as numbers. A capture without its
+counts fails. Once `tcpdump` says it listens (its stderr's `tcpdump: listening
 on …` line) the sink hears the readiness, before the stream's bytes after
 it; a direction `tcpdump` cannot set ends it before that line. `-Q in`
 makes libpcap drop what the Linux packet socket marks `PACKET_OUTGOING`

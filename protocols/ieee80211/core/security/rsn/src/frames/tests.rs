@@ -1,6 +1,5 @@
 use super::*;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_wire::eapol::GtkTx;
 use oer_protocols_ieee80211_wire::element::ElementId;
 
 /// The negotiated group management cipher of an association that protects
@@ -43,7 +42,6 @@ fn gtk_key_data_round_trips_with_key_wrap_padding() {
     let rsn = rsn_ie();
     let gtk = RsnGtk::new(
         oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(2).unwrap(),
-        oer_protocols_ieee80211_wire::eapol::GtkTx::ReceiveOnly,
         &[0x5a; 16],
     );
     let data = RsnPlainKeyData::<64>::build(rsn.as_bytes(), &[], &gtk, None).unwrap();
@@ -52,7 +50,6 @@ fn gtk_key_data_round_trips_with_key_wrap_padding() {
         .map(|keys| keys.gtk)
         .unwrap();
     assert_eq!(parsed.key_id().get(), 2);
-    assert_eq!(parsed.tx(), GtkTx::ReceiveOnly);
     assert_eq!(parsed.key().as_bytes(), &[0x5a; 16]);
 }
 
@@ -62,7 +59,6 @@ fn protected_key_data_carries_the_rsnxe_and_an_igtk_the_station_reads() {
     let rsnxe = [ElementId::RSNX.value(), 1, 0x20];
     let gtk = RsnGtk::new(
         oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(1).unwrap(),
-        oer_protocols_ieee80211_wire::eapol::GtkTx::ReceiveOnly,
         &[0x5a; 16],
     );
     let igtk = RsnIgtk::new(
@@ -122,7 +118,6 @@ fn key_data_that_is_not_understood_is_passed_over() {
     let rsnxe = [ElementId::RSNX.value(), 1, 0x20];
     let gtk = RsnGtk::new(
         oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(1).unwrap(),
-        GtkTx::ReceiveOnly,
         &[0x5a; 16],
     );
     let igtk = RsnIgtk::new(
@@ -274,7 +269,6 @@ fn parser_rejects_changed_rsn_ie_and_duplicate_gtk() {
     let rsn = rsn_ie();
     let gtk = RsnGtk::new(
         oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(1).unwrap(),
-        oer_protocols_ieee80211_wire::eapol::GtkTx::ReceiveOnly,
         &[7; 16],
     );
     let data = RsnPlainKeyData::<64>::build(rsn.as_bytes(), &[], &gtk, None).unwrap();
@@ -306,7 +300,6 @@ fn an_rsnxe_that_is_not_the_access_points_is_refused() {
     let rsn = rsn_ie();
     let gtk = RsnGtk::new(
         oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(1).unwrap(),
-        oer_protocols_ieee80211_wire::eapol::GtkTx::ReceiveOnly,
         &[7; 16],
     );
     let data = RsnPlainKeyData::<64>::build(rsn.as_bytes(), &[], &gtk, None).unwrap();
@@ -362,7 +355,6 @@ fn igtk_kde(key_id: u16) -> [u8; 30] {
 fn protected_management_requires_exactly_one_igtk_beside_the_gtk() {
     let gtk = RsnGtk::new(
         oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(1).unwrap(),
-        oer_protocols_ieee80211_wire::eapol::GtkTx::ReceiveOnly,
         &[0x55; 16],
     );
     let rsn = rsn_ie();
@@ -427,7 +419,6 @@ fn group_key_owners_erase_their_keys() {
     use zeroize::Zeroize;
     let mut gtk = RsnGtk::new(
         oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(1).unwrap(),
-        oer_protocols_ieee80211_wire::eapol::GtkTx::ReceiveOnly,
         &[0x5a; 16],
     );
     let installed = gtk.install_key();

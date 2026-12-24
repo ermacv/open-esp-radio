@@ -246,6 +246,12 @@ image = "bootstrap"
 id = "start_words"
 at-boot = "kept"
 
+# The mask ROM's words of where each hart stood, which it writes before any image runs.
+[[sections]]
+image = "bootstrap"
+id = "rom_stood"
+at-boot = "kept"
+
 [[sections]]
 image = "bootstrap"
 id = "boot_stage"
@@ -308,6 +314,8 @@ psram = "PSRAM"
 runtime-psram = "RUNTIME_PSRAM"
 # The bootstrap's flash window after the image segment's header.
 flash-xip = "FLASH_XIP"
+# Where the mask ROM keeps each hart's last program counter.
+rom-stood = "ROM_STOOD"
 
 # What a section's consumer requires of the memory it lies in: an access and
 # the properties (`[memory.attributes]`: its `kind`, and `cached`) the region
@@ -779,6 +787,16 @@ requires = "retained"
 place = "origin"
 bytes = "reserved"
 inputs = [[".retained.records", ".retained.records.*"]]
+
+[[link.outputs]]
+image = "bootstrap"
+name = ".rom.stood"
+span = "rom_stood"
+region = "rom-stood"
+requires = "retained"
+place = "origin"
+bytes = "reserved"
+inputs = [[".rom.stood"]]
 
 [[link.outputs]]
 image = "bootstrap"

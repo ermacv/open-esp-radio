@@ -21,13 +21,13 @@ use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::owner::Station;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregatePpdu, PhyRate, PortRates as _, Protection,
+    AggregatePpdu, PhyRate, PortRates as _, Protection, Seal,
 };
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::phy::{HtGuardInterval, HtMcs, HtRate, PpduBandwidth};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
-    TX_QUEUES, TxAir, TxDevice, TxIndication, TxLink,
+    TX_QUEUES, TxAir, TxDevice, TxIndication,
 };
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxMetadataEntryMut;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
@@ -345,7 +345,7 @@ fn link<'c, 'id>(
         let (first, second) = (Index::constant::<0>(), Index::constant::<1>());
         let [first, second] = [first, second].map(|at: Index<FRAMES>| {
             let room = at.slot(&mut rooms);
-            (at, device.lay(at, room, &TxLink::<Station>::OPEN, mpdu))
+            (at, device.lay::<Station>(at, room, Seal::Open, mpdu))
         });
         let queue = Index::<TX_QUEUES>::constant::<0>();
         let free = device.free(queue).ok_or("the queue is not free")?;

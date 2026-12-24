@@ -38,7 +38,6 @@ const CAPS: crate::LowerMacCapabilities = crate::LowerMacCapabilities {
 /// The backend of these tests.
 struct Sourced;
 impl Ieee80211Capabilities for Sourced {
-    type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: crate::LowerMacCapabilities = CAPS;
 }
 /// An access point's rule prints as its filter.

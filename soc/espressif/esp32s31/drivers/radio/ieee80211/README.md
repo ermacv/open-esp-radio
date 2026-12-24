@@ -2,7 +2,8 @@
 
 The ESP32-S31 Wi-Fi driver over the HAL, which fulfils the lower MAC's
 contract: its receive side over the receive
-ring, its transmit device (`transmit`) and the MAC's run (`run`).
+ring, its transmit device (`transmit`), the map of the port's keys to the entries of the
+MAC's key table (`transmit::entries`) and the MAC's run (`run`).
 
 - **The keeper** (`keep`) is a level task's future: the task of its own
   level, between the MAC handler above it and the port's task below it.
@@ -65,11 +66,10 @@ ring, its transmit device (`transmit`) and the MAC's run (`run`).
 The crate names no executor and no hart. It is written over the
 platform's level-task contract: the keeper raises the port and waits for
 its next entry through `LevelRun`, and the port reaches the keeper's line
-through `LevelTaskLine`. Each waits through its own level (`LevelWait`),
-never through what it holds of another task: a task's own level is made
-in its future and never crosses a task, and the keeper's start carries the
-pend of the port's task, a datum, of which the keeper's future makes its raise (`keep`'s
-`raise`) and which its end gives back. The executor implements them, once,
+through `LevelTaskLine`, whose end is all it waits for here. A task's own level
+is made in its future and never crosses a task: the keeper's start carries the
+pend of the port's task, a datum, of which the keeper's future makes its raise
+(`keep`'s `raise`) and which its end gives back. The executor implements them, once,
 for its `LevelLine`, `OwnLevel` and `LevelRaise`; the composition writes no
 adapter. Its code
 builds and is tested on the host over a scripted ring (`KeeperRing`). The

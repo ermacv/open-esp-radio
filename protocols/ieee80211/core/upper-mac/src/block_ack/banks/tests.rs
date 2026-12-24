@@ -22,7 +22,6 @@ use oer_protocols_ieee80211_wire::block_ack::frame::{
 use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs};
-use oer_protocols_ieee80211_wire::security::Spp;
 use oer_protocols_ieee80211_wire::status::StatusCode;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use std::vec::Vec;
@@ -34,7 +33,6 @@ const ALL: BankShare = BankShare::new(u8::MAX);
 struct Caps;
 
 impl Ieee80211Capabilities for Caps {
-    type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         bands: Band::Ghz2_4.set(),
         formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths {
@@ -114,7 +112,6 @@ impl<'id> LinkCommands<'id> for Recording {
         _: &PairwiseSlot<'id, I>,
         _: IndividualAddress,
         _: &oer_protocols_ieee80211_contracts_security::Ccmp128Key,
-        _: Spp,
     ) {
         panic!("the agreements write no key");
     }
@@ -144,7 +141,7 @@ impl<'id> LinkCommands<'id> for Recording {
         agreement: &SupportedBlockAck<Caps>,
     ) {
         self.0.push(Call::Add {
-            slot: slot.index(),
+            slot: slot.at().number(),
             peer: agreement.get().0.get().octets()[5],
             tid: agreement.get().1.get(),
             window: agreement.get().3.get(),
@@ -153,7 +150,7 @@ impl<'id> LinkCommands<'id> for Recording {
     }
 
     fn end_agreement<I: InterfaceRole>(&mut self, _: Sealed, agreement: &Agreement<'id, I>) {
-        self.0.push(Call::Remove(agreement.index()));
+        self.0.push(Call::Remove(agreement.at().number()));
     }
 }
 
@@ -1108,7 +1105,7 @@ fn the_reunion_ends_each_running_agreement_and_takes_every_slot() {
     assert_eq!(bench.receive(0, 0, 101, Free), Went::Retained);
     assert!(!bench.store.is_free(), "an agreement runs");
     let (slots, frames) = bench.store.into_slots(&mut bench.port);
-    assert_eq!(slots.map(|slot| slot.index()), [0, 1]);
+    assert_eq!(slots.map(|slot| slot.at().number()), [0, 1]);
     let frames: Vec<_> = frames.into_iter().flatten().collect();
     assert_eq!(frames, [Frame { of: 0, number: 101 }]);
     assert_eq!(bench.port.0, [add(0, 0, 0, 8), Call::Remove(0)]);

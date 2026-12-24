@@ -79,7 +79,6 @@ use crate::{
 /// # }
 /// struct DualBand;
 /// impl Ieee80211Capabilities for DualBand {
-///     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
 ///     const CAPS: LowerMacCapabilities = caps(Band::Ghz2_4.set().union(Band::Ghz5.set()));
 /// }
 /// let selection = EspressifRateSelection::<DualBand>::new();
@@ -112,7 +111,6 @@ use crate::{
 /// # }
 /// struct SingleBand;
 /// impl Ieee80211Capabilities for SingleBand {
-///     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
 ///     const CAPS: LowerMacCapabilities = caps(Band::Ghz2_4.set());
 /// }
 /// let selection = EspressifRateSelection::<SingleBand>::new();
@@ -249,7 +247,7 @@ fn control_plan(
 /// # use oer_protocols_ieee80211_contracts_lower_mac::*;
 /// # use oer_protocols_ieee80211_core_upper_mac::rate_selection::RateSelection;
 /// # struct Caps;
-/// # impl Ieee80211Capabilities for Caps { type SppScope = oer_protocols_ieee80211_wire::security::spp::Association; const CAPS: LowerMacCapabilities = PORT; }
+/// # impl Ieee80211Capabilities for Caps { const CAPS: LowerMacCapabilities = PORT; }
 /// # const PORT: LowerMacCapabilities = LowerMacCapabilities {
 /// #     bands: Band::Ghz2_4.set(), formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
 /// #     rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
@@ -286,7 +284,7 @@ fn control_plan(
 /// # use oer_protocols_ieee80211_contracts_lower_mac::*;
 /// # use oer_protocols_ieee80211_core_upper_mac::rate_selection::RateSelection;
 /// # struct Caps;
-/// # impl Ieee80211Capabilities for Caps { type SppScope = oer_protocols_ieee80211_wire::security::spp::Association; const CAPS: LowerMacCapabilities = PORT; }
+/// # impl Ieee80211Capabilities for Caps { const CAPS: LowerMacCapabilities = PORT; }
 /// # const PORT: LowerMacCapabilities = LowerMacCapabilities {
 /// #     bands: Band::Ghz2_4.set(), formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
 /// #     rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,

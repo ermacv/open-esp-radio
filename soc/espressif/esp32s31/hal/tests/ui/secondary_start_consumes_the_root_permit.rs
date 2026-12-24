@@ -16,8 +16,9 @@ pub fn forge(
     observer: oer_soc_espressif_esp32s31_pac::clic::ClicObserver,
     pending: &'static oer_soc_espressif_esp32s31_pac::clic::ClicPending<1>,
     enables: &'static oer_soc_espressif_esp32s31_pac::clic::ClicEnables<1>,
+    monitor: oer_soc_espressif_esp32s31_hal::peripherals::bus_monitor::BusMonitor,
 ) -> LaunchPermit {
-    LaunchPermit::new(peripherals, clic, observer, pending, enables) // ui-error: E0624
+    LaunchPermit::new(peripherals, clic, observer, pending, enables, monitor) // ui-error: E0624
 }
 
 pub fn containment(registers: &mut CoreControlRegisters, hart: SecondaryHart) {

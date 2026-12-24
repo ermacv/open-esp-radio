@@ -104,7 +104,8 @@ rejects a diagnostic without its terminating newline at EOF.
 The [codec](../../portable/records/diagnostics/README.md) checks the version,
 record type, lengths, UTF-8 and CRC. The host checks sequence from zero,
 including the final verdict, so missing, duplicated or reordered records
-cannot pass a run. A ROM reset line starts a new sequence. `monitor`
+cannot pass a run. A ROM reset line starts a new sequence, and a console that was opened again
+takes it up from the first record it hears. `monitor`
 reports decode errors and keeps reading; `run` and offline replay fail.
 HIL images retain their existing envelopes and console path.
 
@@ -133,6 +134,11 @@ resets the board into its image, which stops what the command left running.
   `[package.metadata.open-radio]` prints no `OER-RESULT:`: `run` opens its
   HIL link instead and exits 0 when the built image's boot says Hello within
   the timeout, 2 otherwise; its verdict is its scenario's (`cargo hil run`).
+- `run` and `monitor` follow the board over a reset of the whole chip, which takes its USB off
+  the bus: the console that closed is opened again, without a reset, until ten openings in a row
+  gave nothing. The line `fw: the console closed and was opened again` stands where it was; what
+  the board wrote meanwhile is lost. A program that fails at every start makes such a reset at
+  its second, fourth, eighth start and so on.
 - `flash`, `run` and `power-cycle` end their lease after the work and print
   the end beside its result: an end that left a resource unavailable, or
   was not heard, turns an exit 0 into 3 and leaves every other code as the

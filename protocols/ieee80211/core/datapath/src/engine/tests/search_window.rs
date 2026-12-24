@@ -151,6 +151,10 @@ impl World<'_, '_> {
     }
 
     fn check(&mut self) {
+        if !self.around.port.counts().sealed_well() {
+            self.problems
+                .push("a chain is not sealed by the key it names");
+        }
         let laid = self.laid();
         let mut waits = laid.clone();
         waits.extend(self.around.net.offered());

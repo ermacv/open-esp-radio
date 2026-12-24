@@ -2208,6 +2208,7 @@ dependencies = [
  "oer-portable-machine-riscv",
  "oer-portable-memory-dma",
  "oer-portable-memory-hand-over",
+ "oer-portable-memory-hot",
  "oer-portable-memory-placement",
  "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
@@ -2727,6 +2728,7 @@ dependencies = [
  "oer-lab-model",
  "oer-lab-records",
  "oer-os-process",
+ "oer-protocols-ieee80211-wire",
  "rustix",
  "serde",
  "serde_json",
@@ -3421,6 +3423,7 @@ version = "0.1.0"
 dependencies = [
  "oer-build-chip-facts",
  "oer-build-chip-render",
+ "oer-portable-machine-mmio",
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
@@ -3779,6 +3782,7 @@ dependencies = [
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
+ "oer-soc-espressif-esp32s31-ip-bus-monitor-block",
  "oer-soc-espressif-esp32s31-ip-cache-block",
  "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-block",
@@ -3812,6 +3816,16 @@ dependencies = [
  "oer-soc-espressif-family-radio-power",
  "oer-tools-test-ui-cases",
  "static_assertions",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-bus-monitor-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
 ]
 
 [[package]]

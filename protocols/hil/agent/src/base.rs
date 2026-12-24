@@ -17,9 +17,8 @@ use oer_protocols_hil_protocol::{
 /// What the base module reads from the platform.
 pub trait Platform {
     fn boot_evidence(&self) -> BootEvidence;
-    /// Acknowledge only after the complete boot-evidence frame and newline
-    /// have been written. Enqueuing or a refused write is not success.
-    fn boot_evidence_written(&self);
+    /// A request was answered and not refused: the whole frame and its newline are written.
+    fn answered(&self);
 }
 
 /// The image's own requests, beyond the base module.

@@ -216,6 +216,15 @@ impl Cores {
         launch::retire_with(&CORE_CONTROL)
     }
 
+    /// Have a hart that locks stand where it did, whichever it is, instead of its own reset,
+    /// which the loader switches on at each start: a watchdog has to end it.
+    ///
+    /// # Errors
+    /// A fatal path holds the words.
+    pub fn leave_lock_ups_to_the_watchdog(&mut self) -> Result<(), CoresError> {
+        self.operate(CoreControlRegisters::clear_lock_up_resets)
+    }
+
     /// Let a secondary hart run and wait for the hardware to report it no longer
     /// stalled.
     ///

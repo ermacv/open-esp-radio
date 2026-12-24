@@ -161,6 +161,20 @@ fn a_commit_out_of_range_is_refused_and_ones_own_is_known() {
         Some(SaeError::Reflection)
     );
     let good = access_point(SaePwe::HashToElement).values();
+    let own = *committed.values();
+    for half in [
+        SaeCommitValues {
+            scalar: own.scalar,
+            ..good
+        },
+        SaeCommitValues {
+            element: own.element,
+            ..good
+        },
+    ] {
+        let refused = committed.offered(half).err();
+        assert_eq!(refused, Some(SaeError::HalfReflected));
+    }
     for scalar in [[0; SAE_PRIME_LEN], [0xff; SAE_PRIME_LEN]] {
         assert_eq!(
             committed.offered(SaeCommitValues { scalar, ..good }).err(),

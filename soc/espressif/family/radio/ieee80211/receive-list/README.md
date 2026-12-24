@@ -12,10 +12,16 @@ HAL's atoms, and nothing about what is done with a frame:
 - the tail re-armed descriptors are linked behind, and the doorbell after a
   service, rung again when the walker stayed with `NEXT` zero short of it;
 - what the walker must not do (a length it must not write, a doorbell it does
-  not take, a `LAST` that names no descriptor of the list), answered by the
-  walk's end to its caller (`Anomaly`); the walk offers nothing after one. A
-  zero `LAST` is lawful until the walker has completed the publication's first
-  descriptor (`HW_RST_WIFIMAC_AFTER_STOP_20261119`), and an anomaly after it.
+  not take, a `LAST` or a `NEXT` outside the list), answered by the walk's end to
+  its caller (`Anomaly`), of two the first seen; the walk offers nothing after
+  one. A zero `LAST` is lawful until a service has read `LAST` at a descriptor of
+  the publication (`HW_RST_WIFIMAC_AFTER_STOP_20261119`), and an anomaly after it.
+
+The cursor is two reads, `LAST` and then `NEXT`, so the two may be of two moments.
+Where one chain can fill the walker's whole list it may end between them: `LAST`
+one before `start` with `NEXT` zero reads as `N` completed. With a descriptor held
+the walker's list has `N − 1`, so nothing is taken as completed, and the service
+that the chain's completion pends reads the pair of one moment.
 
 A single unit's exchange for a spare is a value: `SingleUnit::exchange`
 answers, changing nothing, with the proof the HAL's rebind atom takes
@@ -26,8 +32,8 @@ back. A chain is joined from its unit's first octet, its header included, so a
 joined unit is read as a rebound one is. The order's walk implements the walk of `oer-soc-espressif-family-radio-ieee80211-receive-keeper`,
 which decides what is done with each unit.
 
-The state between services is two positions and what the walker has shown
-since the publication (`ReceiveList`), held by the ring in its place. The crate is sans-IO: no `unsafe`, no panic path. Its
+The state between services has three parts, `start`, the tail and what the walker
+has shown since the publication (`ReceiveList`), held by the ring in its place. The crate is sans-IO: no `unsafe`, no panic path. Its
 tests drive a walker that follows links by the recorded facts
 (`src/model.rs`), never a script of cursor values.
 

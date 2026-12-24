@@ -70,7 +70,7 @@ use oer_protocols_ieee80211_wire::data::{
     DataInterfaceRole, IEEE80211_LEGACY_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN,
     decapsulate_data_frames,
 };
-use oer_protocols_ieee80211_wire::eapol::{GTK_KDE_LEN, GtkTx, IGTK_KDE_LEN};
+use oer_protocols_ieee80211_wire::eapol::{GTK_KDE_LEN, IGTK_KDE_LEN};
 use oer_protocols_ieee80211_wire::frame::{DecodedHeader, FrameProtection};
 use oer_protocols_ieee80211_wire::management::{
     AssociationId, AuthenticationTransaction, MANAGEMENT_HEADER_LEN, ReasonCodeField,
@@ -1009,11 +1009,11 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
             Security::Open(run @ OpenRun::Idle) => *run = OpenRun::Opening,
             Security::Open(_) => return Err(ApStartRefused::Serving),
             Security::Wpa2 { run, .. } => {
-                run.start(|| RsnGtk::draw(GROUP_KEY_ID, GtkTx::TransmitAndReceive, random))?;
+                run.start(|| RsnGtk::draw(GROUP_KEY_ID, random))?;
             }
             Security::Wpa3 { run, .. } => run.start(|| {
                 Ok(Wpa3Keys {
-                    gtk: RsnGtk::draw(GROUP_KEY_ID, GtkTx::TransmitAndReceive, random)?,
+                    gtk: RsnGtk::draw(GROUP_KEY_ID, random)?,
                     igtk: RsnIgtk::draw(IgtkKeyId::Four, random)?,
                     tokens: SaeTokenKey::draw(random)?,
                 })

@@ -31,8 +31,8 @@ macro_rules! key {
     };
 }
 
-/// A link of `client`, at `peer`, whose data and management are protected.
-fn protected_link(peer: u8, client: [u8; 6]) -> NewLink<ModelLink> {
+/// A link of `client`, whose data and management are protected.
+fn protected_link(client: [u8; 6]) -> NewLink {
     let mut link = client_link(client);
     link.data.header = DataHeaderTemplate::to_client(
         IndividualAddress::new(Eui48::new(client)).unwrap(),
@@ -41,7 +41,6 @@ fn protected_link(peer: u8, client: [u8; 6]) -> NewLink<ModelLink> {
         LinkProtection::Ccmp,
     );
     link.data.management = oer_protocols_ieee80211_wire::frame::FrameProtection::Protected;
-    link.port = ModelLink { key: Some(peer) };
     link
 }
 
@@ -65,7 +64,7 @@ fn on_protected_clients(
             let PeerPlace::Free(free) = data.client(Client::new(peer).unwrap()) else {
                 panic!("the client left");
             };
-            let link = protected_link(peer, client);
+            let link = protected_link(client);
             let _ = free.link(link, Carrying::Carrying, &mut around.turn());
         }
         around.net.copy_room = 32;

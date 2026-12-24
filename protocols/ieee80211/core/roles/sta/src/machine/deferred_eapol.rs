@@ -87,24 +87,6 @@ pub enum DeferredEapol {
 }
 
 impl DeferredEapol {
-    pub(super) fn has_newer_message3(&self, counter: u64) -> bool {
-        match self {
-            Self::Message3(held) | Self::Both { message3: held, .. } => {
-                held.replay_counter() >= counter
-            }
-            _ => false,
-        }
-    }
-
-    pub(super) fn has_newer_group(&self, counter: u64) -> bool {
-        match self {
-            Self::GroupMessage1(held) | Self::Both { group: held, .. } => {
-                held.replay_counter() >= counter
-            }
-            _ => false,
-        }
-    }
-
     /// The Message 3 that waits, taken out.
     pub(super) fn take_message3(&mut self) -> Option<PendingM3> {
         match core::mem::replace(self, Self::Empty) {

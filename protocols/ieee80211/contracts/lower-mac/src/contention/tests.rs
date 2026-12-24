@@ -37,7 +37,6 @@ const CAPS: crate::LowerMacCapabilities = crate::LowerMacCapabilities {
 /// A backend of these tests: the field of its backoff is ten bits wide.
 struct Backend;
 impl crate::Ieee80211Capabilities for Backend {
-    type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: crate::LowerMacCapabilities = CAPS;
 }
 

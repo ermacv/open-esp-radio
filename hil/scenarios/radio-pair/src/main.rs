@@ -781,6 +781,7 @@ fn case_c(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 && counts.sender >= R1_UNITS
                 && counts.mismatched == 0
                 && counts.lengths == 0
+                && counts.headers == 0
                 && anomalies == 0)
             {
                 failed.push(format!("R1: {counts:?}, {spares} spares"));
