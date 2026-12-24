@@ -6,9 +6,9 @@
 
 /// The Wi-Fi MAC value types of the HAL's register operations.
 pub use crate::radio::ieee80211::registers::{
-    FecCoding, GuardInterval, HtChannelWidth, MAC_TX_ABORT_SETTLE, MAC_TX_POWER_ENTRY_COUNT,
-    MacAckSnr, MacAifsn, MacAssociationId, MacBackoff, MacCcmpKeyIdentity, MacCryptoInterface,
-    MacDsssPreamble, MacExtraSoftApRxBlockAckEntryIndex, MacHeApepLength, MacHeAssociation,
+    FecCoding, GuardInterval, HtChannelWidth, MAC_TX_ABORT_SETTLE, MacAckSnr, MacAifsn,
+    MacAssociationId, MacBackoff, MacCcmpKeyIdentity, MacCryptoInterface, MacDsssPreamble,
+    MacExtraSoftApRxBlockAckEntryIndex, MacHeApepLength, MacHeAssociation,
     MacHeBeamformingReportProfile, MacHeBeamformingReportProfileError, MacHeBssColor, MacHeDcm,
     MacHeDefaultPacketExtensionDuration, MacHeMcs, MacHeMpduLength, MacHePacketPaddingDuration,
     MacHePeerConfig, MacHeRate, MacHeSpatialReuse, MacHeTbLinkReservation, MacHeTbProgramError,
@@ -19,16 +19,19 @@ pub use crate::radio::ieee80211::registers::{
     MacInterruptSideEvent, MacInterruptSnapshot, MacKeyEntryIndex, MacKeyInstallOutcome,
     MacLegacyLength, MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse,
     MacMinimumMpduLength, MacMinimumMpduStartSpacing, MacOrdinaryTxQueueSnapshot,
-    MacPartialRuPowerSelector, MacPowerInterruptCause, MacPowerInterruptObservation,
-    MacPowerInterruptSnapshot, MacPti, MacRtcCalibration, MacRxBlockAckEntryIndex,
-    MacRxBlockAckStartingSequence, MacRxBlockAckTid, MacRxBlockAckWindow, MacRxLane, MacSppMode,
-    MacTxAbortOutcome, MacTxCompleted, MacTxCompletionObservation, MacTxCompletionStatus,
-    MacTxControlFrame, MacTxDescriptorCount, MacTxDetachStuck, MacTxEnd, MacTxEnds, MacTxFlow,
-    MacTxKey, MacTxPowerCode, MacTxPowerEntry, MacTxPowerPair, MacTxPowerTable, MacTxProgram,
+    MacPowerInterruptCause, MacPowerInterruptObservation, MacPowerInterruptSnapshot, MacPti,
+    MacRtcCalibration, MacRxBlockAckEntryIndex, MacRxBlockAckStartingSequence, MacRxBlockAckTid,
+    MacRxBlockAckWindow, MacRxLane, MacSppMode, MacTxAbortOutcome, MacTxCompleted,
+    MacTxCompletionObservation, MacTxCompletionStatus, MacTxControlFrame, MacTxDescriptorCount,
+    MacTxDetachStuck, MacTxEnd, MacTxEnds, MacTxFlow, MacTxKey, MacTxPowerCode, MacTxProgram,
     MacTxProtection, MacTxPtiCount, MacTxPtiProgram, MacTxQueueAborted, MacTxQueueIndex,
-    MacTxQueueOwnership, MacTxQueuePending, MacTxQueueSettings, MacTxStatisticsSnapshot,
-    MacTxTimedOut, MacTxTimeout, RxBlockAckEntrySnapshot, StaTbttSchedule, TxBlockAckPayload,
+    MacTxQueueOwnership, MacTxQueuePending, MacTxQueueSettings, MacTxTimedOut, MacTxTimeout,
+    RxBlockAckEntrySnapshot, StaTbttSchedule, TxBlockAckPayload,
 };
+
+/// The entries of the Wi-Fi MAC's power table, which the PHY gives a power
+/// each.
+pub use oer_ip_espressif_wifi_mac_block::{TX_POWER_ENTRY_COUNT, TxPowerEntry};
 
 /// The generated names of the Wi-Fi MAC's registers the HAL's public functions
 /// and fields take, under the HAL's own.

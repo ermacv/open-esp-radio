@@ -1986,7 +1986,8 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
             Role::Unit | Role::Portable | Role::HardwareAccess | Role::TestSupport
         ),
         Role::HardwareDriver => below_a_driver,
-        Role::ChipAdapter => below_a_driver || to == Role::ChipAdapter,
+        // A radio's driver takes its unit's operations as they are.
+        Role::ChipAdapter => below_a_driver || matches!(to, Role::ChipAdapter | Role::Unit),
         Role::CoreSidePolicy => matches!(
             to,
             Role::Protocol(Wire | Port | Cipher | Contract | Core)
@@ -12711,7 +12712,7 @@ fn a_unit_is_bound_to_no_chip_and_the_chip_stands_on_it() {
         assert_eq!(role(part), None, "{part}");
     }
     let unit = "ip/espressif/timg/block";
-    for from in [Role::Pac, Role::Hal, Role::IpDriver] {
+    for from in [Role::Pac, Role::Hal, Role::IpDriver, Role::ChipAdapter] {
         assert!(role_allows(from, Role::Unit, unit), "{from:?}");
     }
     assert!(role_allows(

@@ -42,6 +42,7 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::num::NonZeroU16;
 
+use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_values_bounded::bits::U32;
@@ -62,8 +63,8 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
     MacAckSnr, MacAifsn, MacBackoff, MacHtAmpduCompletionObservation, MacHtLength, MacInterface,
     MacKeyEntryIndex, MacMinimumMpduLength, MacPlacement, MacPti, MacTxAbortOutcome,
     MacTxCompletionObservation, MacTxCompletionStatus, MacTxDescriptorCount, MacTxEnd, MacTxKey,
-    MacTxPowerTable, MacTxPtiCount, MacTxQueueSettings, MacTxTimeout, RtsErrorDetail,
-    TxCompletionStatus, TxErrorDetail,
+    MacTxPtiCount, MacTxQueueSettings, MacTxTimeout, RtsErrorDetail, TxCompletionStatus,
+    TxErrorDetail,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::MacTransmit;
 use oer_soc_espressif_esp32s31_hal::types::MacTxQueueIndex;
@@ -375,7 +376,7 @@ where
     pub air: &'a mut TxAir<'id, Caps, C>,
     /// The calibrated powers, given at the port's start and at a channel
     /// change by the one that holds the PHY's answer.
-    pub powers: &'a MacTxPowerTable,
+    pub powers: &'a TxPowerTable,
     /// The counter the abort's settle is held on.
     pub counter: &'a K,
     /// The one told of an anomaly.

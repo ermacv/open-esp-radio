@@ -13,6 +13,7 @@ use core::mem::MaybeUninit;
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
+use oer_ip_espressif_wifi_mac_block::{TX_POWER_ENTRY_COUNT, TxPowerPair, TxPowerTable};
 use oer_portable_machine_model::{AsWritten, JournalLog};
 use oer_portable_memory_dma::placed::Placed;
 use oer_portable_memory_placement::zeroed::ZeroedStatic;
@@ -33,9 +34,6 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
     TX_ENTRY_BYTES, TxInstallation, TxPlace,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
-    MAC_TX_POWER_ENTRY_COUNT, MacTxPowerPair, MacTxPowerTable,
-};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::MacTransmit;
 use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
@@ -338,11 +336,11 @@ fn link<'c, 'id>(
     let mut rooms = <[_; FRAMES]>::try_from(rooms).map_err(|_| "a room a buffer")?;
     let mut air = MaybeUninit::uninit();
     let mut air = TxAir::<'id, Minted, u8>::build(&mut air);
-    let powers = MacTxPowerTable::new(
-        [MacTxPowerPair {
+    let powers = TxPowerTable::new(
+        [TxPowerPair {
             primary: 0,
             alternate: 0,
-        }; MAC_TX_POWER_ENTRY_COUNT],
+        }; TX_POWER_ENTRY_COUNT],
     );
     let mpdu = usize::from(psdu)
         .checked_sub(4)

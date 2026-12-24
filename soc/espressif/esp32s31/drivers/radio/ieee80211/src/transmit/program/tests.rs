@@ -3,6 +3,7 @@
 
 extern crate std;
 
+use oer_ip_espressif_wifi_mac_block::TX_POWER_ENTRY_COUNT;
 use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::{U8, U16};
 use oer_protocols_ieee80211_contracts_lower_mac::RadioPort;
@@ -13,8 +14,7 @@ use oer_protocols_ieee80211_wire::phy::{
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::TxMic;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
-    MAC_TX_POWER_ENTRY_COUNT, MacAifsn, MacBackoff, MacKeyEntryIndex, MacTxKey, MacTxPtiCount,
-    MacTxTimeout,
+    MacAifsn, MacBackoff, MacKeyEntryIndex, MacTxKey, MacTxPtiCount, MacTxTimeout,
 };
 use oer_soc_espressif_esp32s31_hal::types::{MacInterface, MacPti};
 
@@ -70,10 +70,10 @@ const THREE: MacTxDescriptorCount =
 
 /// Powers no two of which are one: a rate's primary is its entry's number,
 /// its alternate that and fifty.
-fn powers() -> MacTxPowerTable {
+fn powers() -> TxPowerTable {
     let mut at = 0_i8;
-    MacTxPowerTable::new([(); MAC_TX_POWER_ENTRY_COUNT].map(|()| {
-        let pair = MacTxPowerPair {
+    TxPowerTable::new([(); TX_POWER_ENTRY_COUNT].map(|()| {
+        let pair = TxPowerPair {
             primary: at,
             alternate: at + 50,
         };

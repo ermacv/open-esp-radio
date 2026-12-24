@@ -11,12 +11,12 @@
 use core::future::Future as _;
 use core::mem::MaybeUninit;
 use core::task::{Context, Poll, Waker};
-use oer_ip_espressif_wifi_mac_block::Pti;
 use std::boxed::Box;
 use std::vec::Vec;
 
 use oer_ip_espressif_wifi_mac_block::{
-    ColdPriorities, ColdStart, DelaySlot, registers::cold_handshake_control,
+    ColdPriorities, ColdStart, DelaySlot, Pti, TxPowerEntry, TxPowerPair, TxPowerTable,
+    registers::cold_handshake_control,
 };
 use oer_portable_machine_model::{JournalLog, Read, Unmarked, compare_runs};
 use oer_portable_memory_dma::DmaRef;
@@ -38,9 +38,7 @@ use crate::radio::ieee80211::init::{
 };
 use crate::radio::ieee80211::registers::journal::{MacParts, with_mac_parts, words};
 use crate::radio::phy::registers::journal::RadioMemories;
-use crate::types::{
-    MacInterface, MacRtcCalibration, MacTxPowerEntry, MacTxPowerPair, MacTxPowerTable, PhyLowRate,
-};
+use crate::types::{MacInterface, MacRtcCalibration, PhyLowRate};
 
 type Answer = fn(&Read) -> u32;
 type Log = JournalLog<Answer, Unmarked>;
@@ -80,15 +78,15 @@ impl MacSlowClockCalibrationSource for Sources {
     }
 }
 impl MacTxPowerSource for Sources {
-    fn mac_tx_power_pair(&mut self, entry: MacTxPowerEntry) -> MacTxPowerPair {
+    fn mac_tx_power_pair(&mut self, entry: TxPowerEntry) -> TxPowerPair {
         pair(entry.index().get())
     }
 }
 
 /// The power of entry `entry`: another pair for each.
-fn pair(entry: usize) -> MacTxPowerPair {
+fn pair(entry: usize) -> TxPowerPair {
     let primary = i8::try_from(entry).expect("the table is short") + 1;
-    MacTxPowerPair {
+    TxPowerPair {
         primary,
         alternate: primary + 64,
     }
@@ -172,7 +170,9 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     walker.clear_mac_rx_walker_enable();
     registers.mac.init_receive_policies();
     registers.mac.init_he_prefix();
-    registers.initialize_mac_tx_power(&MacTxPowerTable::new(core::array::from_fn(pair)));
+    registers
+        .mac
+        .init_transmit_power(&TxPowerTable::new(core::array::from_fn(pair)));
     registers.mac.init_he_suffix();
     registers.mac.init_last_rx_buffer();
     registers.configure_phy_low_rate(PhyLowRate::Disabled);

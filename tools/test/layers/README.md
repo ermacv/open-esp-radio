@@ -39,7 +39,7 @@ network's Ethernet contract its two codecs.
 | `Hal` | a chip's `hal` | PAC, units, blocks, facts, platform contracts, family hardware drivers (their register ports), portable, hardware access, test support (under its `test-support` feature only) |
 | `IpDriver` | a chip's `drivers/*` but `drivers/aes` | blocks, units, facts, family hardware drivers, portable, hardware access; no HAL |
 | `HardwareDriver` | a family's `boot`, `drivers/*`, `radio/**`; a chip's `drivers/radio/phy`; beside the path: a chip's `drivers/aes` | HAL, blocks, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher, contracts |
-| `ChipAdapter` | the rest of a chip's `drivers/radio/**` | as a hardware driver, and chip adapters |
+| `ChipAdapter` | the rest of a chip's `drivers/radio/**` | as a hardware driver, units, and chip adapters |
 | `CoreSidePolicy` | beside the path: `family/radio/ieee80211/policy` | wire, port, cipher, contracts, cores, facts, observation contracts, portable, shared vocabulary |
 | `PlatformContract` | a family's `contracts/*` and `interrupt-table` | platform contracts, facts, portable, hardware access |
 | `Platform` | `platform/*` of a family or a chip | platform, platform contracts, family hardware drivers, facts, shared vocabulary, portable, hardware access |

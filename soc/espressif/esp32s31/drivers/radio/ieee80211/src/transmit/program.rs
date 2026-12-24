@@ -13,6 +13,7 @@
 
 use core::marker::PhantomData;
 
+use oer_ip_espressif_wifi_mac_block::{TxPowerPair, TxPowerTable};
 use oer_portable_values_bounded::bits::U32;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregatePpdu, AmpduPhy, HeSu, Ieee80211Capabilities, Protection, SinglePhy, SinglePpdu,
@@ -28,8 +29,8 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
     MacHeRate, MacHeSpatialReuse, MacHeTxFormat, MacHeTxParameters, MacHeTxProgram, MacHtLength,
     MacHtMcs, MacHtRate, MacHtTxFormat, MacHtTxParameters, MacHtTxProgram, MacLegacyLength,
     MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse,
-    MacMinimumMpduLength, MacTxControlFrame, MacTxDescriptorCount, MacTxPowerCode, MacTxPowerPair,
-    MacTxPowerTable, MacTxProgram, MacTxProtection, MacTxQueueSettings,
+    MacMinimumMpduLength, MacTxControlFrame, MacTxDescriptorCount, MacTxPowerCode, MacTxProgram,
+    MacTxProtection, MacTxQueueSettings,
 };
 use oer_soc_espressif_esp32s31_hal::types::{MacHeBssColor, MacHeGiLtf, MacTxop};
 
@@ -39,7 +40,7 @@ pub(super) fn single<K: Ieee80211Capabilities, const BYTES: usize>(
     ppdu: &SinglePpdu<'_, K>,
     psdu: TxPsdu<BYTES>,
     settings: MacTxQueueSettings,
-    powers: &MacTxPowerTable,
+    powers: &TxPowerTable,
 ) -> MacTxProgram {
     match ppdu.rate.phy() {
         SinglePhy::Legacy(rate) => {
@@ -115,7 +116,7 @@ pub(super) fn aggregate<K: Ieee80211Capabilities>(
     ppdu: &AggregatePpdu<'_, K>,
     ampdu: Ampdu,
     settings: MacTxQueueSettings,
-    powers: &MacTxPowerTable,
+    powers: &TxPowerTable,
 ) -> MacTxProgram {
     let Ampdu { octets, count } = ampdu;
     match ppdu.rate.phy() {
@@ -148,9 +149,9 @@ fn ht(
     minimum_mpdu_length: MacMinimumMpduLength,
     protection: Protection,
     queue: MacTxQueueSettings,
-    powers: &MacTxPowerTable,
+    powers: &TxPowerTable,
 ) -> MacTxProgram {
-    let MacTxPowerPair { primary, alternate } = powers.at(rate.power_entry());
+    let TxPowerPair { primary, alternate } = powers.at(rate.power_entry());
     MacTxProgram::Ht(MacHtTxProgram::new(MacHtTxParameters {
         control: control(protection, ht_control(rate.mcs), powers),
         rate,
@@ -185,9 +186,9 @@ fn he(
     minimum_mpdu_length: MacMinimumMpduLength,
     protection: Protection,
     queue: MacTxQueueSettings,
-    powers: &MacTxPowerTable,
+    powers: &TxPowerTable,
 ) -> MacTxProgram {
-    let MacTxPowerPair { primary, alternate } = powers.at(rate.power_entry());
+    let TxPowerPair { primary, alternate } = powers.at(rate.power_entry());
     MacTxProgram::He(MacHeTxProgram::new(MacHeTxParameters {
         control: control(protection, he_control(rate.mcs), powers),
         rate,
@@ -209,14 +210,14 @@ fn he(
 fn control(
     protection: Protection,
     of_data: MacLegacyRate,
-    powers: &MacTxPowerTable,
+    powers: &TxPowerTable,
 ) -> MacTxControlFrame {
     let (protection, rate) = match protection {
         Protection::None => (MacTxProtection::None, of_data),
         Protection::RtsCts { rate } => (MacTxProtection::RtsCts, legacy(rate)),
         Protection::CtsToSelf { rate } => (MacTxProtection::CtsToSelf, legacy(rate)),
     };
-    let MacTxPowerPair { primary, alternate } = powers.at(rate.power_entry());
+    let TxPowerPair { primary, alternate } = powers.at(rate.power_entry());
     MacTxControlFrame {
         protection,
         rate,
