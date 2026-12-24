@@ -8546,7 +8546,7 @@ const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
     ),
     (
         "soc/espressif/family/platform/bootstrap/src/startup.rs",
-        3,
+        2,
         BY_UNOWNED_ROWS,
     ),
     (
