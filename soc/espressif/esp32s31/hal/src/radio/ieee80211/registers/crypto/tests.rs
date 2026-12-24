@@ -8,9 +8,9 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     word_080c_opaque,
 };
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
-use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::{Index, bits::U32};
 
-use super::{MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, MacSppMode};
+use super::{MacCcmpKeyIdentity, MacCryptoInterface, MacInterfaceCipher, MacSppMode};
 use crate::radio::ieee80211::registers::journal::with_mac;
 use crate::radio::ieee80211::registers::{HostWords, MacInterface, WifiRadioRegisters};
 use crate::radio::phy::registers::journal::{JournalPlacement, RadioMemories};
@@ -157,13 +157,13 @@ fn a_context_two_association_keeps_the_station_and_ap_profiles() {
 fn a_pairwise_station_key_is_written_validated_and_enabled() {
     let mut words = HostWords::filled(0);
     let before = words.clone();
-    let outcome = words.owners().registers.install_sta_ccmp_key_entry(
+    words.owners().registers.install_ccmp_key_entry(
+        MacCryptoInterface::Station,
         entry(2),
         MacCcmpKeyIdentity::Pairwise { peer: PEER },
         &KEY,
-        MacSppMode::Unauthenticated,
+        MacInterfaceCipher::Ccmp(MacSppMode::Unauthenticated),
     );
-    assert_eq!(outcome, MacKeyInstallOutcome::Installed);
 
     let [peer_low, peer_control, k0, k1, k2, k3, ..] = entry_words(2);
     let changes = before.changes(&words);
@@ -222,13 +222,15 @@ fn a_pairwise_station_key_is_written_validated_and_enabled() {
 #[test]
 fn a_group_access_point_key_uses_the_broadcast_peer_and_its_key_id() {
     let mut words = HostWords::filled(0);
-    let outcome = words.owners().registers.install_ap_ccmp_key_entry(
+    words.owners().registers.install_ccmp_key_entry(
+        MacCryptoInterface::AccessPoint,
         entry(1),
-        MacCcmpKeyIdentity::Group { key_id: 3 },
+        MacCcmpKeyIdentity::Group {
+            key_id: U32::constant::<3>(),
+        },
         &KEY,
-        MacSppMode::Unauthenticated,
+        MacInterfaceCipher::Ccmp(MacSppMode::Unauthenticated),
     );
-    assert_eq!(outcome, MacKeyInstallOutcome::Installed);
     let owners = words.owners();
     let table = &owners.registers.mac.key_table;
     assert_eq!(
@@ -244,29 +246,44 @@ fn a_group_access_point_key_uses_the_broadcast_peer_and_its_key_id() {
     assert_eq!(control.logical_key_index().get(), 3);
 }
 
+/// A key written while its interface is bypassed lies in its entry, and the interface's word is
+/// untouched. The word is the cold start's again as the cipher ends, whatever it held.
 #[test]
-fn an_occupied_entry_or_an_invalid_group_key_changes_nothing() {
+fn a_bypassed_interface_keeps_its_word_and_an_ended_cipher_leaves_the_cold_one() {
     let mut words = HostWords::filled(0);
     let before = words.clone();
-    let outcome = words.owners().registers.install_sta_ccmp_key_entry(
-        entry(0),
-        MacCcmpKeyIdentity::Group { key_id: 4 },
-        &KEY,
-        MacSppMode::Unauthenticated,
-    );
-    assert_eq!(outcome, MacKeyInstallOutcome::Rejected);
-    assert_eq!(before.changes(&words), []);
-
-    let mut words = HostWords::filled(u32::MAX);
-    let before = words.clone();
-    let outcome = words.owners().registers.install_sta_ccmp_key_entry(
-        entry(24),
+    words.owners().registers.install_ccmp_key_entry(
+        MacCryptoInterface::Station,
+        entry(4),
         MacCcmpKeyIdentity::Pairwise { peer: PEER },
         &KEY,
-        MacSppMode::Unauthenticated,
+        MacInterfaceCipher::Bypass,
     );
-    assert_eq!(outcome, MacKeyInstallOutcome::Occupied);
-    assert_eq!(before.changes(&words), []);
+    assert!(words.owners().registers.mac_key_entry_is_valid(entry(4)));
+    let control = ("wifi_mac_crypto_control", interface_control::OFFSET);
+    assert!(!changed(&before, &words).contains(&control));
+    for (interface, offset, cold) in [
+        (
+            MacCryptoInterface::Station,
+            interface_control::OFFSET,
+            0x0003_0000,
+        ),
+        (
+            MacCryptoInterface::AccessPoint,
+            interface_control::OFFSET + 4,
+            0x0003_0000,
+        ),
+        (
+            MacCryptoInterface::Context2,
+            context2_crypto_control::OFFSET,
+            0,
+        ),
+    ] {
+        assert_eq!(
+            accesses(|registers| registers.bypass_mac_crypto(interface)),
+            [(Direction::Write, offset, cold)]
+        );
+    }
 }
 
 #[test]
@@ -319,13 +336,13 @@ fn an_erased_table_holds_no_word_of_any_entry_and_nothing_else_is_written() {
 #[test]
 fn a_key_installation_writes_the_spp_decision_it_is_given() {
     let mut words = HostWords::filled(0);
-    let outcome = words.owners().registers.install_sta_ccmp_key_entry(
+    words.owners().registers.install_ccmp_key_entry(
+        MacCryptoInterface::Station,
         entry(2),
         MacCcmpKeyIdentity::Pairwise { peer: PEER },
         &KEY,
-        MacSppMode::Authenticated,
+        MacInterfaceCipher::Ccmp(MacSppMode::Authenticated),
     );
-    assert_eq!(outcome, MacKeyInstallOutcome::Installed);
     let owners = words.owners();
     let interface = owners
         .registers
@@ -382,13 +399,13 @@ fn a_key_s_installation_reads_no_word_of_its_entry_and_leaves_no_unnamed_bit() {
         registers.mac.crypto_control.modify_key_valid_bitmap(|w| {
             w.assign_entry_2_valid(false);
         });
-        let outcome = registers.install_sta_ccmp_key_entry(
+        registers.install_ccmp_key_entry(
+            MacCryptoInterface::Station,
             entry(2),
             MacCcmpKeyIdentity::Pairwise { peer: PEER },
             &KEY,
-            MacSppMode::Unauthenticated,
+            MacInterfaceCipher::Ccmp(MacSppMode::Unauthenticated),
         );
-        assert_eq!(outcome, MacKeyInstallOutcome::Installed);
     });
     let of = |words: &[usize]| -> std::vec::Vec<_> {
         made.iter()

@@ -57,6 +57,7 @@ pub mod run;
 pub mod server;
 pub mod staged;
 pub mod transmit;
+pub mod writes;
 pub use mac::{MacEvents, MacRaise, MacSeen, mac_hand_over, wifi_interrupt};
 pub use port::{Receive, Running, Stopped};
 pub use ring::HalRing;

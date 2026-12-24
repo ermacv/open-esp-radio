@@ -26,9 +26,10 @@ oer-soc-espressif-family-radio-ieee80211-transmit-book = { path = "../../../../f
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../../../../protocols/ieee80211/contracts/lower-mac" }
 oer-protocols-ieee80211-wire = { path = "../../../../../../protocols/ieee80211/wire" }
 
+oer-protocols-ieee80211-contracts-security = { path = "../../../../../../protocols/ieee80211/contracts/security" }
+oer-protocols-ieee802-wire = { path = "../../../../../../protocols/ieee802/wire" }
 
 [dev-dependencies]
-oer-protocols-ieee802-wire = { path = "../../../../../../protocols/ieee802/wire" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../hal", features = ["test-support"] }
 oer-portable-time-values = { path = "../../../../../../portable/time/values" }
 oer-portable-values-counter = { path = "../../../../../../portable/values/counter" }

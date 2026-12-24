@@ -561,7 +561,7 @@ pub mod tsf;
 pub mod tx_model;
 
 pub use block_ack::{InternalTxBlockAckSnapshot, RxBlockAckEntrySnapshot};
-pub use crypto::{MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, MacSppMode};
+pub use crypto::{MacCcmpKeyIdentity, MacCryptoInterface, MacInterfaceCipher, MacSppMode};
 pub use interrupt::{
     ConnectedStaWithoutPowerSavePrepared, MacInterruptCause, MacInterruptEnableRegisters,
     MacInterruptEventRegisters, MacInterruptEvents, MacInterruptObservation,

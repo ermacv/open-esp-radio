@@ -3677,6 +3677,7 @@ dependencies = [
  "oer-portable-values-counter",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
+ "oer-protocols-ieee80211-contracts-security",
  "oer-protocols-ieee80211-testing-conformance",
  "oer-protocols-ieee80211-testing-model",
  "oer-protocols-ieee80211-wire",

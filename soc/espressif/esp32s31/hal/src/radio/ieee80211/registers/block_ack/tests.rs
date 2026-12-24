@@ -219,7 +219,7 @@ fn an_extra_softap_entry_is_staged_committed_and_read_back() {
     let mut words = HostWords::filled(0);
     let before = words.clone();
     let index = MacExtraSoftApRxBlockAckEntryIndex::new(6).expect("an extra entry");
-    let confirmed = words
+    words
         .owners()
         .registers
         .program_extra_softap_rx_block_ack_entry(
@@ -230,7 +230,6 @@ fn an_extra_softap_entry_is_staged_committed_and_read_back() {
             sequence(),
             window(),
         );
-    assert!(confirmed);
     // The commit and the readback latch are released again.
     assert_eq!(
         changed(&before, &words),

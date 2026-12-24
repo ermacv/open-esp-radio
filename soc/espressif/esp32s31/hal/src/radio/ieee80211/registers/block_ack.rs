@@ -299,7 +299,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         tid: MacRxBlockAckTid,
         starting_sequence: MacRxBlockAckStartingSequence,
         window: MacRxBlockAckWindow,
-    ) -> bool {
+    ) {
         let block = &mut self.mac.block_ack;
         let index = extra_softap_index(hardware_index);
         let (peer_head, peer_tail) = peer_words(peer);
@@ -335,32 +335,13 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
         // Preserve the complete vendor readback order. The values feed only
         // wifi_log in the blob and therefore do not cross this boundary.
-        let peer_tail_and_policy = block.read_extra_softap_rx_block_ack_peer_tail_and_policy();
-        let observed_peer_head = block
-            .read_extra_softap_rx_block_ack_peer_head()
-            .peer_address_head();
-        let observed_starting_sequence = block
-            .read_extra_softap_rx_block_ack_start_sequence()
-            .sequence();
         let _ = block.read_extra_softap_rx_block_ack_peer_tail_and_policy();
-        let control = block.read_extra_softap_rx_block_ack_control();
+        let _ = block.read_extra_softap_rx_block_ack_peer_head();
+        let _ = block.read_extra_softap_rx_block_ack_start_sequence();
+        let _ = block.read_extra_softap_rx_block_ack_peer_tail_and_policy();
+        let _ = block.read_extra_softap_rx_block_ack_control();
 
         set_extra_softap_latch(block, oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Released);
-
-        observed_peer_head == peer_head
-            && peer_tail_and_policy.peer_address_tail() == peer_tail
-            && peer_tail_and_policy.interface() == interface
-            && peer_tail_and_policy.window().get() == window.get()
-            && peer_tail_and_policy.bits_25_31_opaque().get() == 0
-            && observed_starting_sequence.get() == starting_sequence.get()
-            && control.enable()
-            && control.bits_1_4_opaque().get() == 0
-            && control.index() == index
-            && control.bits_10_11_opaque().get() == 0
-            && control.tid().get() == tid.get()
-            && control.bits_16_29_opaque().get() == 0
-            && control.write()
-            && control.valid()
     }
 
     /// Move one live extra-SoftAP receive BlockAck entry to a new window.
