@@ -500,17 +500,19 @@ struct Kept {
 /// it says itself ([`Engine::deadline`]), at any time: no section's answer holds an instant
 /// that a later one could lose.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[must_use = "a round that is owed is the pump's to make"]
 pub enum Rest {
     /// Nothing until something comes: a fact of the port, the network, a command, or the
-    /// engine's deadline.
+    /// engine's deadline. What a receive round left in the ring is such a fact: the port's
+    /// receive fact stands for it.
     Event,
-    /// A round is owed ([`Engine::round`]), in the pump's next pass.
+    /// The intake owes a round ([`Engine::round`]), in the pump's next pass: it has more to
+    /// grant than its budget, or a client woke.
     Round,
 }
 
 impl Rest {
     /// What two sections leave: a round when either does.
-    #[must_use]
     pub const fn and(self, other: Self) -> Self {
         match (self, other) {
             (Self::Event, Self::Event) => Self::Event,
@@ -934,7 +936,7 @@ where
         self.intake(turn)
     }
 
-    /// The pump's turn: a round a section owed, or a deadline.
+    /// The round that a section owed ([`Rest::Round`]): the places' waits, then the intake.
     pub fn round<
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
@@ -982,8 +984,7 @@ where
         rest.and(self.advance_places(turn))
     }
 
-    /// The network gave lent units back: one receive round, which takes
-    /// them first.
+    /// The network has room again: one receive round, which offers it what waits first.
     pub fn returned<
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
@@ -1339,7 +1340,7 @@ where
     ///
     /// Longest run: `LENT` + budget lays, the budget's grants, a publication a hardware
     /// queue (a chain is on the air until its end, which no pass brings), and a drop a
-    /// frame that waited since before the turn.
+    /// frame that waited since before the turn. Then the numbers of the TIDs that are named.
     fn intake<
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
@@ -1350,9 +1351,8 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        self.parts.tell_drained(turn.port, turn.told);
         let mut budget = self.budget;
-        loop {
+        let rest = loop {
             let granted = loop {
                 self.answers(turn);
                 self.raises(turn);
@@ -1369,7 +1369,11 @@ where
                     Granting::Granted | Granting::Nothing => Rest::Event,
                 };
             }
-        }
+        };
+        // Behind the loop: in it the last buffer of a named TID may come back unused, or its
+        // last frame go, and no other call would tell the number.
+        self.parts.tell_drained(turn.port, turn.told);
+        rest
     }
 
     /// How long the front of `queue`'s next frame is, when a buffer may be granted for it, one
@@ -2001,9 +2005,10 @@ where
         }
     }
 
-    /// Lend the gate's view and the port to `act`, then make the intake's
-    /// pass, in which what `act` let go goes: what `act` answered, and the
-    /// pass's rest. `act` opens the shut gate by the controller's half of
+    /// Lend the gate's view and the port to `act`, then look at what waits for a quiet air and
+    /// make the intake's pass, in which what `act` let go goes: what `act` answered, and the
+    /// rest of both. A gate that closes over a quiet air is shut in this call: no chain's end
+    /// would come for it. `act` opens the shut gate by the controller's half of
     /// the run, begins an open gate's closing, which ends in
     /// [`Told::gate_closed`], or makes a retune's request under the shut
     /// gate.
@@ -2021,7 +2026,8 @@ where
     ) -> (O, Rest) {
         let engine = &mut *self.0.0;
         let answer = act(engine.gate.now(), turn.port);
-        (answer, engine.intake(turn))
+        let places = engine.advance_places(turn);
+        (answer, places.and(engine.intake(turn)))
     }
 
     /// Stop the interface's data, as its machine asks, at once: every

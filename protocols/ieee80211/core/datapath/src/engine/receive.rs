@@ -566,9 +566,9 @@ impl<'id> Receive<'id> {
         C: Told<'id>,
         S: Parts<'id, P, PEERS, BYTES, FRAMES>,
     {
+        network.round_begins();
         let mut section = Section::open(port, network, told, now);
         self.delivery.pressure.reclaimed(section.round.reclaimed());
-        parts.tick(&mut section);
         if let Some((peer, action)) = verified {
             parts.verified(&mut section, peer, action);
         }
@@ -618,14 +618,18 @@ impl<'id> Receive<'id> {
             // nothing that was released to the next.
             parts.ready(self, &mut section);
         }
+        // Behind the ring: a hole whose time is over is filled by the frame that just landed,
+        // and an agreement that was idle too long by the one that shows it is not.
+        parts.tick(&mut section);
+        parts.ready(self, &mut section);
         let clients = section.clients;
-        let rest = section.round.close();
-        let (rest, ring) = match rest {
-            PortRest::Round => (Rest::Round, Ring::Holds),
-            PortRest::Signal => (Rest::Event, Ring::Empty),
+        // What the ring holds yet is the port's to say: its receive fact stands.
+        let ring = match section.round.close() {
+            PortRest::Round => Ring::Holds,
+            PortRest::Signal => Ring::Empty,
         };
         let rest = match clients {
-            Clients::AsTheyWere => rest,
+            Clients::AsTheyWere => Rest::Event,
             Clients::Woke => Rest::Round,
         };
         Rounded { rest, staged, ring }

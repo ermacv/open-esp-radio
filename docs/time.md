@@ -10,7 +10,7 @@ facts about the Wi-Fi stamp are cataloged as
 ## Three kinds of time object
 
 - A **clock** reads "now" in its domain and nothing else: `oer_portable_time_contracts_clock::Clock`
-  for monotonic time, a port's `now()` for its radio domain.
+  for monotonic time. No port gives the clock of its radio domain.
 - A **stamp** is a value the hardware recorded when an event happened. It
   carries its domain and the generation of its clock relation
   (`oer_protocols_radio_contracts_installation::RadioStamp<D>`).
@@ -24,9 +24,9 @@ facts about the Wi-Fi stamp are cataloged as
 
 | Domain | Counted by | Type | Relation to monotonic time |
 | --- | --- | --- | --- |
-| Monotonic CPU time (`Monotonic`) | the system timer, through `oer-portable-time-embassy` | `oer_portable_time_values::Instant` | itself |
+| Monotonic CPU time (`Monotonic`) | the system timer, as an image's executor reads it (`oer-soc-espressif-family-platform-executor`); the two radio probes read it through `oer-portable-time-embassy` | `oer_portable_time_values::Instant` | itself |
 | ESP32-S31 Wi-Fi MAC local time | the MAC's local time register (`MacLocalTime`) | `Ieee80211Stamp`, of a received frame (`RxMeta::timestamp`) | none in the code: no port says a frame's time yet |
-| An interface's TSF | the MAC's TSF of that interface | `TsfInstant` | none in the code: no reader compares a TSF with another clock |
+| An interface's TSF | the MAC's TSF of that interface | `TsfInstant` | an access point's: tied to the image's clock at its start, without a drift (`TsfLink` of `oer-protocols-ieee80211-core-roles-ap`); a station's: none in the code |
 | FTM | the exchange's timestamps | `FtmTimestampPs`, 48-bit picosecond wire values | none |
 
 ## Rules

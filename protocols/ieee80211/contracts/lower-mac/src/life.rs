@@ -219,7 +219,7 @@ pub enum StartFailure {
 /// A start's poll.
 #[derive(Debug)]
 pub enum StartPoll<'id> {
-    /// Still in progress; the port's facts wake.
+    /// Still in progress: the port wakes its caller when it may go on, which no fact says.
     Pending(Starting<'id>),
     /// The radio runs: the machine's half and the controller's.
     Running(Running<'id>, LiveRunning<'id>),
@@ -238,7 +238,7 @@ pub struct StartFailed<'id> {
 /// A retune's poll.
 #[derive(Debug)]
 pub enum RetunePoll<'id> {
-    /// Still in progress; the port's facts wake.
+    /// Still in progress: the port wakes its caller when it may go on, which no fact says.
     Pending(Retuning<'id>),
     /// The radio runs on the new channel: the machine's half and the
     /// controller's.
@@ -258,7 +258,7 @@ pub struct RetuneFailure<'id> {
 /// A stop's poll. A stop always ends.
 #[derive(Debug)]
 pub enum StopPoll<'id> {
-    /// Still in progress; the port's facts wake.
+    /// Still in progress: the port wakes its caller when it may go on, which no fact says.
     Pending(Stopping<'id>),
     /// The radio is stopped.
     Stopped(Stopped<'id>),

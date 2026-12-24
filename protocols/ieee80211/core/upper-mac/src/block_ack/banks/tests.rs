@@ -1107,6 +1107,8 @@ fn a_window_is_refused_exactly_at_its_bounds() {
     assert_eq!(window_refusal(16, 15, 64), Some(frames));
     assert_eq!(window_refusal(16, 256, 64), None);
     assert_eq!(window_refusal(16, 257, 64), Some(cells));
+    // A port that runs no agreement.
+    assert_eq!(window_refusal(1, 16, 0), Some(capability));
 }
 
 /// A TID the port acknowledges no agreement of is declined, the one below it

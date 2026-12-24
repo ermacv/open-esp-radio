@@ -26,7 +26,6 @@ const LEGACY_HEADER_OCTETS: Length<IEEE80211_QOS_DATA_HEADER_LEN> =
     Length::constant::<IEEE80211_LEGACY_DATA_HEADER_LEN>();
 const QOS_HEADER_OCTETS: Length<IEEE80211_QOS_DATA_HEADER_LEN> =
     Length::constant::<IEEE80211_QOS_DATA_HEADER_LEN>();
-pub const IEEE80211_HE_CONTROL_LEN: usize = 4;
 pub const LLC_SNAP_HEADER_LEN: usize = 8;
 /// An A-MSDU subframe header: DA, SA and the big-endian MSDU length.
 ///

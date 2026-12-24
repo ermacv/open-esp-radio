@@ -11,8 +11,7 @@ use oer_protocols_ieee80211_wire::phy::{
 use service::Rate;
 
 /// The capabilities the probe's rates, contention and lifetime are checked
-/// against: the chip's queue count and backoff field; non-HT, HT and HE
-/// rates of one stream.
+/// against: the chip's backoff field; non-HT, HT and HE rates of one stream.
 pub(super) struct Caps;
 
 impl Ieee80211Capabilities for Caps {

@@ -39,7 +39,9 @@ pub trait Parties<'id, P: RadioPort<'id>> {
     fn stop_data(&mut self, port: &mut P) -> DataRest;
     /// The data plane: each place writes its rest by the radio's
     /// `Stopped`, lent, the gate's shut. What the port's chains held came up
-    /// inside the radio's stop, and is settled on `port`.
+    /// inside the radio's stop, and is settled on `port`. It comes also after a start that was
+    /// given up, with no stop of the data before it: data that never flowed rests already, and
+    /// nothing is to be done for it.
     fn rest(&mut self, stopped: &Stopped<'id>, port: &mut P);
     /// A message to its party: the controller's tokens' end, the network's
     /// stop, the binding's end, or the data plane's flow.
@@ -54,6 +56,7 @@ pub trait Parties<'id, P: RadioPort<'id>> {
 
 /// What a carried step leaves to do.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[must_use = "what a step leaves to do is its caller's to have done"]
 pub struct Carried {
     /// The installation machine's rest.
     pub machine: Rest,

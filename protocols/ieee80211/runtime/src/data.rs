@@ -6,23 +6,37 @@
 //! ```text
 //! loop {
 //!     let came = wait(engine, port, network, owed, timer).await;
-//!     // the port needs a stop: the installation machine's input
+//!     if came.port.needs_stop.is_raised() {
+//!         let carried = drive(machine, Input::NeedsStop, ..);
+//!         owed = owed.and(carried.data);
+//!     }
 //!     owed = turn(engine, owed, came, &mut lent);
+//!     // the machine waits, or owes a round of its own
+//!     let carried = drive(machine, Input::Turn, ..);
+//!     owed = owed.and(carried.data);
 //! }
 //! ```
 //!
-//! **The order of a turn**: what the port ended, what it received or the network gave back,
-//! then the engine's deadline, so that nothing is given up while what would have saved it lies
-//! in the ring; then what the network has to send. What a controller does with what it was told
-//! comes between the reading and the deadline, with its commands.
+//! **The installation machine has its turn at each return of [`wait`] while it waits.** A start,
+//! a move or a stop that answered "not yet" wakes the task when it may go on, and no fact says
+//! so: the wait ends at every wake, and the machine asks again. The indication goes to it before
+//! [`turn`], since from there the port's facts are of a radio that stops; a machine that waits is
+//! turned after it, since a release ends by a buffer that the turn takes. The deadline of its
+//! request is its caller's, beside the wait.
+//!
+//! **The order of a turn**: what the port ended, what it received or the network has room for,
+//! then the engine's deadline; then what the network has to send. A receive round reads the ring
+//! before it judges a time, so nothing is given up while what would have saved it lies there.
 //!
 //! **One source ready calls one section.** A wake that runs every section costs each the
 //! others' time, and one waker does not say what woke it: so each source is asked, and says by
-//! its own state whether it has something.
+//! its own state whether it has something. A pass in which nothing came calls none.
 //!
 //! **Nothing is kept between two passes** but the engine's own word that a round is owed. Each
 //! signal is a level: it stands until its section took what it says. So [`wait`] may be let
-//! go for something else that came, and nothing is lost with it.
+//! go for something else that came, and nothing is lost with it. And each has a section that
+//! takes it, so none stands for good and keeps the task from waiting: its level's CPU is the
+//! application's while it waits.
 
 use core::future::{pending, poll_fn};
 use core::pin::pin;
@@ -42,15 +56,20 @@ use oer_protocols_ieee80211_core_datapath::record::EnginePort;
 pub struct NetworkReady {
     /// It raised that something waits to be sent, or it answered a grant.
     pub sends: Signal,
-    /// It takes received frames again: it gave a lent unit back or has room to copy, and
-    /// did not before.
+    /// It takes received frames again: it has room, and had none at its last answer. That a
+    /// lent unit came home is not said here: it is the port's receive fact.
     pub receives: Signal,
 }
 
 /// What wakes the radio's level task for the network.
 pub trait NetworkWake {
     /// What the network has now; a signal not raised registers the waker. Each stands
-    /// until the engine took what it says.
+    /// until the engine took what it says: `sends` by an intake ([`Sends::raised`],
+    /// [`Sends::answer`]), `receives` by the next receive round ([`Receives::round_begins`]).
+    ///
+    /// [`Sends::raised`]: oer_protocols_ieee80211_core_datapath::network::Sends::raised
+    /// [`Sends::answer`]: oer_protocols_ieee80211_core_datapath::network::Sends::answer
+    /// [`Receives::round_begins`]: oer_protocols_ieee80211_core_datapath::network::Receives::round_begins
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> NetworkReady;
 }
 
@@ -64,14 +83,15 @@ pub struct Came {
 }
 
 impl Came {
-    /// Ask the sources.
+    /// Ask the sources, at `now`.
     pub fn poll<'id>(
         port: &mut impl PortWake<'id>,
         network: &mut impl NetworkWake,
         cx: &mut Context<'_>,
+        now: Instant,
     ) -> Self {
         Self {
-            port: port.poll_facts(cx),
+            port: port.poll_facts(cx, now),
             network: network.poll_ready(cx),
         }
     }
@@ -84,8 +104,10 @@ impl Came {
     }
 }
 
-/// Wait until a pass has work: a source has something, a round is `owed`, or the engine's or
-/// the port's deadline came. What came may be nothing, when time alone did.
+/// Wait until a pass may have work: a source has something, a round is `owed`, the engine's or
+/// the port's deadline came, or its task was woken. What came may be nothing, when time alone
+/// did or somebody else woke: a turn over it calls no section, and what else its caller has
+/// waiting is asked again.
 ///
 /// It takes nothing from anybody: let go, it leaves all as it was.
 pub async fn wait<
@@ -118,9 +140,13 @@ where
             None => pending().await,
         }
     });
+    let mut woken = false;
     poll_fn(|cx| {
-        let came = Came::poll(port, network, cx);
-        if owed == Rest::Round || !came.is_empty() || time.as_mut().poll(cx).is_ready() {
+        let came = Came::poll(port, network, cx, timer.now());
+        let ends =
+            owed == Rest::Round || !came.is_empty() || woken || time.as_mut().poll(cx).is_ready();
+        woken = true;
+        if ends {
             Poll::Ready(came)
         } else {
             Poll::Pending
@@ -140,7 +166,8 @@ fn wake_at(engine: Option<Instant>, port: Option<Instant>) -> Option<Instant> {
 /// It is called in every state of the data. A network gives its buffers back after the data
 /// stopped too, and the installation's release waits for them.
 ///
-/// Longest run: four sections, one of each kind.
+/// Longest run: three sections: a receive round and the deadline's, behind the port's ends or
+/// before an intake.
 pub fn turn<
     'id,
     P,
@@ -177,7 +204,7 @@ where
     if came.port.tx.is_raised() {
         rest = rest.and(engine.transmitted(turn));
     }
-    // A round takes what the network gave back first, so one reads for both.
+    // A round offers what waits before it reads the ring, so one serves both.
     rest = rest.and(match (came.port.rx, came.network.receives) {
         (Signal::Raised, _) => engine.received(turn),
         (Signal::Quiet, Signal::Raised) => engine.returned(turn),

@@ -293,6 +293,22 @@ impl<G> Net<G> {
 }
 
 impl<const PEERS: usize> Net<Grant<ModelRoom, PEERS, MSDU>> {
+    /// Answer the oldest grant with its buffer unused: the oldest MSDU of its peer and
+    /// priorities ended here.
+    pub fn decline_oldest(&mut self) {
+        let Some(grant) = self.held.pop_front() else {
+            return;
+        };
+        let (peer, priorities) = (grant.peer().to_u8(), grant.priorities());
+        let ended = self
+            .waiting
+            .iter()
+            .position(|(id, of)| *of == peer && priorities.has(self.priority_of(*id)))
+            .and_then(|at| self.waiting.remove(at));
+        self.came_home.extend(ended.map(|(id, _)| id));
+        self.answers.push_back(std::boxed::Box::new(grant.unused()));
+    }
+
     /// Answer the oldest grant: the oldest MSDU of its peer and priorities is written in
     /// its buffer, or it goes back unused.
     pub fn answer_oldest(&mut self) {
@@ -367,6 +383,8 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Net<Grant<ModelRoom, 
 }
 
 impl<G, const PEERS: usize> Receives<ModelLent, PEERS> for Net<G> {
+    fn round_begins(&mut self) {}
+
     fn room(&self, peer: Peer<PEERS>) -> Room {
         if self.shut.contains(&peer.to_u8()) {
             return Room::new(0, 0);
@@ -2793,7 +2811,8 @@ fn a_single_the_queue_does_not_let_go_stays_on_its_queue_and_the_port_raises_its
         assert_eq!(
             oer_protocols_ieee80211_contracts_lower_mac::PortWake::poll_facts(
                 &mut around.port,
-                &mut cx
+                &mut cx,
+                Instant::from_micros(0)
             )
             .needs_stop,
             oer_protocols_ieee80211_contracts_lower_mac::Signal::Raised,
@@ -3036,6 +3055,8 @@ fn an_engines_window_is_refused_exactly_at_its_bounds() {
     assert_eq!(refusal(8, 0, 64), Some(capability));
     assert_eq!(refusal(64, 33, 32), Some(capability));
     assert_eq!(refusal(64, 32, 32), None);
+    // A port that runs no agreement.
+    assert_eq!(refusal(64, 1, 0), Some(capability));
 }
 
 #[test]

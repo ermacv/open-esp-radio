@@ -29,32 +29,42 @@ use crate::{
 /// The brand of one installation, invariant in `'id`.
 type Brand<'id> = PhantomData<fn(&'id ()) -> &'id ()>;
 
-/// Whether one signal of the port came in a poll: one fact of the poll.
+/// Whether one signal stands: a level, read by a poll that takes nothing of it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Signal {
-    /// It did not.
+    /// It does not.
     #[default]
     Quiet,
-    /// It did.
+    /// It does.
     Raised,
 }
 
 impl Signal {
-    /// Whether it did.
+    /// Whether it does.
     pub const fn is_raised(self) -> bool {
         matches!(self, Self::Raised)
     }
 }
 
 /// What the port's signals held when its caller polled them.
+///
+/// **Each is a level.** It stands from the moment that it has something to say until the
+/// call that takes it, however often it is polled: a caller that was told and did something
+/// else first is told again. And none stands that no call can take, since its reader would
+/// never wait again: from an anomaly on, the place that saw it raises neither `tx` nor `rx` of
+/// what it no longer gives. A chain that its queue does not let go raises no `tx`.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Facts {
-    /// A chain ended, or the port waits for a settlement: the transmit side has work.
+    /// A chain ended: the transmit side has work. It stands until a settlement
+    /// ([`TxPort::settle`](crate::transmit::TxPort::settle)) finds no ended chain.
     pub tx: Signal,
-    /// The receive ring has work for a round.
+    /// The receive side has work for a round ([`Round`](crate::Round)). It stands while a unit
+    /// lies before the rounds and a staging place is free for it, and while a lent unit that
+    /// came home was taken by no round.
     pub rx: Signal,
-    /// The port needs a stop: one indication with no payload, latched
-    /// until the stop that follows (rule 6 of section 1).
+    /// The port needs a stop: one indication with no payload. It stands until the stop is asked
+    /// ([`RadioPort::stop`]), not to that stop's end, and none is raised from there to the next
+    /// start: the stop is the answer to whatever is seen meanwhile.
     pub needs_stop: Signal,
 }
 
@@ -361,11 +371,14 @@ pub trait ControlCommands<'id>: PortBase<'id> {
 /// What wakes the radio's level task: the port's facts, and the instant at
 /// which it reads them without a wake.
 pub trait PortWake<'id>: PortBase<'id> {
-    /// The port's facts; a fact not raised registers the waker.
-    fn poll_facts(&mut self, cx: &mut Context<'_>) -> Facts;
+    /// The port's facts at `now`; a fact not raised registers the waker. The poll takes
+    /// nothing ([`Facts`]).
+    fn poll_facts(&mut self, cx: &mut Context<'_>, now: Instant) -> Facts;
 
-    /// The earliest instant at which the facts are polled though nothing woke: what the
-    /// port waits for by the clock it says then, as a fact.
+    /// The earliest instant at which the facts are polled though nothing woke, for what the
+    /// port waits for by the clock. Polled at or after it, the port says a fact or names a later
+    /// instant, or none. No poll of the facts moves it nearer: its caller sleeps to the one it
+    /// read.
     fn deadline(&self) -> Option<Instant>;
 }
 

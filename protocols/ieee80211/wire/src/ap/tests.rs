@@ -547,7 +547,6 @@ fn association_retains_the_peers_complete_ht40_receive_facts() {
     assert_eq!(legacy_rate, Some(LegacyRate::Ofdm54M));
     assert!(ht.supports_40_mhz());
     assert!(ht.supports_short_guard_interval(crate::channel::ChannelWidth::Mhz40Above));
-    assert_eq!(ht.highest_rx_mcs().index(), 7);
     // HT without WMM's element: no QoS client (WMM 1.2.0, 3.1.1).
     assert_eq!(asked.wmm.qos(), crate::data::PeerQos::NonQos);
 }

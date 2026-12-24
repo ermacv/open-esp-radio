@@ -6,7 +6,7 @@ use core::cell::Cell;
 use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
 use core::pin::pin;
-use core::task::{Context, Waker};
+use core::task::{Context, Poll, Waker};
 use std::collections::VecDeque;
 
 use oer_portable_records_contracts_events::EventSink;
@@ -89,7 +89,9 @@ struct Net {
     held: Vec<Grant<ModelRoom, 1, MSDU>>,
     answers: VecDeque<Answer<ModelRoom, 1, MSDU>>,
     copy_room: u8,
-    room_again: Cell<bool>,
+    /// Its last answer was that it has no room.
+    short: Cell<bool>,
+    room_again: bool,
     received: usize,
     /// How often the engine's intake asked what was raised.
     asked: u32,
@@ -110,7 +112,7 @@ impl Net {
 
     fn makes_room(&mut self) {
         self.copy_room += 1;
-        self.room_again.set(true);
+        self.room_again |= self.short.get();
     }
 }
 
@@ -125,14 +127,17 @@ impl NetworkWake for Net {
         };
         NetworkReady {
             sends: signal(self.raised || !self.answers.is_empty()),
-            receives: signal(self.room_again.get()),
+            receives: signal(self.room_again),
         }
     }
 }
 
 impl Receives<ModelLent, 1> for Net {
+    fn round_begins(&mut self) {
+        self.room_again = false;
+    }
     fn room(&self, _peer: Peer<1>) -> Room {
-        self.room_again.set(false);
+        self.short.set(self.copy_room == 0);
         Room::new(0, self.copy_room)
     }
     fn lent(&mut self, _: Peer<1>, _: LendPermit, _unit: ModelLent, _: EthernetSpan) {
@@ -218,11 +223,16 @@ impl BackoffSource for NoDraw {
     }
 }
 
-/// The engine tells a controller that wants nothing.
-struct Deaf;
+/// The engine tells a controller that hears the gate alone.
+#[derive(Default)]
+struct Controller {
+    gates: u32,
+}
 
-impl<'id> Told<'id> for Deaf {
-    fn gate_closed(&mut self) {}
+impl<'id> Told<'id> for Controller {
+    fn gate_closed(&mut self) {
+        self.gates += 1;
+    }
     fn key_ended<const PEERS: usize>(&mut self, _peer: Peer<PEERS>, _end: KeyWritten) {}
     fn reply_owed<const PEERS: usize>(&mut self, _peer: Peer<PEERS>) {}
     fn frame<M: RxMetadata, const PEERS: usize>(
@@ -267,6 +277,7 @@ struct Radio<'e, 'id> {
     net: Net,
     rates: OneRate<'id>,
     events: Events,
+    told: Controller,
     now: Instant,
     order: Option<Order<'id>>,
     permit: Option<Permit<'id>>,
@@ -281,7 +292,7 @@ macro_rules! lent {
             network: &mut $radio.net,
             rates: &mut $radio.rates,
             events: &mut $radio.events,
-            told: &mut Deaf,
+            told: &mut $radio.told,
             draws: &mut NoDraw,
             now: $radio.now,
         }
@@ -408,7 +419,7 @@ impl<'id> Radio<'_, 'id> {
 
     /// One pass over what came: what it leaves to do.
     fn pass(&mut self, port: &mut Port<'id>, owed: Rest) -> Rest {
-        let came = Came::poll(port, &mut self.net, &mut cx());
+        let came = Came::poll(port, &mut self.net, &mut cx(), self.now);
         data::turn(self.engine, owed, came, lent!(self, port))
     }
 }
@@ -475,6 +486,7 @@ fn running(
                 },
                 rates: OneRate(rate),
                 events: Events::default(),
+                told: Controller::default(),
                 now: Instant::from_micros(1),
                 order: None,
                 permit: None,
@@ -503,7 +515,8 @@ enum One {
 }
 
 /// With one source ready a pass calls that section and no other: a wake that ran every section
-/// cost the radio half of its rate once.
+/// cost the radio half of its rate once. The section took what the source said: the next wait
+/// has nothing, and the level gives the CPU up.
 #[test]
 fn one_source_ready_calls_one_section() {
     for (one, rounds, intakes, settled) in [
@@ -526,7 +539,7 @@ fn one_source_ready_calls_one_section() {
                     port.set_air(BEST_EFFORT, Air::Ack);
                 }
                 One::AUnitLanded => port.land(&frame(1), RxMeta::unavailable(channel())),
-                One::TheNetworkHasRoom => radio.net.makes_room(),
+                One::TheNetworkHasRoom => {}
                 One::TheNetworkSends => radio.net.offer(),
                 One::ARoundIsOwed => owed = Rest::Round,
                 One::TheDeadline => {
@@ -538,18 +551,78 @@ fn one_source_ready_calls_one_section() {
             }
             let (before, chains) = (port.counts().rounds, port.chains_on(BEST_EFFORT));
             radio.net.asked = 0;
-            radio
-                .net
-                .room_again
-                .set(matches!(one, One::TheNetworkHasRoom));
+            radio.net.room_again = matches!(one, One::TheNetworkHasRoom);
             assert_eq!(radio.pass(port, owed), Rest::Event, "{one:?}");
             assert_eq!(port.counts().rounds - before, rounds, "{one:?}");
             assert_eq!(radio.net.asked > 0, intakes, "{one:?}");
             if settled > 0 {
                 assert_eq!((chains, port.chains_on(BEST_EFFORT)), (1, 0), "{one:?}");
             }
+            let clock = VirtualClock::<4>::starting_at(radio.now);
+            assert!(!ready(radio, port, Rest::Event, &clock), "{one:?} stands");
         });
     }
+}
+
+/// A unit waited for the network and was refused late, and then the network has room: nothing
+/// waits for it any more, and its signal is taken for all that.
+#[test]
+fn room_that_nobody_waits_for_wakes_once() {
+    running(|_, port, radio| {
+        radio.net.copy_room = 0;
+        port.land(&frame(1), RxMeta::unavailable(channel()));
+        let _ = radio.pass(port, Rest::Event);
+        radio.now = radio.engine.deadline().expect("the unit waits");
+        let _ = radio.pass(port, Rest::Event);
+        assert_eq!(port.places_held(), 0, "it went back late");
+        radio.net.makes_room();
+        let clock = VirtualClock::<4>::starting_at(radio.now);
+        assert!(ready(radio, port, Rest::Event, &clock));
+        assert_eq!(radio.pass(port, Rest::Event), Rest::Event);
+        assert!(!ready(radio, port, Rest::Event, &clock));
+        // It had room at its last answer: an application that reads wakes nobody.
+        port.land(&frame(2), RxMeta::unavailable(channel()));
+        let _ = radio.pass(port, Rest::Event);
+        radio.net.makes_room();
+        assert!(!ready(radio, port, Rest::Event, &clock));
+    });
+}
+
+/// A ring that one service does not empty: the port's fact stands for the rest, and the next
+/// pass is a receive round and no intake.
+#[test]
+fn what_a_round_left_in_the_ring_is_a_receive_rounds() {
+    running(|_, port, radio| {
+        port.set_frontier(1);
+        for sequence in 1..3 {
+            port.land(&frame(sequence), RxMeta::unavailable(channel()));
+        }
+        let clock = VirtualClock::<4>::starting_at(radio.now);
+        for received in 1..3 {
+            assert!(ready(radio, port, Rest::Event, &clock));
+            assert_eq!(radio.pass(port, Rest::Event), Rest::Event);
+            assert_eq!((radio.net.received, radio.net.asked), (received, 0));
+        }
+        assert!(!ready(radio, port, Rest::Event, &clock));
+    });
+}
+
+/// A gate that closes over a quiet air is shut in the call that asks it: no event would come
+/// for it.
+#[test]
+fn a_gate_over_a_quiet_air_is_shut_at_once() {
+    running(|_, port, radio| {
+        let now = radio.now;
+        let ((), rest) = data!(radio, Flowing).gate(lent!(radio, port), |gate, port| {
+            let GateNow::Open(open) = gate else {
+                panic!("the gate is open");
+            };
+            let _closing = open.begin_close(port, now);
+        });
+        assert_eq!((rest, radio.told.gates), (Rest::Event, 1));
+        let clock = VirtualClock::<4>::starting_at(radio.now);
+        assert!(!ready(radio, port, rest, &clock));
+    });
 }
 
 /// A unit waits for the network, then the network sends: the section that ran last says nothing
@@ -576,6 +649,98 @@ fn a_wake_that_stands_is_not_lost_by_a_later_section() {
         let _ = radio.pass(port, owed);
         assert_eq!(radio.engine.deadline(), None, "it is refused late");
         assert_eq!((radio.net.received, port.places_held()), (0, 0));
+    });
+}
+
+/// The wait sleeps to the sooner of the engine's deadline and the port's, and the port says
+/// then what it waited for.
+#[test]
+fn a_wait_sleeps_to_the_sooner_of_the_two_deadlines() {
+    for ports in [LATE.as_micros() - 1, LATE.as_micros() + 1] {
+        running(|_, port, radio| {
+            radio.net.copy_room = 0;
+            port.land(&frame(1), RxMeta::unavailable(channel()));
+            let _ = radio.pass(port, Rest::Event);
+            let engines = radio.engine.deadline().expect("the unit waits");
+            let ports = radio.now.checked_add(Duration::from_micros(ports)).unwrap();
+            port.raise_at(ports, Anomaly::MacFatal);
+            let clock = VirtualClock::<4>::starting_at(radio.now);
+            let sooner = engines.min(ports);
+            {
+                let mut wait = pin!(data::wait(
+                    radio.engine,
+                    port,
+                    &mut radio.net,
+                    Rest::Event,
+                    &clock
+                ));
+                assert!(wait.as_mut().poll(&mut cx()).is_pending());
+                assert_eq!(clock.next_deadline(), Some(sooner));
+                clock.advance_to(sooner);
+                let Poll::Ready(came) = wait.as_mut().poll(&mut cx()) else {
+                    panic!("the sooner deadline ends the wait");
+                };
+                assert_eq!(came.port.needs_stop.is_raised(), ports < engines);
+            }
+        });
+    }
+}
+
+/// A wait ends at a wake of its task that brought nothing, and the pass over nothing calls no
+/// section.
+#[test]
+fn a_wait_ends_at_every_wake_of_its_task() {
+    running(|_, port, radio| {
+        let clock = VirtualClock::<4>::starting_at(radio.now);
+        let came = {
+            let mut wait = pin!(data::wait(
+                radio.engine,
+                port,
+                &mut radio.net,
+                Rest::Event,
+                &clock
+            ));
+            assert!(wait.as_mut().poll(&mut cx()).is_pending());
+            let Poll::Ready(came) = wait.as_mut().poll(&mut cx()) else {
+                panic!("the task was woken");
+            };
+            came
+        };
+        assert!(came.is_empty());
+        let rounds = port.counts().rounds;
+        let rest = data::turn(radio.engine, Rest::Event, came, lent!(radio, port));
+        assert_eq!(rest, Rest::Event);
+        assert_eq!((port.counts().rounds, radio.net.asked), (rounds, 0));
+    });
+}
+
+/// A stop that answers "not yet": its indication has fallen, so the wait waits, and at the next
+/// wake the machine has its turn and the stop ends.
+#[test]
+fn a_stop_under_way_holds_no_wait_open() {
+    running(|machine, port, radio| {
+        let clock = VirtualClock::<4>::starting_at(radio.now);
+        port.raise(Anomaly::MacFatal);
+        assert!(ready(radio, port, Rest::Event, &clock));
+        port.hold_stop();
+        radio.heard.clear();
+        let owed = step(machine, Input::NeedsStop, port, radio);
+        let owed = radio.pass(port, owed);
+        assert!(matches!(
+            radio.engine.data::<StationPart<'_>>(),
+            DataPlace::Stopped(_)
+        ));
+        {
+            let mut wait = pin!(data::wait(radio.engine, port, &mut radio.net, owed, &clock));
+            assert!(wait.as_mut().poll(&mut cx()).is_pending());
+            assert!(wait.as_mut().poll(&mut cx()).is_ready(), "a wake");
+        }
+        let _ = step(machine, Input::Turn, port, radio);
+        assert!(matches!(
+            radio.engine.data::<StationPart<'_>>(),
+            DataPlace::Rested(_)
+        ));
+        assert!(!ready(radio, port, Rest::Event, &clock));
     });
 }
 
@@ -628,7 +793,7 @@ fn the_machine_stops_the_engines_data_and_lays_it_to_rest() {
             let _ = radio.pass(port, Rest::Event);
             assert_eq!(port.chains_on(BEST_EFFORT), 1);
             port.raise(Anomaly::MacFatal);
-            let came = Came::poll(port, &mut radio.net, &mut cx());
+            let came = Came::poll(port, &mut radio.net, &mut cx(), radio.now);
             assert!(came.port.needs_stop.is_raised());
             radio.heard.clear();
             radio.events.0.clear();

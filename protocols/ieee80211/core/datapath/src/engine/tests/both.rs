@@ -903,14 +903,23 @@ fn the_ports_facts_are_taken_while_no_data_flows() {
         around.port.set_air(BEST_EFFORT, Air::Ack);
         around.port.land(&beacon(1), meta());
         let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-        assert!(around.port.poll_facts(&mut cx).tx.is_raised());
+        assert!(
+            around
+                .port
+                .poll_facts(&mut cx, Instant::from_micros(0))
+                .tx
+                .is_raised()
+        );
         let _ = engine.transmitted(&mut around.turn());
         let _ = engine.received(&mut around.turn());
         assert_eq!(around.port.chains_on(BEST_EFFORT), 0);
         assert_eq!((around.port.ring_len(), around.port.places_held()), (0, 0));
         assert!(around.told.frames.is_empty());
         assert!(
-            around.port.poll_facts(&mut cx).is_empty(),
+            around
+                .port
+                .poll_facts(&mut cx, Instant::from_micros(0))
+                .is_empty(),
             "none stays raised"
         );
     });

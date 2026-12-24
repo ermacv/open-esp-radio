@@ -236,8 +236,8 @@ pub trait ReceivePort<'id>: PortBase<'id> {
     /// most [`PLACES`], which a round's opening checks when it is built.
     const STAGING: usize;
     /// The most units that may have landed and that no round staged yet: the ring's, with
-    /// those of any queue between it and the staging places. A round takes one of them at
-    /// least, so what landed before a moment is read after as many units or rounds.
+    /// those of any queue between it and the staging places. While a staging place is free, a
+    /// round takes one of them at least, so what landed before a moment is read after as many units or rounds.
     const RING: RingUnits;
 
     /// Open a round: take what the network gave back; its count.
@@ -319,7 +319,7 @@ pub struct Round<'p, 'id, P: ReceivePort<'id>> {
 
 impl<'id, P: ReceivePort<'id> + crate::LinkCommands<'id>> Round<'_, 'id, P> {
     /// The round's port lent to the link's writes alone (a receive
-    /// agreement's addition or end, a pairwise key's write), for a step that
+    /// agreement's addition or end, a pairwise or a group key's write), for a step that
     /// a received frame asks inside the round: the view reaches none of the
     /// round's own primitives.
     pub fn link(&mut self) -> &mut impl crate::LinkCommands<'id, Caps = P::Caps> {

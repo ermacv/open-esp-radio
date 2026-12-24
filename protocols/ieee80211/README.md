@@ -90,13 +90,13 @@ coordinator turns upstream channel switches into AP announcements and one
 port retune. Its search policy schedules upstream searches between AP TBTTs.
 It takes facts and returns actions for the port owner to execute.
 
-[`contracts/lower-mac`](contracts/lower-mac/README.md) holds only the peripheral boundary: lifecycle, VIF
-configuration, the monitor tap, operation ownership, capabilities, the
-backend's service description and normalized statuses. One submission is one
+[`contracts/lower-mac`](contracts/lower-mac/README.md) holds only the peripheral boundary: the radio's life,
+the rights of an installation's places, the receive rules, the transmit side, the port's facts and its
+capabilities. One submission is one
 hardware attempt; data goes through the port's transmit side (`TxPort`),
 whose buffers and their book are the port's: the engine lays each frame
-by copy, publishes, settles and withdraws, and sees no buffer. The backend draws EDCA contention below the port (the S31
-MAC's `edca::contention`); an attempt carries no backoff. The port depends on
+by copy, publishes, settles and withdraws, and sees no buffer. The engine draws each chain's EDCA contention above the
+port, and the backend writes the count it is given. The port depends on
 no core. [`core/upper-mac`](core/upper-mac/README.md) owns the retry limits and the
 seam of retry rates, the reading of a BlockAck, protection and the BSS basic
 rates, management budgets and the association PHY mode. [`core/datapath`](core/datapath/README.md) holds the data plane over
@@ -135,7 +135,8 @@ owners.
 
 The [`runtime`](runtime/README.md) holds the pumps that carry the cores'
 steps out on the port: `installation::drive` for the [installation
-machine](core/installation/README.md). It decides no protocol question and
+machine](core/installation/README.md) and `data` (`wait` and `turn`) for the
+[data engine](core/datapath/README.md). It decides no protocol question and
 neither parses nor builds frames; it depends on neither `wire` nor
 `core/security/cipher`. The station unwraps RSN key data in its step over the
 synchronous AES-128 engine its composition supplies (`oer-portable-crypto-contracts-engine`'s

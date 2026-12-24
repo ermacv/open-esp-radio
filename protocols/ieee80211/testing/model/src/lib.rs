@@ -416,6 +416,8 @@ pub enum Part {
     NeedsStop,
     /// The lever: the next stop's busy bits hold, so its last resort runs.
     Busy,
+    /// The lever: the next stop's first poll answers "not yet".
+    StopHeld,
 }
 
 /// A key or agreement slot of the modelled hardware.
@@ -430,7 +432,7 @@ enum Slot {
 pub struct Parts(u16);
 
 impl Parts {
-    const LEVERS: u16 = Self::bit(Part::Busy);
+    const LEVERS: u16 = Self::bit(Part::Busy) | Self::bit(Part::StopHeld);
 
     const fn bit(part: Part) -> u16 {
         1 << part as u16
@@ -701,6 +703,8 @@ pub enum Fault {
     /// A stop leaves the values (EDCA, the BSS color, HE) as the run wrote
     /// them: the next run starts from the last one's.
     StopLeavesValues,
+    /// A fact is said once: a poll takes it.
+    FactsOnce,
 }
 
 /// What an arena's publication put on the air.
@@ -783,6 +787,10 @@ pub struct ModelPort<
     /// The values written since the start.
     values: Values,
     anomaly: Option<Anomaly>,
+    /// The lever: what the port waits for by the clock, and what it sees then.
+    due: Option<(Instant, Anomaly)>,
+    /// What the last poll of the facts said, for the fault that says each once.
+    said: Facts,
     /// The frames laid, a list a logical queue: a chain is its list's first
     /// frames.
     lists: Lists<Q, R>,
@@ -872,6 +880,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             access_point: InterfaceState::empty(L::ACCESS_POINT_PAIRWISE),
             values: Values::default(),
             anomaly: None,
+            due: None,
+            said: Facts::default(),
             lists: Lists(Vec::new()),
             lent: Lent {
                 out: Vec::new(),
@@ -1097,11 +1107,26 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     }
 
     /// The hardware sees `anomaly`: the port needs a stop.
+    ///
+    /// While a stop is under way it is the answer already, and a stopped radio sees nothing.
     pub fn raise(&mut self, anomaly: Anomaly) {
-        if self.phase != Phase::Stopped {
-            self.parts.on(Part::NeedsStop);
-            self.anomaly = Some(anomaly);
+        if self.phase == Phase::Stopped {
+            return;
         }
+        self.anomaly = Some(anomaly);
+        if self.phase != Phase::Stopping {
+            self.parts.on(Part::NeedsStop);
+        }
+    }
+
+    /// The port waits by the clock: at `at` it sees `anomaly`.
+    pub const fn raise_at(&mut self, at: Instant, anomaly: Anomaly) {
+        self.due = Some((at, anomaly));
+    }
+
+    /// The next stop's first poll answers "not yet".
+    pub fn hold_stop(&mut self) {
+        self.parts.on(Part::StopHeld);
     }
 
     /// Let the next aggregate's BlockAck acknowledge only the frames of
@@ -1186,7 +1211,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             self.station,
             self.access_point,
             self.values,
-            self.anomaly,
+            (self.anomaly, self.due),
             lists,
             // Which lending is history.
             self.lent.out.iter().map(|(_, of)| of).collect::<Vec<_>>(),
@@ -1399,7 +1424,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
                 | Fault::EndLeavesReceive
                 | Fault::EndClearsOtherAgreements
                 | Fault::DetachStuck
-                | Fault::StopLeavesValues,
+                | Fault::StopLeavesValues
+                | Fault::FactsOnce,
             ) => category,
         }
     }
@@ -1613,6 +1639,9 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
 
     fn stop(&mut self, _right: &mut StopRight<'id>, from: StopFrom<'id>) -> Stopping<'id> {
         self.call();
+        // The indication has its answer.
+        self.parts.off(Part::NeedsStop);
+        self.due = None;
         self.phase = Phase::Stopping;
         self.key.stop(from)
     }
@@ -1624,6 +1653,9 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
         _now: Instant,
     ) -> StopPoll<'id> {
         self.call();
+        if self.parts.take(Part::StopHeld) {
+            return StopPoll::Pending(stopping);
+        }
         self.abort_air();
         self.take_down();
         if self.parts.take(Part::Busy) {
@@ -1635,7 +1667,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
             self.access_point.clear();
             self.program(Programmed::OwnerTaking);
         }
-        self.parts.off(Part::NeedsStop);
+        if self.fault == Some(Fault::DetachStuck) {
+            // The reset frees the queue that did not let its chain go.
+            self.fault = None;
+        }
         self.anomaly = None;
         self.phase = Phase::Stopped;
         StopPoll::Stopped(self.key.stopped(stopping))
@@ -1678,33 +1713,46 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> PortRates<'id>
 impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> PortWake<'id>
     for ModelPort<'id, L, PLACES, R, Q>
 {
-    fn poll_facts(&mut self, _cx: &mut Context<'_>) -> Facts {
+    fn poll_facts(&mut self, _cx: &mut Context<'_>, now: Instant) -> Facts {
         self.call();
+        if let Some((_, anomaly)) = self.due.take_if(|(at, _)| *at <= now) {
+            self.raise(anomaly);
+        }
         // A chain on the air raises once its queue's air, as it is set now,
         // answers; an end not yet settled stays raised.
         self.answer();
-        let ended = self
-            .chains
-            .iter()
-            .any(|chain| matches!(chain.is, ChainIs::Ended(_)));
-        let staging = self.anomaly != Some(Anomaly::WalkerLast);
+        // The place that saw an anomaly gives nothing, and says nothing of what it holds.
+        let ended = self.anomaly != Some(Anomaly::DetachStuck)
+            && self
+                .chains
+                .iter()
+                .any(|chain| matches!(chain.is, ChainIs::Ended(_)));
+        let lies = self.anomaly != Some(Anomaly::WalkerLast)
+            && !self.ring.is_empty()
+            && self.free_places() > 0;
+        let signal = |stands| match stands {
+            true => Signal::Raised,
+            false => Signal::Quiet,
+        };
+        let facts = Facts {
+            tx: signal(ended),
+            rx: signal(lies || self.returns.get() != 0),
+            needs_stop: signal(self.parts.has(Part::NeedsStop)),
+        };
+        if self.fault != Some(Fault::FactsOnce) {
+            return facts;
+        }
+        let said = core::mem::replace(&mut self.said, facts);
+        let once = |stands: Signal, said: Signal| signal(stands.is_raised() && !said.is_raised());
         Facts {
-            tx: if ended { Signal::Raised } else { Signal::Quiet },
-            rx: if staging && !self.ring.is_empty() && self.free_places() > 0 {
-                Signal::Raised
-            } else {
-                Signal::Quiet
-            },
-            needs_stop: if self.parts.has(Part::NeedsStop) {
-                Signal::Raised
-            } else {
-                Signal::Quiet
-            },
+            tx: once(facts.tx, said.tx),
+            rx: once(facts.rx, said.rx),
+            needs_stop: once(facts.needs_stop, said.needs_stop),
         }
     }
 
     fn deadline(&self) -> Option<Instant> {
-        None
+        self.due.map(|(at, _)| at)
     }
 }
 
@@ -1917,6 +1965,8 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
             // The queue does not let the chain go: the port raises its
             // anomaly and the chain stays, giving nothing.
             self.raise(Anomaly::DetachStuck);
+        }
+        if self.anomaly == Some(Anomaly::DetachStuck) {
             return None;
         }
         let chain = self.chains.remove(at);

@@ -210,7 +210,14 @@ impl<'w, 'id> World<'w, 'id> {
             }
             None => {}
         }
-        if self.around.port.ring_len() > 0 {
+        let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+        let now = Instant::from_micros(self.around.micros);
+        let facts = oer_protocols_ieee80211_contracts_lower_mac::PortWake::poll_facts(
+            &mut self.around.port,
+            &mut cx,
+            now,
+        );
+        if facts.rx.is_raised() {
             moves.push(Move::Round);
         }
         if on_air {

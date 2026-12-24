@@ -1,6 +1,6 @@
 //! The contract's rates for our side of a pair: a publication's rate is
-//! minted by a port alone, so a pair that publishes one makes the smallest
-//! port that mints: one radio, never started, on a channel of 40 MHz.
+//! minted by a port's side that gives rates alone (`PortRates`), so a pair that publishes one
+//! makes the smallest that mints: a marker on a channel of 40 MHz, of no installation.
 
 use core::marker::PhantomData;
 
@@ -71,10 +71,10 @@ const CHANNEL: Ghz2_4Channel = match Ghz2_4Channel::new(1, ChannelWidth::Mhz40Ab
 /// The longest A-MPDU, at every rate: a pair names its own.
 static LENGTHS: AmpduLengthTable = AmpduLengthTable::uniform(65_535);
 
-/// The port that mints, of an installation of its own.
+/// What mints the rates, a marker: it has no installation and no radio.
 pub struct Minting<'id>(PhantomData<fn(&'id ()) -> &'id ()>);
 
-/// What `body` makes of the port of a fresh installation.
+/// What `body` makes of rates under a brand of their own.
 pub fn with_port<R>(body: impl for<'id> FnOnce(&Minting<'id>) -> R) -> R {
     body(&Minting(PhantomData))
 }

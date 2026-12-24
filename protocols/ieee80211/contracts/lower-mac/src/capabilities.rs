@@ -1,4 +1,4 @@
-//! What a lower-MAC backend supports and what it performs autonomously.
+//! What a lower-MAC backend supports.
 
 use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::{

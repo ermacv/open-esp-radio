@@ -41,8 +41,7 @@ pub struct MacServiceCapabilities {
 /// Portable metadata carried with one received MPDU.
 ///
 /// `Rate` is the portable [`PhyRate`] unless a backend keeps its own typed
-/// PHY record for chip-side consumers, following the same rule as
-/// [`MacTxStatus`]; [`Self::map_rate`] converts it. A backend may publish the
+/// PHY record for chip-side consumers; [`Self::map_rate`] converts it. A backend may publish the
 /// physical fields immediately and leave semantic fields unavailable until
 /// protocol validation has run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

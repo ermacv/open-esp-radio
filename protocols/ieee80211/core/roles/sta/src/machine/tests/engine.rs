@@ -104,6 +104,7 @@ impl Net {
 }
 
 impl Receives<ModelLent, 1> for Net {
+    fn round_begins(&mut self) {}
     fn room(&self, _peer: At<1>) -> Room {
         Room::new(0, 8)
     }

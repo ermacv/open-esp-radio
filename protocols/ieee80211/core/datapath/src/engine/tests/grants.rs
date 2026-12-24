@@ -237,6 +237,25 @@ fn a_named_tids_number_waits_for_what_is_being_written() {
     });
 }
 
+/// Its last buffer comes back unused: the number is told in the call that takes the buffer.
+#[test]
+fn a_named_tids_number_is_told_as_its_last_buffer_comes_back_unused() {
+    on_later(|engine, mut around| {
+        around.net.offer(1, UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        linked(&mut *engine, |peer| {
+            let NamePlace::Unnamed(unnamed) = peer.naming() else {
+                panic!("no TID is named");
+            };
+            let _ = unnamed.name(UP0, &mut around.turn()).unwrap();
+        });
+        assert!(around.told.named.is_empty(), "a buffer of it is out");
+        around.net.decline_oldest();
+        assert_eq!(engine.offered(&mut around.turn()), Rest::Event);
+        assert_eq!(around.told.named, [(UP0, SequenceNumber::ZERO)]);
+    });
+}
+
 /// The data stops while buffers are with the network: the stop waits for none, each comes
 /// back in stopped data and goes nowhere, and the port's memory is home only then.
 #[test]

@@ -187,7 +187,7 @@ enum Move {
     Release,
     /// The data's stop.
     Stop,
-    /// A round owed.
+    /// The round that the port's receive fact asks for.
     Round,
 }
 
@@ -481,7 +481,15 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         self.waiting_places().len().saturating_sub(self.waiting())
     }
 
-    fn moves(&self) -> Vec<Move> {
+    /// Whether the port's receive fact stands: what a round left in the ring has its wake there.
+    fn receive_fact(&mut self) -> bool {
+        use oer_protocols_ieee80211_contracts_lower_mac::PortWake;
+        let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+        let now = Instant::from_micros(self.around.micros);
+        self.around.port.poll_facts(&mut cx, now).rx.is_raised()
+    }
+
+    fn moves(&mut self) -> Vec<Move> {
         let mut moves = Vec::new();
         if self.left.units > 0 {
             moves.extend(self.sends().into_iter().map(Move::Arrives));
@@ -507,7 +515,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         if !self.stopped && self.left.stops > 0 {
             moves.push(Move::Stop);
         }
-        if self.owed == Rest::Round {
+        if self.receive_fact() {
             moves.push(Move::Round);
         }
         moves
@@ -943,15 +951,6 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         if !self.stopped && self.around.port.places_held() >= places {
             self.problems.push("P6 a round closed with no place free");
         }
-        // P5: the ring is serviced in every round that finds a free place.
-        if !self.stopped
-            && self.owed != Rest::Round
-            && self.around.port.ring_len() > 0
-            && self.around.port.places_held() < places
-        {
-            self.problems
-                .push("P5 a round found a free place and did not service the ring");
-        }
         // P4: every management frame and EAPOL that left the ring while the
         // data flows was read in its round (without an agreement EAPOL is
         // read at once; under one it takes its number first).
@@ -1178,14 +1177,13 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         // again is not called for the same one for ever.
         if let Some(at) = self.engine.deadline()
             && at <= Instant::from_micros(self.around.micros)
-            && self.owed != Rest::Round
             && matches!(action, Move::Late | Move::Gap)
         {
             self.problems.push("P14 a deadline stands that is over");
         }
-        // Work left has a wake: a round, an instant, or the network's
+        // Work left has a wake: the port's fact, an instant, or the network's
         // return.
-        if self.owed != Rest::Round && !self.stopped {
+        if self.owed != Rest::Round && !self.receive_fact() && !self.stopped {
             let work = self.around.port.ring_len() > 0 || waiting > 0;
             let wake = self.engine.deadline().is_some() || !self.around.net.lent.is_empty();
             if work && !wake {

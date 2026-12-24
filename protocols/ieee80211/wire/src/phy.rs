@@ -116,19 +116,8 @@ impl HtMcs {
     /// The highest HT MCS using one spatial stream.
     pub const SINGLE_STREAM_MAX: Self = Self(7);
 
-    /// MCS 0.
-    pub const LOWEST: Self = Self(0);
-
     pub const fn new(index: u8) -> Option<Self> {
         if index <= 31 { Some(Self(index)) } else { None }
-    }
-
-    /// The next MCS, or this one where it is the last.
-    pub(crate) const fn above(self) -> Self {
-        match self.0 {
-            0..=30 => Self(self.0.wrapping_add(1)),
-            _ => self,
-        }
     }
 
     pub const fn index(self) -> u8 {

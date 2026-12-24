@@ -4,9 +4,7 @@
 use crate::{AccessPoint, SupportedFilter};
 
 /// What the access point's interface receives while its rule is set: its
-/// BSS by these rules. Its BSSID is its own address
-/// . Receiving nothing is the
-/// rule's right off ([`ReceiveOff`](crate::ReceiveOff)), no value.
+/// BSS by these rules. Its BSSID is its own address. Receiving nothing is the rule's right off ([`ReceiveOff`](crate::ReceiveOff)), no value.
 pub struct AccessPointReceive<K> {
     /// The receive rules supported for the access point's interface.
     pub filter: SupportedFilter<K, AccessPoint>,

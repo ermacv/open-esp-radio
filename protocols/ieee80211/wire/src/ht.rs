@@ -9,7 +9,6 @@
 
 use crate::channel::{Channel, ChannelWidth};
 use crate::element::ElementId;
-use crate::phy::HtMcs;
 use crate::protection::HtOperationProtection;
 
 pub const HT_CAPABILITY_IE_LEN: usize = 28;
@@ -172,7 +171,6 @@ pub const fn ht_operation_ie(
 pub struct HtPeerCapabilities {
     capability_info: HtCapabilityInfo,
     ampdu_parameters: u8,
-    rx_mcs_0_to_7: core::num::NonZeroU8,
     rx_ht_duplicate_mcs32: bool,
 }
 
@@ -215,18 +213,6 @@ impl HtPeerCapabilities {
             None
         }
     }
-
-    /// Highest common one-spatial-stream MCS advertised by the peer.
-    pub const fn highest_rx_mcs(self) -> HtMcs {
-        let mut highest = HtMcs::LOWEST;
-        let mut above = self.rx_mcs_0_to_7.get() >> 1;
-        while above != 0 {
-            // The map has eight bits: each step is within the one-stream MCSs.
-            highest = highest.above();
-            above >>= 1;
-        }
-        highest
-    }
 }
 
 /// Parse a complete information-element stream into one-stream HT facts.
@@ -237,12 +223,12 @@ pub fn ht_peer_capabilities(bytes: &[u8]) -> Option<HtPeerCapabilities> {
         if let Ok(record) = <&[u8; HT_CAPABILITY_IE_LEN]>::try_from(record)
             && let [id, _, c0, c1, ampdu_parameters, rx_mcs_0_to_7, ..] = *record
             && ElementId::new(id) == ElementId::HT_CAPABILITIES
-            && let Some(rx_mcs_0_to_7) = core::num::NonZeroU8::new(rx_mcs_0_to_7)
+            // It receives a one-stream MCS at least.
+            && rx_mcs_0_to_7 != 0
         {
             return Some(HtPeerCapabilities {
                 capability_info: HtCapabilityInfo::from_bytes([c0, c1]),
                 ampdu_parameters,
-                rx_mcs_0_to_7,
                 rx_ht_duplicate_mcs32: HtMcs32Octet::from_bytes([
                     record[HtDuplicateMcs32::CAPABILITY_IE_BYTE]
                 ])

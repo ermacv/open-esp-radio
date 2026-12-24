@@ -14,7 +14,7 @@ use oer_protocols_ieee80211_core_installation::{
 };
 use oer_protocols_ieee80211_runtime::installation::{MachineOf, Parties, drive};
 use oer_protocols_ieee80211_testing_conformance::data_mpdu;
-use oer_protocols_ieee80211_testing_model::{ModelCaps, ModelPort, StationModel};
+use oer_protocols_ieee80211_testing_model::{Anomaly, ModelCaps, ModelPort, StationModel};
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 
 const NOW: Instant = Instant::from_micros(0);
@@ -37,11 +37,13 @@ struct Party<'id> {
     order: Option<Order<'id>>,
     permit: Option<Permit<'id>>,
     heard: Vec<Heard>,
+    /// What the data's stop leaves to do.
+    owes: DataRest,
 }
 
 impl<'id> Parties<'id, Port<'id>> for Party<'id> {
     fn stop_data(&mut self, _port: &mut Port<'id>) -> DataRest {
-        DataRest::Event
+        self.owes
     }
     fn rest(&mut self, _stopped: &Stopped<'id>, _port: &mut Port<'id>) {}
     fn tell(&mut self, tell: Tell<'id>) {
@@ -110,6 +112,7 @@ fn installed(
                 order: None,
                 permit: None,
                 heard: Vec::new(),
+                owes: DataRest::Event,
             };
             body(machine, port, party, Live::Stopped(live));
         }
@@ -176,4 +179,30 @@ fn a_release_waits_for_the_units() {
             "the units home: the port is released"
         );
     });
+}
+
+/// What the data's stop leaves to do comes back with the machine's rest: a round that it owes is
+/// the pump's to make.
+#[test]
+fn what_the_datas_stop_owes_comes_back() {
+    let channel = channel().expect("channel 1 is supported");
+    for owes in [DataRest::Event, DataRest::Round] {
+        installed(channel, |machine, mut port, mut party, live| {
+            let Live::Stopped(stopped) = live else {
+                panic!("the first permit is of a stopped radio");
+            };
+            step(
+                machine,
+                Input::Request(Request::run(stopped, channel, None)),
+                &mut port,
+                &mut party,
+            );
+            party.owes = owes;
+            port.raise(Anomaly::MacFatal);
+            let mut cx = Context::from_waker(Waker::noop());
+            let input = Input::NeedsStop;
+            let carried = drive(machine, input, &mut port, &mut party, &mut cx, NOW);
+            assert_eq!(carried.data, owes);
+        });
+    }
 }

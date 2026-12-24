@@ -913,6 +913,32 @@ fn the_reorder_keeps_a_place_for_the_frame_that_closes_its_hole() {
     });
 }
 
+/// The hole's frame lies in the ring as the hole's time ends: the round reads the ring before
+/// it judges the time, and gives nothing up that is there.
+#[test]
+fn a_frame_in_the_ring_closes_a_hole_whose_time_is_over() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        agreed(&mut *engine, &mut around, 100);
+        around.port.land(&qos_data(101, 101), meta());
+        let _ = engine.received(&mut around.turn());
+        assert!(tags(&around).is_empty(), "101 waits behind the hole");
+        around.port.land(&qos_data(100, 100), meta());
+        around.pass(POLICY.gap.as_micros());
+        assert!(engine.deadline().unwrap() <= Instant::from_micros(around.micros));
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [100, 101]);
+        assert_eq!(refusals(engine), RxRefusals::default());
+        // Without it the round gives the hole up.
+        around.port.land(&qos_data(103, 103), meta());
+        let _ = engine.received(&mut around.turn());
+        around.pass(POLICY.gap.as_micros());
+        let _ = engine.due(&mut around.turn());
+        assert_eq!(tags(&around), [100, 101, 103]);
+    });
+}
+
 /// An agreement orders what is addressed to the station: a group frame of
 /// its TID has a number of its own, passes, and moves no window.
 #[test]

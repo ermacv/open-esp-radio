@@ -325,7 +325,7 @@ pub trait Parts<
     /// ([`Told::tid_named`]).
     fn tell_drained<C: Told<'id>>(&mut self, port: &P, told: &mut C);
 
-    /// A round began: the receive agreements' waits ([`Links::tick`]).
+    /// A round read the ring: the receive agreements' waits ([`Links::tick`]).
     fn tick<N, C: Told<'id>>(&mut self, section: &mut Section<'_, '_, 'id, P, N, C, PEERS>);
 
     /// A Block Ack Action of `peer` that the controller verified, for its agreements.
