@@ -427,6 +427,8 @@ pub(crate) enum Answer {
     FrameSent(service::FrameSent),
     HeIs(service::HeIs),
     Relayed(service::Relayed),
+    GroupKeyIs(service::GroupKeyIs),
+    Heard(service::Heard),
     Echoed(service::Echoed),
     Streamed(service::Streamed),
     QueueRan(service::QueueRan),
@@ -516,6 +518,18 @@ impl From<service::HeIs> for Answer {
     }
 }
 
+impl From<service::GroupKeyIs> for Answer {
+    fn from(answer: service::GroupKeyIs) -> Self {
+        Self::GroupKeyIs(answer)
+    }
+}
+
+impl From<service::Heard> for Answer {
+    fn from(answer: service::Heard) -> Self {
+        Self::Heard(answer)
+    }
+}
+
 impl From<service::Relayed> for Answer {
     fn from(answer: service::Relayed) -> Self {
         Self::Relayed(answer)
@@ -560,6 +574,8 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::FrameSent(answer) => frame.write(answer),
             Self::HeIs(answer) => frame.write(answer),
             Self::Relayed(answer) => frame.write(answer),
+            Self::GroupKeyIs(answer) => frame.write(answer),
+            Self::Heard(answer) => frame.write(answer),
             Self::Echoed(answer) => frame.write(answer),
             Self::Streamed(answer) => frame.write(answer),
             Self::QueueRan(answer) => frame.write(answer),
@@ -843,6 +859,8 @@ fn refuse<'e>(identity: Reply<'e>, request: SenderCommand, refusal: Refusal) -> 
         SenderCommand::SendFrame(_) => answer(identity, || service::FrameSent::Refused(refusal)),
         SenderCommand::HeAsk(_) => answer(identity, || service::HeIs::Refused(refusal)),
         SenderCommand::Relay(_) => answer(identity, || service::Relayed::Refused(refusal)),
+        SenderCommand::GroupKey(_) => answer(identity, || service::GroupKeyIs::Refused(refusal)),
+        SenderCommand::Hear(_) => answer(identity, || service::Heard::Refused(refusal)),
         SenderCommand::Echo(_) => answer(identity, || service::Echoed::Refused(refusal)),
         SenderCommand::Keyed(_) => answer(identity, || service::KeyedSent::Refused(refusal)),
         SenderCommand::Stream(_) => answer(identity, || {
@@ -1268,6 +1286,25 @@ async fn serving<'e, 'id>(
             SenderCommand::HeAsk(request) => {
                 let words = relay::he(run.open(), request);
                 inbox = answer(id, || service::HeIs::Words(words));
+            }
+            SenderCommand::GroupKey(request) => {
+                let is = relay::group_key(run.open(), request);
+                inbox = answer(id, || is);
+            }
+            SenderCommand::Hear(request) => {
+                let Some(peer) = receiver else {
+                    inbox = answer(id, || service::Heard::Refused(Refusal::NoReceiver));
+                    continue;
+                };
+                let mut own = relay::Own {
+                    ring: &mut ring,
+                    arena,
+                    spares: &mut spares,
+                    station,
+                    peer,
+                };
+                let counts = apart!(relay::hear(timer, &mut own, request));
+                inbox = answer(id, || service::Heard::Done(counts));
             }
             SenderCommand::Relay(request) => {
                 let Some(peer) = receiver else {

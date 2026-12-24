@@ -129,6 +129,11 @@ fn by_he(cx: &mut Cx<'_>, table: &mut Table) -> Result<(), Failure> {
     asked(cx, table, "L3 joined again", HeAsk::Join { bssid: b })?;
     asks.own(cx, table, "L3")?;
     asks.random(cx, table, "L3")?;
+    // The whole leave as decided, out of an association: what the start leaves in each word.
+    asked(cx, table, "L5 installed", install)?;
+    asked(cx, table, "L5 left", HeAsk::Started)?;
+    asks.own(cx, table, "L5")?;
+    asks.random(cx, table, "L5")?;
     // The leave took nothing that the next association needs.
     asked(cx, table, "L4 installed again", install)?;
     asks.own(cx, table, "L4")

@@ -275,6 +275,98 @@ fn compared(own: &Own<'_>, handle: &Received, number: u16, counts: &mut EchoCoun
     true
 }
 
+/// MEASURE (`tasks/750`, G): a group key laid as asked, its entry read back.
+pub(super) fn group_key(access: &mut OpenMac, request: service::GroupKey) -> service::GroupKeyIs {
+    use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
+        MacCcmpKeyIdentity, MacKeyInstallOutcome, MacSppMode,
+    };
+    let mut hal = access.wifi_mac_hal();
+    let (service::GroupKey::Install { entry, .. } | service::GroupKey::Clear { entry }) = request;
+    // Of the station's group places alone.
+    if entry > 1 {
+        return service::GroupKeyIs::Rejected;
+    }
+    hal.clear_ccmp_entry(entry.into());
+    let words = [0, 4].map(|word| 0x2010_5800 + 0x28 * usize::from(entry) + word);
+    #[expect(unsafe_code, reason = "MEASURE: the entry's words, read whole")]
+    // SAFETY: readable words of `WIFI_MAC`, whose clock is on while the run is up; a volatile read
+    // of them changes nothing.
+    let read =
+        |address| unsafe { core::ptr::with_exposed_provenance::<u32>(address).read_volatile() };
+    if let service::GroupKey::Install {
+        key_id,
+        key,
+        address,
+        ..
+    } = request
+    {
+        let outcome = hal.install_station_ccmp_entry(
+            entry.into(),
+            MacCcmpKeyIdentity::Group { key_id },
+            &key,
+            MacSppMode::Unauthenticated,
+        );
+        let MacKeyInstallOutcome::Installed = outcome else {
+            return service::GroupKeyIs::Rejected;
+        };
+        // The installation lays the broadcast address; the one asked for goes over it.
+        let [a, b, c, d, e, f] = address;
+        let high = read(words[1]) & !0xffff | u32::from(u16::from_le_bytes([e, f]));
+        for (address, value) in words
+            .into_iter()
+            .zip([u32::from_le_bytes([a, b, c, d]), high])
+        {
+            #[expect(unsafe_code, reason = "MEASURE: another address in the entry")]
+            // SAFETY: a plain word of the entry, which the radio level's one task alone writes; no
+            // frame is on the way between the two rows of a table.
+            unsafe {
+                core::ptr::with_exposed_provenance_mut::<u32>(address).write_volatile(value);
+            }
+        }
+    }
+    service::GroupKeyIs::Words([read(words[0]), read(words[1]), read(0x2010_4814)])
+}
+
+/// MEASURE (`tasks/750`, G): the peer's protected group frames, as the MAC left them.
+pub(super) async fn hear(
+    timer: &(impl Timer + SettleCounter),
+    own: &mut Own<'_>,
+    request: service::Hear,
+) -> service::HeardCounts {
+    let mut counts = service::HeardCounts::default();
+    let began = timer.now();
+    let end = began.checked_add(Duration::from_millis(request.millis));
+    while end.is_some_and(|end| timer.now() < end) {
+        let Some(handle) = own.take(timer, &mut counts.ring) else {
+            wait_micros(timer, 50).await;
+            continue;
+        };
+        let frame = own.arena.bytes(&handle);
+        if frame.get(..2) == Some(&[0x08, 0x42])
+            && frame.get(4..10) == Some(&[0xff; 6])
+            && frame.get(10..16) == Some(&own.peer[..])
+        {
+            let state = own.state(&handle);
+            let clear = frame.get(32..40) == Some(&service::GROUP_BODY[..]);
+            let (all, well) = if clear {
+                (&mut counts.opened, &mut counts.opened_well)
+            } else {
+                (&mut counts.closed, &mut counts.closed_well)
+            };
+            *all = all.saturating_add(1);
+            if state == 0 {
+                *well = well.saturating_add(1);
+            } else {
+                counts.state = state;
+            }
+        } else {
+            counts.ring.foreign = counts.ring.foreign.saturating_add(1);
+        }
+        own.give(handle);
+    }
+    counts
+}
+
 /// MEASURE (`tasks/750`): the HE state asked for, then the MAC's words.
 pub(super) fn he(access: &mut OpenMac, request: service::HeAsk) -> service::HeWords {
     use oer_ip_espressif_wifi_mac_block::{
@@ -333,6 +425,31 @@ pub(super) fn he(access: &mut OpenMac, request: service::HeAsk) -> service::HeWo
             }
         }
         service::HeAsk::Join { bssid } => hal.configure_station_receive_policy(bssid),
+        service::HeAsk::Started => {
+            // SAFETY of each below: a plain word of `WIFI_MAC`, whose clock is on while the run is
+            // up; the radio level's one task alone changes it, and each value is what the MAC's
+            // own start leaves there. The first keeps the BSSID's two octets and its check.
+            #[expect(unsafe_code, reason = "MEASURE: what a leave would write")]
+            // SAFETY: as above.
+            let held =
+                unsafe { core::ptr::with_exposed_provenance::<u32>(0x2010_4004).read_volatile() };
+            for (offset, value) in [
+                (0x004, held & !0x3fff_0000),
+                (0x020, 0x1801_fe00),
+                (0x038, 0x007f_e800),
+                (0xc7c, 0x1082_3c00),
+                (0xc80, 0x3801_0be0),
+                (0xc90, 0),
+                (0xdb8, 0),
+            ] {
+                #[expect(unsafe_code, reason = "MEASURE: what a leave would write")]
+                // SAFETY: as above.
+                unsafe {
+                    core::ptr::with_exposed_provenance_mut::<u32>(0x2010_4000 + offset)
+                        .write_volatile(value);
+                }
+            }
+        }
         service::HeAsk::Known => {
             for (offset, value) in [
                 (0xc7c, 0x1082_3c00),

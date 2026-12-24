@@ -102,6 +102,10 @@ oer_protocols_hil_protocol::messages! {
     topic Relayed = "radio-pair/relayed";
     endpoint Echo = "radio-pair/echo" => Echoed;
     topic Echoed = "radio-pair/echoed";
+    endpoint GroupKey = "radio-pair/group-key" => GroupKeyIs;
+    topic GroupKeyIs = "radio-pair/group-key-is";
+    endpoint Hear = "radio-pair/hear" => Heard;
+    topic Heard = "radio-pair/heard";
 }
 
 /// The most waits one [`LevelWait`] answers.
@@ -1553,6 +1557,59 @@ pub struct OtherOctet {
     pub found: u8,
 }
 
+/// MEASURE (`tasks/750`, G): a group key of the station's in an entry of the key table.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum GroupKey {
+    /// In place of what `entry` held; `address` is what the entry has as its peer.
+    Install {
+        entry: u8,
+        key_id: u8,
+        key: [u8; 16],
+        address: [u8; 6],
+    },
+    Clear {
+        entry: u8,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum GroupKeyIs {
+    /// The entry's first two words and the table's valid bits, read back.
+    Words([u32; 3]),
+    Rejected,
+    Refused(Refusal),
+}
+
+/// MEASURE (`tasks/750`, G): the peer's protected group frames for `millis`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Hear {
+    pub millis: u32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Heard {
+    Done(HeardCounts),
+    Refused(Refusal),
+}
+
+/// What of the peer's protected group frames lay in the ring.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct HeardCounts {
+    /// Those whose body lay clear behind the CCMP header, and those among them whose `RX_STATE`
+    /// was zero.
+    pub opened: u16,
+    pub opened_well: u16,
+    /// Those whose body did not, the same.
+    pub closed: u16,
+    pub closed_well: u16,
+    /// The last `RX_STATE` that was not zero.
+    pub state: u32,
+    pub ring: RingCounts,
+}
+
+/// The first octets of a group frame's body: LLC and SNAP of an experimental EtherType.
+pub const GROUP_BODY: [u8; 8] = [0xaa, 0xaa, 0x03, 0, 0, 0, 0x88, 0xb5];
+
 /// The octets of a frame of [`Echo`] before its MIC: 26 of header, 8 of CCMP, 8 of LLC and SNAP
 /// and 1 500.
 pub const ECHO_OCTETS: usize = 26 + 8 + 8 + 1_500;
@@ -1591,6 +1648,8 @@ pub enum HeAsk {
     Forget,
     /// 0xc7c, 0xc80, 0xc90 and 0xdb8 as the start leaves them.
     Known,
+    /// Those, and 0x004, 0x020 and 0x038, but for the BSSID and its check: the leave as decided.
+    Started,
     /// The buffer status and the answer count this identifier's frames.
     Tid(u8),
 }
@@ -2692,6 +2751,8 @@ oer_protocols_hil_agent::service! {
         SendFrame(SendFrame) => command send_frame,
         HeAsk(HeAsk) => command he_ask,
         Relay(Relay) => command relay,
+        GroupKey(GroupKey) => command group_key,
+        Hear(Hear) => command hear,
         Echo(Echo) => command echo,
     }
 }

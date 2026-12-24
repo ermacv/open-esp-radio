@@ -1061,6 +1061,8 @@ fn he(
             }
         }
         service::HeAsk::Join { bssid } => hal.configure_station_receive_policy(bssid),
+        // The image that sends has it.
+        service::HeAsk::Started => {}
         service::HeAsk::Known => {
             for (offset, value) in [
                 (0xc7c, 0x1082_3c00),
