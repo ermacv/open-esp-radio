@@ -309,9 +309,7 @@ fn runtime_command(
             None => command.env_remove(name),
         };
     }
-    if let Some(seed) = spec.layout_seed {
-        command.env(LAYOUT_SEED_ENV, seed.to_string());
-    }
+    hand_seed(&mut command, spec.layout_seed);
     link_inputs(&mut command, profile);
     crate::compiler::configure(
         parent,
@@ -332,6 +330,27 @@ fn runtime_command(
     Ok(command)
 }
 
+/// Hand the runtime's link the layout seed. [`cargo::command`] removed whatever the caller
+/// had of it, so without a `seed` the command has none.
+fn hand_seed(command: &mut oer_os_process::Program, seed: Option<NonZeroU32>) {
+    if let Some(seed) = seed {
+        command.env(LAYOUT_SEED_ENV, seed.to_string());
+    }
+}
+
+/// What a build script that `command` starts reads as `name`: the command's own, which the
+/// stack policy and the layout seed set or remove, before what it `inherited`.
+fn read_by_script(
+    command: &oer_os_process::Program,
+    name: &str,
+    inherited: impl FnOnce(&str) -> Option<String>,
+) -> Option<String> {
+    match command.get_envs().find(|(key, _)| *key == name) {
+        Some((_, value)) => value.map(|value| value.to_string_lossy().into_owned()),
+        None => inherited(name),
+    }
+}
+
 /// Hand the image linker the chip's runtime layout of an image on
 /// `oer`, whose build script names no chip: the arguments a
 /// chip's layout crate prints for a probe or the bootstrap.
@@ -340,22 +359,6 @@ fn runtime_link(command: &mut oer_os_process::Program, spec: &ImageSpec) -> Resu
     if !spec.application.features.contains(&entry_feature) {
         return Ok(());
     }
-    // The environment a build script of the image would read: the
-    // command's own, which the stack policy and the layout seed set, before
-    // the inherited one.
-    let environment: Vec<(String, Option<String>)> = command
-        .get_envs()
-        .map(|(key, value)| {
-            (
-                key.to_string_lossy().into_owned(),
-                value.map(|value| value.to_string_lossy().into_owned()),
-            )
-        })
-        .collect();
-    let variable = |name: &str| match environment.iter().find(|(key, _)| key == name) {
-        Some((_, value)) => value.clone(),
-        None => std::env::var(name).ok(),
-    };
     // The image's scripts and arguments, in a directory of its own.
     let directory = spec
         .root
@@ -364,8 +367,10 @@ fn runtime_link(command: &mut oer_os_process::Program, spec: &ImageSpec) -> Resu
     std::fs::create_dir_all(&directory)
         .map_err(|error| format!("{}: {error}", directory.display()))?;
     let arguments =
-        oer_build_chip_render::link::runtime_link_arguments(&spec.chip, &directory, &variable)
-            .map_err(|error| format!("{}: {error}", spec.chip))?;
+        oer_build_chip_render::link::runtime_link_arguments(&spec.chip, &directory, &|name| {
+            read_by_script(command, name, |name| std::env::var(name).ok())
+        })
+        .map_err(|error| format!("{}: {error}", spec.chip))?;
     let path = directory.join("arguments");
     std::fs::write(&path, arguments.join("\n"))
         .map_err(|error| format!("{}: {error}", path.display()))?;

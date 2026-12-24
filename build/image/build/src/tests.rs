@@ -327,6 +327,30 @@ fn a_reported_check_that_does_not_pass_is_a_warning() {
     );
 }
 
+/// The records name the seed that was asked for, so one that is lost on its way to the link
+/// would be recorded all the same.
+#[test]
+fn the_seed_that_is_asked_for_is_the_one_the_link_gets() {
+    let link = |seed| {
+        let mut command = oer_os_process::Program::new("cargo");
+        // As the image's Cargo command starts: the caller's own is removed.
+        command.env_remove(LAYOUT_SEED_ENV);
+        hand_seed(&mut command, seed);
+        oer_build_chip_render::link::seed_arguments(&|name| {
+            read_by_script(&command, name, |_| Some("9".to_owned()))
+        })
+        .unwrap()
+    };
+    assert_eq!(link(None), Vec::<String>::new());
+    assert_eq!(
+        link(NonZeroU32::new(7)),
+        [
+            "--shuffle-sections=.text.*=7",
+            "--shuffle-sections=.rodata.*=7"
+        ]
+    );
+}
+
 #[test]
 fn runtime_checks_refuse_requested_link_time_gates() {
     // The refusal comes before anything is read: the paths name nothing.
