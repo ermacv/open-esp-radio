@@ -386,8 +386,11 @@ pub enum MacHeDcm {
 }
 
 impl MacHeDcm {
-    pub(super) const fn field(self) -> bool {
-        matches!(self, Self::On)
+    pub(super) const fn field(self) -> U32<1> {
+        match self {
+            Self::Off => U32::ZERO,
+            Self::On => U32::constant::<1>(),
+        }
     }
 }
 
