@@ -5,8 +5,8 @@
 //!
 //! - [`BootPower`] (`PmuBootClock`): the PLLs' immediate ties and the PSRAM
 //!   PHY's supply, the bootstrap's;
-//! - [`ActivePower`] (`PmuActiveCkPower`): the active state's clock power and
-//!   the supplies of the harts and of the LP system, in the bootstrap's stage ([`Plls`]) or the radio's
+//! - [`ActivePower`] (`PmuActiveCkPower`): the active state's clock power, its
+//!   system clock, control and bias, and the supplies of the harts and of the LP system, in the bootstrap's stage ([`Plls`]) or the radio's
 //!   ([`Radio`]);
 //! - [`LpCore`] (`PmuLpCore`): the third core's sleep, by which the bootstrap
 //!   holds it.
