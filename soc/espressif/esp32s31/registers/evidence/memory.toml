@@ -3,15 +3,15 @@ schema = 1
 
 [[sources]]
 id = "ESP_IDF_FFF9895C_S31_CACHE_LL_BUSES"
-description = "SOURCE: ESP-IDF fff9895c82d744c7237be8847347bdd1b07c6643 components/hal/esp32s31/include/hal/cache_ll.h:951-1013 (Apache-2.0): `cache_ll_l1_enable_bus` and `cache_ll_l1_disable_bus` gate core 0's instruction bus with L1_ICACHE_SHUT_IBUS0 and core 1's with L1_ICACHE_SHUT_IBUS1, assert DBUS1 and DBUS2 unused, and gate every core's data cache with L1_DCACHE_SHUT_DBUS0."
+description = "SOURCE: ESP-IDF fff9895c82d744c7237be8847347bdd1b07c6643 components/hal/esp32s31/include/hal/cache_ll.h:951-1013: `cache_ll_l1_enable_bus` and `cache_ll_l1_disable_bus` gate core 0's instruction bus with L1_ICACHE_SHUT_IBUS0 and core 1's with L1_ICACHE_SHUT_IBUS1, assert DBUS1 and DBUS2 unused, and gate every core's data cache with L1_DCACHE_SHUT_DBUS0."
 
 [[sources]]
 id = "ESP_IDF_4D80C1B2_S31_ROM_CACHE_MAP"
-description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_rom/esp32s31/include/esp32s31/rom/cache.h:160-166 (Apache-2.0): the map of a cache operation names instruction cache 0 with BIT(0), instruction cache 1 with BIT(1) and the data cache with BIT(4)."
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_rom/esp32s31/include/esp32s31/rom/cache.h:160-166: the map of a cache operation names instruction cache 0 with BIT(0), instruction cache 1 with BIT(1) and the data cache with BIT(4)."
 
 [[sources]]
 id = "ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION"
-description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d (Apache-2.0). components/soc/esp32s31/register/soc/cache_struct.h:85-93: `l1_dcache_undef_op`, bits 15:8, `Internal debug control field`: bits 1:0 the arbitration mode (0 round robin, the bus held until the data fetch completes; 1 round robin, the bus released after the request is issued; 2 and 3 random), bit 5 the automatic clock gating disabled. cache_reg.h:102-109 of the same revision calls the field reserved. components/esp_hal_cache/cache_hal.c:103-104: `cache_hal_init`, which the loader runs, writes 2 (`CACHE_LL_PRELOAD_ARBITRARY`) into that field of the instruction caches and of the data cache by `cache_ll_preload_set_strategy` (esp32s31/include/hal/cache_ll.h:760-775), since it `will have better performance for preload`."
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d. components/soc/esp32s31/register/soc/cache_struct.h:85-93: `l1_dcache_undef_op`, bits 15:8, `Internal debug control field`: bits 1:0 the arbitration mode (0 round robin, the bus held until the data fetch completes; 1 round robin, the bus released after the request is issued; 2 and 3 random), bit 5 the automatic clock gating disabled. cache_reg.h:102-109 of the same revision calls the field reserved. components/esp_hal_cache/cache_hal.c:103-104: `cache_hal_init`, which the loader runs, writes 2 (`CACHE_LL_PRELOAD_ARBITRARY`) into that field of the instruction caches and of the data cache by `cache_ll_preload_set_strategy` (esp32s31/include/hal/cache_ll.h:760-775), since it `will have better performance for preload`."
 
 [[sources]]
 id = "ESP_IDF_ISSUE_19369_DCACHE_ARBITRATION"

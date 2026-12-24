@@ -597,7 +597,7 @@ description = "SOURCE: s31-b rev v0.0 sending, s31-a rev v0.0 receiving, scenari
 
 [[sources]]
 id = "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L140"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/include/soc/interrupts.h:140 (file sha256 1a4f155b87090376b1a40ac62e19de344c7f10dc53d9b4451b66d545e9e4717d), Apache-2.0: the line an imported fact cites."
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/include/soc/interrupts.h:140 (file sha256 1a4f155b87090376b1a40ac62e19de344c7f10dc53d9b4451b66d545e9e4717d): the line an imported fact cites."
 
 [[sources]]
 id = "S31_MMIO_USE_20104080"
@@ -2137,15 +2137,15 @@ description = "Driver source outside this repository, migration/esp32s31-hybrid-
 
 [[sources]]
 id = "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L290"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:290, pinned in soc/espressif/esp32s31/vendor/artifacts.toml (Apache-2.0). Static clock/reset field or selector encoding."
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:290, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. Static clock/reset field or selector encoding."
 
 [[sources]]
 id = "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L489"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:489, pinned in soc/espressif/esp32s31/vendor/artifacts.toml (Apache-2.0). Static clock/reset field or selector encoding."
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:489, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. Static clock/reset field or selector encoding."
 
 [[sources]]
 id = "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L501"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:501, pinned in soc/espressif/esp32s31/vendor/artifacts.toml (Apache-2.0). Static clock/reset field or selector encoding."
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:501, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. Static clock/reset field or selector encoding."
 
 [[sources]]
 id = "BLOB_LIBPP_TX_PROTECTION_ARGUMENTS"

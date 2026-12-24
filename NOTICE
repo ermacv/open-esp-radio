@@ -2,152 +2,45 @@ open-esp-radio
 Copyright (c) 2026 Vladislav Ermachenkov
 
 The repository is licensed under MIT OR Apache-2.0 (LICENSE-MIT,
-LICENSE-APACHE), except the crates holding the ESP-IDF port below, which are
-Apache-2.0 only. It contains material derived from the third-party works
-listed here. Each derived file names its source and pinned revision beside
-the code; docs/source-policy.md says how a new one is recorded.
-
-Workspace packages with a direct or transitive normal dependency on an
-Apache-2.0-only crate declare Apache-2.0 as their effective license in Cargo
-metadata. This includes optional and target-specific normal dependencies;
-build and development dependencies do not determine the effective license.
-Each package retains its own source attribution.
-
-The vendor libraries below are read for facts and never committed.
+LICENSE-APACHE), every package of it. This file names the works of others that
+it holds something of, and nothing else in the repository does.
 
 
-1. ESP-IDF
-----------
+1. Espressif Systems
+--------------------
 
-Source:    https://github.com/espressif/esp-idf at
-           7b9cc1ac79f865983f59bb8ff3ff43eb74ff1dbe (and 4d59230d for parts
-           of the modem clock)
 Copyright: Espressif Systems (Shanghai) Co Ltd
 License:   Apache-2.0 (LICENSE-APACHE)
 
-Facts only (register sequences, values, call order) in the ESP32-S31 HAL and
-PAC and in soc/espressif/family/radio/modem-clock (which module needs which modem
-clock, and their order), cited by SOURCE lines and evidence identifiers.
+ESP-IDF                https://github.com/espressif/esp-idf
+ESP32-S31 SVD          https://github.com/esp-rs/esp-pacs
+esp-phy-lib            https://github.com/espressif/esp-phy-lib
+esp32-wifi-lib         https://github.com/espressif/esp32-wifi-lib
+esp-coex-lib           https://github.com/espressif/esp-coex-lib
+esp32s31-bt-lib        https://github.com/espressif/esp32s31-bt-lib
+esp-rom-elfs           https://github.com/espressif/esp-rom-elfs
 
-AES register/clock facts in soc/espressif/esp32s31/registers/{types,evidence}/aes.toml,
-the generated PAC, HAL peripherals/aes.rs and the crypto driver come from
-ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d (aes_reg.h,
-aes_struct.h and aes_ll.h) and ESP32-S31 TRM pre-release v0.1 chapter 10.
-Only facts (including register order and software-key byte order) are used;
-no implementation code or verbatim tables are copied.
-
-Native analog-I2C geometry facts in the analog-I2C block types of
-soc/espressif/esp32s31/registers/types/, from the pinned ESP-IDF regi2c headers:
-S31 at 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d (Apache-2.0 OR MIT),
-and the S31 regi2c_impl.c block identifiers (Apache-2.0). The evidence
-catalogs cite exact paths and hashes;
-no source code is copied. Generated PAC vocabulary retains those SOURCE IDs.
+Read for the facts of the hardware: register and field names, addresses, reset
+values, interrupt bindings, the order of operations, and the tables and
+coefficients that the hardware needs. Each is cited by the SOURCE beside it, and
+a function that follows a vendor function's steps names it. No source code,
+binary or disassembly of these works is in the repository. The revisions are in
+soc/espressif/esp32s31/vendor/artifacts.toml.
 
 
-2. ESP32-S31 SVD (esp-pacs)
----------------------------
+2. atomic-waker 1.1.2
+---------------------
 
-Source:    https://github.com/esp-rs/esp-pacs at a1f6cf68e,
-           esp32s31/svd/esp32s31.base.svd
-Copyright: Espressif Systems (Shanghai) PTE LTD
-License:   Apache-2.0
+Source:    https://github.com/smol-rs/atomic-waker
+Copyright: (c) 2016 Alex Crichton, (c) 2017 The Tokio Authors, and the
+           atomic-waker authors
+License:   Apache-2.0 OR MIT (LICENSE-APACHE)
 
-- soc/espressif/esp32s31/registers/types/: the ESP32-S31 block types take register
-  and field names, interrupt bindings and resets from esp32s31.base.svd as
-  facts, each citing it; the SVD itself is not in this repository.
-
-
-3. Espressif vendor libraries
------------------------------
-
-Sources:   https://github.com/espressif/esp-phy-lib at cecd9b99,
-           https://github.com/espressif/esp32-wifi-lib at 5ac14987,
-           https://github.com/espressif/esp-coex-lib at 5c9ffdea
-Copyright: Espressif Systems (Shanghai) Co Ltd
-License:   Apache-2.0 (each repository's LICENSE)
-
-Recovered tables and coefficients (coexistence schemes and PTI, PHY gain and
-power, Wi-Fi) in production source; the SOURCE line beside each names the
-library, object and symbol. The pins are the ESP32-S31's; earlier ones, and
-those of the ESP32-C5, are in the history of the two chips' artifacts.toml.
-
-Translated and modified by Vladislav Ermachenkov; each function names the
-vendor function it follows:
-
-- soc/espressif/esp32s31/drivers/radio/phy and the PHY modules of soc/espressif/esp32s31/hal and
-  soc/espressif/esp32s31/pac: libphy.a calibration, tracking and analog-bus
-  algorithms
-- soc/espressif/family/radio/ieee80211/policy: libpp.a and libnet80211.a rate
-  schedules, rate control, retry ladder and LMAC limits
-- soc/espressif/family/radio/coex: libcoexist.a coexistence schedule and event
-  requests
+The state machine of portable/memory/waker/src/lib.rs, modified: without its
+unwrap and its debug assertions.
 
 
-4. ESP ROM ELF files (esp-rom-elfs)
------------------------------------
-
-Source:    https://github.com/espressif/esp-rom-elfs, release 20260528
-           (esp32s31_rev0_rom.elf)
-Copyright: Espressif Systems (Shanghai) Co. Ltd.
-License:   Apache-2.0 (the repository's LICENSE, which its README applies
-           to the ELF files)
-
-Translated and modified by Vladislav Ermachenkov: the ROM's PHY functions
-(`phy_linear_to_db`, `phy_chan_to_freq`, `phy_rxdc_est_min`,
-`phy_rxiq_cover_mg_mp` and others) in soc/espressif/esp32s31/drivers/radio/phy and the PHY modules
-of soc/espressif/esp32s31/hal; each names the ROM function it follows.
-
-
-5. esp32s31-bt-lib
-------------------
-
-Source:    https://github.com/espressif/esp32s31-bt-lib at a3cc823fed5cacfa157dcbc0443f9d48bad8aee9
-License:   Apache-2.0 (current binary distribution)
-
-The repository records only facts from the library, from this pin, from
-7a85006f before it and from the earlier unlicensed revision 10c50778: values,
-layouts, addresses, order of operations and names (the PAC and
-soc/espressif/esp32s31/registers/evidence). It
-records neither code
-nor verbatim data blocks.
-
-
-6. hostap (wpa_supplicant and hostapd)
---------------------------------------
-
-Source:    https://w1.fi/hostap, as vendored in ESP-IDF 7b9cc1ac
-           components/wpa_supplicant/src, hostapd 2.12, and hostap_2_11
-           d945ddd368085f255e68328f2d3b020ceea359af
-License:   BSD-3-Clause (text below)
-
-Partly ported and modified:
-
-- protocols/ieee80211/core/roles/sta/src/machine/deferred_eapol.rs: behaviour of
-  src/rsn_supp/wpa.c
-
-
-Reference test data (vector facts only; no implementation code ported):
-
-- protocols/ieee80211/core/security/cipher/tests/ccmp_vectors.rs: IEEE 802.11-2020
-  Annex J.6.4/J.9.2, also carried in wlantest/test_vectors.c; QoS and
-  4-address ciphertext measured with wlantest/ccmp.c and src/crypto/aes-ccm.c
-  at the hostap_2_11 revision above.
-
-
-7. esp-hal
-----------
-
-Source:    https://github.com/esp-rs/esp-hal
-Copyright: the esp-rs contributors
-License:   MIT OR Apache-2.0
-
-From the pinned fork https://github.com/ermacv/esp-hal at
-1f646c5af4f4ca2774f493783581237fea2379dc, ported and modified by Vladislav
-Ermachenkov: soc/espressif/esp32s31/drivers/flash/src/tuning.rs
-(`untouched_pages`, `select_window`), esp-hal/src/flash/tuning.rs.
-
-
-8. wireless-regdb
+3. wireless-regdb
 -----------------
 
 Source:    https://git.kernel.org/pub/scm/linux/kernel/git/wens/wireless-regdb.git
@@ -161,14 +54,32 @@ protocols/radio/regulatory/facts/domains.toml, taken by
 build/regulatory/generate.
 
 
-Not derived
------------
+4. hostap (wpa_supplicant and hostapd), with OpenWrt's patch
+-----------------------------------------------------------
 
-Test vectors from IEEE Std 802.11 Annex J and RFC 3394 are facts and keep
-their citations.
-Linux mac80211 (GPL-2.0) is cited for behaviour only: protocols/ieee80211/core/security/cipher/src/ccmp_mpdu.rs and
-protocols/ieee80211/wire/src/data.rs implement the IEEE 802.11 rules
-independently.
+Source:    https://w1.fi/hostap, hostap_2_11 at
+           d945ddd368085f255e68328f2d3b020ceea359af and hostapd 2.12;
+           https://github.com/openwrt/openwrt, package/network/services/hostapd
+License:   BSD-3-Clause (text below)
+
+- protocols/ieee80211/core/roles/sta/src/machine/deferred_eapol.rs follows the
+  behaviour of src/rsn_supp/wpa.c;
+- protocols/ieee80211/core/security/cipher/tests/ccmp_vectors.rs holds vectors
+  measured with wlantest/ccmp.c and src/crypto/aes-ccm.c;
+- lab/linux-net/hostapd/300-noscan.patch is OpenWrt's patch by Felix Fietkau,
+  unmodified; its header names it.
+
+
+5. compiler_builtins
+--------------------
+
+Source:    https://github.com/rust-lang/compiler-builtins, as the pinned
+           toolchain has it
+License:   MIT OR Apache-2.0, and Apache-2.0 WITH LLVM-exception for the parts
+           it takes from LLVM
+
+Machine code of memset and memcpy with its debug information in test inputs,
+build/image/stack/fixtures.
 
 
 License texts

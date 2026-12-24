@@ -33,8 +33,7 @@ from `compiler_builtins`, not ROM.
 
 Required hardware data belongs in the implementation that consumes it. Its
 origin in a binary is not a reason to exclude it, replace it with an older
-table, approximate it, or defer an otherwise supported implementation, as long
-as the source's license permits it (see below).
+table, approximate it, or defer an otherwise supported implementation.
 
 A recovered value carries its source. Beside the definition, a `SOURCE:` block
 names the pinned artifact (library and member, or ROM), the symbol, and the
@@ -63,47 +62,26 @@ tracked documentation. Run outputs belong under ignored output directories.
 References to vendor or ROM symbol names in comments describe provenance and
 behaviour only; they are not link dependencies.
 
-## Attribution and licenses
+## One licence
 
-The root [`NOTICE`](../NOTICE) holds every attribution: each third-party work
-the repository derives from, its license, and the files derived from it, with
-the full text of each BSD-3-Clause license. A new derived file is recorded in
-the same change:
+The repository has one licence, the root's, and every package takes it
+(`license.workspace = true`). No package, file, citation or record names
+another, and nothing checks one.
 
-- **its own file** names the source, its pinned revision and its license
-  beside the code; a file ported from an Apache-2.0 work carries the
-  modification notice "Ported from … and modified by Vladislav Ermachenkov"
-  (Apache-2.0 §4(b));
-- **`NOTICE`** gains the file under its source's entry, or a new entry;
-- **the crate** becomes `Apache-2.0` when it holds a port of Apache-2.0 code
-  (as the ESP-IDF port crates are), and stays `MIT OR Apache-2.0` for
-  BSD-3-Clause material, whose notice `NOTICE` keeps; a crate depending on an
-  `Apache-2.0` crate states its effective license. Code written from the
-  vendor libraries and ROMs (libphy, libpp, the ROM) records facts, not a
-  port, and keeps `MIT OR Apache-2.0`.
+**The works of others may be read, whatever their licence; what enters the
+repository is facts**: values, layouts, addresses, the order of operations,
+names, behaviour, and the tables and coefficients that the hardware needs, each
+with its `SOURCE:`. No code enters, neither copied nor translated line by line
+into another form. A rule of a protocol is checked against its standard and
+cites it. Where a table is a work's own and no fact of the hardware, a
+measurement on the stand takes its place; where that is not possible, it goes
+to the owner as a question and is never kept silently.
 
-Copyleft code (GPL, such as Linux `mac80211`) is never translated: such a
-project may be cited for observed behaviour that a specification also fixes.
+**The programs of others are used as they are**: a vendor's library or ROM,
+BusyBox, hostapd and the host's tools are built, analysed, run in emulation or
+linked into a comparison image, locally or in CI. None of them, modified or
+not, is published by us or presented as ours.
 
-### Sources without a license
-
-The current `esp32s31-bt-lib` pin includes an Apache-2.0 binary distribution
-license. What the tree takes from it, and from its earlier unlicensed
-revisions, is facts; a new distribution license does not relabel an earlier
-derivation.
-
-From a source that has no license, the repository
-records only facts: values, layouts, addresses, order of operations and names.
-It records neither code (including code translated into another form, such as
-a state machine) nor verbatim data blocks (whole tables copied as they are).
-A verbatim table is replaced by values measured on the stand; where that is
-not possible, it goes to the owner as a question and is never kept silently.
-
-Work from such a source is clean-room: facts are extracted into the chip's or the unit's facts,
-and code is written from the specification, those facts and measurements, not
-from the vendor code.
-
-Using a pinned vendor library or ROM locally or in CI is a different matter
-and is allowed in any form, licensed or not: analysis, execution in
-emulation, linking into a comparison image. Neither the library nor a
-modified copy of it is ever published or presented as ours.
+The root's [`NOTICE`](../NOTICE) names the few works that the repository holds
+something of, with the text each asks for. A new one gets its entry there in
+the change that brings it, and nowhere else.

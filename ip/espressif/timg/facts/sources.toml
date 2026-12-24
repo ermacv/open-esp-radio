@@ -11,7 +11,7 @@ description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d:
 
 [[sources]]
 id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/timer_group_reg.h, sha256 e3299695b4e6ab7d414a168d6115a683462ed261d0c8b41921f195f746d6e808, Apache-2.0: the register header whose definitions, field bit positions, access classes, defaults and descriptions the imported registers and fields take."
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/timer_group_reg.h, sha256 e3299695b4e6ab7d414a168d6115a683462ed261d0c8b41921f195f746d6e808: the register header whose definitions, field bit positions, access classes, defaults and descriptions the imported registers and fields take."
 
 [[sources]]
 id = "ESP_IDF_4D80C1B2_S31_RTC_CLK_CAL"
@@ -23,11 +23,11 @@ description = "SOURCE: pinned ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, 
 
 [[sources]]
 id = "ESP_IDF_4D80C1B2_S31_TIMER_LL_H_L279"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_timg/esp32s31/include/hal/timer_ll.h:279-283 (timer_ll_set_alarm_value, sha256 a7aabaddd1d16d008e848e48c211fb50103801ce9f3294d88d67f51209724fa7), pinned in soc/espressif/esp32s31/vendor/artifacts.toml (Apache-2.0). The vendor stores `(uint32_t)(alarm_value >> 32)` into the 22-bit ALARMHI bitfield and `(uint32_t)alarm_value` into ALARMLO: its 64-bit alarm is cut to the timer's 54 bits by the stores."
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_timg/esp32s31/include/hal/timer_ll.h:279-283 (timer_ll_set_alarm_value, sha256 a7aabaddd1d16d008e848e48c211fb50103801ce9f3294d88d67f51209724fa7), pinned in soc/espressif/esp32s31/vendor/artifacts.toml. The vendor stores `(uint32_t)(alarm_value >> 32)` into the 22-bit ALARMHI bitfield and `(uint32_t)alarm_value` into ALARMLO: its 64-bit alarm is cut to the timer's 54 bits by the stores."
 
 [[sources]]
 id = "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"
-description = "Vendor SVD pinned in artifacts.toml: https://github.com/ermacv/esp-pacs at a1f6cf68e199f4ee469dbc7cff9de5539e81d7da, esp32s31/svd/esp32s31.base.svd, sha256 aab379aadb23b2c1f40e3692291347f6be426d711b2fd4d974259e039d13748c, Apache-2.0 (its licenseText). The import takes register and field names, offsets, address-block sizes, interrupt bindings and the reset of bits no header field states from it; every header disagreement is decided by the header."
+description = "Vendor SVD pinned in artifacts.toml: https://github.com/ermacv/esp-pacs at a1f6cf68e199f4ee469dbc7cff9de5539e81d7da, esp32s31/svd/esp32s31.base.svd, sha256 aab379aadb23b2c1f40e3692291347f6be426d711b2fd4d974259e039d13748c (its licenseText). The import takes register and field names, offsets, address-block sizes, interrupt bindings and the reset of bits no header field states from it; every header disagreement is decided by the header."
 
 [[sources]]
 id = "HW23_S31_TIMG0_COMPARATOR_20261027"

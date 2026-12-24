@@ -3,7 +3,7 @@ name = "oer-soc-espressif-family-platform-runtime"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "Apache-2.0"
+license.workspace = true
 publish = false
 description = "Stage-two entry, relocation, traps, per-hart interrupt stacks, panic record and fatal paths of the Espressif staged boot"
 
