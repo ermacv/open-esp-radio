@@ -80,7 +80,6 @@ impl<M: MacPlacement> OverTheDevice<'_, '_, '_, M> {
     fn chain(&self, head: u32) -> Vec<Vec<u8>> {
         let installation = &*self.port.device.installation;
         let first = Index::<FRAMES>::every()
-            .into_iter()
             .find(|at| installation.head(*at).address().get() & 0xf_ffff == head)
             .expect("the queue's head is a descriptor of the installation");
         let chain = core::iter::successors(Some(first), |at| installation.next(*at));

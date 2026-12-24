@@ -17,9 +17,6 @@ pub(crate) fn held(span: Ticks<HartCycles, u64>) -> Cycles {
     span.narrow().unwrap_or(Cycles::MAX)
 }
 
-// ORDERING: Relaxed throughout: each word is the probe's diagnostic, written
-// and taken on one hart, a preemption apart; it publishes no data with it.
-
 /// Where the counter stood, or nothing. The lowest bit is set in a kept word,
 /// so that zero is nothing: a kept reading is a cycle late at most.
 pub(crate) struct Stamp(AtomicU32);
@@ -102,6 +99,7 @@ mod tests {
         const KEPT: u64 = 3 * WORD + 0x1235;
         for (passed, told) in [
             (1, 1),
+            (WORD - 2, u32::MAX - 1),
             (WORD - 1, u32::MAX),
             (WORD, u32::MAX),
             (WORD + 1, u32::MAX),

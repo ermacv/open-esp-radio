@@ -1,16 +1,18 @@
-//! The PMU's active state: its clock power (`PMU.HP_ACTIVE_HP_CK_POWER`), one
-//! word that holds the PLLs' power (the CPLL's and the MPLL's, the MPLL
-//! being PSRAM's clock) beside the radio front end's, and the regulators
-//! that supply the harts' domain (`PMU.HP_ACTIVE_HP_REGULATOR0`) and the LP system
+//! The PMU's active state, which holds awake and to which a wake returns: its
+//! clock power (`PMU.HP_ACTIVE_HP_CK_POWER`), one word that holds the PLLs' power
+//! (the CPLL's and the MPLL's, the MPLL being PSRAM's clock) beside the radio front
+//! end's; its system clock, system control and bias (`PMU.HP_ACTIVE_SYSCLK`,
+//! `HP_ACTIVE_HP_SYS_CNTL`, `HP_ACTIVE_BIAS`); and the regulators that supply the
+//! harts' domain (`PMU.HP_ACTIVE_HP_REGULATOR0`) and the LP system
 //! (`PMU.HP_SLEEP_LP_REGULATOR0`).
 //!
-//! The three words are a part of their own (`PmuActiveCkPower`), and this module is
+//! The six words are a part of their own (`PmuActiveCkPower`), and this module is
 //! the one place that names their accessors. Their owner has one of two stages,
 //! each giving its own fields and nothing else:
 //!
 //! - [`Plls`]: the bootstrap's (the HAL's `Root::into_bootstrap`), which
-//!   sets the two supplies, keeps the PLLs it runs on powered and puts the
-//!   radio's bit at rest;
+//!   sets the state's three words and the two supplies, keeps the PLLs it runs on
+//!   powered and puts the radio's bit at rest;
 //! - [`Radio`]: the radio domain's (the HAL's `Root::into_runtime`), which
 //!   powers the front end and its baseband's analog I²C.
 //!
@@ -31,7 +33,15 @@ use core::marker::PhantomData;
 
 use oer_portable_machine_mmio::{At, Placement};
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::{instances, pmu::PmuActiveCkPower};
+use oer_soc_espressif_esp32s31_pac::{
+    dictionaries::WatchdogPause,
+    instances,
+    pmu::{
+        PmuActiveCkPower,
+        dictionaries::{CpuStall, PadHold, PowerDown},
+        hp_active_sysclk::HpActiveDigSysClkSel,
+    },
+};
 
 #[cfg(test)]
 mod tests;
@@ -44,7 +54,7 @@ mod tests;
 /// HW_S31_WORDS_AT_BOOT_20261224 (24 in the field at the image's entry).
 pub const ACTIVE_OUTPUT: U32<5> = U32::constant::<26>();
 
-/// The bootstrap's stage: the two supplies and the PLLs' power.
+/// The bootstrap's stage: the state's three words, the two supplies and the PLLs' power.
 #[derive(Debug)]
 pub enum Plls {}
 
@@ -153,6 +163,43 @@ impl<P: Placement> ActivePower<Plls, P> {
 }
 
 impl<P: Placement> ActivePower<Plls, P> {
+    /// Set the active state's system clock, system control and bias as the vendor's
+    /// `pmu_init` does, each word whole with one store, in its order: the clock's gate
+    /// open, the C channel on, the bias powered, and every other field zero.
+    ///
+    /// Written whatever stands there: a reset of the core keeps the PMU's words.
+    /// Awake, the clock's gate already reads open in `CLK_STATE0` with this word at
+    /// its reset, so that field counts at a wake. What the C channel is no header
+    /// says. The words lie before the modem gates' two immediate updates, which the
+    /// bootstrap's end makes (the HAL's `RadioPower::rest`), as in `pmu_init`.
+    ///
+    /// SOURCE: ESP_IDF_B30AD8BA_S31_ACTIVE_STATE; HW_S31_WARM_RESETS_PMU_20261128
+    /// (the PMU's words are kept).
+    pub fn set_state(&mut self) {
+        self.part.modify_hp_active_sysclk(|w| {
+            w.clear_hp_active_dig_sys_clk_no_div()
+                .set_hp_active_icg_sys_clock_en()
+                .clear_hp_active_sys_clk_slp_sel()
+                .clear_hp_active_icg_slp_sel()
+                .set_hp_active_dig_sys_clk_sel(HpActiveDigSysClkSel::Xtal);
+        });
+        self.part.modify_hp_active_hp_sys_cntl(|w| {
+            w.set_hp_active_c_channel()
+                .clear_hp_active_uart_wakeup_en()
+                .set_hp_active_lp_pad_hold_all(PadHold::Released)
+                .set_hp_active_hp_pad_hold_all(PadHold::Released)
+                .clear_hp_active_dig_pad_slp_sel()
+                .set_hp_active_dig_pause_wdt(WatchdogPause::Running)
+                .set_hp_active_dig_cpu_stall(CpuStall::Running);
+        });
+        self.part.modify_hp_active_bias(|w| {
+            w.set_hp_active_xpd_bias()
+                .set_hp_active_dbg_atten(U32::constant::<0>())
+                .set_hp_active_pd_cur(PowerDown::Powered)
+                .clear_sleep();
+        });
+    }
+
     /// Supply the harts' domain in the active state as the vendor's `pmu_init`
     /// does: the regulator on at [`ACTIVE_OUTPUT`], driven by this register's code,
     /// its sleep connection and its two sleep supplies off, their codes zero. One

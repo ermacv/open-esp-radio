@@ -409,7 +409,7 @@ impl<const N: usize, const H: usize, C: Copy, const B: usize> Device<N, B, H, C,
 
     /// The model's hardware reports an end only after [`Model::finish`].
     fn ended(&mut self) -> Option<EndedView<'_, N, H, C, B>> {
-        let hardware = Index::every().into_iter().find(|at: &Index<H>| {
+        let hardware = Index::every().find(|at: &Index<H>| {
             matches!(
                 at.entry(&self.airs),
                 ModelAir::Ended(_) | ModelAir::Aborted(_)
@@ -1464,7 +1464,7 @@ impl<'b, const H: usize> World<'b, H> {
     fn settle(&mut self, peer: Peer) {
         // The first hardware queue, in their order, whose chain ended and
         // is let go settles; none, and nothing is given.
-        let due = Index::<H>::every().into_iter().find_map(|hardware| {
+        let due = Index::<H>::every().find_map(|hardware| {
             let chain = hardware.read(&self.out)?;
             (chain.ended && !hardware.read(&self.held)).then_some((hardware, chain))
         });

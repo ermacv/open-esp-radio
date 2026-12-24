@@ -309,7 +309,9 @@ impl<B: core::fmt::Debug> Bench<'_, B> {
         for _ in 0..8 {
             self.now += 50;
             self.net.tick(at(self.now), &mut self.events);
+            let mut passes = Passes::default();
             while let Some(demand) = self.net.poll_demand(at(self.now)) {
+                passes.one();
                 self.net
                     .transmit(at(self.now), demand.grant(), super::super::unproduced, &())
                     .unwrap();

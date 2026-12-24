@@ -30,8 +30,12 @@ fn a_number_is_its_byte_and_its_word_whole() {
 
 #[test]
 fn every_index_is_its_position() {
-    assert_eq!(Index::<3>::every().map(Index::get), [0, 1, 2]);
-    assert_eq!(Index::<0>::every(), []);
+    assert_eq!(Index::<3>::array().map(Index::get), [0, 1, 2]);
+    assert_eq!(Index::<0>::array(), []);
+    assert!(Index::<3>::every().eq(Index::array()));
+    assert!(Index::<3>::every().rev().map(Index::get).eq([2, 1, 0]));
+    assert_eq!(Index::<3>::every().len(), 3);
+    assert_eq!(Index::<0>::every().next(), None);
 }
 
 #[test]

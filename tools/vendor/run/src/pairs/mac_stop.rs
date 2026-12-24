@@ -85,12 +85,12 @@ const LEFT_TO_THE_RESET: [Offset; 5] = [
 ///    zero over it. Ours writes the zero alone. SOURCE: Blobray
 ///    `function-records` of `hal_deinit` on `pin:esp32s31/libpp`, `+0x4c` to
 ///    `+0x52`.
-/// 3. **The key table is erased**, each of its words read and written zero, in
-///    their order, after everything else; an entry's control word keeps its two
-///    bits that no field names. No function of the vendor's stop
-///    writes the table: this item comes from our decision, not from the steps
-///    that were run. The block's reset keeps the words of every entry, the key
-///    among them, and a stopped radio holds no key of a run that ended.
+/// 3. **The key table is erased**, each of its words stored zero and none read, in
+///    their order, after everything else. No function of the vendor's stop writes
+///    the table: this item comes from our decision, not from the steps that were
+///    run. The block's reset keeps the words of every entry, the key among them,
+///    and a stopped radio holds no key of a run that ended. The store is the
+///    vendor's own at an entry's erasure (`BLOB_KEY_ENTRY_WHOLE_STORES_20261224`).
 ///    SOURCE: `HW_WIFIMAC_RESET_KEYS_INVALID_WORDS_KEPT_20261220`; the owner's
 ///    word, 2026-12-23.
 ///
@@ -121,31 +121,19 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
         .collect()
 }
 
-/// The words of a key entry, and the place of its control word.
-const ENTRY_WORDS: u32 = 10;
-const ENTRY_CONTROL: u32 = 1;
-/// The control word's bits that no field names: kept as they were read.
-const KEPT_OF_CONTROL: u32 = 0x3000_0000;
-
-/// The key table's erasure over words that begin as ones.
+/// The key table's erasure: each word stored zero and none read.
 fn erased_keys() -> impl Iterator<Item = Step> {
-    (0_u32..).take(words::KEY_TABLE_WORDS).flat_map(|word| {
-        let offset = words::KEY_TABLE
-            .get()
-            .saturating_add(word.saturating_mul(4));
-        let left = if word % ENTRY_WORDS == ENTRY_CONTROL {
-            KEPT_OF_CONTROL
-        } else {
-            0
-        };
-        [(Direction::Read, u32::MAX), (Direction::Write, left)].map(|(direction, value)| {
-            Step::Access(Access {
-                region: words::REGION,
-                offset: Offset::new(offset),
-                width: Width::Word,
-                direction,
-                value,
-            })
+    (0_u32..).take(words::KEY_TABLE_WORDS).map(|word| {
+        Step::Access(Access {
+            region: words::REGION,
+            offset: Offset::new(
+                words::KEY_TABLE
+                    .get()
+                    .saturating_add(word.saturating_mul(4)),
+            ),
+            width: Width::Word,
+            direction: Direction::Write,
+            value: 0,
         })
     })
 }

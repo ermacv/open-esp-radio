@@ -32,7 +32,7 @@ fn each_entry_is_stored_in_its_place_and_the_three_edges_follow() {
         |mac| mac.init_last_rx_buffer(),
         |mac| {
             let table = &mut mac.last_rx_buffer;
-            for (index, [control, parameter_a, _]) in Index::<6>::every().into_iter().zip(TABLE) {
+            for (index, [control, parameter_a, _]) in Index::<6>::every().zip(TABLE) {
                 table.write_entry_control(index, |w| {
                     w.set_bits_0_31_opaque(control);
                 });

@@ -11,7 +11,8 @@ use oer_soc_espressif_esp32s31_hal::{
     system::boot,
     system::root::{Bootstrap, MainWatchdog0, Root},
 };
-use oer_soc_espressif_family_drivers_system_timer::{LatchStuck, Monotonic};
+use oer_soc_espressif_family_boot::boot_clock::BootClock;
+use oer_soc_espressif_family_drivers_system_timer::LatchStuck;
 use oer_soc_espressif_family_platform_bootstrap::startup::{BootProfile, Owners, Tuning};
 
 type WatchdogParts = (
@@ -33,7 +34,7 @@ impl BootProfile for S31 {
     type Console = usb_serial_jtag::ConsoleSetup;
     type Timer = system_timer::BootstrapTimer;
     type Monotonic =
-        Monotonic<system_timer::SystimerCounter, { system_timer::TICKS_PER_MICROSECOND }>;
+        BootClock<system_timer::SystimerCounter, { system_timer::TICKS_PER_MICROSECOND }>;
     type Soc = boot::Soc;
     type RadioPower = boot::RadioPower;
     type Brownout = oer_soc_espressif_esp32s31_drivers_brownout::BrownoutDetector;
@@ -45,7 +46,8 @@ impl BootProfile for S31 {
     type Active = oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower<
         oer_soc_espressif_esp32s31_ip_pmu_block::Plls,
     >;
-    type Psram = boot::PsramParts;
+    type Psram = super::PsramOwners;
+    type PsramSupply = oer_soc_espressif_esp32s31_ip_pmu_block::PsramSupplyLevel;
     type Caches = cache::L1Cache;
     type Flash = flash::Flash;
     type TuningPages = super::TuningPages;
@@ -80,6 +82,7 @@ impl BootProfile for S31 {
             lp_fast_clock,
             active_power,
             psram,
+            supply_fuses,
             cache,
             flash,
             frequency_counter,
@@ -96,7 +99,10 @@ impl BootProfile for S31 {
             lp_fast: lp_fast_clock,
             clock,
             active: active_power,
-            psram,
+            psram: super::PsramOwners {
+                parts: psram,
+                supply_fuses,
+            },
             caches: cache,
             flash: flash::Flash::new(flash.controller, flash.port),
             watchdogs: (main_watchdog0, rtc_watchdog, super_watchdog),
@@ -107,7 +113,7 @@ impl BootProfile for S31 {
         usb_serial_jtag::install(console);
     }
     fn start_timer(timer: Self::Timer) -> Result<Self::Monotonic, LatchStuck> {
-        Monotonic::start_initial_latch_check(timer.open_clock())
+        BootClock::start_initial_latch_check(timer.open_clock())
     }
     fn hold_lp_core(core: &mut Self::LpCore) {
         core.hold();
@@ -263,8 +269,17 @@ impl BootProfile for S31 {
     ) -> Result<(), oer_soc_espressif_family_boot::BootFailure> {
         super::apply_brownout(owner, bus, deadline)
     }
+    fn psram_supply(
+        psram: &Self::Psram,
+    ) -> (
+        Self::PsramSupply,
+        oer_soc_espressif_family_boot::psram::SupplyTaken,
+    ) {
+        super::psram_supply(psram.supply_fuses.measured())
+    }
     fn psram(
-        parts: boot::PsramParts,
+        owners: super::PsramOwners,
+        supply: Self::PsramSupply,
         clock: &mut Self::Clock,
         analog: &mut Self::AnalogBusOn<'_>,
         active: &mut Self::Active,
@@ -276,7 +291,7 @@ impl BootProfile for S31 {
             mut port,
             mut pads,
             mmu,
-        } = parts;
+        } = owners.parts;
         psram::bring_up(
             psram::PsramDevices {
                 clocks: &mut clock.clocks,
@@ -291,7 +306,7 @@ impl BootProfile for S31 {
             },
             mmu,
             caches.sync_engine(),
-            super::PSRAM,
+            super::PSRAM.with_supply(supply),
             super::PSRAM_WAITS,
             deadline,
         )

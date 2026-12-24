@@ -56,7 +56,7 @@ extern crate std;
 use oer_portable_bus_byte_registers::FieldValue;
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_values::CounterRate;
-use oer_portable_values_bounded::Length;
+use oer_portable_values_bounded::{Index, Length, bits::U32};
 use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_ip_cache_block::{Lines, LinesRefused};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
@@ -66,7 +66,8 @@ use oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::MemoryPllDivider;
 use oer_soc_espressif_esp32s31_ip_memspi2_block::{self as memspi2, PsramController, PsramMmu};
 use oer_soc_espressif_esp32s31_ip_memspi3_block::PsramCommandPort;
-use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls};
+use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls, PsramSupplyLevel};
+use oer_soc_espressif_esp32s31_knowledge::supply::Microvolts;
 use oer_soc_espressif_family_boot::{
     BootFailure,
     wait::{BootWait, WaitFailure},
@@ -141,6 +142,8 @@ pub struct PsramProfile {
     size: Size,
     /// The memory PLL's analog values.
     memory_pll_analog: MemoryPllAnalog,
+    /// The PHY supply's level.
+    supply: PsramSupplyLevel,
 }
 
 impl PsramProfile {
@@ -154,9 +157,24 @@ impl PsramProfile {
         self.memory_pll_analog
     }
 
+    /// The PHY supply's level.
+    pub const fn supply(&self) -> PsramSupplyLevel {
+        self.supply
+    }
+
+    /// The same PSRAM with its PHY supplied at `level`, what gives the nominal voltage on
+    /// one chip, in place of the level computed for every chip.
+    #[must_use]
+    pub const fn with_supply(self, level: PsramSupplyLevel) -> Self {
+        Self {
+            supply: level,
+            ..self
+        }
+    }
+
     /// The octal PSRAM of `size` bytes, its memory PLL's analog values
-    /// `memory_pll_analog`. Its supply, clocks and latencies are this
-    /// driver's ([`MEMORY_PLL`], [`PSRAM_CLOCK`]).
+    /// `memory_pll_analog`. Its supply's level is computed for 1.8 V, and its clocks and
+    /// latencies are this driver's ([`MEMORY_PLL`], [`PSRAM_CLOCK`]).
     ///
     /// # Errors
     ///
@@ -170,10 +188,51 @@ impl PsramProfile {
             Ok(_) => Ok(Self {
                 size,
                 memory_pll_analog,
+                supply: SUPPLY,
             }),
             Err(refused) => Err(refused),
         }
     }
+}
+
+/// The voltage the PHY's supply is computed for.
+///
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/esp_hw_support/port/esp32s31/Kconfig.ldo:21-33`
+/// (`ESP_LDO_VOLTAGE_PSRAM_DOMAIN`, default 1800 mV).
+const NOMINAL: Microvolts = Microvolts::from_millivolts(1800);
+
+/// The level nearest [`NOMINAL`], the first closest pair of codes in order, as the vendor
+/// looks for it (`ldo_ll_voltage_to_dref_mul`).
+const SUPPLY: PsramSupplyLevel = const {
+    let mut best: Option<PsramSupplyLevel> = None;
+    // Each loop runs while its counter is a code of its field: the bound is
+    // the loop's own condition.
+    let mut code = 0;
+    while let Ok(dref) = Index::<16>::new(code) {
+        let mut step = 0;
+        while let Ok(mul) = Index::<8>::new(step) {
+            let level = PsramSupplyLevel {
+                dref: U32::affine::<1, 0, 16>(dref),
+                mul: U32::affine::<1, 0, 8>(mul),
+            };
+            best = match best {
+                Some(nearest) if off_nominal(nearest) <= off_nominal(level) => Some(nearest),
+                _ => Some(level),
+            };
+            step += 1;
+        }
+        code += 1;
+    }
+    match best {
+        Some(level) => level,
+        None => panic!("the regulator has a level"),
+    }
+};
+
+/// How far `level` is from [`NOMINAL`], in microvolts.
+const fn off_nominal(level: PsramSupplyLevel) -> u32 {
+    level.voltage().get().abs_diff(NOMINAL.get())
 }
 
 /// The named waits of the bring-up.

@@ -40,12 +40,12 @@ pub use originator::{
     TxBlockAckOriginatorResponse, TxBlockAckResponseDisposition, TxBlockAckRetry, TxNotQueued,
 };
 pub use recipient::{
-    AddbaResponse, AddbaStatus, Age, Amsdu, AmsduInAmpdu, Arrival, Carried, RxAddbaRequest,
-    RxBlockAckError, RxBlockAckNegotiation, RxBlockAckSession,
+    AddbaResponse, AddbaStatus, AdmittedFrame, Age, Amsdu, AmsduInAmpdu, Arrival, Carried,
+    RxAddbaRequest, RxBlockAckError, RxBlockAckNegotiation, RxBlockAckSession,
 };
 pub use reorder::{
-    MAX_RX_REORDER_WINDOW, Received, RxReorderBuffer, RxReorderError, RxReorderMpdu,
-    RxReorderRelease,
+    AdmittedMpdu, MAX_RX_REORDER_WINDOW, Passage, Received, RxReorderBuffer, RxReorderError,
+    RxReorderMoved, RxReorderMpdu,
 };
 pub use session::{
     AddbaRequest, MAX_TX_BLOCK_ACK_WINDOW, OperationalTxBlockAck, TxBlockAckAlarm,

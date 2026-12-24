@@ -311,7 +311,7 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
     #[cfg(any(test, feature = "test-support"))]
     pub fn next(&self, buffer: Index<N>) -> Option<Index<N>> {
         let next = buffer.entry(self.descriptors).next().read();
-        Index::every().into_iter().find(|to| {
+        Index::every().find(|to| {
             next == WifiTxDmaDescriptorNext::ZERO.with_address(Some(self.at.element(*to)))
         })
     }

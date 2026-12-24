@@ -111,7 +111,8 @@ fn soc_contains_every_secondary_opens_filters_then_starts_entropy_without_anothe
     for advance in [false, true] {
         let time = VirtualClock::new();
         let ticking = Ticking::new(&time);
-        let deadline = BootDeadline::start(&ticking, budget());
+        let deadline =
+            BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&ticking, budget());
         let mut registers = Soc {
             log: vec![],
             time: &time,
@@ -149,7 +150,8 @@ fn soc_contains_every_secondary_opens_filters_then_starts_entropy_without_anothe
 fn soc_expired_deadline_has_no_register_effects() {
     let time = VirtualClock::new();
     let ticking = Ticking::new(&time);
-    let deadline = BootDeadline::start(&ticking, budget());
+    let deadline =
+        BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&ticking, budget());
     time.advance(budget().duration()).expect("exhaust budget");
     let mut registers = Soc {
         log: vec![],

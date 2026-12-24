@@ -44,7 +44,7 @@ extern crate std;
 
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
-use oer_portable_time_values::Duration;
+use oer_portable_time_values::{Deadlines, Duration};
 use oer_soc_espressif_esp32s31_ip_cache_block::{
     Autoload, DropInstructions, SyncEngine, Work, WriteBack,
 };
@@ -54,7 +54,7 @@ pub use oer_soc_espressif_esp32s31_ip_cache_block::{
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 use oer_soc_espressif_family_boot::{
     WaitFailure,
-    wait::{Boot, BootDeadline, BootWait},
+    wait::{BootDeadline, BootWait},
 };
 
 #[cfg(test)]
@@ -174,10 +174,10 @@ pub fn take<P: Placement, K: Placement>(
 /// # Errors
 ///
 /// The first wait that ran out: the cache is thawed and the bus open.
-pub fn suspend<'a, const CORE: usize, P: Placement, C: Clock<Boot> + ?Sized>(
+pub fn suspend<'a, const CORE: usize, P: Placement, C: Clock<D> + ?Sized, D: Deadlines>(
     cache: InstructionCache<'a, CORE, P>,
     waits: &SuspendWaits,
-    deadline: &BootDeadline<'_, C>,
+    deadline: &BootDeadline<'_, C, D>,
 ) -> Result<Suspended<'a, CORE, P>, WaitFailure> {
     let shut = cache.shut();
     let shut = deadline.carry(waits.autoload, shut, |shut| shut.autoload_ended())?;
@@ -196,11 +196,11 @@ pub fn suspend<'a, const CORE: usize, P: Placement, C: Clock<Boot> + ?Sized>(
 ///
 /// The wait that ran out. The work ends with it: the engine may still hold
 /// it, so a memory given to be dropped does not come back.
-pub fn sync<W: Work, P: Placement, C: Clock<Boot> + ?Sized>(
+pub fn sync<W: Work, P: Placement, C: Clock<D> + ?Sized, D: Deadlines>(
     engine: SyncEngine<'_, P>,
     work: W,
     wait: BootWait,
-    deadline: &BootDeadline<'_, C>,
+    deadline: &BootDeadline<'_, C, D>,
 ) -> Result<W, WaitFailure> {
     let idle = deadline.carry(wait, engine, |engine| engine.idle())?;
     let running = deadline.carry(wait, idle.over(work), |ready| ready.start())?;
@@ -213,11 +213,11 @@ pub fn sync<W: Work, P: Placement, C: Clock<Boot> + ?Sized>(
 /// # Errors
 ///
 /// The wait that ran out: no command follows it.
-pub fn publish<P: Placement, C: Clock<Boot> + ?Sized>(
+pub fn publish<P: Placement, C: Clock<D> + ?Sized, D: Deadlines>(
     cache: &mut L1Cache<P>,
     lines: Lines,
     wait: BootWait,
-    deadline: &BootDeadline<'_, C>,
+    deadline: &BootDeadline<'_, C, D>,
 ) -> Result<(), WaitFailure> {
     let written = sync(cache.sync_engine(), WriteBack(lines), wait, deadline)?;
     let WriteBack(lines) = sync(cache.sync_engine(), written, wait, deadline)?;
@@ -234,10 +234,10 @@ pub fn publish<P: Placement, C: Clock<Boot> + ?Sized>(
 /// # Errors
 ///
 /// The first wait that ran out.
-pub fn open_second_core<P: Placement, C: Clock<Boot> + ?Sized>(
+pub fn open_second_core<P: Placement, C: Clock<D> + ?Sized, D: Deadlines>(
     cache: &mut L1Cache<P>,
     waits: &SuspendWaits,
-    deadline: &BootDeadline<'_, C>,
+    deadline: &BootDeadline<'_, C, D>,
 ) -> Result<(), WaitFailure> {
     suspend(cache.instruction_cache::<CORE_1>(), waits, deadline).map(drop)
 }

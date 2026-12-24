@@ -118,6 +118,33 @@ pub fn flash_started<C: EarlyText>(start: oer_soc_espressif_family_boot::flash::
     print::<C>("\r\n");
 }
 
+/// Print the PSRAM supply's `OER_BOOT` line: which level was taken, and the codes read where
+/// the chip carries any.
+#[cfg(target_arch = "riscv32")]
+pub fn psram_supplied<C: EarlyText>(taken: oer_soc_espressif_family_boot::psram::SupplyTaken) {
+    SupplyRecord(taken).write(|bytes| {
+        let _ = C::text(bytes);
+    });
+}
+
+#[cfg(any(test, target_arch = "riscv32"))]
+struct SupplyRecord(oer_soc_espressif_family_boot::psram::SupplyTaken);
+
+#[cfg(any(test, target_arch = "riscv32"))]
+impl SupplyRecord {
+    fn write(self, mut output: impl FnMut(&[u8])) {
+        output(b"OER_BOOT psram-supply=");
+        output(self.0.name().as_bytes());
+        if let Some(codes) = self.0.codes() {
+            output(b" reference=");
+            decimal(usize::from(codes.reference), &mut output);
+            output(b" multiplier=");
+            decimal(usize::from(codes.multiplier), &mut output);
+        }
+        output(b"\r\n");
+    }
+}
+
 /// Print the measured slow clock's `OER_BOOT` line: its rate, and the
 /// count it comes from.
 #[cfg(target_arch = "riscv32")]

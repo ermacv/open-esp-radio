@@ -15,7 +15,6 @@
 // The waits' book: the radio reads it on the chip; the host tests it.
 #[cfg(any(test, target_arch = "riscv32"))]
 mod book;
-// The stamps between the handlers and the radio task: likewise.
 #[path = "../../esp32s31-case-c-sender/src/case_c.rs"]
 #[cfg_attr(
     not(test),
@@ -51,6 +50,7 @@ mod restore;
 mod seat;
 #[cfg(target_arch = "riscv32")]
 mod session;
+// The stamps between the handlers and the radio task: likewise.
 #[cfg(any(test, target_arch = "riscv32"))]
 mod stamp;
 #[cfg(target_arch = "riscv32")]

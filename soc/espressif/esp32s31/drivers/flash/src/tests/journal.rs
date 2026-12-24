@@ -562,7 +562,8 @@ impl Board {
         ) -> T,
     ) -> T {
         let ticking = self.log.read_time();
-        let deadline = BootDeadline::start(&ticking, budget());
+        let deadline =
+            BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&ticking, budget());
         let stand = self.log.answers();
         stand.driven.set(true);
         let result = operation(&mut self.flash(), &mut self.keeper(), &deadline);

@@ -51,17 +51,15 @@ pub(super) fn place_for_newcomer<const CLIENTS: usize>(
     limit: ApClientLimit<CLIENTS>,
     proof: Proof,
 ) -> Option<Index<CLIENTS>> {
-    let every = Index::<CLIENTS>::every();
     let taken = places
         .iter()
         .filter(|place| !matches!(place.client, Client::Free))
         .count();
-    let vacant = every.into_iter().find(|place| place.entry(places).vacant());
+    let vacant = Index::<CLIENTS>::every().find(|place| place.entry(places).vacant());
     if taken < limit.get() && vacant.is_some() {
         return vacant;
     }
-    every
-        .into_iter()
+    Index::every()
         .filter_map(|index| match index.entry(places) {
             Place {
                 client: Client::Authenticated(client),

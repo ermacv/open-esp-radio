@@ -237,7 +237,6 @@ impl<C: Copy, S: Copy, A: Copy> Device<BUFFERS, BYTES, QUEUES, C, S, A> for Mode
     /// A chain on the air ends only by [`Model::end`].
     fn ended(&mut self) -> Option<EndedView<'_, C, S, A>> {
         let hardware = Index::every()
-            .into_iter()
             .find(|at: &Index<QUEUES>| matches!(at.entry(&self.queues), Queue::Ended(..)))?;
         Some(EndedView(self, hardware))
     }

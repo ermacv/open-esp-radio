@@ -5,7 +5,7 @@
 //! 3.3.3 (Algorithm 3) for the port; J.-P. Aumasson and D. J. Bernstein,
 //! "SipHash: a fast short-input PRF", 2012, for the function.
 
-use oer_portable_time_values::Instant;
+use oer_portable_time_values::{Instant, Monotonic, NonZeroDomainDuration};
 use oer_protocols_network_wire::tcp::SequenceNumber;
 
 use crate::machine::Remote;
@@ -43,7 +43,8 @@ impl Secret {
     /// SHLD-1): a later connection of the same pair begins past an earlier
     /// one that sent less than 250 KB/s.
     pub(crate) const fn first_number(&self, now: Instant, pair: &Pair) -> SequenceNumber {
-        let clock = low(now.as_micros() >> 2);
+        const STEP: NonZeroDomainDuration<Monotonic> = NonZeroDomainDuration::constant::<4>();
+        let clock = low(now.periods(STEP));
         SequenceNumber::new(low(self.of(pair, Purpose::Number)).wrapping_add(clock))
     }
 

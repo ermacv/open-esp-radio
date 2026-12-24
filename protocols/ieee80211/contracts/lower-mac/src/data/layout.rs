@@ -79,17 +79,17 @@ impl<I: InterfaceRole, const PAIRWISE: usize, const GROUPS: usize, const AGREEME
         const { Self::CHECKED };
         let MintSeal(()) = seal;
         InterfaceRights {
-            pairwise: Index::<PAIRWISE>::every().map(|index| PairwiseSlot {
+            pairwise: Index::<PAIRWISE>::array().map(|index| PairwiseSlot {
                 index: index.to_u8(),
                 brand: PhantomData,
                 interface: PhantomData,
             }),
-            groups: Index::<GROUPS>::every().map(|index| GroupSlot {
+            groups: Index::<GROUPS>::array().map(|index| GroupSlot {
                 index: index.to_u8(),
                 brand: PhantomData,
                 interface: PhantomData,
             }),
-            agreements: Index::<AGREEMENTS>::every().map(|index| AgreementSlot {
+            agreements: Index::<AGREEMENTS>::array().map(|index| AgreementSlot {
                 index: index.to_u8(),
                 brand: PhantomData,
                 interface: PhantomData,

@@ -20,7 +20,8 @@ tools load.
 A device beside the SoC has one form at every layer, an entry of its
 layer's `devices`: its `role` (`psram`, `flash`), its unit (`device`, the
 directory `ip/<vendor>/<unit>`, absent while it has none), a memory's
-`size-mib` and its `attach` (`port`, the memory controller's instance as
+`size-mib`, the voltages it runs at where our code sets its supply (`supply-mv`, `least` and
+`most`) and its `attach` (`port`, the memory controller's instance as
 the chip's register model names it, which that model checks is a command
 port, and `chip-select`, 0 or 1). The layer that fixes a device's presence
 names it; a role is named by one layer alone, and a port's chip select

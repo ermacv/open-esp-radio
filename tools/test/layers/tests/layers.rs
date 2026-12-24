@@ -7077,14 +7077,14 @@ const TX_INSTALLATION_ATOMS: &str =
 /// production file has an entry of its own, so no new file joins there.
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/descriptor.rs", 236, BY_MAC_UNIT),
-    ("radio/ieee80211/dma/receive.rs", 750, BY_MAC_UNIT),
+    ("radio/ieee80211/dma/receive.rs", 749, BY_MAC_UNIT),
     (
         "radio/ieee80211/dma/transmit.rs",
         323,
         TX_INSTALLATION_ATOMS,
     ),
     ("radio/phy/i2c.rs", 206, BY_PHY_BLOCKS),
-    ("radio/phy/i2c/commands.rs", 522, BY_PHY_BLOCKS),
+    ("radio/phy/i2c/commands.rs", 521, BY_PHY_BLOCKS),
 ];
 
 /// Directories below the HAL's sources whose every production file is an

@@ -93,7 +93,7 @@ fn the_claim_writes_each_buffer_word_once_and_a_lay_writes_its_entry_and_control
             core::ptr::from_ref(&*installation.entries[0]).addr()
         )
     );
-    for (at, byte) in Index::<COUNT>::every().into_iter().zip(1_u8..) {
+    for (at, byte) in Index::<COUNT>::every().zip(1_u8..) {
         let mic = if byte % 2 == 0 {
             TxMic::Ccmp128
         } else {

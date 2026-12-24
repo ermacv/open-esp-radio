@@ -59,7 +59,8 @@ fn run(spent: Duration) -> Run {
     let mut log = JournalLog::<_, Unmarked>::new(Timed::default());
     let block = log.block(regions::lp_aon_clkrst::REGION, 0);
     let clock = log.read_time();
-    let deadline = BootDeadline::start(&clock, budget());
+    let deadline =
+        BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, budget());
     log.time()
         .advance(u32::try_from(spent.as_micros()).expect("the budget fits the counter"));
     let mut owner = LpFastClock::new(LpAonRadioClock::new(

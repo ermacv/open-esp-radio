@@ -1344,8 +1344,18 @@ pub struct LayerDevice {
     pub device: String,
     /// A memory's size in MiB; `None` for a device that is no memory.
     pub size_mib: Option<u32>,
+    /// The voltages the device runs at; `None` where nothing of ours sets its supply.
+    pub supply_mv: Option<SupplyRange>,
     /// Where the composition wires the device.
     pub attach: Attach,
+}
+
+/// The voltages a device runs at, both ends its own, in millivolts.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct SupplyRange {
+    pub least: u32,
+    pub most: u32,
 }
 
 /// What the chip uses a device beside it as.

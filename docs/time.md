@@ -55,6 +55,7 @@ crosses the link.
 | Monotonic CPU time (`Monotonic`) | the system timer, as an image's executor reads it (`oer-soc-espressif-family-platform-executor`); the two radio probes read it through `oer-portable-time-embassy` | `oer_portable_time_values::Instant` | itself |
 | The boot's (`Boot`) | the system timer from its own zero, before the image has a clock | `oer_soc_espressif_family_boot::wait::BootInstant` | the image's lies 2^31 µs later on the same counter; nothing converts one to the other |
 | ESP32-S31 Wi-Fi MAC local time | the MAC's local time register (`MacLocalTime`) | `Ieee80211Stamp`, of a received frame (`RxMeta::timestamp`) | none in the code: no port says a frame's time yet |
+| A settle's counter (`SettleTime`) | the counter a driver's settles are counted on: on a chip the hart's cycles, at the adopted rate | `oer_soc_espressif_esp32s31_drivers_radio_phy::wait::PollSpan`, a poll's length; it has no instants | none: a poll's time and a wait's do not add |
 | An interface's TSF | the MAC's TSF of that interface | `TsfInstant` | an access point's: tied to the image's clock at its start, without a drift (`TsfLink` of `oer-protocols-ieee80211-core-roles-ap`); a station's: none in the code |
 | FTM | the exchange's timestamps | `FtmTimestampPs`, 48-bit picosecond wire values | none |
 
@@ -63,6 +64,9 @@ crosses the link.
 - A sans-IO protocol takes time as values of its own domain. A deadline it
   returns for the executor is a monotonic `Instant`; an instant it returns for
   a hardware alarm stays in that alarm's domain, and the driver arms it.
+- A length that a source gives (a settle, a bound) has no clock: it is a `Duration`, and the
+  clock that counts it takes it in one named function (the boot's `on_its_clock`, and back in
+  `remaining`).
 - Domains do not mix at the type level: a port's instants are
   `DomainInstant<D>` of its domain `D`, a coordinate in its owner's epoch.
   Raw microseconds establish no relation between clocks.

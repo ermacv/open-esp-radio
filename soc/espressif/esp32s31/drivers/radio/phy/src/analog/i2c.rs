@@ -76,9 +76,7 @@ pub(crate) fn configure_i2c_initialization_stage_two<
 ) -> Result<(), crate::fault::PhyFault> {
     oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::write_parallel_pairs(
         oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master(registers),
-        StageTwoPair::every()
-            .into_iter()
-            .map(|index| parameter.initialization_stage_two_pair(index)),
+        StageTwoPair::every().map(|index| parameter.initialization_stage_two_pair(index)),
         crate::wait::poll::observed(counter, crate::wait::Polled::BusCommand),
     )
     .map_err(|fault| bus_fault(record, site, fault.address))

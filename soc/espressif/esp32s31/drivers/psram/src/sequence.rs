@@ -23,7 +23,7 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::write_field;
 use oer_soc_espressif_esp32s31_ip_memspi2_block::{self as memspi2, EntryIndex, PsramMmu};
 use oer_soc_espressif_esp32s31_ip_memspi3_block::{self as memspi3, Ended, PsramCommandPort};
-use oer_soc_espressif_esp32s31_ip_pmu_block::{CurrentLimit, PsramSupplyLevel};
+use oer_soc_espressif_esp32s31_ip_pmu_block::CurrentLimit;
 use oer_soc_espressif_esp32s31_knowledge::devices::PSRAM_CHIP_SELECT;
 use oer_soc_espressif_family_boot::{
     mmu::{self, MappedRange, MmuRegisters, MmuWindow},
@@ -75,51 +75,6 @@ const SPEED: Speed = const {
 
 /// The cache's access to the die at the driver's clock.
 const ACCESS: MappedAccess<OctalDdr> = mapped::access(SPEED.sync_read, SPEED.sync_write);
-
-/// The PSRAM PHY supply's level, in millivolts: read by [`SUPPLY`] alone.
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/esp_hw_support/port/esp32s31/Kconfig.ldo:21-33`
-/// (`ESP_LDO_VOLTAGE_PSRAM_DOMAIN`, default 1800 mV).
-const SUPPLY_MV: u32 = 1800;
-
-/// The external LDO's reference and multiplier codes nearest
-/// [`SUPPLY_MV`]: `vout = vref × (4 + mul) / 4 × 50` mV, `vref` in twentieths
-/// of a volt: 10 + dref below 9, else 20 + 2 × (dref − 9); the first closest
-/// pair in order.
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/esp_hal_pmu/esp32s31/include/hal/ldo_ll.h:61-94`
-/// (`ldo_ll_voltage_to_dref_mul`, before it asks the eFuse).
-pub(crate) const SUPPLY: PsramSupplyLevel = const {
-    let mut best = u32::MAX;
-    let mut level = (Index::<16>::constant::<0>(), Index::<8>::constant::<0>());
-    // Each loop runs while its counter is a code of its field: the bound is
-    // the loop's own condition.
-    let mut code: u32 = 0;
-    while let Ok(dref) = Index::<16>::new(code as usize) {
-        let vref_20 = if code < 9 {
-            10 + code
-        } else {
-            20 + (code - 9) * 2
-        };
-        let mut step: u32 = 0;
-        while let Ok(mul) = Index::<8>::new(step as usize) {
-            let vout = vref_20 * 1000 * (4000 + step * 1000);
-            let diff = (SUPPLY_MV * 80_000).abs_diff(vout);
-            if diff < best {
-                best = diff;
-                level = (dref, mul);
-            }
-            step += 1;
-        }
-        code += 1;
-    }
-    PsramSupplyLevel {
-        dref: U32::affine::<1, 0, 16>(level.0),
-        mul: U32::affine::<1, 0, 8>(level.1),
-    }
-};
 
 /// MR0's drive strength: code 0.
 ///
@@ -435,7 +390,7 @@ where
     clocks.select_psram_memory_pll();
 
     power.limit_psram_supply_current(CurrentLimit::Limited);
-    power.set_psram_supply_level(SUPPLY);
+    power.set_psram_supply_level(profile.supply());
     power.enable_psram_supply_detector();
     power.power_psram_supply();
     power.limit_psram_supply_current(CurrentLimit::Unlimited);

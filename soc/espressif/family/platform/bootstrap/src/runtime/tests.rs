@@ -23,7 +23,7 @@ fn staged_in_time<'a>(
         layout,
         payload,
         psram,
-        &BootDeadline::start(&boot, budget()),
+        &BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&boot, budget()),
         report,
     )
 }
@@ -54,7 +54,8 @@ fn a_deadline_passed_before_the_payload_s_checksum_stops_the_stage_before_it() {
     let psram = bytemuck::cast_slice_mut(&mut words);
     let clock: VirtualClock = VirtualClock::new();
     let boot = clock.lent();
-    let deadline = BootDeadline::start(&boot, budget());
+    let deadline =
+        BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&boot, budget());
     clock
         .advance(Duration::from_secs(1))
         .expect("the virtual clock advances");
@@ -78,7 +79,7 @@ fn the_copy_checks_the_deadline_before_every_block_and_stops_at_the_block_after_
     let ticking = Ticking(&clock);
     // Six checks fit: the start's read, the source checksum's four blocks
     // of sixteen bytes, and the copy's first block.
-    let deadline = BootDeadline::start(
+    let deadline = BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(
         &ticking,
         BootBudget::below(Duration::from_millis(6), Duration::from_secs(1)).expect("a budget"),
     );
@@ -99,7 +100,8 @@ fn a_stage_in_small_blocks_copies_what_one_block_copies() {
     let mut blocks = [0x5a5a_5a5a_u32; 256];
     let clock: VirtualClock = VirtualClock::new();
     let boot = clock.lent();
-    let deadline = BootDeadline::start(&boot, budget());
+    let deadline =
+        BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&boot, budget());
     let staged = stage_in_blocks::<PAYLOAD_BLOCK>(
         &LAYOUT,
         &payload,
@@ -423,5 +425,33 @@ fn the_flash_timing_record_names_the_candidate_and_both_masks() {
     assert_eq!(
         std::string::String::from_utf8(bytes).expect("ASCII record"),
         "OER_BOOT flash-timing index=7 direct=0x0ff0 cache=0x03c0\r\n"
+    );
+}
+
+#[test]
+fn the_supply_s_line_names_the_level_taken_and_the_codes_read() {
+    use oer_soc_espressif_family_boot::psram::{SupplyCodes, SupplyTaken};
+    let line = |taken| {
+        let mut text = std::vec::Vec::new();
+        SupplyRecord(taken).write(|bytes| text.extend_from_slice(bytes));
+        std::string::String::from_utf8(text).unwrap()
+    };
+    assert_eq!(
+        line(SupplyTaken::Computed),
+        "OER_BOOT psram-supply=computed\r\n"
+    );
+    assert_eq!(
+        line(SupplyTaken::Measured(SupplyCodes {
+            reference: 7,
+            multiplier: 4,
+        })),
+        "OER_BOOT psram-supply=measured reference=7 multiplier=4\r\n"
+    );
+    assert_eq!(
+        line(SupplyTaken::Refused(SupplyCodes {
+            reference: 15,
+            multiplier: 1,
+        })),
+        "OER_BOOT psram-supply=refused reference=15 multiplier=1\r\n"
     );
 }

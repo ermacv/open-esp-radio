@@ -33,6 +33,7 @@ extern crate self as oer_soc_espressif_family_boot;
 extern crate std;
 
 pub mod adoption;
+pub mod boot_clock;
 pub mod cache;
 pub mod clock;
 pub mod drivers;

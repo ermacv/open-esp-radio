@@ -44,7 +44,7 @@ use oer_soc_espressif_esp32s31_pac::{
 use crate::{
     peripherals::{
         cache_counters::CacheCounters,
-        efuse::EfuseRegisters,
+        efuse::{EfuseRegisters, SupplyFuseRegisters},
         entropy::EntropyRegisters,
         reset_cause::{ResetCauseRegisters, ResetCauses},
         software_interrupt::{FromCpu1, SoftwareInterrupts},
@@ -170,6 +170,7 @@ impl Root {
             analog_bus,
             slow_clock_calibration,
             chip_clocks,
+            supply_fuses,
             ..
         } = self.partitions;
         let console = ConsoleRegisters::new(usb_serial_jtag);
@@ -261,6 +262,7 @@ impl Root {
                 ),
                 mmu: oer_soc_espressif_esp32s31_ip_memspi2_block::PsramMmu::new(memspi2_psram_mmu),
             },
+            supply_fuses: SupplyFuseRegisters::new(supply_fuses),
             cache: L1Cache::new(cache_boot),
             flash: BootFlashParts {
                 controller: oer_soc_espressif_esp32s31_ip_spi_mem_c_block::FlashController::new(
@@ -291,6 +293,9 @@ impl Root {
             core_control,
             uart0_clock,
             efuse,
+            // The measured supply: the bootstrap read it for the memory this program runs
+            // from.
+            supply_fuses: _,
             entropy,
             reset_cause,
             watchdog,
@@ -542,6 +547,8 @@ pub struct Bootstrap {
     pub active_power: ActivePower<oer_soc_espressif_esp32s31_ip_pmu_block::Plls>,
     /// The PSRAM's controller, command port, pads and MMU.
     pub psram: PsramParts,
+    /// The eFuse's word with the PSRAM supply's level as the chip's maker measured it.
+    pub supply_fuses: SupplyFuseRegisters,
     /// The L1 caches, which their driver takes.
     pub cache: L1Cache,
     /// The flash's two controllers, for its driver.

@@ -35,4 +35,6 @@ name = "ESP32-S31NRV16"
 role = "psram"
 device = "ip/ap-memory/octal-psram"
 size-mib = 16
+# SOURCE: ESP32-S31 Series Datasheet, Pre-release v0.6 (2026-11-20), table 5-11.
+supply-mv = { least = 1620, most = 1980 }
 attach = { port = "MEMSPI3", chip-select = 1 }

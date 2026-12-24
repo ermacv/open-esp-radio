@@ -328,6 +328,49 @@ fn the_prelude_ends_two_microseconds_after_its_start() {
     assert!(log.time().now().wrapping_sub(start) >= 2);
 }
 
+/// A master that stays busy after its pulse is given up on after a thousand samples, a
+/// microsecond held before each and nothing after the last. The count and the hold are ours:
+/// the ROM's `phy_i2c_master_reset` spins with no bound and no delay.
+#[test]
+fn a_busy_master_is_sampled_a_thousand_times_each_after_a_microsecond() {
+    use oer_portable_machine_model::{Asked, Entry, RunDuration};
+    let mut log = JournalLog::new(models(HostIdle::Never));
+    let memories = RadioMemories::new(&mut log, 0);
+    let log = &log;
+    let mut record = crate::record::PhyRecord::CLEAN;
+    let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
+        crate::target_port::registration::before_calibration::<_, _>(log, hardware, &mut record)
+    })
+    .expect("each memory holds its block's window");
+    assert_eq!(answer, Err(PhyFault));
+    /// What the poll does, in its order.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum Did {
+        Held(RunDuration),
+        Sampled,
+    }
+    let entries = log.entries();
+    let pulse = entries
+        .iter()
+        .rposition(
+            |entry| matches!(entry, Entry::Access(access) if access.direction == Direction::Write),
+        )
+        .expect("the master is pulsed");
+    let polled: Vec<Did> = entries[pulse + 1..]
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Access(_) => Some(Did::Sampled),
+            Entry::Asked(Asked::Hold(length)) => Some(Did::Held(*length)),
+            _ => None,
+        })
+        .collect();
+    let expected: Vec<Did> = (0..1_000)
+        .flat_map(|_| [Did::Held(RunDuration::from_micros(1)), Did::Sampled])
+        .collect();
+    assert_eq!(polled.len(), expected.len());
+    assert!(polled == expected, "a hold, then a sample, each time");
+}
+
 /// The value each write of one BBPLL calibration mode leaves, by place.
 fn bbpll_writes(mode: PhyBbpllCalibration) -> Vec<oer_portable_machine_model::Access> {
     let mut log = JournalLog::new(models(HostIdle::AtFirstRead));

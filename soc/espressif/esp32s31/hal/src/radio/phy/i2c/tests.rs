@@ -143,7 +143,6 @@ fn derived_bytes(inputs: super::commands::PhyI2cCommandMemoryInputs) -> std::vec
     oer_portable_values_bounded::Index::<
         { oer_soc_espressif_esp32s31_pac::i2c_ana_mst_mem::command_memory::COUNT },
     >::every()
-    .into_iter()
     .filter(|slot| slot.get() == 20 || (24..=41).contains(&slot.get()))
     .map(|slot| inputs.command_memory_entry(slot).1)
     .collect()
@@ -242,7 +241,6 @@ fn the_command_memory_holds_the_vendor_s_bytes_in_the_vendor_s_order() {
     let entries: std::vec::Vec<_> = oer_portable_values_bounded::Index::<
         { oer_soc_espressif_esp32s31_pac::i2c_ana_mst_mem::command_memory::COUNT },
     >::every()
-    .into_iter()
     .map(|slot| inputs.command_memory_entry(slot))
     .collect();
     assert_eq!(entries, expected);
