@@ -470,8 +470,7 @@ fn fixed_image(image: u32) -> Vec<Edit> {
     )]
 }
 
-/// `RAD_VAGUE` read-observed, with `sibling` fields beside it, and
-/// published by an exact zero.
+/// `RAD_VAGUE` read-observed, with `sibling` fields beside it.
 fn read_observed(sibling: &str) -> Vec<Edit> {
     let mut edits = owned(READ_OBSERVED);
     if let Some((_, _, to)) = edits.first_mut() {
@@ -565,18 +564,11 @@ const SHAPES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-const READ_OBSERVED: &[(&str, &str, &str)] = &[
-    (
-        "types/radio.toml",
-        "class = \"unknown\"",
-        "class = \"read-observed\"",
-    ),
-    (
-        "policy.toml",
-        "chip = \"testchip\"",
-        "chip = \"testchip\"\n\n[[zero-register-writes]]\nname = \"publish_observed_zero\"\nregister = \"RADIO0.RAD_VAGUE\"\nsources = [\"SRC_DRIVER\"]",
-    ),
-];
+const READ_OBSERVED: &[(&str, &str, &str)] = &[(
+    "types/radio.toml",
+    "class = \"unknown\"",
+    "class = \"read-observed\"",
+)];
 
 /// The fixture with a second source of `RADIO0`, both served by its
 /// handler's part through one bank.

@@ -1235,14 +1235,6 @@ rejects!(
     ErrorKind::Register(_)
 );
 rejects!(
-    zero_register_write_of_a_word_that_is_not_read_observed,
-    [(
-        "[[fixed-register-images]]\nname = \"acknowledge_timer0_masked\"",
-        "[[zero-register-writes]]\nname = \"clear_timer0_config\"\nregister = \"TIMER0.CONFIG\"\nsources = [\"SRC_DRIVER\"]\n\n[[fixed-register-images]]\nname = \"acknowledge_timer0_masked\""
-    )],
-    ErrorKind::Register(_)
-);
-rejects!(
     handler_part_names_its_interrupt,
     [("interrupt = \"TIMER0_INTR\"\n", "")],
     ErrorKind::Interrupt(_)
@@ -1539,16 +1531,6 @@ fn partition_image_reads_without_side_effects() -> TestResult {
         "policy.toml",
         "partition = \"RadioPeripherals\"",
         "partition = \"TimerPeripherals\"",
-    )?;
-    assert!(matches!(kind_of(&fixture)?, ErrorKind::Register(_)));
-    Ok(())
-}
-
-#[test]
-fn zero_write_needs_a_written_field() -> TestResult {
-    let fixture = Fixture::new()?;
-    fixture.append(
-        "\n[[zero-register-writes]]\nname = \"zero_counter\"\nregister = \"TIMER0.VALUE\"\nsources = [\"SRC_DRIVER\"]\n",
     )?;
     assert!(matches!(kind_of(&fixture)?, ErrorKind::Register(_)));
     Ok(())

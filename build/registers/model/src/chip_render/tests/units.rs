@@ -492,10 +492,6 @@ fn a_unit_s_forms_pass_the_policy_s_checks_at_each_instance() {
     );
     for (form, reason) in [
         (
-            "[[zero-writes]]\nname = \"stop_pulse\"\nregister = \"CONTROL\"\n",
-            "publishes zero to a read-observed word",
-        ),
-        (
             "[[narrowings]]\nname = \"set_go_low_bits\"\nfield = \"CONTROL.GO\"\nvalue = \"u8\"\narithmetic = \"symmetric-saturation\"\ndescription = \"A clamp.\"\n",
             "does not fit the 1-bit PULSE0.CONTROL.GO",
         ),
@@ -510,11 +506,21 @@ fn a_unit_s_forms_pass_the_policy_s_checks_at_each_instance() {
     }
 }
 
+/// A store over a word that is only observed is refused where the division is
+/// taken, and not checked where it is nobody's.
 #[test]
 fn a_form_of_a_division_nobody_takes_is_not_checked_there() {
-    let (from, to) = with_form("[[zero-writes]]\nname = \"stop_pulse\"\nregister = \"CONTROL\"\n");
+    let observed = ("class = \"plain\"", "class = \"read-observed\"");
+    let (from, to) = with_form(
+        "[[sequences]]\nname = \"start_pulse\"\nsteps = [{ register = \"CONTROL\", value = 1 }]\n",
+    );
+    let error = refusal(&[observed, (from, &to)]);
+    assert!(
+        error.contains("nothing writes a read-observed word"),
+        "{error}"
+    );
     let counter = "[[partitions.parts]]\nname = \"Counter0\"\ninstance = \"PULSE0\"\ndivision = \"Counter\"\n\n";
-    with_unit(&[(from, &to), (counter, "")]).expect("the counter is nobody's");
+    with_unit(&[observed, (from, &to), (counter, "")]).expect("the counter is nobody's");
 }
 
 #[test]

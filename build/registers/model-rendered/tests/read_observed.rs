@@ -1,4 +1,4 @@
-//! `RAD_VAGUE` read-observed alone in its word, published by an exact zero.
+//! `RAD_VAGUE` read-observed alone in its word.
 
 #[expect(
     dead_code,
@@ -16,27 +16,16 @@ fn observe() {
     for fill in [0, 0x55555555, u32::MAX] {
         let mut memory = [fill; 128];
         {
-            let (mut task, _) = radio::radio0_host(&mut memory).expect("host");
+            let (task, _) = radio::radio0_host(&mut memory).expect("host");
             assert_eq!(task.read_vague().vague().get(), fill & 15);
-            task.publish_observed_zero();
-            assert_eq!(task.read_vague().vague().get(), 0);
         }
-        for (index, word) in memory.into_iter().enumerate() {
-            assert_eq!(
-                word,
-                if index == radio::vague::OFFSET / 4 {
-                    0
-                } else {
-                    fill
-                }
-            );
-        }
+        assert_eq!(memory, [fill; 128]);
     }
     println!("observed");
 }
 
 #[test]
-fn observed_reads_and_exact_zero_publication_have_no_generic_writer() {
+fn an_observed_word_is_read_and_left_as_it_was() {
     observe();
     assert_eq!(printed().trim(), "observed");
 }

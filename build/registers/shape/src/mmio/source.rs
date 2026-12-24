@@ -482,7 +482,7 @@ pub enum FieldClass {
     /// `RO`, `R`, `HRO`, `RO/SS`.
     ReadOnly,
     /// Observation is established; arbitrary writes and replay are not.
-    /// Only a separately sourced whole-word zero publication may write it.
+    /// Nothing writes it.
     ReadObserved,
     /// `WO`.
     WriteOnly,

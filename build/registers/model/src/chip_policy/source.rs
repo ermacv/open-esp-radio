@@ -2,7 +2,7 @@
 
 use oer_build_registers_shape::mmio::{
     VendorNarrowing,
-    forms::{FixedRegisterSequence, InterruptSnapshot, ZeroRegisterWrite},
+    forms::{FixedRegisterSequence, InterruptSnapshot},
 };
 use serde::Deserialize;
 
@@ -29,8 +29,6 @@ pub struct PolicyFile {
     pub partition_image_reads: Vec<PartitionImageRead>,
     #[serde(default)]
     pub zero_based_field_writes: Vec<ZeroBasedFieldWrite>,
-    #[serde(default)]
-    pub zero_register_writes: Vec<ZeroRegisterWrite>,
     #[serde(default)]
     pub fixed_register_images: Vec<FixedRegisterImage>,
     #[serde(default)]

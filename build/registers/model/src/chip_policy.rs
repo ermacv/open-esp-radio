@@ -368,14 +368,12 @@ fn check_unit_forms(
             partitions: policy.partitions.clone(),
             interrupt_snapshots: forms.snapshots.clone(),
             fixed_register_sequences: forms.sequences.clone(),
-            zero_register_writes: forms.zero_writes.clone(),
             vendor_narrowings: forms.narrowings.clone(),
             ..PolicyFile::default()
         };
         file.interrupt_snapshots.retain(|form| taken(&form.name));
         file.fixed_register_sequences
             .retain(|form| taken(&form.name));
-        file.zero_register_writes.retain(|form| taken(&form.name));
         for snapshot in &mut file.interrupt_snapshots {
             for reference in std::iter::once(&mut snapshot.status)
                 .chain(std::iter::once(&mut snapshot.clear))
@@ -392,9 +390,6 @@ fn check_unit_forms(
         {
             step.register = at(&step.register);
         }
-        for zero in &mut file.zero_register_writes {
-            zero.register = at(&zero.register);
-        }
         for narrowing in &mut file.vendor_narrowings {
             narrowing.field = at(&narrowing.field);
         }
@@ -408,7 +403,6 @@ fn check_unit_forms(
                     .iter()
                     .map(|form| &form.sources),
             )
-            .chain(file.zero_register_writes.iter().map(|form| &form.sources))
             .chain(file.vendor_narrowings.iter().map(|form| &form.sources))
             .flatten()
             .cloned()
