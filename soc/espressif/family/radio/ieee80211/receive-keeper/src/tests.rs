@@ -17,6 +17,10 @@ struct Pool(RefCell<VecDeque<u32>>);
 impl Spares for Pool {
     type Buffer = u32;
 
+    fn put(&self, buffer: u32) {
+        self.0.borrow_mut().push_back(buffer);
+    }
+
     fn pick(&self) -> Option<u32> {
         self.0.borrow_mut().pop_front()
     }

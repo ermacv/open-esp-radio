@@ -58,7 +58,7 @@ use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, AggregatePpdu, Air as AirTaken, BlockAckReport, ByCategory,
     CHAIN_FRAMES, ChainKey, Contention, Ieee80211Capabilities, IndeterminateCause, InterfaceRole,
-    PhyRate, Ppdu, RemainingLifetime, Seal, Sent, SingleEnd, SingleOutcome, SinglePpdu,
+    PhyRate, Ppdu, RemainingLifetime, Seal, Sent, Signal, SingleEnd, SingleOutcome, SinglePpdu,
     SingleResponse, TxOutcome, TxResponse, VifRole,
 };
 use oer_protocols_ieee80211_wire::ampdu::{
@@ -221,11 +221,10 @@ fn kept_by_contention<'id, Caps>(ppdu: OnQueue<'id, Caps>) -> TxSent<'id, Caps> 
 }
 
 /// Who ended the chain a view of an end names.
-#[derive(Debug, Eq, PartialEq)]
-enum EndedBy {
+enum EndedBy<'d, 'm, M: MacPlacement> {
     /// The MAC: the right to what it says of the end, which it holds until
     /// the settlement takes it.
-    Mac(MacTxEnd),
+    Mac(MacTxEnd, &'d mut MacTransmit<'m, M>),
     /// The MAC's reset: the end lies in the queue's state.
     Reset,
 }
@@ -359,17 +358,37 @@ pub struct StillOut {
     pub queues: [QueueOut; TX_QUEUES],
 }
 
-/// The device, lent for one call of the book: the MAC, the installation,
-/// its place, the power table, the counter of the abort's settle and the one
-/// told of an anomaly. Its publications are at rates of the capabilities
-/// `Caps`.
+/// The device, lent for one call of the book: the MAC's queues, while the MAC runs, and the
+/// parts that are the port's in every state of the radio. Its publications are at rates of the
+/// capabilities `Caps`.
+///
+/// Of a stopped radio it lends and lays buffers, and settles the chains that the MAC's reset
+/// ended; it has no queue that is free.
 pub struct TxDevice<'a, 'm, 'id, M, Caps, K, R, C, const N: usize, const BYTES: usize>
 where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
 {
     /// The MAC's queues.
-    pub mac: &'a mut MacTransmit<'m, M>,
+    pub mac: TxMac<'a, 'm, M>,
+    /// The port's own.
+    pub parts: TxParts<'a, 'id, Caps, K, R, C, N, BYTES>,
+}
+
+/// The MAC's queues, as the device has them.
+pub enum TxMac<'a, 'm, M: MacPlacement> {
+    /// Of a MAC that runs.
+    Runs(&'a mut MacTransmit<'m, M>),
+    /// The radio is stopped: the MAC is at its reset or away, and nothing is asked of it.
+    Stopped,
+}
+
+/// What of the device is the port's own: the installation, its place, the power table, the counter
+/// of the abort's settle and the one told of an anomaly.
+pub struct TxParts<'a, 'id, Caps, K, R, C, const N: usize, const BYTES: usize>
+where
+    K: SettleCounter + ?Sized,
+{
     /// The installation.
     pub installation: &'a mut TxInstallation<N, BYTES>,
     /// The device's place.
@@ -383,20 +402,18 @@ where
     pub indication: &'a mut R,
 }
 
-/// The view of one queue: the device, lent, and the queue. Two words.
-pub struct TxView<'d, 'a, 'm, 'id, M, Caps, K, R, C, const N: usize, const BYTES: usize>
+/// The view of one queue: the device's parts, lent, and the queue. Two words.
+pub struct TxView<'d, 'a, 'id, Caps, K, R, C, const N: usize, const BYTES: usize>
 where
-    M: MacPlacement,
     K: SettleCounter + ?Sized,
 {
-    device: &'d mut TxDevice<'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>,
+    parts: &'d mut TxParts<'a, 'id, Caps, K, R, C, N, BYTES>,
     queue: Index<TX_QUEUES>,
 }
 
-impl<'id, M, Caps, K, R, C, const N: usize, const BYTES: usize>
-    TxView<'_, '_, '_, 'id, M, Caps, K, R, C, N, BYTES>
+impl<'id, Caps, K, R, C, const N: usize, const BYTES: usize>
+    TxView<'_, '_, 'id, Caps, K, R, C, N, BYTES>
 where
-    M: MacPlacement,
     K: SettleCounter + ?Sized,
 {
     /// The queue as the MAC names it.
@@ -406,7 +423,7 @@ where
 
     /// The queue's air is `air` from now on.
     fn becomes(&mut self, air: Air<'id, Caps, C>) {
-        *self.queue.slot(&mut self.device.air.queues) = air;
+        *self.queue.slot(&mut self.parts.air.queues) = air;
     }
 
     /// The hardware did what it must not, as `observed`: the queue holds
@@ -417,21 +434,23 @@ where
         R: TxIndication,
     {
         self.becomes(Air::UntilReset { chain, sent });
-        self.device.air.anomaly = Some(TxAnomalyRecord {
+        self.parts.air.anomaly = Some(TxAnomalyRecord {
             queue: self.queue,
             observed,
         });
-        self.device.indication.raise();
+        self.parts.indication.raise();
     }
 }
 
-/// The view of a free queue.
-pub struct TxFree<'d, 'a, 'm, 'id, M, Caps, K, R, C, const N: usize, const BYTES: usize>(
-    TxView<'d, 'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>,
-)
+/// The view of a free queue, with the MAC that starts its next chain.
+pub struct TxFree<'d, 'a, 'm, 'id, M, Caps, K, R, C, const N: usize, const BYTES: usize>
 where
     M: MacPlacement,
-    K: SettleCounter + ?Sized;
+    K: SettleCounter + ?Sized,
+{
+    mac: &'d mut MacTransmit<'m, M>,
+    view: TxView<'d, 'a, 'id, Caps, K, R, C, N, BYTES>,
+}
 
 /// A chain linked from `head` with its publication, not yet started; its
 /// frames go as `role`.
@@ -440,7 +459,8 @@ where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
 {
-    view: TxView<'d, 'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>,
+    mac: &'d mut MacTransmit<'m, M>,
+    view: TxView<'d, 'a, 'id, Caps, K, R, C, N, BYTES>,
     head: Index<N>,
     role: VifRole,
     linked: Ppdu<(SinglePpdu<'id, Caps>, TxPsdu<BYTES>), (AggregatePpdu<'id, Caps>, Ampdu)>,
@@ -454,8 +474,8 @@ where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
 {
-    view: TxView<'d, 'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>,
-    by: EndedBy,
+    view: TxView<'d, 'a, 'id, Caps, K, R, C, N, BYTES>,
+    by: EndedBy<'d, 'm, M>,
 }
 
 impl<M, Caps, K, R, C, const N: usize, const BYTES: usize> DeviceTypes
@@ -476,35 +496,51 @@ fn queues() -> impl Iterator<Item = Index<TX_QUEUES>> {
     core::iter::successors(Some(Index::constant::<0>()), |queue| queue.next())
 }
 
+impl<Caps, K, R, C, const N: usize, const BYTES: usize> TxParts<'_, '_, Caps, K, R, C, N, BYTES>
+where
+    K: SettleCounter + ?Sized,
+{
+    /// The first queue whose chain the MAC's reset ended.
+    fn ended_by_reset(&self) -> Option<Index<TX_QUEUES>> {
+        queues().find(|queue| matches!(queue.entry(&self.air.queues), Air::Ended { .. }))
+    }
+
+    /// The first queue whose chain `mac` ended, and what it says of it. The MAC's two
+    /// words of the four queues' ends are read once, and only with a chain
+    /// on the air.
+    fn ended_by_mac<M: MacPlacement>(
+        &self,
+        mac: &MacTransmit<'_, M>,
+    ) -> Option<(Index<TX_QUEUES>, MacTxEnd)> {
+        let sending =
+            |queue: &Index<TX_QUEUES>| matches!(queue.entry(&self.air.queues), Air::Sending { .. });
+        queues().find(sending)?;
+        let mut ends = mac.tx_ends();
+        queues().filter(sending).find_map(|queue| {
+            let end = ends.take(queue.read(&MacTxQueueIndex::ALL))?;
+            Some((queue, end))
+        })
+    }
+}
+
 impl<M, Caps, K, R, C, const N: usize, const BYTES: usize>
     TxDevice<'_, '_, '_, M, Caps, K, R, C, N, BYTES>
 where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
 {
-    /// The first queue whose chain ended, and who ended it. The MAC's two
-    /// words of the four queues' ends are read once, and only with a chain
-    /// on the air.
-    fn ended_queue(&self) -> Option<(Index<TX_QUEUES>, EndedBy)> {
-        let mut on_air = false;
-        for queue in queues() {
-            match queue.entry(&self.air.queues) {
-                Air::Ended { .. } => return Some((queue, EndedBy::Reset)),
-                Air::Sending { .. } => on_air = true,
-                Air::Free | Air::UntilReset { .. } => {}
-            }
+    /// Whether a chain ended and is not settled: the port's transmit fact, which stands until
+    /// a settlement finds none. A chain held until the MAC's reset is none: nobody can take it
+    /// before.
+    pub fn has_ended(&self) -> Signal {
+        let by_mac = || match &self.mac {
+            TxMac::Runs(mac) => self.parts.ended_by_mac(mac).is_some(),
+            TxMac::Stopped => false,
+        };
+        match self.parts.ended_by_reset().is_some() || by_mac() {
+            true => Signal::Raised,
+            false => Signal::Quiet,
         }
-        if !on_air {
-            // After its reset the MAC may not be clocked: it is not asked.
-            return None;
-        }
-        let mut ends = self.mac.tx_ends();
-        queues().find_map(|queue| match queue.entry(&self.air.queues) {
-            Air::Sending { .. } => ends
-                .take(queue.read(&MacTxQueueIndex::ALL))
-                .map(|end| (queue, EndedBy::Mac(end))),
-            Air::Free | Air::Ended { .. } | Air::UntilReset { .. } => None,
-        })
     }
 }
 
@@ -528,7 +564,7 @@ where
         Self: 'd;
 
     fn air_is(&self, hardware: Index<TX_QUEUES>) -> AirIs<C> {
-        match *hardware.entry(&self.air.queues) {
+        match *hardware.entry(&self.parts.air.queues) {
             Air::Free => AirIs::Free,
             Air::Sending { chain, .. } | Air::UntilReset { chain, .. } => AirIs::Sending(chain),
             Air::Ended { chain, .. } => AirIs::Ended(chain),
@@ -536,22 +572,33 @@ where
     }
 
     fn free(&mut self, hardware: Index<TX_QUEUES>) -> Option<Self::Free<'_>> {
-        match hardware.entry(&self.air.queues) {
-            Air::Free => Some(TxFree(TxView {
-                device: self,
-                queue: hardware,
-            })),
-            Air::Sending { .. } | Air::Ended { .. } | Air::UntilReset { .. } => None,
+        let Self { mac, parts } = self;
+        match (hardware.entry(&parts.air.queues), mac) {
+            (Air::Free, TxMac::Runs(mac)) => Some(TxFree {
+                mac,
+                view: TxView {
+                    parts,
+                    queue: hardware,
+                },
+            }),
+            (Air::Free, TxMac::Stopped)
+            | (Air::Sending { .. } | Air::Ended { .. } | Air::UntilReset { .. }, _) => None,
         }
     }
 
     fn ended(&mut self) -> Option<Self::Ended<'_>> {
-        let (queue, by) = self.ended_queue()?;
+        let Self { mac, parts } = self;
+        let (queue, by) = match (parts.ended_by_reset(), mac) {
+            (Some(queue), _) => (queue, EndedBy::Reset),
+            (None, TxMac::Runs(mac)) => {
+                let (queue, end) = parts.ended_by_mac(mac)?;
+                (queue, EndedBy::Mac(end, mac))
+            }
+            // The MAC may not be clocked after its reset: it is not asked.
+            (None, TxMac::Stopped) => return None,
+        };
         Some(TxEnded {
-            view: TxView {
-                device: self,
-                queue,
-            },
+            view: TxView { parts, queue },
             by,
         })
     }
@@ -565,7 +612,7 @@ where
     ) -> TxLaid<BYTES> {
         TxLaid {
             role: I::ROLE,
-            psdu: self.installation.lay(room, mic(seal), length),
+            psdu: self.parts.installation.lay(room, mic(seal), length),
         }
     }
 
@@ -609,17 +656,18 @@ where
         (first, laid): (Index<N>, TxLaid<BYTES>),
         plan: &SinglePpdu<'id, Caps>,
     ) -> Self::Linked {
-        let Self(view) = self;
+        let Self { mac, view } = self;
         // The format's container, and no delimiters.
-        view.device.installation.publish(
+        view.parts.installation.publish(
             first,
             TxPublication {
                 container: program::container(plan.rate.phy()),
                 delimiters: TxExtraDelimiters::NONE,
             },
         );
-        view.device.installation.link(first, None);
+        view.parts.installation.link(first, None);
         TxLinked {
+            mac,
             view,
             head: first,
             role: laid.role,
@@ -633,10 +681,9 @@ where
         rest: impl Iterator<Item = (Index<N>, TxLaid<BYTES>)>,
         plan: &AggregatePpdu<'id, Caps>,
     ) -> Self::Linked {
-        let Self(view) = self;
-        let device = &mut *view.device;
+        let Self { mac, view } = self;
         let minimum = program::minimum(plan);
-        let installation = &mut *device.installation;
+        let installation = &mut *view.parts.installation;
         let mut length = AmpduLength::of_head(octets(laid.psdu));
         let mut after_head = Length::<REST>::ZERO;
         let mut last = first;
@@ -658,6 +705,7 @@ where
         installation.publish(last, TxPublication::default());
         installation.link(last, None);
         TxLinked {
+            mac,
             view,
             head: first,
             role: laid.role,
@@ -745,28 +793,27 @@ where
         lifetime: RemainingLifetime,
     ) {
         let Self {
+            mac,
             mut view,
             head,
             role,
             linked,
         } = self;
         let queue = view.mac_queue();
-        let device = &mut *view.device;
+        let parts = &mut *view.parts;
         let key = key.map_or(MacKeyEntryIndex::ZERO, |key| entries::entry(role, key));
         let settings = settings(contention, lifetime, interface(role), key);
         let (program, ppdu) = match linked {
             Ppdu::Single((plan, psdu)) => (
-                program::single(&plan, psdu, settings, device.powers),
+                program::single(&plan, psdu, settings, parts.powers),
                 Ppdu::Single(plan),
             ),
             Ppdu::Aggregate((plan, ampdu)) => (
-                program::aggregate(&plan, ampdu, settings, device.powers),
+                program::aggregate(&plan, ampdu, settings, parts.powers),
                 Ppdu::Aggregate(plan),
             ),
         };
-        device
-            .mac
-            .start_chain_tx(queue, device.installation, head, program);
+        mac.start_chain_tx(queue, parts.installation, head, program);
         view.becomes(Air::Sending { chain, ppdu });
     }
 }
@@ -906,9 +953,8 @@ where
     fn settle(self) -> Option<Settled<C, TxSent<'id, Caps>>> {
         let Self { mut view, by } = self;
         let queue = view.mac_queue();
-        match (view.queue.entry(&view.device.air.queues), by) {
-            (&Air::Sending { chain, ppdu }, EndedBy::Mac(MacTxEnd::Completed(completed))) => {
-                let mac = &mut *view.device.mac;
+        match (view.queue.entry(&view.parts.air.queues), by) {
+            (&Air::Sending { chain, ppdu }, EndedBy::Mac(MacTxEnd::Completed(completed), mac)) => {
                 let (tx, sent) = match ppdu {
                     Ppdu::Single(plan) => {
                         let (tx, response) = match plan.response {
@@ -958,12 +1004,8 @@ where
                 view.becomes(Air::Free);
                 Some(Settled { chain, sent })
             }
-            (&Air::Sending { chain, ppdu }, EndedBy::Mac(MacTxEnd::TimedOut(timed_out))) => {
-                let device = &mut *view.device;
-                match device
-                    .mac
-                    .abort_tx_queue(timed_out, device.counter, |_aborted| ())
-                {
+            (&Air::Sending { chain, ppdu }, EndedBy::Mac(MacTxEnd::TimedOut(timed_out), mac)) => {
+                match mac.abort_tx_queue(timed_out, view.parts.counter, |_aborted| ()) {
                     // The queue's lifetime ran out before the chain went:
                     // disabled with nothing on the air.
                     MacTxAbortOutcome::Aborted(()) => {}
