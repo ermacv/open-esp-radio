@@ -3165,6 +3165,22 @@ fn a_trap_entry_must_not_lower_the_level_before_its_handler() {
 }
 
 #[test]
+fn an_ecall_and_both_ebreaks_are_found_and_no_other_trap() {
+    // ecall; ebreak; c.ebreak and c.nop; unimp.
+    let traps = Symbol {
+        name: "traps",
+        words: vec![0x0000_0073, 0x0010_0073, 0x0001_9002, 0xc000_1073],
+        frame: Some(0),
+    };
+    let elf = executable(&[traps]);
+    let analysis = analyze(&elf, &[]).unwrap();
+    assert_eq!(
+        analysis.functions[&at(TEXT)].calls_to_trap,
+        [at(TEXT), at(TEXT + 4), at(TEXT + 8)]
+    );
+}
+
+#[test]
 fn a_bound_names_what_it_reaches_and_each_function_its_floating_point() {
     // fadd.s fa0, fa0, fa1; frcsr a0 (csrr a0, fcsr).
     let float = Symbol {

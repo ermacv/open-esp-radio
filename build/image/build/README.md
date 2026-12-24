@@ -189,7 +189,7 @@ happened and execution cost: values and events collected by the image),
 one-shot fault on a real path, nothing else), `cpu-load` (each hart's
 idle account: two clock reads and three stores a wake, nothing a poll or a
 frame) and `profile` (who called the code that a sampler of the program
-counter interrupted: one store at every interrupt's entry, and four octets of
+counter interrupted: one store at the entry of every row's interrupt, and four octets of
 SRAM a hart). The
 pipeline reads the declaration with `cargo metadata` and compiles the
 runtime and the bootstrap with the classes' cfgs (`oer_trace`,

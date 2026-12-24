@@ -97,19 +97,33 @@ impl PanicRecord {
     }
 }
 
-#[derive(Clone, Copy, bytemuck::AnyBitPattern)]
-#[repr(C)]
-struct Payload {
-    hart: u32,
-    in_interrupt: u32,
-    interrupted_pc: u32,
-    line: u32,
-    column: u32,
-    file_length: u32,
-    message_length: u32,
-    file: [u8; FILE_BYTES],
-    message: [u8; MESSAGE_BYTES],
+use payload::Payload;
+
+/// The words and texts of a panic's record, in a module of their own: the derive's expansion
+/// is the one place its lint attribute covers.
+#[expect(
+    clippy::disallowed_macros,
+    reason = "bytemuck's derive asserts the layout at build time"
+)]
+mod payload {
+    use super::{FILE_BYTES, MESSAGE_BYTES};
+
+    #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+    #[repr(C)]
+    pub(super) struct Payload {
+        pub(super) hart: u32,
+        pub(super) in_interrupt: u32,
+        /// The instruction the interrupt interrupted; zero outside one.
+        pub(super) interrupted: u32,
+        pub(super) line: u32,
+        pub(super) column: u32,
+        pub(super) file_length: u32,
+        pub(super) message_length: u32,
+        pub(super) file: [u8; FILE_BYTES],
+        pub(super) message: [u8; MESSAGE_BYTES],
+    }
 }
+
 oer_soc_espressif_family_contracts_layout::retained_static! { pub(crate) static SLOT: Record; }
 
 /// Let go every record: they name starts of a count that is gone.
@@ -170,7 +184,7 @@ fn decode_panic(start: Option<Start>, p: Payload) -> Option<PanicRecord> {
         start,
         hart: u8::try_from(p.hart).ok()?,
         in_interrupt: p.in_interrupt != 0,
-        interrupted_pc: (p.in_interrupt != 0).then_some(p.interrupted_pc),
+        interrupted_pc: (p.in_interrupt != 0).then_some(p.interrupted),
         line: p.line,
         column: p.column,
         file: p.file,
@@ -341,52 +355,39 @@ fn write_named_fault<E>(
     emit(b"\n")
 }
 
-/// The octets of a panic's record, checked against a record's as the program is built.
+/// The head of a panic's record.
 #[cfg(any(test, target_arch = "riscv32"))]
-const PANIC: usize = size_of::<Payload>();
-
-/// Give `write` the head and the parts of a panic's record, laid as [`Payload`] reads them.
-/// `interrupted` is the instruction an interrupt's handler that panicked had interrupted.
-#[cfg(any(test, target_arch = "riscv32"))]
-fn with_panic_record<R>(
-    hart: u32,
-    interrupted: Option<u32>,
-    details: &PanicDetails<'_>,
-    write: impl FnOnce(Head, &[&[u8]]) -> R,
-) -> R {
-    /// What stands past a file's name shorter than its place; past the message the record
-    /// is zero by itself.
-    const PAST: [u8; FILE_BYTES] = [0; FILE_BYTES];
-    let file = file_tail(details.file);
-    let message = details.message.map(message_head);
-    let words = [
-        hart,
-        u32::from(interrupted.is_some()),
-        interrupted.unwrap_or(0),
-        details.line,
-        details.column,
-        file.len() as u32,
-        // None for a message with arguments, else one more than its length.
-        message.map_or(0, |message| (message.len() as u32).wrapping_add(1)),
-    ];
-    let head = Head {
+const fn panicked(hart: u32, interrupted: Option<u32>) -> Head {
+    Head {
         class: Class::RustPanic,
         domain: Domain::Panic,
         reason: 1,
         hart,
-        context: u32::from(interrupted.is_some()),
+        context: interrupted.is_some() as u32,
         start: 0,
-    };
-    let message = message.unwrap_or(&[]);
-    write(
-        head,
-        &[
-            bytemuck::cast_slice(&words),
-            file,
-            PAST.get(file.len()..).unwrap_or(&[]),
-            message,
-        ],
-    )
+    }
+}
+
+/// Fill a panic's record in place, over zeros. `interrupted` is the instruction an
+/// interrupt's handler that panicked had interrupted.
+#[cfg(any(test, target_arch = "riscv32"))]
+fn lay(payload: &mut Payload, hart: u32, interrupted: Option<u32>, details: &PanicDetails<'_>) {
+    let file = file_tail(details.file);
+    let message = details.message.map(message_head);
+    payload.hart = hart;
+    payload.in_interrupt = u32::from(interrupted.is_some());
+    payload.interrupted = interrupted.unwrap_or(0);
+    payload.line = details.line;
+    payload.column = details.column;
+    payload.file_length = file.len() as u32;
+    // None for a message with arguments, else one more than its length.
+    payload.message_length = message.map_or(0, |message| (message.len() as u32).wrapping_add(1));
+    for (to, from) in payload.file.iter_mut().zip(file) {
+        *to = *from;
+    }
+    for (to, from) in payload.message.iter_mut().zip(message.unwrap_or(&[])) {
+        *to = *from;
+    }
 }
 
 #[doc(hidden)]
@@ -438,14 +439,11 @@ pub fn handle<'i, P: oer_soc_espressif_family_contracts_platform::Platform>(
                     message: info.message().as_str(),
                 }
             };
-            let recorded = with_panic_record(
-                hart as u32,
-                in_interrupt.then(|| oer_portable_machine_riscv::read_mepc() as u32),
-                &details,
-                |head, parts| {
-                    claim.record_by(&SLOT, head, |slot, head| slot.write::<PANIC>(head, parts))
-                },
-            );
+            let interrupted = in_interrupt.then(|| oer_portable_machine_riscv::read_mepc() as u32);
+            let hart = hart as u32;
+            let recorded = claim.record_by(&SLOT, panicked(hart, interrupted), |slot, head| {
+                slot.write_in(head, |payload| lay(payload, hart, interrupted, &details));
+            });
             Ok((claim, details, Some(recorded)))
         },
     );
@@ -491,9 +489,11 @@ pub(crate) mod tests {
     /// The record of a panic of `hart` outside an interrupt, made in start `start`.
     pub(crate) fn record(hart: u32, start: u32, details: &PanicDetails<'_>) -> Record {
         let mut slot = Record::EMPTY;
-        with_panic_record(hart, None, details, |head, parts| {
-            slot.write::<PANIC>(Head { start, ..head }, parts);
-        });
+        let head = Head {
+            start,
+            ..super::panicked(hart, None)
+        };
+        slot.write_in(head, |payload| lay(payload, hart, None, details));
         slot
     }
 
@@ -505,8 +505,8 @@ pub(crate) mod tests {
 
     fn panicked(interrupted: Option<u32>, details: &PanicDetails<'_>) -> Record {
         let mut slot = Record::EMPTY;
-        with_panic_record(0, interrupted, details, |head, parts| {
-            slot.write::<PANIC>(head, parts);
+        slot.write_in(super::panicked(0, interrupted), |payload| {
+            lay(payload, 0, interrupted, details);
         });
         slot
     }
@@ -590,7 +590,7 @@ pub(crate) mod tests {
     #[test]
     fn invalid_hart_keeps_its_full_raw_observation_and_registered_reason() {
         let mut record = Record::EMPTY;
-        record.write::<0>(invalid_hart(u32::MAX), &[]);
+        let _ = Whole::write(&mut record, invalid_hart(u32::MAX), &[]);
         let view = record.peek().unwrap();
         assert_eq!(view.class, Class::HardwareImpossible);
         assert_eq!(view.domain, Domain::InvalidHart as u32);

@@ -1,7 +1,7 @@
 //! The sources a build generates from the facts (`oer-build-chip-facts`),
 //! where a person writing them by hand could err: a chip's `LAYOUT` and ROM
-//! linker script (its layout crate's build script), the vector table, the
-//! per-line entries, the line → handler defaults and the CPU lines of the
+//! linker script (its layout crate's build script), the vector tables' constructor, the
+//! per-line entries and the CPU lines of the
 //! interrupt table (the staged runtime's build script), the stacks' script
 //! and tables, the PMA program, the hart geometry and the boot chain's
 //! copies and clears. Each render is a pure function of the facts, so the
@@ -922,7 +922,9 @@ mod tests {
         syn::parse_file(&tables).expect("typed Rust table");
         syn::parse_file(&markers).expect("address declarations macro");
         assert_eq!(
-            tables.matches("VectorTable([None,").count(),
+            tables
+                .matches("VectorTable([Some(&crate::layout::_runtime_isr_unserved),")
+                .count(),
             s31.harts as usize
         );
         assert_eq!(
@@ -931,7 +933,7 @@ mod tests {
         );
         assert_eq!(
             tables.matches("None,").count(),
-            (s31.harts * (s31.slots - s31.lines + 1)) as usize
+            (s31.harts * (s31.slots - s31.lines)) as usize
         );
         assert!(!assembly.contains(".word") && !assembly.contains(".fill"));
         for (hart, line) in s31.entries() {
@@ -975,7 +977,12 @@ mod tests {
         assert!(markers.contains("_h0_l47"), "{markers}");
         let tables = vectors::vector_tables(&one).unwrap();
         assert!(tables.contains("type VectorTables = [VectorTable; 1]"));
-        assert_eq!(tables.matches("VectorTable([None,").count(), 1);
+        assert_eq!(
+            tables
+                .matches("VectorTable([Some(&crate::layout::_runtime_isr_unserved),")
+                .count(),
+            1
+        );
         let pma = Pma::of(&tracked("esp32s31")).unwrap();
         assert!(!vectors::secondary_assembly(&one, &pma).contains("SECONDARY_ENTRY"));
         // An image of one hart has no hart to launch: the bound of the launch fails.
@@ -1005,7 +1012,7 @@ mod tests {
         three.harts = 3;
         let gap = three.used_by(0b101).unwrap();
         let tables = vectors::vector_tables(&gap).unwrap();
-        let rows: Vec<&str> = tables.split("VectorTable([None,").skip(1).collect();
+        let rows: Vec<&str> = tables.split("VectorTable([").skip(2).collect();
         assert_eq!(rows.len(), 3);
         assert!(rows[0].contains("_runtime_isr_h0_l1))"));
         assert!(!rows[1].contains("Some("), "{}", rows[1]);
@@ -1039,7 +1046,12 @@ mod tests {
             let markers = vectors::vector_markers(&vectors);
             let assembly = vectors::assembly(&vectors);
             syn::parse_file(&tables).expect("synthetic Rust table");
-            assert_eq!(tables.matches("VectorTable([None,").count(), harts as usize);
+            assert_eq!(
+                tables
+                    .matches("VectorTable([Some(&crate::layout::_runtime_isr_unserved),")
+                    .count(),
+                harts as usize
+            );
             // The image places the table: nothing here is unsafe.
             assert!(!tables.contains("unsafe"));
             assert!(!markers.contains("unsafe"));

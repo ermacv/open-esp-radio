@@ -5,12 +5,9 @@
 //! `mepc`, `mtval`, `ra`, `sp` and `mscratch` as the trap left them, which
 //! the next boot reports as `fatal_exception`. [`capture`], the image's
 //! exception hook, runs after that stop and adds what the trap frame cannot
-//! hold: the hart's pending sources, its trap vector registers and, when the
-//! trap is an interrupt of a line without a handler, the sources routed to
-//! that line and the line's state. These are read after the trap, under the
-//! stop, never at the trap's instant: a source may have become pending, or
-//! a route changed, in between. The record states whether the stop held;
-//! without it, routes and the line are not read.
+//! hold: the hart's pending sources and its trap vector registers. These are read
+//! after the trap, never at the trap's instant: a source may have become pending in
+//! between. The record states whether the other hart was stopped meanwhile.
 //!
 //! They are the supplement of the exception's own record: written beside it and read with
 //! it, so they are never another trap's. A hook that faults before they are whole leaves
@@ -38,10 +35,6 @@ const _: () = if SOURCE_WORDS * 32 > u16::MAX as usize + 1 {
 #[cfg(any(test, target_arch = "riscv32"))]
 /// [`Payload::flags`]: the other hart was stopped for the reads.
 const STOPPED: u32 = 1 << 0;
-#[cfg(any(test, target_arch = "riscv32"))]
-/// [`Payload::flags`]: the trap is an interrupt and `vector` is its line.
-const INTERRUPT: u32 = 1 << 1;
-
 /// What the exception hook read after the trap.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Observed {
@@ -52,24 +45,6 @@ pub struct Observed {
     pub mtvt: u32,
     /// The sources pending on this hart, one bit each.
     pub pending: [u32; SOURCE_WORDS],
-    /// For an interrupt of a line without a handler: the line and what was
-    /// routed to it.
-    pub line: Option<LineView>,
-}
-
-/// An interrupt line as read after the trap.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct LineView {
-    /// The line's number (`mcause`'s code).
-    pub vector: u16,
-    /// The handler address `mtvt` holds for it.
-    pub slot: u32,
-    /// The line's CLIC word as the hardware has it (`clicintip`,
-    /// `clicintie`, `clicintattr`, `clicintctl`); zero when nothing is
-    /// routed to the line or the stop failed.
-    pub state: u32,
-    /// The sources routed to the line on this hart.
-    pub routed: [u32; SOURCE_WORDS],
 }
 
 #[cfg(any(test, target_arch = "riscv32"))]
@@ -92,28 +67,18 @@ mod payload {
         pub(super) flags: u32,
         pub(super) mtvec: u32,
         pub(super) mtvt: u32,
-        pub(super) vector: u32,
-        pub(super) slot: u32,
-        pub(super) state: u32,
         pub(super) pending: [u32; SOURCE_WORDS],
-        pub(super) routed: [u32; SOURCE_WORDS],
     }
 }
 
 #[cfg(any(test, target_arch = "riscv32"))]
 impl Observed {
     fn payload(&self) -> Payload {
-        let line = self.line.unwrap_or_default();
         Payload {
-            flags: (if self.stopped { STOPPED } else { 0 })
-                | (if self.line.is_some() { INTERRUPT } else { 0 }),
+            flags: if self.stopped { STOPPED } else { 0 },
             mtvec: self.mtvec,
             mtvt: self.mtvt,
-            vector: u32::from(line.vector),
-            slot: line.slot,
-            state: line.state,
             pending: self.pending,
-            routed: line.routed,
         }
     }
 
@@ -121,25 +86,11 @@ impl Observed {
     /// flags.
     fn of(octets: &[u8]) -> Option<Self> {
         let payload: Payload = bytemuck::try_pod_read_unaligned(octets).ok()?;
-        if payload.flags & !(STOPPED | INTERRUPT) != 0 {
-            return None;
-        }
-        let line = if payload.flags & INTERRUPT != 0 {
-            Some(LineView {
-                vector: u16::try_from(payload.vector).ok()?,
-                slot: payload.slot,
-                state: payload.state,
-                routed: payload.routed,
-            })
-        } else {
-            None
-        };
-        Some(Self {
+        (payload.flags & !STOPPED == 0).then_some(Self {
             stopped: payload.flags & STOPPED != 0,
             mtvec: payload.mtvec,
             mtvt: payload.mtvt,
             pending: payload.pending,
-            line,
         })
     }
 }
@@ -149,24 +100,18 @@ impl Observed {
 #[cfg(target_arch = "riscv32")]
 pub fn capture(
     _: &Claim<'_>,
-    frame: &trap::TrapFrame,
+    _: &trap::TrapFrame,
     stop: Result<
         &oer_soc_espressif_esp32s31_hal::system::cores::StopTheWorld<'_>,
         oer_soc_espressif_esp32s31_hal::system::cores::StopError,
     >,
     beside: &mut trap::Beside<'_>,
 ) {
-    beside.supplement(&observe(frame, stop).payload());
+    beside.supplement(&observe(&stop).payload());
 }
 
 #[cfg(target_arch = "riscv32")]
-fn observe(
-    frame: &trap::TrapFrame,
-    stop: Result<
-        &oer_soc_espressif_esp32s31_hal::system::cores::StopTheWorld<'_>,
-        oer_soc_espressif_esp32s31_hal::system::cores::StopError,
-    >,
-) -> Observed {
+fn observe<S, E>(stop: &Result<S, E>) -> Observed {
     use oer_soc_espressif_esp32s31_hal::system::platform::interrupt_controller;
 
     let registers = trap::TrapRegisters::read();
@@ -183,45 +128,11 @@ fn observe(
             set(&mut pending, source);
         }
     }
-    // The trap frame's cause: an interrupt reaches this hook only from a
-    // line that is not vectored, and the start leaves none.
-    let mcause = frame.mcause as usize;
-    let interrupt = mcause & (1 << 31) != 0;
-    let line = interrupt.then(|| {
-        let vector = mcause & 0x0fff;
-        let mut view = LineView {
-            vector: vector as u16,
-            slot: trap::current_hart_vector_slot(vector).unwrap_or(0),
-            ..LineView::default()
-        };
-        if let Ok(stop) = stop {
-            let _observed = interrupt_controller::fatal_view(stop, |controller| {
-                for source in 0..SOURCE_WORDS * 32 {
-                    if controller
-                        .routed(SourceNumber::new(source as u16))
-                        .map(usize::from)
-                        == Some(vector)
-                    {
-                        set(&mut view.routed, source);
-                    }
-                }
-                if view.routed != [0; SOURCE_WORDS]
-                    && let Some(word) = u8::try_from(vector)
-                        .ok()
-                        .and_then(|vector| controller.line(vector))
-                {
-                    view.state = word;
-                }
-            });
-        }
-        view
-    });
     Observed {
         stopped: stop.is_ok(),
         mtvec: registers.mtvec as u32,
         mtvt: registers.mtvt as u32,
         pending,
-        line,
     }
 }
 
@@ -293,23 +204,8 @@ fn report(
         observed.mtvec,
         observed.mtvt,
     ))?;
-    // An exception names no line: only an interrupt has one.
-    if let Some(line) = observed.line {
-        emit(&Note::fatal_irq_vector(
-            u32::from(line.vector),
-            line.state,
-            observed.mtvec,
-            observed.mtvt,
-            line.slot,
-        ))?;
-    }
     let [p0, p1, p2, p3, p4, p5] = observed.pending;
     emit(&Note::fatal_irq_pending(p0, p1, p2, p3, p4, p5))?;
-    // Routes are read only for an interrupt and only under the stop.
-    if let Some(line) = observed.line.filter(|_| observed.stopped) {
-        let [r0, r1, r2, r3, r4, r5] = line.routed;
-        emit(&Note::fatal_irq_routed(r0, r1, r2, r3, r4, r5))?;
-    }
     Ok(())
 }
 

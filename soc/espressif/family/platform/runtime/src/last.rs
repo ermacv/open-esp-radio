@@ -215,6 +215,17 @@ mod tests {
         };
         assert_eq!(reason.as_str(), "network");
         assert_eq!(ends(ENTERED, 7, Said::Restart, 7), End::Restart);
+        // An older image's reason longer than a name of an end: never half of it.
+        let (head, _) = Said::Program(name!("network"; REASON)).record(0);
+        let mut record = Record::EMPTY;
+        record.write_in(
+            Head { start: 7, ..head },
+            |octets: &mut [u8; REASON + 1]| *octets = [b'x'; REASON + 1],
+        );
+        assert_eq!(
+            told(ENTERED, Start::new(8), Some(&record.peek().unwrap())),
+            End::Unrecorded
+        );
     }
 
     #[test]

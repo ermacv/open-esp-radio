@@ -273,14 +273,14 @@ pub fn current_hart_interrupt_stack_free_bytes() -> usize {
 #[cfg(all(target_arch = "riscv32", oer_profile))]
 oer_soc_espressif_family_contracts_layout::zeroed_static! {
     /// Each hart's interrupted `ra` at its most recent interrupt entry,
-    /// which every entry stores right after it saved the interrupted
+    /// which the entry of every row stores right after it saved the interrupted
     /// registers (`RECORD_RA` in the trap assembly). In SRAM, which the
     /// entries reach without a cache.
     static INTERRUPTED_RA: [AtomicU32; HARTS] = zeroed in critical_bss "interrupted_ra";
 }
 
 /// The return address register of the code this hart's most recent
-/// interrupt entry interrupted, as the entry saved it; `None` on a hart
+/// entry of a row interrupted, as the entry saved it; `None` on a hart
 /// outside the chip facts' harts. Only an image of the class `profile`
 /// records it.
 ///
@@ -302,7 +302,7 @@ include!(concat!(env!("OUT_DIR"), "/vector-tables.rs"));
 
 #[cfg(target_arch = "riscv32")]
 core::arch::global_asm!(
-    // `RECORD_RA hart`, which every interrupt entry runs right after
+    // `RECORD_RA hart`, which the entry of every row runs right after
     // `TRAP_ENTER` (`vectors.s`): in an image of the class `profile` it stores the
     // interrupted `ra` into the hart's word of `INTERRUPTED_RA`, through
     // `t1`, which `TRAP_ENTER` saved; otherwise it assembles to nothing.

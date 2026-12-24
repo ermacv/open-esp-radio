@@ -511,8 +511,10 @@ flow, unsupported operations, loops and exhausted analysis budgets prevent
 the proof; indirect and mutual recursion remain unresolved.
 
 `interrupt_stacks` bounds each hart's interrupt stack (`Stacks`): one
-interrupt per level the hart takes (its table entries' levels), each the worst hardware-vector entry's frame plus its
-handler's bound; an exception on top. A level's bound is unknown when its handler's is.
+interrupt per level the hart takes, each the worst hardware-vector entry's frame plus its
+handler's bound; an exception on top. The levels are its table entries' and, on every hart
+that runs, the lowest one, whose member is the one entry of the lines without a row
+(`unserved_entries`). A level's bound is unknown when its handler's is.
 
 The sum over levels rests on the CLIC: an interrupt preempts only above both
 the threshold and the running level `mintstatus.mil`, which the hardware sets
@@ -524,7 +526,9 @@ trap-entry check refuses one before the handler call; each bound lists those
 its root reaches (`Bound::level_drops`, over what is resolved), and
 `HartStack::level_drops` gathers a hart's. A hart with none has that half of
 the nesting rule checked; one with any is conditional on the rule those
-sites may break.
+sites may break. The exception's side rests on the chip's number of frames that stand at
+once: an `ecall` or an `ebreak` in its handler enters it again, and
+`FunctionFacts::calls_to_trap` lists them.
 
 A bound also records every indirect site its walk took (`Bound::sites`, a
 `TakenSite` by site): how many targets the site reaches and where they come

@@ -88,7 +88,7 @@ checks enforce placement. Each interrupt stack is painted on first install.
 thread-mode calls, masks local interrupts for the bounded scan and restores
 their state. Observed writes do not establish maximum possible depth.
 
-In an image of the class `profile` (`cfg(oer_profile)`) each interrupt entry, right after it saved the
+In an image of the class `profile` (`cfg(oer_profile)`) the interrupt entry of each row, right after it saved the
 interrupted registers, stores the interrupted `ra` into its hart's word of
 an SRAM record (`.critical.bss.interrupted_ra`, exported as
 `_runtime_interrupted_ra`, whose aligned word stores the stack analysis'

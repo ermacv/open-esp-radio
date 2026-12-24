@@ -140,16 +140,29 @@ impl Record {
         checksum: 0,
     };
 
-    /// Write a record of `OCTETS` octets in place: `parts`, one after another. What they lack
-    /// is zero, and what they have past it is left out. The mark goes first and comes last,
-    /// after every octet and their sum.
-    pub fn write<const OCTETS: usize>(&mut self, head: Head, parts: &[&[u8]]) {
+    /// Write a record of one `T` in place, which `lay` fills from zero: its size is checked as
+    /// the program is built, and nothing of it is left out. The mark goes first and comes
+    /// last, after every octet and their sum.
+    pub fn write_in<T: bytemuck::Pod>(&mut self, head: Head, lay: impl FnOnce(&mut T)) {
         const {
-            if OCTETS > PAYLOAD_BYTES {
+            if size_of::<T>() > PAYLOAD_BYTES {
                 panic!("a record fits the shared envelope");
             }
+            if !core::mem::offset_of!(Self, payload).is_multiple_of(align_of::<T>())
+                || align_of::<T>() > align_of::<Self>()
+            {
+                panic!("a record's payload lies on its value's alignment");
+            }
         }
-        self.fill(head, OCTETS, parts);
+        self.fill(head, size_of::<T>(), |payload| {
+            // The checks above are that its octets are there and aligned.
+            if let Some(value) = payload
+                .get_mut(..size_of::<T>())
+                .and_then(|octets| bytemuck::try_from_bytes_mut(octets).ok())
+            {
+                lay(value);
+            }
+        });
     }
 
     /// Write a record of `text` in place.
@@ -160,11 +173,12 @@ impl Record {
             }
         }
         let text = text.as_str().as_bytes();
-        self.fill(head, text.len(), &[text]);
+        self.fill(head, text.len(), |payload| put(payload, text));
     }
 
-    /// Write a record of `parts` that has `length` octets, no more than a payload.
-    fn fill(&mut self, head: Head, length: usize, parts: &[&[u8]]) {
+    /// Write a record of the `length` octets, no more than a payload, that `lay` lays over
+    /// zeros.
+    fn fill(&mut self, head: Head, length: usize, lay: impl FnOnce(&mut [u8; PAYLOAD_BYTES])) {
         self.complete = 0;
         core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
         self.version = VERSION;
@@ -175,11 +189,9 @@ impl Record {
         self.hart = head.hart;
         self.context = head.context;
         self.start = head.start;
-        // The octets past the parts are zero, so no earlier supplement is this record's.
-        put(&mut self.payload, parts);
-        if let Some(past) = self.payload.get_mut(length..) {
-            past.fill(0);
-        }
+        // The octets past the record's are zero, so no earlier supplement is this record's.
+        self.payload = [0; PAYLOAD_BYTES];
+        lay(&mut self.payload);
         self.checksum = self.sum();
         core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
         self.complete = COMPLETE;
@@ -256,11 +268,9 @@ impl<R: DerefMut<Target = Record>, const WORDS: usize> Whole<R, WORDS> {
                 panic!("a record fits the shared envelope");
             }
         }
-        record.fill(
-            head,
-            size_of::<[u32; WORDS]>(),
-            &[bytemuck::cast_slice(words)],
-        );
+        record.fill(head, size_of::<[u32; WORDS]>(), |payload| {
+            put(payload, bytemuck::cast_slice(words));
+        });
         Self { record }
     }
 
@@ -284,9 +294,10 @@ impl<R: DerefMut<Target = Record>, const WORDS: usize> Whole<R, WORDS> {
         };
         *own = [0; SUPPLEMENT_WORDS * 4];
         core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
-        put(octets, &[read]);
+        octets.fill(0);
+        put(octets, read);
         let counted = [0, read.len() as u32, fold(SUM, read)];
-        put(own, &[bytemuck::cast_slice(&counted)]);
+        put(own, bytemuck::cast_slice(&counted));
         core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
         if let Some(mark) = own.first_chunk_mut() {
             *mark = SUPPLEMENT.to_le_bytes();
@@ -304,11 +315,11 @@ fn fold(sum: u32, octets: &[u8]) -> u32 {
     })
 }
 
-/// Lay `parts` one after another into `octets`, and zeros after them.
-fn put(octets: &mut [u8], parts: &[&[u8]]) {
-    let mut from = parts.iter().flat_map(|part| part.iter());
-    for to in octets {
-        *to = from.next().copied().unwrap_or(0);
+/// Lay `from` at the beginning of `octets`: every caller's fits, by a check of its own as the
+/// program is built.
+fn put(octets: &mut [u8], from: &[u8]) {
+    for (to, from) in octets.iter_mut().zip(from) {
+        *to = *from;
     }
 }
 
@@ -374,18 +385,19 @@ mod tests {
 
     fn written<const OCTETS: usize>(head: Head, octets: [u8; OCTETS]) -> Record {
         let mut record = Record::EMPTY;
-        record.write::<OCTETS>(head, &[&octets]);
+        record.write_in(head, |payload: &mut [u8; OCTETS]| *payload = octets);
         record
     }
 
     #[test]
-    fn a_record_has_its_octets_whatever_its_parts_have() {
+    fn a_record_has_its_value_s_octets_over_zeros() {
         let mut record = written(PANIC, [7; PAYLOAD_BYTES]);
-        record.write::<4>(PANIC, &[&[1, 2, 3], &[4, 5, 6]]);
-        assert_eq!(record.peek().unwrap().payload, &[1, 2, 3, 4]);
-        assert!(record.payload[4..].iter().all(|octet| *octet == 0));
-        record.write::<4>(PANIC, &[&[1]]);
-        assert_eq!(record.peek().unwrap().payload, &[1, 0, 0, 0]);
+        record.write_in(PANIC, |words: &mut [u32; 2]| {
+            assert_eq!(*words, [0; 2]);
+            words[1] = 0x0403_0201;
+        });
+        assert_eq!(record.peek().unwrap().payload, &[0, 0, 0, 0, 1, 2, 3, 4]);
+        assert!(record.payload[8..].iter().all(|octet| *octet == 0));
         record.write_text(PANIC, crate::name!("entropy"; 32));
         assert_eq!(record.peek().unwrap().payload, b"entropy");
     }
@@ -416,7 +428,7 @@ mod tests {
             start: 0,
         };
         let mut reboot = Record::EMPTY;
-        reboot.write::<44>(head, &[&[0xff; 44]]);
+        reboot.write_in(head, |octets: &mut [u8; 44]| *octets = [0xff; 44]);
         let first = reboot;
         assert_eq!(reboot.peek().unwrap().payload, &[0xff; 44]);
         assert_eq!(reboot.report(|_| Err(7)), Err(ReportError::Output(7)));
@@ -436,15 +448,6 @@ mod tests {
         assert_eq!(kept.peek().unwrap().start, 41);
         kept.start = 42;
         assert_eq!(kept.peek().unwrap_err(), Error::Corrupt);
-    }
-
-    #[test]
-    fn parts_lie_one_after_another() {
-        let mut record = Record::EMPTY;
-        record.write::<5>(PANIC, &[&[1, 2, 3], &[], &[4, 5]]);
-        let view = record.peek().unwrap();
-        assert_eq!(view.payload, &[1, 2, 3, 4, 5]);
-        assert_eq!(view.supplement, None);
     }
 
     /// Whatever a path that ends in the middle of the supplement leaves, the record is

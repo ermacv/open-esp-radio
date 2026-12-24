@@ -89,7 +89,7 @@ fn installed() -> View {
         ]),
         // Hart 0's line 1 holds the stub (with the CLIC mode bit), its line 2 the entry of
         // the lines without a row.
-        vector_words: Vec::from([0, STUB | 1, UNSERVED, 0, 0, 0, 0, 0]),
+        vector_words: Vec::from([UNSERVED, STUB | 1, UNSERVED, 0, 0, 0, 0, 0]),
         uses: Vec::new(),
         objects: BTreeMap::new(),
     }
@@ -165,10 +165,10 @@ fn a_secondary_harts_entries_are_linked_together_or_not_at_all() {
 
 #[test]
 fn a_line_without_a_row_is_entered_by_the_one_entry_of_such_lines() {
-    // Its word names nothing, or another function.
-    for word in [0, HANDLER] {
+    // Its word names nothing, or another function: line 2's, and line 0's, which no row has.
+    for (line, word) in [(2, 0), (2, HANDLER), (0, 0), (0, STUB)] {
         let mut view = installed();
-        view.vector_words[2] = word;
+        view.vector_words[line] = word;
         assert!(refusal(&view, &roots(), &[]).contains("`unserved`"));
     }
     // A row's handler without its line's entry, and an entry without its handler.

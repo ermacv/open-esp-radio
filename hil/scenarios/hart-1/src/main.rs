@@ -53,11 +53,9 @@ const MOST_TRAPS: usize = 60;
 /// `mcause`'s code of an illegal instruction, and its field.
 const ILLEGAL_INSTRUCTION: u32 = 2;
 const CAUSE: u32 = 0xfff;
-/// The causes hart 0 reads after its own path reset the chip, and after hart 1's: a path
-/// resets the other hart by itself before the chip (`0x0c`), and the chip's reset may write
-/// over that (`0x03`). So `0x0c` says that hart 1 made the reset.
-const RESET_BY_HART0: &[u8] = &[0x03];
-const RESET_BY_HART1: &[u8] = &[0x03, 0x0c];
+/// The cause that a hart reads whose own path reset the chip. The other hart reads `0x0c`, by
+/// which that path reset it before, or this too, where the chip's reset wrote over it.
+const RESET_THE_CHIP: u8 = 0x03;
 
 const CASES: &[Case] = &[
     Case {
@@ -316,63 +314,65 @@ fn a_line_without_a_handler(cx: &mut Cx<'_>) -> Result<(), Failure> {
     Ok(())
 }
 
-/// What one time left: the hart whose whole record the next start was told, and the cause that
-/// hart 0 read.
-type Left = (u8, u8);
+/// What one time left: the hart whose whole record the next start was told, and the causes
+/// that the two harts read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Left {
+    recorded: u8,
+    causes: [u8; 2],
+}
 
 /// What a start was told of a time; none where it is no hart's illegal instruction.
 fn left(told: &BootEvidence) -> Option<Left> {
     match &told.end {
-        End::Exception(fault) if fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION => {
-            Some((fault.trap.hart, told.raw_reset_reason))
-        }
+        End::Exception(fault) if fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION => Some(Left {
+            recorded: fault.trap.hart,
+            causes: [told.raw_reset_reason, told.raw_reset_reason_hart1],
+        }),
         _ => None,
     }
 }
 
-/// Whether the hart that recorded may be the one that reset the chip. Hart 0's record beside a
-/// reset that hart 1 made is the second hart's reset under the first one's record.
-fn one_hart_s((hart, cause): Left) -> bool {
-    match hart {
-        0 => RESET_BY_HART0.contains(&cause),
-        1 => RESET_BY_HART1.contains(&cause),
-        _ => false,
-    }
+/// Whether the hart that recorded is one that reset the chip: its own cause says it. Else the
+/// second hart reset the chip under the first one's record.
+fn one_hart_s(left: Left) -> bool {
+    left.causes.get(usize::from(left.recorded)) == Some(&RESET_THE_CHIP)
 }
 
 /// Why the times do not show that one hart records and resets; none where they do.
-fn torn(times: &[Left]) -> Option<String> {
+fn torn(times: &[Left]) -> Result<(), Failure> {
     if let Some(at) = times.iter().position(|&left| !one_hart_s(left)) {
-        return Some(format!(
+        return Err(Failure::Fail(format!(
             "time {at}: the record is one hart's and the reset another's: {:x?}",
             times.get(at)
-        ));
+        )));
     }
-    never_first(times)
-        .map(|hart| format!("hart {hart} came first in none of {} times", times.len()))
+    // Nothing refutes the case then: it was not asked.
+    never_first(times).map_or(Ok(()), |hart| {
+        Err(Failure::Incomplete(format!(
+            "hart {hart} came first in none of {} times",
+            times.len()
+        )))
+    })
 }
 
 /// A hart that came first in none of `times`.
 fn never_first(times: &[Left]) -> Option<u8> {
     [0, 1]
         .into_iter()
-        .find(|hart| times.iter().all(|(recorded, _)| recorded != hart))
+        .find(|hart| times.iter().all(|left| left.recorded != *hart))
 }
 
 fn both_harts_trap(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut times = Vec::new();
-    for time in 0..MOST_TRAPS {
-        if time >= TRAPS && never_first(&times).is_none() {
-            break;
-        }
+    let mut other = None;
+    while times.len() < TRAPS || (never_first(&times).is_some() && times.len() < MOST_TRAPS) {
         cx.call(TrapBoth, ANSWER)?;
         cx.follow_restart()?;
         let told = cx.call(GetBootStatus, ANSWER)?;
         let Some(left) = left(&told) else {
-            return Err(Failure::Fail(format!(
-                "time {time}: expected one hart's trap, read the cause {:#04x} and {:?}",
-                told.raw_reset_reason, told.end
-            )));
+            other = Some(told);
+            break;
         };
         times.push(left);
     }
@@ -380,10 +380,19 @@ fn both_harts_trap(cx: &mut Cx<'_>) -> Result<(), Failure> {
         "recorded",
         times
             .iter()
-            .map(|(hart, cause)| serde_json::json!({ "hart": hart, "cause": cause }))
+            .map(|left| serde_json::json!({ "hart": left.recorded, "causes": left.causes }))
             .collect::<serde_json::Value>(),
     );
-    torn(&times).map_or(Ok(()), |why| Err(Failure::Fail(why)))
+    if let Some(told) = other {
+        return Err(Failure::Fail(format!(
+            "time {}: expected one hart's trap, read the causes {:#04x} and {:#04x} and {:?}",
+            times.len(),
+            told.raw_reset_reason,
+            told.raw_reset_reason_hart1,
+            told.end
+        )));
+    }
+    torn(&times)
 }
 
 fn a_hart_that_hangs(cx: &mut Cx<'_>) -> Result<(), Failure> {
@@ -454,20 +463,37 @@ mod tests {
 
     #[test]
     fn a_record_of_one_hart_beside_the_other_s_reset_fails() {
-        assert_eq!(torn(&[(0, 0x03), (1, 0x03), (1, 0x0c)]), None);
-        // The second hart reset the chip under the first one's record.
-        assert!(torn(&[(1, 0x03), (0, 0x0c)]).unwrap().contains("time 1"));
-        // A watchdog's reset, and a hart the chip has not.
-        for other in [(0, 0x10), (1, 0x10), (1, 0x1a), (2, 0x03)] {
-            assert!(
-                torn(&[(0, 0x03), (1, 0x0c), other])
-                    .unwrap()
-                    .contains("time 2")
-            );
+        let left = |recorded, causes| Left { recorded, causes };
+        let lawful = [
+            left(0, [0x03, 0x0c]),
+            left(0, [0x03, 0x03]),
+            left(1, [0x0c, 0x03]),
+            left(1, [0x03, 0x03]),
+        ];
+        assert!(torn(&lawful).is_ok());
+        for other in [
+            // The second hart reset the chip under the first one's record, either way.
+            left(0, [0x0c, 0x03]),
+            left(1, [0x03, 0x0c]),
+            // A watchdog's reset, a lock-up, and a hart the chip has not.
+            left(0, [0x10, 0x10]),
+            left(1, [0x10, 0x10]),
+            left(1, [0x03, 0x1a]),
+            left(2, [0x03, 0x03]),
+        ] {
+            let times = [lawful[0], lawful[2], other];
+            let Err(Failure::Fail(why)) = torn(&times) else {
+                panic!("{other:x?} passes");
+            };
+            assert!(why.contains("time 2"), "{why}");
         }
-        // Each hart is first at least once.
-        assert!(torn(&[(1, 0x0c); 3]).unwrap().contains("hart 0"));
-        assert!(torn(&[(0, 0x03); 3]).unwrap().contains("hart 1"));
+        // A hart that never came first was not asked: no verdict.
+        for (one, never) in [(lawful[0], "hart 1"), (lawful[2], "hart 0")] {
+            let Err(Failure::Incomplete(why)) = torn(&[one; 3]) else {
+                panic!("no verdict");
+            };
+            assert!(why.contains(never), "{why}");
+        }
     }
 
     #[test]

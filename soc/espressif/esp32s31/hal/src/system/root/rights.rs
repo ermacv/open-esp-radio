@@ -20,11 +20,9 @@ pub(crate) type Uart0Clock = Next<CoreControl>;
 pub(crate) type DebugStatus = Next<Uart0Clock>;
 /// Every hart's pending sources.
 pub(crate) type PendingSources = Next<DebugStatus>;
-/// Hart 0's routes and lines, as a fatal path reads them.
-pub(crate) type RouteObserver = Next<PendingSources>;
 
 /// Every hart's enable bytes, by which the entry of a line without a row closes it.
-pub(crate) type UnservedLines = Next<RouteObserver>;
+pub(crate) type UnservedLines = Next<PendingSources>;
 
 /// What is handed to hart 1 at its bring-up.
 pub type Hart1Mail = Next<UnservedLines>;
@@ -46,7 +44,6 @@ pub(super) struct Told {
     pub(super) uart0_clock: Right<Uart0Clock>,
     pub(super) debug_status: Right<DebugStatus>,
     pub(super) pending_sources: Right<PendingSources>,
-    pub(super) route_observer: Right<RouteObserver>,
     pub(super) unserved_lines: Right<UnservedLines>,
     pub(super) hart1_mail: Right<Hart1Mail>,
     pub(super) hart1_work: Right<Hart1Work>,
@@ -63,7 +60,6 @@ impl Told {
         let (uart0_clock, rights) = rights.next();
         let (debug_status, rights) = rights.next();
         let (pending_sources, rights) = rights.next();
-        let (route_observer, rights) = rights.next();
         let (unserved_lines, rights) = rights.next();
         let (hart1_mail, rights) = rights.next();
         let (hart1_work, program) = rights.next();
@@ -76,7 +72,6 @@ impl Told {
             uart0_clock,
             debug_status,
             pending_sources,
-            route_observer,
             unserved_lines,
             hart1_mail,
             hart1_work,

@@ -45,14 +45,11 @@ first of which is `start::First`).
 `exception::capture` is the exception hook of a program that observes the controller
 (`start::Controller`). The runtime has already written the exception's record before it
 stopped the other hart; the hook adds only what it reads afterwards: the trapping
-hart's pending sources, `mtvec` and `mtvt`, and, for an interrupt of a line
-without a handler, the routes to that line and its state, which it reads
-only when the stop held. It goes beside that record as its supplement, so it is never
+hart's pending sources, `mtvec` and `mtvt`. It goes beside that record as its supplement, so it is never
 another trap's, and it is whole or absent. The printed notes start with their trap's start,
-`mepc` and the trap vector registers (`fatal_trap_vectors`), also for an exception,
-which names no line. It allocates, waits and panics nowhere.
-`exception::report_previous` prints it at the next boot, before the runtime prints the
-record and clears both; `peek_previous` reads it first without clearing, for an image that
+`mepc` and the trap vector registers (`fatal_trap_vectors`). It allocates, waits and panics
+nowhere. The next boot prints it inside the runtime's one report of the record
+(`Binding::report_beside`), which clears both when every line was taken; `peek_previous` reads it first without clearing, for an image that
 serves it. `report_stack_guard` prints the task stack's watchpoint.
 
 `secondary` is hart 1, in two levels with two owners. **The image's start brings it up**:

@@ -88,9 +88,9 @@ impl port::Platform for Port {
     }
 
     #[inline(always)]
-    fn close_unserved() {
+    fn close_unserved(_entered: &oer_soc_espressif_family_interrupt_table::Unserved<'_>) {
         #[cfg(target_arch = "riscv32")]
-        super::interrupt_controller::close_unserved();
+        super::interrupt_controller::close_unserved(_entered);
     }
 
     #[inline(always)]

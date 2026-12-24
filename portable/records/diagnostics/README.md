@@ -13,9 +13,9 @@ the shared conversion of its unchanged `PanicRecord` to `PreviousPanic`.
 registry class, domain/reason, captured hart or an unavailable sentinel, and domain-specific context,
 280 observation bytes, checksum and a completion marker (320 bytes total).
 The codec owns no storage, election or reset. A record is written where it lies, its
-completion marker last: `write` takes parts and refuses more than a payload holds,
-`write_words` takes words, whose count is checked as the program is built. `supplement`
-writes what was read after the record beside it, in the payload's octets past the
+completion marker last, and its size is checked as the program is built: `Whole::write`
+takes words, `Record::write_text` a name, `Record::write_in` fills one value of a fixed
+layout where it lies. `Whole::supplement` writes what was read after the record beside it, in the payload's octets past the
 committed ones, with a mark, a count and a sum of its own: it is read whole or is absent,
 and the record is whole either way. `peek`
 returns typed errors for incomplete, corrupt or unsupported records; `report` clears only

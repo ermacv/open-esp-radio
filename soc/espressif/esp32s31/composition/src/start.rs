@@ -163,6 +163,13 @@ impl Last {
     pub const fn cause(&self) -> ResetCause {
         self.causes.of(BOOT_HART)
     }
+
+    /// Why hart 1 left reset, whether the program runs it or not: with the boot hart's, it
+    /// tells which of the two reset the chip.
+    pub const fn cause_of_hart1(&self) -> ResetCause {
+        self.causes
+            .of(oer_soc_espressif_esp32s31_hal::system::platform::Hart::H1)
+    }
 }
 
 /// How the start before this one ended, with the hook's observations of an exception.

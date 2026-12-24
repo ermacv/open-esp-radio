@@ -49,8 +49,8 @@ Both runtime and bootstrap outcomes export the frame coverage reviews
 (their symbols) their stack checks applied. The reviews are the chip's, rendered in memory from its tracked
 facts with every hart, whatever harts an image runs; a chip without a
 secondary hart has no secondary entries' review
-(`stack::CoveragePolicy::of`); the pipeline passes them in `CheckInput`. The image bundle records their union, so an audit over every image of the chips sharing the family's reviews fails on a
-review none of them applied.
+(`stack::CoveragePolicy::of`); the pipeline passes them in `CheckInput`. The image bundle records their union. No tool
+compares it over the images, so a review that none of them applies is found by nobody.
 
 The stack and interrupt checks also fail when a root's walk, which follows
 calls into the ROM, reaches a function overlapping the ROM's code, naming
@@ -123,6 +123,11 @@ under every policy, by function, site and address
 (`hardware and terminal data` in `interrupt-stack.txt`). The image linker
 moves what it reaches into SRAM (below), so a reference left is one no input
 section holds.
+
+An `ecall` or an `ebreak` that the exception's handler reaches fails the image under every
+policy: each enters the handler again, which the bound of the interrupt stack does not
+count (`exception-frames` of the chip's facts). Such a bound is not proven either, so it
+sizes no stack at the link.
 
 Each interrupt table entry declares its class (`oer_soc_espressif_family_interrupt_table::Class`,
 the byte at `table-class`); a level with a level's task is the task's, every other

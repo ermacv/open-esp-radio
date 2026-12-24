@@ -123,9 +123,11 @@ fn a_binding_places_the_part_and_gives_the_right_to_the_line() {
     let written = zero.controller.writes.len();
     let bytes = || zero.controller.bytes.log.lock().unwrap().clone();
 
-    // Before its binding the timer's handler finds no part and runs nothing.
+    // Before its row is bound nobody has a right to the line, so an interrupt of it is what no
+    // hardware of ours must do: the entry finds no part, runs no handler and closes the line.
     assert!(handled().is_err());
     enter(timer_handler);
+    assert_eq!(*UNBOUND.lock().unwrap(), [TimerToken::LINE]);
 
     // The bind writes nothing to the controller, and the line stays closed.
     let mut timer: crate::Line<TimerToken> = zero.bind(tokens.timer, TimerIrq::default());

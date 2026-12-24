@@ -472,6 +472,12 @@ impl InterruptStacks {
         }
     }
 
+    /// Whether what `hart`'s bound rests on may break: a handler that can lower the level, so
+    /// that one level nests in itself, or an exception's path that enters its handler again.
+    pub(crate) fn may_nest(&self, hart: &oer_build_image_stack::HartStack) -> bool {
+        !hart.level_drops().is_empty() || !self.enters_again.is_empty()
+    }
+
     /// Whether the level `level` of hart `core` is a `Hardware` context.
     pub(crate) fn hardware_level(&self, core: u32, level: u32) -> bool {
         classes::context_class(&self.table, core, level) == Class::Hardware
@@ -516,7 +522,7 @@ impl InterruptStacks {
                     Ok(bytes) => recorded::Measured::Bytes(u64::from(bytes.get())),
                     Err(error) => recorded::Measured::Unknown(error.to_string()),
                 },
-                state: crate::stack::bound_state(hart.bytes, !hart.level_drops().is_empty()),
+                state: crate::stack::bound_state(hart.bytes, self.may_nest(hart)),
                 drops: hart
                     .level_drops()
                     .into_iter()
@@ -790,7 +796,11 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         .roots
         .address(oer_build_chip_facts::roots::RootKind::UnservedEntry)
         .ok_or("the runtime holds no declared entry of the lines without a row")?;
-    table.extend(unserved_entries(&vectors, unserved));
+    table.extend(unserved_entries(
+        &vectors,
+        unserved,
+        oer_build_chip_facts::Vectors::UNSERVED_LEVEL,
+    ));
     let exception = trap_entry(
         &facts,
         image
@@ -892,19 +902,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         ));
     }
     let misplaced = classes::misplaced(&table);
-    let enters_again = code_placement
-        .contexts
-        .iter()
-        .filter(|context| context.class.is_none())
-        .flat_map(|context| &context.strict)
-        .filter_map(|function| analysis.functions.get(function))
-        .flat_map(|facts| {
-            facts
-                .calls_to_trap
-                .iter()
-                .map(|&site| (facts.function.address, site))
-        })
-        .collect();
+    let enters_again = enters_again(analysis, &code_placement);
     let terminal_data = terminal_data(
         &ImageCode {
             elf: &oer_analysis_elf::Executable::read(elf)?,
@@ -946,6 +944,25 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         strict_data,
         enters_again,
     })
+}
+
+/// The `ecall`s and `ebreak`s of the exception's path, by function and site.
+fn enters_again(
+    analysis: &Analysis,
+    code: &CodePlacement,
+) -> Vec<(Address<Space>, Address<Space>)> {
+    code.contexts
+        .iter()
+        .filter(|context| context.class.is_none())
+        .flat_map(|context| &context.strict)
+        .filter_map(|function| analysis.functions.get(function))
+        .flat_map(|facts| {
+            facts
+                .calls_to_trap
+                .iter()
+                .map(|&site| (facts.function.address, site))
+        })
+        .collect()
 }
 
 /// The static references of the `reached` functions into cached memory,

@@ -80,6 +80,7 @@ fn boot_evidence_round_trips() {
             BootEvidence {
                 reset_reason,
                 raw_reset_reason: 3,
+                raw_reset_reason_hart1: 3,
                 end: End::Restart,
                 starts: 1,
             },
@@ -111,12 +112,6 @@ fn the_largest_end_fits_a_frame() {
             mtvec: u32::MAX,
             mtvt: u32::MAX,
             pending: [u32::MAX; TRAP_SOURCE_WORDS],
-            line: Some(TrapLine {
-                vector: u16::MAX,
-                slot: u32::MAX,
-                state: u32::MAX,
-                routed: [u32::MAX; TRAP_SOURCE_WORDS],
-            }),
         }),
     });
     let panic = End::Panic(PlatformPanic {
@@ -136,6 +131,7 @@ fn the_largest_end_fits_a_frame() {
         let boot = BootEvidence {
             reset_reason: ResetReason::CpuLockup,
             raw_reset_reason: u8::MAX,
+            raw_reset_reason_hart1: u8::MAX,
             end,
             starts: u32::MAX,
         };
