@@ -904,9 +904,8 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
     };
 
     /// Build the access point in `place`, where it stays: idle, without a
-    /// network. A handle let go drops nothing: the secrets are erased when
-    /// the machine is taken out by [`Occupied::vacate`] and dropped, and those
-    /// of a run at its end ([`Self::finish`]).
+    /// network. Its secrets are erased as its handle is let go, and those of a run at
+    /// the run's end ([`Self::finish`]).
     pub fn build(place: &mut MaybeUninit<Self>, config: ApConfig) -> Occupied<'_, Self> {
         const { Self::PLACES };
         Occupied::fill(

@@ -8706,6 +8706,11 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
         "correct: the handle's one word, spent by the take that gives its start to the caller; nothing is kept",
     ),
     (
+        "portable/memory/placement/src/occupied.rs",
+        1,
+        "correct: the handle's one word, spent by the vacating that gives its value and its place to the caller; nothing is kept",
+    ),
+    (
         "soc/espressif/family/interrupt-table/src/signal.rs",
         7,
         BY_TESTS,
@@ -11545,6 +11550,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_UNOWNED_ROWS,
     ),
     (
+        "portable/memory/placement/src/ground.rs",
+        "unsafe_code",
+        1,
+        "octets that nobody reads are the empty place of a type they hold",
+    ),
+    (
         "portable/memory/placement/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
@@ -11561,6 +11572,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         2,
         "a level's task rests on its line being disabled",
+    ),
+    (
+        "portable/memory/placement/src/occupied.rs",
+        "clippy::disallowed_types",
+        1,
+        "the value and its place leave to the caller, and with them all that the handle's destructor would drop: no guard is forgotten",
     ),
     (
         "portable/memory/placement/src/occupied.rs",

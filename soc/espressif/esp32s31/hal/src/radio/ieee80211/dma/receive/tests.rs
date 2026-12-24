@@ -1293,4 +1293,14 @@ fn the_ring_s_parts_the_ring_and_its_place_are_send() {
     send::<&'static mut MaybeUninit<RxRing<cold::Rx, BYTES, RING, Walker>>>();
 }
 
+/// The hardware may still write a ring's buffers as its handle is let go: that
+/// drops the ring, and so must give no memory away. Its release alone does.
+#[test]
+fn a_ring_let_go_gives_no_memory_away() {
+    type Walker = crate::radio::ieee80211::registers::WifiRxDmaRegisters;
+    assert!(!core::mem::needs_drop::<
+        RxRing<cold::Rx, BYTES, RING, Walker>,
+    >());
+}
+
 mod start;
