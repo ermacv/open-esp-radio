@@ -91,7 +91,9 @@ fn named_codes_build_a_disabled_sm_power_save_and_the_longest_aggregate() {
     assert_eq!(u16::from_le_bytes([capability[2], capability[3]]), 0x006e);
     let peer = ht_peer_capabilities(&capability).unwrap();
     assert_eq!(
-        HtAmpduParameters::from_bytes([peer.ampdu_parameters()]).max_ampdu_length(),
+        HtAmpduParameters::from_bytes([peer.ampdu_parameters()])
+            .max_ampdu_length()
+            .get(),
         65_535
     );
     assert_eq!(
@@ -243,7 +245,7 @@ fn ampdu_parameters_name_the_maximum_length_and_spacing() {
     let lengths: [u32; 4] = [8_191, 16_383, 32_767, 65_535];
     for (exponent, length) in lengths.into_iter().enumerate() {
         let parameters = HtAmpduParameters::from_bytes([exponent as u8 | 6 << 2]);
-        assert_eq!(parameters.max_ampdu_length(), length);
+        assert_eq!(parameters.max_ampdu_length().get(), length);
         assert_eq!(parameters.spacing(), MinimumMpduStartSpacing::Us8);
     }
 }

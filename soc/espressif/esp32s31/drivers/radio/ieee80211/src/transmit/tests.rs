@@ -997,7 +997,7 @@ fn assert_programmed<'id, M: MacPlacement>(
     let program = program::aggregate(
         &burst(bench.port, burst_rate(), SPACING, chain),
         Ampdu {
-            octets,
+            octets: PsduOctets::new(octets),
             count: MacTxDescriptorCount::of_head_and(rest),
         },
         settings(contention, lifetime, interface),

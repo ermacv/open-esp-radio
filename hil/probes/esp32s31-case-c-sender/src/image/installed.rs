@@ -7,8 +7,9 @@ use core::task::Poll;
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::data::Sealed;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AmpduCapabilities, AmpduLengthTable, Channel, GateNow, GatePort, Install, InterfaceLayout,
-    PhyFormat, PortBase, PortPools, PortRates, RadioLayout, Station, TransmitGate,
+    AmpduCapabilities, AmpduLengthTable, ChainLength, Channel, GateNow, GatePort, Install,
+    InterfaceLayout, LongestAmpdu, PhyFormat, PortBase, PortPools, PortRates, RadioLayout, Station,
+    TransmitGate,
 };
 use oer_protocols_radio_contracts_installation::Mint;
 
@@ -46,10 +47,11 @@ pub(super) struct ProbeRadio<'id>(PhantomData<fn(&'id ()) -> &'id ()>);
 /// The A-MPDUs the sender makes: HT, up to its longest PSDU (IEEE Std
 /// 802.11-2020, 9.4.2.55.3: 2^16 - 1 octets), and HE, up to what the
 /// queue's length holds, as many; the rate's longest PPDU bounds both.
-pub(super) const AMPDU_LENGTHS: AmpduLengthTable = AmpduLengthTable::uniform(65_535);
+pub(super) const AMPDU_LENGTHS: AmpduLengthTable =
+    AmpduLengthTable::uniform(Some(LongestAmpdu::constant::<65_535>()));
 
 /// What the port aggregates, at most `max_subframes` frames each.
-pub(super) const fn ampdu(max_subframes: u16) -> AmpduCapabilities {
+pub(super) const fn ampdu(max_subframes: ChainLength) -> AmpduCapabilities {
     AmpduCapabilities {
         max_subframes,
         formats: PhyFormat::Ht.set().union(PhyFormat::He.set()),

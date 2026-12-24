@@ -422,7 +422,7 @@ fn linked(to: &Addresses, request: &service::Stream) -> Result<Linked, service::
                     }),
                     ht: window.map(|_| HtLimits {
                         spacing,
-                        max_length: 65_535,
+                        max_length: oer_protocols_ieee80211_wire::ampdu::PsduOctets::new(65_535),
                     }),
                     windows: [None; 8],
                     management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,

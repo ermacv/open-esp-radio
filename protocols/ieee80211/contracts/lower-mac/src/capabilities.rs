@@ -2,6 +2,7 @@
 
 use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::{
+    ampdu::SubframeDistance,
     channel::{Band, Channel, ChannelWidth},
     he::HeChannelWidthSet,
     ht::MinimumMpduStartSpacing,
@@ -259,11 +260,6 @@ pub struct LowerMacCapabilities {
     pub edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit,
 }
 
-/// The larger of two octet counts.
-const fn larger(one: u32, two: u32) -> u32 {
-    if one > two { one } else { two }
-}
-
 impl LowerMacCapabilities {
     /// Whether the backend tunes to `channel`.
     pub const fn supports_channel(self, channel: Channel) -> bool {
@@ -292,26 +288,26 @@ impl LowerMacCapabilities {
 
     /// The largest minimum subframe an aggregate at a rate the backend sends
     /// asks: its fastest rates' at the longest spacing.
-    pub const fn largest_minimum_subframe(self) -> u32 {
-        larger(
-            larger(self.largest_ht(Width::Mhz20), self.largest_ht(Width::Mhz40)),
-            larger(self.largest_he(Width::Mhz20), self.largest_he(Width::Mhz40)),
-        )
+    pub const fn largest_minimum_subframe(self) -> SubframeDistance {
+        let ht = self
+            .largest_ht(Width::Mhz20)
+            .longer(self.largest_ht(Width::Mhz40));
+        let he = self
+            .largest_he(Width::Mhz20)
+            .longer(self.largest_he(Width::Mhz40));
+        ht.longer(he)
     }
 
     /// [`Self::largest_minimum_subframe`] of the HT rates at `width`.
-    const fn largest_ht(self, width: Width) -> u32 {
-        let mut largest = 0;
+    const fn largest_ht(self, width: Width) -> SubframeDistance {
+        let mut largest = SubframeDistance::ZERO;
         let mut index = 0;
         while let Some(mcs) = HtMcs::new(index)
             && let Some(rate) = HtRate::new(mcs, width.bandwidth(), HtGuardInterval::Short)
         {
             index = index.saturating_add(1);
             if self.formats.ht.includes(width.set()) && self.rates.supports(PhyRate::Ht(rate)) {
-                largest = larger(
-                    largest,
-                    rate.minimum_subframe(MinimumMpduStartSpacing::Us16),
-                );
+                largest = largest.longer(rate.minimum_subframe(MinimumMpduStartSpacing::Us16));
             }
         }
         largest
@@ -319,13 +315,13 @@ impl LowerMacCapabilities {
 
     /// [`Self::largest_minimum_subframe`] of the HE rates at `width`: DCM
     /// halves a rate, and the coding does not change it.
-    const fn largest_he(self, width: Width) -> u32 {
+    const fn largest_he(self, width: Width) -> SubframeDistance {
         let fec = if self.rates.he_ldpc.is_supported() {
             FecCoding::Ldpc
         } else {
             FecCoding::Bcc
         };
-        let mut largest = 0;
+        let mut largest = SubframeDistance::ZERO;
         let mut streams = 1;
         while let Some(count) = SpatialStreams::new(streams) {
             streams = streams.saturating_add(1);
@@ -342,10 +338,7 @@ impl LowerMacCapabilities {
             {
                 index = index.saturating_add(1);
                 if self.formats.he.includes(width.set()) && self.rates.supports(PhyRate::He(rate)) {
-                    largest = larger(
-                        largest,
-                        rate.minimum_subframe(MinimumMpduStartSpacing::Us16),
-                    );
+                    largest = largest.longer(rate.minimum_subframe(MinimumMpduStartSpacing::Us16));
                 }
             }
         }
@@ -412,9 +405,9 @@ mod tests {
     #[test]
     fn the_largest_minimum_subframe_is_the_fastest_offered_rate_s() {
         let narrow = capabilities(Width::Mhz20.set());
-        assert_eq!(narrow.largest_minimum_subframe(), 230);
+        assert_eq!(narrow.largest_minimum_subframe().get(), 230);
         let wide = capabilities(Width::Mhz20.set().union(Width::Mhz40.set()));
-        assert_eq!(wide.largest_minimum_subframe(), 300);
+        assert_eq!(wide.largest_minimum_subframe().get(), 300);
         let no_he = LowerMacCapabilities {
             rates: RateSupport {
                 he_max_mcs: None,
@@ -422,7 +415,7 @@ mod tests {
             },
             ..narrow
         };
-        assert_eq!(no_he.largest_minimum_subframe(), 145);
+        assert_eq!(no_he.largest_minimum_subframe().get(), 145);
     }
 
     /// A rate is sent at a bandwidth its format is offered at: on a 40 MHz
