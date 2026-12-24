@@ -9,6 +9,7 @@ description = "The one named busy-wait a driver of the open ESP radio may make"
 
 [dependencies]
 oer-portable-time-values = { path = "../../values" }
+oer-portable-values-counter = { path = "../../../values/counter" }
 
 [dev-dependencies]
 oer-portable-time-model = { path = "../../model" }

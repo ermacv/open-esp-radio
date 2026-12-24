@@ -42,15 +42,16 @@ impl<'a, A: Answers> Counting<'a, A> {
 }
 
 impl<A: Answers> SettleCounter for Counting<'_, A> {
-    fn begin(&self, ask: Ask) -> u32 {
+    type Counter = oer_portable_machine_model::RunSteps;
+    fn begin(&self, ask: Ask) -> oer_portable_values_counter::Ticks<Self::Counter> {
         self.log.begin(ask)
     }
 
-    fn cycles(&self, limit: SettleLimit) -> u32 {
+    fn cycles(&self, limit: SettleLimit) -> oer_portable_values_counter::Ticks<Self::Counter> {
         self.log.cycles(limit)
     }
 
-    fn sample(&self) -> u32 {
+    fn sample(&self) -> oer_portable_values_counter::Reading<Self::Counter> {
         self.log.sample()
     }
 }

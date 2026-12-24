@@ -7692,6 +7692,7 @@ const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
             "oer-portable-records-contracts-events",
             "oer-portable-memory-hand-over",
             "oer-portable-time-values",
+            "oer-portable-values-counter",
             "oer-protocols-network-core",
             "oer-protocols-network-contracts-ethernet",
             "oer-protocols-network-wire",
@@ -10855,12 +10856,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "soc/espressif/esp32s31/hal/src/peripherals/entropy.rs",
         "clippy::disallowed_methods",
         1,
-        BY_SMALL_BLOCKS,
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/peripherals/usb_serial_jtag.rs",
-        "clippy::disallowed_methods",
-        2,
         BY_SMALL_BLOCKS,
     ),
     (

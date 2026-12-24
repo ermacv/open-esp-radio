@@ -20,6 +20,34 @@ facts about the Wi-Fi stamp are cataloged as
   its own domain, armed through a port or driver operation, never an
   `oer_portable_time_contracts_clock::Timer`.
 
+## A counter's ticks
+
+A free-running counter (a hart's `mcycle`, a port's bus clock, the counter a test
+lends) counts its own steps and no microseconds. What it says has two types of
+`oer-portable-values-counter`, both of which name it:
+
+- `Reading<C>`: where the counter `C` stood, at 32 bits, or `Reading<C, u64>`. It
+  wraps at that width, so a reading has no order and no epoch: `since` gives the span
+  between two. A hart's low word wraps in 13.4 s at 320 MHz; a span that can be longer
+  is read at 64 bits, and `narrow` says when a record's 32 bits cannot hold it.
+- `Ticks<C>`: a span. `SignedTicks<C>` is one with its sign: how far one reading lies
+  after another, or before it.
+
+A reading goes where its counter goes. Each hart has its own cycle counter, and
+`oer_portable_machine_riscv::HartCycles` is no `Send` type: neither are its readings,
+so a reading of one hart does not meet another's. Spans do, where one clock drives both
+harts.
+
+A span is a time only by its counter's rate: `oer-portable-time-values`'s
+`CounterRate<C>` holds the counter's
+`Hertz` and is bound to it as the rate is adopted (`CycleCounter::new`). The rounding
+stands in the operation's name: a limit goes up (`ticks_up`, `micro_up`, `time_up`), a
+measurement down (`time_down`).
+
+`SettleCounter`, on which a driver's settle is counted, names its counter the same way.
+A bare count is the counter's register, a word of a cell, or a field of a record that
+crosses the link.
+
 ## Domains
 
 | Domain | Counted by | Type | Relation to monotonic time |

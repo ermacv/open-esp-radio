@@ -115,13 +115,7 @@ pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
     crate::wait::short_settle(counter, crate::wait::SETTLE_TWO_MICROS);
     // The poll begins here: the settle before it is its hold, not its
     // bound.
-    let started = if K::COUNTS {
-        crate::wait::poll::poll_started(counter)
-    } else if W::WATCHES {
-        counter.sample()
-    } else {
-        0
-    };
+    let started = (K::COUNTS || W::WATCHES).then(|| counter.sample());
     let (kind, reads, ready) = match poll {
         ReadyPoll::Tone => {
             let mut reads = 0_u16;
@@ -147,17 +141,18 @@ pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
             (Polled::PwdetReady, reads, ready)
         }
     };
-    if W::WATCHES {
+    if W::WATCHES
+        && let Some(started) = started
+    {
         watch.conversion(Readiness {
-            elapsed_micros: crate::wait::poll::micros_of(
-                counter,
-                counter.sample().wrapping_sub(started),
-            ),
+            elapsed_micros: crate::wait::poll::micros_of(counter, counter.sample().since(started)),
             observations: reads,
             ready,
         });
     }
-    crate::wait::poll::poll_ended(counter, kind, started, u32::from(reads), ready);
+    if K::COUNTS {
+        crate::wait::poll::poll_ended(counter, kind, started, u32::from(reads), ready);
+    }
     if ready == crate::wait::Seen::NotReady {
         record.exhausted(site, Transaction::SarReady);
         return Err(PhyFault);

@@ -126,7 +126,7 @@ fn a_result_is_met_by_itself_alone() {
 fn a_spread_keeps_its_least_its_most_and_its_mean() {
     let mut spread = Spread::EMPTY;
     for cycles in [5, 3, 10] {
-        spread.add(cycles);
+        spread.add(Ticks::new(cycles));
     }
     assert_eq!(
         spread.value(),

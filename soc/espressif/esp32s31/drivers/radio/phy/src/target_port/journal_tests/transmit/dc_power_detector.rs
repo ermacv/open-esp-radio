@@ -551,13 +551,20 @@ struct Spanned<'l, A: Answers> {
 }
 
 impl<A: Answers> oer_portable_time_contracts_settle::SettleCounter for Spanned<'_, A> {
-    fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
+    type Counter = oer_portable_machine_model::RunSteps;
+    fn cycles(
+        &self,
+        limit: oer_portable_time_contracts_settle::SettleLimit,
+    ) -> oer_portable_values_counter::Ticks<Self::Counter> {
         self.log.cycles(limit)
     }
-    fn begin(&self, ask: oer_portable_time_contracts_settle::Ask) -> u32 {
+    fn begin(
+        &self,
+        ask: oer_portable_time_contracts_settle::Ask,
+    ) -> oer_portable_values_counter::Ticks<Self::Counter> {
         self.log.begin(ask)
     }
-    fn sample(&self) -> u32 {
+    fn sample(&self) -> oer_portable_values_counter::Reading<Self::Counter> {
         self.log.sample()
     }
 }

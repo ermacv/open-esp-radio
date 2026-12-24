@@ -116,7 +116,7 @@ mod tests {
         WaitSample {
             systimer_micros,
             cycles: 0,
-            alarm_to_poll_cycles: 0,
+            alarm_to_poll_cycles: Some(0),
             alarms,
         }
     }

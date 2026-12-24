@@ -24,7 +24,8 @@ use core::marker::PhantomData;
 use crate::system::root::rights::ConsoleParts;
 use oer_portable_memory_placement::Right;
 use oer_portable_records_diagnostics::{Note, Patience, Written};
-use oer_portable_time_values::Duration;
+use oer_portable_time_values::{CounterRate, Duration};
+use oer_portable_values_counter::{Reading, Ticks};
 use oer_soc_espressif_esp32s31_pac::{
     cnnt_sys::UsbSerialJtagPhyClockReset,
     hp_sys_clkrst::UsbSerialJtagBusClock,
@@ -40,6 +41,7 @@ use oer_soc_espressif_family_drivers_usb_serial_jtag::{
 
 use crate::system::boot::{FASTEST_CPU, SLOWEST_CPU};
 use oer_portable_machine_mmio::{At, InterruptSource, Placement};
+use oer_portable_machine_riscv::HartCycles;
 
 #[cfg(test)]
 mod tests;
@@ -88,48 +90,37 @@ pub struct Endpoint<P: Placement = UsbSerialJtagPlacement>(UsbSerialJtagTask<P>)
 /// longer, up to [`EARLY_RECORD_LONGEST`]; at the fastest the wait is this.
 const EARLY_WAIT: Duration = Duration::from_millis(10);
 
-const MICROS_PER_SECOND: u64 = 1_000_000;
-
 /// The early writer's patience: [`EARLY_WAIT`] in cycles of the fastest
 /// CPU, rounded up.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the small peripherals as units remove it: the divisor is a constant, in a const item"
-)]
-pub const EARLY_PATIENCE: Patience = const {
-    let cycles = (EARLY_WAIT.as_micros() * FASTEST_CPU.get() as u64).div_ceil(MICROS_PER_SECOND);
-    if cycles > u32::MAX as u64 {
+pub const EARLY_PATIENCE: Patience<HartCycles> = const {
+    let Some(cycles) = CounterRate::new(FASTEST_CPU).ticks_up(EARLY_WAIT).narrow() else {
         panic!("the early wait's cycles fit the 32-bit counter");
-    }
-    // The counter's difference is read modulo 2^32: the wait must stay well
-    // below one wrap at the fastest rate.
-    if cycles > (u32::MAX / 2) as u64 {
+    };
+    // The span is read modulo 2^32: the wait must stay well below one wrap at
+    // the fastest rate.
+    if cycles.reaches(Ticks::new(u32::MAX / 2)) {
         panic!("the early wait lies within half the counter's wrap");
     }
-    Patience::cycles(cycles as u32)
+    Patience::cycles(cycles)
 };
 
 /// The longest an early record waits for room: [`EARLY_PATIENCE`]'s cycles
 /// at the slowest rate the CPU runs at ([`SLOWEST_CPU`]), rounded up. A faster
 /// CPU waits shorter. The bootstrap's watchdog counts it after the boot's
 /// deadline.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the small peripherals as units remove it: the divisor is a constant, in a const item"
-)]
-pub const EARLY_RECORD_LONGEST: Duration = Duration::from_micros(
-    (EARLY_PATIENCE.get() as u64 * MICROS_PER_SECOND).div_ceil(SLOWEST_CPU.get() as u64),
-);
+pub const EARLY_RECORD_LONGEST: Duration =
+    CounterRate::new(SLOWEST_CPU).time_up(EARLY_PATIENCE.get().wide());
 
 impl<P: Placement, B: Placement, C: Placement> Console for ConsoleRegisters<P, B, C> {
     type Endpoint = Endpoint<P>;
-    const PATIENCE: Patience = EARLY_PATIENCE;
+    type Counter = HartCycles;
+    const PATIENCE: Patience<HartCycles> = EARLY_PATIENCE;
 
     fn endpoint(&mut self) -> &mut Endpoint<P> {
         &mut self.task
     }
 
-    fn cycles() -> u32 {
+    fn cycles() -> Reading<HartCycles> {
         #[cfg(target_arch = "riscv32")]
         {
             oer_portable_machine_riscv::cycle32()
@@ -138,7 +129,7 @@ impl<P: Placement, B: Placement, C: Placement> Console for ConsoleRegisters<P, B
         // install them only. The arm lets host builds type-check the writer.
         #[cfg(not(target_arch = "riscv32"))]
         {
-            0
+            Reading::new(0)
         }
     }
 }

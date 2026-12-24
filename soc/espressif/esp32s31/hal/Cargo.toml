@@ -48,6 +48,7 @@ oer-portable-records-diagnostics = { path = "../../../../portable/records/diagno
 oer-portable-memory-dma = { path = "../../../../portable/memory/dma" }
 oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
+oer-portable-values-counter = { path = "../../../../portable/values/counter" }
 oer-portable-time-contracts-settle = { path = "../../../../portable/time/contracts/settle" }
 oer-soc-espressif-esp32s31-pac = { path = "../pac" }
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../ip/hp-sys-clkrst/block" }

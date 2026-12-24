@@ -20,46 +20,16 @@ pub use counters::{Counters, Counting, Counts, CountsReader, ReadingClock};
 
 mod counters;
 
-/// A reading of the diagnostics' own clock. Its unit is the clock's, which
-/// its image chooses (a hart's cycles, for one): it is no instant of the
-/// service's clock and none of a second.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Reading(u64);
+/// The counter of a service's diagnostics, which its image chooses and reads
+/// at 64 bits (a hart's cycles, for one): no clock of the service's, and its
+/// ticks no part of a second.
+pub enum DiagnosticsClock {}
 
-impl Reading {
-    /// The clock's `count`, which may wrap.
-    pub const fn new(count: u64) -> Self {
-        Self(count)
-    }
+/// A span of [`DiagnosticsClock`].
+pub type Ticks = oer_portable_values_counter::Ticks<DiagnosticsClock, u64>;
 
-    /// The span from `earlier` to this.
-    #[must_use]
-    pub const fn since(self, earlier: Self) -> Ticks {
-        Ticks(self.0.wrapping_sub(earlier.0))
-    }
-}
-
-/// A span of the diagnostics' own clock, in its unit. Sums of it wrap.
-#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
-pub struct Ticks(u64);
-
-impl Ticks {
-    /// `count` of the clock's units.
-    pub const fn new(count: u64) -> Self {
-        Self(count)
-    }
-
-    /// The units, for a record that carries them.
-    pub const fn count(self) -> u64 {
-        self.0
-    }
-
-    /// This span and `more`.
-    #[must_use]
-    pub const fn plus(self, more: Self) -> Self {
-        Self(self.0.wrapping_add(more.0))
-    }
-}
+/// Where [`DiagnosticsClock`] stood.
+pub type Reading = oer_portable_values_counter::Reading<DiagnosticsClock, u64>;
 
 /// An image's diagnostics of its network service.
 pub trait Diagnostics {
@@ -189,7 +159,7 @@ impl Diagnosis {
             *count = count.wrapping_add(more);
         }
         for (ticks, more) in stage_ticks.iter_mut().zip(other.stage_ticks) {
-            *ticks = ticks.plus(more);
+            *ticks = ticks.wrapping_add(more);
         }
     }
 
@@ -319,7 +289,7 @@ impl<D: Diagnostics> Tally<D> {
         if self.on() {
             let now = diagnostics.clock();
             if let Some(ticks) = self.counts.stage_ticks.get_mut(usize::from(stage as u8)) {
-                *ticks = ticks.plus(now.since(self.last));
+                *ticks = ticks.wrapping_add(now.since(self.last));
             }
             self.last = now;
         }

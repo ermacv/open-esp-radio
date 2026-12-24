@@ -22,6 +22,8 @@ mod book;
 )]
 mod case_c;
 #[cfg(target_arch = "riscv32")]
+mod cells;
+#[cfg(target_arch = "riscv32")]
 #[path = "../../esp32s31-case-c-sender/src/diagnostic.rs"]
 mod diagnostic;
 #[cfg(target_arch = "riscv32")]
