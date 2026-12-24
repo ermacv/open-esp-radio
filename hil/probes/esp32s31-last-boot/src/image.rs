@@ -91,7 +91,11 @@ impl Observe for Twice {
         Controller::exception(claim, frame, stop, beside);
         // ORDERING: Relaxed: this hart stored it before the exception.
         if AGAIN.load(Ordering::Relaxed) {
-            oer_portable_machine_riscv::illegal_instruction()
+            // The second exception at an address of its own: a load past the PSRAM.
+            #[allow(unsafe_code)]
+            // SAFETY: no attribute of the hart admits the access, which faults.
+            let word = unsafe { (0x53ff_f5a8 as *const u32).read_volatile() };
+            core::hint::black_box(word);
         }
     }
 }
@@ -124,18 +128,14 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
             for control in [0x2070_103c, 0x2070_1040] {
                 (control as *mut u32).write_volatile(read(control) & !(1 << 31));
             }
-            if chip.last().starts >= 3 {
-                let control = 0x20587048 as *mut u32;
-                control.write_volatile(control.read_volatile() | 0x44);
-                control.write_volatile(control.read_volatile() & !0x44);
-                words[31] = 1;
-            }
-            for (at, word) in words.iter_mut().enumerate().skip(20).take(11) {
+            for (at, word) in words.iter_mut().enumerate().skip(20).take(6) {
                 *word = match at {
-                    20..28 => read(0x2d00_2068 + 4 * (at - 20)),
-                    28 => read(0x2d00_2000),
-                    29 => read(0x2d00_2044),
-                    _ => read(0x2d00_2048),
+                    20 => read(0x2d00_2000),
+                    21 => read(0x2d00_2088),
+                    22 => read(0x2d00_2044),
+                    23 => read(0x2d00_20cc),
+                    24 => read(0x2058_7048),
+                    _ => read(0x2d00_2060),
                 };
             }
             words
