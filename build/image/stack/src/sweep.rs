@@ -283,9 +283,9 @@ fn fact(
 }
 
 /// The constants that a straight stretch of code gives its registers: from a label, a
-/// call or the end of another path on, with the address of the instruction that made
-/// each. It knows nothing of what came before the stretch, and so holds whatever the
-/// value analysis did of the rest of the function.
+/// call or the end of another path on, with the address of the first instruction that
+/// each rests on. It knows nothing of what came before the stretch, and so holds whatever
+/// the value analysis did of the rest of the function.
 #[derive(Clone, Copy)]
 struct Stretch([Option<(Address<Image>, u32)>; 32]);
 
@@ -295,25 +295,30 @@ impl Stretch {
     /// Past `instruction` at `pc`.
     fn step(&mut self, instruction: &Instruction, pc: Address<Image>) {
         let made = instruction.value().single().and_then(|computation| {
-            computation.constant(pc).or_else(|| {
+            let whole = computation.constant(pc).or_else(|| {
                 match (computation.op, computation.left, computation.right) {
                     // `li` adds to the register that is always zero.
                     (IntegerOp::Add, Input::Register(Reg::ZERO), Input::Immediate(value)) => {
                         Some(value)
                     }
+                    _ => None,
+                }
+            });
+            whole.map(|value| (pc, value)).or_else(|| {
+                match (computation.op, computation.left, computation.right) {
                     (IntegerOp::Add, Input::Register(from), Input::Immediate(more)) => self
                         .0
                         .get(from.get())
                         .copied()
                         .flatten()
-                        .map(|(_, value)| value.wrapping_add(more)),
+                        .map(|(first, value)| (first, value.wrapping_add(more))),
                     _ => None,
                 }
             })
         });
         for register in instruction.writes().integers() {
             if let Some(slot) = self.0.get_mut(register.get()) {
-                *slot = made.map(|value| (pc, value));
+                *slot = made;
             }
         }
         if !matches!(instruction.flow(), Flow::Next | Flow::Branch { .. }) {
@@ -883,7 +888,7 @@ pub(crate) fn transfers(
         .into_iter()
         .map(|(site, arguments)| {
             let arguments = arguments.map(|made| {
-                made.filter(|&(made, _)| labels.range(made..=site).all(|&label| label == made))
+                made.filter(|&(first, _)| labels.range(first..=site).all(|&label| label == first))
                     .map(|(_, value)| value)
             });
             (site, arguments)

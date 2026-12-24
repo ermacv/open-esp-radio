@@ -3391,6 +3391,22 @@ fn an_entry_of_a_jump_table_ends_a_stretch_too() {
 }
 
 #[test]
+fn an_entry_between_the_two_steps_of_a_constant_ends_its_stretch() {
+    // Behind the table's jump at 20: `lui a2, 1` at 24, `addi a2, a2, -8` at 28, the call
+    // at 32. Who enters at 28 has another `a2`.
+    let code = || {
+        let mut code = dispatch(false);
+        code.words.truncate(6);
+        code.words
+            .extend([0x0000_1637, 0xff86_0613, call(TEXT + 32, TEXT + 0x100), RET]);
+        code
+    };
+    let entered = |entries: &[u32]| stretched_a2(&labelled(&[code()], entries));
+    assert_eq!(entered(&[TEXT + 24, TEXT + 36]), [(32, Some(4_088))]);
+    assert_eq!(entered(&[TEXT + 24, TEXT + 28]), [(32, None)]);
+}
+
+#[test]
 fn the_analysis_charges_each_table_entry_it_follows() {
     // An unresolved tail through the labelled table at `RODATA`.
     let transfer = Transfer {
