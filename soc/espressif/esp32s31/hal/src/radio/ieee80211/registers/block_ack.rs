@@ -333,8 +333,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         commit_extra_softap_entry(block);
         set_extra_softap_latch(block, oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Latched);
 
-        // Preserve the complete vendor readback order. The values feed only
-        // wifi_log in the blob and therefore do not cross this boundary.
+        // REDUNDANT: five reads of the entry just committed, in the vendor's order. Their values
+        // feed his wifi_log alone (complete `hal_agreement_add_extra_softap_rx_ba`, the source
+        // above). Whether the entry is whole without the reads under the latch no run has shown,
+        // so they stay.
         let _ = block.read_extra_softap_rx_block_ack_peer_tail_and_policy();
         let _ = block.read_extra_softap_rx_block_ack_peer_head();
         let _ = block.read_extra_softap_rx_block_ack_start_sequence();

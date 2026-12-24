@@ -21,6 +21,7 @@
 //! station's has 0 to 3 of the ordinary bank alone (`ampdu_alloc_rx_ba_index`). Ours gives the
 //! station the ordinary bank whole, since the access point has a bank of its own.
 
+use oer_ip_espressif_wifi_mac_block::registers::entry_peer_control;
 use oer_portable_values_bounded::{Index, Length, bits::U32};
 use oer_protocols_ieee802_wire::{Eui48, Eui48Kind, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -41,10 +42,10 @@ use oer_soc_espressif_esp32s31_hal::{
     types::MacInterface,
 };
 
-use crate::{staged::Asked, transmit::entries};
-
-/// The agreements one bank holds.
-const BANK: usize = 8;
+use crate::{
+    staged::Asked,
+    transmit::entries::{self, BANK},
+};
 
 const ORDINARY: [MacRxBlockAckEntryIndex; BANK] = {
     let mut bank = [match MacRxBlockAckEntryIndex::new(0) {
@@ -83,7 +84,9 @@ const SECOND: [MacExtraSoftApRxBlockAckEntryIndex; BANK] = {
 };
 
 /// The window that the MAC is given for every agreement, whatever was agreed: the reorder of the
-/// engine keeps the agreed one.
+/// engine keeps the agreed one. The standard's recipient has the smaller of 64 and the agreed size
+/// (IEEE Std 802.11-2020, 10.25.6.3). The two differ for a peer alone that sends past its window:
+/// its frame is acknowledged, and moves the window of the reorder.
 ///
 /// SOURCE(esp32s31): `libnet80211[ieee80211_ht.o]::ht_recv_action_ba_addba_request` of
 /// `esp32-wifi-lib@66c5b501` passes 64 to `ic_add_rx_ba` and `ic_add_extra_softap_rx_ba`
@@ -94,7 +97,7 @@ const WINDOW: MacRxBlockAckWindow = match MacRxBlockAckWindow::new(64) {
 };
 
 /// The most keys an interface has: a key for each entry of the table.
-const KEYS: usize = 25;
+const KEYS: usize = entry_peer_control::COUNT;
 
 /// An interface's receive rule, as the port narrows what the MAC passes to it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
