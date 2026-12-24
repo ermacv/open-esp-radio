@@ -157,6 +157,7 @@ fn beacon_association_and_peer_rate_admission_use_the_supplied_profile() {
         channel: bss.channel.get(),
         peer_ht: None,
         security: LinkProtection::Ccmp,
+        elements: crate::security::BssSecurityElements::OPEN,
         protection,
     }
     .write(&mut response);
