@@ -21,7 +21,13 @@ mod book;
     expect(dead_code, reason = "the sender's half is esp32s31-case-c-sender's")
 )]
 mod case_c;
-#[cfg(target_arch = "riscv32")]
+// The stamps between the handlers and the radio task: the host tests those of a span
+// past the counter's word.
+#[cfg(any(test, target_arch = "riscv32"))]
+#[cfg_attr(
+    not(target_arch = "riscv32"),
+    expect(dead_code, reason = "the chip's image alone takes the other cells")
+)]
 mod cells;
 #[cfg(target_arch = "riscv32")]
 #[path = "../../esp32s31-case-c-sender/src/diagnostic.rs"]

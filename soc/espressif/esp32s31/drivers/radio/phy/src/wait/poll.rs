@@ -110,7 +110,8 @@ pub(crate) fn poll_ended<K: SettleCounter + WaitTally + ?Sized>(
 /// `span` of `counter` as its time, in whole microseconds, rounded down: how many of
 /// its one-microsecond limits lie in it.
 pub(crate) fn told<K: SettleCounter + ?Sized>(counter: &K, span: Ticks<K::Counter>) -> PollSpan {
-    // A limit of a microsecond has a tick on every counter: it is rounded up.
+    // By the counter's own microsecond: a settle's counter gives its limits' ticks and
+    // names no rate. A microsecond has a tick on every counter, for it is rounded up.
     PollSpan::from_micros(
         span.whole(counter.cycles(super::SETTLE_ONE_MICRO))
             .map_or(0, u64::from),

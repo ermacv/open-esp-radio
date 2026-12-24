@@ -62,6 +62,8 @@ oer-hil-services-radio-pair = { path = "../../services/radio-pair" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }
 
 [dev-dependencies]
+oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
+oer-portable-values-counter = { path = "../../../portable/values/counter" }
 oer-hil-services-radio-pair = { path = "../../services/radio-pair" }
 
 [build-dependencies]

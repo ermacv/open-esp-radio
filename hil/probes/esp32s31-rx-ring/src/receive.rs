@@ -180,10 +180,10 @@ pub(crate) mod stamps {
     use oer_portable_machine_riscv::HartCycles;
     use oer_portable_values_counter::{Reading, Ticks};
 
-    use crate::cells::{Between, LongStamp, Longest, Stamp, Sum};
+    use crate::cells::{Between, LongStamp, Longest, Stamp, Sum, held};
 
-    // The MAC handler's: its first entry since the last service, and its
-    // last statement.
+    // The MAC handler's: its first entry since the last service, and the last
+    // statement of its last entry with a receive cause.
     static CAUSE: Stamp = Stamp::new();
     static EXIT: Stamp = Stamp::new();
     // The first entry with `Auxiliary` alone since the last entry with
@@ -224,7 +224,7 @@ pub(crate) mod stamps {
     pub(crate) fn cause(at: Reading<HartCycles, u64>) {
         CAUSE.keep(at.low());
         if let Some(auxiliary) = AUXILIARY.take() {
-            SPANS.with(at.since(auxiliary).narrow().unwrap_or(Ticks::MAX));
+            SPANS.with(held(at.since(auxiliary)));
         }
     }
 
@@ -247,7 +247,9 @@ pub(crate) mod stamps {
         SPANS.take()
     }
 
-    /// The MAC handler's last statement.
+    /// The last statement of a MAC handler's entry with a receive cause, which pends
+    /// the keeper: the gap to its poll is short of the counter's word. An entry with none
+    /// pends nobody, and the next poll may be minutes away.
     pub(crate) fn exit(at: Reading<HartCycles>) {
         EXIT.set(at);
     }
