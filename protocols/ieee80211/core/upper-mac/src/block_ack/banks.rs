@@ -40,7 +40,7 @@ use super::{
 };
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AgreementData, AgreementDataMut, AgreementIs, AgreementNow, AgreementPlace, AgreementSlot,
+    AgreementData, AgreementDataMut, AgreementIs, AgreementNext, AgreementPlace, AgreementSlot,
     Ieee80211Capabilities, InterfaceRole, LinkCommands, Stopped, SupportedBlockAck, SupportedTid,
 };
 
@@ -671,12 +671,6 @@ impl<
         if its >= usize::from(self.share.0) {
             return Err(asked.declined());
         }
-        let Some(free) = self.banks.iter_mut().find_map(|bank| match bank.now() {
-            AgreementNow::Slot(free) => Some(free),
-            AgreementNow::Running(_) => None,
-        }) else {
-            return Err(asked.declined());
-        };
         let Some(tid) = SupportedTid::<T::Caps>::new(lane.tid) else {
             return Err(asked.declined());
         };
@@ -692,11 +686,24 @@ impl<
         let window = negotiation.window();
         let agreement =
             SupportedBlockAck::new(from.address, tid, negotiation.starting_sequence(), window);
-        free.add(port, &agreement, |()| Active {
-            peer: lane.peer,
-            agreement,
-            session: RxBlockAckSession::activate(negotiation),
+        // The first bank that is free takes it; a running one stays.
+        let added = self.banks.iter_mut().find_map(|bank| {
+            bank.write(
+                port,
+                |()| {
+                    let active = Active {
+                        peer: lane.peer,
+                        agreement,
+                        session: RxBlockAckSession::activate(negotiation),
+                    };
+                    Some((agreement, active))
+                },
+                |_| AgreementNext::Stays,
+            )
         });
+        if added.is_none() {
+            return Err(asked.declined());
+        }
         Ok(AddbaOutcome::Accepted {
             window: window.window(),
         })
@@ -716,18 +723,20 @@ impl<
         let Some(bank) = self.banks.get_mut(index) else {
             return;
         };
-        let Some(agreement) = active(bank).map(|active| active.agreement.starting_at(start)) else {
-            return;
-        };
-        if let AgreementNow::Running(live) = bank.now() {
-            live.restart(port, &agreement);
-        }
-        let Some(active) = active_mut(bank) else {
-            return;
-        };
-        let lane = active.lane();
+        let mut begun = None;
         let frames = &mut self.frames;
-        let moved = active.session.restart(start, |mpdu| deliver(frames, mpdu));
+        bank.write(
+            port,
+            |()| None,
+            |active| {
+                let moved = active.session.restart(start, |mpdu| deliver(frames, mpdu));
+                begun = Some((active.lane(), moved));
+                AgreementNext::BeginsAnew(active.agreement.starting_at(start))
+            },
+        );
+        let Some((lane, moved)) = begun else {
+            return;
+        };
         report(events, || RxBlockAckEvent::Restarted { lane, start });
         report(events, || reordered(lane, ReorderCause::Restart, &moved));
     }
@@ -745,15 +754,17 @@ impl<
         let Some(bank) = self.banks.get_mut(index) else {
             return;
         };
-        let AgreementNow::Running(live) = bank.now() else {
-            return;
-        };
         let mut stopped = None;
         let frames = &mut self.frames;
-        live.end(port, |active| {
-            let moved = active.session.stop(|mpdu| deliver(frames, mpdu));
-            stopped = Some((active.lane(), moved));
-        });
+        bank.write(
+            port,
+            |()| None,
+            |active| {
+                let moved = active.session.stop(|mpdu| deliver(frames, mpdu));
+                stopped = Some((active.lane(), moved));
+                AgreementNext::Ends(())
+            },
+        );
         let Some((lane, moved)) = stopped else {
             return;
         };

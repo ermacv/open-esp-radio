@@ -9,7 +9,7 @@ use oer_soc_espressif_family_boot::{
     mmu,
     wait::{Boot, BootBudget, BootDeadline, BootWait},
 };
-use oer_soc_espressif_family_contracts_layout::Layout;
+use oer_soc_espressif_family_contracts_layout::{Layout, starts::Stood};
 use oer_soc_espressif_family_contracts_platform::EarlyText;
 use oer_soc_espressif_family_drivers_system_timer::LatchStuck;
 
@@ -104,9 +104,16 @@ pub trait BootProfile: Sized {
     fn rest_radio_power(power: &mut Self::RadioPower, active: &mut Self::Active);
     /// Switch the analog bus on until the result ends.
     fn analog_on(bus: &mut Self::AnalogBus) -> Self::AnalogBusOn<'_>;
+    /// Where each hart stood at its last reset, as the mask ROM kept it: none of a chip
+    /// whose ROM keeps none.
+    fn stood() -> Stood;
     fn take_watchdogs(parts: Self::WatchdogParts) -> Self::Watchdogs;
-    /// The boot's last write before the jump: the RTC backstop disarmed.
+    /// The boot's last write before the jump: the RTC backstop fed. It stays armed, so the
+    /// runtime has its whole hold until it arms its own.
     fn hand_off_watchdogs(watchdogs: Self::ArmedWatchdogs);
+    /// Have the watchdog reset the chip as wide as it can, at once, and feed it no more: the
+    /// end of a start that found itself asked to.
+    fn reset_all(parts: Self::WatchdogParts, asked: crate::stage_word::WideResetAsked);
     /// Arm the RTC watchdog as the bootstrap's backstop, its hold counted
     /// on the slow clock measured at `rate`.
     ///
@@ -305,7 +312,8 @@ pub struct Resources<'a, Pages: 'static> {
     pub pma: Result<(), oer_soc_espressif_family_boot::PmaReadback>,
 }
 
-/// Run the unchanged cold start through publication and the final RTC disable.
+/// Run the unchanged cold start through publication and the feed of the RTC watchdog, which
+/// stays armed.
 /// `HARTS` is the runtime payload's used-hart mask
 /// ([`runtime_harts`](crate::runtime_harts)): after the code is published the
 /// bootstrap opens each used secondary hart's instruction bus.
@@ -323,7 +331,7 @@ pub struct Resources<'a, Pages: 'static> {
 pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     resources: Resources<'_, B::TuningPages>,
 ) -> ! {
-    use crate::fail;
+    use crate::{fail, line::Line};
     use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
     // SAFETY: the reset entry calls this once, first of all, by this function's
     // contract, and no other code of the image begins a series.
@@ -355,9 +363,15 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         let held = deadline.hold(B::LP_CORE_SLEEP);
         (deadline, held)
     });
-    let previous = crate::start::<B::Port>();
+    if let Some(asked) = crate::stage_word::asked() {
+        B::reset_all(watchdogs, asked);
+        loop {
+            oer_portable_machine_riscv::wait_for_interrupt();
+        }
+    }
+    let previous = crate::start::<B::Port>(B::stood());
     B::install_console(console);
-    crate::started::<B::Port>(previous);
+    crate::started::<B::Port>(previous, HARTS);
     checked::<B, _>(resources.pma.map_err(Into::into));
     let (deadline, held) = checked::<B, _>(timed);
     let deadline = &deadline;
@@ -372,14 +386,14 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     let watchdogs = checked::<B, _>(B::arm_rtc_watchdog(watchdogs, slow_clock_rate));
     B::brownout(&mut brownout, &mut B::analog_on(&mut analog), deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=brownout-policy\r\n"));
-    crate::reached::<B::Port>(BootStage::Brownout);
+    crate::reached::<B::Port>(BootStage::Brownout, Line::Brownout);
     crate::caches_taken::<B::Port>(B::take_caches(&mut caches, &mut clock));
     // The flash leaves any PLL before the CPU clock's set-up calibrates one.
     let flash_start = checked::<B, _>(B::take_flash(&mut flash, &mut clock, &mut caches, deadline));
     crate::flash_started::<B::Port>(flash_start);
     let start = checked::<B, _>(B::cpu_clock(&mut clock, &mut active, deadline));
     crate::cpu_clock_started::<B::Port>(start);
-    crate::reached::<B::Port>(BootStage::Init);
+    crate::reached::<B::Port>(BootStage::Init, Line::Init);
     let (supply, taken) = B::psram_supply(&psram);
     crate::psram_supplied::<B::Port>(taken);
     let memory = checked::<B, _>(B::psram(
@@ -417,7 +431,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         deadline,
         |progress| match progress {
             crate::StageProgress::Psram => {
-                crate::reached::<B::Port>(BootStage::Psram);
+                crate::reached::<B::Port>(BootStage::Psram, Line::Psram);
                 // The copy reads the payload only inside the mapped span.
                 if let Err(failure) = mapped_image.region(
                     resources.payload.as_ptr().addr() as u32,
@@ -426,9 +440,11 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
                     crate::fail_boot::<B::Port>(failure.into());
                 }
             }
-            crate::StageProgress::SourceCrc => crate::reached::<B::Port>(BootStage::SourceCrc),
+            crate::StageProgress::SourceCrc => {
+                crate::reached::<B::Port>(BootStage::SourceCrc, Line::SourceCrc)
+            }
             crate::StageProgress::DestinationCrc => {
-                crate::reached::<B::Port>(BootStage::DestinationCrc)
+                crate::reached::<B::Port>(BootStage::DestinationCrc, Line::DestinationCrc)
             }
         },
     )
@@ -453,7 +469,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         deadline,
     ));
     crate::flash_tuned::<B::Port>(timing);
-    crate::reached::<B::Port>(BootStage::FlashTuned);
+    crate::reached::<B::Port>(BootStage::FlashTuned, Line::FlashTuned);
     let image = checked::<B, _>(
         image.publish(|start, bytes| B::publish(&mut caches, start as u32, bytes as u32, deadline)),
     );

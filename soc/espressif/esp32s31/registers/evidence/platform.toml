@@ -214,6 +214,10 @@ id = "ESP_IDF_4D59230D_S31_BUS_MONITOR_RECORD"
 description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/register/soc/bus_monitor_reg.h:502-551,1170-1219. Per-HP-hart record enable at +0x44/+0xcc (R/W bits 0 record enable, 1 debug-record enable); sampled PC at +0x48/+0xd0 and SP at +0x4c/+0xd4 (32-bit RO), reset zero. The per-hart stride is 0x88. These are register semantics, not evidence of running-peer sampling or bus drain."
 
 [[sources]]
+id = "ESP_IDF_4D80C1B2_S31_BUS_MONITOR_LOCKUP"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/register/soc/bus_monitor_reg.h:13-16,109-112,585-676 and hart 1's from 681 on. Per hart, at a stride of 0x88: CORE_n_MONTR_ENA at +0x00, whose bit 12 (TRACE_LOCKUP_ENA, R/W, reset 0) has the hart's lock-up recorded; TRACE_LOCKUP_CAUSE_0, TVAL_0, IADDR_0 and PRIV_0 at +0x68 to +0x74, the latest exception, and _1 at +0x78 to +0x84, the one before it, all RO: the cause 12 bits, the privilege 2. components/esp_hal_debug_assist/esp32s31/include/hal/assist_debug_ll.h: assist_debug_ll_lockup_monitor_enable writes the bit, assist_debug_ll_enable_bus_clock the gate HP_SYS_CLKRST.BUSMON_CTRL0, a bit a hart; components/bootloader_support/src/esp32s31/bootloader_esp32s31.c:75-87 (bootloader_enable_cpu_reset_info) does both and starts the recorders for each hart at every start."
+
+[[sources]]
 id = "ESP_IDF_4D59230D_S31_PMU_SLEEP_CODES"
 description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_pmu/include/hal/pmu_types.h:34 (sha256 a33d59247fb46ede4a53bcbf1402498d343f8cffda2216c0bdb55a39531df5ed): PMU_HP_ICG_MODEM_CODE_SLEEP is bitmap position 0; components/soc/esp32s31/include/soc/clk_tree_defs.h:89 (sha256 abeefd87c7492d37bd0873d637b74c47fdcbde91c3e9aae63a0c6a823ec5412f): SOC_CPU_CLK_SRC_XTAL is 0; components/esp_hw_support/port/esp32s31/pmu_param.c:160-173 writes them as the HP_SLEEP modem ICG code and system clock (PMU_HP_SLEEP_CLOCK_CONFIG_DEFAULT)."
 
@@ -272,3 +276,7 @@ description = "SOURCE: s31-c rev0, tasks/744, 2026-12-24, hil/probes/esp32s31-la
 [[sources]]
 id = "ESP_IDF_B30AD8BA_S31_IEEE802154_ED"
 description = "SOURCE: ESP-IDF b30ad8bac20b2d768f14438f5ccce8fe98412223 components/soc/esp32s31/register/soc/ieee802154_reg.h sha256 8e5c1ecf8e462d7ac7d263e0eacb3729102c2116245e293f7b45784c11645a4c: ED_SCAN_CFG's bits 12:11 are IEEE802154_ED_SAMPLE_MODE and bit 13 is IEEE802154_ED_POWER_SEL_MODE; ieee802154_struct.h sha256 b9f5dc23cef43506650e060992e541b1114608bce9cdf2f008b512df596a4d79 calls them ed_sample_mode and ed_pwr_sel_mode."
+
+[[sources]]
+id = "ESP_IDF_B30AD8BA_S31_ACTIVE_STATE"
+description = "SOURCE: ESP-IDF b30ad8ba components/esp_hw_support/port/esp32s31/pmu_param.c:128-142 (PMU_HP_ACTIVE_CLOCK_CONFIG_DEFAULT: the system clock undivided bit 0, its gate 1, both sleep selects 0, its source SOC_CPU_CLK_SRC_XTAL, which is 0), :187-198 (PMU_HP_ACTIVE_DIGITAL_CONFIG_DEFAULT: c_channel 1, the wake by a UART 0, both pads' holds 0, the pads' sleep select 0, the watchdogs' pause 0, the CPU's stall 0) and :234-241 (PMU_HP_ACTIVE_ANALOG_CONFIG_DEFAULT: the bias's power 1, dbg_atten 0, pd_cur 0, bias_sleep 0). port/esp32s31/pmu_init.c:103-123 (pmu_hp_system_init) writes the three words field by field at every start, the clock's, the control's, the bias's, before the regulators, and ends with the modem gates' two immediate updates. The headers say of no field of the three more than its name."

@@ -87,7 +87,6 @@ use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     Age, Arrival, Carried, RxArrival, RxDisposition, RxLane, RxOffer, RxReplyOwed,
 };
-use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpReplayLane;
 use oer_protocols_ieee80211_core_upper_mac::duplicate::RetrySubfield;
 use oer_protocols_ieee80211_core_upper_mac::fragmentation::{
     CONTEXTS, Fragment, Fragments, Joined, Lane, MoreFragments, WholeMsdu,
@@ -219,6 +218,10 @@ pub enum RxRefusal {
     Undecapsulable,
     /// An A-MSDU of more than [`AMSDU_MSDUS`] MSDUs.
     AmsduTooLong,
+    /// An A-MSDU with an MSDU that its frame may not carry, by the MSDU's own addresses:
+    /// nothing of the unit is delivered. So whoever holds the group's key reaches nobody
+    /// alone, and a client sends in its own name only.
+    AmsduAddresses,
     /// The reorder gave it back: an old frame or a duplicate.
     Reorder,
     /// An MSDU was found where the port does not write or read its unit: the
@@ -245,6 +248,7 @@ pub struct RxRefusals {
     pub fragment: u16,
     pub undecapsulable: u16,
     pub amsdu_too_long: u16,
+    pub amsdu_addresses: u16,
     pub reorder: u16,
     pub outside_the_unit: u16,
 }
@@ -268,6 +272,7 @@ impl RxRefusals {
             RxRefusal::Fragment => &mut self.fragment,
             RxRefusal::Undecapsulable => &mut self.undecapsulable,
             RxRefusal::AmsduTooLong => &mut self.amsdu_too_long,
+            RxRefusal::AmsduAddresses => &mut self.amsdu_addresses,
             RxRefusal::Reorder => &mut self.reorder,
             RxRefusal::OutsideTheUnit => &mut self.outside_the_unit,
         };
@@ -299,7 +304,6 @@ pub enum Ring {
 pub(super) struct Links<
     'a,
     'id,
-    L,
     I: InterfaceRole,
     K: Ieee80211Capabilities,
     const COUNT: usize,
@@ -307,12 +311,12 @@ pub(super) struct Links<
     const BANKS: usize,
     const WINDOW: usize,
 > {
-    pub(super) senders: Senders<'a, 'id, K, L, I, COUNT, GROUPS>,
+    pub(super) senders: Senders<'a, 'id, K, I, COUNT, GROUPS>,
     pub(super) agreements: &'a mut Agreements<'id, I, K, COUNT, BANKS, WINDOW>,
 }
 
-impl<'id, L, I, K, const COUNT: usize, const GROUPS: usize, const BANKS: usize, const WINDOW: usize>
-    Links<'_, 'id, L, I, K, COUNT, GROUPS, BANKS, WINDOW>
+impl<'id, I, K, const COUNT: usize, const GROUPS: usize, const BANKS: usize, const WINDOW: usize>
+    Links<'_, 'id, I, K, COUNT, GROUPS, BANKS, WINDOW>
 where
     I: InterfaceRole,
     K: Ieee80211Capabilities,
@@ -477,6 +481,7 @@ impl<'id> Receive<'id> {
                     fragment: 0,
                     undecapsulable: 0,
                     amsdu_too_long: 0,
+                    amsdu_addresses: 0,
                     reorder: 0,
                     outside_the_unit: 0,
                 },
@@ -575,6 +580,7 @@ impl<'id> Receive<'id> {
         // What waits goes first, each interface's from its head, as the core decides with
         // what the round reads of each: until the head still waits.
         for line in LINES {
+            let own = parts.own().of(line).map(IndividualAddress::get);
             loop {
                 let msdus = &mut self.msdus;
                 let decision = self.delivery.pressure.next(
@@ -585,7 +591,7 @@ impl<'id> Receive<'id> {
                             .head
                             .header()
                             .and_then(|header| parts.sender(header.receiver, header.transmitter));
-                        (need(&view, msdus), link(&*section.network, sender))
+                        (need(&view, own, msdus), link(&*section.network, sender))
                     },
                     |msdu| {
                         let lane = msdu.lane();
@@ -641,7 +647,6 @@ impl<'id> Receive<'id> {
         P,
         N,
         C,
-        L,
         I,
         K,
         const PEERS: usize,
@@ -652,7 +657,7 @@ impl<'id> Receive<'id> {
     >(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        links: Links<'_, 'id, L, I, K, COUNT, GROUPS, BANKS, WINDOW>,
+        links: Links<'_, 'id, I, K, COUNT, GROUPS, BANKS, WINDOW>,
         others: Length<PLACES>,
         handle: UnitHandle<'id>,
     ) -> LastPlace
@@ -750,7 +755,6 @@ impl<'id> Receive<'id> {
     /// own that reads nothing of the ring. The hardware's agreements end with the radio.
     pub(super) fn stop<
         P,
-        L,
         I,
         K,
         const COUNT: usize,
@@ -760,7 +764,7 @@ impl<'id> Receive<'id> {
     >(
         &mut self,
         port: &mut P,
-        links: Links<'_, 'id, L, I, K, COUNT, GROUPS, BANKS, WINDOW>,
+        links: Links<'_, 'id, I, K, COUNT, GROUPS, BANKS, WINDOW>,
         now: Instant,
     ) where
         P: DataPlanePort<'id, Caps = K>,
@@ -817,7 +821,6 @@ impl<'id> Receive<'id> {
         P,
         N,
         C,
-        L,
         I,
         K,
         const PEERS: usize,
@@ -828,7 +831,7 @@ impl<'id> Receive<'id> {
     >(
         &mut self,
         port: &mut P,
-        links: Links<'_, 'id, L, I, K, COUNT, GROUPS, BANKS, WINDOW>,
+        links: Links<'_, 'id, I, K, COUNT, GROUPS, BANKS, WINDOW>,
         others: Length<PLACES>,
         network: &mut N,
         told: &mut C,
@@ -852,7 +855,6 @@ impl<'id> Receive<'id> {
         P,
         N,
         C,
-        L,
         I,
         K,
         const PEERS: usize,
@@ -863,7 +865,7 @@ impl<'id> Receive<'id> {
     >(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        links: Links<'_, 'id, L, I, K, COUNT, GROUPS, BANKS, WINDOW>,
+        links: Links<'_, 'id, I, K, COUNT, GROUPS, BANKS, WINDOW>,
         others: Length<PLACES>,
     ) where
         P: DataPlanePort<'id>,
@@ -889,20 +891,10 @@ impl<'id> Receive<'id> {
     ///
     /// The packet number is read here, before a delivery writes Ethernet
     /// addresses over its header; what waits for the network was checked.
-    fn next_in_order<
-        P,
-        N,
-        C,
-        L,
-        I,
-        K,
-        const PEERS: usize,
-        const COUNT: usize,
-        const GROUPS: usize,
-    >(
+    fn next_in_order<P, N, C, I, K, const PEERS: usize, const COUNT: usize, const GROUPS: usize>(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        senders: &mut Senders<'_, 'id, K, L, I, COUNT, GROUPS>,
+        senders: &mut Senders<'_, 'id, K, I, COUNT, GROUPS>,
         handle: UnitHandle<'id>,
         outside: Length<PLACES>,
     ) where
@@ -929,10 +921,17 @@ impl<'id> Receive<'id> {
             self.delivery.refusals.count(RxRefusal::NoLink);
             return;
         };
-        if let Err(reason) = accept(&view, &mut sender, section.now) {
-            section.round.release(handle);
-            self.delivery.refusals.count(reason);
-            return;
+        match accept(&view, &mut sender, section.now) {
+            Ok(Some(KeyName::Group(key_id))) if sender.group_keys() > 1 => {
+                let peer = sender.from.peer.peer::<PEERS>();
+                section.told.group_heard(peer, key_id);
+            }
+            Ok(_) => {}
+            Err(reason) => {
+                section.round.release(handle);
+                self.delivery.refusals.count(reason);
+                return;
+            }
         }
         if eapol(&view) {
             let of = FrameOf::Peer(sender.from.peer.peer::<PEERS>());
@@ -943,7 +942,8 @@ impl<'id> Receive<'id> {
         let from = (sender.from.peer.peer::<PEERS>(), sender.from.carrying);
         let link = link(&*section.network, Some(from));
         let places = Section::<P, N, C, PEERS>::places(outside);
-        let need = need(&section.round.unit(&handle), &mut self.msdus);
+        let own = Some(sender.from.own);
+        let need = need(&section.round.unit(&handle), own, &mut self.msdus);
         let decision =
             self.delivery
                 .pressure
@@ -1035,12 +1035,13 @@ fn ethernet<'r, 'id, P: DataPlanePort<'id>>(
 
 /// What the unit of `view` needs of the network, from its bytes: one MSDU it may
 /// lend, else the frames to copy, else the reason it is unread. Its MSDUs lie in
-/// `msdus` until the delivery.
+/// `msdus` until the delivery. `own` is the address of the interface that it is for.
 fn need<'f, M>(
     view: &Received<'_, M>,
+    own: Option<Eui48>,
     msdus: &'f mut heapless::Vec<Msdu, AMSDU_MSDUS>,
 ) -> Need<'f, Lendable, Msdu> {
-    if let Err(reason) = self::msdus(view, msdus) {
+    if let Err(reason) = self::msdus(view, own, msdus) {
         return Need::Unread(reason);
     }
     match (msdus.as_slice(), view.lendable()) {
@@ -1133,9 +1134,9 @@ fn offer<
 
 /// The agreement a BlockAckReq of a linked peer to this interface names, and
 /// the number it moves the window to.
-fn window<M, K, L, I, const COUNT: usize, const GROUPS: usize>(
+fn window<M, K, I, const COUNT: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
-    senders: &mut Senders<'_, '_, K, L, I, COUNT, GROUPS>,
+    senders: &mut Senders<'_, '_, K, I, COUNT, GROUPS>,
 ) -> Option<(RxLane<COUNT>, SequenceNumber)>
 where
     K: Ieee80211Capabilities,
@@ -1195,9 +1196,9 @@ const fn carried(meta: &RxMeta) -> Carried {
 
 /// The route of a staged unit. It takes nothing: a frame's packet number
 /// and Sequence Control are taken as it leaves the reorder ([`accept`]).
-fn route<'s, 'id, M: RxMetadata, K, L, I, const COUNT: usize, const GROUPS: usize>(
+fn route<'s, 'id, M: RxMetadata, K, I, const COUNT: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
-    senders: &'s mut Senders<'_, 'id, K, L, I, COUNT, GROUPS>,
+    senders: &'s mut Senders<'_, 'id, K, I, COUNT, GROUPS>,
 ) -> Route<'s, 'id, I, COUNT, GROUPS>
 where
     K: Ieee80211Capabilities,
@@ -1233,7 +1234,8 @@ where
         return Route::Back;
     };
     let from = sender.from;
-    if header.control.is_null_data() {
+    // A Null, and a subtype that has no LLC/SNAP behind its header.
+    if !header.control.carries_msdu() {
         return Route::Back;
     }
     let protected = header.control.protected();
@@ -1289,7 +1291,8 @@ fn joined<'m, M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
         return Err(RxRefusal::Fragment);
     }
     let number = numbered(view, header)?.map(|numbered| numbered.number);
-    accept(view, sender, now)?;
+    // An individually addressed frame, so under no group's key.
+    let _: Option<KeyName> = accept(view, sender, now)?;
     let (from, length) = payload_of(header, view.bytes).ok_or(RxRefusal::Fragment)?;
     let part = from
         .checked_add(length)
@@ -1346,7 +1349,7 @@ const fn individual(header: &RxHeader) -> bool {
 /// What a protected frame counts in: its lane and its packet number.
 struct Numbered {
     under: KeyName,
-    lane: CcmpReplayLane,
+    lane: Tid,
     number: CcmpPacketNumber,
 }
 
@@ -1371,9 +1374,8 @@ fn numbered<M>(view: &Received<'_, M>, header: &RxHeader) -> Result<Option<Numbe
     };
     Ok(Some(Numbered {
         under: under.ok_or(RxRefusal::NoKey)?,
-        lane: header
-            .qos
-            .map_or(CcmpReplayLane::NonQos, |qos| CcmpReplayLane::Tid(qos.tid())),
+        // A frame without QoS counts in TID 0's lane (IEEE Std 802.11-2024, 12.5.2.4.4, note 3).
+        lane: header.qos.map_or(Tid::constant::<0>(), |qos| qos.tid()),
         number: ccmp.packet_number(),
     }))
 }
@@ -1422,13 +1424,14 @@ fn look<M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
 /// Take a data frame of `sender` in its order: its packet number is its
 /// lane's highest from now on, its Sequence Control the last accepted of
 /// its sequence space, and a frame under the sender's own key says that it was here at `now`.
+/// The key it came under; none, unprotected.
 fn accept<M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
     sender: &mut Sender<'_, '_, I, COUNT, GROUPS>,
     now: Instant,
-) -> Result<(), RxRefusal> {
+) -> Result<Option<KeyName>, RxRefusal> {
     let RxHead::Frame(header) = view.head else {
-        return Ok(());
+        return Ok(None);
     };
     let numbered = numbered(view, header)?;
     let Checks { key, accepted } = sender.checks(numbered.as_ref().map(|numbered| numbered.under));
@@ -1451,7 +1454,7 @@ fn accept<M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
     if under == Some(KeyName::Pairwise) {
         *sender.verified = now;
     }
-    Ok(())
+    Ok(under)
 }
 
 /// Whether a data frame is EAPOL: one MSDU of its EtherType. Inside an
@@ -1523,10 +1526,55 @@ struct Msdu {
     span: EthernetSpan,
 }
 
+/// Whether an MSDU of an A-MSDU is the network's.
+enum Subframe {
+    Taken,
+    /// It is a group's, and the interface sent it itself.
+    Returned,
+}
+
+/// What of the A-MSDU in the frame of `header` the MSDU from `source` to `destination` is, for the
+/// interface at `own`.
+///
+/// To a station each is for the frame's receiver or for a group, so only for groups in a frame
+/// to one, and each source is one device's. To an access point each source is the frame's
+/// transmitter (IEEE Std 802.11-2024, 10.11).
+///
+/// # Errors
+///
+/// The frame may not carry it, and is refused whole.
+fn subframe(
+    header: &RxHeader,
+    own: Option<Eui48>,
+    (destination, source): (Eui48, Eui48),
+) -> Result<Subframe, RxRefusal> {
+    let one = |address| IndividualAddress::new(address).is_some();
+    let carried = match role_of(header) {
+        DataInterfaceRole::Station => {
+            (destination == header.receiver || !one(destination)) && one(source)
+        }
+        DataInterfaceRole::AccessPoint => source == header.transmitter,
+    };
+    if !carried {
+        return Err(RxRefusal::AmsduAddresses);
+    }
+    let returned = matches!(role_of(header), DataInterfaceRole::Station)
+        && !one(destination)
+        && own == Some(source);
+    Ok(if returned {
+        Subframe::Returned
+    } else {
+        Subframe::Taken
+    })
+}
+
 /// The MSDUs of a data unit into `msdus`, validated whole before any is
-/// written.
+/// written. A group's that the interface at `own` sent itself is left out of an A-MSDU, whose
+/// others go on (IEEE Std 802.11-2024, 10.2.8); alone it was refused before the reorder
+/// ([`returned`]).
 fn msdus<M>(
     view: &Received<'_, M>,
+    own: Option<Eui48>,
     msdus: &mut heapless::Vec<Msdu, AMSDU_MSDUS>,
 ) -> Result<(), RxRefusal> {
     msdus.clear();
@@ -1538,8 +1586,19 @@ fn msdus<M>(
     let frames = decapsulate_data_frames(role, view.bytes, offset, length)
         .map_err(|_| RxRefusal::Undecapsulable)?;
     let start = view.bytes.as_ptr().addr();
+    let aggregated = header.qos.is_some_and(|qos| qos.amsdu());
+    let mut ours: usize = 0;
     for frame in frames {
         let frame = frame.map_err(|_| RxRefusal::Undecapsulable)?;
+        if aggregated {
+            match subframe(header, own, (frame.destination, frame.source))? {
+                Subframe::Taken => {}
+                Subframe::Returned => {
+                    ours = ours.saturating_add(1);
+                    continue;
+                }
+            }
+        }
         if frame.ether_type == EtherType::EAPOL {
             // Alone it went to the controller: this is an A-MSDU's.
             return Err(RxRefusal::AggregatedEapol);
@@ -1573,8 +1632,9 @@ fn msdus<M>(
         };
         msdus.push(msdu).map_err(|_| RxRefusal::AmsduTooLong)?;
     }
-    if msdus.is_empty() {
-        return Err(RxRefusal::Undecapsulable);
+    match (msdus.is_empty(), ours) {
+        (false, _) => Ok(()),
+        (true, 0) => Err(RxRefusal::Undecapsulable),
+        (true, _) => Err(RxRefusal::Own),
     }
-    Ok(())
 }

@@ -136,6 +136,7 @@ pub fn arm_watchdogs(
 pub mod reset_causes;
 pub mod sampler;
 pub mod secondary;
+pub mod stood;
 
 #[cfg(target_arch = "riscv32")]
 pub mod platform;

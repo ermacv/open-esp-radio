@@ -9,7 +9,7 @@ use oer_protocols_ieee80211_wire::{
             AkmSuite, CipherSuite, RsnCapabilities, RsnElement, RsnSyntaxError, rsnx_capabilities,
         },
     },
-    station::SelectedRsn,
+    station::{GroupManagementSuite, SelectedRsn},
 };
 
 /// What one station request admits.
@@ -100,9 +100,9 @@ pub fn matches_security(record: &ScanRecord, mode: LinkProtection) -> bool {
 /// (the configuration's `capable` is always set), and MFPR as well under SAE.
 /// Under SAE it adds an RSNXE announcing hash to element, as the vendor's
 /// default `sae_pwe_h2e` (both methods) makes `wpa_gen_rsnxe` do. Only the
-/// default group management cipher, BIP-CMAC-128, is implemented, so the
-/// element omits the Group Management Cipher Suite as the vendor supplicant
-/// does for the default.
+/// default group management cipher, BIP-CMAC-128, is implemented. The element names it when the
+/// access point's does (IEEE Std 802.11-2024, 12.6.3); the vendor supplicant leaves the default
+/// out always.
 ///
 /// MFPR under SAE is a departure from Wi-Fi Alliance WPA3 Specification 4.0,
 /// 2.3 (WPA3-Personal Transition Mode), for a station that takes PSK too
@@ -187,6 +187,11 @@ fn select_personal_rsn(
         spp,
         management_protection
             .then_some(oer_protocols_ieee80211_wire::security::GroupManagementCipher::BipCmac128),
+        if rsn.group_management_cipher().is_some() {
+            GroupManagementSuite::Named
+        } else {
+            GroupManagementSuite::Omitted
+        },
     ))
 }
 
@@ -194,11 +199,12 @@ fn select_personal_rsn(
 /// SAE an RSNXE announcing hash to element.
 ///
 /// Its RSN Capabilities advertise SPP A-MSDU capability, MFPC with a group
-/// `management` cipher and MFPR under SAE.
+/// `management` cipher and MFPR under SAE; `suite` says whether it names that cipher.
 pub fn personal_rsn(
     akm: AssociationAkm,
     spp: oer_protocols_ieee80211_wire::security::Spp,
     management: Option<oer_protocols_ieee80211_wire::security::GroupManagementCipher>,
+    suite: GroupManagementSuite,
 ) -> SelectedRsn {
     use oer_protocols_ieee80211_wire::security::rsn::RsnExtendedCapabilities;
     use oer_protocols_ieee80211_wire::security::{RsnAssociation, SppCapability};
@@ -219,6 +225,7 @@ pub fn personal_rsn(
         },
         capabilities,
         sae.then(|| RsnExtendedCapabilities::from_bytes([0]).with_sae_h2e(true)),
+        suite,
     )
 }
 

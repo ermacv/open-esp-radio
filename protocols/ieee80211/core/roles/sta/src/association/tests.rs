@@ -319,7 +319,6 @@ mod request {
     /// Non-HT at 20 MHz and HT at 20 and 40 MHz: no HE.
     struct WithoutHe;
     impl Ieee80211Capabilities for WithoutHe {
-        type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
         const CAPS: LowerMacCapabilities = capabilities(FormatWidths {
             non_ht: Width::Mhz20.set(),
             ht: Width::Mhz20.set().union(Width::Mhz40.set()),
@@ -330,7 +329,6 @@ mod request {
     /// Every format at 20 MHz only.
     struct Narrow;
     impl Ieee80211Capabilities for Narrow {
-        type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
         const CAPS: LowerMacCapabilities = capabilities(FormatWidths {
             non_ht: Width::Mhz20.set(),
             ht: Width::Mhz20.set(),

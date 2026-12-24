@@ -64,7 +64,9 @@ use super::computation::{
     Asking, Claimed, Commits, ElementPart, KeysPart, OwnCommit, OwnPart, PeerCommit, Progress,
     SaeCredential, SaeFailure,
 };
-use super::{Eui48, Pmk, Pmkid, SAE_CONFIRM_LEN, SAE_PRIME_LEN, SaeError, SaeKeys};
+use super::{
+    Eui48, Likeness, Pmk, Pmkid, SAE_CONFIRM_LEN, SAE_PRIME_LEN, SaeError, SaeKeys, likeness,
+};
 
 /// The Send-Confirm of this side's one Confirm of an exchange.
 ///
@@ -482,13 +484,30 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
             *say = Say::Owed;
             return SaeReceived::Taken;
         }
+        // Our Commit that it answers, or would be answered with.
+        let ours = present.and_then(|place| match place.entry(&self.exchanges) {
+            Exchange::Committed { own, .. }
+            | Exchange::Checking(
+                Admitted {
+                    sent: Some(own), ..
+                },
+                Turn::Since(_),
+            ) => Some((place, likeness(&received.values, &own.values))),
+            _ => None,
+        });
+        match ours {
+            Some((_, Likeness::Same)) => return SaeReceived::Dropped(SaeDrop::Reflected),
+            // One value of the two is ours: the exchange fails.
+            Some((place, Likeness::Half)) => {
+                *place.slot(&mut self.exchanges) = Exchange::Free;
+                return self.refusal.owe(unspecified);
+            }
+            Some((_, Likeness::Another)) | None => {}
+        }
         // Whether the station needs no token: it was answered already, or its
         // earlier Commit waits in the place this one takes.
         let known = match present.map(|place| place.entry(&self.exchanges)) {
             Some(Exchange::Computing(..)) => return SaeReceived::Dropped(SaeDrop::State),
-            Some(Exchange::Committed { own, .. }) if own.values == received.values => {
-                return SaeReceived::Dropped(SaeDrop::Reflected);
-            }
             Some(Exchange::Accepted { scalar, .. }) if *scalar == received.values.scalar => {
                 return self.refusal.owe(unspecified);
             }

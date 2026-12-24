@@ -7,7 +7,7 @@ use std::vec::Vec;
 
 use crate::model::{Air, Buffer, Doorbell, FLOOR, Fate, Model, SIZE};
 use crate::{
-    Anomaly, CopyRefused, Cursor, Next, Offered, Raw, RawNext, RebindBlocked, ReceiveList,
+    Anomaly, CopyRefused, Cursor, LastLost, Offered, Pointer, RebindBlocked, ReceiveList, Stray,
 };
 
 const N: usize = 8;
@@ -35,6 +35,9 @@ enum Keep {
 
 /// The longest chain the tests join.
 const PLACE: usize = 4096;
+
+/// The unit of a frame of 600 bytes, from its header's first octet.
+const UNIT: usize = FLOOR + 600;
 
 /// A spare buffer.
 const fn spare(id: u32) -> Buffer {
@@ -322,28 +325,27 @@ fn a_chain_longer_than_a_place_is_refused_with_the_unit_back() {
     let Err((refused, chain)) = chain.fit::<50>() else {
         panic!("refused");
     };
-    assert_eq!(refused, CopyRefused::Short { needed: 600 });
+    assert_eq!(refused, CopyRefused::Short { needed: UNIT });
     let Ok(fit) = chain.fit::<PLACE>() else {
         panic!("fits");
     };
-    assert_eq!(fit.join(&mut [0_u8; PLACE]), 600);
+    assert_eq!(fit.join(&mut [0_u8; PLACE]), UNIT);
     assert_eq!(walk.end(), Ok(()));
 }
 
 #[test]
 fn a_rebind_is_blocked_at_next_and_at_last_with_nothing_armed_ahead() {
     let at = |index| Index::<N>::new(index).unwrap();
-    let zero = Cursor::<N>::placed(Raw {
-        last: Some(3),
-        next: RawNext::Zero,
-    });
+    let zero = Cursor {
+        last: Pointer::At(at(3)),
+        next: Pointer::Zero,
+    };
     assert_eq!(zero.blocks(at(3)), Some(RebindBlocked::NothingArmedAhead));
     assert_eq!(zero.blocks(at(2)), None);
-    let moving = Cursor::<N>::placed(Raw {
-        last: Some(3),
-        next: RawNext::At(4),
-    });
-    assert_eq!(moving.next, Next::At(at(4)));
+    let moving = Cursor {
+        last: Pointer::At(at(3)),
+        next: Pointer::At(at(4)),
+    };
     assert_eq!(moving.blocks(at(4)), Some(RebindBlocked::AtNext));
     assert_eq!(moving.blocks(at(3)), None);
 }
@@ -517,15 +519,15 @@ fn a_join_takes_a_place_of_exactly_the_chain_s_bytes() {
     let Some(Offered::Chain(chain)) = walk.next_unit() else {
         panic!("a chain");
     };
-    assert_eq!((chain.len(), chain.is_empty()), (600, false));
-    let Err((refused, chain)) = chain.fit::<599>() else {
+    assert_eq!((chain.len(), chain.is_empty()), (UNIT, false));
+    let Err((refused, chain)) = chain.fit::<{ UNIT - 1 }>() else {
         panic!("refused");
     };
-    assert_eq!(refused, CopyRefused::Short { needed: 600 });
-    let Ok(fit) = chain.fit::<600>() else {
+    assert_eq!(refused, CopyRefused::Short { needed: UNIT });
+    let Ok(fit) = chain.fit::<UNIT>() else {
         panic!("fits");
     };
-    assert_eq!(fit.join(&mut [0_u8; 600]), 600);
+    assert_eq!(fit.join(&mut [0_u8; UNIT]), UNIT);
     let Some(Offered::Single(empty)) = walk.next_unit() else {
         panic!("a single unit");
     };
@@ -653,7 +655,7 @@ fn the_keeper_over_the_order_sends_every_frame_down_in_order_and_stops_without_a
                     spares_tx.try_send(buffer).unwrap();
                 }
                 Down::Joined { place, len } => {
-                    assert_eq!(len, 600);
+                    assert_eq!(len, UNIT);
                     given.push(u32::from(place[0]));
                     places_tx.try_send(place).unwrap();
                 }
@@ -1008,3 +1010,159 @@ assert_not_impl_any!(crate::Exchangeable<2, ()>: Clone, Copy, Default);
 // The HAL gives the walker the unit's buffers for each of these: a second one
 // would give them while the processor holds them.
 assert_not_impl_any!(crate::Rearmable<2>: Clone, Copy, Default);
+
+/// An address of no descriptor.
+const STRAY: Stray = Stray::new(0x5_4321);
+const FOREIGN: Pointer<N> = Pointer::Elsewhere(STRAY);
+const LOST: Ended = Err(Anomaly::Last(LastLost::Elsewhere(STRAY)));
+const LEFT: Ended = Err(Anomaly::Next(STRAY));
+
+/// Nothing more is offered and no doorbell is rung after the cursor failed, and
+/// every later walk's end says so, with a cursor that reads well again too.
+fn stays(list: &mut ReceiveList<N>, model: &mut Model<N>, anomaly: Ended) {
+    let rings = model.rings;
+    for (last, next) in [(model.reads_last, model.reads_next), (None, None)] {
+        (model.reads_last, model.reads_next) = (last, next);
+        let mut walk = list.walk(model);
+        assert!(walk.next_unit().is_none());
+        assert_eq!(walk.end(), anomaly);
+    }
+    assert_eq!(model.rings, rings);
+}
+
+#[test]
+fn a_last_at_zero_is_the_walker_s_own_until_a_service_reads_it_at_a_descriptor() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
+    let mut spare = 0;
+    // Nothing completed since the publication: a service finds nothing.
+    let nothing = serve(&mut list, &mut model, Keep::Spares(N), &mut spare);
+    assert_eq!(nothing, (Served::default(), Ok(())));
+    model.air(100, Air::Addressed);
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(N), &mut spare);
+    assert_eq!((served.rebound.len(), ended), (1, Ok(())));
+    // After that the same zero is a cursor lost.
+    model.air(100, Air::Addressed);
+    model.reads_last = Some(Pointer::Zero);
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(N), &mut spare);
+    assert_eq!(served, Served::default());
+    let zero = Err(Anomaly::Last(LastLost::Zero));
+    assert_eq!(ended, zero);
+    stays(&mut list, &mut model, zero);
+}
+
+#[test]
+fn a_cursor_word_outside_the_list_is_an_anomaly_at_any_time_with_its_word() {
+    // LAST, NEXT, and both: told once, by the first word read.
+    for (last, next, anomaly) in [
+        (Some(FOREIGN), None, LOST),
+        (None, Some(FOREIGN), LEFT),
+        (Some(FOREIGN), Some(Pointer::Elsewhere(Stray::new(1))), LOST),
+    ] {
+        for completed in [0, 1] {
+            let mut model = Model::<N>::published();
+            let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
+            let mut spare = 0;
+            for _ in 0..completed {
+                model.air(100, Air::Addressed);
+                let (_, ended) = serve(&mut list, &mut model, Keep::Spares(N), &mut spare);
+                assert_eq!(ended, Ok(()));
+            }
+            model.air(100, Air::Addressed);
+            (model.reads_last, model.reads_next) = (last, next);
+            let (served, ended) = serve(&mut list, &mut model, Keep::Spares(N), &mut spare);
+            assert_eq!(served, Served::default(), "{anomaly:?} after {completed}");
+            assert_eq!(ended, anomaly);
+            stays(&mut list, &mut model, anomaly);
+        }
+    }
+    // Nothing was ever completed: LAST zero is the walker's own, NEXT is not.
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
+    model.reads_next = Some(FOREIGN);
+    stays(&mut list, &mut model, LEFT);
+}
+
+#[test]
+fn a_cursor_lost_during_a_service_ends_it_with_what_it_gave() {
+    // At the end's doorbell: what was given stays given, and the end answers.
+    for (last, next, anomaly) in [(Some(FOREIGN), None, LOST), (None, Some(FOREIGN), LEFT)] {
+        let mut model = Model::<N>::published();
+        let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
+        model.air(100, Air::Addressed);
+        let mut walk = list.walk(&mut model);
+        let Some(Offered::Single(first)) = walk.next_unit() else {
+            panic!("a single unit");
+        };
+        let Ok(exchange) = first.exchange() else {
+            panic!("exchangeable");
+        };
+        assert_eq!(serial(&exchange.rebind(spare(1000))), 1);
+        let port = walk.port_for_tests();
+        (port.reads_last, port.reads_next) = (last, next);
+        assert_eq!(walk.end(), anomaly);
+        stays(&mut list, &mut model, anomaly);
+    }
+    // At the doorbell that sends the walker on from the unit at `LAST`: the
+    // unit is not given.
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
+    model.air(WHOLE, Air::Unacknowledged);
+    let mut walk = list.walk(&mut model);
+    walk.port_for_tests().reads_last = Some(Pointer::Zero);
+    assert!(walk.next_unit().is_none());
+    let zero = Err(Anomaly::Last(LastLost::Zero));
+    assert_eq!(walk.end(), zero);
+    stays(&mut list, &mut model, zero);
+}
+
+#[test]
+fn the_first_anomaly_of_a_walk_is_the_one_its_end_answers() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
+    let mut spare = 0;
+    model.air(100, Air::Addressed);
+    model.air(100, Air::Addressed);
+    // The second unit's length is wrong; the doorbell for the first, after it,
+    // is not taken.
+    model.corrupt_length(1, 10);
+    model.doorbell = Doorbell::Stuck;
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(4), &mut spare);
+    assert_eq!(served.rebound, [1]);
+    let word = (false, Some(10));
+    assert_eq!(ended, Err(Anomaly::Length { word }));
+    // What the list keeps for the walks after it is the walker's own.
+    stays(&mut list, &mut model, Err(Anomaly::DoorbellPending));
+}
+
+/// On a list of four a chain of three is the walker's whole list. It ends
+/// between the two reads of a service: `LAST` still names the descriptor before
+/// `start`, `NEXT` is zero already.
+#[test]
+fn a_chain_over_the_whole_list_between_the_two_reads_is_the_next_service_s() {
+    let mut model = Model::<4>::published();
+    let mut list = ReceiveList::<4>::published::<Model<4>, 0>();
+    let mut spare = 0;
+    model.air(100, Air::Addressed);
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(1), &mut spare);
+    assert_eq!((served.rebound.len(), ended, model.rings), (1, Ok(()), 1));
+    assert_eq!((list.start().get(), list.tail().get()), (1, 3));
+    model.between = Some((3 * SIZE - FLOOR, Air::Unacknowledged));
+    let torn = serve(&mut list, &mut model, Keep::Spares(4), &mut spare);
+    assert_eq!(model.fates.last(), Some(&(2, Fate::Stored)));
+    assert_eq!(
+        torn,
+        (Served::default(), Ok(())),
+        "nothing, as far as it tells"
+    );
+    assert_eq!(model.rings, 1, "and nothing re-armed");
+    // Its completion pends the service that reads the pair whole.
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(4), &mut spare);
+    assert_eq!((served.joined, ended), (std::vec![(2, 3)], Ok(())));
+    assert!(fenced(&model, &list));
+    for _ in 0..8 {
+        assert_eq!(model.air(100, Air::Addressed).1, Fate::Stored);
+        let (served, ended) = serve(&mut list, &mut model, Keep::Spares(1), &mut spare);
+        assert_eq!((served.rebound.len(), ended), (1, Ok(())));
+    }
+}

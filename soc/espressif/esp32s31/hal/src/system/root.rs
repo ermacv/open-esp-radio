@@ -155,6 +155,18 @@ impl Root {
         ResetCauses::held(&self.partitions.reset_cause.lp_aon_reset_cause)
     }
 
+    /// What the bus monitor keeps of `hart`'s last lock-up, however long ago it was. It
+    /// writes nothing, and the loader opened the block's gate.
+    pub fn lockup(
+        &self,
+        hart: crate::system::platform::Hart,
+    ) -> crate::peripherals::bus_monitor::Lockup {
+        crate::peripherals::bus_monitor::Lockup::held(
+            &self.partitions.bus_monitor.bus_monitor_harts,
+            hart,
+        )
+    }
+
     /// Split the reset claim into bootstrap owners without installing the
     /// console, opening clocks or checking the timer. Startup belongs to the
     /// family platform-bootstrap runner. Unused partitions are dropped.
@@ -328,6 +340,7 @@ impl Root {
             analog_bus,
             temperature_sensor,
             debug,
+            bus_monitor,
             chip_clocks,
             timer_group0,
             timer_group1,
@@ -481,9 +494,15 @@ impl Root {
                             clic_observer1,
                             pending1,
                             enables1,
+                            crate::peripherals::bus_monitor::BusMonitor::new(
+                                bus_monitor.bus_monitor_harts,
+                            ),
                         ),
                         line,
                         irq,
+                        monitor_clock: crate::peripherals::bus_monitor::BusMonitorClock::new(
+                            bus_monitor.hp_sys_clkrst_bus_monitor,
+                        ),
                         mail: self.hart1_mail,
                         work: self.hart1_work,
                     }

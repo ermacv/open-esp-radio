@@ -11,6 +11,7 @@ extern crate std;
 
 mod app_descriptor;
 pub use app_descriptor::{AppDescriptor, DescriptorError};
+pub mod line;
 mod runtime;
 pub mod stage_word;
 pub mod startup;

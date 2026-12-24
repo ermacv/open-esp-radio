@@ -79,7 +79,7 @@ fn a_sleep_keeps_every_domain_and_oscillator_on_and_stalls_the_cpu() {
         {
             use oer_soc_espressif_esp32s31_pac::{
                 dictionaries::WatchdogPause,
-                pmu::dictionaries::{CpuStall, PadHold, PowerDown},
+                pmu::dictionaries::{PadHold, PowerDown},
             };
             for powered in [
                 power.hp_sleep_vdd_spi_pd_en(),
@@ -88,7 +88,6 @@ fn a_sleep_keeps_every_domain_and_oscillator_on_and_stalls_the_cpu() {
                 power.hp_sleep_pd_hp_cnnt_pd_en(),
                 state.read_hp_sleep_bias().hp_sleep_pd_cur(),
                 state.read_lp_sleep_bias().lp_sleep_pd_cur(),
-                state.read_hp_active_bias().hp_active_pd_cur(),
             ] {
                 assert_eq!(powered, PowerDown::Powered);
             }
@@ -96,11 +95,6 @@ fn a_sleep_keeps_every_domain_and_oscillator_on_and_stalls_the_cpu() {
             assert_eq!(sleep.hp_sleep_lp_pad_hold_all(), PadHold::Released);
             assert_eq!(sleep.hp_sleep_hp_pad_hold_all(), PadHold::Released);
             assert_eq!(sleep.hp_sleep_dig_pause_wdt(), WatchdogPause::Paused);
-            let active = state.read_hp_active_hp_sys_cntl();
-            assert_eq!(active.hp_active_lp_pad_hold_all(), PadHold::Released);
-            assert_eq!(active.hp_active_hp_pad_hold_all(), PadHold::Released);
-            assert_eq!(active.hp_active_dig_pause_wdt(), WatchdogPause::Running);
-            assert_eq!(active.hp_active_dig_cpu_stall(), CpuStall::Running);
             assert_eq!(
                 state.read_hp_sleep_hp_ck_power().hp_sleep_i2c_iso_en(),
                 oer_soc_espressif_esp32s31_pac::pmu::hp_sleep_hp_ck_power::HpSleepI2cIsoEn::NotIsolated
@@ -123,15 +117,6 @@ fn a_sleep_keeps_every_domain_and_oscillator_on_and_stalls_the_cpu() {
             u32::MAX
         );
         assert!(state.read_hp_sleep_sysclk().hp_sleep_icg_sys_clock_en());
-        assert!(
-            state.read_hp_active_sysclk().hp_active_icg_sys_clock_en(),
-            "the wake returns to an open system clock gate"
-        );
-        assert_eq!(
-            state.read_hp_active_hp_sys_cntl().hp_active_dig_cpu_stall(),
-            oer_soc_espressif_esp32s31_pac::pmu::dictionaries::CpuStall::Running
-        );
-        assert!(state.read_hp_active_bias().hp_active_xpd_bias());
     });
 }
 

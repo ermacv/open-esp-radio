@@ -236,6 +236,20 @@ impl<'a> Chip<'a> {
         })
     }
 
+    /// The outputs of `image` on this chip: those in the ROM's words are left out where its
+    /// ROM keeps none.
+    fn outputs_of(&self, image: SectionImage) -> impl Iterator<Item = &'a Row> + use<'a> {
+        let kept = self
+            .facts
+            .rom
+            .as_ref()
+            .is_some_and(|rom| rom.stood.is_some());
+        let rows = self.rows;
+        rows.link
+            .outputs_of(image)
+            .filter(move |row| kept || row.region != LinkRegion::RomStood)
+    }
+
     /// The region `region` names in `image`'s script.
     fn region_name(&self, image: SectionImage, region: LinkRegion) -> Result<&'a str> {
         region_name(self.facts, self.rows, image, region)
@@ -309,11 +323,12 @@ pub(crate) fn region_name<'a>(
         (SectionImage::Runtime, LinkRegion::Psram) => &names.runtime_psram,
         (SectionImage::Bootstrap, LinkRegion::Psram) => &names.psram,
         (SectionImage::Bootstrap, LinkRegion::FlashXip) => &names.flash_xip,
+        (SectionImage::Bootstrap, LinkRegion::RomStood) => &names.rom_stood,
         (SectionImage::Runtime, LinkRegion::Stacks) => match stacks()? {
             RuntimeRegion::Sram => &names.sram,
             RuntimeRegion::Psram => &names.runtime_psram,
         },
-        (SectionImage::Runtime, LinkRegion::FlashXip)
+        (SectionImage::Runtime, LinkRegion::FlashXip | LinkRegion::RomStood)
         | (SectionImage::Bootstrap, LinkRegion::Stacks) => {
             return Err(format!("the {image:?} image has no `{region:?}` region").into());
         }
@@ -674,7 +689,7 @@ fn build(chip: &Chip<'_>, image: SectionImage, rows: &[&Row], index: usize) -> R
 /// The `SECTIONS` of `image`: its rows in order with their spans' load
 /// symbols, the metadata it keeps and the inputs it drops.
 fn sections(chip: &Chip<'_>, image: SectionImage) -> Result<Sections> {
-    let rows: Vec<&Row> = chip.rows.link.outputs_of(image).collect();
+    let rows: Vec<&Row> = chip.outputs_of(image).collect();
     let mut entries = Vec::new();
     for index in 0..rows.len() {
         let built = build(chip, image, &rows, index)?;
@@ -715,7 +730,7 @@ fn assert(condition: Expr, message: impl Into<String>, source: Source) -> Item {
 
 /// What the rows promise the link, for `image`.
 fn derived_asserts(chip: &Chip<'_>, image: SectionImage) -> Result<Vec<Item>> {
-    let rows: Vec<&Row> = chip.rows.link.outputs_of(image).collect();
+    let rows: Vec<&Row> = chip.outputs_of(image).collect();
     let mut items = Vec::new();
     let (step, _) = chip.step();
     let spans = chip.rows.sections.iter().filter(|span| span.image == image);
@@ -1030,7 +1045,7 @@ fn used_harts(chip: &Chip<'_>) -> Result<Item> {
 fn bootstrap_asserts(chip: &Chip<'_>) -> Result<Vec<Item>> {
     let mut items = Vec::new();
     let image = SectionImage::Bootstrap;
-    for row in chip.rows.link.outputs_of(image) {
+    for row in chip.outputs_of(image) {
         if row.region == LinkRegion::Sram
             && row.bytes == Bytes::Loaded
             && row
@@ -1109,6 +1124,15 @@ fn entry(chip: &Chip<'_>, image: SectionImage) -> Result<Script> {
             RegionName::FlashXip,
             family("`[memory] flash-xip` after `[staged] image-segment-header-bytes`"),
         )?);
+        if let Some(stood) = chip.facts.rom.as_ref().and_then(|rom| rom.stood) {
+            // Internal SRAM like the rest, but no image's: it is kept over the ROM's end.
+            regions.push(chip.region(
+                &chip.rows.link.regions.rom_stood,
+                stood,
+                RegionName::Retained,
+                chip.rom_source("`[rom] stood`: each hart's last program counter")?,
+            )?);
+        }
     }
     items.push(Item::Memory(regions));
     items.push(Item::Sections(sections(chip, image)?));
@@ -1276,6 +1300,7 @@ mod tests {
                 &names.psram,
                 &names.runtime_psram,
                 &names.flash_xip,
+                &names.rom_stood,
             ]
             .into_iter()
             .filter(|region| {
@@ -1303,8 +1328,24 @@ mod tests {
         );
         assert_eq!(
             named(&scripts.bootstrap),
-            sorted(&[&names.sram, &names.retained, &names.psram, &names.flash_xip])
+            sorted(&[
+                &names.sram,
+                &names.retained,
+                &names.psram,
+                &names.flash_xip,
+                &names.rom_stood
+            ])
         );
+    }
+
+    #[test]
+    fn a_chip_whose_rom_keeps_no_counter_has_neither_the_region_nor_the_output() {
+        let mut inputs = inputs();
+        let with = scripts_of(&inputs).unwrap().bootstrap;
+        assert!(with.contains("ROM_STOOD (RWX) :") && with.contains(".rom.stood"));
+        inputs.facts.rom.as_mut().unwrap().stood = None;
+        let without = scripts_of(&inputs).unwrap().bootstrap;
+        assert!(!without.contains("ROM_STOOD") && !without.contains(".rom.stood"));
     }
 
     #[test]

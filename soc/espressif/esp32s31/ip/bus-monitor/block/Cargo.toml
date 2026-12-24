@@ -1,0 +1,20 @@
+[package]
+name = "oer-soc-espressif-esp32s31-ip-bus-monitor-block"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "ESP32-S31 IP block: what the bus monitor keeps of each hart over a reset, the recorder of its program counter and the two exceptions of its lock-up"
+
+[dependencies]
+oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
+
+[dev-dependencies]
+oer-portable-machine-model = { path = "../../../../../../portable/machine/model" }
+oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio", features = ["test-support"] }
+
+[lints]
+workspace = true

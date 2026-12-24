@@ -574,11 +574,12 @@ pub(crate) fn print_link_probe(
 fn print_previous_boot(link: &Link, next: &Boot, out: &mut dyn Write) {
     let line = match link.call(next, GetBootStatus, HELLO_TIMEOUT) {
         Ok(evidence) => format!(
-            "boot {:016x}: the previous boot ended with reset {:?} (raw {}), {:?}; starts in a row: {}",
+            "boot {:016x}: the previous boot ended with reset {:?} (raw {}), {:?}, the harts {:x?}; starts in a row: {}",
             next.boot_id,
             evidence.reset_reason,
             evidence.raw_reset_reason,
             evidence.end,
+            evidence.stood,
             evidence.starts
         ),
         Err(error) => format!("boot {:016x}: no boot status: {error}", next.boot_id),

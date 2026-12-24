@@ -60,7 +60,9 @@ its own: every instant and every arena is its caller's. It holds today:
   (`LinkedPeer::group_key`, by key ID): a key goes into an empty slot while no
   key of its ID is installed (`EmptyGroupKey::install`, from the Key RSC), and
   is renewed by its removal (`InstalledGroupKey::remove`) and an
-  installation; two keys of different IDs receive side by side. An access
+  installation; two keys of different IDs receive side by side, and each frame taken
+  meanwhile is told with its key (`Told::group_heard`), by which the controller removes the older.
+  A key told again with a higher packet number is raised to it (`InstalledGroupKey::raise`). An access
   point's group slots are its group's, whose key it sends under;
 - `names`: a peer's two names, the radio's (`Peer`, by which the queues, the network and the
   rate policy know it) and its interface's (`PeerOf`; an access point's is a `Client`). The
@@ -168,7 +170,13 @@ A frame's Sequence Number is not authenticated, so the look before the
 reorder keeps a recorded frame from moving an agreement's window. An
 unprotected EAPOL frame of a protected link can be anybody's: it goes from
 the ring to the controller beside the window and the filter. An A-MSDU with
-EAPOL in it is refused whole (`AggregatedEapol`).
+EAPOL in it is refused whole (`AggregatedEapol`), and so is one that carries an
+MSDU its frame may not, by the MSDU's own addresses (`AmsduAddresses`, IEEE Std
+802.11-2024, 10.11): to a station each MSDU is for the frame's receiver or for a
+group and comes of one device, to an access point each comes of the frame's
+transmitter. Who holds the group's key alone reaches no station's own address by it,
+and a client does not send in another's name. An MSDU to a group that the station
+sent itself is left out, the others of its unit go on (10.2.8).
 
 **A link is made held or carrying** (`FreePeer::link`, `Carrying`), as its
 controller says: a protected network's is there before its keys, held, and
@@ -211,7 +219,10 @@ key before:
   goes meanwhile, so no aggregate has frames of two keys. What waits in the port
   then, a retry among it, takes the new key's next packet numbers in place
   (`DataPlane::renumber`, `TxPort::rewrite`) and keeps its Sequence Number, its
-  Retry bit and its attempts, whatever chain of another client is on the air.
+  Retry bit and its attempts, whatever chain of another client is on the air. Its record takes
+  the new key's serial with the number. A frame goes under the key of its record or not at
+  all: a sealed one whose serial is not the installed key's joins no chain, and at the head of
+  its queue it is withdrawn and told as left behind.
 
 **A frame whose buffer is not the port's**, which the port's book excludes, never goes:
 met at a publication, a settlement or a renewal it is told as lost
@@ -463,7 +474,8 @@ The plane keeps two things apart:
 | `PeerLink` | the header template, the aggregate retry, the HT limits, whether management frames are protected, each TID's `TxWindow` | each linked peer's |
 
 `DataPlane::link` takes a peer's `PeerLink` into its place, a new generation
-of the link that every record laid under it carries;
+of the link that every record laid under it carries. A record says of a sealed frame, too, where
+its link's key lies and which installation of it (`KeySerial`) its packet number was drawn of;
 `DataPlane::stop` ends it and withdraws what waits
 of it in the port (`DataLoss::LeftBehind`);
 `DataPlane::withdraw_unpublished` withdraws every frame, keeping the link,

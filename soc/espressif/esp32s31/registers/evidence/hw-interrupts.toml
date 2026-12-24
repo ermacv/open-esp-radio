@@ -66,7 +66,22 @@ description = "SOURCE: s31-c, captures 06, 08 and 09 of tasks/hw5 on 2026-10-26 
 [[sources]]
 id = "HW_S31_NESTED_EXCEPTION_LOCKS_20261224"
 kind = "unattested-hil-observation"
-description = "SOURCE: s31-c, the probe esp32s31-last-boot over 8247b84f3 with the step trap-in-the-handler of the scenario last-boot, run 3291, 2026-12-24, once: the image's hook, called by the exception's handler on hart 0's interrupt stack after the first exception was recorded, executes an illegal instruction. The handler was not entered again: the next start read the reset cause 0x1a, the CPU's lock-up, and the first exception's record whole. The result's SHA-256 d262b2cb9e13cf2ec05ab707066ddd96460e7e451dc266749f738c1d3f2c7dc6. Not run: hart 1, another cause."
+description = "SOURCE: s31-c, the probe esp32s31-last-boot over 8247b84f3 with the step trap-in-the-handler of the scenario last-boot, run 3291, 2026-12-24, once: the image's hook, called by the exception's handler on hart 0's interrupt stack after the first exception was recorded, executes an illegal instruction. The handler was not entered again: the next start read the reset cause 0x1a, the CPU's lock-up, and the first exception's record whole. What the chip itself keeps of the two is HW_S31_LOCKUP_RECORD_20261224's. The result's SHA-256 d262b2cb9e13cf2ec05ab707066ddd96460e7e451dc266749f738c1d3f2c7dc6. Not run: hart 1, another cause."
+
+[[sources]]
+id = "HW_S31_LOCKUP_RECORD_20261224"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c, the probe esp32s31-last-boot of branch net/746-lockup-probe (8fbb9ce1d, a9d906e9d and f969061a7), 2026-12-24, one run each, hart 0, the lock-up's own reset switched off (LP_AON_CLKRST HPCOREn_RESET_CTRL bit 31): an exception, and another in its handler. The hart stood until the RTC watchdog. After that watchdog's reset of the harts' system (0x09) the bus monitor held both exceptions, the later in the words _0 at +0x68 (cause 5, value 0x53fff5a8, address 0x2f002880) and the first in the words _1 at +0x78 (cause 2, value 0, address 0x2f0031b2), and the ROM's g_saved_pc was the later one's address. After the reset of the RTC's domain (0x10) all of it read zero. After a later software reset (0x03) both exceptions stood as before, and the counter was another. The block's own reset (HP_SYS_CLKRST.BUSMON_CTRL0) cleared MONTR_ENA alone: neither the record nor the recorder's enable and counter. As a program finds them: MONTR_ENA 0x1000 of both harts, RCD_EN 3 of hart 0 and 0 of hart 1, the gate 0x11. Not run: hart 1's lock-up. The runs' files are in the notes' evidence of tasks/746."
+
+[[sources]]
+id = "HW_S31_WATCHDOG_RESETS_AT_ONCE_20261224"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c, the scenario last-boot over 7a546a1d1, 2026-12-24, one run, no radio: the bootstrap that a failed program asked arms the RTC watchdog with 2000 in its first hold's word, some 26 ms at the slow clock's usual rate since the chip doubles that word, and the RTC's reset as its action, and waits. The next start read 0x10 on hart 0 both times (trap-after-the-refusal, trap-again), and the device had left its boot 0.60 and 0.40 s after the order, 0.2 s of them the program's own wait, as with the software's reset alone. The retained record of the program's end was whole, and the starts were counted by one. The run's file is in the notes' evidence of tasks/746."
+
+[[sources]]
+id = "HW_S31_START_UNREAD_20261224"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c, the scenario last-boot, 2026-12-24, over the tree 47bde1aa5, one run of twenty-five starts. From the bootstrap's first step, which sets the system timer's counter to zero, to the program: 70 to 72 ms where the console was read, and 419 ms where nobody had it open (hang-unread, sixteen seconds from the order on), with fourteen lines of the bootstrap, each one record; and 352 to 384 ms after a reset that takes USB off the bus, before the host is back. The image is small; what a larger one takes for its copy and its two checksums was not measured."
 
 [[sources]]
 id = "HW_S31_SOFTWARE_LINE_OUTLIVES_RESET_20261224"

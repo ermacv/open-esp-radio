@@ -12,6 +12,6 @@ pub fn check(
         candidate: foreign.prepare(packet_number).unwrap(), // ui-error: E0451
     };
     #[cfg(not(ui_reject))]
-    let candidate = state.prepare(oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpReplayLane::NonQos, packet_number).unwrap();
+    let candidate = state.prepare(oer_protocols_ieee80211_wire::qos::Tid::constant::<0>(), packet_number).unwrap();
     candidate.commit();
 }

@@ -7,8 +7,8 @@
 //! assembled here.
 //!
 //! [`Gates`] are the checks an image build runs: `cargo fw build` enforces those
-//! of the interrupt stacks, of the task stacks and of large copies; `cargo fw run`
-//! and the stand's harness report every check.
+//! of the interrupt stacks, of the task stacks, of large copies and of what a future
+//! holds of its own; `cargo fw run` and the stand's harness report every check.
 //! Every check reads what it needs from the chip profile and the stack
 //! policy, whatever the chip's boot kind. A requested check whose data is
 //! absent is a [`CheckResult::MissingContract`], which fails an enforced check: a
@@ -867,13 +867,17 @@ impl Gates {
                             Ok(copies) => {
                                 // The futures and the large values their
                                 // polls copy, read against these copies.
-                                match futures::of(context.image, &copies, input.root) {
+                                match futures::of(
+                                    context.image,
+                                    &copies,
+                                    input.root,
+                                    context.policy.max_future_own_bytes,
+                                ) {
                                     Ok(futures) => {
                                         if self.futures {
-                                            let limit = context.policy.max_future_own_bytes;
                                             piece.results.push((
                                                 FUTURES.to_owned(),
-                                                ran(futures::held(&futures, limit)),
+                                                ran(futures::held(&futures)),
                                             ));
                                         }
                                         piece.add(Part::Futures { futures });

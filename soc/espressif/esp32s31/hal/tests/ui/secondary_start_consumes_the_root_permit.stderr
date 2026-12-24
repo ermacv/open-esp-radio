@@ -1,7 +1,7 @@
 error[E0624]: associated function `new` is private
-  --> tests/ui/secondary_start_consumes_the_root_permit.rs:20:19
+  --> tests/ui/secondary_start_consumes_the_root_permit.rs:21:19
    |
-20 |       LaunchPermit::new(peripherals, clic, observer, pending, enables) // ui-error: E0624
+21 |       LaunchPermit::new(peripherals, clic, observer, pending, enables, monitor) // ui-error: E0624
    |                     ^^^ private associated function
    |
   ::: src/system/cores/launch.rs
@@ -10,15 +10,15 @@ error[E0624]: associated function `new` is private
    | |         peripherals: SecondaryLaunchPeripherals,
    | |         clic: Clic,
    | |         clic_observer: ClicObserver,
-   | |         clic_pending: &'static ClicPending<1>,
-   | |         clic_enables: &'static ClicEnables<1>,
+...  |
+   | |         monitor: BusMonitor,
    | |     ) -> Self {
    | |_____________- private associated function defined here
 
 error[E0624]: method `release_reset` is private
-  --> tests/ui/secondary_start_consumes_the_root_permit.rs:25:15
+  --> tests/ui/secondary_start_consumes_the_root_permit.rs:26:15
    |
-25 |     registers.release_reset(hart); // ui-error: E0624
+26 |     registers.release_reset(hart); // ui-error: E0624
    |               ^^^^^^^^^^^^^ private method
    |
   ::: src/system/platform/core_control.rs

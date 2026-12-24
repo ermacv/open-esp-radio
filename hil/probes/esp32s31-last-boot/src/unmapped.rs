@@ -17,8 +17,9 @@ const fn address(window: Window) -> u32 {
 }
 
 /// Load a word there and drop it. It is used, so that the load has a register in the
-/// image and may be watched by a debugger.
-#[inline(never)]
+/// image and may be watched by a debugger. It lies in its caller: the hook of an exception
+/// reaches no flash.
+#[inline(always)]
 pub fn load(window: Window) {
     let pointer = core::ptr::with_exposed_provenance::<u32>(address(window) as usize);
     // SAFETY: the address is aligned to a word and lies in a page that no MMU entry

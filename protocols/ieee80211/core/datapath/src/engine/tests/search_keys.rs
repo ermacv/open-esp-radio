@@ -384,6 +384,10 @@ impl<'w, 'id> World<'w, 'id> {
     }
 
     fn check(&mut self) {
+        if !self.around.port.counts().sealed_well() {
+            self.problems
+                .push("a chain is not sealed by the key it names");
+        }
         for got in &self.around.net.received[self.read..] {
             let id = match got {
                 Got::Copied(frame) => frame.last().copied(),

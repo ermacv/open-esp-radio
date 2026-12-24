@@ -14,18 +14,28 @@ oer_soc_espressif_family_contracts_layout::retained_static! {
     static WORD: boot stage;
 }
 
+/// Ask the next start for the widest reset, on the way to the reset that begins it.
+#[cfg(any(test, target_arch = "riscv32"))]
+pub(crate) fn ask_wide_reset() {
+    write(BootStage::WideResetAsked);
+}
+
+fn write(stage: BootStage) {
+    if let Some(mut word) = WORD.try_lock() {
+        // Volatile: this image never reads the word, and a plain store to a
+        // static nothing here reads is dropped by the optimizer (seen on
+        // the board: the runtime's section linked empty).
+        oer_portable_machine_mmio::write_volatile(&mut *word, stage.word());
+    }
+}
+
 /// Record that the runtime has entered, and take this start's number. [`entry!`](crate::entry) calls it
 /// first, on the boot hart, before anything else runs: the cell is free, and
 /// a held cell would skip the write.
 #[doc(hidden)]
 pub fn entered() {
     crate::starts::entered();
-    if let Some(mut word) = WORD.try_lock() {
-        // Volatile: this image never reads the word, and a plain store to a
-        // static nothing here reads is dropped by the optimizer (seen on
-        // the board: the runtime's section linked empty).
-        oer_portable_machine_mmio::write_volatile(&mut *word, BootStage::RuntimeEntered.word());
-    }
+    write(BootStage::RuntimeEntered);
 }
 
 #[cfg(test)]
@@ -39,6 +49,12 @@ mod tests {
         assert_eq!(
             word.and_then(BootStage::read),
             Some(BootStage::RuntimeEntered)
+        );
+        super::ask_wide_reset();
+        let word = super::WORD.try_lock().map(|word| *word);
+        assert_eq!(
+            word.and_then(BootStage::read),
+            Some(BootStage::WideResetAsked)
         );
     }
 }

@@ -168,29 +168,66 @@ macro_rules! interface_right {
     };
 }
 
+/// A place among an interface's of one kind, a number of its own kind.
+macro_rules! places {
+    ($($(#[$doc:meta])* $name:ident),* $(,)?) => {$(
+        $(#[$doc])*
+        ///
+        /// The mint numbers an interface's places from nought, so it is below the count of its
+        /// layout ([`Layout::COUNTS`]).
+        #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+        pub struct $name(u8);
+
+        impl $name {
+            /// The place at `index` of its interface's.
+            pub const fn at<const COUNT: usize>(index: Index<COUNT>) -> Self {
+                Self(index.to_u8())
+            }
+
+            /// Its number in a table of `COUNT` places, which holds the layout's.
+            pub fn of<const COUNT: usize>(self) -> Index<COUNT> {
+                Index::residue(usize::from(self.0))
+            }
+
+            /// Its number.
+            pub const fn number(self) -> u8 {
+                self.0
+            }
+        }
+    )*};
+}
+places!(
+    /// The place of a pairwise key.
+    PairwiseAt,
+    /// The place of a group key.
+    GroupAt,
+    /// The place of a receive agreement.
+    AgreementAt,
+);
+
 interface_right!(
     /// One of the interface's pairwise key places, empty.
-    PairwiseSlot { index: u8 }
+    PairwiseSlot { at: PairwiseAt }
 );
 interface_right!(
     /// One of the interface's pairwise keys, installed.
-    InstalledPairwise { index: u8 }
+    InstalledPairwise { at: PairwiseAt }
 );
 interface_right!(
     /// One of the interface's group key slots, empty.
-    GroupSlot { index: u8 }
+    GroupSlot { at: GroupAt }
 );
 interface_right!(
     /// One of the interface's group keys, installed.
-    InstalledGroup { index: u8 }
+    InstalledGroup { at: GroupAt }
 );
 interface_right!(
     /// One of the interface's receive Block Ack agreements' slots, empty.
-    AgreementSlot { index: u8 }
+    AgreementSlot { at: AgreementAt }
 );
 interface_right!(
     /// One of the interface's receive Block Ack agreements, running.
-    Agreement { index: u8 }
+    Agreement { at: AgreementAt }
 );
 interface_right!(
     /// The interface's receive rule, off: the hardware holds neither its
@@ -203,23 +240,23 @@ interface_right!(
     Receiving {}
 );
 
-macro_rules! indexed {
-    ($($name:ident),*) => {$(
+macro_rules! placed {
+    ($($name:ident: $at:ident),* $(,)?) => {$(
         impl<I> $name<'_, I> {
-            /// The place's index among its interface's of its kind.
-            pub const fn index(&self) -> u8 {
-                self.index
+            /// Its place among its interface's of its kind.
+            pub const fn at(&self) -> $at {
+                self.at
             }
         }
     )*};
 }
-indexed!(
-    PairwiseSlot,
-    InstalledPairwise,
-    GroupSlot,
-    InstalledGroup,
-    AgreementSlot,
-    Agreement
+placed!(
+    PairwiseSlot: PairwiseAt,
+    InstalledPairwise: PairwiseAt,
+    GroupSlot: GroupAt,
+    InstalledGroup: GroupAt,
+    AgreementSlot: AgreementAt,
+    Agreement: AgreementAt,
 );
 
 /// An interface's receive agreement slots, indexed from zero, made without
@@ -232,8 +269,8 @@ pub fn forge_agreement_slots<'id, I, const N: usize>() -> [AgreementSlot<'id, I>
             panic!("an interface's agreement slots are indexed by one octet");
         }
     }
-    core::array::from_fn(|at| AgreementSlot {
-        index: u8::try_from(at).unwrap_or(u8::MAX),
+    Index::<N>::array().map(|index| AgreementSlot {
+        at: AgreementAt::at(index),
         brand: PhantomData,
         interface: PhantomData,
     })
@@ -241,14 +278,15 @@ pub fn forge_agreement_slots<'id, I, const N: usize>() -> [AgreementSlot<'id, I>
 
 mod layout;
 pub use layout::{
-    InterfaceLayout, InterfaceRights, Interfaces, Layout, LayoutRights, Member, RadioLayout,
+    InterfaceCounts, InterfaceLayout, InterfaceRights, Interfaces, Layout, LayoutCounts,
+    LayoutRights, Member, RadioLayout,
 };
 mod slots;
 pub use slots::{
-    AgreementData, AgreementDataMut, AgreementIs, AgreementNow, AgreementPlace, ClosingGate,
-    EmptyGroup, FreeAgreement, GateIs, GateNow, GroupIs, GroupNow, GroupPlace, KeyIs, KeyNow,
-    KeyPlace, KeyWritten, LiveAgreement, LiveGroup, NewPairwise, OpenGate, RuleIs, RuleNow,
-    RuleOff, RulePlace, RuleSet, ShutGate, TransmitGate,
+    AgreementData, AgreementDataMut, AgreementIs, AgreementNext, AgreementPlace, AgreementWritten,
+    ClosingGate, GateIs, GateNow, GroupIs, GroupPlace, KeyIs, KeyNow, KeyPlace, KeyStays,
+    KeyWritten, NewGroup, NewPairwise, OpenGate, RuleIs, RuleNow, RuleOff, RulePlace, RuleSet,
+    ShutGate, TransmitGate,
 };
 /// A single's publication: the one transmission's rate, protection and
 /// solicited response.
@@ -300,15 +338,15 @@ pub trait GatePort<'id>: PortBase<'id> {
 /// slot's place ([`KeyPlace`], [`GroupPlace`], [`AgreementPlace`]); the engine
 /// orders them against what is on the air.
 pub trait LinkCommands<'id>: PortBase<'id> {
-    /// Install `key` for `peer` in the empty `slot`, with the association's
-    /// SPP A-MSDU decision `spp`.
+    /// Install `key` for `peer` in the empty `slot`. How the hardware takes the
+    /// interface's protected frames is its receive rule's
+    /// ([`InterfaceProtection`]).
     fn install_pairwise<I: InterfaceRole>(
         &mut self,
         token: Sealed,
         slot: &PairwiseSlot<'id, I>,
         peer: IndividualAddress,
         key: &Ccmp128Key,
-        spp: Spp,
     );
 
     /// Remove the installed pairwise `key`.
@@ -338,28 +376,45 @@ pub trait LinkCommands<'id>: PortBase<'id> {
     fn end_agreement<I: InterfaceRole>(&mut self, token: Sealed, agreement: &Agreement<'id, I>);
 }
 
+/// What the MAC does with the protected frames of an interface: one value for all of them,
+/// set, changed and ended with the interface's receive rule.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InterfaceProtection {
+    /// The interface's links go open: it opens no frame.
+    Open,
+    /// CCMP-128 with this handling of the A-MSDU-present bit, which the interface's
+    /// associations share.
+    ///
+    /// The port opens a protected Data frame and a protected individually addressed management
+    /// frame and says of each that it was verified; one whose MIC is wrong, or whose key is not
+    /// there, it does not give.
+    Ccmp128(Spp),
+}
+
 /// The writes the radio's controller asks for: an interface's receive rule
 /// and values. Each answers at once, a rule's lent its right by its place
 /// ([`RulePlace`]).
 pub trait ControlCommands<'id>: PortBase<'id> {
-    /// Set the interface's own `address` and its receive `rule`.
+    /// Set the interface's own `address`, its receive `rule` and its `protection`.
     fn set_receive<I: InterfaceRole>(
         &mut self,
         token: Sealed,
         off: &ReceiveOff<'id, I>,
         address: IndividualAddress,
         rule: &I::Receive<Self::Caps>,
+        protection: InterfaceProtection,
     );
 
-    /// Change the set interface's receive rule.
+    /// Change the set interface's receive rule and its protection.
     fn change_receive<I: InterfaceRole>(
         &mut self,
         token: Sealed,
         receiving: &Receiving<'id, I>,
         rule: &I::Receive<Self::Caps>,
+        protection: InterfaceProtection,
     );
 
-    /// End the interface's receive rule: its address and its rule leave
+    /// End the interface's receive rule: its address, its rule and its protection leave
     /// the hardware.
     fn end_receive<I: InterfaceRole>(&mut self, token: Sealed, receiving: &Receiving<'id, I>);
 
@@ -429,9 +484,9 @@ mod tests {
     #[test]
     fn a_layout_gives_each_interfaces_rights() {
         let (station, access_point) = <Both as Layout>::mint::<'static>(crate::MintSeal(()));
-        assert_eq!(station.pairwise.map(|slot| slot.index()), [0]);
-        assert_eq!(access_point.pairwise.map(|slot| slot.index()), [0, 1]);
-        assert_eq!(access_point.groups.map(|slot| slot.index()), [0, 1]);
+        assert_eq!(station.pairwise.map(|slot| slot.at().number()), [0]);
+        assert_eq!(access_point.pairwise.map(|slot| slot.at().number()), [0, 1]);
+        assert_eq!(access_point.groups.map(|slot| slot.at().number()), [0, 1]);
     }
 
     #[test]

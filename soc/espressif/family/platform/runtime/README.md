@@ -184,16 +184,18 @@ checksums are no guarantee over a loss of power.
 
 ## How the last start ended
 
-The starts are counted, not their ends, since a watchdog, a brown-out and a lock-up leave
-no word: a lock-up inside the exception's handler finds the first exception's record there,
-and it is that record which tells the end. Each word is checked by itself and has one writer:
+The starts are counted, not their ends, since a watchdog and a brown-out leave no word. Of a
+lock-up the first exception's record tells the end; what the chip itself keeps of one, its
+binding reads. Each word is checked by itself and has one writer:
 
 | Word | Writer | Where |
 | --- | --- | --- |
 | this start's number, and the stage found | the bootstrap, once it holds the core beside the harts | right below the boot's stage word ([`starts`](../../contracts/layout/src/starts.rs)) |
+| where each hart stood when it was reset, as the ROM kept it | the bootstrap, as it counts | beside the number |
 | the slow clock's rate, which this start measured | the bootstrap, once it measured it; it clears the last start's as it counts | beside the number |
 | the boot's stage | the bootstrap, then the runtime | the chip's fixed address |
 | the last start that was well | the runtime (`starts`) | its retained records |
+| the last start that released a secondary hart | the runtime (`starts`) | its retained records |
 
 - **The number** goes up by one a start, whatever it ends by. Where memory holds none it
   begins at one, and the runtime lets go every record: they name starts of a count that is
@@ -201,8 +203,12 @@ and it is that record which tells the end. Each word is checked by itself and ha
 - **The rate** (`starts::slow_clock`) is what the watchdogs' holds are counted at. Without
   one the adoption refuses (`slow-clock-rate-unknown`) before it arms them, once the chip
   can be reset.
+- **Where each hart stood** (`starts::stood`) is zero where the chip kept none: after a
+  power-on, and after a reset that took the memory it is kept in. It is zero for a secondary
+  hart too where the last start did not release it: the ROM copies what the recorder holds, and
+  that is of an older start then.
 - **How many in a row** (`starts::count`) is the distance to the last well start. A
-  program says when it is well (`starts::well`); no library does. A power-on and a
+  program says when it is well (`starts::well`); no library does, but the HIL's agent for its images. A power-on and a
   program's own restart begin a new row.
 - **How the last one ended** (`last::end`) is one value. A start that ended in the
   bootstrap is told first, by the stage found: only one whose runtime entered can have
@@ -211,6 +217,16 @@ and it is that record which tells the end. Each word is checked by itself and ha
 - **What a program ends by itself** (`fatal`): `boot_failure`, a start that refused;
   `program_fault`, a running program's own fault; `restart_chip`, its own word, which is no
   failure. The first two are counted.
+- **A row of failures** (`last::Before`) ends in the widest reset the chip has at its second,
+  its fourth, its eighth start and so on by doubling, and in the software's reset at every
+  other: what fails may lie in what the narrow reset leaves, and the wide one takes the
+  console's USB off the bus. So a board that fails at every start is made clean now and then,
+  and between two such resets there is ever more time to write a new image over USB. The count
+  is the one above: a start that called itself well begins it anew. The path writes its record,
+  sets the boot's stage word to `WIDE_RESET_ASKED` and requests the software's reset; the
+  bootstrap puts the word back, does not count itself, and resets the chip by its watchdog
+  (`BootProfile::reset_all`) before it does anything else. So the fatal path takes no block of
+  another owner, and the start after it reads this program's end as the last.
 
 Every record printed is followed by the number of its start (`fatal start`).
 
@@ -230,8 +246,8 @@ It is less than [the policy](../../../../../docs/architecture.md#fatal-decisions
   hart. The path records the raw ID, seals the free control owners and requests the
   reset; it takes no lent or held owner.
 - A stage-two boot failure keeps its reason before any output and resets the chip. The
-  watchdog is armed by then, but where the slow clock's rate was missing: that refusal comes
-  first, and has the software's reset alone. The bootstrap's halt is a path of its own.
+  watchdog is armed by then: the runtime's own, and before it the one the bootstrap handed
+  on, which stands behind the refusal for a missing rate too. The bootstrap's halt is a path of its own.
 - The panic handler keeps a message without parameters (`PanicMessage::as_str()`) and marks
   one with parameters without rendering it.
 - `NOLOAD` prevents an initialization at startup and promises no retention.

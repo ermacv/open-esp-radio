@@ -147,8 +147,10 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
     pub fn bytes<'h>(&self, handle: &'h Handle<B>) -> &'h [u8] {
         let start = self.cpu_start(handle.index, handle.span);
         #[expect(unsafe_code, reason = "a held buffer's CPU bytes")]
-        // SAFETY: `handle` is the one handle of its buffer (`Handle`), which
-        // the hardware does not touch while a handle exists; the span lies in
+        // SAFETY: `handle` is the one handle of its buffer (`Handle`). While a
+        // handle exists the hardware touches no byte of its span: what it may
+        // still write after a release lies outside (`Released::assume`,
+        // `Quiet::assume`) and is read by `Floor` alone. The span lies in
         // buffer `index < COUNT` (`Span`: `FLOOR <= start <= end <= SIZE`),
         // inside the place (`claim`'s geometry), which is `'static`. The
         // slice lives while `handle` is borrowed shared, so no `&mut` of the
@@ -203,10 +205,11 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
         }
     }
 
-    /// `f` gets the `Handle` of a lent buffer the hardware does not touch
-    /// while `quiet` lives, by shared reference, for the call: its bytes and
-    /// its floor can be read, nothing can be written or moved. The buffer
-    /// stays lent; nothing changes owner.
+    /// `f` gets the `Handle` of a lent buffer whose span the hardware does not
+    /// touch while `quiet` lives, by shared reference, for the call: its bytes
+    /// can be read, and its floor through [`Floor`], where the hardware may
+    /// still write; nothing can be written or moved. The buffer stays lent;
+    /// nothing changes owner.
     pub fn inspect<R>(&self, quiet: &Quiet<'_, B>, f: impl FnOnce(&Handle<B>) -> R) -> R {
         let handle = Handle {
             index: quiet.index.index,
@@ -432,8 +435,8 @@ impl<B: Brand> Released<B> {
     }
 }
 
-/// A borrowed release: the claim that the hardware does not read or write
-/// one lent buffer while this lives, with the span of what it wrote there.
+/// A borrowed release: the claim that the hardware does not touch the span of
+/// what it wrote in one lent buffer while this lives.
 /// Read through [`Arena::inspect`]; the buffer stays lent.
 pub struct Quiet<'q, B: Brand> {
     index: &'q BufferIndex<B>,
@@ -449,8 +452,9 @@ impl<'q, B: Brand> Quiet<'q, B> {
     /// The buffer `index` names is lent, and no [`Handle`] and no
     /// [`Released`] of it exists until the returned value is dropped: what
     /// [`Arena::inspect`] lends is then its one handle. Until then the
-    /// hardware neither reads nor writes the buffer, and `span` lies inside what it
-    /// wrote. The HAL atom that observed this calls it, citing its stand
+    /// hardware neither reads nor writes the bytes of `span`, which lie inside
+    /// what it wrote; the bytes it may still write lie outside `span`, and only
+    /// [`Floor`] reads them. The HAL atom that observed this calls it, citing its stand
     /// record, as for [`Released::assume`].
     #[expect(unsafe_code, reason = "the borrowed release proof's one constructor")]
     pub const unsafe fn assume(index: &'q BufferIndex<B>, span: Span<B>) -> Self {

@@ -184,46 +184,20 @@ oer_portable_values_wire::bitfield! {
     /// Key ID in bits 0..2, Tx in bit 2, bits 3..8 reserved.
     pub struct GtkKdeInfo[1] (little) {
         pub key_id, with_key_id: (u8) = 0..2;
-        transmit, with_transmit: bool = 2..3;
-        pub reserved, with_reserved: u8 = 3..8;
     }
 }
 
-/// The Tx bit of a GTK KDE: the GTK serves transmission and reception, or
-/// reception only (IEEE Std 802.11-2020, 12.7.2, Figure 12-36).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum GtkTx {
-    ReceiveOnly,
-    TransmitAndReceive,
-}
-
 impl GtkKdeInfo {
-    /// The info octet of a GTK named `key_id`, its Tx bit clear: a GTK
-    /// for transmission sets it ([`Self::with_tx`]).
+    /// The info octet of a GTK named `key_id`.
     pub const fn new(key_id: GroupKeyId) -> Self {
         Self::from_bytes([0]).with_key_id(key_id.wire())
     }
 
-    /// The Tx bit.
-    pub const fn tx(self) -> GtkTx {
-        if self.transmit() {
-            GtkTx::TransmitAndReceive
-        } else {
-            GtkTx::ReceiveOnly
-        }
-    }
-
-    /// The info octet with its Tx bit `tx`.
-    pub const fn with_tx(self, tx: GtkTx) -> Self {
-        self.with_transmit(matches!(tx, GtkTx::TransmitAndReceive))
-    }
-
-    /// The GTK's key ID, `None` when a reserved bit is set.
-    pub const fn group_key_id(self) -> Option<GroupKeyId> {
-        if self.reserved() != 0 {
-            return None;
-        }
-        GroupKeyId::new(self.key_id().get())
+    /// The GTK's key ID. The bits beside it are reserved, and one that is set says nothing (IEEE
+    /// Std 802.11-2024, 12.7.2, Figure 12-38): an access point of the 2020 edition says there
+    /// whether the key serves transmission.
+    pub const fn group_key_id(self) -> GroupKeyId {
+        GroupKeyId::of(self.key_id())
     }
 }
 
@@ -703,15 +677,11 @@ pub struct GtkKde<'a> {
 }
 
 impl<'a> GtkKde<'a> {
-    /// The data of a GTK KDE: `None` when its length or reserved bits are
-    /// not those of a 16-octet GTK.
+    /// The data of a GTK KDE: `None` when its length is not that of a 16-octet GTK.
     pub fn parse(data: &'a [u8]) -> Option<Self> {
-        let (&[info, reserved], key) = data.split_first_chunk::<2>()?;
+        let (&[info, _reserved], key) = data.split_first_chunk::<2>()?;
         let key = <&[u8; 16]>::try_from(key).ok()?;
         let info = GtkKdeInfo::from_bytes([info]);
-        if reserved != 0 || info.reserved() != 0 {
-            return None;
-        }
         Some(Self { info, key })
     }
 
@@ -993,13 +963,15 @@ mod tests {
     }
 
     #[test]
-    fn gtk_info_round_trips_and_refuses_reserved_bits() {
-        let info = GtkKdeInfo::new(GroupKeyId::new(2).unwrap()).with_tx(GtkTx::TransmitAndReceive);
-        assert_eq!(info.to_bytes(), [0x06]);
-        assert_eq!(info.group_key_id(), GroupKeyId::new(2));
-        assert_eq!(info.tx(), GtkTx::TransmitAndReceive);
-        assert_eq!(GtkKdeInfo::from_bytes([0x02]).tx(), GtkTx::ReceiveOnly);
-        assert_eq!(GtkKdeInfo::from_bytes([0x08]).group_key_id(), None);
+    fn gtk_info_is_the_key_id_and_ignores_what_is_reserved() {
+        for key_id in 0..4 {
+            let of = GroupKeyId::new(key_id).unwrap();
+            assert_eq!(GtkKdeInfo::new(of).to_bytes(), [key_id]);
+            for reserved in [0, 0x04, 0x08, 0xfc] {
+                let info = GtkKdeInfo::from_bytes([key_id | reserved]);
+                assert_eq!(info.group_key_id(), of);
+            }
+        }
     }
 
     #[test]
@@ -1141,19 +1113,21 @@ mod tests {
     #[test]
     fn group_key_kdes_have_their_reference_layout_and_refuse_other_lengths() {
         let gtk = GtkKde {
-            info: GtkKdeInfo::new(GroupKeyId::new(1).unwrap()).with_tx(GtkTx::TransmitAndReceive),
+            info: GtkKdeInfo::new(GroupKeyId::new(1).unwrap()),
             key: &[0x11; 16],
         }
         .encode();
-        assert_eq!(&gtk[..8], &[0xdd, 22, 0x00, 0x0f, 0xac, 1, 0x05, 0]);
+        assert_eq!(&gtk[..8], &[0xdd, 22, 0x00, 0x0f, 0xac, 1, 0x01, 0]);
         assert_eq!(&gtk[8..], &[0x11; 16]);
         let parsed = GtkKde::parse(&gtk[KDE_HEADER_LEN..]).unwrap();
         assert_eq!(parsed.key, &[0x11; 16]);
-        assert_eq!(parsed.info.group_key_id(), GroupKeyId::new(1));
+        assert_eq!(Some(parsed.info.group_key_id()), GroupKeyId::new(1));
         assert_eq!(GtkKde::parse(&gtk[KDE_HEADER_LEN..23]), None);
         let mut reserved = gtk;
-        reserved[7] = 1;
-        assert_eq!(GtkKde::parse(&reserved[KDE_HEADER_LEN..]), None);
+        (reserved[6], reserved[7]) = (0xfd, 0xff);
+        let ignored = GtkKde::parse(&reserved[KDE_HEADER_LEN..]).unwrap();
+        assert_eq!(ignored.info.group_key_id(), parsed.info.group_key_id());
+        assert_eq!(ignored.key, parsed.key);
 
         let igtk = IgtkKde {
             key_id: crate::bip::IgtkKeyId::Four.field(),

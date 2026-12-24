@@ -396,9 +396,11 @@ reset. The policy:
 - Retained diagnostics are best effort, in memory a reset may keep, beside each hart's
   raw reset cause; there is no guarantee after a loss of power. A record names its start,
   so an old one does not explain the latest reset.
-- A boot that fails again records and resets explicitly, with the watchdog left as it is:
-  armed, but in a start that refused before it armed it. A watchdog's expiry is not this
-  mechanism.
+- A boot that fails again records and resets explicitly. At the second failure of a row, the
+  fourth, the eighth and so on by doubling the reset is the widest the chip has, which the
+  next bootstrap makes at the program's request; at every other it is the software's, over
+  which the console stays. A watchdog is armed at every step, the bootstrap's until the runtime
+  arms its own, but its expiry is not this mechanism.
 - The starts are counted in retained memory, and a program is told how the last one ended
   and how many came in a row since one that was well. What it does then, and when it is
   well, is the program's policy: no library says either for it.
@@ -540,8 +542,8 @@ no other subsystem.
 ## Tools
 
 Only the image pipeline builds images, for `cargo fw` and for a scenario's harness.
-`cargo fw build` must pass the checks of the interrupt stacks, the task stacks and large
-copies; `cargo fw run` and the harness report every check. What a link refuses (a stack
+`cargo fw build` must pass the checks of the interrupt stacks, the task stacks, large
+copies and what a future holds of its own; `cargo fw run` and the harness report every check. What a link refuses (a stack
 that it can size from nothing, strict code left in cached memory), the harts'
 containment and the bootstrap's placement are gates for all; sizes, frames and panics
 are always reports ([image build](../build/image/build/README.md)). Every command that touches a board

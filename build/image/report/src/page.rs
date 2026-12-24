@@ -898,7 +898,7 @@ fn copies_and_sites(out: &mut String, analyzed: &Analyzed) {
     }
 }
 
-/// The futures of at least [`VALUE_BYTES`] with where each lies, marked
+/// The futures above the own limit with where each lies, marked
 /// where a copy of its size lies in a poll; and the large values copied in
 /// a poll, each with what it is read as.
 fn futures(out: &mut String, analyzed: &Analyzed) {
@@ -910,13 +910,13 @@ fn futures(out: &mut String, analyzed: &Analyzed) {
         let large: Vec<_> = futures
             .futures
             .iter()
-            .filter(|future| future.bytes >= VALUE_BYTES)
+            .filter(|future| future.own() > futures.own_limit)
             .collect();
         out.push_str(&format!(
-            "<h2>Futures and values by value</h2><div class=\"note\">{} futures in the image's DWARF; the {} of at least {} bytes below. A future in its holder's state, or no holder's, is made in its place; one a copy of its size in a poll reads as carried is marked. Copies of at least {} bytes in a poll are listed with what each is read as: a copy carries no type.</div>",
+            "<h2>Futures and values by value</h2><div class=\"note\">{} futures in the image's DWARF; the {} that hold more than {} bytes of their own across a wait below. A future in its holder's state, or no holder's, is made in its place; one a copy of its size in a poll reads as carried is marked. Copies of at least {} bytes in a poll are listed with what each is read as: a copy carries no type.</div>",
             futures.futures.len(),
             large.len(),
-            grouped(VALUE_BYTES),
+            grouped(futures.own_limit),
             grouped(VALUE_BYTES),
         ));
         if !large.is_empty() {

@@ -2,7 +2,7 @@
 
 `oer-build-image-checks` owns the image pipeline's frame, interrupt, stack, placement and
 post-link input checks. The chip profile and stack policy supply their
-contracts; `cargo fw build` enforces the checks `interrupts`, `stack` and `copies`
+contracts; `cargo fw build` enforces the checks `interrupts`, `stack`, `copies` and `futures`
 and reports the others: frames, panic inventories, `placement`. What a link refuses
 is a gate for every build: a runtime stack that it can size from nothing, and
 strict code left in cached memory ([linker](../linker/README.md)).
@@ -277,7 +277,10 @@ for each wait (`SuspendK`) its line, what the future holds of its own across it
 and the members of at least 128 bytes it holds (`futures::MEMBER_BYTES`), each
 with its type. **Its own** is every member, the small ones and what the future
 captured among them, less the futures nested in them, however deep: in an
-enumeration, a structure or an array, never behind a pointer. The text
+enumeration, a structure or an array, never behind a pointer. An array of arrays has the
+elements of every dimension; of an enumeration that holds a future the variant with the
+most of its own counts. What a future captured is read from its state `Unresumed`, and
+of a wait every other place once. The text
 lists the members of the futures of at least 512 bytes
 (`futures::HELD_FUTURE_BYTES`). A member that is a pointer or a reference
 has the pointer's size, its unit's address size where the DWARF states
@@ -313,10 +316,15 @@ Worse than a large future, and no mending of one: a static claimed at run time o
 `#[inline(never)]` to push a temporary off the deepest path; a guard undone to save
 its 24 to 40 octets.
 
+What cannot be read is refused and is no figure (`futures::part`): debug information
+that names no wait of a future, a member without a size, a wait whose members have more
+octets than their future.
+
 What the check does not see: of two members of one wait with one name the compiler's
 debug information gives the first twice, its type and its place with it (rustc
-1.97.1). The second is counted as the first is, and a future it holds reads as held by
-nobody.
+1.97.1). An argument that a local hides is seen, since it is read from `Unresumed`. The
+second of two locals of one name is in no figure, and a future it holds reads as held by
+nobody: the text says of such a wait how many members it did not see.
 
 The S31 accesses flash and PSRAM through separate MSPI controllers: a flash
 operation does not disable the PSRAM cache. Placement follows this hardware

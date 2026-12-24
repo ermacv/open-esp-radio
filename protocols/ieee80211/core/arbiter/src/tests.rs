@@ -38,7 +38,6 @@ fn installed<R>(body: impl for<'id> FnOnce(Mint<'id, ArbiterPool>) -> R) -> R {
 pub(super) struct Caps;
 
 impl Ieee80211Capabilities for Caps {
-    type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         bands: Band::Ghz2_4.set().union(Band::Ghz5.set()),
         formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths {

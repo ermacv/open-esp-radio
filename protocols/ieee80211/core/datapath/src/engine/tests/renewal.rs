@@ -7,7 +7,9 @@ use super::receive::{
     refusals, tags, verified,
 };
 use super::*;
-use oer_protocols_ieee80211_contracts_lower_mac::FrameSet;
+use oer_portable_values_bounded::Index;
+use oer_protocols_ieee80211_contracts_lower_mac::{ChainKey, FrameSet, PairwiseAt};
+use oer_protocols_ieee80211_testing_model::{Fault, Stamp};
 use oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator;
 use oer_protocols_ieee80211_wire::frame::FrameControlFields;
 
@@ -188,6 +190,62 @@ fn a_frame_that_ran_at_the_write_moves_no_number_of_the_new_key() {
         assert_eq!(refusals(engine).earlier_key, 2);
         assert_eq!(refusals(engine).replayed, 0);
     });
+}
+
+/// The key that sealed the last chain, as the port knows it.
+fn last_key(around: &Around<'_, StationModel>) -> Option<Stamp> {
+    let sealed = around.port.published().last().unwrap().sealed.unwrap();
+    assert_eq!(
+        (sealed.role, sealed.key),
+        (
+            VifRole::Station,
+            ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST))
+        )
+    );
+    sealed.stamp
+}
+
+/// A key replaced between a frame's lay and its start: the frame goes under the key whose packet
+/// number it has, or not at all. One that the rewrite reached goes under the new key; one that
+/// it did not has a number of the old key, so it joins no chain of the new one and goes in none
+/// of its own: it is withdrawn, told as left behind, and the window moves past it.
+#[test]
+fn a_frame_that_the_rewrite_did_not_reach_goes_under_no_key() {
+    on_an_aggregate(|engine, mut around| {
+        let old = last_key(&around);
+        renew(engine, &mut around);
+        around.port.fault(Fault::RewriteMissesTheLast);
+        around.port.acknowledge(FrameSet::from_bits(0b0101));
+        ends(engine, &mut around, Air::Ack);
+        // What was kept of the aggregate goes, and 5 beside it does not.
+        assert_eq!(
+            last_sent(&around),
+            [(1, 1, true, Some(2)), (3, 2, true, Some(4))]
+        );
+        let new = last_key(&around);
+        assert_ne!(new, old);
+        assert_eq!(new, around.port.pairwise_installed());
+        assert!(mpdu_of(&around, 5).is_some(), "it waits, as it was laid");
+        ends(engine, &mut around, Air::Ack);
+        assert_eq!(around.port.published().len(), 2, "nothing of it goes");
+        assert!(mpdu_of(&around, 5).is_none());
+        assert_eq!(lost(&around), 1);
+        assert!(around.port.counts().sealed_well());
+        linked(&mut *engine, |peer| {
+            assert_eq!(peer.bar_owed(UP0).map(SequenceNumber::get), Some(5));
+        });
+        // The next MSDU goes on under the new key.
+        around.net.offer(6, UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(last_sent(&around), [(5, 3, false, Some(6))]);
+        assert_eq!(last_key(&around), new);
+    });
+}
+
+/// How many frames were told as left behind.
+fn lost(around: &Around<'_, StationModel>) -> usize {
+    let left = |event: &&Event| **event == Event::Lost(DataLoss::LeftBehind);
+    around.seen.0.iter().filter(left).count()
 }
 
 /// An aggregate half acknowledged before the renewal: its rest goes after it

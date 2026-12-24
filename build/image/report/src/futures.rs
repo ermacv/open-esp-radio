@@ -32,6 +32,9 @@ pub const MEMBER_BYTES: u64 = 128;
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Futures {
+    /// The most octets of its own that the stack policy lets a future hold across a wait
+    /// (`max_future_own_bytes`).
+    pub own_limit: u64,
     /// Every future, largest first.
     pub futures: Vec<Future>,
     /// Every copy of at least [`VALUE_BYTES`] in a future's poll, largest
@@ -80,6 +83,9 @@ pub struct Wait {
     /// The octets of the future's own across it: every member, those too that are
     /// not listed, less the futures nested in them.
     pub own: u64,
+    /// The members that bear the name of another one and that the debug information
+    /// tells nothing of: they are in no figure here.
+    pub unseen: u32,
     /// The members held across it, largest first.
     pub members: Vec<Member>,
 }
@@ -210,15 +216,19 @@ impl Futures {
         {
             push_line!(out, "{} ({} B):", future.name, future.bytes);
             for wait in &future.waits {
-                if wait.members.is_empty() && wait.own < MEMBER_BYTES {
+                if wait.members.is_empty() && wait.own < MEMBER_BYTES && wait.unseen == 0 {
                     continue;
                 }
                 push_line!(
                     out,
-                    "  wait {} at {}: {} of its own; {}",
+                    "  wait {} at {}: {} of its own{}; {}",
                     wait.number,
                     wait.source.as_deref().unwrap_or("?"),
                     wait.own,
+                    match wait.unseen {
+                        0 => String::new(),
+                        unseen => format!(", {unseen} of a doubled name unseen"),
+                    },
                     wait.members
                         .iter()
                         .map(|member| format!("{} {} ({})", member.name, member.bytes, member.ty))

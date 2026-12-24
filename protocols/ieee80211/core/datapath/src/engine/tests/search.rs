@@ -1091,11 +1091,12 @@ impl<'w, 'id> World<'w, 'id> {
         if out != self.around.net.held.len() {
             self.problems.push("a buffer is out and no grant holds it");
         }
-        // A key is written only while nothing protected is on the air: what
-        // the port's barrier held is the engine's own wait now.
-        if self.around.port.counts().keys_under_air != 0 {
+        // A key is written only while nothing sealed by it is on the air: what
+        // the port's barrier held is the engine's own wait now. And each
+        // sealed chain names the key whose numbers it has.
+        if !self.around.port.counts().sealed_well() {
             self.problems
-                .push("a key was written under a protected chain on the air");
+                .push("a chain is not sealed by the key it names");
         }
         // Order a TID: each link's first transmissions of a TID carry
         // consecutive numbers, a number a sequence request took aside.

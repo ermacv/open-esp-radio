@@ -26,7 +26,6 @@ pub(crate) const LINK_HEALTH: LinkHealth = LinkHealth {
     rx_overflows: 0,
     tx_frames: 9,
     tx_dropped: 2,
-    notes_dropped: 17,
 };
 
 pub(crate) fn hello() -> Hello {

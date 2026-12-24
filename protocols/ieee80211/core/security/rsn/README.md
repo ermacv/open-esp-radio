@@ -126,8 +126,9 @@ typed owner instead of accepting raw key arrays. The CCM authenticator accepts o
 a decoded MAC header: its four layouts occupy 22, 24, 28 or 30 bytes. It
 cannot accept an arbitrary slice whose suffix would escape authentication.
 
-GTK KDE parsing retains `GroupKeyId` in `RsnGtk` and `RsnKeyKind::Group`;
-IDs outside the two-bit wire domain never reach a key installation. The
+GTK KDE parsing retains `GroupKeyId` in `RsnGtk` and `RsnKeyKind::Group`. The
+bits beside the ID are reserved, sent as zero and ignored (IEEE Std 802.11-2024,
+12.7.2): the 2020 edition said there that a client may send under the group's key. The
 recorded M3 regression in `frames/captured_m3.rs` authenticates and unwraps
 a PSK-SHA256 + MFP Message 3 that hostapd sent on a hardware bench. Derived
 KDE cases change only its ID to exercise all four wire values, including zero.
@@ -151,10 +152,15 @@ takes to build Message 4 and become the `RsnConnectedSupplicant`; a refused
 Message 4 MIC is the handshake's end too. The KCK and the KEK never leave the
 machine. While the keys are installed, a repeat of the verified Message 3
 changes nothing; repeats after completion are the connected supplicant's.
-`RsnConnectedSupplicant::on_message3` authenticates exact and newer repeats
-with the retained PTK and produces only M4 or an `RsnGroupKeyFrame`, which
-binds the authenticated M3, including its full ANonce; its GTK/IGTK
-preparation cannot install PTK. An `RsnGroupKeyFrame` owns its authenticated
+`RsnConnectedSupplicant::on_message3` authenticates one that comes again under a
+larger counter with the retained PTK and produces only an `RsnGroupKeyFrame`, which
+binds the authenticated M3; its GTK/IGTK
+preparation cannot install PTK. A key message under a counter that was used is
+dropped before its MIC is computed, an exact repeat too (IEEE Std 802.11-2024,
+12.7.2, field d)): an authenticator that did not hear the answer counts on, and a
+recorded frame draws none. A renewal of the pairwise key has one nonce of the
+station's from its first Message 1 to its Message 3 (12.7.6.2), so the answer to
+a Message 1 that was repeated is good whichever the authenticator takes. An `RsnGroupKeyFrame` owns its authenticated
 frame and no key. It has no busy latch or wrapping ticket: validation of a
 successor can proceed while the station holds the current TX.
 `prepare_group_key_install` unwraps its key data over the lent engine and,

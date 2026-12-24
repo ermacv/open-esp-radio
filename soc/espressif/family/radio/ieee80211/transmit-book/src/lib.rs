@@ -15,7 +15,9 @@
 //! writer is given the front's octets; the device completes the buffer, and it is
 //! linked at its queue's tail. So a queue's order is that of its lays. A publication
 //! asks the engine's [`Publish`] of the head's record which PPDU it begins
-//! and, for an aggregate, of each next record whether it joins; the
+//! and, for an aggregate, of each next record whether it joins. A chain is of one seal: a frame
+//! of another than the head's ends it, and the engine is not asked about it. The key is asked
+//! as a sealed chain starts, and an open one starts without a question. The
 //! device links the frames as they come, by index, and they stay in their
 //! list. The book counts them as it gives them and makes the chain's
 //! value, its [`Chain`]: its queue and its count, with which the linked
@@ -48,9 +50,9 @@ use core::mem::MaybeUninit;
 
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    ByCategory, CHAIN_FRAMES, ChainLength, Contention, Delivery, FrameRoom, FrontLength,
+    ByCategory, CHAIN_FRAMES, ChainKey, ChainLength, Contention, Delivery, FrameRoom, FrontLength,
     HardwareIs, Ieee80211Capabilities, InterfaceRole, Joins, Laying, NoBuffer, NotLaid, Ppdu,
-    Publish, Published, QueueNow, RemainingLifetime, Sent, SentOf, Settlement, TxPort,
+    Publish, Published, QueueNow, RemainingLifetime, Seal, Sent, SentOf, Settlement, TxPort,
     TxQueuePlace, TxTypes, Waiting,
 };
 use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
@@ -120,16 +122,16 @@ pub trait Device<const N: usize, const BYTES: usize, const H: usize, C: Copy, S,
     /// the settlement takes it, so a view let go loses none. `None`: no chain ended.
     fn ended(&mut self) -> Option<Self::Ended<'_>>;
 
-    /// Lay a frame of `link`, whose MPDU of `length` octets is written in `memory`,
-    /// that of `buffer`, which no list and no chain holds: the device writes what goes
-    /// around the MPDU. The answer is what a chain this frame goes in needs of the
+    /// Lay a frame of the interface `I`, which goes with `seal` and whose MPDU of `length` octets
+    /// is written in `memory`, that of `buffer`, which no list and no chain holds: the device
+    /// writes what goes around the MPDU. The answer is what a chain this frame goes in needs of the
     /// lay, which the book keeps beside the frame's record and gives with
     /// the frame at each link.
     fn lay<I: InterfaceRole>(
         &mut self,
         buffer: Index<N>,
         memory: &mut Self::Memory,
-        link: &Self::Link<I>,
+        seal: Seal,
         length: Length<BYTES>,
     ) -> Self::Laid;
 
@@ -169,13 +171,15 @@ pub trait Free<const N: usize, C, S, A>: Sized {
 
 /// A linked chain: it alone starts, with the book's value of it.
 pub trait Linked<C>: Sized {
-    /// Start the chain with `contention`, its category's AIFSN and the backoff drawn for this
+    /// Start the chain, sealed by `key`, or open when there is none, with `contention`, its
+    /// category's AIFSN and the backoff drawn for this
     /// start, and `lifetime`, the time its frames have left to live,
-    /// carrying `chain` to its settlement. The device writes the three with
+    /// carrying `chain` to its settlement. The device writes the four with
     /// the start and keeps none.
     fn start<K: Ieee80211Capabilities>(
         self,
         chain: C,
+        key: Option<ChainKey>,
         contention: Contention<K>,
         lifetime: RemainingLifetime,
     );
@@ -341,6 +345,8 @@ pub struct Book<Q, R, M, L, const N: usize, const H: usize, const QUEUES: usize>
     /// record, the default stands in a buffer no lay wrote, which no list
     /// but the free one holds, and so reaches no link.
     laid: [L; N],
+    /// What each buffer's last frame was laid with: every frame of a chain has the same.
+    seals: [Seal; N],
     /// Each buffer's next in its list: read only within the list's length.
     links: [Place<N>; N],
     /// Each queue's list and its buffers lent.
@@ -369,6 +375,7 @@ impl<
             buffers: [const { Buffer::Disowned }; N],
             records: [R::default(); N],
             laid: [L::default(); N],
+            seals: [Seal::Open; N],
             links: [Place::FIRST; N],
             queues: [Line::EMPTY; QUEUES],
             hardware,
@@ -430,9 +437,6 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const H: usize, const QUE
 /// A device's types, apart from its geometry: what [`TxTypes`] of its port
 /// names.
 pub trait DeviceTypes {
-    /// The link of the interface `I` a frame is laid for: what the device
-    /// writes of the interface and its key beside the frame.
-    type Link<I: InterfaceRole>;
     /// The evidence of a single's acknowledgement.
     type Ack;
     /// The evidence of an aggregate's BlockAck.
@@ -461,7 +465,6 @@ pub struct Port<'a, Q, R, D: DeviceTypes, const N: usize, const H: usize, const 
 impl<Q, R, D: DeviceTypes, const N: usize, const H: usize, const QUEUES: usize> TxTypes
     for Port<'_, Q, R, D, N, H, QUEUES>
 {
-    type Link<I: InterfaceRole> = D::Link<I>;
     type Room = Room<D::Memory, N>;
     type Ack = D::Ack;
     type BlockAck = D::BlockAck;
@@ -504,14 +507,11 @@ where
         }
     }
 
-    fn lay<'l, I: InterfaceRole, T>(
+    fn lay<I: InterfaceRole, T>(
         &mut self,
         room: Self::Room,
-        write: impl FnOnce(Q, &mut [u8]) -> Result<Laying<'l, Self::Link<I>, R, BYTES>, T>,
-    ) -> Result<(), NotLaid<T>>
-    where
-        Self::Link<I>: 'l,
-    {
+        write: impl FnOnce(Q, &mut [u8]) -> Result<Laying<R, BYTES>, T>,
+    ) -> Result<(), NotLaid<T>> {
         const {
             if BYTES < DataHeaderTemplate::MAX_PREFIX_LEN {
                 panic!("a buffer holds the longest front");
@@ -531,7 +531,7 @@ where
         }
         let octets = octets.into_slice();
         let Laying {
-            link,
+            seal,
             record,
             length,
         } = match write(queue, octets) {
@@ -541,10 +541,11 @@ where
                 return Err(NotLaid::Refused(refused));
             }
         };
-        let laid = self.device.lay::<I>(at, &mut memory, link, length);
+        let laid = self.device.lay::<I>(at, &mut memory, seal, length);
         let book = &mut *self.book;
         *at.slot(&mut book.buffers) = Buffer::Here(memory);
         *at.slot(&mut book.laid) = laid;
+        *at.slot(&mut book.seals) = seal;
         *at.slot(&mut book.records) = record;
         let line = queue.place().slot(&mut book.queues);
         line.list.push(&mut book.links, at);
@@ -594,11 +595,15 @@ where
         // later publication, and lost there.
         let mut frames = book
             .frames(place)
-            .take_while(|(at, _)| book.memory(*at).is_some())
-            .peekable();
+            .take_while(|(at, _)| book.memory(*at).is_some());
         let Some((first, head)) = frames.next() else {
             return Published::Nothing;
         };
+        // So does a frame of another seal than the head's: a chain names one key, or none.
+        let seal = first.read(&book.seals);
+        let mut frames = frames
+            .take_while(|(at, _)| at.read(&book.seals) == seal)
+            .peekable();
         let next = frames.peek().map(|&(_, record)| record);
         let Some(ppdu) = publication.first(head, next) else {
             return Published::Nothing;
@@ -630,7 +635,11 @@ where
             .take(count.get().saturating_sub(1))
             .map(|(_, record)| record);
         let lifetime = publication.lifetime(head, rest);
-        linked.start(Chain { queue, count }, contention, lifetime);
+        let key = match seal {
+            Seal::Open => None,
+            Seal::Ccmp128 => Some(publication.key(head)),
+        };
+        linked.start(Chain { queue, count }, key, contention, lifetime);
         Published::Sent
     }
 
@@ -731,7 +740,7 @@ where
         Some(at.read(&book.records))
     }
 
-    fn rewrite(&mut self, queue: Q, mut write: impl FnMut(&R, Waiting<'_>)) {
+    fn rewrite(&mut self, queue: Q, mut write: impl FnMut(&mut R, Waiting<'_>)) {
         let now = TxPort::<Q, R, S, A, BYTES, N>::queue(self, queue);
         let book = &mut *self.book;
         let Line { list, .. } = queue.place().slot(&mut book.queues);
@@ -746,7 +755,7 @@ where
                 before = Some(at);
                 continue;
             }
-            let record = at.entry(&book.records);
+            let record = at.slot(&mut book.records);
             let Some(memory) = at.slot(&mut book.buffers).here() else {
                 write(record, Waiting::Lost);
                 list.unlink(&mut book.links, before, at);

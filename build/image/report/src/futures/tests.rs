@@ -61,6 +61,7 @@ fn the_report_lists_every_future_the_waits_of_those_from_512_bytes_and_the_value
             number: 3,
             source: Some("image.rs:2372".to_owned()),
             own: 2700,
+            unseen: 0,
             members: vec![Member {
                 name: "up".to_owned(),
                 ty: "heapless::vec::Vec<Reading, 22>".to_owned(),
@@ -71,6 +72,7 @@ fn the_report_lists_every_future_the_waits_of_those_from_512_bytes_and_the_value
             number: 4,
             source: None,
             own: 127,
+            unseen: 0,
             members: Vec::new(),
         },
         // Many small members, none of them listed.
@@ -78,6 +80,7 @@ fn the_report_lists_every_future_the_waits_of_those_from_512_bytes_and_the_value
             number: 5,
             source: None,
             own: 128,
+            unseen: 0,
             members: Vec::new(),
         },
     ];
@@ -87,6 +90,7 @@ fn the_report_lists_every_future_the_waits_of_those_from_512_bytes_and_the_value
             number: 0,
             source: None,
             own: 200,
+            unseen: 0,
             members: vec![Member {
                 name: "book".to_owned(),
                 ty: "image::WaitBook".to_owned(),
@@ -96,6 +100,7 @@ fn the_report_lists_every_future_the_waits_of_those_from_512_bytes_and_the_value
         held
     };
     let futures = Futures {
+        own_limit: 512,
         futures: vec![
             registered,
             held("image::session", 512),

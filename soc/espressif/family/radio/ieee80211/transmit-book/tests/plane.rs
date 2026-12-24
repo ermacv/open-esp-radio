@@ -16,20 +16,20 @@ use oer_protocols_ieee802_wire::ethernet::{EthernetHeader, HEADER_LEN};
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, Air as AirOfEnd, AmpduRate, BackoffDraw, BackoffSource, BlockAckReport,
-    ByCategory, Channel, ChannelWidth, Contention, EdcaParameterSet, FrameRoom, FrontLength,
-    GateNow, HardwareIs, Ieee80211Capabilities, InterfaceRole, Laying, NoBuffer, NotLaid, OpenGate,
-    PhyRate, PortBase, PortPools, PortRate, PortRates, Ppdu, Protection, Publish, Published,
-    QueueNow, RadioPort, RegulatedChannel, RemainingLifetime, RetryPlan, RetryStage, Sent, SentOf,
-    Settlement, SingleEnd, SingleResponse, StartPoll, Station, SupportedChannel, SupportedEdca,
-    TxOutcome, TxPort, TxTypes, Waiting,
+    ByCategory, ChainKey, Channel, ChannelWidth, Contention, EdcaParameterSet, FrameRoom,
+    FrontLength, GateNow, HardwareIs, Ieee80211Capabilities, InterfaceRole, Laying, NoBuffer,
+    NotLaid, OpenGate, PairwiseAt, PhyRate, PortBase, PortPools, PortRate, PortRates, Ppdu,
+    Protection, Publish, Published, QueueNow, RadioPort, RegulatedChannel, RemainingLifetime,
+    RetryPlan, RetryStage, Seal, Sent, SentOf, Settlement, SingleEnd, SingleResponse, StartPoll,
+    Station, SupportedChannel, SupportedEdca, TxOutcome, TxPort, TxTypes, Waiting,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
 use oer_protocols_ieee80211_core_datapath::names::QueueOf;
 use oer_protocols_ieee80211_core_datapath::numbers::TxNumbers;
 use oer_protocols_ieee80211_core_datapath::plane::{
-    AggregateRates, BssData, DataPlane, HtLimits, NewLink, PeerLink, PlanRates, PpduPlan,
-    Publishing, Starting, TxWindow,
+    AggregateRates, BssData, DataPlane, Form, HtLimits, NewLink, Order, PeerLink, PlanRates,
+    PpduPlan, Publishing, Starting, TxWindow,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
 use oer_protocols_ieee80211_core_datapath::record::{AggregatePlan, Frame, SinglePlan};
@@ -64,6 +64,13 @@ const BEST_EFFORT: WmmAccessCategory = WmmAccessCategory::BestEffort;
 const QUEUE: QueueId<1> = QueueId::of_tid(BE);
 /// The same, as the plane names it.
 const OF_PEER: QueueOf<Station, 1> = QueueOf::of_tid(BE);
+/// What goes of a peer whose link is open.
+const OPEN: Order = Order {
+    form: Form::Fits,
+    key: None,
+};
+/// The place of the peer's key, which it has none of.
+const PLACE: ChainKey = ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST));
 /// A QoS data front without CCMP: the QoS header and LLC/SNAP.
 const OPEN_FRONT: usize = IEEE80211_QOS_DATA_HEADER_LEN + LLC_SNAP_HEADER_LEN;
 
@@ -200,7 +207,6 @@ struct LinkedView<'d, C, S, A>(
 struct EndedView<'d, C, S, A>(&'d mut Model<C, S, A>, Index<QUEUES>);
 
 impl<C, S, A> DeviceTypes for Model<C, S, A> {
-    type Link<I: InterfaceRole> = ();
     type Ack = ();
     type BlockAck = ();
     type Denial = ();
@@ -245,7 +251,7 @@ impl<C: Copy, S: Copy, A: Copy> Device<BUFFERS, BYTES, QUEUES, C, S, A> for Mode
         &mut self,
         buffer: Index<BUFFERS>,
         memory: &mut Vec<u8>,
-        _link: &(),
+        _seal: Seal,
         length: Length<BYTES>,
     ) {
         buffer.slot(&mut self.buffers).copy_from_slice(memory);
@@ -293,6 +299,7 @@ impl<'d, C, S, A> Linked<C> for LinkedView<'d, C, S, A> {
     fn start<K: Ieee80211Capabilities>(
         self,
         chain: C,
+        _key: Option<ChainKey>,
         _contention: Contention<K>,
         lifetime: RemainingLifetime,
     ) {
@@ -341,7 +348,6 @@ impl<'id> PortBase<'id> for Transmit<'_, 'id> {
 }
 
 impl TxTypes for Transmit<'_, '_> {
-    type Link<I: InterfaceRole> = ();
     type Room = Room<Vec<u8>, BUFFERS>;
     type Ack = ();
     type BlockAck = ();
@@ -366,10 +372,10 @@ impl<'id>
         )
     }
 
-    fn lay<'l, I: InterfaceRole, T>(
+    fn lay<I: InterfaceRole, T>(
         &mut self,
         room: Self::Room,
-        write: impl FnOnce(QueueId<1>, &mut [u8]) -> Result<Laying<'l, (), Frame, BYTES>, T>,
+        write: impl FnOnce(QueueId<1>, &mut [u8]) -> Result<Laying<Frame, BYTES>, T>,
     ) -> Result<(), NotLaid<T>> {
         TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::lay::<I, T>(
             &mut self.book,
@@ -451,7 +457,7 @@ impl<'id>
         )
     }
 
-    fn rewrite(&mut self, queue: QueueId<1>, write: impl FnMut(&Frame, Waiting<'_>)) {
+    fn rewrite(&mut self, queue: QueueId<1>, write: impl FnMut(&mut Frame, Waiting<'_>)) {
         TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::rewrite(
             &mut self.book,
             queue,
@@ -504,7 +510,7 @@ impl EventSink<DataEvent> for Told {
 
 /// The plane linked under an agreement of eight, over the book.
 struct Bench<'b, 'g, 'id> {
-    plane: DataPlane<ModelCaps, (), (), Station, 1>,
+    plane: DataPlane<ModelCaps, (), Station, 1>,
     tx: Transmit<'b, 'id>,
     rates: Rates<'id>,
     gate: OpenGate<'g, 'id>,
@@ -519,9 +525,14 @@ impl Bench<'_, '_, '_> {
         let frame = ethernet(tag);
         room.octets()[front.get() - HEADER_LEN..][..frame.len()].copy_from_slice(&frame);
         let payload = Length::<PAYLOAD>::new(PAYLOAD).unwrap();
-        let laid = self
-            .plane
-            .lay(&mut self.tx, OF_PEER.peer(), room, payload, now, || None);
+        let laid = self.plane.lay(
+            &mut self.tx,
+            OF_PEER.peer(),
+            room,
+            payload,
+            now,
+            (PLACE, || None),
+        );
         assert_eq!(laid, Ok(()));
         assert_eq!(self.tx.rooms_out().get(), 0);
     }
@@ -531,7 +542,7 @@ impl Bench<'_, '_, '_> {
         let went = self.plane.publish(
             &mut self.tx,
             &self.gate,
-            |_| true,
+            |_| Some(OPEN),
             QueueSet::first,
             Starting {
                 now,
@@ -566,7 +577,7 @@ impl Bench<'_, '_, '_> {
 
 /// An open QoS link whose MSDUs live 100 ms, each of an aggregate's members
 /// retried three times.
-fn link() -> (BssData<ModelCaps>, NewLink<()>) {
+fn link() -> (BssData<ModelCaps>, NewLink) {
     let lifetimes = ByCategory::from_fn(|category| match category {
         BEST_EFFORT => Duration::from_millis(100),
         _ => EdcaParameterSet::DEFAULT_MSDU_LIFETIME,
@@ -594,7 +605,6 @@ fn link() -> (BssData<ModelCaps>, NewLink<()>) {
             windows: [None; 8],
             management: FrameProtection::Unprotected,
         },
-        port: (),
         numbers: TxNumbers::new(counter, Some([counter; 8])),
     };
     (bss, link)

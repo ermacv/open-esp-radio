@@ -24,10 +24,9 @@ use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_testing_model::{
     MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelCaps,
-    ModelLent, ModelLink, ModelPort, ModelRoom, StationModel,
+    ModelLent, ModelPort, ModelRoom, StationModel,
 };
 use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
-use oer_protocols_ieee80211_wire::security::LinkProtection;
 use std::collections::VecDeque;
 
 type Port<'m> = ModelPort<'m, StationModel, MODEL_PLACES, Frame, QueueId<1>>;
@@ -196,6 +195,9 @@ impl<'m> Told<'m> for Controller {
         self.0.push_back(EngineTold::KeyEnded(end));
     }
     fn reply_owed<const PEERS: usize>(&mut self, _peer: At<PEERS>) {}
+    fn group_heard<const PEERS: usize>(&mut self, _peer: At<PEERS>, key_id: GroupKeyId) {
+        self.0.push_back(EngineTold::GroupHeard(key_id));
+    }
     fn frame<M: RxMetadata, const PEERS: usize>(
         &mut self,
         _of: FrameOf<PEERS>,
@@ -287,6 +289,14 @@ macro_rules! linked {
 }
 
 impl<'m> Meeting<'_, 'm> {
+    /// Whether each of the port's group key places holds a key.
+    fn group_places(&self) -> [bool; 2] {
+        let station = self
+            .port
+            .interface_state::<oer_protocols_ieee80211_contracts_lower_mac::Station>();
+        station.groups
+    }
+
     /// `frame` comes from the air.
     fn hear(&mut self, now: Instant, frame: &[u8]) {
         let protected = frame[1] & 0x40 != 0;
@@ -341,7 +351,6 @@ impl DataEngine for Meeting<'_, '_> {
         use crate::link::{LinkAction, LinkHandover};
         match action {
             LinkAction::HandOver(LinkHandover { data, numbers, .. }) => {
-                let protected = data.peer.header.protection() == LinkProtection::Ccmp;
                 let link = StationLink {
                     // The same link at the model's capabilities.
                     bss: BssData {
@@ -351,9 +360,6 @@ impl DataEngine for Meeting<'_, '_> {
                     },
                     link: NewLink {
                         data: data.peer,
-                        port: ModelLink {
-                            key: protected.then_some(0),
-                        },
                         numbers,
                     },
                 };
@@ -396,13 +402,11 @@ impl DataEngine for Meeting<'_, '_> {
         now: Instant,
         peer: oer_protocols_ieee802_wire::IndividualAddress,
         key: Ccmp128Key,
-        spp: oer_protocols_ieee80211_wire::security::Spp,
     ) {
         linked!(self, |linked| {
             let key = NewKey {
                 peer,
                 key,
-                spp,
                 step: oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep::ONE,
             };
             let _ = match linked.key() {
@@ -419,6 +423,15 @@ impl DataEngine for Meeting<'_, '_> {
                 panic!("the ID is free, and a place");
             };
             empty.install(key, received, &mut self.port);
+        });
+    }
+
+    fn raise_group(&mut self, key_id: GroupKeyId, used: CcmpPacketNumber) {
+        linked!(self, |linked| {
+            let GroupKeyPlace::Installed(installed) = linked.group_key(key_id) else {
+                panic!("the key is installed");
+            };
+            installed.raise(used);
         });
     }
 
@@ -648,9 +661,18 @@ fn a_protected_link_carries_the_handshake_then_data_under_its_key_alone() {
             world.hears(at(50), &group_message1(&ptk, 3, 2), engine);
             assert_eq!(engine.withheld.len(), 1);
             assert_eq!(engine.withheld[0][1] & 0x40, 0x40);
-            // A Message 3 again: Message 4 again, and no key is written.
+            assert_eq!(engine.group_places(), [true, true]);
+            // The first group frame under the new key ends the old one.
+            let mut frame = protected_received(from_access_point(5, 0x45), 1);
+            frame[4..10].fill(0xff);
+            frame[27] |= 2 << 6;
+            engine.hear(at(50), &frame);
+            world.run_over(at(50), Some(engine));
+            assert_eq!(engine.net.received.len(), 2);
+            assert_eq!(engine.group_places(), [false, true]);
+            // A Message 3 again under a larger counter: Message 4 again, and no key is written.
             let sent = world.frames.len();
-            world.hears(at(51), &retry_message3(&ptk, 2, 0x99), engine);
+            world.hears(at(51), &message3_of(&ptk, 4, 2, 0x77), engine);
             assert_eq!(world.frames.len(), sent + 1);
             assert_eq!(engine.port.pairwise_installed(), pairwise);
 

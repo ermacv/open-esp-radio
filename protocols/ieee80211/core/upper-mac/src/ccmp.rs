@@ -38,7 +38,8 @@ impl CcmpPacketNumberStep {
     }
 }
 
-pub const CCMP_REPLAY_LANE_COUNT: usize = 17;
+/// A lane a TID.
+pub const CCMP_REPLAY_LANE_COUNT: usize = 16;
 
 /// The 48-bit transmit PN space of one key is used up.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -120,32 +121,6 @@ impl CcmpTxPacketNumber {
             .map_err(|_| CcmpTxPacketNumberError::Exhausted)?;
         self.last = next;
         Ok(next)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CcmpReplayLane {
-    NonQos,
-    Tid(Tid),
-}
-
-impl CcmpReplayLane {
-    /// This lane's entry among the non-QoS lane and the 16 TID lanes.
-    const fn select<T>(self, lanes: &[T; CCMP_REPLAY_LANE_COUNT]) -> &T {
-        let [non_qos, tids @ ..] = lanes;
-        match self {
-            Self::NonQos => non_qos,
-            Self::Tid(tid) => tid.select(tids),
-        }
-    }
-
-    /// The mutable entry of [`Self::select`].
-    const fn select_mut<T>(self, lanes: &mut [T; CCMP_REPLAY_LANE_COUNT]) -> &mut T {
-        let [non_qos, tids @ ..] = lanes;
-        match self {
-            Self::NonQos => non_qos,
-            Self::Tid(tid) => tid.select_mut(tids),
-        }
     }
 }
 
@@ -247,12 +222,12 @@ impl CcmpReplayCandidate<'_> {
 #[must_use = "commit before publication, or drop to cancel admission"]
 pub struct CcmpRxReplayCandidate<'a> {
     candidate: CcmpReplayCandidate<'a>,
-    lane: CcmpReplayLane,
+    lane: Tid,
 }
 
 impl CcmpRxReplayCandidate<'_> {
     /// The admitted non-QoS or TID lane.
-    pub const fn lane(&self) -> CcmpReplayLane {
+    pub const fn lane(&self) -> Tid {
         self.lane
     }
     /// The already checked packet number.
@@ -265,7 +240,8 @@ impl CcmpRxReplayCandidate<'_> {
     }
 }
 
-/// Per-key CCMP receive frontiers for non-QoS and TID 0 through 15.
+/// Per-key CCMP receive frontiers, a lane a TID. A non-QoS data frame counts in TID 0's (IEEE Std
+/// 802.11-2024, 12.5.2.4.4, note 3).
 ///
 /// This is deliberately not a sliding arrival-order window. The 802.11
 /// sequence-space owner must first release frames in order within each TID;
@@ -303,10 +279,20 @@ impl CcmpRxReplayState {
         }
     }
 
+    /// Every packet number up to `used` was used by the sender: a lane whose highest is below
+    /// it goes up to it, and none goes back.
+    pub fn raise(&mut self, used: CcmpPacketNumber) {
+        for lane in &mut self.lanes {
+            if lane.highest() < used {
+                *lane = CcmpReplayFrontier::new(used);
+            }
+        }
+    }
+
     /// Check one lane and lend its frontier until commit or cancellation.
     pub fn prepare(
         &mut self,
-        lane: CcmpReplayLane,
+        lane: Tid,
         packet_number: CcmpPacketNumber,
     ) -> Result<CcmpRxReplayCandidate<'_>, CcmpReplayError> {
         let candidate = lane.select_mut(&mut self.lanes).prepare(packet_number)?;
@@ -318,14 +304,14 @@ impl CcmpRxReplayState {
     #[inline(always)]
     pub fn commit_immediate(
         &mut self,
-        lane: CcmpReplayLane,
+        lane: Tid,
         packet_number: CcmpPacketNumber,
     ) -> Result<(), CcmpReplayError> {
         self.prepare(lane, packet_number)?.commit();
         Ok(())
     }
 
-    pub const fn highest(&self, lane: CcmpReplayLane) -> CcmpPacketNumber {
+    pub const fn highest(&self, lane: Tid) -> CcmpPacketNumber {
         lane.select(&self.lanes).highest()
     }
 }

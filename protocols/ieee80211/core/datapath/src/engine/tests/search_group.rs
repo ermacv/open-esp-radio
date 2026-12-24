@@ -351,6 +351,10 @@ impl World<'_, '_> {
     }
 
     fn check(&mut self) {
+        if !self.around.port.counts().sealed_well() {
+            self.problems
+                .push("a chain is not sealed by the key it names");
+        }
         let waits = self.waits();
         let more_of_the_group = self.group_waits();
         let published: Vec<Vec<u8>> = self.around.port.published()[self.read..]

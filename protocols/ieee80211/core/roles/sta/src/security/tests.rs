@@ -347,6 +347,9 @@ fn a_wpa3_access_point_profile_selects_sae_with_hash_to_element() {
             AssociationAkm::Sae(SaePwe::HashToElement)
         );
         assert!(selected.security().protects_management());
+        // It names the cipher as the access point does.
+        assert_eq!(selected.as_bytes()[1], 26);
+        assert_eq!(selected.as_bytes()[22..28], [0, 0, 0, 0x0f, 0xac, 6]);
     }
 }
 
@@ -381,7 +384,12 @@ fn a_personal_selection_advertises_spp_and_the_protection_it_negotiates() {
     use oer_protocols_ieee80211_wire::security::{
         AssociationAkm, AssociationSecurity, SaePwe, Spp,
     };
-    let psk = super::personal_rsn(AssociationAkm::Psk, Spp::NotNegotiated, None);
+    let psk = super::personal_rsn(
+        AssociationAkm::Psk,
+        Spp::NotNegotiated,
+        None,
+        GroupManagementSuite::Omitted,
+    );
     // SPP A-MSDU capable only, no RSNXE.
     assert_eq!(&psk.as_bytes()[20..22], &[0, 4]);
     assert_eq!(psk.as_bytes().len(), 22);
@@ -391,6 +399,7 @@ fn a_personal_selection_advertises_spp_and_the_protection_it_negotiates() {
         AssociationAkm::Sae(SaePwe::HashToElement),
         Spp::Negotiated,
         Some(oer_protocols_ieee80211_wire::security::GroupManagementCipher::BipCmac128),
+        GroupManagementSuite::Omitted,
     );
     // MFPC, MFPR and SPP A-MSDU capable, then the RSNXE announcing H2E.
     assert_eq!(&sae.as_bytes()[20..22], &[0xc0, 4]);
@@ -406,6 +415,7 @@ fn a_personal_selection_advertises_spp_and_the_protection_it_negotiates() {
         AssociationAkm::PskSha256,
         Spp::NotNegotiated,
         Some(oer_protocols_ieee80211_wire::security::GroupManagementCipher::BipCmac128),
+        GroupManagementSuite::Omitted,
     );
     assert_eq!(&psk_mfp.as_bytes()[20..22], &[0x80, 4]);
     assert_eq!(psk_mfp.as_bytes().len(), 22);

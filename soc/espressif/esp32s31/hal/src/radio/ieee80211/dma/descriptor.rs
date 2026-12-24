@@ -4,7 +4,7 @@
 
 #![forbid(unsafe_code)]
 
-use oer_portable_values_bounded::bits::U16;
+use oer_portable_values_bounded::{Index, bits::U16};
 
 use crate::layouts::{
     DmaRef, DmaWindowAddress, WifiRxDmaDescriptor, WifiRxDmaDescriptorBuffer,
@@ -21,17 +21,16 @@ pub const MAX_ENCODED_MPDU_LEN: usize = WifiTxDmaDescriptorControl::LENGTH_MAX a
 
 /// The ring index of the descriptor whose low address bits a walker cursor
 /// register (`RX_LAST_DESCRIPTOR`, `RX_NEXT_DESCRIPTOR`) read as `low`, in the
-/// ring of `count` descriptors at DMA address `ring_base`; `None` between
+/// ring of `N` descriptors at DMA address `ring_base`; `None` between
 /// descriptors or outside the ring.
 #[inline]
-pub fn cursor_ring_index(low: u32, ring_base: u32, count: usize) -> Option<usize> {
+pub fn cursor_ring_index<const N: usize>(low: u32, ring_base: u32) -> Option<Index<N>> {
     const BITS: u32 = crate::radio::ieee80211::registers::WifiDescriptorAddressLow::MAX;
     let offset = low.wrapping_sub(ring_base & BITS) & BITS;
     if !offset.is_multiple_of(DESCRIPTOR_BYTES) {
         return None;
     }
-    let index = usize::try_from(offset / DESCRIPTOR_BYTES).ok()?;
-    (index < count).then_some(index)
+    Index::new(usize::try_from(offset / DESCRIPTOR_BYTES).ok()?).ok()
 }
 
 /// The ring index of the descriptor at DMA address `address` in the ring of

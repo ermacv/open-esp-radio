@@ -781,6 +781,7 @@ fn case_c(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 && counts.sender >= R1_UNITS
                 && counts.mismatched == 0
                 && counts.lengths == 0
+                && counts.headers == 0
                 && anomalies == 0)
             {
                 failed.push(format!("R1: {counts:?}, {spares} spares"));
@@ -822,8 +823,8 @@ fn case_c(cx: &mut Cx<'_>) -> Result<(), Failure> {
     match (&stood, &exit) {
         (Stood::Standing(standing), Windowed::Counted { counts, .. }) => {
             let state = match (standing.next, standing.tail_word) {
-                (service::NextAt::Zero, service::TailWord::Completed) => Some(0),
-                (service::NextAt::Ring(at), service::TailWord::Armed) if at == standing.tail => {
+                (service::PointsAt::Zero, service::TailWord::Completed) => Some(0),
+                (service::PointsAt::Ring(at), service::TailWord::Armed) if at == standing.tail => {
                     Some(1)
                 }
                 _ => None,
