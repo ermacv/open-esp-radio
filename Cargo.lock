@@ -1971,6 +1971,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "embassy-futures",
+ "heapless",
  "oer",
  "oer-hil-agent",
  "oer-hil-scenarios-network",
@@ -3131,7 +3132,6 @@ dependencies = [
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
  "oer-protocols-ieee80211-contracts-security",
- "oer-protocols-ieee80211-core-installation",
  "oer-protocols-ieee80211-core-upper-mac",
  "oer-protocols-ieee80211-testing-model",
  "oer-protocols-ieee80211-wire",
@@ -3263,11 +3263,19 @@ dependencies = [
 name = "oer-protocols-ieee80211-runtime"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-records-contracts-events",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-model",
  "oer-portable-time-values",
+ "oer-portable-values-bounded",
+ "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
+ "oer-protocols-ieee80211-core-datapath",
  "oer-protocols-ieee80211-core-installation",
+ "oer-protocols-ieee80211-core-upper-mac",
  "oer-protocols-ieee80211-testing-conformance",
  "oer-protocols-ieee80211-testing-model",
+ "oer-protocols-ieee80211-wire",
  "oer-protocols-radio-contracts-installation",
  "oer-protocols-radio-regulatory",
 ]
@@ -4402,7 +4410,6 @@ dependencies = [
  "oer-portable-values-counter",
  "oer-protocols-ieee80211-contracts-lower-mac",
  "oer-protocols-ieee80211-wire",
- "oer-protocols-radio-contracts-installation",
  "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
  "oer-soc-espressif-esp32s31-hal",

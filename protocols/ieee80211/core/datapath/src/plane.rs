@@ -69,11 +69,11 @@ use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::ethernet::{EthernetHeader, HEADER_LEN as ETHERNET_HEADER_LEN};
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateOutcome, AggregatePpdu, AmpduCapabilities, AmpduRate, BackoffSource, ByCategory,
-    Contention, EdcaParameterSet, FrontLength, Ieee80211Capabilities, InterfaceRole, Joins, Laying,
-    NotLaid, OpenGate, PortRate, Ppdu, Protection, Publish, Published, RemainingLifetime,
-    RetryPlan, RxMetadata, SingleEnd, SingleOutcome, SingleResponse, Station, SupportedEdca,
-    TxOutcome, TxQueue, TxResponse, TxTypes, VifRole, Waiting, WindowExponent,
+    AggregateOutcome, AggregatePpdu, AmpduRate, BackoffSource, ByCategory, Contention,
+    EdcaParameterSet, FrontLength, Ieee80211Capabilities, InterfaceRole, Joins, Laying, NotLaid,
+    OpenGate, PortRate, Ppdu, Protection, Publish, Published, RemainingLifetime, RetryPlan,
+    RxMetadata, SingleEnd, SingleOutcome, SingleResponse, Station, SupportedEdca, TxOutcome,
+    TxQueue, TxResponse, TxTypes, VifRole, Waiting, WindowExponent,
 };
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpTxPacketNumber;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceSpace;
@@ -374,8 +374,6 @@ pub(crate) struct Linked<L, X> {
     /// The link's transmit numbers.
     pub(crate) numbers: TxNumbers,
     pub(crate) kept: X,
-    /// What the port aggregates, a constant of the installation.
-    ampdu: AmpduCapabilities,
     /// The generation of the link, which each record of it carries.
     generation: LinkSerial,
     /// When its data was let go last, after it waited: no frame's lifetime counts from
@@ -384,13 +382,8 @@ pub(crate) struct Linked<L, X> {
 }
 
 impl<L, X> Linked<L, X> {
-    /// The peer of `link`, of `generation`, on a port that aggregates as `ampdu` says.
-    pub(crate) fn new(
-        link: NewLink<L>,
-        ampdu: AmpduCapabilities,
-        generation: LinkSerial,
-        kept: X,
-    ) -> Self {
+    /// The peer of `link`, of `generation`, whose holder keeps `kept` of it.
+    pub(crate) fn new(link: NewLink<L>, generation: LinkSerial, kept: X) -> Self {
         let NewLink {
             data,
             port,
@@ -401,7 +394,6 @@ impl<L, X> Linked<L, X> {
             port,
             numbers,
             kept,
-            ampdu,
             generation,
             // Nothing of it is laid: each frame's own time is later.
             let_go: Instant::EPOCH,
@@ -426,11 +418,11 @@ impl<L, X> Linked<L, X> {
     /// under an agreement on an HT link, one without. The time an aggregate
     /// lasts at the rate it goes at may cut it shorter: what it leaves waits
     /// in the list.
-    fn publication_size(&self, tid: WmmUserPriority) -> usize {
+    fn publication_size<K: Ieee80211Capabilities>(&self, tid: WmmUserPriority) -> usize {
         if self.link.ht.is_none() || tid.select(&self.link.windows).is_none() {
             return 1;
         }
-        match usize::from(self.ampdu.max_subframes) {
+        match usize::from(K::CAPS.ampdu.max_subframes) {
             0 => 1,
             more if more > MAX_AGGREGATE => MAX_AGGREGATE,
             most => most,
@@ -460,7 +452,7 @@ impl<L, X> Linked<L, X> {
         let now = port.queue(queue);
         let lent = now.lent.get();
         if others.each().any(bars)
-            || now.waiting().get().saturating_add(lent) >= self.publication_size(tid)
+            || now.waiting().get().saturating_add(lent) >= self.publication_size::<P::Caps>(tid)
         {
             return Err(Waits::Queue);
         }
@@ -505,7 +497,7 @@ impl<L, X> Linked<L, X> {
     {
         const {
             match MSDU.checked_add(FRONT) {
-                Some(mpdu) if mpdu <= BYTES && mpdu <= P::Caps::CAPS.max_mpdu_length as usize => {}
+                Some(mpdu) if mpdu <= BYTES && mpdu <= P::Caps::CAPS.max_mpdu_length.get() => {}
                 _ => panic!("the longest front and payload fit a buffer and what the port sends"),
             }
         }
@@ -1031,11 +1023,10 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
             key.push_str(&match peer {
                 Linkage::Unlinked => "|free".into(),
                 Linkage::Linked(linked) => std::format!(
-                    "|{:?} {:?} {:?} {:?} {:?} {:?} {}",
+                    "|{:?} {:?} {:?} {:?} {:?} {}",
                     linked.link,
                     linked.port,
                     linked.numbers.state_key(),
-                    linked.ampdu,
                     linked.generation,
                     linked.let_go,
                     kept(&linked.kept)
@@ -1084,20 +1075,12 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
         }
     }
 
-    /// `peer` has `link`, on a port that aggregates as `ampdu` says, its
-    /// holder keeping `kept` of it: every
-    /// frame laid for it before is of an ended link. Its caller links a peer
+    /// `peer` has `link`, its holder keeping `kept` of it: every frame laid for it before is of an ended link. Its caller links a peer
     /// that is free, and ends the link ([`Self::stop`]) before it frees it.
-    pub fn link(
-        &mut self,
-        peer: PeerOf<I, COUNT>,
-        link: NewLink<L>,
-        ampdu: AmpduCapabilities,
-        kept: X,
-    ) {
+    pub fn link(&mut self, peer: PeerOf<I, COUNT>, link: NewLink<L>, kept: X) {
         self.generation = self.generation.next();
         *peer.index().slot(&mut self.peers) =
-            Linkage::Linked(Linked::new(link, ampdu, self.generation, kept));
+            Linkage::Linked(Linked::new(link, self.generation, kept));
     }
 
     /// The BSS's EDCA set is `edca` from now on: an access point's beacons
@@ -1705,7 +1688,7 @@ where
             let joining = Joining {
                 window,
                 limit: PpduLimit::new(
-                    usize::from(self.linked.ampdu.max_subframes),
+                    usize::from(K::CAPS.ampdu.max_subframes),
                     rate.longest().get().min(ht.max_length),
                     phy,
                     aggregate_air(phy, protection, txop),

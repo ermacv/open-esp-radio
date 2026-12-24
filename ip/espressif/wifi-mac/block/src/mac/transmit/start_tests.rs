@@ -71,7 +71,7 @@ const fn control(protection: MacTxProtection, rate: MacLegacyRate) -> MacTxContr
 /// What every start ends with after its format's words, in `bank`: the
 /// scheduler's priority, the four lanes of the packet's, 2, 1, 0 and 3, and the
 /// count; the three of EDCA; the protection; ENABLE and VALID between two
-/// fences, which are this HAL's.
+/// fences, which are this unit's.
 ///
 /// SOURCE(esp32s31): complete `libpp[hal_mac.o]::mac_tx_set_pti`,
 /// `libpp[hal_mac_tx.o]::hal_mac_tx_config_edca` and the publication of

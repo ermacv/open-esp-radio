@@ -86,9 +86,8 @@ pub const PAIR: Pair<Cold> = Pair {
         "the bank's mask is its owner's",
         "the receive buffers' words are the ring's cold publication's",
         "two words shared with the PHY are written by the block's reset",
-        "whole stores keep the bits no field names",
         "reads whose value nothing takes are left out",
-        "the two interface addresses follow",
+        "the two interface addresses follow, and both contexts are closed",
     ],
     expected: super::Expected::Call(expected),
 };
@@ -297,23 +296,14 @@ mod word {
     /// The radio's shared initialization word and the PHY's rate on the analog
     /// bus.
     pub const SHARED: [Offset; 2] = [Offset::new(0xc24), Offset::new(0x400)];
-    /// The words the vendor stores whole, each with its bits no field names.
-    pub const WHOLE: [(Offset, u32); 9] = [
-        (Offset::new(0x44c), 0),
-        (Offset::new(0x458), 0),
-        (Offset::new(0x450), 0xb000_0000),
-        (Offset::new(0x45c), 0xff00_0000),
-        (Offset::new(0x800), 0x2ffc_fcfc),
-        (Offset::new(0x804), 0x2ffc_fcfc),
-        (Offset::new(0x808), 0x2ffc_fcfc),
-        (Offset::new(0x80c), 0),
-        (Offset::new(0x810), 0xffc0_003f),
-    ];
     /// The word both sides read twice before two of its writes.
     pub const READ_TWICE: Offset = Offset::new(0x020);
     /// The core's gates and the MAC's control.
     pub const GATES: Offset = Offset::new(0xc00);
     pub const CONTROL: Offset = Offset::new(0xcac);
+    /// An interface's receive policy and its BSSID's high word, the station's.
+    pub const POLICY: Offset = Offset::new(0x0d8);
+    pub const BSSID_HIGH: Offset = Offset::new(0x004);
 }
 
 /// The walker's enable in its control word; the core's four gates; the stop
@@ -322,6 +312,16 @@ const WALKER_ENABLE: u32 = 0x8000_0000;
 const GATES_CLOSED: u32 = 0x0000_00f0;
 const STOP_REQUEST: u32 = 0x00ff_1000;
 const ADDRESS_VALID: u32 = 0x0001_0000;
+
+/// A receive policy's bits that `hal_mac_rx_set_policy` and
+/// `hal_mac_set_rxq_policy` change, and those of the BSSID's high word.
+const MANAGEMENT_UNCHECKED: u32 = 0x0000_0400;
+const PASS_BEACON: u32 = 0x0000_0010;
+const DUMP_MANAGEMENT_UNCHECKED: u32 = 0x0000_0040;
+const RECEIVE_UNICAST_CHECK: u32 = 0x0000_0100;
+const DUMP_UNICAST_CHECK: u32 = 0x0000_0002;
+const SOFT_AP: u32 = 0x4000_0000;
+const ADDRESS_CHECK: u32 = 0x8000_0000;
 
 /// How ours differs from the vendor's `hal_init`, computed from the vendor's
 /// steps:
@@ -342,17 +342,16 @@ const ADDRESS_VALID: u32 = 0x0001_0000;
 /// 5. **Two words shared with the PHY** ([`word::SHARED`]) are written by the
 ///    block's reset (`RadioDomain::reset_wifi_mac_block`), which clears them. SOURCE:
 ///    `HW_WIFIMAC_RESET_FOREIGN_WORDS_20261118`.
-/// 6. **Whole stores keep the bits no field names** ([`word::WHOLE`]): ours reads
-///    the word and writes its fields alone. From the reset's zeros the words are the
-///    vendor's.
-/// 7. **Reads whose value nothing takes are left out**: the log's, which print
+/// 6. **Reads whose value nothing takes are left out**: the log's, which print
 ///    the word just written, and `hal_init_bf`'s of the baseband's `0x128`, whose
 ///    value it drops, and the last of [`word::READ_TWICE`], after its last write.
 ///    SOURCE: the pinned `libpp.a`; the owner's word, 2026-12-24, for the two
 ///    that are not the log's.
-/// 8. **The two interface addresses follow.** The vendor's `chip_enable` publishes
-///    them after `hal_init` (`wifi_set_rx_policy(0)`), by `hal_mac_set_addr`,
-///    whose steps, run alone, are ours.
+/// 7. **The two interface addresses follow, and both contexts are closed.** The
+///    vendor's `chip_enable` does it after `hal_init` (`wifi_set_rx_policy(0)`):
+///    `hal_mac_set_addr` of each interface, `hal_mac_rx_set_policy` of each with
+///    nothing admitted, and the station's two checks of a unicast frame's BSSID
+///    off.
 fn expected(vendor: &[Step]) -> Vec<Step> {
     let access = |step: &Step| match step {
         Step::Access(access) => Some(*access),
@@ -387,14 +386,6 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
             (Some(offset), _)
                 if word::RECEIVE_BUFFERS.contains(&offset) || word::SHARED.contains(&offset) => {}
             (_, Direction::Read) if !taken => {}
-            (Some(offset), Direction::Write) => {
-                match word::WHOLE.iter().find(|(whole, _)| *whole == offset) {
-                    Some((_, kept)) => {
-                        steps.extend(changed(offset, FILL, made.value | FILL & kept));
-                    }
-                    None => steps.push(*step),
-                }
-            }
             _ => steps.push(*step),
         }
     }
@@ -416,7 +407,42 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
         steps.push(accessed(high, Direction::Write, octets));
         steps.extend(changed(high, octets, octets | ADDRESS_VALID));
     }
+    // Then the station's context is closed, the access point's, and the
+    // station's checks.
+    for interface in [0_u32, 1] {
+        let bank = |first: Offset, stride: u32| {
+            Offset::new(first.get().saturating_add(interface.saturating_mul(stride)))
+        };
+        let policy = bank(word::POLICY, 4);
+        let bssid = bank(word::BSSID_HIGH, 8);
+        let address = bank(word::ADDRESSES, 8);
+        let address = Offset::new(address.get().saturating_add(4));
+        let soft_ap = if interface == 1 { SOFT_AP } else { 0 };
+        change(&mut steps, policy, MANAGEMENT_UNCHECKED | PASS_BEACON, 0);
+        change(&mut steps, bssid, SOFT_AP, soft_ap);
+        change(&mut steps, policy, DUMP_MANAGEMENT_UNCHECKED, 0);
+        change(&mut steps, bssid, ADDRESS_CHECK, 0);
+        change(&mut steps, address, ADDRESS_VALID, 0);
+    }
+    change(&mut steps, word::POLICY, RECEIVE_UNICAST_CHECK, 0);
+    change(&mut steps, word::POLICY, DUMP_UNICAST_CHECK, 0);
     steps
+}
+
+/// Append the change of `bits` of the word at `offset` to `value`, over what the
+/// steps so far left in it.
+fn change(steps: &mut Vec<Step>, offset: Offset, bits: u32, value: u32) {
+    let held = steps.iter().rev().find_map(|step| match step {
+        Step::Access(access)
+            if (access.region, access.offset, access.direction)
+                == (words::REGION, offset, Direction::Write) =>
+        {
+            Some(access.value)
+        }
+        _ => None,
+    });
+    let held = held.unwrap_or(FILL);
+    steps.extend(changed(offset, held, held & !bits | value));
 }
 
 /// The two accesses that change the MAC's word at `offset` from `read` to

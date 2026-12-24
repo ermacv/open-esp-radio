@@ -25,7 +25,7 @@ fn station_qos_header_matches_the_recovered_plan() {
         PeerQos::Qos,
         QosAckPolicy::Normal,
     );
-    assert_eq!(plan.header_len, 26);
+    assert_eq!(plan.header_len.get(), 26);
     assert_eq!(&plan.header[..2], &[0x88, 0x01]);
     assert_eq!(&plan.header[4..10], &BSSID);
     assert_eq!(&plan.header[10..16], &SOURCE);
@@ -49,8 +49,7 @@ fn hardware_bsr_sets_order_without_moving_dma_payload() {
     )
     .unwrap();
     assert_eq!(&plan.header[..2], &[0x88, 0x81]);
-    assert_eq!(plan.header_len, IEEE80211_QOS_DATA_HEADER_LEN as u8);
-    assert_eq!(plan.he_control.inserted_air_len(), IEEE80211_HE_CONTROL_LEN);
+    assert_eq!(plan.header_len.get(), IEEE80211_QOS_DATA_HEADER_LEN);
     assert_eq!(
         plan.he_control,
         DataHeControl::HardwareGeneratedBufferStatusReport
@@ -81,7 +80,7 @@ fn station_decapsulation_reverses_from_ds_rfc1042_data() {
         PeerQos::NonQos,
         QosAckPolicy::Normal,
     );
-    let header_length = usize::from(plan.header_len);
+    let header_length = plan.header_len.get();
     let payload = [1, 2, 3, 4];
     let mut mpdu = [0_u8; 64];
     mpdu[..header_length].copy_from_slice(&plan.header[..header_length]);
@@ -327,7 +326,7 @@ fn ordinary_mpdu() -> std::vec::Vec<u8> {
         PeerQos::Qos,
         QosAckPolicy::Normal,
     );
-    let mut mpdu = plan.header[..usize::from(plan.header_len)].to_vec();
+    let mut mpdu = plan.header[..plan.header_len.get()].to_vec();
     mpdu.extend_from_slice(&plan.llc_snap);
     mpdu.extend_from_slice(&[1, 2, 3, 4]);
     mpdu
@@ -511,7 +510,7 @@ fn malformed_payload_offsets_and_lengths_return_errors() {
         PeerQos::NonQos,
         QosAckPolicy::Normal,
     );
-    let mut mpdu = std::vec::Vec::from(&plan.header[..usize::from(plan.header_len)]);
+    let mut mpdu = std::vec::Vec::from(&plan.header[..plan.header_len.get()]);
     mpdu.extend_from_slice(&plan.llc_snap);
     mpdu.extend_from_slice(&[1, 2, 3]);
     for (offset, length) in [(usize::MAX, 8), (24, usize::MAX), (0, 8), (24, 7)] {

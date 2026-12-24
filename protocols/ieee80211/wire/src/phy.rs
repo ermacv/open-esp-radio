@@ -125,13 +125,13 @@ impl HtMcs {
     }
 
     /// The spatial streams the MCS uses.
-    pub const fn spatial_streams(self) -> u8 {
-        match self.0 {
+    pub const fn spatial_streams(self) -> SpatialStreams {
+        SpatialStreams(match self.0 {
             0..=7 => 1,
             8..=15 => 2,
             16..=23 => 3,
             _ => 4,
-        }
+        })
     }
 }
 
@@ -749,7 +749,7 @@ impl PhyRate {
                 // N_DBPS uses long GI; short GI changes symbol time, not bits
                 // (IEEE Std 802.11-2020 19.4.3, Tables 19-27/19-28).
                 let bits_per_symbol = rate.parameters().2 as u64;
-                let streams = rate.mcs.spatial_streams() as u64;
+                let streams = rate.mcs.spatial_streams().count() as u64;
                 // One BCC encoder per 300 Mb/s (19.4.3).
                 let encoders = checked!(ceil_div(rate.nominal_kbps() as u64, 300_000));
                 let symbols = checked!(ceil_div(
@@ -827,8 +827,9 @@ impl PhyRate {
             }
             Self::Ht(rate) => {
                 let data = checked!(limit.checked_sub(checked!(
-                    ht_preamble(rate.mcs.spatial_streams() as u64).checked_add(SIGNAL_EXTENSION)
-                )));
+                        ht_preamble(rate.mcs.spatial_streams().count() as u64)
+                            .checked_add(SIGNAL_EXTENSION)
+                    )));
                 // Short GI: the symbols whose 3.6 us each, rounded up to
                 // 4 us together, last at most the data's whole 4 us.
                 let symbols = if rate.short_gi {
@@ -911,8 +912,9 @@ impl PhyRate {
             Self::Ht(rate) => {
                 // HT-mixed preamble and its HT-LTFs, then 4 us or 3.6 us
                 // symbols of N_DBPS bits (19.4.3).
-                let preamble =
-                    checked!(ht_preamble(rate.mcs.spatial_streams() as u64).checked_mul(1_000));
+                let preamble = checked!(
+                    ht_preamble(rate.mcs.spatial_streams().count() as u64).checked_mul(1_000)
+                );
                 let symbols = checked!(ceil_div(data, rate.parameters().2 as u64));
                 let symbol_ns: u64 = if rate.short_gi { 3_600 } else { 4_000 };
                 checked!(preamble.checked_add(checked!(symbols.checked_mul(symbol_ns))))

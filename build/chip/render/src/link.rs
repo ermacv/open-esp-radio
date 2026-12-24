@@ -176,9 +176,14 @@ fn runtime_link(
         }
     }
     out.variables.push(LAYOUT_SEED_ENV.into());
-    let seed = layout_seed(variable(LAYOUT_SEED_ENV).as_deref())?;
-    out.arguments.extend(shuffle_arguments(seed));
+    out.arguments.extend(seed_arguments(variable)?);
     Ok(out)
+}
+
+/// The link's arguments for the layout seed that `variable` reads: none without one.
+pub fn seed_arguments(variable: &dyn Fn(&str) -> Option<String>) -> LinkResult<Vec<String>> {
+    let seed = layout_seed(variable(LAYOUT_SEED_ENV).as_deref())?;
+    Ok(shuffle_arguments(seed))
 }
 
 /// Each hart's stacks in a runtime's first link: the image's allocations
@@ -290,7 +295,7 @@ pub const LAYOUT_SEED_ENV: &str = "OER_LAYOUT_SEED";
 
 /// Parse a layout seed; zero is rejected because the linker reads it as
 /// "random", which no build record could reproduce.
-pub fn layout_seed(value: Option<&str>) -> Result<Option<u32>, String> {
+fn layout_seed(value: Option<&str>) -> Result<Option<u32>, String> {
     let Some(value) = value else {
         return Ok(None);
     };
@@ -303,7 +308,7 @@ pub fn layout_seed(value: Option<&str>) -> Result<Option<u32>, String> {
 }
 
 /// Linker arguments that shuffle ordinary code and read-only data by `seed`.
-pub fn shuffle_arguments(seed: Option<u32>) -> Vec<String> {
+fn shuffle_arguments(seed: Option<u32>) -> Vec<String> {
     seed.into_iter()
         .flat_map(|seed| {
             [".text.*", ".rodata.*"].map(|glob| format!("--shuffle-sections={glob}={seed}"))

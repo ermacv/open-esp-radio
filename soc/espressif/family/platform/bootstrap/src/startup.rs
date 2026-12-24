@@ -354,6 +354,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     let watchdogs = B::take_watchdogs(watchdogs);
     let slow_clock_rate = checked::<B, _>(B::slow_clock(&mut slow_clock, deadline));
     crate::slow_clock_measured::<B::Port>(slow_clock_rate);
+    crate::stage_word::slow_clock(slow_clock_rate);
     let watchdogs = checked::<B, _>(B::arm_rtc_watchdog(watchdogs, slow_clock_rate));
     B::brownout(&mut brownout, &mut B::analog_on(&mut analog), deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=brownout-policy\r\n"));

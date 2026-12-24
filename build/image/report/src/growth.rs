@@ -82,7 +82,7 @@ pub fn compare(a: &Report, b: &Report) -> Result<(Verdict, i128, String)> {
         || !compatible(&a.provenance, &b.provenance)
         || a.memory.elfs.keys().ne(b.memory.elfs.keys())
     {
-        return Err("incompatible size provenance: image, compiler, target, profile, flags, features, configuration or ELF set differs".into());
+        return Err("incompatible size provenance: image, compiler, target, profile, flags, features, layout seed, configuration or ELF set differs".into());
     }
     let mut diff = Diff::default();
     let code_growth = code_bytes(b).saturating_sub(code_bytes(a));

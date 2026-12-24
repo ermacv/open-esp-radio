@@ -8,45 +8,8 @@ const CAPABILITIES: MacServiceCapabilities = MacServiceCapabilities {
         normalized_monitor_tap: crate::Support::Unsupported,
         protocol_validated_monitor_tap: crate::Support::Unsupported,
     },
-    operations: MacOperationOwnership {
-        tx_fcs_generation: MacOperationOwner::Hardware,
-        immediate_ack_response: MacOperationOwner::Hardware,
-        csma_ca_backoff_countdown: MacOperationOwner::Hardware,
-        unicast_retry_policy: MacOperationOwner::Software,
-        tx_sequence_assignment: MacOperationOwner::Software,
-        ccmp_key_selection: MacOperationOwner::Software,
-        ccmp_packet_number: MacOperationOwner::Software,
-        ccmp_transform: MacOperationOwner::Hardware,
-        rx_block_ack_matching: MacOperationOwner::Hardware,
-        rx_reorder: MacOperationOwner::Software,
-        tx_block_ack_capture: MacOperationOwner::Hardware,
-        tx_ampdu_retry_selection: MacOperationOwner::Software,
-    },
-    resources: MacResourceLimits {
-        channel_contexts: 1,
-        ordinary_tx_queues: 4,
-        rx_block_ack_entries: 8,
-        rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
-        rx_block_ack_max_window: 64,
-        tx_block_ack_max_window: 32,
-        tx_ampdu_max_subframes: 32,
-        station_pairwise_ccmp_slots: 1,
-        station_group_ccmp_slots: 1,
-        access_point_pairwise_ccmp_slots: 1,
-        access_point_group_ccmp_slots: 1,
-        access_point_association_entries: 1,
-        access_point_encrypted_clients: 1,
-    },
+    channel_contexts: 1,
 };
-
-#[test]
-fn zero_and_oversized_block_ack_windows_are_not_supported() {
-    assert!(!CAPABILITIES.supports_rx_block_ack_window(0));
-    assert!(CAPABILITIES.supports_rx_block_ack_window(64));
-    assert!(!CAPABILITIES.supports_rx_block_ack_window(65));
-    assert!(CAPABILITIES.supports_tx_block_ack_window(32));
-    assert!(!CAPABILITIES.supports_tx_block_ack_window(33));
-}
 
 #[test]
 fn implemented_monitor_taps_are_explicit() {
@@ -55,20 +18,6 @@ fn implemented_monitor_taps_are_explicit() {
             .interfaces
             .supports_monitor_tap(crate::MonitorTapPoint::Raw)
     );
-}
-
-#[test]
-fn terminal_status_distinguishes_an_exchange_from_one_attempt() {
-    let status = MacTxStatus {
-        result: MacTxResult::Transmitted,
-        attempts: 3,
-        final_rate: 7_u8,
-        acknowledged: Some(true),
-        ack_snr_db: Some(18),
-        airtime: None,
-    };
-    assert_eq!(status.attempts, 3);
-    assert_eq!(status.result, MacTxResult::Transmitted);
 }
 
 #[test]
@@ -102,62 +51,6 @@ fn receive_metadata_keeps_absence_and_provenance_distinct() {
         RxEvidence::HardwareObserved(&Aggregation::SMpdu)
     );
     assert_eq!(validated.amsdu, RxEvidence::ProtocolValidated(false));
-}
-
-#[test]
-fn hardware_owned_operations_become_the_port_services() {
-    use crate::{HardwareService, HardwareServices};
-
-    let services = CAPABILITIES.operations.hardware_services();
-    assert!(
-        services.includes(
-            HardwareService::Fcs
-                .set()
-                .union(HardwareService::ImmediateAck.set())
-                .union(HardwareService::BackoffCountdown.set())
-        )
-    );
-    assert!(!services.contains(HardwareService::SequenceNumbers));
-    let everything = MacOperationOwnership {
-        tx_fcs_generation: MacOperationOwner::Hardware,
-        immediate_ack_response: MacOperationOwner::Hardware,
-        csma_ca_backoff_countdown: MacOperationOwner::Hardware,
-        unicast_retry_policy: MacOperationOwner::Hardware,
-        tx_sequence_assignment: MacOperationOwner::Hardware,
-        ccmp_key_selection: MacOperationOwner::Hardware,
-        ccmp_packet_number: MacOperationOwner::Hardware,
-        ccmp_transform: MacOperationOwner::Hardware,
-        rx_block_ack_matching: MacOperationOwner::Hardware,
-        rx_reorder: MacOperationOwner::Hardware,
-        tx_block_ack_capture: MacOperationOwner::Hardware,
-        tx_ampdu_retry_selection: MacOperationOwner::Hardware,
-    };
-    let nothing = MacOperationOwnership {
-        tx_fcs_generation: MacOperationOwner::Software,
-        immediate_ack_response: MacOperationOwner::Unsupported,
-        csma_ca_backoff_countdown: MacOperationOwner::Software,
-        unicast_retry_policy: MacOperationOwner::Software,
-        tx_sequence_assignment: MacOperationOwner::Software,
-        ccmp_key_selection: MacOperationOwner::Software,
-        ccmp_packet_number: MacOperationOwner::Software,
-        ccmp_transform: MacOperationOwner::Software,
-        rx_block_ack_matching: MacOperationOwner::Software,
-        rx_reorder: MacOperationOwner::Software,
-        tx_block_ack_capture: MacOperationOwner::Software,
-        tx_ampdu_retry_selection: MacOperationOwner::Software,
-    };
-    assert_eq!(nothing.hardware_services(), HardwareServices::EMPTY);
-    assert!(
-        everything.hardware_services().includes(
-            HardwareService::RxReorder
-                .set()
-                .union(HardwareService::AmpduRetrySelection.set())
-                .union(HardwareService::KeySelection.set())
-                .union(HardwareService::CipherTransform.set())
-                .union(HardwareService::RxBlockAckMatching.set())
-                .union(HardwareService::TxBlockAckCapture.set())
-        )
-    );
 }
 
 #[test]

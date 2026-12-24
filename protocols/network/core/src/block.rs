@@ -4,10 +4,11 @@ use crate::brand::{Brand, NetworkClaim};
 use crate::loans::Loans;
 use crate::serial::Serials;
 use core::marker::PhantomData;
-use core::mem::{MaybeUninit, replace};
+use core::mem::{MaybeUninit, offset_of, replace};
 
-use oer_portable_values_bounded::Length;
-use oer_portable_values_wire::Writer;
+use oer_portable_values_bounded::{Length, copy};
+use oer_protocols_ieee802_wire::ethernet;
+use oer_protocols_network_wire::{ip::IPV4_HEADER_LEN, tcp, udp_frame::UDP_FRAME_HEADERS};
 
 /// Who a value belongs to: a brand no other network shares. Invariant, so no
 /// subtyping between two brands carries a value from one to the other.
@@ -98,17 +99,43 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> NewPool<'m, B, SIZE, BLOCKS>
 /// in memory the boot zeroes.
 pub type BlockPlace<'m, const SIZE: usize> = MaybeUninit<Placed<'m, SIZE>>;
 
+/// What lies before a segment's text in its frame. Options add whole words (RFC 9293, 3.1,
+/// "Data Offset").
+const TCP_FRAME_HEADERS: usize = ethernet::HEADER_LEN + IPV4_HEADER_LEN + tcp::HEADER_LEN;
+
 /// What lies in a place: a block's octets, and what the block and its pool know
 /// of it. The pool has it while the block is free, and the block while it is
 /// out.
+///
+/// Its octets begin two off a word, as a datagram's data and a segment's text
+/// do behind their headers in a frame that begins on one. So the copy that sums
+/// ([`Checksum::copied`](oer_protocols_network_wire::checksum::Checksum::copied))
+/// goes by words both ways.
 #[derive(Debug)]
+#[repr(C)]
 pub struct Placed<'m, const SIZE: usize> {
     link: Link<'m, SIZE>,
     /// How many octets the block holds, and the group it counts toward: set
     /// when it is taken, and read by the block that was.
     length: Length<SIZE>,
     group: GroupIndex,
+    /// What puts the octets where they begin.
+    _before: u8,
     bytes: [u8; SIZE],
+}
+
+impl<const SIZE: usize> Placed<'_, SIZE> {
+    /// The octets lie in their word as what they hold lies in a frame's.
+    const AS_IN_A_FRAME: () = {
+        let word = align_of::<u32>();
+        let place = offset_of!(Self, bytes);
+        if !align_of::<Self>().is_multiple_of(word)
+            || !place.abs_diff(UDP_FRAME_HEADERS).is_multiple_of(word)
+            || !place.abs_diff(TCP_FRAME_HEADERS).is_multiple_of(word)
+        {
+            panic!("a block's octets lie in their word as a frame's text does");
+        }
+    };
 }
 
 /// Whether a place is on its pool's chain of free ones.
@@ -192,9 +219,7 @@ impl<B, const SIZE: usize> Block<'_, B, SIZE> {
     /// `octets` do not fit; the block stays as it was.
     pub fn fill(&mut self, octets: &[u8]) -> Result<(), BlockTooShort> {
         let length = Length::new(octets.len()).map_err(|_| BlockTooShort)?;
-        Writer::new(self.place.bytes.as_mut_slice())
-            .write(octets)
-            .map_err(|_| BlockTooShort)?;
+        copy(length.prefix_mut(&mut self.place.bytes), octets);
         self.place.length = length;
         Ok(())
     }
@@ -313,12 +338,14 @@ pub struct Pool<'m, B, const SIZE: usize, const BLOCKS: usize> {
 
 impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
     fn new(storage: &'m mut [BlockPlace<'m, SIZE>; BLOCKS]) -> Self {
+        const { Placed::<SIZE>::AS_IN_A_FRAME };
         let mut free = Chain::End;
         for place in storage {
             free.push(place.write(Placed {
                 link: Link::Off,
                 length: Length::ZERO,
                 group: GroupIndex::SHARED,
+                _before: 0,
                 bytes: [0; SIZE],
             }));
         }

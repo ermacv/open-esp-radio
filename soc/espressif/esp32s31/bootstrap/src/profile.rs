@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_bounded::bits::U32;
-use oer_portable_values_counter::Ticks;
+use oer_portable_values_counter::{Hertz, Ticks};
 use oer_soc_espressif_esp32s31_drivers_brownout as brownout;
 use oer_soc_espressif_esp32s31_drivers_cache as cache;
 use oer_soc_espressif_esp32s31_drivers_flash as flash;
@@ -254,9 +254,16 @@ const _: () = {
 /// of one crystal cycle: 1 ms. The count ends ready or at the counter's
 /// own timeout, `cycles << 10` crystal cycles (26.2144 ms): its bound is
 /// that rounded up to the millisecond.
+///
+/// The highest rate is the oscillator's own, of which RC_SLOW is the fourth
+/// part, so no RC_SLOW runs as fast.
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/soc/esp32s31/include/soc/clk_tree_defs.h:24-27` (RC_SLOW
+/// "generates from a ~600kHz clock signal with a divider of 4").
 pub const SLOW_CLOCK: slow::Profile = slow::Profile::new(
     XTAL,
     U32::constant::<1024>(),
+    Hertz::constant::<600_000>(),
     const {
         match BootWait::new("rc-slow-end-periodic", Duration::from_millis(1)) {
             Ok(wait) => wait,

@@ -4,7 +4,7 @@ use super::*;
 use crate::model::installed;
 use core::num::NonZeroU16;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    IndeterminateCause, Protection, RadioPort, SingleResponse, TxResponse, TxStage,
+    IndeterminateCause, PortRates, Protection, SingleResponse, TxResponse, TxStage,
 };
 use oer_protocols_ieee80211_wire::he::BssColor;
 
