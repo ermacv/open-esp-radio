@@ -182,6 +182,7 @@ fn the_parts_stand_in_the_records_order() {
             "cores.txt",
             "interrupt-masks.txt",
             "runtime-stretches.txt",
+            "runtime-polls.txt",
             "runtime-frames.txt",
             "interrupt-reachability.txt",
             "interrupt-stack-profile.txt",

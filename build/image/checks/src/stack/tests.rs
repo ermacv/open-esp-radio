@@ -697,6 +697,7 @@ flash-xip = { access = "rx", kind = "mapped", cached = true }
         panics: None,
         taken: &oer_build_image_stack::taken::Fact::default(),
         installed: &[],
+        cached_polls: &[],
     };
     for checks in [&[Check::Stack][..], &[Check::Frames][..]] {
         let image =

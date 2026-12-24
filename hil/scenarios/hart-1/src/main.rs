@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
 use oer_hil_host_link::CallError;
 use oer_hil_services_hart_1::{
-    Arbitration, Cross, Crossed, Hang, Lock, Looks, MOST_READS, Miss, Missed, OPENED, Ran, Request,
-    Runs, SILENT, Stray, Strayed, TrapBoth, Which,
+    Arbitration, Cross, Crossed, Hang, Lies, Lock, Looks, MOST_READS, Miss, Missed, OPENED, Ran,
+    Request, Runs, SILENT, Stray, Strayed, TrapBoth, Which,
 };
 use oer_protocols_hil_protocol::{
     Service as _,
@@ -185,6 +185,11 @@ impl Walks {
     fn doubt(&self) -> Option<String> {
         if self.restarted {
             return Some(String::from("the device started again"));
+        }
+        if self.runs.iter().any(|run| run.lies != Lies::Psram) {
+            return Some(String::from(
+                "hart 1's word or hart 0's memory does not lie in the PSRAM",
+            ));
         }
         let whole = |run: &Missed| run.reads == MOST_READS && run.polled_cycles >= run.cycles;
         if self.runs.len() != WALKS || !self.runs.iter().all(whole) {
@@ -635,6 +640,7 @@ mod tests {
         polled_cycles: 32_400_000,
         polled: 0x5000_0010,
         walked: 0x5000_0040,
+        lies: Lies::Psram,
     };
 
     fn sixteen(last: Missed) -> Walks {
@@ -664,6 +670,12 @@ mod tests {
         ] {
             assert!(sixteen(short).doubt().unwrap().contains("short"));
         }
+        // The SRAM asks nothing of the cache, whatever the figures are.
+        let elsewhere = Missed {
+            lies: Lies::Elsewhere,
+            ..WALK
+        };
+        assert!(sixteen(elsewhere).doubt().unwrap().contains("PSRAM"));
         let restarted = Walks {
             restarted: true,
             ..sixteen(WALK)

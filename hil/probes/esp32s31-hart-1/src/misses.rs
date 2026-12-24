@@ -3,9 +3,10 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use oer_hil_services_hart_1::MOST_READS;
+use oer_hil_services_hart_1::{Lies, MOST_READS};
 use oer_portable_machine_riscv::{HartCycles, cycle32, cycle64, fence};
 use oer_portable_values_counter::Ticks;
+use oer_soc_espressif_esp32s31_hal::system::memory::map;
 
 /// The words of a line of the data cache.
 const WORDS: usize = 16;
@@ -26,37 +27,59 @@ const _: () = {
     }
 };
 
-/// Both lie in the PSRAM, as every static that names no other place.
-static POLLED: Polled = Polled {
-    before: [0; 4],
-    word: AtomicU32::new(0),
-};
-
 #[repr(C, align(64))]
 struct Line([AtomicU32; WORDS]);
 
-static WALKED: [Line; LINES] = [const { Line([const { AtomicU32::new(0) }; WORDS]) }; LINES];
+struct Asked {
+    polled: Polled,
+    walked: [Line; LINES],
+}
+
+/// Both lie in the PSRAM, as every static that names no other place, and are one static for
+/// it: a small one the compiler joins with others, and one that strict code reads takes them
+/// all into the SRAM with it. [`lies`] tells where they came to lie.
+static ASKED: Asked = Asked {
+    polled: Polled {
+        before: [0; 4],
+        word: AtomicU32::new(0),
+    },
+    walked: [const { Line([const { AtomicU32::new(0) }; WORDS]) }; LINES],
+};
 
 /// Where the polled word lies, and where the walked memory begins.
 pub fn places() -> (u32, u32) {
     let of = |address: usize| u32::try_from(address).unwrap_or(u32::MAX);
     (
-        of(core::ptr::from_ref(&POLLED.word).addr()),
-        of(core::ptr::from_ref(&WALKED).addr()),
+        of(core::ptr::from_ref(&ASKED.polled.word).addr()),
+        of(core::ptr::from_ref(&ASKED.walked).addr()),
     )
+}
+
+/// Whether both lie behind the data cache, in the PSRAM.
+pub fn lies() -> Lies {
+    let (polled, walked) = places();
+    let inside = |address: u32| {
+        let start = u64::from(address);
+        map::PSRAM_WINDOW.contains_range(start, start.saturating_add(1))
+    };
+    if inside(polled) && inside(walked) {
+        Lies::Psram
+    } else {
+        Lies::Elsewhere
+    }
 }
 
 /// Have hart 1 poll until [`end_polling`], once it is asked to.
 pub fn begin_polling() {
     // ORDERING: Relaxed: the word carries nothing but itself, and hart 1 is asked over an
     // exchange after this.
-    POLLED.word.store(1, Ordering::Relaxed);
+    ASKED.polled.word.store(1, Ordering::Relaxed);
 }
 
 /// End hart 1's polling.
 pub fn end_polling() {
     // ORDERING: Relaxed: as above; hart 1's answer comes over an exchange.
-    POLLED.word.store(0, Ordering::Relaxed);
+    ASKED.polled.word.store(0, Ordering::Relaxed);
 }
 
 /// Read the word until it is zero: the cycles it took this hart.
@@ -67,7 +90,7 @@ pub fn end_polling() {
 /// arbitration.
 #[inline(never)]
 pub fn poll() -> Ticks<HartCycles, u64> {
-    let word = core::hint::black_box(&POLLED.word);
+    let word = core::hint::black_box(&ASKED.polled.word);
     let began = cycle64();
     // ORDERING: Relaxed: see `begin_polling`.
     while word.load(Ordering::Relaxed) != 0 {}
@@ -95,7 +118,7 @@ pub fn walk(reads: u32) -> Walk {
     // The words of a line are asked for in turn, one a round, so that a read's place in
     // its line is each of them.
     for word in (0..WORDS).cycle() {
-        for line in &WALKED {
+        for line in &ASKED.walked {
             if walk.reads >= asked {
                 walk.cycles = cycle64().since(began);
                 return walk;

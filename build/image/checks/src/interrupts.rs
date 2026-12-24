@@ -1502,6 +1502,7 @@ pub(crate) mod tests {
             alternate_return: None,
             keeps_sp: false,
             edges: Vec::new(),
+            polls: Vec::new(),
         };
         for entry in [
             "core::option::unwrap_failed",

@@ -101,6 +101,7 @@ fn requested(placement: bool) -> Gates {
         panics: false,
         copies: false,
         futures: false,
+        polls: false,
         audit: None,
     }
 }

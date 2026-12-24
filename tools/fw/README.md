@@ -55,7 +55,7 @@ the runtime to the chip's `[placement]` contract (`placement.txt`).
 
 | Mode | Required checks | Reported checks |
 | --- | --- | --- |
-| `build` | Interrupt stacks, task stacks and the bootstrap's, the runtime's large copies, what its futures hold of their own (`Enforced::Only({Interrupts, Stack, Copies, Futures})`) | Frames, panic budgets and placement |
+| `build` | Interrupt stacks, task stacks and the bootstrap's, the runtime's large copies, what its futures hold of their own, its loops that wait on cached memory (`Enforced::Only({Interrupts, Stack, Copies, Futures, Polls})`) | Frames, panic budgets and placement |
 | `run` | None (`Enforced::Reported`) | All requested checks |
 | `build --diagnostic` (only `hil/probes` packages) | None (`Enforced::Reported`, as already used by `run`) | All requested checks |
 | `flash` | Uses the existing bundle without rerunning checks | Uses its recorded results |

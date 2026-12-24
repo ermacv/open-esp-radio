@@ -37,6 +37,7 @@ pub mod memory;
 pub mod page;
 pub mod panics;
 pub mod placement;
+pub mod polls;
 pub mod sites;
 pub mod stack;
 pub mod steps;
@@ -46,7 +47,7 @@ pub use oer_build_image_bundle::{CheckResult, CheckedElf, Purpose};
 /// The record's file name, beside the image's bundle.
 pub const FILE: &str = "report.json";
 /// The record's format; a reader refuses another.
-pub const SCHEMA: u32 = 6;
+pub const SCHEMA: u32 = 7;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Result<T> = std::result::Result<T, Error>;
@@ -183,6 +184,8 @@ pub enum Part {
     Masks { masks: masks::Masks },
     /// The runtime's longest stretches.
     Stretches { stretches: masks::Stretches },
+    /// The loads that read one address at every turn of a loop.
+    Polls { polls: polls::Polls },
     /// The indirect sites one ELF's roots take.
     IndirectSites {
         elf: CheckedElf,
@@ -267,6 +270,7 @@ pub enum Order {
     Cores,
     Masks,
     Stretches,
+    Polls,
     RuntimeFrames,
     InterruptReachability,
     InterruptProfiles,
@@ -293,10 +297,11 @@ pub enum Order {
 
 impl Order {
     /// Every place, in the record's order.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Cores,
         Self::Masks,
         Self::Stretches,
+        Self::Polls,
         Self::RuntimeFrames,
         Self::InterruptReachability,
         Self::InterruptProfiles,
@@ -371,6 +376,7 @@ impl Order {
             Self::Cores => "cores.txt",
             Self::Masks => "interrupt-masks.txt",
             Self::Stretches => "runtime-stretches.txt",
+            Self::Polls => "runtime-polls.txt",
             Self::RuntimeFrames => "runtime-frames.txt",
             Self::InterruptReachability => "interrupt-reachability.txt",
             Self::InterruptProfiles => "interrupt-stack-profile.txt",
@@ -415,6 +421,7 @@ impl Part {
             Self::Cores { .. } => Order::Cores,
             Self::Masks { .. } => Order::Masks,
             Self::Stretches { .. } => Order::Stretches,
+            Self::Polls { .. } => Order::Polls,
             Self::IndirectSites { elf, .. } => Order::indirect_sites(*elf),
             Self::Panics { elf, .. } => Order::panics(*elf),
             Self::Copies { .. } => Order::Copies,
@@ -443,6 +450,7 @@ impl Part {
             Self::Cores { cores } => cores.render(),
             Self::Masks { masks } => masks.render(),
             Self::Stretches { stretches } => stretches.render(),
+            Self::Polls { polls } => polls.render(),
             Self::IndirectSites { sites, .. } => sites.render(),
             Self::Panics { panics, .. } => panics.render(),
             Self::Copies { copies } => copies.render(),
