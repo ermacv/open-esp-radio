@@ -12308,12 +12308,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
         "clippy::expect_used",
         1,
         "the sites are the host line's debt",
