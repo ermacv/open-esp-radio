@@ -101,6 +101,25 @@ fn the_radio_s_stage_takes_the_baseband_i2c_power_down_alone() {
     }
 }
 
+/// The bootstrap puts the radio's bit at rest and leaves the PLLs' power.
+#[test]
+fn the_bootstrap_s_stage_puts_the_baseband_i2c_at_rest_alone() {
+    for fill in [0, u32::MAX, 0x5a5a_a5a5] {
+        let before = memory(fill);
+        let mut after = before.clone();
+        ActivePower::<Plls, _>::host(&mut after)
+            .expect("memory holds the PMU")
+            .rest_baseband_i2c();
+        let mut expected = before.clone();
+        oer_soc_espressif_esp32s31_pac::pmu::PmuActiveCkPower::host(&mut expected)
+            .expect("memory holds the PMU")
+            .modify_hp_active_hp_ck_power(|w| {
+                w.clear_hp_active_xpd_bb_i2c();
+            });
+        assert_eq!(after, expected, "over {fill:#x}");
+    }
+}
+
 /// The harts' supply as the vendor's table has it, whatever stood there: the code
 /// 26, driven by the register and not by the automatic voltage, the regulator on,
 /// nothing for a sleep. One of the starts is what a program of the vendor's leaves:

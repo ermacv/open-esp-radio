@@ -461,6 +461,22 @@ pub(crate) fn apply_sleep_icg_selection<P: Placement>(
     registers.trigger_imm_sleep_sysclk_update_dig_icg_switch();
 }
 
+/// The modem's clock gates by the code of a modem that sleeps, its value at
+/// power-on, and the two updates that make it count.
+///
+/// SOURCE: S31_PMU_HEADERS (the code's reset value 0,
+/// `HpActiveDigIcgModemCode::Sleep`), ESP_IDF_4D59230D_S31_PMU_ACTIVE_ICG.
+pub(crate) fn rest_modem_icg<P: Placement>(
+    registers: &mut oer_soc_espressif_esp32s31_pac::pmu::PmuRadio<P>,
+) {
+    use oer_soc_espressif_esp32s31_pac::pmu::hp_active_icg_modem::HpActiveDigIcgModemCode;
+    registers.modify_hp_active_icg_modem(|w| {
+        w.set_hp_active_dig_icg_modem_code(HpActiveDigIcgModemCode::Sleep.into());
+    });
+    apply_modem_icg_selection(registers);
+    apply_sleep_icg_selection(registers);
+}
+
 // SOURCE: S31_PMU_HEADERS.
 pub(crate) fn power_on_rf_circuits<P: Placement>(
     registers: &mut oer_soc_espressif_esp32s31_pac::pmu::PmuRadio<P>,

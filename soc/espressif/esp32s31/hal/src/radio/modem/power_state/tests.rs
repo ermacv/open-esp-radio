@@ -1,6 +1,7 @@
 use super::*;
 use crate::radio::phy::registers::host::with_registers;
 use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
+use oer_soc_espressif_esp32s31_pac::pmu::hp_active_icg_modem::HpActiveDigIcgModemCode;
 
 /// The power state's fields as the registers hold them.
 fn read<P: crate::radio::phy::registers::RadioPlacement>(

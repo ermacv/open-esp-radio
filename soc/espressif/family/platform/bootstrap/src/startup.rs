@@ -87,8 +87,9 @@ pub trait BootProfile: Sized {
         deadline: &BootDeadline<'_, Self::Monotonic>,
     ) -> Result<(), BootFailure>;
     /// Put the radio's power at its power-on value, whatever a reset kept of the
-    /// program before. A few writes, with no wait and no failure.
-    fn rest_radio_power(power: &mut Self::RadioPower);
+    /// program before. A few writes, with no wait and no failure. After the last use
+    /// of the analog bus, whose clock may end with it.
+    fn rest_radio_power(power: &mut Self::RadioPower, active: &mut Self::Active);
     /// Switch the analog bus on until the result ends.
     fn analog_on(bus: &mut Self::AnalogBus) -> Self::AnalogBusOn<'_>;
     fn take_watchdogs(parts: Self::WatchdogParts) -> Self::Watchdogs;
@@ -335,7 +336,6 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     checked::<B, _>(B::select_lp_fast(&mut lp_fast, &deadline));
     oer_soc_espressif_family_boot::drivers::soc::initialize(&mut soc, &B::ENTROPY, &deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=soc-init\r\n"));
-    B::rest_radio_power(&mut radio_power);
     let watchdogs = B::take_watchdogs(watchdogs);
     let slow_clock_rate = checked::<B, _>(B::slow_clock(&mut slow_clock, &deadline));
     crate::slow_clock_measured::<B::Port>(slow_clock_rate);
@@ -363,6 +363,8 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         &mut caches,
         &deadline,
     ));
+    // The analog bus's last use is over.
+    B::rest_radio_power(&mut radio_power, &mut active);
     let flash_image = mmu::FlashImage {
         offset: resources.flash_image,
     };

@@ -27,8 +27,7 @@ the image supplies its layout, payload and tuning reference.
 The root only splits owners. The runner installs the console and starts the
 initial bounded timer latch check before creating the common boot deadline.
 It then selects LP-fast, contains secondary harts and initializes APM/TRNG,
-puts the radio's power at its power-on value (`BootProfile::rest_radio_power`:
-a reset may keep it of the program before), takes over watchdogs with RTC still armed, applies brownout policy, takes
+takes over watchdogs with RTC still armed, applies brownout policy, takes
 the L1 caches (`BootProfile::take_caches`: the chip's driver holds the caches'
 clocks open and writes each cache's arbitration, on the S31 the vendor's for the
 instruction caches and the safe one for two harts for the data cache, and
@@ -39,7 +38,10 @@ compares the controllers' words with its set-up and the flash clock with the sta
 under one suspended fetch, controllers that differ are reset and set up and
 a clock that differs is written, so the flash leaves any PLL before one is
 set up; `OER_BOOT flash-start=<kept|set-up> flash-clock=<kept|set-up>`
-says which), brings up the CPU PLL and PSRAM, stages and checks CRCs, tunes
+says which), brings up the CPU PLL and PSRAM, puts the radio's power at its power-on value
+(`BootProfile::rest_radio_power`: a reset may keep it of the program before; it
+comes after the analog bus's last use, whose clock may end with it), stages and
+checks CRCs, tunes
 flash from the take's clock (a sweep that fails sets the controllers up
 again, their reset first, and writes the start's clock), publishes code,
 opens the instruction bus of each secondary hart the runtime's header names

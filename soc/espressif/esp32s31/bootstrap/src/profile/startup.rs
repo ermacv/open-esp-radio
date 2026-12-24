@@ -111,8 +111,8 @@ impl BootProfile for S31 {
     ) -> Result<(), oer_soc_espressif_family_boot::BootFailure> {
         Ok(fast::select(clock, &super::LP_FAST, deadline)?)
     }
-    fn rest_radio_power(power: &mut Self::RadioPower) {
-        power.rest();
+    fn rest_radio_power(power: &mut Self::RadioPower, active: &mut Self::Active) {
+        power.rest(active);
     }
     fn analog_on(bus: &mut Self::AnalogBus) -> Self::AnalogBusOn<'_> {
         bus.on()
