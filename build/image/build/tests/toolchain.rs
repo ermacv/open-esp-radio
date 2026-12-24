@@ -294,7 +294,7 @@ fn under_the_image_flags_every_call_is_marked_for_the_linker_s_relaxation() {
 /// `src/staged/fixtures/bootstrap-loader.elf` is its link by
 /// [`loader_fixture`] for the esp32s31 profile
 /// (`src/staged/fixtures/README.md`).
-fn loader_object(profile: &oer_build_chip_profile::Profile) -> Vec<u8> {
+fn loader_object(profile: &oer_build_chip_profile::Profile, trap_alignment: u64) -> Vec<u8> {
     use object::write::{Object, Symbol, SymbolSection};
     use object::{
         Architecture, BinaryFormat, Endianness, SectionKind, SymbolFlags, SymbolKind, SymbolScope,
@@ -310,6 +310,19 @@ fn loader_object(profile: &oer_build_chip_profile::Profile) -> Vec<u8> {
         scope: SymbolScope::Linkage,
         weak: false,
         section: SymbolSection::Section(code),
+        flags: SymbolFlags::None,
+    });
+    // Behind the entry's four octets, so that its alignment alone puts it on its boundary.
+    let trap = object.add_section(vec![], b".text.trap".to_vec(), SectionKind::Text);
+    let at = object.append_section_data(trap, &0x0000_006f_u32.to_le_bytes(), trap_alignment);
+    object.add_symbol(Symbol {
+        name: b"_bootstrap_trap".to_vec(),
+        value: at,
+        size: 4,
+        kind: SymbolKind::Text,
+        scope: SymbolScope::Linkage,
+        weak: false,
+        section: SymbolSection::Section(trap),
         flags: SymbolFlags::None,
     });
     let mut descriptor = vec![0; 256];
@@ -365,7 +378,36 @@ fn loader_fixture(
     profile: &oer_build_chip_profile::Profile,
     split: bool,
 ) -> Vec<u8> {
-    let object = loader_object(profile);
+    let interrupts = profile.facts.interrupts.as_ref().unwrap();
+    let alignment = u64::from(interrupts.mtvec_alignment_bytes);
+    let result = link_loader(directory, profile, split, alignment);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let output = directory.join("loader.elf");
+    let linked = std::fs::read(&output).unwrap();
+    let memory = profile.facts.memory.as_ref().unwrap();
+    oer_build_image_checks::placement::bootstrap(memory.sram, memory.flash_xip, &linked).unwrap();
+    if split {
+        assert!(
+            linked == FIXTURE_ELF,
+            "bootstrap-loader.elf is not the shared script's link: copy {} over it (fixtures/README.md)",
+            output.display()
+        );
+    }
+    linked
+}
+
+/// lld's run of [`loader_fixture`], its exception entry aligned to `trap_alignment`.
+fn link_loader(
+    directory: &Path,
+    profile: &oer_build_chip_profile::Profile,
+    split: bool,
+    trap_alignment: u64,
+) -> std::process::Output {
+    let object = loader_object(profile, trap_alignment);
     let memory = profile.facts.memory.as_ref().unwrap();
     let staged = profile.facts.staged.as_ref().unwrap();
     // The bootstrap's script is the subject: the chip's rendered one,
@@ -403,22 +445,22 @@ fn loader_fixture(
         .arg(&output)
         .output()
         .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
     drop(module);
-    let linked = std::fs::read(&output).unwrap();
-    oer_build_image_checks::placement::bootstrap(memory.sram, memory.flash_xip, &linked).unwrap();
-    if split {
-        assert!(
-            linked == FIXTURE_ELF,
-            "bootstrap-loader.elf is not the shared script's link: copy {} over it (fixtures/README.md)",
-            output.display()
-        );
-    }
-    linked
+    result
+}
+
+/// A hart enters an exception below an entry that is off its boundary: no such image links.
+#[test]
+fn the_link_refuses_an_exception_entry_off_its_boundary() {
+    let profile = oer_build_chip_profile::Profile::tracked("esp32s31").unwrap();
+    let build = Build::new("toolchain-loader-trap", OnFailure::Remove);
+    let refused = link_loader(&build.case("off"), &profile, true, 4);
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success());
+    assert!(
+        said.contains("the exception entry _bootstrap_trap lies off mtvec's alignment"),
+        "{said}"
+    );
 }
 
 #[test]

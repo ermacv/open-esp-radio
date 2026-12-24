@@ -6,7 +6,7 @@ bootstrap script, the input of the staged encoder's test
 in `../tests.rs`, read with `include_bytes!`).
 
 It is the pinned toolchain's `ld.lld` output for the esp32s31 profile:
-`loader_object` in `../../../tests/toolchain.rs` (an entry, the ESP-IDF
+`loader_object` in `../../../tests/toolchain.rs` (an entry, an exception entry, the ESP-IDF
 application descriptor, a 64-byte runtime payload and the flash tuning
 reference), linked by the S31's `bootstrap.x` and its module's
 `module.x`, which the test renders
