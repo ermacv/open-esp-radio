@@ -1,12 +1,6 @@
-//! The station's link with its holder: handover, holds, numbering, EAPOL and
-//! the return.
+//! The station's link with its holder: handover, holds, EAPOL and the return.
 
 use super::*;
-
-/// The Sequence Number of a three-address frame the station sent.
-fn sequence_of(frame: &[u8]) -> u16 {
-    u16::from_le_bytes([frame[22], frame[23]]) >> 4
-}
 
 #[test]
 fn a_connected_station_hands_its_link_over_once_and_releases_its_data() {
@@ -15,22 +9,18 @@ fn a_connected_station_hands_its_link_over_once_and_releases_its_data() {
         assert_eq!(world.link_actions, [LinkSeen::HandOver, LinkSeen::Release]);
         let link = world.link.as_ref().expect("the holder keeps the link");
         assert_eq!(link.carrying, Carrying::Carrying);
-        assert!(!link.numbers.qos(), "the open test BSS is not a QoS BSS");
         assert!(world.pairwise.is_none());
-        // The station keeps no number of its own while the link is lent.
-        assert!(world.station.link.lent());
     });
 }
 
 /// The data header the station hands over with its link: QoS Data on a
-/// BSS that advertises WMM, Data otherwise, as the link's numbering is.
+/// BSS that advertises WMM, Data otherwise.
 #[test]
 fn the_handed_over_link_s_header_is_qos_data_exactly_on_a_qos_bss() {
     use oer_protocols_ieee80211_wire::data::PeerQos;
     installed(|mint| {
         let mut world = connected_world(mint);
         let link = world.link.as_mut().expect("the holder keeps the link");
-        assert!(!link.numbers.qos());
         let header = link.data.peer.header;
         assert_eq!(header.peer_qos(), PeerQos::NonQos);
     });
@@ -46,7 +36,6 @@ fn the_handed_over_link_s_header_is_qos_data_exactly_on_a_qos_bss() {
         world.receive(at(31), &with_element(&open_association_response(), &wmm));
         assert!(world.station.is_connected());
         let link = world.link.as_mut().expect("the holder keeps the link");
-        assert!(link.numbers.qos(), "a WMM BSS numbers each TID");
         let header = link.data.peer.header;
         assert_eq!(header.peer_qos(), PeerQos::Qos);
     });
@@ -86,11 +75,6 @@ fn a_protected_link_is_held_from_the_association_until_its_keys_are_confirmed() 
         assert_eq!(link.data.peer.header.protection(), LinkProtection::Ccmp);
         assert_eq!(link.carrying, Carrying::Held);
         assert!(world.pairwise.is_none());
-        // Message 2 took the first number of the link's own space, past the
-        // station's before it.
-        let message2 = sequence_of(world.frames.last().unwrap());
-        let before = sequence_of(&world.frames[world.frames.len() - 2]);
-        assert_eq!(message2, before + 1);
         world.switches.on(Switch::HoldTransmissions);
         world.receive(at(33), &retry_message3(&ptk, 2, 0x99));
         // Connected, Message 4 in flight: the link is held.
@@ -147,52 +131,6 @@ fn eapol_of_a_connected_station_is_answered_under_the_links_key() {
             Some(&(true, true)),
             "Group Message 2 under the pairwise key"
         );
-    });
-}
-
-#[test]
-fn the_returned_link_numbers_the_stations_frames_on() {
-    installed(|mint| {
-        let (mut world, _) = wpa2_connected::<2>(mint);
-        // Data took five numbers of the station's own space: the test BSS
-        // is a non-QoS BSS.
-        let link = world.link.as_mut().unwrap();
-        assert!(!link.numbers.qos());
-        for _ in 0..5 {
-            link.numbers
-                .take(oer_protocols_ieee80211_core_datapath::numbers::LinkSpace::Station)
-                .unwrap();
-        }
-        let next = link
-            .numbers
-            .next(oer_protocols_ieee80211_wire::qos::WmmUserPriority::UP0)
-            .get();
-        let sent = world.frames.len();
-        world.command(at(50), 2, StaCommand::Disconnect).unwrap();
-        world.run(at(50));
-        // The station asked for its link back before its Deauthentication.
-        assert_eq!(world.link_actions.last(), Some(&LinkSeen::Return));
-        assert!(world.link.is_none());
-        assert!(!world.station.link.lent());
-        let deauthentication = world.frames[sent..]
-            .iter()
-            .find(|frame| frame[0] == 0xc0)
-            .expect("the station deauthenticated");
-        assert_eq!(sequence_of(deauthentication), next);
-        // The pairwise key left with the association.
-        assert!(world.station.keys.clear());
-        assert!(world.seen.contains(&Seen::RemoveKey));
-        // A new connection numbers on from there.
-        world.take();
-        let sent = world.frames.len();
-        world.command(at(60), 3, StaCommand::Connect).unwrap();
-        world.run(at(60));
-        world.advance();
-        let probe = world.frames[sent..]
-            .iter()
-            .find(|frame| frame[0] == 0x40)
-            .expect("the scan probes");
-        assert_eq!(sequence_of(probe), next + 1);
     });
 }
 

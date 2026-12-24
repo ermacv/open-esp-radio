@@ -60,18 +60,21 @@ fn lies(around: &Beside<'_>) -> usize {
         .sum()
 }
 
-/// A reply that nobody acknowledges goes as often as its plan says, marked from the second on, and
-/// then it is given up: its originator asks again.
+/// How often a frame of the engine's own goes that nobody acknowledges: dot11ShortRetryLimit.
+const LIMIT: usize = 7;
+
+/// A reply that nobody acknowledges goes as often as its plan says, whatever the policy gives data,
+/// marked from the second on, and then it is given up: its originator asks again.
 #[test]
 fn an_unanswered_reply_goes_as_often_as_its_plan_and_no_more() {
     on_clients(|engine, mut around| {
         super::lists::transmissions(&mut around, 3);
         hears(engine, &mut around, &asks(CLIENT_A, 0), meta());
-        for _ in 0..3 {
+        for _ in 0..LIMIT {
             ends(engine, &mut around, VOICE, Air::NoAck);
         }
         let went = take_own(&mut around);
-        assert_eq!(named_own(&went), [(CLIENT_A, Own::Response(0)); 3]);
+        assert_eq!(named_own(&went), [(CLIENT_A, Own::Response(0)); LIMIT]);
         assert_eq!(went[0][..2], [0xd0, 0]);
         assert_eq!(went[1][..2], [0xd0, 0x08]);
         assert_eq!(went[1][2..], went[0][2..]);
@@ -93,14 +96,12 @@ fn an_unanswered_request_goes_again_when_its_recipient_answers() {
         super::clients::agree(engine, &mut around, 0, 8);
         around.net.offer(1, UP0, CLIENT_A);
         let _ = engine.offered(&mut around.turn());
-        for _ in 0..2 {
-            ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
-        }
-        for _ in 0..2 {
+        // The data by the policy's plan, and then the request by its own.
+        for _ in 0..2 + LIMIT {
             ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
         }
         let went = take_own(&mut around);
-        assert_eq!(named_own(&went), [(CLIENT_A, Own::Request(0, 1)); 2]);
+        assert_eq!(named_own(&went), [(CLIENT_A, Own::Request(0, 1)); LIMIT]);
         assert_eq!(went[0], went[1], "a control frame has no Retry bit");
         assert!(own_frames!(engine, around).is_empty(), "nobody answers");
         around.net.offer(2, UP0, CLIENT_A);
@@ -147,36 +148,65 @@ fn what_is_owed_to_a_sleeper_waits_for_its_waking() {
     }
 }
 
-/// A DELBA whose client falls asleep between two attempts lies until it wakes, and goes then as the
-/// retry that it is; one that lies longer than a frame of its category lives is written anew, and
-/// holds nobody's answer meanwhile.
+/// A DELBA whose client falls asleep between two attempts is taken back into its debt, which keeps
+/// nobody's answer waiting, and is written anew as the client wakes.
 #[test]
 fn a_frame_that_missed_rests_while_its_client_sleeps() {
-    for late in [false, true] {
+    on_clients(|engine, mut around| {
+        super::lists::transmissions(&mut around, 3);
+        hears(engine, &mut around, &request(CLIENT_A, 0, 1), meta());
+        assert_eq!(own_frames!(engine, around).len(), 1);
+        around.pass(1_100);
+        let _ = engine.due(&mut around.turn());
+        let _ = engine.round(&mut around.turn());
+        assert_eq!(take_own(&mut around).len(), 1, "the first attempt");
+        says(engine, &mut around, CLIENT_A, true);
+        ends(engine, &mut around, VOICE, Air::NoAck);
+        assert!(take_own(&mut around).is_empty(), "it sleeps");
+        assert_eq!(lies(&around), 0);
+        hears(engine, &mut around, &asks(CLIENT_B, 0), meta());
+        assert_eq!(
+            named_own(&own_frames!(engine, around)),
+            [(CLIENT_B, Own::Response(0))]
+        );
+        says(engine, &mut around, CLIENT_A, false);
+        let went = own_frames!(engine, around);
+        assert_eq!(named_own(&went), [(CLIENT_A, Own::Delba(0))]);
+        assert_eq!(went[0][1] & 0x08, 0, "of a number of its own");
+    });
+}
+
+/// What was written and lies as it is needed no more does not go: a DELBA whose client asked anew,
+/// and an acceptance whose agreement its client ended.
+#[test]
+fn a_reply_that_is_needed_no_more_does_not_go() {
+    for delba in [true, false] {
         on_clients(|engine, mut around| {
-            super::lists::transmissions(&mut around, 3);
-            hears(engine, &mut around, &request(CLIENT_A, 0, 1), meta());
-            assert_eq!(own_frames!(engine, around).len(), 1);
-            around.pass(1_100);
-            let _ = engine.due(&mut around.turn());
-            let _ = engine.round(&mut around.turn());
-            assert_eq!(take_own(&mut around).len(), 1, "the first attempt");
-            says(engine, &mut around, CLIENT_A, true);
-            ends(engine, &mut around, VOICE, Air::NoAck);
-            assert!(take_own(&mut around).is_empty(), "it sleeps");
-            assert_eq!(lies(&around), 1);
-            if late {
-                around.pass(512_000);
-                hears(engine, &mut around, &asks(CLIENT_B, 0), meta());
-                assert_eq!(
-                    named_own(&own_frames!(engine, around)),
-                    [(CLIENT_B, Own::Response(0))]
-                );
+            if delba {
+                hears(engine, &mut around, &request(CLIENT_A, 0, 1), meta());
+                assert_eq!(own_frames!(engine, around).len(), 1);
             }
-            says(engine, &mut around, CLIENT_A, false);
-            let went = own_frames!(engine, around);
-            assert_eq!(named_own(&went), [(CLIENT_A, Own::Delba(0))]);
-            assert_eq!(went[0][1] & 0x08 != 0, !late, "a retry of the first");
+            let _ = close_gate!(ap_flowing(&mut *engine), around);
+            let _ = engine.round(&mut around.turn());
+            if delba {
+                around.pass(1_100);
+                let _ = engine.due(&mut around.turn());
+                let _ = engine.round(&mut around.turn());
+                assert_eq!(lies(&around), 1);
+                hears(engine, &mut around, &request(CLIENT_A, 0, 0), meta());
+            } else {
+                hears(engine, &mut around, &request(CLIENT_A, 0, 0), meta());
+                assert_eq!(lies(&around), 1);
+                // Its originator ends it.
+                let mut frame = request(CLIENT_A, 0, 0);
+                frame.truncate(24);
+                frame.extend([3, 2, 0, 0x08, 37, 0]);
+                hears(engine, &mut around, &frame, meta());
+            }
+            let _ = open_gate!(ap_flowing(&mut *engine), around);
+            let went = named_own(&own_frames!(engine, around));
+            let expected = delba.then_some((CLIENT_A, Own::Response(0)));
+            assert_eq!(went, Vec::from_iter(expected));
         });
     }
 }
@@ -279,11 +309,11 @@ fn a_key_waits_for_the_reply_that_is_on_the_air_under_it() {
     });
 }
 
-/// What waited for the gate past its lifetime does not go. An answer is late, and is let go; a DELBA
-/// is owed still, and is written anew.
+/// What waits for the gate lies there as long as it is needed: it asks for no moment, and goes as
+/// the gate opens.
 #[test]
-fn what_the_gate_outlasted_is_written_anew_but_an_answer() {
-    for (timeout, again) in [(0, None), (1, Some(Own::Delba(0)))] {
+fn what_is_owed_outlasts_a_shut_gate() {
+    for (timeout, owed) in [(0, Own::Response(0)), (1, Own::Delba(0))] {
         on_clients(|engine, mut around| {
             if timeout != 0 {
                 hears(engine, &mut around, &request(CLIENT_A, 0, timeout), meta());
@@ -299,11 +329,11 @@ fn what_the_gate_outlasted_is_written_anew_but_an_answer() {
                 let _ = engine.round(&mut around.turn());
             }
             assert_eq!(lies(&around), 1);
-            // A frame of voice lives 500 TU.
-            around.pass(512_000);
+            assert_eq!(engine.deadline(), None);
+            around.pass(5_000_000);
             let _ = open_gate!(ap_flowing(&mut *engine), around);
-            let went = named_own(&own_frames!(engine, around));
-            assert_eq!(went, Vec::from_iter(again.map(|again| (CLIENT_A, again))));
+            let went = own_frames!(engine, around);
+            assert_eq!(named_own(&went), [(CLIENT_A, owed)]);
             assert_eq!(lies(&around), 0);
         });
     }

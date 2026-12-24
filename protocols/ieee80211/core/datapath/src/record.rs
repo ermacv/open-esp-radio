@@ -7,13 +7,13 @@
 //! no book of what it laid: what a frame needs at its end (its number, its
 //! link's generation, its length on the air, when it was admitted and how
 //! often it went) rides with it. Whose it is and of which TID its list
-//! says ([`TxList`]); what the engine writes itself says so in its record.
+//! says ([`TxList`]); a frame that is no data of the network's says so in its record.
 
 use crate::AggregateRetry;
 use crate::engine::Peer;
 use crate::events::{AggregateSettled, DataEvent, DataLoss};
 use crate::numbers::{Drawn, KeySerial};
-use crate::own::{OwnEnd, OwnEnded, OwnKind};
+use crate::own::{Came, Fate, Manner, OwnEnd, OwnEnded, OwnId, came};
 use crate::plane::{PpduPlan, Publishing, RateLesson};
 use crate::queues::{QueueId, QueueSet, TxList};
 use oer_portable_records_contracts_events::{EventSink, report};
@@ -21,9 +21,9 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, AggregatePpdu, ChainKey, DataPlanePort, Delivery, FrameSet,
-    HardwareIs, Ieee80211Capabilities, PairwiseAt, PhyRate, PortBase, QueueNow, Sent, SentOf,
-    Settlement, SingleEnd, SingleOutcome, SinglePpdu, SupportedEdca, TxEstimate, TxOutcome, TxPort,
-    VifRole,
+    HardwareIs, Ieee80211Capabilities, PairwiseAt, PhyRate, PortBase, PortRates, QueueNow, Sent,
+    SentOf, Settlement, SingleEnd, SingleOutcome, SinglePpdu, SupportedEdca, TxEstimate, TxOutcome,
+    TxPort, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::acknowledges;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
@@ -78,14 +78,14 @@ where
 /// The port an engine of `PEERS` peers runs on: the data plane's port and its transmit
 /// side ([`EngineTx`]). The radio's life is not in it.
 pub trait EnginePort<'id, const PEERS: usize, const BYTES: usize, const FRAMES: usize>:
-    DataPlanePort<'id> + EngineTx<'id, PEERS, BYTES, FRAMES>
+    DataPlanePort<'id> + PortRates<'id> + EngineTx<'id, PEERS, BYTES, FRAMES>
 {
 }
 
 impl<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>
     EnginePort<'id, PEERS, BYTES, FRAMES> for P
 where
-    P: DataPlanePort<'id> + EngineTx<'id, PEERS, BYTES, FRAMES>,
+    P: DataPlanePort<'id> + PortRates<'id> + EngineTx<'id, PEERS, BYTES, FRAMES>,
 {
 }
 
@@ -135,16 +135,17 @@ pub struct Frame {
 pub(crate) enum What {
     /// The network's MSDU.
     Msdu(Tries),
-    /// What the engine wrote itself, and its transmissions that may have reached its peer.
-    Own(OwnKind, u8),
+    /// What the engine wrote itself or its controller gave it, and its transmissions that may have
+    /// reached its peer.
+    Own(OwnId, u8),
 }
 
 impl What {
-    /// The same after one more transmission of a frame of the engine's own.
+    /// The same after one more transmission of a frame that is no data of the network's.
     #[must_use]
     pub(crate) const fn attempted(self) -> Self {
         match self {
-            Self::Own(kind, attempts) => Self::Own(kind, attempts.saturating_add(1)),
+            Self::Own(id, attempts) => Self::Own(id, attempts.saturating_add(1)),
             Self::Msdu(tries) => Self::Msdu(tries),
         }
     }
@@ -322,6 +323,8 @@ pub(crate) struct Holds {
     /// Since when its data goes.
     pub(crate) let_go: Instant,
     pub(crate) miss: Miss,
+    /// How a frame of the controller's goes, while it is not given up.
+    pub(crate) manner: Option<Manner>,
 }
 
 /// What a chain comes to that no response answered.
@@ -398,6 +401,8 @@ struct Tally {
     miss: Miss,
     /// The PSDU its frames went in.
     psdu: Psdu,
+    /// What became of a frame of the controller's, which goes alone.
+    given: Came,
 }
 
 /// The PSDU a chain went in, as its frames are asked in their order.
@@ -564,13 +569,19 @@ where
             Settling::Resting => {
                 // The stop ended the chain on the air: what came of it is
                 // not known.
-                report(self.events, || DataEvent::DataLost(DataLoss::Indeterminate));
+                if let What::Msdu(_) = record.what {
+                    report(self.events, || DataEvent::DataLost(DataLoss::Indeterminate));
+                }
                 return Delivery::Leaves;
             }
         };
         let Some(link) = (self.current)(self.queue, record) else {
             // An ended link's frame neither retries nor moves a window.
             tally.chain_link = ChainLink::Ended;
+            // Its controller hears what came of its own all the same.
+            if let (What::Own(id, _), Sent::Single { outcome, .. }) = (record.what, &self.sent) {
+                tally.given = came(record, id, outcome, None, now);
+            }
             return Delivery::Leaves;
         };
         if record.reached_air() {
@@ -583,6 +594,32 @@ where
                 matches!(outcome, TxOutcome::Ended(AggregateEnd::Delivered { .. })),
             ),
         };
+        if let (What::Own(id, _), Sent::Single { outcome, .. }) = (record.what, &self.sent) {
+            // EAPOL behind its TID's data: its number moves the window as theirs do.
+            let came = match (came(record, id, outcome, link.manner, now), buffer) {
+                (Came::Stays(id, attempts), BufferIs::Lost) => {
+                    Came::Left(id, Fate::unheard(attempts))
+                }
+                (came, BufferIs::Here | BufferIs::Lost) => came,
+            };
+            tally.given = came;
+            return match came {
+                Came::Stays(..) => {
+                    tally.kept = tally.kept.saturating_add(1);
+                    tally.moves = tally.moves.kept(record.sequence);
+                    Delivery::Kept
+                }
+                Came::Left(..) | Came::Went(_) | Came::Nothing => {
+                    if answered {
+                        tally.delivered = tally.delivered.saturating_add(1);
+                    } else {
+                        tally.dropped = tally.dropped.saturating_add(1);
+                    }
+                    tally.moves = tally.moves.left(record.sequence);
+                    Delivery::Leaves
+                }
+            };
+        }
         tally.miss = if answered { Miss::Counts } else { link.miss };
         // A frame goes once a publication: its count of the publication's
         // kind counts those that may have reached a receiver, this one
@@ -703,6 +740,8 @@ pub struct Ended<K, B, D, const PEERS: usize> {
     /// The number its TID's window moves to: the oldest kept, else the one
     /// after the last that left; `None` when it was not current.
     pub window_to: Option<SequenceNumber>,
+    /// What became of a frame of the controller's; nothing of a chain of data.
+    pub(crate) given: Came,
 }
 
 impl<Caps, E, C, T, K, B, D, const PEERS: usize> ChainEnd<'_, '_, Caps, E, C, T, K, B, D, PEERS>
@@ -758,7 +797,8 @@ where
             }
         }
         // It is told as any end; the lesson alone is withheld.
-        .filter(|_| miss == Miss::Counts);
+        // A frame of the controller's goes at a rate that nothing teaches.
+        .filter(|_| miss == Miss::Counts && matches!(tally.given, Came::Nothing));
         Ended {
             queue,
             window,
@@ -767,6 +807,7 @@ where
             delivered: tally.delivered,
             dropped: tally.dropped,
             window_to: tally.moves.window_to().filter(|_| current),
+            given: tally.given,
         }
     }
 }
@@ -813,10 +854,10 @@ pub enum Settled<K, B, D, const PEERS: usize> {
 }
 
 /// How a settlement reads what the engine wrote itself: how the interface of a role settles, and
-/// the plan of a record's peer, while its link holds.
+/// how a record's frame goes, while it is not given up.
 pub(crate) struct OwnReads<S, C> {
     pub(crate) settling: S,
-    pub(crate) plan: C,
+    pub(crate) manner: C,
 }
 
 /// Settle the first chain the port ended, as `settling` says of its
@@ -856,12 +897,12 @@ where
     C: Fn(QueueId<PEERS>, &Frame) -> Option<Holds>,
     T: FnMut(PpduPlan<PEERS>) -> u16,
     OS: FnOnce(VifRole) -> Settling<'e, P::Caps>,
-    OC: Fn(VifRole, &Frame) -> Option<PpduPlan<PEERS>>,
+    OC: Fn(VifRole, &Frame) -> Option<Manner>,
     E: EventSink<DataEvent>,
 {
     let OwnReads {
         settling: own_settling,
-        plan,
+        manner,
     } = own;
     let end = port.settle(
         |list, sent: SentOf<P, SinglePlan<'id, P::Caps>, AggregatePlan<'id, P::Caps>>| match list {
@@ -877,8 +918,7 @@ where
                 (role, category),
                 sent,
                 own_settling(role),
-                move |record: &Frame| plan(role, record),
-                budget,
+                move |record: &Frame| manner(role, record),
             )),
         },
     )?;
@@ -911,7 +951,10 @@ pub(crate) fn withdraw_waiting<
         let Some(record) = port.withdraw(queue.list()) else {
             return;
         };
-        report(events, || DataEvent::DataLost(DataLoss::LeftBehind));
+        // Of what is none of the network's its writer is told.
+        if let What::Msdu(_) = record.what {
+            report(events, || DataEvent::DataLost(DataLoss::LeftBehind));
+        }
         each(record);
     }
 }

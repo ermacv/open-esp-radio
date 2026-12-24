@@ -13,10 +13,11 @@
 
 use oer_portable_time_values::{Duration, Instant};
 
+use super::Told;
 use super::block_ack::{BlockAckAdmission, SendRoom};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
-    DialogTokenSequence, OperationalTxBlockAck, TX_BLOCK_ACK_MAX_TIDS, TxBlockAckConfig,
-    TxBlockAckEnded, TxBlockAckOriginator, TxBlockAckOriginatorConfig, TxBlockAckOriginatorError,
+    DialogTokenSequence, TX_BLOCK_ACK_MAX_TIDS, TxBlockAckConfig, TxBlockAckEnded,
+    TxBlockAckOriginator, TxBlockAckOriginatorConfig, TxBlockAckOriginatorError,
     TxBlockAckOriginatorPolicy, TxBlockAckResponse, TxBlockAckResponseDisposition, TxBlockAckRetry,
     TxNotQueued,
 };
@@ -240,12 +241,13 @@ impl StaTxBlockAck {
         due(self.timing) || due(self.pending) || self.delba != 0
     }
 
-    /// The operational agreement of `tid`.
-    pub(crate) fn operational(&self, tid: WmmUserPriority) -> Option<OperationalTxBlockAck> {
-        if self.admitted == BlockAckAdmission::Refused {
-            return None;
+    /// What the engine is to hold of `tid`'s agreement.
+    pub(crate) fn stands(&self, tid: WmmUserPriority) -> Told {
+        match self.originator.operational(tid) {
+            Some(agreement) => Told::Window(agreement.window.get()),
+            None if self.originator.alarm(tid).is_some() => Told::Rests,
+            None => Told::Nothing,
         }
-        self.originator.operational(tid)
     }
 
     /// Advance the agreements' timing to `now`: overdue responses end their
@@ -289,17 +291,16 @@ impl StaTxBlockAck {
         self.delba &= !bit(tid);
     }
 
-    /// Begin `tid`'s negotiation from `starting_sequence`.
+    /// Begin `tid`'s negotiation: what the access point is to be asked.
     pub(crate) fn begin(
         &mut self,
         tid: WmmUserPriority,
-        starting_sequence: oer_protocols_ieee80211_wire::sequence::SequenceNumber,
         now: Instant,
     ) -> Result<
         oer_protocols_ieee80211_core_upper_mac::block_ack::AddbaRequest,
         TxBlockAckOriginatorError,
     > {
-        let request = self.originator.begin(tid, starting_sequence, now);
+        let request = self.originator.begin(tid, now);
         self.retime();
         request
     }
@@ -308,6 +309,7 @@ impl StaTxBlockAck {
     /// retry interval while attempts remain.
     pub(crate) fn request_failed(&mut self, tid: WmmUserPriority, now: Instant) {
         self.originator.transmit_failed(tid, now);
+        self.changed = true;
         self.retime();
     }
 

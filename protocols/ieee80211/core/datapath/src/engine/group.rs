@@ -36,6 +36,7 @@ use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 use oer_protocols_ieee80211_wire::frame::{FrameProtection, set_more_data};
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::LinkProtection;
+use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 
 use super::{
@@ -43,7 +44,7 @@ use super::{
     Starting, Told, Turn,
 };
 use crate::names;
-use crate::numbers::{Drawn, KeyNumbers, KeySerial, TxNumbers};
+use crate::numbers::{Drawn, KeyNumbers, KeySerial};
 use crate::plane::{
     AggregateRates, Air, Form, IntakeRefusal, Linked, NewLink, Order, PeerLink, PlanRates,
     PpduPlan, Rewritten,
@@ -59,8 +60,6 @@ pub struct NewGroupLink<'id, K> {
     /// The access point's own address.
     pub access_point: IndividualAddress,
     pub protection: LinkProtection,
-    /// The numbers of its frames.
-    pub sequence: SequenceCounter,
     /// The rate each goes at, once: a basic rate, which every client receives (IEEE Std
     /// 802.11-2020, 10.6.5.3).
     pub rate: PortRate<'id, K>,
@@ -186,7 +185,6 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
         let NewGroupLink {
             access_point,
             protection,
-            sequence,
             rate,
         } = link;
         self.generation = self.generation.next();
@@ -198,7 +196,7 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
                 windows: [None; 8],
                 management: FrameProtection::Unprotected,
             },
-            numbers: TxNumbers::new(sequence, None),
+            first: SequenceNumber::ZERO,
         };
         let kept = Kept {
             rate,
@@ -342,6 +340,7 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
     >(
         &mut self,
         port: &mut P,
+        own: &mut SequenceCounter,
         room: P::Room,
         payload: Length<MSDU>,
         now: Instant,
@@ -360,7 +359,7 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
                 Some(_) => Err(IntakeRefusal::NotToAGroup),
                 None => Ok(None),
             };
-        linked.lay::<AccessPoint, _, MSDU, _, _, _>(port, room, payload, now, (place, number))
+        linked.lay::<AccessPoint, _, MSDU, _, _, _>(port, own, room, payload, now, (place, number))
     }
 
     /// Publish the group's oldest frame, `more` saying whether another waits: it draws its
@@ -432,7 +431,7 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
             form: Form::Alone(more),
             key: drawn.map(|drawn| drawn.under),
         };
-        let did = linked.publish_head(port, air, queue, order, &mut starting, events);
+        let did = linked.publish_head(port, air, queue, (order, None), &mut starting, events);
         if let (Attempt::Went, Window::Open { left }) = (&did, &mut linked.kept.window) {
             *left = match more {
                 BufferedTraffic::Buffered => left.saturating_sub(1),
@@ -514,8 +513,7 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
         std::format!(
             "{:?} {:?}",
             key.map(|key| (key.transmit.last(), key.stay)),
-            self.linked()
-                .map(|linked| (linked.kept.window, linked.numbers.state_key()[0]))
+            self.linked().map(|linked| linked.kept.window)
         )
     }
 }

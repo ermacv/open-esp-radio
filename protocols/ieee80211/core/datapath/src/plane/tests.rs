@@ -21,7 +21,6 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
 use oer_protocols_ieee80211_core_upper_mac::rate_selection::{FrameRates, RateSelection};
-use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_testing_model::{
     Air, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelCaps, Went,
 };
@@ -167,9 +166,8 @@ const ETHERNET_HEADER_LEN: usize = 14;
 
 /// The link `data` over the model, each of its sequence spaces from `first`.
 fn linking(data: PeerLink, first: u16) -> NewLink {
-    let counter = SequenceCounter::new(SequenceNumber::new(first).unwrap());
     NewLink {
-        numbers: TxNumbers::new(counter, Some([counter; 8])),
+        first: SequenceNumber::new(first).unwrap(),
         data,
     }
 }
@@ -278,7 +276,7 @@ impl<'id> World<'id> {
     /// The number `tid`'s next MPDU takes.
     fn next(&self, tid: WmmUserPriority) -> SequenceNumber {
         let linked = self.plane.linked(ACCESS_POINT_PEER).unwrap();
-        linked.numbers.next(tid)
+        linked.numbers.next(tid).unwrap()
     }
 
     /// The numbers the port's book holds, every category's, oldest first.
@@ -470,7 +468,6 @@ cases! {
     a_protected_link_numbers_each_frame_and_refuses_without_key_or_link => key_and_link,
     a_stop_withdraws_what_waits_and_the_next_link_has_its_own_numbers => round_trip,
     the_stations_own_frames_share_the_sequence_spaces => shared_spaces,
-    numbers_of_the_other_qos_kind_are_refused => numbering,
     a_key_whose_numbers_are_spent_refuses_the_msdu_and_lays_nothing => spent_key,
     withdrawing_unpublished_frames_keeps_the_link => withdraw_unpublished,
     a_tid_without_agreement_goes_one_mpdu_at_a_time => single,
@@ -1409,8 +1406,8 @@ fn shared_spaces(model: Installed<'_>) {
     // The station sends a frame of its own in TID 0's space between two
     // MSDUs: the next MPDU follows it, and both MSDUs, inside the window,
     // go in one aggregate.
-    let own = world.plane.number(ACCESS_POINT_PEER, LinkSpace::Tid(BE));
-    assert_eq!(own.unwrap().get(), 1);
+    let (linked, own) = world.plane.numbered(ACCESS_POINT_PEER).unwrap();
+    assert_eq!(linked.numbers.counter(BE, own).take().get(), 1);
     world.taken(1, BE);
     let (went, frames) = world.publish();
     assert_eq!(went, Went::Aggregate);
@@ -1430,15 +1427,6 @@ fn spent_key(model: Installed<'_>) {
         Intake::Refused(IntakeRefusal::PacketNumberExhausted)
     );
     assert!(world.listed().is_empty(), "nothing was laid");
-}
-
-fn numbering(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
-    let mut single = linking(link(LinkProtection::Open).peer, 0);
-    single.numbers = TxNumbers::new(SequenceCounter::new(SequenceNumber::ZERO), None);
-    world.plane.link(ACCESS_POINT_PEER, single, ());
-    assert_eq!(world.take(0, BE), Intake::Refused(IntakeRefusal::Numbering));
-    assert_eq!(world.next(BE).get(), 0);
 }
 
 fn withdraw_unpublished(model: Installed<'_>) {

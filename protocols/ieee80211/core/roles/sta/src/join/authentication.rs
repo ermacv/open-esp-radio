@@ -1,25 +1,20 @@
 //! Open Authentication attempts, deadline results and retry ownership.
 
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
-use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
-use oer_protocols_ieee80211_wire::status::StatusCode;
-use {
-    oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter,
-    oer_protocols_ieee80211_wire::station::{
-        StaDisconnect, parse_open_authentication_response, parse_sta_disconnect,
-    },
+use oer_protocols_ieee80211_wire::station::{
+    StaDisconnect, parse_open_authentication_response, parse_sta_disconnect,
 };
+use oer_protocols_ieee80211_wire::status::StatusCode;
 
 use super::STA_RESPONSE_TIMEOUT;
 
 /// Bounded open Authentication attempts retained by the qualified STA path.
 pub const STA_AUTHENTICATION_ATTEMPT_LIMIT: u16 = 3;
 
-/// One uniquely numbered Open Authentication transmission.
+/// One Open Authentication transmission.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaAuthenticationAttempt {
     pub ordinal: u16,
-    pub sequence_number: SequenceNumber,
     pub response_timeout: oer_portable_time_values::Duration,
 }
 
@@ -83,19 +78,14 @@ impl StaAuthenticationRuntime {
         }
     }
 
-    /// Consume a retry owner and exactly one management sequence. The station
-    /// reserves its TX credit first. No active or terminal epoch has this
+    /// Consume a retry owner. The station has a block for the frame first. No active or terminal epoch has this
     /// operation; only `Retry` below can produce another runtime owner.
-    pub fn begin_attempt(
-        mut self,
-        sequence: &mut SequenceCounter,
-    ) -> (StaAuthenticationExchange, StaAuthenticationAttempt) {
+    pub fn begin_attempt(mut self) -> (StaAuthenticationExchange, StaAuthenticationAttempt) {
         // Only `new` or a retry below the three-attempt limit creates this
         // owner, so the increment cannot reach the integer bound.
         self.attempts_started = self.attempts_started.saturating_add(1);
         let attempt = StaAuthenticationAttempt {
             ordinal: self.attempts_started,
-            sequence_number: sequence.take(),
             response_timeout: STA_RESPONSE_TIMEOUT,
         };
         (StaAuthenticationExchange { runtime: self }, attempt)

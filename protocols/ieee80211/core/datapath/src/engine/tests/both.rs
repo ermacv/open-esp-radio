@@ -1108,7 +1108,8 @@ fn the_sizes_of_an_engine_of_one_interface_and_of_both() {
         size_of::<ApAlone>(),
         size_of::<BothEngine<'static>>(),
     );
-    assert!(size_of::<BothEngine<'static>>() <= size_of::<ApAlone>() + station + queues);
+    let lane = size_of::<StationLane<(), ModelBlock>>();
+    assert!(size_of::<BothEngine<'static>>() <= size_of::<ApAlone>() + station + lane + queues);
 }
 
 /// The group of our access point linked, open, its frames at 6 Mb/s, and client A asleep.
@@ -1120,7 +1121,6 @@ pub(super) fn group_before_a_sleeper<'id>(
     let link = NewGroupLink {
         access_point: IndividualAddress::new(Eui48::new(OWN)).unwrap(),
         protection: LinkProtection::Open,
-        sequence: SequenceCounter::new(SequenceNumber::ZERO),
         rate: around.port.rate(rate).unwrap(),
     };
     {

@@ -12,7 +12,9 @@
 //! [`installation::drive`] carries a step of the installation machine
 //! (`oer-protocols-ieee80211-core-installation`) out, for every role.
 //! [`data::wait`] and [`data::turn`] are a pass over the data engine
-//! (`oer-protocols-ieee80211-core-datapath`).
+//! (`oer-protocols-ieee80211-core-datapath`), and [`station::take_commands`] and
+//! [`station::give_ends`] carry a station's lane to it and back.
 
 pub mod data;
 pub mod installation;
+pub mod station;

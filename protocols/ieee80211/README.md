@@ -101,7 +101,7 @@ port, and the backend writes the count it is given. The port depends on
 no core. [`core/upper-mac`](core/upper-mac/README.md) owns the retry limits and the
 seam of retry rates, the reading of a BlockAck, protection and the BSS basic
 rates, management budgets and the association PHY mode. [`core/datapath`](core/datapath/README.md) holds the data plane over
-the port's transmit side, the link's transmit numbers (`TxNumbers`) and the
+the port's transmit side, the Sequence Numbers of an interface and of its links, and the
 MAC's transmit queues. The upper MAC's
 `block_ack/banks.rs` owns an association's receive agreements and reordering.
 Its `ccmp.rs` is the one owner of CCMP numbering: the receive replay frontier

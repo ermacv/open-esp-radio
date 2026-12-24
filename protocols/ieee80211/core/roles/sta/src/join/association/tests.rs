@@ -27,9 +27,8 @@ fn begin(now: Instant) -> Result<StaAssociationRuntime, StaAssociationFailure> {
 fn transmit(
     runtime: StaAssociationRuntime,
     now: Instant,
-    sequence: &mut SequenceCounter,
 ) -> (StaAssociationRuntime, StaAssociationAttempt) {
-    let StaAssociationPoll::Transmit { runtime, attempt } = runtime.poll(now, sequence) else {
+    let StaAssociationPoll::Transmit { runtime, attempt } = runtime.poll(now) else {
         panic!("the request is due");
     };
     (runtime, attempt)
@@ -62,14 +61,13 @@ fn association_retry_schedule_is_finite_inside_vendor_deadline() {
 }
 
 #[test]
-fn association_runtime_owns_epoch_schedule_sequence_and_timeout() {
+fn association_runtime_owns_epoch_schedule_and_timeout() {
     let mut runtime = begin(at(0)).unwrap();
-    let mut sequence = SequenceCounter::new(SequenceNumber::new(0x0ffc).unwrap());
     let mut attempts = std::vec::Vec::new();
     let mut timed_out_at = None;
 
     for millis in 0..=1_000 {
-        runtime = match runtime.poll(at(millis), &mut sequence) {
+        runtime = match runtime.poll(at(millis)) {
             StaAssociationPoll::Idle(runtime) => runtime,
             StaAssociationPoll::Transmit { runtime, attempt } => {
                 attempts.push((millis, attempt));
@@ -89,12 +87,6 @@ fn association_runtime_owns_epoch_schedule_sequence_and_timeout() {
         assert_eq!(millis, index as u64 * 160);
         assert_eq!(attempt.ordinal, index as u16 + 1);
         assert_eq!(attempt.offset, ms(index as u64 * 160));
-        assert_eq!(
-            attempt.sequence_number,
-            SequenceNumber::new(0x0ffc)
-                .unwrap()
-                .wrapping_add(index as u16)
-        );
     }
     // There is no runtime owner after the failure terminal. A UI test checks
     // that a second poll cannot be expressed, including after a successful RX.
@@ -103,15 +95,14 @@ fn association_runtime_owns_epoch_schedule_sequence_and_timeout() {
 #[test]
 fn the_next_deadline_is_the_next_request_or_the_epoch_deadline() {
     let runtime = begin(at(5)).unwrap();
-    let mut sequence = SequenceCounter::new(SequenceNumber::new(0).unwrap());
     assert_eq!(runtime.next_deadline(), at(5));
-    let (runtime, _) = transmit(runtime, at(5), &mut sequence);
+    let (runtime, _) = transmit(runtime, at(5));
     assert_eq!(runtime.next_deadline(), at(165));
-    let StaAssociationPoll::Idle(mut runtime) = runtime.poll(at(164), &mut sequence) else {
+    let StaAssociationPoll::Idle(mut runtime) = runtime.poll(at(164)) else {
         panic!("no request before its deadline");
     };
     for request in 1..7 {
-        (runtime, _) = transmit(runtime, at(5 + request * 160), &mut sequence);
+        (runtime, _) = transmit(runtime, at(5 + request * 160));
     }
     assert_eq!(runtime.next_deadline(), at(1_005));
 }
@@ -119,8 +110,7 @@ fn the_next_deadline_is_the_next_request_or_the_epoch_deadline() {
 #[test]
 fn association_runtime_accepts_only_selected_peer_response() {
     let runtime = begin(at(0)).unwrap();
-    let mut sequence = SequenceCounter::new(SequenceNumber::new(7).unwrap());
-    let (runtime, first) = transmit(runtime, at(0), &mut sequence);
+    let (runtime, first) = transmit(runtime, at(0));
     assert_eq!(first.ordinal, 1);
     let mut other_peer = association_response(0);
     other_peer[10] ^= 1;
@@ -151,8 +141,7 @@ fn association_runtime_accepts_only_selected_peer_response() {
 
 #[test]
 fn association_runtime_reports_peer_disconnect_and_rejection() {
-    let mut sequence = SequenceCounter::new(SequenceNumber::new(0).unwrap());
-    let (disconnected, _) = transmit(begin(at(0)).unwrap(), at(0), &mut sequence);
+    let (disconnected, _) = transmit(begin(at(0)).unwrap(), at(0));
     failed(
         disconnected.observe_management_frame(&deauthentication(7), at(0)),
         StaAssociationFailure::PeerDisconnect(StaDisconnect {
@@ -160,7 +149,7 @@ fn association_runtime_reports_peer_disconnect_and_rejection() {
             reason_code: oer_protocols_ieee80211_wire::status::ReasonCode::INVALID_CLASS3_FRAME,
         }),
     );
-    let (rejected, _) = transmit(begin(at(0)).unwrap(), at(0), &mut sequence);
+    let (rejected, _) = transmit(begin(at(0)).unwrap(), at(0));
     failed(
         rejected.observe_management_frame(&association_response(17), at(0)),
         StaAssociationFailure::Rejected {
@@ -178,8 +167,7 @@ fn refused_temporarily(comeback_tu: u32) -> std::vec::Vec<u8> {
 
 #[test]
 fn a_temporary_refusal_comes_back_once_after_its_comeback_time() {
-    let mut sequence = SequenceCounter::new(SequenceNumber::new(0).unwrap());
-    let (runtime, first) = transmit(begin(at(0)).unwrap(), at(0), &mut sequence);
+    let (runtime, first) = transmit(begin(at(0)).unwrap(), at(0));
     assert_eq!(first.ordinal, 1);
     let mut runtime =
         continuing(runtime.observe_management_frame(&refused_temporarily(1_000), at(0)));
@@ -187,15 +175,14 @@ fn a_temporary_refusal_comes_back_once_after_its_comeback_time() {
     // poll at or after it. Poll every prior millisecond to prove no early TX.
     assert_eq!(runtime.next_deadline(), Instant::from_micros(1_126_400));
     for millis in 1..=1_126 {
-        let StaAssociationPoll::Idle(next) = runtime.poll(at(millis), &mut sequence) else {
+        let StaAssociationPoll::Idle(next) = runtime.poll(at(millis)) else {
             panic!("comeback has not elapsed");
         };
         runtime = next;
     }
-    let (runtime, again) = transmit(runtime, at(1_127), &mut sequence);
+    let (runtime, again) = transmit(runtime, at(1_127));
     assert_eq!(again.ordinal, 1);
     assert_eq!(again.offset, Duration::ZERO);
-    assert_eq!(again.sequence_number, first.sequence_number.wrapping_add(1));
     failed(
         runtime.observe_management_frame(&refused_temporarily(1_000), at(1_127)),
         StaAssociationFailure::ComebackRefused {
@@ -206,15 +193,14 @@ fn a_temporary_refusal_comes_back_once_after_its_comeback_time() {
 
 #[test]
 fn a_long_or_unnamed_temporary_refusal_ends_the_association() {
-    let mut sequence = SequenceCounter::new(SequenceNumber::new(0).unwrap());
-    let (long, _) = transmit(begin(at(0)).unwrap(), at(0), &mut sequence);
+    let (long, _) = transmit(begin(at(0)).unwrap(), at(0));
     failed(
         long.observe_management_frame(&refused_temporarily(5_001), at(0)),
         StaAssociationFailure::ComebackRefused {
             comeback: oer_protocols_ieee80211_wire::tsf::ComebackTime::new(5_001),
         },
     );
-    let (unnamed, _) = transmit(begin(at(0)).unwrap(), at(0), &mut sequence);
+    let (unnamed, _) = transmit(begin(at(0)).unwrap(), at(0));
     failed(
         unnamed.observe_management_frame(&association_response(30), at(0)),
         StaAssociationFailure::Rejected {

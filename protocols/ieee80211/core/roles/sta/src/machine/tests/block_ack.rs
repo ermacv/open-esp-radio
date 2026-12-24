@@ -54,10 +54,10 @@ fn the_station_s_own_delba_names_it_the_agreement_s_originator() {
     }
 }
 
-/// The station's agreement as the link's holder hears it: negotiated at the
-/// number the holder told, and its window once it is operational.
+/// The station's agreement as the engine hears it: asked for, and its window once it is
+/// operational.
 #[test]
-fn the_links_holder_numbers_a_negotiation_and_hears_its_agreement() {
+fn the_engine_is_asked_for_a_negotiation_and_hears_its_agreement() {
     installed(|mint| {
         let mut world = connected_world(mint);
         let started = |world: &mut World<'_>, tx| {
@@ -71,40 +71,64 @@ fn the_links_holder_numbers_a_negotiation_and_hears_its_agreement() {
             world.run(at(40));
         };
         world.switches.on(Switch::HoldTransmissions);
-        let next = world
-            .link
-            .as_ref()
-            .unwrap()
-            .numbers
-            .next(WmmUserPriority::UP5);
         started(
             &mut world,
             crate::machine::tx_block_ack::tests::negotiating(WmmUserPriority::UP5),
         );
-        assert!(world.link_actions.contains(&LinkSeen::Sequence(5)));
-        let requests: Vec<_> = world
-            .frames
-            .iter()
-            .filter_map(|frame| oer_protocols_ieee80211_wire::frame::DecodedHeader::decode(frame))
-            .filter_map(|header| parse_block_ack_action(header.body()))
-            .collect();
-        assert!(matches!(
-            requests.as_slice(),
-            [BlockAckAction::AddbaRequest { parameters, starting_sequence, .. }]
-                if parameters.tid() == WmmUserPriority::UP5.tid() && *starting_sequence == next
-        ));
-        assert_eq!(
-            world.submitted.last().unwrap().names_sequence(),
-            Some(WmmUserPriority::UP5)
+        assert_eq!(world.link_actions, [LinkSeen::Ask(5)]);
+        let [ask] = &world.asks[..] else {
+            panic!("one ask");
+        };
+        assert_eq!(ask.tid, WmmUserPriority::UP5);
+        assert!(
+            world.frames.is_empty(),
+            "the request is the engine's to write"
         );
         started(
             &mut world,
             crate::machine::tx_block_ack::tests::operational(),
         );
         assert!(
-            world.link_actions.iter().any(
-                |seen| matches!(seen, LinkSeen::Agreement(0, Some(window)) if window.size == 32)
-            )
+            world
+                .link_actions
+                .contains(&LinkSeen::Agreement(0, Agreed::Window(32)))
         );
     });
+}
+
+/// Whatever a negotiation comes to, the engine hears its end: the TID rested for it.
+#[test]
+fn the_engine_hears_the_end_of_a_negotiation_that_came_to_nothing() {
+    for end in [
+        FrameEnd::NotAcknowledged,
+        FrameEnd::NotSent(Unsent::Over),
+        FrameEnd::Delivered,
+    ] {
+        installed(|mint| {
+            let mut world = connected_world(mint);
+            world.station.config.tx_block_ack = Some(
+                crate::machine::tx_block_ack::tests::negotiating(WmmUserPriority::UP5),
+            );
+            let State::Connected(connected) = &mut world.station.state else {
+                panic!("the world is connected");
+            };
+            connected.tx_block_ack = crate::machine::TxAgreements::Started;
+            world.link_actions.clear();
+            world.outcomes.push_back(end);
+            world.run(at(40));
+            let ended = LinkSeen::Agreement(5, Agreed::Nothing);
+            if end == FrameEnd::Delivered {
+                assert_eq!(
+                    world.link_actions,
+                    [LinkSeen::Ask(5)],
+                    "its answer is awaited"
+                );
+                // Nobody answers.
+                let late = world.station.poll_deadline().unwrap();
+                world.input(late, StaInput::Tick);
+                world.run(late);
+            }
+            assert_eq!(world.link_actions[..2], [LinkSeen::Ask(5), ended]);
+        });
+    }
 }

@@ -1,13 +1,12 @@
-//! The link's transmit numbers: its sequence spaces. The data plane draws a
-//! data MPDU's from them, and the link's holder a station frame's. The
-//! packet numbers a protected MPDU draws are the pairwise key's, and lie in its
-//! place.
+//! Transmit numbers: a link's sequence spaces, and a key's packet numbers, which lie in the
+//! key's place.
 
 use oer_protocols_ieee80211_core_upper_mac::ccmp::{
     CcmpPacketNumberStep, CcmpTxPacketNumber, CcmpTxPacketNumberError,
 };
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId, CcmpPacketNumber};
+use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
@@ -84,87 +83,52 @@ impl KeyNumbers {
     }
 }
 
-/// The space a station frame's Sequence Number comes from.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LinkSpace {
-    /// The station's own space: its management frames, its non-QoS data
-    /// and EAPOL, and every data MPDU of a non-QoS BSS.
-    Station,
-    /// A TID's space of a QoS BSS, which the data of that TID shares.
-    Tid(WmmUserPriority),
+/// Where the data of a link takes its Sequence Numbers from (IEEE Std 802.11-2024, 10.3.2.14.2).
+/// The interface's own space ([`SequenceCounter`] of the plane) numbers all that is not QoS Data
+/// to one receiver.
+pub(crate) enum LinkNumbers {
+    /// The interface's own space: the link has no QoS.
+    Interface,
+    /// A space a TID of the link.
+    Tids([SequenceCounter; 8]),
 }
 
-/// The link's transmit numbers: the station's own sequence space and each
-/// TID's space on a QoS BSS. The pairwise key whose packet numbers a
-/// protected MPDU draws is not here: it lives with the port's key it
-/// belongs to.
-pub struct TxNumbers {
-    station: SequenceCounter,
-    tids: Option<[SequenceCounter; 8]>,
-}
-
-impl TxNumbers {
-    pub const fn new(station: SequenceCounter, tids: Option<[SequenceCounter; 8]>) -> Self {
-        Self { station, tids }
-    }
-
-    /// `tid`'s counter goes back to `next`: the numbers after it named no
-    /// frame that was transmitted.
-    pub(crate) fn rewind(&mut self, tid: WmmUserPriority, next: SequenceNumber) {
-        *self.counter(tid) = SequenceCounter::new(next);
-    }
-
-    /// Whether the link is a QoS BSS's: a sequence space per TID.
-    pub const fn qos(&self) -> bool {
-        self.tids.is_some()
-    }
-
-    /// The next Sequence Number of data of `tid`: its TID's on a QoS BSS,
-    /// the station's own otherwise.
-    pub fn next(&self, tid: WmmUserPriority) -> SequenceNumber {
-        match &self.tids {
-            Some(tids) => tid.select(tids).peek(),
-            None => self.station.peek(),
+impl LinkNumbers {
+    /// Of a link whose peer is of `qos`, each TID's space from `first`.
+    pub(crate) const fn new(qos: PeerQos, first: SequenceNumber) -> Self {
+        match qos {
+            PeerQos::Qos => Self::Tids([SequenceCounter::new(first); 8]),
+            PeerQos::NonQos => Self::Interface,
         }
     }
 
-    /// The counter data of `tid` takes its numbers from.
-    pub(crate) fn counter(&mut self, tid: WmmUserPriority) -> &mut SequenceCounter {
-        match &mut self.tids {
-            Some(tids) => tid.select_mut(tids),
-            None => &mut self.station,
+    /// The next number of `tid`'s space, when the link has one.
+    pub(crate) fn next(&self, tid: WmmUserPriority) -> Option<SequenceNumber> {
+        match self {
+            Self::Tids(tids) => Some(tid.select(tids).peek()),
+            Self::Interface => None,
         }
     }
 
-    /// Take the next number of the link's own space: a management frame's.
-    pub(crate) fn station(&mut self) -> SequenceNumber {
-        self.station.take()
-    }
-
-    /// Take the next Sequence Number of `space`; `None` for a TID of a
-    /// non-QoS BSS.
-    pub fn take(&mut self, space: LinkSpace) -> Option<SequenceNumber> {
-        match (space, &mut self.tids) {
-            (LinkSpace::Station, _) => Some(self.station.take()),
-            (LinkSpace::Tid(tid), Some(tids)) => Some(tid.select_mut(tids).take()),
-            (LinkSpace::Tid(_), None) => None,
+    /// The counter that data of `tid` takes its numbers from: its TID's, or the interface's
+    /// `own`.
+    pub(crate) fn counter<'a>(
+        &'a mut self,
+        tid: WmmUserPriority,
+        own: &'a mut SequenceCounter,
+    ) -> &'a mut SequenceCounter {
+        match self {
+            Self::Tids(tids) => tid.select_mut(tids),
+            Self::Interface => own,
         }
     }
 
-    /// The numbers' state, for the engine's search: each space's next.
+    /// Each TID's next number, for the engine's search.
     #[cfg(test)]
-    pub(crate) fn state_key(&self) -> [u16; 9] {
-        let mut next = [self.station.peek().get(); 9];
-        if let Some(tids) = &self.tids {
-            for (slot, tid) in next.iter_mut().skip(1).zip(tids) {
-                *slot = tid.peek().get();
-            }
+    pub(crate) fn state_key(&self) -> Option<[u16; 8]> {
+        match self {
+            Self::Tids(tids) => Some(tids.map(|tid| tid.peek().get())),
+            Self::Interface => None,
         }
-        next
-    }
-
-    /// The link's sequence spaces, taken apart.
-    pub fn into_parts(self) -> (SequenceCounter, Option<[SequenceCounter; 8]>) {
-        (self.station, self.tids)
     }
 }

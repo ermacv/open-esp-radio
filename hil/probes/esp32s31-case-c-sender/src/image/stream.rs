@@ -27,7 +27,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
 use oer_protocols_ieee80211_core_datapath::names::QueueOf;
-use oer_protocols_ieee80211_core_datapath::numbers::{KeyNumbers, KeySerial, TxNumbers};
+use oer_protocols_ieee80211_core_datapath::numbers::{KeyNumbers, KeySerial};
 use oer_protocols_ieee80211_core_datapath::plane::{
     AggregateRates, BssData, DataLink, DataPlane, Form, HtLimits, NewLink, Order, PeerLink,
     PlanRates, PpduPlan, Publishing, Starting, TxWindow,
@@ -35,12 +35,13 @@ use oer_protocols_ieee80211_core_datapath::plane::{
 use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::NextWindow;
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
+use oer_protocols_ieee80211_core_upper_mac::management::unicast;
 use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
-use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, PeerQos};
 use oer_protocols_ieee80211_wire::he::{BssColor, HeTxopDurationRtsThreshold};
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
+use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
@@ -433,6 +434,8 @@ fn linked(to: &Addresses, request: &service::Stream) -> Result<Linked, service::
                         ..BssProtection::UNPROTECTED
                     },
                     color,
+                    // The probe writes nothing of the engine's own.
+                    own: unicast(LegacyRate::Ofdm6M),
                 },
                 peer: PeerLink {
                     header,
@@ -603,7 +606,6 @@ impl<'id> Sender<'_, 'id> {
             form: Form::Fits,
             key: key.as_ref().map(KeyNumbers::serial),
         };
-        let counter = SequenceCounter::new(start);
         let Streamed {
             tally,
             intake,
@@ -625,7 +627,7 @@ impl<'id> Sender<'_, 'id> {
         };
         let made = NewLink {
             data: link.peer,
-            numbers: TxNumbers::new(counter, Some([counter; 8])),
+            first: start,
         };
         laying.plane.link(queue.peer(), made, ());
         laying.plane.agreement(queue, window);

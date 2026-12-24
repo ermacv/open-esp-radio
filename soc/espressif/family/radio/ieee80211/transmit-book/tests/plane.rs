@@ -26,14 +26,12 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
 use oer_protocols_ieee80211_core_datapath::names::QueueOf;
-use oer_protocols_ieee80211_core_datapath::numbers::TxNumbers;
 use oer_protocols_ieee80211_core_datapath::plane::{
     AggregateRates, BssData, DataPlane, Form, HtLimits, NewLink, Order, PeerLink, PlanRates,
     PpduPlan, Publishing, Starting, TxWindow,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::{AggregatePlan, Frame, SinglePlan};
-use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_testing_model::{MODEL_PLACES, ModelCaps, ModelPort, StationModel};
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::data::{
@@ -638,7 +636,6 @@ fn link() -> (BssData<ModelCaps>, NewLink) {
         ..BssData::unknown()
     };
     let individual = |address| IndividualAddress::new(address).unwrap();
-    let counter = SequenceCounter::new(SequenceNumber::ZERO);
     let link = NewLink {
         data: PeerLink {
             header: DataHeaderTemplate::to_access_point(
@@ -655,7 +652,7 @@ fn link() -> (BssData<ModelCaps>, NewLink) {
             windows: [None; 8],
             management: FrameProtection::Unprotected,
         },
-        numbers: TxNumbers::new(counter, Some([counter; 8])),
+        first: SequenceNumber::ZERO,
     };
     (bss, link)
 }

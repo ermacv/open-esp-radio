@@ -48,10 +48,8 @@ pub(crate) fn negotiating(tid: WmmUserPriority) -> StaTxBlockAck {
 fn a_refused_response_owes_the_delba_of_its_own_tid() {
     let mut tx = negotiating(WmmUserPriority::UP5);
     tx.poll(at(0), SendRoom::Free);
-    let request = tx
-        .begin(WmmUserPriority::UP5, SequenceNumber::ZERO, at(0))
-        .unwrap();
-    assert!(tx.on_action(response(request.dialog_token.value(), 5, 0, 64), at(1)));
+    let request = tx.begin(WmmUserPriority::UP5, at(0)).unwrap();
+    assert!(tx.on_action(response(request.ask.dialog_token.value(), 5, 0, 64), at(1)));
     assert_eq!(
         tx.poll(at(1), SendRoom::Free),
         Some(TxBlockAckOwed::Delba {
@@ -80,10 +78,8 @@ pub(crate) fn operational() -> StaTxBlockAck {
             tid: WmmUserPriority::UP0
         })
     );
-    let request = tx
-        .begin(WmmUserPriority::UP0, SequenceNumber::new(5).unwrap(), at(0))
-        .unwrap();
-    assert!(tx.on_action(response(request.dialog_token.value(), 0, 0, 32), at(1)));
+    let request = tx.begin(WmmUserPriority::UP0, at(0)).unwrap();
+    assert!(tx.on_action(response(request.ask.dialog_token.value(), 0, 0, 32), at(1)));
     tx
 }
 
@@ -144,25 +140,18 @@ fn data_of_a_tid_negotiates_it_only_with_an_admitting_association() {
             tid: WmmUserPriority::UP6
         })
     );
-    let request = tx
-        .begin(
-            WmmUserPriority::UP6,
-            SequenceNumber::new(40).unwrap(),
-            at(0),
-        )
-        .unwrap();
-    assert_eq!(request.starting_sequence, SequenceNumber::new(40).unwrap());
+    let request = tx.begin(WmmUserPriority::UP6, at(0)).unwrap();
+    assert_eq!(
+        (request.ask.tid, tx.stands(WmmUserPriority::UP6)),
+        (WmmUserPriority::UP6, Told::Rests)
+    );
     assert_eq!(
         tx.deadline(SendRoom::Free),
         Some(at(100)),
         "the response deadline"
     );
-    assert!(tx.on_action(response(request.dialog_token.value(), 6, 0, 16), at(3)));
-    let agreement = tx.operational(WmmUserPriority::UP6).unwrap();
-    assert_eq!(
-        (agreement.window.get(), agreement.starting_sequence.get()),
-        (16, 40)
-    );
+    assert!(tx.on_action(response(request.ask.dialog_token.value(), 6, 0, 16), at(3)));
+    assert_eq!(tx.stands(WmmUserPriority::UP6), Told::Window(16));
     assert_eq!(
         tx.deadline(SendRoom::Free),
         Some(at(5_003)),
@@ -183,8 +172,7 @@ fn an_unanswered_negotiation_retries_then_closes_its_tid() {
                 tid: WmmUserPriority::UP0
             })
         );
-        tx.begin(WmmUserPriority::UP0, SequenceNumber::ZERO, now)
-            .unwrap();
+        tx.begin(WmmUserPriority::UP0, now).unwrap();
         now = now.saturating_add(Duration::from_millis(100));
         assert_eq!(
             tx.poll(now, SendRoom::Free),
@@ -222,8 +210,7 @@ fn a_request_that_did_not_leave_retries_after_the_interval() {
             tid: WmmUserPriority::UP1
         })
     );
-    tx.begin(WmmUserPriority::UP1, SequenceNumber::ZERO, at(0))
-        .unwrap();
+    tx.begin(WmmUserPriority::UP1, at(0)).unwrap();
     tx.request_failed(WmmUserPriority::UP1, at(2));
     assert_eq!(tx.deadline(SendRoom::Free), Some(at(12)));
     assert_eq!(tx.poll(at(11), SendRoom::Free), None);
@@ -248,8 +235,7 @@ fn only_due_work_makes_the_agreements_owe() {
             tid: WmmUserPriority::UP2
         })
     );
-    tx.begin(WmmUserPriority::UP2, SequenceNumber::ZERO, at(0))
-        .unwrap();
+    tx.begin(WmmUserPriority::UP2, at(0)).unwrap();
     assert!(!tx.may_owe(at(99)), "the response is awaited");
     assert!(tx.may_owe(at(100)), "the response deadline is due");
     assert_eq!(tx.poll(at(100), SendRoom::Free), None);
@@ -262,10 +248,11 @@ fn only_due_work_makes_the_agreements_owe() {
             tid: WmmUserPriority::UP2
         })
     );
-    let request = tx
-        .begin(WmmUserPriority::UP2, SequenceNumber::ZERO, at(110))
-        .unwrap();
-    assert!(tx.on_action(response(request.dialog_token.value(), 2, 0, 32), at(111)));
+    let request = tx.begin(WmmUserPriority::UP2, at(110)).unwrap();
+    assert!(tx.on_action(
+        response(request.ask.dialog_token.value(), 2, 0, 32),
+        at(111)
+    ));
     tx.traffic(WmmUserPriority::UP2, at(111));
     assert!(
         !tx.may_owe(at(112)),
@@ -281,11 +268,9 @@ fn a_refusal_closes_the_tid_without_a_delba() {
     tx.associate(BlockAckAdmission::Admitted);
     tx.traffic(WmmUserPriority::UP0, at(0));
     tx.poll(at(0), SendRoom::Free);
-    let request = tx
-        .begin(WmmUserPriority::UP0, SequenceNumber::ZERO, at(0))
-        .unwrap();
-    assert!(tx.on_action(response(request.dialog_token.value(), 0, 37, 0), at(1)));
-    assert_eq!(tx.operational(WmmUserPriority::UP0), None);
+    let request = tx.begin(WmmUserPriority::UP0, at(0)).unwrap();
+    assert!(tx.on_action(response(request.ask.dialog_token.value(), 0, 37, 0), at(1)));
+    assert_eq!(tx.stands(WmmUserPriority::UP0), Told::Nothing);
     tx.traffic(WmmUserPriority::UP0, at(2));
     assert_eq!(tx.poll(at(2), SendRoom::Free), None);
 }
@@ -296,11 +281,9 @@ fn a_response_beyond_the_requested_window_ends_with_a_delba() {
     tx.associate(BlockAckAdmission::Admitted);
     tx.traffic(WmmUserPriority::UP0, at(0));
     tx.poll(at(0), SendRoom::Free);
-    let request = tx
-        .begin(WmmUserPriority::UP0, SequenceNumber::ZERO, at(0))
-        .unwrap();
-    assert!(tx.on_action(response(request.dialog_token.value(), 0, 0, 64), at(1)));
-    assert_eq!(tx.operational(WmmUserPriority::UP0), None);
+    let request = tx.begin(WmmUserPriority::UP0, at(0)).unwrap();
+    assert!(tx.on_action(response(request.ask.dialog_token.value(), 0, 0, 64), at(1)));
+    assert_eq!(tx.stands(WmmUserPriority::UP0), Told::Nothing);
     assert_eq!(
         tx.poll(at(1), SendRoom::Free),
         Some(TxBlockAckOwed::Delba {
@@ -327,8 +310,8 @@ fn an_idle_agreement_ends_with_a_delba_and_new_data_renegotiates() {
         "no transmission to give"
     );
     assert_eq!(
-        tx.operational(WmmUserPriority::UP0),
-        None,
+        tx.stands(WmmUserPriority::UP0),
+        Told::Nothing,
         "but the idle agreement ended"
     );
     assert_eq!(tx.deadline(SendRoom::Free), Some(Instant::EPOCH));
@@ -364,12 +347,12 @@ fn the_recipient_s_delba_ends_the_agreement_and_receive_actions_pass_by() {
         ),
         "the AP's own agreement"
     );
-    assert!(tx.operational(WmmUserPriority::UP0).is_some());
+    assert!(matches!(tx.stands(WmmUserPriority::UP0), Told::Window(_)));
     assert!(tx.on_action(
         initiator(oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator::Recipient),
         at(2)
     ));
-    assert_eq!(tx.operational(WmmUserPriority::UP0), None);
+    assert_eq!(tx.stands(WmmUserPriority::UP0), Told::Nothing);
     assert_eq!(
         tx.poll(at(2), SendRoom::Free),
         None,
@@ -395,7 +378,7 @@ fn the_recipient_s_delba_ends_the_agreement_and_receive_actions_pass_by() {
 fn a_stale_response_changes_nothing() {
     let mut tx = operational();
     assert!(tx.on_action(response(99, 0, 0, 32), at(2)));
-    assert!(tx.operational(WmmUserPriority::UP0).is_some());
+    assert!(matches!(tx.stands(WmmUserPriority::UP0), Told::Window(_)));
     assert_eq!(tx.poll(at(2), SendRoom::Free), None);
 }
 

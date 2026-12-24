@@ -48,7 +48,7 @@ pub use reorder::{
     RxReorderMoved, RxReorderMpdu,
 };
 pub use session::{
-    AddbaRequest, MAX_TX_BLOCK_ACK_WINDOW, OperationalTxBlockAck, TxBlockAckAlarm,
+    AddbaRequest, AgreementAsk, MAX_TX_BLOCK_ACK_WINDOW, OperationalTxBlockAck, TxBlockAckAlarm,
     TxBlockAckAlarmed, TxBlockAckConfig, TxBlockAckError, TxBlockAckResponse, TxBlockAckSession,
 };
 

@@ -1,9 +1,7 @@
 use oer_portable_time_values::{Duration, Instant};
-use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::qos::Tid;
 
 use super::*;
-use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use {
     crate::block_ack::{OperationalTxBlockAck, TxBlockAckResponse},
     oer_protocols_ieee80211_wire::block_ack::BlockAckAction,
@@ -39,10 +37,6 @@ fn originator(
     .unwrap()
 }
 
-fn sequence(value: u16) -> SequenceNumber {
-    SequenceNumber::new(value).unwrap()
-}
-
 fn response(dialog_token: u8, tid: u8, status: u16, window: u16) -> BlockAckAction {
     BlockAckAction::AddbaResponse {
         dialog_token: DialogToken::new(dialog_token),
@@ -64,22 +58,20 @@ fn response(dialog_token: u8, tid: u8, status: u16, window: u16) -> BlockAckActi
 fn the_policy_s_tids_share_one_token_sequence_and_route_responses() {
     let mut originator = originator(32, &[WmmUserPriority::UP0]);
     let at = Instant::from_micros(0);
-    let tid0 = originator
-        .begin(WmmUserPriority::UP0, sequence(0x100), at)
-        .unwrap();
-    let tid7 = originator
-        .begin(WmmUserPriority::UP7, sequence(0x200), at)
-        .unwrap();
-    let tid5 = originator
-        .begin(WmmUserPriority::UP5, sequence(0x300), at)
-        .unwrap();
+    let tid0 = originator.begin(WmmUserPriority::UP0, at).unwrap();
+    let tid7 = originator.begin(WmmUserPriority::UP7, at).unwrap();
+    let tid5 = originator.begin(WmmUserPriority::UP5, at).unwrap();
     assert_eq!(
-        [tid0.dialog_token, tid7.dialog_token, tid5.dialog_token],
+        [
+            tid0.ask.dialog_token,
+            tid7.ask.dialog_token,
+            tid5.ask.dialog_token
+        ],
         [1, 2, 3].map(DialogToken::new)
     );
     assert_eq!(originator.alarm(WmmUserPriority::UP7), Some(tid7.alarm));
     assert_eq!(
-        originator.on_response_action(response(tid7.dialog_token.value(), 7, 0, 16)),
+        originator.on_response_action(response(tid7.ask.dialog_token.value(), 7, 0, 16)),
         TxBlockAckResponseDisposition::Matched(TxBlockAckOriginatorResponse {
             tid: WmmUserPriority::UP7,
             response: TxBlockAckResponse::Operational(OperationalTxBlockAck {
@@ -88,7 +80,6 @@ fn the_policy_s_tids_share_one_token_sequence_and_route_responses() {
                     16,
                 >(),
                 timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits::new(7),
-                starting_sequence: sequence(0x200),
                 amsdu: false,
             }),
         })
@@ -96,7 +87,7 @@ fn the_policy_s_tids_share_one_token_sequence_and_route_responses() {
     assert_eq!(originator.alarm(WmmUserPriority::UP7), None);
     // TID 0 may carry A-MSDUs, as the configuration allows.
     assert!(matches!(
-        originator.on_response_action(response(tid0.dialog_token.value(), 0, 0, 16)),
+        originator.on_response_action(response(tid0.ask.dialog_token.value(), 0, 0, 16)),
         TxBlockAckResponseDisposition::Matched(TxBlockAckOriginatorResponse {
             response: TxBlockAckResponse::Operational(OperationalTxBlockAck { amsdu: true, .. }),
             ..
@@ -115,13 +106,13 @@ fn the_earliest_deadline_follows_the_live_negotiations() {
     let mut originator = originator(16, &[]);
     assert_eq!(originator.earliest_alarm_deadline(), None);
     originator
-        .begin(WmmUserPriority::UP0, sequence(0), Instant::from_micros(75))
+        .begin(WmmUserPriority::UP0, Instant::from_micros(75))
         .unwrap();
     originator
-        .begin(WmmUserPriority::UP7, sequence(0), Instant::from_micros(25))
+        .begin(WmmUserPriority::UP7, Instant::from_micros(25))
         .unwrap();
     originator
-        .begin(WmmUserPriority::UP5, sequence(0), Instant::from_micros(50))
+        .begin(WmmUserPriority::UP5, Instant::from_micros(50))
         .unwrap();
     assert_eq!(
         originator.earliest_alarm_deadline(),
@@ -145,7 +136,7 @@ fn the_earliest_deadline_follows_the_live_negotiations() {
 fn an_unowned_tid_and_a_stale_token_change_nothing() {
     let mut originator = originator(32, &[]);
     assert_eq!(
-        originator.begin(WmmUserPriority::UP3, sequence(0), Instant::from_micros(0)),
+        originator.begin(WmmUserPriority::UP3, Instant::from_micros(0)),
         Err(TxBlockAckOriginatorError::UnsupportedTid(
             WmmUserPriority::UP3
         ))
@@ -180,7 +171,7 @@ fn attempts_requeue_until_the_peer_answers_or_they_run_out() {
     originator.transmit_failed(WmmUserPriority::UP0, at);
     assert_eq!(originator.take_pending(at), Some(WmmUserPriority::UP0));
     let tid0 = originator
-        .begin(WmmUserPriority::UP0, sequence(0), Instant::from_micros(0))
+        .begin(WmmUserPriority::UP0, Instant::from_micros(0))
         .unwrap();
     // Its second negotiation times out with no attempt left.
     assert_eq!(
@@ -188,14 +179,14 @@ fn attempts_requeue_until_the_peer_answers_or_they_run_out() {
         Some(WmmUserPriority::UP0)
     );
     assert!(!originator.has_pending());
-    assert_ne!(tid0.dialog_token, DialogToken::ZERO);
+    assert_ne!(tid0.ask.dialog_token, DialogToken::ZERO);
 
     // TID 7 is refused: the peer's answer ends its attempts.
     let tid7 = originator
-        .begin(WmmUserPriority::UP7, sequence(0), Instant::from_micros(0))
+        .begin(WmmUserPriority::UP7, Instant::from_micros(0))
         .unwrap();
     assert_eq!(
-        originator.on_response_action(response(tid7.dialog_token.value(), 7, 37, 0)),
+        originator.on_response_action(response(tid7.ask.dialog_token.value(), 7, 37, 0)),
         TxBlockAckResponseDisposition::Matched(TxBlockAckOriginatorResponse {
             tid: WmmUserPriority::UP7,
             response: TxBlockAckResponse::Rejected(
@@ -207,7 +198,7 @@ fn attempts_requeue_until_the_peer_answers_or_they_run_out() {
 
     // Leaving ends everything and counts what was live.
     originator
-        .begin(WmmUserPriority::UP5, sequence(0), Instant::from_micros(0))
+        .begin(WmmUserPriority::UP5, Instant::from_micros(0))
         .unwrap();
     assert_eq!(originator.stop_all(), 1);
     assert_eq!(originator.earliest_alarm_deadline(), None);
@@ -250,9 +241,7 @@ fn a_failed_attempt_waits_the_interval_before_the_next_is_due() {
             Some(WmmUserPriority::new(tid).unwrap())
         );
     }
-    originator
-        .begin(WmmUserPriority::UP0, sequence(0), at)
-        .unwrap();
+    originator.begin(WmmUserPriority::UP0, at).unwrap();
     // The response does not come: the next attempt is due one interval
     // after the timeout, not before.
     let timeout = Instant::from_micros(100_500);
@@ -265,9 +254,7 @@ fn a_failed_attempt_waits_the_interval_before_the_next_is_due() {
     );
     assert_eq!(originator.take_pending(due), Some(WmmUserPriority::UP0));
     // The third and last attempt's request does not leave.
-    originator
-        .begin(WmmUserPriority::UP0, sequence(0), due)
-        .unwrap();
+    originator.begin(WmmUserPriority::UP0, due).unwrap();
     originator.transmit_failed(WmmUserPriority::UP0, due);
     assert_eq!(
         originator.take_pending(Instant::from_micros(2_100_500)),
@@ -335,7 +322,7 @@ fn responses(count: usize) {
         let at = Instant::from_micros(0);
         for tid in [0, 7, 5] {
             originator
-                .begin(WmmUserPriority::new(tid).unwrap(), sequence(0x100), at)
+                .begin(WmmUserPriority::new(tid).unwrap(), at)
                 .unwrap();
         }
         if let Ok(TxBlockAckResponseDisposition::Matched(matched)) = originator.on_response(bytes) {
@@ -353,298 +340,6 @@ fn response_routing_never_panics() {
 #[ignore = "the full run"]
 fn response_routing_never_panics_full() {
     responses(oer_protocols_ieee80211_wire::fuzz::FULL);
-}
-
-fn active_originator(start: u16) -> TxBlockAckOriginator<TX_BLOCK_ACK_MAX_TIDS> {
-    let mut core = originator(32, &[]);
-    let request = core
-        .begin(WmmUserPriority::UP0, sequence(start), Instant::EPOCH)
-        .unwrap();
-    core.on_response_action(response(request.dialog_token.value(), 0, 0, 32));
-    core
-}
-
-const PEER: [u8; 6] = [2, 0, 0, 0, 0, 2];
-const LOCAL: [u8; 6] = [2, 0, 0, 0, 0, 1];
-fn bar(start: u16) -> [u8; oer_protocols_ieee80211_wire::block_ack::BLOCK_ACK_REQUEST_LEN] {
-    oer_protocols_ieee80211_wire::block_ack::encode_block_ack_request(
-        Eui48::new(PEER),
-        Eui48::new(LOCAL),
-        Tid::constant::<0>(),
-        sequence(start),
-    )
-}
-
-#[test]
-fn expiry_after_deliveries_uses_the_current_originator_head() {
-    let mut core = active_originator(100);
-    assert_eq!(
-        core.on_delivered(
-            WmmUserPriority::UP0,
-            sequence(100),
-            0b11,
-            Eui48::new(PEER),
-            Eui48::new(LOCAL)
-        ),
-        None
-    );
-    assert_eq!(
-        core.operational(WmmUserPriority::UP0)
-            .unwrap()
-            .starting_sequence,
-        sequence(102)
-    );
-    assert_eq!(
-        core.on_expired(
-            WmmUserPriority::UP0,
-            sequence(102),
-            1,
-            Eui48::new(PEER),
-            Eui48::new(LOCAL)
-        ),
-        Some(bar(103))
-    );
-    assert_eq!(
-        core.operational(WmmUserPriority::UP0)
-            .unwrap()
-            .starting_sequence,
-        sequence(103)
-    );
-}
-
-#[test]
-fn a_non_head_expiry_is_remembered_until_delivery_reaches_it() {
-    let mut core = active_originator(100);
-    assert_eq!(
-        core.on_expired(
-            WmmUserPriority::UP0,
-            sequence(102),
-            1,
-            Eui48::new(PEER),
-            Eui48::new(LOCAL)
-        ),
-        None
-    );
-    assert_eq!(
-        core.on_delivered(
-            WmmUserPriority::UP0,
-            sequence(103),
-            1,
-            Eui48::new(PEER),
-            Eui48::new(LOCAL)
-        ),
-        None
-    );
-    assert_eq!(
-        core.on_delivered(
-            WmmUserPriority::UP0,
-            sequence(100),
-            1,
-            Eui48::new(PEER),
-            Eui48::new(LOCAL)
-        ),
-        None
-    );
-    assert_eq!(
-        core.operational(WmmUserPriority::UP0)
-            .unwrap()
-            .starting_sequence,
-        sequence(101)
-    );
-    assert_eq!(
-        core.on_delivered(
-            WmmUserPriority::UP0,
-            sequence(101),
-            1,
-            Eui48::new(PEER),
-            Eui48::new(LOCAL)
-        ),
-        Some(bar(104))
-    );
-    assert_eq!(
-        core.operational(WmmUserPriority::UP0)
-            .unwrap()
-            .starting_sequence,
-        sequence(104)
-    );
-    assert_eq!(
-        core.on_expired(
-            WmmUserPriority::UP0,
-            sequence(102),
-            1,
-            Eui48::new(PEER),
-            Eui48::new(LOCAL)
-        ),
-        None
-    );
-    assert_eq!(
-        core.on_delivered(
-            WmmUserPriority::UP0,
-            sequence(101),
-            1,
-            Eui48::new(PEER),
-            Eui48::new(LOCAL)
-        ),
-        None
-    );
-}
-
-#[test]
-fn consecutive_expiries_emit_one_bar_at_the_final_window_start() {
-    let mut core = active_originator(100);
-    assert_eq!(
-        core.on_expired(
-            WmmUserPriority::UP0,
-            sequence(101),
-            0b111,
-            Eui48::new(PEER),
-            Eui48::new(LOCAL)
-        ),
-        None
-    );
-    assert_eq!(
-        core.on_expired(
-            WmmUserPriority::UP0,
-            sequence(100),
-            1,
-            Eui48::new(PEER),
-            Eui48::new(LOCAL)
-        ),
-        Some(bar(104))
-    );
-    assert_eq!(
-        core.on_expired(
-            WmmUserPriority::UP0,
-            sequence(104),
-            0b111,
-            Eui48::new(PEER),
-            Eui48::new(LOCAL)
-        ),
-        Some(bar(107))
-    );
-    assert_eq!(
-        core.on_expired(
-            WmmUserPriority::UP0,
-            sequence(100),
-            0b1111,
-            Eui48::new(PEER),
-            Eui48::new(LOCAL)
-        ),
-        None
-    );
-    assert_eq!(
-        core.operational(WmmUserPriority::UP0)
-            .unwrap()
-            .starting_sequence,
-        sequence(107)
-    );
-}
-
-#[test]
-fn delivery_and_deferred_expiry_advance_across_sequence_zero() {
-    let mut core = active_originator(4094);
-    assert_eq!(
-        core.on_expired(
-            WmmUserPriority::UP0,
-            sequence(4095),
-            0b11,
-            Eui48::new(PEER),
-            Eui48::new(LOCAL)
-        ),
-        None
-    );
-    assert_eq!(
-        core.on_delivered(
-            WmmUserPriority::UP0,
-            sequence(1),
-            1,
-            Eui48::new(PEER),
-            Eui48::new(LOCAL)
-        ),
-        None
-    );
-    assert_eq!(
-        core.on_delivered(
-            WmmUserPriority::UP0,
-            sequence(4094),
-            1,
-            Eui48::new(PEER),
-            Eui48::new(LOCAL)
-        ),
-        Some(bar(2))
-    );
-    assert_eq!(
-        core.operational(WmmUserPriority::UP0)
-            .unwrap()
-            .starting_sequence,
-        sequence(2)
-    );
-    assert_eq!(
-        core.on_expired(
-            WmmUserPriority::UP0,
-            sequence(4095),
-            0b11,
-            Eui48::new(PEER),
-            Eui48::new(LOCAL)
-        ),
-        None
-    );
-}
-
-#[test]
-fn inactive_or_other_tid_progress_never_emits_a_bar() {
-    let mut core = originator(32, &[]);
-    assert_eq!(
-        core.on_expired(
-            WmmUserPriority::UP0,
-            sequence(0),
-            1,
-            Eui48::new(PEER),
-            Eui48::new(LOCAL)
-        ),
-        None
-    );
-    assert_eq!(
-        core.on_delivered(
-            WmmUserPriority::UP0,
-            sequence(0),
-            1,
-            Eui48::new(PEER),
-            Eui48::new(LOCAL)
-        ),
-        None
-    );
-    core = active_originator(0);
-    assert_eq!(
-        core.on_expired(
-            WmmUserPriority::UP1,
-            sequence(0),
-            1,
-            Eui48::new(PEER),
-            Eui48::new(LOCAL)
-        ),
-        None
-    );
-    assert_eq!(
-        core.on_expired(
-            WmmUserPriority::UP7,
-            sequence(0),
-            1,
-            Eui48::new(PEER),
-            Eui48::new(LOCAL)
-        ),
-        None
-    );
-    assert_eq!(
-        core.on_expired(
-            WmmUserPriority::UP0,
-            sequence(0),
-            1,
-            Eui48::new(PEER),
-            Eui48::new(LOCAL)
-        ),
-        Some(bar(1))
-    );
 }
 
 #[test]
@@ -706,15 +401,13 @@ fn queue_offers_one_idle_tid_and_never_a_live_one() {
     }
     assert_eq!(originator.take_pending(at), Some(WmmUserPriority::UP7));
     assert_eq!(originator.take_pending(at), None, "only TID 7 was queued");
-    let request = originator
-        .begin(WmmUserPriority::UP7, sequence(9), at)
-        .unwrap();
+    let request = originator.begin(WmmUserPriority::UP7, at).unwrap();
     assert_eq!(
         originator.queue(WmmUserPriority::UP7, RETRY),
         Err(TxNotQueued::Negotiating),
         "its request is out"
     );
-    originator.on_response_action(response(request.dialog_token.value(), 7, 0, 32));
+    originator.on_response_action(response(request.ask.dialog_token.value(), 7, 0, 32));
     let agreement = originator.operational(WmmUserPriority::UP7).unwrap();
     assert_eq!(
         originator.queue(WmmUserPriority::UP7, RETRY),
@@ -743,10 +436,10 @@ fn an_unusable_response_ends_its_negotiation_and_closes_the_tid() {
         |token| response(token, 5, 0, 32),
     ] {
         let mut originator = originator(32, &[]);
-        let request = originator.begin(tid, sequence(9), at).unwrap();
+        let request = originator.begin(tid, at).unwrap();
         let other = WmmUserPriority::UP0;
-        originator.begin(other, sequence(1), at).unwrap();
-        let answer = originator.on_response_action(unusable(request.dialog_token.value()));
+        originator.begin(other, at).unwrap();
+        let answer = originator.on_response_action(unusable(request.ask.dialog_token.value()));
         assert!(
             matches!(answer, TxBlockAckResponseDisposition::Unusable { tid: of, .. } if of == tid),
             "{answer:?}"
@@ -764,10 +457,8 @@ fn a_refusal_or_spent_attempts_close_the_tid_until_stop_all() {
     let mut at = Instant::from_micros(0);
     assert_eq!(originator.queue(WmmUserPriority::UP0, RETRY), Ok(()));
     assert_eq!(originator.take_pending(at), Some(WmmUserPriority::UP0));
-    let request = originator
-        .begin(WmmUserPriority::UP0, sequence(1), at)
-        .unwrap();
-    originator.on_response_action(response(request.dialog_token.value(), 0, 37, 32));
+    let request = originator.begin(WmmUserPriority::UP0, at).unwrap();
+    originator.on_response_action(response(request.ask.dialog_token.value(), 0, 37, 32));
     assert!(originator.is_closed(WmmUserPriority::UP0));
     assert_eq!(
         originator.queue(WmmUserPriority::UP0, RETRY),
@@ -778,9 +469,7 @@ fn a_refusal_or_spent_attempts_close_the_tid_until_stop_all() {
     assert_eq!(originator.queue(WmmUserPriority::UP5, RETRY), Ok(()));
     for _ in 0..2 {
         assert_eq!(originator.take_pending(at), Some(WmmUserPriority::UP5));
-        originator
-            .begin(WmmUserPriority::UP5, sequence(1), at)
-            .unwrap();
+        originator.begin(WmmUserPriority::UP5, at).unwrap();
         at = at.saturating_add(Duration::from_micros(100_000));
         assert_eq!(originator.expire_next(at), Some(WmmUserPriority::UP5));
         at = at.saturating_add(Duration::from_micros(1_000));
@@ -834,12 +523,9 @@ fn the_requests_carry_the_sequence_in_turn() {
     .unwrap();
     let tokens = [0_u8, 7, 5].map(|tid| {
         originator
-            .begin(
-                WmmUserPriority::new(tid).unwrap(),
-                sequence(0),
-                Instant::from_micros(0),
-            )
+            .begin(WmmUserPriority::new(tid).unwrap(), Instant::from_micros(0))
             .unwrap()
+            .ask
             .dialog_token
     });
     assert_eq!(tokens, [62, 0, 1].map(DialogToken::new));
@@ -891,9 +577,7 @@ fn a_negotiation_is_queued_awaited_and_expires_only_at_its_deadline() {
     assert!(originator.has_pending());
     let at = Instant::from_micros(1_000);
     assert_eq!(originator.take_pending(at), Some(WmmUserPriority::UP7));
-    originator
-        .begin(WmmUserPriority::UP7, sequence(0), at)
-        .unwrap();
+    originator.begin(WmmUserPriority::UP7, at).unwrap();
     let deadline = originator.alarm(WmmUserPriority::UP7).unwrap().deadline;
     assert_eq!(
         originator.expire_next(Instant::from_micros(deadline.as_micros() - 1)),
@@ -915,9 +599,7 @@ fn queue_initial_keeps_a_negotiation_already_out() {
     });
     let at = Instant::from_micros(1_000);
     assert_eq!(originator.take_pending(at), Some(WmmUserPriority::UP0));
-    originator
-        .begin(WmmUserPriority::UP0, sequence(0), at)
-        .unwrap();
+    originator.begin(WmmUserPriority::UP0, at).unwrap();
     let alarm = originator.alarm(WmmUserPriority::UP0).unwrap();
     originator.queue_initial(RETRY);
     assert_eq!(

@@ -11,16 +11,11 @@ fn runtime() -> StaAuthenticationRuntime {
 }
 
 #[test]
-fn authentication_retries_own_the_sequence_and_stop_at_the_attempt_limit() {
+fn authentication_retries_stop_at_the_attempt_limit() {
     let mut ready = runtime();
-    let mut sequence = SequenceCounter::new(SequenceNumber::new(0x0ffe).unwrap());
     for ordinal in 1..=STA_AUTHENTICATION_ATTEMPT_LIMIT {
-        let (active, attempt) = ready.begin_attempt(&mut sequence);
+        let (active, attempt) = ready.begin_attempt();
         assert_eq!(attempt.ordinal, ordinal);
-        assert_eq!(
-            attempt.sequence_number,
-            SequenceNumber::new(0x0ffd).unwrap().wrapping_add(ordinal)
-        );
         assert_eq!(attempt.response_timeout, STA_RESPONSE_TIMEOUT);
         match active.response_timed_out() {
             StaAuthenticationEvent::Retry {
@@ -47,8 +42,7 @@ fn authentication_retries_own_the_sequence_and_stop_at_the_attempt_limit() {
 
 #[test]
 fn irrelevant_management_returns_the_same_active_exchange() {
-    let mut sequence = SequenceCounter::new(SequenceNumber::new(7).unwrap());
-    let (active, attempt) = runtime().begin_attempt(&mut sequence);
+    let (active, attempt) = runtime().begin_attempt();
     let StaAuthenticationEvent::Irrelevant(active) = active.observe_management_frame(&[0; 30])
     else {
         panic!("irrelevant frame")
@@ -63,8 +57,7 @@ fn irrelevant_management_returns_the_same_active_exchange() {
 
 #[test]
 fn peer_disconnect_returns_a_retry_owner_but_rejection_consumes_the_epoch() {
-    let mut sequence = SequenceCounter::new(SequenceNumber::new(0).unwrap());
-    let (active, _) = runtime().begin_attempt(&mut sequence);
+    let (active, _) = runtime().begin_attempt();
     let StaAuthenticationEvent::Retry {
         runtime,
         attempt,
@@ -81,7 +74,7 @@ fn peer_disconnect_returns_a_retry_owner_but_rejection_consumes_the_epoch() {
             reason_code: oer_protocols_ieee80211_wire::status::ReasonCode::UNSPECIFIED
         })
     );
-    let (active, attempt) = runtime.begin_attempt(&mut sequence);
+    let (active, attempt) = runtime.begin_attempt();
     assert_eq!(attempt.ordinal, 2);
     assert!(matches!(
         active.observe_management_frame(&authentication_response(17)),

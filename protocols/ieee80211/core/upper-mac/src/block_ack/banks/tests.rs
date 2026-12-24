@@ -358,6 +358,7 @@ impl<const BANKS: usize, const FRAMES: usize, const WINDOW: usize> Bench<BANKS, 
                 BlockAckAction::AddbaRequest { .. } => panic!("a recipient asks for nothing"),
             };
             said.push((lane.tid.get(), what));
+            self.store.written(lane);
             self.store.sent(lane);
         }
         said
@@ -434,6 +435,32 @@ fn an_admitted_request_adds_one_agreement_and_owes_its_acceptance() {
     assert_eq!(bench.replies(0), [], "nobody else is owed it");
     assert_eq!(bench.replies(1), [(3, Said::Accepted(5))]);
     assert_eq!(bench.replies(1), [], "sent once");
+}
+
+/// A reply that was written and did not go is owed again, and lies as long as it is the peer's: not
+/// once the peer asked anew, whose own reply its end leaves alone, nor once its agreement ended.
+#[test]
+fn a_written_reply_is_owed_again_unless_it_is_needed_no_more() {
+    let mut bench = Bench::<2, 8, 8>::new();
+    let of = lane(1, 3);
+    let _ = bench.offer(client(1), asks(5, 3, 8, 0));
+    bench.store.written(of);
+    assert!(bench.store.lies(of));
+    assert_eq!(bench.store.replies(peer(1)).count(), 0);
+    bench.store.unsent(of);
+    assert!(!bench.store.lies(of));
+    assert_eq!(bench.store.replies(peer(1)).count(), 1);
+    bench.store.written(of);
+    let _ = bench.offer(client(1), asks(6, 3, 8, 0));
+    assert!(!bench.store.lies(of), "it asked anew");
+    bench.store.sent(of);
+    assert_eq!(bench.replies(1), [(3, Said::Accepted(6))]);
+    let _ = bench.offer(client(1), asks(7, 3, 8, 0));
+    bench.store.written(of);
+    bench.end(1);
+    assert!(!bench.store.lies(of));
+    bench.store.unsent(of);
+    assert_eq!(bench.replies(1), []);
 }
 
 /// A 64-MPDU request gets the window the store is of, and the first MPDU of

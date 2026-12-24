@@ -41,6 +41,19 @@ impl Ieee80211Capabilities for Caps {
         ),
     };
 }
+/// A frame's room, of no port.
+struct Block([u8; 512]);
+
+impl oer_protocols_ieee80211_contracts_lower_mac::FrameRoom for Block {
+    fn front(&self) -> oer_protocols_ieee80211_contracts_lower_mac::FrontLength {
+        oer_portable_values_bounded::Length::ZERO
+    }
+
+    fn octets(&mut self) -> &mut [u8] {
+        &mut self.0
+    }
+}
+
 struct Types<'id>(core::marker::PhantomData<fn(&'id ()) -> &'id ()>);
 impl<'id> StaTypes for Types<'id> {
     type ArbiterPath = oer_protocols_radio_contracts_installation::Root<
@@ -49,8 +62,8 @@ impl<'id> StaTypes for Types<'id> {
     type ConfigurationPath = oer_protocols_radio_contracts_installation::Root<
         oer_protocols_radio_contracts_installation::LocalId<'id>,
     >;
-    type AckEvidence = ();
-    type AirDenied = ();
+    type Ticket = ();
+    type Block = Block;
     type RxMeta = RxMeta;
 }
 fn construct<'p, 'id, const G: usize>(
@@ -68,6 +81,11 @@ fn construct<'p, 'id, const G: usize>(
         StationResources {
             place,
             absence_place: absence,
+            permits: oer_protocols_ieee80211_core_roles_sta::machine::StationPermits {
+                frame: ((), Block([0; 512])),
+                ask: (),
+                agreement: (),
+            },
         },
         oer_protocols_ieee80211_core_roles_sta::machine::GroupCapacity::new(),
     )

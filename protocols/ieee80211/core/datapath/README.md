@@ -71,19 +71,21 @@ its own: every instant and every arena is its caller's. It holds today:
   a station's to its access point and an access point's to its clients by the
   same code (`DataPlane`). It has the one table of the interface's peers: all
   that a link is, and what the engine keeps of it;
-- `numbers`: the link's transmit numbers (`TxNumbers`: each TID's QoS
-  sequence space and the station's own space, which management frames and
-  non-QoS data share; the pairwise key's packet numbers, `CcmpTxPacketNumber`, lie in
-  the key's place), which the plane holds with the link and draws a data
-  MPDU's from, and a frame's of the controller (`DataPlane::number`,
-  written by `oer-protocols-ieee80211-core-roles-sta`'s `link::number`);
+- `numbers`: a link's Sequence Numbers, a space a TID of a peer with QoS, and a key's packet
+  numbers, `CcmpTxPacketNumber`, which lie in the key's place. What is not QoS Data to one peer (an
+  interface's management frames, its data to a peer without QoS and to its group) takes the
+  interface's own space, one counter that goes on from link to link and from run to run (IEEE Std
+  802.11-2024, 10.3.2.14.2). Whoever wrote a frame, it is numbered here, as it is laid;
 - `network`: the contract with the network, on another task or hart: what it takes of
   received frames (`Receives`), and how it is lent the buffers it writes what it sends in
   (`Sends`, below);
 - `queues`: for whom the network has something to send (a bit a peer and a user
   priority), and whose turn it is by the air each took (`TxQueues`, below). It holds no work;
-- `own`: what the engine writes itself, an interface's replies and BlockAckReqs (**What the engine
-  writes itself**, below): their writing, their publication and their end;
+- `own`: the frames that are no data of the network's, the engine's own and the controller's (**What
+  the engine writes itself** and **What a controller commands**, below): the line of each writer
+  (`own::line`), their publication and their end;
+- `engine::station`: what a station's controller commands (`StationCommand`), taken by
+  `Engine::command`, and each command's end (`StationEnd`), given by `Engine::ended`;
 - `events`: what the plane reports (`DataEvent`: a lost MSDU or MPDU with
   its reason, `DataLost`, and how an aggregate settled, `AggregateSettled`)
   to the `&mut impl EventSink<DataEvent>` its caller lends `completed`,
@@ -632,21 +634,52 @@ change (`DataPlane::rehead`) call; the engine writes it. The
 end's `RateLesson` teaches the rate selection, a single MPDU's response
 through the caller's ACK evidence, and `Ended::cost` is what the attempt
 cost.
-**What the engine writes itself** (`own`) is owed by a state of its own, a reply by the receive
-agreements and a BlockAckReq by the plane's window, and no controller hears of it. An interface
+**What the engine writes itself** is owed by a state of its own, a reply by the receive
+agreements and a BlockAckReq by the plane's window, and no controller hears of it; an ADDBA
+Request by its controller's `Ask`, whose end it is. An interface
 writes one frame at a time, its peers in turn, in a buffer lent for no queue
 (`TxPort::lend_block`): the network's loans always leave one (`OWN_BLOCKS`). It goes before the data
-of its access category: a management frame's is voice, a BlockAckReq's its TID's (10.2.3.2). Its
-rate is the policy's for `PpduKind::Own`, and it teaches none and is charged to no account.
+of its access category: a management frame's is voice, a BlockAckReq's its TID's (10.2.3.2). It goes
+at the rate and as often as the BSS's facts say (`BssData::own`). It lies as long as it is needed,
+an ADDBA Request as an MSDU of its category lives, and it teaches the rates nothing and is charged to no account.
 
 | | ADDBA Response | DELBA | BlockAckReq |
 |---|---|---|---|
-| is written, and goes at each attempt | while the link's data goes: not on a link that is held, to a client that sleeps or as a key is being written | the same | the same |
+| is written | while the link's data goes, not on a link that is held, to a client that sleeps or as a key is being written | the same | the same |
 | on a link that protects management frames | under the pairwise key, with a packet number of its data's; it waits for the key | the same | open |
 | nobody answers it, its plan spent | is over: who asked asks again | is over | is owed again once the recipient answers any frame |
-| it lies with attempts left: its lifetime ends, which runs while it rests too, or its key does | is over | is owed again | is owed again |
-| the key is replaced as it waits | takes the new key's next number | the same | |
-| the link ends as it waits, or the agreement of a BlockAckReq | is withdrawn | the same | the same |
+| it lies with attempts left as the link's data stops to go or its key ends | is owed again | the same | the same |
+| it lies and is needed no more: the peer asked anew, the agreement ended, the link did | is withdrawn | the same | the same |
+
+So on a link that rests nothing of the engine's lies: a frame of the controller's, which goes there,
+and the frames for other peers find the list free. What was withdrawn is written anew, with a number
+of its own. An ADDBA Request does so on a link that rests, and else has its end, by its time too: its
+controller waits for one.
+
+**What a controller commands.** A station's controller gives its engine commands, each with a
+ticket: one of a kind is on its way at a time. A command is taken in every state of the data, and
+from then on it has one end, which brings the ticket back.
+
+| Command | What it does | Its end |
+|---|---|---|
+| `Frame` | sends an MPDU that the controller encoded in a block of the port, in the clear and without its numbers | `Delivered`, `NotAcknowledged` or `NotSent` with why, and a block for the next |
+| `Ask` | the TID rests: it is lent no buffer. As the port holds nothing of it the engine writes the ADDBA Request, which names the TID's next number | the Request's |
+| `Agreement` | the TID rests no more, with a window from that number or with none. It is said at every end of a negotiation | at once |
+
+- **A frame says what it is** (`FrameClass`), who seals it, its rate and how often it goes, and
+  until when (`FrameOrder`). Of the class follow its access category, its answer and whose numbers
+  it takes: EAPOL for a peer with QoS is Data of its TID, lies behind that TID's, goes alone and
+  moves the TID's window as an MSDU does; every other frame takes the interface's own space.
+- **Protected management frames of both writers go by one list**, so their packet numbers rise as
+  they go: their receiver has one counter for all.
+- **A frame ends by its own time**, which `Engine::deadline` names while it waits: `Engine::due`
+  withdraws it, behind a shut gate too. One behind another in its list leaves with that one, and
+  one behind its TID's data as it comes to the head there.
+- **A link's end** ends what waits of it. A frame on the air is told as its chain ends, after the
+  link too.
+- **The block for the next frame** is kept from the network's loans from a frame's end on.
+- EAPOL that went between a Request and its answer is behind the window that the answer opens: the
+  peer is owed a BlockAckReq past it.
 
 **A frame waits behind its own peer's of its own TID alone.** So:
 
@@ -679,8 +712,7 @@ its last frame; a client that still found the bit set and polls gets what is
 left.
 
 A chain of an ended link settles by releasing every frame, without moving
-any window or teaching rate selection. Each frame laid draws from the link's
-`TxNumbers`, which the link's holder keeps.
+any window or teaching rate selection.
 
 The data's stop, as a link's end, withdraws every frame that waits, each left
 behind; a chain still on the air settles as it ends. The

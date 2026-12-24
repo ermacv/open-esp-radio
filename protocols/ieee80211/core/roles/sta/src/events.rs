@@ -5,7 +5,7 @@
 //! The station reports each as a [`StaEvent`] to the sink its caller lends a
 //! call ([`oer_portable_records_contracts_events`]). It keeps no count of them.
 
-use oer_protocols_ieee80211_contracts_lower_mac::{SingleEnd, SingleOutcome, TxOutcome};
+use oer_protocols_ieee80211_core_datapath::engine::FrameEnd;
 
 /// One decision of the station core.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -28,52 +28,15 @@ pub enum StaEvent {
         at: oer_portable_time_values::Instant,
         heard: ScanHeard,
     },
-    /// The scan built its probe at `at` and handed it to the port.
+    /// The scan built its probe at `at` and gave it to the engine.
     ScanProbeBuilt {
         at: oer_portable_time_values::Instant,
     },
-    /// The port ended the scan's probe at `at`.
+    /// The scan's probe came to `end` at `at`: delivered is that it went.
     ScanProbeEnded {
         at: oer_portable_time_values::Instant,
-        end: ScanProbeEnd,
+        end: FrameEnd,
     },
-}
-
-/// What the port's end of a scan's probe says of its transmission. It is the
-/// port's word; nothing here observes the air.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ScanProbeEnd {
-    /// The port counted at least one transmission, whatever ended the plan.
-    Transmitted,
-    /// The port reports no transmission.
-    NotTransmitted,
-    /// The port does not establish whether one went out.
-    Unknown,
-}
-
-impl ScanProbeEnd {
-    /// The end of `outcome`, with its evidence of air kept.
-    pub(crate) const fn of<A, D>(outcome: &SingleOutcome<A, D>) -> Self {
-        match outcome {
-            TxOutcome::Ended(
-                SingleEnd::Delivered { .. }
-                | SingleEnd::AckTimeout(_)
-                | SingleEnd::CtsTimeout(Some(_))
-                | SingleEnd::ContentionLimit(Some(_))
-                | SingleEnd::AirDenied { air: Some(_), .. },
-            ) => Self::Transmitted,
-            TxOutcome::Ended(
-                SingleEnd::CtsTimeout(None)
-                | SingleEnd::ContentionLimit(None)
-                | SingleEnd::AirDenied { air: None, .. },
-            ) => Self::NotTransmitted,
-            // An expiry or a withdrawal may follow an earlier publication,
-            // and an indeterminate end has no known result at all.
-            TxOutcome::Expired { .. } | TxOutcome::Withdrawn(_) | TxOutcome::Indeterminate(_) => {
-                Self::Unknown
-            }
-        }
-    }
 }
 
 /// Where a connect is.

@@ -27,11 +27,17 @@ first deadline of the two; `turn` calls each section that has work and no other,
 of what the port ended, what it received or the network gave back, the engine's deadline,
 and what the network has to send. Every signal is a level, so a wait that is let go loses
 none; the installation machine, whose wakes are no signals, has its turn in every pass while it
-waits. The commands of the controllers and the installation machine's inputs are not in it:
+waits. The installation machine's inputs are not in it:
 its caller joins them.
+
+`station` is the radio's end of a station's lane, a `Circulation` of a ticket a kind of command:
+`take_commands` gives the engine each command before a pass's turn over the data, and `give_ends`
+gives each one's end up with its ticket behind it. The other end is the station machine's, whose
+actions are the commands and whose inputs are the ends. What wakes either side is the composition's.
 
 Its tests run over the reference model. `tests/drive.rs`: a release's memory step waits for the
 network's units. `tests/engine.rs`, over the data engine: one source ready calls one section; a
 deadline that stands is not lost by a later section; the machine stops the engine's data and lays
 its places to rest, twice alike; a buffer that the network holds comes home after the data
-stopped.
+stopped. `tests/station.rs`: a command comes back with its ticket over data that rests, and the lane
+ends whole.
