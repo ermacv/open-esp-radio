@@ -9,6 +9,7 @@
 
 use crate::channel::{Channel, ChannelWidth};
 use crate::element::ElementId;
+use crate::phy::HtMcs;
 use crate::protection::HtOperationProtection;
 
 pub const HT_CAPABILITY_IE_LEN: usize = 28;
@@ -24,7 +25,6 @@ pub const HT_OPERATION_IE_LEN: usize = 24;
 pub struct HtDuplicateMcs32;
 
 impl HtDuplicateMcs32 {
-    pub const INDEX: u8 = 32;
     pub const CAPABILITY_IE_BYTE: usize = 9;
     pub const CAPABILITY_IE_MASK: u8 = HtMcs32Octet::from_bytes([0])
         .with_supported(true)
@@ -217,11 +217,12 @@ impl HtPeerCapabilities {
     }
 
     /// Highest common one-spatial-stream MCS advertised by the peer.
-    pub const fn highest_rx_mcs(self) -> u8 {
-        let mut highest = 0_u8;
+    pub const fn highest_rx_mcs(self) -> HtMcs {
+        let mut highest = HtMcs::LOWEST;
         let mut above = self.rx_mcs_0_to_7.get() >> 1;
         while above != 0 {
-            highest = highest.saturating_add(1);
+            // The map has eight bits: each step is within the one-stream MCSs.
+            highest = highest.above();
             above >>= 1;
         }
         highest

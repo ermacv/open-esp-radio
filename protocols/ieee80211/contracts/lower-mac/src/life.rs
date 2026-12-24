@@ -401,12 +401,13 @@ pub trait RadioPort<'id>: PortBase<'id> {
 
     /// Release the retired installation, with the stop's right.
     fn release(&mut self, retired: Retired<'id>, right: StopRight<'id>) -> Self::Released<'_>;
+}
 
+/// The rates a port sends on the channel it runs on: what a rate policy and a controller
+/// make their rates by. The engine is given checked ones and asks for none.
+pub trait PortRates<'id>: PortBase<'id> {
     /// The channel the port runs on.
     fn channel(&self) -> crate::Channel;
-
-    /// What the port aggregates.
-    fn ampdu_capabilities(&self) -> crate::AmpduCapabilities;
 
     /// The rate, when the port's capabilities send it on its channel: a
     /// check of the caller's value. Only this mints a [`PortRate`], which
@@ -421,6 +422,9 @@ pub trait RadioPort<'id>: PortBase<'id> {
 
     /// The rate, when the port aggregates at it.
     fn ampdu_rate(&self, rate: PortRate<'id, Self::Caps>) -> Option<AmpduRate<'id, Self::Caps>> {
-        AmpduRate::checked(rate, &self.ampdu_capabilities())
+        AmpduRate::checked(
+            rate,
+            &<Self::Caps as crate::Ieee80211Capabilities>::CAPS.ampdu,
+        )
     }
 }

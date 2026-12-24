@@ -69,7 +69,7 @@ fn ht40_records_keep_width_geometry_and_peer_facts_coherent() {
     let peer = ht_peer_capabilities(&capability).unwrap();
     assert!(peer.supports_40_mhz());
     assert!(peer.supports_short_guard_interval(ChannelWidth::Mhz40Above));
-    assert_eq!(peer.highest_rx_mcs(), 7);
+    assert_eq!(peer.highest_rx_mcs().index(), 7);
     assert!(!peer.supports_ht_duplicate_mcs32());
     assert_eq!(capability[HtDuplicateMcs32::CAPABILITY_IE_BYTE], 0);
     assert_eq!(capability[17], 0x01);
@@ -239,7 +239,10 @@ fn the_highest_receive_mcs_is_the_top_bit_of_the_bitmap() {
     for (bitmap, highest) in [(0x01, 0), (0x0f, 3), (0x10, 4), (0x80, 7)] {
         record[5] = bitmap;
         assert_eq!(
-            ht_peer_capabilities(&record).unwrap().highest_rx_mcs(),
+            ht_peer_capabilities(&record)
+                .unwrap()
+                .highest_rx_mcs()
+                .index(),
             highest
         );
     }

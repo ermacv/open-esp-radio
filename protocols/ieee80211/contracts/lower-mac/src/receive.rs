@@ -11,6 +11,7 @@
 //! round's own (its opening and its close), the ring serviced once.
 
 use core::marker::PhantomData;
+use core::num::NonZeroU8;
 use oer_protocols_ieee802_wire::Eui48;
 
 use oer_portable_time_values::Instant;
@@ -195,8 +196,29 @@ pub enum Rest {
     Signal,
     /// Another round: the ring has more and a place is free.
     Round,
-    /// The instant of the ring's bounded continuation.
-    At(Instant),
+}
+
+/// How many received units a port may still hold in front of its rounds, one at least.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RingUnits(NonZeroU8);
+
+impl RingUnits {
+    /// `UNITS` of them.
+    pub const fn constant<const UNITS: u8>() -> Self {
+        Self(
+            const {
+                match NonZeroU8::new(UNITS) {
+                    Some(units) => units,
+                    None => panic!("a ring holds a unit at least"),
+                }
+            },
+        )
+    }
+
+    /// Their number.
+    pub const fn get(self) -> NonZeroU8 {
+        self.0
+    }
 }
 
 /// The port's primitives of a round, each taking the seal.
@@ -213,6 +235,10 @@ pub trait ReceivePort<'id>: PortBase<'id> {
     /// The port's staging places: every unit out of the ring is in one. At
     /// most [`PLACES`], which a round's opening checks when it is built.
     const STAGING: usize;
+    /// The most units that may have landed and that no round staged yet: the ring's, with
+    /// those of any queue between it and the staging places. A round takes one of them at
+    /// least, so what landed before a moment is read after as many units or rounds.
+    const RING: RingUnits;
 
     /// Open a round: take what the network gave back; its count.
     fn round_open(&mut self, seal: &Sealed, now: Instant) -> usize;

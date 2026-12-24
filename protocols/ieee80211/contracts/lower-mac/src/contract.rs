@@ -1,84 +1,7 @@
-//! Split-MAC offload boundaries, service capabilities, receive metadata and
-//! the terminal status of one logical MPDU exchange.
+//! What the arbiter reads of a MAC service, and a monitor's receive metadata.
 
-use crate::{Aggregation, HardwareService, HardwareServices, RxCryptoStatus, RxEvidence, TxStatus};
-use oer_protocols_ieee80211_wire::qos::Tid;
+use crate::{Aggregation, RxCryptoStatus, RxEvidence};
 use oer_protocols_ieee80211_wire::{channel::Channel, phy::PhyRate};
-
-/// Owner that must perform one indivisible MAC operation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MacOperationOwner {
-    /// The MAC service delegates the operation to radio hardware.
-    Hardware,
-    /// Source-owned software performs the operation.
-    Software,
-    /// The complete MAC service does not currently provide the operation.
-    Unsupported,
-}
-
-/// Independently stated offload boundaries for a split-MAC implementation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacOperationOwnership {
-    /// Append the transmit FCS to an encoded MPDU.
-    pub tx_fcs_generation: MacOperationOwner,
-    /// Send the immediate ACK response required by the receive exchange.
-    pub immediate_ack_response: MacOperationOwner,
-    /// Count down an already selected CSMA/CA backoff and arbitrate the medium.
-    pub csma_ca_backoff_countdown: MacOperationOwner,
-    /// Update contention state, choose retry rates and decide whether to retry.
-    pub unicast_retry_policy: MacOperationOwner,
-    /// Allocate per-interface/per-TID 802.11 sequence numbers.
-    pub tx_sequence_assignment: MacOperationOwner,
-    /// Select the logical key used by an outgoing protected MPDU.
-    pub ccmp_key_selection: MacOperationOwner,
-    /// Allocate and encode the outgoing CCMP packet number.
-    pub ccmp_packet_number: MacOperationOwner,
-    /// Perform the CCMP payload transform and append/verify its MIC.
-    pub ccmp_transform: MacOperationOwner,
-    /// Match incoming A-MPDU sequence spaces against an active BA agreement.
-    pub rx_block_ack_matching: MacOperationOwner,
-    /// Reorder received MPDUs and decide when gaps may be released.
-    pub rx_reorder: MacOperationOwner,
-    /// Capture the transmit BlockAck starting sequence and bitmap.
-    pub tx_block_ack_capture: MacOperationOwner,
-    /// Select and retain missing MPDUs for a subsequent A-MPDU attempt.
-    pub tx_ampdu_retry_selection: MacOperationOwner,
-}
-
-/// End-to-end resource limits visible to portable HMAC policy.
-///
-/// These are service limits, after hardware and source-owned storage limits
-/// have both been applied.  They are not a claim about the total resources
-/// physically present in a chip.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacResourceLimits {
-    /// Simultaneously active radio channel contexts.
-    pub channel_contexts: u8,
-    /// Ordinary WMM/EDCA transmit queues exposed by the service.
-    pub ordinary_tx_queues: u8,
-    /// Receive BlockAck agreement banks exposed by the service.
-    pub rx_block_ack_entries: u8,
-    /// Highest receive BlockAck TID accepted by the service.
-    pub rx_block_ack_max_tid: Tid,
-    /// Maximum receive reorder window retained by the complete service.
-    pub rx_block_ack_max_window: u16,
-    /// Maximum transmit BlockAck window retained by the complete service.
-    pub tx_block_ack_max_window: u16,
-    /// Maximum MPDUs retained in one transmit aggregate.
-    pub tx_ampdu_max_subframes: u16,
-    /// Pairwise CCMP slots exposed for one station interface.
-    pub station_pairwise_ccmp_slots: u8,
-    /// Group CCMP slots exposed for one station interface.
-    pub station_group_ccmp_slots: u8,
-    /// Pairwise CCMP slots exposed for one access-point interface.
-    pub access_point_pairwise_ccmp_slots: u8,
-    /// Group CCMP slots exposed for one access-point interface.
-    pub access_point_group_ccmp_slots: u8,
-    /// Simultaneously associated peers owned by the AP protocol service.
-    pub access_point_association_entries: u8,
-    /// Associated peers which may own independent protected data ports.
-    pub access_point_encrypted_clients: u8,
-}
 
 /// The monitor taps the complete driver implements today. The interfaces a
 /// port serves are its layouts' types, not a value here.
@@ -107,58 +30,12 @@ impl MacInterfaceCapabilities {
     }
 }
 
-impl MacOperationOwnership {
-    /// The operations delegated to hardware, as the lower-MAC port's
-    /// capability set reports them.
-    pub const fn hardware_services(self) -> HardwareServices {
-        let mut services = HardwareServices::EMPTY;
-        let owned = [
-            (self.tx_fcs_generation, HardwareService::Fcs.set()),
-            (
-                self.immediate_ack_response,
-                HardwareService::ImmediateAck.set(),
-            ),
-            (
-                self.csma_ca_backoff_countdown,
-                HardwareService::BackoffCountdown.set(),
-            ),
-            (
-                self.tx_sequence_assignment,
-                HardwareService::SequenceNumbers.set(),
-            ),
-            (self.ccmp_key_selection, HardwareService::KeySelection.set()),
-            (self.ccmp_transform, HardwareService::CipherTransform.set()),
-            (
-                self.rx_block_ack_matching,
-                HardwareService::RxBlockAckMatching.set(),
-            ),
-            (self.rx_reorder, HardwareService::RxReorder.set()),
-            (
-                self.tx_block_ack_capture,
-                HardwareService::TxBlockAckCapture.set(),
-            ),
-            (
-                self.tx_ampdu_retry_selection,
-                HardwareService::AmpduRetrySelection.set(),
-            ),
-        ];
-        let mut remaining = owned.as_slice();
-        while let Some(((owner, service), rest)) = remaining.split_first() {
-            if matches!(owner, MacOperationOwner::Hardware) {
-                services = services.union(*service);
-            }
-            remaining = rest;
-        }
-        services
-    }
-}
-
 /// Complete portable description of one MAC service implementation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacServiceCapabilities {
     pub interfaces: MacInterfaceCapabilities,
-    pub operations: MacOperationOwnership,
-    pub resources: MacResourceLimits,
+    /// Simultaneously active radio channel contexts.
+    pub channel_contexts: u8,
 }
 
 /// Portable metadata carried with one received MPDU.
@@ -212,55 +89,6 @@ impl<Rate> MacRxMetadata<Rate> {
             aggregation: self.aggregation,
             amsdu: self.amsdu,
         }
-    }
-}
-
-/// Terminal result of one logical MPDU exchange.
-///
-/// A logical exchange may contain several hardware publications.  This is
-/// intentionally different from a raw completion status for one attempt.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MacTxResult {
-    /// Hardware completed the exchange successfully.
-    Transmitted,
-    /// The terminal publication ended with this status, which the retry
-    /// policy does not retry; never [`TxStatus::Success`]. A backend keeps
-    /// its raw completion code as its own diagnostic.
-    HardwareFailure(TxStatus),
-    /// Every permitted publication ended at the hardware ACK/CTS timeout edge.
-    HardwareTimeout,
-    /// Every permitted publication lost contention before an on-air attempt.
-    CollisionLimit,
-}
-
-/// Normalized terminal status returned from a backend to portable MAC policy.
-///
-/// `Rate` is the portable [`PhyRate`] unless a backend keeps its own typed
-/// rate. Either way the final rate is never reduced to an untyped integer.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacTxStatus<Rate = PhyRate> {
-    pub result: MacTxResult,
-    /// Total hardware publications, including the initial attempt.
-    pub attempts: u8,
-    /// Rate used for the terminal hardware publication.
-    pub final_rate: Rate,
-    /// `Some(true/false)` only when the receiver class has ACK semantics.
-    pub acknowledged: Option<bool>,
-    /// Signed ACK SNR sample when the hardware reports a valid one.
-    pub ack_snr_db: Option<i8>,
-    /// Measured on-air duration when the backend can report it.
-    pub airtime: Option<oer_portable_time_values::Duration>,
-}
-
-impl MacServiceCapabilities {
-    /// Whether a requested receive BA window fits the complete service.
-    pub const fn supports_rx_block_ack_window(self, window: u16) -> bool {
-        window != 0 && window <= self.resources.rx_block_ack_max_window
-    }
-
-    /// Whether a requested transmit BA window fits the complete service.
-    pub const fn supports_tx_block_ack_window(self, window: u16) -> bool {
-        window != 0 && window <= self.resources.tx_block_ack_max_window
     }
 }
 

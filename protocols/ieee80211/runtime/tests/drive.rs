@@ -8,6 +8,7 @@ use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Channel, ChannelWidth, PortPools, RegulatedChannel, Round, Stopped, SupportedChannel,
 };
+use oer_protocols_ieee80211_core_datapath::engine::Rest as DataRest;
 use oer_protocols_ieee80211_core_installation::{
     End, Ended, Input, Live, Network, Order, Permit, Request, Rest, Tell, Waited,
 };
@@ -39,8 +40,10 @@ struct Party<'id> {
 }
 
 impl<'id> Parties<'id, Port<'id>> for Party<'id> {
-    fn stop_data(&mut self) {}
-    fn rest(&mut self, _stopped: &Stopped<'id>) {}
+    fn stop_data(&mut self, _port: &mut Port<'id>) -> DataRest {
+        DataRest::Event
+    }
+    fn rest(&mut self, _stopped: &Stopped<'id>, _port: &mut Port<'id>) {}
     fn tell(&mut self, tell: Tell<'id>) {
         match tell {
             Tell::EndTokens(order) => {
@@ -84,9 +87,9 @@ fn step<'id>(
     party: &mut Party<'id>,
 ) {
     let mut cx = Context::from_waker(Waker::noop());
-    let mut rest = drive(machine, input, port, party, &mut cx, NOW);
+    let mut rest = drive(machine, input, port, party, &mut cx, NOW).machine;
     while rest == Rest::Round {
-        rest = drive(machine, Input::Turn, port, party, &mut cx, NOW);
+        rest = drive(machine, Input::Turn, port, party, &mut cx, NOW).machine;
     }
 }
 

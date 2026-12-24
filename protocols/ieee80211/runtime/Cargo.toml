@@ -3,19 +3,27 @@ name = "oer-protocols-ieee80211-runtime"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license = "Apache-2.0"
 repository.workspace = true
 description = "The Wi-Fi runtime: the pumps that carry the sans-IO cores' steps out on the lower MAC"
 readme = "README.md"
 
 [dependencies]
+oer-portable-records-contracts-events = { path = "../../../portable/records/contracts/events" }
+oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../contracts/lower-mac" }
+oer-protocols-ieee80211-core-datapath = { path = "../core/datapath" }
 oer-protocols-ieee80211-core-installation = { path = "../core/installation" }
 
 [dev-dependencies]
+oer-portable-time-model = { path = "../../../portable/time/model" }
+oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
+oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
+oer-protocols-ieee80211-core-upper-mac = { path = "../core/upper-mac" }
 oer-protocols-ieee80211-testing-conformance = { path = "../testing/conformance" }
 oer-protocols-ieee80211-testing-model = { path = "../testing/model" }
+oer-protocols-ieee80211-wire = { path = "../wire" }
 oer-protocols-radio-contracts-installation = { path = "../../radio/contracts/installation" }
 oer-protocols-radio-regulatory = { path = "../../radio/regulatory", features = ["test-support"] }
 

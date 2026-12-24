@@ -134,9 +134,7 @@ impl World<'_, '_> {
             }
             Move::Ends(of) => {
                 self.around.port.set_air(of, Air::Ack);
-                let _ =
-                    self.engine
-                        .transmitted(TxFacts::DUE, Signal::Quiet, &mut self.around.turn());
+                let _ = self.engine.transmitted(&mut self.around.turn());
                 self.around.port.set_air(of, Air::Hold);
             }
             Move::Beacon => {

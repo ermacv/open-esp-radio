@@ -13,8 +13,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::Width;
 use oer_protocols_ieee80211_contracts_lower_mac::data::Sealed;
 use oer_protocols_ieee80211_contracts_lower_mac::data::forge_agreement_slots;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, Agreement, HardwareService, InstalledPairwise, InterfaceLayout,
-    LowerMacCapabilities, PairwiseSlot, PortBase, RadioLayout, RateSupport,
+    AccessPoint, Agreement, GroupKeyId, GroupSlot, InstalledGroup, InstalledPairwise,
+    InterfaceLayout, LowerMacCapabilities, PairwiseSlot, PortBase, RadioLayout, RateSupport,
 };
 use oer_protocols_ieee80211_wire::block_ack::frame::{
     AddbaParameters, AmsduSupport, BlockAckPolicy, parse_block_ack_action,
@@ -50,20 +50,22 @@ impl Ieee80211Capabilities for Caps {
 
             he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
             he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
-            spatial_streams: 1,
+            spatial_streams: oer_protocols_ieee80211_wire::phy::SpatialStreams::ONE,
         },
-        services: HardwareService::Fcs.set(),
-        tx_queues: 4,
-        max_mpdu_length: 2304,
+        ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities::NONE,
+        max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(
+        ),
         tx_power_ceiling_min_dbm: None,
         individual_no_ack: PhyFormat::NonHt.set(),
         station_receive_filters: ReceiveRule::BSS_MEMBER,
         access_point_receive_filters: ReceiveRule::BSS_MEMBER,
         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
-        rx_block_ack_max_window: 64,
+        rx_block_ack_max_window: Some(
+            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
+        ),
         rx_amsdu_in_ampdu: true,
-        edca_max_aifsn: 15,
-        edca_max_cw_exponent: 10,
+        edca_max_aifsn: oer_portable_values_bounded::bits::U8::constant::<15>(),
+        edca_max_cw_exponent: oer_portable_values_bounded::bits::U8::constant::<10>(),
         edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(
             u16::MAX,
         ),
@@ -118,6 +120,20 @@ impl<'id> LinkCommands<'id> for Recording {
     }
 
     fn remove_pairwise<I: InterfaceRole>(&mut self, _: Sealed, _: &InstalledPairwise<'id, I>) {
+        panic!("the agreements write no key");
+    }
+
+    fn install_group<I: InterfaceRole>(
+        &mut self,
+        _: Sealed,
+        _: &GroupSlot<'id, I>,
+        _: GroupKeyId,
+        _: &oer_protocols_ieee80211_contracts_security::Ccmp128Key,
+    ) {
+        panic!("the agreements write no key");
+    }
+
+    fn remove_group<I: InterfaceRole>(&mut self, _: Sealed, _: &InstalledGroup<'id, I>) {
         panic!("the agreements write no key");
     }
 
@@ -1080,6 +1096,8 @@ fn a_window_is_refused_exactly_at_its_bounds() {
     let capability = "the receive window is 1 to the capabilities' rx_block_ack_max_window";
     let frames = "the retained frames hold a whole window: WINDOW <= FRAMES";
     let cells = "a retained frame's cell is named by a byte: FRAMES <= 256";
+    let window_refusal =
+        |window, frames, most| window_refusal(window, frames, BlockAckWindow::new(most));
     assert_eq!(window_refusal(16, 16, 64), None);
     assert_eq!(window_refusal(64, 64, 64), None);
     assert_eq!(window_refusal(1, 1, 1), None);

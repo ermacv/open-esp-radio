@@ -18,47 +18,16 @@ use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::security::Spp;
-use oer_protocols_radio_contracts_installation::ClockError;
 
-use crate::life::{PortBase, RadioPort};
+use crate::life::{PortBase, PortRates, RadioPort};
 use crate::receive::ReceivePort;
 use crate::{
-    AggregateRate, Ieee80211Instant, InterfaceRole, MinimumSubframe, Protection, SingleRate,
-    StationHe, SupportedBlockAck, TbttEvent, TxStage, TxTypes,
+    AggregateRate, InterfaceRole, MinimumSubframe, Protection, SingleRate, StationHe,
+    SupportedBlockAck, TxStage, TxTypes,
 };
 
 /// The brand of one installation, invariant in `'id`.
 type Brand<'id> = PhantomData<fn(&'id ()) -> &'id ()>;
-
-/// The transmit events a port sampled: its interrupt word, or none for a
-/// service that a deadline asks for.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub struct TxFacts {
-    events: u32,
-}
-
-impl TxFacts {
-    /// No event: the service a due deadline asks for.
-    pub const DUE: Self = Self { events: 0 };
-
-    /// The backend's sampled event word `bits`.
-    pub const fn events(bits: u32) -> Self {
-        Self { events: bits }
-    }
-
-    /// The event word.
-    pub const fn bits(self) -> u32 {
-        self.events
-    }
-
-    /// The events of both samples.
-    #[must_use]
-    pub const fn union(self, other: Self) -> Self {
-        Self {
-            events: self.events | other.events,
-        }
-    }
-}
 
 /// Whether one signal of the port came in a poll: one fact of the poll.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -80,10 +49,8 @@ impl Signal {
 /// What the port's signals held when its caller polled them.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Facts {
-    /// Transmit events to serve.
-    pub tx: Option<TxFacts>,
-    /// A TBTT of the station's schedule, served with the transmit events.
-    pub tbtt: Signal,
+    /// A chain ended, or the port waits for a settlement: the transmit side has work.
+    pub tx: Signal,
     /// The receive ring has work for a round.
     pub rx: Signal,
     /// The port needs a stop: one indication with no payload, latched
@@ -94,10 +61,7 @@ pub struct Facts {
 impl Facts {
     /// Whether the signals held nothing.
     pub const fn is_empty(&self) -> bool {
-        self.tx.is_none()
-            && !self.tbtt.is_raised()
-            && !self.rx.is_raised()
-            && !self.needs_stop.is_raised()
+        !self.tx.is_raised() && !self.rx.is_raised() && !self.needs_stop.is_raised()
     }
 }
 
@@ -307,20 +271,9 @@ pub enum ValueCommand {
     SetHe(StationHe),
 }
 
-/// What receives what a port's service tells: the TBTT. Every chain's end
-/// is pulled ([`TxPort::settle`](crate::transmit::TxPort::settle)).
-pub trait PortSink {
-    /// A TBTT of the station's schedule.
-    fn tbtt(&mut self, event: TbttEvent);
-}
-
-/// A port's gate and the service of its facts: the gate's place calls the
-/// first three ([`TransmitGate`]); every chain's end is pulled
-/// ([`TxPort::settle`](crate::transmit::TxPort::settle)).
+/// A port's gate, whose place alone calls it ([`TransmitGate`]). Every chain's
+/// end is pulled ([`TxPort::settle`](crate::transmit::TxPort::settle)).
 pub trait GatePort<'id>: PortBase<'id> {
-    /// Serve the transmit facts: the TBTT.
-    fn serve(&mut self, facts: TxFacts, tbtt: Signal, now: Instant, sink: &mut impl PortSink);
-
     /// The gate was opened: from now chains go.
     fn gate_opened(&mut self, token: Sealed);
 
@@ -328,13 +281,13 @@ pub trait GatePort<'id>: PortBase<'id> {
     fn begin_close(&mut self, token: Sealed, now: Instant);
 
     /// Poll the gate's closing: ready once what is on the air ended.
-    fn poll_close(&mut self, token: Sealed, now: Instant, sink: &mut impl PortSink) -> Poll<()>;
+    fn poll_close(&mut self, token: Sealed, now: Instant) -> Poll<()>;
 }
 
-/// The writes ordered against a link's frames: its pairwise key and its
-/// agreements. Each answers at once, lent its slot's right by the slot's
-/// place ([`KeyPlace`], [`AgreementPlace`]); the engine orders them
-/// against what is on the air.
+/// The writes ordered against a link's frames: its pairwise key, the group
+/// keys and its agreements. Each answers at once, lent its slot's right by the
+/// slot's place ([`KeyPlace`], [`GroupPlace`], [`AgreementPlace`]); the engine
+/// orders them against what is on the air.
 pub trait LinkCommands<'id>: PortBase<'id> {
     /// Install `key` for `peer` in the empty `slot`, with the association's
     /// SPP A-MSDU decision `spp`.
@@ -350,30 +303,6 @@ pub trait LinkCommands<'id>: PortBase<'id> {
     /// Remove the installed pairwise `key`.
     fn remove_pairwise<I: InterfaceRole>(&mut self, token: Sealed, key: &InstalledPairwise<'id, I>);
 
-    /// Add the receive Block Ack `agreement` in the empty `slot`.
-    fn add_agreement<I: InterfaceRole>(
-        &mut self,
-        token: Sealed,
-        slot: &AgreementSlot<'id, I>,
-        agreement: &SupportedBlockAck<Self::Caps>,
-    );
-
-    /// End the running receive Block Ack `agreement`.
-    fn end_agreement<I: InterfaceRole>(&mut self, token: Sealed, agreement: &Agreement<'id, I>);
-}
-
-/// The writes the radio's controller asks for: group keys, an interface's
-/// receive rule, values, and the radio clock's reading. Each answers at
-/// once, lent its slot's right by the slot's place ([`GroupPlace`],
-/// [`RulePlace`]).
-pub trait ControlCommands<'id>: PortBase<'id> {
-    /// A reading of the port's radio clock.
-    ///
-    /// # Errors
-    ///
-    /// The clock cannot be read now.
-    fn sample_clock(&mut self) -> Result<Ieee80211Instant, ClockError>;
-
     /// Install `key` under `key_id` in the empty group `slot`.
     fn install_group<I: InterfaceRole>(
         &mut self,
@@ -386,6 +315,22 @@ pub trait ControlCommands<'id>: PortBase<'id> {
     /// Remove the installed group key.
     fn remove_group<I: InterfaceRole>(&mut self, token: Sealed, installed: &InstalledGroup<'id, I>);
 
+    /// Add the receive Block Ack `agreement` in the empty `slot`.
+    fn add_agreement<I: InterfaceRole>(
+        &mut self,
+        token: Sealed,
+        slot: &AgreementSlot<'id, I>,
+        agreement: &SupportedBlockAck<Self::Caps>,
+    );
+
+    /// End the running receive Block Ack `agreement`.
+    fn end_agreement<I: InterfaceRole>(&mut self, token: Sealed, agreement: &Agreement<'id, I>);
+}
+
+/// The writes the radio's controller asks for: an interface's receive rule
+/// and values. Each answers at once, a rule's lent its right by its place
+/// ([`RulePlace`]).
+pub trait ControlCommands<'id>: PortBase<'id> {
     /// Set the interface's own `address` and its receive `rule`.
     fn set_receive<I: InterfaceRole>(
         &mut self,
@@ -413,53 +358,36 @@ pub trait ControlCommands<'id>: PortBase<'id> {
     fn set_values(&mut self, values: ValueCommand);
 }
 
-/// What wakes the radio's level task: the port's facts and the instant
-/// a call must run without one.
+/// What wakes the radio's level task: the port's facts, and the instant at
+/// which it reads them without a wake.
 pub trait PortWake<'id>: PortBase<'id> {
     /// The port's facts; a fact not raised registers the waker.
     fn poll_facts(&mut self, cx: &mut Context<'_>) -> Facts;
 
-    /// The earliest instant at which a call must run without a fact.
+    /// The earliest instant at which the facts are polled though nothing woke: what the
+    /// port waits for by the clock it says then, as a fact.
     fn deadline(&self) -> Option<Instant>;
 }
 
-/// The data engine's port: the gate, receive, the link's commands and the
-/// transmit side's types; its transmit side is [`TxPort`](crate::TxPort)
-/// over the engine's records.
+/// The data engine's port: the gate, receive, the link's and the
+/// controller's commands and the transmit side's types; its transmit side is
+/// [`TxPort`](crate::TxPort) over the engine's records. The radio's life is no part of it:
+/// what the port aggregates is a constant of its capabilities, and the engine asks the life
+/// nothing.
 pub trait DataPlanePort<'id>:
-    RadioPort<'id> + GatePort<'id> + TxTypes + ReceivePort<'id> + LinkCommands<'id>
+    GatePort<'id> + TxTypes + ReceivePort<'id> + LinkCommands<'id> + ControlCommands<'id>
 {
 }
 
-impl<'id, P: RadioPort<'id> + GatePort<'id> + TxTypes + ReceivePort<'id> + LinkCommands<'id>>
+impl<'id, P: GatePort<'id> + TxTypes + ReceivePort<'id> + LinkCommands<'id> + ControlCommands<'id>>
     DataPlanePort<'id> for P
 {
 }
 
 /// The whole port: every part.
-pub trait Port<'id>:
-    RadioPort<'id>
-    + PortWake<'id>
-    + GatePort<'id>
-    + TxTypes
-    + ReceivePort<'id>
-    + LinkCommands<'id>
-    + ControlCommands<'id>
-{
-}
+pub trait Port<'id>: RadioPort<'id> + PortRates<'id> + PortWake<'id> + DataPlanePort<'id> {}
 
-impl<
-    'id,
-    P: RadioPort<'id>
-        + PortWake<'id>
-        + GatePort<'id>
-        + TxTypes
-        + ReceivePort<'id>
-        + LinkCommands<'id>
-        + ControlCommands<'id>,
-> Port<'id> for P
-{
-}
+impl<'id, P: RadioPort<'id> + PortRates<'id> + PortWake<'id> + DataPlanePort<'id>> Port<'id> for P {}
 
 /// The seal of a port's primitives: only this crate makes one, so a core
 /// reaches them only through the contract's values that call them.

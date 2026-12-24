@@ -1,41 +1,11 @@
 use super::*;
 use oer_protocols_ieee802_wire::IndividualAddressError;
-use oer_protocols_ieee80211_contracts_lower_mac::{
-    MacInterfaceCapabilities, MacOperationOwner, MacOperationOwnership, MacResourceLimits,
-};
+use oer_protocols_ieee80211_contracts_lower_mac::MacInterfaceCapabilities;
 
 const fn capabilities(interfaces: MacInterfaceCapabilities) -> MacServiceCapabilities {
     MacServiceCapabilities {
         interfaces,
-        operations: MacOperationOwnership {
-            tx_fcs_generation: MacOperationOwner::Hardware,
-            immediate_ack_response: MacOperationOwner::Hardware,
-            csma_ca_backoff_countdown: MacOperationOwner::Hardware,
-            unicast_retry_policy: MacOperationOwner::Software,
-            tx_sequence_assignment: MacOperationOwner::Software,
-            ccmp_key_selection: MacOperationOwner::Software,
-            ccmp_packet_number: MacOperationOwner::Software,
-            ccmp_transform: MacOperationOwner::Hardware,
-            rx_block_ack_matching: MacOperationOwner::Hardware,
-            rx_reorder: MacOperationOwner::Software,
-            tx_block_ack_capture: MacOperationOwner::Hardware,
-            tx_ampdu_retry_selection: MacOperationOwner::Software,
-        },
-        resources: MacResourceLimits {
-            channel_contexts: 1,
-            ordinary_tx_queues: 4,
-            rx_block_ack_entries: 8,
-            rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
-            rx_block_ack_max_window: 64,
-            tx_block_ack_max_window: 32,
-            tx_ampdu_max_subframes: 32,
-            station_pairwise_ccmp_slots: 1,
-            station_group_ccmp_slots: 1,
-            access_point_pairwise_ccmp_slots: 1,
-            access_point_group_ccmp_slots: 1,
-            access_point_association_entries: 1,
-            access_point_encrypted_clients: 1,
-        },
+        channel_contexts: 1,
     }
 }
 

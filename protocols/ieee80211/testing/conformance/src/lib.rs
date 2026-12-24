@@ -33,12 +33,11 @@ use std::vec::Vec;
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AgreementIs, AgreementNow, AgreementPlace, ControlCommands, GateIs, GateNow,
-    GatePort, GroupIs, GroupNow, GroupPlace, InterfaceLayout, InterfaceRights, InterfaceRole,
-    KeyIs, KeyPlace, KeyWritten, Layout, LayoutRights, LinkCommands, LiveRunning, NewPairwise,
-    PairwiseSlot, PortBase, PortSink, PortWake, RadioLayout, RadioPort, RetunePoll, Round, RuleIs,
-    RuleNow, RulePlace, RxCryptoStatus, RxEvidence, RxMetadata, StartPoll, Station, StationHe,
-    StationReceive, StopFrom, StopPoll, StopRight, Stopped, TbttEvent, TransmitGate, TxFacts,
-    ValueCommand,
+    GroupIs, GroupNow, GroupPlace, InterfaceLayout, InterfaceRights, InterfaceRole, KeyIs,
+    KeyPlace, KeyWritten, Layout, LayoutRights, LinkCommands, LiveRunning, NewPairwise,
+    PairwiseSlot, PortBase, PortWake, RadioLayout, RadioPort, RetunePoll, Round, RuleIs, RuleNow,
+    RulePlace, RxCryptoStatus, RxEvidence, RxMetadata, StartPoll, Station, StationHe,
+    StationReceive, StopFrom, StopPoll, StopRight, Stopped, TransmitGate, ValueCommand,
 };
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
@@ -170,13 +169,6 @@ pub struct Rights<'id, L: Layout> {
     pub gate: TransmitGate<'id>,
 }
 
-/// A sink of the TBTT, which the suite does not read.
-struct Ends;
-
-impl PortSink for Ends {
-    fn tbtt(&mut self, _event: TbttEvent) {}
-}
-
 fn cx() -> Context<'static> {
     Context::from_waker(Waker::noop())
 }
@@ -256,18 +248,11 @@ where
         panic!("the gate is open");
     };
     let mut closing = open.begin_close(harness.port(), NOW);
-    let mut ends = Ends;
     for _ in 0..16 {
-        match closing.poll(harness.port(), NOW, &mut ends) {
+        match closing.poll(harness.port(), NOW) {
             Ok(_shut) => return,
             Err(again) => closing = again,
         }
-        harness.port().serve(
-            TxFacts::DUE,
-            oer_protocols_ieee80211_contracts_lower_mac::Signal::Quiet,
-            NOW,
-            &mut ends,
-        );
     }
     panic!("the gate closes within its bound");
 }
@@ -331,7 +316,7 @@ fn home_slot<I: InterfaceRole>(place: KeyPlace<'_, I>) -> PairwiseSlot<'_, I> {
 }
 
 /// Install a group key of `byte` in the empty `place`.
-fn install_group<'id, P: ControlCommands<'id>, I: InterfaceRole>(
+fn install_group<'id, P: LinkCommands<'id>, I: InterfaceRole>(
     port: &mut P,
     place: &mut GroupPlace<'id, I>,
     byte: u8,
@@ -344,7 +329,7 @@ fn install_group<'id, P: ControlCommands<'id>, I: InterfaceRole>(
 }
 
 /// Remove the group key `place` holds.
-fn remove_group<'id, P: ControlCommands<'id>, I: InterfaceRole>(
+fn remove_group<'id, P: LinkCommands<'id>, I: InterfaceRole>(
     port: &mut P,
     place: &mut GroupPlace<'id, I>,
 ) {
@@ -977,9 +962,8 @@ pub fn the_gates_closing_waits_for_the_air<'id, H, const G: usize, const A: usiz
         panic!("the gate is open");
     };
     let mut closing = open.begin_close(harness.port(), NOW);
-    let mut ends = Ends;
     for _ in 0..4 {
-        closing = match closing.poll(harness.port(), NOW, &mut ends) {
+        closing = match closing.poll(harness.port(), NOW) {
             Ok(_) => panic!("a poll while the chain is on the air shuts no gate"),
             Err(again) => again,
         };
@@ -993,7 +977,7 @@ pub fn the_gates_closing_waits_for_the_air<'id, H, const G: usize, const A: usiz
     let GateNow::Closing(closing) = rights.gate.now() else {
         panic!("the gate is closing");
     };
-    let Ok(_shut) = closing.poll(harness.port(), NOW, &mut ends) else {
+    let Ok(_shut) = closing.poll(harness.port(), NOW) else {
         panic!("the gate closes once the air is quiet");
     };
     assert_eq!(rights.gate.is(), GateIs::Shut);
@@ -1027,12 +1011,11 @@ pub fn a_retune_begins_under_a_gate_the_port_shut<'id, H, const G: usize, const 
         panic!("the gate is open");
     };
     let mut closing = open.begin_close(harness.port(), NOW);
-    let mut ends = Ends;
     // The closing is polled until it answers; the chain ends between two
     // polls. Which poll answers is the place's to say, not this case's.
     let mut released = false;
     loop {
-        match closing.poll(harness.port(), NOW, &mut ends) {
+        match closing.poll(harness.port(), NOW) {
             Ok(_shut) => break,
             Err(again) => closing = again,
         }

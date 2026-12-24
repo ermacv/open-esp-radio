@@ -2,9 +2,8 @@
 
 `oer-protocols-ieee80211-core-upper-mac` holds the transmit decisions that lie above the
 [lower-MAC port](../../contracts/lower-mac/README.md): one port submission is one hardware
-transmission attempt, and everything a backend does not report as a
-`HardwareServices` offload is decided here, once for every backend, except
-the contention draw, which each backend does for its queues below the port. The
+transmission attempt, and everything above it is decided here, once for every
+backend, except the contention draw, which each backend does for its queues below the port. The
 package is sans-IO: completions and the radio time enter as values,
 decisions leave as values, and nothing waits.
 

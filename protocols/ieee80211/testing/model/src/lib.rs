@@ -61,18 +61,17 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AggregateEnd, AggregateOutcome, AggregatePpdu, Agreement, AgreementSlot,
     Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, AmpduPhy, BlockAckReport, ByCategory,
     CHAIN_FRAMES, ChainLength, Channel, ChannelWidth, ControlCommands, Delivery, EthernetAddresses,
-    Facts, FrameRoom, FrameSet, FrontLength, GatePort, GroupSlot, HardwareIs, HardwareService,
-    HeSu, Ieee80211Capabilities, Ieee80211Instant, IndeterminateCause, InstalledGroup,
-    InstalledPairwise, InterfaceLayout, InterfaceRole, Joins, Laying, Layout, LayoutRights,
-    Lendable, LinkCommands, LiveRunning, LowerMacCapabilities, NoBuffer, NotLaid, OutsideTheUnit,
-    PairwiseSlot, PortBase, PortKey, PortPools, PortSink, PortWake, Ppdu, Protection, Publish,
-    Published, QueueNow, RadioLayout, RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving,
-    RegulatedChannel, Rest, Retired, RetuneFailure, RetunePoll, Retuning, Running, RxHead, RxMeta,
-    Sent, SentOf, Settlement, Signal, SingleEnd, SingleOutcome, SinglePhy, SinglePpdu,
-    SingleResponse, Staged, StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station,
-    StationHe, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck,
-    SupportedChannel, TxFacts, TxOutcome, TxPort, TxQueue, TxTypes, UnitsHome, ValueCommand,
-    VifRole, Waiting,
+    Facts, FrameRoom, FrameSet, FrontLength, GatePort, GroupSlot, HardwareIs, HeSu,
+    Ieee80211Capabilities, IndeterminateCause, InstalledGroup, InstalledPairwise, InterfaceLayout,
+    InterfaceRole, Joins, Laying, Layout, LayoutRights, Lendable, LinkCommands, LiveRunning,
+    LowerMacCapabilities, NoBuffer, NotLaid, OutsideTheUnit, PairwiseSlot, PortBase, PortKey,
+    PortPools, PortRates, PortWake, Ppdu, Protection, Publish, Published, QueueNow, RadioLayout,
+    RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving, RegulatedChannel, Rest, Retired,
+    RetuneFailure, RetunePoll, Retuning, RingUnits, Running, RxHead, RxMeta, Sent, SentOf,
+    Settlement, Signal, SingleEnd, SingleOutcome, SinglePhy, SinglePpdu, SingleResponse, Staged,
+    StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station, StationHe, StopFrom,
+    StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, TxOutcome, TxPort,
+    TxQueue, TxTypes, UnitsHome, ValueCommand, VifRole, Waiting,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId, GroupKeyId};
@@ -82,7 +81,7 @@ use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, PhyRate};
 use oer_protocols_ieee80211_wire::security::Spp;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
-use oer_protocols_radio_contracts_installation::{ClockError, Mint, branded};
+use oer_protocols_radio_contracts_installation::{Mint, branded};
 use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
 
 /// The longest MPDU the model carries.
@@ -114,6 +113,13 @@ pub static MODEL_AMPDU_LENGTHS: AmpduLengthTable = {
     }
 };
 
+/// What the model aggregates.
+const MODEL_AMPDU: AmpduCapabilities = AmpduCapabilities {
+    max_subframes: MODEL_MAX_SUBFRAMES as u16,
+    formats: PhyFormat::Ht.set().union(PhyFormat::He.set()),
+    max_length: &MODEL_AMPDU_LENGTHS,
+};
+
 /// What the model serves.
 pub const MODEL_CAPABILITIES: LowerMacCapabilities = LowerMacCapabilities {
     bands: Band::Ghz2_4.set().union(Band::Ghz5.set()),
@@ -130,24 +136,23 @@ pub const MODEL_CAPABILITIES: LowerMacCapabilities = LowerMacCapabilities {
 
         he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
         he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
-        spatial_streams: 1,
+        spatial_streams: oer_protocols_ieee80211_wire::phy::SpatialStreams::ONE,
     },
-    services: HardwareService::Fcs
-        .set()
-        .union(HardwareService::ImmediateAck.set())
-        .union(HardwareService::CipherTransform.set())
-        .union(HardwareService::RxBlockAckMatching.set()),
-    tx_queues: 4,
-    max_mpdu_length: MODEL_MAX_MPDU as u16,
+    ampdu: MODEL_AMPDU,
+    max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<
+        MODEL_MAX_MPDU,
+    >(),
     tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
     individual_no_ack: PhyFormat::NonHt.set(),
     station_receive_filters: ReceiveRule::BSS_MEMBER.union(ReceiveRule::OtherBssManagement.set()),
     access_point_receive_filters: ReceiveRule::BSS_MEMBER.union(ReceiveRule::ProbeRequests.set()),
     rx_block_ack_max_tid: Tid::constant::<7>(),
-    rx_block_ack_max_window: 64,
+    rx_block_ack_max_window: Some(
+        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
+    ),
     rx_amsdu_in_ampdu: true,
-    edca_max_aifsn: 15,
-    edca_max_cw_exponent: 10,
+    edca_max_aifsn: oer_portable_values_bounded::bits::U8::constant::<15>(),
+    edca_max_cw_exponent: oer_portable_values_bounded::bits::U8::constant::<10>(),
     edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(u16::MAX),
 };
 
@@ -1660,17 +1665,13 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
         self.call();
         self.key.release(retired, right);
     }
+}
 
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> PortRates<'id>
+    for ModelPort<'id, L, PLACES, R, Q>
+{
     fn channel(&self) -> Channel {
         self.channel.channel()
-    }
-
-    fn ampdu_capabilities(&self) -> AmpduCapabilities {
-        AmpduCapabilities {
-            max_subframes: u16::from(MODEL_MAX_SUBFRAMES),
-            formats: PhyFormat::Ht.set().union(PhyFormat::He.set()),
-            max_length: &MODEL_AMPDU_LENGTHS,
-        }
     }
 }
 
@@ -1688,8 +1689,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> PortWake<'id>
             .any(|chain| matches!(chain.is, ChainIs::Ended(_)));
         let staging = self.anomaly != Some(Anomaly::WalkerLast);
         Facts {
-            tx: ended.then_some(TxFacts::events(1)),
-            tbtt: Signal::Quiet,
+            tx: if ended { Signal::Raised } else { Signal::Quiet },
             rx: if staging && !self.ring.is_empty() && self.free_places() > 0 {
                 Signal::Raised
             } else {
@@ -1711,17 +1711,6 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> PortWake<'id>
 impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> GatePort<'id>
     for ModelPort<'id, L, PLACES, R, Q>
 {
-    fn serve(
-        &mut self,
-        _facts: TxFacts,
-        // The model has no station TBTT schedule.
-        _tbtt: Signal,
-        _now: Instant,
-        _sink: &mut impl PortSink,
-    ) {
-        self.call();
-    }
-
     fn gate_opened(&mut self, _token: Sealed) {
         self.call();
         self.gate_used();
@@ -1734,8 +1723,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> GatePort<'id>
         self.counts.closings = self.counts.closings.saturating_add(1);
     }
 
-    fn poll_close(&mut self, _token: Sealed, now: Instant, sink: &mut impl PortSink) -> Poll<()> {
-        let (_, _) = (now, sink);
+    fn poll_close(&mut self, _token: Sealed, _now: Instant) -> Poll<()> {
         self.call();
         self.answer();
         if self.on_air() {
@@ -2071,30 +2059,6 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         self.unstamp_key(I::ROLE, key.index(), |of| matches!(of, KeyOf::Pairwise(_)));
     }
 
-    fn add_agreement<I: InterfaceRole>(
-        &mut self,
-        _token: Sealed,
-        slot: &AgreementSlot<'id, I>,
-        _agreement: &SupportedBlockAck<Self::Caps>,
-    ) {
-        self.call();
-        self.set_agreement::<I>(slot.index(), Slot::Held);
-    }
-
-    fn end_agreement<I: InterfaceRole>(&mut self, _token: Sealed, agreement: &Agreement<'id, I>) {
-        self.call();
-        self.set_agreement::<I>(agreement.index(), Slot::Empty);
-    }
-}
-
-impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
-    for ModelPort<'id, L, PLACES, R, Q>
-{
-    fn sample_clock(&mut self) -> Result<Ieee80211Instant, ClockError> {
-        self.call();
-        Ok(Ieee80211Instant::from_micros(0))
-    }
-
     fn install_group<I: InterfaceRole>(
         &mut self,
         _token: Sealed,
@@ -2119,6 +2083,25 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
         });
     }
 
+    fn add_agreement<I: InterfaceRole>(
+        &mut self,
+        _token: Sealed,
+        slot: &AgreementSlot<'id, I>,
+        _agreement: &SupportedBlockAck<Self::Caps>,
+    ) {
+        self.call();
+        self.set_agreement::<I>(slot.index(), Slot::Held);
+    }
+
+    fn end_agreement<I: InterfaceRole>(&mut self, _token: Sealed, agreement: &Agreement<'id, I>) {
+        self.call();
+        self.set_agreement::<I>(agreement.index(), Slot::Empty);
+    }
+}
+
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
+    for ModelPort<'id, L, PLACES, R, Q>
+{
     fn set_receive<I: InterfaceRole>(
         &mut self,
         _token: Sealed,
@@ -2238,6 +2221,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
     type Meta = RxMeta;
     type Lent = ModelLent;
     const STAGING: usize = PLACES;
+    const RING: RingUnits = RingUnits::constant::<{ MODEL_RING as u8 }>();
 
     fn round_open(&mut self, _seal: &Sealed, _now: Instant) -> usize {
         self.call();

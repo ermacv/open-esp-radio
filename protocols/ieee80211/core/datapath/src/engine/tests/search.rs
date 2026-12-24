@@ -280,7 +280,7 @@ impl<'w, 'id> World<'w, 'id> {
             right,
             left: bounds,
             offered: 0,
-            owed: Rest::Wake(None),
+            owed: Rest::Event,
             stop: Stop::NotAsked,
             agreed: [false; 2],
             hold: None,
@@ -490,10 +490,7 @@ impl<'w, 'id> World<'w, 'id> {
                         port.acknowledge(FrameSet::from_bits(u64::MAX << 1));
                     }
                 }
-                Some(
-                    self.engine
-                        .transmitted(TxFacts::DUE, Signal::Quiet, &mut self.around.turn()),
-                )
+                Some(self.engine.transmitted(&mut self.around.turn()))
             }
             Move::Asked(ask) => {
                 self.left.requests -= 1;
@@ -505,7 +502,7 @@ impl<'w, 'id> World<'w, 'id> {
                 Some(self.engine.offered(&mut self.around.turn()))
             }
         };
-        self.owed = rest.unwrap_or(Rest::Wake(None));
+        self.owed = rest.unwrap_or(Rest::Event);
         self.read_the_gate();
         for end in &self.around.told.keys[self.keys_told..] {
             self.keying = Awaited::No;
@@ -1088,7 +1085,7 @@ impl<'w, 'id> World<'w, 'id> {
         // consecutive numbers, a number a sequence request took aside.
         self.check_order();
         // Nothing waits for a call nobody makes.
-        if rest == Some(Rest::Wake(None)) && !self.awaits_an_end() && self.flowing() {
+        if rest == Some(Rest::Event) && !self.awaits_an_end() && self.flowing() {
             let before = (
                 self.around.net.home().len(),
                 self.around.port.published().len(),

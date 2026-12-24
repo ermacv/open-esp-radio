@@ -16,7 +16,20 @@ step lends.
 A begun start, retune or stop is polled in the same turn: the port's answer to
 the poll is the machine's. A release's hardware stays with the binding that holds
 the port. The data's places stay with the data for the installation's life: at
-each stop's end they are lent the radio's `Stopped` and rest (`Parties::rest`).
+each stop's end they are lent the radio's `Stopped` and rest (`Parties::rest`). For its stop
+and its rest the data plane is lent the port, and what its stop leaves to do comes back with
+the machine's rest (`Carried`).
 
-Its test, `tests/drive.rs`, runs `drive` over the reference model: a release's memory step
-waits for the network's units.
+`data` is the pump's data half, a pass over the [data engine](../core/datapath/README.md):
+`wait` ends when the port or the network has something, when the engine owes a round, or at the
+first deadline of the two; `turn` calls each section that has work and no other, in the order
+of what the port ended, what it received or the network gave back, the engine's deadline,
+and what the network has to send. Every signal is a level, so a wait that is let go loses
+nothing. The commands of the controllers and the installation machine's inputs are not in it:
+its caller joins them.
+
+Its tests run over the reference model. `tests/drive.rs`: a release's memory step waits for the
+network's units. `tests/engine.rs`, over the data engine: one source ready calls one section; a
+deadline that stands is not lost by a later section; the machine stops the engine's data and lays
+its places to rest, twice alike; a buffer that the network holds comes home after the data
+stopped.

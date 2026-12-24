@@ -7,14 +7,14 @@ use super::*;
 use core::cell::RefCell;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    BackoffDraw, BackoffSource, GateNow, PortPools, PortRate, RadioPort, Received, RetryPlan,
-    RxMetadata, StartPoll, TbttEvent, TxFacts,
+    BackoffDraw, BackoffSource, GateNow, PortPools, PortRate, PortRates, RadioPort, Received,
+    RetryPlan, RxMetadata, StartPoll,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     ClientEvent, CopyPermit, DataPlace, EngineOfStation, EthernetSpan, FlowingData,
     FragmentContext, FrameOf, GroupKeyPlace, InterfacePolicy, KeyPlace, LendPermit, NewKey,
-    NewLink, Part, Peer as At, PeerPlace, Rates, ReceivePolicy, RingUnits, Room, RxRefusals,
-    StationLink, Told, Turn,
+    NewLink, Part, Peer as At, PeerPlace, Rates, ReceivePolicy, Room, RxRefusals, StationLink,
+    Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::DataEvent;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
@@ -23,8 +23,8 @@ use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_testing_model::{
-    MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_RING, MODEL_TX_BUFFERS, MODEL_TX_BYTES,
-    ModelCaps, ModelLent, ModelLink, ModelPort, ModelRoom, StationModel,
+    MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelCaps,
+    ModelLent, ModelLink, ModelPort, ModelRoom, StationModel,
 };
 use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 use oer_protocols_ieee80211_wire::security::LinkProtection;
@@ -190,7 +190,6 @@ impl<'m> Rates<'m, ModelCaps> for OneRate<'m> {
 struct Controller(VecDeque<EngineTold>);
 
 impl<'m> Told<'m> for Controller {
-    fn tbtt(&mut self, _event: TbttEvent) {}
     fn gate_closed(&mut self) {}
     fn key_ended<const PEERS: usize>(&mut self, _peer: At<PEERS>, end: KeyWritten) {
         self.0.push_back(EngineTold::KeyEnded(end));
@@ -302,11 +301,7 @@ impl<'m> Meeting<'_, 'm> {
     /// The chains on the air end, and what waits goes.
     fn end_chains(&mut self, now: Instant) {
         for _ in 0..4 {
-            let _ = self.engine.transmitted(
-                TxFacts::DUE,
-                oer_protocols_ieee80211_contracts_lower_mac::Signal::Quiet,
-                &mut turn!(self, now),
-            );
+            let _ = self.engine.transmitted(&mut turn!(self, now));
         }
     }
 
@@ -474,7 +469,6 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
             let policy = ReceivePolicy {
                 late: Duration::from_millis(10),
                 gap: Duration::from_millis(100),
-                ring: RingUnits::constant::<{ MODEL_RING as u8 }>(),
                 reassembly: Duration::from_millis(500),
             };
             let mut slot = MaybeUninit::uninit();

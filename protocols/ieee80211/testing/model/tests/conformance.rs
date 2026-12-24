@@ -4,11 +4,11 @@ use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregatePpdu, Channel, ChannelWidth, Contention, Delivery, EthernetAddresses,
-    FrameSet, FrontLength, InterfaceRole, Joins, Laying, LayoutRights, PhyRate, PortPools, Ppdu,
-    Protection, Publish, Published, RadioPort, ReceiveRule, RegulatedChannel, Round, Running,
-    RxMeta, Sent, Settlement, SingleEnd, SingleResponse, StartPoll, Station, StationReceive,
-    StopFrom, StopPoll, StopRight, SupportedChannel, SupportedFilter, TxOutcome, TxPort,
-    TxResponse, TxStage,
+    FrameSet, FrontLength, InterfaceRole, Joins, Laying, LayoutRights, PhyRate, PortPools,
+    PortRates, Ppdu, Protection, Publish, Published, RadioPort, ReceiveRule, RegulatedChannel,
+    Round, Running, RxMeta, Sent, Settlement, SingleEnd, SingleResponse, StartPoll, Station,
+    StationReceive, StopFrom, StopPoll, StopRight, SupportedChannel, SupportedFilter, TxOutcome,
+    TxPort, TxResponse, TxStage,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{
@@ -930,30 +930,30 @@ fn the_transmit_fact_follows_the_air() {
         let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
         assert_eq!(
             model.port.poll_facts(&mut cx).tx,
-            None,
+            oer_protocols_ieee80211_contracts_lower_mac::Signal::Quiet,
             "nothing is on the air"
         );
         model.port.set_air(Ac::Voice, Air::Hold);
         send_one(model, Ac::Voice, ModelLink { key: None });
         assert_eq!(
             model.port.poll_facts(&mut cx).tx,
-            None,
+            oer_protocols_ieee80211_contracts_lower_mac::Signal::Quiet,
             "a held chain raises nothing"
         );
         model.port.set_air(Ac::Voice, Air::Ack);
         assert!(
-            model.port.poll_facts(&mut cx).tx.is_some(),
+            model.port.poll_facts(&mut cx).tx.is_raised(),
             "an answered air raises"
         );
         model.port.set_air(Ac::Voice, Air::Hold);
         assert!(
-            model.port.poll_facts(&mut cx).tx.is_some(),
+            model.port.poll_facts(&mut cx).tx.is_raised(),
             "an end not yet settled stays raised"
         );
         assert_eq!(settle_one(model), Some(Ac::Voice));
         assert_eq!(
             model.port.poll_facts(&mut cx).tx,
-            None,
+            oer_protocols_ieee80211_contracts_lower_mac::Signal::Quiet,
             "nothing is on the air again"
         );
     });

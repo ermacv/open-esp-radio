@@ -25,16 +25,9 @@ facts about the Wi-Fi stamp are cataloged as
 | Domain | Counted by | Type | Relation to monotonic time |
 | --- | --- | --- | --- |
 | Monotonic CPU time (`Monotonic`) | the system timer, through `oer-portable-time-embassy` | `oer_portable_time_values::Instant` | itself |
-| ESP32-S31 Wi-Fi MAC local time | `WIFI_MAC_LOCAL_TIME` (`MacLocalTime`), widened by `MacTimeline` | `Ieee80211Instant`, `Ieee80211Stamp` | affine; its relation owner is the lower-MAC port backend, generations `Ieee80211ClockGeneration` |
-| An interface's TSF | the MAC's TSF of that interface | `TsfInstant`, as `VifTsf` with its interface | affine to the port's radio clock (`TSF_RELATION`, `TSF_DRIFT_PPM` = 200 ppm: the AP's timer and the station's crystal), sampled by `TsfSample` |
+| ESP32-S31 Wi-Fi MAC local time | the MAC's local time register (`MacLocalTime`) | `Ieee80211Stamp`, of a received frame (`RxMeta::timestamp`) | none in the code: no port says a frame's time yet |
+| An interface's TSF | the MAC's TSF of that interface | `TsfInstant` | none in the code: no reader compares a TSF with another clock |
 | FTM | the exchange's timestamps | `FtmTimestampPs`, 48-bit picosecond wire values | none |
-
-A TSF generation (`TsfGeneration`) starts with the epoch each relation owner
-is created with (`LowerMacConfig::tsf_epoch` for the S31 core), so two owners
-never share one, and jumps at: a channel change, an interface
-(re)configuration, an AP TSF restart, a station TSF set beyond the relation's
-bound, and a TSF crossing 2^64 (the TSF is never treated as modular). A
-sample of another generation does not convert (`StaleSample`).
 
 ## Rules
 
@@ -52,16 +45,12 @@ sample of another generation does not convert (`StaleSample`).
 - Time crosses domains only through `ClockRelation<A, B>` (identical, or
   affine within a drift bound), a `RelationSample<A, B>` of back-to-back
   readings with its uncertainty and generation, and one projection both ways
-  whose uncertainty is a span of the target domain. A port publishes its
-  relation to monotonic time in `ClockInfo<D>::monotonic`, or `None`.
+  whose uncertainty is a span of the target domain.
 - Only a relation owner's `GenerationSource` makes a `Generation`.
-- Time-exact work stays in its domain: the station follows the AP's TSF by
-  the MAC local time between a beacon's stamp and now, not through monotonic
-  time. A software handoff bound is monotonic: the HE Trigger and NDPA
-  response windows count from the frame's executor handoff.
-- The hot path only records: a received frame carries
-  `RxTimes { handoff, stamp }` with the raw stamp, and no clock is read on
-  reception. A consumer that needs the reception time converts the stamp.
+- Time-exact work stays in its domain and does not go through monotonic time.
+- The hot path only records: a received frame carries its stamp as the port says it
+  (`RxMeta::timestamp`), and no clock is read on reception. A consumer that needs
+  the reception time converts the stamp.
 - Hardware counters and alarms belong to their driver and reach the layers
   above as read-only capabilities (`MacLocalTime`) or port operations.
 - Only adapters, the executor binding (`soc/espressif/family/platform/executor`, the time

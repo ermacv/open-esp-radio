@@ -60,8 +60,8 @@
 //! grants, publish, again while it moved something, within one budget; a
 //! budget that ran out with more to grant owes a round), [`Engine::round`]
 //! and [`Engine::transmitted`] (each chain's end, pulled, its settlement,
-//! the gate's closing and the key that waits, the intake). The pump makes the installation machine's
-//! `Rest` of the answer.
+//! the gate's closing and the key that waits, the intake). Each answers whether a round is owed
+//! ([`Rest`]); by the clock the engine wants [`Engine::due`] at [`Engine::deadline`].
 //!
 //! Data is sent by one code whoever it is for ([`DataPlane`]): a station's
 //! to its access point, an access point's to its clients, aggregated under
@@ -74,7 +74,7 @@
 
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
-use core::num::{NonZeroU8, NonZeroUsize};
+use core::num::NonZeroUsize;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::IndividualAddress;
 
@@ -83,12 +83,11 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint as AccessPointRole, BackoffSource, ControlCommands, EmptyGroup, FrontLength,
     GateIs, GateNow, GroupNow, GroupPlace, GroupSlot, Ieee80211Capabilities, InterfaceLayout,
-    InterfaceRights, InterfaceRole, KeyWritten, NotLaid, PLACES, PortRate, PortSink, RadioLayout,
-    Received, RetryPlan, RulePlace, RxMetadata, Signal, Station as StationRole, Stopped, TbttEvent,
-    TransmitGate, TxFacts, TxTypes, UnitHandle, VifRole,
+    InterfaceRights, InterfaceRole, KeyWritten, LinkCommands, NotLaid, PLACES, PortRate,
+    RadioLayout, Received, RetryPlan, RingUnits, RuleNow, RuleOff, RulePlace, RuleSet, RxMetadata,
+    Station as StationRole, Stopped, TransmitGate, TxTypes, UnitHandle, VifRole,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
-use oer_protocols_ieee80211_core_installation::Rest;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     BankShare, RX_BLOCK_ACK_WINDOW, RxBlockAckReply, RxBlockAckStorage, RxBlockAckTypes, RxLane,
 };
@@ -170,33 +169,9 @@ impl<'id, K, R: Rates<'id, K>, const PEERS: usize> PlanRates<'id, K, PEERS> for 
     }
 }
 
-/// The sink of a port's service: the TBTT goes to the controller.
-struct Tbtt<'a, 'id, C> {
-    told: &'a mut C,
-    brand: PhantomData<fn(&'id ()) -> &'id ()>,
-}
-
-impl<'a, 'id, C> Tbtt<'a, 'id, C> {
-    const fn of(told: &'a mut C) -> Self {
-        Self {
-            told,
-            brand: PhantomData,
-        }
-    }
-}
-
-impl<'id, C: Told<'id>> PortSink for Tbtt<'_, 'id, C> {
-    fn tbtt(&mut self, event: TbttEvent) {
-        self.told.tbtt(event);
-    }
-}
-
 /// What the engine tells the interface's controller in a section, handed
 /// over at once: the pump's end of the controller.
 pub trait Told<'id> {
-    /// The port served a TBTT of the station's schedule.
-    fn tbtt(&mut self, event: TbttEvent);
-
     /// The gate's closing ended: the gate is shut.
     fn gate_closed(&mut self);
 
@@ -521,16 +496,26 @@ struct Kept {
     sleep: Sleep,
 }
 
-/// The sooner of two rests: a round before any wake, else the earlier
-/// instant, a wake with none being the latest.
-fn earliest(first: Rest, second: Rest) -> Rest {
-    match (first, second) {
-        (Rest::Round, _) | (_, Rest::Round) => Rest::Round,
-        (Rest::Wake(Some(a)), Rest::Wake(Some(b))) => Rest::Wake(Some(a.min(b))),
-        (Rest::Wake(Some(at)), Rest::Wake(None)) | (Rest::Wake(None), Rest::Wake(Some(at))) => {
-            Rest::Wake(Some(at))
+/// What a section leaves to do. When the engine wants a call though nothing came
+/// it says itself ([`Engine::deadline`]), at any time: no section's answer holds an instant
+/// that a later one could lose.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Rest {
+    /// Nothing until something comes: a fact of the port, the network, a command, or the
+    /// engine's deadline.
+    Event,
+    /// A round is owed ([`Engine::round`]), in the pump's next pass.
+    Round,
+}
+
+impl Rest {
+    /// What two sections leave: a round when either does.
+    #[must_use]
+    pub const fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Event, Self::Event) => Self::Event,
+            (Self::Round, _) | (_, Self::Round) => Self::Round,
         }
-        (Rest::Wake(None), Rest::Wake(None)) => Rest::Wake(None),
     }
 }
 
@@ -544,7 +529,7 @@ fn earliest(first: Rest, second: Rest) -> Rest {
 const fn engine_refusal(
     staging: usize,
     window: usize,
-    max_window: u16,
+    max_window: Option<oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow>,
     lent: usize,
     frames: usize,
 ) -> Option<&'static str> {
@@ -552,7 +537,12 @@ const fn engine_refusal(
         Some("the buffers out at once are 1 to the port's FRAMES")
     } else if staging > PLACES {
         Some("a port stages into at most the contract's PLACES")
-    } else if window == 0 || window > max_window as usize {
+    } else if window == 0
+        || match max_window {
+            Some(most) => window > most.get() as usize,
+            None => true,
+        }
+    {
         Some("the receive window is 1 to the capabilities' rx_block_ack_max_window")
     } else if window >= staging {
         Some("the receive window is below the port's staging places: WINDOW < STAGING")
@@ -570,9 +560,6 @@ pub struct ReceivePolicy {
     /// How long a receive agreement's reorder holds a hole open before it
     /// gives the missing frames up.
     pub gap: Duration,
-    /// The most units the port's ring holds, which the composition builds
-    /// it of: what a key's renewal reads at most.
-    pub ring: RingUnits,
     /// How long an MSDU in fragments may take from its first to its last
     /// (dot11MaxReceiveLifetime, IEEE Std 802.11-2020, 10.5).
     pub reassembly: Duration,
@@ -586,24 +573,6 @@ pub struct InterfacePolicy<K> {
     /// How many receive agreements one of its peers may have at once: its banks are
     /// all its peers'.
     pub agreements: BankShare,
-}
-
-/// How many received units a port's ring holds at most, one at least.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RingUnits(NonZeroU8);
-
-impl RingUnits {
-    /// A ring of `UNITS`.
-    pub const fn constant<const UNITS: u8>() -> Self {
-        Self(
-            const {
-                match NonZeroU8::new(UNITS) {
-                    Some(units) => units,
-                    None => panic!("a ring holds a unit at least"),
-                }
-            },
-        )
-    }
 }
 
 /// The units of one moment that may still lie in the port's ring, one at
@@ -620,7 +589,7 @@ struct Backlog(NonZeroUsize);
 impl Backlog {
     /// Of this moment: what a ring holds at most.
     fn of(ring: RingUnits) -> Self {
-        Self(NonZeroUsize::from(ring.0))
+        Self(NonZeroUsize::from(ring.get()))
     }
 
     /// What is left after a round that staged `staged` units and left the
@@ -652,8 +621,6 @@ pub struct Engine<
 > {
     /// The buffers a section grants at most.
     budget: u8,
-    /// The most units the port's ring holds.
-    ring: RingUnits,
     /// The installation's transmit gate, whose state lies here alone.
     gate: TransmitGate<'id>,
     /// The received units the engine holds for the network.
@@ -979,10 +946,10 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let places = self.advance_places(turn);
-        earliest(places, self.intake(turn))
+        places.and(self.intake(turn))
     }
 
-    /// The port's transmit facts: each chain's end, then
+    /// The port's transmit fact: each chain's end, then
     /// the places' waits, then the intake.
     pub fn transmitted<
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
@@ -992,13 +959,11 @@ where
         D: BackoffSource,
     >(
         &mut self,
-        facts: TxFacts,
-        tbtt: Signal,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        self.ended(facts, tbtt, turn);
+        self.ended(turn);
         let places = self.advance_places(turn);
-        earliest(places, self.intake(turn))
+        places.and(self.intake(turn))
     }
 
     /// The ring has units: one receive round.
@@ -1014,7 +979,7 @@ where
     ) -> Rest {
         let rest = self.receive_round(None, turn).rest;
         // A wait the round ended (the air quiet for a key) advances.
-        earliest(rest, self.advance_places(turn))
+        rest.and(self.advance_places(turn))
     }
 
     /// The network gave lent units back: one receive round, which takes
@@ -1031,11 +996,10 @@ where
     ) -> Rest {
         let rest = self.receive_round(None, turn).rest;
         // A wait the round ended (the air quiet for a key) advances.
-        earliest(rest, self.advance_places(turn))
+        rest.and(self.advance_places(turn))
     }
 
-    /// A receive wake's instant: the pressure episode's bound or the ring's
-    /// continuation. One receive round.
+    /// [`Self::deadline`] came. One receive round.
     pub fn due<
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
@@ -1048,7 +1012,20 @@ where
     ) -> Rest {
         let rest = self.receive_round(None, turn).rest;
         // A wait the round ended (the air quiet for a key) advances.
-        earliest(rest, self.advance_places(turn))
+        rest.and(self.advance_places(turn))
+    }
+
+    /// When the engine wants [`Self::due`] though nothing comes: the first moment at which what
+    /// waits for the network is late, a hole of a reorder is given up, or an agreement was
+    /// idle too long. `None`: nothing of it waits by the clock.
+    ///
+    /// It is what stands now, whichever section ran last: a pump asks it as it goes to wait
+    /// and keeps nothing.
+    pub fn deadline(&self) -> Option<Instant> {
+        [self.receive.bound(), self.parts.deadline()]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// Take the network's answers, in their order: a frame it wrote is laid, a buffer it
@@ -1277,7 +1254,7 @@ where
     ) -> Rest {
         let received = self.receive_round(None, turn).rest;
         let places = self.advance_places(turn);
-        earliest(earliest(received, places), self.intake(turn))
+        received.and(places).and(self.intake(turn))
     }
 
     /// A pairwise key is to be replaced: read what the ring holds now, so that what
@@ -1287,12 +1264,12 @@ where
     ///
     /// What lands meanwhile is not waited for ([`Backlog`]).
     ///
-    /// Longest run: `ring` units and one round's staging places more.
+    /// Longest run: the port's `RING` units and one round's staging places more.
     fn read_out<N: Network<P::Room, P::Lent, PEERS, MSDU>, R, E, C: Told<'id>, D: BackoffSource>(
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        let mut backlog = Backlog::of(self.ring);
+        let mut backlog = Backlog::of(P::RING);
         loop {
             let round = self.receive_round(None, turn);
             match backlog.after(round.staged, round.ring) {
@@ -1315,13 +1292,11 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         if let GateNow::Closing(closing) = self.gate.now()
-            && closing
-                .poll(turn.port, turn.now, &mut Tbtt::of(&mut *turn.told))
-                .is_ok()
+            && closing.poll(turn.port, turn.now).is_ok()
         {
             turn.told.gate_closed();
         }
-        self.write_waiting(turn).unwrap_or(Rest::Wake(None))
+        self.write_waiting(turn).unwrap_or(Rest::Event)
     }
 
     /// Each key's write that waits, once its peer's air is quiet, and its end
@@ -1346,9 +1321,9 @@ where
             };
             let after = match written {
                 KeyWritten::Removed => self.receive_round(None, turn).rest,
-                KeyWritten::Installed => Rest::Wake(None),
+                KeyWritten::Installed => Rest::Event,
             };
-            rest = Some(rest.map_or(after, |before| earliest(before, after)));
+            rest = Some(rest.map_or(after, |before| before.and(after)));
             turn.told.key_ended(peer, written);
         }
         rest
@@ -1391,7 +1366,7 @@ where
             if self.publish(turn) == Publishing::Nothing {
                 break match granted {
                     Granting::Owed => Rest::Round,
-                    Granting::Granted | Granting::Nothing => Rest::Wake(None),
+                    Granting::Granted | Granting::Nothing => Rest::Event,
                 };
             }
         }
@@ -1531,8 +1506,7 @@ where
         )
     }
 
-    /// Settle every chain the port ended, and serve the port's transmit
-    /// facts.
+    /// Settle every chain the port ended.
     fn ended<
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
@@ -1541,8 +1515,6 @@ where
         D: BackoffSource,
     >(
         &mut self,
-        facts: TxFacts,
-        tbtt: Signal,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) {
         // A chain a hardware queue at most.
@@ -1559,9 +1531,6 @@ where
             }
             self.queues.charge(ended.queue, ended.cost);
         }
-        // A hardware queue may be free again.
-        turn.port
-            .serve(facts, tbtt, turn.now, &mut Tbtt::of(&mut *turn.told));
     }
 }
 
@@ -1634,9 +1603,8 @@ where
             verified: turn.now,
             sleep: Sleep::Awake,
         };
-        let ampdu = turn.port.ampdu_capabilities();
         let station = link.data.header.receiver();
-        self.part_mut().plane.link(peer, link, ampdu, kept);
+        self.part_mut().plane.link(peer, link, kept);
         turn.network.linked(peer.peer(), station);
         self.0.intake(turn)
     }
@@ -1658,7 +1626,7 @@ where
             None => radio.receive_round(None, turn).rest,
         };
         let places = radio.advance_places(turn);
-        earliest(earliest(received, places), radio.intake(turn))
+        received.and(places).and(radio.intake(turn))
     }
 
     /// End `peer`'s receive agreements: what they retain goes back
@@ -1899,6 +1867,42 @@ impl<
     }
 }
 
+/// What an interface's receive rule is now ([`FlowingData::rule`]).
+pub enum ReceiveRule<'a, 'id, I> {
+    /// None is set.
+    Off(NoRule<'a, 'id, I>),
+    /// One is.
+    Set(SetRule<'a, 'id, I>),
+}
+
+/// The place of a rule that is not set.
+pub struct NoRule<'a, 'id, I> {
+    off: RuleOff<'a, 'id, I>,
+    own: IndividualAddress,
+}
+
+/// The place of a set rule.
+pub struct SetRule<'a, 'id, I>(RuleSet<'a, 'id, I>);
+
+impl<'id, I: InterfaceRole> NoRule<'_, 'id, I> {
+    /// Set `rule` on `port`, at the interface's own address.
+    pub fn set<P: ControlCommands<'id>>(self, rule: &I::Receive<P::Caps>, port: &mut P) {
+        let _: RuleSet<'_, 'id, I> = self.off.set(port, self.own, rule);
+    }
+}
+
+impl<'id, I: InterfaceRole> SetRule<'_, 'id, I> {
+    /// `rule` holds from now on.
+    pub fn change<P: ControlCommands<'id>>(&mut self, rule: &I::Receive<P::Caps>, port: &mut P) {
+        self.0.change(port, rule);
+    }
+
+    /// End the rule: the address and the rule leave the hardware.
+    pub fn end<P: ControlCommands<'id>>(self, port: &mut P) {
+        let _: RuleOff<'_, 'id, I> = self.0.end(port);
+    }
+}
+
 /// What a linked peer's key place is now.
 pub enum KeyPlace<'a, E, M: Interface> {
     /// Empty, and no write waits: a key may be installed.
@@ -1982,6 +1986,18 @@ where
             PeerPlace::Linked(LinkedPeer { engine, peer })
         } else {
             PeerPlace::Free(FreePeer { engine, peer })
+        }
+    }
+
+    /// The interface's receive rule: what of the air reaches it. It is the controller's to
+    /// give; until it is set the hardware holds neither the interface's address nor a rule, and
+    /// receives nothing for it. The radio's stop ends it ([`StoppedData::rest`]).
+    pub fn rule(&mut self) -> ReceiveRule<'_, 'id, I> {
+        let part = self.0.part_mut();
+        let own = part.own;
+        match part.rule.now() {
+            RuleNow::Off(off) => ReceiveRule::Off(NoRule { off, own }),
+            RuleNow::Set(set) => ReceiveRule::Set(SetRule(set)),
         }
     }
 
@@ -2224,7 +2240,7 @@ where
         let radio = &mut *self.engine.0;
         let Rounded { rest, .. } = radio.receive_round(Some((self.peer.peer(), action)), turn);
         // A wait the round ended (the air quiet for a key) advances.
-        earliest(rest, radio.advance_places(turn))
+        rest.and(radio.advance_places(turn))
     }
 
     /// Take the next number of the link's own space, for a frame of the
@@ -2747,7 +2763,7 @@ where
             .slot(&mut engine.part_mut().keys)
             .next(Some(key));
         let places = engine.0.advance_places(turn);
-        earliest(places, engine.0.intake(turn))
+        places.and(engine.0.intake(turn))
     }
 }
 
@@ -2828,7 +2844,7 @@ where
         let read = engine.0.read_out(turn);
         engine.give_up_holes(peer, turn);
         let left = Self { engine, peer }.leaves(Some(key), turn);
-        earliest(read, left)
+        read.and(left)
     }
 
     /// The installed key leaves, for `next` when there is one.
@@ -2886,7 +2902,7 @@ impl<'id> EmptyGroupKey<'_, 'id> {
     ///
     /// The slot was empty and no key of the ID was installed. A frame of a removed
     /// one that is read later is told by the port as an earlier key's.
-    pub fn install<P: ControlCommands<'id>>(
+    pub fn install<P: LinkCommands<'id>>(
         self,
         key: &Ccmp128Key,
         received: CcmpPacketNumber,
@@ -3210,7 +3226,6 @@ impl<
     ) -> Self {
         Self {
             budget: if budget == 0 { 1 } else { budget },
-            ring: policy.ring,
             gate,
             receive: Receive::new(policy.late, Fragments::new(fragments, policy.reassembly)),
             queues: TxQueues::new(),
@@ -3347,8 +3362,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let Self(mut engine, _) = self;
-        let ampdu = turn.port.ampdu_capabilities();
-        engine.part_mut().link(link, ampdu);
+        engine.part_mut().link(link);
         turn.network.linked(names::group(), GROUP_ADDRESS);
         engine.0.intake(turn)
     }
@@ -3742,8 +3756,8 @@ pub use group::{EmptyGroupTxKey, GroupPeer, GroupTxKeyPlace, InstalledGroupTxKey
 use group::{GROUP_ADDRESS, GROUP_TID, Sleeper, WindowIs};
 pub use keys::NewKey;
 use keys::{Asked, KeyIs};
-use part::{AccessPointParts, Both, Data, Has, Interface, Parts, StationParts, disown};
-pub use part::{BothAddresses, Part};
+use part::{AccessPointParts, Both, Data, Has, Interface, StationParts, disown};
+pub use part::{BothAddresses, Part, Parts};
 pub use receive::{AMSDU_MSDUS, CopyPermit, EthernetSpan, LendPermit, Room, RxRefusal, RxRefusals};
 use receive::{Receive, Ring, Rounded};
 

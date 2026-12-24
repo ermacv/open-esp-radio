@@ -31,7 +31,6 @@ in the CCMP header, which retries retain.
 | Events | One asynchronous stream of owned events with exactly one consumer; loss is counted, never silent (the receive port's keeper counts each frame it had no place for) |
 | Capabilities | What the backend supports and does autonomously, read before submission |
 | Lifecycle | Enable, disable and cancellation of submitted work, each with a terminal event; disable ends the work in flight first |
-| Clock | The backend's radio time with its resolution and its relation to monotonic time (`ClockInfo`), see [time](time.md) |
 
 - **Correlation identities.** Each port has its own identity type, so a
   completion of one port cannot be taken for another's work.

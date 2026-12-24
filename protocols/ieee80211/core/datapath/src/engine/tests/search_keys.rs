@@ -366,9 +366,7 @@ impl<'w, 'id> World<'w, 'id> {
             Move::Ends => {
                 let waited = self.writing();
                 self.around.port.set_air(BEST_EFFORT, Air::Ack);
-                let _ =
-                    self.engine
-                        .transmitted(TxFacts::DUE, Signal::Quiet, &mut self.around.turn());
+                let _ = self.engine.transmitted(&mut self.around.turn());
                 self.around.port.set_air(BEST_EFFORT, Air::Hold);
                 if waited && !self.writing() {
                     self.reached.push(Fact::WroteAtAChainsEnd);

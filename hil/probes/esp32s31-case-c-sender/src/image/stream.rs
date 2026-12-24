@@ -3,11 +3,11 @@
 //! each chain's end settled before the next goes. The plane numbers, lays,
 //! aggregates, bounds and retries as in the product; the probe gives it a
 //! link, one TID's agreement and the rate the host asks, and counts.
-use super::installed::{Layout, ampdu};
+use super::installed::Layout;
 use super::rates::{Caps, ampdu_air, single_air};
 use super::transmit::{
-    Addresses, AggregatePlan, BUFFERS, BYTES, FRAME, MOST_SUBFRAMES, ProbePort, Record, Sender,
-    SinglePlan, edca, install_key, remove_key, tx_phase,
+    Addresses, AggregatePlan, BUFFERS, BYTES, FRAME, ProbePort, Record, Sender, SinglePlan, edca,
+    install_key, remove_key, tx_phase,
 };
 use super::{Duration, Failure, Timer, service, wait_micros};
 use core::marker::PhantomData;
@@ -19,7 +19,7 @@ use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AmpduRate, BackoffDraw, BackoffSource, BlockAckReport, FrameRoom, FrontLength,
     HardwareIs, Ieee80211Capabilities, InterfaceRole, Laying, NoBuffer, NotLaid, OpenGate,
-    PortBase, PortRate, Protection, Publish, Published, QueueNow, RadioPort, RetryPlan, RetryStage,
+    PortBase, PortRate, PortRates, Protection, Publish, Published, QueueNow, RetryPlan, RetryStage,
     Sent, SentOf, Settlement, SingleEnd, Station, SupportedEdca, TxOutcome, TxPort, TxTypes,
     Waiting,
 };
@@ -604,9 +604,7 @@ impl<'id> Sender<'_, 'id> {
             port: tx_link,
             numbers: TxNumbers::new(counter, Some([counter; 8])),
         };
-        laying
-            .plane
-            .link(queue.peer(), made, ampdu(MOST_SUBFRAMES), ());
+        laying.plane.link(queue.peer(), made, ());
         laying.plane.agreement(queue, window);
         // Whether the disturbed stream's withdrawal is still to come.
         let mut disturb = request.disturb;

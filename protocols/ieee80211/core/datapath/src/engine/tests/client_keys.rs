@@ -101,7 +101,7 @@ fn ends<'id>(
     category: WmmAccessCategory,
 ) {
     around.port.set_air(category, Air::Ack);
-    let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+    let _ = engine.transmitted(&mut around.turn());
     around.port.set_air(category, Air::Hold);
 }
 
@@ -356,7 +356,7 @@ fn a_poll_ends_with_the_key_its_msdu_went_under() {
         assert_eq!(around.port.published().len(), 1);
         let _ = key!(engine, 0, Installed).remove(&mut around.turn());
         around.port.set_air(BEST_EFFORT, Air::NoAck);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         around.port.set_air(BEST_EFFORT, Air::Hold);
         assert_eq!(around.seen.0, [Event::Lost(DataLoss::LeftBehind)]);
         let key = key_for(CLIENT_A, 9);
@@ -381,7 +381,7 @@ fn a_number_a_sleeper_may_have_seen_is_not_drawn_again() {
         around.port.land(&uplink(0x1148, CLIENT_A), meta());
         let _ = engine.received(&mut around.turn());
         around.port.set_air(BEST_EFFORT, Air::NoAck);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = engine.transmitted(&mut around.turn());
         around.port.set_air(BEST_EFFORT, Air::Hold);
         let _ = key!(engine, 0, Installed).remove(&mut around.turn());
         let _ = key!(engine, 0, Empty).install(key_for(CLIENT_A, 9), &mut around.turn());

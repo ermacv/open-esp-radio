@@ -1,39 +1,6 @@
 extern crate std;
 
 use super::*;
-use oer_portable_time_values::{ClockRelation, Duration};
-
-#[test]
-fn the_monotonic_clock_counts_microseconds_of_the_image_clock() {
-    assert_eq!(
-        ClockInfo::<Port>::MONOTONIC_MICROS.monotonic,
-        Some(ClockRelation::IDENTICAL)
-    );
-    assert_eq!(
-        ClockInfo::<Port>::MONOTONIC_MICROS.resolution,
-        Duration::from_micros(1)
-    );
-}
-
-/// A test port's domain.
-enum Port {}
-
-#[test]
-fn a_clocks_resolution_and_its_relation_are_both_compared() {
-    let clock = |micros, monotonic| ClockInfo::<Port> {
-        resolution: Duration::from_micros(micros),
-        monotonic,
-    };
-    let one = clock(1, Some(ClockRelation::IDENTICAL));
-    assert_eq!(one, ClockInfo::MONOTONIC_MICROS);
-    assert_ne!(one, clock(2, Some(ClockRelation::IDENTICAL)));
-    assert_ne!(one, clock(1, None));
-    assert_ne!(one, clock(2, None));
-    assert_eq!(
-        std::format!("{:?}", clock(1, None)),
-        "ClockInfo { resolution: DomainDuration(1), monotonic: None }"
-    );
-}
 
 /// A component that keeps the path it is issued at.
 struct Named;

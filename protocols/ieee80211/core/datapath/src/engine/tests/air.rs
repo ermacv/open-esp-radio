@@ -31,7 +31,7 @@ fn ends<'id, const CLIENTS: usize, const PEERS: usize>(
         Queues<Queue = QueueId<PEERS>, Grant = Grant<ModelRoom, PEERS, MSDU>>,
 {
     around.port.set_air(BEST_EFFORT, air);
-    let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+    let _ = engine.transmitted(&mut around.turn());
     around.port.set_air(BEST_EFFORT, Air::Hold);
 }
 

@@ -24,7 +24,7 @@ use oer_protocols_ieee80211_wire::security::Spp;
 
 use super::{
     Agreement, AgreementSlot, ControlCommands, GatePort, GroupSlot, InstalledGroup,
-    InstalledPairwise, LinkCommands, PairwiseSlot, PortSink, ReceiveOff, Receiving, Sealed,
+    InstalledPairwise, LinkCommands, PairwiseSlot, ReceiveOff, Receiving, Sealed,
 };
 use crate::life::{LiveRunning, Stopped};
 use crate::{InterfaceRole, SupportedBlockAck};
@@ -298,7 +298,7 @@ impl<'id, I, L> GroupPlace<'id, I, L> {
 impl<'p, 'id, I: InterfaceRole, L> EmptyGroup<'p, 'id, I, L> {
     /// Install `key` under `key_id`; `live` is what the holder keeps of it
     /// while it is installed.
-    pub fn install<P: ControlCommands<'id>>(
+    pub fn install<P: LinkCommands<'id>>(
         self,
         port: &mut P,
         key_id: GroupKeyId,
@@ -325,7 +325,7 @@ impl<'p, 'id, I: InterfaceRole, L> LiveGroup<'p, 'id, I, L> {
 
     /// Remove the installed key; what the holder kept of it goes to
     /// `ended`.
-    pub fn remove<P: ControlCommands<'id>>(
+    pub fn remove<P: LinkCommands<'id>>(
         self,
         port: &mut P,
         ended: impl FnOnce(&mut L),
@@ -777,7 +777,7 @@ impl<'p, 'id> OpenGate<'p, 'id> {
 }
 
 impl<'p, 'id> ClosingGate<'p, 'id> {
-    /// Poll the gate's closing through `sink`: once what is on the air
+    /// Poll the gate's closing: once what is on the air
     /// ended, the place is shut.
     ///
     /// # Errors
@@ -787,10 +787,9 @@ impl<'p, 'id> ClosingGate<'p, 'id> {
         self,
         port: &mut P,
         now: Instant,
-        sink: &mut impl PortSink,
     ) -> Result<ShutGate<'p, 'id>, Self> {
         let place = self.place;
-        if port.poll_close(Sealed::new(), now, sink).is_pending() {
+        if port.poll_close(Sealed::new(), now).is_pending() {
             return Err(Self { place });
         }
         place.is = GateIs::Shut;
