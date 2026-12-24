@@ -1,0 +1,258 @@
+//! A station's lane over the data engine and the model port: a command goes down and its end comes
+//! back with the ticket it went with, whatever the data does, and the lane ends whole.
+
+use core::mem::MaybeUninit;
+use core::num::NonZeroU8;
+use core::pin::pin;
+use core::task::{Context, Waker};
+
+use oer_portable_memory_hand_over::{Circulating, Circulation, Ends, generation};
+use oer_portable_time_values::{Duration, Instant};
+use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    BackoffDraw, BackoffSource, Channel, ChannelWidth, KeyWritten, ManagementTxPlan, PortPools,
+    PortRate, Received, RegulatedChannel, RetryPlan, RxMetadata, Signal, SupportedChannel, TxPort,
+};
+use oer_protocols_ieee80211_core_datapath::engine::{
+    ClientEvent, CopyPermit, EndWord, EngineOfStation, EthernetSpan, FragmentContext, FrameClass,
+    FrameEnd, FrameOf, FrameOrder, GivenFrame, InterfacePolicy, LendPermit, Peer, Rates,
+    ReceivePolicy, Rest, Room, STATION_COMMANDS, StationCommand, StationEnd, StationTickets,
+    StationWord, Told, Turn, Unsent,
+};
+use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends};
+use oer_protocols_ieee80211_core_datapath::plane::{AggregateRates, BssData, PpduPlan, RateLesson};
+use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
+use oer_protocols_ieee80211_core_datapath::record::Frame;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, BankShare};
+use oer_protocols_ieee80211_runtime::station::{
+    ControllerEnd, RadioEnd, StationTicket, give_ends, take_commands,
+};
+use oer_protocols_ieee80211_testing_model::{
+    MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelBlock,
+    ModelCaps, ModelLent, ModelPort, ModelRoom, StationModel,
+};
+use oer_protocols_ieee80211_wire::block_ack::frame::{AmsduSupport, BlockAckWindow};
+use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
+use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
+use oer_protocols_ieee80211_wire::frame::FrameProtection;
+use oer_protocols_ieee80211_wire::management::DialogToken;
+use oer_protocols_ieee80211_wire::phy::LegacyRate;
+use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
+use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
+use oer_protocols_ieee80211_wire::tsf::TimeUnits;
+use oer_protocols_radio_contracts_installation::{Mint, branded};
+
+type Port<'id> = ModelPort<'id, StationModel, MODEL_PLACES, Frame, TxList<1>>;
+const MSDU: usize = MODEL_TX_BYTES - DataHeaderTemplate::MAX_PREFIX_LEN;
+type StationEngine<'id, 'lane> = EngineOfStation<
+    'id,
+    Port<'id>,
+    8,
+    MODEL_GROUPS,
+    MODEL_AGREEMENTS,
+    MSDU,
+    MODEL_TX_BYTES,
+    MODEL_TX_BUFFERS,
+    { MODEL_PLACES - 1 },
+    StationTicket<'lane>,
+>;
+
+/// A network, a policy and a controller of nothing: no link is made.
+struct Nobody;
+
+impl Receives<ModelLent, 1> for Nobody {
+    fn round_begins(&mut self) {}
+    fn room(&self, _peer: Peer<1>) -> Room {
+        Room::new(0, 0)
+    }
+    fn lent(&mut self, _: Peer<1>, _: LendPermit, _: ModelLent, _: EthernetSpan) {}
+    fn copied(&mut self, _: Peer<1>, _: CopyPermit, _: &[u8]) {}
+}
+
+impl Sends<ModelRoom, 1, MSDU> for Nobody {
+    const GROUP_FRAMES: u8 = 0;
+
+    fn linked(&mut self, _: Peer<1>, _: Eui48) {}
+    fn left(&mut self, _: Peer<1>) {}
+    fn raised(&mut self) -> QueueSet<1> {
+        QueueSet::EMPTY
+    }
+    fn grant(&mut self, _: Grant<ModelRoom, 1, MSDU>) {
+        panic!("nothing was raised");
+    }
+    fn answer(&mut self) -> Option<Answer<ModelRoom, 1, MSDU>> {
+        None
+    }
+}
+
+impl<'id> Rates<'id, ModelCaps> for Nobody {
+    fn single<const PEERS: usize>(
+        &mut self,
+        _: PpduPlan<PEERS>,
+    ) -> RetryPlan<PortRate<'id, ModelCaps>> {
+        panic!("no data goes");
+    }
+    fn aggregate<const PEERS: usize>(
+        &mut self,
+        _: PpduPlan<PEERS>,
+    ) -> Option<AggregateRates<'id, ModelCaps>> {
+        None
+    }
+    fn learn<A: Copy, B: Copy, D: Copy, const PEERS: usize>(
+        &mut self,
+        _: Peer<PEERS>,
+        _: RateLesson<A, B, D>,
+        _: Instant,
+    ) {
+    }
+}
+
+impl<'id> Told<'id> for Nobody {
+    fn gate_closed(&mut self) {}
+    fn key_ended<const PEERS: usize>(&mut self, _: Peer<PEERS>, _: KeyWritten) {}
+    fn frame<M: RxMetadata, const PEERS: usize>(&mut self, _: FrameOf<PEERS>, _: &Received<'_, M>) {
+    }
+    fn group_heard<const PEERS: usize>(&mut self, _: Peer<PEERS>, _: GroupKeyId) {}
+    fn client<const PEERS: usize>(&mut self, _: ClientEvent<PEERS>) {}
+    fn tid_named<const PEERS: usize>(
+        &mut self,
+        _: Peer<PEERS>,
+        _: WmmUserPriority,
+        _: SequenceNumber,
+    ) {
+    }
+}
+
+impl BackoffSource for Nobody {
+    fn draw(&mut self) -> BackoffDraw {
+        BackoffDraw(0)
+    }
+}
+
+/// Two commands go down over an engine whose data rests: each comes back once, with the ticket of
+/// its kind, and the frame's with a block. The lane is whole then, and its memory another's.
+#[test]
+fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
+    let permitted = oer_protocols_radio_regulatory::TEST_DOMAIN
+        .permit(RegulatedChannel::from(
+            Channel::ghz2_4(1, ChannelWidth::Mhz20).unwrap(),
+        ))
+        .unwrap();
+    let on = SupportedChannel::<ModelCaps>::new(permitted).unwrap();
+    let mut circulation =
+        Circulation::<StationWord<ModelBlock>, EndWord<ModelBlock>, STATION_COMMANDS>::new();
+    let lane = &mut circulation;
+    let test = pin!(branded(
+        async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
+            let install = mint.into_pools();
+            let mut port = Port::new(install.key, on);
+            generation(async |grant| {
+                let Circulating {
+                    send,
+                    receive,
+                    raise,
+                    take,
+                    tickets,
+                } = lane.split(grant);
+                let mut radio = RadioEnd {
+                    commands: receive,
+                    ends: raise,
+                };
+                let StationTickets {
+                    frame,
+                    ask,
+                    agreement,
+                } = StationTickets::of(tickets);
+                let mut station = ControllerEnd {
+                    commands: send,
+                    ends: take,
+                };
+                let mut slot = MaybeUninit::uninit();
+                let engine = StationEngine::place(
+                    &mut slot,
+                    8,
+                    ReceivePolicy {
+                        late: Duration::from_millis(10),
+                        gap: Duration::from_millis(100),
+                        reassembly: Duration::from_millis(500),
+                    },
+                    (
+                        IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 1])).unwrap(),
+                        InterfacePolicy {
+                            bss: BssData::unknown(),
+                            agreements: BankShare::new(MODEL_AGREEMENTS as u8),
+                        },
+                    ),
+                    install.data,
+                    install.gate,
+                    &mut [] as &mut [FragmentContext; 0],
+                );
+                let free = port.buffers_free().get();
+                let order = FrameOrder {
+                    class: FrameClass::Probe,
+                    sealed: FrameProtection::Unprotected,
+                    plan: ManagementTxPlan::new(LegacyRate::Ofdm6M, NonZeroU8::MIN),
+                    until: Instant::from_micros(1_000),
+                };
+                let block = port.lend_block().unwrap();
+                let Ok(given) = GivenFrame::encode(block, order, |_| Some(24)) else {
+                    panic!("a header fits");
+                };
+                station.send(StationCommand::Frame(frame, given));
+                station.send(StationCommand::Ask(
+                    ask,
+                    AgreementAsk {
+                        tid: WmmUserPriority::UP0,
+                        dialog_token: DialogToken::new(1),
+                        window: BlockAckWindow::new(8).unwrap(),
+                        amsdu: AmsduSupport::NotSupported,
+                        timeout: TimeUnits::new(0),
+                    },
+                ));
+                assert_eq!(give_ends(engine, &mut radio, &mut port), Signal::Quiet);
+                let mut turn = Turn {
+                    port: &mut port,
+                    network: &mut Nobody,
+                    rates: &mut Nobody,
+                    events: &mut (),
+                    told: &mut Nobody,
+                    draws: &mut Nobody,
+                    now: Instant::from_micros(1),
+                };
+                let rest = take_commands(engine, &mut radio, Rest::Event, &mut turn);
+                assert_eq!(rest, Rest::Event);
+                assert_eq!(give_ends(engine, &mut radio, &mut port), Signal::Raised);
+                assert_eq!(give_ends(engine, &mut radio, &mut port), Signal::Quiet);
+                let Some(StationEnd::Asked(ask, FrameEnd::NotSent(Unsent::Over))) = station.take()
+                else {
+                    panic!("nobody was asked");
+                };
+                let Some(StationEnd::Frame(frame, FrameEnd::NotSent(Unsent::Stopped), block)) =
+                    station.take()
+                else {
+                    panic!("the data rests");
+                };
+                assert!(station.take().is_none());
+                port.block_unused(block);
+                assert_eq!(port.buffers_free().get(), free);
+                let RadioEnd { commands, .. } = radio;
+                let _whole = Circulation::reunite(
+                    Ends {
+                        send: station.commands,
+                        receive: commands,
+                        take: station.ends,
+                    },
+                    StationTickets {
+                        frame,
+                        ask,
+                        agreement,
+                    }
+                    .into_lane(),
+                );
+            })
+            .await;
+        }
+    ));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(Future::poll(test, &mut cx).is_ready());
+}

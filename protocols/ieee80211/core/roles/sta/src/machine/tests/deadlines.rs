@@ -126,10 +126,8 @@ fn late_authentication_terminal_overflow_finishes_connect_once_with_all_credits(
         // Expire attempt 1, allowing attempt 2 to publish at this finite time.
         let deadline = world.station.poll_deadline().unwrap();
         world.input(deadline, StaInput::Tick);
-        let Some(StaAction::Transmit(transmit)) = poll!(world, deadline) else {
-            panic!()
-        };
-        transmitted(record!(world), transmit);
+        let transmit = given!(world, deadline, "the second attempt");
+        world.transmitted(transmit);
         world.frames.clear();
         world.take();
         world.end_transmissions(late);

@@ -247,12 +247,21 @@ impl<K, const PEERS: usize, const FRAMES: usize, const WINDOW: usize>
     }
 }
 
-/// The reply owed to one peer of one TID: the last one, since a newer request
+/// The reply to one peer of one TID: the last one, since a newer request
 /// is answered in place of the older, and one that asks anew needs no DELBA
 /// of what ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Owed {
     Nothing,
+    /// It is to be written.
+    Yet(Reply),
+    /// It was written, and lies with its holder until it went.
+    Written(Reply),
+}
+
+/// What a peer is replied.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Reply {
     /// The running agreement's own response, which its session has: nothing
     /// once it ended.
     Acceptance,
@@ -620,13 +629,13 @@ impl<
             tid: asked.tid(),
         };
         let (outcome, reply) = match self.request(port, now, lane, from, asked, events) {
-            Ok(outcome) => (outcome, Owed::Acceptance),
+            Ok(outcome) => (outcome, Reply::Acceptance),
             Err(declined) => (
                 AddbaOutcome::Refused(declined.status),
-                Owed::Decline(declined),
+                Reply::Decline(declined),
             ),
         };
-        *self.reply(lane) = reply;
+        *self.reply(lane) = Owed::Yet(reply);
         report(events, || RxBlockAckEvent::Requested {
             lane,
             requested: asked.window(),
@@ -779,7 +788,7 @@ impl<
         };
         if matches!(reason, AgreementStop::Timeout | AgreementStop::InvalidGap) {
             // This end gave it up: its peer is told.
-            *self.reply(lane) = Owed::Delba;
+            *self.reply(lane) = Owed::Yet(Reply::Delba);
         }
         report(events, || RxBlockAckEvent::Stopped { lane, reason });
         report(events, || reordered(lane, ReorderCause::Stop, &moved));
@@ -791,7 +800,7 @@ impl<
     }
 
     /// The replies `peer` is owed, by their TIDs, each with its lane, until
-    /// [`Self::sent`] retires it.
+    /// [`Self::written`] says that it lies.
     pub fn replies(
         &self,
         peer: Index<PEERS>,
@@ -801,13 +810,13 @@ impl<
             let lane = RxLane { peer, tid };
             let response = |response: AddbaResponse| RxBlockAckReply::Response(response.encode());
             let reply = match tid.select(replies) {
-                Owed::Nothing => return None,
-                Owed::Acceptance => {
+                Owed::Nothing | Owed::Written(_) => return None,
+                Owed::Yet(Reply::Acceptance) => {
                     let bank = self.banks.get(self.bank(lane)?)?;
                     response(active(bank)?.session.response())
                 }
-                Owed::Decline(declined) => response(*declined),
-                Owed::Delba => RxBlockAckReply::Delba(encode_delba(
+                Owed::Yet(Reply::Decline(declined)) => response(*declined),
+                Owed::Yet(Reply::Delba) => RxBlockAckReply::Delba(encode_delba(
                     tid,
                     DelbaInitiator::Recipient,
                     ReasonCode::TIMEOUT,
@@ -817,17 +826,38 @@ impl<
         })
     }
 
-    /// The reply owed to `lane` left, or will never be owed again.
-    pub fn sent(&mut self, lane: RxLane<PEERS>) {
-        *self.reply(lane) = Owed::Nothing;
+    /// The reply owed to `lane` was written.
+    pub fn written(&mut self, lane: RxLane<PEERS>) {
+        let place = self.reply(lane);
+        if let Owed::Yet(reply) = *place {
+            *place = Owed::Written(reply);
+        }
     }
 
-    /// The DELBA that was owed to `lane` never went: it is owed again, unless the peer asked anew
-    /// meanwhile.
-    pub fn unsent_delba(&mut self, lane: RxLane<PEERS>) {
-        let owed = *self.reply(lane);
-        if owed == Owed::Nothing && self.bank(lane).is_none() {
-            *self.reply(lane) = Owed::Delba;
+    /// Whether what was written for `lane` is its reply still: the peer did not ask anew, and an
+    /// agreement that was accepted runs.
+    pub fn lies(&self, lane: RxLane<PEERS>) -> bool {
+        match lane.tid.select(lane.peer.entry(&self.replies)) {
+            Owed::Written(Reply::Acceptance) => self.bank(lane).is_some(),
+            Owed::Written(Reply::Decline(_) | Reply::Delba) => true,
+            Owed::Nothing | Owed::Yet(_) => false,
+        }
+    }
+
+    /// The reply that was written for `lane` went.
+    pub fn sent(&mut self, lane: RxLane<PEERS>) {
+        let place = self.reply(lane);
+        if let Owed::Written(_) = *place {
+            *place = Owed::Nothing;
+        }
+    }
+
+    /// The reply that was written for `lane` did not go: it is owed again, unless the peer asked
+    /// anew meanwhile.
+    pub fn unsent(&mut self, lane: RxLane<PEERS>) {
+        let place = self.reply(lane);
+        if let Owed::Written(reply) = *place {
+            *place = Owed::Yet(reply);
         }
     }
 

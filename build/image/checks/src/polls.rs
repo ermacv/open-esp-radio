@@ -1,0 +1,145 @@
+//! The check of `polls`: no hart waits in a loop on a word behind the data
+//! cache.
+//!
+//! A hart that loads one cached address again and again may keep the other
+//! hart's miss waiting for good, in the arbitration that every image runs
+//! with (`ESP_IDF_ISSUE_19369_DCACHE_ARBITRATION`). The loads that do so are
+//! the analysis's ([`oer_build_image_stack::Poll`]); which memory lies behind
+//! the cache is the chip's map.
+//!
+//! What it refuses: a load of an address behind the cache in a loop that
+//! waits or counts; a loop that waits and whose address the analysis cannot
+//! read, since the silence would hide the first; and one that waits while it
+//! loads from its own stack, which may lie in the cached memory. An atomic
+//! update goes round only while another writes, and is lawful anywhere. What
+//! else it cannot read is in the report ([`Polls::render`]).
+//!
+//! A probe that polls so on purpose names the function in its manifest, and
+//! a name that no such loop answers to is refused.
+//!
+//! [`Polls::render`]: oer_build_image_report::polls::Polls::render
+
+use std::collections::BTreeSet;
+
+use oer_build_chip_facts::Region;
+use oer_build_image_report::polls::{Ends, Poll, Polls, Reads};
+use oer_build_image_stack::{Lines, LoadAddress, Turns};
+
+use crate::Result;
+use crate::stack::Image;
+
+/// What a load at `address` reads, `cached` the regions behind the data cache.
+fn reads(address: &LoadAddress, cached: &[Region]) -> Reads {
+    match address {
+        LoadAddress::Exact(addresses) => {
+            let addresses: Vec<u32> = addresses.iter().map(|address| address.get()).collect();
+            if addresses.iter().any(|&address| {
+                let (start, end) = (u64::from(address), u64::from(address) + 1);
+                cached
+                    .iter()
+                    .any(|region| region.contains_range(start, end))
+            }) {
+                Reads::Cached { addresses }
+            } else {
+                Reads::Uncached { addresses }
+            }
+        }
+        LoadAddress::Stack => Reads::Stack,
+        LoadAddress::Unread => Reads::Unread,
+    }
+}
+
+/// The record's part over the functions of `image`, the ROM's not among them.
+///
+/// # Errors
+///
+/// The image's debug information cannot be read.
+pub(crate) fn part(image: &Image, cached: &[Region], root: &std::path::Path) -> Result<Polls> {
+    let lines = Lines::of(&image.elf)?;
+    let root = format!("{}/", root.display());
+    let mut polls = Vec::new();
+    for function in &image.functions {
+        let Some(facts) = image.analysis.functions.get(&function.address) else {
+            continue;
+        };
+        for poll in &facts.polls {
+            polls.push(Poll {
+                site: poll.site.get(),
+                function: image
+                    .names
+                    .label(function.address)
+                    .map_or_else(|| function.label(), str::to_owned),
+                source: lines
+                    .source_line(poll.site)?
+                    .map(|line| line.strip_prefix(&root).map_or(line.clone(), str::to_owned)),
+                reads: reads(&poll.address, cached),
+                ends: match poll.turns {
+                    Turns::Wait => Ends::Waits,
+                    Turns::Count => Ends::Counts,
+                    Turns::Change => Ends::Settles,
+                },
+            });
+        }
+    }
+    polls.sort_by_key(|poll| poll.site);
+    polls.dedup();
+    Ok(Polls { polls })
+}
+
+/// Whether the rule forbids `poll`.
+fn forbidden(poll: &Poll) -> bool {
+    match (&poll.reads, poll.ends) {
+        (Reads::Cached { .. }, Ends::Waits | Ends::Counts)
+        | (Reads::Stack | Reads::Unread, Ends::Waits) => true,
+        (Reads::Uncached { .. }, _)
+        | (Reads::Cached { .. }, Ends::Settles)
+        | (Reads::Stack | Reads::Unread, Ends::Counts | Ends::Settles) => false,
+    }
+}
+
+/// The check: no load of `polls` is forbidden but in a function that `declared`
+/// names, and each of these has one behind the data cache.
+///
+/// # Errors
+///
+/// The forbidden loads, each with its function and line, or a declared
+/// function without one.
+pub(crate) fn held(polls: &Polls, declared: &[String]) -> Result<()> {
+    let mut answered = BTreeSet::new();
+    let mut refused = Vec::new();
+    for poll in polls.polls.iter().filter(|poll| forbidden(poll)) {
+        if matches!(poll.reads, Reads::Cached { .. })
+            && let Some(name) = declared.iter().find(|name| **name == poll.function)
+        {
+            answered.insert(name);
+            continue;
+        }
+        refused.push(format!(
+            "  {:#010x} in {} at {}: {}",
+            poll.site,
+            poll.function,
+            poll.source.as_deref().unwrap_or("?"),
+            poll.text()
+        ));
+    }
+    if !refused.is_empty() {
+        return Err(format!(
+            "loops that load one address again and again, which behind the data cache may keep \
+             the other hart waiting for good: wait for a wake, or poll a word whose place the \
+             code names in SRAM:\n{}",
+            refused.join("\n")
+        )
+        .into());
+    }
+    if let Some(name) = declared.iter().find(|name| !answered.contains(name)) {
+        return Err(format!(
+            "the manifest declares that `{name}` polls a word behind the data cache, and no loop \
+             of the image does so there"
+        )
+        .into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

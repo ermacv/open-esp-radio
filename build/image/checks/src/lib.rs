@@ -7,8 +7,9 @@
 //! assembled here.
 //!
 //! [`Gates`] are the checks an image build runs: `cargo fw build` enforces those
-//! of the interrupt stacks, of the task stacks, of large copies and of what a future
-//! holds of its own; `cargo fw run` and the stand's harness report every check.
+//! of the interrupt stacks, of the task stacks, of large copies, of what a future
+//! holds of its own and of the loops that wait on cached memory; `cargo fw run` and the
+//! stand's harness report every check.
 //! Every check reads what it needs from the chip profile and the stack
 //! policy, whatever the chip's boot kind. A requested check whose data is
 //! absent is a [`CheckResult::MissingContract`], which fails an enforced check: a
@@ -43,6 +44,7 @@ pub mod interrupts;
 pub mod linker;
 pub mod panics;
 pub mod placement;
+mod polls;
 pub mod roots;
 pub mod sections;
 pub mod sizes;
@@ -94,6 +96,8 @@ pub struct CheckInput<'a> {
     pub taken: &'a oer_build_image_stack::taken::Fact,
     /// The trap entries the image installs in place of the chip's.
     pub installed: &'a [crate::roots::InstalledTrap],
+    /// The functions that wait on a word behind the data cache on purpose.
+    pub cached_polls: &'a [String],
     /// The clock each check's time is measured by.
     pub clock: oer_build_image_report::steps::Clock<'a>,
 }
@@ -189,6 +193,8 @@ pub enum Check {
     Copies,
     /// What each future holds of its own across a wait, against the policy's limit.
     Futures,
+    /// The loops that load one address again and again.
+    Polls,
 }
 
 /// Which requested checks must pass for the build to succeed.
@@ -218,6 +224,7 @@ impl Enforced {
                     PANICS => Check::Panics,
                     COPIES => Check::Copies,
                     FUTURES => Check::Futures,
+                    POLLS => Check::Polls,
                     _ => return false,
                 };
                 checks.contains(&check)
@@ -250,6 +257,8 @@ pub struct Gates {
     /// What each future holds of its own across a wait, held to the policy's
     /// limit ([`futures::held`]).
     pub futures: bool,
+    /// No hart waits in a loop on a word behind the data cache ([`polls::held`]).
+    pub polls: bool,
     /// The caller's own audit of the runtime ELF.
     pub audit: Option<Audit>,
 }
@@ -266,6 +275,7 @@ impl Gates {
             panics: true,
             copies: true,
             futures: true,
+            polls: true,
             audit: None,
         }
     }
@@ -283,6 +293,7 @@ impl Gates {
             panics: checks.contains(&Check::Panics),
             copies: checks.contains(&Check::Copies),
             futures: checks.contains(&Check::Futures),
+            polls: checks.contains(&Check::Polls),
             audit: None,
         }
     }
@@ -296,6 +307,7 @@ const PLACEMENT: &str = "placement";
 const PANICS: &str = "panics";
 const COPIES: &str = "copies";
 const FUTURES: &str = "futures";
+const POLLS: &str = "polls";
 const AUDIT: &str = "audit";
 
 /// The code sections of the mask ROM, from `profile`'s pinned `[rom]` ELF at
@@ -652,6 +664,7 @@ impl Gates {
                 (self.panics, PANICS),
                 (self.copies, COPIES),
                 (self.futures, FUTURES),
+                (self.polls, POLLS),
                 (self.audit.is_some(), AUDIT),
             ]
             .into_iter()
@@ -807,6 +820,29 @@ impl Gates {
                     "runtime: interrupt masks and stretches",
                     masks_and_stretches,
                 )
+            }));
+            threads.push(scope.spawn(|| {
+                context.timed("runtime: polls", |context, piece| {
+                    let result = match &context.profile.facts.memory {
+                        None => CheckResult::MissingContract(
+                            "the chip's facts name no memory map".to_owned(),
+                        ),
+                        Some(memory) => {
+                            match polls::part(context.image, &memory.cached(), input.root) {
+                                Err(error) => CheckResult::Failed(error.to_string()),
+                                Ok(polls) => {
+                                    let result = ran(polls::held(&polls, input.cached_polls));
+                                    piece.add(Part::Polls { polls });
+                                    result
+                                }
+                            }
+                        }
+                    };
+                    if self.polls {
+                        piece.results.push((POLLS.to_owned(), result));
+                    }
+                    Ok(())
+                })
             }));
             threads.push(scope.spawn(|| {
                 context.timed("runtime: sizes", |context, piece| {
@@ -1302,10 +1338,11 @@ mod enforcement_tests {
             (Check::Panics, PANICS),
             (Check::Copies, COPIES),
             (Check::Futures, FUTURES),
+            (Check::Polls, POLLS),
         ] {
             let enforced = Enforced::Only([check].into());
             for requested in [
-                FRAMES, STACK, INTERRUPTS, PLACEMENT, PANICS, COPIES, FUTURES, AUDIT,
+                FRAMES, STACK, INTERRUPTS, PLACEMENT, PANICS, COPIES, FUTURES, POLLS, AUDIT,
             ] {
                 assert_eq!(enforced.requires(requested), requested == name);
                 assert!(Enforced::All.requires(requested));

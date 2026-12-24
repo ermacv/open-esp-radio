@@ -43,6 +43,8 @@ pub(crate) struct CompileInput<'a> {
     stacks: &'a crate::stacks::StackChoices,
     /// The trap entries the image installs in place of the chip's.
     installed: &'a [oer_build_image_checks::roots::InstalledTrap],
+    /// The probe's functions that wait on a word behind the data cache on purpose.
+    cached_polls: &'a [String],
     own_reviews: &'a [oer_build_image_checks::stack::CoverageReview],
     panics: &'a oer_build_image_checks::panics::Contract,
     /// The highest hot level the image takes.
@@ -97,6 +99,8 @@ pub(crate) struct Declared<'a> {
     pub(crate) stacks: &'a crate::stacks::StackChoices,
     /// The trap entries the image installs in place of the chip's.
     pub(crate) installed: &'a [oer_build_image_checks::roots::InstalledTrap],
+    /// The probe's functions that wait on a word behind the data cache on purpose.
+    pub(crate) cached_polls: &'a [String],
     /// The image's reviews of its own assembly.
     pub(crate) reviews: &'a [oer_build_image_checks::stack::CoverageReview],
     pub(crate) panics: &'a oer_build_image_checks::panics::Contract,
@@ -127,6 +131,7 @@ pub(crate) fn build<H: Hold>(
         harts,
         stacks,
         installed,
+        cached_polls,
         reviews: own_reviews,
         panics,
         hot,
@@ -188,6 +193,7 @@ pub(crate) fn build<H: Hold>(
             harts,
             stacks,
             installed,
+            cached_polls,
             own_reviews,
             panics,
             hot,
@@ -248,6 +254,7 @@ pub(crate) fn build<H: Hold>(
                     taken: values.taken("bootstrap", None)?,
                     // The bootstrap installs no trap of the image's.
                     installed: &[],
+                    cached_polls: &[],
                     clock,
                 },
             )

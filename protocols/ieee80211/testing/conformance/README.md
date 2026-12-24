@@ -10,7 +10,8 @@ portable support alone.
 
 A backend's test implements `Harness<L>` for each layout it serves (its
 port, a channel, frames landed on the receive ring, the anomalies it can
-raise, a MAC held busy, a start that fails, the air held and released, a role's frame sent on
+raise, a MAC held busy, a start that fails, a start, a move or a stop held and released, a
+wait by the clock, the air held and released, a role's frame sent on
 a category and its chain settled, a transmit buffer lent to a writer and
 given back, the chains a category's queue carries,
 what the hardware was asked to program and its state, both also by
@@ -29,6 +30,10 @@ port's answers against them; it reads no bookkeeping of the port's.
 | `a_stop_takes_every_place_in_any_state` | Keys, an agreement and the rule written, the gate open, an anomaly or none: each place rests from the stopped radio and the hardware holds what it held before the start |
 | `the_indication_holds_until_the_stop` | An anomaly raises "the port needs a stop" in the facts, with no payload, until the stop is asked; none stands from there to the next start, whatever is seen meanwhile |
 | `a_failed_start_answers_its_indication` | An indication that rose between a start and its failure stands no longer, nor any other fact or deadline, and the next run is as the first |
+| `what_rises_wakes_whoever_polled_last` | The caller that polled the quiet facts last is woken as a unit lands, a lent unit comes home, a chain ends and each anomaly is seen; the fact stands when it asks, and a poll by itself wakes nobody |
+| `a_start_a_move_and_a_stop_wake_before_they_go_on` | Each answers "not yet" while the hardware holds it and wakes nobody meanwhile; as the hardware ends, whoever polled is woken and the next poll goes on |
+| `a_deadline_ends_as_it_comes` | Polled at the instant it names, the port says a fact, or names a later one, or none; a poll before it moves it no nearer |
+| `what_an_anomaly_leaves_is_given_or_quiet` | Units in the ring and ended chains stand as each anomaly is seen: while a fact stands its call gives something, then both are quiet and the indication stands alone |
 | `the_receive_fact_stands_while_a_round_has_work` | The receive fact is a level: it stands while a unit lies before the rounds and a place is free, after a round that asked for another one too, and while a lent unit that came home was taken by no round |
 | `the_transmit_fact_stands_until_the_settlement` | The transmit fact is a level: quiet while a chain is on the air, it stands from its end to its settlement |
 | `a_unit_is_in_one_place` | A unit taken in a round stays in its place, named by its handle; one not taken goes back at the close; a lent one comes home when the network drops it |
@@ -78,8 +83,12 @@ The reference model's tests also switch faults of the modelled hardware on
 that leaves the chains, a kept frame put at its list's tail, a kept frame's
 rewrite or record lost, an ended chain the queue does not let go, a stop
 that leaves the values, a key's removal that takes the other keys, a
-rule's end that leaves it set, and an agreement's end that clears the
-other interface's agreements.
+rule's end that leaves it set, an agreement's end that clears the
+other interface's agreements, a port that wakes nobody, an instant that stays
+named when it is past, a place that goes on speaking of what it no longer gives,
+an indication that stands to the stop's end, and a stop that never ends.
 
-The suite adds no executor: its polls use a no-op waker, and a port whose
-answer is pending is a failure of the property that met it.
+The suite adds no executor. A start, a move, a stop and a closing are polled a
+bounded number of times, and one that does not end fails the property that met it.
+Behind each "not yet" of the first three the caller, which counts its wakes, was
+woken before it asks again.

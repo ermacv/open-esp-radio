@@ -33,7 +33,7 @@ pub(super) fn agree<'id>(
     let NamePlace::Named(named) = linked.naming() else {
         panic!("the TID's places hold nothing of it: its number is told at once");
     };
-    let _ = named.tx_agreement(size, &mut around.turn());
+    let _ = named.tx_agreement(granted(size), &mut around.turn());
 }
 
 /// Client `peer`, at `client`, is offered the MSDUs `ids` while it is held:
@@ -221,5 +221,49 @@ fn a_protected_clients_data_waits_while_it_has_no_key() {
         assert_eq!(around.net.offered(), [1]);
         assert_eq!(around.port.rooms_out().get(), 0);
         assert!(around.port.published().is_empty());
+    });
+}
+
+/// Everything that is not QoS Data to one client is numbered by one counter of the interface: Data
+/// to two clients without QoS and to the group, each once and in the order it is laid (IEEE Std
+/// 802.11-2024, 10.3.2.14.2).
+#[test]
+fn clients_without_qos_and_the_group_share_one_row_of_numbers() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 8);
+        for (peer, client) in [(0, CLIENT_A), (1, CLIENT_B)] {
+            let _ = linked!(engine, peer).unlink(&mut around.turn());
+            let mut data = ap_flowing(&mut *engine);
+            let PeerPlace::Free(free) = data.client(Client::new(peer).unwrap()) else {
+                panic!("the client left");
+            };
+            let mut link = client_link(client);
+            link.data.header = DataHeaderTemplate::to_client(
+                IndividualAddress::new(Eui48::new(client)).unwrap(),
+                access_point_address(),
+                PeerQos::NonQos,
+                LinkProtection::Open,
+            );
+            let _ = free.link(link, Carrying::Carrying, &mut around.turn());
+        }
+        super::group::link(engine, &mut around, LinkProtection::Open);
+        for (id, to) in [
+            (1, CLIENT_A),
+            (2, super::group::ALL),
+            (3, CLIENT_B),
+            (4, CLIENT_A),
+        ] {
+            around.net.offer(id, UP0, to);
+            let _ = engine.offered(&mut around.turn());
+            ends(engine, &mut around, Air::Ack);
+        }
+        while !laid(&around).is_empty() {
+            ends(engine, &mut around, Air::Ack);
+        }
+        let numbers: Vec<_> = (0..around.port.published().len())
+            .map(|index| first_sequence(&around, index))
+            .collect();
+        assert_eq!(numbers, [0, 1, 2, 3]);
     });
 }

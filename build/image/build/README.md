@@ -137,7 +137,7 @@ D/I window. This grants no executable-flash exception.
 
 | Caller | Enforcement | Required checks |
 | --- | --- | --- |
-| `cargo fw build` | `Only({Interrupts, Stack, Copies, Futures})` | Interrupt stacks, task stacks and the bootstrap's, the runtime's large copies and what its futures hold of their own; frames and panic budgets in runtime/bootstrap are reports |
+| `cargo fw build` | `Only({Interrupts, Stack, Copies, Futures, Polls})` | Interrupt stacks, task stacks and the bootstrap's, the runtime's large copies, what its futures hold of their own and its loops that wait on cached memory; frames and panic budgets in runtime/bootstrap are reports |
 | `cargo fw run` | `Reported` | None |
 | The images the stand's harness builds | `Reported` | None |
 

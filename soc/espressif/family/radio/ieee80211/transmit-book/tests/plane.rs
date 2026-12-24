@@ -26,16 +26,15 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
 use oer_protocols_ieee80211_core_datapath::names::QueueOf;
-use oer_protocols_ieee80211_core_datapath::numbers::TxNumbers;
 use oer_protocols_ieee80211_core_datapath::plane::{
     AggregateRates, BssData, DataPlane, Form, HtLimits, NewLink, Order, PeerLink, PlanRates,
     PpduPlan, Publishing, Starting, TxWindow,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::{AggregatePlan, Frame, SinglePlan};
-use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_testing_model::{MODEL_PLACES, ModelCaps, ModelPort, StationModel};
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
+use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::data::{
     DataHeaderTemplate, IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN, PeerQos,
 };
@@ -638,7 +637,6 @@ fn link() -> (BssData<ModelCaps>, NewLink) {
         ..BssData::unknown()
     };
     let individual = |address| IndividualAddress::new(address).unwrap();
-    let counter = SequenceCounter::new(SequenceNumber::ZERO);
     let link = NewLink {
         data: PeerLink {
             header: DataHeaderTemplate::to_access_point(
@@ -655,7 +653,7 @@ fn link() -> (BssData<ModelCaps>, NewLink) {
             windows: [None; 8],
             management: FrameProtection::Unprotected,
         },
-        numbers: TxNumbers::new(counter, Some([counter; 8])),
+        first: SequenceNumber::ZERO,
     };
     (bss, link)
 }
@@ -722,7 +720,13 @@ fn over_the_book(body: impl for<'b, 'g, 'id> FnOnce(Bench<'b, 'g, 'id>)) {
             let (bss, link) = link();
             let mut plane = DataPlane::new(bss);
             plane.link(OF_PEER.peer(), link, ());
-            plane.agreement(OF_PEER, Some(TxWindow::new(SequenceNumber::ZERO, 8)));
+            plane.agreement(
+                OF_PEER,
+                Some(TxWindow::new(
+                    SequenceNumber::ZERO,
+                    BlockAckWindow::constant::<8>(),
+                )),
+            );
             body(Bench {
                 plane,
                 tx,

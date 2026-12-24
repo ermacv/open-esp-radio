@@ -40,7 +40,7 @@ extern crate std;
 
 use core::cell::Cell;
 use core::num::NonZeroU16;
-use core::task::{Context, Poll};
+use core::task::{Context, Poll, Waker};
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
 use oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule;
@@ -431,8 +431,8 @@ pub enum Part {
     NeedsStop,
     /// The lever: the next stop's busy bits hold, so its last resort runs.
     Busy,
-    /// The lever: the next stop's first poll answers "not yet".
-    StopHeld,
+    /// The lever: a start, a move and a stop answer "not yet".
+    LifeHeld,
 }
 
 /// A key or agreement slot of the modelled hardware.
@@ -447,7 +447,7 @@ enum Slot {
 pub struct Parts(u16);
 
 impl Parts {
-    const LEVERS: u16 = Self::bit(Part::Busy) | Self::bit(Part::StopHeld);
+    const LEVERS: u16 = Self::bit(Part::Busy) | Self::bit(Part::LifeHeld);
 
     const fn bit(part: Part) -> u16 {
         1 << part as u16
@@ -780,6 +780,16 @@ pub enum Fault {
     StopLeavesValues,
     /// A fact is said once: a poll takes it.
     FactsOnce,
+    /// The port wakes nobody.
+    WakesNobody,
+    /// What the port waits for by the clock never comes, and its instant stays named.
+    DeadlineStays,
+    /// The place that saw an anomaly goes on saying what it holds and does not give.
+    SeerSpeaks,
+    /// The indication stands to the stop's end, and not to its asking.
+    IndicationToTheEnd,
+    /// A stop answers "not yet" for good.
+    StopNeverEnds,
 }
 
 /// What an arena's publication put on the air.
@@ -818,11 +828,37 @@ impl Place {
     }
 }
 
+/// Whoever polled the model last and is not woken yet.
+#[derive(Clone, Default)]
+struct Waits(Rc<Cell<Option<Waker>>>);
+
+impl Waits {
+    /// Whoever polls with `cx` waits.
+    fn of(&self, cx: &Context<'_>) {
+        self.0.set(Some(cx.waker().clone()));
+    }
+
+    /// Something came: whoever waits is woken.
+    fn wake(&self) {
+        if let Some(waker) = self.0.take() {
+            waker.wake();
+        }
+    }
+}
+
 /// A unit lent to the network: its drop returns it to the model's ring.
-#[derive(Debug)]
 pub struct ModelLent {
     place: Index<PORT_PLACES>,
     returns: Rc<Cell<PlaceSet>>,
+    waits: Waits,
+}
+
+impl core::fmt::Debug for ModelLent {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ModelLent")
+            .field("place", &self.place)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ModelLent {
@@ -835,6 +871,7 @@ impl ModelLent {
 impl Drop for ModelLent {
     fn drop(&mut self) {
         self.returns.set(self.returns.get().with(self.place));
+        self.waits.wake();
     }
 }
 
@@ -891,6 +928,8 @@ pub struct ModelPort<
     /// and how many more do.
     traffic: (Vec<u8>, usize),
     returns: Rc<Cell<PlaceSet>>,
+    /// Whoever polled last.
+    waits: Waits,
     /// The frames the next aggregate's BlockAck acknowledges.
     acknowledge: Option<FrameSet>,
     /// Every publication, in order.
@@ -984,6 +1023,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             stamp: Stamp(0),
             traffic: (Vec::new(), 0),
             returns: Rc::new(Cell::new(PlaceSet::EMPTY)),
+            waits: Waits::default(),
             acknowledge: None,
             published: Vec::new(),
             record: Vec::new(),
@@ -994,6 +1034,13 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
 
     fn call(&mut self) {
         self.counts.calls = self.counts.calls.saturating_add(1);
+    }
+
+    /// Whoever polls with `cx` is woken by what comes next.
+    fn waits(&self, cx: &Context<'_>) {
+        if self.fault != Some(Fault::WakesNobody) {
+            self.waits.of(cx);
+        }
     }
 
     /// A shut gate is used, by a retune or an opening: counted while the
@@ -1085,6 +1132,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     fn lands(&mut self, landed: Landed) {
         if self.ring.len() < MODEL_RING {
             self.ring.push_back(landed);
+            self.waits.wake();
         }
     }
 
@@ -1185,6 +1233,9 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         air: Air,
     ) {
         *self.airs.at_mut(category) = air;
+        if air != Air::Hold && self.chains.iter().any(|chain| chain.on == category) {
+            self.waits.wake();
+        }
     }
 
     /// Make the next start or retune fail with `failure`.
@@ -1207,6 +1258,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         self.anomaly = Some(anomaly);
         if self.phase != Phase::Stopping {
             self.parts.on(Part::NeedsStop);
+            self.waits.wake();
         }
     }
 
@@ -1215,9 +1267,15 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         self.due = Some((at, anomaly));
     }
 
-    /// The next stop's first poll answers "not yet".
-    pub fn hold_stop(&mut self) {
-        self.parts.on(Part::StopHeld);
+    /// A start, a move and a stop answer "not yet" until [`Self::release_life`].
+    pub const fn hold_life(&mut self) {
+        self.parts.on(Part::LifeHeld);
+    }
+
+    /// What [`Self::hold_life`] held may go on: whoever polled it is woken.
+    pub fn release_life(&mut self) {
+        self.parts.off(Part::LifeHeld);
+        self.waits.wake();
     }
 
     /// Let the next aggregate's BlockAck acknowledge only the frames of
@@ -1557,7 +1615,12 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
                 | Fault::EndClearsOtherAgreements
                 | Fault::DetachStuck
                 | Fault::StopLeavesValues
-                | Fault::FactsOnce,
+                | Fault::FactsOnce
+                | Fault::WakesNobody
+                | Fault::DeadlineStays
+                | Fault::SeerSpeaks
+                | Fault::IndicationToTheEnd
+                | Fault::StopNeverEnds,
             ) => category,
         }
     }
@@ -1728,10 +1791,14 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
     fn poll_start(
         &mut self,
         starting: Starting<'id>,
-        _cx: &mut Context<'_>,
+        cx: &mut Context<'_>,
         _now: Instant,
     ) -> Result<StartPoll<'id>, StartFailed<'id>> {
         self.call();
+        if self.parts.has(Part::LifeHeld) {
+            self.waits(cx);
+            return Ok(StartPoll::Pending(starting));
+        }
         if let Some(cause) = self.start_failure.take() {
             self.take_down();
             self.parts.off(Part::NeedsStop);
@@ -1766,10 +1833,14 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
     fn poll_retune(
         &mut self,
         retuning: Retuning<'id>,
-        _cx: &mut Context<'_>,
+        cx: &mut Context<'_>,
         _now: Instant,
     ) -> Result<RetunePoll<'id>, RetuneFailure<'id>> {
         self.call();
+        if self.parts.has(Part::LifeHeld) {
+            self.waits(cx);
+            return Ok(RetunePoll::Pending(retuning));
+        }
         if let Some(cause) = self.start_failure.take() {
             // The radio does not run; its stop takes it down.
             self.phase = Phase::RetuneFailed;
@@ -1786,7 +1857,9 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
     fn stop(&mut self, _right: &mut StopRight<'id>, from: StopFrom<'id>) -> Stopping<'id> {
         self.call();
         // The indication has its answer.
-        self.parts.off(Part::NeedsStop);
+        if self.fault != Some(Fault::IndicationToTheEnd) {
+            self.parts.off(Part::NeedsStop);
+        }
         self.due = None;
         self.phase = Phase::Stopping;
         self.key.stop(from)
@@ -1795,11 +1868,16 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
     fn poll_stop(
         &mut self,
         stopping: Stopping<'id>,
-        _cx: &mut Context<'_>,
+        cx: &mut Context<'_>,
         _now: Instant,
     ) -> StopPoll<'id> {
         self.call();
-        if self.parts.take(Part::StopHeld) {
+        if self.parts.has(Part::LifeHeld) {
+            self.waits(cx);
+            return StopPoll::Pending(stopping);
+        }
+        if self.fault == Some(Fault::StopNeverEnds) {
+            cx.waker().wake_by_ref();
             return StopPoll::Pending(stopping);
         }
         self.abort_air();
@@ -1818,16 +1896,18 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
             self.fault = None;
         }
         self.anomaly = None;
+        self.parts.off(Part::NeedsStop);
         self.phase = Phase::Stopped;
         StopPoll::Stopped(self.key.stopped(stopping))
     }
 
-    fn poll_units_home(&mut self, _cx: &mut Context<'_>) -> Poll<UnitsHome<'id>> {
+    fn poll_units_home(&mut self, cx: &mut Context<'_>) -> Poll<UnitsHome<'id>> {
         self.call();
         let returned = self.returns.replace(PlaceSet::EMPTY);
         self.free(returned);
         let lent = self.places.iter().any(|place| place.is == PlaceIs::Lent);
         if lent || !self.lent.out.is_empty() {
+            self.waits(cx);
             Poll::Pending
         } else {
             Poll::Ready(self.key.units_home())
@@ -1859,23 +1939,27 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> PortRates<'id>
 impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> PortWake<'id>
     for ModelPort<'id, L, PLACES, R, Q>
 {
-    fn poll_facts(&mut self, _cx: &mut Context<'_>, now: Instant) -> Facts {
+    fn poll_facts(&mut self, cx: &mut Context<'_>, now: Instant) -> Facts {
         self.call();
-        if let Some((_, anomaly)) = self.due.take_if(|(at, _)| *at <= now) {
+        let comes = self.fault != Some(Fault::DeadlineStays);
+        if let Some((_, anomaly)) = self.due.take_if(|(at, _)| comes && *at <= now) {
             self.raise(anomaly);
         }
+        self.waits(cx);
         // A chain on the air raises once its queue's air, as it is set now,
         // answers; an end not yet settled stays raised.
         self.answer();
         // The place that saw an anomaly gives nothing, and says nothing of what it holds.
-        let ended = self.anomaly != Some(Anomaly::DetachStuck)
+        let anomaly = self
+            .anomaly
+            .filter(|_| self.fault != Some(Fault::SeerSpeaks));
+        let ended = anomaly != Some(Anomaly::DetachStuck)
             && self
                 .chains
                 .iter()
                 .any(|chain| matches!(chain.is, ChainIs::Ended(_)));
-        let lies = self.anomaly != Some(Anomaly::WalkerLast)
-            && !self.ring.is_empty()
-            && self.free_places() > 0;
+        let lies =
+            anomaly != Some(Anomaly::WalkerLast) && !self.ring.is_empty() && self.free_places() > 0;
         let signal = |stands| match stands {
             true => Signal::Raised,
             false => Signal::Quiet,
@@ -2527,6 +2611,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
         ModelLent {
             place,
             returns: Rc::clone(&self.returns),
+            waits: self.waits.clone(),
         }
     }
 

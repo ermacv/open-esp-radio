@@ -1,14 +1,13 @@
 //! The station and the data engine together, over the model port: every frame
 //! the station hears comes through the engine, and every key and link it asks
-//! for is the engine's. What the engine cannot do yet is said at
-//! [`Meeting::withheld`].
+//! for is the engine's, and so is every frame it sends.
 
 use super::*;
 use core::cell::RefCell;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, BackoffSource, GateNow, PortPools, PortRate, PortRates, RadioPort, Received,
-    RetryPlan, RxMetadata, StartPoll,
+    RetryPlan, RxMetadata, StartPoll, TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     ClientEvent, CopyPermit, DataPlace, EngineOfStation, EthernetSpan, FlowingData,
@@ -246,10 +245,8 @@ struct Meeting<'e, 'm> {
     /// The MSDUs the network offers as the link is handed over: between the
     /// association and any key.
     at_handover: Vec<u8>,
-    /// The station's protected frames, which are not sent: the engine does
-    /// not draw the packet number of a frame that is not its own yet. The
-    /// station is told they went.
-    withheld: Vec<Vec<u8>>,
+    /// The world's blocks of the frames that the engine has in the port's.
+    blocks: VecDeque<Block>,
 }
 
 macro_rules! turn {
@@ -321,17 +318,37 @@ impl<'m> Meeting<'_, 'm> {
         self.end_chains(now);
     }
 
-    /// The data MPDUs that went on the air: each its tag, whether it was
+    /// The network's MPDUs that went on the air: each its tag, whether it was
     /// protected and its packet number.
     fn went(&self) -> Vec<(u8, bool, u8)> {
         self.port
             .published()
             .iter()
             .flat_map(|publication| &publication.frames)
+            .filter(|frame| {
+                let snap = if frame[1] & 0x40 != 0 { 32 } else { 24 };
+                frame[0] == 0x08 && frame.get(snap + 6..snap + 8) == Some(&[0x08, 0x00][..])
+            })
             .map(|frame| {
                 let protected = frame[1] & 0x40 != 0;
                 let number = if protected { frame[24] } else { 0 };
                 (*frame.last().unwrap(), protected, number)
+            })
+            .collect()
+    }
+
+    /// The EAPOL that went on the air: whether it was protected, and its packet number.
+    fn eapol(&self) -> Vec<(bool, u8)> {
+        self.port
+            .published()
+            .iter()
+            .flat_map(|publication| &publication.frames)
+            .filter_map(|frame| {
+                let protected = frame[1] & 0x40 != 0;
+                let snap = if protected { 32 } else { 24 };
+                let eapol =
+                    frame[0] == 0x08 && frame.get(snap + 6..snap + 8) == Some(&[0x88, 0x8e][..]);
+                eapol.then_some((protected, if protected { frame[24] } else { 0 }))
             })
             .collect()
     }
@@ -349,17 +366,18 @@ impl DataEngine for Meeting<'_, '_> {
     fn link(&mut self, now: Instant, action: crate::link::LinkAction<Caps>) {
         use crate::link::{LinkAction, LinkHandover};
         match action {
-            LinkAction::HandOver(LinkHandover { data, numbers, .. }) => {
+            LinkAction::HandOver(LinkHandover { data, .. }) => {
                 let link = StationLink {
                     // The same link at the model's capabilities.
                     bss: BssData {
                         edca: SupportedEdca::new(data.bss.edca.get()).unwrap(),
                         protection: data.bss.protection,
                         color: data.bss.color,
+                        own: data.bss.own,
                     },
                     link: NewLink {
                         data: data.peer,
-                        numbers,
+                        first: SequenceNumber::ZERO,
                     },
                 };
                 {
@@ -383,14 +401,13 @@ impl DataEngine for Meeting<'_, '_> {
                 self.end_chains(now);
             }
             LinkAction::Return => {
-                let next = linked!(self, |linked| {
-                    let next = linked.own_number().unwrap();
-                    let _ = linked.unlink(&mut turn!(self, now));
-                    next
-                });
-                self.told.0.push_back(EngineTold::LinkReturned(next));
+                let mut data = flowing(self.engine);
+                let PeerPlace::Linked(linked) = data.access_point() else {
+                    panic!("the access point is linked");
+                };
+                let _ = linked.unlink(&mut turn!(self, now));
             }
-            LinkAction::Agreement { .. } | LinkAction::Edca(_) | LinkAction::Sequence(_) => {
+            LinkAction::Edca(_) => {
                 panic!("the test's network asks for none");
             }
         }
@@ -443,16 +460,32 @@ impl DataEngine for Meeting<'_, '_> {
         });
     }
 
-    fn send(&mut self, transmit: &mut StaTransmit<'_, Caps>) {
-        let FrameNumber::Link { space, protected } = transmit.number else {
-            return;
+    fn command(&mut self, now: Instant, command: StationCommand<(), Block>) {
+        let StationCommand::Frame(ticket, mut given) = command else {
+            panic!("the test's network has no agreements");
         };
-        assert_eq!(space, LinkSpace::Station, "the test's BSS has no WMM");
-        let number = linked!(self, |linked| linked.own_number()).unwrap();
-        crate::link::number(transmit, number).unwrap();
-        if protected {
-            self.withheld
-                .push(transmit.bytes[..frame_length(transmit)].to_vec());
+        // The world's block is of no port: the frame goes in one of this port's.
+        let order = *given.order();
+        let mpdu = given.mpdu().to_vec();
+        self.blocks.push_back(given.into_block());
+        let block = self.port.lend_block().expect("a buffer is free");
+        let Ok(frame) = GivenFrame::encode(block, order, |octets| {
+            octets[..mpdu.len()].copy_from_slice(&mpdu);
+            Some(mpdu.len())
+        }) else {
+            panic!("it is as long");
+        };
+        let command = StationCommand::Frame(ticket, frame);
+        let _ = self.engine.command(command, &mut turn!(self, now));
+        self.end_chains(now);
+        while let Some(end) = self.engine.ended(&mut self.port) {
+            let StationEnd::Frame(ticket, end, block) = end else {
+                panic!("a frame's");
+            };
+            self.port.block_unused(block);
+            let home = self.blocks.pop_front().expect("one frame at a time");
+            let end = StationEnd::Frame(ticket, end, home);
+            self.told.0.push_back(EngineTold::Ended(end));
         }
     }
 
@@ -512,7 +545,7 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
                 told: Controller::default(),
                 losses: Losses::default(),
                 at_handover: Vec::new(),
-                withheld: Vec::new(),
+                blocks: VecDeque::new(),
             };
             let ((), _) =
                 flowing(meeting.engine).gate(&mut turn!(meeting, Instant::EPOCH), |gate, port| {
@@ -658,8 +691,11 @@ fn a_protected_link_carries_the_handshake_then_data_under_its_key_alone() {
 
             // The group key is renewed, and answered under the pairwise key.
             world.hears(at(50), &group_message1(&ptk, 3, 2), engine);
-            assert_eq!(engine.withheld.len(), 1);
-            assert_eq!(engine.withheld[0][1] & 0x40, 0x40);
+            assert_eq!(
+                engine.eapol(),
+                [(false, 0), (false, 0), (true, 5)],
+                "Messages 2 and 4 in the open, and Group Message 2"
+            );
             assert_eq!(engine.group_places(), [true, true]);
             // The first group frame under the new key ends the old one.
             let mut frame = protected_received(from_access_point(5, 0x45), 1);
@@ -681,20 +717,18 @@ fn a_protected_link_carries_the_handshake_then_data_under_its_key_alone() {
             assert!(world.station.keys.clear());
             assert!(!engine.is_linked());
             assert_eq!(engine.port.pairwise_installed(), None);
-            // The station's own frames and the data took their numbers from
-            // one space, as this BSS has no WMM, the Deauthentication after
-            // the link's end too: no number twice.
+            // The station's own frames, before the link, under it and after it, and the data take
+            // their numbers from one space, as this BSS has no WMM: each once, and none is lost.
             assert_eq!(world.frames.last().unwrap()[..2], [0xc0, 0]);
-            let data = engine.port.published().iter();
-            let mut numbers: Vec<_> = data
+            let numbers: Vec<_> = engine
+                .port
+                .published()
+                .iter()
                 .flat_map(|publication| &publication.frames)
-                .chain(&world.frames)
                 .map(|frame| u16::from_le_bytes([frame[22], frame[23]]) >> 4)
                 .collect();
-            let taken = numbers.len();
-            numbers.sort_unstable();
-            numbers.dedup();
-            assert_eq!(numbers.len(), taken);
+            assert!(numbers.iter().copied().eq(0..numbers.len() as u16));
+            assert!(numbers.len() > world.frames.len());
             // Without a link the network's data ends there, unsent.
             let went = engine.went().len();
             engine.offer(at(61), 5);
@@ -710,6 +744,33 @@ fn a_protected_link_carries_the_handshake_then_data_under_its_key_alone() {
             world.hears(at(133), &retry_message3(&ptk, 2, 0x99), engine);
             assert_eq!(engine.went()[went..], [(6, true, 1)]);
             assert!(engine.losses.0.is_empty());
+        });
+    });
+}
+
+/// On a BSS with QoS Messages 2 and 4 go over the held link, in the open and as Data without QoS, and
+/// the data the network offered behind the release that Message 4 brings.
+#[test]
+fn a_handshake_goes_over_a_held_link_with_qos() {
+    meeting(|engine| {
+        installed(|mint| {
+            let mut world = World::with_security(mint, 3, personal());
+            engine.at_handover = std::vec![1];
+            let wmm = wmm_element(1, 3, 10);
+            let beacon = with_element(&wpa2_beacon(), &wmm);
+            let response = with_element(&association_response(0), &wmm);
+            world.join_over(0, engine, &beacon, &response);
+            let before = engine.port.published().len();
+            world.hears(at(32), &message1(), engine);
+            let ptk = handshake_keys();
+            world.hears(at(33), &retry_message3(&ptk, 2, 0x99), engine);
+            assert!(world.station.is_connected());
+            let went: Vec<_> = engine.port.published()[before..]
+                .iter()
+                .flat_map(|publication| &publication.frames)
+                .map(|frame| (frame[0], frame[1] & 0x40 != 0))
+                .collect();
+            assert_eq!(went, [(0x08, false), (0x08, false), (0x88, true)]);
         });
     });
 }
@@ -736,13 +797,18 @@ fn data_goes_on_under_a_renewed_pairwise_key() {
             engine.offer(at(50), 3);
             assert_eq!(engine.port.pairwise_installed(), first);
             world.hears(at(51), &renewed(4, 2, 0x77), engine);
-            assert_eq!(engine.withheld.len(), 2, "Messages 2 and 4, protected");
+            assert_eq!(
+                engine.eapol()[2..],
+                [(true, 3), (true, 5)],
+                "Messages 2 and 4 under the old key"
+            );
             let second = engine.port.pairwise_installed();
             assert!(second.is_some());
             assert_ne!(second, first);
 
             engine.offer(at(60), 4);
-            assert_eq!(engine.went()[2..], [(3, true, 3), (4, true, 1)]);
+            // Message 2 took the number before it, and Message 4 the one behind.
+            assert_eq!(engine.went()[2..], [(3, true, 4), (4, true, 1)]);
             assert!(engine.losses.0.is_empty());
             engine.hear(at(61), &protected_received(from_access_point(9, 0x41), 1));
             assert_eq!(engine.net.received.len(), 1);

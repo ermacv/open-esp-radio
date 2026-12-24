@@ -41,6 +41,16 @@ and its jump through `t0` is a return only by rule 3
 ([below](#the-alternate-link-registers-return)). Prebuilt compiler-runtime
 code has rules of its own ([below](#the-toolchains-archives)).
 
+## A load that a loop repeats
+
+`FunctionFacts::polls` ([`polls`](src/polls.rs)) are the loads that a loop of the function
+reaches again past no store, call, fence or `wfi` and past no write of their base register,
+or at an address the value analysis knows whole. Each says what ends its loop. The loop
+**counts** where a register that a later turn reads moves by itself, what a load or a CSR
+gives not counted as its own movement. It **settles** where its instructions are one ring in
+which the loaded value is compared with a register that then takes it, and only a difference
+stays in the ring. Every other **waits**; a loop inside one that counts is asked by itself.
+
 ## A link's taken fact
 
 `taken::assemble` is the one assembler of a link's taken-address fact,

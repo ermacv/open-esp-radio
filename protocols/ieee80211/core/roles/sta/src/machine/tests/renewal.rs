@@ -103,8 +103,8 @@ fn message4_out<'id>(mint: Mint<'id, TestPools>) -> (World<'id>, usize) {
     (world, before)
 }
 
-fn end_message4(world: &mut World<'_>, now: Instant, outcome: Outcome) {
-    world.outcomes.push_back((outcome, true));
+fn end_message4(world: &mut World<'_>, now: Instant, outcome: FrameEnd) {
+    world.outcomes.push_back(outcome);
     world.end_transmissions(now);
     world.run(now);
 }
@@ -126,7 +126,7 @@ fn the_new_key_is_installed_after_message_4_was_delivered_under_the_old_one() {
         assert_eq!(response_counters(&world, before), [3, 4]);
         assert_eq!(world.frames[before + 1][1] & 0x40, 0x40, "protected");
         assert_eq!(key_work(&mut world), [], "Message 4 is still out");
-        end_message4(&mut world, at(52), ended(End::Delivered));
+        end_message4(&mut world, at(52), FrameEnd::Delivered);
         let new = new_keys();
         assert_ne!(new.temporal_key().as_bytes(), old.temporal_key().as_bytes());
         assert_eq!(
@@ -198,13 +198,13 @@ fn a_message_1_in_the_open_begins_no_renewal() {
 fn an_undelivered_message_4_keeps_the_old_key_until_message_3_comes_again() {
     installed(|mint| {
         let (mut world, before) = message4_out(mint);
-        end_message4(&mut world, at(52), ended(End::AckTimeout));
+        end_message4(&mut world, at(52), FrameEnd::NotAcknowledged);
         assert_eq!(world.frames.len(), before + 1, "it waits for Message 3");
         assert_eq!(key_work(&mut world), []);
         world.receive_verified(at(53), &message3(5, 2, 0x77));
         assert_eq!(response_counters(&world, before), [4, 5]);
         assert_eq!(key_work(&mut world), []);
-        end_message4(&mut world, at(54), ended(End::Delivered));
+        end_message4(&mut world, at(54), FrameEnd::Delivered);
         assert!(matches!(
             key_work(&mut world)[..],
             [Seen::InstallPairwise(_), Seen::InstallGroup(2)]
@@ -217,12 +217,12 @@ fn an_undelivered_message_4_keeps_the_old_key_until_message_3_comes_again() {
 /// if that one was not delivered.
 #[test]
 fn a_message_3_again_while_message_4_is_out_is_answered_by_its_end() {
-    for (outcome, answers) in [(End::Delivered, 1), (End::AckTimeout, 2)] {
+    for (outcome, answers) in [(FrameEnd::Delivered, 1), (FrameEnd::NotAcknowledged, 2)] {
         installed(|mint| {
             let (mut world, before) = message4_out(mint);
             world.receive_verified(at(52), &message3(5, 2, 0x77));
             assert_eq!(world.frames.len(), before + 1);
-            end_message4(&mut world, at(53), ended(outcome));
+            end_message4(&mut world, at(53), outcome);
             assert_eq!(response_counters(&world, before), [4, 5][..answers],);
             assert_eq!(key_work(&mut world).is_empty(), answers == 2);
         });
@@ -235,7 +235,7 @@ fn a_message_3_again_while_message_4_is_out_is_answered_by_its_end() {
 fn a_renewal_whose_message_4_is_never_delivered_ends_the_connection() {
     installed(|mint| {
         let (mut world, _) = message4_out(mint);
-        end_message4(&mut world, at(52), ended(End::AckTimeout));
+        end_message4(&mut world, at(52), FrameEnd::NotAcknowledged);
         world.switches.off(Switch::HoldTransmissions);
         assert_eq!(world.station.poll_deadline(), Some(at(6051)));
         world.input(at(6050), StaInput::Tick);
@@ -292,7 +292,7 @@ fn nothing_goes_while_the_pairwise_key_is_being_replaced() {
     installed(|mint| {
         let (mut world, before) = message4_out(mint);
         world.switches.on(Switch::HoldKeyInstalls);
-        end_message4(&mut world, at(52), ended(End::Delivered));
+        end_message4(&mut world, at(52), FrameEnd::Delivered);
         assert!(matches!(
             key_work(&mut world)[..],
             [Seen::InstallPairwise(_)]
@@ -330,7 +330,7 @@ fn a_delba_in_the_midst_of_a_renewal_is_followed_at_once() {
             world.switches.on(Switch::HoldKeyInstalls);
             world.receive_verified(at(51), &message3(4, 2, 0x77));
             if replacing {
-                end_message4(&mut world, at(52), ended(End::Delivered));
+                end_message4(&mut world, at(52), FrameEnd::Delivered);
                 assert_eq!(world.pending_installs.len(), 1);
             }
             world.link_actions.clear();
@@ -345,9 +345,12 @@ fn a_delba_in_the_midst_of_a_renewal_is_followed_at_once() {
                 oer_protocols_ieee80211_wire::status::ReasonCode::UNSPECIFIED,
             ));
             world.receive(at(53), &delba);
-            assert_eq!(world.link_actions, [LinkSeen::Agreement(0, None)]);
+            assert_eq!(
+                world.link_actions,
+                [LinkSeen::Agreement(0, Agreed::Nothing)]
+            );
             if !replacing {
-                end_message4(&mut world, at(54), ended(End::Delivered));
+                end_message4(&mut world, at(54), FrameEnd::Delivered);
             }
             world.switches.off(Switch::HoldKeyInstalls);
             let written = world.pending_installs.pop().unwrap();
@@ -365,7 +368,7 @@ fn a_delba_in_the_midst_of_a_renewal_is_followed_at_once() {
 fn a_newer_renewal_replaces_one_whose_message_4_was_not_delivered() {
     installed(|mint| {
         let (mut world, before) = message4_out(mint);
-        end_message4(&mut world, at(52), ended(End::AckTimeout));
+        end_message4(&mut world, at(52), FrameEnd::NotAcknowledged);
         world.switches.off(Switch::HoldTransmissions);
         let newer = Nonce::new([15; 32]);
         let message1 = protected_received(open_message1(5, newer), 5);

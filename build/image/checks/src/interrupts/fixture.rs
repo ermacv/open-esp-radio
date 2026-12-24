@@ -118,6 +118,7 @@ pub(crate) fn facts(
         alternate_return: None,
         keeps_sp: false,
         edges: Vec::new(),
+        polls: Vec::new(),
     }
 }
 

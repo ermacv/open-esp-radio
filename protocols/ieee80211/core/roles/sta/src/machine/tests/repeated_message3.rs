@@ -1,13 +1,10 @@
 use super::*;
 
-fn exchange_terminals() -> [Outcome; 5] {
-    use oer_protocols_ieee80211_contracts_lower_mac::{IndeterminateCause, WithdrawCause};
+fn exchange_terminals() -> [FrameEnd; 3] {
     [
-        ended(End::Delivered),
-        ended(End::AckTimeout),
-        ended(End::ContentionLimit),
-        TxOutcome::Indeterminate(IndeterminateCause::HardwareTimeout),
-        TxOutcome::Withdrawn(WithdrawCause::GateClosed),
+        FrameEnd::Delivered,
+        FrameEnd::NotAcknowledged,
+        FrameEnd::NotSent(Unsent::Over),
     ]
 }
 
@@ -47,7 +44,7 @@ fn deferred_m3_responds_only_to_the_latest_counter_after_the_current_m4_terminal
                     }
                     assert_eq!(world.frames.len(), before);
                     world.take();
-                    world.outcomes.push_back((outcome, true));
+                    world.outcomes.push_back(outcome);
                     world.end_transmissions(at(52));
                     world.run(at(52));
                     assert_eq!(
@@ -56,7 +53,7 @@ fn deferred_m3_responds_only_to_the_latest_counter_after_the_current_m4_terminal
                     );
                     assert_eq!(
                         world.station.is_connected(),
-                        connected || outcome == ended(End::Delivered)
+                        connected || outcome == FrameEnd::Delivered
                     );
                     assert!(
                         world
@@ -86,7 +83,7 @@ fn deferred_gm1_responds_only_to_the_latest_counter_after_the_current_gm2_termin
                     world.receive_verified(at(51), &group_message1(&ptk, *counter, 2));
                 }
                 assert_eq!(world.frames.len(), before);
-                world.outcomes.push_back((outcome, true));
+                world.outcomes.push_back(outcome);
                 world.end_transmissions(at(52));
                 world.run(at(52));
                 assert_eq!(
@@ -119,11 +116,11 @@ fn deferred_kinds_follow_the_shared_replay_order_without_dropping_either_frame()
                 }
                 assert_eq!(world.frames.len(), before);
                 assert_eq!(security_drops(&world), 0);
-                world.outcomes.push_back((outcome, true));
+                world.outcomes.push_back(outcome);
                 world.end_transmissions(at(52));
                 world.run(at(52));
                 assert_eq!(response_counters(&world, before), [4]);
-                world.outcomes.push_back((outcome, true));
+                world.outcomes.push_back(outcome);
                 world.end_transmissions(at(53));
                 world.run(at(53));
                 assert_eq!(response_counters(&world, before), [4, 5]);
@@ -167,7 +164,7 @@ fn deferred_kinds_under_one_counter_answer_the_pairwise_first() {
         world.receive_verified(at(51), &group_message1(&ptk, 4, 2));
         world.receive(at(51), &retry_message3(&ptk, 4, 0x99));
         for step in [52, 53] {
-            world.outcomes.push_back((ended(End::Delivered), true));
+            world.outcomes.push_back(FrameEnd::Delivered);
             world.end_transmissions(at(step));
             world.run(at(step));
         }
@@ -302,12 +299,7 @@ fn connected_deferral_has_no_station_timeout_and_waits_for_the_port_terminal() {
             assert!(world.station.is_connected());
             assert!(world.take().is_empty());
             assert_eq!(world.frames.len(), before);
-            world.outcomes.push_back((
-                TxOutcome::Indeterminate(
-                    oer_protocols_ieee80211_contracts_lower_mac::IndeterminateCause::HardwareTimeout,
-                ),
-                true,
-            ));
+            world.outcomes.push_back(FrameEnd::NotAcknowledged);
             world.end_transmissions(late);
             world.run(late);
             assert_eq!(response_counters(&world, before), [4]);
@@ -379,12 +371,7 @@ fn disabled_returns_both_deferred_frame_owners_at_finish() {
             world.receive(at(51), &retry_message3(&ptk, 4, 0x99));
             world.receive_verified(at(51), &group_message1(&ptk, 5, 2));
             let before = world.frames.len();
-            world.outcomes.push_back((
-                TxOutcome::Withdrawn(
-                    oer_protocols_ieee80211_contracts_lower_mac::WithdrawCause::Disabled,
-                ),
-                true,
-            ));
+            world.outcomes.push_back(FrameEnd::NotSent(Unsent::Stopped));
             world.end_transmissions(at(52));
             world.run(at(52));
             assert!(matches!(
@@ -454,7 +441,7 @@ fn failed_initial_m4_answers_a_protected_repeat_with_a_protected_m4() {
     for material in [0x99, 0x55] {
         installed(|mint| {
             let (mut world, ptk) = wpa2_associated::<2>(mint);
-            world.outcomes.push_back((ended(End::AckTimeout), true));
+            world.outcomes.push_back(FrameEnd::NotAcknowledged);
             world.receive(at(33), &retry_message3(&ptk, 2, 0x99));
             assert!(!world.station.is_connected());
             world.take();
@@ -562,7 +549,7 @@ fn damaged_deferred_eapol_disconnects_on_both_rx_and_tx_terminal_paths() {
                     Rekey::Unwrap(..)
                 ));
             } else {
-                world.outcomes.push_back((ended(End::Delivered), true));
+                world.outcomes.push_back(FrameEnd::Delivered);
             }
             world.switches.off(Switch::HoldTransmissions);
             world.end_transmissions(at(52));

@@ -1,0 +1,282 @@
+//! The line of one writer whose frames are no data of the network's: the engine itself, or the
+//! interface's controller. One frame of it lies in the port at a time. How the frame goes and until
+//! when lies here, and its record in the port names it.
+
+use oer_portable_time_values::Instant;
+use oer_protocols_ieee80211_contracts_lower_mac::{ManagementTxPlan, TxResponse};
+use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
+
+use super::{Came, Fate, OwnKind};
+use crate::record::LinkSerial;
+
+/// The names of the frames of an interface's lines, in the order they are laid.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Names(u8);
+
+impl Names {
+    pub(crate) const NONE: Self = Self(0);
+
+    /// The name of the next frame, of `kind`.
+    pub(crate) const fn next(self, kind: OwnKind) -> OwnId {
+        OwnId {
+            kind,
+            serial: self.0.wrapping_add(1),
+        }
+    }
+
+    /// The frame `id` was laid.
+    pub(crate) const fn laid(&mut self, id: OwnId) {
+        self.0 = id.serial;
+    }
+}
+
+/// A frame of a line, as its record names it: what it is, and which one. The numbers wrap, and
+/// two frames lie at a time.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct OwnId {
+    pub(crate) kind: OwnKind,
+    serial: u8,
+}
+
+impl OwnId {
+    /// Whether it was laid before `other`, which lies beside it.
+    const fn before(self, other: Self) -> bool {
+        let distance = other.serial.wrapping_sub(self.serial);
+        distance != 0 && distance < 1 << 7
+    }
+}
+
+/// Where a frame of a line lies.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Lane {
+    /// In its interface's own list of this access category.
+    Own(WmmAccessCategory),
+    /// Behind the data of this TID of its link, whose numbers it takes.
+    Tid(WmmUserPriority),
+}
+
+/// How a frame goes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Manner {
+    /// Its rate, and how often it goes.
+    pub(crate) plan: ManagementTxPlan,
+    /// What answers it.
+    pub(crate) response: TxResponse,
+    /// From this moment on it does not go; none for a frame that goes as long as it is needed.
+    pub(crate) until: Option<Instant>,
+}
+
+impl Manner {
+    /// Whether a frame that may have reached its peer `attempts` times is not to go at `now`.
+    pub(crate) fn over(&self, attempts: u8, now: Instant) -> bool {
+        attempts >= self.plan.attempts() || self.late(now)
+    }
+
+    /// Whether its time is over at `now`.
+    fn late(&self, now: Instant) -> bool {
+        self.until.is_some_and(|until| until <= now)
+    }
+}
+
+/// A frame of the line.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Lying {
+    pub(crate) id: OwnId,
+    pub(crate) lane: Lane,
+    /// The link that it goes by; the one before any for a frame of none.
+    pub(crate) link: LinkSerial,
+    pub(crate) manner: Manner,
+    is: Is,
+    /// How often it may have reached its peer.
+    attempts: u8,
+}
+
+impl Lying {
+    /// Whether the frame of `line`, the other one, waits before it in one list.
+    fn behind(&self, line: &Line) -> bool {
+        line.lies().is_some_and(|other| {
+            other.lane == self.lane && other.is != Is::Out && other.id.before(self.id)
+        })
+    }
+}
+
+/// What the frame does.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Is {
+    /// It waits for the air.
+    Waiting,
+    /// It is not to go any more, and leaves the port as it comes to the head of its list.
+    Over,
+    /// It is on the air: its chain's end says what becomes of it.
+    Out,
+}
+
+/// What a line holds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Holds {
+    Nothing,
+    Lies(Lying),
+    /// The frame came to this, and its writer has not read it.
+    Ended(OwnId, LinkSerial, Fate),
+}
+
+/// A writer's line.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Line(Holds);
+
+impl Line {
+    pub(crate) const EMPTY: Self = Self(Holds::Nothing);
+
+    /// Whether the line has room for a frame.
+    pub(crate) const fn is_empty(&self) -> bool {
+        matches!(self.0, Holds::Nothing)
+    }
+
+    /// The frame `id` was laid in `lane`, of the link `link`.
+    pub(crate) const fn laid(&mut self, id: OwnId, lane: Lane, link: LinkSerial, manner: Manner) {
+        self.0 = Holds::Lies(Lying {
+            id,
+            lane,
+            link,
+            manner,
+            is: Is::Waiting,
+            attempts: 0,
+        });
+    }
+
+    /// The frame that lies in the port.
+    pub(crate) const fn lies(&self) -> Option<&Lying> {
+        match &self.0 {
+            Holds::Lies(lying) => Some(lying),
+            Holds::Nothing | Holds::Ended(..) => None,
+        }
+    }
+
+    /// Where the frame waits; none that is over or on the air.
+    pub(crate) fn waits(&self) -> Option<Lane> {
+        self.lies()
+            .filter(|lying| lying.is == Is::Waiting)
+            .map(|lying| lying.lane)
+    }
+
+    /// The frame that `id` names, while it lies there.
+    pub(crate) fn of(&self, id: OwnId) -> Option<&Lying> {
+        self.lies().filter(|lying| lying.id == id)
+    }
+
+    /// `came` of a frame of the line.
+    pub(crate) fn came(&mut self, came: Came) {
+        let Holds::Lies(lying) = &mut self.0 else {
+            return;
+        };
+        match came {
+            Came::Went(id) if id == lying.id => lying.is = Is::Out,
+            Came::Stays(id, attempts) if id == lying.id => {
+                lying.is = Is::Waiting;
+                lying.attempts = attempts;
+            }
+            Came::Left(id, fate) if id == lying.id => {
+                self.0 = Holds::Ended(id, lying.link, fate);
+            }
+            Came::Nothing | Came::Went(_) | Came::Stays(..) | Came::Left(..) => {}
+        }
+    }
+
+    /// What the last frame came to, with the link that it went by, while nobody has read it.
+    pub(crate) const fn ended(&self) -> Option<(OwnId, LinkSerial, Fate)> {
+        match self.0 {
+            Holds::Ended(id, link, fate) => Some((id, link, fate)),
+            Holds::Nothing | Holds::Lies(_) => None,
+        }
+    }
+
+    /// Its writer read what its frame came to.
+    pub(crate) fn read(&mut self) {
+        if self.ended().is_some() {
+            self.0 = Holds::Nothing;
+        }
+    }
+
+    /// When the frame that waits is over.
+    pub(crate) fn until(&self) -> Option<Instant> {
+        self.lies()
+            .filter(|lying| lying.is == Is::Waiting)
+            .and_then(|lying| lying.manner.until)
+    }
+
+    /// Whether the frame that waits is over at `now`, by its time or by what `stands` says of its
+    /// link. One on the air is not: its chain's end says.
+    pub(crate) fn look(&mut self, now: Instant, stands: impl FnOnce(LinkSerial) -> bool) {
+        if let Holds::Lies(lying) = &mut self.0
+            && lying.is == Is::Waiting
+            && (lying.manner.late(now) || !stands(lying.link))
+        {
+            lying.is = Is::Over;
+        }
+    }
+
+    /// The interface's own list that the frame of the line, which is over, leaves now: `beside`,
+    /// the other line, has none before it there.
+    pub(crate) fn leaves(&self, beside: &Self) -> Option<WmmAccessCategory> {
+        let over = self.lies().filter(|lying| lying.is == Is::Over)?;
+        let Lane::Own(category) = over.lane else {
+            return None;
+        };
+        (!over.behind(beside)).then_some(category)
+    }
+
+    /// The TID among whose data the frame of the line lies, which is over.
+    pub(crate) fn over_behind(&self) -> Option<WmmUserPriority> {
+        let over = self.lies().filter(|lying| lying.is == Is::Over)?;
+        match over.lane {
+            Lane::Tid(tid) => Some(tid),
+            Lane::Own(_) => None,
+        }
+    }
+
+    /// The frame that waits is over when the one of `beside`, the other line, is and lies behind
+    /// it: it is taken out for that one to leave.
+    pub(crate) fn gives_way(&mut self, beside: &Self) {
+        let held = beside
+            .lies()
+            .is_some_and(|other| other.is == Is::Over && other.behind(self));
+        if held && let Holds::Lies(lying) = &mut self.0 {
+            lying.is = Is::Over;
+        }
+    }
+
+    /// What waited in `lane` was withdrawn, the frame that waits there with it.
+    pub(crate) fn withdrawn(&mut self, lane: Lane) {
+        if let Holds::Lies(lying) = self.0
+            && lying.lane == lane
+            && lying.is != Is::Out
+        {
+            self.rest();
+        }
+    }
+
+    /// The frame that lies in the port is given up, or was withdrawn: nothing more is known of it.
+    pub(crate) fn rest(&mut self) {
+        if let Holds::Lies(lying) = self.0 {
+            self.0 = Holds::Ended(lying.id, lying.link, Fate::withdrawn(lying.attempts));
+        }
+    }
+
+    /// The line, for the search that merges equal states: a frame's name tells it from those
+    /// before it, and no state has two.
+    #[cfg(test)]
+    pub(crate) fn key(&self) -> std::string::String {
+        match self.0 {
+            Holds::Nothing => "-".into(),
+            Holds::Lies(lying) => std::format!(
+                "{:?} {:?} {:?} {:?} {}",
+                lying.id.kind,
+                lying.lane,
+                lying.link,
+                lying.is,
+                lying.attempts
+            ),
+            Holds::Ended(id, _, fate) => std::format!("{:?} {fate:?}", id.kind),
+        }
+    }
+}

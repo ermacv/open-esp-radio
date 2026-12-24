@@ -1,22 +1,21 @@
 //! One bounded TX Block Ack negotiation and operational session.
 
 use oer_portable_time_values::{Duration, Instant};
-use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_wire::block_ack::frame::{
-    ADDBA_ACTION_BODY_LEN, BlockAckAction, BlockAckWindow, BufferSize, encode_addba_request,
-    parse_block_ack_action,
+    ADDBA_ACTION_BODY_LEN, AmsduSupport, BlockAckAction, BlockAckWindow, BufferSize,
+    encode_addba_request, parse_block_ack_action,
 };
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::status::StatusCode;
 
-/// Largest originator window represented by the delivery/expiry bitmaps.
+/// The largest originator window: what one BlockAck's bitmap answers for.
 pub const MAX_TX_BLOCK_ACK_WINDOW: u16 = 64;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TxBlockAckError {
-    /// A window wider than the delivery and expiry bitmaps.
+    /// A window wider than [`MAX_TX_BLOCK_ACK_WINDOW`].
     InvalidWindow(BlockAckWindow),
     ZeroTimeout,
     DeadlineOverflow,
@@ -65,12 +64,40 @@ pub enum TxBlockAckAlarmed {
     Stale,
 }
 
+/// An agreement asked of a peer, to send it the TID's data in aggregates (IEEE Std 802.11-2024,
+/// 9.6.4.2). Its first Sequence Number is whose who numbers the data.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AgreementAsk {
+    pub tid: WmmUserPriority,
+    /// What the answer names the request by.
+    pub dialog_token: DialogToken,
+    /// The window asked for.
+    pub window: BlockAckWindow,
+    pub amsdu: AmsduSupport,
+    /// After how long without a frame of it the agreement ends; zero for never.
+    pub timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits,
+}
+
+impl AgreementAsk {
+    /// The body of the ADDBA Request whose data begins at `first`.
+    pub fn body(&self, first: SequenceNumber) -> [u8; ADDBA_ACTION_BODY_LEN] {
+        encode_addba_request(
+            self.dialog_token,
+            self.tid.tid(),
+            self.window,
+            self.timeout,
+            self.amsdu,
+            first,
+        )
+    }
+}
+
+/// A negotiation that began.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AddbaRequest {
-    pub generation: u32,
-    pub dialog_token: DialogToken,
-    pub starting_sequence: SequenceNumber,
-    pub body: [u8; ADDBA_ACTION_BODY_LEN],
+    /// What the peer is to be asked.
+    pub ask: AgreementAsk,
+    /// When its answer comes too late.
     pub alarm: TxBlockAckAlarm,
 }
 
@@ -79,8 +106,6 @@ pub struct OperationalTxBlockAck {
     pub tid: WmmUserPriority,
     pub window: BlockAckWindow,
     pub timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits,
-    /// Current originator-window head, advanced by delivery and expiry.
-    pub starting_sequence: SequenceNumber,
     pub amsdu: bool,
 }
 
@@ -93,21 +118,14 @@ pub enum TxBlockAckResponse {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TxBlockAckPhase {
     Idle,
-    Awaiting {
-        dialog_token: DialogToken,
-        starting_sequence: SequenceNumber,
-    },
-    Operational {
-        agreement: OperationalTxBlockAck,
-        delivered: u64,
-        expired: u64,
-    },
+    Awaiting(DialogToken),
+    Operational(OperationalTxBlockAck),
 }
 
 /// One statically owned TX BlockAck agreement for one user priority's TID.
 ///
-/// Progress processes at most 64 sequence positions. Timer expiry is an
-/// externally delivered edge; this type never reads time, sleeps, or retries.
+/// Timer expiry is an externally delivered edge; this type never reads time, sleeps, or retries.
+/// The window's head is whose who numbers the data.
 pub struct TxBlockAckSession {
     config: TxBlockAckConfig,
     generation: u32,
@@ -129,58 +147,43 @@ impl TxBlockAckSession {
         })
     }
 
-    pub fn begin(
-        &mut self,
-        starting_sequence: SequenceNumber,
-        now: Instant,
-    ) -> Result<AddbaRequest, TxBlockAckError> {
+    pub fn begin(&mut self, now: Instant) -> Result<AddbaRequest, TxBlockAckError> {
         let dialog_token = self.next_dialog_token;
         self.next_dialog_token = dialog_token.next_nonzero();
-        self.begin_with_dialog_token(starting_sequence, now, dialog_token)
+        self.begin_with_dialog_token(now, dialog_token)
     }
 
     /// Start negotiation with a token supplied by a shared multi-TID owner.
     ///
     /// A caller that has more than one live TID must obtain this value from
     /// its shared token-allocation policy. The session still exclusively owns
-    /// its timeout generation, starting sequence and operational agreement.
+    /// its timeout generation and operational agreement.
     pub fn begin_with_dialog_token(
         &mut self,
-        starting_sequence: SequenceNumber,
         now: Instant,
         dialog_token: DialogToken,
     ) -> Result<AddbaRequest, TxBlockAckError> {
         let deadline = now
             .checked_add(self.config.negotiation_timeout)
             .ok_or(TxBlockAckError::DeadlineOverflow)?;
-        let body = encode_addba_request(
-            dialog_token,
-            self.config.tid.tid(),
-            self.config.window,
-            self.config.timeout,
-            if self.config.amsdu {
-                oer_protocols_ieee80211_wire::block_ack::frame::AmsduSupport::Supported
-            } else {
-                oer_protocols_ieee80211_wire::block_ack::frame::AmsduSupport::NotSupported
-            },
-            starting_sequence,
-        );
         self.generation = next_generation(self.generation);
-        self.phase = TxBlockAckPhase::Awaiting {
-            dialog_token,
-            starting_sequence,
-        };
-
-        let alarm = TxBlockAckAlarm {
-            generation: self.generation,
-            deadline,
-        };
+        self.phase = TxBlockAckPhase::Awaiting(dialog_token);
         Ok(AddbaRequest {
-            generation: self.generation,
-            dialog_token,
-            starting_sequence,
-            body,
-            alarm,
+            ask: AgreementAsk {
+                tid: self.config.tid,
+                dialog_token,
+                window: self.config.window,
+                amsdu: if self.config.amsdu {
+                    AmsduSupport::Supported
+                } else {
+                    AmsduSupport::NotSupported
+                },
+                timeout: self.config.timeout,
+            },
+            alarm: TxBlockAckAlarm {
+                generation: self.generation,
+                deadline,
+            },
         })
     }
 
@@ -213,11 +216,7 @@ impl TxBlockAckSession {
         else {
             return Err(TxBlockAckError::MalformedResponse);
         };
-        let TxBlockAckPhase::Awaiting {
-            dialog_token,
-            starting_sequence,
-        } = self.phase
-        else {
+        let TxBlockAckPhase::Awaiting(dialog_token) = self.phase else {
             return Err(TxBlockAckError::UnexpectedResponse);
         };
         if response_dialog_token != dialog_token {
@@ -251,14 +250,9 @@ impl TxBlockAckSession {
             tid: self.config.tid,
             window,
             timeout,
-            starting_sequence,
             amsdu: self.config.amsdu && amsdu,
         };
-        self.phase = TxBlockAckPhase::Operational {
-            agreement,
-            delivered: 0,
-            expired: 0,
-        };
+        self.phase = TxBlockAckPhase::Operational(agreement);
         self.generation = next_generation(self.generation);
         Ok(TxBlockAckResponse::Operational(agreement))
     }
@@ -267,86 +261,13 @@ impl TxBlockAckSession {
     /// set for, while that is the one out.
     pub fn on_alarm(&mut self, alarm: TxBlockAckAlarm) -> TxBlockAckAlarmed {
         if alarm.generation != self.generation
-            || !matches!(self.phase, TxBlockAckPhase::Awaiting { .. })
+            || !matches!(self.phase, TxBlockAckPhase::Awaiting(_))
         {
             return TxBlockAckAlarmed::Stale;
         }
         self.phase = TxBlockAckPhase::Idle;
         self.generation = next_generation(self.generation);
         TxBlockAckAlarmed::Cancelled
-    }
-
-    /// Mark delivered MSDUs: bit i names `starting_sequence + i`.
-    /// Return a BAR SSN if advancing over this delivery also passes an
-    /// earlier expiry. Non-head marks remain until the head reaches them.
-    pub fn on_delivered(
-        &mut self,
-        starting_sequence: SequenceNumber,
-        bitmap: u64,
-    ) -> Option<SequenceNumber> {
-        self.progress(starting_sequence, bitmap, Marked::Delivered)
-    }
-
-    /// Mark expired MSDUs: bit i names `starting_sequence + i`.
-    /// Apply the whole report before advancing, returning one final BAR
-    /// SSN if the window passes any expired MSDU. Inactive agreements and
-    /// positions outside the current window have no effect.
-    pub fn on_expired(
-        &mut self,
-        starting_sequence: SequenceNumber,
-        bitmap: u64,
-    ) -> Option<SequenceNumber> {
-        self.progress(starting_sequence, bitmap, Marked::Expired)
-    }
-
-    fn progress(
-        &mut self,
-        starting_sequence: SequenceNumber,
-        bitmap: u64,
-        marked: Marked,
-    ) -> Option<SequenceNumber> {
-        let is_expired = marked == Marked::Expired;
-        let TxBlockAckPhase::Operational {
-            agreement,
-            delivered,
-            expired,
-        } = &mut self.phase
-        else {
-            return None;
-        };
-        for offset in 0..MAX_TX_BLOCK_ACK_WINDOW {
-            if bitmap & (1_u64 << offset) == 0 {
-                continue;
-            }
-            let sequence = starting_sequence.wrapping_add(offset);
-            let distance = agreement.starting_sequence.forward_distance(sequence);
-            if distance >= agreement.window.get() {
-                continue;
-            }
-            // Validation bounds the window by 64, so distance fits the mask.
-            let bit = 1_u64 << distance;
-            // Terminal marks are idempotent; a late report cannot revive one.
-            if (*delivered | *expired) & bit != 0 {
-                continue;
-            }
-            if is_expired {
-                *expired |= bit;
-            } else {
-                *delivered |= bit;
-            }
-        }
-        let run = Index::<65>::trailing_ones(*delivered | *expired);
-        let advance = run.to_u32();
-        let needs_bar = expired.trailing_zeros() < advance;
-        if advance == u64::BITS {
-            *delivered = 0;
-            *expired = 0;
-        } else {
-            *delivered >>= advance;
-            *expired >>= advance;
-        }
-        agreement.starting_sequence = agreement.starting_sequence.wrapping_add(run.to_u16());
-        needs_bar.then_some(agreement.starting_sequence)
     }
 
     pub fn stop(&mut self) {
@@ -363,13 +284,13 @@ impl TxBlockAckSession {
 
     pub const fn operational(&self) -> Option<OperationalTxBlockAck> {
         match self.phase {
-            TxBlockAckPhase::Operational { agreement, .. } => Some(agreement),
+            TxBlockAckPhase::Operational(agreement) => Some(agreement),
             _ => None,
         }
     }
 
     pub const fn is_awaiting(&self) -> bool {
-        matches!(self.phase, TxBlockAckPhase::Awaiting { .. })
+        matches!(self.phase, TxBlockAckPhase::Awaiting(_))
     }
 
     /// Dialog Token currently owned by an outstanding negotiation.
@@ -378,7 +299,7 @@ impl TxBlockAckSession {
     /// so a response is delivered to exactly one session.
     pub const fn awaiting_dialog_token(&self) -> Option<DialogToken> {
         match self.phase {
-            TxBlockAckPhase::Awaiting { dialog_token, .. } => Some(dialog_token),
+            TxBlockAckPhase::Awaiting(dialog_token) => Some(dialog_token),
             _ => None,
         }
     }
@@ -387,13 +308,6 @@ impl TxBlockAckSession {
 const fn next_generation(current: u32) -> u32 {
     let next = current.wrapping_add(1);
     if next == 0 { 1 } else { next }
-}
-
-/// What a report marks of an agreement's MSDUs.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Marked {
-    Delivered,
-    Expired,
 }
 
 #[cfg(test)]

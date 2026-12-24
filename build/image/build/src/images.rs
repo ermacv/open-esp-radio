@@ -250,6 +250,7 @@ mod tests {
                         Check::Stack,
                         Check::Copies,
                         Check::Futures,
+                        Check::Polls,
                     ]
                     .into(),
                 ),

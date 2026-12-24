@@ -400,6 +400,7 @@ fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
         panics: Some(&contract),
         taken: &oer_build_image_stack::taken::Fact::default(),
         installed: &[],
+        cached_polls: &[],
     };
     for elf in [CheckedElf::Runtime, CheckedElf::Bootstrap] {
         let mut outcome = crate::CheckOutcome::default();
