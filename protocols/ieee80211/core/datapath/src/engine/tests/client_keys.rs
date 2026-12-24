@@ -419,6 +419,7 @@ fn a_client_is_verified_by_new_frames_under_its_key_alone() {
         };
         let open = |sequence| to_ds(CLIENT_A, data(sequence, IPV4, 5));
         let frame = |sequence, number| ciphered(&open(sequence), number);
+        let action = |number| ciphered(&uplink(0x00d0, CLIENT_A), number);
         for (what, frame, port_says, says) in [
             ("an open one", open(1), meta(), false),
             ("a damaged one", frame(1, 1), meta(), false),
@@ -426,6 +427,12 @@ fn a_client_is_verified_by_new_frames_under_its_key_alone() {
             ("the same again", frame(1, 1), verified(), false),
             ("one played back", frame(2, 1), verified(), false),
             ("the next", frame(3, 2), verified(), true),
+            // Management frames have a counter of their own.
+            ("an Action of its own number", action(1), verified(), true),
+            ("the same Action again", action(1), verified(), false),
+            ("a damaged Action", action(2), meta(), false),
+            ("the next Action", action(2), verified(), true),
+            ("an open Action", uplink(0x00d0, CLIENT_A), meta(), false),
         ] {
             // A Null, which nothing protects.
             let before = hear(&uplink(0x0148, CLIENT_A), meta()).0;

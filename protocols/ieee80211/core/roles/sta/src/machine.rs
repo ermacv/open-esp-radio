@@ -823,8 +823,8 @@ const QOS_SEQUENCES: [SequenceCounter; 8] = [SequenceCounter::new(SequenceNumber
 pub trait StaCallbacks {
     /// The synchronous AES-128 engine of every AES operation of the station,
     /// in its step: the EAPOL-Key data unwrap (RFC 3394), the AES-CMAC
-    /// EAPOL-Key MIC (PSK-SHA256, SAE), and the CCMP and BIP of protected
-    /// management frames. The composition chooses it, a software block or
+    /// EAPOL-Key MIC (PSK-SHA256, SAE), and the BIP of management
+    /// frames to the group. The composition chooses it, a software block or
     /// the chip's accelerator. A refused key or block fails the operation as
     /// a handled error: an unwrap like corrupted key data, a received
     /// management frame like one that does not verify.

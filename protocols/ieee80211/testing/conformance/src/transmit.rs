@@ -1614,6 +1614,8 @@ pub fn a_single_that_asks_for_a_block_ack_is_told_it<
             settled[0].report,
             bits.map(|bits| BlockAckReport::new(start, bits))
         );
+        // One that nothing answered was not delivered, by an ACK or without one either.
+        assert_eq!(settled[0].response, bits.map(|_| Response::Solicited));
     }
     harness.answer(Ac::Voice, Answer::Ack);
     drop(harness.went());

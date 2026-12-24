@@ -1,8 +1,8 @@
 # oer-protocols-ieee80211-contracts-security
 
 The IEEE 802.11 installed-protection contract. `Ccmp128Key` is the one
-owner of a CCMP-128 temporal key between RSN, the port, the software cipher
-and a backend:
+owner of a CCMP-128 temporal key between RSN, the port, a backend
+and the cipher of the port's models:
 
 - construction copies borrowed material into the owner, never a by-value
   array;

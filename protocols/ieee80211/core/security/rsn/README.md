@@ -100,7 +100,7 @@ output and zeroizes its storage on drop. RSN copies directly from borrowed,
 zeroizing PTK/GTK storage into this owner; lower-MAC installation moves the
 same type without extracting an intermediate array. PTK derivation writes
 directly into the zeroizing PTK, and GTK parsing borrows the key-data buffer
-into a zeroizing GTK. Pending actions, PMF reception and retained station
+into a zeroizing GTK. Pending actions and retained station
 records use the common owner; adapters and comparisons borrow its bytes.
 This covers those owners, not arbitrary compiler temporaries. The software
 engine's (`oer-portable-crypto-software-aes`) AES-128 key schedule enables RustCrypto's `zeroize` feature and wipes

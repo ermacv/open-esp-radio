@@ -106,6 +106,8 @@ enum Fact {
     NamedAtAnUnusedBuffer,
     /// What waited through a hold went with its release.
     WentWithTheRelease,
+    /// So did a BlockAckReq.
+    AskedWithTheRelease,
     /// A link ended while its chain was on the air.
     UnlinkedUnderItsChain,
     /// The data stopped while a chain was on the air.
@@ -216,6 +218,8 @@ struct World<'w, 'id> {
     /// A close asked, no `gate_closed` yet.
     /// A BlockAckReq went in this step.
     asked_to_move: bool,
+    /// It did on a link that was held until this step.
+    asked_by_a_release: bool,
     /// The chain on the air is a BlockAckReq.
     asking: bool,
     closing: Awaited,
@@ -303,6 +307,7 @@ impl<'w, 'id> World<'w, 'id> {
             link_from: (0, 0),
             closing: Awaited::No,
             asked_to_move: false,
+            asked_by_a_release: false,
             asking: false,
             gates_told: 0,
             keying: Awaited::No,
@@ -505,7 +510,10 @@ impl<'w, 'id> World<'w, 'id> {
                         port.acknowledge(FrameSet::from_bits(u64::MAX << 1));
                     }
                 }
-                Some(self.engine.transmitted(&mut self.around.turn()))
+                let rest = self.engine.transmitted(&mut self.around.turn());
+                // The chain that went in this step has its end in a step of its own.
+                self.around.port.set_air(BEST_EFFORT, Air::Hold);
+                Some(rest)
             }
             Move::Asked(ask) => {
                 self.left.requests -= 1;
@@ -566,12 +574,17 @@ impl<'w, 'id> World<'w, 'id> {
     }
 
     /// What the engine wrote itself in this step is taken out: a BlockAckReq of an agreement that
-    /// stands, to a number behind which no frame of the TID lies. And none is owed that a call is
-    /// still to be made for.
+    /// stands, to a number behind which no frame of the TID lies, and never on a link that is held.
+    /// And none is owed that a call is still to be made for.
     fn check_own(&mut self, before: &Before) {
         let own = named_own(&take_own(&mut self.around));
         if !own.is_empty() {
             self.asking = true;
+            if self.held() {
+                self.problems
+                    .push("what the engine wrote itself went on a held link");
+            }
+            self.asked_by_a_release = before.held;
         } else if !self.on_air() || self.around.port.published().len() != before.published {
             self.asking = false;
         } else {
@@ -648,6 +661,10 @@ impl<'w, 'id> World<'w, 'id> {
         let facts = [
             (Fact::AnAggregateWent, aggregate),
             (Fact::AskedToMove, core::mem::take(&mut self.asked_to_move)),
+            (
+                Fact::AskedWithTheRelease,
+                core::mem::take(&mut self.asked_by_a_release),
+            ),
             (Fact::TheWindowWasFull, full),
             (Fact::PartOfAnAggregateStayed, partly && stayed),
             (
@@ -1327,7 +1344,8 @@ pub(super) struct Found {
     pub problems: Vec<(&'static str, String)>,
 }
 
-pub(super) fn search(bounds: Bounds, ceiling: usize) -> Found {
+/// Every order behind the steps `from`.
+fn search(from: &[Move], bounds: Bounds, ceiling: usize) -> Found {
     let mut found = Found {
         nodes: 0,
         ways: 0,
@@ -1336,7 +1354,7 @@ pub(super) fn search(bounds: Bounds, ceiling: usize) -> Found {
         problems: Vec::new(),
     };
     let mut seen = std::collections::HashSet::new();
-    let mut stack: Vec<Vec<Move>> = std::vec![Vec::new()];
+    let mut stack: Vec<Vec<Move>> = std::vec![from.to_vec()];
     while let Some(path) = stack.pop() {
         let visit = replay(&path, bounds);
         found.ways += 1;
@@ -1420,13 +1438,13 @@ const LATER: [Fact; 7] = [
     Fact::WroteAtAChainsEnd,
 ];
 
-/// Run the search at `bounds`, print its size, time and problems, and hold that nothing was
+/// Run the search at `bounds` behind the steps `from`, print its size, time and problems, and hold that nothing was
 /// wrong and that each fact of `must` was reached.
-fn run(bounds: Bounds, ceiling: usize, must: &[Fact]) {
+fn run(from: &[Move], bounds: Bounds, ceiling: usize, must: &[Fact]) {
     let start = Clock::now();
-    let found = search(bounds, ceiling);
+    let found = search(from, bounds, ceiling);
     std::println!(
-        "search {bounds:?}: {} states, {} ways, depth {}, {:?}",
+        "search {bounds:?} behind {from:?}: {} states, {} ways, depth {}, {:?}",
         found.nodes,
         found.ways,
         found.depth,
@@ -1448,6 +1466,7 @@ fn run(bounds: Bounds, ceiling: usize, must: &[Fact]) {
 #[test]
 fn every_order_of_the_station_engines_sections_keeps_its_properties() {
     run(
+        &[],
         Bounds {
             offers: 3,
             losses: 1,
@@ -1465,6 +1484,7 @@ fn every_order_of_the_station_engines_sections_keeps_its_properties() {
 #[test]
 fn every_order_beside_a_network_that_answers_later() {
     run(
+        &[],
         Bounds {
             offers: 2,
             losses: 0,
@@ -1476,6 +1496,36 @@ fn every_order_beside_a_network_that_answers_later() {
     );
 }
 
+/// Every order behind a transmit agreement of a link that is held as what it owes is asked: the
+/// BlockAckReq of a frame that was given up under the hold goes with the release, and none
+/// before.
+#[test]
+fn every_order_of_a_hold_under_an_agreement() {
+    let agreed = [
+        Ask::Flows,
+        Ask::OpenGate,
+        Ask::Link,
+        Ask::Sequence(1),
+        Ask::Agree(1),
+    ]
+    .map(Move::Asked);
+    run(
+        &agreed,
+        Bounds {
+            offers: 2,
+            losses: 1,
+            requests: 8,
+            pace: Pace::AtOnce,
+        },
+        ORDINARY_CEILING,
+        &[
+            Fact::AskedToMove,
+            Fact::WentWithTheRelease,
+            Fact::AskedWithTheRelease,
+        ],
+    );
+}
+
 /// The search at the bounds the model's mutants run at (two links and an
 /// agreement on the second need six requests). Named, not run by default:
 /// its size and time are in the pull request.
@@ -1483,6 +1533,7 @@ fn every_order_beside_a_network_that_answers_later() {
 #[ignore = "the mutants' bounds: run by name"]
 fn every_order_at_the_mutants_bounds() {
     run(
+        &[],
         Bounds {
             offers: 3,
             losses: 1,
@@ -1500,6 +1551,7 @@ fn every_order_at_the_mutants_bounds() {
 #[ignore = "the window's bounds: run by name"]
 fn every_order_at_the_windows_bounds() {
     run(
+        &[],
         Bounds {
             offers: 4,
             losses: 1,
@@ -1517,6 +1569,7 @@ fn every_order_at_the_windows_bounds() {
 #[ignore = "the attempts' bounds: run by name"]
 fn every_order_at_the_attempts_bounds() {
     run(
+        &[],
         Bounds {
             offers: 3,
             losses: 2,

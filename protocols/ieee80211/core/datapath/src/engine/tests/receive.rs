@@ -1697,7 +1697,7 @@ pub(super) fn on_protected(
 }
 
 /// The station's engine on an open link.
-fn on_open(
+pub(super) fn on_open(
     test: impl for<'e, 'id> FnOnce(&'e mut StationEngine<'id, 8>, Around<'id, StationModel>),
 ) {
     running::<StationModel, _>(|run| {

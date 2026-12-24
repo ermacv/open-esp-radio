@@ -97,8 +97,9 @@ point.**
   dropped before its association is told 53 and proves itself again.
 - Open System is answered: a client that names a PMKID of the cache resumes it.
   Without one its association is refused with status 53.
-- A client's Deauthentication, Disassociation and SA Query are opened under its
-  pairwise key from Message 2 on. An open one changes nothing from then on, nor
+- A client's Deauthentication, Disassociation and SA Query are protected under its
+  pairwise key from Message 2 on: the port opens them, and the data engine counts their packet
+  numbers. An open one changes nothing from then on, nor
   does a replay.
 - What tells such a client that it leaves goes under its key and is numbered by
   its link, so the link ends after the last of these frames.

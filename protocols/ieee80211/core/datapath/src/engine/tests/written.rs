@@ -116,34 +116,113 @@ fn an_unanswered_request_goes_again_when_its_recipient_answers() {
     });
 }
 
-/// Who asks is answered at once, asleep or not. A DELBA answers nothing: it waits for the client to
-/// listen.
+/// What the engine writes rests with its link: neither an answer nor a DELBA goes to a client that
+/// sleeps, and it keeps nobody else waiting.
 #[test]
-fn a_reply_goes_to_a_sleeper_and_a_delba_waits_for_it() {
-    on_clients(|engine, mut around| {
-        says(engine, &mut around, CLIENT_A, true);
-        // It asks, and says that it sleeps on.
-        let mut frame = request(CLIENT_A, 0, 1);
-        frame[1] |= 0x10;
-        hears(engine, &mut around, &frame, meta());
-        assert_eq!(
-            named_own(&own_frames!(engine, around)),
-            [(CLIENT_A, Own::Response(0))]
-        );
+fn what_is_owed_to_a_sleeper_waits_for_its_waking() {
+    for (timeout, owed) in [(0, Own::Response(0)), (1, Own::Delba(0))] {
+        on_clients(|engine, mut around| {
+            if timeout == 0 {
+                says(engine, &mut around, CLIENT_A, true);
+                // It asks, and says that it sleeps on.
+                let mut frame = request(CLIENT_A, 0, timeout);
+                frame[1] |= 0x10;
+                hears(engine, &mut around, &frame, meta());
+            } else {
+                hears(engine, &mut around, &request(CLIENT_A, 0, timeout), meta());
+                assert_eq!(own_frames!(engine, around).len(), 1);
+                says(engine, &mut around, CLIENT_A, true);
+                around.pass(1_100);
+                assert_eq!(engine.due(&mut around.turn()), Rest::Round);
+            }
+            assert!(own_frames!(engine, around).is_empty(), "it sleeps");
+            hears(engine, &mut around, &asks(CLIENT_B, 0), meta());
+            assert_eq!(
+                named_own(&own_frames!(engine, around)),
+                [(CLIENT_B, Own::Response(0))]
+            );
+            says(engine, &mut around, CLIENT_A, false);
+            assert_eq!(named_own(&own_frames!(engine, around)), [(CLIENT_A, owed)]);
+        });
+    }
+}
+
+/// A DELBA whose client falls asleep between two attempts lies until it wakes, and goes then as the
+/// retry that it is; one that lies longer than a frame of its category lives is written anew, and
+/// holds nobody's answer meanwhile.
+#[test]
+fn a_frame_that_missed_rests_while_its_client_sleeps() {
+    for late in [false, true] {
+        on_clients(|engine, mut around| {
+            super::lists::transmissions(&mut around, 3);
+            hears(engine, &mut around, &request(CLIENT_A, 0, 1), meta());
+            assert_eq!(own_frames!(engine, around).len(), 1);
+            around.pass(1_100);
+            let _ = engine.due(&mut around.turn());
+            let _ = engine.round(&mut around.turn());
+            assert_eq!(take_own(&mut around).len(), 1, "the first attempt");
+            says(engine, &mut around, CLIENT_A, true);
+            ends(engine, &mut around, VOICE, Air::NoAck);
+            assert!(take_own(&mut around).is_empty(), "it sleeps");
+            assert_eq!(lies(&around), 1);
+            if late {
+                around.pass(512_000);
+                hears(engine, &mut around, &asks(CLIENT_B, 0), meta());
+                assert_eq!(
+                    named_own(&own_frames!(engine, around)),
+                    [(CLIENT_B, Own::Response(0))]
+                );
+            }
+            says(engine, &mut around, CLIENT_A, false);
+            let went = own_frames!(engine, around);
+            assert_eq!(named_own(&went), [(CLIENT_A, Own::Delba(0))]);
+            assert_eq!(went[0][1] & 0x08 != 0, !late, "a retry of the first");
+        });
+    }
+}
+
+/// A station's link is held for an absence: an answer that lies and an agreement that runs out rest
+/// until its release. A frame between, its Power Management bit clear, would tell the access point
+/// that the station is awake.
+#[test]
+fn a_held_link_answers_nothing_until_its_release() {
+    super::receive::on_open(|engine, mut around| {
+        let addba = |timeout: u16| {
+            let mut frame = super::receive::addba(0);
+            frame[29..31].copy_from_slice(&timeout.to_le_bytes());
+            frame
+        };
+        // Laid behind a shut gate, and then held.
+        let _ = close_gate!(station_flowing(&mut *engine), around);
+        let _ = engine.round(&mut around.turn());
+        around.port.land(&addba(1), meta());
+        let _ = engine.received(&mut around.turn());
+        let _ = engine.round(&mut around.turn());
+        let own = TxList::Own(VifRole::Station, VOICE);
+        assert_eq!(around.port.queue(own).laid.get(), 1);
+        super::linked(engine, |peer| {
+            let _ = peer.hold(&mut around.turn());
+        });
+        let _ = open_gate!(station_flowing(&mut *engine), around);
+        assert!(own_frames!(engine, around).is_empty());
+        super::linked(engine, |peer| {
+            let _ = peer.release(&mut around.turn());
+        });
+        let went = named_own(&own_frames!(engine, around));
+        assert_eq!(went, [(ACCESS_POINT_ADDRESS, Own::Response(0))]);
+        // The agreement runs out while the link is held.
+        super::linked(engine, |peer| {
+            let _ = peer.hold(&mut around.turn());
+        });
         around.pass(1_100);
-        assert_eq!(engine.due(&mut around.turn()), Rest::Round);
-        assert!(own_frames!(engine, around).is_empty(), "it sleeps");
-        // It keeps nobody else waiting.
-        hears(engine, &mut around, &asks(CLIENT_B, 0), meta());
-        assert_eq!(
-            named_own(&own_frames!(engine, around)),
-            [(CLIENT_B, Own::Response(0))]
-        );
-        says(engine, &mut around, CLIENT_A, false);
-        assert_eq!(
-            named_own(&own_frames!(engine, around)),
-            [(CLIENT_A, Own::Delba(0))]
-        );
+        let _ = engine.due(&mut around.turn());
+        let _ = engine.round(&mut around.turn());
+        assert!(own_frames!(engine, around).is_empty());
+        super::linked(engine, |peer| {
+            let _ = peer.release(&mut around.turn());
+        });
+        let went = named_own(&own_frames!(engine, around));
+        assert_eq!(went, [(ACCESS_POINT_ADDRESS, Own::Delba(0))]);
     });
 }
 

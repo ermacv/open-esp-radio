@@ -641,12 +641,12 @@ rate is the policy's for `PpduKind::Own`, and it teaches none and is charged to 
 
 | | ADDBA Response | DELBA | BlockAckReq |
 |---|---|---|---|
-| is written | at once, also to a client that sleeps: who asks listens | when the client listens | when the link's data goes |
+| is written, and goes at each attempt | while the link's data goes: not on a link that is held, to a client that sleeps or as a key is being written | the same | the same |
 | on a link that protects management frames | under the pairwise key, with a packet number of its data's; it waits for the key | the same | open |
 | nobody answers it, its plan spent | is over: who asked asks again | is over | is owed again once the recipient answers any frame |
-| it never went: its lifetime, or its key's end | is over | is owed again | is owed again |
+| it lies with attempts left: its lifetime ends, which runs while it rests too, or its key does | is over | is owed again | is owed again |
 | the key is replaced as it waits | takes the new key's next number | the same | |
-| the link ends as it waits | is withdrawn | the same | the same |
+| the link ends as it waits, or the agreement of a BlockAckReq | is withdrawn | the same | the same |
 
 **A frame waits behind its own peer's of its own TID alone.** So:
 

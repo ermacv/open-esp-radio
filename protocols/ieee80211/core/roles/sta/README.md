@@ -473,8 +473,9 @@ AES-128 engine the composition supplies through its callbacks
 (`StaCallbacks::AesEngine`, lent by `aes_engine`): the key-data unwrap
 (RFC 3394, `oer-portable-crypto-modes`'s `rfc3394::unwrap`), Message 3's when the
 handshake takes it and a connected rekey's in the action turn that follows;
-the AES-CMAC EAPOL-Key MIC of PSK-SHA256 and SAE; and the CCMP and BIP of
-received protected management frames. A refusal drops such a frame like one
+the AES-CMAC EAPOL-Key MIC of PSK-SHA256 and SAE; and the BIP of
+received management frames to the group. Those to the station alone the port opened and the data
+engine counted. A refusal drops such a frame like one
 that does not verify and leaves its replay state unchanged. An engine held in
 the station's callbacks is debt by the rule of
 [`docs/architecture.md`, "Ownership"](../../../../../docs/architecture.md#ownership),

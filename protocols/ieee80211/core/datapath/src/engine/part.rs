@@ -17,7 +17,7 @@ use super::{
     WmmUserPriority, here, more_than, withdraw_queue,
 };
 use crate::names::{self, Member, PeerOf, QueueOf, Whose};
-use crate::own::{self, Came, Fate, Owed, OwnEnded, OwnKind, Tried};
+use crate::own::{self, Came, Fate, Owed, OwnEnded, OwnKind, PeerNow, Tried};
 use crate::plane::{
     Form, IntakeRefusal, Linked, Order, PeerLink, PpduPlan, Publishing, transmissions,
 };
@@ -32,7 +32,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, DataPlanePort, HardwareIs, OpenGate, PortBase, QueueNow, Station, Stopped,
     UnitHandle, Waiting,
 };
-use oer_protocols_ieee80211_core_upper_mac::block_ack::{RxBlockAckReply, RxLane};
+use oer_protocols_ieee80211_core_upper_mac::block_ack::RxLane;
 use oer_protocols_ieee80211_wire::ccmp::CcmpKeyId;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
@@ -1552,24 +1552,20 @@ impl<
         !self.named(queue) && keyed && !matches!(self.goes(peer), Goes::Again(_))
     }
 
-    /// What `peer` is owed next: a reply of a receive agreement, or a BlockAckReq. A link that
-    /// protects its management frames has a key for a reply, or it waits for one. An answer goes at
-    /// once: who asked listens. What answers nothing waits for a client that sleeps.
+    /// What `peer` is owed next: a reply of a receive agreement, or a BlockAckReq. Nothing while
+    /// its link is held, its key is being written or the client sleeps: what the interface writes
+    /// rests with the link. A link that protects its management frames has a key for a reply, or it
+    /// waits for one.
     fn owes(&self, peer: PeerOf<I, COUNT>) -> Option<Owed> {
         let link = self.plane.link_of(peer)?;
-        let sealed = link.management == FrameProtection::Unprotected
-            || peer.index().entry(&self.keys).is() == KeyIs::Installed;
-        let listens = self.sleep(peer) == Sleep::Awake;
-        let reply = self
-            .agreements
-            .replies(peer.index())
-            .filter(|_| sealed)
-            .find(|(_, reply)| listens || matches!(reply, RxBlockAckReply::Response(_)));
-        if let Some((lane, reply)) = reply {
-            return Some(Owed::Reply(lane.tid, reply));
-        }
         if self.goes(peer) != Goes::All {
             return None;
+        }
+        let sealed = link.management == FrameProtection::Unprotected
+            || peer.index().entry(&self.keys).is() == KeyIs::Installed;
+        let mut replies = self.agreements.replies(peer.index());
+        if let Some((lane, reply)) = replies.next().filter(|_| sealed) {
+            return Some(Owed::Reply(lane.tid, reply));
         }
         WmmUserPriority::ALL.into_iter().find_map(|tid| {
             let head = self.plane.bar_owed(peer.queue(tid))?;
@@ -1637,9 +1633,14 @@ impl<
         let Some(category) = WmmAccessCategory::ALL.into_iter().find(waits) else {
             return Publishing::Nothing;
         };
-        let Self { plane, keys, .. } = self;
-        let installed = |peer: PeerOf<I, COUNT>| peer.index().entry(keys).installed();
-        match plane.attempt_own(port, gate, category, installed, starting) {
+        let now = |peer: PeerOf<I, COUNT>| match self.goes(peer) {
+            Goes::All => PeerNow::Goes(peer.index().entry(&self.keys).installed()),
+            // A sleeper's poll brings it data alone.
+            Goes::Nothing | Goes::Next | Goes::Again(_) | Goes::Ahead | Goes::First => {
+                PeerNow::Rests
+            }
+        };
+        match self.plane.attempt_own(port, gate, category, now, starting) {
             Tried::Attempt(Attempt::Went) => Publishing::Went,
             Tried::Attempt(Attempt::Busy | Attempt::Waits | Attempt::Dropped) => {
                 Publishing::Nothing

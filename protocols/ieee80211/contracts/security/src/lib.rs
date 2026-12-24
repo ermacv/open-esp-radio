@@ -5,7 +5,7 @@
 //!
 //! The secret material a protocol installs and a backend programs has one
 //! owner here, apart from the frame codecs: they carry field syntax, never a
-//! key. Port, backends, RSN and the software cipher borrow it; none of them
+//! key. Port, backends, RSN and the cipher of the port's models borrow it; none of them
 //! has to depend on another to share it.
 
 /// The affine CCMP-128 temporal-key owner shared by RSN and lower-MAC.
@@ -13,7 +13,7 @@
 /// Installation lends this owner to the port's key write through the
 /// key's place (`EmptyKey::install` of the port's contract); its holder
 /// keeps it.
-/// Hardware programming borrows its bytes and software CCMP its AES-128
+/// Hardware programming borrows its bytes and the CCMP that a model runs its AES-128
 /// key (`oer_portable_crypto_contracts_engine::Aes128Key`, held inside); there is no
 /// cloning or owned byte-extraction API, and `Debug` redacts the material.
 /// The byte owner needs no C layout or word alignment: backends encode the
@@ -37,14 +37,14 @@ impl Ccmp128Key {
         }
     }
 
-    /// Lend material for hardware programming or software CCMP. The owner
+    /// Lend material for hardware programming. The owner
     /// remains live while this view is borrowed.
     pub const fn as_bytes(&self) -> &[u8; 16] {
         self.key.as_bytes()
     }
 
-    /// Lend the key to an AES-128 engine for software CCMP, without a copy
-    /// a frame.
+    /// Lend the key to an AES-128 engine, for a model of the port that runs
+    /// CCMP itself, without a copy a frame.
     pub const fn aes_key(&self) -> &oer_portable_crypto_contracts_engine::Aes128Key {
         &self.key
     }

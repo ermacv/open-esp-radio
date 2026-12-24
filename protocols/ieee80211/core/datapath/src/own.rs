@@ -83,7 +83,7 @@ pub enum Fate {
     Answered,
     /// It went, and nobody answered; or whether it went is not known.
     Unanswered,
-    /// It never went: its time was over, or its key was gone.
+    /// It had attempts left, and does not go any more: its time was over, or its key was gone.
     Unsent,
 }
 
@@ -399,9 +399,20 @@ pub(crate) fn renumber(record: &mut Frame, mpdu: &mut [u8], drawn: Drawn) {
     }
 }
 
+/// What a peer's link does now, for a frame that its interface wrote.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PeerNow {
+    /// It is held, its key is being written, or the client sleeps.
+    Rests,
+    /// Its data goes, under this key when one is installed.
+    Goes(Option<KeySerial>),
+}
+
 /// What a publication's head turned out to be.
 enum Head {
     Goes,
+    /// It stays where it lies until its link's data goes.
+    Rests,
     /// It is not to go any more, and is withdrawn.
     Over,
 }
@@ -409,8 +420,8 @@ enum Head {
 /// The publication of the engine's own list, asked by the port of its head's record.
 struct Publication<'p, 'r, 'id, K, X, I, R, D, Q, const COUNT: usize, const PEERS: usize> {
     plane: &'p DataPlane<K, X, I, COUNT>,
-    /// The key that a peer has installed now.
-    installed: Q,
+    /// What a peer's link does now.
+    peers: Q,
     rates: &'r mut R,
     now: Instant,
     head: Head,
@@ -427,7 +438,7 @@ where
     I: InterfaceRole,
     R: PlanRates<'id, K, PEERS>,
     D: BackoffSource,
-    Q: Fn(PeerOf<I, COUNT>) -> Option<KeySerial>,
+    Q: Fn(PeerOf<I, COUNT>) -> PeerNow,
 {
     fn first(
         &mut self,
@@ -435,14 +446,30 @@ where
         _next: Option<&Frame>,
     ) -> Option<Ppdu<SinglePlan<'id, K>, AggregatePlan<'id, K>>> {
         self.head = Head::Over;
-        let (peer, _) = self.plane.of_serial(head.link)?;
-        let under = match head.number {
-            PacketNumberOf::Nobody => true,
-            // As data: under the key whose packet number it has, or not at all.
-            PacketNumberOf::Key(key) => (self.installed)(peer) == Some(key),
-        };
+        let (peer, linked) = self.plane.of_serial(head.link)?;
+        // Of an agreement that ended nothing is asked.
+        if let What::Own(OwnKind::Request(tid), _) = head.what
+            && tid.select(&linked.link.windows).is_none()
+        {
+            return None;
+        }
+        // Its time runs while it rests: a client that does not wake holds the interface's list no
+        // longer.
         let lifetime = self.contention.edca.msdu_lifetime(self.contention.category);
-        if !under || expired(head, head.admitted, self.now, lifetime) {
+        if expired(head, head.admitted, self.now, lifetime) {
+            return None;
+        }
+        let installed = match (self.peers)(peer) {
+            PeerNow::Goes(installed) => installed,
+            PeerNow::Rests => {
+                self.head = Head::Rests;
+                return None;
+            }
+        };
+        // As data: under the key whose packet number it has, or not at all.
+        if let PacketNumberOf::Key(key) = head.number
+            && installed != Some(key)
+        {
             return None;
         }
         let response = match head.what {
@@ -513,7 +540,7 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize> DataPlan
         port: &mut P,
         _gate: &OpenGate<'_, 'id>,
         category: WmmAccessCategory,
-        installed: impl Fn(PeerOf<I, COUNT>) -> Option<KeySerial>,
+        peers: impl Fn(PeerOf<I, COUNT>) -> PeerNow,
         starting: &mut Starting<'_, R, D>,
     ) -> Tried
     where
@@ -524,7 +551,7 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize> DataPlan
         let list = TxList::Own(I::ROLE, category);
         let mut publication = Publication {
             plane: self,
-            installed,
+            peers,
             rates: &mut *starting.rates,
             now: starting.now,
             head: Head::Goes,
@@ -539,9 +566,9 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize> DataPlan
             Published::Nothing => {}
         }
         match publication.head {
-            Head::Goes => Tried::Attempt(Attempt::Waits),
+            Head::Goes | Head::Rests => Tried::Attempt(Attempt::Waits),
+            // It had attempts left, whether or not one was made.
             Head::Over => match port.withdraw(list) {
-                Some(record) if record.reached_air() => Tried::Dropped(record, Fate::Unanswered),
                 Some(record) => Tried::Dropped(record, Fate::Unsent),
                 None => Tried::Attempt(Attempt::Waits),
             },
