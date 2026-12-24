@@ -31,12 +31,31 @@ pub enum Way {
     Fault,
     /// It restarts the chip.
     Restart,
+    /// By a load from a page that nothing maps, in this window; if the load answers
+    /// all the same, by the fault [`LOAD_ANSWERED`].
+    Unmapped(Window),
 }
+
+/// A window of the cached memory outside the chip.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Window {
+    /// The flash's: every program may read all of it, so the load reaches the cache.
+    Flash,
+    /// The PSRAM's, past the memory the part holds: the hart's own memory attributes
+    /// give no access there.
+    Psram,
+}
+
+/// Where in its page the load of [`Way::Unmapped`] is: the lowest twelve bits of the
+/// address, by which the host knows it in what the trap tells.
+pub const LOADED_AT: u32 = 0x5a8;
 
 /// The reason of the start that refuses.
 pub const REFUSED: &str = "asked-to-refuse";
 /// The reason of the program that ends by a fault.
 pub const FAULT: &str = "asked-to-fault";
+/// The reason of the program whose load from an unmapped page answered.
+pub const LOAD_ANSWERED: &str = "unmapped-load-answered";
 
 /// The program ends once this answer had its time to leave.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]

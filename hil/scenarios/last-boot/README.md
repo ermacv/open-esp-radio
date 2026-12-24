@@ -13,6 +13,13 @@ row. The board's hub port has to cut its power.
 | a fault of the program's own | the fault, by its reason | 5 |
 | the program restarts the chip | the restart | 1 |
 | it says it is well, then a fault | the fault | 1 |
+| a load from an unmapped page of the flash's window | a load access fault at that address | 2 |
+| a load from the PSRAM's window past the memory | a load access fault at that address | 3 |
+
+The two loads ask different things. Every hart may read the whole window of the flash, so
+the first load reaches the cache, which finds no page: whether the hart hears of it is the
+mode of `CACHE.L1_CACHE_ACS_FAIL_CTRL`. The memory attributes of a hart end where the part's
+PSRAM ends, so the second is refused before the cache.
 
 Every step is measured before any is judged. A start that ends in the bootstrap is not made
 here: the host's tests of the retained words hold it.
