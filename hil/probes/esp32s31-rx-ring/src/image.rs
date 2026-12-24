@@ -645,12 +645,14 @@ struct AirMarks {
     /// Every one of the window's, those past the list too.
     seen: u16,
     kept: heapless::Vec<u16, { service::WINDOW_MARKS }>,
+    captured: heapless::Vec<service::Capture, { service::CAPTURES }>,
 }
 
 impl AirMarks {
     fn clear(&mut self) {
         self.seen = 0;
         self.kept.clear();
+        self.captured.clear();
     }
 
     fn take(&mut self, mark: u16) {
@@ -998,6 +1000,39 @@ fn agreement(
     }
 }
 
+/// The pair's key in entry zero for `sender`, or cleared.
+fn pair_key(
+    access: &mut oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess,
+    sender: [u8; 6],
+    request: service::PairKey,
+) -> service::PairKeyIs {
+    use oer_soc_espressif_esp32s31_hal::types::{
+        MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, MacSppMode,
+    };
+    let mut hal = access.wifi_mac_hal();
+    let service::PairKey::Install { management } = request else {
+        hal.clear_ccmp_entry(0);
+        return service::PairKeyIs::Removed;
+    };
+    hal.configure_ccmp_association(MacCryptoInterface::Station, MacSppMode::Unauthenticated);
+    match hal.install_station_ccmp_entry(
+        0,
+        MacCcmpKeyIdentity::Pairwise { peer: sender },
+        &crate::case_c::TEMPORAL_KEY,
+        MacSppMode::Unauthenticated,
+    ) {
+        MacKeyInstallOutcome::Installed => {
+            let reads = hal.measure_management_receive_crypto(management == service::Bit::Set);
+            service::PairKeyIs::Installed(if reads {
+                service::Bit::Set
+            } else {
+                service::Bit::Clear
+            })
+        }
+        _ => service::PairKeyIs::Rejected,
+    }
+}
+
 /// What a window serves with: the port's ends, the arena its buffers lie
 /// in, the MAC handler's latch, the two addresses and the hart's proof.
 struct Service<'a> {
@@ -1056,6 +1091,21 @@ async fn window(
                     counts.singles = counts.singles.saturating_add(1);
                     let frame = arena.bytes(&buffer);
                     let seen = check(frame, len, station, sender);
+                    let to_us = frame.get(4..10) == Some(&station[..])
+                        && frame.get(10..16) == Some(&sender[..]);
+                    if let (true, Seen::Foreign, Some(marks)) = (to_us, &seen, marks.as_deref_mut())
+                    {
+                        let header = arena.floor(&buffer).copy::<FLOOR>();
+                        let _full = marks.captured.push(service::Capture {
+                            octets: frame
+                                .iter()
+                                .take(len.min(service::FRAME_OCTETS))
+                                .copied()
+                                .collect(),
+                            written: u16::try_from(len).unwrap_or(u16::MAX),
+                            tail: header.last_chunk::<8>().copied().unwrap_or([0xff; 8]),
+                        });
+                    }
                     match seen {
                         Seen::Foreign => name(&mut counts, frame, len, service::UnitKind::Single),
                         Seen::Group { mark } => {
@@ -1426,11 +1476,32 @@ pub(crate) enum Answer {
     ResetWords(service::ResetWordsRead),
     Agreed(service::Agreed),
     Marked(service::Marked),
+    PairKeyIs(service::PairKeyIs),
+    CapturedIs(service::CapturedIs),
+    TsfIs(service::TsfIs),
 }
 
 impl From<service::Agreed> for Answer {
     fn from(answer: service::Agreed) -> Self {
         Self::Agreed(answer)
+    }
+}
+
+impl From<service::PairKeyIs> for Answer {
+    fn from(answer: service::PairKeyIs) -> Self {
+        Self::PairKeyIs(answer)
+    }
+}
+
+impl From<service::CapturedIs> for Answer {
+    fn from(answer: service::CapturedIs) -> Self {
+        Self::CapturedIs(answer)
+    }
+}
+
+impl From<service::TsfIs> for Answer {
+    fn from(answer: service::TsfIs) -> Self {
+        Self::TsfIs(answer)
     }
 }
 
@@ -1609,6 +1680,9 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::ResetWords(answer) => frame.write(answer),
             Self::Agreed(answer) => frame.write(answer),
             Self::Marked(answer) => frame.write(answer),
+            Self::PairKeyIs(answer) => frame.write(answer),
+            Self::CapturedIs(answer) => frame.write(answer),
+            Self::TsfIs(answer) => frame.write(answer),
         }
     }
 }
@@ -1994,6 +2068,9 @@ pub(crate) fn refused(request: ReceiverCommand, refusal: Refusal) -> Answer {
         ReceiverCommand::SetPasses(_) => service::PassesSet::Refused(refusal).into(),
         ReceiverCommand::Marks(_) => service::Marked::Refused(refusal).into(),
         ReceiverCommand::Agreement(_) => service::Agreed::Refused(refusal).into(),
+        ReceiverCommand::PairKey(_) => service::PairKeyIs::Refused(refusal).into(),
+        ReceiverCommand::Captured(_) => service::CapturedIs::Refused(refusal).into(),
+        ReceiverCommand::TsfRead(_) => service::TsfIs::Refused(refusal).into(),
     }
 }
 
@@ -2421,6 +2498,30 @@ async fn running<'x>(
                 id.answer(Outcome::Marks(Marks { taken, answering }))
             }
             ReceiverCommand::Marks(request) => answer(id, || kept.marks.page(request.page)),
+            ReceiverCommand::PairKey(request) => {
+                let is = match kept.sender {
+                    Some(sender) => pair_key(up.run.access(), sender, request),
+                    None => service::PairKeyIs::Refused(Refusal::NoSender),
+                };
+                answer(id, || is)
+            }
+            ReceiverCommand::Captured(request) => {
+                let captured = &kept.marks.captured;
+                answer(id, || match captured.get(usize::from(request.index)) {
+                    Some(capture) => service::CapturedIs::Frame(capture.clone()),
+                    None => service::CapturedIs::Past(captured.len() as u8),
+                })
+            }
+            ReceiverCommand::TsfRead(request) => {
+                let mut hal = up.run.access().wifi_mac_hal();
+                if matches!(request, service::TsfRead::Start) {
+                    hal.reset_and_start_access_point_tsf();
+                }
+                let before = kept.timer.now().as_micros();
+                let tsf = hal.access_point_tsf();
+                let after = kept.timer.now().as_micros();
+                answer(id, || service::TsfIs::Read { before, tsf, after })
+            }
             ReceiverCommand::ResetWords(_) => {
                 answer(id, || match (kept.first_words, kept.stop_words) {
                     (Some(first), Some((running, reset))) => service::ResetWordsRead::Read {
