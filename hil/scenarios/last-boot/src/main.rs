@@ -244,6 +244,11 @@ fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
             }
         }
         let told = cx.call(GetBootStatus, ANSWER)?;
+        let saved = cx.call(oer_hil_services_last_boot::AskSaved, ANSWER)?;
+        cx.measure(
+            format!("saved-{}", step.name),
+            serde_json::json!(saved.0.map(|pc| format!("{pc:#010x}"))),
+        );
         cx.measure(
             step.name,
             serde_json::json!({

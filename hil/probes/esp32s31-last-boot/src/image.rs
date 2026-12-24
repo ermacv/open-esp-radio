@@ -105,6 +105,12 @@ fn main(chip: Chip<Twice>) -> ! {
 
 /// Bring the probe up and run it for good, or refuse as the last program was asked.
 fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
+    let saved = {
+        // SAFETY: `rom[]::g_saved_pc`, two words that lie in SRAM above everything that this
+        // image and its bootstrap place; nobody writes them now.
+        #[allow(unsafe_code)]
+        unsafe { core::ptr::read_volatile(0x2f07_fff8 as *const [u32; 2]) }
+    };
     let last = chip.last();
     let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
     if asked_to_refuse() {
@@ -129,6 +135,7 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     let mut asking = Asking {
         ask,
         well: hart.well(),
+        saved,
     };
     let mut observer = Observing;
     let serve = pin!(oer_hil_agent::serve::<Request, _, _>(
@@ -187,12 +194,17 @@ impl service::Observer for Observing {}
 struct Asking {
     ask: WakingSpscSender<'static, Way, 1, Notify, Notify>,
     well: Well,
+    saved: [u32; 2],
 }
 
 impl service::Commander for Asking {
     async fn end(&mut self, End(way): End) -> Ending {
         self.ask.ready().await.send(way);
         Ending
+    }
+
+    async fn ask_saved(&mut self, _: service::AskSaved) -> service::Saved {
+        service::Saved(self.saved)
     }
 
     async fn say_well(&mut self, _: SayWell) -> service::Well {

@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 
 oer_protocols_hil_protocol::messages! {
     endpoint End = "last-boot/end" => Ending;
+    endpoint AskSaved = "last-boot/saved" => Saved;
     endpoint SayWell = "last-boot/well" => Well;
+    topic Saved = "last-boot/saved-pc";
     topic Ending = "last-boot/ending";
     topic Well = "last-boot/said-well";
 }
@@ -64,6 +66,14 @@ pub const LOAD_ANSWERED: &str = "unmapped-load-answered";
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Ending;
 
+/// Where the ROM found each hart's last program counter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskSaved;
+
+/// The two words of `g_saved_pc`, as the program found them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Saved(pub [u32; 2]);
+
 /// Say that this start is well.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct SayWell;
@@ -76,6 +86,7 @@ oer_protocols_hil_agent::service! {
     /// The requests of the last-boot service.
     pub enum Request (sessions = false, observer = Observer, commands = Command, commander = Commander) {
         End(End) => command end,
+        AskSaved(AskSaved) => command ask_saved,
         SayWell(SayWell) => command say_well,
     }
 }
