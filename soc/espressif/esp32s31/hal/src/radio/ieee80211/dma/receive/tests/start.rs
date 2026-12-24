@@ -170,7 +170,7 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     registers.mac.init_txrx_callbacks(DelaySlot::from_random(3));
     registers.mac.init_txrx_suffix();
     walker.clear_mac_rx_walker_enable();
-    registers.initialize_cold_receive_policy();
+    registers.mac.init_receive_policies();
     registers.mac.init_he_prefix();
     registers.initialize_mac_tx_power(&MacTxPowerTable::new(core::array::from_fn(pair)));
     registers.mac.init_he_suffix();

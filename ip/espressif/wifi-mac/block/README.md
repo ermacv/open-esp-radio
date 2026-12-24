@@ -31,6 +31,9 @@ file each under `src/mac/`:
 | `tail.rs` | the MAC's edges of `hal_init`'s tail |
 | `coex_init.rs` | the cold priorities, and the three that a reader asks for |
 | `interface_address.rs` | an interface's receive address |
+| `receive_policy.rs` | what each interface receives: the cold policies, a BSSID, a station's policy, its scan's, an access point's, both at once, and their ends |
+| `promiscuous.rs` | promiscuous reception and its end |
+| `receive_statistics.rs` | the receive and hang counters, and their differences |
 
 The chip's other operations of the MAC reach its divisions by name.
 
@@ -39,6 +42,27 @@ journals, from words of zeros and of ones, and compares every access and fence.
 What the literals mean is the vendor's: the pair `mac-start` of
 [the vendor's runs](../../../../tools/vendor/run/README.md) runs `hal_init` whole
 against the preparation made of them.
+
+## Interface contexts
+
+What the MAC has once and what it has for each interface, as the lower MAC's
+contract reads it
+([the contract's interfaces](../../../../protocols/ieee80211/contracts/lower-mac/README.md#interfaces)).
+
+| Thing | How many | Per what | `SOURCE:` |
+|---|---|---|---|
+| Interface contexts | three: Station, AccessPoint, Context2 | the selector (`dictionaries::Interface`) | complete pinned `libpp.a[hal_mac.o]::hal_init` and `hal_mac_rx_set_policy` |
+| Receive policies (queues) | four | queues zero to two are also interface contexts; queue three has none | as above |
+| An address pair with its receive-policy enable | one a context | context | (esp32s31, esp32c5) complete pinned `libpp.a[hal_mac.o]::hal_mac_set_addr` |
+| A crypto control word (the SPP mode, the profile) | three | context; selector three has none | complete `libpp[hal_crypto.o]::hal_crypto_enable`; `BLOB_MAC_CRYPTO_INTERFACE_PROFILES_20261104` |
+| Key entries | a table | each records its context | complete `wDev_Insert_KeyEntry` (interface one for the access point's keys) |
+| Receive Block Ack entries | a table, with extra ones for the access point | each records its context | complete `libpp[hal_ampdu.o]::hal_agreement_add_rx_ba` and `hal_agreement_add_extra_softap_rx_ba` |
+| The transmit descriptor | one a frame | carries the selector | complete `libpp[hal_mac_tx.o]::mac_tx_set_plcp0` |
+| Promiscuous reception | receive policy three | the radio | `OPEN_DRIVER_PROMISCUOUS_RX_FRONTIER`, complete `BLOB_LIBPP_HAL_SNIFFER_ENABLE` |
+
+Not established: what the vendor programs for context two beyond its key
+profile; the note that the vendor's NAN key profile uses it rests on
+`BLOB_MAC_CRYPTO_INTERFACE_PROFILES_20261104` alone.
 
 ## What a chip adds
 

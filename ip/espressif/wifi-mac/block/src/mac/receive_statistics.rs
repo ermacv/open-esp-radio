@@ -1,12 +1,13 @@
 //! Typed snapshots of hardware RX counters recovered from the blob decoders.
 
+use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::bits::U32;
 
-use crate::radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters};
+use super::Mac;
 
 /// Ordinary receive, completion and interface counters.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacRxPrimaryStatistics {
+pub struct PrimaryStatistics {
     pub mpdu_count: u16,
     /// Signed upper half of `WDEVRX_MPDU`, multiplied by 40 exactly as the
     /// complete blob decoder prints `WDEVRX_CFO`.
@@ -31,12 +32,12 @@ pub struct MacRxPrimaryStatistics {
     pub rts_interrupt: u16,
 }
 
-/// Wrapping deltas for the 16-bit counters in [`MacRxPrimaryStatistics`].
+/// Wrapping deltas for the 16-bit counters in [`PrimaryStatistics`].
 ///
 /// `cfo_scaled_40` is intentionally absent: it is a signed accumulator sample,
 /// not an event counter.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct MacRxPrimaryStatisticsDelta {
+pub struct PrimaryStatisticsDelta {
     pub mpdu_count: u16,
     pub fcs_error: u16,
     pub abort: u16,
@@ -58,7 +59,7 @@ pub struct MacRxPrimaryStatisticsDelta {
     pub rts_interrupt: u16,
 }
 
-impl MacRxPrimaryStatistics {
+impl PrimaryStatistics {
     /// Return counter increments since an earlier hardware snapshot.
     ///
     /// SOURCE: complete pinned `libpp.a[hal_debug.o]::
@@ -66,8 +67,8 @@ impl MacRxPrimaryStatistics {
     /// runs show the primary counters crossing `0xffff` during sustained HE20
     /// traffic, so interval telemetry must use 16-bit wrapping subtraction
     /// rather than comparing absolute boot-lifetime values.
-    pub fn wrapping_delta_since(self, earlier: Self) -> MacRxPrimaryStatisticsDelta {
-        MacRxPrimaryStatisticsDelta {
+    pub fn wrapping_delta_since(self, earlier: Self) -> PrimaryStatisticsDelta {
+        PrimaryStatisticsDelta {
             mpdu_count: self.mpdu_count.wrapping_sub(earlier.mpdu_count),
             fcs_error: self.fcs_error.wrapping_sub(earlier.fcs_error),
             abort: self.abort.wrapping_sub(earlier.abort),
@@ -97,7 +98,7 @@ impl MacRxPrimaryStatistics {
 
 /// Ten-bit baseband and normal-RX decoder error counters.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacRxDecodeErrorStatistics {
+pub struct DecodeErrorStatistics {
     pub brx_agc: u16,
     pub brx: u16,
     pub nrx: u16,
@@ -121,7 +122,7 @@ pub struct MacRxDecodeErrorStatistics {
 /// arithmetic beside the recovered register representation prevents telemetry
 /// consumers from accidentally interpreting a wrap as roughly 65k errors.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct MacRxDecodeErrorStatisticsDelta {
+pub struct DecodeErrorStatisticsDelta {
     pub brx_agc: u16,
     pub brx: u16,
     pub nrx: u16,
@@ -139,11 +140,11 @@ pub struct MacRxDecodeErrorStatisticsDelta {
     pub nrx_he_sig_a_crc: u16,
 }
 
-impl MacRxDecodeErrorStatistics {
-    pub fn wrapping_delta_since(self, earlier: Self) -> MacRxDecodeErrorStatisticsDelta {
-        const MASK: u16 = oer_ip_espressif_wifi_mac_block::registers::brx_error::COUNT_MAX as u16;
+impl DecodeErrorStatistics {
+    pub fn wrapping_delta_since(self, earlier: Self) -> DecodeErrorStatisticsDelta {
+        const MASK: u16 = crate::registers::brx_error::COUNT_MAX as u16;
         let delta = |current: u16, previous: u16| current.wrapping_sub(previous) & MASK;
-        MacRxDecodeErrorStatisticsDelta {
+        DecodeErrorStatisticsDelta {
             brx_agc: delta(self.brx_agc, earlier.brx_agc),
             brx: delta(self.brx, earlier.brx),
             nrx: delta(self.nrx, earlier.nrx),
@@ -165,7 +166,7 @@ impl MacRxDecodeErrorStatistics {
 
 /// MAC/baseband hang counters exposed by the same complete decoder.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct MacRxHangStatistics {
+pub struct HangStatistics {
     pub rx: u8,
     pub tx: u8,
     pub rx_tx_hang: u32,
@@ -173,16 +174,16 @@ pub struct MacRxHangStatistics {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct MacRxHangStatisticsDelta {
+pub struct HangStatisticsDelta {
     pub rx: u8,
     pub tx: u8,
     pub rx_tx_hang: u32,
     pub rx_tx_panic: u32,
 }
 
-impl MacRxHangStatistics {
-    pub fn wrapping_delta_since(self, earlier: Self) -> MacRxHangStatisticsDelta {
-        MacRxHangStatisticsDelta {
+impl HangStatistics {
+    pub fn wrapping_delta_since(self, earlier: Self) -> HangStatisticsDelta {
+        HangStatisticsDelta {
             rx: self.rx.wrapping_sub(earlier.rx),
             tx: self.tx.wrapping_sub(earlier.tx),
             rx_tx_hang: self.rx_tx_hang.wrapping_sub(earlier.rx_tx_hang),
@@ -193,10 +194,10 @@ impl MacRxHangStatistics {
 
 /// One allocation-free view of every field printed by `dbg_read_rx_count`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacRxStatisticsSnapshot {
-    pub primary: MacRxPrimaryStatistics,
-    pub decode_errors: MacRxDecodeErrorStatistics,
-    pub hang: MacRxHangStatistics,
+pub struct ReceiveStatistics {
+    pub primary: PrimaryStatistics,
+    pub decode_errors: DecodeErrorStatistics,
+    pub hang: HangStatistics,
 }
 
 /// A ten-bit decoder counter, as the halfword the snapshot keeps.
@@ -204,13 +205,13 @@ const fn count10(count: U32<10>) -> u16 {
     count.to_u16()
 }
 
-impl<M: MacPlacement> WifiRadioRegisters<M> {
+impl<P: Placement> Mac<P> {
     /// Read only the hang/panic counters for a bounded wait diagnostic.
     /// These are cumulative counters, not a live CCA or receiver-state decode.
-    pub fn rx_hang_statistics_snapshot(&self) -> MacRxHangStatistics {
-        let hangs = &self.mac.rx_hang_statistics;
+    pub fn hang_statistics(&self) -> HangStatistics {
+        let hangs = &self.rx_hang_statistics;
         let hang = hangs.read_hang();
-        MacRxHangStatistics {
+        HangStatistics {
             rx: hang.rx_count(),
             tx: hang.tx_count(),
             rx_tx_hang: hangs.read_rx_tx_hang().count(),
@@ -220,13 +221,13 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
     /// Read only the receive-buffer starvation counter.
     ///
-    /// Unlike [`Self::rx_statistics_snapshot`], this single-register accessor
+    /// Unlike [`Self::receive_statistics`], this single-register accessor
     /// is cheap enough to sample at an RX service boundary. It exists so the
     /// live owner can correlate a newly observed starvation event with its
     /// descriptor frontier and software credits without decoding the complete
     /// diagnostic register bank on every wake.
-    pub fn mac_rx_buffer_full_count(&self) -> u16 {
-        self.mac.rx_statistics.read_buffer_full().count()
+    pub fn receive_buffer_full_count(&self) -> u16 {
+        self.rx_statistics.read_buffer_full().count()
     }
 
     /// Read every statistic decoded by the complete `dbg_read_rx_count`.
@@ -236,15 +237,15 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     ///
     /// SOURCE: complete pinned `libpp.a[hal_debug.o]`
     /// `dbg_read_rx_count`, size `0x21a`, and its two format strings.
-    pub fn rx_statistics_snapshot(&self) -> MacRxStatisticsSnapshot {
-        let registers = &self.mac.rx_statistics;
+    pub fn receive_statistics(&self) -> ReceiveStatistics {
+        let registers = &self.rx_statistics;
         let mpdu_and_cfo = registers.read_mpdu_and_cfo();
         let abort = registers.read_abort();
-        let hangs = &self.mac.rx_hang_statistics;
+        let hangs = &self.rx_hang_statistics;
         let hang = hangs.read_hang();
 
-        MacRxStatisticsSnapshot {
-            primary: MacRxPrimaryStatistics {
+        ReceiveStatistics {
+            primary: PrimaryStatistics {
                 mpdu_count: mpdu_and_cfo.mpdu_count(),
                 cfo_scaled_40: cfo_scaled_40(mpdu_and_cfo.cfo_accumulator()),
                 fcs_error: registers.read_fcs_error().count(),
@@ -266,7 +267,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 ack_interrupt: registers.read_ack_interrupt().count(),
                 rts_interrupt: registers.read_rts_interrupt().count(),
             },
-            decode_errors: MacRxDecodeErrorStatistics {
+            decode_errors: DecodeErrorStatistics {
                 brx_agc: count10(registers.read_brx_error_agc().count()),
                 brx: count10(registers.read_brx_error().count()),
                 nrx: count10(registers.read_nrx_error().count()),
@@ -283,7 +284,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 nrx_he_unsupported: count10(registers.read_nrx_he_unsupported().count()),
                 nrx_he_sig_a_crc: count10(registers.read_nrx_he_sig_a_crc().count()),
             },
-            hang: MacRxHangStatistics {
+            hang: HangStatistics {
                 rx: hang.rx_count(),
                 tx: hang.tx_count(),
                 rx_tx_hang: hangs.read_rx_tx_hang().count(),

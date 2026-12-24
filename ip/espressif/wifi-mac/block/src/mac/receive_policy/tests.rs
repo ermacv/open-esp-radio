@@ -1,0 +1,263 @@
+//! The receive policies: each transaction as the vendor's leaves in their order,
+//! each leaf as its edges with literal values.
+
+use oer_portable_values_bounded::Index;
+
+use super::{ReceivePolicy, StationAccessPointPlan, StationPolicyMode};
+use crate::mac::tests::{Registers, same};
+use crate::registers::{
+    address_high::RxPolicyEnable, bssid_high::AddressCheckEnable, dictionaries::Interface,
+};
+
+const STATION: Index<4> = Index::constant::<0>();
+const ACCESS_POINT: Index<4> = Index::constant::<1>();
+
+const BSSID: [u8; 6] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
+const STATION_ADDRESS: [u8; 6] = [0x06, 0x61, 0x62, 0x63, 0x64, 0x65];
+const ACCESS_POINT_ADDRESS: [u8; 6] = [0x0a, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5];
+
+/// `hal_mac_set_bssid`: `low` and `high` are the address's octets as its two words
+/// hold them.
+fn bssid(mac: &mut Registers<'_>, bank: Index<4>, low: u32, high: u16) {
+    let bssids = &mut mac.bssid_policy;
+    bssids.modify_bssid_high(bank, |w| {
+        w.set_address_check_enable(AddressCheckEnable::Disabled);
+    });
+    bssids.modify_bssid_low(bank, |w| {
+        w.set_bytes_0_3(low);
+    });
+    bssids.modify_bssid_high(bank, |w| {
+        w.set_bssid_high(high);
+    });
+    bssids.modify_bssid_high(bank, |w| {
+        w.set_address_check_enable(AddressCheckEnable::Enabled);
+    });
+}
+
+/// `ic_set_rx_policy(0, mode, admitted, admitted)`, `mode_two` for mode 2.
+fn station_context(mac: &mut Registers<'_>, mode_two: bool, admitted: bool) {
+    mac.rx_filter.modify_policy(STATION, |w| {
+        w.assign_receive_management_not_check_bssid(mode_two)
+            .assign_pass_beacon(mode_two);
+    });
+    mac.bssid_policy.modify_bssid_high(STATION, |w| {
+        w.clear_interface_is_soft_ap();
+    });
+    mac.rx_filter.modify_policy(STATION, |w| {
+        w.clear_dump_management_not_check_bssid();
+    });
+    admission(mac, STATION, admitted);
+}
+
+/// `ic_set_rx_policy(1, 0, admitted, admitted)`.
+fn access_point_context(mac: &mut Registers<'_>, admitted: bool) {
+    mac.rx_filter.modify_policy(ACCESS_POINT, |w| {
+        w.clear_receive_management_not_check_bssid()
+            .clear_pass_beacon();
+    });
+    mac.bssid_policy.modify_bssid_high(ACCESS_POINT, |w| {
+        w.set_interface_is_soft_ap();
+    });
+    mac.rx_filter.modify_policy(ACCESS_POINT, |w| {
+        w.clear_dump_management_not_check_bssid();
+    });
+    admission(mac, ACCESS_POINT, admitted);
+}
+
+fn admission(mac: &mut Registers<'_>, bank: Index<4>, admitted: bool) {
+    let (check, policy) = if admitted {
+        (AddressCheckEnable::Enabled, RxPolicyEnable::Enabled)
+    } else {
+        (AddressCheckEnable::Disabled, RxPolicyEnable::Disabled)
+    };
+    mac.bssid_policy.modify_bssid_high(bank, |w| {
+        w.set_address_check_enable(check);
+    });
+    mac.interface_address.modify_address_high(bank, |w| {
+        w.set_rx_policy_enable(policy);
+    });
+}
+
+/// `ic_set_rx_policy_ubssid_check(0, on)`.
+fn unicast_check(mac: &mut Registers<'_>, on: bool) {
+    mac.rx_filter.modify_policy(STATION, |w| {
+        w.assign_receive_unicast_check_bssid(on);
+    });
+    mac.rx_filter.modify_policy(STATION, |w| {
+        w.assign_dump_unicast_check_bssid(on);
+    });
+}
+
+/// Policy six in `mode_two` or the first mode, of [`BSSID`].
+fn policy_six(mac: &mut Registers<'_>, mode_two: bool) {
+    bssid(mac, STATION, 0x3322_1102, 0x5544);
+    station_context(mac, mode_two, true);
+    unicast_check(mac, true);
+}
+
+/// Policy eight, of [`ACCESS_POINT_ADDRESS`].
+fn policy_eight(mac: &mut Registers<'_>) {
+    mac.publish_address(Interface::AccessPoint, ACCESS_POINT_ADDRESS);
+    bssid(mac, ACCESS_POINT, 0xa3a2_a10a, 0xa5a4);
+    access_point_context(mac, true);
+}
+
+#[test]
+fn a_bssid_is_matched_only_when_it_is_whole() {
+    for (interface, bank) in [
+        (Interface::Station, STATION),
+        (Interface::AccessPoint, ACCESS_POINT),
+        (Interface::Context2, Index::constant::<2>()),
+        (Interface::Context3, Index::constant::<3>()),
+    ] {
+        same(
+            |mac| mac.publish_bssid(interface, BSSID),
+            |mac| bssid(mac, bank, 0x3322_1102, 0x5544),
+        );
+    }
+}
+
+/// Thirty-one edges: four on each policy's filter, and five more where the policy
+/// is an interface's.
+#[test]
+fn the_cold_policies_admit_no_interface() {
+    same(
+        |mac| mac.init_receive_policies(),
+        |mac| {
+            for (policy, soft_ap) in [
+                (STATION, Some(false)),
+                (ACCESS_POINT, Some(true)),
+                (Index::constant::<2>(), Some(false)),
+                (Index::constant::<3>(), None),
+            ] {
+                let filters = &mut mac.rx_filter;
+                filters.modify_policy(policy, |w| {
+                    w.set_receive_broadcast_check_bssid()
+                        .set_receive_unicast_check_da();
+                });
+                filters.modify_policy(policy, |w| {
+                    w.clear_receive_management_not_check_bssid();
+                });
+                filters.modify_policy(policy, |w| {
+                    w.set_dump_unicast_check_da()
+                        .set_dump_broadcast_check_bssid();
+                });
+                filters.modify_policy(policy, |w| {
+                    w.clear_check_bssid()
+                        .clear_dump_management_not_check_bssid();
+                });
+                let Some(soft_ap) = soft_ap else { continue };
+                filters.modify_policy(policy, |w| {
+                    w.clear_receive_management_not_check_bssid()
+                        .clear_pass_beacon();
+                });
+                mac.bssid_policy.modify_bssid_high(policy, |w| {
+                    if soft_ap {
+                        w.set_interface_is_soft_ap();
+                    } else {
+                        w.clear_interface_is_soft_ap()
+                            .set_address_check_enable(AddressCheckEnable::Disabled);
+                    }
+                });
+                mac.rx_filter.modify_policy(policy, |w| {
+                    w.clear_dump_management_not_check_bssid();
+                });
+                admission(mac, policy, false);
+            }
+        },
+    );
+}
+
+#[test]
+fn a_station_s_policy_is_its_bssid_its_context_and_its_unicast_check() {
+    for (mode, mode_two) in [
+        (StationPolicyMode::Mode1, false),
+        (StationPolicyMode::Mode2, true),
+    ] {
+        same(
+            |mac| mac.set_receive_policy(ReceivePolicy::Station { bssid: BSSID, mode }),
+            |mac| policy_six(mac, mode_two),
+        );
+    }
+}
+
+#[test]
+fn a_station_s_link_ends_promiscuous_reception_first() {
+    same(
+        |mac| mac.receive_as_station(BSSID),
+        |mac| {
+            mac.close_promiscuous_receive();
+            policy_six(mac, false);
+        },
+    );
+}
+
+#[test]
+fn a_scan_takes_the_second_mode_and_drops_the_unicast_check() {
+    same(
+        |mac| mac.receive_as_scanning_station(BSSID),
+        |mac| {
+            policy_six(mac, true);
+            unicast_check(mac, false);
+        },
+    );
+}
+
+#[test]
+fn an_access_point_s_policy_is_its_address_twice_and_its_context() {
+    same(
+        |mac| {
+            mac.set_receive_policy(ReceivePolicy::AccessPoint {
+                address: ACCESS_POINT_ADDRESS,
+            });
+        },
+        policy_eight,
+    );
+}
+
+/// Neither end touches the other's context or an address's octets.
+#[test]
+fn each_interface_s_end_is_its_own() {
+    same(
+        |mac| mac.set_receive_policy(ReceivePolicy::StationDisabled),
+        |mac| {
+            station_context(mac, false, false);
+            unicast_check(mac, false);
+        },
+    );
+    same(
+        |mac| mac.set_receive_policy(ReceivePolicy::AccessPointDisabled),
+        |mac| access_point_context(mac, false),
+    );
+}
+
+/// The station's check ends after the access point's context: policy zero's order.
+#[test]
+fn both_ends_together_keep_the_order_of_policy_zero() {
+    same(
+        |mac| mac.disable_receive_policies(),
+        |mac| {
+            station_context(mac, false, false);
+            access_point_context(mac, false);
+            unicast_check(mac, false);
+        },
+    );
+}
+
+#[test]
+fn a_station_beside_an_access_point_goes_first() {
+    same(
+        |mac| {
+            mac.receive_as_station_and_access_point(StationAccessPointPlan {
+                station_address: STATION_ADDRESS,
+                station_bssid: BSSID,
+                access_point_address: ACCESS_POINT_ADDRESS,
+            });
+        },
+        |mac| {
+            mac.publish_address(Interface::Station, STATION_ADDRESS);
+            policy_six(mac, false);
+            policy_eight(mac);
+        },
+    );
+}
