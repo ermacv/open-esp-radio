@@ -28,7 +28,7 @@ that hides it from the loaders of `oer-analysis-elf` fails tests on
 these fixtures; hiding `.debug_aranges` changes no result.
 
 A program that writes or copies memory links `memset` or `memcpy` from the
-toolchain's `compiler_builtins` (Apache-2.0 or MIT), with that crate's debug
+toolchain's `compiler_builtins`, with that crate's debug
 information: the rows marked in the last column. Their bytes follow the
 pinned toolchain's `compiler_builtins` build, which the rebuild below pins
 with the rest.

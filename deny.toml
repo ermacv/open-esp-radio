@@ -1,6 +1,5 @@
 # What the workspace depends on: advisories, duplicate versions and sources,
 # checked by `cargo deny check advisories bans sources` (tools/README.md).
-# Licences are not checked here.
 
 # The graph every run sees: every target, and each member's default
 # features.

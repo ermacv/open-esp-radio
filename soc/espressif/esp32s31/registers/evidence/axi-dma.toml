@@ -2,7 +2,7 @@ schema = 1
 
 [[sources]]
 id = "ESP_IDF_4D80C1B2_S31_AXI_DMA"
-description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in vendor/artifacts.toml, components/soc/esp32s31/register/soc/axi_dma_reg.h (sha256 61f69749d2057253f3f7c5500e9a57016a78edce7444c0c113e095f77c31e9c8) and axi_dma_struct.h (sha256 b642e76868647064dcd7c64f822021da59b33fecd0e057756b953bb8fac05c6a), Apache-2.0; components/soc/esp32s31/register/soc/reg_base.h:15 supplies DR_REG_AXI_DMA_BASE=0x20348000. Channel 0's register offsets, field bit positions, access classes and reset values, the common memory-range and miscellaneous configuration words, three IN and three OUT channels (axi_dma_dev_t, 0x2e0 bytes)."
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in vendor/artifacts.toml, components/soc/esp32s31/register/soc/axi_dma_reg.h (sha256 61f69749d2057253f3f7c5500e9a57016a78edce7444c0c113e095f77c31e9c8) and axi_dma_struct.h (sha256 b642e76868647064dcd7c64f822021da59b33fecd0e057756b953bb8fac05c6a); components/soc/esp32s31/register/soc/reg_base.h:15 supplies DR_REG_AXI_DMA_BASE=0x20348000. Channel 0's register offsets, field bit positions, access classes and reset values, the common memory-range and miscellaneous configuration words, three IN and three OUT channels (axi_dma_dev_t, 0x2e0 bytes)."
 
 [[sources]]
 id = "ESP_IDF_4D80C1B2_S31_AXI_DMA_LL"

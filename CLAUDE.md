@@ -521,8 +521,8 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   recovered value carries its `SOURCE:`. What a stand run showed is a record
   beside the facts (`registers/evidence/`, a unit's `facts/sources.toml`):
   its `id`, the board's label, the run, the date and what was seen; code
-  cites the `id`, and a record stands without the raw data. From sources without a license only
-  facts, never code or verbatim tables
+  cites the `id`, and a record stands without the raw data. From the works of others only
+  facts, never code
   ([docs/source-policy.md](docs/source-policy.md)). To find something in vendor libraries, ROM or
   a vendor image, use Blobray (`cargo blobray`,
   [analysis/blobray-README.md](analysis/blobray-README.md)) first.
@@ -607,7 +607,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
     pipeline links it for the board's chip.
   - Every package builds and is named `oer-` plus its whole path (`oer/` is
     `oer`). A crate never sits inside another; a new crate needs a reason
-    (dependency direction, license, target, independent consumer). Executables
+    (dependency direction, target, independent consumer). Executables
     lie only in `examples/`, `hil/`, `tools/`, `build/`, `analysis/`, `lab/`
     and a chip's `bootstrap`.
   What departs from this rule is debt to remove, never a precedent to repeat.

@@ -33,8 +33,8 @@ its code, which each section names; [the index](README.md) has the topic pages.
   behind a seam as one policy but never shapes an interface. What a standard
   defines follows the standard; a vendor's value replaces it only with a stated
   reason.
-- **Licensing.** Each manifest names its licence ([README](../README.md#license)). Code
-  written from the vendor's libraries and ROMs records facts, not a port; pinned
+- **Licensing.** One licence, the root's, for every package ([README](../README.md#license)).
+  Code written from the vendor's libraries and ROMs records facts, not a port; pinned
   vendor files may be analysed and run on the host and are never published
   ([source policy](source-policy.md)).
 
