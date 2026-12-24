@@ -531,6 +531,38 @@ fn the_memory_pll_is_powered_after_the_supply_s_settle_and_calibrated_before_the
     let bound = WAITS.supply_settle.bound().as_micros();
     assert!(settled >= bound, "{settled} µs after the supply");
     assert!(settled < bound + 50, "{settled} µs: only the settle");
+    let written = |region, offset| {
+        writes_at(&log, region, offset)
+            .into_iter()
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>()
+    };
+    // The supply's power, the settle after it, then everything of the PLL: its
+    // references, its ties and its 500-MHz gate.
+    let supplied = written(
+        regions::pmu::REGION,
+        offset!(oer_soc_espressif_esp32s31_pac::pmu::psram_cfg::OFFSET),
+    );
+    let limits = written(regions::pmu::REGION, supply);
+    let tied = written(regions::pmu::REGION, ties);
+    let references = written(
+        regions::hp_sys_clkrst::REGION,
+        offset!(oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::ref_500m_ctrl0::OFFSET),
+    );
+    let gate = written(
+        regions::hp_alive_sys::REGION,
+        offset!(oer_soc_espressif_esp32s31_pac::hp_alive_sys::hp_clk_ctrl::OFFSET),
+    );
+    let settled_at = *limits.last().unwrap();
+    assert!(!supplied.is_empty() && supplied.iter().all(|index| *index < settled_at));
+    for (what, writes) in [
+        ("references", &references),
+        ("ties", &tied),
+        ("gate", &gate),
+    ] {
+        assert!(!writes.is_empty(), "{what}");
+        assert!(writes.iter().all(|index| *index > settled_at), "{what}");
+    }
     // The calibration's end is read after the PLL's power and before the first
     // command, and its word is not written: the PLL calibrates by itself.
     let accesses = log.accesses();
@@ -551,10 +583,18 @@ fn the_memory_pll_is_powered_after_the_supply_s_settle_and_calibrated_before_the
         regions::memspi3::REGION,
         offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET),
     );
+    // The function clock's word is the controller's; its last write opens it.
+    let function_clock = *written(
+        regions::hp_sys_clkrst::REGION,
+        offset!(oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::psram_ctrl0::OFFSET),
+    )
+    .last()
+    .unwrap();
     assert!(!calibrated.is_empty());
     for (index, access) in calibrated {
         assert_eq!(access.direction, Direction::Read);
-        assert!(powered.last().unwrap().0 < index && index < command[0].0);
+        assert!(tied.last().unwrap() < &index && powered.last().unwrap().0 < index);
+        assert!(index < function_clock && function_clock < command[0].0);
     }
 }
 

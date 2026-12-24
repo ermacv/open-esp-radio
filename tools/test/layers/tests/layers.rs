@@ -11686,12 +11686,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "an ordering instruction / architectural CSR and wait instructions",
     ),
     (
-        "portable/time/contracts/settle/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
         "portable/memory/waker/src/lib.rs",
         "unsafe_code",
         5,
