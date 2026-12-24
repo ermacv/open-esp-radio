@@ -96,7 +96,7 @@ impl<I: InterfaceRole, const COUNT: usize> PeerOf<I, COUNT> {
 
     /// Every peer of the interface, in their order.
     pub(crate) fn every() -> impl Iterator<Item = Self> {
-        Index::every().into_iter().map(Self::of_index)
+        Index::every().map(Self::of_index)
     }
 
     /// Its queue of `tid`.

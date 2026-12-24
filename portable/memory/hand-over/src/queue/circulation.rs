@@ -219,7 +219,7 @@ impl<T, const DEPTH: usize> Circulation<T, DEPTH> {
                 _brand: Brand::new(),
                 _not_sync: PhantomData,
             },
-            tickets: Index::<DEPTH>::every().map(Ticket::new),
+            tickets: Index::<DEPTH>::array().map(Ticket::new),
         }
     }
 

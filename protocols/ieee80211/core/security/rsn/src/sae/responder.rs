@@ -440,9 +440,7 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
     }
 
     fn place_of(&self, peer: IndividualAddress) -> Option<Index<EXCHANGES>> {
-        Index::every()
-            .into_iter()
-            .find(|place| place.entry(&self.exchanges).peer() == Some(peer))
+        Index::every().find(|place| place.entry(&self.exchanges).peer() == Some(peer))
     }
 
     fn receive_commit(
@@ -515,9 +513,7 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
             None => false,
         };
         let vacant = present.or_else(|| {
-            Index::every()
-                .into_iter()
-                .find(|place| matches!(place.entry(&self.exchanges), Exchange::Free))
+            Index::every().find(|place| matches!(place.entry(&self.exchanges), Exchange::Free))
         });
         let open = self
             .exchanges
@@ -581,7 +577,6 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
     /// `wpa3_process_rx_commit`).
     fn giving_way(&self) -> Option<Index<EXCHANGES>> {
         Index::every()
-            .into_iter()
             .filter_map(|place| match place.entry(&self.exchanges) {
                 Exchange::Committed { until, .. } => Some((*until, place)),
                 Exchange::Free

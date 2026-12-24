@@ -509,7 +509,6 @@ mod tests {
     fn named_initial_rate_class_preserves_the_vendor_byte() {
         assert_eq!(TXRF_INITIAL_RATE_CLASS, 0x08);
         let row = Index::every()
-            .into_iter()
             .map(|slot| PhyI2cCommandMemoryInputs::new(0, 0, 0, 0, 0, 0).command_memory_entry(slot))
             .find(|(address, _)| *address == analog_i2c::txrf::byte_0a_opaque::ADDRESS)
             .expect("initialization includes the TXRF class byte");

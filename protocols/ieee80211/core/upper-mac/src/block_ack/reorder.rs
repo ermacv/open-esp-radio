@@ -8,9 +8,12 @@
 //!
 //! The buffer never holds frame bytes. Every retained MPDU is a checked
 //! caller-chosen slot index ([`RxReorderMpdu::slot`]) into the caller's own
-//! frame storage; the caller recycles every slot a [`RxReorderRelease`]
-//! returns. The buffer never reads time: the caller decides when a gap has
-//! waited long enough and calls [`RxReorderBuffer::expire_gap`].
+//! frame storage. **No operation builds a list**: each gives what it releases,
+//! one MPDU after another in sequence order, to a closure that it is lent, and
+//! the caller has each slot back there. An MPDU's place in the window is its
+//! distance from the window's start, so the walk is the order. The buffer never
+//! reads time: the caller decides when a gap has waited long enough and calls
+//! [`RxReorderBuffer::expire_gap`].
 //!
 //! `WINDOW_CAPACITY` bounds the negotiated window (at most
 //! [`MAX_RX_REORDER_WINDOW`], the width of the occupancy bitmap) and sizes
@@ -23,9 +26,7 @@
 use crate::sequence::SequenceSpace;
 use oer_protocols_ieee80211_wire::block_ack::frame::{BlockAckWindow, WindowWithin};
 
-use core::num::NonZeroUsize;
-
-use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 /// The widest window a [`RxReorderBuffer`] holds: its occupancy bitmap has
@@ -52,39 +53,22 @@ pub enum RxReorderError {
     DuplicateSequence(SequenceNumber),
     /// The slot already holds a buffered MPDU.
     SlotAlreadyOwned(u8),
-    /// An internal storage position is outside its array; no state changed.
-    InvalidPosition { position: usize, capacity: usize },
+    /// The sequence lies behind the window: the caller discards the MPDU.
+    Behind(SequenceNumber),
 }
 
-/// The MPDUs one operation hands back to the caller, in sequence order.
-/// Every operation creates a fresh list. At most N-1 frames can wait behind
-/// the current gap, leaving room for the one received frame in a release
-/// of N positions. Transferring each retained position into its matching
-/// result position and reserving the gap's position for that input prevents
-/// an overflow; there is no append operation or dropped-frame counter.
-///
-/// The list cannot be overwritten or extended by another operation:
-///
-/// ```compile_fail,E0616
-/// use oer_protocols_ieee80211_core_upper_mac::block_ack::RxReorderRelease;
-/// fn overwrite(release: &mut RxReorderRelease<8>) {
-///     release.frames = [None; 8];
-/// }
-/// ```
-///
-/// ```
-/// use oer_protocols_ieee80211_core_upper_mac::block_ack::RxReorderRelease;
-/// fn returned_slots(release: &RxReorderRelease<8>) -> usize {
-///     release.iter().count()
-/// }
-/// ```
+/// What one operation did to the window. The MPDUs it released went to the
+/// closure it was lent.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RxReorderRelease<const WINDOW_CAPACITY: usize> {
-    frames: [Option<RxReorderMpdu>; WINDOW_CAPACITY],
+pub struct RxReorderMoved {
+    /// How many it released: a whole window at most.
+    pub released: Length<{ MAX_RX_REORDER_WINDOW as usize }>,
     /// Sequence numbers the window moved past without an MPDU.
     pub missing: u16,
     /// What became of the MPDU this operation received.
     pub received: Received,
+    /// How many the window holds after it.
+    pub held: u32,
 }
 
 /// What became of the MPDU an operation received.
@@ -92,67 +76,75 @@ pub struct RxReorderRelease<const WINDOW_CAPACITY: usize> {
 pub enum Received {
     /// The operation received none: a gap's timeout, a window move, a flush.
     Nothing,
-    /// It is released, in order, among the operation's frames.
+    /// It is released, in order, among the operation's MPDUs.
     Released,
     /// It stays buffered in the window.
     Buffered,
-    /// It lies behind the window: the caller discards it.
-    Rejected(RxReorderMpdu),
 }
 
-impl<const WINDOW_CAPACITY: usize> RxReorderRelease<WINDOW_CAPACITY> {
-    const fn empty() -> Self {
-        Self {
-            frames: [None; WINDOW_CAPACITY],
-            missing: 0,
-            received: Received::Nothing,
+/// Whether an MPDU passes the window without a place in it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Passage {
+    /// It was the window's start, and the number after it is not buffered: it goes
+    /// out at once, and the window moved past it.
+    AtOnce,
+    /// It needs [`RxReorderBuffer::admit`]; nothing changed.
+    Admission,
+}
+
+/// The occupancy bit of a position below `WINDOW_CAPACITY`, at most 64, the
+/// width of the bitmap.
+fn position_bit<const WINDOW_CAPACITY: usize>(position: Index<WINDOW_CAPACITY>) -> u64 {
+    1_u64.wrapping_shl(position.to_u32())
+}
+
+/// One received MPDU that the window takes: what is left is to take it. The
+/// caller puts the frame into the MPDU's slot first, since the take may
+/// release it. Dropped, it changed nothing.
+#[must_use = "an admitted MPDU is taken, or its frame is still its caller's"]
+pub struct AdmittedMpdu<'r, const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize> {
+    reorder: &'r mut RxReorderBuffer<WINDOW_CAPACITY, SLOT_CAPACITY>,
+    frame: RxReorderMpdu,
+    /// From the window's start: within the forward half of the sequence space.
+    distance: u16,
+}
+
+impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
+    AdmittedMpdu<'_, WINDOW_CAPACITY, SLOT_CAPACITY>
+{
+    /// Take it: `out` gets what the window passes and the run from its start,
+    /// this MPDU among them when it is of the run. It cannot refuse.
+    pub fn take(self, out: impl FnMut(RxReorderMpdu)) -> RxReorderMoved {
+        let Self {
+            reorder,
+            frame,
+            distance,
+        } = self;
+        let window = reorder.window().get();
+        let advance = if distance >= window {
+            // 1 <= window <= distance < 2048, so this is 1..=2047 and does not wrap.
+            distance.wrapping_sub(window).wrapping_add(1)
+        } else {
+            0
+        };
+        let start = reorder.next_sequence.wrapping_add(advance);
+        let span = advance.wrapping_add(reorder.contiguous_from(start, Some(frame.sequence)));
+        let arrives = (distance < span).then_some((distance, frame));
+        let moved = reorder.advance_by(advance, span, arrives, out);
+        if arrives.is_some() {
+            return RxReorderMoved {
+                received: Received::Released,
+                ..moved
+            };
         }
-    }
-
-    /// The released MPDUs in sequence order.
-    pub fn iter(&self) -> impl Iterator<Item = RxReorderMpdu> + '_ {
-        self.frames.iter().flatten().copied()
-    }
-
-    fn order(&mut self, start: SequenceNumber) {
-        self.frames.sort_unstable_by_key(|frame| {
-            frame.map_or(u16::MAX, |frame| start.forward_distance(frame.sequence))
-        });
-    }
-}
-
-/// The occupancy bit of a physical position below WINDOW_CAPACITY, at most
-/// 64, the width of the bitmap: the residue is the position itself.
-fn position_bit(position: usize) -> u64 {
-    1_u64.wrapping_shl(Index::<64>::residue(position).to_u32())
-}
-
-/// The bounded sequence range transferred by one window advance.
-struct ReleaseRange {
-    start: SequenceNumber,
-    advance: u16,
-    span: u16,
-}
-
-impl ReleaseRange {
-    fn transfer(
-        &self,
-        index: usize,
-        released: &mut Option<RxReorderMpdu>,
-        retained: &mut Option<RxReorderMpdu>,
-        missing: &mut u16,
-        occupied: &mut u64,
-    ) {
-        if let Some(frame) = retained {
-            let distance = self.start.forward_distance(frame.sequence);
-            if distance < self.advance {
-                // At most one MPDU per skipped sequence.
-                *missing = missing.wrapping_sub(1);
-            }
-            if distance < self.span {
-                *occupied &= !position_bit(index);
-                *released = retained.take();
-            }
+        // Past the run, so within the window that begins behind it.
+        let position = reorder.position(distance.wrapping_sub(span));
+        *position.slot(&mut reorder.frames) = Some(frame);
+        reorder.occupied |= position_bit(position);
+        RxReorderMoved {
+            received: Received::Buffered,
+            held: reorder.occupied(),
+            ..moved
         }
     }
 }
@@ -165,7 +157,7 @@ pub struct RxReorderBuffer<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: us
     /// Physical position of `next_sequence`, always vacant between inputs.
     /// Mapping relative to this head also works when WINDOW_CAPACITY does
     /// not divide the 4096-value sequence space.
-    head: usize,
+    head: Index<WINDOW_CAPACITY>,
     frames: [Option<RxReorderMpdu>; WINDOW_CAPACITY],
 }
 
@@ -198,7 +190,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
             next_sequence: starting_sequence,
             window,
             occupied: 0,
-            head: 0,
+            head: Index::FIRST,
             frames: [None; WINDOW_CAPACITY],
         }
     }
@@ -217,127 +209,65 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
         self.occupied.count_ones()
     }
 
-    /// Consume the common in-order MPDU without building a release list.
+    /// Let the common in-order MPDU of `sequence` pass: it takes no place in the window,
+    /// so its caller needs no slot for it.
     ///
-    /// A buffered successor still requires [`Self::ingest`], because the
-    /// missing MPDU at the window start must release the complete run in
-    /// sequence order. A gap, a stale MPDU or a window advance likewise
-    /// returns `None` without changing the buffer.
-    pub fn try_ingest_immediate(
-        &mut self,
-        frame: RxReorderMpdu,
-    ) -> Result<Option<RxReorderMpdu>, RxReorderError> {
-        self.check_received_slot(frame.slot)?;
-        if frame.sequence != self.next_sequence {
-            return Ok(None);
-        }
+    /// With a buffered successor the MPDU at the window's start releases the run
+    /// behind it, and one that is ahead of the start or behind it is judged by
+    /// [`Self::admit`].
+    pub fn pass(&mut self, sequence: SequenceNumber) -> Passage {
         let successor = self.next_sequence.wrapping_add(1);
-        if self.has_sequence(successor) {
-            return Ok(None);
+        if sequence != self.next_sequence || self.has_sequence(successor) {
+            return Passage::Admission;
         }
-        self.head = self.relative_index(1);
+        self.head = self.position(1);
         self.next_sequence = successor;
-        Ok(Some(frame))
+        Passage::AtOnce
     }
 
-    /// Accept one received MPDU (IEEE Std 802.11-2020 10.25.6.4): release
-    /// what the window passes and the run from its start.
-    #[inline(always)]
-    pub fn ingest(
+    /// Admit one received MPDU (IEEE Std 802.11-2020 10.25.6.4). Nothing changes
+    /// until it is taken ([`AdmittedMpdu::take`]).
+    ///
+    /// # Errors
+    ///
+    /// The window does not take it: it is behind, it is buffered already, or its
+    /// slot is not one to put it into.
+    pub fn admit(
         &mut self,
         frame: RxReorderMpdu,
-    ) -> Result<RxReorderRelease<WINDOW_CAPACITY>, RxReorderError> {
+    ) -> Result<AdmittedMpdu<'_, WINDOW_CAPACITY, SLOT_CAPACITY>, RxReorderError> {
         self.check_received_slot(frame.slot)?;
         let distance = self.next_sequence.forward_distance(frame.sequence);
         if distance >= SequenceNumber::HALF_SPACE {
-            let mut release = RxReorderRelease::empty();
-            release.received = Received::Rejected(frame);
-            return Ok(release);
+            return Err(RxReorderError::Behind(frame.sequence));
         }
         if self.has_sequence(frame.sequence) {
             return Err(RxReorderError::DuplicateSequence(frame.sequence));
         }
-        let advance = if distance >= self.window().get() {
-            // 1 <= window <= distance < 2048, so this is 1..=2047 and does not wrap.
-            distance.wrapping_sub(self.window().get()).wrapping_add(1)
-        } else {
-            0
-        };
-        let start = self.next_sequence.wrapping_add(advance);
-        let contiguous = self.contiguous_from(start, Some(frame.sequence));
-        let span = advance.wrapping_add(contiguous);
-        let released = distance < span;
-        let position = if released {
-            self.head
-        } else {
-            let next = self.next_sequence.wrapping_add(span);
-            self.relative_index(span.wrapping_add(next.forward_distance(frame.sequence)))
-        };
-        let mut release = RxReorderRelease::empty();
-        // Split both arrays around the chosen place before mutation. Keeping
-        // that pair borrowed lets us transfer an old frame at the same ring
-        // position before installing its successor, with no second lookup.
-        let invalid = || RxReorderError::InvalidPosition {
-            position,
-            capacity: WINDOW_CAPACITY,
-        };
-        let (out_before, out_tail) = release
-            .frames
-            .split_at_mut_checked(position)
-            .ok_or_else(invalid)?;
-        let (out, out_after) = out_tail.split_first_mut().ok_or_else(invalid)?;
-        let (owned_before, owned_tail) = self
-            .frames
-            .split_at_mut_checked(position)
-            .ok_or_else(invalid)?;
-        let (owned, owned_after) = owned_tail.split_first_mut().ok_or_else(invalid)?;
-        let range = ReleaseRange {
-            start: self.next_sequence,
-            advance,
-            span,
-        };
-        let mut missing = advance;
-        for (index, (output, retained)) in
-            out_before.iter_mut().zip(owned_before).enumerate().chain(
-                out_after
-                    .iter_mut()
-                    .zip(owned_after)
-                    .enumerate()
-                    .map(|(index, pair)| (position.wrapping_add(1).wrapping_add(index), pair)),
-            )
-        {
-            range.transfer(index, output, retained, &mut missing, &mut self.occupied);
-        }
-        range.transfer(position, out, owned, &mut missing, &mut self.occupied);
-        if released {
-            *out = Some(frame);
-            release.received = Received::Released;
-        } else {
-            *owned = Some(frame);
-            self.occupied |= position_bit(position);
-            release.received = Received::Buffered;
-        }
-        release.missing = missing;
-        let original_start = self.next_sequence;
-        self.head = self.relative_index(span);
-        self.next_sequence = original_start.wrapping_add(span);
-        release.order(original_start);
-        Ok(release)
+        Ok(AdmittedMpdu {
+            reorder: self,
+            frame,
+            distance,
+        })
     }
 
     /// Release the first buffered run after the caller's gap timer expired.
     ///
     /// The scan is bounded by the negotiated window. It never reads time or
     /// waits; the caller decides when this edge is due.
-    pub fn expire_gap(&mut self) -> RxReorderRelease<WINDOW_CAPACITY> {
-        for distance in 0..self.window().get() {
+    pub fn expire_gap(&mut self, out: impl FnMut(RxReorderMpdu)) -> RxReorderMoved {
+        let run = (0..self.window().get()).find_map(|distance| {
             let start = self.next_sequence.wrapping_add(distance);
-            if self.has_sequence(start) {
-                let contiguous = self.contiguous_from(start, None);
-                return self.finish_into(distance, contiguous, RxReorderRelease::empty());
-            }
-        }
-        RxReorderRelease::empty()
+            self.has_sequence(start).then_some((distance, start))
+        });
+        // Nothing is buffered: the window stays.
+        let (advance, span) = run.map_or((0, 0), |(advance, start)| {
+            (
+                advance,
+                advance.wrapping_add(self.contiguous_from(start, None)),
+            )
+        });
+        self.advance_by(advance, span, None, out)
     }
 
     /// Move the window start to a received BlockAckReq's starting sequence.
@@ -354,35 +284,45 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
     pub fn move_window_to(
         &mut self,
         starting_sequence: SequenceNumber,
-    ) -> Option<RxReorderRelease<WINDOW_CAPACITY>> {
+        out: impl FnMut(RxReorderMpdu),
+    ) -> Option<RxReorderMoved> {
         let distance = self.next_sequence.forward_distance(starting_sequence);
         if distance == 0 || distance >= SequenceNumber::HALF_SPACE {
             return None;
         }
-        let contiguous = self.contiguous_from(starting_sequence, None);
-        Some(self.finish_into(distance, contiguous, RxReorderRelease::empty()))
+        // distance < 2048 and the run is at most 64: the span fits u16 and
+        // never wraps the 4096-value sequence space.
+        let span = distance.wrapping_add(self.contiguous_from(starting_sequence, None));
+        Some(self.advance_by(distance, span, None, out))
     }
 
     /// Wait for nothing any more: release every buffered MPDU in sequence
     /// order, the window after the last of them. `None`: none is buffered, and
     /// the window stays.
-    pub fn give_up_holes(&mut self) -> Option<RxReorderRelease<WINDOW_CAPACITY>> {
+    pub fn give_up_holes(&mut self, out: impl FnMut(RxReorderMpdu)) -> Option<RxReorderMoved> {
         let last = (0..self.window().get())
             .rev()
             .map(|distance| self.next_sequence.wrapping_add(distance))
             .find(|sequence| self.has_sequence(*sequence))?;
-        self.move_window_to(last.wrapping_add(1))
+        self.move_window_to(last.wrapping_add(1), out)
     }
 
-    /// End the agreement: release every buffered MPDU in sequence order.
-    pub fn stop(&mut self) -> RxReorderRelease<WINDOW_CAPACITY> {
-        let mut release = RxReorderRelease {
-            frames: core::mem::replace(&mut self.frames, [None; WINDOW_CAPACITY]),
-            ..RxReorderRelease::empty()
-        };
-        self.occupied = 0;
-        release.order(self.next_sequence);
-        release
+    /// End the agreement: release every buffered MPDU in sequence order. The
+    /// window stays where it is.
+    pub fn stop(&mut self, mut out: impl FnMut(RxReorderMpdu)) -> RxReorderMoved {
+        let mut released = Length::ZERO;
+        for distance in 0..self.window().get() {
+            if let Some(frame) = self.take_at(distance) {
+                released = released.increment();
+                out(frame);
+            }
+        }
+        RxReorderMoved {
+            released,
+            missing: 0,
+            received: Received::Nothing,
+            held: 0,
+        }
     }
 
     fn check_received_slot(&self, slot: u8) -> Result<(), RxReorderError> {
@@ -412,37 +352,58 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
             .unwrap_or(self.window().get())
     }
 
-    /// Commit a timer/BAR transition without an incoming MPDU. Old frames
-    /// transfer one-to-one into the same positions of the result array.
-    fn finish_into(
+    /// The window begins `span` further on. What it holds before that goes to
+    /// `out` in sequence order, `arrives` among it at its own distance; of the
+    /// first `advance` numbers those without an MPDU are missing.
+    fn advance_by(
         &mut self,
         advance: u16,
-        contiguous: u16,
-        mut release: RxReorderRelease<WINDOW_CAPACITY>,
-    ) -> RxReorderRelease<WINDOW_CAPACITY> {
-        let start = self.next_sequence;
-        // advance < 2048 and contiguous <= 64: this span fits u16 and
-        // never wraps the 4096-value sequence space while selecting frames.
-        let span = advance.wrapping_add(contiguous);
-        let range = ReleaseRange {
-            start: self.next_sequence,
-            advance,
-            span,
-        };
+        span: u16,
+        mut arrives: Option<(u16, RxReorderMpdu)>,
+        mut out: impl FnMut(RxReorderMpdu),
+    ) -> RxReorderMoved {
+        let mut released = Length::ZERO;
         let mut missing = advance;
-        for (index, (released, retained)) in release
-            .frames
-            .iter_mut()
-            .zip(self.frames.iter_mut())
-            .enumerate()
-        {
-            range.transfer(index, released, retained, &mut missing, &mut self.occupied);
+        // What is buffered lies within the window, however far it moves.
+        for distance in 0..span.min(self.window().get()) {
+            let frame = match arrives {
+                Some((at, frame)) if at == distance => {
+                    arrives = None;
+                    Some(frame)
+                }
+                Some(_) | None => self.take_at(distance),
+            };
+            let Some(frame) = frame else {
+                continue;
+            };
+            if distance < advance {
+                // At most one MPDU a number passed.
+                missing = missing.wrapping_sub(1);
+            }
+            released = released.increment();
+            out(frame);
         }
-        release.missing = missing;
-        self.head = self.relative_index(span);
-        self.next_sequence = start.wrapping_add(span);
-        release.order(start);
-        release
+        // One from beyond the window is behind all that it held.
+        if let Some((_, frame)) = arrives {
+            released = released.increment();
+            out(frame);
+        }
+        self.head = self.position(span);
+        self.next_sequence = self.next_sequence.wrapping_add(span);
+        RxReorderMoved {
+            released,
+            missing,
+            received: Received::Nothing,
+            held: self.occupied(),
+        }
+    }
+
+    /// The MPDU at `distance` from the window's start, taken out.
+    fn take_at(&mut self, distance: u16) -> Option<RxReorderMpdu> {
+        let position = self.position(distance);
+        let frame = position.slot(&mut self.frames).take()?;
+        self.occupied &= !position_bit(position);
+        Some(frame)
     }
 
     fn has_sequence(&self, sequence: SequenceNumber) -> bool {
@@ -450,25 +411,16 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
         if distance >= self.window().get() {
             return false;
         }
-        let index = self.relative_index(distance);
-        self.occupied & position_bit(index) != 0
-            && self
-                .frames
-                .get(index)
-                .and_then(Option::as_ref)
+        let position = self.position(distance);
+        self.occupied & position_bit(position) != 0
+            && position
+                .entry(&self.frames)
                 .is_some_and(|frame| frame.sequence == sequence)
     }
 
-    fn relative_index(&self, distance: u16) -> usize {
-        // The const constructor enforces nonempty geometry; the divisor's
-        // type also makes remainder non-panicking at runtime.
-        let modulus = const {
-            match NonZeroUsize::new(WINDOW_CAPACITY) {
-                Some(modulus) => modulus,
-                None => panic!("a reorder window is nonempty"),
-            }
-        };
-        self.head.wrapping_add(usize::from(distance)) % modulus
+    /// Where the MPDU at `distance` from the window's start lies.
+    fn position(&self, distance: u16) -> Index<WINDOW_CAPACITY> {
+        Index::residue(self.head.get().wrapping_add(usize::from(distance)))
     }
 }
 

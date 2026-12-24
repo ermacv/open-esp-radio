@@ -1,5 +1,6 @@
 //! Reorder behavior across sequence windows and bounded backing-slot domains.
 
+use super::tests::Lists;
 use super::*;
 
 fn frame(sequence: u16, slot: u8) -> RxReorderMpdu {
@@ -25,21 +26,18 @@ fn in_order_frames_are_released_immediately() {
 }
 
 #[test]
-fn immediate_ingest_avoids_a_release_list_only_without_a_buffered_successor() {
+fn an_mpdu_passes_at_once_only_without_a_buffered_successor() {
     let mut reorder =
         RxReorderBuffer::<64, 65>::new(SequenceNumber::new(100).unwrap(), window::<16, _>());
-    assert_eq!(
-        reorder.try_ingest_immediate(frame(100, 64)),
-        Ok(Some(frame(100, 64)))
-    );
+    assert_eq!(reorder.pass(frame(100, 64).sequence), Passage::AtOnce);
     assert_eq!(reorder.next_sequence(), SequenceNumber::new(101).unwrap());
     assert_eq!(reorder.occupied(), 0);
 
-    assert_eq!(reorder.try_ingest_immediate(frame(103, 64)), Ok(None));
+    assert_eq!(reorder.pass(frame(103, 64).sequence), Passage::Admission);
     assert_eq!(reorder.next_sequence(), SequenceNumber::new(101).unwrap());
 
     assert!(reorder.ingest(frame(102, 2)).unwrap().received == Received::Buffered);
-    assert_eq!(reorder.try_ingest_immediate(frame(101, 64)), Ok(None));
+    assert_eq!(reorder.pass(frame(101, 64).sequence), Passage::Admission);
     let release = reorder.ingest(frame(101, 64)).unwrap();
     assert_eq!(
         release.iter().collect::<std::vec::Vec<_>>(),
@@ -87,7 +85,7 @@ fn async_expiry_skips_only_the_current_gap() {
         RxReorderBuffer::<64, 34>::new(SequenceNumber::new(20).unwrap(), window::<8, _>());
     reorder.ingest(frame(22, 2)).unwrap();
     reorder.ingest(frame(23, 3)).unwrap();
-    let release = reorder.expire_gap();
+    let release = reorder.expired();
     assert_eq!(release.missing, 2);
     assert_eq!(
         release.iter().collect::<std::vec::Vec<_>>(),
@@ -106,8 +104,10 @@ fn sequence_wrap_and_stale_rejection_are_unambiguous() {
         release.iter().collect::<std::vec::Vec<_>>(),
         [frame(0x0fff, 0), frame(0, 1)]
     );
-    let stale = reorder.ingest(frame(0x0fff, 2)).unwrap();
-    assert_eq!(stale.received, Received::Rejected(frame(0x0fff, 2)));
+    assert_eq!(
+        reorder.ingest(frame(0x0fff, 2)),
+        Err(RxReorderError::Behind(frame(0x0fff, 2).sequence))
+    );
 }
 
 #[test]
@@ -165,7 +165,7 @@ fn stop_releases_every_owned_slot_in_sequence_order() {
         RxReorderBuffer::<64, 34>::new(SequenceNumber::new(4094).unwrap(), window::<8, _>());
     reorder.ingest(frame(1, 3)).unwrap();
     reorder.ingest(frame(4095, 1)).unwrap();
-    let release = reorder.stop();
+    let release = reorder.stopped();
     assert_eq!(
         release.iter().collect::<std::vec::Vec<_>>(),
         [frame(4095, 1), frame(1, 3)]
@@ -182,16 +182,14 @@ fn a_block_ack_request_releases_frames_before_its_start_then_the_run_from_it() {
         assert!(state.ingest(frame(sequence, slot)).unwrap().received == Received::Buffered);
     }
     let release = state
-        .move_window_to(SequenceNumber::new(13).unwrap())
+        .moved_to(SequenceNumber::new(13).unwrap())
         .expect("a forward starting sequence moves the window");
     // 12 lies before the new start; 13 is still missing, so 14 and 15 stay.
     assert_eq!(release.iter().collect::<std::vec::Vec<_>>(), [frame(12, 2)]);
     assert_eq!(release.missing, 2);
     assert_eq!(state.next_sequence(), SequenceNumber::new(13).unwrap());
 
-    let release = state
-        .move_window_to(SequenceNumber::new(14).unwrap())
-        .unwrap();
+    let release = state.moved_to(SequenceNumber::new(14).unwrap()).unwrap();
     assert_eq!(
         release.iter().collect::<std::vec::Vec<_>>(),
         [frame(14, 4), frame(15, 5)]
@@ -205,20 +203,12 @@ fn a_block_ack_request_at_or_behind_the_window_start_is_ignored() {
     let mut state =
         RxReorderBuffer::<64, 40>::new(SequenceNumber::new(100).unwrap(), window::<8, _>());
     assert!(state.ingest(frame(102, 2)).unwrap().received == Received::Buffered);
-    assert!(
-        state
-            .move_window_to(SequenceNumber::new(100).unwrap())
-            .is_none()
-    );
-    assert!(
-        state
-            .move_window_to(SequenceNumber::new(99).unwrap())
-            .is_none()
-    );
+    assert!(state.moved_to(SequenceNumber::new(100).unwrap()).is_none());
+    assert!(state.moved_to(SequenceNumber::new(99).unwrap()).is_none());
     // Half the sequence space behind wraps to "behind", not "ahead".
     assert!(
         state
-            .move_window_to(SequenceNumber::new(100 + 2048).unwrap())
+            .moved_to(SequenceNumber::new(100 + 2048).unwrap())
             .is_none()
     );
     assert_eq!(state.next_sequence(), SequenceNumber::new(100).unwrap());

@@ -937,17 +937,15 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
 
     /// The clients that are authorized, with their addresses.
     pub fn authorized(&self) -> impl Iterator<Item = (Index<CLIENTS>, IndividualAddress)> + '_ {
-        Index::every()
-            .into_iter()
-            .filter_map(|client| match &client.entry(&self.places).client {
-                Client::Authorized(Authorized { peer, .. }) => Some((client, peer.address)),
-                Client::Free
-                | Client::Authenticated(_)
-                | Client::Associating(_)
-                | Client::Handshaking(_)
-                | Client::Leaving(_)
-                | Client::Left(..) => None,
-            })
+        Index::every().filter_map(|client| match &client.entry(&self.places).client {
+            Client::Authorized(Authorized { peer, .. }) => Some((client, peer.address)),
+            Client::Free
+            | Client::Authenticated(_)
+            | Client::Associating(_)
+            | Client::Handshaking(_)
+            | Client::Leaving(_)
+            | Client::Left(..) => None,
+        })
     }
 
     /// Where the run is; a machine without a network has none.
@@ -1464,7 +1462,6 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
             Some(Serving::Wpa3(keys, credential)) => (Some(keys), Some(credential)),
         };
         let owed = Index::every()
-            .into_iter()
             .zip(places.iter_mut())
             .find_map(|(client, place)| Some((client, place.owes(now)?)));
         if let Some((client, (address, owes))) = owed {
@@ -1707,7 +1704,7 @@ fn client_of<const CLIENTS: usize>(
     places: &[Place; CLIENTS],
     address: Eui48,
 ) -> Option<Index<CLIENTS>> {
-    Index::every().into_iter().find(|client| {
+    Index::every().find(|client| {
         client
             .entry(places)
             .client

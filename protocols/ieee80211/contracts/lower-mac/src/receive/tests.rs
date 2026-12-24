@@ -27,12 +27,12 @@ fn a_header_is_the_frame_s_fields_and_the_offset_of_its_body() {
 fn a_service_lists_every_place_once() {
     let mut staged = StagedPlaces::EMPTY;
     assert!(staged.places().is_empty());
-    let mut order: std::vec::Vec<_> = Index::<PLACES>::every().into_iter().rev().collect();
+    let mut order: std::vec::Vec<_> = Index::<PLACES>::every().rev().collect();
     for place in &order {
         staged.push(*place);
     }
     staged.push(Index::FIRST);
     staged.push(order.remove(7));
-    let places = Index::<PLACES>::every().into_iter().rev();
+    let places = Index::<PLACES>::every().rev();
     assert!(staged.places().iter().copied().eq(places));
 }

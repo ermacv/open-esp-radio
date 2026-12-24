@@ -62,7 +62,7 @@ fn cold(
             };
         });
     }
-    for (word, (format, rate, power)) in Index::every().into_iter().zip(responses) {
+    for (word, (format, rate, power)) in Index::every().zip(responses) {
         words.modify_immediate_response(word, |w| {
             w.set_sig_mode(U32::new(format).expect("two bits"));
         });
