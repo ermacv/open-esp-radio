@@ -298,7 +298,8 @@ fn summary_of_objects(entries: &[ObjectEntry]) -> String {
             ObjectStatus::Removed => "removed",
             ObjectStatus::Added => "added",
         };
-        *counts.entry(name).or_default() += 1;
+        let count = counts.entry(name).or_default();
+        *count = count.saturating_add(1);
     }
     counts
         .iter()
