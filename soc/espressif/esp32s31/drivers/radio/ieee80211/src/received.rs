@@ -2,6 +2,7 @@
 //! port can vouch for it and how long it is ([`frame`]), and the port contract's
 //! evidence.
 
+use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_contracts_lower_mac::{Aggregation, RxEvidence};
 use oer_protocols_ieee80211_wire::signal::HtSig;
 use oer_soc_espressif_esp32s31_hal::layouts::{
@@ -41,7 +42,7 @@ pub enum Mic {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Frame {
     /// Its octets in the buffer, exactly: without its FCS, and without a MIC that was checked.
-    pub octets: usize,
+    pub octets: Length<{ u16::MAX as usize }>,
     /// What became of its MIC.
     pub mic: Mic,
 }
@@ -89,7 +90,10 @@ pub fn frame(header: &[u8; HEADER], written: FrameBytes) -> Result<Frame, Unvouc
         Some(MIC) => Mic::Checked,
         _ => return Err(Unvouched::Length),
     };
-    Ok(Frame { octets, mic })
+    match Length::new(octets) {
+        Ok(octets) => Ok(Frame { octets, mic }),
+        Err(_) => Err(Unvouched::Length),
+    }
 }
 
 /// How the frame behind `header` was carried in its PPDU.

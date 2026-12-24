@@ -154,7 +154,10 @@ fn each_frame_that_was_captured_has_its_exact_length_and_its_mic_s_end() {
     ] {
         assert_eq!(
             frame(&header(signal, dump, 0), FrameBytes::new(written)),
-            Ok(Frame { octets, mic }),
+            Ok(Frame {
+                octets: Length::new(octets).unwrap(),
+                mic
+            }),
             "{signal} {dump}"
         );
     }
@@ -170,6 +173,7 @@ fn lengths_that_do_not_agree_are_refused() {
         for dump in 0..200 {
             match frame(&header(signal, dump, 0), written) {
                 Ok(Frame { octets, mic }) => {
+                    let octets = octets.get();
                     assert_eq!(usize::from(dump), octets + 8);
                     let cut = if mic == Mic::Checked { 8 } else { 0 };
                     assert_eq!(usize::from(signal), octets + cut + 4);
