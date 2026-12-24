@@ -2364,6 +2364,7 @@ dependencies = [
  "oer-portable-crypto-contracts-engine",
  "oer-portable-crypto-modes",
  "oer-portable-crypto-software-aes",
+ "oer-portable-values-bounded",
  "oer-portable-values-wire",
  "oer-protocols-hil-protocol",
  "oer-protocols-ieee80211-contracts-security",

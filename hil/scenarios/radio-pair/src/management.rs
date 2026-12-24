@@ -1,16 +1,20 @@
 //! MEASURE: R9 and R10 of `tasks/750`. The host builds each frame octet for octet, the sender
 //! sends it, the receiver gives back what lay in its buffer with the receive header's tail, and
-//! the host opens it.
+//! the host opens it. R11 asks the same of a station that joined, of an access point, and of frames
+//! to a group.
 
 use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{
-    self as service, Bit, Capture, Captured, CapturedIs, FrameCipher, FrameSent, PairKey,
-    SendFrame, TsfIs, TsfRead,
+    self as service, Bit, Capture, Captured, CapturedIs, FrameCipher, FrameSent, KeyAt, PairKey,
+    SendFrame, Stand, StandIs, TsfIs, TsfRead,
 };
 use oer_portable_crypto_contracts_engine::block::Aes128Engine as _;
 use oer_portable_crypto_software_aes::SoftwareAes128;
+use oer_portable_values_bounded::bits::U64;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
+use oer_protocols_ieee80211_core_security_cipher::bip::protect;
 use oer_protocols_ieee80211_core_security_cipher::ccmp_mpdu::CcmpAssociation;
+use oer_protocols_ieee80211_wire::bip::{IgtkKeyId, MANAGEMENT_MIC_ELEMENT_LEN};
 use oer_protocols_ieee80211_wire::security::Spp;
 
 use crate::first_frame::{fresh_receiver, fresh_sender, stop_receiver, target};
@@ -39,37 +43,51 @@ enum Seal {
 enum Kind {
     Action,
     Data,
+    /// A Deauthentication of reason 7.
+    Deauthentication,
+}
+
+impl Kind {
+    /// The body of a management frame, by which its opening is told.
+    fn body(self) -> &'static [u8] {
+        match self {
+            Self::Action => &SA_QUERY,
+            Self::Deauthentication => &[7, 0],
+            Self::Data => &[0xaa, 0xaa, 0x03, 0, 0, 0, 0x88, 0xb5],
+        }
+    }
+}
+
+/// Who a frame is for, whose and of which network.
+#[derive(Clone, Copy, Debug)]
+struct Way {
+    receiver: [u8; 6],
+    sender: [u8; 6],
+    bssid: [u8; 6],
+    /// Of the CCMP header.
+    key_id: u8,
 }
 
 /// The MPDU of `kind`, without its FCS.
-fn frame(
-    kind: Kind,
-    seal: Seal,
-    receiver: [u8; 6],
-    sender: [u8; 6],
-    sequence: u16,
-    number: u8,
-) -> Vec<u8> {
+fn frame(kind: Kind, seal: Seal, way: Way, sequence: u16, number: u8) -> Vec<u8> {
     let mut frame = match kind {
         Kind::Action => vec![0xd0, 0x00, 0, 0],
         Kind::Data => vec![0x08, 0x00, 0, 0],
+        Kind::Deauthentication => vec![0xc0, 0x00, 0, 0],
     };
     if seal != Seal::Open {
         frame[1] |= 0x40;
     }
-    frame.extend(receiver);
-    frame.extend(sender);
-    frame.extend(receiver);
+    frame.extend(way.receiver);
+    frame.extend(way.sender);
+    frame.extend(way.bssid);
     frame.extend((sequence << 4).to_le_bytes());
     if seal != Seal::Open {
-        frame.extend([number, 0, 0, 0x20, 0, 0, 0, 0]);
+        frame.extend([number, 0, 0, 0x20 | way.key_id << 6, 0, 0, 0, 0]);
     }
-    match kind {
-        Kind::Action => frame.extend(SA_QUERY),
-        Kind::Data => {
-            frame.extend([0xaa, 0xaa, 0x03, 0, 0, 0, 0x88, 0xb5]);
-            frame.extend((0..32).map(|octet: u8| octet ^ 0x33));
-        }
+    frame.extend(kind.body());
+    if kind == Kind::Data {
+        frame.extend((0..32).map(|octet: u8| octet ^ 0x33));
     }
     let key = match seal {
         Seal::Open | Seal::ByTheMac => return frame,
@@ -89,11 +107,11 @@ fn frame(
 }
 
 /// What a capture is of `sent`, the frame as it went (or was laid).
-fn what(capture: &Capture, sent: &[u8], seal: Seal) -> String {
+fn what(capture: &Capture, sent: &[u8], kind: Kind, seal: Seal) -> String {
     let got = &capture.octets[..];
     let body = 24 + 8;
     let clear = match sent.get(1).is_some_and(|control| control & 0x40 != 0) {
-        true => &SA_QUERY[..],
+        true => kind.body(),
         false => &[],
     };
     // The MAC writes Duration, Sequence Control and Retry itself.
@@ -106,7 +124,7 @@ fn what(capture: &Capture, sent: &[u8], seal: Seal) -> String {
         return "as sent".into();
     }
     // Sealed by the MAC, or not what went: the host opens it, by either nonce.
-    for length in [24 + 8 + SA_QUERY.len() + 8, sent.len()] {
+    for length in [24 + 8 + kind.body().len() + 8, sent.len()] {
         let mut frame = got.get(..length).unwrap_or(&[]).to_vec();
         if CcmpAssociation::new(Spp::NotNegotiated)
             .open(&mut SoftwareAes128, &Ccmp128Key::new(&KEY), &mut frame)
@@ -149,14 +167,14 @@ fn opens_without_the_bit(frame: &mut [u8]) -> bool {
     oer_portable_crypto_modes::ccm::open(&mut keyed, &nonce, aad.as_bytes(), body, &mic).is_ok()
 }
 
-fn key(cx: &mut Cx<'_>, holds: Option<Bit>) -> Result<(), Failure> {
+fn key(cx: &mut Cx<'_>, at: KeyAt, holds: Option<Bit>) -> Result<(), Failure> {
     let device = cx.device(RECEIVER)?;
     let removed = device.call(PairKey::Remove, STEP)?;
     if removed != service::PairKeyIs::Removed {
         return Err(Failure::Fail(format!("the key's removal: {removed:?}")));
     }
     if let Some(management) = holds {
-        let is = device.call(PairKey::Install { management }, STEP)?;
+        let is = device.call(PairKey::Install { management, at }, STEP)?;
         if is != service::PairKeyIs::Installed(management) {
             return Err(Failure::Fail(format!("the key's installation: {is:?}")));
         }
@@ -185,10 +203,48 @@ pub(crate) fn management(cx: &mut Cx<'_>) -> Result<(), Failure> {
         ("o1", Kind::Action, Seal::ByTheMac, clear),
         ("o2", Kind::Action, Seal::ByTheMac, set),
     ];
-    let (mut sequence, mut number) = (0x100_u16, 0_u8);
-    let mut table = Vec::new();
+    let mut bench = Bench::new();
+    let way = Way {
+        receiver,
+        sender,
+        bssid: receiver,
+        key_id: 0,
+    };
     for (name, kind, seal, holds) in rows {
-        key(cx, holds)?;
+        key(cx, KeyAt::First, holds)?;
+        bench.row(cx, name, kind, seal, way, |octets| octets)?;
+    }
+    keep(cx, RECEIVER, "management", &bench.table);
+    stop_receiver(cx)
+}
+
+/// The numbers that no two frames share, and what each row saw.
+struct Bench {
+    sequence: u16,
+    number: u8,
+    table: Vec<serde_json::Value>,
+}
+
+impl Bench {
+    const fn new() -> Self {
+        Self {
+            sequence: 0x100,
+            number: 0,
+            table: Vec::new(),
+        }
+    }
+
+    /// One row: [`TIMES`] frames into a window of its own, each as `makes` leaves it.
+    fn row(
+        &mut self,
+        cx: &mut Cx<'_>,
+        name: &str,
+        kind: Kind,
+        seal: Seal,
+        way: Way,
+        makes: impl Fn(Vec<u8>) -> Vec<u8>,
+    ) -> Result<(), Failure> {
+        let group = way.receiver[0] & 1 != 0;
         let mut sent = Vec::new();
         // The frames go beside the window: posted first, so that the receiver listens.
         let window_posted = cx.device(RECEIVER)?.post(service::Window {
@@ -198,9 +254,9 @@ pub(crate) fn management(cx: &mut Cx<'_>) -> Result<(), Failure> {
         std::thread::sleep(std::time::Duration::from_millis(60));
         let mut ends = Vec::new();
         for _ in 0..TIMES {
-            sequence = sequence.wrapping_add(1);
-            number = number.wrapping_add(1);
-            let octets = frame(kind, seal, receiver, sender, sequence, number);
+            self.sequence = self.sequence.wrapping_add(1);
+            self.number = self.number.wrapping_add(1);
+            let octets = makes(frame(kind, seal, way, self.sequence, self.number));
             let answer: FrameSent = cx.device(SENDER)?.call(
                 SendFrame {
                     octets: octets.iter().copied().collect(),
@@ -208,7 +264,11 @@ pub(crate) fn management(cx: &mut Cx<'_>) -> Result<(), Failure> {
                         Seal::ByTheMac => FrameCipher::EntryZero,
                         _ => FrameCipher::AsItIs,
                     },
-                    awaits: service::FrameAwaits::Ack,
+                    awaits: if group {
+                        service::FrameAwaits::Nothing
+                    } else {
+                        service::FrameAwaits::Ack
+                    },
                     before: Default::default(),
                     times: 1,
                     gap_micros: 0,
@@ -234,7 +294,9 @@ pub(crate) fn management(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 let of = sent
                     .iter()
                     .find(|sent| seal == Seal::Open || sent.get(24) == capture.octets.get(24));
-                let is = of.map_or("of no frame sent".into(), |sent| what(capture, sent, seal));
+                let is = of.map_or("of no frame sent".into(), |sent| {
+                    what(capture, sent, kind, seal)
+                });
                 serde_json::json!({
                     "is": is,
                     "rx_state": capture.tail[4],
@@ -246,18 +308,133 @@ pub(crate) fn management(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 })
             })
             .collect();
-        println!("{name}: {kind:?} {seal:?}, key {holds:?}: ends {ends:?}");
+        println!("{name}: {kind:?} {seal:?}: ends {ends:?}");
         for seen in &seen {
             println!("    {seen}");
         }
-        table.push(serde_json::json!({
+        self.table.push(serde_json::json!({
             "row": name,
             "ends": format!("{ends:?}"),
             "sent": sent.iter().map(|octets| hex(octets)).collect::<Vec<_>>(),
             "seen": seen,
         }));
+        Ok(())
     }
-    keep(cx, RECEIVER, "management", &table);
+}
+
+/// `frame`, a management frame to the group, with its Management MIC element under [`KEY`], of Key
+/// ID 4 (IEEE Std 802.11-2020, 12.5.4.5); `damaged`: of a wrong MIC.
+fn with_mic(mut frame: Vec<u8>, damaged: bool) -> Vec<u8> {
+    let length = frame.len();
+    // The number is the row's own: the Sequence Number, which rises.
+    let number = u16::from_le_bytes([frame[22], frame[23]]);
+    let ipn = U64::<48>::new(u64::from(number)).expect("sixteen bits are of forty-eight");
+    frame.resize(length + MANAGEMENT_MIC_ELEMENT_LEN, 0);
+    let key = Ccmp128Key::new(&KEY);
+    let length = protect(
+        &mut SoftwareAes128,
+        IgtkKeyId::Four,
+        key.aes_key(),
+        ipn,
+        &mut frame,
+        length,
+    )
+    .expect("the host protects its own frame");
+    assert_eq!(length, frame.len());
+    if damaged && let Some(last) = frame.last_mut() {
+        *last ^= 1;
+    }
+    frame
+}
+
+fn stand(cx: &mut Cx<'_>, request: Stand) -> Result<[u8; 6], Failure> {
+    match cx.device(RECEIVER)?.call(request, STEP)? {
+        StandIs::At(address) => Ok(address),
+        refused => Err(Failure::Fail(format!("{request:?}: {refused:?}"))),
+    }
+}
+
+/// R11: a station that joined the sender's network, an access point whose client the sender is, and
+/// frames to the station's group.
+pub(crate) fn r11(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut bench = Bench::new();
+    let mut run = || {
+        for _boot in 0..2 {
+            r11_boot(cx, &mut bench)?;
+        }
+        Ok(())
+    };
+    let ended = run();
+    keep(cx, RECEIVER, "r11", &bench.table);
+    ended
+}
+
+fn r11_boot(cx: &mut Cx<'_>, bench: &mut Bench) -> Result<(), Failure> {
+    use {
+        Kind::{Action, Data, Deauthentication},
+        Seal::{DamagedMic, Open, OtherKey, Right},
+    };
+    let sender = fresh_sender(cx, None)?;
+    let receiver = fresh_receiver(cx, sender)?;
+    target(cx, receiver)?;
+    let (set, clear) = (Some(Bit::Set), Some(Bit::Clear));
+    let rows = [
+        ("open, no key", Action, Open, None),
+        ("right, no key", Action, Right, None),
+        ("open", Action, Open, set),
+        ("right", Action, Right, set),
+        ("damaged MIC", Action, DamagedMic, set),
+        ("another key", Action, OtherKey, set),
+        ("right", Deauthentication, Right, set),
+        ("damaged MIC", Deauthentication, DamagedMic, set),
+        ("another key", Deauthentication, OtherKey, set),
+        ("right, the bit clear", Action, Right, clear),
+        ("damaged MIC, the bit clear", Action, DamagedMic, clear),
+    ];
+    for (whose, request, at) in [
+        ("joined", Stand::Joined { bssid: sender }, KeyAt::Station),
+        ("serves", Stand::Serves, KeyAt::Client),
+    ] {
+        let address = stand(cx, request)?;
+        let way = Way {
+            receiver: address,
+            sender,
+            bssid: match request {
+                Stand::Joined { bssid } => bssid,
+                Stand::Serves => address,
+            },
+            key_id: 0,
+        };
+        for (name, kind, seal, holds) in rows {
+            key(cx, at, holds)?;
+            let name = format!("{whose}: {name}");
+            bench.row(cx, &name, kind, seal, way, |octets| octets)?;
+        }
+    }
+    // To the group of the network that the station joined.
+    stand(cx, Stand::Joined { bssid: sender })?;
+    let way = Way {
+        receiver: [0xff; 6],
+        sender,
+        bssid: sender,
+        key_id: 1,
+    };
+    key(cx, KeyAt::StationGroup, set)?;
+    for (name, damaged) in [("its MIC element", false), ("a damaged MIC element", true)] {
+        let name = format!("group: {name}");
+        bench.row(cx, &name, Deauthentication, Open, way, |octets| {
+            with_mic(octets, damaged)
+        })?;
+    }
+    for (name, seal) in [
+        ("sealed under the group key", Right),
+        ("sealed, a damaged MIC", DamagedMic),
+    ] {
+        let name = format!("group: {name}");
+        bench.row(cx, &name, Deauthentication, seal, way, |octets| octets)?;
+    }
+    // The control: the same key opens a Data frame.
+    bench.row(cx, "group: Data, right", Data, Right, way, |octets| octets)?;
     stop_receiver(cx)
 }
 
@@ -309,21 +486,40 @@ mod tests {
         }
     }
 
+    const WAY: Way = Way {
+        receiver: A,
+        sender: B,
+        bssid: B,
+        key_id: 0,
+    };
+
     #[test]
     fn a_capture_is_told_by_what_lies_in_it() {
-        let right = frame(Kind::Action, Seal::Right, A, B, 1, 1);
-        assert_eq!(what(&capture(&right), &right, Seal::Right), "as sent");
-        let laid = frame(Kind::Action, Seal::ByTheMac, A, B, 1, 1);
-        assert!(what(&capture(&laid), &right, Seal::Right).starts_with("opened"));
-        assert!(what(&capture(&right), &laid, Seal::ByTheMac).ends_with("standard's nonce"));
-        let damaged = frame(Kind::Action, Seal::DamagedMic, A, B, 1, 1);
-        assert_eq!(
-            what(&capture(&damaged), &laid, Seal::ByTheMac),
-            "something else"
-        );
-        assert_eq!(
-            what(&capture(&damaged), &damaged, Seal::DamagedMic),
-            "as sent"
-        );
+        for kind in [Kind::Action, Kind::Deauthentication] {
+            let frame = |seal| frame(kind, seal, WAY, 1, 1);
+            let what = |lies: &[u8], sent: &[u8], seal| what(&capture(lies), sent, kind, seal);
+            let right = frame(Seal::Right);
+            assert_eq!(what(&right, &right, Seal::Right), "as sent");
+            let laid = frame(Seal::ByTheMac);
+            assert!(what(&laid, &right, Seal::Right).starts_with("opened"));
+            assert!(what(&right, &laid, Seal::ByTheMac).ends_with("standard's nonce"));
+            let damaged = frame(Seal::DamagedMic);
+            assert_eq!(what(&damaged, &laid, Seal::ByTheMac), "something else");
+            assert_eq!(what(&damaged, &damaged, Seal::DamagedMic), "as sent");
+        }
+    }
+
+    #[test]
+    fn a_group_frame_has_its_mic_element_behind_the_body() {
+        let to_all = Way {
+            receiver: [0xff; 6],
+            ..WAY
+        };
+        let plain = frame(Kind::Deauthentication, Seal::Open, to_all, 0x123, 1);
+        let protected = with_mic(plain.clone(), false);
+        assert_eq!(protected[..26], plain[..]);
+        assert_eq!(protected[26..30], [76, 16, 4, 0]);
+        assert_eq!(protected[30..36], [0x30, 0x12, 0, 0, 0, 0]);
+        assert_ne!(with_mic(plain, true), protected);
     }
 }

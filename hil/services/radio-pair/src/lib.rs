@@ -90,6 +90,8 @@ oer_protocols_hil_protocol::messages! {
     topic ResetWordsRead = "radio-pair/reset-words-read";
     endpoint SendFrame = "radio-pair/send-frame" => FrameSent;
     topic FrameSent = "radio-pair/frame-sent";
+    endpoint Stand = "radio-pair/stand" => StandIs;
+    topic StandIs = "radio-pair/stand-is";
     endpoint PairKey = "radio-pair/pair-key" => PairKeyIs;
     topic PairKeyIs = "radio-pair/pair-key-is";
     endpoint Captured = "radio-pair/captured" => CapturedIs;
@@ -1696,12 +1698,42 @@ pub enum FrameSent {
     Refused(Refusal),
 }
 
+/// MEASURE (`tasks/750`, R11): whose receive rule the receiver has.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Stand {
+    /// A station's that joined the network `bssid`; the access point's is off.
+    Joined { bssid: [u8; 6] },
+    /// An access point's, at its own address; the station's is off.
+    Serves,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum StandIs {
+    /// The address that the interface answers at.
+    At([u8; 6]),
+    Refused(Refusal),
+}
+
+/// The entry of the key table that a pair's key lies in, of whose interface and of which kind.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum KeyAt {
+    /// Entry 0, the station's pairwise key: where R9 had it.
+    First,
+    /// Entry 4, the station's pairwise key.
+    Station,
+    /// Entry 8, the access point's key of a client.
+    Client,
+    /// Entry 0, the station's group key of Key ID 1.
+    StationGroup,
+}
+
 /// The pair's pairwise key in the receiver's key entry zero.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum PairKey {
     /// Installed for the sender, the interface's `MGMT_RX_CRYPTO_ENABLED` as said after it.
     Install {
         management: Bit,
+        at: KeyAt,
     },
     Remove,
 }
@@ -2784,6 +2816,7 @@ oer_protocols_hil_agent::service! {
         ResetWords(ResetWords) => command reset_words,
         Agreement(Agreement) => command agreement,
         Marks(Marks) => command marks,
+        Stand(Stand) => command stand,
         PairKey(PairKey) => command pair_key,
         Captured(Captured) => command captured,
         TsfRead(TsfRead) => command tsf_read,

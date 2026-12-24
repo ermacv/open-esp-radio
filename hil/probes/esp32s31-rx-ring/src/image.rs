@@ -1109,7 +1109,28 @@ fn he(
     }
 }
 
-/// The pair's key in entry zero for `sender`, or cleared.
+/// The interface whose rule stands, and its address.
+fn stand(
+    access: &mut oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess,
+    (station, access_point): ([u8; 6], [u8; 6]),
+    request: service::Stand,
+) -> [u8; 6] {
+    let mut hal = access.wifi_mac_hal();
+    match request {
+        service::Stand::Joined { bssid } => {
+            hal.disable_access_point_receive_policy();
+            hal.configure_station_receive_policy(bssid);
+            station
+        }
+        service::Stand::Serves => {
+            hal.disable_station_receive_policy();
+            hal.configure_access_point_receive_policy(access_point);
+            access_point
+        }
+    }
+}
+
+/// The pair's key for `sender` in its entry, or every entry of a case cleared.
 fn pair_key(
     access: &mut oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess,
     sender: [u8; 6],
@@ -1119,19 +1140,38 @@ fn pair_key(
         MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, MacSppMode,
     };
     let mut hal = access.wifi_mac_hal();
-    let service::PairKey::Install { management } = request else {
-        hal.clear_ccmp_entry(0);
+    let service::PairKey::Install { management, at } = request else {
+        for entry in [0, 4, 8] {
+            hal.clear_ccmp_entry(entry);
+        }
         return service::PairKeyIs::Removed;
     };
-    hal.configure_ccmp_association(MacCryptoInterface::Station, MacSppMode::Unauthenticated);
-    match hal.install_station_ccmp_entry(
-        0,
-        MacCcmpKeyIdentity::Pairwise { peer: sender },
-        &crate::case_c::TEMPORAL_KEY,
-        MacSppMode::Unauthenticated,
-    ) {
+    let pairwise = MacCcmpKeyIdentity::Pairwise { peer: sender };
+    let (interface, entry, identity) = match at {
+        service::KeyAt::First => (MacCryptoInterface::Station, 0, pairwise),
+        service::KeyAt::Station => (MacCryptoInterface::Station, 4, pairwise),
+        service::KeyAt::Client => (MacCryptoInterface::AccessPoint, 8, pairwise),
+        service::KeyAt::StationGroup => (
+            MacCryptoInterface::Station,
+            0,
+            MacCcmpKeyIdentity::Group { key_id: 1 },
+        ),
+    };
+    let spp = MacSppMode::Unauthenticated;
+    hal.configure_ccmp_association(interface, spp);
+    let key = &crate::case_c::TEMPORAL_KEY;
+    let installed = match interface {
+        MacCryptoInterface::AccessPoint => {
+            hal.install_access_point_ccmp_entry(entry, identity, key, spp)
+        }
+        MacCryptoInterface::Station | MacCryptoInterface::Context2 => {
+            hal.install_station_ccmp_entry(entry, identity, key, spp)
+        }
+    };
+    match installed {
         MacKeyInstallOutcome::Installed => {
-            let reads = hal.measure_management_receive_crypto(management == service::Bit::Set);
+            let reads =
+                hal.measure_management_receive_crypto(interface, management == service::Bit::Set);
             service::PairKeyIs::Installed(if reads {
                 service::Bit::Set
             } else {
@@ -1200,8 +1240,7 @@ async fn window(
                     counts.singles = counts.singles.saturating_add(1);
                     let frame = arena.bytes(&buffer);
                     let seen = check(frame, len, station, sender);
-                    let to_us = (frame.get(4..10) == Some(&station[..])
-                        && frame.get(10..16) == Some(&sender[..]))
+                    let to_us = frame.get(10..16) == Some(&sender[..])
                         // MEASURE: the reservation's receiver, and each control frame to the
                         // sender but its acknowledgements.
                         || frame.get(4..10) == Some(&[0x02, 0x6f, 0x65, 0x72, 0x00, 0x02][..]);
@@ -1589,6 +1628,7 @@ pub(crate) enum Answer {
     Agreed(service::Agreed),
     Marked(service::Marked),
     PairKeyIs(service::PairKeyIs),
+    StandIs(service::StandIs),
     CapturedIs(service::CapturedIs),
     TsfIs(service::TsfIs),
     HeIs(service::HeIs),
@@ -1597,6 +1637,12 @@ pub(crate) enum Answer {
 impl From<service::Agreed> for Answer {
     fn from(answer: service::Agreed) -> Self {
         Self::Agreed(answer)
+    }
+}
+
+impl From<service::StandIs> for Answer {
+    fn from(answer: service::StandIs) -> Self {
+        Self::StandIs(answer)
     }
 }
 
@@ -1800,6 +1846,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Agreed(answer) => frame.write(answer),
             Self::Marked(answer) => frame.write(answer),
             Self::PairKeyIs(answer) => frame.write(answer),
+            Self::StandIs(answer) => frame.write(answer),
             Self::CapturedIs(answer) => frame.write(answer),
             Self::TsfIs(answer) => frame.write(answer),
             Self::HeIs(answer) => frame.write(answer),
@@ -2188,6 +2235,7 @@ pub(crate) fn refused(request: ReceiverCommand, refusal: Refusal) -> Answer {
         ReceiverCommand::SetPasses(_) => service::PassesSet::Refused(refusal).into(),
         ReceiverCommand::Marks(_) => service::Marked::Refused(refusal).into(),
         ReceiverCommand::Agreement(_) => service::Agreed::Refused(refusal).into(),
+        ReceiverCommand::Stand(_) => service::StandIs::Refused(refusal).into(),
         ReceiverCommand::PairKey(_) => service::PairKeyIs::Refused(refusal).into(),
         ReceiverCommand::Captured(_) => service::CapturedIs::Refused(refusal).into(),
         ReceiverCommand::TsfRead(_) => service::TsfIs::Refused(refusal).into(),
@@ -2619,6 +2667,11 @@ async fn running<'x>(
                 id.answer(Outcome::Marks(Marks { taken, answering }))
             }
             ReceiverCommand::Marks(request) => answer(id, || kept.marks.page(request.page)),
+            ReceiverCommand::Stand(request) => {
+                let own = (kept.identity.station, kept.identity.ap);
+                let at = stand(up.run.access(), own, request);
+                answer(id, || service::StandIs::At(at))
+            }
             ReceiverCommand::PairKey(request) => {
                 let is = match kept.sender {
                     Some(sender) => pair_key(up.run.access(), sender, request),

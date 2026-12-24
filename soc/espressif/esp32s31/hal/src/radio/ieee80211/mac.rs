@@ -159,10 +159,14 @@ impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
         self.registers.stop_station_tsf();
     }
 
-    /// MEASURE: the station's `MGMT_RX_CRYPTO_ENABLED`, and what it reads after.
-    pub fn measure_management_receive_crypto(&mut self, opens: bool) -> bool {
+    /// MEASURE: an interface's `MGMT_RX_CRYPTO_ENABLED`, and what it reads after.
+    pub fn measure_management_receive_crypto(
+        &mut self,
+        interface: crate::types::MacCryptoInterface,
+        opens: bool,
+    ) -> bool {
         self.registers
-            .measure_management_receive_crypto(crate::types::MacCryptoInterface::Station, opens)
+            .measure_management_receive_crypto(interface, opens)
     }
 
     /// Stop the access point's TSF.
