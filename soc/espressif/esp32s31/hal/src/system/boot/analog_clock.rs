@@ -17,8 +17,10 @@
 //! bring-up.
 //!
 //! The force (`MODEM_LPCON.CLK_CONF_FORCE_ON.CLK_I2C_MST_FO`) is not
-//! written: the vendor marks it for removal ("TODO: IDF-14678 Remove
-//! this?") and gives no reason.
+//! written, and today's loader leaves it set. It opens the clock whatever the
+//! modem's gating says; the vendor's later loader drops it (ESP-IDF 0c0ba6b1) and
+//! opens the master's map and the active code instead. Whether the bus answers
+//! under a loader that does neither has not been seen.
 //!
 //! In stage two the radio's platform clocks are these fields' one writer
 //! (`power/platform.rs`); the bootstrap's image holds them alone.

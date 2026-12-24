@@ -2444,7 +2444,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 [[registers]]
 name = "TWT_PTI_KEEP_TIME"
 offset = 0x8a4
-description = "How long each of the four TSF timers' wake times keeps its priority. The vendor writes the longest, 255. Its unit is not established. Until 2026-10-28 the vendor wrote zero or one to the low octet whatever the timer was. SOURCE: BLOB_LIBPP_HAL_TWT_PTI_20261028."
+description = "How long each of the four TSF timers' wake times keeps its priority. A unit is 256 us, so the longest, 255, is 65 280 us: the vendor writes that and warns of a service period above it. Until 2026-10-28 the vendor wrote zero or one to the low octet whatever the timer was. SOURCE: BLOB_LIBPP_HAL_TWT_PTI_20261028."
 
 [[registers.fields]]
 name = "TIMER_0"

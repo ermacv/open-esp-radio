@@ -230,10 +230,14 @@ powered. The brownout's threshold field is the detector's IP block's
 live in `oer-soc-espressif-esp32s31-drivers-brownout`; the chip's waits,
 thresholds and actions live in `oer-soc-espressif-esp32s31-bootstrap`.
 
-`boot::RadioPower` holds the PMU's radio words and switches the RF circuits off
-at every start (`PMU.RF_PWC`): the software reset keeps the word, and a program
-that leaves the radio off would run with all sixteen circuits powered. The
-vendor's start makes no such store.
+`boot::RadioPower` holds the PMU's radio words and puts the radio's power at its
+power-on value at every start: the RF circuits off (`PMU.RF_PWC`), the baseband's
+analog bus off (`PMU.HP_ACTIVE_HP_CK_POWER`, bit 22, by that word's owner) and the
+modem's gates by the code of a modem that sleeps (`PMU.HP_ACTIVE_ICG_MODEM` and its
+two updates). The software reset keeps all three, and a program that leaves the
+radio off would run with them on. The vendor's start never writes the first and
+switches the other two on. The step follows the bootstrap's last use of the analog
+bus, whose clock's map is empty under that code.
 
 `boot::Soc` owns the core-control, access-filter and TRNG parts and implements
 `drivers::{cores,access_control,entropy}` ports. The family SoC-init driver
