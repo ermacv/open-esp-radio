@@ -1,52 +1,76 @@
-//! The coexistence runtime leaves over host memory.
+//! The coexistence runtime leaves, against the generated accessors with literal
+//! values, over words of zeros and of ones.
 
-use crate::radio::ieee80211::registers::{HostWords, MacItwtArgument, MacPti};
+use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
+use oer_portable_values_bounded::bits::U32;
 
-/// `hal_set_itwt_pti` stores the `seqz` of its argument in the ITWT
-/// control byte: one for a zero argument, zero for any other.
-#[test]
-fn the_itwt_control_byte_is_one_for_a_zero_argument_and_zero_otherwise() {
-    for (argument, byte) in [(MacItwtArgument::Zero, 1), (MacItwtArgument::Nonzero, 0)] {
-        for fill in [0, u32::MAX] {
-            let mut memory = HostWords::filled(fill);
-            let shared = MacPti::new(5).expect("a PTI");
-            memory.owners().registers.set_itwt_pti(argument, shared);
-            let owners = memory.owners();
-            let runtime = &owners.registers.power.coex_runtime;
-            assert_eq!(runtime.read_itwt_control().bits_0_7_opaque(), byte);
-            assert_eq!(runtime.read_shared_rx_pti().pti().get(), 5);
-        }
+use crate::radio::ieee80211::registers::journal::with_mac;
+use crate::radio::ieee80211::registers::{MacPti, WifiRadioRegisters};
+use crate::radio::phy::registers::journal::{JournalPlacement, RadioMemories};
+
+type Log = JournalLog<AsWritten, Unmarked>;
+type Registers<'l> = WifiRadioRegisters<JournalPlacement<'l, AsWritten, Unmarked>>;
+
+/// `operation` makes the accesses `expected` makes, in its order.
+fn same(operation: impl Fn(&mut Registers<'_>), expected: impl Fn(&mut Registers<'_>)) {
+    for fill in [0, u32::MAX] {
+        let over = |log: &mut Log, run: &dyn Fn(&mut Registers<'_>)| {
+            let memories = RadioMemories::new(log, fill);
+            with_mac(&*log, memories, run).expect("each memory holds its block's window");
+        };
+        let parted = compare_runs(
+            || AsWritten,
+            |log| over(log, &operation),
+            |log| over(log, &expected),
+        );
+        assert_eq!(parted, None, "over {fill:#x}");
     }
 }
 
-/// `hal_set_rx_beacon_time` stores the window in the low halfword and the
-/// time's second octet, bits 15:8, in the high register.
 #[test]
-fn the_rx_beacon_time_keeps_the_window_and_the_time_s_second_octet() {
-    for fill in [0, u32::MAX] {
-        let mut memory = HostWords::filled(fill);
-        memory
-            .owners()
-            .registers
-            .set_rx_beacon_time(0x1234, 0x89ab_cdef);
-        let owners = memory.owners();
-        assert_eq!(
-            owners
-                .registers
-                .power
-                .rtc_timer_update
-                .read_rx_beacon_time_low()
-                .value(),
-            0x1234
-        );
-        assert_eq!(
-            owners
-                .registers
-                .power
-                .coex_runtime
-                .read_rx_beacon_time_high()
-                .value(),
-            0xcd
-        );
-    }
+fn the_beacon_s_two_priorities_leave_the_wake_times_as_they_stand() {
+    let (first, second) = (MacPti::new(5), MacPti::new(9));
+    same(
+        |registers| {
+            registers.set_rx_beacon_pti(first.expect("a PTI"), second.expect("a PTI"));
+        },
+        |registers| {
+            let runtime = &mut registers.power.coex_runtime;
+            runtime.modify_rx_beacon_pti(|w| {
+                w.set_pti(U32::constant::<5>());
+            });
+            runtime.modify_beacon_and_twt_pti(|w| {
+                w.set_beacon(U32::constant::<9>());
+            });
+        },
+    );
+}
+
+/// The window lies in the low halfword; of the time its second octet.
+#[test]
+fn the_beacon_s_time_is_its_window_then_the_time_s_second_octet() {
+    same(
+        |registers| registers.set_rx_beacon_time(0x1234, 0x89ab_cdef),
+        |registers| {
+            let power = &mut registers.power;
+            power.rtc_timer_update.modify_rx_beacon_time_low(|w| {
+                w.set_value(0x1234);
+            });
+            power.coex_runtime.modify_rx_beacon_time_high(|w| {
+                w.set_value(0xcd);
+            });
+        },
+    );
+}
+
+#[test]
+fn the_beacon_s_clear_asks_for_the_beacon_alone() {
+    same(
+        |registers| registers.clear_rx_beacon_pti(),
+        |registers| {
+            registers.power.coex_runtime.modify_clear_request(|w| {
+                w.set_rx_beacon();
+            });
+        },
+    );
 }

@@ -5,12 +5,11 @@
 //! Bluetooth, BLE or IEEE 802.15.4 PHY paths.
 
 pub use crate::types::{
-    MacCoexPrioritySnapshot, MacInterface, MacItwtClearIndex, MacKeyInstallOutcome, MacPti,
-    MacRoleReceivePolicy, MacRxDecodeErrorStatistics, MacRxDecodeErrorStatisticsDelta,
-    MacRxHangStatistics, MacRxHangStatisticsDelta, MacRxPrimaryStatistics,
-    MacRxPrimaryStatisticsDelta, MacRxStatisticsSnapshot, MacStaApReceivePlan, MacStaPolicyMode,
-    MacTxPowerTable, MacTxPtiCount, MacTxPtiProgram, MacTxQueueIndex, MacTxStatisticsSnapshot,
-    RxBlockAckEntrySnapshot,
+    MacCoexPrioritySnapshot, MacInterface, MacKeyInstallOutcome, MacPti, MacRoleReceivePolicy,
+    MacRxDecodeErrorStatistics, MacRxDecodeErrorStatisticsDelta, MacRxHangStatistics,
+    MacRxHangStatisticsDelta, MacRxPrimaryStatistics, MacRxPrimaryStatisticsDelta,
+    MacRxStatisticsSnapshot, MacStaApReceivePlan, MacStaPolicyMode, MacTxPowerTable, MacTxPtiCount,
+    MacTxPtiProgram, MacTxQueueIndex, MacTxStatisticsSnapshot, RxBlockAckEntrySnapshot,
 };
 
 pub use crate::radio::ieee80211::registers::channel::MacActivity;
@@ -349,20 +348,6 @@ impl<'registers> WifiMacHal<'registers> {
     /// Block or unblock the TX queues for station power management.
     pub fn set_power_save_tx_block(&mut self, block: crate::types::MacPowerSaveTxBlock) {
         self.pac_mut().set_power_save_tx_block(block);
-    }
-
-    /// Publish the complete two-edge individual-TWT PTI transaction.
-    pub fn set_itwt_pti(
-        &mut self,
-        argument: crate::radio::ieee80211::registers::MacItwtArgument,
-        shared: MacPti,
-    ) {
-        self.pac_mut().set_itwt_pti(argument, shared);
-    }
-
-    /// Publish one bounded individual-TWT clear request.
-    pub fn clear_itwt_pti(&mut self, index: MacItwtClearIndex) {
-        self.pac_mut().clear_itwt_pti(index);
     }
 
     /// Publish the complete scheduler and queue-vector PTI transaction.

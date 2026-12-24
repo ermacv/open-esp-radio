@@ -453,35 +453,6 @@ impl MacHePacketPaddingDuration {
     }
 }
 
-/// Machine-defined five-bit shift index accepted by complete hal_clr_itwt_pti. The protocol meaning of individual request bits remains unknown.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct MacItwtClearIndex(u32);
-
-impl MacItwtClearIndex {
-    pub const MIN: u32 = 0x00000000;
-    pub const MAX: u32 =
-        oer_soc_espressif_esp32s31_pac::modem_pwr::clear_request::BITS_0_31_OPAQUE_WIDTH - 1;
-
-    /// Construct a value only when it lies in the reviewed inclusive range.
-    pub const fn new(value: u32) -> Option<Self> {
-        if value <= Self::MAX {
-            Some(Self(value))
-        } else {
-            None
-        }
-    }
-
-    /// The value of a 5-bit field, which the range holds whole.
-    pub const fn from_bits(bits: oer_portable_values_bounded::bits::U32<5>) -> Self {
-        Self(bits.get())
-    }
-
-    /// Return the checked numeric value.
-    pub const fn get(self) -> u32 {
-        self.0
-    }
-}
-
 oer_portable_values_bounded::members! {
     /// One of the four ordinary Wi-Fi transmit queues accepted by complete hal_set_tx_pti.
     #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -912,25 +883,5 @@ impl StationTsfHighWord {
     /// Return the opaque numeric image.
     pub const fn get(self) -> u32 {
         self.0
-    }
-}
-
-/// The first argument of the vendor's `hal_set_itwt_pti`, which writes the
-/// low byte of `ITWT_CONTROL` as `seqz(argument)`: one for a zero argument,
-/// zero for any other. The byte's meaning is not established; these are the
-/// two images the vendor writes.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum MacItwtArgument {
-    Zero,
-    Nonzero,
-}
-
-impl MacItwtArgument {
-    /// The control byte the vendor writes for the argument.
-    pub(crate) const fn control_byte(self) -> u8 {
-        match self {
-            Self::Zero => 1,
-            Self::Nonzero => 0,
-        }
     }
 }
