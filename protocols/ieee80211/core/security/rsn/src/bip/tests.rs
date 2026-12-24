@@ -152,23 +152,18 @@ fn a_transmitter_reproduces_the_independent_mic_and_advances_its_ipn() {
     let expected = deauthentication(MIC, 9);
     let mut frame = [0_u8; 26 + MANAGEMENT_MIC_ELEMENT_LEN];
     frame[..26].copy_from_slice(&expected[..26]);
-    assert_eq!(
-        transmitter.protect(&mut SoftwareAes128, &mut frame, 26),
-        Ok(expected.len())
-    );
+    assert_eq!(transmitter.protect(&mut SoftwareAes128, &mut frame), Ok(()));
     assert_eq!(frame[..], expected[..]);
 
     let mut receiver = BipReceiver::new(&igtk);
     assert_eq!(receiver.verify(&mut SoftwareAes128, &frame), Ok(()));
     let mut next = [0_u8; 26 + MANAGEMENT_MIC_ELEMENT_LEN];
     next[..26].copy_from_slice(&expected[..26]);
-    transmitter
-        .protect(&mut SoftwareAes128, &mut next, 26)
-        .unwrap();
+    transmitter.protect(&mut SoftwareAes128, &mut next).unwrap();
     assert_eq!(next[30], 10);
     assert_eq!(receiver.verify(&mut SoftwareAes128, &next), Ok(()));
     assert_eq!(
-        transmitter.protect(&mut SoftwareAes128, &mut next[..30], 26),
+        transmitter.protect(&mut SoftwareAes128, &mut next[..30]),
         Err(BipTransmitError::InvalidFrame)
     );
     assert_eq!(transmitter.packet_number(), [10, 0, 0, 0, 0, 0]);
@@ -183,35 +178,30 @@ fn transmit_ipns_never_wrap_and_failed_capacity_checks_consume_nothing() {
     );
     let mut sender = BipTransmitter::new(&igtk);
     let mut receiver = BipReceiver::new(&igtk);
-    let mut packet = [0; 64];
+    let mut packet = [0; 26 + MANAGEMENT_MIC_ELEMENT_LEN];
     packet[0] = 0xd0;
     packet[4..10].fill(0xff);
     packet[10..22].fill(2);
     packet[24..26].copy_from_slice(&[0, 4]);
     let original = packet;
     assert_eq!(
-        sender.protect(&mut SoftwareAes128, &mut packet[..26], 26),
+        sender.protect(&mut SoftwareAes128, &mut packet[..26]),
         Err(BipTransmitError::InvalidFrame)
     );
     assert_eq!(packet, original);
     assert_eq!(sender.packet_number(), igtk.packet_number());
-    let length = sender
-        .protect(&mut SoftwareAes128, &mut packet, 26)
-        .unwrap();
+    sender.protect(&mut SoftwareAes128, &mut packet).unwrap();
     assert_eq!(sender.packet_number(), [0xff; 6]);
     assert_eq!(&packet[30..36], &[0xff; 6]);
+    assert_eq!(receiver.verify(&mut SoftwareAes128, &packet), Ok(()));
     assert_eq!(
-        receiver.verify(&mut SoftwareAes128, &packet[..length]),
-        Ok(())
-    );
-    assert_eq!(
-        receiver.verify(&mut SoftwareAes128, &packet[..length]),
+        receiver.verify(&mut SoftwareAes128, &packet),
         Err(BipReceiveError::Replay)
     );
     let saved = packet;
     for _ in 0..2 {
         assert_eq!(
-            sender.protect(&mut SoftwareAes128, &mut packet, 26),
+            sender.protect(&mut SoftwareAes128, &mut packet),
             Err(BipTransmitError::Exhausted)
         );
         assert_eq!(sender.packet_number(), [0xff; 6]);
@@ -223,11 +213,11 @@ fn transmit_ipns_never_wrap_and_failed_capacity_checks_consume_nothing() {
         [0xfd, 0xff, 0xff, 0xff, 0xff, 0xff],
         &[0x66; 16],
     );
-    let length = BipTransmitter::new(&older)
-        .protect(&mut SoftwareAes128, &mut packet, 26)
+    BipTransmitter::new(&older)
+        .protect(&mut SoftwareAes128, &mut packet)
         .unwrap();
     assert_eq!(
-        receiver.verify(&mut SoftwareAes128, &packet[..length]),
+        receiver.verify(&mut SoftwareAes128, &packet),
         Err(BipReceiveError::Replay)
     );
 
@@ -240,7 +230,7 @@ fn transmit_ipns_never_wrap_and_failed_capacity_checks_consume_nothing() {
     let saved = packet;
     for _ in 0..2 {
         assert_eq!(
-            sender.protect(&mut SoftwareAes128, &mut packet, 26),
+            sender.protect(&mut SoftwareAes128, &mut packet),
             Err(BipTransmitError::Exhausted)
         );
         assert_eq!(sender.packet_number(), exhausted.packet_number());
@@ -257,9 +247,10 @@ fn invalid_lengths_do_not_mutate_the_frame_or_consume_an_ipn() {
     );
     let mut sender = BipTransmitter::new(&igtk);
     let mut frame = [0xab; 64];
-    for length in [0, 23, 64, usize::MAX] {
+    // Nothing, no more than a header, and one octet short of a header with its element.
+    for protected in [0, 24, 24 + MANAGEMENT_MIC_ELEMENT_LEN - 1] {
         assert_eq!(
-            sender.protect(&mut SoftwareAes128, &mut frame, length),
+            sender.protect(&mut SoftwareAes128, &mut frame[..protected]),
             Err(BipTransmitError::InvalidFrame)
         );
         assert_eq!(frame, [0xab; 64]);
@@ -307,13 +298,13 @@ fn forged_higher_ipns_and_repeated_key_delivery_cannot_roll_back_the_frontier() 
     );
     let mut sender = BipTransmitter::new(&igtk);
     let mut frame = deauthentication(MIC, 9);
-    let length = sender.protect(&mut SoftwareAes128, &mut frame, 26).unwrap();
+    sender.protect(&mut SoftwareAes128, &mut frame).unwrap();
     assert_eq!(
-        bip.verify(&mut SoftwareAes128, &frame[..length]),
+        bip.verify(&mut SoftwareAes128, &frame),
         Err(BipReceiveError::Replay)
     );
-    let length = sender.protect(&mut SoftwareAes128, &mut frame, 26).unwrap();
-    assert_eq!(bip.verify(&mut SoftwareAes128, &frame[..length]), Ok(()));
+    sender.protect(&mut SoftwareAes128, &mut frame).unwrap();
+    assert_eq!(bip.verify(&mut SoftwareAes128, &frame), Ok(()));
     // New material starts its own epoch, even when it reuses the Key ID.
     let replacement = RsnIgtk::new(
         oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four,
@@ -321,10 +312,10 @@ fn forged_higher_ipns_and_repeated_key_delivery_cannot_roll_back_the_frontier() 
         &[0x11; 16],
     );
     bip.rekey(&replacement);
-    let length = BipTransmitter::new(&replacement)
-        .protect(&mut SoftwareAes128, &mut frame, 26)
+    BipTransmitter::new(&replacement)
+        .protect(&mut SoftwareAes128, &mut frame)
         .unwrap();
-    assert_eq!(bip.verify(&mut SoftwareAes128, &frame[..length]), Ok(()));
+    assert_eq!(bip.verify(&mut SoftwareAes128, &frame), Ok(()));
 }
 
 /// A BIP owner erases its IGTK, as its array was, and keeps the public key

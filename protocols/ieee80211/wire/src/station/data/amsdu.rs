@@ -110,7 +110,7 @@ impl<'a> StaProtectedAmsduFrame<'a> {
     /// production PSRAM/PSRAM image reused the body for more than 8,300
     /// accepted WPA2 HT40 MCS7 SGI aggregates; preparation fell from 768 us
     /// to 167 us and five-second samples sustained 102.8..109.7 Mbit/s.
-    pub fn refresh_header(self, output: &mut [u8]) -> Result<usize, StationFrameError> {
+    pub fn refresh_header(self, output: &mut [u8]) -> Result<&mut [u8], StationFrameError> {
         let (header, body) = self.plan()?;
         let body_length = body
             .length()
@@ -122,16 +122,16 @@ impl<'a> StaProtectedAmsduFrame<'a> {
             .ok_or(StationFrameError::OutputTooSmall {
                 required: usize::MAX,
             })?;
-        if output.len() < required {
-            return Err(StationFrameError::OutputTooSmall { required });
-        }
+        let frame = output
+            .get_mut(..required)
+            .ok_or(StationFrameError::OutputTooSmall { required })?;
         crate::encoding::FrameParts([header.as_slice(), &self.ccmp_header])
-            .write(output)
+            .write(&mut *frame)
             .map_err(|required| StationFrameError::OutputTooSmall { required })?;
-        Ok(required)
+        Ok(frame)
     }
 
-    pub fn encode(self, output: &mut [u8]) -> Result<usize, StationFrameError> {
+    pub fn encode(self, output: &mut [u8]) -> Result<&mut [u8], StationFrameError> {
         let (header, body) = self.plan()?;
         crate::encoding::FrameParts([header.as_slice(), &self.ccmp_header])
             .write_amsdu(body, output)

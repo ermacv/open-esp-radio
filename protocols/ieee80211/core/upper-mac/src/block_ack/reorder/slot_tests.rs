@@ -22,7 +22,7 @@ fn in_order_frames_are_released_immediately() {
     let release = reorder.ingest(frame(10, 0)).unwrap();
     assert_eq!(release.iter().collect::<std::vec::Vec<_>>(), [frame(10, 0)]);
     assert_eq!(reorder.next_sequence(), SequenceNumber::new(11).unwrap());
-    assert_eq!(reorder.occupied(), 0);
+    assert_eq!(reorder.occupied().get(), 0);
 }
 
 #[test]
@@ -31,7 +31,7 @@ fn an_mpdu_passes_at_once_only_without_a_buffered_successor() {
         RxReorderBuffer::<64, 65>::new(SequenceNumber::new(100).unwrap(), window::<16, _>());
     assert_eq!(reorder.pass(frame(100, 64).sequence), Passage::AtOnce);
     assert_eq!(reorder.next_sequence(), SequenceNumber::new(101).unwrap());
-    assert_eq!(reorder.occupied(), 0);
+    assert_eq!(reorder.occupied().get(), 0);
 
     assert_eq!(reorder.pass(frame(103, 64).sequence), Passage::Admission);
     assert_eq!(reorder.next_sequence(), SequenceNumber::new(101).unwrap());
@@ -170,7 +170,7 @@ fn stop_releases_every_owned_slot_in_sequence_order() {
         release.iter().collect::<std::vec::Vec<_>>(),
         [frame(4095, 1), frame(1, 3)]
     );
-    assert_eq!(reorder.occupied(), 0);
+    assert_eq!(reorder.occupied().get(), 0);
 }
 
 #[test]
@@ -195,7 +195,7 @@ fn a_block_ack_request_releases_frames_before_its_start_then_the_run_from_it() {
         [frame(14, 4), frame(15, 5)]
     );
     assert_eq!(state.next_sequence(), SequenceNumber::new(16).unwrap());
-    assert_eq!(state.occupied(), 0);
+    assert_eq!(state.occupied().get(), 0);
 }
 
 #[test]
@@ -212,5 +212,5 @@ fn a_block_ack_request_at_or_behind_the_window_start_is_ignored() {
             .is_none()
     );
     assert_eq!(state.next_sequence(), SequenceNumber::new(100).unwrap());
-    assert_eq!(state.occupied(), 1);
+    assert_eq!(state.occupied().get(), 1);
 }

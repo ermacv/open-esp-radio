@@ -332,6 +332,7 @@ mod tests {
             .encode(output),
         }
         .unwrap()
+        .len()
     }
 
     const MODES: [(PeerQos, LinkProtection); 4] = [

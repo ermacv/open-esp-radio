@@ -88,22 +88,13 @@ fn station_decapsulation_reverses_from_ds_rfc1042_data() {
     mpdu[header_length + LLC_SNAP_HEADER_LEN..header_length + LLC_SNAP_HEADER_LEN + payload.len()]
         .copy_from_slice(&payload);
     let mpdu_length = header_length + LLC_SNAP_HEADER_LEN + payload.len();
-    let decoded = plan_data_decapsulation(
-        DataInterfaceRole::Station,
-        &mpdu[..mpdu_length],
-        header_length,
-        LLC_SNAP_HEADER_LEN + payload.len(),
-    )
-    .unwrap();
-
+    let mut frames =
+        decapsulate_data_frames(DataInterfaceRole::Station, &mpdu[..mpdu_length]).unwrap();
+    let decoded = frames.next().unwrap().unwrap();
     assert_eq!(decoded.destination, Eui48::new(DESTINATION));
     assert_eq!(decoded.source, Eui48::new(SOURCE));
     assert_eq!(decoded.ether_type, EtherType::new(0x0800));
-    assert_eq!(decoded.payload_offset, header_length + LLC_SNAP_HEADER_LEN);
-    assert_eq!(
-        &mpdu[decoded.payload_offset..][..decoded.payload_length],
-        &payload
-    );
+    assert_eq!(decoded.payload, payload);
 }
 
 #[test]
@@ -123,29 +114,8 @@ fn protected_station_decapsulation_accepts_a_separate_ccmp_header() {
     mpdu[llc_offset + LLC_SNAP_HEADER_LEN..llc_offset + LLC_SNAP_HEADER_LEN + payload.len()]
         .copy_from_slice(&payload);
     let mpdu_length = llc_offset + LLC_SNAP_HEADER_LEN + payload.len();
-    let decoded = plan_data_decapsulation(
-        DataInterfaceRole::Station,
-        &mpdu[..mpdu_length],
-        llc_offset,
-        LLC_SNAP_HEADER_LEN + payload.len(),
-    )
-    .unwrap();
-
-    assert_eq!(decoded.ether_type, EtherType::new(0x0806));
-    assert_eq!(decoded.destination, Eui48::new(DESTINATION));
-    assert_eq!(decoded.source, Eui48::new(SOURCE));
-    assert_eq!(
-        &mpdu[decoded.payload_offset..][..decoded.payload_length],
-        &payload
-    );
-
-    let mut frames = decapsulate_data_frames(
-        DataInterfaceRole::Station,
-        &mpdu[..mpdu_length],
-        llc_offset,
-        LLC_SNAP_HEADER_LEN + payload.len(),
-    )
-    .unwrap();
+    let mut frames =
+        decapsulate_data_frames(DataInterfaceRole::Station, &mpdu[..mpdu_length]).unwrap();
     assert!(!frames.is_amsdu());
     let frame = frames.next().unwrap().unwrap();
     assert_eq!(frame.destination, Eui48::new(DESTINATION));
@@ -177,34 +147,12 @@ fn station_amsdu_iterator_removes_subframe_length_llc_and_padding() {
     mpdu[offset + 22..offset + 25].copy_from_slice(&[3, 4, 5]);
     offset += 25;
 
-    let mut subframes = amsdu_subframes(
-        DataInterfaceRole::Station,
-        &mpdu[..offset],
-        IEEE80211_QOS_DATA_HEADER_LEN,
-        offset - IEEE80211_QOS_DATA_HEADER_LEN,
-    )
-    .unwrap();
-    let first = subframes.next().unwrap().unwrap();
-    assert_eq!(first.destination, Eui48::new(DESTINATION));
-    assert_eq!(first.source, Eui48::new(SOURCE));
-    assert_eq!(first.ether_type, EtherType::new(0x0800));
-    assert_eq!(first.payload, &[1, 2]);
-    let second = subframes.next().unwrap().unwrap();
-    assert_eq!(second.destination, Eui48::new([0xff; 6]));
-    assert_eq!(second.ether_type, EtherType::new(0x0806));
-    assert_eq!(second.payload, &[3, 4, 5]);
-    assert!(subframes.next().is_none());
-
-    let mut frames = decapsulate_data_frames(
-        DataInterfaceRole::Station,
-        &mpdu[..offset],
-        IEEE80211_QOS_DATA_HEADER_LEN,
-        offset - IEEE80211_QOS_DATA_HEADER_LEN,
-    )
-    .unwrap();
+    let mut frames = decapsulate_data_frames(DataInterfaceRole::Station, &mpdu[..offset]).unwrap();
     assert!(frames.is_amsdu());
     let unified_first = frames.next().unwrap().unwrap();
     assert_eq!(unified_first.destination, Eui48::new(DESTINATION));
+    assert_eq!(unified_first.source, Eui48::new(SOURCE));
+    assert_eq!(unified_first.ether_type, EtherType::new(0x0800));
     assert_eq!(unified_first.payload, &[1, 2]);
     let unified_second = frames.next().unwrap().unwrap();
     assert_eq!(unified_second.destination, Eui48::new([0xff; 6]));
@@ -215,21 +163,12 @@ fn station_amsdu_iterator_removes_subframe_length_llc_and_padding() {
     // Payload iteration is shared; only the DS direction is role policy.
     let mut ap_mpdu = mpdu;
     ap_mpdu[1] = IEEE80211_TO_DS;
-    let mut ap_frames = decapsulate_data_frames(
-        DataInterfaceRole::AccessPoint,
-        &ap_mpdu[..offset],
-        IEEE80211_QOS_DATA_HEADER_LEN,
-        offset - IEEE80211_QOS_DATA_HEADER_LEN,
-    )
-    .unwrap();
+    let mut ap_frames =
+        decapsulate_data_frames(DataInterfaceRole::AccessPoint, &ap_mpdu[..offset]).unwrap();
     assert!(ap_frames.is_amsdu());
     assert_eq!(ap_frames.next().unwrap().unwrap().payload, &[1, 2]);
     assert_eq!(ap_frames.next().unwrap().unwrap().payload, &[3, 4, 5]);
     assert!(ap_frames.next().is_none());
-
-    assert_eq!(second.destination, Eui48::new([0xff; 6]));
-    assert_eq!(second.ether_type, EtherType::new(0x0806));
-    assert_eq!(second.payload, &[3, 4, 5]);
 }
 
 #[test]
@@ -261,7 +200,7 @@ fn amsdu_bit_flip_cannot_inject_a_second_msdu() {
             payload[38..46].copy_from_slice(&[0xaa, 0xaa, 3, 0, 0, 0, 0x08, 0x06]);
             payload[46..48].copy_from_slice(&[0xde, 0xad]);
 
-            let mut ordinary = decapsulate_data_frames(role, &mpdu, offset, 48).unwrap();
+            let mut ordinary = decapsulate_data_frames(role, &mpdu[..offset + 48]).unwrap();
             assert!(!ordinary.is_amsdu());
             assert_eq!(
                 ordinary.next().unwrap().unwrap().payload,
@@ -271,18 +210,14 @@ fn amsdu_bit_flip_cannot_inject_a_second_msdu() {
 
             mpdu[24] = IEEE80211_QOS_AMSDU_PRESENT;
             assert!(matches!(
-                decapsulate_data_frames(role, &mpdu, offset, 48),
-                Err(DataDecapError::InvalidAmsduDestination)
-            ));
-            assert!(matches!(
-                amsdu_subframes(role, &mpdu, offset, 48),
+                decapsulate_data_frames(role, &mpdu[..offset + 48]),
                 Err(DataDecapError::InvalidAmsduDestination)
             ));
 
             // A real aggregate using the same body remains decodable. The
             // refusal is specific to the LLC-aliasing destination.
             mpdu[offset..offset + 6].copy_from_slice(&DESTINATION);
-            let mut genuine = decapsulate_data_frames(role, &mpdu, offset, 48).unwrap();
+            let mut genuine = decapsulate_data_frames(role, &mpdu[..offset + 48]).unwrap();
             assert!(genuine.is_amsdu());
             assert_eq!(genuine.next().unwrap().unwrap().payload, [1, 2]);
             assert_eq!(genuine.next().unwrap().unwrap().payload, [0xde, 0xad]);
@@ -292,26 +227,21 @@ fn amsdu_bit_flip_cannot_inject_a_second_msdu() {
 }
 
 #[test]
-fn decapsulation_rejects_role_mismatch_amsdu_and_non_snap_payload() {
+fn decapsulation_rejects_role_mismatch_and_non_snap_payload() {
     let mut mpdu = [0_u8; 40];
     mpdu[0] = IEEE80211_QOS_DATA;
     mpdu[1] = IEEE80211_FROM_DS;
-    mpdu[24] = IEEE80211_QOS_AMSDU_PRESENT;
     mpdu[26..34].copy_from_slice(&[0xaa, 0xaa, 0x03, 0, 0, 0, 0x08, 0x00]);
-
+    let refused = |role, mpdu: &[u8]| decapsulate_data_frames(role, mpdu).err();
     assert_eq!(
-        plan_data_decapsulation(DataInterfaceRole::AccessPoint, &mpdu, 26, 8),
-        Err(DataDecapError::RoleMismatch)
+        refused(DataInterfaceRole::AccessPoint, &mpdu),
+        Some(DataDecapError::RoleMismatch)
     );
-    assert_eq!(
-        plan_data_decapsulation(DataInterfaceRole::Station, &mpdu, 26, 8),
-        Err(DataDecapError::AmsduUnsupported)
-    );
-    mpdu[24] = 0;
+    assert_eq!(refused(DataInterfaceRole::Station, &mpdu), None);
     mpdu[26] = 0;
     assert_eq!(
-        plan_data_decapsulation(DataInterfaceRole::Station, &mpdu, 26, 8),
-        Err(DataDecapError::InvalidLlcSnap)
+        refused(DataInterfaceRole::Station, &mpdu),
+        Some(DataDecapError::InvalidLlcSnap)
     );
 }
 
@@ -359,49 +289,13 @@ fn amsdu_mpdu() -> std::vec::Vec<u8> {
     mpdu
 }
 
-/// The offset and length of the payload after the header geometry, after a
-/// CCMP header, and as the input's final two octets pick them.
-fn payload_windows(mpdu: &[u8]) -> std::vec::Vec<(usize, usize)> {
-    let mut windows = std::vec::Vec::new();
-    if let Some(header) = crate::frame::DecodedHeader::decode(mpdu) {
-        let start = mpdu.len().saturating_sub(header.body().len());
-        windows.push((start, header.body().len()));
-        windows.push((
-            start.saturating_add(8),
-            header.body().len().saturating_sub(8),
-        ));
-    }
-    if let [.., offset, length] = *mpdu {
-        let bound = mpdu.len().saturating_add(1);
-        windows.push((
-            usize::from(offset).checked_rem(bound).unwrap(),
-            usize::from(length).checked_rem(bound).unwrap(),
-        ));
-    }
-    windows.push((usize::MAX, 1));
-    windows
-}
-
 fn decapsulate_all(mpdu: &[u8]) {
     for role in [DataInterfaceRole::Station, DataInterfaceRole::AccessPoint] {
-        for (offset, length) in payload_windows(mpdu) {
-            if let Ok(plan) = plan_data_decapsulation(role, mpdu, offset, length) {
-                // A located payload lies within the MPDU.
-                let end = plan.payload_offset.checked_add(plan.payload_length);
-                assert!(end.is_some_and(|end| end <= mpdu.len()));
-            }
-            if let Ok(subframes) = amsdu_subframes(role, mpdu, offset, length) {
-                for subframe in subframes {
-                    let Ok(subframe) = subframe else { break };
-                    let _ = subframe.header();
-                }
-            }
-            if let Ok(frames) = decapsulate_data_frames(role, mpdu, offset, length) {
-                let _ = frames.is_amsdu();
-                for frame in frames {
-                    let Ok(frame) = frame else { break };
-                    let _ = frame.header();
-                }
+        if let Ok(frames) = decapsulate_data_frames(role, mpdu) {
+            let _ = frames.is_amsdu();
+            for frame in frames {
+                let Ok(frame) = frame else { break };
+                let _ = frame.header();
             }
         }
     }
@@ -415,25 +309,14 @@ fn run_decapsulation(count: usize) {
 
 #[test]
 fn decapsulation_never_panics() {
-    let ordinary = ordinary_mpdu();
-    assert!(
-        decapsulate_data_frames(
-            DataInterfaceRole::Station,
-            &ordinary,
-            26,
-            ordinary.len() - 26
-        )
-        .is_ok()
-    );
-    let protected = protected_mpdu();
-    assert!(plan_data_decapsulation(DataInterfaceRole::Station, &protected, 32, 12).is_ok());
-    let amsdu = amsdu_mpdu();
-    assert_eq!(
-        amsdu_subframes(DataInterfaceRole::Station, &amsdu, 26, amsdu.len() - 26)
-            .unwrap()
-            .count(),
-        2
-    );
+    for (mpdu, count) in [
+        (ordinary_mpdu(), 1),
+        (protected_mpdu(), 1),
+        (amsdu_mpdu(), 2),
+    ] {
+        let frames = decapsulate_data_frames(DataInterfaceRole::Station, &mpdu).unwrap();
+        assert_eq!(frames.count(), count);
+    }
     run_decapsulation(crate::fuzz::QUICK);
 }
 
@@ -485,9 +368,7 @@ fn a_malformed_later_amsdu_subframe_exposes_no_valid_prefix() {
             }
         }
         let mut delivered = 0;
-        if let Ok(frames) =
-            decapsulate_data_frames(DataInterfaceRole::Station, &frame, 26, frame.len() - 26)
-        {
+        if let Ok(frames) = decapsulate_data_frames(DataInterfaceRole::Station, &frame) {
             for parts in frames {
                 if parts.is_err() {
                     break;
@@ -499,23 +380,23 @@ fn a_malformed_later_amsdu_subframe_exposes_no_valid_prefix() {
     }
 }
 
+/// A frame that ends within its LLC/SNAP header, or a protected one within its CCMP header, is
+/// refused.
 #[test]
-fn malformed_payload_offsets_and_lengths_return_errors() {
-    let plan = plan_data_encapsulation(
-        DataInterfaceRole::AccessPoint,
-        Eui48::new(BSSID),
-        Eui48::new(BSSID),
-        msdu(DESTINATION),
-        WmmUserPriority::UP0,
-        PeerQos::NonQos,
-        QosAckPolicy::Normal,
-    );
-    let mut mpdu = std::vec::Vec::from(&plan.header[..plan.header_len.get()]);
-    mpdu.extend_from_slice(&plan.llc_snap);
-    mpdu.extend_from_slice(&[1, 2, 3]);
-    for (offset, length) in [(usize::MAX, 8), (24, usize::MAX), (0, 8), (24, 7)] {
-        assert!(
-            plan_data_decapsulation(DataInterfaceRole::Station, &mpdu, offset, length).is_err()
+fn a_frame_that_ends_within_its_headers_is_refused() {
+    let whole = |mpdu: &[u8]| decapsulate_data_frames(DataInterfaceRole::Station, mpdu).is_ok();
+    let ordinary = ordinary_mpdu();
+    let protected = protected_mpdu();
+    for length in 0..=ordinary.len() {
+        assert_eq!(
+            whole(&ordinary[..length]),
+            length >= 26 + LLC_SNAP_HEADER_LEN
+        );
+    }
+    for length in 0..=protected.len() {
+        assert_eq!(
+            whole(&protected[..length]),
+            length >= 24 + 8 + LLC_SNAP_HEADER_LEN
         );
     }
 }

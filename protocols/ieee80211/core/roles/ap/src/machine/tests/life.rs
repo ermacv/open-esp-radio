@@ -96,7 +96,7 @@ fn what_the_engine_hears_of_a_client_the_machine_takes() {
     let mut client = Client::new(1);
     bench.admit(&mut client, 0);
     let peer = Peer::new(0).unwrap();
-    let id = AssociationId::of_place(0);
+    let id = AssociationId::of_place(Index::constant::<0>());
     let polled = tell(&mut bench, ClientEvent::Polled(peer, id));
     assert_eq!(polled, Some(ApPolled::Holder));
     assert_eq!(tell(&mut bench, ClientEvent::Woke(peer)), None);

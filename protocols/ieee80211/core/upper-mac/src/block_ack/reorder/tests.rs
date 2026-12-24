@@ -96,7 +96,7 @@ fn in_order_frames_are_released_immediately() {
     let release = reorder.ingest(frame(10, 0)).unwrap();
     assert!(releases(&release, &[frame(10, 0)]));
     assert_eq!(reorder.next_sequence(), seq(11));
-    assert_eq!(reorder.occupied(), 0);
+    assert_eq!(reorder.occupied().get(), 0);
 }
 
 /// What became of the received MPDU: one in order is released, with the
@@ -296,7 +296,7 @@ fn stop_releases_every_buffered_slot_in_sequence_order() {
     reorder.ingest(frame(4095, 1)).unwrap();
     let release = reorder.stopped();
     assert!(releases(&release, &[frame(4095, 1), frame(1, 3)]));
-    assert_eq!(reorder.occupied(), 0);
+    assert_eq!(reorder.occupied().get(), 0);
 }
 
 /// Every hole given up at once: all that is buffered leaves in order, also in the
@@ -317,7 +317,7 @@ fn holes_given_up_release_everything_and_the_window_begins_after_it() {
     ));
     assert_eq!(release.missing, 5);
     assert_eq!(reorder.next_sequence(), seq(6));
-    assert_eq!(reorder.occupied(), 0);
+    assert_eq!(reorder.occupied().get(), 0);
 }
 
 #[test]
@@ -355,7 +355,7 @@ fn a_non_power_of_two_window_keeps_distinct_sequences_across_wrap() {
         &[frame(4094, 0), frame(4095, 1), frame(0, 2)]
     ));
     assert_eq!(reorder.next_sequence(), seq(1));
-    assert_eq!(reorder.occupied(), 0);
+    assert_eq!(reorder.occupied().get(), 0);
     assert!(reorder.stopped().iter().next().is_none());
 }
 
@@ -367,7 +367,7 @@ fn an_admission_let_go_changes_nothing() {
     for sequence in [100, 101, 103, 500] {
         assert!(reorder.admit(frame(sequence, 7)).is_ok());
         assert_eq!(reorder.next_sequence(), seq(100));
-        assert_eq!(reorder.occupied(), 1);
+        assert_eq!(reorder.occupied().get(), 1);
     }
     assert!(releases(&reorder.stopped(), &[frame(102, 2)]));
 }
@@ -405,7 +405,7 @@ fn one_input_returns_a_full_window_without_losing_or_repeating_any_slot() {
                 assert!(release.iter().eq(expected));
                 assert_ne!(release.received, Received::Buffered);
                 assert_eq!(release.missing, u16::try_from(first_offset).unwrap());
-                assert_eq!(reorder.occupied(), 0);
+                assert_eq!(reorder.occupied().get(), 0);
                 assert_eq!(
                     reorder.next_sequence(),
                     start.wrapping_add(u16::try_from(first_offset + N).unwrap())
@@ -449,7 +449,7 @@ fn every_drain_returns_all_retained_slots_at_the_capacity_boundary() {
             sequence: start.wrapping_add(offset),
             slot: u8::try_from(offset).unwrap(),
         })));
-        assert_eq!(reorder.occupied(), 0);
+        assert_eq!(reorder.occupied().get(), 0);
         assert!(reorder.stopped().iter().next().is_none());
         let next = reorder.next_sequence();
         let received = RxReorderMpdu {
@@ -457,7 +457,7 @@ fn every_drain_returns_all_retained_slots_at_the_capacity_boundary() {
             slot: 63,
         };
         assert!(releases(&reorder.ingest(received).unwrap(), &[received]));
-        assert_eq!(reorder.occupied(), 0);
+        assert_eq!(reorder.occupied().get(), 0);
     }
 }
 
@@ -468,7 +468,7 @@ fn every_refusal_preserves_the_window_and_its_retained_slot() {
         assert!(reorder.ingest(frame(102, 7)).unwrap().received == Received::Buffered);
         assert!(reorder.ingest(refused).is_err());
         assert_eq!(reorder.next_sequence(), seq(100));
-        assert_eq!(reorder.occupied(), 1);
+        assert_eq!(reorder.occupied().get(), 1);
         assert!(releases(&reorder.stopped(), &[frame(102, 7)]));
     }
 }
@@ -502,7 +502,7 @@ fn run_script<const CAPACITY: usize, const SLOT_CAPACITY: usize>(bytes: &[u8]) {
     let window = usize::from(reorder.window().get());
     let check = |release: &Release, reorder: &RxReorderBuffer<CAPACITY, SLOT_CAPACITY>| {
         assert!(release.iter().count() <= CAPACITY);
-        assert!(reorder.occupied() as usize <= window);
+        assert!(reorder.occupied().get() <= window);
     };
     for operation in operations.chunks_exact(4) {
         let [kind, low, high, slot]: [u8; 4] = operation.try_into().unwrap();

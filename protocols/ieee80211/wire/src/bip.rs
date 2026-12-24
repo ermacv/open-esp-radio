@@ -187,37 +187,25 @@ impl<'a> BipFrame<'a> {
     }
 }
 
-/// A frame of `length` octets in `buffer` with its Management MIC element
-/// appended, the MIC still zero.
+/// A management frame with its Management MIC element appended, the MIC still zero.
 pub struct BipProtection<'a> {
     aad: [u8; AAD_LEN],
     body: &'a [u8],
     /// The element before its MIC.
     element: &'a [u8],
     mic: &'a mut [u8; BIP_MIC_LEN],
-    length: usize,
 }
 
 impl<'a> BipProtection<'a> {
-    /// Append the element naming `key_id` and `packet_number` after the
-    /// `length` octets of a management frame in `buffer`; a refusal,
-    /// including a header of another frame type, writes nothing.
+    /// Write the element naming `key_id` and `packet_number` into the last
+    /// [`MANAGEMENT_MIC_ELEMENT_LEN`] octets of `protected`, behind the management frame that the
+    /// others are; a refusal, including a header of another frame type, writes nothing.
     pub fn append(
-        buffer: &'a mut [u8],
-        length: usize,
+        protected: &'a mut [u8],
         key_id: IgtkKeyId,
         packet_number: oer_portable_values_bounded::bits::U64<48>,
     ) -> Result<Self, BipFormatError> {
-        let protected = length
-            .checked_add(MANAGEMENT_MIC_ELEMENT_LEN)
-            .ok_or(BipFormatError::Truncated)?;
-        if length < MANAGEMENT_HEADER_LEN {
-            return Err(BipFormatError::Truncated);
-        }
-        let (frame, _) = buffer
-            .split_at_mut_checked(protected)
-            .ok_or(BipFormatError::Truncated)?;
-        let (header, rest) = frame
+        let (header, rest) = protected
             .split_first_chunk_mut::<MANAGEMENT_HEADER_LEN>()
             .ok_or(BipFormatError::Truncated)?;
         let aad = aad(management(header)?);
@@ -247,7 +235,6 @@ impl<'a> BipProtection<'a> {
             body,
             element,
             mic,
-            length: protected,
         })
     }
 
@@ -256,10 +243,9 @@ impl<'a> BipProtection<'a> {
         [&self.aad, self.body, self.element, &ZERO_MIC]
     }
 
-    /// Write the MIC; returns the protected frame's length.
-    pub fn finish(self, mic: &[u8; BIP_MIC_LEN]) -> usize {
+    /// Write the MIC: the frame is protected.
+    pub fn finish(self, mic: &[u8; BIP_MIC_LEN]) {
         *self.mic = *mic;
-        self.length
     }
 }
 

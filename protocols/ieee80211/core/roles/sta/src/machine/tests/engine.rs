@@ -4,20 +4,22 @@
 
 use super::*;
 use core::cell::RefCell;
+use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    BackoffDraw, BackoffSource, GateNow, PortPools, PortRate, PortRates, RadioPort, Received,
-    RetryPlan, RxMetadata, StartPoll, TxPort,
+    BackoffDraw, BackoffSource, GateNow, KeyWritten, PortPools, PortRate, PortRates, RadioPort,
+    Received, RetryPlan, RxMetadata, StartPoll, TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    ClientEvent, CopyPermit, DataPlace, EngineOfStation, EthernetSpan, FlowingData,
-    FragmentContext, FrameOf, GroupKeyPlace, InterfacePolicy, KeyPlace, LendPermit, NewKey,
-    NewLink, Part, Peer as At, PeerPlace, Rates, ReceivePolicy, Room, RxRefusals, StationLink,
-    Told, Turn,
+    ClientEvent, CopyPermit, DataPlace, EmptyKeyRoom, EmptyLinkRoom, EngineOfStation, EthernetSpan,
+    FlowingData, FragmentContext, FrameOf, InterfacePolicy, LendPermit, Part, Peer as At,
+    PeerPlace, Rates, ReceivePolicy, Rest, Room, RxRefusals, StationCommanded, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::DataEvent;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
-use oer_protocols_ieee80211_core_datapath::plane::{AggregateRates, BssData, PpduPlan, RateLesson};
+use oer_protocols_ieee80211_core_datapath::plane::{
+    AggregateRates, BssData, DataLink, PpduPlan, RateLesson,
+};
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
@@ -190,11 +192,9 @@ struct Controller(VecDeque<EngineTold>);
 
 impl<'m> Told<'m> for Controller {
     fn gate_closed(&mut self) {}
-    fn key_ended<const PEERS: usize>(&mut self, _peer: At<PEERS>, end: KeyWritten) {
-        self.0.push_back(EngineTold::KeyEnded(end));
-    }
-    fn group_heard<const PEERS: usize>(&mut self, _peer: At<PEERS>, key_id: GroupKeyId) {
-        self.0.push_back(EngineTold::GroupHeard(key_id));
+    fn key_ended<const PEERS: usize>(&mut self, _peer: At<PEERS>, _end: KeyWritten) {}
+    fn key_room<const PEERS: usize>(&mut self, _peer: At<PEERS>, _room: EmptyKeyRoom) {
+        panic!("a key comes with a frame alone");
     }
     fn frame<M: RxMetadata, const PEERS: usize>(
         &mut self,
@@ -247,6 +247,8 @@ struct Meeting<'e, 'm> {
     at_handover: Vec<u8>,
     /// The world's blocks of the frames that the engine has in the port's.
     blocks: VecDeque<Block>,
+    /// The station's place of its link's facts, while the engine has the word.
+    room: Option<EmptyLinkRoom<Caps>>,
 }
 
 macro_rules! turn {
@@ -271,17 +273,6 @@ fn flowing<'a, 'm>(
         DataPlace::Flowing(flowing) => flowing,
         DataPlace::Stopped(_) | DataPlace::Rested(_) => panic!("the data flows"),
     }
-}
-
-/// Act on the engine's linked access point.
-macro_rules! linked {
-    ($meeting:expr, |$linked:ident| $act:expr) => {{
-        let mut data = flowing($meeting.engine);
-        let PeerPlace::Linked(mut $linked) = data.access_point() else {
-            panic!("the access point is linked");
-        };
-        $act
-    }};
 }
 
 impl<'m> Meeting<'_, 'm> {
@@ -362,131 +353,98 @@ impl<'m> Meeting<'_, 'm> {
     }
 }
 
-impl DataEngine for Meeting<'_, '_> {
-    fn link(&mut self, now: Instant, action: crate::link::LinkAction<Caps>) {
-        use crate::link::{LinkAction, LinkHandover};
-        match action {
-            LinkAction::HandOver(LinkHandover { data, .. }) => {
-                let link = StationLink {
-                    // The same link at the model's capabilities.
-                    bss: BssData {
-                        edca: SupportedEdca::new(data.bss.edca.get()).unwrap(),
-                        protection: data.bss.protection,
-                        color: data.bss.color,
-                        own: data.bss.own,
-                    },
-                    link: NewLink {
-                        data: data.peer,
-                        first: SequenceNumber::ZERO,
-                    },
-                };
-                {
-                    let mut data = flowing(self.engine);
-                    let PeerPlace::Free(free) = data.access_point() else {
-                        panic!("no link is there");
-                    };
-                    let _ = free.link(link, Carrying::Held, &mut turn!(self, now));
+impl Meeting<'_, '_> {
+    /// The engine does what is left to do behind a command and gives the ends that there are.
+    fn settles(&mut self, now: Instant) {
+        while self.engine.follows(&mut turn!(self, now)) == Rest::Round {
+            let _ = self.engine.round(&mut turn!(self, now));
+        }
+        self.end_chains(now);
+        let _ = self.engine.follows(&mut turn!(self, now));
+        self.end_chains(now);
+        while let Some(end) = self.engine.ended(&mut self.port) {
+            let end = match end {
+                StationEnd::Frame(ticket, end, block, rooms) => {
+                    // The world's block is of no port.
+                    self.port.block_unused(block);
+                    let home = self.blocks.pop_front().expect("one frame at a time");
+                    StationEnd::Frame(ticket, end, home, rooms)
                 }
+                StationEnd::Linked(ticket, done, _) => {
+                    let room = self.room.take().expect("one word of the link at a time");
+                    StationEnd::Linked(ticket, done, room)
+                }
+                StationEnd::Unlinked(ticket) => StationEnd::Unlinked(ticket),
+                StationEnd::Released(ticket, done) => StationEnd::Released(ticket, done),
+                StationEnd::Is(ticket, end) => StationEnd::Is(ticket, end),
+                StationEnd::Asked(..)
+                | StationEnd::Agreed(_)
+                | StationEnd::Receives(..)
+                | StationEnd::Stopped(_)
+                | StationEnd::He(..) => panic!("nobody asked for it"),
+            };
+            self.told.0.push_back(EngineTold::Ended(end));
+        }
+    }
+}
+
+impl DataEngine for Meeting<'_, '_> {
+    fn command(&mut self, now: Instant, command: StationCommand<(), Block, Caps>) {
+        let command = match command {
+            StationCommand::Frame(ticket, mut given) => {
+                // The frame goes in one of this port's blocks.
+                let order = *given.order();
+                let mpdu = given.mpdu().to_vec();
+                let (home, before, then) = given.into_parts();
+                self.blocks.push_back(home);
+                let block = self.port.lend_block().expect("a buffer is free");
+                let Ok(frame) = GivenFrame::encode(block, order, |octets| {
+                    let frame = &mut octets[..mpdu.len()];
+                    frame.copy_from_slice(&mpdu);
+                    Some(frame)
+                }) else {
+                    panic!("it is as long");
+                };
+                StationCommand::Frame(ticket, frame.behind(before).then(then))
+            }
+            StationCommand::Link(ticket, room) => {
+                let (facts, room) = room.vacate();
+                self.room = Some(room);
+                let LinkFacts::Made(link) = facts else {
+                    panic!("the test's network announces no other set");
+                };
+                // The same link at the model's capabilities.
+                let link = DataLink {
+                    bss: BssData {
+                        edca: SupportedEdca::new(link.bss.edca.get()).unwrap(),
+                        protection: link.bss.protection,
+                        color: link.bss.color,
+                        own: link.bss.own,
+                    },
+                    peer: link.peer,
+                };
+                let facts = Occupied::fill(leaked(), LinkFacts::Made(link));
+                let _ = self
+                    .engine
+                    .command(StationCommand::Link(ticket, facts), &mut turn!(self, now));
                 let went = self.went().len();
                 for tag in core::mem::take(&mut self.at_handover) {
                     self.offer(now, tag);
                 }
-                assert_eq!(self.went().len(), went, "a link is held at its hand-over");
+                assert_eq!(self.went().len(), went, "a link is held as it is made");
+                return self.settles(now);
             }
-            LinkAction::Hold => {
-                let _ = linked!(self, |linked| linked.hold(&mut turn!(self, now)));
-            }
-            LinkAction::Release => {
-                let _ = linked!(self, |linked| linked.release(&mut turn!(self, now)));
-                self.end_chains(now);
-            }
-            LinkAction::Return => {
-                let mut data = flowing(self.engine);
-                let PeerPlace::Linked(linked) = data.access_point() else {
-                    panic!("the access point is linked");
-                };
-                let _ = linked.unlink(&mut turn!(self, now));
-            }
-            LinkAction::Edca(_) => {
-                panic!("the test's network asks for none");
-            }
-        }
-    }
-
-    fn install_pairwise(
-        &mut self,
-        now: Instant,
-        peer: oer_protocols_ieee802_wire::IndividualAddress,
-        key: Ccmp128Key,
-    ) {
-        linked!(self, |linked| {
-            let key = NewKey {
-                peer,
-                key,
-                step: oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep::ONE,
-            };
-            let _ = match linked.key() {
-                KeyPlace::Empty(empty) => empty.install(key, &mut turn!(self, now)),
-                KeyPlace::Installed(installed) => installed.renew(key, &mut turn!(self, now)),
-                KeyPlace::Writing(_) => panic!("one write at a time"),
-            };
-        });
-    }
-
-    fn install_group(&mut self, key_id: GroupKeyId, key: &Ccmp128Key, received: CcmpPacketNumber) {
-        linked!(self, |linked| {
-            let GroupKeyPlace::Empty(empty) = linked.group_key(key_id) else {
-                panic!("the ID is free, and a place");
-            };
-            empty.install(key, received, &mut self.port);
-        });
-    }
-
-    fn raise_group(&mut self, key_id: GroupKeyId, used: CcmpPacketNumber) {
-        linked!(self, |linked| {
-            let GroupKeyPlace::Installed(installed) = linked.group_key(key_id) else {
-                panic!("the key is installed");
-            };
-            installed.raise(used);
-        });
-    }
-
-    fn remove_group(&mut self, now: Instant, key_id: GroupKeyId) {
-        linked!(self, |linked| {
-            let GroupKeyPlace::Installed(installed) = linked.group_key(key_id) else {
-                panic!("the key is installed");
-            };
-            let _ = installed.remove(&mut turn!(self, now));
-        });
-    }
-
-    fn command(&mut self, now: Instant, command: StationCommand<(), Block>) {
-        let StationCommand::Frame(ticket, mut given) = command else {
-            panic!("the test's network has no agreements");
+            StationCommand::Unlink(ticket) => StationCommand::Unlink(ticket),
+            StationCommand::Release(ticket) => StationCommand::Release(ticket),
+            StationCommand::Is(ticket, is, how) => StationCommand::Is(ticket, is, how),
+            StationCommand::Ask(..)
+            | StationCommand::Agreement(..)
+            | StationCommand::Receive(..)
+            | StationCommand::He(..)
+            | StationCommand::Stop(_) => panic!("the test's network has none"),
         };
-        // The world's block is of no port: the frame goes in one of this port's.
-        let order = *given.order();
-        let mpdu = given.mpdu().to_vec();
-        self.blocks.push_back(given.into_block());
-        let block = self.port.lend_block().expect("a buffer is free");
-        let Ok(frame) = GivenFrame::encode(block, order, |octets| {
-            octets[..mpdu.len()].copy_from_slice(&mpdu);
-            Some(mpdu.len())
-        }) else {
-            panic!("it is as long");
-        };
-        let command = StationCommand::Frame(ticket, frame);
         let _ = self.engine.command(command, &mut turn!(self, now));
-        self.end_chains(now);
-        while let Some(end) = self.engine.ended(&mut self.port) {
-            let StationEnd::Frame(ticket, end, block) = end else {
-                panic!("a frame's");
-            };
-            self.port.block_unused(block);
-            let home = self.blocks.pop_front().expect("one frame at a time");
-            let end = StationEnd::Frame(ticket, end, home);
-            self.told.0.push_back(EngineTold::Ended(end));
-        }
+        self.settles(now);
     }
 
     fn told(&mut self) -> Option<EngineTold> {
@@ -546,6 +504,7 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
                 losses: Losses::default(),
                 at_handover: Vec::new(),
                 blocks: VecDeque::new(),
+                room: None,
             };
             let ((), _) =
                 flowing(meeting.engine).gate(&mut turn!(meeting, Instant::EPOCH), |gate, port| {
@@ -714,7 +673,7 @@ fn a_protected_link_carries_the_handshake_then_data_under_its_key_alone() {
             world.command(at(60), 2, StaCommand::Disconnect).unwrap();
             world.run_over(at(60), Some(engine));
             assert!(matches!(world.station.state, State::Idle));
-            assert!(world.station.keys.clear());
+            assert!(world.no_keys());
             assert!(!engine.is_linked());
             assert_eq!(engine.port.pairwise_installed(), None);
             // The station's own frames, before the link, under it and after it, and the data take
@@ -815,7 +774,7 @@ fn data_goes_on_under_a_renewed_pairwise_key() {
 
             world.command(at(70), 2, StaCommand::Disconnect).unwrap();
             world.run_over(at(70), Some(engine));
-            assert!(world.station.keys.clear());
+            assert!(world.no_keys());
             assert_eq!(engine.port.pairwise_installed(), None);
         });
     });

@@ -266,6 +266,32 @@ fn only_due_work_makes_the_agreements_owe() {
     assert!(tx.may_owe(at(5_111)), "its inactivity end is due");
 }
 
+/// The access point's Block Ack Timeout ends an idle agreement when it is shorter than the station's
+/// own policy; zero disables it, and a longer one changes nothing.
+#[test]
+fn an_idle_agreement_ends_by_the_shorter_of_the_two_timeouts() {
+    // 1 000 TU are 1 024 ms.
+    for (units, ends) in [(0, 5_001), (1_000, 1_025), (u16::MAX, 5_001)] {
+        let mut tx = negotiating(WmmUserPriority::UP0);
+        tx.poll(at(0), SendRoom::Free);
+        let request = tx.begin(WmmUserPriority::UP0, at(0)).unwrap();
+        let mut answer = response(request.ask.dialog_token.value(), 0, 0, 16);
+        let BlockAckAction::AddbaResponse { timeout, .. } = &mut answer else {
+            panic!("it is a response");
+        };
+        *timeout = oer_protocols_ieee80211_wire::tsf::TimeUnits::new(units);
+        assert!(tx.on_action(answer, at(1)));
+        assert_eq!(tx.deadline(SendRoom::Free), Some(at(ends)), "{units}");
+        // Fresh data moves the end by the same span.
+        tx.traffic(WmmUserPriority::UP0, at(1_000));
+        assert_eq!(tx.poll(at(ends), SendRoom::Free), None);
+        let delba = Some(TxBlockAckOwed::Delba {
+            tid: WmmUserPriority::UP0,
+        });
+        assert_eq!(tx.poll(at(ends + 999), SendRoom::Free), delba);
+    }
+}
+
 #[test]
 fn a_refusal_closes_the_tid_without_a_delba() {
     let mut tx = StaTxBlockAck::new(POLICY).unwrap();

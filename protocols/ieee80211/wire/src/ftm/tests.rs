@@ -100,7 +100,7 @@ fn measurement_uses_six_octet_picosecond_timestamps() {
     };
     let mut body = [0_u8; FTM_MEASUREMENT_PREFIX_LEN];
     assert_eq!(
-        encode_measurement(fields, &[], &mut body),
+        encode_measurement(fields, &[], &mut body).map(|body| body.len()),
         Ok(FTM_MEASUREMENT_PREFIX_LEN)
     );
     assert_eq!(&body[4..10], &[6, 5, 4, 3, 2, 1]);

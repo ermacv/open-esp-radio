@@ -931,9 +931,8 @@ impl<'id> Receive<'id> {
             return;
         };
         match accept(&view, &mut sender, section.now) {
-            Ok(Some(KeyName::Group(key_id))) if sender.group_keys() > 1 => {
-                let peer = sender.from.peer.peer::<PEERS>();
-                section.told.group_heard(peer, key_id);
+            Ok(Some(KeyName::Group(key_id))) => {
+                sender.group_heard(key_id, section.round.link());
             }
             Ok(_) => {}
             Err(reason) => {
@@ -942,6 +941,7 @@ impl<'id> Receive<'id> {
                 return;
             }
         }
+        let view = section.round.unit(&handle);
         if eapol(&view) {
             let of = FrameOf::Peer(sender.from.peer.peer::<PEERS>());
             section.told.frame(of, &view);
@@ -1307,8 +1307,7 @@ where
         && !fragment(header)
         && header.control.management_subtype()
             == oer_protocols_ieee80211_wire::frame::ManagementSubtype::Action
-        && let Some((body, _)) = payload_of(header, view.bytes)
-        && let Some(action) = view.bytes.get(body..).and_then(parse_block_ack_action)
+        && let Some(action) = payload_of(header, view.bytes).and_then(parse_block_ack_action)
         && receives(action)
     {
         return Route::Agreements(from, action);
@@ -1342,11 +1341,7 @@ fn joined<'m, M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
     let number = numbered(view, header)?.map(|numbered| numbered.number);
     // An individually addressed frame, so under no group's key.
     let _: Option<KeyName> = accept(view, sender, now)?;
-    let (from, length) = payload_of(header, view.bytes).ok_or(RxRefusal::Fragment)?;
-    let part = from
-        .checked_add(length)
-        .and_then(|to| view.bytes.get(from..to))
-        .ok_or(RxRefusal::Fragment)?;
+    let part = payload_of(header, view.bytes).ok_or(RxRefusal::Fragment)?;
     let (destination, source) = match role_of(header) {
         DataInterfaceRole::Station => (header.receiver, header.address3),
         DataInterfaceRole::AccessPoint => (header.address3, header.transmitter),
@@ -1531,17 +1526,17 @@ const fn verified(crypto: RxEvidence<RxCryptoStatus>) -> Result<(), RxRefusal> {
     }
 }
 
-/// Where a data frame's payload lies in its bytes: after its MAC header and,
+/// The payload of a frame's `bytes`: after its MAC header and,
 /// when protected, the CCMP header the port keeps; to the end of the bytes
 /// (the port's bytes end at the body: a MIC the hardware checked is not in
 /// them).
-fn payload_of(header: &RxHeader, bytes: &[u8]) -> Option<(usize, usize)> {
-    let offset = usize::from(header.body).checked_add(if header.control.protected() {
+fn payload_of<'f>(header: &RxHeader, bytes: &'f [u8]) -> Option<&'f [u8]> {
+    let hidden = if header.control.protected() {
         CCMP_HEADER_LEN
     } else {
         0
-    })?;
-    Some((offset, bytes.len().checked_sub(offset)?))
+    };
+    bytes.get(usize::from(header.body).checked_add(hidden)?..)
 }
 
 /// How a data frame is addressed, from its DS bits: from the DS to a
@@ -1562,8 +1557,7 @@ fn only_ether_type<M>(view: &Received<'_, M>) -> Option<EtherType> {
         return None;
     }
     let role = role_of(header);
-    let (offset, length) = payload_of(header, view.bytes)?;
-    let mut frames = decapsulate_data_frames(role, view.bytes, offset, length).ok()?;
+    let mut frames = decapsulate_data_frames(role, view.bytes).ok()?;
     frames.next()?.ok().map(|msdu| msdu.ether_type)
 }
 
@@ -1631,9 +1625,8 @@ fn msdus<M>(
         return Err(RxRefusal::Undecapsulable);
     };
     let role = role_of(header);
-    let (offset, length) = payload_of(header, view.bytes).ok_or(RxRefusal::Undecapsulable)?;
-    let frames = decapsulate_data_frames(role, view.bytes, offset, length)
-        .map_err(|_| RxRefusal::Undecapsulable)?;
+    let frames =
+        decapsulate_data_frames(role, view.bytes).map_err(|_| RxRefusal::Undecapsulable)?;
     let start = view.bytes.as_ptr().addr();
     let aggregated = header.qos.is_some_and(|qos| qos.amsdu());
     let mut ours: usize = 0;

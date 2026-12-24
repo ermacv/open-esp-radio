@@ -161,13 +161,13 @@ the station leaves with `HeNotGranted` and never keeps an HT link in its
 place; so does a response whose AID or HE parameters lie outside the port's
 `HeAssociation`. The connection notice and the Connect outcome name the PHY
 mode the station associated in. The port's HE state follows the pinned
-vendor station's two stages (`StaAction::SetHe`): before authentication
+vendor station's two stages (`StationCommand::He`): before authentication
 (and before the BSS's receive configuration) an HE20 join sets the HE BSS
 with the color the scan heard and any other join sets `StationHe::Off`;
 after the Association Response, its EDCA parameters and before the link
 starts (the 4-way handshake's frames included) an HE20 association sets
-`StationHe::He`. The leave of an HE BSS sets `Off` before its receive-off
-configuration. The port's stop ends the HE association; a restart runs on
+`StationHe::He`. The leave of an HE BSS sets `Off` before it leaves the
+interface empty. The port's stop ends the HE association; a restart runs on
 the next installation, whose MAC starts without one.
 Authentication frame tags also retain the attempt ordinal beside their link
 epoch. A retry waits for the earlier attempt's frame to end; that end, or its
@@ -214,29 +214,29 @@ Module map:
   refusal, spent attempts or a response outside the request (which owes a
   DELBA) close the TID for the association. The access point's DELBA as the
   recipient ends an agreement without an answer; an agreement idle for the
-  policy's inactivity ends with the station's DELBA (reason 39), and new
+  policy's inactivity, or for the Block Ack Timeout that the access point answered with when that is
+  shorter, ends with the station's DELBA (reason 39), and new
   data negotiates again. The engine is told how every negotiation ended and when an agreement
   does (`StationCommand::Agreement`), since the TID rests from the ask on. The window and the
   BlockAckReqs that move it are the engine's;
-- `machine::courier`: the station's commands to its engine: a ticket of each kind, and the block of
-  its frames, each here or on its way (`StationPermits`, below);
+- `machine::courier`: the station's commands to its engine: a ticket of each kind, the block of
+  its frames and the places in which its link's facts and its keys cross, each here or on its way
+  (`StationPermits`, below);
 - `receive`: what the station takes of the air: a management frame, and the
   EAPOL packets of a data frame of its access point. Any other data is the
   data engine's, and so are the checks of a frame's packet number and of a
   retry: the station has no second one beside them;
-- `link`: the station's link with its access point, which the data engine
-  holds. The station hands it over as it associated, before any key
-  (`LinkAction::HandOver` with a `LinkHandover`: what the engine knows of the
-  link), and the engine hears the access point from
-  then on: the handshake's EAPOL reaches the station through it.
+- the station's link with its access point lies with the data engine, which hears the access point
+  from the link's making on: the handshake's EAPOL reaches the station through it. The station says:
 
-  | The station says | When |
+  | Command | When |
   |---|---|
-  | `HandOver` | it associated; the link is held, and protected as its network is |
-  | `Release` | the keys are confirmed; on an open network at once |
-  | `Hold`, `Release` | it sleeps or is away, and is back |
-  | `Edca` | the access point's beacons announce another set |
-  | `Return` | it left; a protected Deauthentication went under the key before |
+  | `Link`, with what the engine knows of the link | it associated, before any key; the link is held, and protected as its network is |
+  | `Release` | on an open network at once. On a protected one the delivery of the first Message 4 does it |
+  | `Is` | it goes to another channel, and is back: the engine writes the Nulls, and the link's data rests between them |
+  | `Link`, with an EDCA set alone | the access point's beacons announce another set |
+  | `Unlink` | it left. A protected Deauthentication ends the link itself, however it ends |
+  | `Stop` | it left, and nothing more is to go: the interface has no rule, no link and no key |
 
   A protected network's link is protected from the first moment, so open data
   has no way through it, sent or received; what the network offers before the
@@ -246,16 +246,15 @@ Module map:
   limit past the interface's, fails the association,
   `StaDisconnectReason::UnsupportedEdca`, and in a beacon leaves the set in
   force).
-  `Station::poll_link` gives the hand-over, hold,
-  release and return the engine applies right after an input; every change
-  also comes first from `Station::poll_action`;
+  Every word of the link comes from `Station::poll_action`, before any other command;
 - the station's data transmission (the data plane over the port's two
   arenas), the numbers of every frame and the MAC's transmit queues
   are `oer-protocols-ieee80211-core-datapath`'s;
 - the transmit decisions of a station's frame go with it (`FrameOrder`): what it is, whether the
   engine seals it, its rate (`management_rate`: the band's lowest before a BSS is known, the BSS's
-  lowest basic rate after), how often it goes (seven times, a Null `NULL_TRANSMISSIONS`, a Probe
-  Request once) and until when;
+  lowest basic rate after), how often it goes (seven times, a Probe
+  Request once) and until when. A word of where it is brings the same of its Null (`SaysHow`:
+  `NULL_TRANSMISSIONS`);
 - `join`: Open System and SAE authentication and Association state machines
   and their retry policy;
 - `association`: association capability selection from the scan record;
@@ -418,7 +417,7 @@ interprets a Null's end as Delivered or Unconfirmed, keeping one of
 three states: Awake, Asleep or AwakeUnconfirmed. An unconfirmed PM=0 only
 needs reconciliation through TIM when an earlier PM=1 may have reached the
 access point. The Null retry budget is a `NonZeroU8` from its constant
-definition in the frame's order.
+definition in the plan that the word brings.
 
 `Station::receive` takes a management frame and an EAPOL frame of the access
 point, before the connection and in it. The data engine
@@ -442,10 +441,10 @@ M3's MAC protection; an open M3 produces an open M4 even with an installed PTK.
 
 **The access point may renew the pairwise key inside the connection** by a
 second four-way handshake (`Rekey::Renewal`). The order differs from the first
-one's: Messages 2 and 4 go under the key in use, and the new key is asked for
-(`StaAction::InstallPairwiseKey`, over the installed one) once Message 4 was
-delivered, since the access point changes its own key at Message 4 (IEEE Std
-802.11-2020, 12.7.6.4, e) to g), and 12.7.6.5). The group key follows it, and one
+one's: Messages 2 and 4 go under the key in use, and Message 4 brings the new key, which the engine
+puts in the place of the installed one as that is delivered (`Then::Keys`), since the access point
+changes its own key at Message 4 (IEEE Std
+802.11-2020, 12.7.6.4, e) to g), and 12.7.6.5). The group key comes with it, and one
 the station has already is not installed again.
 
 - A Message 1 is taken under the pairwise key alone: it has no MIC, and one that
@@ -454,9 +453,7 @@ the station has already is not installed again.
   probably still has: its Message 3 comes again, under a larger counter, and is
   answered. Six seconds after the first
   (`RSN_STA_MESSAGE3_TIMEOUT`) the station leaves.
-- While the key is being replaced (`Transmission::Keying`) the station sends
-  nothing of its own; protected management frames are taken under the new key
-  from the asking on, as data is.
+- Message 4 ends once the keys are written, and until then the station sends nothing of its own.
 - A Message 3 with other elements than the access point's beacon ends the
   connection with a Deauthentication.
 - What reaches the station under the new key before it is installed is lost: both
@@ -497,8 +494,7 @@ group-exchange and TX-callback paths and its empty auth-timeout cancellation.
 Station alone issues `LinkEpoch`, before starting Connect: a value its own
 counter makes, wrapping at `u64::MAX`. An old epoch equals a new one only
 after 2^64 attempts while one of its frames or commands is still out. Ending
-a link closes its epoch without issuing another. The link's holder takes this
-same epoch with the link (`LinkHandover::epoch`); temporary sleep or a
+a link closes its epoch without issuing another; temporary sleep or a
 channel absence does not close it.
 
 A frame that was not sent says why (`FrameEnd::NotSent`). One whose time was over is as one that
@@ -544,36 +540,27 @@ withdrawal.
 
 ## Responses to lifecycle actions
 
-`Station` keeps each key's progress across scan/join/handshake/leave
-transitions: the pairwise key is none, installing, installed or removing.
-**At most one group key of a key ID is installed**, since a frame names its
-key by that alone, and as many in all as `GROUPS` names. A key the access point
-gives is installed so (`machine/group_keys.rs`):
+**The keys go with frames.** A handshake's keys wait in the station (`ConnectedRsn::brings`) for the
+next answer of any kind, which they go before: the pairwise key of the first handshake and its group
+key before Message 4, a group key before Group Message 2. Those of a renewal follow its Message 4.
+The engine erases a key as it wrote it, and the place in which it crossed comes back empty with the
+frame's end.
 
-- it is installed already, the same material under the same ID: it is
-  acknowledged and not written, since a key installed again would receive
-  again what it received before. A packet number above the one it was told with
-  before is taken alone (`StaAction::RaiseGroupKey`);
-- another key of its ID is installed: that one is removed first;
-- every place is taken by keys of other IDs: the oldest is removed first;
-- else it is installed, beside the keys of other IDs, so that what was sent
-  under them before the renewal is still received.
+**What the engine does with a group key is the engine's.** The station says what the access point
+told it (`GroupWord`), and remembers of each key ID what it said last (`machine/group_keys.rs`): the
+same material again is not said, since a key installed again would receive again what it received
+before, but for a packet number above the one it was told with (`GroupWord::Raise`). An access point
+that goes back to an earlier key of the same ID has it installed anew from the RSC it then says; its
+message is authenticated and its replay counter is new, so nobody else can ask for that. Which key
+leaves for another, and when the older ones go, is told in
+[the data plane](../../datapath/README.md).
 
-The older keys go with the first frame that was verified under the new one
-(`StaInput::GroupKeyHeard`; IEEE Std 802.11-2024, 12.6.19): from then on only who
-left the network sends under them.
+The keys end with the link: the engine's `Unlinked`, or the end of the farewell that ended the link,
+is told once none is there.
 
-The two writes, `StaAction::RemoveGroupKey` and
-`StaAction::InstallGroupKey`, name the key ID, and the port carries each out at
-once, before the station is asked for more: no end of theirs comes back. An
-installation carries the Key RSC of its message, above which the key's frames
-are received. An access point that goes back to an earlier key of the same ID
-has it installed anew from the RSC it then says; its message is authenticated
-and its replay counter is new, so nobody else can ask for that.
-
-The keys end with the link: the engine removes them as it takes
-`LinkAction::Return`, the group's at once and the pairwise key once the air is
-quiet, and the station leaves when that is told.
+A protected farewell needs the link's key. A station that leaves before its first Message 4 went has
+given the engine none, and the access point has none either: its farewell goes open, behind the
+link's end.
 
 A correctly authenticated M3 that comes again under a larger replay counter
 retains PTK. Its GTK follows those same rules. The connected
@@ -597,17 +584,11 @@ owned bytes when a record retires or an unfinished action is dropped.
 Material comparison borrows those bytes; this makes no claim about
 arbitrary compiler temporaries or copies made inside hardware adapters.
 
-A write of the pairwise key ends once, installed or removed
-(`StaInput::PairwiseKeyEnded`): the engine writes that key only while the air
-is quiet. One out at the port's stop has no end: the stop is the end of every
-key of the run. A link that ends before its key was written leaves none: its
-end is the removal's.
-
-One receive configuration is set at a time (`StaAction::Configure`, then
-`StaInput::Configured`), with what is done with the interface's protected frames: the
+One receive rule is set at a time (`StationCommand::Receive`), with what is done with the
+interface's protected frames: the
 association's SPP A-MSDU decision, from the join on, and nothing in a scan without a network; the station records the connection attempt it
-belongs to, and an old attempt's end frees the configuration without
-completing the new transition. `StaTypes::ArbiterPath` carries the channel
+belongs to, and an old attempt's end brings the ticket without
+completing the new transition. A leave ends the rule by `Stop`, which waits for none of them. `StaTypes::ArbiterPath` carries the channel
 arbiter's component. Lease places, leases and
 arbiter responses keep that path and the invariant installation lifetime;
 neither another installation nor another arbiter in this one may answer them.
@@ -617,8 +598,7 @@ AbsencePlace or Lease, and Exchanged consumes the old Lease and returns its
 replacement. The service returns these synchronous answers in the same step.
 None of these normal lifecycle paths adds fail-stop behavior.
 
-Module tests exercise stale handshake and configuration ends and the group
-keys' places.
+Module tests exercise stale handshake and rule ends and what is said of a group key.
 
 ## Known defects
 

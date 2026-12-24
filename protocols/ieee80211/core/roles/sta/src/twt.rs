@@ -1021,10 +1021,33 @@ pub enum IndividualTwtWakePlanError {
     BeforeTsfEpoch,
 }
 
+/// Some of an association's eight flows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IndividualTwtFlows([bool; INDIVIDUAL_TWT_FLOW_CAPACITY]);
+
+impl IndividualTwtFlows {
+    /// The one flow.
+    pub fn of(flow: IndividualTwtFlowId) -> Self {
+        Self(FLOW_IDS.map(|other| other == flow))
+    }
+
+    /// The flows of either.
+    #[must_use]
+    pub fn union(self, other: Self) -> Self {
+        Self(FLOW_IDS.map(|flow| self.contains(flow) || other.contains(flow)))
+    }
+
+    /// Whether `flow` is one of them.
+    pub const fn contains(self, flow: IndividualTwtFlowId) -> bool {
+        *flow.select(&self.0)
+    }
+}
+
 /// Earliest active or upcoming service window across all installed flows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IndividualTwtWakePlan {
-    pub flow_bitmap: u8,
+    /// The flows whose service window it is.
+    pub flows: IndividualTwtFlows,
     pub wake: TsfInstant,
     pub service_start: TsfInstant,
     pub service_end: TsfInstant,
@@ -1035,7 +1058,7 @@ impl IndividualTwtWakePlan {
     fn merge_or_earlier(self, other: Self) -> Self {
         if self.service_open && other.service_open {
             return Self {
-                flow_bitmap: self.flow_bitmap | other.flow_bitmap,
+                flows: self.flows.union(other.flows),
                 wake: self.wake,
                 service_start: self.service_start.min(other.service_start),
                 service_end: self.service_end.max(other.service_end),
@@ -1048,7 +1071,7 @@ impl IndividualTwtWakePlan {
             self
         } else {
             Self {
-                flow_bitmap: self.flow_bitmap | other.flow_bitmap,
+                flows: self.flows.union(other.flows),
                 service_end: self.service_end.max(other.service_end),
                 ..self
             }
@@ -1110,7 +1133,7 @@ fn plan_agreement_wake(
             .max(now)
     };
     Ok(IndividualTwtWakePlan {
-        flow_bitmap: 1 << agreement.flow_id.get(),
+        flows: IndividualTwtFlows::of(agreement.flow_id),
         wake,
         service_start,
         service_end,

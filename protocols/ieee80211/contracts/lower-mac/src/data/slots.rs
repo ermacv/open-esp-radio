@@ -60,15 +60,15 @@ pub enum KeyNow<W, L> {
     Installed(L),
 }
 
-/// A pairwise key to install: the peer's, lent from where it waits, and what the holder keeps
-/// of it while it is installed.
-pub struct NewPairwise<'k, L> {
+/// A pairwise key to install: the peer's, lent from where it waits, and what makes in the key's
+/// place the state that the holder keeps there while it is installed.
+pub struct NewPairwise<'k, M> {
     /// The peer whose frames go under it.
     pub peer: IndividualAddress,
     /// The key, which the port writes from where it lies.
     pub key: &'k Ccmp128Key,
-    /// What the holder keeps of it.
-    pub live: L,
+    /// Makes what the holder keeps of it.
+    pub live: M,
 }
 
 /// What a write of a pairwise key's place did.
@@ -148,11 +148,13 @@ impl<'id, I: InterfaceRole, L, W> KeyPlace<'id, I, L, W> {
     /// next. `None` when neither gives anything: nothing is written.
     ///
     /// The state chooses the write, so none is asked of a place that is in
-    /// the other. What the empty place kept is dropped behind the write, the key with it.
-    pub fn write<P: LinkCommands<'id>>(
+    /// the other. What the empty place kept is lent to `installed` behind the write, for what of
+    /// it goes elsewhere, and is dropped then.
+    pub fn write<P: LinkCommands<'id>, M: FnOnce() -> L>(
         &mut self,
         port: &mut P,
-        install: impl for<'k> FnOnce(&'k W) -> Option<NewPairwise<'k, L>>,
+        install: impl for<'k> FnOnce(&'k W) -> Option<NewPairwise<'k, M>>,
+        installed: impl FnOnce(&mut W),
         remove: impl FnOnce(&mut L) -> Option<W>,
     ) -> Option<KeyWritten> {
         match &mut self.state {
@@ -162,16 +164,16 @@ impl<'id, I: InterfaceRole, L, W> KeyPlace<'id, I, L, W> {
                 // installed key, its successor, written over it.
                 let at = slot.at;
                 port.install_pairwise(Sealed::new(), slot, peer, key);
-                self.state = KeyState::Installed(installed_pairwise(at), live);
+                installed(kept);
+                self.state = KeyState::Installed(installed_pairwise(at), live());
                 Some(KeyWritten::Installed)
             }
-            KeyState::Installed(installed, live) => {
+            KeyState::Installed(at, live) => {
                 let kept = remove(live)?;
                 // RIGHTS: the key is lent to the port's write and the empty
                 // slot, its successor, written over it.
-                let at = installed.at;
-                port.remove_pairwise(Sealed::new(), installed);
-                self.state = KeyState::Empty(pairwise_slot(at), kept);
+                port.remove_pairwise(Sealed::new(), at);
+                self.state = KeyState::Empty(pairwise_slot(at.at), kept);
                 Some(KeyWritten::Removed)
             }
         }
@@ -198,14 +200,15 @@ pub struct GroupPlace<'id, I, L = ()> {
     state: GroupState<'id, I, L>,
 }
 
-/// A group key to install, and what the holder keeps of it while it is installed.
-pub struct NewGroup<'k, L> {
+/// A group key to install, and what makes in its place the state that the holder keeps there while
+/// it is installed.
+pub struct NewGroup<'k, M> {
     /// The key's ID, by which received frames name it.
     pub key_id: GroupKeyId,
     /// The key, which the port writes from where it lies.
     pub key: &'k Ccmp128Key,
-    /// What the holder keeps of it.
-    pub live: L,
+    /// Makes what the holder keeps of it.
+    pub live: M,
 }
 
 /// Whether an installed key leaves its place.
@@ -279,13 +282,23 @@ impl<'id, I, L> GroupPlace<'id, I, L> {
 }
 
 impl<'id, I: InterfaceRole, L> GroupPlace<'id, I, L> {
+    /// Remove the installed key when `stays` says so of what is kept of it, as [`Self::write`] of
+    /// no key: an empty place is left as it is.
+    pub fn remove<P: LinkCommands<'id>>(
+        &mut self,
+        port: &mut P,
+        stays: impl FnOnce(&mut L) -> KeyStays,
+    ) -> Option<KeyWritten> {
+        self.write(port, || None::<NewGroup<'_, fn() -> L>>, stays)
+    }
+
     /// Write what the place's state asks for, as [`KeyPlace::write`]: in an empty place the key
     /// that `install` gives; the removal of an installed one when `stays` says so of what is
     /// kept of it, which ends with it.
-    pub fn write<'k, P: LinkCommands<'id>>(
+    pub fn write<'k, P: LinkCommands<'id>, M: FnOnce() -> L>(
         &mut self,
         port: &mut P,
-        install: impl FnOnce() -> Option<NewGroup<'k, L>>,
+        install: impl FnOnce() -> Option<NewGroup<'k, M>>,
         stays: impl FnOnce(&mut L) -> KeyStays,
     ) -> Option<KeyWritten> {
         match &mut self.state {
@@ -295,7 +308,7 @@ impl<'id, I: InterfaceRole, L> GroupPlace<'id, I, L> {
                 // installed key, its successor, written over it.
                 let at = slot.at;
                 port.install_group(Sealed::new(), slot, key_id, key);
-                self.state = GroupState::Installed(installed_group(at), live);
+                self.state = GroupState::Installed(installed_group(at), live());
                 Some(KeyWritten::Installed)
             }
             GroupState::Installed(installed, live) => {

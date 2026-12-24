@@ -7,23 +7,11 @@ const LENGTH: usize = 26;
 
 #[test]
 fn a_protected_frame_verifies_under_its_own_identifier_and_key_alone() {
-    let mut frame = [0; 64];
+    let mut frame = [0; LENGTH + oer_protocols_ieee80211_wire::bip::MANAGEMENT_MIC_ELEMENT_LEN];
     frame[0] = 0xc0;
     let ipn = oer_portable_values_bounded::bits::U64::new(5).unwrap();
-    let protected = protect(
-        &mut SoftwareAes128,
-        IgtkKeyId::Five,
-        &KEY,
-        ipn,
-        &mut frame,
-        LENGTH,
-    )
-    .unwrap();
-    assert_eq!(
-        protected,
-        LENGTH + oer_protocols_ieee80211_wire::bip::MANAGEMENT_MIC_ELEMENT_LEN
-    );
-    let frame = &frame[..protected];
+    protect(&mut SoftwareAes128, IgtkKeyId::Five, &KEY, ipn, &mut frame).unwrap();
+    let frame = &frame;
     let parsed = BipFrame::parse::<core::convert::Infallible>(frame, IgtkKeyId::Five)
         .ok()
         .unwrap();

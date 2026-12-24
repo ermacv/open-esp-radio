@@ -475,169 +475,61 @@ pub enum EapolEncodeError {
     BufferTooSmall { required: usize },
 }
 
-/// One EAPOL-Key packet in an owned buffer of `N` octets: its Key MIC is
-/// written in place.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EapolKeyBuffer<const N: usize> {
-    bytes: [u8; N],
-    length: oer_portable_values_bounded::Length<N>,
-}
-
-/// The EAPOL header and the EAPOL-Key body before its Key Data, with a
-/// zero Key MIC: the one place the packet's layout is written.
-///
-/// SOURCE: IEEE Std 802.1X-2020, 11.3 (EAPOL PDU format); IEEE Std
-/// 802.11-2020, 12.7.2, Figure 12-33 (EAPOL-Key frame).
-fn fixed_part(
-    fields: &EapolKeyFixedFields,
-    body_len: EapolLength,
-    key_data_len: EapolLength,
-) -> [u8; EAPOL_KEY_PACKET_LEN] {
-    let layout = [
-        &[fields.protocol_version.value(), EAPOL_PACKET_TYPE_KEY][..],
-        &body_len.to_bytes(),
-        &[RSN_KEY_DESCRIPTOR_TYPE],
-        &fields.key_information.to_bytes(),
-        &EapolLength::of(fields.key_length).to_bytes(),
-        &KeyReplayCounter::of(fields.replay_counter).to_bytes(),
-        fields.nonce.octets(),
-        &[0; 16],
-        &fields.key_rsc,
-        &[0; 8],
-        &ZERO_MIC,
-        &key_data_len.to_bytes(),
-    ];
-    let mut part = [0; EAPOL_KEY_PACKET_LEN];
-    for (target, source) in part.iter_mut().zip(layout.into_iter().flatten()) {
-        *target = *source;
-    }
-    part
-}
-
-impl<const N: usize> EapolKeyBuffer<N> {
-    /// Encode `fields` with a zero Key MIC; a refusal leaves nothing.
-    pub fn encode(fields: &EapolKeyFields<'_>) -> Result<Self, EapolEncodeError> {
+impl EapolKeyFields<'_> {
+    /// Write the packet into the front of `place`, its Key MIC zero: the packet, which
+    /// [`set_key_mic`] signs there. It is the one place the packet's layout is written.
+    ///
+    /// SOURCE: IEEE Std 802.1X-2020, 11.3 (EAPOL PDU format); IEEE Std
+    /// 802.11-2020, 12.7.2, Figure 12-33 (EAPOL-Key frame).
+    ///
+    /// # Errors
+    ///
+    /// The fields make no packet, or `place` has no room for it: nothing is written.
+    pub fn encode<'p>(&self, place: &'p mut [u8]) -> Result<&'p mut [u8], EapolEncodeError> {
         let key_data_len =
-            u16::try_from(fields.key_data.len()).map_err(|_| EapolEncodeError::KeyDataTooLong)?;
-        let body_len = EAPOL_KEY_FIXED_LEN
-            .checked_add(fields.key_data.len())
-            .and_then(|length| u16::try_from(length).ok())
+            u16::try_from(self.key_data.len()).map_err(|_| EapolEncodeError::KeyDataTooLong)?;
+        let body_len = key_data_len
+            .checked_add(BODY_BEFORE_KEY_DATA)
             .ok_or(EapolEncodeError::KeyDataTooLong)?;
         let required = EAPOL_HEADER_LEN
             .checked_add(usize::from(body_len))
             .ok_or(EapolEncodeError::KeyDataTooLong)?;
-        let length = oer_portable_values_bounded::Length::new(required)
-            .map_err(|_| EapolEncodeError::BufferTooSmall { required })?;
-        Ok(Self::place(
-            &fixed_part(
-                &fields.fixed,
-                EapolLength::of(body_len),
-                EapolLength::of(key_data_len),
-            ),
-            fields.key_data,
-            length,
-        ))
-    }
-
-    /// Encode a packet without Key Data, with a zero Key MIC. It cannot
-    /// refuse: the buffer's room for it is checked when `N` is chosen.
-    pub fn encode_without_key_data(fields: &EapolKeyFixedFields) -> Self {
-        Self::encode_with_bounded_key_data::<0>(
-            fields,
-            &[],
-            oer_portable_values_bounded::Length::ZERO,
-        )
-    }
-
-    /// Encode a packet whose Key Data is the admitted prefix `length` of
-    /// `key_data`, with a zero Key MIC. It cannot refuse: a Key Data of at
-    /// most `K` octets fits the buffer and the body's 16-bit length, which
-    /// is checked when `N` and `K` are chosen.
-    ///
-    /// ```compile_fail,E0080
-    /// // A Key Data bound past the 16-bit body length, though the buffer
-    /// // holds it.
-    /// use oer_protocols_ieee80211_wire::eapol::{EapolKeyBuffer, EapolKeyFixedFields, EapolProtocolVersion, KeyInformation};
-    /// let fields = EapolKeyFixedFields {
-    ///     protocol_version: EapolProtocolVersion::V2004,
-    ///     key_information: KeyInformation::from_raw(0),
-    ///     key_length: 0,
-    ///     replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter::ZERO,
-    ///     nonce: oer_protocols_ieee80211_wire::eapol::Nonce::ZERO,
-    ///     key_rsc: [0; 8],
-    /// };
-    /// let key_data = [0; 65_500];
-    /// let _ = EapolKeyBuffer::<65_700>::encode_with_bounded_key_data(
-    ///     &fields,
-    ///     &key_data,
-    ///     oer_portable_values_bounded::Length::ZERO,
-    /// );
-    /// ```
-    pub fn encode_with_bounded_key_data<const K: usize>(
-        fields: &EapolKeyFixedFields,
-        key_data: &[u8; K],
-        length: oer_portable_values_bounded::Length<K>,
-    ) -> Self {
-        const {
-            match EAPOL_KEY_FIXED_LEN.checked_add(K) {
-                Some(body) if body <= u16::MAX as usize => {}
-                _ => panic!("a bounded Key Data fits the EAPOL-Key body's length"),
-            }
-        }
-        let key_data_len = length.to_u16();
-        Self::place(
-            &fixed_part(
-                fields,
-                // At most `u16::MAX` (checked above): it does not saturate.
-                EapolLength::of(key_data_len.saturating_add(BODY_BEFORE_KEY_DATA)),
-                EapolLength::of(key_data_len),
-            ),
-            length.prefix(key_data),
-            length.after::<EAPOL_KEY_PACKET_LEN, N>(),
-        )
-    }
-
-    /// The packet of `fixed` and `key_data`, whose length `length` proves
-    /// fits the buffer: nothing of it is cut.
-    fn place(
-        fixed: &[u8; EAPOL_KEY_PACKET_LEN],
-        key_data: &[u8],
-        length: oer_portable_values_bounded::Length<N>,
-    ) -> Self {
-        let mut bytes = [0; N];
-        for (target, source) in bytes.iter_mut().zip(fixed.iter().chain(key_data)) {
+        let packet = place
+            .get_mut(..required)
+            .ok_or(EapolEncodeError::BufferTooSmall { required })?;
+        let fields = &self.fixed;
+        let layout = [
+            &[fields.protocol_version.value(), EAPOL_PACKET_TYPE_KEY][..],
+            &EapolLength::of(body_len).to_bytes(),
+            &[RSN_KEY_DESCRIPTOR_TYPE],
+            &fields.key_information.to_bytes(),
+            &EapolLength::of(fields.key_length).to_bytes(),
+            &KeyReplayCounter::of(fields.replay_counter).to_bytes(),
+            fields.nonce.octets(),
+            &[0; 16],
+            &fields.key_rsc,
+            &[0; 8],
+            &ZERO_MIC,
+            &EapolLength::of(key_data_len).to_bytes(),
+            self.key_data,
+        ];
+        for (target, source) in packet.iter_mut().zip(layout.into_iter().flatten()) {
             *target = *source;
         }
-        Self { bytes, length }
+        Ok(packet)
     }
+}
 
-    /// The packet.
-    pub fn as_bytes(&self) -> &[u8] {
-        self.length.prefix(&self.bytes)
-    }
-
-    /// The place of the packet and its length there.
-    pub const fn bounded(&self) -> (&[u8; N], oer_portable_values_bounded::Length<N>) {
-        (&self.bytes, self.length)
-    }
-
-    /// The packet as a checked view.
-    pub fn key(&self) -> Result<EapolKey<'_>, EapolParseError> {
-        EapolKey::parse(self.as_bytes())
-    }
-
-    /// Write the Key MIC field.
-    pub fn set_mic(&mut self, mic: &[u8; EAPOL_KEY_MIC_LEN]) {
-        // The packet holds its fixed fields, so the MIC field lies within.
-        for (target, source) in self
-            .bytes
-            .iter_mut()
-            .skip(BEFORE_MIC_LEN)
-            .take(EAPOL_KEY_MIC_LEN)
-            .zip(mic)
-        {
-            *target = *source;
-        }
+/// Write the Key MIC field of `packet`, which [`EapolKeyFields::encode`] wrote.
+pub fn set_key_mic(packet: &mut [u8], mic: &[u8; EAPOL_KEY_MIC_LEN]) {
+    // The packet holds its fixed fields, so the MIC field lies within.
+    for (target, source) in packet
+        .iter_mut()
+        .skip(BEFORE_MIC_LEN)
+        .take(EAPOL_KEY_MIC_LEN)
+        .zip(mic)
+    {
+        *target = *source;
     }
 }
 
@@ -877,12 +769,13 @@ mod tests {
             nonce: Nonce::new(nonce),
             key_rsc,
         };
-        let packet = EapolKeyBuffer::<160>::encode(&EapolKeyFields {
+        let mut place = [0xee; 160];
+        let bytes = &*EapolKeyFields {
             fixed,
             key_data: &key_data,
-        })
+        }
+        .encode(&mut place)
         .unwrap();
-        let bytes = packet.as_bytes();
         assert_eq!(bytes.len(), EAPOL_KEY_PACKET_LEN + key_data.len());
         assert_eq!(bytes.get(EAPOL_KEY_PACKET_LEN..), Some(&key_data[..]));
         let key = EapolKey::parse(bytes).unwrap();
@@ -899,48 +792,6 @@ mod tests {
         assert_eq!(key.key_identifier(), &[0; 8]);
         assert_eq!(key.mic(), &[0; EAPOL_KEY_MIC_LEN]);
         assert_eq!(key.key_data(), &key_data);
-        // The bounded encoder lays out the same packet, Key Data shorter
-        // than its bound included.
-        let mut bounded = [0xee; 16];
-        bounded[..key_data.len()].copy_from_slice(&key_data);
-        let length = oer_portable_values_bounded::Length::<16>::new(key_data.len()).unwrap();
-        let from_bound =
-            EapolKeyBuffer::<160>::encode_with_bounded_key_data(&fixed, &bounded, length);
-        assert_eq!(from_bound.as_bytes(), bytes);
-        let empty = EapolKeyBuffer::<160>::encode_with_bounded_key_data(
-            &fixed,
-            &bounded,
-            oer_portable_values_bounded::Length::ZERO,
-        );
-        assert_eq!(
-            empty.as_bytes(),
-            EapolKeyBuffer::<160>::encode_without_key_data(&fixed).as_bytes()
-        );
-    }
-
-    /// A packet without Key Data is the packet `encode` writes for empty
-    /// Key Data, in a buffer of exactly its length.
-    #[test]
-    fn a_packet_without_key_data_is_the_encoded_one() {
-        let fixed = EapolKeyFixedFields {
-            protocol_version: EapolProtocolVersion::V2004,
-            key_information: KeyInformation::from_raw(0x008a),
-            key_length: 16,
-            replay_counter: ReplayCounter::new(0x0102_0304_0506_0708),
-            nonce: Nonce::new([0x5a; 32]),
-            key_rsc: [0x3c; 8],
-        };
-        let encoded = EapolKeyBuffer::<EAPOL_KEY_PACKET_LEN>::encode(&EapolKeyFields {
-            fixed,
-            key_data: &[],
-        })
-        .unwrap();
-        let fixed_packet = EapolKeyBuffer::<EAPOL_KEY_PACKET_LEN>::encode_without_key_data(&fixed);
-        assert_eq!(fixed_packet.as_bytes(), encoded.as_bytes());
-        assert_eq!(fixed_packet.as_bytes().len(), EAPOL_KEY_PACKET_LEN);
-        // In a larger buffer the packet is the same prefix.
-        let larger = EapolKeyBuffer::<512>::encode_without_key_data(&fixed);
-        assert_eq!(larger.as_bytes(), encoded.as_bytes());
     }
 
     #[test]
@@ -991,8 +842,8 @@ mod tests {
     }
     /// Message 4 of a PSK handshake: version 1, Key Information 0x030a,
     /// replay counter 9, a MIC of 0xa5 and no Key Data.
-    fn message4() -> EapolKeyBuffer<128> {
-        EapolKeyBuffer::encode(&EapolKeyFields {
+    fn message4(place: &mut [u8; 128]) -> &mut [u8] {
+        EapolKeyFields {
             fixed: EapolKeyFixedFields {
                 protocol_version: EapolProtocolVersion::V2001,
                 key_information: KeyInformation::from_raw(0x030a),
@@ -1002,14 +853,16 @@ mod tests {
                 key_rsc: [0; 8],
             },
             key_data: &[],
-        })
+        }
+        .encode(place)
         .unwrap()
     }
 
     /// The Key Length is written and read big-endian, whole.
     #[test]
     fn the_key_length_reads_back_whole() {
-        let packet = EapolKeyBuffer::<128>::encode(&EapolKeyFields {
+        let mut place = [0xee; 128];
+        let packet = &*EapolKeyFields {
             fixed: EapolKeyFixedFields {
                 protocol_version: EapolProtocolVersion::V2004,
                 key_information: KeyInformation::from_raw(0x008a),
@@ -1019,24 +872,26 @@ mod tests {
                 key_rsc: [0; 8],
             },
             key_data: &[],
-        })
+        }
+        .encode(&mut place)
         .unwrap();
-        assert_eq!(&packet.as_bytes()[7..9], &[0x01, 0x10]);
-        assert_eq!(packet.key().unwrap().key_length(), 0x0110);
+        assert_eq!(&packet[7..9], &[0x01, 0x10]);
+        assert_eq!(EapolKey::parse(packet).unwrap().key_length(), 0x0110);
     }
 
     #[test]
     fn an_encoded_packet_has_the_reference_layout_and_reads_back() {
-        let mut packet = message4();
-        packet.set_mic(&[0xa5; 16]);
-        let bytes = packet.as_bytes();
+        let mut place = [0xee; 128];
+        let packet = message4(&mut place);
+        set_key_mic(packet, &[0xa5; 16]);
+        let bytes = &*packet;
         assert_eq!(bytes.len(), EAPOL_KEY_PACKET_LEN);
         // Header: version 1, Key, body length 95; descriptor 2; Key Info.
         assert_eq!(&bytes[..7], &[1, 3, 0, 95, 2, 0x03, 0x0a]);
         assert_eq!(&bytes[9..17], &9_u64.to_be_bytes());
         assert_eq!(&bytes[81..97], &[0xa5; 16]);
         assert_eq!(&bytes[97..], &[0, 0]);
-        let key = packet.key().unwrap();
+        let key = EapolKey::parse(bytes).unwrap();
         assert_eq!(key.protocol_version(), EapolProtocolVersion::V2001);
         assert_eq!(key.key_information().raw(), 0x030a);
         assert_eq!(key.replay_counter(), ReplayCounter::new(9));
@@ -1056,8 +911,8 @@ mod tests {
     /// the access point itself. They are ignored, and are not in the MIC's input.
     #[test]
     fn what_follows_the_packet_body_is_none_of_it() {
-        let packet = message4();
-        let bytes = packet.as_bytes();
+        let mut place = [0xee; 128];
+        let bytes = &*message4(&mut place);
         let mut padded = bytes.to_vec();
         padded.extend([0xa5; 7]);
         let key = EapolKey::parse(&padded).unwrap();
@@ -1067,8 +922,8 @@ mod tests {
 
     #[test]
     fn a_packet_refuses_what_it_cannot_be() {
-        let packet = message4();
-        let bytes = packet.as_bytes();
+        let mut place = [0xee; 128];
+        let bytes = &*message4(&mut place);
         assert_eq!(
             EapolKey::parse(&bytes[..98]),
             Err(EapolParseError::Truncated)
@@ -1095,7 +950,7 @@ mod tests {
             Err(EapolParseError::LengthMismatch)
         );
         assert_eq!(
-            EapolKeyBuffer::<98>::encode(&EapolKeyFields {
+            EapolKeyFields {
                 fixed: EapolKeyFixedFields {
                     protocol_version: EapolProtocolVersion::V2001,
                     key_information: KeyInformation::EMPTY,
@@ -1105,7 +960,8 @@ mod tests {
                     key_rsc: [0; 8],
                 },
                 key_data: &[],
-            }),
+            }
+            .encode(&mut [0; 98]),
             Err(EapolEncodeError::BufferTooSmall { required: 99 })
         );
     }

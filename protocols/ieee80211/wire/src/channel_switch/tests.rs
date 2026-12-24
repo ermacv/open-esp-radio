@@ -32,12 +32,9 @@ fn an_announcement_round_trips_through_its_elements_and_its_action() {
         assert_eq!(parsed.target(target.band()), Ok(target));
 
         let mut action = [0_u8; 10];
-        let length = announcement.encode_action(&mut action).unwrap();
+        let action = &*announcement.encode_action(&mut action).unwrap();
         assert_eq!(&action[..2], &[0, 4]);
-        assert_eq!(
-            parse_channel_switch_action(&action[..length]),
-            Ok(Some(announcement))
-        );
+        assert_eq!(parse_channel_switch_action(action), Ok(Some(announcement)));
     }
 }
 
@@ -188,9 +185,11 @@ fn an_announcement_encodes_nothing_into_a_short_buffer() {
     );
     assert_eq!(plain.encode_action(&mut [0; 1]), None);
     assert_eq!(plain.encode_action(&mut [0; 6]), None);
-    let mut action = [0; 7];
-    assert_eq!(plain.encode_action(&mut action), Some(7));
-    assert_eq!(action, [0, 4, 37, 3, 0, 6, 2]);
+    let mut action = [0; 8];
+    assert_eq!(
+        plain.encode_action(&mut action).as_deref(),
+        Some(&[0, 4, 37, 3, 0, 6, 2][..])
+    );
     let extended = ChannelSwitch::extended_to(
         channel(Band::Ghz5, 36, ChannelWidth::Mhz20),
         ChannelSwitchMode::Continue,

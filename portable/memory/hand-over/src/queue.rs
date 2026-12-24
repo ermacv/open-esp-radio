@@ -4,6 +4,11 @@
 //! intentionally executor-agnostic: higher layers may wrap its non-blocking
 //! endpoints in their own wake and telemetry policy without reopening unsafe
 //! slot access.
+//!
+//! A take moves a value out and leaves its octets in the cell until the next one lies there, where
+//! no destructor reaches them. So a secret is no value of a queue: it crosses as the handle of the
+//! place that it lies in (`oer_portable_memory_placement::Occupied`), and who reads it erases it
+//! there.
 
 use core::{
     cell::{Cell, UnsafeCell},

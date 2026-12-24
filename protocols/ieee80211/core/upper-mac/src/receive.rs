@@ -6,6 +6,7 @@
 use oer_protocols_ieee802_wire::Eui48Kind;
 use oer_protocols_ieee80211_contracts_lower_mac::{RxCryptoStatus, RxEvidence};
 use oer_protocols_ieee80211_wire::ccmp::CCMP_HEADER_LEN;
+use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::{
     address::{Bssid, OwnAddress},
     ccmp::CcmpHeader,
@@ -69,7 +70,7 @@ impl Integrity {
 pub struct AdmittedData<'a> {
     header: DecodedHeader<'a>,
     payload: &'a [u8],
-    protected: bool,
+    protection: FrameProtection,
 }
 impl<'a> AdmittedData<'a> {
     /// Admit one infrastructure downlink. Protected MPDUs require explicit
@@ -110,12 +111,16 @@ impl<'a> AdmittedData<'a> {
         Ok(Self {
             header,
             payload,
-            protected: control.protected(),
+            protection: if control.protected() {
+                FrameProtection::Protected
+            } else {
+                FrameProtection::Unprotected
+            },
         })
     }
-    /// Whether this MPDU was protected, its integrity verified.
-    pub const fn protected(&self) -> bool {
-        self.protected
+    /// How this MPDU came; the integrity of a protected one is verified.
+    pub const fn protection(&self) -> FrameProtection {
+        self.protection
     }
     /// Decode LLC/SNAP or prevalidate all A-MSDU subframes before exposing any.
     pub fn msdus(
@@ -238,7 +243,7 @@ mod tests {
             0, 10, 0xaa, 0xaa, 3, 0, 0, 0, 0x08, 0x06, 0xde, 0xad,
         ]);
         let admitted = admit(&frame, Integrity::DecryptedAndVerified).unwrap();
-        assert!(admitted.protected());
+        assert_eq!(admitted.protection(), FrameProtection::Protected);
         assert!(matches!(admitted.msdus(), Err(RxDropReason::Payload)));
     }
 
@@ -296,7 +301,7 @@ mod tests {
             ) else {
                 continue;
             };
-            let _ = admitted.protected();
+            let _ = admitted.protection();
             if let Ok(msdus) = admitted.msdus() {
                 for msdu in msdus {
                     let _ = msdu.map(|parts| parts.payload.len());

@@ -3,10 +3,14 @@
 
 use super::receive::{addba, meta, on_open, on_protected, protecting, protecting_over_qos};
 use super::*;
+use crate::plane::DataLink;
 use core::num::NonZeroU8;
-use oer_protocols_ieee80211_contracts_lower_mac::{FrameRoom, ManagementTxPlan};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    FrameRoom, InterfaceProtection, ManagementTxPlan, StationHe, StationReceive,
+};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
 use oer_protocols_ieee80211_wire::block_ack::frame::{AmsduSupport, BlockAckWindow};
+use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
@@ -38,7 +42,6 @@ fn mpdu(class: FrameClass, sealed: FrameProtection, tag: u8) -> Vec<u8> {
         FrameClass::Management => (0xc0, 24),
         FrameClass::Eapol(_, PeerQos::Qos) => (0x88, 26),
         FrameClass::Eapol(_, PeerQos::NonQos) => (0x08, 24),
-        FrameClass::Null => (0x48, 24),
     };
     let sealed = sealed == FrameProtection::Protected;
     let mut mpdu = vec![0; header + if sealed { 8 } else { 0 }];
@@ -59,8 +62,9 @@ pub(super) fn give<'id>(
 ) -> Rest {
     let bytes = mpdu(order.class, order.sealed, tag);
     let Ok(frame) = GivenFrame::encode(block, order, |octets| {
-        octets[..bytes.len()].copy_from_slice(&bytes);
-        Some(bytes.len())
+        let frame = &mut octets[..bytes.len()];
+        frame.copy_from_slice(&bytes);
+        Some(frame)
     }) else {
         panic!("the frame fits its block");
     };
@@ -81,14 +85,24 @@ fn ends<'id>(
     around: &mut Beside<'id>,
 ) -> (Vec<End>, Option<ModelBlock>) {
     let (mut ends, mut home) = (Vec::new(), None);
-    while let Some(end) = engine.ended::<()>(&mut around.port) {
+    while engine.follows(&mut around.turn()) == Rest::Round {
+        let _ = engine.round(&mut around.turn());
+    }
+    while let Some(end) = engine.ended(&mut around.port) {
         ends.push(match end {
-            StationEnd::Frame(_, end, block) => {
+            StationEnd::Frame(_, end, block, _) => {
                 home = Some(block);
                 End::Frame(end)
             }
             StationEnd::Asked(_, end) => End::Asked(end),
             StationEnd::Agreed(_) => End::Agreed,
+            StationEnd::Linked(_, done, _) => End::Linked(done),
+            StationEnd::Unlinked(_) => End::Unlinked,
+            StationEnd::Released(_, done) => End::Released(done),
+            StationEnd::Receives(_, done) => End::Receives(done),
+            StationEnd::He(_, done) => End::He(done),
+            StationEnd::Is(_, end) => End::Is(end),
+            StationEnd::Stopped(_) => End::Stopped,
         });
     }
     (ends, home)
@@ -99,6 +113,13 @@ enum End {
     Frame(FrameEnd),
     Asked(FrameEnd),
     Agreed,
+    Linked(Done),
+    Unlinked,
+    Released(Done),
+    Receives(Done),
+    He(Done),
+    Is(FrameEnd),
+    Stopped,
 }
 
 fn answers<'id>(
@@ -424,12 +445,12 @@ fn a_frame_passes_what_rests_with_a_held_link() {
                 let _ = peer.hold(&mut around.turn());
             });
             let block = around.port.lend_block().unwrap();
-            let order = order(FrameClass::Null, OPEN);
+            let order = order(FrameClass::Management, OPEN);
             let _ = give(engine, &mut around, block, order, 1);
             let _ = open_gate!(station_flowing(&mut *engine), around);
             let _ = engine.round(&mut around.turn());
             let went: Vec<_> = sent(&around).iter().map(|mpdu| mpdu[0]).collect();
-            assert_eq!(went, [0x48]);
+            assert_eq!(went, [0xc0]);
             answers(engine, &mut around, VOICE, Air::Ack);
             let (came, _) = ends(engine, &mut around);
             assert_eq!(came, [End::Frame(FrameEnd::Delivered)]);
@@ -758,6 +779,228 @@ fn eapol_that_waits_ends_by_its_time_wherever_it_lies() {
     }
 }
 
+/// The open link of a station, as its controller tells it.
+fn data_link() -> DataLink<ModelCaps> {
+    let StationLink { bss, link } = station_link(1, HOUR);
+    DataLink {
+        bss,
+        peer: link.data,
+    }
+}
+
+/// A link lives by its commands: made it rests, released its data goes, ended its key ends with it
+/// and only then is the next one made. The place of its facts comes back with each word.
+#[test]
+fn a_link_lives_by_its_commands() {
+    on_open(|engine, mut around| {
+        let turn = &mut around.turn();
+        let _ = engine.command(StationCommand::Unlink(tickets().unlink), turn);
+        assert_eq!(ends(engine, &mut around).0, [End::Unlinked]);
+        let facts = LinkFacts::Made(data_link());
+        let made = StationCommand::Link(tickets().link, Occupied::fill(leaked(), facts));
+        let _ = engine.command(made, &mut around.turn());
+        assert_eq!(ends(engine, &mut around).0, [End::Linked(Done::Done)]);
+        around.net.offer(1, UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        assert!(sent(&around).is_empty(), "it rests");
+        let _ = engine.command(
+            StationCommand::Release(tickets().release),
+            &mut around.turn(),
+        );
+        assert_eq!(ends(engine, &mut around).0, [End::Released(Done::Done)]);
+        assert_eq!(sent(&around).len(), 1);
+        let _ = install_key(&mut *engine, &mut around, 1);
+        assert_eq!(around.told.keys.len(), 0, "a chain is on the air");
+        let _ = engine.command(StationCommand::Unlink(tickets().unlink), &mut around.turn());
+        answers(engine, &mut around, BEST_EFFORT, Air::Ack);
+        assert_eq!(ends(engine, &mut around).0, [End::Unlinked]);
+    });
+}
+
+/// Of a command that finds no data flowing the end says so, and brings home what it brought.
+#[test]
+fn a_command_of_a_stopped_station_says_so() {
+    on_open(|engine, mut around| {
+        let _ = station_flowing(&mut *engine).stop(&mut around.turn());
+        let facts = LinkFacts::Contends(BssData::<ModelCaps>::unknown().edca);
+        for command in [
+            StationCommand::Link(tickets().link, Occupied::fill(leaked(), facts)),
+            StationCommand::Release(tickets().release),
+            StationCommand::Receive(
+                tickets().receive,
+                StationReceive::OtherBssManagement,
+                InterfaceProtection::Open,
+            ),
+            StationCommand::He(tickets().he, StationHe::Off),
+            StationCommand::Unlink(tickets().unlink),
+            StationCommand::Stop(tickets().stop),
+        ] {
+            let _ = engine.command(command, &mut around.turn());
+        }
+        assert_eq!(
+            ends(engine, &mut around).0,
+            [
+                End::Linked(Done::Stopped),
+                End::Released(Done::Stopped),
+                End::Receives(Done::Stopped),
+                End::He(Done::Stopped),
+                End::Unlinked,
+                End::Stopped,
+            ]
+        );
+    });
+}
+
+/// A stop lets the frame that was given before it go, takes the rule, the link and its keys down
+/// and withdraws what the engine owed; its end is the last of all, once the air is quiet.
+#[test]
+fn a_stop_ends_behind_everything_and_leaves_the_interface_empty() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<Station<'_>>::uninit();
+        let (engine, mut around) = protecting_over_qos(run, &mut slot);
+        around.net.offer(1, UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        around.net.offer(2, UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        given(
+            engine,
+            &mut around,
+            order(FrameClass::Management, SEALED),
+            |frame| frame,
+        );
+        let _ = engine.command(
+            StationCommand::Ask(tickets().ask, ask(UP0)),
+            &mut around.turn(),
+        );
+        let _ = engine.command(StationCommand::Stop(tickets().stop), &mut around.turn());
+        assert!(
+            ends(engine, &mut around).0.is_empty(),
+            "a farewell is on the air"
+        );
+        answers(engine, &mut around, VOICE, Air::Ack);
+        assert_eq!(
+            ends(engine, &mut around).0,
+            [
+                End::Asked(FrameEnd::NotSent(Unsent::Over)),
+                End::Frame(FrameEnd::Delivered)
+            ],
+            "a chain is on the air"
+        );
+        answers(engine, &mut around, BEST_EFFORT, Air::Ack);
+        assert_eq!(ends(engine, &mut around).0, [End::Stopped]);
+        assert_eq!(installed(engine), (false, 0));
+        let mut data = station_flowing(&mut *engine);
+        assert!(matches!(data.rule(), ReceiveRule::Off(_)));
+        assert!(matches!(data.access_point(), PeerPlace::Free(_)));
+        assert_eq!(
+            sent(&around).len(),
+            2,
+            "the network's other frame went back"
+        );
+        // An interface that has nothing is empty at once.
+        let _ = engine.command(StationCommand::Stop(tickets().stop), &mut around.turn());
+        assert_eq!(ends(engine, &mut around).0, [End::Stopped]);
+    });
+}
+
+/// Give `frame` of `tag` as `order` says, changed by `with`.
+fn given<'id>(
+    engine: &mut Station<'id>,
+    around: &mut Beside<'id>,
+    order: FrameOrder,
+    with: impl FnOnce(GivenFrame<ModelBlock>) -> GivenFrame<ModelBlock>,
+) {
+    let bytes = mpdu(order.class, order.sealed, 1);
+    let block = around.port.lend_block().unwrap();
+    let Ok(frame) = GivenFrame::encode(block, order, |octets| {
+        let frame = &mut octets[..bytes.len()];
+        frame.copy_from_slice(&bytes);
+        Some(frame)
+    }) else {
+        panic!("the frame fits its block");
+    };
+    let _ = engine.command(
+        StationCommand::Frame(tickets().frame, with(frame)),
+        &mut around.turn(),
+    );
+}
+
+/// The end of the frame that was given, and which places of its keys came back.
+fn frame_end<'id>(
+    engine: &mut Station<'id>,
+    around: &mut Beside<'id>,
+) -> Option<(FrameEnd, bool, bool)> {
+    let _ = engine.follows(&mut around.turn());
+    let end = engine.ended(&mut around.port)?;
+    let StationEnd::Frame(_, end, _, rooms) = end else {
+        panic!("a frame ended");
+    };
+    Some((end, rooms.pairwise.is_some(), rooms.group.is_some()))
+}
+
+/// A pairwise and a group key of material `byte`.
+fn keys(byte: u8) -> FrameKeys {
+    let group = GroupWord::Key(
+        GroupKeyId::new(1).unwrap(),
+        oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(&[byte; 16]),
+        CcmpPacketNumber::ZERO,
+    );
+    FrameKeys {
+        pairwise: Some(new_key(byte)),
+        group: Some(Occupied::fill(leaked(), group)),
+    }
+}
+
+/// Which keys of the station are installed: the pairwise one, and how many of the group's.
+fn installed(engine: &Station<'_>) -> (bool, usize) {
+    let station = &engine.parts.0;
+    let groups = station.groups.iter().filter(|group| group.live().is_some());
+    (station.keys[0].is() == KeyIs::Installed, groups.count())
+}
+
+const EAPOL: FrameClass = FrameClass::Eapol(UP6, PeerQos::Qos);
+
+/// The keys that go before a frame are written before it goes, and the frame goes open though its
+/// link has a key; the link's data goes once the frame is delivered, and not when it is not. The
+/// keys stay either way, and their places come back with the end.
+#[test]
+fn keys_go_before_a_frame_and_a_release_follows_its_delivery() {
+    for delivered in [true, false] {
+        running::<StationModel, _>(|run| {
+            let mut slot = MaybeUninit::<Station<'_>>::uninit();
+            let (engine, mut around) = protecting_over_qos(run, &mut slot);
+            linked(&mut *engine, |peer| {
+                let _ = peer.hold(&mut around.turn());
+            });
+            around.net.offer(1, UP0, DESTINATION);
+            let _ = engine.offered(&mut around.turn());
+            given(engine, &mut around, order(EAPOL, OPEN), |frame| {
+                frame.behind(keys(1)).then(Then::Release)
+            });
+            assert_eq!(installed(engine), (true, 1));
+            assert_eq!(sent(&around).len(), 1, "the frame alone");
+            assert_eq!(sent(&around)[0][1] & 0x40, 0);
+            assert_eq!(frame_end(engine, &mut around), None);
+            if delivered {
+                answers(engine, &mut around, VOICE, Air::Ack);
+                let end = frame_end(engine, &mut around);
+                assert_eq!(end, Some((FrameEnd::Delivered, true, true)));
+            } else {
+                answers(engine, &mut around, VOICE, Air::NoAck);
+                answers(engine, &mut around, VOICE, Air::NoAck);
+                let end = frame_end(engine, &mut around);
+                assert_eq!(end, Some((FrameEnd::NotAcknowledged, true, true)));
+            }
+            assert_eq!(installed(engine), (true, 1));
+            let data = sent(&around)
+                .iter()
+                .filter(|mpdu| named(mpdu).is_some())
+                .count();
+            assert_eq!(data, usize::from(delivered));
+        });
+    }
+}
+
 /// All that goes to a peer without QoS under its key is one row of packet numbers to it, so EAPOL
 /// goes behind the data that was numbered before it, whatever its priority.
 #[test]
@@ -805,4 +1048,126 @@ pub(super) fn link_without_qos<'id>(engine: &mut Station<'id>, around: &mut Besi
         LinkProtection::Ccmp,
     );
     let _ = free.link(link, Carrying::Carrying, &mut around.turn());
+}
+
+/// The keys that follow a frame are written once it is delivered, the pairwise one in the place of
+/// the link's; of a frame that nobody acknowledged none is, and the last ones stay.
+#[test]
+fn keys_that_follow_a_frame_come_with_its_delivery_alone() {
+    for delivered in [true, false] {
+        running::<StationModel, _>(|run| {
+            let mut slot = MaybeUninit::<Station<'_>>::uninit();
+            let (engine, mut around) = protecting_over_qos(run, &mut slot);
+            let before = around.port.pairwise_installed();
+            given(engine, &mut around, order(EAPOL, SEALED), |frame| {
+                frame.then(Then::Keys(keys(2)))
+            });
+            assert_eq!(around.port.pairwise_installed(), before);
+            let end = if delivered {
+                answers(engine, &mut around, VOICE, Air::Ack);
+                FrameEnd::Delivered
+            } else {
+                answers(engine, &mut around, VOICE, Air::NoAck);
+                answers(engine, &mut around, VOICE, Air::NoAck);
+                FrameEnd::NotAcknowledged
+            };
+            assert_eq!(frame_end(engine, &mut around), Some((end, true, true)));
+            assert_eq!(around.port.pairwise_installed() != before, delivered);
+            assert_eq!(installed(engine), (true, usize::from(delivered)));
+        });
+    }
+}
+
+/// A farewell ends its link, however it ends itself: the link's data rests from its taking on, and
+/// the end is told once no key of the link is there. Keys that a frame would have brought to a link
+/// that is gone come to nobody, and their places come back.
+#[test]
+fn a_farewell_ends_its_link_behind_it() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<Station<'_>>::uninit();
+        let (engine, mut around) = protecting_over_qos(run, &mut slot);
+        let farewell = order(FrameClass::Management, SEALED);
+        given(engine, &mut around, farewell, |frame| {
+            frame.then(Then::Unlink)
+        });
+        around.net.offer(1, UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(sent(&around).len(), 1, "the data rests");
+        answers(engine, &mut around, VOICE, Air::NoAck);
+        answers(engine, &mut around, VOICE, Air::NoAck);
+        let end = frame_end(engine, &mut around);
+        assert_eq!(end, Some((FrameEnd::NotAcknowledged, false, false)));
+        assert_eq!(installed(engine), (false, 0));
+        let gone = station_flowing(&mut *engine);
+        let mut gone = gone;
+        assert!(matches!(gone.access_point(), PeerPlace::Free(_)));
+        given(engine, &mut around, order(EAPOL, OPEN), |frame| {
+            frame.behind(keys(2))
+        });
+        let end = frame_end(engine, &mut around);
+        assert_eq!(end, Some((FrameEnd::NotSent(Unsent::NoLink), true, true)));
+        assert_eq!(installed(engine), (false, 0));
+    });
+}
+
+/// The station leaves behind everything that is on the air, since a frame behind its word would say
+/// that it is here; from then on its link's data rests, and goes from the word that it is back on,
+/// whatever becomes of that word.
+#[test]
+fn a_station_says_that_it_leaves_and_that_it_is_back() {
+    on_open(|engine, mut around| {
+        let how = |around: &Beside<'_>| SaysHow {
+            plan: ManagementTxPlan::new(LegacyRate::Ofdm6M, NonZeroU8::new(2).unwrap()),
+            until: Instant::from_micros(around.micros).saturating_add(LONG),
+        };
+        around.net.offer(1, UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        let away = StationCommand::Is(tickets().is, StationIs::Away, how(&around));
+        let _ = engine.command(away, &mut around.turn());
+        around.net.offer(2, UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(sent(&around).len(), 1, "a chain is on the air");
+        answers(engine, &mut around, BEST_EFFORT, Air::Ack);
+        let null = |mpdu: &[u8]| (mpdu[0], mpdu[1]);
+        assert_eq!(null(&sent(&around)[1]), (0x48, 0x11));
+        answers(engine, &mut around, VOICE, Air::Ack);
+        assert_eq!(ends(engine, &mut around).0, [End::Is(FrameEnd::Delivered)]);
+        assert_eq!(sent(&around).len(), 2, "the data rests");
+        let home = StationCommand::Is(tickets().is, StationIs::Home, how(&around));
+        let _ = engine.command(home, &mut around.turn());
+        let went = sent(&around);
+        assert_eq!(went.len(), 4);
+        assert!(went[2..].iter().any(|mpdu| null(mpdu) == (0x48, 0x01)));
+        answers(engine, &mut around, VOICE, Air::NoAck);
+        answers(engine, &mut around, VOICE, Air::NoAck);
+        assert_eq!(
+            ends(engine, &mut around).0,
+            [End::Is(FrameEnd::NotAcknowledged)]
+        );
+    });
+}
+
+/// A farewell that is not sent ends its link all the same, and says so once the link's key is gone.
+#[test]
+fn a_farewell_that_does_not_go_ends_its_link_too() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<Station<'_>>::uninit();
+        let (engine, mut around) = protecting_over_qos(run, &mut slot);
+        around.net.offer(1, UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        let mut farewell = order(FrameClass::Management, SEALED);
+        farewell.until = Instant::EPOCH;
+        given(engine, &mut around, farewell, |frame| {
+            frame.then(Then::Unlink)
+        });
+        assert_eq!(
+            frame_end(engine, &mut around),
+            None,
+            "a chain is on the air"
+        );
+        answers(engine, &mut around, BEST_EFFORT, Air::Ack);
+        let end = frame_end(engine, &mut around);
+        assert_eq!(end, Some((FrameEnd::NotSent(Unsent::Over), false, false)));
+        assert_eq!(installed(engine), (false, 0));
+    });
 }

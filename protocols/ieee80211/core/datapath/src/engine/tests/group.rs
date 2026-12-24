@@ -4,6 +4,7 @@
 
 use super::sleep::{Beside, Two, ends, polls, says};
 use super::*;
+use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::beacon::GroupTraffic;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 

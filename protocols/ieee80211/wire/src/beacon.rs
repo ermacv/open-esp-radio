@@ -21,7 +21,7 @@ use crate::{
     extensions::wmm::WMM_PARAMETER_ELEMENT_LEN,
     frame::FrameControlFields,
     ht::{HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN, ht_capability_ie, ht_operation_ie},
-    management::{AssociationId, MAX_SSID_LEN},
+    management::{AP_PLACES, AssociationId, MAX_SSID_LEN},
     protection::ApBssProtection,
     security::{BssSecurityElements, RSNE_CAPACITY, RSNXE_CAPACITY},
     sequence::SequenceNumber,
@@ -154,33 +154,32 @@ impl ApWaiting {
     pub const NONE: Self = Self([0; BITMAP_CAPACITY]);
 
     /// Frames wait for the client of `place`.
-    pub fn mark(&mut self, place: u8) {
+    pub fn mark(&mut self, place: Index<AP_PLACES>) {
         let id = AssociationId::of_place(place).value();
         // A place's identifier is at most 256, so its octet is in the
         // bitmap.
         *Index::<BITMAP_CAPACITY>::clamped(usize::from(id / 8)).slot(&mut self.0) |= 1 << (id % 8);
     }
 
-    /// The octets the element carries and how many octets it leaves out
+    /// The octets the element carries, and half of how many octets it leaves out
     /// before them: from the largest even octet N1 before which every bit is
     /// zero to the last octet N2 with a bit set, or one zero octet when
     /// nobody waits (IEEE Std 802.11-2020, 9.4.2.5).
-    fn partial(&self) -> (u8, [u8; BITMAP_CAPACITY], Length<BITMAP_CAPACITY>) {
-        let set = |(octet, _): (u8, &u8)| octet;
-        let marked = || (0_u8..).zip(&self.0).filter(|(_, bits)| **bits != 0);
-        let first = marked().map(set).min().unwrap_or(0) & !1;
-        let last = marked().map(set).max().unwrap_or(0);
+    fn partial(&self) -> (U8<7>, [u8; BITMAP_CAPACITY], Length<BITMAP_CAPACITY>) {
+        let marked = || Index::<BITMAP_CAPACITY>::every().filter(|octet| octet.read(&self.0) != 0);
+        let first = marked().min().unwrap_or(Index::constant::<0>());
+        // Half of the octets left out, which are even: what the Bitmap Offset field holds.
+        let offset = U8::<7>::field::<1>(first.to_u8());
+        let last = marked().max().unwrap_or(Index::constant::<0>());
         let mut octets = [0; BITMAP_CAPACITY];
         let mut length = Length::ZERO;
-        for (to, (_, from)) in octets.iter_mut().zip(
-            (0_u8..)
-                .zip(&self.0)
-                .filter(|(octet, _)| (first..=last).contains(octet)),
-        ) {
-            *to = *from;
+        let carried = Index::<BITMAP_CAPACITY>::every()
+            .filter(|octet| octet.get() / 2 >= usize::from(offset.get()) && *octet <= last);
+        for (to, from) in octets.iter_mut().zip(carried) {
+            *to = from.read(&self.0);
             length = length.increment();
         }
-        (first, octets, length)
+        (offset, octets, length)
     }
 }
 
@@ -236,9 +235,8 @@ impl ApBss<'_> {
             }
         }
         let (offset, bitmap, octets) = now.waiting.partial();
-        // The octets left out are even: the field's Bitmap Offset holds half
-        // of them above the group's bit.
-        let control = TimBitmapControl::from_bytes([offset])
+        let control = TimBitmapControl::from_bytes([0])
+            .with_offset(offset)
             .with_group(now.dtim_count.announced(now.group) == BufferedTraffic::Buffered);
         let [control] = control.to_bytes();
         let tim = [
@@ -376,7 +374,7 @@ oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.2.5 (TIM element).
     pub struct TimBitmapControl[1] (little) {
         pub group, with_group: bool = 0..1;
-        pub offset, with_offset: u8 = 1..8;
+        pub offset, with_offset: (u8) = 1..8;
     }
 }
 

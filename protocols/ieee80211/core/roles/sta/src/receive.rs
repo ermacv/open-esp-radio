@@ -20,6 +20,7 @@ use oer_protocols_ieee80211_core_upper_mac::receive::{AdmittedData, Integrity, R
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::eapol::PAE_GROUP_ADDRESS;
 use oer_protocols_ieee80211_wire::frame::DecodedHeader;
+use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 
 use crate::machine::EapolProtection;
@@ -97,8 +98,9 @@ pub(crate) fn eapol<'f>(
     protection: LinkProtection,
 ) -> Result<impl Iterator<Item = Result<Eapol<'f>, RxDropReason>> + 'f, RxDropReason> {
     let admitted = AdmittedData::admit(header, own, bssid, Integrity::of(crypto))?;
-    let protected = admitted.protected();
-    let open_to_anybody = protection == LinkProtection::Ccmp && !protected;
+    let came = admitted.protection();
+    let open_to_anybody =
+        protection == LinkProtection::Ccmp && came == FrameProtection::Unprotected;
     Ok(admitted.msdus()?.map(move |parts| {
         let parts = parts?;
         if parts.ether_type != EtherType::EAPOL {
@@ -110,10 +112,9 @@ pub(crate) fn eapol<'f>(
         {
             return Ok(None);
         }
-        let protection = if protected {
-            EapolProtection::Pairwise
-        } else {
-            EapolProtection::Open
+        let protection = match came {
+            FrameProtection::Protected => EapolProtection::Pairwise,
+            FrameProtection::Unprotected => EapolProtection::Open,
         };
         Ok(Some((parts.payload, protection)))
     }))

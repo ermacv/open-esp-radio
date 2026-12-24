@@ -53,11 +53,14 @@ fn hunting_and_pecking_matches_annex_j10() {
     .unwrap();
     let mut body = [0; SAE_COMMIT_LEN];
     assert_eq!(
-        commit.values().encode(
-            None,
-            oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
-            &mut body
-        ),
+        commit
+            .values()
+            .encode(
+                None,
+                oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
+                &mut body
+            )
+            .map(|body| body.len()),
         Ok(SAE_COMMIT_LEN)
     );
     assert_eq!(body, hex::<SAE_COMMIT_LEN>(LOCAL_COMMIT));

@@ -13,7 +13,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_testing_model::AccessPointModel;
 use oer_protocols_ieee80211_testing_model::Programmed;
 use oer_protocols_ieee80211_testing_model::StationModel;
-use oer_protocols_ieee80211_wire::block_ack::frame::{DelbaInitiator, parse_block_ack_action};
+use oer_protocols_ieee80211_wire::block_ack::frame::{
+    AmsduSupport, DelbaInitiator, parse_block_ack_action,
+};
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
@@ -794,7 +796,7 @@ pub(super) fn addba(starting: u16) -> Vec<u8> {
 
 /// The same under the dialog `dialog`.
 fn addba_under(dialog: u8, starting: u16) -> Vec<u8> {
-    use oer_protocols_ieee80211_wire::block_ack::frame::{AmsduSupport, encode_addba_request};
+    use oer_protocols_ieee80211_wire::block_ack::frame::encode_addba_request;
     let mut frame = std::vec![0xd0, 0x00, 0, 0];
     frame.extend_from_slice(&STATION);
     frame.extend_from_slice(&ACCESS_POINT_ADDRESS);
@@ -1744,7 +1746,7 @@ fn an_action_of_a_transmit_agreement_is_the_controllers() {
         tid: Tid::constant::<0>(),
         window: BufferSize::Window(BlockAckWindow::constant::<8>()),
         timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0),
-        amsdu: false,
+        amsdu: AmsduSupport::NotSupported,
     }
     .encode();
     for body in [response.to_vec(), delba(DelbaInitiator::Recipient).to_vec()] {
@@ -2344,44 +2346,33 @@ pub(super) fn to_all(plain: &[u8], number: u8, key_id: u8) -> Vec<u8> {
     frame
 }
 
-/// The view of the station's group key `key_id`, handed to `act`.
+/// The access point's word of its group key `key_id` comes to the station's engine.
 pub(super) fn group_key<'id, const LENT: usize>(
     engine: &mut StationEngine<'id, LENT>,
     around: &mut Around<'id, StationModel>,
     key_id: u8,
     ask: GroupAsk,
 ) {
-    let mut data = station_flowing(engine);
-    let PeerPlace::Linked(mut linked) = data.access_point() else {
-        panic!("the access point is linked");
-    };
-    match (linked.group_key(GroupKeyId::new(key_id).unwrap()), ask) {
-        (GroupKeyPlace::Empty(empty), GroupAsk::Install(received)) => empty.install(
-            &oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(&[key_id; 16]),
+    let id = GroupKeyId::new(key_id).unwrap();
+    let word = match ask {
+        GroupAsk::Install(received) => GroupWord::Key(
+            id,
+            oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(&[key_id; 16]),
             CcmpPacketNumber::new(received).unwrap(),
-            &mut around.port,
         ),
-        (GroupKeyPlace::Installed(installed), GroupAsk::Raise(used)) => {
-            installed.raise(CcmpPacketNumber::new(used).unwrap());
-        }
-        (GroupKeyPlace::Installed(installed), GroupAsk::Remove) => {
-            let _ = installed.remove(&mut around.turn());
-        }
-        (GroupKeyPlace::Full, GroupAsk::Full) => {}
-        _ => panic!("the group key's place does not offer it"),
-    }
+        GroupAsk::Raise(used) => GroupWord::Raise(id, CcmpPacketNumber::new(used).unwrap()),
+    };
+    engine.parts.0.group_word(&word, &mut around.port);
+    let _ = engine.round(&mut around.turn());
 }
 
-/// What a test asks of a group key's place.
+/// What the access point tells of a group key.
 #[derive(Clone, Copy)]
 pub(super) enum GroupAsk {
-    /// Install it, its highest packet number used so far as given.
+    /// It is new, its highest packet number used so far as given.
     Install(u64),
     /// It is told again, its highest packet number used now as given.
     Raise(u64),
-    Remove,
-    /// It has no slot.
-    Full,
 }
 
 /// "Hole 196": every client of a BSS holds its group key, so a frame
@@ -2424,16 +2415,16 @@ fn each_group_key_counts_from_its_receive_sequence() {
         let frames = [
             to_all(&data(1, IPV4, 1), 20, 1),
             to_all(&data(2, IPV4, 2), 21, 1),
-            to_all(&data(3, IPV4, 3), 6, 2),
             to_all(&data(4, IPV4, 4), 21, 1),
             ciphered(&data(5, IPV4, 5), 1),
             to_all(&data(6, IPV4, 6), 22, 1),
+            to_all(&data(3, IPV4, 3), 6, 2),
         ];
         for frame in frames {
             around.port.land(&frame, verified());
         }
         let _ = engine.received(&mut around.turn());
-        assert_eq!(tags(&around), [2, 3, 5, 6]);
+        assert_eq!(tags(&around), [2, 5, 6, 3]);
         assert_eq!(
             refusals(&mut *engine),
             RxRefusals {
@@ -2444,16 +2435,12 @@ fn each_group_key_counts_from_its_receive_sequence() {
     });
 }
 
-/// The place of a group key says what may be done: a slot holds one key, an
-/// ID one key, and with every slot taken another ID has none until one is
-/// removed.
+/// A slot holds one group key, and with every slot taken the oldest goes for one of another ID.
 #[test]
 fn a_group_key_has_one_slot_of_the_interfaces() {
     on_protected(|engine, mut around| {
         group_key(engine, &mut around, 1, GroupAsk::Install(0));
         group_key(engine, &mut around, 2, GroupAsk::Install(0));
-        group_key(engine, &mut around, 3, GroupAsk::Full);
-        group_key(engine, &mut around, 1, GroupAsk::Remove);
         group_key(engine, &mut around, 3, GroupAsk::Install(0));
         let written: Vec<(u8, bool)> = around
             .port
@@ -2501,11 +2488,11 @@ fn a_data_subtype_without_an_msdu_is_not_read_as_one() {
     });
 }
 
-/// A frame taken under a group key is told while another is installed, and no more once one key
-/// is left; a key told again takes nothing at or below the number told, and one told with a lower
+/// The first frame under a newer group key takes the older one down, and one under the older does
+/// not; a key told again takes nothing at or below the number told, and one told with a lower
 /// number keeps what it had.
 #[test]
-fn a_group_key_is_told_as_heard_beside_another_and_is_raised_alone() {
+fn a_group_key_goes_as_a_newer_one_is_heard_and_is_raised_alone() {
     fn hears<'id>(
         engine: &mut StationEngine<'id, 8>,
         around: &mut Around<'id, StationModel>,
@@ -2519,20 +2506,16 @@ fn a_group_key_is_told_as_heard_beside_another_and_is_raised_alone() {
     on_protected(|engine, mut around| {
         group_key(engine, &mut around, 1, GroupAsk::Install(0));
         hears(engine, &mut around, 1, 1);
-        assert_eq!(around.told.groups_heard, [], "it is alone");
         group_key(engine, &mut around, 2, GroupAsk::Install(0));
         hears(engine, &mut around, 2, 1);
         hears(engine, &mut around, 3, 2);
-        // Refused, so not taken: a packet number that was.
-        hears(engine, &mut around, 3, 2);
-        assert_eq!(around.told.groups_heard, [1, 2]);
-        group_key(engine, &mut around, 1, GroupAsk::Remove);
+        hears(engine, &mut around, 4, 1);
+        assert_eq!(refusals(&mut *engine).no_key, 1, "it is gone");
         group_key(engine, &mut around, 2, GroupAsk::Raise(9));
         group_key(engine, &mut around, 2, GroupAsk::Raise(5));
         hears(engine, &mut around, 9, 2);
         hears(engine, &mut around, 10, 2);
         assert_eq!(tags(&around), [1, 2, 3, 10]);
-        assert_eq!(around.told.groups_heard, [1, 2]);
     });
 }
 
@@ -2552,7 +2535,6 @@ fn a_group_key_renewed_under_its_id_counts_none_of_the_old_ones_frames() {
             around.port.land(&old(number), verified());
         }
         let _ = around.port.begin_protected(&old(0), meta());
-        group_key(engine, &mut around, 1, GroupAsk::Remove);
         group_key(engine, &mut around, 1, GroupAsk::Install(0));
         around.port.end_protected();
         while around.port.ring_len() > 0 {

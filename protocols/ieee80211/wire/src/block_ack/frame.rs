@@ -477,6 +477,15 @@ impl AddbaParameters {
     }
 
     /// An immediate agreement's parameters; [`Self::new`].
+    /// Whether A-MSDUs may go under the agreement.
+    pub const fn amsdu_support(self) -> AmsduSupport {
+        if self.amsdu() {
+            AmsduSupport::Supported
+        } else {
+            AmsduSupport::NotSupported
+        }
+    }
+
     pub const fn immediate(amsdu: AmsduSupport, tid: Tid, buffer: BufferSize) -> Self {
         Self::new(BlockAckPolicy::Immediate, amsdu, tid, buffer)
     }

@@ -70,7 +70,8 @@ fn begin(
     frame: &crate::OwnedEapolFrame<512>,
     supplicant_nonce: Nonce,
 ) -> Result<RsnTxFrame<512>, RsnConnectedSupplicantError<Infallible>> {
-    connected.on_message1(frame, &test_pmk(), supplicant_nonce, &mut SoftwareAes128)
+    connected.on_message1(frame, &test_pmk(), supplicant_nonce)?;
+    Ok(written(&connected.message2().unwrap()))
 }
 
 /// The renewal a Message 3 gives, or why it gives none; a repeat gives
@@ -78,7 +79,7 @@ fn begin(
 fn renew(
     connected: &mut RsnConnectedSupplicant,
     frame: crate::OwnedEapolFrame<512>,
-) -> Result<Option<RsnPairwiseRenewal<512>>, RsnConnectedSupplicantError<Infallible>> {
+) -> Result<Option<RsnPairwiseRenewal>, RsnConnectedSupplicantError<Infallible>> {
     connected
         .on_message3(frame, &mut SoftwareAes128)
         .map(|message3| match message3 {
@@ -125,7 +126,9 @@ fn a_second_handshake_gives_the_new_key_and_the_supplicant_follows_it() {
         old.temporal_key().as_bytes()
     );
     assert_eq!(renewal.group.group().key().as_bytes(), &[0x5a; 16]);
-    let message4 = renewal.group.response().key_frame().unwrap();
+    assert!(connected.message2().is_none());
+    let message4 = written(&connected.answer(renewal.group.response()));
+    let message4 = message4.key_frame().unwrap();
     assert_eq!(message4.message(), crate::EapolKeyMessage::PairwiseMessage4);
     assert_eq!(message4.replay_counter(), ReplayCounter::new(4));
     assert!(message4.check_mic(&new, &mut SoftwareAes128).is_ok());
@@ -177,7 +180,8 @@ fn a_renewal_begun_leaves_the_old_keys_in_use() {
     let request = connected
         .prepare_group_key_install(frame, &mut SoftwareAes128)
         .unwrap();
-    let key = request.response().key_frame().unwrap();
+    let message4 = written(&connected.answer(request.response()));
+    let key = message4.key_frame().unwrap();
     assert!(key.check_mic(&old, &mut SoftwareAes128).is_ok());
 
     // Forged: under the PTK of another SNonce.

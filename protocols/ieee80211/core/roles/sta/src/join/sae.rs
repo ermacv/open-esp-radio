@@ -538,16 +538,11 @@ fn encode_commit(
     token: Option<&[u8]>,
 ) -> Result<StaSaeTransmission, StaSaeFailure> {
     let mut bytes = [0; STA_SAE_BODY_CAPACITY];
-    let length = commit
+    let body = commit
         .encode(token, pwe, &mut bytes)
         .map_err(|error| StaSaeFailure::Protocol(error.into()))?;
-    let body = heapless::Vec::from_slice(
-        bytes
-            .split_at_checked(length)
-            .ok_or(StaSaeFailure::Protocol(SaeError::Malformed))?
-            .0,
-    )
-    .map_err(|_| StaSaeFailure::Protocol(SaeError::Malformed))?;
+    let body = heapless::Vec::from_slice(body)
+        .map_err(|_| StaSaeFailure::Protocol(SaeError::Malformed))?;
     Ok(StaSaeTransmission {
         transaction: AuthenticationTransaction::SAE_COMMIT,
         status_code: commit_status(pwe),

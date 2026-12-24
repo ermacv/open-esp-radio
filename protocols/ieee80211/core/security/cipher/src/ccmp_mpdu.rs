@@ -71,11 +71,11 @@ impl CcmpAssociation {
         frame: &mut [u8],
     ) -> Result<(), CcmpMpduError<E::Stop>> {
         let blocks = self.blocks(frame)?;
-        let (_, body_and_mic) = frame
-            .split_at_mut_checked(blocks.body_start)
+        let (before_mic, mic) = frame
+            .split_at_mut_checked(blocks.body.end)
             .ok_or(CcmpMpduError::Truncated)?;
-        let (body, mic) = body_and_mic
-            .split_at_mut_checked(blocks.body_len)
+        let body = before_mic
+            .get_mut(blocks.body.start..)
             .ok_or(CcmpMpduError::Truncated)?;
         let tag = match ccm::seal(engine, key.aes_key(), &blocks.nonce, &blocks.aad, body) {
             Ok(tag) => tag,
@@ -102,11 +102,11 @@ impl CcmpAssociation {
         frame: &'a mut [u8],
     ) -> Result<&'a [u8], CcmpMpduError<E::Stop>> {
         let blocks = self.blocks(frame)?;
-        let (_, body_and_mic) = frame
-            .split_at_mut_checked(blocks.body_start)
+        let (before_mic, mic) = frame
+            .split_at_mut_checked(blocks.body.end)
             .ok_or(CcmpMpduError::Truncated)?;
-        let (body, mic) = body_and_mic
-            .split_at_mut_checked(blocks.body_len)
+        let body = before_mic
+            .get_mut(blocks.body.start..)
             .ok_or(CcmpMpduError::Truncated)?;
         let mic = mic
             .first_chunk::<MIC_LEN>()
@@ -133,12 +133,10 @@ impl CcmpAssociation {
             ProtectedMpduError::Truncated => CcmpMpduError::Truncated,
             ProtectedMpduError::TooLong => CcmpMpduError::TooLong,
         })?;
-        let (body_start, body_len) = mpdu.body_range();
         Ok(Blocks {
             aad: mpdu.aad(self.spp).ok_or(CcmpMpduError::MalformedHeader)?,
             nonce: mpdu.nonce(self.spp),
-            body_start,
-            body_len,
+            body: mpdu.body(),
         })
     }
 }
@@ -146,8 +144,8 @@ impl CcmpAssociation {
 struct Blocks {
     aad: CcmpAad,
     nonce: [u8; NONCE_LEN],
-    body_start: usize,
-    body_len: usize,
+    /// Where the body lies in the frame.
+    body: core::ops::Range<usize>,
 }
 
 #[cfg(test)]

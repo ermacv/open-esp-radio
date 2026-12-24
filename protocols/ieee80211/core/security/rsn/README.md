@@ -137,16 +137,24 @@ before where it is missing, doubled or another.
 
 The station's four-way handshake is one machine, `RsnStaHandshake`, a sum by
 phase: no Message 1 yet; keyed by a Message 1's PTK, awaiting Message 3 or
-installing its keys. `RsnStaHandshake::on_eapol` derives the PTK and builds
-Message 2 in the step that takes Message 1, and verifies, unwraps and parses a
+installing its keys. `RsnStaHandshake::on_eapol` derives the PTK
+in the step that takes Message 1, and verifies, unwraps and parses a
 Message 3 in the step that takes it, over the engine it is lent; a refusal
 changes nothing, and key data that does not fit, unwrap or parse ends the
 handshake (`RsnStaEapol::End`). The install request's group half,
 `RsnStaGroupInstall`, has no pairwise field; once installed it leaves
 `RsnStaInstalled`, a proof without a key, which `RsnStaHandshake::complete`
-takes to build Message 4 and become the `RsnConnectedSupplicant`; a refused
-Message 4 MIC is the handshake's end too. The KCK and the KEK never leave the
-machine. While the keys are installed, a repeat of the verified Message 3
+takes to become the `RsnConnectedSupplicant`, which owes Message 4. The KCK and the KEK never leave the
+machine.
+
+**A message is made where it goes from.** What is owed is said by its kind and its counter
+(`RsnStaAnswer`, `RsnStaHandshake::message2`), and `RsnSigned::write` writes its octets into the front
+of the place that it is lent and signs them there, under the key that lies in the machine. An
+authenticator's message is written so too (`Message1::write`, `Message3::write`). So no message lies
+in an array of its own; the tests' peers make theirs in `RsnTxFrame`, behind the `test-support`
+feature.
+
+ While the keys are installed, a repeat of the verified Message 3
 changes nothing; repeats after completion are the connected supplicant's.
 `RsnConnectedSupplicant::on_message3` authenticates one that comes again under a
 larger counter with the retained PTK and produces only an `RsnGroupKeyFrame`, which
@@ -196,12 +204,12 @@ found is kept by the engine contract's `Candidate`, and read after the last
 round. The two sums modulo the order are `curve::Scalar`'s. The tests compute SAE a second time with `p256`'s whole points
 (`sae/whole.rs`), a peer that shares no step of the product's computation.
 Tests retain local allowances for assertions and fixture construction. The
-`test-support` feature exposes owned-buffer invalidation only for caller
+`test-support` feature exposes owned-buffer invalidation and the peers' messages only for caller
 regressions; production owners have no such mutator.
 
 An access point renews the pairwise key by a second handshake inside the
 association. `RsnConnectedSupplicant::on_message1` takes its Message 1 and
-gives Message 2, whose Secure bit is Message 1's; the keys in use stay. Its
+owes Message 2, whose Secure bit is Message 1's; the keys in use stay. Its
 Message 3, verified under the new PTK, gives an `RsnPairwiseRenewal`: the new
 pairwise key, the group keys and Message 4, which the caller sends under the old
 key before it installs them (IEEE Std 802.11-2020, 12.7.6.4, e) to g)). From that

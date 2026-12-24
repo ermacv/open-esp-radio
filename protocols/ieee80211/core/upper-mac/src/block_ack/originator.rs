@@ -17,6 +17,7 @@
 //! a refusal, ends them.
 
 use oer_portable_time_values::{Duration, Instant};
+use oer_protocols_ieee80211_wire::block_ack::frame::AmsduSupport;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
@@ -216,7 +217,11 @@ impl<const TIDS: usize> TxBlockAckOriginator<TIDS> {
                 window: config.window,
                 timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0),
                 negotiation_timeout: config.negotiation_timeout,
-                amsdu: config.amsdu_tids.contains(&tid),
+                amsdu: if config.amsdu_tids.contains(&tid) {
+                    AmsduSupport::Supported
+                } else {
+                    AmsduSupport::NotSupported
+                },
             })
             .map_err(|error| TxBlockAckOriginatorError::Session { tid, error })?;
             *place = Some(Agreement {

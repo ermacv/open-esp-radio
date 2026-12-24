@@ -2,7 +2,7 @@
 
 use crate::element::ElementId;
 use crate::status::{ReasonCode, StatusCode};
-use oer_portable_values_bounded::Length;
+use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::{Eui48, Eui48Kind};
 
 use crate::sequence::SequenceNumber;
@@ -44,7 +44,7 @@ impl ProbeRequest<'_> {
     /// `sequence_number` is the 12-bit 802.11 sequence number; the fragment
     /// number is emitted as zero. Rate bytes use the standard 500 kbit/s
     /// representation, including any basic-rate bit supplied by the caller.
-    pub fn encode(self, output: &mut [u8]) -> Result<usize, ProbeRequestError> {
+    pub fn encode(self, output: &mut [u8]) -> Result<&mut [u8], ProbeRequestError> {
         let ssid_len = Length::<MAX_SSID_LEN>::new(self.ssid.len())
             .map_err(|_| ProbeRequestError::SsidTooLong)?;
         if self.supported_rates.is_empty() {
@@ -199,6 +199,9 @@ impl ManagementHeader {
 #[repr(transparent)]
 pub struct AssociationId(oer_portable_values_bounded::bits::U16<14>);
 
+/// The places that an access point may have for its clients: as many as an octet names.
+pub const AP_PLACES: usize = 256;
+
 impl AssociationId {
     /// The largest identifier.
     pub const MAX: u16 = 2007;
@@ -213,14 +216,14 @@ impl AssociationId {
 
     /// The identifier of an access point's client place `place`: the
     /// place's number and one, 1 to 256.
-    pub const fn of_place(place: u8) -> Self {
+    pub const fn of_place(place: Index<AP_PLACES>) -> Self {
         const {
-            if u8::MAX as u16 + 1 > Self::MAX {
+            if AP_PLACES > Self::MAX as usize {
                 panic!("every place's identifier is one");
             }
         }
-        // A byte and one, 1 to 256: the field's fourteen bits hold it whole.
-        let value = (place as u16).saturating_add(1);
+        // 1 to 256: the field's fourteen bits hold it whole.
+        let value = place.to_u16().saturating_add(1);
         Self(oer_portable_values_bounded::bits::U16::field::<0>(value))
     }
 

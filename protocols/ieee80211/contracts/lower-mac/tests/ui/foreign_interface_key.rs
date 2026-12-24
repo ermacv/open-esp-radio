@@ -19,7 +19,7 @@ pub fn install<'id, P: LinkCommands<'id>>(
     let new = NewGroup {
         key_id,
         key: &key,
-        live: (),
+        live: || (),
     };
     let _ = place.write(port, || Some(new), |()| KeyStays::Stays);
     let _ = station;

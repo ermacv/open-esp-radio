@@ -36,6 +36,7 @@ use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::management::{MANAGEMENT_HEADER_LEN, ManagementHeader};
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
+use oer_protocols_ieee80211_wire::station_power_save::{StaNullDataFrame, StaPowerManagement};
 
 use crate::names::PeerOf;
 use crate::numbers::{Drawn, KeyNumbers, KeySerial};
@@ -64,6 +65,8 @@ pub(crate) enum OwnKind {
     Request(WmmUserPriority),
     /// The ADDBA Request that the controller asked for, of this TID.
     Ask(WmmUserPriority),
+    /// A Null that says whether the station sleeps, as its controller asked.
+    Null(StaPowerManagement),
     /// The controller's own.
     Given,
 }
@@ -77,6 +80,8 @@ pub(crate) enum Owed {
     Request(WmmUserPriority, SequenceNumber),
     /// The request for an agreement of the TID, whose first number this is.
     Ask(AgreementAsk, SequenceNumber),
+    /// The word that the station sleeps, or does not.
+    Null(StaPowerManagement),
 }
 
 impl Owed {
@@ -92,6 +97,7 @@ impl Owed {
             }
             Self::Request(tid, _) => (OwnKind::Request(*tid), tid.access_category()),
             Self::Ask(ask, _) => (OwnKind::Ask(ask.tid), WmmAccessCategory::Voice),
+            Self::Null(power) => (OwnKind::Null(*power), WmmAccessCategory::Voice),
         }
     }
 }
@@ -319,7 +325,7 @@ impl<X> Linked<X> {
         let mut block = port.lend_block().map_err(|_| NotWritten::NoBuffer)?;
         let sealed = match owed {
             Owed::Reply(..) | Owed::Ask(..) => self.link.management,
-            Owed::Request(..) => FrameProtection::Unprotected,
+            Owed::Request(..) | Owed::Null(_) => FrameProtection::Unprotected,
         };
         let drawn = match sealed {
             FrameProtection::Unprotected => None,
@@ -332,7 +338,7 @@ impl<X> Linked<X> {
                 drawn
             }
         };
-        let mut action = |body: &[u8]| {
+        let mut action = |body: &[u8], own: &mut SequenceCounter| {
             let sequence = own.take();
             let bssid = match I::ROLE {
                 VifRole::Station => header.receiver(),
@@ -353,8 +359,18 @@ impl<X> Linked<X> {
             (sequence, write(block.octets(), &[&head, ccmp, body]))
         };
         let (sequence, length) = match owed {
-            Owed::Reply(_, reply) => action(reply.body()),
-            Owed::Ask(ask, first) => action(&ask.body(*first)),
+            Owed::Reply(_, reply) => action(reply.body(), own),
+            Owed::Ask(ask, first) => action(&ask.body(*first), own),
+            Owed::Null(power) => {
+                let sequence = own.take();
+                let null = StaNullDataFrame {
+                    station_address: header.transmitter(),
+                    bssid: header.receiver(),
+                    sequence_number: sequence,
+                    power_management: *power,
+                };
+                (sequence, write(block.octets(), &[&null.to_bytes()]))
+            }
             Owed::Request(tid, head) => {
                 let request = encode_block_ack_request(
                     header.receiver(),
@@ -638,13 +654,19 @@ pub(crate) fn manner(
         plan,
         response: match kind {
             OwnKind::Request(_) => TxResponse::BlockAck,
-            OwnKind::Response(_) | OwnKind::Delba(_) | OwnKind::Ask(_) | OwnKind::Given => {
-                TxResponse::Ack
-            }
+            OwnKind::Response(_)
+            | OwnKind::Delba(_)
+            | OwnKind::Ask(_)
+            | OwnKind::Null(_)
+            | OwnKind::Given => TxResponse::Ack,
         },
         until: match kind {
             OwnKind::Ask(_) => Some(now.saturating_add(lifetime)),
-            OwnKind::Response(_) | OwnKind::Delba(_) | OwnKind::Request(_) | OwnKind::Given => None,
+            OwnKind::Response(_)
+            | OwnKind::Delba(_)
+            | OwnKind::Request(_)
+            | OwnKind::Null(_)
+            | OwnKind::Given => None,
         },
     }
 }

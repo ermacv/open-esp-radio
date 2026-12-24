@@ -12,7 +12,9 @@
 //! - `C5`: a TID that an agreement was asked for is sent no data of the network's until its word
 //!   comes;
 //! - `C6`: the engine names no moment that has passed;
-//! - `C7`: on a held link no frame of the engine's own goes, and the controller's do.
+//! - `C7`: on a held link no frame of the engine's own goes, and the controller's do;
+//! - `C8`: a stop ends by its frame's time and its peer's silence alone, a shut gate or a held link
+//!   notwithstanding: last of all commands, with nothing of the station's in the port.
 
 use super::commanded::{ask, give, link_without_qos, order, tickets};
 use super::receive::{protected_action, protecting_over_qos};
@@ -41,6 +43,7 @@ enum Move {
     Unlinks,
     Holds,
     Releases,
+    Stops,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -81,6 +84,7 @@ struct World<'w, 'id> {
     asked: bool,
     shut: bool,
     linked: bool,
+    stopped: bool,
     link: Holding,
     /// The network's frames that lay in the port as the agreement was asked for.
     laid_before: Vec<u32>,
@@ -154,6 +158,17 @@ impl World<'_, '_> {
             qos: _,
         } = self.shape;
         let mut moves = Vec::new();
+        if self.stopped {
+            // Nothing begins behind it.
+            if self.on_air() {
+                moves.extend([Move::Ends(Air::Ack), Move::Ends(Air::NoAck)]);
+            }
+            if self.engine.deadline().is_some() && !self.on_air() {
+                moves.push(Move::TimePasses);
+            }
+            return moves;
+        }
+        moves.push(Move::Stops);
         if management && self.block.is_some() && !self.management {
             moves.push(Move::GivesManagement);
         }
@@ -208,7 +223,7 @@ impl World<'_, '_> {
         let _ = give(self.engine, &mut self.around, block, order, tag);
     }
 
-    fn commands(&mut self, command: StationCommand<(), ModelBlock>) {
+    fn commands(&mut self, command: StationCommand<(), ModelBlock, ModelCaps>) {
         self.open += 1;
         let _ = self.engine.command(command, &mut self.around.turn());
     }
@@ -298,6 +313,11 @@ impl World<'_, '_> {
                     self.reached.push(Fact::OwnWentWithTheRelease);
                 }
             }
+            Move::Stops => {
+                self.stopped = true;
+                self.linked = false;
+                self.commands(StationCommand::Stop(tickets().stop));
+            }
             Move::Unlinks => {
                 self.linked = false;
                 let mut data = station_flowing(&mut *self.engine);
@@ -324,23 +344,40 @@ impl World<'_, '_> {
     }
 
     fn settles(&mut self) {
-        while self.engine.round(&mut self.around.turn()) == Rest::Round {}
-        while let Some(end) = self.engine.ended::<()>(&mut self.around.port) {
+        while self
+            .engine
+            .round(&mut self.around.turn())
+            .and(self.engine.follows(&mut self.around.turn()))
+            == Rest::Round
+        {}
+        while let Some(end) = self.engine.ended(&mut self.around.port) {
             match self.open.checked_sub(1) {
                 Some(left) => self.open = left,
                 None => self.problems.push("C1 a command ends twice"),
             }
-            match end {
-                StationEnd::Frame(_, end, block) => {
-                    self.frames -= 1;
-                    self.block = Some(block);
-                    self.reached.extend(match end {
-                        FrameEnd::Delivered => None,
-                        FrameEnd::NotAcknowledged => Some(Fact::NotAcknowledged),
-                        FrameEnd::NotSent(_) => Some(Fact::NotSent),
-                    });
+            if let StationEnd::Stopped(_) = &end {
+                let mut data = station_flowing(&mut *self.engine);
+                let gone = matches!(data.access_point(), PeerPlace::Free(_));
+                let off = matches!(data.rule(), ReceiveRule::Off(_));
+                let keyed = self.around.port.pairwise_installed().is_some();
+                if self.open != 0 || self.on_air() || !gone || !off || keyed {
+                    self.problems
+                        .push("C8 a stop ends before the interface is empty");
                 }
-                StationEnd::Asked(..) | StationEnd::Agreed(_) => {}
+                let home = usize::from(self.block.is_some());
+                if self.around.port.buffers_free().get() + home != self.free + 1 {
+                    self.problems
+                        .push("C8 the port has something of a stopped interface");
+                }
+            }
+            if let StationEnd::Frame(_, end, block, _) = end {
+                self.frames -= 1;
+                self.block = Some(block);
+                self.reached.extend(match end {
+                    FrameEnd::Delivered => None,
+                    FrameEnd::NotAcknowledged => Some(Fact::NotAcknowledged),
+                    FrameEnd::NotSent(_) => Some(Fact::NotSent),
+                });
             }
         }
         self.check();
@@ -425,7 +462,7 @@ impl World<'_, '_> {
             self.apply(Move::Releases);
             self.lets_end();
         }
-        if !self.shut && self.open != 0 {
+        if (self.stopped || !self.shut) && self.open != 0 {
             self.problems
                 .push("C2 a command outlives its time and its peer's silence");
         }
@@ -487,6 +524,7 @@ fn replay(shape: Shape, path: &[Move]) -> Visit<Move, Fact> {
             asked: false,
             shut: false,
             linked: true,
+            stopped: false,
             link: Holding::NotYet,
             laid_before: Vec::new(),
             open: 0,

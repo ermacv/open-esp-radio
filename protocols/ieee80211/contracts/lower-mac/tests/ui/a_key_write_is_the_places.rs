@@ -21,9 +21,10 @@ pub fn install<'id, P: LinkCommands<'id>>(
             Some(NewPairwise {
                 peer,
                 key,
-                live: (),
+                live: || (),
             })
         },
+        |_| {},
         |()| None,
     );
 }

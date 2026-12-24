@@ -16,7 +16,8 @@ fn encodes_wildcard_probe_request() {
         supported_rates: &[0x82, 0x84, 0x8b, 0x96],
     }
     .encode(&mut output)
-    .unwrap();
+    .unwrap()
+    .len();
 
     assert_eq!(length, 32);
     assert_eq!(&output[0..2], &[0x40, 0x00]);
@@ -44,7 +45,8 @@ fn encodes_directed_request_and_extended_rates() {
         supported_rates: &rates,
     }
     .encode(&mut output)
-    .unwrap();
+    .unwrap()
+    .len();
 
     assert_eq!(length, 46);
     assert_eq!(&output[24..30], &[0, 4, b'o', b'p', b'e', b'n']);
@@ -109,7 +111,7 @@ fn a_management_header_round_trips_and_a_short_frame_is_refused() {
     frame[24..].copy_from_slice(&[7, 8]);
     let (header, body) = ManagementHeader::split(&frame).unwrap();
     assert!(header.frame_control.protected());
-    assert_eq!(header.duration.value(), 0x013a);
+    assert_eq!(header.duration.to_bytes(), [0x3a, 0x01]);
     assert!(header.group_receiver());
     assert_eq!(header.transmitter, Eui48::new([2; 6]));
     assert_eq!(header.bssid, Eui48::new([4; 6]));

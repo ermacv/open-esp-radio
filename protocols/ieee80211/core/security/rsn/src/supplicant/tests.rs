@@ -2,6 +2,7 @@ use core::convert::Infallible;
 use hmac::Mac;
 
 use super::*;
+use crate::frames::RsnTxFrame;
 use crate::test_engine::Refusing;
 use crate::{
     frames::{RsnGtk, RsnPlainKeyData},
@@ -25,7 +26,7 @@ fn process(
     handshake: &mut RsnStaHandshake,
     frame: crate::OwnedEapolFrame<512>,
     pmk: &Pmk,
-) -> Result<RsnStaEapol<512, Infallible>, RsnStaError<Infallible>> {
+) -> Result<RsnStaEapol<Infallible>, RsnStaError<Infallible>> {
     handshake.on_eapol(frame, pmk, &mut SoftwareAes128)
 }
 
@@ -70,6 +71,11 @@ fn owned(frame: &RsnTxFrame<512>) -> crate::OwnedEapolFrame<512> {
         .unwrap()
 }
 
+/// `message`, written and signed.
+fn written(message: &crate::frames::RsnSigned<'_>) -> RsnTxFrame<512> {
+    RsnTxFrame::written(Eui48::new(AP), message, &mut SoftwareAes128).unwrap()
+}
+
 fn context() -> PtkContext {
     PtkContext {
         authenticator_address: Eui48::new(AP),
@@ -109,7 +115,7 @@ fn group_key_data(ptk: &Ptk) -> KeyBytes {
 fn group_message1(
     connected: &mut RsnConnectedSupplicant,
     frame: crate::OwnedEapolFrame<512>,
-) -> Result<RsnGroupKeyInstallRequest<512>, RsnConnectedProcessError<Infallible>> {
+) -> Result<RsnGroupKeyInstallRequest, RsnConnectedProcessError<Infallible>> {
     let frame = connected
         .on_group_message1(frame, &mut SoftwareAes128)
         .map_err(RsnConnectedProcessError::Supplicant)?;
@@ -181,7 +187,7 @@ fn completed_connected() -> (RsnConnectedSupplicant, crate::OwnedEapolFrame<512>
         panic!("Message 3 must produce one key transaction")
     };
     let connected = handshake
-        .complete::<512, _>(installed(request), &mut SoftwareAes128)
+        .complete::<Infallible>(installed(request))
         .unwrap();
     (connected.supplicant, duplicate, expected_ptk)
 }
@@ -206,10 +212,11 @@ fn resolves_m1_through_typed_install_and_authenticated_m4() {
         ANONCE,
     )
     .unwrap();
-    let RsnStaEapol::Transmit(message2) = process(&mut handshake, owned(&message1), &pmk).unwrap()
-    else {
+    assert!(handshake.message2().is_none());
+    let RsnStaEapol::Answer = process(&mut handshake, owned(&message1), &pmk).unwrap() else {
         panic!("Message 1 must produce Message 2")
     };
+    let message2 = written(&handshake.message2().unwrap());
     let key = message2.key_frame().unwrap();
     assert_eq!(key.replay_counter().get(), 1);
     assert_eq!(key.key_data(), &RSN);
@@ -236,9 +243,9 @@ fn resolves_m1_through_typed_install_and_authenticated_m4() {
     assert_eq!(request.group().key().as_bytes(), &[0x5a; 16]);
 
     let connected = handshake
-        .complete::<512, _>(installed(request), &mut SoftwareAes128)
+        .complete::<Infallible>(installed(request))
         .unwrap();
-    let message4 = connected.message4;
+    let message4 = written(&connected.supplicant.answer(connected.message4));
     assert_eq!(
         message4.key_frame().unwrap().message(),
         crate::EapolKeyMessage::PairwiseMessage4
@@ -313,7 +320,7 @@ fn a_message3_under_a_counter_that_was_used_is_dropped() {
     let request = connected
         .prepare_group_key_install(frame, &mut SoftwareAes128)
         .unwrap();
-    let message4 = request.installed();
+    let message4 = written(&connected.answer(request.response()));
     let key = message4.key_frame().unwrap();
     assert_eq!(key.message(), crate::EapolKeyMessage::PairwiseMessage4);
     assert_eq!(key.replay_counter().get(), 3);
@@ -414,10 +421,13 @@ fn an_older_request_installed_late_does_not_move_the_frontier_back() {
     };
     let older = group_message1(&mut connected, owned(&frame(3))).unwrap();
     let newer = group_message1(&mut connected, owned(&frame(4))).unwrap();
-    let response = newer.installed();
-    assert_eq!(response.key_frame().unwrap().replay_counter().get(), 4);
-    let response = older.installed();
-    assert_eq!(response.key_frame().unwrap().replay_counter().get(), 3);
+    for (request, counter) in [(newer, 4), (older, 3)] {
+        let response = written(&connected.answer(request.response()));
+        assert_eq!(
+            response.key_frame().unwrap().replay_counter().get(),
+            counter
+        );
+    }
     assert_eq!(connected.replay_counter().get(), 4);
     assert!(matches!(
         group_message1(&mut connected, owned(&frame(3))),
@@ -456,7 +466,7 @@ fn a_group_message1_installs_once_and_a_copy_of_it_draws_no_answer() {
         RsnKeyKind::Group(oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(1).unwrap())
     );
     assert_eq!(request.group().key().as_bytes(), &[0x6a; 16]);
-    let response = request.installed();
+    let response = written(&connected.answer(request.response()));
     assert_eq!(
         response.key_frame().unwrap().message(),
         crate::EapolKeyMessage::GroupMessage2
@@ -591,7 +601,7 @@ fn awaiting_encrypted_message3() -> (RsnStaHandshake, crate::OwnedEapolFrame<512
     .unwrap();
     assert!(matches!(
         process(&mut handshake, owned(&message1), &pmk).unwrap(),
-        RsnStaEapol::Transmit(_)
+        RsnStaEapol::Answer
     ));
     let message3 = encrypted_message3(&ptk, [0; 8], message3_plain().as_bytes());
     (handshake, message3, pmk, ptk)
@@ -648,16 +658,11 @@ fn message3_key_data_unwraps_in_the_step_into_install() {
         Err(RsnStaError::Rejected(RsnStateError::UnexpectedMessage))
     ));
     let connected = handshake
-        .complete::<512, _>(installed(install), &mut SoftwareAes128)
+        .complete::<Infallible>(installed(install))
         .unwrap();
     assert_eq!(
-        connected
-            .message4
-            .key_frame()
-            .unwrap()
-            .replay_counter()
-            .get(),
-        2
+        connected.message4,
+        RsnStaAnswer::Message4(ReplayCounter::new(2))
     );
 }
 
@@ -755,7 +760,6 @@ fn an_authenticated_group_frame_waits_without_blocking_new_authentication() {
         .unwrap();
     assert_eq!(install.replay_counter().get(), 3);
     assert_eq!(install.group().key().as_bytes(), &[0x6a; 16]);
-    let _response = install.installed();
     assert_eq!(connected.replay_counter().get(), 3);
 }
 
@@ -786,8 +790,7 @@ fn a_waiting_group_frame_behind_the_frontier_is_stale() {
     let older = connected
         .on_group_message1(owned(&frame(3)), &mut SoftwareAes128)
         .unwrap();
-    let newer = group_message1(&mut connected, owned(&frame(4))).unwrap();
-    let _response = newer.installed();
+    drop(group_message1(&mut connected, owned(&frame(4))).unwrap());
     assert!(matches!(
         connected.prepare_group_key_install(older, &mut SoftwareAes128),
         Err(RsnConnectedProcessError::Supplicant(
@@ -894,7 +897,7 @@ fn retained_authenticator_ies_fail_locally_during_connected_key_install() {
         panic!()
     };
     let mut connected = handshake
-        .complete::<512, _>(installed(request), &mut SoftwareAes128)
+        .complete::<Infallible>(installed(request))
         .unwrap()
         .supplicant;
     let rsn = OwnedRsnIe::<64>::try_copy(&RSN).unwrap();
@@ -984,25 +987,21 @@ fn a_repeated_message1_rebuilds_message2_and_a_newer_one_restarts() {
             .unwrap(),
         )
     };
-    let RsnStaEapol::Transmit(first) = process(&mut handshake, message1(5, ANONCE), &pmk).unwrap()
-    else {
-        panic!("Message 1 builds Message 2")
+    let answer = |handshake: &mut RsnStaHandshake, message1| {
+        let RsnStaEapol::Answer = process(handshake, message1, &pmk).unwrap() else {
+            panic!("a Message 1 is answered")
+        };
+        written(&handshake.message2().unwrap())
     };
-    let RsnStaEapol::Transmit(again) = process(&mut handshake, message1(5, ANONCE), &pmk).unwrap()
-    else {
-        panic!("a repeated Message 1 builds Message 2 again")
-    };
+    let first = answer(&mut handshake, message1(5, ANONCE));
+    let again = answer(&mut handshake, message1(5, ANONCE));
     assert_eq!(again.as_bytes(), first.as_bytes());
     assert!(matches!(
         process(&mut handshake, message1(4, ANONCE), &pmk),
         Err(RsnStaError::Rejected(RsnStateError::StaleReplayCounter))
     ));
     let newer_nonce = oer_protocols_ieee80211_wire::eapol::Nonce::new([0x44; 32]);
-    let RsnStaEapol::Transmit(restart) =
-        process(&mut handshake, message1(6, newer_nonce), &pmk).unwrap()
-    else {
-        panic!("a newer Message 1 restarts")
-    };
+    let restart = answer(&mut handshake, message1(6, newer_nonce));
     let newer_ptk = pmk.derive_ptk(
         crate::Akm::Psk,
         PtkContext {
@@ -1118,7 +1117,7 @@ fn a_refused_message4_mic_ends_the_handshake() {
     .unwrap();
     assert!(matches!(
         process(&mut handshake, owned(&message1), &pmk),
-        Ok(RsnStaEapol::Transmit(_))
+        Ok(RsnStaEapol::Answer)
     ));
     let rsn_ie = OwnedRsnIe::<64>::try_copy(&rsn).unwrap();
     let gtk = RsnGtk::new(
@@ -1142,10 +1141,16 @@ fn a_refused_message4_mic_ends_the_handshake() {
     else {
         panic!("Message 3 installs")
     };
-    assert!(matches!(
-        handshake.complete::<512, _>(installed(request), &mut Refusing),
-        Err(RsnStaEnd::Engine(_))
-    ));
+    let connected = handshake
+        .complete::<Infallible>(installed(request))
+        .unwrap();
+    let message4 = connected.supplicant.answer(connected.message4);
+    assert_eq!(
+        message4.write(&mut [0; 512], &mut Refusing),
+        Err(crate::frames::RsnUnwritten::Engine(
+            oer_portable_crypto_contracts_engine::block::EngineStopped
+        ))
+    );
 }
 
 /// After a Group Message 1 is installed, a newer one is a new rekey, not a
@@ -1170,11 +1175,10 @@ fn a_newer_group_message1_after_an_installed_one_installs() {
     };
     let mut connected = connected(pmk.derive_ptk(crate::Akm::Psk, context()));
     let first = group_message1(&mut connected, owned(&frame(3, 0x6a))).unwrap();
-    let _response = first.installed();
+    drop(first);
     let second = group_message1(&mut connected, owned(&frame(4, 0x6b))).unwrap();
     assert_eq!(second.replay_counter().get(), 4);
     assert_eq!(second.group().key().as_bytes(), &[0x6b; 16]);
-    let _response = second.installed();
     assert_eq!(connected.replay_counter().get(), 4);
 }
 
@@ -1197,14 +1201,14 @@ fn a_message1_with_another_anonce_under_the_same_counter_restarts() {
     };
     assert!(matches!(
         process(&mut handshake, message1(ANONCE), &pmk),
-        Ok(RsnStaEapol::Transmit(_))
+        Ok(RsnStaEapol::Answer)
     ));
     let newer_nonce = oer_protocols_ieee80211_wire::eapol::Nonce::new([0x44; 32]);
-    let RsnStaEapol::Transmit(restart) =
-        process(&mut handshake, message1(newer_nonce), &pmk).unwrap()
-    else {
-        panic!("another ANonce restarts")
-    };
+    assert!(matches!(
+        process(&mut handshake, message1(newer_nonce), &pmk),
+        Ok(RsnStaEapol::Answer)
+    ));
+    let restart = written(&handshake.message2().unwrap());
     let newer_ptk = pmk.derive_ptk(
         crate::Akm::Psk,
         PtkContext {

@@ -22,9 +22,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     RetryStage, RxMeta, RxMetadata, Signal, Station, StationReceive, Stopped, SupportedChannel,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Carrying, ClientEvent, CopyPermit, DataPlace, EngineOfStation, EthernetSpan, FragmentContext,
-    FrameOf, InterfacePolicy, LendPermit, NewLink, Part, Peer, PeerPlace, Rates, ReceivePolicy,
-    ReceiveRule, Rest, Room, StationLink, Told, Turn,
+    Carrying, ClientEvent, CopyPermit, DataPlace, EmptyKeyRoom, EngineOfStation, EthernetSpan,
+    FragmentContext, FrameOf, InterfacePolicy, LendPermit, NewLink, Part, Peer, PeerPlace, Rates,
+    ReceivePolicy, ReceiveRule, Rest, Room, StationLink, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::{DataEvent, DataLoss};
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
@@ -234,12 +234,7 @@ impl<'id> Told<'id> for Controller {
         self.gates += 1;
     }
     fn key_ended<const PEERS: usize>(&mut self, _peer: Peer<PEERS>, _end: KeyWritten) {}
-    fn group_heard<const PEERS: usize>(
-        &mut self,
-        _peer: Peer<PEERS>,
-        _key_id: oer_protocols_ieee80211_wire::ccmp::GroupKeyId,
-    ) {
-    }
+    fn key_room<const PEERS: usize>(&mut self, _peer: Peer<PEERS>, _room: EmptyKeyRoom) {}
     fn frame<M: RxMetadata, const PEERS: usize>(
         &mut self,
         _of: FrameOf<PEERS>,

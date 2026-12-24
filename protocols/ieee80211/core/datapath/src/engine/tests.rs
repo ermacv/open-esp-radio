@@ -10,6 +10,7 @@ use crate::plane::{IntakeRefusal, PeerLink};
 use crate::record::Frame;
 use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
+use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
@@ -594,7 +595,8 @@ pub(super) struct Controller {
     /// The frames read as each was told.
     pub frames_at_client: Vec<usize>,
     /// The key ID of each group frame told as taken while two group keys were installed.
-    pub groups_heard: Vec<u8>,
+    /// The places of keys that came back.
+    pub rooms: usize,
 }
 
 /// A [`ClientEvent`], its peer by its index.
@@ -644,8 +646,8 @@ impl<'id> Told<'id> for Controller {
         });
     }
 
-    fn group_heard<const PEERS: usize>(&mut self, _peer: Peer<PEERS>, key_id: GroupKeyId) {
-        self.groups_heard.push(key_id.get());
+    fn key_room<const PEERS: usize>(&mut self, _peer: Peer<PEERS>, _room: EmptyKeyRoom) {
+        self.rooms += 1;
     }
 
     fn frame<M: RxMetadata, const PEERS: usize>(
@@ -881,7 +883,7 @@ impl<'id, L: Queues, const P: usize> Around<'id, L, P> {
                 of: Vec::new(),
                 clients: Vec::new(),
                 frames_at_client: Vec::new(),
-                groups_heard: Vec::new(),
+                rooms: 0,
             },
             micros: 1,
         }
@@ -1086,12 +1088,23 @@ const HOUR: Duration = EdcaParameterSet::DEFAULT_MSDU_LIFETIME;
 
 /// The access point's pairwise key of material `byte`, with its transmit
 /// key of packet numbers from one.
-fn new_key(byte: u8) -> NewKey {
-    NewKey {
-        peer: IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap(),
+fn new_key(byte: u8) -> KeyRoom {
+    key_of(ACCESS_POINT_ADDRESS, byte)
+}
+
+/// The same of `peer`, in a place of its own.
+fn key_of(peer: [u8; 6], byte: u8) -> KeyRoom {
+    let key = NewKey {
+        peer: IndividualAddress::new(Eui48::new(peer)).unwrap(),
         key: oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(&[byte; 16]),
         step: CcmpPacketNumberStep::ONE,
-    }
+    };
+    Occupied::fill(leaked(), key)
+}
+
+/// An empty place for good, as a static of a composition.
+fn leaked<T>() -> &'static mut MaybeUninit<T> {
+    std::boxed::Box::leak(std::boxed::Box::new(MaybeUninit::uninit()))
 }
 
 /// Ask the key of `byte` installed for the station's linked access point.

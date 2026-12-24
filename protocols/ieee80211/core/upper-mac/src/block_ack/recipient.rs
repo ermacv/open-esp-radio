@@ -10,6 +10,7 @@ use crate::sequence::SequenceSpace;
 use core::num::NonZeroU64;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Length;
+use oer_protocols_ieee80211_wire::block_ack::frame::AmsduSupport;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::{
@@ -48,14 +49,6 @@ impl AddbaStatus {
     }
 }
 
-/// The A-MSDU Supported subfield of a Block Ack Parameter Set (IEEE Std
-/// 802.11-2020, 9.4.1.13): whether A-MSDUs may go under the agreement.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Amsdu {
-    Permitted,
-    NotPermitted,
-}
-
 /// Whether the backend delivers an MPDU carrying an A-MSDU inside an
 /// A-MPDU.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -70,7 +63,7 @@ pub struct RxAddbaRequest {
     dialog_token: DialogToken,
     tid: Tid,
     policy: BlockAckPolicy,
-    amsdu: Amsdu,
+    amsdu: AmsduSupport,
     window: BufferSize,
     timeout: TimeUnits,
     starting_sequence: SequenceNumber,
@@ -88,11 +81,7 @@ impl RxAddbaRequest {
                 dialog_token,
                 tid: parameters.tid(),
                 policy: parameters.policy(),
-                amsdu: if parameters.amsdu() {
-                    Amsdu::Permitted
-                } else {
-                    Amsdu::NotPermitted
-                },
+                amsdu: parameters.amsdu_support(),
                 window: parameters.buffer_size(),
                 timeout,
                 starting_sequence,
@@ -119,7 +108,7 @@ impl RxAddbaRequest {
             tid: self.tid,
             window: self.window,
             timeout: self.timeout,
-            amsdu: false,
+            amsdu: AmsduSupport::NotSupported,
         }
     }
 }
@@ -132,7 +121,7 @@ pub struct AddbaResponse {
     pub tid: Tid,
     pub window: BufferSize,
     pub timeout: TimeUnits,
-    pub amsdu: bool,
+    pub amsdu: AmsduSupport,
 }
 
 impl AddbaResponse {
@@ -143,11 +132,7 @@ impl AddbaResponse {
             self.tid,
             self.window,
             self.timeout,
-            if self.amsdu {
-                oer_protocols_ieee80211_wire::block_ack::frame::AmsduSupport::Supported
-            } else {
-                oer_protocols_ieee80211_wire::block_ack::frame::AmsduSupport::NotSupported
-            },
+            self.amsdu,
         )
     }
 }
@@ -160,10 +145,10 @@ pub struct RxBlockAckNegotiation<const WINDOW: usize> {
     tid: Tid,
     window: WindowWithin<WINDOW>,
     timeout: TimeUnits,
-    amsdu: bool,
+    amsdu: AmsduSupport,
     starting_sequence: SequenceNumber,
     requested_window: BufferSize,
-    requested_amsdu: Amsdu,
+    requested_amsdu: AmsduSupport,
     inactivity: Inactivity,
 }
 
@@ -228,7 +213,10 @@ impl<const WINDOW: usize> RxBlockAckNegotiation<WINDOW> {
             tid,
             window: WindowWithin::of(asked.at_most(DEFAULT_WINDOW)),
             timeout,
-            amsdu: amsdu == Amsdu::Permitted && amsdu_in_ampdu == AmsduInAmpdu::Delivered,
+            amsdu: match amsdu_in_ampdu {
+                AmsduInAmpdu::Delivered => amsdu,
+                AmsduInAmpdu::NotDelivered => AmsduSupport::NotSupported,
+            },
             starting_sequence,
             requested_window: window,
             requested_amsdu: amsdu,
@@ -474,7 +462,10 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
         let passage = self.reorder.pass(sequence);
         if passage == Passage::AtOnce {
             self.inactivity = inactivity;
-            self.gap = GapWait::of_another_hole(self.reorder.occupied(), next);
+            // With no hole open nothing is held, and none opens here.
+            if self.gap != GapWait::Idle {
+                self.gap = GapWait::of_another_hole(self.reorder.occupied(), next);
+            }
         }
         Ok(passage)
     }
@@ -582,14 +573,17 @@ impl GapWait {
     /// traffic postpones nothing.
     fn after(&mut self, moved: &RxReorderMoved, next: NonZeroU64) {
         let went_on = moved.released != Length::ZERO || moved.missing != 0;
-        if went_on || moved.held == 0 || *self == Self::Idle {
+        if went_on || moved.held == Length::ZERO || *self == Self::Idle {
             *self = Self::of_another_hole(moved.held, next);
         }
     }
 
     /// The wait at a window's new start, which holds `held` behind it: with none no hole is open.
-    const fn of_another_hole(held: u32, next: NonZeroU64) -> Self {
-        match held {
+    const fn of_another_hole(
+        held: Length<{ super::MAX_RX_REORDER_WINDOW as usize }>,
+        next: NonZeroU64,
+    ) -> Self {
+        match held.get() {
             0 => Self::Idle,
             _ => Self::Until(next),
         }

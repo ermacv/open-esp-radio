@@ -27,7 +27,6 @@
 
 use super::*;
 use oer_protocols_ieee80211_testing_model::{Stamp, StationModel};
-use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use std::string::String;
 
 /// What the search may still do.
@@ -50,7 +49,6 @@ enum Move {
     Renew,
     Remove,
     InstallGroup,
-    RemoveGroup,
     /// A frame of the pairwise key begins on the air, and runs.
     Begins,
     BeginsGroup,
@@ -193,12 +191,8 @@ impl<'w, 'id> World<'w, 'id> {
                     }
                     KeyPlace::Empty(_) | KeyPlace::Writing(_) => {}
                 }
-                match linked.group_key(GroupKeyId::new(GROUP).unwrap()) {
-                    GroupKeyPlace::Empty(_) if self.left.groups > 0 => {
-                        moves.push(Move::InstallGroup);
-                    }
-                    GroupKeyPlace::Installed(_) => moves.push(Move::RemoveGroup),
-                    GroupKeyPlace::Empty(_) | GroupKeyPlace::Full => {}
+                if self.left.groups > 0 {
+                    moves.push(Move::InstallGroup);
                 }
             }
         }
@@ -299,11 +293,8 @@ impl<'w, 'id> World<'w, 'id> {
                     panic!("the access point is linked");
                 };
                 let pairwise = matches!(linked.key(), KeyPlace::Installed(_));
-                let group = matches!(
-                    linked.group_key(GroupKeyId::new(GROUP).unwrap()),
-                    GroupKeyPlace::Installed(_)
-                );
-                if pairwise || group {
+                let mut groups = self.engine.parts.0.groups.iter();
+                if pairwise || groups.any(|group| group.live().is_some()) {
                     self.problems.push("K4 a new link found a key installed");
                 }
             }
@@ -342,21 +333,14 @@ impl<'w, 'id> World<'w, 'id> {
             }
             Move::InstallGroup => {
                 self.left.groups -= 1;
-                receive::group_key(
-                    &mut *self.engine,
-                    &mut self.around,
-                    GROUP,
-                    receive::GroupAsk::Install(0),
-                );
-            }
-            Move::RemoveGroup => {
+                // One of its ID that is installed goes.
                 let pairwise = self.around.port.pairwise_installed();
                 self.revoke(|stamp| Some(stamp) != pairwise);
                 receive::group_key(
                     &mut *self.engine,
                     &mut self.around,
                     GROUP,
-                    receive::GroupAsk::Remove,
+                    receive::GroupAsk::Install(0),
                 );
             }
             Move::Begins => self.begin(Under::Pairwise),

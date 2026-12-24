@@ -42,7 +42,7 @@ use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_security_rsn::{
     OwnedEapolFrame, RsnInterface,
     authenticator::{Message3, Message3Material},
-    frames::{RSN_PLAIN_KEY_DATA_CAPACITY, RsnGtk, RsnIgtk, RsnPlainKeyData, RsnTxFrame},
+    frames::{RSN_PLAIN_KEY_DATA_CAPACITY, RsnGtk, RsnIgtk, RsnPlainKeyData},
     pmksa::{Pmksa, PmksaCache},
     sae::anti_clogging::SaeTokenKey,
     sae::responder::{
@@ -665,22 +665,27 @@ impl<'a> Desk<'a> {
         self.protected(client, to, ApManagementSubtype::Action, &body)
     }
 
-    /// `message` as an unprotected data frame, numbered by its link.
+    /// The message that `write` writes into its place, in an unprotected data frame that its link
+    /// numbers. `None` when it was not written.
     fn eapol<const CLIENTS: usize>(
         self,
         client: Index<CLIENTS>,
         to: IndividualAddress,
-        message: &RsnTxFrame<EAPOL_CAPACITY>,
-    ) -> ApAction<'a, CLIENTS> {
-        let length = ApDataFrame {
+        write: impl FnOnce(&mut [u8]) -> Option<&mut [u8]>,
+    ) -> Option<ApAction<'a, CLIENTS>> {
+        // The frame around the message, which is written behind it.
+        let around = ApDataFrame {
             access_point: self.access_point(),
             destination: to.get(),
             sequence_number: SequenceNumber::ZERO,
             ether_type: EtherType::EAPOL,
-            payload: message.bounded(),
+            payload: (&[], Length::ZERO),
         }
-        .encode(self.frame);
-        self.hand_out(
+        .encode(self.frame)
+        .get();
+        let message = write(self.frame.get_mut(around..)?)?.len();
+        let length = Length::new(around.checked_add(message)?).ok()?;
+        Some(self.hand_out(
             Heading {
                 tag: ApTxTag::Client(client),
                 receiver: to.get(),
@@ -688,7 +693,7 @@ impl<'a> Desk<'a> {
                 number: ApFrameNumber::Link(FrameProtection::Unprotected),
             },
             length,
-        )
+        ))
     }
 }
 
@@ -1183,7 +1188,7 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
     pub fn polled(&mut self, client: Index<CLIENTS>, association: AssociationId) -> ApPolled {
         // SOURCE(esp32s31): pinned `libnet80211.a[ieee80211_hostap.o]::hostap_recv_ctl`
         // +0x6e..+0xc6: a poll by another identifier is ignored.
-        if association != AssociationId::of_place(client.to_u8()) {
+        if association != AssociationId::of_place(client.widen()) {
             return ApPolled::NotIts;
         }
         match client.slot(&mut self.places).polled() {
@@ -1460,7 +1465,7 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
             .zip(places.iter_mut())
             .find_map(|(client, place)| Some((client, place.owes(now)?)));
         if let Some((client, (address, owes))) = owed {
-            return Some(client_step(ClientStep {
+            return client_step(ClientStep {
                 desk,
                 client,
                 address,
@@ -1468,7 +1473,7 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
                 group_keys,
                 now,
                 owes,
-            }));
+            });
         }
         if let Reply::Owed(to, what) = *reply {
             *reply = Reply::Out;
@@ -1559,8 +1564,9 @@ struct ClientStep<'a, const CLIENTS: usize> {
     owes: Owes<'a>,
 }
 
-/// The step a client owes, handed out.
-fn client_step<const CLIENTS: usize>(step: ClientStep<'_, CLIENTS>) -> ApStep<'_, CLIENTS> {
+/// The step a client owes, handed out. `None` when its message was not written: it ends as one that
+/// did not go, and its window opens.
+fn client_step<const CLIENTS: usize>(step: ClientStep<'_, CLIENTS>) -> Option<ApStep<'_, CLIENTS>> {
     let ClientStep {
         mut desk,
         client,
@@ -1572,7 +1578,7 @@ fn client_step<const CLIENTS: usize>(step: ClientStep<'_, CLIENTS>) -> ApStep<'_
     } = step;
     let policy = desk.config.policy.values();
     let tag = ApTxTag::Client(client);
-    ApStep::Act(match owes {
+    let action = match owes {
         Owes::AuthenticationResponse(response) => {
             response.went();
             desk.authentication(tag, address, StatusCode::SUCCESS)
@@ -1591,7 +1597,7 @@ fn client_step<const CLIENTS: usize>(step: ClientStep<'_, CLIENTS>) -> ApStep<'_
                 &mut desk,
                 address,
                 response.asked,
-                ApAssociationAnswer::Accepted(AssociationId::of_place(client.to_u8())),
+                ApAssociationAnswer::Accepted(AssociationId::of_place(client.widen())),
                 SequenceNumber::ZERO,
                 response.format,
             );
@@ -1612,11 +1618,16 @@ fn client_step<const CLIENTS: usize>(step: ClientStep<'_, CLIENTS>) -> ApStep<'_
             key: install.went(),
         },
         Owes::Message1(message, sending) => {
-            sending.went();
-            desk.eapol(client, address, &message.build())
+            let frame = desk.eapol(client, address, |place| message.write(place).ok());
+            if frame.is_some() {
+                sending.went();
+            } else {
+                sending.unsent(now, policy);
+            }
+            return frame.map(ApStep::Act);
         }
         Owes::Message3(message, sending) => {
-            return ApStep::Ask(ApAsk::GroupNumber(AskGroupNumber {
+            return Some(ApStep::Ask(ApAsk::GroupNumber(AskGroupNumber {
                 desk,
                 client,
                 address,
@@ -1626,7 +1637,7 @@ fn client_step<const CLIENTS: usize>(step: ClientStep<'_, CLIENTS>) -> ApStep<'_
                 elements: facts.elements,
                 policy,
                 now,
-            }));
+            })));
         }
         Owes::Carry(carry) => {
             carry.went();
@@ -1641,20 +1652,20 @@ fn client_step<const CLIENTS: usize>(step: ClientStep<'_, CLIENTS>) -> ApStep<'_
         }
         Owes::SaQuery(OwedSaQuery::Goes(send)) => desk.sa_query(client, address, send),
         Owes::SaQuery(OwedSaQuery::ToAListener(request)) => {
-            return ApStep::Ask(ApAsk::Sleeps(AskSleeps {
+            return Some(ApStep::Ask(ApAsk::Sleeps(AskSleeps {
                 desk,
                 client,
                 address,
                 request,
-            }));
+            })));
         }
         Owes::LastHeard(asked) => {
-            return ApStep::Ask(ApAsk::LastHeard(AskLastHeard {
+            return Some(ApStep::Ask(ApAsk::LastHeard(AskLastHeard {
                 client,
                 asked,
                 policy,
                 now,
-            }));
+            })));
         }
         Owes::EndLink(end) => {
             end.went();
@@ -1691,7 +1702,8 @@ fn client_step<const CLIENTS: usize>(step: ClientStep<'_, CLIENTS>) -> ApStep<'_
             address,
             cause: left.went(),
         }),
-    })
+    };
+    Some(ApStep::Act(action))
 }
 
 /// The place of the client `address`.
@@ -2009,18 +2021,7 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> Door<'_, CLIENTS, EXCHANGES> 
 
 /// The EAPOL packet of a data frame's first MSDU, if it is one.
 fn eapol<'f>(header: &DecodedHeader<'f>) -> Option<&'f [u8]> {
-    let frame = header.frame();
-    let body = header.body().len();
-    let offset = frame
-        .len()
-        .checked_sub(body)?
-        .checked_add(if header.control().protected() {
-            CCMP_HEADER_LEN
-        } else {
-            0
-        })?;
-    let length = frame.len().checked_sub(offset)?;
-    decapsulate_data_frames(DataInterfaceRole::AccessPoint, frame, offset, length)
+    decapsulate_data_frames(DataInterfaceRole::AccessPoint, header.frame())
         .ok()?
         .next()?
         .ok()
@@ -2051,7 +2052,7 @@ impl<'a, const CLIENTS: usize> AskWaiting<'a, CLIENTS> {
                 && (data == BufferedTraffic::Buffered
                     || authorized.waiting() == BufferedTraffic::Buffered)
             {
-                waiting.mark(client.to_u8());
+                waiting.mark(client.widen());
             }
         }
         let dtim_count = network
@@ -2110,28 +2111,30 @@ impl<'a, const CLIENTS: usize> AskGroupNumber<'a, CLIENTS> {
             policy,
             now,
         } = self;
-        match group_keys.and_then(|keys| build_message3(message, elements, keys, last, aes)) {
-            Some(frame) => {
-                sending.went();
-                Some(desk.eapol(client, address, &frame))
-            }
-            None => {
-                sending.unsent(now, policy);
-                None
-            }
+        let frame = group_keys.and_then(|keys| {
+            desk.eapol(client, address, |place| {
+                write_message3(message, elements, keys, last, place, aes)
+            })
+        });
+        if frame.is_some() {
+            sending.went();
+        } else {
+            sending.unsent(now, policy);
         }
+        frame
     }
 }
 
-/// `message` with the network's `elements` and its group keys; the last packet
-/// number of the GTK is `last`.
-fn build_message3<E: Aes128Engine>(
+/// Write `message` with the network's `elements` and its group keys into the front of `place`: the
+/// message. The last packet number of the GTK is `last`.
+fn write_message3<'p, E: Aes128Engine>(
     message: Message3<'_>,
     elements: BssSecurityElements,
     keys: GroupKeys<'_>,
     last: CcmpPacketNumber,
+    place: &'p mut [u8],
     aes: &mut E,
-) -> Option<RsnTxFrame<EAPOL_CAPACITY>> {
+) -> Option<&'p mut [u8]> {
     let key_data = RsnPlainKeyData::<RSN_PLAIN_KEY_DATA_CAPACITY>::build(
         elements.rsne(),
         elements.rsnxe(),
@@ -2140,11 +2143,12 @@ fn build_message3<E: Aes128Engine>(
     )
     .ok()?;
     message
-        .build(
+        .write(
             &Message3Material {
                 key_data: &key_data,
                 group_packet_number: last,
             },
+            place,
             aes,
         )
         .ok()
