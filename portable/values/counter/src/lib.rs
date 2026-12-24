@@ -403,6 +403,7 @@ mod tests {
     fn a_span_past_32_bits_is_never_told_as_its_remainder() {
         let past = Ticks::<Counter, u64>::new(1 << 32);
         assert_eq!(past.narrow(), None);
+        assert_eq!(past.saturating_add(Ticks::new(7)).narrow(), None);
         assert_eq!(
             Ticks::<Counter, u64>::new(u64::from(u32::MAX)).narrow(),
             Some(Ticks::MAX)
