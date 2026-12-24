@@ -11,18 +11,18 @@
 //!         owed = owed.and(carried.data);
 //!     }
 //!     owed = turn(engine, owed, came, &mut lent);
-//!     // the machine waits, or owes a round of its own
 //!     let carried = drive(machine, Input::Turn, ..);
 //!     owed = owed.and(carried.data);
 //! }
 //! ```
 //!
-//! **The installation machine has its turn at each return of [`wait`] while it waits.** A start,
+//! **The installation machine has its turn in every pass while it waits.** Its wakes are no
+//! signals and nothing stands for them, so a pass without it would lose one. A start,
 //! a move or a stop that answered "not yet" wakes the task when it may go on, and no fact says
 //! so: the wait ends at every wake, and the machine asks again. The indication goes to it before
 //! [`turn`], since from there the port's facts are of a radio that stops; a machine that waits is
 //! turned after it, since a release ends by a buffer that the turn takes. The deadline of its
-//! request is its caller's, beside the wait.
+//! request ([`Carried::until`](crate::installation::Carried::until)) is its caller's, beside the wait.
 //!
 //! **The order of a turn**: what the port ended, what it received or the network has room for,
 //! then the engine's deadline; then what the network has to send. A receive round reads the ring
@@ -34,7 +34,7 @@
 //!
 //! **Nothing is kept between two passes** but the engine's own word that a round is owed. Each
 //! signal is a level: it stands until its section took what it says. So [`wait`] may be let
-//! go for something else that came, and nothing is lost with it. And each has a section that
+//! go for something else that came, and no signal is lost with it. And each has a section that
 //! takes it, so none stands for good and keeps the task from waiting: its level's CPU is the
 //! application's while it waits.
 
@@ -56,8 +56,11 @@ use oer_protocols_ieee80211_core_datapath::record::EnginePort;
 pub struct NetworkReady {
     /// It raised that something waits to be sent, or it answered a grant.
     pub sends: Signal,
-    /// It takes received frames again: it has room, and had none at its last answer. That a
-    /// lent unit came home is not said here: it is the port's receive fact.
+    /// It takes received frames again: its room grew since an answer behind which it was given
+    /// nothing ([`Receives::round_begins`]). That a lent unit came home is not said here: it
+    /// is the port's receive fact.
+    ///
+    /// [`Receives::round_begins`]: oer_protocols_ieee80211_core_datapath::network::Receives::round_begins
     pub receives: Signal,
 }
 

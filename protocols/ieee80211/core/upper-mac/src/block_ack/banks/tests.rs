@@ -903,8 +903,9 @@ impl Window {
         }
     }
 
-    /// What is in order goes.
-    fn run(&mut self) -> Vec<u16> {
+    /// What is in order goes at `now`: the window begins further on, and a hole that is open
+    /// there waits from now.
+    fn run(&mut self, now: u64) -> Vec<u16> {
         let mut goes = Vec::new();
         while self.held.remove(&self.next) {
             goes.push(self.next);
@@ -912,6 +913,10 @@ impl Window {
         }
         if self.held.is_empty() {
             self.since = None;
+        } else if !goes.is_empty() {
+            self.since = Some(now);
+        } else {
+            // The window stays, and so does its hole's time.
         }
         goes
     }
@@ -919,9 +924,7 @@ impl Window {
     /// The hole is given up at `now`.
     fn give_up(&mut self, now: u64) -> Vec<u16> {
         self.next = *self.held.first().unwrap();
-        let goes = self.run();
-        self.since = self.since.map(|_| now);
-        goes
+        self.run(now)
     }
 }
 
@@ -985,7 +988,7 @@ fn every_order_of_two_clients_frames_follows_the_rule() {
                     }
                     lane.held.insert(number);
                     lane.since = lane.since.or(Some(bench.at));
-                    goes.extend(lane.run().into_iter().map(|number| (of, number)));
+                    goes.extend(lane.run(bench.at).into_iter().map(|number| (of, number)));
                     if went == Went::Delivered {
                         assert_eq!(goes, [(of, number)], "{path:?}");
                         continue;

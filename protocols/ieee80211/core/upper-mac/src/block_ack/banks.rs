@@ -881,7 +881,7 @@ impl<
         // goes out at once: it takes no cell and no place in delivery
         // order. Any other MPDU, or a refusal, takes the full ingest.
         if ready == 0
-            && let Ok(true) = session.try_ingest_immediate(now, mpdu)
+            && let Ok(true) = session.try_ingest_immediate(now, mpdu, self.gap_timeout)
         {
             report(events, || RxBlockAckEvent::Reordered {
                 lane,

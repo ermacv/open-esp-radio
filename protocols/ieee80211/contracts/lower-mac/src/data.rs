@@ -62,9 +62,10 @@ pub struct Facts {
     /// lies before the rounds and a staging place is free for it, and while a lent unit that
     /// came home was taken by no round.
     pub rx: Signal,
-    /// The port needs a stop: one indication with no payload. It stands until the stop is asked
-    /// ([`RadioPort::stop`]), not to that stop's end, and none is raised from there to the next
-    /// start: the stop is the answer to whatever is seen meanwhile.
+    /// The port needs a stop: one indication with no payload. It stands until its answer: the
+    /// stop is asked ([`RadioPort::stop`]), not ended, or the start in which it rose failed
+    /// ([`StartFailed`](crate::StartFailed)), after which nobody asks a stop. None is raised from
+    /// there to the next start: the answer is one to whatever is seen meanwhile.
     pub needs_stop: Signal,
 }
 
@@ -371,8 +372,9 @@ pub trait ControlCommands<'id>: PortBase<'id> {
 /// What wakes the radio's level task: the port's facts, and the instant at
 /// which it reads them without a wake.
 pub trait PortWake<'id>: PortBase<'id> {
-    /// The port's facts at `now`; a fact not raised registers the waker. The poll takes
-    /// nothing ([`Facts`]).
+    /// The port's facts at `now`. The poll takes nothing ([`Facts`]). A fact that is quiet
+    /// wakes whoever polled it last as it rises. What the port waits for by the clock wakes
+    /// nobody: its instant is [`Self::deadline`].
     fn poll_facts(&mut self, cx: &mut Context<'_>, now: Instant) -> Facts;
 
     /// The earliest instant at which the facts are polled though nothing woke, for what the

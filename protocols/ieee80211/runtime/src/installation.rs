@@ -3,7 +3,7 @@
 //!
 //! A step of the machine yields one thing at a time; `drive` answers each
 //! ask on the port, or on the data plane, at once, passes each message and
-//! end on to its party, and returns the step's [`Rest`]. It holds nothing:
+//! end on to its party, and makes the machine's own rounds, until it waits. It holds nothing:
 //! a loop of one `match` with no field. It is the only caller of the
 //! port's life transitions in the repository, by type: each takes a right
 //! only the machine holds, and the stop takes the stop's right the step
@@ -54,18 +54,21 @@ pub trait Parties<'id, P: RadioPort<'id>> {
     fn held(&mut self, waiting: Waited);
 }
 
-/// What a carried step leaves to do.
+/// What a carried step leaves to do. The machine itself waits: a round of its own is made in the
+/// step ([`drive`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[must_use = "what a step leaves to do is its caller's to have done"]
 pub struct Carried {
-    /// The installation machine's rest.
-    pub machine: Rest,
+    /// The instant at which the machine has its turn though nobody woke: its open request's
+    /// deadline.
+    pub until: Option<Instant>,
     /// The data plane's, when the step stopped it: a round it owes is the next pass's
     /// ([`crate::data::turn`]).
     pub data: DataRest,
 }
 
-/// Carry one step of `machine` out, from `input` at `now`, to its rest.
+/// Carry one step of `machine` out, from `input` at `now`, to where it waits for somebody. A
+/// round that it asks for itself (a retired installation goes on to its release) is made here.
 pub fn drive<'id, P: RadioPort<'id>>(
     machine: &mut MachineOf<'id, P>,
     input: Input<'id, P::Channel>,
@@ -133,10 +136,7 @@ pub fn drive<'id, P: RadioPort<'id>>(
             }
             Step::Released(ended, rest) => {
                 parties.ended(ended);
-                return Carried {
-                    machine: rest,
-                    data,
-                };
+                Step::Rest(rest)
             }
             Step::Tell(tell, resume) => {
                 parties.tell(tell);
@@ -154,12 +154,9 @@ pub fn drive<'id, P: RadioPort<'id>>(
                 parties.held(resume.waiting());
                 resume.go()
             }
-            Step::Rest(rest) => {
-                return Carried {
-                    machine: rest,
-                    data,
-                };
-            }
+            // The port moved and the machine goes on by itself: nobody would wake it.
+            Step::Rest(Rest::Round) => machine.step(Input::Turn, now),
+            Step::Rest(Rest::Wake(until)) => return Carried { until, data },
         };
     }
 }

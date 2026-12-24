@@ -35,7 +35,7 @@ use oer_protocols_ieee80211_core_datapath::plane::{
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_installation::{
-    End, Ended, Input, Live, Network, Order, Permit, Request, Rest as MachineRest, Tell, Waited,
+    End, Ended, Input, Live, Network, Order, Permit, Request, Tell, Waited,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
@@ -89,8 +89,8 @@ struct Net {
     held: Vec<Grant<ModelRoom, 1, MSDU>>,
     answers: VecDeque<Answer<ModelRoom, 1, MSDU>>,
     copy_room: u8,
-    /// Its last answer was that it has no room.
-    short: Cell<bool>,
+    /// It was asked for its room and given nothing since.
+    asked_in_vain: Cell<bool>,
     room_again: bool,
     received: usize,
     /// How often the engine's intake asked what was raised.
@@ -112,7 +112,7 @@ impl Net {
 
     fn makes_room(&mut self) {
         self.copy_room += 1;
-        self.room_again |= self.short.get();
+        self.room_again |= self.asked_in_vain.replace(false);
     }
 }
 
@@ -137,13 +137,15 @@ impl Receives<ModelLent, 1> for Net {
         self.room_again = false;
     }
     fn room(&self, _peer: Peer<1>) -> Room {
-        self.short.set(self.copy_room == 0);
+        // Before the room is read, so that what is made beside the reading raises.
+        self.asked_in_vain.set(true);
         Room::new(0, self.copy_room)
     }
     fn lent(&mut self, _: Peer<1>, _: LendPermit, _unit: ModelLent, _: EthernetSpan) {
         unreachable!("the network takes copies");
     }
     fn copied(&mut self, _: Peer<1>, _: CopyPermit, _frame: &[u8]) {
+        self.asked_in_vain.set(false);
         self.copy_room -= 1;
         self.received += 1;
     }
@@ -351,7 +353,7 @@ fn cx() -> Context<'static> {
     Context::from_waker(Waker::noop())
 }
 
-/// Carry `input` out, and every round the machine asks for: the data's rests together.
+/// Carry `input` out: what the data's stop leaves to do.
 fn step<'id>(
     machine: &mut MachineOf<'id, Port<'id>>,
     input: Input<'id, SupportedChannel<ModelCaps>>,
@@ -359,13 +361,7 @@ fn step<'id>(
     radio: &mut Radio<'_, 'id>,
 ) -> Rest {
     let now = radio.now;
-    let mut carried = drive(machine, input, port, radio, &mut cx(), now);
-    let mut data = carried.data;
-    while carried.machine == MachineRest::Round {
-        carried = drive(machine, Input::Turn, port, radio, &mut cx(), now);
-        data = data.and(carried.data);
-    }
-    data
+    drive(machine, input, port, radio, &mut cx(), now).data
 }
 
 impl<'id> Radio<'_, 'id> {
@@ -433,6 +429,28 @@ fn frame(sequence: u16) -> Vec<u8> {
     frame.extend((sequence << 4).to_le_bytes());
     frame.extend([0xaa, 0xaa, 0x03, 0, 0, 0, 0x08, 0x00]);
     frame.extend([7; 20]);
+    frame
+}
+
+/// A QoS Data frame of the access point's with two MSDUs in it.
+fn amsdu_of_two(sequence: u16) -> Vec<u8> {
+    let mut frame = vec![0x88, 0x02, 0, 0];
+    frame.extend(OWN);
+    frame.extend(PEER);
+    frame.extend(PEER);
+    frame.extend((sequence << 4).to_le_bytes());
+    // QoS Control: TID 0, an A-MSDU is present.
+    frame.extend([0x80, 0]);
+    for _ in 0..2 {
+        frame.extend(OWN);
+        frame.extend(PEER);
+        // LLC/SNAP and 20 octets: 28, so the next begins on four octets with two of padding.
+        frame.extend(28_u16.to_be_bytes());
+        frame.extend([0xaa, 0xaa, 0x03, 0, 0, 0, 0x08, 0x00]);
+        frame.extend([7; 20]);
+        frame.extend([0; 2]);
+    }
+    frame.truncate(frame.len() - 2);
     frame
 }
 
@@ -580,10 +598,32 @@ fn room_that_nobody_waits_for_wakes_once() {
         assert!(ready(radio, port, Rest::Event, &clock));
         assert_eq!(radio.pass(port, Rest::Event), Rest::Event);
         assert!(!ready(radio, port, Rest::Event, &clock));
-        // It had room at its last answer: an application that reads wakes nobody.
+        // One wake an answer: the application reads on, and nobody is woken again.
+        radio.net.makes_room();
+        assert!(!ready(radio, port, Rest::Event, &clock));
+        // It was given a frame behind its last answer: an application that reads it wakes nobody.
         port.land(&frame(2), RxMeta::unavailable(channel()));
         let _ = radio.pass(port, Rest::Event);
         radio.net.makes_room();
+        assert!(!ready(radio, port, Rest::Event, &clock));
+    });
+}
+
+/// Two MSDUs in one frame where there is room for one: the frame waits behind an answer that
+/// was not "none", and the room that is made then raises for it.
+#[test]
+fn room_that_was_too_small_wakes_as_it_grows() {
+    running(|_, port, radio| {
+        radio.net.copy_room = 1;
+        port.land(&amsdu_of_two(1), RxMeta::unavailable(channel()));
+        let _ = radio.pass(port, Rest::Event);
+        assert_eq!((radio.net.received, port.places_held()), (0, 1), "it waits");
+        let clock = VirtualClock::<4>::starting_at(radio.now);
+        assert!(!ready(radio, port, Rest::Event, &clock));
+        radio.net.makes_room();
+        assert!(ready(radio, port, Rest::Event, &clock));
+        let _ = radio.pass(port, Rest::Event);
+        assert_eq!((radio.net.received, port.places_held()), (2, 0));
         assert!(!ready(radio, port, Rest::Event, &clock));
     });
 }
@@ -860,5 +900,49 @@ fn a_buffer_comes_home_through_the_pump_after_the_data_stopped() {
         let _ = radio.pass(port, Rest::Event);
         let _ = step(machine, Input::Turn, port, radio);
         assert_eq!(radio.heard.last(), Some(&Heard::Released));
+    });
+}
+
+/// The loop of the pump's page, from a release's request with a buffer out to its end: each pass
+/// is a wait, the turn and the machine's own. Nothing beside it turns the machine.
+#[test]
+fn the_pages_loop_ends_a_release() {
+    running(|machine, port, radio| {
+        radio.net.holds = true;
+        radio.net.offer();
+        let mut owed = radio.pass(port, Rest::Event);
+        let permit = radio.permit.take().unwrap();
+        radio.heard.clear();
+        let release = Request::release(permit, Network::Stays, None);
+        owed = owed.and(step(machine, Input::Request(release), port, radio));
+        let order = radio.order.take().expect("the release ended the tokens");
+        owed = owed.and(step(
+            machine,
+            Input::TokensEnded(order.ended()),
+            port,
+            radio,
+        ));
+        let clock = VirtualClock::<4>::starting_at(radio.now);
+        let mut passes = 0;
+        while radio.heard.last() != Some(&Heard::Released) {
+            passes += 1;
+            assert!(passes < 8, "the release ends: {:?}", radio.heard);
+            let came = {
+                let mut wait = pin!(data::wait(radio.engine, port, &mut radio.net, owed, &clock));
+                match wait.as_mut().poll(&mut cx()) {
+                    Poll::Ready(came) => Some(came),
+                    Poll::Pending => None,
+                }
+            };
+            let Some(came) = came else {
+                // The loop sleeps: what it waits for is the network's.
+                assert!(radio.net.holds, "nobody is left to wake it");
+                radio.net.answer_held();
+                continue;
+            };
+            assert!(!came.port.needs_stop.is_raised());
+            owed = data::turn(radio.engine, owed, came, lent!(radio, port));
+            owed = owed.and(step(machine, Input::Turn, port, radio));
+        }
     });
 }

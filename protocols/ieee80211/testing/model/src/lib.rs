@@ -1591,6 +1591,9 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
         self.call();
         if let Some(cause) = self.start_failure.take() {
             self.take_down();
+            self.parts.off(Part::NeedsStop);
+            self.anomaly = None;
+            self.due = None;
             self.phase = Phase::Stopped;
             return Err(StartFailed {
                 stopped: self.key.start_failed(starting),

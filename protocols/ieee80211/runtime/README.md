@@ -18,14 +18,16 @@ the poll is the machine's. A release's hardware stays with the binding that hold
 the port. The data's places stay with the data for the installation's life: at
 each stop's end they are lent the radio's `Stopped` and rest (`Parties::rest`). For its stop
 and its rest the data plane is lent the port, and what its stop leaves to do comes back with
-the machine's rest (`Carried`).
+the deadline of the machine's open request (`Carried`). A round that the machine asks for itself is made
+in the step: a retired installation goes on to its release.
 
 `data` is the pump's data half, a pass over the [data engine](../core/datapath/README.md):
 `wait` ends when the port or the network has something, when the engine owes a round, or at the
 first deadline of the two; `turn` calls each section that has work and no other, in the order
 of what the port ended, what it received or the network gave back, the engine's deadline,
 and what the network has to send. Every signal is a level, so a wait that is let go loses
-nothing. The commands of the controllers and the installation machine's inputs are not in it:
+none; the installation machine, whose wakes are no signals, has its turn in every pass while it
+waits. The commands of the controllers and the installation machine's inputs are not in it:
 its caller joins them.
 
 Its tests run over the reference model. `tests/drive.rs`: a release's memory step waits for the

@@ -10,7 +10,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_core_datapath::engine::Rest as DataRest;
 use oer_protocols_ieee80211_core_installation::{
-    End, Ended, Input, Live, Network, Order, Permit, Request, Rest, Tell, Waited,
+    End, Ended, Input, Live, Network, Order, Permit, Request, Tell, Waited,
 };
 use oer_protocols_ieee80211_runtime::installation::{MachineOf, Parties, drive};
 use oer_protocols_ieee80211_testing_conformance::data_mpdu;
@@ -81,7 +81,7 @@ fn channel() -> Option<SupportedChannel<ModelCaps>> {
     SupportedChannel::new(permitted)
 }
 
-/// A step and every round it asks for, from `input`.
+/// A step from `input`.
 fn step<'id>(
     machine: &mut MachineOf<'id, Port<'id>>,
     input: Input<'id, SupportedChannel<ModelCaps>>,
@@ -89,10 +89,7 @@ fn step<'id>(
     party: &mut Party<'id>,
 ) {
     let mut cx = Context::from_waker(Waker::noop());
-    let mut rest = drive(machine, input, port, party, &mut cx, NOW).machine;
-    while rest == Rest::Round {
-        rest = drive(machine, Input::Turn, port, party, &mut cx, NOW).machine;
-    }
+    let _ = drive(machine, input, port, party, &mut cx, NOW);
 }
 
 /// Run `body` with a fresh installation of the model, its machine placed

@@ -457,13 +457,16 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
     /// it is the window's start and no buffered MPDU follows it, so it goes
     /// out at once and the window moves past it. Otherwise nothing changed
     /// and the MPDU needs [`Self::ingest`]. The agreement's inactivity
-    /// restarts as for an ingested MPDU; no hole opens or closes.
+    /// restarts as for an ingested MPDU, and a hole behind it has its own
+    /// time from now.
     pub fn try_ingest_immediate(
         &mut self,
         now: Instant,
         frame: RxReorderMpdu,
+        gap_timeout: Duration,
     ) -> Result<bool, RxBlockAckError> {
         let inactivity = self.next_inactivity(now)?;
+        let gap = gap_deadline(now, gap_timeout)?;
         let taken = self
             .reorder
             .try_ingest_immediate(frame)
@@ -471,6 +474,8 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
             .is_some();
         if taken {
             self.inactivity = inactivity;
+            self.gap = GapWait::Idle;
+            self.update_gap(gap);
         }
         Ok(taken)
     }
@@ -483,11 +488,17 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
     ) -> Result<RxReorderRelease<WINDOW>, RxBlockAckError> {
         let inactivity = self.next_inactivity(now)?;
         let gap = gap_deadline(now, gap_timeout)?;
+        let start = self.reorder.next_sequence();
         let released = self
             .reorder
             .ingest(frame)
             .map_err(RxBlockAckError::Reorder)?;
         self.inactivity = inactivity;
+        if self.reorder.next_sequence() != start {
+            // The hole that was waited for is behind the window: one that is open now
+            // is another.
+            self.gap = GapWait::Idle;
+        }
         self.update_gap(gap);
         Ok(released)
     }

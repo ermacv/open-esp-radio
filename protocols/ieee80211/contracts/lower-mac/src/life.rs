@@ -226,7 +226,9 @@ pub enum StartPoll<'id> {
 }
 
 /// A start that failed: the port stopped what it began before it
-/// answered, and the radio is stopped.
+/// answered, and the radio is stopped. What the port saw meanwhile has its answer
+/// with it: no fact stands that it needs a stop
+/// ([`Facts::needs_stop`](crate::Facts::needs_stop)), and no deadline of that start.
 #[derive(Debug)]
 pub struct StartFailed<'id> {
     /// The radio's position: stopped.

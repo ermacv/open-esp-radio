@@ -218,7 +218,7 @@ fn a_restarted_window_holds_nothing_and_waits_for_nothing() {
     assert_eq!(receiver.hole(), None);
     assert!(
         receiver
-            .try_ingest_immediate(clock.now(), frame(50, 1))
+            .try_ingest_immediate(clock.now(), frame(50, 1), gap)
             .unwrap()
     );
     assert_eq!(
@@ -286,6 +286,39 @@ fn a_hole_expires_even_with_continuous_out_of_order_rx() {
     let release = receiver.expire_gap(clock.now(), gap).unwrap().unwrap();
     assert_eq!(released(&release), [1, 2]);
     assert_eq!(receiver.deadline(), None);
+}
+
+/// Two holes: a frame that comes late closes the first, and the second has its whole time from
+/// then, whether the late frame let others go or was alone.
+#[test]
+fn a_second_hole_has_its_own_time_once_a_frame_closed_the_first() {
+    let gap = Duration::from_millis(100);
+    // 4094 is missing, and behind it 0 (4095 waits) or 4095 itself.
+    for held in [&[(4095, 1), (1, 3)][..], &[(0, 2)][..]] {
+        let clock = VirtualClock::new();
+        let mut receiver = session(&clock, 0);
+        for (sequence, slot) in held {
+            receiver
+                .ingest(clock.now(), frame(*sequence, *slot), gap)
+                .unwrap();
+        }
+        let first = receiver.deadline().unwrap();
+        clock.advance(Duration::from_millis(90)).unwrap();
+        let late = frame(4094, 0);
+        if !receiver
+            .try_ingest_immediate(clock.now(), late, gap)
+            .unwrap()
+        {
+            receiver.ingest(clock.now(), late, gap).unwrap();
+        }
+        let second = clock.now().checked_add(gap).unwrap();
+        assert_eq!(receiver.deadline(), Some(second));
+        clock.advance_to(first);
+        assert!(receiver.expire_gap(clock.now(), gap).unwrap().is_none());
+        clock.advance_to(second);
+        assert!(receiver.expire_gap(clock.now(), gap).unwrap().is_some());
+        assert_eq!(receiver.deadline(), None);
+    }
 }
 
 #[test]

@@ -36,8 +36,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     GroupIs, GroupNow, GroupPlace, InterfaceLayout, InterfaceRights, InterfaceRole, KeyIs,
     KeyPlace, KeyWritten, Layout, LayoutRights, LinkCommands, LiveRunning, NewPairwise,
     PairwiseSlot, PortBase, PortWake, RadioLayout, RadioPort, ReceivePort, Rest, RetunePoll, Round,
-    RuleIs, RuleNow, RulePlace, RxCryptoStatus, RxEvidence, RxMetadata, Signal, StartPoll, Station,
-    StationHe, StationReceive, StopFrom, StopPoll, StopRight, Stopped, TransmitGate, ValueCommand,
+    RuleIs, RuleNow, RulePlace, RxCryptoStatus, RxEvidence, RxMetadata, Signal, StartFailed,
+    StartPoll, Station, StationHe, StationReceive, StopFrom, StopPoll, StopRight, Stopped,
+    TransmitGate, ValueCommand,
 };
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
@@ -76,6 +77,8 @@ pub trait Harness<'id, L: Layout> {
     fn raise(&mut self, index: usize);
     /// Keep the MAC busy: the next stop's last resort runs.
     fn hold_busy(&mut self);
+    /// The next start fails.
+    fn fail_start(&mut self);
     /// Keep the next frames on the air until [`Self::release_air`].
     fn hold_air(&mut self);
     /// Let the air end what it holds.
@@ -1165,6 +1168,51 @@ pub fn the_indication_holds_until_the_stop<'id, H, const G: usize, const A: usiz
     }
 }
 
+/// **A failed start is an answer too**: the indication that rose between a start and its failure
+/// stands no longer, since no stop is asked of a stopped radio, and the next run is as the first.
+pub fn a_failed_start_answers_its_indication<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    let before = harness.state();
+    let (running, _live) = run(harness, &mut rights);
+    let first = harness.record();
+    stop(harness, &mut rights, running);
+    for anomaly in 0..harness.anomalies() {
+        harness.fail_start();
+        let channel = harness.channel();
+        let stopped = rights.stopped.take().expect("the radio is stopped");
+        let mut starting = harness.port().start(stopped, channel, NOW);
+        harness.raise(anomaly);
+        assert!(
+            harness
+                .port()
+                .poll_facts(&mut cx(), NOW)
+                .needs_stop
+                .is_raised()
+        );
+        rights.stopped = Some(loop {
+            match harness.port().poll_start(starting, &mut cx(), NOW) {
+                Err(StartFailed { stopped, .. }) => break stopped,
+                Ok(StartPoll::Pending(again)) => starting = again,
+                Ok(StartPoll::Running(..)) => panic!("the start fails"),
+            }
+        });
+        assert!(
+            harness.port().poll_facts(&mut cx(), NOW).is_empty(),
+            "the failure is the answer"
+        );
+        assert_eq!(harness.port().deadline(), None);
+        assert_eq!(harness.state(), before);
+        let (running, _live) = run(harness, &mut rights);
+        assert_eq!(harness.record(), first, "the next run is as the first");
+        assert!(harness.port().poll_facts(&mut cx(), NOW).is_empty());
+        stop(harness, &mut rights, running);
+    }
+}
+
 /// What the port says of its receive side.
 fn receive_fact<'id, H, L: Layout>(harness: &mut H) -> Signal
 where
@@ -1269,6 +1317,8 @@ pub fn the_transmit_fact_stands_until_the_settlement<'id, H, const G: usize, con
     harness.release_air();
     for _ in 0..2 {
         assert_eq!(fact(harness), Signal::Raised, "it ended and is not settled");
+        // The air of the next chain says nothing of the one that ended.
+        harness.hold_air();
     }
     assert_eq!(harness.settle(), Some((Ac::Voice, Acknowledged::Yes)));
     assert_eq!(fact(harness), Signal::Quiet, "nothing is left to settle");

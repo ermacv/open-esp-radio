@@ -200,6 +200,10 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
     fn hold_busy(&mut self) {
         self.port.hold_busy();
     }
+    fn fail_start(&mut self) {
+        self.port
+            .fail_start(oer_protocols_ieee80211_contracts_lower_mac::StartFailure::Bound);
+    }
     fn hold_air(&mut self) {
         for category in WmmAccessCategory::ALL {
             self.port.set_air(category, Air::Hold);
@@ -313,6 +317,13 @@ fn the_indication_holds_until_the_stop() {
     installed(|mut model, rights| {
         model.port.hold_stop();
         suite::the_indication_holds_until_the_stop(&mut model, rights);
+    });
+}
+
+#[test]
+fn a_failed_start_answers_its_indication() {
+    installed(|mut model, rights| {
+        suite::a_failed_start_answers_its_indication(&mut model, rights);
     });
 }
 
@@ -933,5 +944,47 @@ fn a_frame_goes_as_it_was_laid_fails_when_the_chain_is_stuck() {
     transmitting(|model, _| {
         model.port.fault(Fault::DetachStuck);
         suite::transmit::a_frame_goes_as_it_was_laid(model);
+    });
+}
+
+/// A pairwise key written while a chain under it is on the air is counted,
+/// its installation and its removal each; another place's key, and a key
+/// written once the chain ended, are not.
+#[test]
+fn a_key_written_under_a_protected_chain_on_the_air_is_counted() {
+    use WmmAccessCategory as Ac;
+    use oer_protocols_ieee80211_contracts_lower_mac::{KeyPlace, KeyWritten, NewPairwise};
+    transmitting(|model, station| {
+        let [pairwise] = station.pairwise;
+        let mut key = KeyPlace::new(pairwise, ());
+        let new = || NewPairwise {
+            peer: oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([
+                2, 0, 0, 0, 0, 2,
+            ]))
+            .unwrap(),
+            key: oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(&[1; 16]),
+            spp: oer_protocols_ieee80211_wire::security::Spp::NotNegotiated,
+            live: (),
+        };
+        // Each of its two writes in turn: what it did, and what was counted.
+        macro_rules! write {
+            () => {{
+                let written = key.write(&mut model.port, |()| Some(new()), |()| Some(()));
+                (written, model.port.counts().keys_under_air)
+            }};
+        }
+        model.port.set_air(Ac::Voice, Air::Hold);
+        send_one(model, Ac::Voice, ModelLink { key: Some(1) });
+        assert_eq!(write!(), (Some(KeyWritten::Installed), 0));
+        assert_eq!(write!(), (Some(KeyWritten::Removed), 0));
+        model.port.set_air(Ac::Voice, Air::Ack);
+        assert_eq!(settle_one(model), Some(Ac::Voice));
+        model.port.set_air(Ac::Voice, Air::Hold);
+        send_one(model, Ac::Voice, ModelLink { key: Some(0) });
+        assert_eq!(write!(), (Some(KeyWritten::Installed), 1));
+        assert_eq!(write!(), (Some(KeyWritten::Removed), 2));
+        model.port.set_air(Ac::Voice, Air::Ack);
+        assert_eq!(settle_one(model), Some(Ac::Voice));
+        assert_eq!(write!(), (Some(KeyWritten::Installed), 2));
     });
 }
