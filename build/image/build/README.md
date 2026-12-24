@@ -152,7 +152,8 @@ image linker's analysis specification carries the same set.
 `cargo fw probe` emits reachability reports only, even for runtime-linked binaries;
 it does not run this gate. Its stacks are sized as an image's: a proven
 bound, else the size the probe declares.
-`cargo fw flash` uses an existing bundle without rerunning its checks.
+`cargo fw flash` uses an existing bundle without rerunning its checks. An image of the
+ESP-IDF catalog it builds where the build is not current, and bundles beside it.
 For app `build`, a `partial + ?` interrupt stack or an exceeded budget fails
 the build and CI. A task stack follows the interrupt stacks' rule of size: a
 proven bound sizes it with the margin, at link time by the image linker (see the [image linker](../linker/README.md)); a task stack whose

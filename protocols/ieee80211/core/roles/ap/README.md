@@ -133,13 +133,13 @@ The core names none of them (`ApPolicyValues`). The vendor's:
 
 | Value | Vendor | Source |
 | --- | --- | --- |
-| `association` | 15 s | `libnet80211.a[ieee80211_hostap.o]::hostap_handle_timer_process` +0x192..0x1b8 |
+| `association` | 15 s | `libnet80211.a[ieee80211_hostap.o]::hostap_handle_timer_process` +0x196..0x1bc |
 | `handshake_first` | 1 s; hostapd 100 ms | ESP-IDF `components/wpa_supplicant/src/ap/wpa_auth.c`, `wpa_send_eapol`; hostapd `src/ap/wpa_auth.c`, `eapol_key_timeout_first` |
 | `handshake_later` | 1 s; hostapd the same | the same functions |
 | `handshake_repeats` | 3 (four transmissions) | the same file of ESP-IDF, `dot11RSNAConfigPairwiseUpdateCount` |
 | `sae` | tokens from 2 open exchanges on, an exchange kept 15 s, a token's key 60 s | ESP-IDF `components/wpa_supplicant/src/ap/ap_config.h`, `SAE_ANTI_CLOGGING_THRESHOLD`; the node's 15 s above; `src/ap/comeback_token.c` |
 | `sa_query` | 200 ms, 1 024 ms, 10 Requests | `libnet80211.a[ieee80211_hostap.o]::ap_try_sa_query_process` |
-| `inactivity` | 300 s | `hostap_handle_timer_process` +0xec..0x150 |
+| `inactivity` | 300 s | `hostap_handle_timer_process` +0xd8..0x13c |
 
 ## Limits
 

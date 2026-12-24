@@ -339,7 +339,7 @@ description = "_oracles/libphy.a sha256 51497819736295c9b33d6775495dade4c6fb39db
 
 [[sources]]
 id = "BLOB_LIBPHY_PHY_FE_REG_UPDATE"
-description = "_oracles/libphy.a sha256 51497819736295c9b33d6775495dade4c6fb39db887edfe095608c670d9ae223; complete phy_reg.o libphy[phy_reg.o]::phy_fe_reg_update size 0x32"
+description = "_oracles/libphy.a sha256 51497819736295c9b33d6775495dade4c6fb39db887edfe095608c670d9ae223; complete libphy[phy_reg.o]::phy_fe_reg_update size 0x32"
 
 [[sources]]
 id = "BLOB_LIBPHY_PHY_TXDC_PWDET"
@@ -351,11 +351,11 @@ description = "_oracles/libphy.a sha256 51497819736295c9b33d6775495dade4c6fb39db
 
 [[sources]]
 id = "BLOB_LIBCOEX_PHY_GRANT_PROTECT"
-description = "espressif/esp-coex-lib commit fa152b3b6b2e3c5e3a57e55fcf4b005a4e28cef9, esp32s31/libcoexist.a, sha256 01c1b4f2b86cbc3024a2b51f3f104ea7937fc721a4ee57b53146fea6608836bb; complete coexist_api.o libcoexist[coexist_api.o]::phy_acquire_grant_protect calls libcoexist[coexist_core.o]::coex_core_request(2, 48, 0, 0) and libcoexist[coexist_api.o]::phy_release_grant_protect calls libcoexist[coexist_core.o]::coex_core_release(2, 48). Complete coexist_core.o libcoexist[coexist_core.o]::coex_core_timer_idx_get accepts events 1 through 48; its 48-byte switch table maps event 48 to timer index 5 and every other event to 0 through 4 or 0xff. The complete coexist_hw.o timer leaves are byte-identical to the earlier archive, so index 5 addresses the sixth 0x10-byte entry at 0x2010f450. The coex_pti_tab object in .dram1.2 is 49 bytes, with event 48 = 15. The strong hooks replace the empty weak libphy[phy_track.o]::phy_acquire_grant_protect/libphy[phy_track.o]::phy_release_grant_protect of the paired esp-phy-lib archive. Acquire calls the core at +0x10, release at +0x0c; both retain the result and conditionally call the time callback and coexist_printf on a nonzero result. This is no tail transfer or stronger RF grant acknowledgement."
+description = "espressif/esp-coex-lib commit fa152b3b6b2e3c5e3a57e55fcf4b005a4e28cef9, esp32s31/libcoexist.a, sha256 01c1b4f2b86cbc3024a2b51f3f104ea7937fc721a4ee57b53146fea6608836bb; complete libcoexist[coexist_api.o]::phy_acquire_grant_protect calls libcoexist[coexist_core.o]::coex_core_request(2, 48, 0, 0) and libcoexist[coexist_api.o]::phy_release_grant_protect calls libcoexist[coexist_core.o]::coex_core_release(2, 48). Complete libcoexist[coexist_core.o]::coex_core_timer_idx_get accepts events 1 through 48; its 48-byte switch table maps event 48 to timer index 5 and every other event to 0 through 4 or 0xff. The complete coexist_hw.o timer leaves are byte-identical to the earlier archive, so index 5 addresses the sixth 0x10-byte entry at 0x2010f450. The coex_pti_tab object in .dram1.2 is 49 bytes, with event 48 = 15. The strong hooks replace the empty weak libphy[phy_track.o]::phy_acquire_grant_protect/libphy[phy_track.o]::phy_release_grant_protect of the paired esp-phy-lib archive. Acquire calls the core at +0x10, release at +0x0c; both retain the result and conditionally call the time callback and coexist_printf on a nonzero result. This is no tail transfer or stronger RF grant acknowledgement."
 
 [[sources]]
 id = "BLOB_LIBCOEX_HW_TIMER"
-description = "espressif/esp-coex-lib commit fa152b3b6b2e3c5e3a57e55fcf4b005a4e28cef9, esp32s31/libcoexist.a, sha256 01c1b4f2b86cbc3024a2b51f3f104ea7937fc721a4ee57b53146fea6608836bb; complete coexist_hw.o libcoexist[coexist_hw.o]::coex_hw_timer_set/enable/disable/force/unforce leaves prove the 0x2010f400 + index*0x10 bank, word offsets and ordered RMW masks. Complete coexist_core.o libcoexist[coexist_core.o]::coex_core_timer_idx_get guards event numbers 1 through 48 and its complete 48-byte switch table contains only timer indices 0 through 5 or 0xff; event 48 selects timer 5, the PHY grant-protect request. Complete libcoexist[coexist_core.o]::coex_core_request maps request kinds 0 through 4 to the timer client field through its five-byte table 02 01 00 03 04 and asserts on any larger kind."
+description = "espressif/esp-coex-lib commit fa152b3b6b2e3c5e3a57e55fcf4b005a4e28cef9, esp32s31/libcoexist.a, sha256 01c1b4f2b86cbc3024a2b51f3f104ea7937fc721a4ee57b53146fea6608836bb; complete libcoexist[coexist_hw.o]::coex_hw_timer_set/enable/disable/force/unforce leaves prove the 0x2010f400 + index*0x10 bank, word offsets and ordered RMW masks. Complete libcoexist[coexist_core.o]::coex_core_timer_idx_get guards event numbers 1 through 48 and its complete 48-byte switch table contains only timer indices 0 through 5 or 0xff; event 48 selects timer 5, the PHY grant-protect request. Complete libcoexist[coexist_core.o]::coex_core_request maps request kinds 0 through 4 to the timer client field through its five-byte table 02 01 00 03 04 and asserts on any larger kind."
 
 [[sources]]
 id = "BLOB_LIBCOEX_TIMER_CLOCK"
@@ -563,3 +563,7 @@ description = "SOURCE: s31-c rev0 stand hw16-20261026-ble-lp-lanes-02, lease #88
 [[sources]]
 id = "BLOB_LIBPHY_PHY_TXIQ_CAL_INIT"
 description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; complete phy_txiq_cal_init body, size 0x14c: after phy_set_channel_dcode(6) it reads bit 6 of analog-I2C block 0x62 register 0x13 (phy_i2c_readReg_Mask(0x62, 1, 0x13, 6, 6)); non-zero, it reads the external codes, bits 5:0 of registers 0x13 and 0x14; zero, the internal codes of registers 0x11 and 0x12 (Blobray function-records, 2026-12-18)."
+
+[[sources]]
+id = "BLOB_LIBCOEX_SEVENTH_TIMER"
+description = "SOURCE: esp-coex-lib 5c9ffdeae3c0ec601c59cf740c950ab558dfe1ab, esp32s31/libcoexist.a sha256 8806b9ce293d79e99be94e1c1b1ed72a9e725fb7692f27bf29c27421f2f6b191. The 48-byte switch table of libcoexist[coexist_core.o]::coex_core_timer_idx_get, libcoexist[coexist_core.o]::CSWTCH.31, gives event 9 the timer index 6; at fa152b3b6b2e3c5e3a57e55fcf4b005a4e28cef9 it gave 0xff, and its other 47 octets are the same. coexist_hw.o, whose leaves address 0x2010f400 + index * 0x10, is the same file in both, so index 6 is the seventh entry, at 0x2010f460. The commit's own words: 'set hw timer pti for null data tx'."

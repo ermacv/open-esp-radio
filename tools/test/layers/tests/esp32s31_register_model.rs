@@ -399,10 +399,11 @@ fn the_esp32s31_policy_loads_over_the_root() {
         .filter(|register| register.instance == "COEX" && register.key == "CONFIGURATION%s")
         .count();
     for timer in 0..timer_count {
-        let expected = if timer == 5 {
-            "PhyGrantProtectTimer"
-        } else {
-            "CoexPolicyTimers"
+        let expected = match timer {
+            5 => Some("PhyGrantProtectTimer"),
+            // The vendor's for a transmitted Null, which nothing of ours sets.
+            6 => None,
+            _ => Some("CoexPolicyTimers"),
         };
         for register in [
             "CONFIGURATION",
@@ -411,7 +412,16 @@ fn the_esp32s31_policy_loads_over_the_root() {
             "DISABLE_CONTROL",
         ] {
             let word = format!("COEX.{register}{timer}");
-            assert_eq!(word_owner(&word), expected, "{word}");
+            match expected {
+                Some(expected) => assert_eq!(word_owner(&word), expected, "{word}"),
+                None => assert!(
+                    matches!(
+                        policy.claim(&word),
+                        Some(Claim::Whole(Holder::Unclaimed(_)))
+                    ),
+                    "{word}"
+                ),
+            }
         }
     }
     // The split trigger word: each channel's owner holds its own bits.

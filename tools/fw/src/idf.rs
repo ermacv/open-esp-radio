@@ -1,10 +1,12 @@
 //! `cargo fw idf`: list and build the catalog of tracked ESP-IDF firmware
-//! ([`oer_build_image_build::esp_idf::catalog`], which builds it).
+//! ([`oer_build_image_build::esp_idf::catalog`], which builds it), and the bundle by
+//! which `cargo fw flash` writes one of its images.
 
 use std::path::Path;
 
-use oer_build_image_build::Result;
 use oer_build_image_build::esp_idf::catalog::{self, entries, entry};
+use oer_build_image_build::{Result, exclusion};
+use oer_build_image_bundle::ImageBundle;
 use oer_build_image_esp_idf as idf;
 
 /// `cargo fw idf list`: image, chip, project and last build.
@@ -29,6 +31,30 @@ pub fn list(root: &Path) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// The image bundle of the catalog image `image`, built against the pinned ESP-IDF where
+/// its build is not current, in its project's output; none if the catalog has no such
+/// image.
+///
+/// # Errors
+/// An image that is held, with its reason; a build that fails.
+pub fn bundle(
+    parent: oer_os_process::Parent,
+    root: &Path,
+    image: &str,
+) -> Result<Option<ImageBundle>> {
+    let entries = entries(&oer_os_files::Host, root)?;
+    let Some(entry) = entries.iter().find(|entry| entry.image == image) else {
+        return Ok(None);
+    };
+    if let Some(reason) = &entry.hold {
+        return Err(format!("`{image}` is held: {reason}").into());
+    }
+    let build = catalog::build(parent, root, image)?;
+    let output = idf::output(root, &entry.project(root)).join("bundle");
+    let lease = exclusion::lease(&output)?;
+    catalog::bundle(&oer_os_files::Host, lease, root, entry, &build).map(Some)
 }
 
 /// `cargo fw idf build IMAGE`: build against the pinned ESP-IDF and print

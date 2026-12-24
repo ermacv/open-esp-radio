@@ -23,8 +23,8 @@ cargo fw idf build wifi-injector-peer
 cargo fw idf build wifi-injector-vendor-reference
 ```
 
-`cargo fw flash` writes only the S31 images of `examples/`, `hil/images/`
-and `hil/probes/`, so a leased command writes a catalog build with
+`cargo fw flash` writes the boards of the ESP32-S31 alone, the reference of the catalog
+with them, so for the C5 a leased command writes a catalog build with
 ESP-IDF's `esptool` from the cache's tools (`write-flash @flash_args` in the
 build directory, `--chip`, the board's `/dev/serial/by-id` port), and the
 lease journals it:

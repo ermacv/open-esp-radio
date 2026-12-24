@@ -962,7 +962,7 @@ const DOT11B_0: RateScheduleRef = literal_schedule!(RateScheduleKind::Dot11B, 0)
 /// SOURCE(esp32s31): `libpp[trc.o]::rcUpdatePhyMode` and `libpp[trc.o]::rcGetSched`, and
 /// `libnet80211.a::ic_set_vif`, whose flag is set only by
 /// `esp_wifi_config_11b_rate`: an 802.11b-only association keeps
-/// `rc11BSchedTbl` record 3, 802.11g/n/ax use `BasicOFDMSched`, the flagged
+/// `rc11BSchedTbl` record 3, 802.11g/n/ax use `Basic11BGSched`, the flagged
 /// 802.11g association uses `rcP2P11GSchedTbl` record 7 while flagged n/ax
 /// keep the `trc_init` record, and LoRa uses `rcLoRaSchedTbl`.
 const fn control_schedule(phy: StaRateControlPhy, peering: Peering) -> RateScheduleRef {
