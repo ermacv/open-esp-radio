@@ -21,6 +21,22 @@ pub(crate) struct RouterCli {
 
 #[derive(clap::Subcommand)]
 enum RouterCommand {
+    /// Hold the router and the air until `stop` exists; throwaway.
+    Hold {
+        #[arg(long)]
+        token: std::path::PathBuf,
+        #[arg(long)]
+        stop: std::path::PathBuf,
+    },
+    /// Run the operation whose JSON comes on stdin; throwaway.
+    Op {
+        /// Where its output goes.
+        #[arg(long)]
+        output: Option<std::path::PathBuf>,
+        /// Stop it so long after it is ready.
+        #[arg(long)]
+        seconds: Option<u64>,
+    },
     /// Print the AP radio's airtime limits per access category and its
     /// total threshold as JSON, and with `--station` that station's own
     /// limits and pending airtime.
@@ -54,6 +70,22 @@ enum Category {
 
 pub(crate) fn router(owner: String, cli: RouterCli) -> Result<std::process::ExitCode> {
     let (request, router) = match cli.command {
+        RouterCommand::Hold { token, stop } => {
+            let mut client = crate::service::lease(
+                owner,
+                String::from("tasks/751, the smoke session: router, laptop, phone"),
+                vec![Claim::exclusive(ROUTER), Claim::exclusive(AIR)],
+            )?;
+            std::fs::write(&token, client.token().ok_or("no token")?)?;
+            while !stop.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            return Ok(crate::service::end_lease(
+                &mut client,
+                std::process::ExitCode::SUCCESS,
+            ));
+        }
+        RouterCommand::Op { output, seconds } => return op(owner, output, seconds),
         RouterCommand::Airtime { station } => (
             RouterOperation::AirtimeLimits { mac: station },
             Claim::shared(ROUTER),
@@ -105,4 +137,55 @@ pub(crate) fn router(owner: String, cli: RouterCli) -> Result<std::process::Exit
 /// Whether this command runs inside a lease it joins.
 fn inside_lease() -> bool {
     std::env::var(oer_lab_client::protocol::LEASE_ENV).is_ok_and(|token| !token.is_empty())
+}
+
+fn op(
+    owner: String,
+    output: Option<std::path::PathBuf>,
+    seconds: Option<u64>,
+) -> Result<std::process::ExitCode> {
+    use std::io::{Read as _, Write as _};
+    let mut text = String::new();
+    std::io::stdin().read_to_string(&mut text)?;
+    let request: RouterOperation = serde_json::from_str(&text)?;
+    let mut client = crate::service::lease(
+        owner,
+        String::from("stand router op"),
+        vec![Claim::exclusive(ROUTER), Claim::exclusive(AIR)],
+    )?;
+    let mut running = client.start(Operation::Router { request })?;
+    let mut file = output.map(std::fs::File::create).transpose()?;
+    let input = running.input();
+    let answer = loop {
+        use oer_lab_client::client::Event;
+        match running.event() {
+            Event::Output(bytes) => {
+                if let Some(file) = &mut file {
+                    file.write_all(&bytes)?;
+                }
+            }
+            Event::Ready => {
+                eprintln!("ready");
+                if let Some(seconds) = seconds {
+                    let input = running.input();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(seconds));
+                        let _ = input.cancel();
+                    });
+                }
+            }
+            Event::Lost(bytes) => eprintln!("lost {bytes}"),
+            Event::Finished(result) => break result,
+        }
+    };
+    drop(input);
+    match answer {
+        Ok(answer) => println!("{}", serde_json::to_string_pretty(&answer)?),
+        Err(error) => eprintln!("refused: {error}"),
+    }
+    drop(running);
+    Ok(crate::service::end_lease(
+        &mut client,
+        std::process::ExitCode::SUCCESS,
+    ))
 }
