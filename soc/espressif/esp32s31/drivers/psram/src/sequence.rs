@@ -20,7 +20,7 @@ use oer_soc_espressif_esp32s31_ip_cache_block::{Discarded, Line, SyncEngine};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     ReferenceDivider, ReferenceDividers, Reset,
 };
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{read_field, write_field};
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::write_field;
 use oer_soc_espressif_esp32s31_ip_memspi2_block::{self as memspi2, EntryIndex, PsramMmu};
 use oer_soc_espressif_esp32s31_ip_memspi3_block::{self as memspi3, Ended, PsramCommandPort};
 use oer_soc_espressif_esp32s31_ip_pmu_block::CurrentLimit;
@@ -384,21 +384,6 @@ where
     })?;
     let mut analog = analog;
     let values = profile.memory_pll_analog();
-    // A field is written over what its byte reads, and the bytes read 0 at first.
-    deadline
-        .poll(waits.memory_pll_bytes, || {
-            let read = read_field(
-                analog.reborrow(),
-                values.reads,
-                deadline.bounded(waits.memory_pll_transaction),
-            );
-            match read {
-                Ok(0) => None,
-                Ok(_) => Some(Ok(())),
-                Err(fault) => Some(Err(fault)),
-            }
-        })?
-        .map_err(PsramStartFailure::Analog)?;
     let mut set = |value| {
         write_field(
             analog.reborrow(),

@@ -5,7 +5,7 @@
 #[cfg(any(target_arch = "riscv32", test))]
 use core::num::NonZeroU32;
 
-use oer_portable_bus_byte_registers::{ByteField, FieldValue};
+use oer_portable_bus_byte_registers::FieldValue;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 #[cfg(any(target_arch = "riscv32", test))]
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CpuRoot;
@@ -199,18 +199,6 @@ pub const MEMORY_PLL_IR_CAL_ENX_CAP_CLEAR: FieldValue<Request> =
 /// The memory PLL's reference `I2C_MPLL_DHREF`, 3; the chip's own is 1
 /// (HW_S31_MPLL_START_20261224).
 pub const MEMORY_PLL_DHREF: FieldValue<Request> = memory_pll_field!(dhref::DHREF = 3);
-
-/// The memory PLL's `I2C_MPLL_IR_CAL_RSTB`, which reads 1 once the PLL's bytes read: right
-/// after its power they read 0, and a field written over that clears its neighbours, this one
-/// among them (HW_S31_MPLL_START_20261224).
-pub const MEMORY_PLL_IR_CAL_RSTB: ByteField<Request> = const {
-    match routed_field(
-        oer_soc_espressif_esp32s31_pac::analog_i2c::mpll::ir_cal_ext_cap::IR_CAL_RSTB,
-    ) {
-        Some(field) => field,
-        None => panic!("a host serves the memory PLL's block"),
-    }
-};
 
 #[cfg(test)]
 mod frequency_tests {

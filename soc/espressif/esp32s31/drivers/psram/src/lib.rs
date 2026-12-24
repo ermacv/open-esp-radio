@@ -11,12 +11,13 @@
 //! 2. the PHY's supply: current limited, its level set to the profile's, detector on,
 //!    powered, current unlimited, then held for its settle;
 //! 3. the memory PLL: its references set, powered and kept in the PMU's
-//!    active state, its calibration's end waited for, then the controller's
-//!    function clock opened. The PLL calibrates by itself as it gets its power, with its
-//!    analog values as its reset leaves them, and its bytes read 0 for a while
-//!    (HW_S31_MPLL_START_20261224): so the vendor's values, the capacitor and the reference
-//!    with the divider about them, are written after that first calibration and once the
-//!    bytes read, and his start, wait and stop of the calibration follow them;
+//!    active state, its calibration's end waited for, its values
+//!    written and the calibration stopped, then the controller's function clock opened. The PLL calibrates by itself as it gets its power, with its
+//!    analog values as its reset leaves them (HW_S31_MPLL_START_20261224). After that first
+//!    calibration come the vendor's values, the capacitor and the reference with the
+//!    divider about them, and his start, wait and stop of the calibration. The first wait
+//!    is ours: he writes at once. The PLL's bytes end as his do
+//!    (HW_S31_MPLL_VALUES_20261224);
 //! 4. the controller's and the command port's bus clocks, the DLL, the
 //!    pads and the chip select's timing;
 //! 5. the mode registers: MR0 (read latency, fixed latency, drive
@@ -48,7 +49,7 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_bus_byte_registers::{ByteField, FieldValue};
+use oer_portable_bus_byte_registers::FieldValue;
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_values::CounterRate;
 use oer_portable_values_bounded::{Index, Length, bits::U32};
@@ -112,16 +113,13 @@ pub const TRANSACTION_WAIT: BootWait = const {
     }
 };
 
-/// The memory PLL's analog values, in the order they are written, and the bit that says that
-/// its bytes read.
+/// The memory PLL's analog values, in the order they are written.
 ///
 /// SOURCE: ESP-IDF b30ad8ba
 /// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:535-553`
 /// (`clk_ll_mpll_set_config`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MemoryPllAnalog {
-    /// A bit that is 1 in the PLL's bytes, and 0 while they do not read yet.
-    pub reads: ByteField<Request>,
     /// The calibration's capacitor code.
     pub capacitor: FieldValue<Request>,
     /// The capacitor's calibration enabled, before the divider and the reference change.
@@ -244,8 +242,6 @@ pub struct PsramWaits {
     pub supply_settle: BootWait,
     /// The end of the memory PLL's calibration.
     pub memory_pll_calibration: BootWait,
-    /// The memory PLL's bytes to read after its power.
-    pub memory_pll_bytes: BootWait,
     /// Each wait of each analog transaction of the memory PLL.
     pub memory_pll_transaction: BootWait,
     /// Each poll of a mode register transaction, the port idle and its

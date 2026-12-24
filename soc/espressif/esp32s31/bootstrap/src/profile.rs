@@ -153,7 +153,6 @@ pub const PSRAM: psram::PsramProfile = const {
     match psram::PsramProfile::octal(
         size,
         psram::MemoryPllAnalog {
-            reads: boot::MEMORY_PLL_IR_CAL_RSTB,
             capacitor: boot::MEMORY_PLL_IR_CAL_EXT_CAP,
             enable: boot::MEMORY_PLL_IR_CAL_ENX_CAP_SET,
             reference: boot::MEMORY_PLL_DHREF,
@@ -213,14 +212,8 @@ pub const PSRAM_WAITS: psram::PsramWaits = psram::PsramWaits {
             Err(_) => panic!("a boot wait has a nonzero bound"),
         }
     },
-    // Ours: how long the PLL's bytes read 0 after its power is not measured, and the
-    // vendor's `regi2c_write_mask` waits without a bound. The calibration's bound for both.
-    memory_pll_bytes: const {
-        match BootWait::new("psram-mpll-bytes", Duration::from_millis(1)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    },
+    // Ours, as the threshold's of the brownout: the vendor's `regi2c_write_mask` waits
+    // without a bound.
     memory_pll_transaction: const {
         match BootWait::new("psram-mpll-analog", Duration::from_millis(1)) {
             Ok(wait) => wait,
@@ -235,7 +228,6 @@ const _: () = {
     let budget = oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET;
     if !budget.admits(PSRAM_WAITS.supply_settle)
         || !budget.admits(PSRAM_WAITS.memory_pll_calibration)
-        || !budget.admits(PSRAM_WAITS.memory_pll_bytes)
         || !budget.admits(PSRAM_WAITS.memory_pll_transaction)
         || !budget.admits(PSRAM_WAITS.transaction)
     {
