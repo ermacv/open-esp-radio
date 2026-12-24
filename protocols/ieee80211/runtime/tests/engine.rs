@@ -28,7 +28,6 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 };
 use oer_protocols_ieee80211_core_datapath::events::{DataEvent, DataLoss};
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
-use oer_protocols_ieee80211_core_datapath::numbers::TxNumbers;
 use oer_protocols_ieee80211_core_datapath::plane::{
     AggregateRates, BssData, PeerLink, PpduPlan, RateLesson,
 };
@@ -38,7 +37,6 @@ use oer_protocols_ieee80211_core_installation::{
     End, Ended, Input, Live, Network, Order, Permit, Request, Tell, Waited,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
-use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_runtime::data::{self, Came, NetworkReady, NetworkWake};
 use oer_protocols_ieee80211_runtime::installation::{MachineOf, Parties, drive};
 use oer_protocols_ieee80211_testing_model::{
@@ -410,7 +408,7 @@ impl<'id> Radio<'_, 'id> {
                     windows: [None; 8],
                     management: FrameProtection::Unprotected,
                 },
-                numbers: TxNumbers::new(SequenceCounter::new(SequenceNumber::ZERO), None),
+                first: SequenceNumber::ZERO,
             },
         };
         let mut data = data!(self, Flowing);
@@ -552,7 +550,8 @@ fn one_source_ready_calls_one_section() {
         (One::TheNetworkHasRoom, 1, false, 0),
         (One::TheNetworkSends, 0, true, 0),
         (One::ARoundIsOwed, 0, true, 0),
-        (One::TheDeadline, 1, false, 0),
+        // It ends the frames whose time is over: an intake too.
+        (One::TheDeadline, 1, true, 0),
     ] {
         running(|_, port, radio| {
             let mut owed = Rest::Event;

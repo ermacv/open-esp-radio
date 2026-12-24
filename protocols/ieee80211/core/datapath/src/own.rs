@@ -1,70 +1,71 @@
-//! What the engine writes itself, in the name of an interface: what a receive agreement owes
-//! its originator, an ADDBA Response or a DELBA, and the BlockAckReq that moves a recipient's
-//! window.
+//! The frames of an interface that are no data of its network: what the engine writes itself, and
+//! what the interface's controller gives it.
 //!
-//! Each is owed by a state of its own: a reply by the receive agreements, a request by the
-//! plane's window. As a frame is written its debt is over, and its record in the port says what
-//! it was; what came to nobody is owed again as its end says ([`Fate`]). They go by lists of
-//! their interface's ([`TxList::Own`]), one at a time, before the data of their access category:
-//! so what a peer counts in one line goes in one order, and what the engine writes takes one
-//! buffer.
+//! The engine writes what a receive agreement owes its originator, an ADDBA Response or a DELBA,
+//! the BlockAckReq that moves a recipient's window, and the ADDBA Request that its controller asks
+//! for. Each is owed by a state of its own. As a frame is written its debt is over; what came to
+//! nobody is owed again as its end says ([`Fate`]).
+//!
+//! Each of the two writers has a line ([`Line`]) of one frame at a time, so the engine's takes one
+//! buffer, and a frame of either says in its line how it goes and until when. They go by lists of
+//! their interface's ([`TxList::Own`]) before the data of their access category: so what a peer
+//! counts in one line goes in one order, whoever wrote it. EAPOL of a link with QoS is Data of its
+//! TID, and goes behind that TID's.
 
 use core::marker::PhantomData;
 
-use oer_portable_time_values::Instant;
+use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffSource, ChainKey, Contention, Delivery, FrameRoom, Ieee80211Capabilities, InterfaceRole,
-    Joins, LayingBlock, OpenGate, Ppdu, Publish, Published, RemainingLifetime, Seal, Sent,
-    Settlement, TxOutcome, TxResponse, VifRole,
+    Joins, LayingBlock, ManagementTxPlan, OpenGate, PhyRate, PortRate, PortRates, Ppdu, Protection,
+    Publish, Published, RemainingLifetime, RetryPlan, RetryStage, Seal, Sent, Settlement,
+    SingleOutcome, TxOutcome, TxResponse, TxStage, VifRole,
 };
-use oer_protocols_ieee80211_core_upper_mac::block_ack::RxBlockAckReply;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, RxBlockAckReply};
+use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
 use oer_protocols_ieee80211_wire::block_ack::frame::{
-    BLOCK_ACK_REQUEST_LEN, encode_block_ack_request,
+    ADDBA_ACTION_BODY_LEN, BLOCK_ACK_REQUEST_LEN, encode_block_ack_request,
 };
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CCMP_MIC_LEN, CcmpKeyId};
 use oer_protocols_ieee80211_wire::frame::{
     DurationId, FrameControlFields, FrameProtection, ManagementSubtype, set_retry_bit,
 };
+use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::management::{MANAGEMENT_HEADER_LEN, ManagementHeader};
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 use crate::names::PeerOf;
 use crate::numbers::{Drawn, KeyNumbers, KeySerial};
-use crate::plane::{
-    Contending, DataPlane, FCS_LEN, Linked, PlanRates, PpduKind, PpduPlan, Starting,
-};
-use crate::queues::{QueueId, TxList};
+use crate::plane::{Contending, DataPlane, FCS_LEN, Linked, Starting};
+use crate::queues::TxList;
 use crate::record::{
-    AggregatePlan, Attempt, EngineTx, Frame, NextWindow, PacketNumberOf, SentPlans, Settling,
-    SinglePlan, What, expired, single_reached,
+    AggregatePlan, EngineTx, Frame, NextWindow, PacketNumberOf, SentPlans, Settling, SinglePlan,
+    What, single_reached,
 };
+
+mod line;
+
+pub(crate) use line::{Lane, Line, Lying, Manner, Names, OwnId};
 
 /// The buffers that no loan takes from the engine: what it writes itself waits for no data's end.
 pub(crate) const OWN_BLOCKS: usize = 1;
 
-/// What a frame of the engine's own is, in its record.
+/// What a frame that is no data of the network's is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum OwnKind {
-    /// The ADDBA Response to a request of the peer's.
-    Response,
+    /// The ADDBA Response to a request of the peer's, of this TID.
+    Response(Tid),
     /// The end of the peer's agreement of this TID.
     Delba(Tid),
     /// The BlockAckReq of our agreement of this TID.
     Request(WmmUserPriority),
-}
-
-impl OwnKind {
-    /// The access category it contends in: a management frame the highest, and a BlockAckReq its
-    /// TID's data's (IEEE Std 802.11-2024, 10.2.3.2).
-    pub(crate) fn category(self) -> WmmAccessCategory {
-        match self {
-            Self::Response | Self::Delba(_) => WmmAccessCategory::Voice,
-            Self::Request(tid) => tid.access_category(),
-        }
-    }
+    /// The ADDBA Request that the controller asked for, of this TID.
+    Ask(WmmUserPriority),
+    /// The controller's own.
+    Given,
 }
 
 /// A frame that is owed.
@@ -74,6 +75,25 @@ pub(crate) enum Owed {
     Reply(Tid, RxBlockAckReply),
     /// A BlockAckReq to this head of the TID's window.
     Request(WmmUserPriority, SequenceNumber),
+    /// The request for an agreement of the TID, whose first number this is.
+    Ask(AgreementAsk, SequenceNumber),
+}
+
+impl Owed {
+    /// What it is, and the access category it contends in: a management frame the highest, and
+    /// a BlockAckReq its TID's data's (IEEE Std 802.11-2024, 10.2.3.2).
+    pub(crate) fn kind(&self) -> (OwnKind, WmmAccessCategory) {
+        match self {
+            Self::Reply(tid, RxBlockAckReply::Response(_)) => {
+                (OwnKind::Response(*tid), WmmAccessCategory::Voice)
+            }
+            Self::Reply(tid, RxBlockAckReply::Delba(_)) => {
+                (OwnKind::Delba(*tid), WmmAccessCategory::Voice)
+            }
+            Self::Request(tid, _) => (OwnKind::Request(*tid), tid.access_category()),
+            Self::Ask(ask, _) => (OwnKind::Ask(ask.tid), WmmAccessCategory::Voice),
+        }
+    }
 }
 
 /// What came of a frame of the engine's own.
@@ -83,33 +103,86 @@ pub enum Fate {
     Answered,
     /// It went, and nobody answered; or whether it went is not known.
     Unanswered,
-    /// It had attempts left, and does not go any more: its time was over, or its key was gone.
+    /// It never went, and does not go any more.
     Unsent,
+    /// It went, and nobody answered. It had attempts left as it left the port: its time was over,
+    /// its key was gone, its link rests, or nobody needs it.
+    CutShort,
 }
 
-/// The end of a chain of the engine's own list: of one frame.
-pub(crate) struct OwnEnd<'a, 'id, Caps, C, T, K, B, D> {
+impl Fate {
+    /// Of a frame that nobody answered and that may have reached its peer `attempts` times.
+    pub(crate) const fn unheard(attempts: u8) -> Self {
+        if attempts == 0 {
+            Self::Unsent
+        } else {
+            Self::Unanswered
+        }
+    }
+
+    /// Of a frame that left the port as it waited there, when it may have reached its peer
+    /// `attempts` times.
+    pub(crate) const fn withdrawn(attempts: u8) -> Self {
+        if attempts == 0 {
+            Self::Unsent
+        } else {
+            Self::CutShort
+        }
+    }
+}
+
+/// The end of a chain of an interface's own list: of one frame.
+pub(crate) struct OwnEnd<'a, 'id, Caps, C, K, B, D> {
     role: VifRole,
     category: WmmAccessCategory,
     sent: SentPlans<'id, Caps, K, B, D>,
     settling: Settling<'a, Caps>,
-    /// The plan of a record's peer, while its link holds.
-    plan: C,
-    /// The transmissions that a plan makes now.
-    budget: T,
+    /// How a record's frame goes, while it is not given up.
+    manner: C,
     came: Came,
 }
 
-/// What becomes of the frame of a chain of the engine's own.
-#[derive(Clone, Copy, Debug)]
-pub enum Came {
-    /// It lies in its list again and goes once more; or the port asked of none.
-    Stays,
+/// What becomes of a frame of a line.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum Came {
+    /// Nothing: the port asked of none.
+    #[default]
+    Nothing,
+    /// It is on the air.
+    Went(OwnId),
+    /// It lies in its list again and goes once more; it may have reached its peer so often.
+    Stays(OwnId, u8),
     /// It left the port.
-    Left(Frame, Fate),
+    Left(OwnId, Fate),
 }
 
-/// What the end of a chain of the engine's own came to.
+/// What a frame comes to at `now`, as `outcome` says of the single MPDU that it went as; its record
+/// is given the attempt. Without a `manner` it was given up, and does not go again.
+pub(crate) fn came<A, D>(
+    record: &mut Frame,
+    id: OwnId,
+    outcome: &SingleOutcome<A, D>,
+    manner: Option<Manner>,
+    now: Instant,
+) -> Came {
+    if single_reached(outcome) {
+        record.what = record.what.attempted();
+    }
+    let (_, attempts) = record.attempts();
+    let unheard = Fate::unheard(attempts);
+    match outcome {
+        outcome if outcome.is_delivered() => Came::Left(id, Fate::Answered),
+        TxOutcome::Ended(_) if manner.is_some_and(|manner| !manner.over(attempts, now)) => {
+            Came::Stays(id, attempts)
+        }
+        TxOutcome::Ended(_)
+        | TxOutcome::Indeterminate(_)
+        | TxOutcome::Withdrawn(_)
+        | TxOutcome::Expired { .. } => Came::Left(id, unheard),
+    }
+}
+
+/// What the end of a chain of an interface's own came to.
 #[derive(Clone, Copy, Debug)]
 pub struct OwnEnded {
     pub(crate) role: VifRole,
@@ -119,30 +192,28 @@ pub struct OwnEnded {
 
 impl OwnEnded {
     /// Where its category's contention window moves (IEEE Std 802.11-2020, 10.23.2.2).
-    pub(crate) const fn window(&self) -> NextWindow {
+    pub(crate) const fn window(self) -> NextWindow {
         match self.came {
             Came::Left(..) => NextWindow::Least,
-            Came::Stays => NextWindow::Widened,
+            Came::Stays(..) | Came::Went(_) | Came::Nothing => NextWindow::Widened,
         }
     }
 }
 
-impl<'a, 'id, Caps, C, T, K, B, D> OwnEnd<'a, 'id, Caps, C, T, K, B, D> {
+impl<'a, 'id, Caps, C, K, B, D> OwnEnd<'a, 'id, Caps, C, K, B, D> {
     pub(crate) const fn new(
         (role, category): (VifRole, WmmAccessCategory),
         sent: SentPlans<'id, Caps, K, B, D>,
         settling: Settling<'a, Caps>,
-        plan: C,
-        budget: T,
+        manner: C,
     ) -> Self {
         Self {
             role,
             category,
             sent,
             settling,
-            plan,
-            budget,
-            came: Came::Stays,
+            manner,
+            came: Came::Nothing,
         }
     }
 
@@ -155,82 +226,48 @@ impl<'a, 'id, Caps, C, T, K, B, D> OwnEnd<'a, 'id, Caps, C, T, K, B, D> {
     }
 }
 
-impl<Caps, C, T, K, B, D, const PEERS: usize> OwnEnd<'_, '_, Caps, C, T, K, B, D>
-where
-    Caps: Ieee80211Capabilities,
-    C: Fn(&Frame) -> Option<PpduPlan<PEERS>>,
-    T: FnMut(PpduPlan<PEERS>) -> u16,
-{
-    /// What becomes of `record`; `None`: it goes again.
-    fn fate(&mut self, record: &mut Frame) -> Option<Fate> {
-        let Settling::Running { now, edca } = self.settling else {
-            return Some(Fate::Unanswered);
+impl<Caps, C: Fn(&Frame) -> Option<Manner>, K, B, D> OwnEnd<'_, '_, Caps, C, K, B, D> {
+    fn settle(&mut self, record: &mut Frame) -> Came {
+        // Nothing else lies in such a list, and each frame of it goes alone.
+        let What::Own(id, _) = record.what else {
+            return Came::Nothing;
         };
-        // Of a link that ended: who hears of it asks for nothing any more.
-        let Some(plan) = (self.plan)(record) else {
-            return Some(Fate::Unanswered);
-        };
-        let Sent::Single { outcome, .. } = &self.sent else {
-            return Some(Fate::Unanswered);
-        };
-        if single_reached(outcome) {
-            record.what = record.what.attempted();
-        }
-        let unheard = if record.reached_air() {
-            Fate::Unanswered
-        } else {
-            Fate::Unsent
-        };
-        match outcome {
-            outcome if outcome.is_delivered() => Some(Fate::Answered),
-            TxOutcome::Indeterminate(_) | TxOutcome::Withdrawn(_) | TxOutcome::Expired { .. } => {
-                Some(unheard)
+        match (&self.settling, &self.sent) {
+            (Settling::Running { now, .. }, Sent::Single { outcome, .. }) => {
+                let manner = (self.manner)(record);
+                came(record, id, outcome, manner, *now)
             }
-            TxOutcome::Ended(_) => {
-                let (_, attempts) = record.attempts();
-                let over = u16::from(attempts) >= (self.budget)(plan)
-                    || expired(
-                        record,
-                        record.admitted,
-                        now,
-                        edca.msdu_lifetime(self.category),
-                    );
-                over.then_some(unheard)
+            (Settling::Resting, _) | (_, Sent::Aggregate { .. }) => {
+                Came::Left(id, Fate::Unanswered)
             }
         }
     }
 }
 
-impl<Caps, C, T, K, B, D, const PEERS: usize> Settlement<Frame>
-    for OwnEnd<'_, '_, Caps, C, T, K, B, D>
-where
-    Caps: Ieee80211Capabilities,
-    C: Fn(&Frame) -> Option<PpduPlan<PEERS>>,
-    T: FnMut(PpduPlan<PEERS>) -> u16,
+impl<Caps, C: Fn(&Frame) -> Option<Manner>, K, B, D> Settlement<Frame>
+    for OwnEnd<'_, '_, Caps, C, K, B, D>
 {
     fn frame(&mut self, record: &mut Frame) -> Delivery {
-        match self.fate(record) {
-            Some(fate) => {
-                self.came = Came::Left(*record, fate);
-                Delivery::Leaves
-            }
-            None => Delivery::Kept,
+        self.came = self.settle(record);
+        match self.came {
+            Came::Stays(..) => Delivery::Kept,
+            Came::Left(..) | Came::Went(_) | Came::Nothing => Delivery::Leaves,
         }
     }
 
     fn lost(&mut self, record: &mut Frame) {
-        let fate = self.fate(record).unwrap_or(Fate::Unanswered);
-        self.came = Came::Left(*record, fate);
+        self.came = match self.settle(record) {
+            Came::Stays(id, attempts) => Came::Left(id, Fate::unheard(attempts)),
+            left => left,
+        };
     }
 
     fn retry(&mut self, record: &Frame, mpdu: &mut [u8]) {
         // The Retry bit is of data and management frames: a control frame has none (IEEE Std
         // 802.11-2020, 9.2.4.1.6).
-        let marked = match record.what {
-            What::Own(OwnKind::Request(_), _) => false,
-            What::Own(OwnKind::Response | OwnKind::Delba(_), _) | What::Msdu(_) => true,
-        };
-        if marked
+        let control =
+            matches!(record.what, What::Own(id, _) if matches!(id.kind, OwnKind::Request(_)));
+        if !control
             && record.reached_air()
             && let Some(field) = mpdu.first_chunk_mut::<2>()
         {
@@ -265,7 +302,8 @@ impl<X> Linked<X> {
     >(
         &mut self,
         port: &mut P,
-        owed: &Owed,
+        (id, owed): (OwnId, &Owed),
+        own: &mut SequenceCounter,
         now: Instant,
         (place, key): (ChainKey, Option<&mut KeyNumbers>),
     ) -> Result<(), NotWritten>
@@ -280,7 +318,7 @@ impl<X> Linked<X> {
         let header = self.link.header;
         let mut block = port.lend_block().map_err(|_| NotWritten::NoBuffer)?;
         let sealed = match owed {
-            Owed::Reply(..) => self.link.management,
+            Owed::Reply(..) | Owed::Ask(..) => self.link.management,
             Owed::Request(..) => FrameProtection::Unprotected,
         };
         let drawn = match sealed {
@@ -294,32 +332,29 @@ impl<X> Linked<X> {
                 drawn
             }
         };
-        let (kind, sequence, length) = match owed {
-            Owed::Reply(tid, reply) => {
-                let sequence = self.numbers.station();
-                let bssid = match I::ROLE {
-                    VifRole::Station => header.receiver(),
-                    VifRole::AccessPoint => header.transmitter(),
-                };
-                let head = ManagementHeader {
-                    frame_control: ACTION.with_protected(sealed == FrameProtection::Protected),
-                    // The hardware writes it.
-                    duration: DurationId::from_bytes([0, 0]),
-                    receiver: header.receiver(),
-                    transmitter: header.transmitter(),
-                    bssid,
-                    sequence_control: sequence.sequence_control(),
-                }
-                .to_bytes();
-                let ccmp = drawn.map(|Drawn { ccmp, .. }| ccmp.encode());
-                let ccmp = ccmp.as_ref().map_or(&[][..], |ccmp| ccmp.as_slice());
-                let kind = match reply {
-                    RxBlockAckReply::Response(_) => OwnKind::Response,
-                    RxBlockAckReply::Delba(_) => OwnKind::Delba(*tid),
-                };
-                let length = write(block.octets(), &[&head, ccmp, reply.body()]);
-                (kind, sequence, length)
+        let mut action = |body: &[u8]| {
+            let sequence = own.take();
+            let bssid = match I::ROLE {
+                VifRole::Station => header.receiver(),
+                VifRole::AccessPoint => header.transmitter(),
+            };
+            let head = ManagementHeader {
+                frame_control: ACTION.with_protected(sealed == FrameProtection::Protected),
+                // The hardware writes it.
+                duration: DurationId::from_bytes([0, 0]),
+                receiver: header.receiver(),
+                transmitter: header.transmitter(),
+                bssid,
+                sequence_control: sequence.sequence_control(),
             }
+            .to_bytes();
+            let ccmp = drawn.map(|Drawn { ccmp, .. }| ccmp.encode());
+            let ccmp = ccmp.as_ref().map_or(&[][..], |ccmp| ccmp.as_slice());
+            (sequence, write(block.octets(), &[&head, ccmp, body]))
+        };
+        let (sequence, length) = match owed {
+            Owed::Reply(_, reply) => action(reply.body()),
+            Owed::Ask(ask, first) => action(&ask.body(*first)),
             Owed::Request(tid, head) => {
                 let request = encode_block_ack_request(
                     header.receiver(),
@@ -327,8 +362,7 @@ impl<X> Linked<X> {
                     tid.tid(),
                     *head,
                 );
-                let length = write(block.octets(), &[&request]);
-                (OwnKind::Request(*tid), *head, length)
+                (*head, write(block.octets(), &[&request]))
             }
         };
         let mic = if drawn.is_some() { CCMP_MIC_LEN } else { 0 };
@@ -349,10 +383,11 @@ impl<X> Linked<X> {
                         .into(),
                 ),
                 admitted: now,
-                what: What::Own(kind, 0),
+                what: What::Own(id, 0),
             },
         };
-        let list = TxList::Own(I::ROLE, kind.category());
+        let (_, category) = owed.kind();
+        let list = TxList::Own(I::ROLE, category);
         let Ok(()) =
             port.lay_block::<I, core::convert::Infallible>(list, block, length, |_| Ok(laying));
         Ok(())
@@ -365,10 +400,15 @@ const ACTION: FrameControlFields = match FrameControlFields::management(Manageme
     None => panic!("an Action is a management frame"),
 };
 
-/// The octets of the longest frame that the engine writes: a protected ADDBA Response, or a
-/// BlockAckReq.
+/// The octets of the longest frame that the engine writes: a protected ADDBA Request or Response, or
+/// a BlockAckReq.
 const LONGEST: usize = {
-    let reply = MANAGEMENT_HEADER_LEN + CCMP_HEADER_LEN + RxBlockAckReply::LONGEST;
+    let body = if RxBlockAckReply::LONGEST > ADDBA_ACTION_BODY_LEN {
+        RxBlockAckReply::LONGEST
+    } else {
+        ADDBA_ACTION_BODY_LEN
+    };
+    let reply = MANAGEMENT_HEADER_LEN + CCMP_HEADER_LEN + body;
     if reply > BLOCK_ACK_REQUEST_LEN {
         reply
     } else {
@@ -399,46 +439,88 @@ pub(crate) fn renumber(record: &mut Frame, mpdu: &mut [u8], drawn: Drawn) {
     }
 }
 
-/// What a peer's link does now, for a frame that its interface wrote.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum PeerNow {
-    /// It is held, its key is being written, or the client sleeps.
-    Rests,
-    /// Its data goes, under this key when one is installed.
-    Goes(Option<KeySerial>),
+/// How a frame of a line goes now: its rate is one that the channel carries.
+pub(crate) struct Going<'id, K> {
+    pub(crate) id: OwnId,
+    rate: PortRate<'id, K>,
+    manner: Manner,
 }
 
-/// What a publication's head turned out to be.
-enum Head {
-    Goes,
-    /// It stays where it lies until its link's data goes.
-    Rests,
-    /// It is not to go any more, and is withdrawn.
-    Over,
+impl<'id, K: Ieee80211Capabilities> Going<'id, K> {
+    /// The frame `id`, which goes as `manner` says; `None` when the channel does not carry its
+    /// rate.
+    pub(crate) fn new<P: PortRates<'id, Caps = K>>(
+        port: &P,
+        id: OwnId,
+        manner: Manner,
+    ) -> Option<Self> {
+        let rate = port.rate(PhyRate::Legacy(manner.plan.rate()))?;
+        Some(Self { id, rate, manner })
+    }
+
+    /// The one of `going` that `record` is of.
+    pub(crate) fn of<'g>(going: &'g [Option<Self>], record: &Frame) -> Option<&'g Self> {
+        let What::Own(id, _) = record.what else {
+            return None;
+        };
+        going.iter().flatten().find(|going| going.id == id)
+    }
+
+    /// Its next transmission after `attempts`; `None` when it is not to go any more at `now`.
+    pub(crate) fn stage(&self, attempts: u8, now: Instant) -> Option<TxStage<PortRate<'id, K>>> {
+        if self.manner.over(attempts, now) {
+            return None;
+        }
+        RetryPlan::new(RetryStage {
+            rate: self.rate,
+            transmissions: core::num::NonZeroU8::new(self.manner.plan.attempts())?,
+            protection: Protection::None,
+        })
+        .stage_at(attempts, self.manner.response)
+    }
+
+    /// The time it has left at `now`, in the category of `contention`.
+    pub(crate) fn lifetime(
+        &self,
+        contention: Contending<'_, K>,
+        now: Instant,
+    ) -> RemainingLifetime {
+        // One without a time has at each attempt what an MSDU of its category has.
+        contention.left(match self.manner.until {
+            Some(until) => until.saturating_duration_since(now),
+            None => contention.edca.msdu_lifetime(contention.category),
+        })
+    }
 }
 
-/// The publication of the engine's own list, asked by the port of its head's record.
-struct Publication<'p, 'r, 'id, K, X, I, R, D, Q, const COUNT: usize, const PEERS: usize> {
-    plane: &'p DataPlane<K, X, I, COUNT>,
-    /// What a peer's link does now.
-    peers: Q,
-    rates: &'r mut R,
-    now: Instant,
+/// The publication of an interface's own list, asked by the port of its head's record.
+struct Publication<'p, 'r, 'id, K, D, Q> {
+    /// Whether the key whose packet number a frame has is installed.
+    keyed: Q,
+    /// The frames of the two lines that lie in the list, as they go now.
+    going: &'p [Option<Going<'id, K>>; 2],
+    /// The head, once the port asked of it.
     head: Head,
+    color: BssColor,
+    now: Instant,
     contention: Contending<'p, K>,
     draws: &'r mut D,
     brand: PhantomData<fn(&'id ()) -> K>,
 }
 
-impl<'id, K, X, I, R, D, Q, const COUNT: usize, const PEERS: usize>
+/// What a publication's head turned out to be.
+#[derive(Clone, Copy)]
+enum Head {
+    /// The port asked of none.
+    Unasked,
+    Goes(OwnId),
+    /// It is not to go any more, and is withdrawn.
+    Over,
+}
+
+impl<'id, K: Ieee80211Capabilities, D: BackoffSource, Q: Fn(&Frame) -> bool>
     Publish<Frame, SinglePlan<'id, K>, AggregatePlan<'id, K>, K>
-    for Publication<'_, '_, 'id, K, X, I, R, D, Q, COUNT, PEERS>
-where
-    K: Ieee80211Capabilities,
-    I: InterfaceRole,
-    R: PlanRates<'id, K, PEERS>,
-    D: BackoffSource,
-    Q: Fn(PeerOf<I, COUNT>) -> PeerNow,
+    for Publication<'_, '_, 'id, K, D, Q>
 {
     fn first(
         &mut self,
@@ -446,40 +528,12 @@ where
         _next: Option<&Frame>,
     ) -> Option<Ppdu<SinglePlan<'id, K>, AggregatePlan<'id, K>>> {
         self.head = Head::Over;
-        let (peer, linked) = self.plane.of_serial(head.link)?;
-        // Of an agreement that ended nothing is asked.
-        if let What::Own(OwnKind::Request(tid), _) = head.what
-            && tid.select(&linked.link.windows).is_none()
-        {
-            return None;
-        }
-        // Its time runs while it rests: a client that does not wake holds the interface's list no
-        // longer.
-        let lifetime = self.contention.edca.msdu_lifetime(self.contention.category);
-        if expired(head, head.admitted, self.now, lifetime) {
-            return None;
-        }
-        let installed = match (self.peers)(peer) {
-            PeerNow::Goes(installed) => installed,
-            PeerNow::Rests => {
-                self.head = Head::Rests;
-                return None;
-            }
-        };
         // As data: under the key whose packet number it has, or not at all.
-        if let PacketNumberOf::Key(key) = head.number
-            && installed != Some(key)
-        {
-            return None;
-        }
-        let response = match head.what {
-            What::Own(OwnKind::Request(_), _) => TxResponse::BlockAck,
-            What::Own(OwnKind::Response | OwnKind::Delba(_), _) | What::Msdu(_) => TxResponse::Ack,
-        };
+        let going = Going::of(self.going, head).filter(|_| (self.keyed)(head))?;
         let (_, attempts) = head.attempts();
-        let stage = self.rates.single(plan(peer)).stage_at(attempts, response)?;
-        self.head = Head::Goes;
-        Some(Ppdu::Single(stage.in_bss(self.plane.bss().color)))
+        let stage = going.stage(attempts, self.now)?;
+        self.head = Head::Goes(going.id);
+        Some(Ppdu::Single(stage.in_bss(self.color)))
     }
 
     fn joins(&mut self, _next: &Frame) -> Joins {
@@ -497,36 +551,20 @@ where
     fn lifetime<'f>(
         &mut self,
         head: &'f Frame,
-        rest: impl Iterator<Item = &'f Frame>,
+        _rest: impl Iterator<Item = &'f Frame>,
     ) -> RemainingLifetime {
-        self.contention
-            .lifetime(self.now, head.admitted, head, rest)
+        match Going::of(self.going, head) {
+            Some(going) => going.lifetime(self.contention, self.now),
+            // The port asks it of a head that goes alone.
+            None => self.contention.left(Duration::ZERO),
+        }
     }
-}
-
-/// The plan of a frame of the engine's own to `peer`.
-pub(crate) fn plan<I: InterfaceRole, const COUNT: usize, const PEERS: usize>(
-    peer: PeerOf<I, COUNT>,
-) -> PpduPlan<PEERS> {
-    PpduPlan {
-        queue: QueueId::new(peer.peer(), OWN_PRIORITY),
-        kind: PpduKind::Own,
-    }
-}
-
-/// The user priority that a plan of the engine's own names: a management frame has none.
-const OWN_PRIORITY: WmmUserPriority = WmmUserPriority::UP7;
-
-/// What publishing the head of the engine's own list did: the attempt, and the frame that was
-/// withdrawn.
-pub(crate) enum Tried {
-    Attempt(Attempt),
-    Dropped(Frame, Fate),
 }
 
 impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize> DataPlane<K, X, I, COUNT> {
-    /// Publish the head of the interface's own list of `category` behind the open gate, or withdraw it when it
-    /// is not to go any more.
+    /// Publish the head of the interface's own list of `category` behind the open gate, or withdraw
+    /// it when it is not to go any more. `going` are the frames of the two lines that lie there
+    /// and may go; `installed` is the key that a peer has now.
     pub(crate) fn attempt_own<
         'id,
         P,
@@ -540,38 +578,73 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize> DataPlan
         port: &mut P,
         _gate: &OpenGate<'_, 'id>,
         category: WmmAccessCategory,
-        peers: impl Fn(PeerOf<I, COUNT>) -> PeerNow,
+        (going, installed): (
+            &[Option<Going<'id, K>>; 2],
+            impl Fn(PeerOf<I, COUNT>) -> Option<KeySerial>,
+        ),
         starting: &mut Starting<'_, R, D>,
-    ) -> Tried
+    ) -> Came
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES, Caps = K>,
-        R: PlanRates<'id, K, PEERS>,
         D: BackoffSource,
     {
         let list = TxList::Own(I::ROLE, category);
+        let keyed = |record: &Frame| match record.number {
+            PacketNumberOf::Nobody => true,
+            PacketNumberOf::Key(key) => self
+                .of_serial(record.link)
+                .is_some_and(|(peer, _)| installed(peer) == Some(key)),
+        };
         let mut publication = Publication {
-            plane: self,
-            peers,
-            rates: &mut *starting.rates,
+            keyed,
+            going,
+            head: Head::Unasked,
+            color: self.bss().color,
             now: starting.now,
-            head: Head::Goes,
             contention: self.contending(category),
             draws: &mut *starting.draws,
             brand: PhantomData,
         };
-        match port.publish(list, &mut publication) {
-            Published::Sent => return Tried::Attempt(Attempt::Went),
-            Published::Busy => return Tried::Attempt(Attempt::Busy),
-            Published::Lost(record) => return Tried::Dropped(record, Fate::Unsent),
-            Published::Nothing => {}
+        let published = port.publish(list, &mut publication);
+        match (published, publication.head) {
+            (Published::Sent, Head::Goes(id)) => Came::Went(id),
+            (Published::Lost(record), _) => left(&record),
+            (Published::Nothing, Head::Over) => port
+                .withdraw(list)
+                .map_or(Came::Nothing, |record| left(&record)),
+            (Published::Sent | Published::Busy | Published::Nothing, _) => Came::Nothing,
         }
-        match publication.head {
-            Head::Goes | Head::Rests => Tried::Attempt(Attempt::Waits),
-            // It had attempts left, whether or not one was made.
-            Head::Over => match port.withdraw(list) {
-                Some(record) => Tried::Dropped(record, Fate::Unsent),
-                None => Tried::Attempt(Attempt::Waits),
-            },
-        }
+    }
+}
+
+/// The frame of `record` left the port as it waited there.
+pub(crate) fn left(record: &Frame) -> Came {
+    match record.what {
+        What::Own(id, attempts) => Came::Left(id, Fate::withdrawn(attempts)),
+        What::Msdu(_) => Came::Nothing,
+    }
+}
+
+/// How a frame that the engine writes at `now` goes: by its link's `plan`, answered as its kind is.
+/// A request that a controller waits for goes for as long as an MSDU of its category lives,
+/// `lifetime`. The others lie as long as they are needed.
+pub(crate) fn manner(
+    kind: OwnKind,
+    plan: ManagementTxPlan,
+    now: Instant,
+    lifetime: Duration,
+) -> Manner {
+    Manner {
+        plan,
+        response: match kind {
+            OwnKind::Request(_) => TxResponse::BlockAck,
+            OwnKind::Response(_) | OwnKind::Delba(_) | OwnKind::Ask(_) | OwnKind::Given => {
+                TxResponse::Ack
+            }
+        },
+        until: match kind {
+            OwnKind::Ask(_) => Some(now.saturating_add(lifetime)),
+            OwnKind::Response(_) | OwnKind::Delba(_) | OwnKind::Request(_) | OwnKind::Given => None,
+        },
     }
 }

@@ -5,7 +5,6 @@
 use super::*;
 use crate::AggregateRetry;
 use crate::model::{Clients, FixedDraws, Queues, Running, running};
-use crate::numbers::TxNumbers;
 use crate::plane::{AggregateRates, HtLimits};
 use crate::plane::{IntakeRefusal, PeerLink};
 use crate::record::Frame;
@@ -20,13 +19,12 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{HardwareIs, PortRates, TxPort, VifRole};
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
-use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_testing_model::Programmed;
 use oer_protocols_ieee80211_testing_model::StationModel;
 use oer_protocols_ieee80211_testing_model::{AccessPointModel, Part};
 use oer_protocols_ieee80211_testing_model::{
-    Air, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelCaps,
-    ModelLent, ModelPort, ModelRoom, Went,
+    Air, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES,
+    ModelBlock, ModelCaps, ModelLent, ModelPort, ModelRoom, Went,
 };
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::block_ack::frame::{
@@ -45,6 +43,7 @@ mod air;
 mod both;
 mod client_keys;
 mod clients;
+mod commanded;
 mod grants;
 mod group;
 mod lists;
@@ -52,6 +51,7 @@ mod receive;
 mod renewal;
 mod search;
 mod search_both;
+mod search_commanded;
 mod search_group;
 mod search_keys;
 mod search_renewal;
@@ -672,6 +672,8 @@ pub(super) enum Own {
     Delba(u8),
     /// A BlockAckReq of this TID to this number.
     Request(u8, u16),
+    /// The ADDBA Request of this TID, of this first number.
+    Ask(u8, u16),
 }
 
 /// What `mpdu` is of the engine's own, and whom it is for; `None` for data.
@@ -682,14 +684,18 @@ pub(super) fn own(mpdu: &[u8]) -> Option<([u8; 6], Own)> {
         return Some((to, Own::Request(request.tid.get(), start)));
     }
     if mpdu[0] != 0xd0 {
-        assert_eq!(mpdu[0] & 0x0c, 0x08, "data");
+        assert_ne!(mpdu[0] & 0x0c, 0x04, "a control frame is the engine's");
         return None;
     }
     let body = &mpdu[if mpdu[1] & 0x40 == 0 { 24 } else { 32 }..];
     let what = match parse_block_ack_action(body).unwrap() {
         BlockAckAction::AddbaResponse { parameters, .. } => Own::Response(parameters.tid().get()),
         BlockAckAction::Delba { tid, .. } => Own::Delba(tid.get()),
-        BlockAckAction::AddbaRequest { .. } => panic!("the engine asks for no agreement"),
+        BlockAckAction::AddbaRequest {
+            parameters,
+            starting_sequence,
+            ..
+        } => Own::Ask(parameters.tid().get(), starting_sequence.get()),
     };
     Some((to, what))
 }
@@ -788,9 +794,7 @@ pub(super) fn station_link(attempts: u8, lifetime: Duration) -> StationLink<Mode
                 windows: [None; 8],
                 management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
             },
-            // Protected: the model counts a key written while its chain is on
-            // the air.
-            numbers: fresh_numbers(),
+            first: SequenceNumber::ZERO,
         },
     }
 }
@@ -811,14 +815,6 @@ pub(super) fn lives(lifetime: Duration) -> SupportedEdca<ModelCaps> {
     .expect("the standard's contention fits the model")
 }
 
-/// A link's numbers from zero, a space a TID.
-fn fresh_numbers() -> TxNumbers {
-    TxNumbers::new(
-        SequenceCounter::new(SequenceNumber::ZERO),
-        Some([SequenceCounter::new(SequenceNumber::ZERO); 8]),
-    )
-}
-
 /// An access point's open link to `client`.
 pub(super) fn client_link(client: [u8; 6]) -> NewLink {
     NewLink {
@@ -834,7 +830,7 @@ pub(super) fn client_link(client: [u8; 6]) -> NewLink {
             windows: [None; 8],
             management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
         },
-        numbers: fresh_numbers(),
+        first: SequenceNumber::ZERO,
     }
 }
 
@@ -984,7 +980,7 @@ pub(super) fn agree<'id, const LENT: usize>(
     let NamePlace::Named(named) = peer.naming() else {
         panic!("the TID's places hold nothing of it: its number is told at once");
     };
-    let _ = named.tx_agreement(size, &mut around.turn());
+    let _ = named.tx_agreement(granted(size), &mut around.turn());
 }
 
 /// A station's engine flowing, its gate open, linked, aggregating at HT
@@ -1077,6 +1073,11 @@ pub(super) fn station_over<
         &mut around.turn(),
     );
     (engine, around, running, right)
+}
+
+/// The window of `size` MPDUs that a peer grants.
+fn granted(size: u16) -> BlockAckWindow {
+    BlockAckWindow::new(size).unwrap()
 }
 
 /// The station's MSDU lifetime in the tests: the longest a supported EDCA
@@ -1375,6 +1376,7 @@ fn a_key_change_owes_a_block_ack_request_to_the_next_number_and_it_ends_once_sen
             named_own(&take_own(&mut around)),
             [(ACCESS_POINT_ADDRESS, Own::Request(0, 2))]
         );
+        around.port.set_air(BEST_EFFORT, Air::Ack);
         assert!(own_frames!(engine, around).is_empty(), "once");
         // 4 goes under the new key with the number 3 gave back.
         around.net.offer(4, WmmUserPriority::UP0, DESTINATION);
@@ -1704,7 +1706,6 @@ fn a_link_without_qos_names_no_tid() {
             PeerQos::NonQos,
             LinkProtection::Open,
         );
-        link.link.numbers = TxNumbers::new(SequenceCounter::new(SequenceNumber::ZERO), None);
         {
             let mut data = station_flowing(&mut *engine);
             let PeerPlace::Free(free) = data.access_point() else {
@@ -1722,27 +1723,6 @@ fn a_link_without_qos_names_no_tid() {
             ));
             assert!(matches!(peer.naming(), NamePlace::Unnamed(_)));
         });
-    });
-}
-
-/// The station's own sequence space is taken one number at a time, apart
-/// from its TIDs' spaces.
-#[test]
-fn the_stations_own_numbers_are_taken_one_by_one_apart_from_its_tids() {
-    running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
-        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
-        linked(&mut *engine, |peer| {
-            assert_eq!(peer.own_number().map(SequenceNumber::get), Some(0));
-            assert_eq!(peer.own_number().map(SequenceNumber::get), Some(1));
-        });
-        around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
-        let _ = engine.offered(&mut around.turn());
-        let front = mpdu_of(&around, 1).unwrap();
-        let control = oer_protocols_ieee80211_wire::sequence::SequenceControl::from_bytes([
-            front[22], front[23],
-        ]);
-        assert_eq!(SequenceNumber::from_sequence_control(control).get(), 0);
     });
 }
 
@@ -2061,7 +2041,7 @@ fn the_addba_starting_sequence_is_the_first_data_mpdu_numbered_after_it() {
                 panic!("UP0's number was told");
             };
             assert_eq!(named.number(), SequenceNumber::ZERO);
-            let _ = named.tx_agreement(2, &mut around.turn());
+            let _ = named.tx_agreement(granted(2), &mut around.turn());
         });
         assert_eq!(around.port.published().len(), 1);
         // The first data MPDU after the name carries the named number.
@@ -2115,7 +2095,7 @@ fn a_named_tid_is_told_its_number_once_its_frames_in_the_book_have_gone() {
             let NamePlace::Named(named) = peer.naming() else {
                 panic!("UP0's number was told");
             };
-            let _ = named.tx_agreement(2, &mut around.turn());
+            let _ = named.tx_agreement(granted(2), &mut around.turn());
         });
         assert_eq!(around.port.published().len(), 3, "{}", shown(&around));
         assert_eq!(first_sequence(&around, 2), 2, "3 carries the told number");

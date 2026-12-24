@@ -1,16 +1,12 @@
 //! Association epoch, retransmission schedule and terminal response policy.
 
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
-use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::status::StatusCode;
 use oer_protocols_ieee80211_wire::tsf::ComebackTime;
-use {
-    oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter,
-    oer_protocols_ieee80211_wire::{
-        security::LinkProtection,
-        station::{
-            AssociationResponse, StaDisconnect, parse_association_response, parse_sta_disconnect,
-        },
+use oer_protocols_ieee80211_wire::{
+    security::LinkProtection,
+    station::{
+        AssociationResponse, StaDisconnect, parse_association_response, parse_sta_disconnect,
     },
 };
 
@@ -49,7 +45,6 @@ impl StaAssociationRetrySchedule {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaAssociationAttempt {
     pub ordinal: u16,
-    pub sequence_number: SequenceNumber,
     /// When the request was due, from the start of its epoch.
     pub offset: Duration,
 }
@@ -187,9 +182,9 @@ impl StaAssociationRuntime {
     }
 
     /// Advance to `now`: expire the epoch started at construction and its
-    /// one-second deadline, or consume a management sequence number exactly
-    /// when the retry schedule calls for a new request.
-    pub fn poll(mut self, now: Instant, sequence: &mut SequenceCounter) -> StaAssociationPoll {
+    /// one-second deadline, or say when the retry schedule calls for a new
+    /// request.
+    pub fn poll(mut self, now: Instant) -> StaAssociationPoll {
         if let AssociationStage::Comeback(epoch) = self.stage {
             if now < epoch.start {
                 self.stage = AssociationStage::Comeback(epoch);
@@ -213,11 +208,7 @@ impl StaAssociationRuntime {
                 epoch.sent = ordinal;
                 StaAssociationPoll::Transmit {
                     runtime: self,
-                    attempt: StaAssociationAttempt {
-                        ordinal,
-                        sequence_number: sequence.take(),
-                        offset,
-                    },
+                    attempt: StaAssociationAttempt { ordinal, offset },
                 }
             }
             _ => StaAssociationPoll::Idle(self),

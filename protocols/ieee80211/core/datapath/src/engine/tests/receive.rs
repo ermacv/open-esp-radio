@@ -5,6 +5,7 @@
 
 use super::*;
 use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee80211_contracts_lower_mac::ManagementTxPlan;
 use oer_protocols_ieee80211_contracts_lower_mac::VifRole;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Aggregation, RxCryptoStatus, RxEvidence, RxMeta,
@@ -1436,7 +1437,7 @@ pub(super) fn delba_frame(
 
 /// The station's engine with its access point linked anew, an association
 /// that protects its management frames.
-fn protecting<'e, 'id>(
+pub(super) fn protecting<'e, 'id>(
     run: Running<'id, StationModel>,
     slot: &'e mut MaybeUninit<StationEngine<'id, 8>>,
 ) -> (&'e mut StationEngine<'id, 8>, Around<'id, StationModel>) {
@@ -1455,8 +1456,37 @@ fn protecting<'e, 'id>(
     (engine, around)
 }
 
+/// The same over a link with a key, whose data is protected too.
+pub(super) fn protecting_over_qos<'e, 'id>(
+    run: Running<'id, StationModel>,
+    slot: &'e mut MaybeUninit<StationEngine<'id, 8>>,
+) -> (&'e mut StationEngine<'id, 8>, Around<'id, StationModel>) {
+    let (engine, mut around) = station(run, slot, 8, 2, HOUR);
+    let mut flowing = station_flowing(&mut *engine);
+    let PeerPlace::Linked(linked) = flowing.access_point() else {
+        panic!("the peer is linked");
+    };
+    let _ = linked.unlink(&mut around.turn());
+    let PeerPlace::Free(free) = flowing.access_point() else {
+        panic!("the peer is free");
+    };
+    let mut link = station_link(2, HOUR);
+    // What the engine writes goes twice at most.
+    link.bss.own = ManagementTxPlan::new(LegacyRate::Ofdm6M, NonZeroU8::new(2).unwrap());
+    link.link.data.management = oer_protocols_ieee80211_wire::frame::FrameProtection::Protected;
+    link.link.data.header = DataHeaderTemplate::to_access_point(
+        OwnAddress::new(IndividualAddress::new(Eui48::new(STATION)).unwrap()),
+        Bssid::new(IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap()).unwrap(),
+        PeerQos::Qos,
+        LinkProtection::Ccmp,
+    );
+    let _ = free.link(link, Carrying::Carrying, &mut around.turn());
+    let _ = install_key(&mut *engine, &mut around, 1);
+    (engine, around)
+}
+
 /// The access point's protected Action of `body` and packet number `number`, which the port opened.
-fn protected_action(number: u8, body: &[u8]) -> Vec<u8> {
+pub(super) fn protected_action(number: u8, body: &[u8]) -> Vec<u8> {
     let mut sealed = std::vec![number, 0, 0, 0x20, 0, 0, 0, 0];
     sealed.extend_from_slice(body);
     action_frame(FrameProtection::Protected, &sealed)

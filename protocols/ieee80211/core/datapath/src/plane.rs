@@ -9,9 +9,8 @@
 //! record beside it ([`Frame`]), and the plane reads a record back where
 //! the port asks of it.
 //!
-//! The sequence spaces and the pairwise key's packet numbers are the link's
-//! ([`TxNumbers`]), which its holder numbers the station's own frames from
-//! too (EAPOL, Block Ack negotiation): each frame laid draws from them.
+//! Each TID of a link with QoS has a space of Sequence Numbers, and the interface one for all
+//! else, which its management frames take too: each frame draws its number as it is laid.
 //!
 //! An MSDU becomes an MPDU once, as the port lays it ([`DataPlane::lay`]): the network
 //! wrote its Ethernet frame in a buffer of the port, and the plane writes the MPDU's front
@@ -56,8 +55,8 @@ use crate::cost::aggregate_air;
 use crate::engine::Peer;
 use crate::events::{DataEvent, DataLoss};
 use crate::names::{PeerOf, QueueOf};
-use crate::numbers::{Drawn, KeyNumbers, KeySerial, LinkSpace, TxNumbers};
-use crate::own::Fate;
+use crate::numbers::{Drawn, KeyNumbers, KeySerial, LinkNumbers};
+use crate::own::{self, Came, Fate, Going, OwnId};
 use crate::queues::{QueueId, QueueSet, TxList};
 use crate::record::{
     AggregatePlan, Attempt, Ended, EngineTx, Frame, Holds, LinkSerial, Miss, NextWindow, OwnReads,
@@ -66,26 +65,29 @@ use crate::record::{
 };
 use core::marker::PhantomData;
 use oer_portable_records_contracts_events::{EventSink, report};
-use oer_portable_time_values::Instant;
+use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::ethernet::{EthernetHeader, HEADER_LEN as ETHERNET_HEADER_LEN};
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateOutcome, AggregatePpdu, AmpduRate, BackoffSource, ByCategory, ChainKey, Contention,
-    EdcaParameterSet, FrontLength, Ieee80211Capabilities, InterfaceRole, Joins, Laying, NotLaid,
-    OpenGate, PortRate, Ppdu, Protection, Publish, Published, RemainingLifetime, RetryPlan,
-    RxMetadata, Seal, SingleEnd, SingleOutcome, SingleResponse, Station, SupportedEdca, TxOutcome,
-    TxResponse, VifRole, Waiting, WindowExponent,
+    EdcaParameterSet, FrontLength, Ieee80211Capabilities, InterfaceRole, Joins, Laying,
+    ManagementTxPlan, NotLaid, OpenGate, PortRate, Ppdu, Protection, Publish, Published,
+    RemainingLifetime, RetryPlan, RxMetadata, Seal, SingleEnd, SingleOutcome, SingleResponse,
+    Station, SupportedEdca, TxOutcome, TxResponse, VifRole, Waiting, WindowExponent,
 };
-use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceSpace;
+use oer_protocols_ieee80211_core_upper_mac::sequence::{SequenceCounter, SequenceSpace};
 use oer_protocols_ieee80211_core_upper_mac::{
+    management,
     qos::AcAdmission,
     rate_control::BlockAckTally,
     rate_selection::{FrameRates, LinkGeneration, RateSelection},
 };
 use oer_protocols_ieee80211_wire::ampdu::{AmpduLength, PsduOctets, SubframeDistance};
+use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::frame::set_more_data;
 use oer_protocols_ieee80211_wire::he::BssColor;
+use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 use oer_protocols_ieee80211_wire::{
@@ -113,14 +115,14 @@ pub struct HtLimits {
 }
 
 /// A TID's operational transmit Block Ack window: the oldest sequence
-/// number it has not settled, its size, 1 to 64, and whether its
+/// number it has not settled, its size, and whether its
 /// recipient is owed a BlockAckReq to its head.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TxWindow {
     /// The window's head.
     pub head: SequenceNumber,
     /// The window's size.
-    pub size: u16,
+    pub size: BlockAckWindow,
     /// Whether the recipient's window lags this one.
     request: BlockAckReq,
 }
@@ -145,7 +147,7 @@ enum BlockAckReq {
 impl TxWindow {
     /// The window an agreement opens at `head`, `size` frames wide: its
     /// recipient starts at the same head and is owed nothing.
-    pub const fn new(head: SequenceNumber, size: u16) -> Self {
+    pub const fn new(head: SequenceNumber, size: BlockAckWindow) -> Self {
         Self {
             head,
             size,
@@ -166,7 +168,7 @@ impl TxWindow {
     /// b) and c)); the originator takes the same border.
     fn ahead(self, sequence: SequenceNumber) -> bool {
         let distance = self.head.forward_distance(sequence);
-        distance >= self.size && distance < SequenceNumber::HALF_SPACE
+        distance >= self.size.get() && distance < SequenceNumber::HALF_SPACE
     }
 }
 
@@ -267,6 +269,10 @@ pub struct BssData<K> {
     /// The color its HE PPDUs carry: the BSS's while it uses one, else
     /// [`BssColor::ZERO`].
     pub color: BssColor,
+    /// How what the engine writes itself goes: at a rate that every station of the BSS receives
+    /// ([`management_rate`](oer_protocols_ieee80211_core_upper_mac::rate_selection::management_rate)),
+    /// so often.
+    pub own: ManagementTxPlan,
 }
 
 impl<K: Ieee80211Capabilities> BssData<K> {
@@ -282,6 +288,8 @@ impl<K: Ieee80211Capabilities> BssData<K> {
             },
             protection: Default::default(),
             color: BssColor::ZERO,
+            // A rate that both bands' stations receive (IEEE Std 802.11-2024, 17.1.1 and 18.1.2).
+            own: management::unicast(LegacyRate::Ofdm6M),
         }
     }
 }
@@ -294,7 +302,10 @@ impl<K> Clone for BssData<K> {
 impl<K> Copy for BssData<K> {}
 impl<K> PartialEq for BssData<K> {
     fn eq(&self, other: &Self) -> bool {
-        self.edca == other.edca && self.protection == other.protection && self.color == other.color
+        self.edca == other.edca
+            && self.protection == other.protection
+            && self.color == other.color
+            && self.own == other.own
     }
 }
 impl<K> Eq for BssData<K> {}
@@ -304,6 +315,7 @@ impl<K> core::fmt::Debug for BssData<K> {
             .field("edca", &self.edca)
             .field("protection", &self.protection)
             .field("color", &self.color)
+            .field("own", &self.own)
             .finish()
     }
 }
@@ -322,8 +334,7 @@ pub struct PeerLink {
     /// Each TID's operational transmit Block Ack window.
     pub windows: [Option<TxWindow>; 8],
     /// Whether the association protects its individually addressed robust
-    /// management frames: then a received Block Ack Action is the
-    /// controller's to verify.
+    /// management frames.
     pub management: FrameProtection,
 }
 
@@ -355,10 +366,12 @@ impl<K> core::fmt::Debug for DataLink<K> {
     }
 }
 
-/// A link its controller makes: the plane's data state, and its transmit numbers.
+/// A link its controller makes.
+#[derive(Clone, Copy)]
 pub struct NewLink {
     pub data: PeerLink,
-    pub numbers: TxNumbers,
+    /// The first Sequence Number of each of its TIDs, of a peer with QoS.
+    pub first: SequenceNumber,
 }
 
 /// Whether a peer of the plane has a link.
@@ -371,8 +384,8 @@ enum Linkage<X> {
 /// keeps of it, for as long as it is linked.
 pub(crate) struct Linked<X> {
     pub(crate) link: PeerLink,
-    /// The link's transmit numbers.
-    pub(crate) numbers: TxNumbers,
+    /// The link's Sequence Numbers.
+    pub(crate) numbers: LinkNumbers,
     pub(crate) kept: X,
     /// The generation of the link, which each record of it carries.
     generation: LinkSerial,
@@ -384,10 +397,10 @@ pub(crate) struct Linked<X> {
 impl<X> Linked<X> {
     /// The peer of `link`, of `generation`, whose holder keeps `kept` of it.
     pub(crate) fn new(link: NewLink, generation: LinkSerial, kept: X) -> Self {
-        let NewLink { data, numbers } = link;
+        let NewLink { data, first } = link;
         Self {
+            numbers: LinkNumbers::new(data.header.peer_qos(), first),
             link: data,
-            numbers,
             kept,
             generation,
             // Nothing of it is laid: each frame's own time is later.
@@ -401,6 +414,7 @@ impl<X> Linked<X> {
             retry: self.link.retry,
             let_go: self.let_go,
             miss: Miss::Counts,
+            manner: None,
         })
     }
 
@@ -447,11 +461,9 @@ impl<X> Linked<X> {
         {
             return Err(Waits::Queue);
         }
-        let sequence = self
-            .numbers
-            .next(tid)
-            .wrapping_add(Length::<FRAMES>::clamped(lent).to_u16());
-        if (*tid.select(&self.link.windows)).is_some_and(|window| window.ahead(sequence)) {
+        if let (Some(next), Some(window)) = (self.numbers.next(tid), tid.select(&self.link.windows))
+            && window.ahead(next.wrapping_add(Length::<FRAMES>::clamped(lent).to_u16()))
+        {
             return Err(Waits::Window);
         }
         Ok(self.link.header.prefix_len())
@@ -475,6 +487,7 @@ impl<X> Linked<X> {
     >(
         &mut self,
         port: &mut P,
+        own: &mut SequenceCounter,
         room: P::Room,
         payload: Length<MSDU>,
         now: Instant,
@@ -499,9 +512,6 @@ impl<X> Linked<X> {
             };
             let tid = queue.tid();
             let header = self.link.header;
-            if (header.peer_qos() == PeerQos::Qos) != self.numbers.qos() {
-                return Err(IntakeRefusal::Numbering);
-            }
             // The Ethernet header lies at the end of the front's octets.
             let Some(ethernet) = octets.last_chunk::<ETHERNET_HEADER_LEN>() else {
                 return Err(IntakeRefusal::ShortFront);
@@ -516,7 +526,7 @@ impl<X> Linked<X> {
             };
             let drawn = number(&header, &ethernet)?;
             let ccmp = drawn.map(|drawn| drawn.ccmp.encode());
-            let sequence = self.numbers.counter(tid).take();
+            let sequence = self.numbers.counter(tid, own).take();
             let fields = DataHeaderFields {
                 msdu: ethernet.into(),
                 sequence_number: sequence,
@@ -568,7 +578,7 @@ impl<X> Linked<X> {
         port: &mut P,
         air: Air<'_, K>,
         queue: QueueId<PEERS>,
-        Order { form, key }: Order,
+        (Order { form, key }, given): (Order, Option<&mut Given<'id, K>>),
         starting: &mut Starting<'_, R, D>,
         events: &mut E,
     ) -> Attempt
@@ -581,6 +591,10 @@ impl<X> Linked<X> {
         let now = starting.now;
         let (rates, draws) = (&mut *starting.rates, &mut *starting.draws);
         let category = queue.category();
+        let (going, came) = match given {
+            Some(Given { going, came }) => (Some(&*going), Some(came)),
+            None => (None, None),
+        };
         let mut publication = Publication {
             bss: air.bss,
             linked: self,
@@ -588,6 +602,7 @@ impl<X> Linked<X> {
             rates,
             form,
             key,
+            going,
             now,
             head: Head::Asked,
             contention: Contending {
@@ -598,27 +613,48 @@ impl<X> Linked<X> {
             draws,
             brand: PhantomData,
         };
-        match port.publish(queue.list(), &mut publication) {
-            Published::Sent => return Attempt::Went,
+        let published = port.publish(queue.list(), &mut publication);
+        let head = publication.head;
+        let tell = |next| {
+            if let Some(came) = came {
+                *came = next;
+            }
+        };
+        match published {
+            Published::Sent => {
+                if let Head::Given(id) = head {
+                    tell(Came::Went(id));
+                }
+                return Attempt::Went;
+            }
             Published::Busy => return Attempt::Busy,
             Published::Lost(record) => {
-                report(events, || DataEvent::DataLost(DataLoss::BufferLost));
+                match record.what {
+                    What::Msdu(_) => {
+                        report(events, || DataEvent::DataLost(DataLoss::BufferLost));
+                    }
+                    What::Own(..) => tell(own::left(&record)),
+                }
                 self.passed(queue.tid(), record.sequence.wrapping_add(1));
                 return Attempt::Dropped;
             }
             Published::Nothing => {}
         }
-        let (loss, sequence) = match publication.head {
+        let (loss, sequence) = match head {
             Head::Expired(sequence) => (DataLoss::Expired, sequence),
             Head::RetryLimit(sequence) => (DataLoss::RetryLimit, sequence),
             Head::OfAnotherKey(sequence) => (DataLoss::LeftBehind, sequence),
-            Head::Asked | Head::Joining(_) => return Attempt::Waits,
+            Head::Asked | Head::Joining(_) | Head::Given(_) => return Attempt::Waits,
         };
         // No chain of the category is out, so the head is the oldest that
         // waits, and every number of the TID before it left the port settled:
         // the one after it is the oldest the window can still wait for.
-        if port.withdraw(queue.list()).is_some() {
-            report(events, || DataEvent::DataLost(loss));
+        if let Some(record) = port.withdraw(queue.list()) {
+            match record.what {
+                What::Msdu(_) => report(events, || DataEvent::DataLost(loss)),
+                // It is none of the network's: its writer is told.
+                What::Own(..) => tell(own::left(&record)),
+            }
             self.passed(queue.tid(), sequence.wrapping_add(1));
         }
         Attempt::Dropped
@@ -681,8 +717,9 @@ impl<X> Linked<X> {
         });
         if rewritten == Rewritten::Lost {
             let tid = queue.tid();
-            let head = oldest.unwrap_or_else(|| self.numbers.next(tid));
-            self.passed(tid, head);
+            if let Some(head) = oldest.or_else(|| self.numbers.next(tid)) {
+                self.passed(tid, head);
+            }
         }
         rewritten
     }
@@ -728,6 +765,11 @@ impl<X> Linked<X> {
     }
 }
 
+/// The head of the window of `tid` of `linked`, when it has an agreement.
+fn window_head<X>(linked: &Linked<X>, tid: WmmUserPriority) -> Option<SequenceNumber> {
+    tid.select(&linked.link.windows).map(|window| window.head)
+}
+
 /// What a chain contends by: its interface's BSS, and the contention window of its category.
 pub(crate) struct Air<'a, K> {
     bss: &'a BssData<K>,
@@ -754,8 +796,6 @@ pub enum IntakeRefusal {
     /// The protected link holds no key: a buffer is lent only while it does, and a key's
     /// removal disowns them.
     NoKey,
-    /// The link's sequence spaces are not those its template's QoS names.
-    Numbering,
     /// An EAPOL frame from an access point's network: what a client is sent
     /// of EAPOL is the controller's alone (Wi-Fi Alliance WPA3 Specification
     /// 4.0, 14.9).
@@ -789,9 +829,6 @@ pub enum PpduKind {
     Single,
     /// An A-MPDU under the TID's agreement.
     Aggregate,
-    /// A single MPDU that the engine wrote itself, a management frame or a BlockAckReq: it goes
-    /// at a rate that every station of the BSS has.
-    Own,
 }
 
 /// The publication the plane plans: the caller's rate plan answers it in
@@ -818,7 +855,6 @@ impl<const PEERS: usize> PpduPlan<PEERS> {
         match self.kind {
             PpduKind::Single => FrameRates::Data,
             PpduKind::Aggregate => FrameRates::Aggregate,
-            PpduKind::Own => FrameRates::Control,
         }
     }
 }
@@ -945,6 +981,9 @@ pub enum Form {
     /// One MPDU, to a client that sleeps and polled, or to the group: whether more of theirs
     /// waits.
     Alone(BufferedTraffic),
+    /// The frame of the controller's, once it is the first that waits, and no data: of a link that
+    /// is held.
+    Given,
 }
 
 /// What a chain's start asks for: the time, its rates and its backoff.
@@ -979,6 +1018,9 @@ pub struct DataPlane<K, X, I, const COUNT: usize> {
     windows: ByCategory<WindowExponent<K>>,
     /// The generation of the last link made.
     generation: LinkSerial,
+    /// The interface's own sequence space: its management frames, its data to a peer without
+    /// QoS and to the group. It goes on from link to link and from run to run.
+    pub(crate) own: SequenceCounter,
     peers: [Linkage<X>; COUNT],
     role: PhantomData<fn() -> I>,
 }
@@ -991,6 +1033,7 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize> DataPlan
             windows: ByCategory::from_fn(|category| bss.edca.least(category)),
             bss,
             generation: LinkSerial::BEFORE_ANY,
+            own: SequenceCounter::new(SequenceNumber::ZERO),
             peers: [const { Linkage::Unlinked }; COUNT],
             role: PhantomData,
         }
@@ -1025,6 +1068,17 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize> DataPlan
         }
     }
 
+    /// The same, with the interface's own sequence space.
+    pub(crate) fn numbered(
+        &mut self,
+        peer: PeerOf<I, COUNT>,
+    ) -> Option<(&mut Linked<X>, &mut SequenceCounter)> {
+        match peer.index().slot(&mut self.peers) {
+            Linkage::Linked(linked) => Some((linked, &mut self.own)),
+            Linkage::Unlinked => None,
+        }
+    }
+
     /// `peer`'s link, when it has one.
     pub fn link_of(&self, peer: PeerOf<I, COUNT>) -> Option<&PeerLink> {
         self.linked(peer).map(|linked| &linked.link)
@@ -1044,18 +1098,22 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize> DataPlan
         Some((peer, self.linked_mut(peer)?))
     }
 
-    /// Take the next number of `space` of `peer`'s link, for a frame of its
-    /// controller; `None` without the link, or for a TID of a link without
-    /// QoS.
-    pub fn number(&mut self, peer: PeerOf<I, COUNT>, space: LinkSpace) -> Option<SequenceNumber> {
-        self.linked_mut(peer)?.numbers.take(space)
+    /// Take the next number of the interface's own space.
+    pub(crate) const fn number(&mut self) -> SequenceNumber {
+        self.own.take()
     }
 
     /// The plane's whole state, for the engine's search, `kept` naming what
     /// is kept of a peer.
     #[cfg(test)]
     pub(crate) fn key(&self, kept: impl Fn(&X) -> std::string::String) -> std::string::String {
-        let mut key = std::format!("{:?}|{:?}|{:?}", self.bss, self.windows, self.generation);
+        let mut key = std::format!(
+            "{:?}|{:?}|{:?}|{:?}",
+            self.bss,
+            self.windows,
+            self.generation,
+            self.own.peek()
+        );
         for peer in &self.peers {
             key.push_str(&match peer {
                 Linkage::Unlinked => "|free".into(),
@@ -1116,7 +1174,7 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize> DataPlan
         let next = match fate {
             Fate::Answered => return,
             Fate::Unanswered => BlockAckReq::Unanswered,
-            Fate::Unsent => BlockAckReq::Owed,
+            Fate::Unsent | Fate::CutShort => BlockAckReq::Owed,
         };
         if let Some(linked) = self.linked_mut(queue.peer())
             && tid
@@ -1279,10 +1337,12 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize> DataPlan
         queue: QueueOf<I, COUNT>,
         back: impl FnOnce(SequenceNumber) -> Option<SequenceNumber>,
     ) {
-        if let Some(linked) = self.linked_mut(queue.peer())
-            && let Some(next) = back(linked.numbers.next(queue.tid()))
-        {
-            linked.numbers.rewind(queue.tid(), next);
+        let Self { peers, own, .. } = self;
+        if let Linkage::Linked(linked) = queue.peer().index().slot(peers) {
+            let counter = linked.numbers.counter(queue.tid(), own);
+            if let Some(next) = back(counter.peek()) {
+                *counter = SequenceCounter::new(next);
+            }
         }
     }
 
@@ -1299,8 +1359,9 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize> DataPlan
     /// port holding nothing of it: the window moves past it to the TID's
     /// next number, and a BlockAckReq to that head is owed.
     pub(crate) fn rehead(&mut self, queue: QueueOf<I, COUNT>) {
-        if let Some(linked) = self.linked_mut(queue.peer()) {
-            let next = linked.numbers.next(queue.tid());
+        if let Some(linked) = self.linked_mut(queue.peer())
+            && let Some(next) = linked.numbers.next(queue.tid())
+        {
             linked.passed(queue.tid(), next);
         }
     }
@@ -1311,6 +1372,18 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize> DataPlan
     pub fn agreement(&mut self, queue: QueueOf<I, COUNT>, window: Option<TxWindow>) {
         if let Some(linked) = self.linked_mut(queue.peer()) {
             *queue.tid().select_mut(&mut linked.link.windows) = window;
+        }
+    }
+
+    /// The TID of `queue`, whose agreement began at the number its request named, has nothing in
+    /// the port: what went since, a frame of the controller's, is behind the window.
+    pub(crate) fn begins(&mut self, queue: QueueOf<I, COUNT>) {
+        let tid = queue.tid();
+        if let Some(linked) = self.linked_mut(queue.peer())
+            && let Some(next) = linked.numbers.next(tid)
+            && window_head(linked, tid).is_some_and(|head| head != next)
+        {
+            linked.passed(tid, next);
         }
     }
 
@@ -1368,7 +1441,8 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize> DataPlan
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
     {
-        let Linkage::Linked(linked) = peer.index().slot(&mut self.peers) else {
+        let Self { peers, own, .. } = self;
+        let Linkage::Linked(linked) = peer.index().slot(peers) else {
             // The room is the port's again.
             return port.lay::<I, _>(room, |_, _| Err(IntakeRefusal::NoLink));
         };
@@ -1382,7 +1456,7 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize> DataPlan
                     .map_err(|_| IntakeRefusal::PacketNumberExhausted)
             }
         };
-        linked.lay::<I, _, MSDU, _, _, _>(port, room, payload, now, (place, number))
+        linked.lay::<I, _, MSDU, _, _, _>(port, own, room, payload, now, (place, number))
     }
 
     /// Publish the frames at the head of `queue` as `order` says, behind the open gate, or
@@ -1402,7 +1476,7 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize> DataPlan
         port: &mut P,
         _gate: &OpenGate<'_, 'id>,
         queue: QueueOf<I, COUNT>,
-        order: Order,
+        (order, given): (Order, Option<&mut Given<'id, K>>),
         starting: &mut Starting<'_, R, D>,
         events: &mut E,
     ) -> Attempt
@@ -1430,7 +1504,7 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize> DataPlan
                 return Attempt::Dropped;
             }
         }
-        linked.publish_head(port, air, queue.id(), order, starting, events)
+        linked.publish_head(port, air, queue.id(), (order, given), starting, events)
     }
 
     /// What a chain of the interface in `category` contends by.
@@ -1515,7 +1589,7 @@ impl<K: Ieee80211Capabilities, X> DataPlane<K, X, Station, 1> {
                 return Attempt::Waits;
             };
             let queue = QueueOf::alone(queue);
-            self.attempt(port, gate, queue, order, &mut starting, events)
+            self.attempt(port, gate, queue, (order, None), &mut starting, events)
         })
     }
 
@@ -1547,7 +1621,7 @@ impl<K: Ieee80211Capabilities, X> DataPlane<K, X, Station, 1> {
             OwnReads {
                 settling: |_| self.settling(now),
                 // Its caller writes nothing of its own.
-                plan: |_, _: &Frame| None,
+                manner: |_, _: &Frame| None,
             },
             events,
         )?;
@@ -1589,7 +1663,7 @@ pub(crate) fn rest_chains<'id, P, E, const PEERS: usize, const BYTES: usize, con
             |_: PpduPlan<PEERS>| 0,
             OwnReads {
                 settling: |_| Settling::Resting,
-                plan: |_, _: &Frame| None,
+                manner: |_, _: &Frame| None,
             },
             events,
         );
@@ -1597,6 +1671,13 @@ pub(crate) fn rest_chains<'id, P, E, const PEERS: usize, const BYTES: usize, con
             break;
         }
     }
+}
+
+/// The frame of the controller's that lies behind the data of a queue, and what a publication of
+/// that queue does of it.
+pub(crate) struct Given<'id, K> {
+    pub(crate) going: Going<'id, K>,
+    pub(crate) came: Came,
 }
 
 /// What a publication's head turned out to be.
@@ -1613,6 +1694,8 @@ enum Head {
     /// The head, of this number, is sealed and has no packet number of the key installed now:
     /// nothing goes, and it is withdrawn.
     OfAnotherKey(SequenceNumber),
+    /// The head is the controller's, and goes alone.
+    Given(OwnId),
     /// The head began an aggregate, whose frames join it.
     Joining(Joining),
 }
@@ -1627,6 +1710,8 @@ struct Publication<'p, 'r, 'id, K, X, R, D, const PEERS: usize> {
     form: Form,
     /// The installation of the link's key now.
     key: Option<KeySerial>,
+    /// How the frame that the controller has in this queue goes.
+    going: Option<&'p Going<'id, K>>,
     now: Instant,
     head: Head,
     /// What a chain of the category contends by.
@@ -1652,6 +1737,13 @@ impl<K> Clone for Contending<'_, K> {
 impl<K> Copy for Contending<'_, K> {}
 
 impl<K: Ieee80211Capabilities> Contending<'_, K> {
+    /// `left` of the time that a frame has yet, as a chain is given it.
+    pub(crate) fn left(self, left: Duration) -> RemainingLifetime {
+        let whole = self.edca.msdu_lifetime(self.category);
+        self.edca
+            .remaining(self.category, whole.saturating_sub(left))
+    }
+
     /// The contention of one start, its backoff drawn of `draws`.
     pub(crate) fn start(self, draws: &mut impl BackoffSource) -> Contention<K> {
         self.edca
@@ -1696,7 +1788,9 @@ impl Joining {
     /// The aggregate's length with `record`, when it joins: under the head's key, inside the
     /// window, within the bound.
     fn with(&self, record: &Frame) -> Option<AmpduLength> {
-        if record.number != self.number
+        // EAPOL goes by a plan of its own, so alone.
+        if !matches!(record.what, What::Msdu(_))
+            || record.number != self.number
             || self.window.ahead(record.sequence)
             || self.count >= self.limit.subframes()
         {
@@ -1735,8 +1829,13 @@ where
         head: &'f Frame,
         rest: impl Iterator<Item = &'f Frame>,
     ) -> RemainingLifetime {
-        let let_go = self.linked.let_go;
-        self.contention.lifetime(self.now, let_go, head, rest)
+        match (self.going, head.what) {
+            (Some(going), What::Own(..)) => going.lifetime(self.contention, self.now),
+            (_, What::Own(..) | What::Msdu(_)) => {
+                let let_go = self.linked.let_go;
+                self.contention.lifetime(self.now, let_go, head, rest)
+            }
+        }
     }
 
     fn first(
@@ -1746,18 +1845,35 @@ where
     ) -> Option<Ppdu<SinglePlan<'id, K>, AggregatePlan<'id, K>>> {
         let (bss, queue) = (self.bss, self.queue);
         let (link, tid) = (&self.linked.link, queue.tid());
+        if self.form == Form::Given && matches!(head.what, What::Msdu(_)) {
+            return None;
+        }
         // A frame goes under the key whose packet number it has, or not at all: that the key
         // was replaced under it is no reason to go under another's place (IEEE Std 802.11-2020,
         // 12.5.3.3).
-        let sealed = match link.header.protection() {
-            LinkProtection::Open => head.number == PacketNumberOf::Nobody,
-            LinkProtection::Ccmp => self
-                .key
-                .is_some_and(|key| head.number == PacketNumberOf::Key(key)),
+        // A frame of the controller's says itself whether it is protected: the first handshake is
+        // not, on a link that is (12.7.6).
+        let given = matches!(head.what, What::Own(..));
+        let sealed = match (head.number, link.header.protection()) {
+            (PacketNumberOf::Nobody, LinkProtection::Open) => true,
+            (PacketNumberOf::Nobody, LinkProtection::Ccmp) => given,
+            (PacketNumberOf::Key(_), LinkProtection::Open) => false,
+            (PacketNumberOf::Key(key), LinkProtection::Ccmp) => self.key == Some(key),
         };
         if !sealed {
             self.head = Head::OfAnotherKey(head.sequence);
             return None;
+        }
+        if let What::Own(id, attempts) = head.what {
+            let stage = self
+                .going
+                .filter(|going| going.id == id)
+                .and_then(|going| going.stage(attempts, self.now));
+            self.head = match &stage {
+                Some(_) => Head::Given(id),
+                None => Head::Expired(head.sequence),
+            };
+            return stage.map(|stage| Ppdu::Single(stage.in_bss(bss.color)));
         }
         if expired(
             head,
@@ -1777,7 +1893,7 @@ where
         policy.install_bss(bss.protection);
         let next = match self.form {
             Form::Fits => next,
-            Form::Alone(_) => None,
+            Form::Alone(_) | Form::Given => None,
         };
         // An aggregate under the TID's agreement on an HT link, when the
         // record after the head may stand in it, the rate selection gives
@@ -1858,9 +1974,11 @@ where
     fn joins(&mut self, next: &Frame) -> Joins {
         match &mut self.head {
             Head::Joining(joining) => joining.join(next),
-            Head::Asked | Head::Expired(_) | Head::RetryLimit(_) | Head::OfAnotherKey(_) => {
-                Joins::No
-            }
+            Head::Asked
+            | Head::Expired(_)
+            | Head::RetryLimit(_)
+            | Head::OfAnotherKey(_)
+            | Head::Given(_) => Joins::No,
         }
     }
 

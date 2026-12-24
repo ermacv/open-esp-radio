@@ -11,13 +11,12 @@
 //! given when it queues the negotiation. The originator reads no time and
 //! sends nothing: the caller hands it the time, asks it which negotiation
 //! is due when it has traffic for the peer ([`TxBlockAckOriginator::take_pending`]),
-//! sends the request bodies it returns and reports their outcome. A request
+//! has the requests sent that it returns and reports their outcome. A request
 //! that did not leave and a response that did not come each use one attempt
 //! and queue the next after the interval; the peer's answer, an agreement or
 //! a refusal, ends them.
 
 use oer_portable_time_values::{Duration, Instant};
-use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
@@ -26,7 +25,6 @@ use super::{
     TxBlockAckConfig, TxBlockAckError, TxBlockAckResponse, TxBlockAckSession,
     parse_block_ack_action,
 };
-use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 /// The QoS TIDs: the most agreements one originator owns.
 pub const TX_BLOCK_ACK_MAX_TIDS: usize = 8;
@@ -349,12 +347,10 @@ impl<const TIDS: usize> TxBlockAckOriginator<TIDS> {
         Some(agreement.tid)
     }
 
-    /// Begin the negotiation of `tid` from `starting_sequence`; the request
-    /// owns its encoded action body.
+    /// Begin the negotiation of `tid`: what its peer is to be asked.
     pub fn begin(
         &mut self,
         tid: WmmUserPriority,
-        starting_sequence: SequenceNumber,
         now: Instant,
     ) -> Result<AddbaRequest, TxBlockAckOriginatorError> {
         let token = self.next_dialog_token;
@@ -363,7 +359,7 @@ impl<const TIDS: usize> TxBlockAckOriginator<TIDS> {
             .ok_or(TxBlockAckOriginatorError::UnsupportedTid(tid))?;
         let request = agreement
             .session
-            .begin_with_dialog_token(starting_sequence, now, token)
+            .begin_with_dialog_token(now, token)
             .map_err(|error| TxBlockAckOriginatorError::Session { tid, error })?;
         agreement.negotiation = Negotiation::Awaiting(request.alarm);
         self.next_dialog_token = self.dialog_tokens.next(token);
@@ -466,58 +462,6 @@ impl<const TIDS: usize> TxBlockAckOriginator<TIDS> {
             agreement.attempts = 0;
         }
         active
-    }
-
-    /// Consume delivery marks, one bit per sequence from `starting_sequence`.
-    /// Advancing over deferred expiry produces one BAR at the new head.
-    pub fn on_delivered(
-        &mut self,
-        tid: WmmUserPriority,
-        starting_sequence: SequenceNumber,
-        bitmap: u64,
-        receiver: Eui48,
-        transmitter: Eui48,
-    ) -> Option<[u8; oer_protocols_ieee80211_wire::block_ack::BLOCK_ACK_REQUEST_LEN]> {
-        let next = self
-            .agreement_mut(tid)?
-            .session
-            .on_delivered(starting_sequence, bitmap)?;
-        Some(
-            oer_protocols_ieee80211_wire::block_ack::encode_block_ack_request(
-                receiver,
-                transmitter,
-                tid.tid(),
-                next,
-            ),
-        )
-    }
-
-    /// Consume expiry marks, one bit per sequence from `starting_sequence`.
-    /// Non-head marks remain pending. Advancing over expiry produces one
-    /// BAR at the final head, after every mark in this report was applied.
-    /// Map returned aggregate positions to sequence numbers before marking;
-    /// a re-formed aggregate can contain non-consecutive sequence numbers.
-    /// Backends report expiry only; the core owns this request.
-    pub fn on_expired(
-        &mut self,
-        tid: WmmUserPriority,
-        starting_sequence: SequenceNumber,
-        bitmap: u64,
-        receiver: Eui48,
-        transmitter: Eui48,
-    ) -> Option<[u8; oer_protocols_ieee80211_wire::block_ack::BLOCK_ACK_REQUEST_LEN]> {
-        let next = self
-            .agreement_mut(tid)?
-            .session
-            .on_expired(starting_sequence, bitmap)?;
-        Some(
-            oer_protocols_ieee80211_wire::block_ack::encode_block_ack_request(
-                receiver,
-                transmitter,
-                tid.tid(),
-                next,
-            ),
-        )
     }
 
     pub fn operational(&self, tid: WmmUserPriority) -> Option<OperationalTxBlockAck> {

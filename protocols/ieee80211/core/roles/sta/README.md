@@ -207,18 +207,19 @@ Module map:
   composition builds from its `StaTxBlockAckPolicy` and hands over in
   `StaConfig::tx_block_ack` (`None` negotiates nothing). Each association
   starts it afresh and admits agreements only with an HT access point of a
-  QoS BSS. Data of a TID (`Station::tx_traffic`, with the TID's next
-  sequence number as the link's holder numbers it) queues that TID's
-  negotiation; the station sends the ADDBA Request as a connected station's
-  frame, from that next sequence number, and retries an unanswered or
+  QoS BSS. Data of a TID (`Station::tx_traffic`) queues that TID's
+  negotiation; the station asks its engine to negotiate (`StationCommand::Ask`), which writes the
+  ADDBA Request from the TID's next number, and asks again for an unanswered or
   unsent request after the policy's interval while attempts remain. A
   refusal, spent attempts or a response outside the request (which owes a
   DELBA) close the TID for the association. The access point's DELBA as the
   recipient ends an agreement without an answer; an agreement idle for the
   policy's inactivity ends with the station's DELBA (reason 39), and new
-  data negotiates again. Each change of an operational agreement goes to
-  the link's holder (`LinkAction::Agreement`), whose window the data plane
-  keeps from its starting sequence on, with the BlockAckReqs that move it;
+  data negotiates again. The engine is told how every negotiation ended and when an agreement
+  does (`StationCommand::Agreement`), since the TID rests from the ask on. The window and the
+  BlockAckReqs that move it are the engine's;
+- `machine::courier`: the station's commands to its engine: a ticket of each kind, and the block of
+  its frames, each here or on its way (`StationPermits`, below);
 - `receive`: what the station takes of the air: a management frame, and the
   EAPOL packets of a data frame of its access point. Any other data is the
   data engine's, and so are the checks of a frame's packet number and of a
@@ -226,7 +227,7 @@ Module map:
 - `link`: the station's link with its access point, which the data engine
   holds. The station hands it over as it associated, before any key
   (`LinkAction::HandOver` with a `LinkHandover`: what the engine knows of the
-  link and its transmit numbers), and the engine hears the access point from
+  link), and the engine hears the access point from
   then on: the handshake's EAPOL reaches the station through it.
 
   | The station says | When |
@@ -234,7 +235,6 @@ Module map:
   | `HandOver` | it associated; the link is held, and protected as its network is |
   | `Release` | the keys are confirmed; on an open network at once |
   | `Hold`, `Release` | it sleeps or is away, and is back |
-  | `Agreement`, `Sequence` | its transmit Block Ack agreements |
   | `Edca` | the access point's beacons announce another set |
   | `Return` | it left; a protected Deauthentication went under the key before |
 
@@ -246,21 +246,16 @@ Module map:
   limit past the interface's, fails the association,
   `StaDisconnectReason::UnsupportedEdca`, and in a beacon leaves the set in
   force).
-  The engine numbers the data and every station frame of the link: the station
-  writes zero and says of which space the number is (`FrameNumber::Link`), and
-  `link::number` writes the engine's number into the frame. The link's end
-  (`Station::link_returned`) brings the next number of the station's own
-  space, from which it goes on. `Station::poll_link` gives the hand-over, hold,
+  `Station::poll_link` gives the hand-over, hold,
   release and return the engine applies right after an input; every change
   also comes first from `Station::poll_action`;
 - the station's data transmission (the data plane over the port's two
-  arenas), the link's numbers (`TxNumbers`) and the MAC's transmit queues
+  arenas), the numbers of every frame and the MAC's transmit queues
   are `oer-protocols-ieee80211-core-datapath`'s;
-- the transmit decisions of a station frame travel with its action:
-  `StaRatePlan` selects its rate record and transmissions, `StaFrameClass`
-  its coexistence class, and `StaTransmit` its access category (Voice), its
-  protection exchange (none) and its calibrated power; the service carries
-  them into the port's attempt unchanged;
+- the transmit decisions of a station's frame go with it (`FrameOrder`): what it is, whether the
+  engine seals it, its rate (`management_rate`: the band's lowest before a BSS is known, the BSS's
+  lowest basic rate after), how often it goes (seven times, a Null `NULL_TRANSMISSIONS`, a Probe
+  Request once) and until when;
 - `join`: Open System and SAE authentication and Association state machines
   and their retry policy;
 - `association`: association capability selection from the scan record;
@@ -371,25 +366,28 @@ password erase on drop, and the PMKSA cache forgets that SSID's
 associations. Every connection phase reads the profile its Connect was
 admitted with.
 
-The station encodes every frame into one buffer of its own
-(`STA_FRAME_CAPACITY` bytes) and lends it to the action that carries the
-frame out in the same step (`StaTransmit`). It has one place for each purpose
-of its frames: probe, authentication, SAE authentication, association,
-handshake response, handshake last, deauthentication, and the connected
-station's frames, which go one at a time. A frame waits while the frame of
-its own purpose is out, from its action to its end (`StaInput::FrameEnded`),
-never for another purpose's. Authentication and Association take their
-place before beginning a request or consuming its sequence number;
+The station encodes every frame in one block, a buffer that the port lent it, and gives it to its
+engine with a ticket (`StaAction::Command`). The frame's end brings both back (`StaInput::Ended`),
+so its frames go one at a time, and a frame waits for the end of the one before it whatever either
+is for. That wait has a bound: every frame says until when it goes. A probe goes until its
+visit's listening ends, an Authentication for as long as its response is waited for, an Association
+Request and the first handshake's messages until their exchange's deadline, and any other,
+a farewell among them, for `StaConfig::frame_lifetime`.
+
+Authentication and Association ask for the block before beginning a request;
 Authentication's retry becomes an active exchange only then, and a beacon,
 Probe Response or Authentication Response while it waits cannot finish an
-exchange that has not begun. EAPOL (including the QoS rekey response), Null,
-deauthentication and Probe take their place before consuming a sequence.
+exchange that has not begun.
 Association starts its deadline when entered, before its first
 transmission; its overdue retry time does not cause repeated polling. Every
 four-way handshake step retains the same response deadline while waiting for
-its frame, a key or its installation. Expiry leaves once. After taking its
-place, encoding can fail only with `EncodeError`; an encoding failure leaves
+its frame, a key or its installation. Expiry leaves once. An encoding failure leaves
 once, and a missing connection is reported as a changed link.
+
+The composition gives the station its permits as it is built (`StationResources::permits`): a ticket
+of each kind of command, the frame's with its first block. A finished station gives them back whole
+(`StaFinalOutput::Permits`) once each command that was on its way ended, and takes them for its next
+run (`Station::restart`). The installation's retirement waits for the block as for every buffer.
 
 GTK wire IDs include zero. IEEE 802.11-2020, 12.7.2 (EAPOL-Key frames),
 defines the GTK KDE's two-bit KeyID. Frame addressing distinguishes PTK
@@ -410,18 +408,17 @@ reception before its terminal notice. A lease terminal received during Leave
 preserves pending key removals, deauthentication and configuration; it ends
 Leave only when the machine already waits for that lease terminal.
 
-Every `StaTransmit` carries a tag (`StaTxTag`): the connection epoch and the
-frame's purpose (authentication, handshake message, PM transition, probe or
-rekey). Its end comes back with that tag, sent or refused
-(`StaInput::FrameEnded`); the current state never guesses which operation an
-end ended. Connected control admission remains one at a
+The station keeps with its frame that is on its way the connection's epoch and what the frame is for
+(`StaTxTag`); the current state never guesses which operation an
+end ended, and the end of an earlier connection's frame brings the block and nothing else. Connected
+control admission remains one at a
 time; its flags describe pending policy transitions, not completion identity.
-The complete `SingleOutcome` reaches the station's state transition. Power save
-then interprets a Null's outcome as Delivered or Unconfirmed, keeping one of
+Power save
+interprets a Null's end as Delivered or Unconfirmed, keeping one of
 three states: Awake, Asleep or AwakeUnconfirmed. An unconfirmed PM=0 only
 needs reconciliation through TIM when an earlier PM=1 may have reached the
 access point. The Null retry budget is a `NonZeroU8` from its constant
-definition through the service's retry-plan limit.
+definition in the frame's order.
 
 `Station::receive` takes a management frame and an EAPOL frame of the access
 point, before the connection and in it. The data engine
@@ -504,20 +501,14 @@ a link closes its epoch without issuing another. The link's holder takes this
 same epoch with the link (`LinkHandover::epoch`); temporary sleep or a
 channel absence does not close it.
 
-Station constructs `ClassSizedFrame` while encoding into its own buffer
-(`StaFrames`), then retains that proof through the operation. The service only adds
-the port's checked rates; it cannot replace the checked header or length.
-`TxRefusal::NoRate` belongs to service selection, while
-`TxRefusal::Preparation` carries a pool refusal. Neither is a radio terminal.
-
-Preparation refusal is a frame's end `StaFrameEnd::Refused`, distinct from
-`StaFrameEnd::Sent`. Refusing M2/M4 ends the handshake through key removal and the
-normal leave path; an unsubmitted M4 cannot establish a connection. A
-required join frame refused at preparation ends that join. Connected PM
-frames retain the existing unsuccessful-send policy. An unsubmitted connected
+A frame that was not sent says why (`FrameEnd::NotSent`). One whose time was over is as one that
+nobody acknowledged. Without a link for it (`Unsent::NoLink`) M2 and M4 end the handshake through key
+removal and the normal leave path, a join frame ends its join, and a connected station's frame is
+as undelivered. Without its key, or with that key's packet numbers spent (`Unsent::NoKey`), every
+later frame would be refused too: the link ends without a farewell under it. An unsent connected
 group response releases its stage and permits the deferred successor without
 a local disconnect.
-An admitted M4 establishes Connected only on `Ended(Delivered)`. Other
+M4 establishes Connected only as it is delivered. Other
 radio outcomes wait for another M3 under
 the original handshake deadline; Disabled starts Leave. There is no automatic
 M4 retry after an indeterminate result. A repeated authenticated M3 may advance
@@ -660,8 +651,7 @@ keys' places.
 
 **Types and ownership**
 
-- **Actions borrow `self`:** `machine.rs::StaAction` `RequestAbsence { home: &Lease }`,
-  and every `StaTransmit` lends the station's frame buffer.
+- **Actions borrow `self`:** `machine.rs::StaAction` `RequestAbsence { home: &Lease }`.
 - **Arbiter answers are not correlated:** `machine.rs::answered`,
   `absence_answered` and `StaInput::Exchanged(Ok)` overwrite or drop a
   `Lease`/`AbsencePlace`; an owner can be lost silently.
@@ -682,11 +672,9 @@ keys' places.
   masks raw frame-control bits and silently ignores a frame over 96 bytes;
   `SaQueryStep::Unanswered` is discarded; raw `u16` reason codes (no reason 17
   for an M3 RSN mismatch; `leave_handshake` derives a local reason from the
-  wire code); `pub` fields on `StaTransmit`,
-  `StaCommandTerminal`, `StaSaeTransmission`, `StaSaePmk`; `Unsent` mapped
-  to `NullOutcome::Unconfirmed`; `data.rs::DataRefusal::NoTokens` without a
-  typed wake; one EAPOL error aborts the rest of an A-MSDU; dead
-  `Unsent::Encode` arms.
+  wire code); `pub` fields on
+  `StaCommandTerminal`, `StaSaeTransmission`, `StaSaePmk`; `data.rs::DataRefusal::NoTokens` without a
+  typed wake; one EAPOL error aborts the rest of an A-MSDU.
 
 **Security (A-MSDU and keys)**
 

@@ -8,31 +8,34 @@ use super::group::{GROUP_CATEGORY, GROUP_TID, GroupPeer, Sleeper, WindowIs};
 use super::keys::{KeyAir, PeerKey};
 use super::receive::{Links, Receive, Section};
 use super::senders::{At, OwnAddresses, Senders};
+use super::station::StationLane;
 use super::{
     Agreements, BackoffSource, BufferedTraffic, Carriage, Carrying, DataEvent, DataPlane, Duration,
     EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace, Hold, Instant,
     InterfacePolicy, InterfaceRights, InterfaceRole, Kept, KeyIs, KeyWritten, LinkProtection,
     NotLaid, NotRenumbered, PLACES, Peer, PlanRates, QueueId, RX_BLOCK_ACK_WINDOW, Receives,
-    Retrieval, RulePlace, RxBlockAckStorage, SequenceNumber, Sleep, Starting, Told, VifRole,
-    WmmUserPriority, here, more_than, withdraw_queue,
+    Retrieval, RulePlace, RxBlockAckStorage, Sleep, Starting, Told, VifRole, WmmUserPriority, here,
+    more_than, withdraw_queue,
 };
 use crate::names::{self, Member, PeerOf, QueueOf, Whose};
-use crate::own::{self, Came, Fate, Owed, OwnEnded, OwnKind, PeerNow, Tried};
+use crate::own::{
+    self, Came, Fate, Going, Lane, Line, Lying, Manner, Names, Owed, OwnEnded, OwnKind,
+};
 use crate::plane::{
-    Form, IntakeRefusal, Linked, Order, PeerLink, PpduPlan, Publishing, transmissions,
+    Form, Given, IntakeRefusal, Linked, Order, PeerLink, Publishing, transmissions,
 };
 use crate::queues::{QueueSet, TxList, TxQueues};
 use crate::record::{
-    Attempt, Ended, Frame, Holds, Miss, NextWindow, OwnReads, PacketNumberOf, Settled, Settling,
-    What, settle_one,
+    Attempt, Ended, Frame, Holds, LinkSerial, Miss, NextWindow, OwnReads, PacketNumberOf, Settled,
+    Settling, What, settle_one,
 };
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, DataPlanePort, HardwareIs, OpenGate, PortBase, QueueNow, Station, Stopped,
-    UnitHandle, Waiting,
+    AccessPoint, DataPlanePort, HardwareIs, OpenGate, PhyRate, PortBase, PortRates, QueueNow,
+    Station, Stopped, TxTypes, UnitHandle, Waiting,
 };
-use oer_protocols_ieee80211_core_upper_mac::block_ack::RxLane;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, RxLane};
 use oer_protocols_ieee80211_wire::ccmp::CcmpKeyId;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
@@ -73,6 +76,26 @@ pub struct Part<
     pub(super) rule: RulePlace<'id, I>,
     /// Whom the last frame that it wrote itself was for.
     served: PeerOf<I, COUNT>,
+    /// The names of the frames of its two lines.
+    pub(super) names: Names,
+    /// The frame that it wrote itself.
+    pub(super) written: Line,
+    /// The frame that its controller gave it.
+    pub(super) given: Line,
+    /// The agreement that its controller asked a peer for.
+    pub(super) asked: Asked<PeerOf<I, COUNT>>,
+}
+
+/// Where the request for an agreement stands ([`AgreementAsk`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Asked<W> {
+    Nothing,
+    /// The peer's TID empties: its next number is the agreement's first.
+    Rests(W, AgreementAsk),
+    /// It was written, and lies in the port.
+    Written(W, AgreementAsk),
+    /// It came to this, and its controller has not read it.
+    Ended(Fate),
 }
 
 impl<
@@ -111,6 +134,10 @@ impl<
             agreements: RxBlockAckStorage::new(agreements, gap, share),
             rule: RulePlace::new(rule),
             served: PeerOf::of_index(Index::residue(0)),
+            names: Names::NONE,
+            written: Line::EMPTY,
+            given: Line::EMPTY,
+            asked: Asked::Nothing,
         }
     }
 
@@ -118,7 +145,10 @@ impl<
     #[cfg(test)]
     pub(super) fn key(&self) -> std::string::String {
         std::format!(
-            "{:?} {:?}|{}",
+            "{} {} {:?}|{:?} {:?}|{}",
+            self.written.key(),
+            self.given.key(),
+            self.asked,
             self.keys
                 .iter()
                 .map(PeerKey::describe)
@@ -219,6 +249,11 @@ pub trait Parts<
     /// What of `peer`'s data goes now.
     fn goes(&self, peer: Peer<PEERS>) -> Goes;
 
+    /// The queue behind whose data the station's controller has a frame that waits.
+    fn gives(&self) -> Option<QueueId<PEERS>> {
+        None
+    }
+
     /// `peer`'s poll was answered, or nothing is left to answer it with.
     fn poll_ended(&mut self, peer: Peer<PEERS>);
 
@@ -262,9 +297,9 @@ pub trait Parts<
         now: Instant,
     ) -> Result<(), NotLaid<IntakeRefusal>>;
 
-    /// The oldest frame of `queue`, of the number `sequence`, was withdrawn for its buffer
+    /// The oldest frame of `queue`, whose record this is, was withdrawn for its buffer
     /// ([`DataPlane::gave_up`]).
-    fn gave_up(&mut self, queue: QueueId<PEERS>, sequence: SequenceNumber);
+    fn gave_up(&mut self, queue: QueueId<PEERS>, record: &Frame);
 
     /// Publish the frames at the head of `queue`, or withdraw a head that is not to go any
     /// more ([`DataPlane::attempt`]). What it does of a poll's answer the client's state
@@ -339,8 +374,13 @@ pub trait Parts<
     /// A round read the ring: the receive agreements' waits ([`Links::tick`]).
     fn tick<N, C: Told<'id>>(&mut self, section: &mut Section<'_, '_, 'id, P, N, C, PEERS>);
 
-    /// Each interface writes what it owes a peer next, once what it wrote before left the port.
+    /// Each interface looks at its two lines ([`Line::look`]), and writes what it owes a peer next,
+    /// once what it wrote before left the port.
     fn write_own(&mut self, port: &mut P, now: Instant);
+
+    /// The buffers that the port keeps from the network, for what the interfaces write themselves
+    /// and for the blocks that their controllers are owed.
+    fn kept_back(&self) -> usize;
 
     /// Publish what the interfaces wrote themselves, behind the open gate. Of an access point
     /// nothing goes before the group's frames behind a DTIM beacon.
@@ -357,12 +397,12 @@ pub trait Parts<
     /// How what the interface of `role` wrote settles.
     fn own_settling(&self, role: VifRole, now: Instant) -> Settling<'_, P::Caps>;
 
-    /// The plan of the peer that `record`, which the interface of `role` wrote, is for, while its
-    /// link holds.
-    fn own_plan(&self, role: VifRole, record: &Frame) -> Option<PpduPlan<PEERS>>;
+    /// How the frame of `record`, of a line of the interface of `role`, goes, while it is not given
+    /// up.
+    fn own_manner(&self, role: VifRole, record: &Frame) -> Option<Manner>;
 
-    /// A chain of what an interface wrote itself ended.
-    fn own_ended(&mut self, ended: &OwnEnded);
+    /// A chain of an interface's own list ended.
+    fn own_ended(&mut self, ended: OwnEnded);
 
     /// The peer whose frame from `transmitter` to `receiver` is, and whether its link carries;
     /// `None` for one of no link of ours.
@@ -402,7 +442,7 @@ pub trait Parts<
 macro_rules! alone {
     ($parts:expr, $peer:expr, |$part:ident, $own:ident| $answer:expr,
         |$clients:ident, $group:ident| $of_group:expr) => {{
-        let ($part,) = $parts;
+        let ($part, _) = $parts;
         let $own = PeerOf::<Station, 1>::alone($peer);
         $answer
     }};
@@ -430,7 +470,7 @@ macro_rules! member {
 macro_rules! whose {
     ($parts:expr, $peer:expr, |$part:ident, $own:ident| $answer:expr,
         |$clients:ident, $group:ident| $of_group:expr) => {{
-        let (station, access_point, group) = $parts;
+        let (station, access_point, group, _) = $parts;
         match Whose::<CLIENTS>::of($peer) {
             Whose::Station(own) => {
                 let ($part, $own) = (station, own);
@@ -545,15 +585,18 @@ macro_rules! of_one_part {
                     let place = key.at();
                     plane.lay(port, own, room, payload, now, (place, || key.transmit()))
                 },
-                |_ap, group| group.lay(port, room, payload, now)
+                |ap, group| group.lay(port, &mut ap.plane.own, room, payload, now)
             )
         }
 
-        fn gave_up(&mut self, queue: QueueId<$peers>, sequence: SequenceNumber) {
+        fn gave_up(&mut self, queue: QueueId<$peers>, record: &Frame) {
             $at!(
                 self,
                 queue.peer(),
-                |part, own| part.plane.gave_up(own.queue(queue.tid()), sequence),
+                |part, own| {
+                    part.plane.gave_up(own.queue(queue.tid()), record.sequence);
+                    part.own_came(own::left(record));
+                },
                 |_ap, _group| {}
             );
         }
@@ -579,9 +622,18 @@ macro_rules! of_one_part {
                     let queue = own.queue(queue.tid());
                     let key = own.index().entry(&part.keys).installed();
                     let order = Order { form, key };
-                    let did = part
-                        .plane
-                        .attempt(port, gate, queue, order, starting, events);
+                    let mut given = part.goes_behind(port, queue);
+                    let did = part.plane.attempt(
+                        port,
+                        gate,
+                        queue,
+                        (order, given.as_mut()),
+                        starting,
+                        events,
+                    );
+                    if let Some(given) = given {
+                        part.own_came(given.came);
+                    }
                     match (form, &did) {
                         (Form::Alone(_), Attempt::Went) => {
                             part.poll_is(own, Retrieval::Sent(queue.tid()));
@@ -589,14 +641,15 @@ macro_rules! of_one_part {
                         // What answered the poll is given up; of one not answered yet the next
                         // frame does.
                         (Form::Alone(_), Attempt::Dropped) => part.answered(own, queue.tid()),
-                        (Form::Alone(_), Attempt::Busy | Attempt::Waits) | (Form::Fits, _) => {}
+                        (Form::Alone(_), Attempt::Busy | Attempt::Waits)
+                        | (Form::Fits | Form::Given, _) => {}
                     }
                     did
                 },
                 |ap, group| {
                     let more = match form {
                         Form::Alone(more) => more,
-                        Form::Fits => BufferedTraffic::Clear,
+                        Form::Fits | Form::Given => BufferedTraffic::Clear,
                     };
                     let air = ap.plane.air(GROUP_CATEGORY);
                     group.attempt(port, gate, air, (queue, more), starting, events)
@@ -645,14 +698,14 @@ macro_rules! of_one_part {
                 },
                 OwnReads {
                     settling: |role| parts.own_settling(role, now),
-                    plan: |role, record: &Frame| parts.own_plan(role, record),
+                    manner: |role, record: &Frame| parts.own_manner(role, record),
                 },
                 events,
             )?;
             let ended = match settled {
                 Settled::Data(ended) => ended,
                 Settled::Own(ended) => {
-                    self.own_ended(&ended);
+                    self.own_ended(ended);
                     return Some(Settled::Own(ended));
                 }
             };
@@ -662,6 +715,7 @@ macro_rules! of_one_part {
                 queue.peer(),
                 |part, own| {
                     part.plane.settled(own.queue(queue.tid()), &ended);
+                    part.own_came(ended.given);
                     // A single's window widens as its frame is kept, and then alone: else what
                     // answered a poll was delivered or given up.
                     if ended.window == NextWindow::Least {
@@ -760,14 +814,19 @@ macro_rules! of_the_group {
     };
 }
 
-/// The part of a radio that is a station.
+/// The parts of a radio that is a station: its interface, and the places of the commands that its
+/// controller gives with tickets `T`.
 pub type StationParts<
     'id,
     P,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
-> = (Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>,);
+    T = (),
+> = (
+    Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>,
+    StationLane<T, <P as TxTypes>::Block>,
+);
 
 /// The parts of a radio that is an access point of `CLIENTS` clients: its interface, and its
 /// group, which has the group key slots.
@@ -786,12 +845,13 @@ pub type AccessPointParts<
 impl<
     'id,
     P: EnginePort<'id, 1, BYTES, FRAMES>,
+    T,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const WINDOW: usize,
     const BYTES: usize,
     const FRAMES: usize,
-> Parts<'id, P, 1, BYTES, FRAMES> for StationParts<'id, P, GROUPS, AGREEMENTS, WINDOW>
+> Parts<'id, P, 1, BYTES, FRAMES> for StationParts<'id, P, GROUPS, AGREEMENTS, WINDOW, T>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -804,6 +864,10 @@ where
     }
 
     of_one_part!(alone, 1);
+
+    fn gives(&self) -> Option<QueueId<1>> {
+        self.0.gives()
+    }
 
     fn write_own(&mut self, port: &mut P, now: Instant) {
         self.0.write_own(port, now);
@@ -826,11 +890,15 @@ where
         self.0.plane.settling(now)
     }
 
-    fn own_plan(&self, _role: VifRole, record: &Frame) -> Option<PpduPlan<1>> {
-        self.0.own_plan(record)
+    fn own_manner(&self, _role: VifRole, record: &Frame) -> Option<Manner> {
+        self.0.own_manner(record)
     }
 
-    fn own_ended(&mut self, ended: &OwnEnded) {
+    fn kept_back(&self) -> usize {
+        self.0.kept_back()
+    }
+
+    fn own_ended(&mut self, ended: OwnEnded) {
         self.0.own_ended(ended);
     }
 
@@ -946,11 +1014,15 @@ where
         self.0.plane.settling(now)
     }
 
-    fn own_plan(&self, _role: VifRole, record: &Frame) -> Option<PpduPlan<PEERS>> {
-        self.0.own_plan(record)
+    fn own_manner(&self, _role: VifRole, record: &Frame) -> Option<Manner> {
+        self.0.own_manner(record)
     }
 
-    fn own_ended(&mut self, ended: &OwnEnded) {
+    fn kept_back(&self) -> usize {
+        self.0.kept_back()
+    }
+
+    fn own_ended(&mut self, ended: OwnEnded) {
         self.0.own_ended(ended);
     }
 
@@ -1028,10 +1100,12 @@ pub type Both<
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
+    T = (),
 > = (
     Part<'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, WINDOW>,
     Part<'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW>,
     GroupPeer<'id, P, GROUPS>,
+    StationLane<T, <P as TxTypes>::Block>,
 );
 
 /// Both are asked, the station first; a received frame is for one of them at most, as each
@@ -1039,6 +1113,7 @@ pub type Both<
 impl<
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    T,
     const PEERS: usize,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
@@ -1049,7 +1124,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
 > Parts<'id, P, PEERS, BYTES, FRAMES>
-    for Both<'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW>
+    for Both<'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW, T>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1062,6 +1137,10 @@ where
     }
 
     of_one_part!(whose, PEERS);
+
+    fn gives(&self) -> Option<QueueId<PEERS>> {
+        self.0.gives()
+    }
 
     fn write_own(&mut self, port: &mut P, now: Instant) {
         self.0.write_own(port, now);
@@ -1093,51 +1172,62 @@ where
         }
     }
 
-    fn own_plan(&self, role: VifRole, record: &Frame) -> Option<PpduPlan<PEERS>> {
+    fn own_manner(&self, role: VifRole, record: &Frame) -> Option<Manner> {
         match role {
-            VifRole::Station => self.0.own_plan(record),
-            VifRole::AccessPoint => self.1.own_plan(record),
+            VifRole::Station => self.0.own_manner(record),
+            VifRole::AccessPoint => self.1.own_manner(record),
         }
     }
 
-    fn own_ended(&mut self, ended: &OwnEnded) {
+    fn kept_back(&self) -> usize {
+        // One buffer is for what either writes.
+        let blocks = [&self.0.written, &self.1.written]
+            .into_iter()
+            .filter(|written| !written.is_empty())
+            .fold(own::OWN_BLOCKS, |left, _| left.saturating_sub(1));
+        blocks
+            .saturating_add(self.0.owed_blocks())
+            .saturating_add(self.1.owed_blocks())
+    }
+
+    fn own_ended(&mut self, ended: OwnEnded) {
         match ended.role {
             VifRole::Station => self.0.own_ended(ended),
             VifRole::AccessPoint => self.1.own_ended(ended),
         }
     }
 
-    of_the_group!((_station, access_point, group), access_point, group);
+    of_the_group!((_station, access_point, group, _), access_point, group);
 
     type Addresses = BothAddresses;
 
     fn addresses(&mut self, addresses: BothAddresses) {
-        let (station, access_point, _) = self;
+        let (station, access_point, ..) = self;
         station.own = addresses.station;
         access_point.own = addresses.access_point;
     }
 
     fn tell_drained<C: Told<'id>>(&mut self, port: &P, told: &mut C) {
-        let (station, access_point, _) = self;
+        let (station, access_point, ..) = self;
         station.tell_drained(port, told);
         access_point.tell_drained(port, told);
     }
 
     fn tick<N, C: Told<'id>>(&mut self, section: &mut Section<'_, '_, 'id, P, N, C, PEERS>) {
-        let (station, access_point, _) = self;
+        let (station, access_point, ..) = self;
         station.tick(section);
         access_point.tick(section);
     }
 
     fn sender(&self, receiver: Eui48, transmitter: Eui48) -> Option<(Peer<PEERS>, Carrying)> {
-        let (station, access_point, _) = self;
+        let (station, access_point, ..) = self;
         station
             .sender(receiver, transmitter)
             .or_else(|| access_point.sender(receiver, transmitter))
     }
 
     fn own(&self) -> OwnAddresses {
-        let (station, access_point, _) = self;
+        let (station, access_point, ..) = self;
         OwnAddresses::Both(BothAddresses {
             station: station.own,
             access_point: access_point.own,
@@ -1151,7 +1241,7 @@ where
         handle: UnitHandle<'id>,
     ) -> LastPlace {
         let own = self.own();
-        let (station, access_point, _) = self;
+        let (station, access_point, ..) = self;
         match own.whose(&section.view(&handle)) {
             Some(VifRole::Station) if station.data == Data::Flowing => {
                 let others = access_point.agreements.retained();
@@ -1173,13 +1263,13 @@ where
         receive: &mut Receive<'id>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
     ) {
-        let (station, access_point, _) = self;
+        let (station, access_point, ..) = self;
         receive.ready(section, station.links(), access_point.agreements.retained());
         receive.ready(section, access_point.links(), station.agreements.retained());
     }
 
     fn hole_gives_way(&mut self, now: Instant) {
-        let (station, access_point, _) = self;
+        let (station, access_point, ..) = self;
         match (station.hole(), access_point.hole()) {
             (Some(first), Some(second)) if second < first => access_point.hole_gives_way(now),
             (None, Some(_)) => access_point.hole_gives_way(now),
@@ -1189,7 +1279,7 @@ where
     }
 
     fn retained(&self) -> Length<PLACES> {
-        let (station, access_point, _) = self;
+        let (station, access_point, ..) = self;
         super::receive::both(
             station.agreements.retained(),
             access_point.agreements.retained(),
@@ -1197,7 +1287,7 @@ where
     }
 
     fn deadline(&self) -> Option<Instant> {
-        let (station, access_point, _) = self;
+        let (station, access_point, ..) = self;
         let deadlines = [station.deadline(), access_point.deadline()];
         deadlines.into_iter().flatten().min()
     }
@@ -1259,7 +1349,8 @@ impl<
 
 impl<
     'id,
-    P: PortBase<'id>,
+    P: PortBase<'id> + TxTypes,
+    T,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
     const STATION_AGREEMENTS: usize,
@@ -1267,7 +1358,7 @@ impl<
     const AGREEMENTS: usize,
     const WINDOW: usize,
 > Has<GroupPeer<'id, P, GROUPS>>
-    for Both<'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW>
+    for Both<'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW, T>
 {
     fn part(&self) -> &GroupPeer<'id, P, GROUPS> {
         &self.2
@@ -1278,19 +1369,29 @@ impl<
     }
 }
 
-impl<M> Has<M> for (M,) {
-    fn part(&self) -> &M {
+impl<
+    'id,
+    P: PortBase<'id> + TxTypes,
+    T,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const WINDOW: usize,
+> Has<Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>
+    for StationParts<'id, P, GROUPS, AGREEMENTS, WINDOW, T>
+{
+    fn part(&self) -> &Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW> {
         &self.0
     }
 
-    fn part_mut(&mut self) -> &mut M {
+    fn part_mut(&mut self) -> &mut Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW> {
         &mut self.0
     }
 }
 
 impl<
     'id,
-    P: PortBase<'id>,
+    P: PortBase<'id> + TxTypes,
+    T,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
     const STATION_AGREEMENTS: usize,
@@ -1298,7 +1399,7 @@ impl<
     const AGREEMENTS: usize,
     const WINDOW: usize,
 > Has<Part<'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, WINDOW>>
-    for Both<'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW>
+    for Both<'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW, T>
 {
     fn part(&self) -> &Part<'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, WINDOW> {
         &self.0
@@ -1313,7 +1414,8 @@ impl<
 
 impl<
     'id,
-    P: PortBase<'id>,
+    P: PortBase<'id> + TxTypes,
+    T,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
     const STATION_AGREEMENTS: usize,
@@ -1321,7 +1423,7 @@ impl<
     const AGREEMENTS: usize,
     const WINDOW: usize,
 > Has<Part<'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW>>
-    for Both<'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW>
+    for Both<'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW, T>
 {
     fn part(&self) -> &Part<'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW> {
         &self.1
@@ -1403,9 +1505,14 @@ impl<
 
     /// The first deadline of its agreements, while its data flows.
     fn deadline(&self) -> Option<Instant> {
-        self.agreements
+        let agreements = self
+            .agreements
             .deadline()
-            .filter(|_| self.data == Data::Flowing)
+            .filter(|_| self.data == Data::Flowing);
+        [agreements, self.written.until(), self.given.until()]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// The oldest hole of its agreements gives way.
@@ -1482,7 +1589,15 @@ impl<
             Sleep::Asleep { poll, .. } if poll != Retrieval::Sent(queue.tid()) => Miss::Excused,
             Sleep::Awake | Sleep::Asleep { .. } => Miss::Counts,
         };
-        Some(Holds { miss, ..holds })
+        let manner = match record.what {
+            What::Own(id, _) => self.given.of(id).map(|lying| lying.manner),
+            What::Msdu(_) => None,
+        };
+        Some(Holds {
+            miss,
+            manner,
+            ..holds
+        })
     }
 
     /// `peer` polled at `now`: one MSDU is owed, when it sleeps, its link carries and no other
@@ -1556,13 +1671,27 @@ impl<
     /// its link is held, its key is being written or the client sleeps: what the interface writes
     /// rests with the link. A link that protects its management frames has a key for a reply, or it
     /// waits for one.
-    fn owes(&self, peer: PeerOf<I, COUNT>) -> Option<Owed> {
+    ///
+    /// First of all the request for an agreement whose TID has nothing in the port, `emptied`.
+    fn owes(
+        &self,
+        peer: PeerOf<I, COUNT>,
+        emptied: impl Fn(QueueOf<I, COUNT>) -> bool,
+    ) -> Option<Owed> {
         let link = self.plane.link_of(peer)?;
         if self.goes(peer) != Goes::All {
             return None;
         }
         let sealed = link.management == FrameProtection::Unprotected
             || peer.index().entry(&self.keys).is() == KeyIs::Installed;
+        if let Asked::Rests(whom, ask) = self.asked
+            && whom == peer
+            && sealed
+            && emptied(peer.queue(ask.tid))
+            && let Some(first) = self.plane.linked(peer)?.numbers.next(ask.tid)
+        {
+            return Some(Owed::Ask(ask, first));
+        }
         let mut replies = self.agreements.replies(peer.index());
         if let Some((lane, reply)) = replies.next().filter(|_| sealed) {
             return Some(Owed::Reply(lane.tid, reply));
@@ -1582,36 +1711,213 @@ impl<
     ) where
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     {
-        if self.data != Data::Flowing || own_now(port, I::ROLE, |now| now.laid.get() != 0) {
+        self.look(port, now);
+        if self.data != Data::Flowing || !self.written.is_empty() {
             return;
         }
         let last = self.served.index().get();
         let behind = PeerOf::every().filter(|peer| peer.index().get() > last);
         let before = PeerOf::every().filter(|peer| peer.index().get() <= last);
-        let next = behind
-            .chain(before)
-            .find_map(|peer| Some((peer, self.owes(peer)?)));
+        let next = behind.chain(before).find_map(|peer| {
+            Some((
+                peer,
+                self.owes(peer, |queue| empty(port, queue.id::<PEERS>()))?,
+            ))
+        });
         let Some((peer, owed)) = next else {
             return;
         };
         let key = peer.index().slot(&mut self.keys);
         let key = (key.at(), key.transmit());
-        let written = self
-            .plane
-            .linked_mut(peer)
-            .map(|linked| linked.write_own::<I, _, _, _, _>(port, &owed, now, key));
+        let (kind, category) = owed.kind();
+        let id = self.names.next(kind);
+        let bss = self.plane.bss();
+        let manner = own::manner(kind, bss.own, now, bss.edca.msdu_lifetime(category));
+        // Without its rate it would leave the port as it came to its head.
+        if port.rate(PhyRate::Legacy(manner.plan.rate())).is_none() {
+            return;
+        }
+        let Some((linked, own)) = self.plane.numbered(peer) else {
+            return;
+        };
+        let link = linked.serial();
+        let written = linked.write_own::<I, _, _, _, _>(port, (id, &owed), own, now, key);
         // What was not written is owed still, and is tried with the next intake.
-        if written != Some(Ok(())) {
+        if written != Ok(()) {
             return;
         }
         self.served = peer;
+        self.names.laid(id);
+        self.written.laid(id, Lane::Own(category), link, manner);
         match owed {
-            Owed::Reply(tid, _) => self.agreements.sent(RxLane {
+            Owed::Reply(tid, _) => self.agreements.written(RxLane {
                 peer: peer.index(),
                 tid,
             }),
             Owed::Request(tid, _) => self.plane.bar_written(peer.queue(tid)),
+            Owed::Ask(ask, first) => {
+                self.asked = Asked::Written(peer, ask);
+                if let Some(linked) = self.plane.linked_mut(peer) {
+                    linked.kept.hold = Hold::Named(ask.tid, first);
+                }
+            }
         }
+    }
+
+    /// Whether what `lying` was written for stands, and its link's data goes: on a link that rests
+    /// a frame of the engine's own is owed and does not lie, so that the controller's, which go
+    /// there, and the other peers' pass it.
+    fn stands(&self, lying: &Lying) -> bool {
+        let Some((peer, linked)) = self.plane.of_serial(lying.link) else {
+            return false;
+        };
+        let needed = match lying.id.kind {
+            OwnKind::Response(tid) | OwnKind::Delba(tid) => self.agreements.lies(RxLane {
+                peer: peer.index(),
+                tid,
+            }),
+            OwnKind::Request(tid) => tid.select(&linked.link.windows).is_some(),
+            OwnKind::Ask(_) | OwnKind::Given => true,
+        };
+        needed && self.goes(peer) == Goes::All
+    }
+
+    /// Look at the two lines: a frame that is over, that is needed no more or whose link ended or
+    /// rests, leaves the port, behind a shut gate too. The controller's goes on a link that rests,
+    /// and ends by its time whatever the engine's own before it waits for.
+    fn look<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        port: &mut P,
+        now: Instant,
+    ) where
+        P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    {
+        let stands = self.written.lies().is_some_and(|lying| self.stands(lying));
+        self.written.look(now, |_| stands);
+        let plane = &self.plane;
+        let holds = |link| link == LinkSerial::BEFORE_ANY || plane.of_serial(link).is_some();
+        self.given.look(now, holds);
+        self.written.gives_way(&self.given);
+        // One of each line, whichever is before the other.
+        for _ in 0..2 {
+            let leaves = self
+                .written
+                .leaves(&self.given)
+                .or_else(|| self.given.leaves(&self.written));
+            let Some(category) = leaves else {
+                break;
+            };
+            match port.withdraw(TxList::Own(I::ROLE, category)) {
+                Some(record) => self.own_came(own::left(&record)),
+                None => break,
+            }
+        }
+        self.ends_behind(port);
+        if let Asked::Rests(peer, _) = self.asked
+            && self.plane.linked(peer).is_none()
+        {
+            self.asked = Asked::Ended(Fate::Unsent);
+        }
+    }
+
+    /// The controller's frame among the data of a TID ends as it is over, whatever that data waits
+    /// for: a link that is held, a shut gate or the air. Alone there it leaves the port. Behind
+    /// data it is given up, since a list is withdrawn from its head: its record has no line any
+    /// more, and leaves unsent as it comes to the head.
+    fn ends_behind<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        port: &mut P,
+    ) where
+        P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    {
+        let Some(tid) = self.given.over_behind() else {
+            return;
+        };
+        let queue = PeerOf::of_index(Index::residue(0)).queue(tid);
+        let list = queue.id::<PEERS>().list();
+        if port.queue(list).laid.get() == 1
+            && let Some(record) = port.withdraw(list)
+        {
+            self.plane.gave_up(queue, record.sequence);
+            self.own_came(own::left(&record));
+        } else {
+            self.given.rest();
+        }
+    }
+
+    /// What waited in the interface's own lists was withdrawn.
+    pub(super) fn own_withdrawn(&mut self) {
+        for category in WmmAccessCategory::ALL {
+            self.written.withdrawn(Lane::Own(category));
+            self.given.withdrawn(Lane::Own(category));
+        }
+        self.wrote();
+    }
+
+    /// What waited behind the data of `queue` was withdrawn.
+    pub(super) fn withdrawn(&mut self, queue: QueueOf<I, COUNT>) {
+        // The data of a TID is its first peer's: a station's one.
+        if queue.peer() == PeerOf::of_index(Index::residue(0)) {
+            self.given.withdrawn(Lane::Tid(queue.tid()));
+        }
+    }
+
+    /// The radio stopped, and the port holds nothing of the two lines any more.
+    pub(super) fn rest_lines(&mut self) {
+        self.written.rest();
+        self.wrote();
+        self.given.rest();
+        if let Asked::Rests(..) = self.asked {
+            self.asked = Asked::Ended(Fate::Unsent);
+        }
+    }
+
+    /// The port's list of a frame that lies in `lane`. The data of a TID is its first peer's: a
+    /// station's one.
+    pub(super) fn list<const PEERS: usize>(lane: Lane) -> TxList<PEERS> {
+        match lane {
+            Lane::Own(category) => TxList::Own(I::ROLE, category),
+            Lane::Tid(tid) => PeerOf::<I, COUNT>::of_index(Index::residue(0))
+                .queue(tid)
+                .id()
+                .list(),
+        }
+    }
+
+    /// The queue behind whose data the controller's frame waits, but while a key is being written.
+    fn gives<const PEERS: usize>(&self) -> Option<QueueId<PEERS>> {
+        let peer = PeerOf::<I, COUNT>::of_index(Index::residue(0));
+        let writes = peer.index().entry(&self.keys).is() == KeyIs::Writing;
+        match self.given.waits()? {
+            Lane::Tid(tid) if !writes => Some(peer.queue(tid).id()),
+            Lane::Tid(_) | Lane::Own(_) => None,
+        }
+    }
+
+    /// The controller's frame behind the data of `queue`, as it goes now; none while its rate is
+    /// none of the channel's.
+    fn goes_behind(&self, port: &P, queue: QueueOf<I, COUNT>) -> Option<Given<'id, P::Caps>>
+    where
+        P: PortRates<'id>,
+    {
+        let lying = self.given.lies()?;
+        if lying.lane != Lane::Tid(queue.tid()) {
+            return None;
+        }
+        Some(Given {
+            going: Going::new(port, lying.id, lying.manner)?,
+            came: Came::Nothing,
+        })
+    }
+
+    /// The blocks that the port owes the controller: one for a frame that ended.
+    fn owed_blocks(&self) -> usize {
+        usize::from(self.given.ended().is_some())
+    }
+
+    fn kept_back(&self) -> usize {
+        let block = usize::from(self.written.is_empty()).min(own::OWN_BLOCKS);
+        block.saturating_add(self.owed_blocks())
     }
 
     /// Publish what the interface wrote itself, one frame at most, when its hardware queue is free.
@@ -1626,6 +1932,7 @@ impl<
         R: PlanRates<'id, P::Caps, PEERS>,
         D: BackoffSource,
     {
+        self.look(port, starting.now);
         let waits = |category: &WmmAccessCategory| {
             port.air(*category) == HardwareIs::Free
                 && port.queue(TxList::Own(I::ROLE, *category)).waiting().get() != 0
@@ -1633,57 +1940,91 @@ impl<
         let Some(category) = WmmAccessCategory::ALL.into_iter().find(waits) else {
             return Publishing::Nothing;
         };
-        let now = |peer: PeerOf<I, COUNT>| match self.goes(peer) {
-            Goes::All => PeerNow::Goes(peer.index().entry(&self.keys).installed()),
-            // A sleeper's poll brings it data alone.
-            Goes::Nothing | Goes::Next | Goes::Again(_) | Goes::Ahead | Goes::First => {
-                PeerNow::Rests
+        let installed = |peer: PeerOf<I, COUNT>| peer.index().entry(&self.keys).installed();
+        let going = [&self.written, &self.given].map(|line| {
+            let lying = line.lies()?;
+            Going::new(port, lying.id, lying.manner)
+        });
+        let came = self
+            .plane
+            .attempt_own(port, gate, category, (&going, installed), starting);
+        self.own_came(came);
+        match came {
+            Came::Went(_) => Publishing::Went,
+            Came::Left(..) => Publishing::Dropped,
+            Came::Stays(..) | Came::Nothing => Publishing::Nothing,
+        }
+    }
+
+    /// How the frame of `record`, of one of the two lines, goes, while it is not given up.
+    fn own_manner(&self, record: &Frame) -> Option<Manner> {
+        let What::Own(id, _) = record.what else {
+            return None;
+        };
+        let line = match id.kind {
+            OwnKind::Given => &self.given,
+            OwnKind::Response(_) | OwnKind::Delba(_) | OwnKind::Request(_) | OwnKind::Ask(_) => {
+                &self.written
             }
         };
-        match self.plane.attempt_own(port, gate, category, now, starting) {
-            Tried::Attempt(Attempt::Went) => Publishing::Went,
-            Tried::Attempt(Attempt::Busy | Attempt::Waits | Attempt::Dropped) => {
-                Publishing::Nothing
-            }
-            Tried::Dropped(record, fate) => {
-                self.own_left(&record, fate);
-                Publishing::Dropped
-            }
-        }
+        line.of(id).map(|lying| lying.manner)
     }
 
-    /// The plan of the peer that `record`, which the interface wrote, is for, while its link
-    /// holds.
-    fn own_plan<const PEERS: usize>(&self, record: &Frame) -> Option<PpduPlan<PEERS>> {
-        let (peer, _) = self.plane.of_serial(record.link)?;
-        Some(own::plan(peer))
-    }
-
-    /// A chain of what the interface wrote itself ended.
-    fn own_ended(&mut self, ended: &OwnEnded) {
+    /// A chain of an own list of the interface ended.
+    fn own_ended(&mut self, ended: OwnEnded) {
         self.plane.contended(ended.category, ended.window());
-        if let Came::Left(record, fate) = &ended.came {
-            self.own_left(record, *fate);
-        }
+        self.own_came(ended.came);
     }
 
-    /// A frame that the interface wrote itself left the port. What came to nobody is owed again
-    /// while its link holds, but an answer: who asked asks again.
-    fn own_left(&mut self, record: &Frame, fate: Fate) {
-        let Some((peer, _)) = self.plane.of_serial(record.link) else {
+    /// What became of a frame of a line.
+    fn own_came(&mut self, came: Came) {
+        // A name is of one line: the other does not know it.
+        self.given.came(came);
+        self.written.came(came);
+        self.wrote();
+    }
+
+    /// Read what the frame that the interface wrote itself came to, when it ended. What left with
+    /// attempts to make is owed again while its link holds; a request for an agreement while the
+    /// link rests alone, for its controller waits for an end.
+    fn wrote(&mut self) {
+        let Some((id, link, fate)) = self.written.ended() else {
             return;
         };
-        match (record.what, fate) {
-            (What::Own(OwnKind::Delba(tid), _), Fate::Unsent) => {
-                self.agreements.unsent_delba(RxLane {
+        self.written.read();
+        if let OwnKind::Ask(_) = id.kind {
+            let cut = matches!(fate, Fate::Unsent | Fate::CutShort);
+            self.asked = if let Asked::Written(peer, ask) = self.asked
+                && cut
+                && self.data == Data::Flowing
+                && self.goes(peer) != Goes::All
+                && let Some(linked) = self.plane.linked_mut(peer)
+                && linked.kept.hold.tid() == Some(ask.tid)
+            {
+                // Its TID is emptied still, and gives its number again.
+                linked.kept.hold = Hold::Draining(ask.tid);
+                Asked::Rests(peer, ask)
+            } else {
+                Asked::Ended(fate)
+            };
+            return;
+        }
+        let Some((peer, _)) = self.plane.of_serial(link) else {
+            return;
+        };
+        match id.kind {
+            OwnKind::Response(tid) | OwnKind::Delba(tid) => {
+                let lane = RxLane {
                     peer: peer.index(),
                     tid,
-                });
+                };
+                match fate {
+                    Fate::Answered | Fate::Unanswered => self.agreements.sent(lane),
+                    Fate::Unsent | Fate::CutShort => self.agreements.unsent(lane),
+                }
             }
-            (What::Own(OwnKind::Request(tid), _), fate) => {
-                self.plane.request_ended(peer.queue(tid), fate);
-            }
-            (What::Own(OwnKind::Delba(_) | OwnKind::Response, _) | What::Msdu(_), _) => {}
+            OwnKind::Request(tid) => self.plane.request_ended(peer.queue(tid), fate),
+            OwnKind::Ask(_) | OwnKind::Given => {}
         }
     }
 
@@ -1768,6 +2109,7 @@ impl<
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     {
         let went = withdraw_queue(queue.id(), port, events);
+        self.withdrawn(queue);
         let plane = &mut self.plane;
         // A number never transmitted named nothing to anyone: the
         // TID's counter goes back to the oldest of them, when they are
@@ -1808,24 +2150,24 @@ impl<
                 self.left_behind(queue, port, events);
             }
         }
-        // What the interface wrote itself for the peer goes on as its data does: of it management
-        // frames alone are sealed.
+        // What lies of the peer's in the interface's own lists goes on as its data does.
         let Some(serial) = self.plane.linked(peer).map(Linked::serial) else {
             return;
         };
         let key = peer.index().slot(&mut self.keys);
-        let sealed = TxList::Own(I::ROLE, WmmAccessCategory::Voice);
-        port.rewrite(sealed, |record, waiting| {
-            if record.link == serial
-                && record.number != PacketNumberOf::Nobody
-                && let Waiting::Mpdu(mpdu) = waiting
-                && let KeyAir::Quiet(Some(numbers)) = key.air()
-                // Without a number it stays under the old key, and does not go.
-                && let Ok(drawn) = numbers.draw(CcmpKeyId::PAIRWISE)
-            {
-                own::renumber(record, mpdu, drawn);
-            }
-        });
+        for list in TxList::own(I::ROLE) {
+            port.rewrite(list, |record, waiting| {
+                if record.link == serial
+                    && record.number != PacketNumberOf::Nobody
+                    && let Waiting::Mpdu(mpdu) = waiting
+                    && let KeyAir::Quiet(Some(numbers)) = key.air()
+                    // Without a number it stays under the old key, and does not go.
+                    && let Ok(drawn) = numbers.draw(CcmpKeyId::PAIRWISE)
+                {
+                    own::renumber(record, mpdu, drawn);
+                }
+            });
+        }
     }
 
     /// Tell each draining TID whose list in the port is empty its number
@@ -1847,20 +2189,39 @@ impl<
             let Hold::Draining(tid) = linked.kept.hold else {
                 continue;
             };
+            // Whose agreement the controller asked for: the request names it.
+            if matches!(self.asked, Asked::Rests(whom, _) if whom == peer) {
+                continue;
+            }
             // None of its numbers waits in the port or is on the air.
             // What is being written for it takes the next ones.
             let now = port.queue(peer.queue(tid).id().list());
             if now.laid.get() != 0 || now.lent.get() != 0 {
                 continue;
             }
-            let number = linked.numbers.next(tid);
+            // A TID is named of a link that numbers each.
+            let Some(number) = linked.numbers.next(tid) else {
+                continue;
+            };
             linked.kept.hold = Hold::Named(tid, number);
             told.tid_named(peer.peer::<PEERS>(), tid, number);
         }
     }
 }
 
-/// Whether of a list of what the interface of `role` wrote itself `is` holds.
+/// Whether the port holds nothing of `queue`, laid or being written.
+pub(super) fn empty<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    port: &P,
+    queue: QueueId<PEERS>,
+) -> bool
+where
+    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+{
+    let now = port.queue(queue.list());
+    now.laid.get() == 0 && now.lent.get() == 0
+}
+
+/// Whether of a list of the own ones of the interface of `role` `is` holds.
 fn own_now<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
     port: &P,
     role: VifRole,

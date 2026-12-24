@@ -36,7 +36,6 @@ pub(super) fn link<'id>(
     let link = NewGroupLink {
         access_point: access_point_address(),
         protection,
-        sequence: SequenceCounter::new(SequenceNumber::ZERO),
         rate: around.port.rate(rate).unwrap(),
     };
     group!(engine, Free, |free| {

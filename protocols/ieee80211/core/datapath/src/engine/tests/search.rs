@@ -992,7 +992,7 @@ impl<'w, 'id> World<'w, 'id> {
                         NamePlace::Named(named) if named.tid() == TIDS[tid] => {
                             self.agreed[tid] = true;
                             self.hold = None;
-                            Some(named.tx_agreement(WINDOW, &mut turn))
+                            Some(named.tx_agreement(granted(WINDOW), &mut turn))
                         }
                         _ => {
                             self.problems.push(refused);

@@ -19,19 +19,17 @@
 //! # Types
 //!
 //! The machine is generic over the types of its values ([`StaTypes`]): the
-//! arbiter's path, the brand of the station's own command credits and the
-//! port's evidence of a received frame and of a transmission's end. It holds
-//! nothing the port has a limited number of. It encodes each frame into a
-//! buffer of its own and lends it to the action that carries it out at once
-//! ([`StaTransmit`]); the frame's end comes back with its tag
-//! ([`StaInput::FrameEnded`]). It keeps each key's progress (none,
+//! arbiter's path, the brand of the station's own command credits, the ticket and the block of its
+//! commands to the engine, and the port's evidence of a received frame. It encodes each frame in
+//! the block and gives it to the engine ([`StaAction::Command`]); the frame's end brings the block
+//! back ([`StaInput::Ended`]). It keeps each key's progress (none,
 //! installing, installed, removing), and its actions name the key by its
 //! ID and material, not by an owner.
 //! Management requests use the configured station address as transmitter;
 //! the selected BSSID identifies the receiver and the BSS.
 //!
-//! The station has one place for each purpose of its frames: a frame waits
-//! while the frame of its own purpose is out, never for another purpose's.
+//! The station has one block: a frame waits for the end of the one before it, which ends by its own
+//! time at the latest.
 //! The orders of its keys and its configuration are states: a group key
 //! removed before another takes its ID or its place; the pairwise key removed
 //! only once no group key is installed and the link came back; one receive
@@ -68,7 +66,7 @@
 
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
-use oer_protocols_ieee802_wire::{EtherType, Eui48, GroupAddress, IndividualAddress};
+use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 /// Why an EAPOL-Key packet is not one, as [`StaDisconnectReason::InvalidEapol`]
@@ -84,9 +82,9 @@ use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AckHeader, ConnectionFrame, HeaderSpec, Ieee80211Capabilities, InterfaceProtection, KeyWritten,
-    MpduLength, RxMetadata, SingleEnd, SingleOutcome, SizedFrame, Station as StationRole,
-    StationReceive, SupportedChannel, SupportedEdca, SupportedFilter, TxOutcome,
+    FrameRoom, Ieee80211Capabilities, InterfaceProtection, KeyWritten, ManagementTxPlan,
+    RxMetadata, Station as StationRole, StationReceive, SupportedChannel, SupportedEdca,
+    SupportedFilter,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_arbiter::{
@@ -106,19 +104,21 @@ use oer_protocols_ieee80211_core_security_rsn::{
         RsnStaHandshake, RsnStaKeyInstallRequest, RsnStaResponseDeadline, RsnStaResponseWait,
     },
 };
+use oer_protocols_ieee80211_core_upper_mac::management::{broadcast, unicast};
 use oer_protocols_ieee80211_core_upper_mac::qos::AcAdmission;
-use oer_protocols_ieee80211_core_upper_mac::rate_selection::{FrameRates, RateSelection};
+use oer_protocols_ieee80211_core_upper_mac::rate_selection::management_rate;
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::eapol::Nonce;
-use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
+use oer_protocols_ieee80211_wire::phy::LegacyRate;
+use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use {
     crate::{
         scan::{BssObservation, ScanTable},
         security::{StaSecurityPolicy, select_association_rsn},
     },
-    oer_protocols_ieee80211_core_upper_mac::{phy_mode::NegotiatedPhy, sequence::SequenceCounter},
+    oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy,
     oer_protocols_ieee80211_wire::{
         management::{MAX_SSID_LEN, ProbeRequest},
         scan::ScanRecord,
@@ -142,17 +142,19 @@ use oer_protocols_ieee80211_contracts_lower_mac::RxEvidence;
 
 use crate::epoch::{LinkEpoch, LinkEpochs};
 use crate::join::sae::{StaSaeAuthentication, StaSaeEvent, StaSaeFailure};
-use crate::link::{FrameNumber, LinkAction, LinkHandover};
-use oer_protocols_ieee80211_core_datapath::engine::Carrying;
-use oer_protocols_ieee80211_core_datapath::numbers::{LinkSpace, TxNumbers};
+use crate::link::{LinkAction, LinkHandover};
+use oer_protocols_ieee80211_core_datapath::engine::{
+    Agreed, Carrying, FrameClass, FrameEnd, FrameOrder, StationCommand, StationEnd, Unsent,
+};
 use oer_protocols_ieee80211_core_security_rsn::pmksa::{Pmksa, PmksaCache};
 
 /// The station's PMKSA cache: per access point and SSID.
 type StaPmksaCache = PmksaCache<Bssid, heapless::Vec<u8, MAX_SSID_LEN>>;
 use crate::request::StationListenInterval;
-use oer_protocols_radio_contracts_installation::{PoolPath, Root};
+use oer_protocols_radio_contracts_installation::PoolPath;
 mod block_ack;
 mod commands;
+mod courier;
 mod deferred_eapol;
 mod group_keys;
 mod management;
@@ -166,6 +168,8 @@ pub use commands::{
     StaCommandCredit, StaCommandCredits, StaCommandOutcome, StaCommandPermission,
     StaCommandRefused, StaCommandTerminal, StaRequest,
 };
+pub use courier::StationPermits;
+use courier::{Command, Courier, NotEncoded};
 pub use deferred_eapol::{DeferredEapol, PendingGroupM1, PendingM3};
 use group_keys::{GroupKeys, Next};
 use management::{ManagementEvent, ManagementProtection};
@@ -183,34 +187,25 @@ use crate::join::{
 /// It is not a radio terminal and never updates transmission statistics.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TxRefusal {
-    /// The key's core-owned 48-bit packet-number space is exhausted.
-    PacketNumberExhausted,
-    /// A data operation's connection epoch or protection no longer matches
-    /// the station's link. Its original resources return without submission.
+    /// The link it goes by ended, or there is none.
     LinkChanged,
-    /// Service rate selection found no rate for the current phase.
+    /// The network's basic rates have none that its channel carries.
     NoRate,
-    /// A frame's bytes no longer held the frame its description named.
-    Layout(oer_protocols_ieee80211_contracts_lower_mac::StorageTooShort),
-    /// The port refused the frame: its key was issued by an earlier
-    /// installation of the port
-    /// ([`WithdrawCause::StalePermission`](oer_protocols_ieee80211_contracts_lower_mac::WithdrawCause::StalePermission)).
-    /// The link cannot send under it again.
-    StaleKey,
+    /// Its key is gone, or has no packet number left.
+    NoKey,
 }
 
 /// The types of a station's values: what it shares with its arbiter and
-/// its application, and what the port tells of a frame. None of them is an
-/// owner the port has a limited number of.
+/// its application and its engine, and what the port tells of a frame.
 pub trait StaTypes {
     /// Component owning the station's channel arbiter and lease admission.
     type ArbiterPath: PoolPath;
     /// Installation component owning this interface's command credits.
     type ConfigurationPath: PoolPath;
-    /// What the port observed of a solicited response.
-    type AckEvidence: Copy;
-    /// The port's evidence that coexistence denied an attempt the air.
-    type AirDenied: Copy;
+    /// The ticket that a command to the engine goes with, and its end brings back.
+    type Ticket;
+    /// The buffer that the port lent for the station's frames.
+    type Block: FrameRoom;
     /// The metadata the port gives a received frame.
     type RxMeta: RxMetadata;
 }
@@ -293,14 +288,8 @@ pub enum StaCommand {
 pub enum StaInput<'id, T: StaTypes, K> {
     /// A deadline the station named passed.
     Tick,
-    /// A frame the station handed out ended: the frame of its tag's purpose
-    /// is no longer out.
-    FrameEnded {
-        /// The frame's tag, as its action named it.
-        tag: StaTxTag,
-        /// How it ended.
-        end: StaFrameEnd<T::AckEvidence, T::AirDenied>,
-    },
+    /// A command that the station gave ended, and its ticket came back.
+    Ended(StationEnd<T::Ticket, T::Block>),
     /// The same-step answer consumes the request's unique LeasePlace<'id, T::ArbiterPath>, either
     /// returning it on refusal or transferring its ownership into a Lease.
     Answer(Answer<'id, K, T::ArbiterPath>),
@@ -339,21 +328,11 @@ pub enum ScanCoverage {
     Partial,
 }
 
-/// How a frame the station handed out ended.
-#[derive(Clone, Copy, Debug)]
-pub enum StaFrameEnd<A, D> {
-    /// It went: its outcome on the air.
-    Sent(SingleOutcome<A, D>),
-    /// It was refused before admission: no transmission terminal exists.
-    Refused(TxRefusal),
-}
-
 /// One action of the station, which the service carries out at once.
 #[must_use = "carry out the action"]
 pub enum StaAction<'a, 'id, T: StaTypes, K> {
     /// Tell the link's holder what the link does now
-    /// ([`crate::link`]): take it, hold or release its data, a transmit
-    /// agreement's change, or give it back ([`Station::link_returned`]).
+    /// ([`crate::link`]): take it, hold or release its data, or end it.
     Link(LinkAction<K>),
     /// Ask the arbiter for a channel, with the station's place; the service
     /// hands the answer back ([`StaInput::Answer`]) in the same step.
@@ -422,9 +401,8 @@ pub enum StaAction<'a, 'id, T: StaTypes, K> {
         /// Its key ID.
         key_id: GroupKeyId,
     },
-    /// Transmit one MPDU ([`StaInput::FrameEnded`] follows). One that goes
-    /// under the link's key says so ([`FrameNumber::Link`]).
-    Transmit(StaTransmit<'a, K>),
+    /// Give the engine this command ([`StaInput::Ended`] follows).
+    Command(StationCommand<T::Ticket, T::Block>),
     /// Start an operation of the join's SAE exchange on the curve engine
     /// ([`StaInput::Computed`] follows). One is out at a time.
     Compute(Operation<'a, StationAsker>),
@@ -438,114 +416,13 @@ pub enum StaAction<'a, 'id, T: StaTypes, K> {
     CommandCompleted(StaCommandTerminal<'id, T::ConfigurationPath>),
 }
 
-/// The capacity of the station's own frame buffer: the longest frame it
-/// encodes, without its FCS.
-pub const STA_FRAME_CAPACITY: usize = 512;
-
-/// The station's own frame buffer: each frame is encoded here and lent to
-/// the action that carries it out in the same step.
-struct FrameBuffer {
-    bytes: [u8; STA_FRAME_CAPACITY],
-    /// The bytes an encoding may use: a test narrows it to make one fail.
-    #[cfg(test)]
-    limit: usize,
-}
-
-impl FrameBuffer {
-    const fn new() -> Self {
-        Self {
-            bytes: [0; STA_FRAME_CAPACITY],
-            #[cfg(test)]
-            limit: STA_FRAME_CAPACITY,
-        }
-    }
-
-    /// Whether a frame of `length` bytes fits the buffer as the test set it.
-    const fn fits(&self, length: usize) -> bool {
-        #[cfg(test)]
-        let fits = length <= self.limit;
-        #[cfg(not(test))]
-        let fits = length <= STA_FRAME_CAPACITY;
-        fits
-    }
-}
-
-/// One MPDU to transmit: the station's buffer holding it, its kind, its
-/// class and its rates.
-#[must_use = "submit the frame; its end comes back with its tag"]
-pub struct StaTransmit<'a, K> {
-    /// Its epoch and purpose, which its end names.
-    pub tag: StaTxTag,
-    /// The station's buffer holding the frame from its header on; `frame`
-    /// names its length. The link's holder writes its Sequence Number in
-    /// place ([`crate::link::number`]).
-    pub bytes: &'a mut [u8],
-    /// The frame's kind: its receiver, header and length.
-    pub frame: StaFrame<K>,
-    /// What the frame is for, which the service turns into the port's
-    /// coexistence priority.
-    pub class: StaFrameClass,
-    /// Its rate and retry plan.
-    pub plan: StaRatePlan,
-    /// The access category it contends in: [`Self::ACCESS_CATEGORY`] for a
-    /// management frame, the admitted one of its user priority for EAPOL.
-    pub access_category: WmmAccessCategory,
-    /// Who numbers it: the station, or the link's holder as it submits it.
-    pub number: FrameNumber,
-}
-
-/// A frame the station encoded into its buffer, owed until its action.
-struct Encoded<K> {
-    tag: StaTxTag,
-    frame: StaFrame<K>,
-    class: StaFrameClass,
-    plan: StaRatePlan,
-    access_category: WmmAccessCategory,
-    number: FrameNumber,
-}
-
 /// The identity of one station frame: the connection it was made in and
 /// what it is for. No frame parsing or current-state guess assigns an end
 /// to a handshake, power transition or link.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct StaTxTag {
+struct StaTxTag {
     epoch: LinkEpoch,
     purpose: TxPurpose,
-}
-
-impl StaTxTag {
-    /// Whether this frame used the probe rate record.
-    pub const fn is_probe(&self) -> bool {
-        matches!(
-            self.purpose,
-            TxPurpose::Probe | TxPurpose::Connected(Sending::Probe)
-        )
-    }
-
-    /// The rate record whose selection this frame's end teaches: a probe's,
-    /// or the control frames'.
-    pub const fn frame_rates(&self) -> FrameRates {
-        if self.is_probe() {
-            FrameRates::Probe
-        } else {
-            FrameRates::Control
-        }
-    }
-
-    /// The TID whose next Sequence Number this frame names: an ADDBA
-    /// Request, for which the link's holder held the TID's data
-    /// ([`LinkAction::Sequence`]).
-    pub const fn names_sequence(&self) -> Option<WmmUserPriority> {
-        match self.purpose {
-            TxPurpose::Connected(Sending::AddbaRequest { tid }) => Some(tid),
-            _ => None,
-        }
-    }
-
-    /// The connection the frame was made in.
-    pub const fn epoch(&self) -> LinkEpoch {
-        self.epoch
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -558,139 +435,6 @@ enum TxPurpose {
     HandshakeLast,
     Deauthentication,
     Connected(Sending),
-}
-
-impl TxPurpose {
-    /// The purpose's place among the station's frames out.
-    const fn place(self) -> u8 {
-        match self {
-            Self::Probe => 1 << 0,
-            Self::Authentication { .. } => 1 << 1,
-            Self::SaeAuthentication => 1 << 2,
-            Self::Association => 1 << 3,
-            Self::HandshakeResponse => 1 << 4,
-            Self::HandshakeLast => 1 << 5,
-            Self::Deauthentication => 1 << 6,
-            Self::Connected(_) => 1 << 7,
-        }
-    }
-}
-
-/// The one place of every frame of the connected station.
-const CONNECTED_PLACE: TxPurpose = TxPurpose::Connected(Sending::Probe);
-
-/// The station's frames out: one place a purpose, taken from the frame's
-/// action to its end.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-struct FramesOut(u8);
-
-impl FramesOut {
-    const fn holds(self, purpose: TxPurpose) -> bool {
-        self.0 & purpose.place() != 0
-    }
-
-    fn take(&mut self, purpose: TxPurpose) {
-        self.0 |= purpose.place();
-    }
-
-    fn release(&mut self, purpose: TxPurpose) {
-        self.0 &= !purpose.place();
-    }
-}
-
-/// What a station frame is for.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StaFrameClass {
-    /// A frame of the connection's setup or keys: Authentication,
-    /// Association and EAPOL, which a coexisting radio should let through
-    /// first.
-    Connection(ConnectionFrame),
-    /// Any other frame.
-    Normal,
-}
-
-/// The kind of a station frame, as the port's frame kinds take it.
-pub enum StaFrame<K> {
-    /// An individual frame that solicits an ACK.
-    Individual(SizedFrame<AckHeader, K>),
-    /// A group frame.
-    Group(SizedFrame<HeaderSpec<GroupAddress>, K>),
-}
-
-/// The rates a station frame goes at, which the service turns into the
-/// port's retry plan on the port's channel.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StaRatePlan {
-    /// An individual management frame: the BSS's lowest basic rate,
-    /// retried by the station's management limit.
-    Management,
-    /// A group frame (a broadcast Probe Request): one transmission at the
-    /// band's lowest rate.
-    Group,
-    /// A Null that tells the access point the station's power state:
-    /// [`NULL_TRANSMISSIONS`](crate::power_save::NULL_TRANSMISSIONS)
-    /// transmissions at the BSS's lowest basic rate.
-    Null,
-}
-
-impl StaFrameClass {
-    /// The coexistence class the port gives the frame: the connection's
-    /// setup and keys go first, any other frame at its access category.
-    pub const fn coex_operation(self) -> oer_protocols_ieee80211_contracts_lower_mac::TxOperation {
-        match self {
-            Self::Connection(frame) => {
-                oer_protocols_ieee80211_contracts_lower_mac::TxOperation::Connection(frame)
-            }
-            Self::Normal => oer_protocols_ieee80211_contracts_lower_mac::TxOperation::Data,
-        }
-    }
-}
-
-impl StaRatePlan {
-    /// The retry plan of an individual frame at this plan's rates, as
-    /// `rates` select them; `carried` turns a rate into the port's. `None`
-    /// when no stage of the selection is carried. A port publishes one
-    /// transmission at one stage ([`TxStage`]), so the plan is walked by
-    /// whoever sends the frame, one stage a publication; the station's own
-    /// frames have no path through the port's transmit book yet, and no
-    /// caller but the tests reads this plan.
-    ///
-    /// [`TxStage`]: oer_protocols_ieee80211_contracts_lower_mac::TxStage
-    pub fn individual<R, M: RxMetadata, A, BA>(
-        self,
-        rates: &impl RateSelection<M, A, BA>,
-        carried: impl Fn(oer_protocols_ieee80211_contracts_lower_mac::PhyRate) -> Option<R>,
-    ) -> Option<oer_protocols_ieee80211_contracts_lower_mac::RetryPlan<R>> {
-        match self {
-            // A Null's retries are its plan's.
-            Self::Null => rates
-                .plan(FrameRates::Control, carried)
-                .map(|plan| plan.limit(crate::power_save::NULL_TRANSMISSIONS)),
-            Self::Management | Self::Group => rates.plan(FrameRates::Control, carried),
-        }
-    }
-
-    /// The one rate of a group frame: the first stage of the probe record.
-    pub fn group<R, M: RxMetadata, A, BA>(
-        rates: &impl RateSelection<M, A, BA>,
-        carried: impl Fn(oer_protocols_ieee80211_contracts_lower_mac::PhyRate) -> Option<R>,
-    ) -> Option<R> {
-        rates
-            .plan(FrameRates::Probe, carried)
-            .map(|plan| plan.into_first().rate)
-    }
-}
-
-impl<K: Ieee80211Capabilities> StaTransmit<'_, K> {
-    /// Station management frames contend in the Voice queue; admission
-    /// control governs QoS data only.
-    pub const ACCESS_CATEGORY: WmmAccessCategory = WmmAccessCategory::Voice;
-    /// A station frame goes without an RTS/CTS or CTS-to-self exchange.
-    pub const PROTECTION: oer_protocols_ieee80211_contracts_lower_mac::Protection =
-        oer_protocols_ieee80211_contracts_lower_mac::Protection::None;
-    /// A station frame goes at the port's calibrated power.
-    pub const POWER: oer_protocols_ieee80211_contracts_lower_mac::SupportedPower<K> =
-        oer_protocols_ieee80211_core_datapath::calibrated_power::<K>();
 }
 
 /// What data taken for transmission was to the station.
@@ -814,9 +558,6 @@ pub const WIDE_CHANNEL_CAPACITY: usize = 2 * CHANNEL_CAPACITY;
 /// The BSSs a scan keeps at most.
 const SCAN_CAPACITY: usize = 16;
 
-/// A new association's QoS sequence spaces.
-const QOS_SEQUENCES: [SequenceCounter; 8] = [SequenceCounter::new(SequenceNumber::ZERO); 8];
-
 /// Statically dispatched composition hooks retained across stop/restart.
 /// The provider owns its entropy state; each nonce request must be fresh for
 /// protected handshakes and PMF. Open-only compositions never request one.
@@ -904,6 +645,9 @@ pub struct StaConfig<K, C: StaCallbacks> {
     /// The station's transmit Block Ack originator, which the composition
     /// builds from its policy; `None` negotiates no transmit agreement.
     pub tx_block_ack: Option<StaTxBlockAck>,
+    /// How long a frame with no deadline of its own may wait for the air: a farewell, and what a
+    /// connected station sends.
+    pub frame_lifetime: Duration,
     /// Entropy and HE padding policy supplied by this composition.
     pub callbacks: C,
 }
@@ -940,10 +684,8 @@ pub struct Station<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> 
     state: State<T, K>,
     keys: Keys,
     configuration: Configuration,
-    /// The buffer each frame is encoded into.
-    frame: FrameBuffer,
-    /// The station's frames out, one place a purpose.
-    out: FramesOut,
+    /// The tickets of its commands to the engine, and its frame's block.
+    courier: Courier<T>,
     /// The station's place for a lease, while it holds none.
     place: Option<LeasePlace<'id, T::ArbiterPath>>,
     /// The lease the station holds, or gave back and awaits the end of.
@@ -954,7 +696,6 @@ pub struct Station<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> 
     absence: Option<Lease<'id, K, T::ArbiterPath>>,
     /// Each admitted application request reserves its own terminal cell.
     commands: Commands<'id, T::ConfigurationPath>,
-    sequence: SequenceCounter,
     scan: ScanTable<SCAN_CAPACITY>,
     pmksa: StaPmksaCache,
     /// The connection attempt that owns new frames.
@@ -980,30 +721,30 @@ enum CurveUse {
     Abandoned,
 }
 
-/// Whether the link's next change includes the changes of the transmit
-/// agreements: they wait for [`Station::poll_action`], and are due there.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum AgreementChanges {
-    Wait,
-    Due,
-}
-
 /// Where the station's link with its access point is ([`crate::link`]).
 enum LinkCustody<K> {
-    /// None: the station numbers its own frames.
     None,
     /// The station associated: the link is to be handed over.
     Made(oer_protocols_ieee80211_core_datapath::plane::DataLink<K>),
     /// The link's holder has it: whether the station last told it the link
-    /// carries data, each TID's transmit window and the EDCA set it last
-    /// told it.
+    /// carries data, what it last told it of each TID's transmit agreement and the EDCA set it
+    /// last told it.
     Lent {
         carrying: Carrying,
-        windows: [Option<oer_protocols_ieee80211_core_datapath::plane::TxWindow>; 8],
+        agreements: [Told; 8],
         edca: SupportedEdca<K>,
     },
-    /// The station asked for it back.
-    Returning,
+}
+
+/// What the engine holds of a TID's transmit agreement, as the station told it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Told {
+    /// It has none, and its data goes.
+    Nothing,
+    /// One was asked for: its data rests.
+    Rests,
+    /// It has this window.
+    Window(oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow),
 }
 
 // Written out: a derive would ask `K` itself to be `Copy`.
@@ -1014,13 +755,6 @@ impl<K> Clone for LinkCustody<K> {
 }
 
 impl<K> Copy for LinkCustody<K> {}
-
-impl<K: Ieee80211Capabilities> LinkCustody<K> {
-    /// Whether the link's holder numbers the link's frames.
-    const fn lent(self) -> bool {
-        matches!(self, Self::Lent { .. } | Self::Returning)
-    }
-}
 
 /// The station's receive configuration as it asked for it: one at a time.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1033,12 +767,11 @@ enum Configuration {
 }
 
 /// Terminal-only output; finalization never requests a port operation.
-pub enum StaFinalOutput<
-    'id,
-    Path: PoolPath = Root<oer_protocols_radio_contracts_installation::LocalId<'id>>,
-> {
-    CommandCompleted(StaCommandTerminal<'id, Path>),
+pub enum StaFinalOutput<'id, T: StaTypes> {
+    CommandCompleted(StaCommandTerminal<'id, T::ConfigurationPath>),
     Notify(StaNotice),
+    /// What its commands to the engine go with, once each came back: [`Station::restart`] takes it.
+    Permits(StationPermits<T>),
 }
 
 /// What a finished station keeps for its restart: the frames its RSN
@@ -1169,6 +902,8 @@ enum Change<T: StaTypes, K> {
 struct NewConnection<T: StaTypes, K> {
     bssid: Bssid,
     channel: SupportedChannel<K>,
+    /// The rate of the station's own frames, which every station of the BSS receives.
+    rate: LegacyRate,
     association_id: AidField,
     qos: PeerQos,
     peer: Peer<T::RxMeta>,
@@ -1199,6 +934,7 @@ impl<T: StaTypes, K> State<T, K> {
         let new = NewConnection {
             bssid: handshake.bssid,
             channel: handshake.channel,
+            rate: handshake.rate,
             association_id: handshake.association_id,
             qos: handshake.qos,
             peer: handshake.peer,
@@ -1242,6 +978,7 @@ impl<T: StaTypes, K> State<T, K> {
                 *self = Self::Handshake(Handshake {
                     bssid: new.bssid,
                     channel: new.channel,
+                    rate: new.rate,
                     association_id: new.association_id,
                     qos: new.qos,
                     peer: new.peer,
@@ -1278,10 +1015,10 @@ impl<T: StaTypes, K> State<T, K> {
         *self = Self::Connected(Connected {
             bssid: new.bssid,
             channel: new.channel,
+            rate: new.rate,
             association_id: new.association_id,
             qos: new.qos,
             peer: new.peer,
-            sequence: TidSequence::Unasked,
             confirmation: new.confirmation,
             report: new
                 .confirmation
@@ -1482,6 +1219,8 @@ enum AuthStage {
 struct NewHandshake<T: StaTypes, K> {
     bssid: Bssid,
     channel: SupportedChannel<K>,
+    /// The rate of the station's own frames, which every station of the BSS receives.
+    rate: LegacyRate,
     association_id: AidField,
     qos: PeerQos,
     peer: Peer<T::RxMeta>,
@@ -1498,6 +1237,8 @@ struct NewHandshake<T: StaTypes, K> {
 struct Handshake<T: StaTypes, K> {
     bssid: Bssid,
     channel: SupportedChannel<K>,
+    /// The rate of the station's own frames, which every station of the BSS receives.
+    rate: LegacyRate,
     association_id: AidField,
     qos: PeerQos,
     peer: Peer<T::RxMeta>,
@@ -1537,32 +1278,18 @@ enum HandshakeStep {
     InstallGroup(RsnStaGroupInstall, EapolProtection),
 }
 
-/// The next Sequence Number of a TID the station's ADDBA Request names,
-/// which the link's holder numbers ([`LinkAction::Sequence`]).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum TidSequence {
-    /// No ADDBA Request waits for a number.
-    Unasked,
-    /// The station asked the holder for the TID's next number.
-    Asked(WmmUserPriority),
-    /// The holder told it, and takes no data of the TID until the request
-    /// goes.
-    Fresh(WmmUserPriority, SequenceNumber),
-}
-
 /// The connected station.
 struct Connected<T: StaTypes, K> {
     confirmation: Option<RsnStaResponseDeadline>,
     bssid: Bssid,
     channel: SupportedChannel<K>,
+    /// The rate of the station's own frames, which every station of the BSS receives.
+    rate: LegacyRate,
     association_id: AidField,
     /// The access point's BSS is a QoS BSS (it advertised WMM).
     qos: PeerQos,
     /// The access point as the association made it.
     peer: Peer<T::RxMeta>,
-    /// The TID whose next Sequence Number the station asked the link's
-    /// holder for its ADDBA Request.
-    sequence: TidSequence,
     /// The upstream fact the arbiter has yet to hear.
     report: Option<UpstreamFact<K>>,
     /// The EDCA set in force: the association's, or the last its beacons
@@ -1642,7 +1369,6 @@ enum Sending {
     /// A protected SA Query Request or Response.
     SaQuery,
     /// An ADDBA Request negotiating the station's transmit agreement of `tid`.
-    AddbaRequest { tid: WmmUserPriority },
     /// A DELBA ending one of the station's transmit agreements.
     Delba,
 }
@@ -1724,13 +1450,13 @@ fn data_link_up<T: StaTypes, K, A>(connected: &Connected<T, K>, absence: Option<
 }
 
 /// The data plane's state of a link, all known at the association: its
-/// header template, the EDCA set in force, the retry of the transmit
+/// header template, the EDCA set in force, the rate of the station's own frames, the retry of the transmit
 /// agreements `tx` and the access point's A-MPDU limits; no agreement is
 /// operational yet.
 fn link_data<M, K: Ieee80211Capabilities>(
     header: oer_protocols_ieee80211_wire::data::DataHeaderTemplate,
     peer: &Peer<M>,
-    edca: SupportedEdca<K>,
+    (edca, rate): (SupportedEdca<K>, LegacyRate),
     management: oer_protocols_ieee80211_wire::frame::FrameProtection,
     tx: Option<&StaTxBlockAck>,
 ) -> oer_protocols_ieee80211_core_datapath::plane::DataLink<K> {
@@ -1748,6 +1474,7 @@ fn link_data<M, K: Ieee80211Capabilities>(
                 .map_or(oer_protocols_ieee80211_wire::he::BssColor::ZERO, |he| {
                     he.color().transmit_color()
                 }),
+            own: unicast(rate),
         },
         peer: oer_protocols_ieee80211_core_datapath::plane::PeerLink {
             header,
@@ -1760,37 +1487,6 @@ fn link_data<M, K: Ieee80211Capabilities>(
             management,
         },
     }
-}
-
-/// The next TID whose operational transmit agreement in `connected`'s
-/// association is not the window in `told`, once the agreements changed;
-/// `told` takes it.
-fn agreement_change<T: StaTypes, K>(
-    tx: &mut Option<StaTxBlockAck>,
-    connected: &Connected<T, K>,
-    told: &mut [Option<oer_protocols_ieee80211_core_datapath::plane::TxWindow>; 8],
-) -> Option<LinkAction<K>> {
-    let tx = tx
-        .as_mut()
-        .filter(|_| connected.tx_block_ack == TxAgreements::Started)?;
-    if !tx.changed() {
-        return None;
-    }
-    for tid in WmmUserPriority::ALL {
-        let window = tx.operational(tid).map(|agreement| {
-            oer_protocols_ieee80211_core_datapath::plane::TxWindow::new(
-                agreement.starting_sequence,
-                agreement.window.get(),
-            )
-        });
-        let heard = tid.select_mut(told);
-        if *heard != window {
-            *heard = window;
-            return Some(LinkAction::Agreement { tid, window });
-        }
-    }
-    tx.settled();
-    None
 }
 
 /// A protected link's supplicant and its group key's handshake.
@@ -2286,6 +1982,7 @@ struct Leave {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Deauthentication {
     bssid: Bssid,
+    rate: LegacyRate,
     reason_code: ReasonCode,
     protected: bool,
 }
@@ -2356,25 +2053,18 @@ fn group_key(install: &RsnKeyInstall) -> Option<(GroupKeyId, Ccmp128Key)> {
     Some((key_id, Ccmp128Key::new(install.key().as_bytes())))
 }
 
-/// What ended in the station's world, with the port's response evidence
-/// `A` and lost-air evidence `D`.
-enum Done<A, D> {
-    Unsent {
+/// What ended in the station's world.
+#[derive(Clone, Copy)]
+enum Done {
+    /// The frame of this purpose came to this.
+    Frame {
         purpose: TxPurpose,
-        reason: TxRefusal,
+        end: FrameEnd,
     },
     Command(StaCommand),
     Tick,
-    /// The complete port terminal, including withdrawals and unknown outcomes.
-    Tx {
-        purpose: TxPurpose,
-        completion: SingleOutcome<A, D>,
-    },
     Configured,
 }
-
-/// The station's [`Done`] in the port types of `T`.
-type StaDone<T> = Done<<T as StaTypes>::AckEvidence, <T as StaTypes>::AirDenied>;
 
 /// An action a state owes.
 enum Owed<'id, T: StaTypes, K> {
@@ -2401,13 +2091,7 @@ enum Owed<'id, T: StaTypes, K> {
     Upstream(UpstreamFact<K>),
     Configure(StaReceive<K>),
     SetHe(oer_protocols_ieee80211_contracts_lower_mac::StationHe),
-    /// A frame in the station's buffer.
-    Transmit(Encoded<K>),
-    /// Ask the link's holder for the TID's next Sequence Number.
-    LinkSequence(WmmUserPriority),
-    /// Tell the link's holder the link carries data again: an ADDBA Request
-    /// whose number the holder told does not go.
-    LinkRelease,
+    Command(Command<T>),
     Associated(Peer<T::RxMeta>),
     /// The operation the join's SAE exchange owes.
     Compute,
@@ -2439,6 +2123,8 @@ pub struct StationResources<'id, T: StaTypes> {
     pub place: LeasePlace<'id, T::ArbiterPath>,
     /// Temporary channel-absence admission.
     pub absence_place: AbsencePlace<'id, T::ArbiterPath>,
+    /// What its commands to the engine go with.
+    pub permits: StationPermits<T>,
 }
 
 /// The proof that a personal station's group-key capacity `GROUPS` is
@@ -2513,7 +2199,8 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         self.keys.rest();
         self.configuration = Configuration::Idle;
         self.he = false;
-        // A frame out is still the port's: only its end frees its place.
+        // A command on its way ends yet, and its ticket comes back: then the station gives them all
+        // ([`StaFinalOutput::Permits`]).
         self.link = LinkCustody::None;
         StationPlaceReturns::new(self.place.take(), self.absence_place.take())
     }
@@ -2543,13 +2230,17 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
     }
 
     /// A finished station's terminal outputs: its accepted requests' ends,
-    /// then the one lifecycle notice.
-    pub fn poll_output(&mut self) -> Option<StaFinalOutput<'id, T::ConfigurationPath>> {
+    /// then the one lifecycle notice, and its permits once each command that was on its way ended
+    /// ([`StaInput::Ended`]).
+    pub fn poll_output(&mut self) -> Option<StaFinalOutput<'id, T>> {
         if let Some(terminal) = self.commands.poll() {
             return Some(StaFinalOutput::CommandCompleted(terminal));
         }
         match &mut self.state {
-            State::Finished(finished) => finished.notice.give().map(StaFinalOutput::Notify),
+            State::Finished(finished) => match finished.notice.give() {
+                Some(notice) => Some(StaFinalOutput::Notify(notice)),
+                None => self.courier.give().map(StaFinalOutput::Permits),
+            },
             _ => None,
         }
     }
@@ -2564,7 +2255,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         }
     }
 
-    /// Start the next run of a finished station in place, with the places
+    /// Start the next run of a finished station in place, with its permits and the places
     /// the arbiter gave back: idle, as the first run, with nothing of the
     /// last run's keys or configuration to undo. It gives back the frames
     /// its RSN deferred and a notice its last run did not hand out. A
@@ -2572,10 +2263,12 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
     pub fn restart(
         &mut self,
         places: StationPlaces<'id, T::ArbiterPath>,
+        permits: StationPermits<T>,
     ) -> (DeferredEapol, Option<StaNotice>) {
         let (place, absence_place) = places.into_parts();
         self.place = Some(place);
         self.absence_place = Some(absence_place);
+        self.courier = Courier::new(permits);
         let State::Finished(finished) = core::mem::replace(&mut self.state, State::Idle) else {
             return (DeferredEapol::Empty, None);
         };
@@ -2608,6 +2301,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         let StationResources {
             place: lease_place,
             absence_place,
+            permits,
         } = resources;
         let (commands, credits) = Commands::new();
         (
@@ -2619,14 +2313,12 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                     state: State::Idle,
                     keys: Keys::new(GROUPS),
                     configuration: Configuration::Idle,
-                    frame: FrameBuffer::new(),
-                    out: FramesOut::default(),
+                    courier: Courier::new(permits),
                     place: Some(lease_place),
                     lease: Held::None,
                     absence_place: Some(absence_place),
                     absence: None,
                     commands,
-                    sequence: SequenceCounter::new(SequenceNumber::ZERO),
                     scan: ScanTable::new(),
                     pmksa: StaPmksaCache::new(),
                     epoch: None,
@@ -2638,12 +2330,6 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
             ),
             credits,
         )
-    }
-
-    /// Whether an operation still belongs to this connection attempt.
-    /// Resource return is unconditional; protocol and rate updates use this guard.
-    pub fn is_current(&self, context: &StaTxTag) -> bool {
-        Some(context.epoch) == self.epoch
     }
 
     /// Whether the station is connected.
@@ -2666,18 +2352,15 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
 
     /// The link's next change its holder applies before it carries data
     /// again ([`crate::link`]): its handover, a hold or release of its data,
-    /// or its return. A change of a transmit agreement waits for
-    /// [`Self::poll_action`], as each of these does too.
+    /// or its return. Each waits for [`Self::poll_action`] too.
     pub fn poll_link(&mut self) -> Option<LinkAction<K>> {
-        self.owe_link(AgreementChanges::Wait)
+        self.owe_link()
     }
 
     /// The link's next change: once associated the station hands its link
     /// over; it holds the link's data until its keys are confirmed, while it
-    /// sleeps and while it is away, and releases it again; with `agreements`
-    /// due it adds each change of a TID's transmit agreement; once it left,
-    /// it asks for the link back.
-    fn owe_link(&mut self, agreements: AgreementChanges) -> Option<LinkAction<K>> {
+    /// sleeps and while it is away, and releases it again; once it left, it ends the link.
+    fn owe_link(&mut self) -> Option<LinkAction<K>> {
         let (used, connected) = match &mut self.state {
             State::Connected(connected) => (true, Some(connected)),
             State::Handshake(_) => (true, None),
@@ -2687,27 +2370,21 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         match self.link {
             LinkCustody::Made(data) => {
                 let epoch = self.epoch?;
-                let qos = data.peer.header.peer_qos() == PeerQos::Qos;
-                let numbers = TxNumbers::new(self.sequence, qos.then_some(QOS_SEQUENCES));
                 self.link = LinkCustody::Lent {
                     carrying: Carrying::Held,
-                    windows: [None; 8],
+                    agreements: [Told::Nothing; 8],
                     edca: data.bss.edca,
                 };
-                Some(LinkAction::HandOver(LinkHandover {
-                    epoch,
-                    data,
-                    numbers,
-                }))
+                Some(LinkAction::HandOver(LinkHandover { epoch, data }))
             }
             LinkCustody::Lent { .. } if !used => {
-                self.link = LinkCustody::Returning;
+                self.link = LinkCustody::None;
                 self.keys.end();
                 Some(LinkAction::Return)
             }
             LinkCustody::Lent {
                 mut carrying,
-                mut windows,
+                agreements,
                 mut edca,
             } => {
                 let now = match &connected {
@@ -2730,62 +2407,51 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                         edca = connected.edca;
                         Some(LinkAction::Edca(edca))
                     }
-                    Some(connected) if agreements == AgreementChanges::Due => {
-                        agreement_change(&mut self.config.tx_block_ack, connected, &mut windows)
-                    }
                     _ => None,
                 };
                 self.link = LinkCustody::Lent {
                     carrying,
-                    windows,
+                    agreements,
                     edca,
                 };
                 action
             }
-            LinkCustody::None | LinkCustody::Returning => None,
+            LinkCustody::None => None,
         }
     }
 
-    /// The link's holder ended it ([`LinkAction::Return`]): `next` is the
-    /// number of its own space that no frame took, which the station's
-    /// frames go on from.
-    pub fn link_returned(&mut self, next: SequenceNumber) {
-        self.sequence = SequenceCounter::new(next);
-        self.link = LinkCustody::None;
-    }
-
-    /// The frame `encoded` in the station's buffer, lent to its action.
-    fn hand_out(&mut self, encoded: Encoded<K>) -> StaTransmit<'_, K> {
-        let Encoded {
-            tag,
-            frame,
-            class,
-            plan,
-            access_category,
-            number,
-        } = encoded;
-        StaTransmit {
-            tag,
-            bytes: self.frame.bytes.as_mut_slice(),
-            frame,
-            class,
-            plan,
-            access_category,
-            number,
-        }
-    }
-
-    /// The link's holder tells the next Sequence Number of `tid` the
-    /// station asked for ([`LinkAction::Sequence`]): the station's ADDBA
-    /// Request of `tid` names it. An answer the station no longer waits for
-    /// changes nothing.
-    pub fn tx_sequence(&mut self, tid: WmmUserPriority, next: SequenceNumber) {
-        let State::Connected(connected) = &mut self.state else {
-            return;
+    /// The next word that the engine is owed about a TID's transmit agreement: at every end of a
+    /// negotiation, whatever it came to, and at the agreement's.
+    fn owe_agreement(&mut self) -> Option<Command<T>> {
+        let State::Connected(connected) = &self.state else {
+            return None;
         };
-        if connected.sequence == TidSequence::Asked(tid) {
-            connected.sequence = TidSequence::Fresh(tid, next);
+        let LinkCustody::Lent { agreements, .. } = &mut self.link else {
+            return None;
+        };
+        let tx = self
+            .config
+            .tx_block_ack
+            .as_mut()
+            .filter(|_| connected.tx_block_ack == TxAgreements::Started)
+            .filter(|tx| tx.changed())?;
+        for tid in WmmUserPriority::ALL {
+            let told = tid.select_mut(agreements);
+            let now = tx.stands(tid);
+            if *told == now {
+                continue;
+            }
+            // Once its ticket came back.
+            let ticket = self.courier.agreement()?;
+            *told = now;
+            let agreed = match now {
+                Told::Window(size) => Agreed::Window(size),
+                Told::Nothing | Told::Rests => Agreed::Nothing,
+            };
+            return Some(StationCommand::Agreement(ticket, tid, agreed));
         }
+        tx.settled();
+        None
     }
 
     #[cfg(test)]
@@ -2969,8 +2635,11 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
             // The link's change comes first, also after a transition of
             // this call: a station that left asks for its link back before
             // it owes anything that needs it.
-            if let Some(link) = self.owe_link(AgreementChanges::Due) {
+            if let Some(link) = self.owe_link() {
                 return Some(StaAction::Link(link));
+            }
+            if let Some(command) = self.owe_agreement() {
+                return Some(StaAction::Command(command));
             }
             let (mut context, state) = self.transition();
             // The step is the call's own return place, read in place: an
@@ -2985,10 +2654,13 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
             match step.1 {
                 ActionProgress::Action(owed) => break owed,
                 ActionProgress::Transition => continue,
-                ActionProgress::Wait if changed => {
-                    return self.owe_link(AgreementChanges::Due).map(StaAction::Link);
+                ActionProgress::Wait => {
+                    if changed && let Some(link) = self.owe_link() {
+                        return Some(StaAction::Link(link));
+                    }
+                    // A negotiation may have ended by its time in this call.
+                    return self.owe_agreement().map(StaAction::Command);
                 }
-                ActionProgress::Wait => return None,
             }
         };
         Some(match owed {
@@ -3024,9 +2696,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
             Owed::Upstream(fact) => StaAction::Upstream(fact),
             Owed::Configure(receive) => StaAction::Configure(receive),
             Owed::SetHe(he) => StaAction::SetHe(he),
-            Owed::Transmit(encoded) => StaAction::Transmit(self.hand_out(encoded)),
-            Owed::LinkSequence(tid) => StaAction::Link(LinkAction::Sequence(tid)),
-            Owed::LinkRelease => StaAction::Link(LinkAction::Release),
+            Owed::Command(command) => StaAction::Command(command),
             Owed::Notify(notice) => StaAction::Notify(notice),
             Owed::Associated(peer) => StaAction::Associated(peer),
             // Owed only by a join whose exchange owes it, under a profile
@@ -3062,7 +2732,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
             }) => {
                 // While its last request is out, only the response bound
                 // runs.
-                if self.out.holds(TxPurpose::Association) {
+                if !self.courier.has_block() {
                     Some(runtime.response_deadline())
                 } else {
                     Some(runtime.next_deadline())
@@ -3101,7 +2771,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                     .and_then(|management| {
                         management.deadline(
                             if connected.transmission != Transmission::Free
-                                || self.out.holds(CONNECTED_PLACE)
+                                || !self.courier.has_block()
                                 || self.absence.is_some()
                                 || connected.power.asleep()
                             {
@@ -3111,14 +2781,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                             },
                         )
                     });
-                let room = if (connected.transmission == Transmission::Free)
-                    && data_link_up(connected, self.absence.as_ref())
-                    && !self.out.holds(CONNECTED_PLACE)
-                {
-                    SendRoom::Free
-                } else {
-                    SendRoom::Blocked
-                };
+                let room = agreements_room(connected, self.absence.as_ref(), &self.courier);
                 let tx_block_ack = self
                     .config
                     .tx_block_ack
@@ -3161,14 +2824,12 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                 profile: &mut self.profile,
                 keys: &mut self.keys,
                 configuration: &mut self.configuration,
-                frame: &mut self.frame,
-                out: &mut self.out,
+                courier: &mut self.courier,
                 place: &mut self.place,
                 lease: &mut self.lease,
                 absence_place: &mut self.absence_place,
                 absence: &mut self.absence,
                 commands: &mut self.commands,
-                sequence: &mut self.sequence,
                 scan: &mut self.scan,
                 pmksa: &mut self.pmksa,
                 epoch: &mut self.epoch,
@@ -3188,10 +2849,8 @@ struct TransitionContext<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaC
     profile: &'s mut Option<StaProfile<K>>,
     keys: &'s mut Keys,
     configuration: &'s mut Configuration,
-    /// The buffer each frame is encoded into.
-    frame: &'s mut FrameBuffer,
-    /// The station's frames out, one place a purpose.
-    out: &'s mut FramesOut,
+    /// The tickets of its commands to the engine, and its frame's block.
+    courier: &'s mut Courier<T>,
     /// The station's place for a lease, while it holds none.
     place: &'s mut Option<LeasePlace<'id, T::ArbiterPath>>,
     /// The lease the station holds, or gave back and awaits the end of.
@@ -3202,7 +2861,6 @@ struct TransitionContext<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaC
     absence: &'s mut Option<Lease<'id, K, T::ArbiterPath>>,
     /// Each admitted application request reserves its own terminal cell.
     commands: &'s mut Commands<'id, T::ConfigurationPath>,
-    sequence: &'s mut SequenceCounter,
     scan: &'s mut ScanTable<SCAN_CAPACITY>,
     pmksa: &'s mut StaPmksaCache,
     /// The connection attempt that owns new TX operations.
@@ -3328,33 +2986,35 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         events: &mut impl EventSink<StaEvent>,
     ) {
         let done = match input {
-            StaInput::FrameEnded { tag, end } => {
-                // The purpose's place is free again whatever the state.
-                self.out.release(tag.purpose);
+            StaInput::Ended(StationEnd::Frame(ticket, end, block)) => {
+                // The block is the next frame's whatever the state.
+                let Some(tag) = self.courier.frame_ended(ticket, block) else {
+                    return;
+                };
                 if Some(tag.epoch) != *self.epoch {
                     return;
                 }
                 if tag.purpose == TxPurpose::Probe {
-                    report(events, || StaEvent::ScanProbeEnded {
-                        at: now,
-                        end: match &end {
-                            StaFrameEnd::Sent(completion) => {
-                                crate::events::ScanProbeEnd::of(completion)
-                            }
-                            StaFrameEnd::Refused(_) => crate::events::ScanProbeEnd::NotTransmitted,
-                        },
-                    });
+                    report(events, || StaEvent::ScanProbeEnded { at: now, end });
                 }
-                match end {
-                    StaFrameEnd::Sent(completion) => Done::Tx {
-                        purpose: tag.purpose,
-                        completion,
-                    },
-                    StaFrameEnd::Refused(reason) => Done::Unsent {
-                        purpose: tag.purpose,
-                        reason,
-                    },
+                Done::Frame {
+                    purpose: tag.purpose,
+                    end,
                 }
+            }
+            StaInput::Ended(StationEnd::Asked(ticket, end)) => {
+                if let Some((epoch, tid)) = self.courier.asked(ticket)
+                    && Some(epoch) == *self.epoch
+                    && end != FrameEnd::Delivered
+                    && let Some(tx) = self.config.tx_block_ack.as_mut()
+                {
+                    tx.request_failed(tid, now);
+                }
+                return;
+            }
+            StaInput::Ended(StationEnd::Agreed(ticket)) => {
+                self.courier.agreed(ticket);
+                return;
             }
             StaInput::Tick => Done::Tick,
             StaInput::Computed(completion) => {
@@ -3609,6 +3269,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         StaDisconnectReason::Arbiter(reason),
                         reason_code.map(|reason_code| Deauthentication {
                             bssid: handshake.bssid,
+                            rate: handshake.rate,
                             reason_code,
                             protected: handshake.management.is_some(),
                         }),
@@ -3662,8 +3323,13 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
 
     /// The state after `done` in `state`.
     #[inline(never)]
-    fn step(&mut self, state: &mut State<T, K>, now: Instant, done: StaDone<T>) -> Change<T, K> {
-        if let Done::Unsent { purpose, reason } = done {
+    fn step(&mut self, state: &mut State<T, K>, now: Instant, done: Done) -> Change<T, K> {
+        if let Done::Frame {
+            purpose,
+            end: FrameEnd::NotSent(why),
+        } = done
+            && let Some(reason) = refusal(why)
+        {
             return self.unsent(state, now, purpose, reason);
         }
         match (state, done) {
@@ -3729,7 +3395,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             (State::Handshake(handshake), done) => match (&handshake.step, done) {
                 (
                     HandshakeStep::AwaitSent,
-                    Done::Tx {
+                    Done::Frame {
                         purpose: TxPurpose::HandshakeResponse,
                         ..
                     },
@@ -3751,14 +3417,14 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 leave.step = match (leave.step, done) {
                     (
                         LeaveStep::AwaitDeauthentication,
-                        Done::Tx {
+                        Done::Frame {
                             purpose: TxPurpose::Deauthentication,
                             ..
                         },
                     ) => LeaveStep::NeedConfigure,
                     (
                         LeaveStep::AwaitProtectedDeauthentication,
-                        Done::Tx {
+                        Done::Frame {
                             purpose: TxPurpose::Deauthentication,
                             ..
                         },
@@ -3783,6 +3449,13 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         reason: TxRefusal,
     ) -> Change<T, K> {
         match (state, purpose) {
+            // Every later frame under its key would be refused too, so the link ends, without a
+            // Deauthentication under that key.
+            (State::Connected(connected), _) if reason == TxRefusal::NoKey => leave_connected(
+                connected,
+                StaDisconnectReason::TransmitRefused(reason),
+                None,
+            ),
             (State::Connected(connected), TxPurpose::HandshakeLast)
                 if connected.confirmation.is_some() =>
             {
@@ -3816,7 +3489,14 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             (State::Connected(connected), purpose @ TxPurpose::Connected(_))
                 if connected.confirmation.is_none() =>
             {
-                self.connected_step(connected, now, Done::Unsent { purpose, reason })
+                self.connected_step(
+                    connected,
+                    now,
+                    Done::Frame {
+                        purpose,
+                        end: FrameEnd::NotAcknowledged,
+                    },
+                )
             }
             (State::Leave(leave), TxPurpose::Deauthentication) => {
                 leave.step = match leave.step {
@@ -3836,7 +3516,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         &mut self,
         connected: &mut Connected<T, K>,
         now: Instant,
-        done: StaDone<T>,
+        done: Done,
     ) -> Change<T, K> {
         let Some(deadline) = connected.confirmation else {
             return self.connected_step(connected, now, done);
@@ -3854,21 +3534,19 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 StaDisconnectReason::Requested,
                 Some(ReasonCode::DEAUTH_LEAVING),
             ),
-            Done::Tx {
+            Done::Frame {
                 purpose: TxPurpose::HandshakeLast,
-                completion,
+                end,
             } => {
                 let change = self.connected_step(
                     connected,
                     now,
-                    Done::Tx {
+                    Done::Frame {
                         purpose: TxPurpose::Connected(Sending::PairwiseResponse),
-                        completion,
+                        end,
                     },
                 );
-                if matches!(change, Change::Keep)
-                    && matches!(completion, TxOutcome::Ended(SingleEnd::Delivered { .. }))
-                {
+                if matches!(change, Change::Keep) && end == FrameEnd::Delivered {
                     connected.confirmation = None;
                     connected.connected_notice = Owing::Owed;
                     connected.report = Some(UpstreamFact::Connected(connected.channel));
@@ -3884,36 +3562,14 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         &mut self,
         connected: &mut Connected<T, K>,
         now: Instant,
-        done: StaDone<T>,
+        done: Done,
     ) -> Change<T, K> {
-        if matches!(
-            done,
-            Done::Tx {
-                completion: TxOutcome::Withdrawn(
-                    oer_protocols_ieee80211_contracts_lower_mac::WithdrawCause::Disabled
-                ),
-                ..
-            }
-        ) {
+        if let Done::Frame {
+            end: FrameEnd::NotSent(Unsent::Stopped),
+            ..
+        } = done
+        {
             return leave_disabled(connected);
-        }
-        // A key of an earlier installation is refused for good: every later
-        // frame under it would be refused too, so the link ends, without a
-        // Deauthentication under that key.
-        if matches!(
-            done,
-            Done::Tx {
-                completion: TxOutcome::Withdrawn(
-                    oer_protocols_ieee80211_contracts_lower_mac::WithdrawCause::StalePermission
-                ),
-                ..
-            }
-        ) {
-            return leave_connected(
-                connected,
-                StaDisconnectReason::TransmitRefused(TxRefusal::StaleKey),
-                None,
-            );
         }
         if matches!(done, Done::Tick)
             && let Some(rsn) = &connected.rsn
@@ -3937,26 +3593,22 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         &mut self,
         connected: &mut Connected<T, K>,
         now: Instant,
-        done: StaDone<T>,
+        done: Done,
     ) -> Result<(), StaDisconnectReason> {
         if let Some(reason) = connected.rsn.as_ref().and_then(|rsn| rsn.fault) {
             return Err(reason);
         }
         let sent = match done {
-            Done::Tx {
+            Done::Frame {
                 purpose: TxPurpose::Connected(sending),
-                completion,
+                end,
             } => Some((
                 sending,
-                match completion {
-                    TxOutcome::Ended(SingleEnd::Delivered { .. }) => NullOutcome::Delivered,
-                    _ => NullOutcome::Unconfirmed,
+                match end {
+                    FrameEnd::Delivered => NullOutcome::Delivered,
+                    FrameEnd::NotAcknowledged | FrameEnd::NotSent(_) => NullOutcome::Unconfirmed,
                 },
             )),
-            Done::Unsent {
-                purpose: TxPurpose::Connected(sending),
-                ..
-            } => Some((sending, NullOutcome::Unconfirmed)),
             _ => None,
         };
         if let Some((sending, outcome)) = sent {
@@ -4002,13 +3654,6 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 Sending::RenewalMessage4 => {
                     if let Some(rsn) = connected.rsn.as_mut() {
                         rsn.renewal_answered(outcome);
-                    }
-                }
-                Sending::AddbaRequest { tid } => {
-                    if outcome != NullOutcome::Delivered
-                        && let Some(tx) = self.config.tx_block_ack.as_mut()
-                    {
-                        tx.request_failed(tid, now);
                     }
                 }
                 Sending::Probe | Sending::SaQuery | Sending::Delba => {}
@@ -4285,7 +3930,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         Change::Keep
     }
 
-    fn join_step(&mut self, join: &mut Join<T, K>, now: Instant, done: StaDone<T>) -> Change<T, K> {
+    fn join_step(&mut self, join: &mut Join<T, K>, now: Instant, done: Done) -> Change<T, K> {
         // The exchange changes where it lies.
         if let (JoinStep::Sae(authentication), Done::Tick) = (&mut join.step, &done) {
             let event = authentication.on_deadline(now);
@@ -4315,9 +3960,9 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                             attempt,
                             response_timeout,
                         },
-                        Done::Tx {
+                        Done::Frame {
                             purpose: TxPurpose::Authentication { attempt: returned },
-                            completion: TxOutcome::Ended(SingleEnd::Delivered { .. }),
+                            end: FrameEnd::Delivered,
                         },
                     ) if attempt == returned => {
                         let Some(until) = now.checked_add(response_timeout) else {
@@ -4328,7 +3973,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     }
                     (
                         AuthStage::AwaitSent { attempt, .. },
-                        Done::Tx {
+                        Done::Frame {
                             purpose: TxPurpose::Authentication { attempt: returned },
                             ..
                         },
@@ -4790,28 +4435,21 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                             InterfaceProtection::Open,
                         ))
                     }
-                    ScanStep::NeedProbe { until } => match self.encode_probe(TxPurpose::Probe) {
-                        Ok(transmit) => {
-                            scan.step = ScanStep::Listen { until };
-                            report(events, || StaEvent::ScanProbeBuilt { at: now });
-                            Some(Owed::Transmit(transmit))
+                    ScanStep::NeedProbe { until } => {
+                        match self.encode_probe(scan.visit, until, TxPurpose::Probe) {
+                            Ok(transmit) => {
+                                scan.step = ScanStep::Listen { until };
+                                report(events, || StaEvent::ScanProbeBuilt { at: now });
+                                Some(Owed::Command(transmit))
+                            }
+                            Err(not) => match not.reason() {
+                                Some(reason) => {
+                                    return (leave_unkeyed(reason), ActionProgress::Transition);
+                                }
+                                None => None,
+                            },
                         }
-                        Err(Unsent::Out) => None,
-                        Err(Unsent::Encode) => {
-                            return (
-                                leave_unkeyed(StaDisconnectReason::Encode),
-                                ActionProgress::Transition,
-                            );
-                        }
-                        Err(Unsent::NoConnection) => {
-                            return (
-                                leave_unkeyed(StaDisconnectReason::TransmitRefused(
-                                    TxRefusal::LinkChanged,
-                                )),
-                                ActionProgress::Transition,
-                            );
-                        }
-                    },
+                    }
                     _ => None,
                 };
                 (Change::Keep, owed.into())
@@ -4826,13 +4464,13 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 };
                 self.owe_connected(connected, now, purpose, events)
             }
-            State::Leave(leave) => self.owe_leave(leave),
+            State::Leave(leave) => self.owe_leave(leave, now),
             _ => (Change::Keep, ActionProgress::Wait),
         }
     }
 
     /// The action the leave owes.
-    fn owe_leave(&mut self, leave: &mut Leave) -> ActionStep<'id, T, K> {
+    fn owe_leave(&mut self, leave: &mut Leave, now: Instant) -> ActionStep<'id, T, K> {
         let owed = match leave.step {
             LeaveStep::AwaitAbsenceEnd(deauthentication) if self.absence.is_none() => {
                 leave.step = leave_key_step(deauthentication);
@@ -4849,6 +4487,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             }
             LeaveStep::NeedDeauthentication(Deauthentication {
                 bssid,
+                rate,
                 reason_code,
                 protected,
             }) => {
@@ -4861,6 +4500,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     StaManagementSubtype::Deauthentication,
                     bssid,
                     &ReasonCodeField::of(reason_code).to_bytes(),
+                    (rate, self.lasts(now)),
                     TxPurpose::Deauthentication,
                     if protected {
                         oer_protocols_ieee80211_wire::frame::FrameProtection::Protected
@@ -4874,10 +4514,10 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         } else {
                             LeaveStep::AwaitDeauthentication
                         };
-                        Some(Owed::Transmit(transmit))
+                        Some(Owed::Command(transmit))
                     }
-                    Err(Unsent::Out) => None,
-                    Err(Unsent::Encode | Unsent::NoConnection) => {
+                    Err(NotGiven::Out) => None,
+                    Err(NotGiven::Encode | NotGiven::NoConnection | NotGiven::NoRate) => {
                         leave.step = if protected {
                             LeaveStep::EndLink(None)
                         } else {
@@ -4961,10 +4601,13 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     handshake.bssid,
                     AcAdmission::from_edca(handshake.peer.associated.edca),
                     message.as_bytes(),
+                    (handshake.rate, handshake.deadline.deadline()),
                     TxPurpose::HandshakeResponse,
                 ) {
-                    Ok(transmit) => (HandshakeStep::AwaitSent, Some(Owed::Transmit(transmit))),
-                    Err(EapolUnsent::Unsent(Unsent::Out)) => (HandshakeStep::Send(message), None),
+                    Ok(transmit) => (HandshakeStep::AwaitSent, Some(Owed::Command(transmit))),
+                    Err(EapolUnsent::NotGiven(NotGiven::Out)) => {
+                        (HandshakeStep::Send(message), None)
+                    }
                     Err(EapolUnsent::NoAdmittedAccessCategory) => {
                         return (
                             leave_handshake_because(
@@ -4975,7 +4618,9 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                             ActionProgress::Transition,
                         );
                     }
-                    Err(EapolUnsent::Unsent(Unsent::Encode | Unsent::NoConnection)) => {
+                    Err(EapolUnsent::NotGiven(
+                        NotGiven::Encode | NotGiven::NoConnection | NotGiven::NoRate,
+                    )) => {
                         return (
                             leave_handshake(handshake, ReasonCode::UNSPECIFIED),
                             ActionProgress::Transition,
@@ -5047,44 +4692,36 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         (Change::Keep, owed.into())
     }
 
-    /// An EAPOL frame to `bssid` in a data frame, in a buffer, contending in
-    /// the access category `admission` leaves its user priority 7.
+    /// An EAPOL frame to `bssid` in the clear, in Data without QoS, contending in
+    /// the access category `admission` leaves its user priority 7, at a rate and until a moment.
     fn encode_eapol(
         &mut self,
         bssid: Bssid,
         admission: AcAdmission,
         eapol: &[u8],
+        (rate, until): (LegacyRate, Instant),
         purpose: TxPurpose,
-    ) -> Result<Encoded<K>, EapolUnsent> {
+    ) -> Result<Command<T>, EapolUnsent> {
         let priority = eapol_priority(admission)?;
-        let epoch = self.reserve_transmit(purpose)?;
-        let address = self.config.address;
-        let (sequence_number, number) =
-            self.station_number(oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected);
-        Ok(self
-            .encode_reserved(
-                epoch,
-                |frame| {
-                    oer_protocols_ieee80211_wire::station::StaDataFrame {
-                        source: address,
-                        bssid,
-                        destination: bssid.get(),
-                        sequence_number,
-                        ether_type: EtherType::EAPOL,
-                        payload: eapol,
-                    }
-                    .encode(frame)
-                    .ok()
-                },
-                StaFrameClass::Connection(ConnectionFrame::Eapol),
-                purpose,
-                StaRatePlan::Management,
-            )
-            .map(|encoded| Encoded {
-                access_category: priority.access_category(),
-                number,
-                ..encoded
-            })?)
+        let source = self.config.address;
+        let order = FrameOrder {
+            class: FrameClass::Eapol(priority, PeerQos::NonQos),
+            sealed: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
+            plan: unicast(rate),
+            until,
+        };
+        Ok(self.encode(purpose, order, |frame| {
+            oer_protocols_ieee80211_wire::station::StaDataFrame {
+                source,
+                bssid,
+                destination: bssid.get(),
+                sequence_number: UNNUMBERED,
+                ether_type: EtherType::EAPOL,
+                payload: eapol,
+            }
+            .encode(frame)
+            .ok()
+        })?)
     }
 
     /// The action the connected state owes.
@@ -5152,19 +4789,23 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 ActionProgress::Transition,
             ),
         };
+        // The first handshake's last message goes until its answer is over.
+        let until = connected
+            .confirmation
+            .map_or_else(|| self.lasts(now), |deadline| deadline.deadline());
         if let Some(action) = self.owe_sa_query(connected, now) {
             return owed(connected, action);
         }
         if let Some(action) = self.owe_tx_block_ack(connected, now) {
             return owed(connected, action);
         }
-        if let Some(action) = self.owe_pairwise_response(connected, pairwise_purpose) {
+        if let Some(action) = self.owe_pairwise_response(connected, until, pairwise_purpose) {
             return owed(connected, action);
         }
-        if let Some(action) = self.owe_rekey(connected, pairwise_purpose, events) {
+        if let Some(action) = self.owe_rekey(connected, until, pairwise_purpose, events) {
             return owed(connected, action);
         }
-        if let Some(action) = self.owe_renewal(connected, events) {
+        if let Some(action) = self.owe_renewal(connected, until, events) {
             return owed(connected, action);
         }
         // Without a background scan and an owed wake, the background owes
@@ -5200,125 +4841,70 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             StaManagementSubtype::Action,
             connected.bssid,
             &query.encode(),
+            (connected.rate, self.lasts(now)),
             TxPurpose::Connected(Sending::SaQuery),
             oer_protocols_ieee80211_wire::frame::FrameProtection::Protected,
         ) {
             Ok(transmit) => {
                 management.submitted(query);
                 connected.transmission = Transmission::Busy;
-                Some(Ok(Owed::Transmit(transmit)))
+                Some(Ok(Owed::Command(transmit)))
             }
-            Err(Unsent::Out) => None,
-            Err(Unsent::Encode) => Some(Err(StaDisconnectReason::Encode)),
-            Err(Unsent::NoConnection) => Some(Err(StaDisconnectReason::TransmitRefused(
-                TxRefusal::LinkChanged,
-            ))),
+            Err(not) => not.reason().map(Err),
         }
     }
 
-    /// The ADDBA Request or DELBA the station's transmit agreements owe.
+    /// The ask for an agreement or the DELBA that the station's transmit agreements owe.
     fn owe_tx_block_ack(
         &mut self,
         connected: &mut Connected<T, K>,
         now: Instant,
     ) -> Option<Result<Owed<'id, T, K>, StaDisconnectReason>> {
-        let room = if (connected.transmission == Transmission::Free)
-            && data_link_up(connected, self.absence.as_ref())
-            && !self.out.holds(CONNECTED_PLACE)
-        {
-            SendRoom::Free
-        } else {
-            SendRoom::Blocked
-        };
-        // An ADDBA Request whose number the link's holder told goes first;
-        // one that waits for it owes nothing else of the agreements.
-        let fresh = match connected.sequence {
-            TidSequence::Unasked => None,
-            TidSequence::Asked(_) => return None,
-            TidSequence::Fresh(..) if room == SendRoom::Blocked => return None,
-            TidSequence::Fresh(tid, number) => {
-                connected.sequence = TidSequence::Unasked;
-                Some((tid, number))
-            }
-        };
+        let room = agreements_room(connected, self.absence.as_ref(), self.courier);
         let tx = tx_agreements(&mut self.config.tx_block_ack, connected)?;
-        if fresh.is_none() && !tx.may_owe(now) {
+        if !tx.may_owe(now) {
             return None;
         }
-        enum Body {
-            Delba(
-                WmmUserPriority,
-                [u8; oer_protocols_ieee80211_wire::block_ack::frame::DELBA_ACTION_BODY_LEN],
-            ),
-            Addba(
-                WmmUserPriority,
-                [u8; oer_protocols_ieee80211_wire::block_ack::frame::ADDBA_ACTION_BODY_LEN],
-            ),
-        }
-        let owed = match fresh {
-            Some((tid, _)) => TxBlockAckOwed::Negotiate { tid },
-            None => tx.poll(now, room)?,
-        };
-        let body = match owed {
-            TxBlockAckOwed::Delba { tid } => Body::Delba(tid, own_delba(tid)),
+        let tid = match tx.poll(now, room)? {
+            TxBlockAckOwed::Delba { tid } => tid,
             TxBlockAckOwed::Negotiate { tid } => {
-                // The link's holder numbers the TID: it tells the TID's next
-                // number first and holds the TID's data until the request
-                // goes.
-                let Some((_, starting_sequence)) = fresh else {
-                    connected.sequence = TidSequence::Asked(tid);
-                    return Some(Ok(Owed::LinkSequence(tid)));
+                let epoch = (*self.epoch)?;
+                let Ok(request) = tx.begin(tid, now) else {
+                    // Its attempt is spent; the next waits the interval.
+                    tx.request_failed(tid, now);
+                    return None;
                 };
-                match tx.begin(tid, starting_sequence, now) {
-                    Ok(request) => Body::Addba(tid, request.body),
-                    Err(_) => {
-                        // Its attempt is spent; the next waits the interval.
-                        tx.request_failed(tid, now);
-                        // The holder takes the TID's data again.
-                        return fresh.map(|_| Ok(Owed::LinkRelease));
-                    }
+                if let LinkCustody::Lent { agreements, .. } = self.link {
+                    *tid.select_mut(agreements) = Told::Rests;
                 }
+                let asked = self.courier.ask((epoch, tid), request.ask);
+                return asked.map(|command| Ok(Owed::Command(command)));
             }
-        };
-        let (frame, sending): (&[u8], _) = match &body {
-            Body::Delba(_, delba) => (delba, Sending::Delba),
-            Body::Addba(tid, request) => (request, Sending::AddbaRequest { tid: *tid }),
         };
         let protection = management_frame_protection(connected);
         match self.encode_management(
             StaManagementSubtype::Action,
             connected.bssid,
-            frame,
-            TxPurpose::Connected(sending),
+            &own_delba(tid),
+            (connected.rate, self.lasts(now)),
+            TxPurpose::Connected(Sending::Delba),
             protection,
         ) {
             Ok(transmit) => {
                 connected.transmission = Transmission::Busy;
-                if let (Body::Delba(tid, _), Some(tx)) = (&body, self.config.tx_block_ack.as_mut())
-                {
-                    tx.delba_sent(*tid);
+                if let Some(tx) = self.config.tx_block_ack.as_mut() {
+                    tx.delba_sent(tid);
                 }
-                Some(Ok(Owed::Transmit(transmit)))
+                Some(Ok(Owed::Command(transmit)))
             }
-            Err(Unsent::Out) => {
-                if let (Sending::AddbaRequest { tid }, Some(tx)) =
-                    (sending, self.config.tx_block_ack.as_mut())
-                {
-                    tx.request_failed(tid, now);
-                }
-                // The holder takes the TID's data again.
-                fresh.map(|_| Ok(Owed::LinkRelease))
-            }
-            Err(Unsent::Encode) => Some(Err(StaDisconnectReason::Encode)),
-            Err(Unsent::NoConnection) => Some(Err(StaDisconnectReason::TransmitRefused(
-                TxRefusal::LinkChanged,
-            ))),
+            Err(not) => not.reason().map(Err),
         }
     }
 
     fn owe_pairwise_response(
         &mut self,
         connected: &mut Connected<T, K>,
+        until: Instant,
         purpose: TxPurpose,
     ) -> Option<Result<Owed<'id, T, K>, StaDisconnectReason>> {
         if connected.transmission != Transmission::Free || !self.link_up(connected.power) {
@@ -5333,8 +4919,8 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             connected.bssid,
             connected.qos,
             admission,
-            message.protection,
-            &message.frame,
+            (message.protection, &message.frame),
+            (connected.rate, until),
             purpose,
         ) {
             Ok(owed) => {
@@ -5351,17 +4937,18 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         bssid: Bssid,
         qos: PeerQos,
         admission: AcAdmission,
-        protection: EapolProtection,
-        frame: &RsnTxFrame,
+        (protection, frame): (EapolProtection, &RsnTxFrame),
+        going: (LegacyRate, Instant),
         purpose: TxPurpose,
     ) -> Result<Owed<'id, T, K>, EapolUnsent> {
+        let frame = frame.as_bytes();
         match protection {
-            EapolProtection::Open => self.encode_eapol(bssid, admission, frame.as_bytes(), purpose),
+            EapolProtection::Open => self.encode_eapol(bssid, admission, frame, going, purpose),
             EapolProtection::Pairwise => {
-                self.encode_protected_eapol(bssid, qos, admission, frame.as_bytes(), purpose)
+                self.encode_protected_eapol((bssid, qos), admission, frame, going, purpose)
             }
         }
-        .map(Owed::Transmit)
+        .map(Owed::Command)
     }
 
     /// What the port is asked for next to install the group key of
@@ -5407,6 +4994,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
     fn owe_rekey(
         &mut self,
         connected: &mut Connected<T, K>,
+        until: Instant,
         pairwise_purpose: TxPurpose,
         events: &mut impl EventSink<StaEvent>,
     ) -> Option<Result<Owed<'id, T, K>, StaDisconnectReason>> {
@@ -5457,8 +5045,8 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         connected.bssid,
                         connected.qos,
                         admission,
-                        message.protection,
-                        &message.frame,
+                        (message.protection, &message.frame),
+                        (connected.rate, until),
                         if message_kind
                             == oer_protocols_ieee80211_core_security_rsn::EapolKeyMessage::PairwiseMessage4
                         {
@@ -5493,6 +5081,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
     fn owe_renewal(
         &mut self,
         connected: &mut Connected<T, K>,
+        until: Instant,
         events: &mut impl EventSink<StaEvent>,
     ) -> Option<Result<Owed<'id, T, K>, StaDisconnectReason>> {
         let rsn = connected.rsn.as_mut()?;
@@ -5511,8 +5100,8 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     connected.bssid,
                     connected.qos,
                     AcAdmission::from_edca(connected.peer.associated.edca),
-                    EapolProtection::Pairwise,
-                    keys.group.response(),
+                    (EapolProtection::Pairwise, keys.group.response()),
+                    (connected.rate, until),
                     TxPurpose::Connected(Sending::RenewalMessage4),
                 ) {
                     Ok(owed) => {
@@ -5639,7 +5228,11 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     BackgroundStep::AwaitConfigured
                 }
                 BackgroundStep::NeedProbe if (connected.transmission == Transmission::Free) => {
-                    owed = self.probe(&mut connected.transmission)?;
+                    owed = self.probe(
+                        &mut connected.transmission,
+                        background.visit,
+                        now.saturating_add(self.config.dwell),
+                    )?;
                     if owed.is_some() {
                         BackgroundStep::Listen
                     } else {
@@ -5657,7 +5250,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 BackgroundStep::HomeProbe { until }
                     if (connected.transmission == Transmission::Free) =>
                 {
-                    owed = self.probe(&mut connected.transmission)?;
+                    owed = self.probe(&mut connected.transmission, background.visit, until)?;
                     if owed.is_some() {
                         BackgroundStep::HomeListen { until }
                     } else {
@@ -5683,17 +5276,17 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             // Nothing is owed to the access point now: no null frame.
         }
         if let Some((power_management, sending)) = power {
-            match self.encode_null(bssid, power_management) {
+            match self.encode_null(bssid, power_management, (connected.rate, self.lasts(now))) {
                 Ok(transmit) => {
                     connected.transmission = if sending == Sending::Wake {
                         Transmission::Waking
                     } else {
                         Transmission::Busy
                     };
-                    owed = Some(Owed::Transmit(transmit));
+                    owed = Some(Owed::Command(transmit));
                 }
                 // Its purpose's frame is still out: the step waits for its end.
-                Err(Unsent::Out) => {
+                Err(NotGiven::Out) => {
                     if let Some(background) = &mut connected.background {
                         background.step = match background.step {
                             BackgroundStep::AwaitSleep => BackgroundStep::NeedSleep,
@@ -5704,9 +5297,10 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         connected.wake = Owing::Owed;
                     }
                 }
-                Err(Unsent::Encode) => return Err(StaDisconnectReason::Encode),
-                Err(Unsent::NoConnection) => {
-                    return Err(StaDisconnectReason::TransmitRefused(TxRefusal::LinkChanged));
+                Err(not) => {
+                    if let Some(reason) = not.reason() {
+                        return Err(reason);
+                    }
                 }
             }
         }
@@ -5717,51 +5311,46 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
     fn probe(
         &mut self,
         transmission: &mut Transmission,
+        visit: usize,
+        until: Instant,
     ) -> Result<Option<Owed<'id, T, K>>, StaDisconnectReason> {
-        match self.encode_probe(TxPurpose::Connected(Sending::Probe)) {
+        match self.encode_probe(visit, until, TxPurpose::Connected(Sending::Probe)) {
             Ok(transmit) => {
                 *transmission = Transmission::Busy;
-                Ok(Some(Owed::Transmit(transmit)))
+                Ok(Some(Owed::Command(transmit)))
             }
-            Err(Unsent::Out) => Ok(None),
-            Err(Unsent::Encode) => Err(StaDisconnectReason::Encode),
-            Err(Unsent::NoConnection) => {
-                Err(StaDisconnectReason::TransmitRefused(TxRefusal::LinkChanged))
-            }
+            Err(not) => not.reason().map_or(Ok(None), Err),
         }
     }
 
-    /// A Null to `bssid` with `power_management`, in a buffer.
+    /// A Null to `bssid` with `power_management`.
     fn encode_null(
         &mut self,
         bssid: Bssid,
         power_management: StaPowerManagement,
-    ) -> Result<Encoded<K>, Unsent> {
+        (rate, until): (LegacyRate, Instant),
+    ) -> Result<Command<T>, NotGiven> {
         let purpose = TxPurpose::Connected(match power_management {
             StaPowerManagement::Active => Sending::Wake,
             StaPowerManagement::PowerSave => Sending::Sleep,
         });
-        let epoch = self.reserve_transmit(purpose)?;
-        let address = self.config.address;
-        let (sequence_number, number) =
-            self.station_number(oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected);
-        let transmit = self.encode_reserved(
-            epoch,
-            |frame| {
-                StaNullDataFrame {
-                    station_address: address,
-                    bssid,
-                    sequence_number,
-                    power_management,
-                }
-                .encode(frame)
-                .ok()
-            },
-            StaFrameClass::Normal,
-            purpose,
-            StaRatePlan::Null,
-        )?;
-        Ok(Encoded { number, ..transmit })
+        let station_address = self.config.address;
+        let order = FrameOrder {
+            class: FrameClass::Null,
+            sealed: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
+            plan: ManagementTxPlan::new(rate, crate::power_save::NULL_TRANSMISSIONS),
+            until,
+        };
+        self.encode(purpose, order, |frame| {
+            StaNullDataFrame {
+                station_address,
+                bssid,
+                sequence_number: UNNUMBERED,
+                power_management,
+            }
+            .encode(frame)
+            .ok()
+        })
     }
 
     /// What the join's SAE exchange owes: its frame, then its operation, which
@@ -5783,45 +5372,37 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             event => return (self.sae_event(join, event, now), ActionProgress::Transition),
         }
         if authentication.owes_frame() {
-            let epoch = match self.reserve_transmit(TxPurpose::SaeAuthentication) {
-                Ok(epoch) => epoch,
-                Err(Unsent::Out) => return wait,
-                Err(Unsent::Encode) => return leave(StaDisconnectReason::Encode),
-                Err(Unsent::NoConnection) => {
-                    return leave(StaDisconnectReason::TransmitRefused(TxRefusal::LinkChanged));
-                }
-            };
+            if let Err(not) = self.may_give() {
+                return not.reason().map_or(wait, leave);
+            }
             let transmission = match authentication.transmission(now) {
                 Some(Ok(transmission)) => transmission,
                 Some(Err(reason)) => return leave(StaDisconnectReason::Sae(reason)),
                 None => return wait,
             };
             let source = self.config.address;
-            let sequence_number = self.sequence.take();
-            let transmit = self.encode_reserved(
-                epoch,
-                |frame| {
-                    oer_protocols_ieee80211_wire::station::SaeAuthenticationFrame {
-                        source,
-                        bssid,
-                        sequence_number,
-                        transaction: transmission.transaction,
-                        status_code: transmission.status_code,
-                        body: transmission.body(),
-                    }
-                    .encode(frame)
-                    .ok()
-                },
-                StaFrameClass::Connection(ConnectionFrame::Authentication),
-                TxPurpose::SaeAuthentication,
-                StaRatePlan::Management,
+            let Some(rate) = before_link(join.channel) else {
+                return leave(StaDisconnectReason::TransmitRefused(TxRefusal::NoRate));
+            };
+            let order = management_order(
+                (rate, self.lasts(now)),
+                oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
             );
-            return match transmit {
-                Ok(transmit) => (
-                    Change::Keep,
-                    ActionProgress::Action(Owed::Transmit(transmit)),
-                ),
-                Err(EncodeError) => leave(StaDisconnectReason::Encode),
+            let given = self.encode(TxPurpose::SaeAuthentication, order, |frame| {
+                oer_protocols_ieee80211_wire::station::SaeAuthenticationFrame {
+                    source,
+                    bssid,
+                    sequence_number: UNNUMBERED,
+                    transaction: transmission.transaction,
+                    status_code: transmission.status_code,
+                    body: transmission.body(),
+                }
+                .encode(frame)
+                .ok()
+            });
+            return match given {
+                Ok(command) => (Change::Keep, ActionProgress::Action(Owed::Command(command))),
+                Err(not) => not.reason().map_or(wait, leave),
             };
         }
         if authentication.computing() == Some(SaeComputing::Owed) && *self.curve == CurveUse::None {
@@ -5910,67 +5491,57 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 (JoinStep::AwaitConfigured, self.configure(receive))
             }
             JoinStep::Authenticate(Authenticate::NeedSend(runtime, key)) => {
-                // Every authentication attempt shares one place.
-                let epoch = match self.reserve_transmit(TxPurpose::Authentication { attempt: 0 }) {
-                    Ok(epoch) => epoch,
-                    Err(Unsent::Out) => {
+                if let Err(not) = self.may_give() {
+                    let Some(reason) = not.reason() else {
                         join.step = JoinStep::Authenticate(Authenticate::NeedSend(runtime, key));
                         return (Change::Keep, ActionProgress::Wait);
-                    }
-                    Err(Unsent::Encode) => {
-                        return (
-                            leave_unkeyed(StaDisconnectReason::Encode),
-                            ActionProgress::Transition,
-                        );
-                    }
-                    Err(Unsent::NoConnection) => {
-                        return (
-                            leave_unkeyed(StaDisconnectReason::TransmitRefused(
-                                TxRefusal::LinkChanged,
-                            )),
-                            ActionProgress::Transition,
-                        );
-                    }
-                };
-                let (runtime, attempt) = runtime.begin_attempt(&mut (*self.sequence));
-                let bssid = join.access_point.bssid;
-                let address = self.config.address;
-                let encoded = self.encode_reserved(
-                    epoch,
-                    |frame| {
-                        OpenAuthenticationRequest {
-                            source: address,
-                            bssid,
-                            sequence_number: attempt.sequence_number,
-                        }
-                        .encode(frame)
-                        .ok()
-                    },
-                    StaFrameClass::Connection(ConnectionFrame::Authentication),
-                    TxPurpose::Authentication {
-                        attempt: attempt.ordinal,
-                    },
-                    StaRatePlan::Management,
-                );
-                match encoded {
-                    Ok(transmit) => {
-                        let auth = Authenticate::Exchange {
-                            runtime,
-                            key,
-                            stage: AuthStage::AwaitSent {
-                                attempt: attempt.ordinal,
-                                response_timeout: attempt.response_timeout,
-                            },
-                        };
-                        (JoinStep::Authenticate(auth), Some(Owed::Transmit(transmit)))
-                    }
-                    Err(EncodeError) => {
-                        return (
-                            leave_unkeyed(StaDisconnectReason::Encode),
-                            ActionProgress::Transition,
-                        );
-                    }
+                    };
+                    return (leave_unkeyed(reason), ActionProgress::Transition);
                 }
+                let (runtime, attempt) = runtime.begin_attempt();
+                let bssid = join.access_point.bssid;
+                let source = self.config.address;
+                let Some(rate) = before_link(join.channel) else {
+                    return (
+                        leave_unkeyed(StaDisconnectReason::TransmitRefused(TxRefusal::NoRate)),
+                        ActionProgress::Transition,
+                    );
+                };
+                let until = now.saturating_add(attempt.response_timeout);
+                let purpose = TxPurpose::Authentication {
+                    attempt: attempt.ordinal,
+                };
+                let order = management_order(
+                    (rate, until),
+                    oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
+                );
+                let given = self.encode(purpose, order, |frame| {
+                    OpenAuthenticationRequest {
+                        source,
+                        bssid,
+                        sequence_number: UNNUMBERED,
+                    }
+                    .encode(frame)
+                    .ok()
+                });
+                let owed = match given {
+                    Ok(command) => Some(Owed::Command(command)),
+                    Err(not) => match not.reason() {
+                        Some(reason) => {
+                            return (leave_unkeyed(reason), ActionProgress::Transition);
+                        }
+                        None => None,
+                    },
+                };
+                let auth = Authenticate::Exchange {
+                    runtime,
+                    key,
+                    stage: AuthStage::AwaitSent {
+                        attempt: attempt.ordinal,
+                        response_timeout: attempt.response_timeout,
+                    },
+                };
+                (JoinStep::Authenticate(auth), owed)
             }
             JoinStep::Associate(runtime, key) => {
                 if now >= runtime.response_deadline() {
@@ -5979,29 +5550,15 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         ActionProgress::Transition,
                     );
                 }
-                let epoch = match self.reserve_transmit(TxPurpose::Association) {
-                    Ok(epoch) => epoch,
-                    Err(Unsent::Out) => {
+                if let Err(not) = self.may_give() {
+                    let Some(reason) = not.reason() else {
                         join.step = JoinStep::Associate(runtime, key);
                         return (Change::Keep, ActionProgress::Wait);
-                    }
-                    Err(Unsent::Encode) => {
-                        return (
-                            leave_unkeyed(StaDisconnectReason::Encode),
-                            ActionProgress::Transition,
-                        );
-                    }
-                    Err(Unsent::NoConnection) => {
-                        return (
-                            leave_unkeyed(StaDisconnectReason::TransmitRefused(
-                                TxRefusal::LinkChanged,
-                            )),
-                            ActionProgress::Transition,
-                        );
-                    }
-                };
-                match runtime.poll(now, &mut (*self.sequence)) {
-                    StaAssociationPoll::Transmit { runtime, attempt } => {
+                    };
+                    return (leave_unkeyed(reason), ActionProgress::Transition);
+                }
+                match runtime.poll(now) {
+                    StaAssociationPoll::Transmit { runtime, .. } => {
                         let capabilities = self.config.association;
                         let phy = join.phy.elements(capabilities);
                         let address = self.config.address;
@@ -6011,36 +5568,36 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                             );
                         let access_point = &join.access_point;
                         let rsn = &join.rsn;
-                        let encoded = self.encode_reserved(
-                            epoch,
-                            |frame| {
-                                AssociationRequest {
-                                    source: address,
-                                    access_point,
-                                    sequence_number: attempt.sequence_number,
-                                    listen_interval,
-                                    phy,
-                                    security: rsn,
-                                }
-                                .encode(frame, capabilities)
-                                .ok()
-                            },
-                            StaFrameClass::Connection(ConnectionFrame::Association),
-                            TxPurpose::Association,
-                            StaRatePlan::Management,
+                        let Some(rate) = before_link(join.channel) else {
+                            let reason = StaDisconnectReason::TransmitRefused(TxRefusal::NoRate);
+                            return (leave_unkeyed(reason), ActionProgress::Transition);
+                        };
+                        let order = management_order(
+                            (rate, runtime.response_deadline()),
+                            oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
                         );
-                        match encoded {
-                            Ok(transmit) => (
-                                JoinStep::Associate(runtime, key),
-                                Some(Owed::Transmit(transmit)),
-                            ),
-                            Err(EncodeError) => {
-                                return (
-                                    leave_unkeyed(StaDisconnectReason::Encode),
-                                    ActionProgress::Transition,
-                                );
+                        let given = self.encode(TxPurpose::Association, order, |frame| {
+                            AssociationRequest {
+                                source: address,
+                                access_point,
+                                sequence_number: UNNUMBERED,
+                                listen_interval,
+                                phy,
+                                security: rsn,
                             }
-                        }
+                            .encode(frame, capabilities)
+                            .ok()
+                        });
+                        let owed = match given {
+                            Ok(command) => Some(Owed::Command(command)),
+                            Err(not) => match not.reason() {
+                                Some(reason) => {
+                                    return (leave_unkeyed(reason), ActionProgress::Transition);
+                                }
+                                None => None,
+                            },
+                        };
+                        (JoinStep::Associate(runtime, key), owed)
                     }
                     StaAssociationPoll::Idle(runtime) => (JoinStep::Associate(runtime, key), None),
                     StaAssociationPoll::Failed { failure, .. } => {
@@ -6124,6 +5681,11 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
     ) -> Change<T, K> {
         let bssid = join.access_point.bssid;
         let channel = join.channel;
+        // Its management frames and the engine's go at a rate that every station of the BSS has.
+        let basic = &peer.associated.protection.basic_rates;
+        let Some(rate) = management_rate(channel.channel().band(), Some(basic)) else {
+            return leave_unkeyed(StaDisconnectReason::TransmitRefused(TxRefusal::NoRate));
+        };
         let qos = if join.access_point.wmm_ie_bytes().is_empty() {
             PeerQos::NonQos
         } else {
@@ -6150,13 +5712,14 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 *self.link = LinkCustody::Made(link_data(
                     header,
                     &peer,
-                    edca,
+                    (edca, rate),
                     oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
                     tx,
                 ));
                 return Change::Establish(NewConnection {
                     bssid,
                     channel,
+                    rate,
                     association_id,
                     qos,
                     peer,
@@ -6171,6 +5734,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 StaDisconnectReason::DeadlineOverflow,
                 Some(Deauthentication {
                     bssid,
+                    rate,
                     reason_code: ReasonCode::UNSPECIFIED,
                     protected: false,
                 }),
@@ -6195,11 +5759,13 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     Some(_) => oer_protocols_ieee80211_wire::frame::FrameProtection::Protected,
                     None => oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
                 };
-                *self.link = LinkCustody::Made(link_data(header, &peer, edca, management, tx));
+                *self.link =
+                    LinkCustody::Made(link_data(header, &peer, (edca, rate), management, tx));
                 Change::Handshake(NewHandshake {
                     spp: rsn.spp,
                     bssid,
                     channel,
+                    rate,
                     association_id,
                     qos,
                     peer,
@@ -6214,6 +5780,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 StaDisconnectReason::HandshakeFailed,
                 Some(Deauthentication {
                     bssid,
+                    rate,
                     reason_code: ReasonCode::UNSPECIFIED,
                     protected: false,
                 }),
@@ -6221,42 +5788,36 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         }
     }
 
-    /// The epoch of a frame of `purpose`, when the station is in a
-    /// connection attempt and its purpose's place is free.
-    fn reserve_transmit(&mut self, purpose: TxPurpose) -> Result<LinkEpoch, Unsent> {
-        let epoch = self.epoch.ok_or(Unsent::NoConnection)?;
-        if self.out.holds(purpose) {
-            return Err(Unsent::Out);
+    /// Whether a frame may be given now: a frame that takes a step of its exchange asks first.
+    fn may_give(&self) -> Result<(), NotGiven> {
+        self.epoch.ok_or(NotGiven::NoConnection)?;
+        if self.courier.has_block() {
+            Ok(())
+        } else {
+            Err(NotGiven::Out)
         }
-        Ok(epoch)
     }
 
-    /// Encode a frame of `purpose` into the station's buffer, after the
-    /// caller may have consumed a sequence or started an attempt; its
-    /// purpose's place is taken until its end.
-    fn encode_reserved(
+    /// Until when a frame lasts that has no deadline of its own.
+    fn lasts(&self, now: Instant) -> Instant {
+        now.saturating_add(self.config.frame_lifetime)
+    }
+
+    /// Encode a frame of `purpose`, which goes as `order` says, in the station's block, and give
+    /// it.
+    fn encode(
         &mut self,
-        epoch: LinkEpoch,
-        encode: impl FnOnce(&mut [u8]) -> Option<usize>,
-        class: StaFrameClass,
         purpose: TxPurpose,
-        plan: StaRatePlan,
-    ) -> Result<Encoded<K>, EncodeError> {
-        let length =
-            encode(self.frame.bytes.as_mut_slice()).filter(|length| self.frame.fits(*length));
-        let bytes = self.frame.bytes.as_slice();
-        let frame = length
-            .and_then(|length| sta_frame(bytes.split_at_checked(length)?.0, plan))
-            .ok_or(EncodeError)?;
-        self.out.take(purpose);
-        Ok(Encoded {
-            tag: StaTxTag { epoch, purpose },
-            frame,
-            class,
-            plan,
-            access_category: StaTransmit::<'_, K>::ACCESS_CATEGORY,
-            number: FrameNumber::Open,
-        })
+        order: FrameOrder,
+        write: impl FnOnce(&mut [u8]) -> Option<usize>,
+    ) -> Result<Command<T>, NotGiven> {
+        let epoch = self.epoch.ok_or(NotGiven::NoConnection)?;
+        let tag = StaTxTag { epoch, purpose };
+        match self.courier.frame(tag, order, write) {
+            Ok(Some(command)) => Ok(command),
+            Ok(None) => Err(NotGiven::Out),
+            Err(NotEncoded) => Err(NotGiven::Encode),
+        }
     }
 
     /// Whether the connected link is up: the station is home and awake.
@@ -6264,85 +5825,51 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         self.absence.is_none() && !power.asleep()
     }
 
-    /// The Sequence Number of a station frame of the station's own space:
-    /// the station's next while it holds its link; zero once the link's
-    /// holder has the link, which numbers it as it submits it
-    /// (`protected`, under the link's key).
-    fn station_number(
-        &mut self,
-        protection: oer_protocols_ieee80211_wire::frame::FrameProtection,
-    ) -> (SequenceNumber, FrameNumber) {
-        if self.link.lent() {
-            (
-                SequenceNumber::ZERO,
-                FrameNumber::Link {
-                    space: LinkSpace::Station,
-                    protected: protection
-                        == oer_protocols_ieee80211_wire::frame::FrameProtection::Protected,
-                },
-            )
-        } else {
-            (self.sequence.take(), FrameNumber::Open)
-        }
-    }
-
     /// An EAPOL frame of the connected station under its pairwise key: the
-    /// Protected bit and the CCMP header's room, which the backend fills;
+    /// Protected bit and the CCMP header's room, which the engine fills;
     /// QoS Data at the user priority `admission` leaves priority 7 on a QoS
-    /// BSS.
-    ///
-    /// On a QoS BSS it takes that priority's TID number, which data at the
-    /// same priority shares. Allocating from TID 0 instead would leave holes
-    /// in that TID's sequence under its Block Ack.
+    /// BSS, where it takes that priority's TID's numbers as its data does.
     fn encode_protected_eapol(
         &mut self,
-        bssid: Bssid,
-        qos: PeerQos,
+        (bssid, qos): (Bssid, PeerQos),
         admission: AcAdmission,
         eapol: &[u8],
+        (rate, until): (LegacyRate, Instant),
         purpose: TxPurpose,
-    ) -> Result<Encoded<K>, EapolUnsent> {
+    ) -> Result<Command<T>, EapolUnsent> {
         let priority = eapol_priority(admission)?;
-        let epoch = self.reserve_transmit(purpose)?;
-        // The link's holder writes the number of the priority's TID.
-        let number = FrameNumber::Link {
-            space: match qos {
-                PeerQos::Qos => LinkSpace::Tid(priority),
-                PeerQos::NonQos => LinkSpace::Station,
-            },
-            protected: true,
-        };
         let frame = oer_protocols_ieee80211_wire::station::StaProtectedDataFrame {
             source: self.config.address,
             bssid,
             destination: bssid.get(),
-            sequence_number: SequenceNumber::ZERO,
+            sequence_number: UNNUMBERED,
             user_priority: priority,
             peer_qos: qos,
             ccmp_header: [0; 8],
             ether_type: EtherType::EAPOL,
             payload: eapol,
         };
-        Ok(self
-            .encode_reserved(
-                epoch,
-                |buffer| frame.encode(buffer).ok(),
-                StaFrameClass::Connection(ConnectionFrame::Eapol),
-                purpose,
-                StaRatePlan::Management,
-            )
-            .map(|encoded| Encoded {
-                access_category: priority.access_category(),
-                number,
-                ..encoded
-            })?)
+        let order = FrameOrder {
+            class: FrameClass::Eapol(priority, qos),
+            sealed: oer_protocols_ieee80211_wire::frame::FrameProtection::Protected,
+            plan: unicast(rate),
+            until,
+        };
+        Ok(self.encode(purpose, order, |buffer| frame.encode(buffer).ok())?)
     }
 
-    /// A Probe Request takes its place before consuming its sequence.
-    fn encode_probe(&mut self, purpose: TxPurpose) -> Result<Encoded<K>, Unsent> {
-        let epoch = self.reserve_transmit(purpose)?;
-        let (sequence_number, number) =
-            self.station_number(oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected);
+    /// A Probe Request on the channel of `visit`, whose answers are listened for until `until`.
+    fn encode_probe(
+        &mut self,
+        visit: usize,
+        until: Instant,
+        purpose: TxPurpose,
+    ) -> Result<Command<T>, NotGiven> {
+        // Each visit is of a channel that the configuration has.
+        let rate = self
+            .channel(visit)
+            .and_then(before_link)
+            .ok_or(NotGiven::NoRate)?;
         let rates = self.config.supported_rates;
         let address = self.config.address.get();
         let ssid = self
@@ -6350,93 +5877,111 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             .as_ref()
             .map(|profile| profile.ssid.clone())
             .unwrap_or_default();
-        Ok(self
-            .encode_reserved(
-                epoch,
-                |output| {
-                    ProbeRequest {
-                        destination: Eui48::BROADCAST,
-                        source: address,
-                        bssid: Eui48::BROADCAST,
-                        sequence_number,
-                        ssid: &ssid,
-                        supported_rates: &rates,
-                    }
-                    .encode(output)
-                    .ok()
-                },
-                StaFrameClass::Normal,
-                purpose,
-                StaRatePlan::Group,
-            )
-            .map(|encoded| Encoded { number, ..encoded })?)
+        let order = FrameOrder {
+            class: FrameClass::Probe,
+            sealed: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
+            plan: broadcast(rate),
+            until,
+        };
+        self.encode(purpose, order, |output| {
+            ProbeRequest {
+                destination: Eui48::BROADCAST,
+                source: address,
+                bssid: Eui48::BROADCAST,
+                sequence_number: UNNUMBERED,
+                ssid: &ssid,
+                supported_rates: &rates,
+            }
+            .encode(output)
+            .ok()
+        })
     }
 
-    /// A management frame of `subtype` to `bssid` in a buffer.
     fn encode_management(
         &mut self,
         subtype: StaManagementSubtype,
         bssid: Bssid,
         body: &[u8],
+        going: (LegacyRate, Instant),
         purpose: TxPurpose,
         protection: oer_protocols_ieee80211_wire::frame::FrameProtection,
-    ) -> Result<Encoded<K>, Unsent> {
-        let epoch = self.reserve_transmit(purpose)?;
-        let address = self.config.address;
-        let (sequence_number, number) = self.station_number(protection);
-        Ok(self
-            .encode_reserved(
-                epoch,
-                |frame| {
-                    if protection == oer_protocols_ieee80211_wire::frame::FrameProtection::Protected
-                    {
-                        return oer_protocols_ieee80211_wire::station::StaProtectedManagementFrame {
+    ) -> Result<Command<T>, NotGiven> {
+        let source = self.config.address;
+        self.encode(purpose, management_order(going, protection), |frame| {
+            match protection {
+                oer_protocols_ieee80211_wire::frame::FrameProtection::Protected => {
+                    oer_protocols_ieee80211_wire::station::StaProtectedManagementFrame {
                         subtype,
-                        source: address,
+                        source,
                         bssid,
-                        sequence_number,
+                        sequence_number: UNNUMBERED,
                         ccmp_header: [0; 8],
                         body,
                     }
                     .encode(frame)
-                    .ok();
-                    }
+                }
+                oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected => {
                     StaManagementFrame {
                         subtype,
-                        source: address,
+                        source,
                         bssid,
-                        sequence_number,
+                        sequence_number: UNNUMBERED,
                         body,
                     }
                     .encode(frame)
-                    .ok()
-                },
-                StaFrameClass::Normal,
-                purpose,
-                StaRatePlan::Management,
-            )
-            .map(|encoded| Encoded { number, ..encoded })?)
+                }
+            }
+            .ok()
+        })
     }
 }
 
-/// The description of the station frame `bytes` hold, from its header on,
-/// that goes by `plan`: a group frame for a group plan, an acknowledged
-/// individual frame otherwise. `None` for a frame whose header or length
-/// the port cannot take.
-pub fn sta_frame<K: Ieee80211Capabilities>(bytes: &[u8], plan: StaRatePlan) -> Option<StaFrame<K>> {
-    let length = MpduLength::new(bytes.len())?;
-    if matches!(plan, StaRatePlan::Group) {
-        let header = HeaderSpec::from_mac_header(
-            oer_protocols_ieee80211_wire::frame::MacHeader::decode(bytes)?,
-            GroupAddress::new,
-        )?;
-        SizedFrame::new(header, length).map(StaFrame::Group)
+/// The rate of a frame to a network that the station has no link to yet: its band's lowest.
+fn before_link<K: Ieee80211Capabilities>(channel: SupportedChannel<K>) -> Option<LegacyRate> {
+    management_rate(channel.channel().band(), None)
+}
+
+/// What a frame of the station's has for its Sequence Number: the engine numbers it.
+const UNNUMBERED: SequenceNumber = SequenceNumber::ZERO;
+
+/// How a management frame to one station goes.
+const fn management_order(
+    (rate, until): (LegacyRate, Instant),
+    sealed: oer_protocols_ieee80211_wire::frame::FrameProtection,
+) -> FrameOrder {
+    FrameOrder {
+        class: FrameClass::Management,
+        sealed,
+        plan: unicast(rate),
+        until,
+    }
+}
+
+/// Why a frame that was not sent ends what it was for; `None` when it is as one that nobody
+/// acknowledged.
+const fn refusal(why: Unsent) -> Option<TxRefusal> {
+    match why {
+        Unsent::NoLink => Some(TxRefusal::LinkChanged),
+        Unsent::NoKey => Some(TxRefusal::NoKey),
+        Unsent::Over | Unsent::Stopped => None,
+    }
+}
+
+/// Whether the transmit agreements of `connected` may owe something now: its link carries, and what
+/// they give goes at once.
+fn agreements_room<T: StaTypes, K, A>(
+    connected: &Connected<T, K>,
+    absence: Option<&A>,
+    courier: &Courier<T>,
+) -> SendRoom {
+    if connected.transmission == Transmission::Free
+        && data_link_up(connected, absence)
+        && courier.has_block()
+        && courier.may_ask()
+    {
+        SendRoom::Free
     } else {
-        let header = HeaderSpec::from_mac_header(
-            oer_protocols_ieee80211_wire::frame::MacHeader::decode(bytes)?,
-            IndividualAddress::new,
-        )?;
-        SizedFrame::new(AckHeader::new(header)?, length).map(StaFrame::Individual)
+        SendRoom::Blocked
     }
 }
 
@@ -6520,6 +6065,7 @@ fn handshake_ready<T: StaTypes, K, S>(
                     StaDisconnectReason::DeadlineOverflow,
                     Some(Deauthentication {
                         bssid: handshake.bssid,
+                        rate: handshake.rate,
                         reason_code: ReasonCode::UNSPECIFIED,
                         protected: false,
                     }),
@@ -6561,6 +6107,7 @@ fn leave_handshake_because<T: StaTypes, K>(
         reason,
         Some(Deauthentication {
             bssid: handshake.bssid,
+            rate: handshake.rate,
             reason_code,
             protected: handshake.management.is_some(),
         }),
@@ -6580,6 +6127,7 @@ fn leave_connected<T: StaTypes, K>(
         reason,
         step: LeaveStep::AwaitAbsenceEnd(reason_code.map(|reason_code| Deauthentication {
             bssid,
+            rate: connected.rate,
             reason_code,
             protected,
         })),
@@ -6622,13 +6170,28 @@ fn finish_handshake_install<
 }
 /// Why a frame was not handed out.
 #[derive(Debug)]
-enum Unsent {
+enum NotGiven {
     NoConnection,
-    /// The frame of its purpose is still out: the station's one place for
-    /// it is taken until that frame's end.
+    /// Another frame is on its way: the station's one block comes with its end.
     Out,
     /// The frame did not encode.
     Encode,
+    /// The channel carries no rate for it.
+    NoRate,
+}
+
+impl NotGiven {
+    /// Why a station that cannot go on without the frame leaves; `None` when it waits.
+    const fn reason(self) -> Option<StaDisconnectReason> {
+        match self {
+            Self::Out => None,
+            Self::Encode => Some(StaDisconnectReason::Encode),
+            Self::NoConnection => {
+                Some(StaDisconnectReason::TransmitRefused(TxRefusal::LinkChanged))
+            }
+            Self::NoRate => Some(StaDisconnectReason::TransmitRefused(TxRefusal::NoRate)),
+        }
+    }
 }
 
 /// Why an EAPOL frame was not handed out.
@@ -6637,18 +6200,12 @@ enum EapolUnsent {
     /// Admission control closes every access category: EAPOL has none to
     /// contend in. Nothing was reserved or numbered.
     NoAdmittedAccessCategory,
-    Unsent(Unsent),
+    NotGiven(NotGiven),
 }
 
-impl From<Unsent> for EapolUnsent {
-    fn from(unsent: Unsent) -> Self {
-        Self::Unsent(unsent)
-    }
-}
-
-impl From<EncodeError> for EapolUnsent {
-    fn from(error: EncodeError) -> Self {
-        Self::Unsent(error.into())
+impl From<NotGiven> for EapolUnsent {
+    fn from(unsent: NotGiven) -> Self {
+        Self::NotGiven(unsent)
     }
 }
 
@@ -6658,11 +6215,7 @@ impl EapolUnsent {
     fn disconnect_reason(self) -> Option<StaDisconnectReason> {
         match self {
             Self::NoAdmittedAccessCategory => Some(StaDisconnectReason::NoAdmittedAccessCategory),
-            Self::Unsent(Unsent::Out) => None,
-            Self::Unsent(Unsent::Encode) => Some(StaDisconnectReason::Encode),
-            Self::Unsent(Unsent::NoConnection) => {
-                Some(StaDisconnectReason::TransmitRefused(TxRefusal::LinkChanged))
-            }
+            Self::NotGiven(not) => not.reason(),
         }
     }
 }
@@ -6675,10 +6228,6 @@ fn eapol_priority(admission: AcAdmission) -> Result<WmmUserPriority, EapolUnsent
         .admitted_user_priority(WmmUserPriority::UP7)
         .ok_or(EapolUnsent::NoAdmittedAccessCategory)
 }
-
-/// Encoding can fail after the frame's place is taken; taking it cannot.
-#[derive(Debug)]
-struct EncodeError;
 
 /// Report what the scan table did with a frame; an ignored frame is no
 /// event.
@@ -6693,12 +6242,6 @@ fn report_scan(events: &mut impl EventSink<StaEvent>, observation: crate::scan::
         ScanObservation::Dropped => ScanOutcome::Dropped,
     };
     report(events, || StaEvent::ScanBssObserved(outcome));
-}
-
-impl From<EncodeError> for Unsent {
-    fn from(_: EncodeError) -> Self {
-        Self::Encode
-    }
 }
 
 #[cfg(test)]

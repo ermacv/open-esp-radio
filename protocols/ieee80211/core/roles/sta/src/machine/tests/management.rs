@@ -350,15 +350,11 @@ fn a_forged_disconnect_starts_query_and_only_a_protected_matching_response_ends_
 fn query_timeout_and_local_leave_keep_the_pairwise_key_until_protected_tx_returns() {
     for timeout in [false, true] {
         for outcome in [
-            Some(ended(End::Delivered)),
-            Some(ended(End::AckTimeout)),
-            Some(TxOutcome::Withdrawn(
-                oer_protocols_ieee80211_contracts_lower_mac::WithdrawCause::Disabled,
-            )),
-            Some(TxOutcome::Indeterminate(
-                oer_protocols_ieee80211_contracts_lower_mac::IndeterminateCause::HardwareTimeout,
-            )),
-            None,
+            FrameEnd::Delivered,
+            FrameEnd::NotAcknowledged,
+            FrameEnd::NotSent(Unsent::Stopped),
+            FrameEnd::NotSent(Unsent::Over),
+            FrameEnd::NotSent(Unsent::NoKey),
         ] {
             installed(|mint| {
                 let (mut world, _, _) = connected(mint);
@@ -379,24 +375,15 @@ fn query_timeout_and_local_leave_keep_the_pairwise_key_until_protected_tx_return
                 }
                 assert_eq!(world.link.as_ref().unwrap().carrying, Carrying::Held);
                 // It goes under the link's key, which stays for it.
-                let Some(StaAction::Transmit(transmit)) = polled else {
+                let Some(StaAction::Command(StationCommand::Frame(_, transmit))) = polled else {
                     panic!("protected Deauthentication");
                 };
-                assert_eq!(
-                    transmit.number,
-                    FrameNumber::Link {
-                        space: LinkSpace::Station,
-                        protected: true,
-                    }
-                );
-                transmitted(record!(world), transmit);
+                assert_eq!(transmit.order().sealed, FrameProtection::Protected);
+                world.transmitted(transmit);
                 assert_eq!(world.frames.last().unwrap()[..2], [0xc0, 0x40]);
                 assert!(world.station.keys.keyed());
                 assert!(poll!(world, now).is_none());
-                match outcome {
-                    Some(outcome) => world.outcomes.push_back((outcome, true)),
-                    None => world.switches.on(Switch::UnsendNext),
-                }
+                world.outcomes.push_back(outcome);
                 world.end_transmissions(now);
                 world.run(now);
                 assert_released(&mut world);

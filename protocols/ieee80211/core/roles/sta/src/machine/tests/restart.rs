@@ -19,7 +19,13 @@ fn a_finished_station_restarts_in_place_idle_and_connects_at_once() {
                 places.returned(notice);
             }
         }
-        while world.station.poll_output().is_some() {}
+        let mut permits = None;
+        while let Some(output) = world.station.poll_output() {
+            if let StaFinalOutput::Permits(whole) = output {
+                permits = Some(whole);
+            }
+        }
+        let permits = permits.expect("nothing is on its way");
         let RetiredArbiter::Stopped(stopped) = arbiter else {
             panic!()
         };
@@ -28,7 +34,7 @@ fn a_finished_station_restarts_in_place_idle_and_connects_at_once() {
             .ok()
             .unwrap()
             .into_parts();
-        let (deferred, notice) = world.station.restart(places);
+        let (deferred, notice) = world.station.restart(places, permits);
         assert_eq!(world.station.config.callbacks.nonce_calls, nonce_calls);
         assert!(matches!(deferred, DeferredEapol::Empty));
         assert!(notice.is_none());
@@ -82,37 +88,31 @@ fn a_finished_station_restarts_in_place_idle_and_connects_at_once() {
     });
 }
 
+/// A finished station gives its permits back whole: with a frame on its way only behind its end.
 #[test]
-fn a_frame_out_at_a_finish_holds_its_place_across_the_restart_until_its_end() {
+fn a_finished_station_gives_its_permits_once_its_frame_ended() {
     installed(|mint| {
         let mut world = World::new(mint, 3);
         world.switches.on(Switch::HoldTransmissions);
         world.command(at(0), 1, StaCommand::Connect).unwrap();
         world.run(at(0));
         assert_eq!(world.losses.built, 1);
-        assert_eq!(world.submitted.len(), 1);
-        let old = world.submitted[0];
-        assert!(old.is_probe());
-        let mut world = restarted(world);
-        // The old probe is still the port's: its place stays taken.
-        assert!(world.station.out.holds(TxPurpose::Probe));
-        world.run(at(50));
-        assert!(matches!(world.station.state, State::Idle));
-        assert!(world.station.out.holds(TxPurpose::Probe));
-        assert_eq!(world.losses.built, 1, "no probe over the one out");
-        // The new run's scan closes the gate, which ends the old probe; only
-        // then does the new run's probe go, under the new connection.
-        world.command(at(51), 2, StaCommand::Connect).unwrap();
-        world.run(at(51));
-        assert_eq!(world.losses.built, 2);
-        assert_eq!(world.submitted.len(), 1);
-        assert_ne!(world.submitted[0].epoch(), old.epoch());
-        assert!(world.station.out.holds(TxPurpose::Probe));
-        world.switches.off(Switch::HoldTransmissions);
-        world.run(at(52));
-        assert!(world.submitted.is_empty());
-        assert!(!world.station.out.holds(TxPurpose::Probe));
-        assert!(matches!(world.station.state, State::Scan(_)));
+        let probe = world.submitted.pop().unwrap();
+        world.port_stopped();
+        let _places = world.station.finish(StaDisconnectReason::Requested);
+        fn permits<'id>(world: &mut World<'id>) -> Option<StationPermits<Types<'id>>> {
+            while let Some(output) = world.station.poll_output() {
+                if let StaFinalOutput::Permits(permits) = output {
+                    return Some(permits);
+                }
+            }
+            None
+        }
+        assert!(permits(&mut world).is_none(), "the probe has the block");
+        world.end_transmission(at(1), probe, FrameEnd::NotAcknowledged);
+        let whole = permits(&mut world).expect("each came back");
+        assert_eq!(whole.block.0.len(), BLOCK);
+        assert!(permits(&mut world).is_none(), "once");
     });
 }
 

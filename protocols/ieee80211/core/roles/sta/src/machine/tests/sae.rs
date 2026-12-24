@@ -394,14 +394,14 @@ fn anti_clogging_response_waits_for_the_commit_out_without_extending_the_deadlin
         );
         let first_commit = world.frames.last().unwrap().clone();
         let deadline = world.station.poll_deadline().unwrap();
-        // An SAE frame is still out: its purpose's place is taken.
-        world.station.out.take(TxPurpose::SaeAuthentication);
+        // An SAE frame is still out, with the station's block.
+        let earlier = world.out(TxPurpose::SaeAuthentication);
         let before = world.frames.len();
         world.receive(at(30), &peer_authentication(1, 76, &[19, 0, 7, 8, 9]));
         assert_eq!(world.frames.len(), before);
         assert_eq!(world.station.poll_deadline(), Some(deadline));
-        // Its end frees the place: the token commit goes.
-        world.station.out.release(TxPurpose::SaeAuthentication);
+        // Its end brings the block: the token commit goes.
+        world.end_transmission(at(31), earlier, FrameEnd::Delivered);
         world.run(at(31));
         let (_, token_commit) = outgoing_authentication(world.frames.last().unwrap(), 3, 1);
         assert_eq!(&token_commit[2..5], &[7, 8, 9]);
@@ -598,7 +598,7 @@ fn an_access_point_that_confirms_with_its_commit_is_joined() {
                 world.curve = CurveEngine::Holds(Vec::new());
             }
             // The access point's Confirm meets our own still to go.
-            world.station.out.take(TxPurpose::SaeAuthentication);
+            let earlier = world.out(TxPurpose::SaeAuthentication);
             world.receive(at(30), &peer_authentication(1, status, &eager.commit));
             world.receive(at(30), &peer_authentication(2, 0, &eager.confirm));
             if holds {
@@ -608,7 +608,7 @@ fn an_access_point_that_confirms_with_its_commit_is_joined() {
                 world.run(at(31));
             }
             let before = world.frames.len();
-            world.station.out.release(TxPurpose::SaeAuthentication);
+            world.end_transmission(at(32), earlier, FrameEnd::Delivered);
             world.run(at(32));
             let sent = &world.frames[before..];
             assert_eq!(sent.len(), 2);

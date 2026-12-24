@@ -8548,7 +8548,7 @@ const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs",
-        2,
+        1,
         BY_CONTROLLER,
     ),
     ("protocols/network/runtime/src/service.rs", 1, BY_PUMP),
@@ -10145,10 +10145,6 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/ftm.rs::SessionData.pending",
-        BY_CONTROLLER,
-    ),
-    (
-        "protocols/ieee80211/core/datapath/src/numbers.rs::TxNumbers.tids",
         BY_CONTROLLER,
     ),
     (
