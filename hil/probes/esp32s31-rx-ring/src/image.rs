@@ -1070,6 +1070,7 @@ async fn window(
             back = true;
             match down {
                 keeper::Down::Rebound { buffer, len } => {
+                    let len = len.get();
                     counts.singles = counts.singles.saturating_add(1);
                     let header = arena.floor(&buffer).copy::<FLOOR>();
                     let frame = arena.bytes(&buffer);
@@ -1085,7 +1086,7 @@ async fn window(
                     counts.chains = counts.chains.saturating_add(1);
                     // The unit from its first octet: its header, its frame.
                     let (header, frame) = place
-                        .get(..len)
+                        .get(..len.get())
                         .and_then(<[u8]>::split_first_chunk::<FLOOR>)
                         .ok_or((phase::RECEIVE, 3))?;
                     let seen = check(frame, frame.len(), station, sender);
@@ -1141,13 +1142,10 @@ fn take(
             rate(counts, header);
             told(counts, header, frame);
         }
-        Seen::Stream { content, .. } => {
+        Seen::Stream { .. } => {
             rate(counts, header);
             came(&mut counts.stream, header);
-            // An opened frame is shorter than it was on the air.
-            if !matches!(content, Content::Protected) {
-                told(counts, header, frame);
-            }
+            told(counts, header, frame);
         }
     }
 }
@@ -1189,20 +1187,12 @@ fn rate(counts: &mut Counts, header: &[u8; FLOOR]) {
     *at = at.saturating_add(1);
 }
 
-/// Whether the header's tail is this unit's: its length on the air, less the FCS
-/// and rounded up to a word, is what the ring gave
-/// (`HW_RX_CHAIN_LAPS_20261117`), and its state says received. A tail that came
-/// after the copy leaves an earlier unit's.
+/// Whether the port vouches for the unit by its header: a state of success, and lengths that agree
+/// with what the ring gave. A tail that came after the copy leaves an earlier unit's.
 fn told(counts: &mut Counts, header: &[u8; FLOOR], frame: &[u8]) {
-    use oer_soc_espressif_esp32s31_hal::layouts::WifiRxControlTail;
-    let Some(tail) = header.last_chunk::<{ WifiRxControlTail::SIZE }>() else {
-        return;
-    };
-    let tail = WifiRxControlTail::new(tail);
-    let sent = usize::from(tail.signal_length().length()).saturating_sub(4);
-    let same =
-        sent.checked_next_multiple_of(4) == Some(frame.len()) && tail.rx_state().value() == 0;
-    counts.headers = counts.headers.saturating_add(u32::from(!same));
+    use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received;
+    let vouched = received::frame(header, keeper::FrameBytes::new(frame.len()));
+    counts.headers = counts.headers.saturating_add(u32::from(vouched.is_err()));
 }
 
 /// How a `stream` frame came, by its receive header: kept of the first, and

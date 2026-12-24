@@ -33,7 +33,7 @@ access = "owned"
 name = "LENGTH"
 bits = "13:0"
 writer = "hardware"
-description = "sig_len: the received MPDU's length, FCS included."
+description = "sig_len: the received MPDU's length on the air, its FCS included and, of a frame that the MAC opened, its MIC. SOURCE(esp32s31): HW_RX_LENGTHS_OF_A_FRAME_20261224."
 
 [[layout.bytes]]
 name = "DUMP_LENGTH"
@@ -45,7 +45,7 @@ access = "owned"
 name = "LENGTH"
 bits = "13:0"
 writer = "hardware"
-description = "dump_len: the length the MAC recorded for the MPDU."
+description = "dump_len: this tail's eight octets and the frame as it lies in the buffer, without its FCS, and without the MIC of a frame that the MAC opened. SOURCE(esp32s31): HW_RX_LENGTHS_OF_A_FRAME_20261224."
 
 [[layout.bytes]]
 name = "RX_STATE"

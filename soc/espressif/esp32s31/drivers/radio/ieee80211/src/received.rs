@@ -1,9 +1,96 @@
-//! What the receive header the MAC writes before a unit says of its frame, as
-//! the port contract's evidence.
+//! What the receive header the MAC writes before a unit says of its frame: whether the
+//! port can vouch for it and how long it is ([`frame`]), and the port contract's
+//! evidence.
 
 use oer_protocols_ieee80211_contracts_lower_mac::{Aggregation, RxEvidence};
 use oer_protocols_ieee80211_wire::signal::HtSig;
-use oer_soc_espressif_esp32s31_hal::layouts::{WifiRxControlPrefix, WifiRxControlPrefixBbFormat};
+use oer_soc_espressif_esp32s31_hal::layouts::{
+    WifiRxControlPrefix, WifiRxControlPrefixBbFormat, WifiRxControlTail,
+};
+use oer_soc_espressif_family_radio_ieee80211_receive_keeper::FrameBytes;
+
+/// The octets of a receive header without optional ones: the prefix, then the tail.
+pub const HEADER: usize = WifiRxControlPrefix::SIZE + WifiRxControlTail::SIZE;
+/// A frame's FCS, which the MAC checks and writes to no buffer.
+const FCS: usize = 4;
+/// The MIC of CCMP-128, the one cipher whose keys the port writes (IEEE Std 802.11-2020, 12.5.3.2).
+const MIC: usize = 8;
+
+/// Why the port cannot vouch for a unit, which goes back unread.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Unvouched {
+    /// The MAC ended its reception with a state that is not success.
+    State(u8),
+    /// Octets of the channel's estimate or of HE-SIG-B lie between the prefix and the tail.
+    /// Nothing of ours asks for them, and no run showed where the frame lies then.
+    Optional,
+    /// Its lengths do not agree with each other or with what the ring gave.
+    Length,
+}
+
+/// What became of the frame's MIC.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Mic {
+    /// The MAC opened the frame, checked its MIC and cut it.
+    Checked,
+    /// The frame is as it was sent: with the MIC it had, if it had one.
+    AsSent,
+}
+
+/// A frame that the port vouches for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Frame {
+    /// Its octets in the buffer, exactly: without its FCS, and without a MIC that was checked.
+    pub octets: usize,
+    /// What became of its MIC.
+    pub mic: Mic,
+}
+
+/// The frame behind `header`, of which the ring gave `written` octets: these are a whole number of
+/// words, and the frame ends in the last of them.
+///
+/// SOURCE: `HW_RX_LENGTHS_OF_A_FRAME_20261224`: DUMP_LENGTH is the tail and the frame as it lies in
+/// the buffer, SIGNAL_LENGTH the frame as it was sent, its FCS included. The two say whether the
+/// MAC cut a MIC.
+///
+/// # Errors
+///
+/// Why the port cannot vouch for it.
+pub fn frame(header: &[u8; HEADER], written: FrameBytes) -> Result<Frame, Unvouched> {
+    let (Some(prefix), Some(tail)) = (
+        header.first_chunk::<{ WifiRxControlPrefix::SIZE }>(),
+        header.last_chunk::<{ WifiRxControlTail::SIZE }>(),
+    ) else {
+        return Err(Unvouched::Length);
+    };
+    let (prefix, tail) = (
+        WifiRxControlPrefix::new(prefix),
+        WifiRxControlTail::new(tail),
+    );
+    // Before the tail is read: with optional octets it lies elsewhere.
+    if prefix.channel_estimate().length() != 0 || prefix.he_sig_b().present() {
+        return Err(Unvouched::Optional);
+    }
+    for state in [prefix.rxend_state().value(), tail.rx_state().value()] {
+        if state != 0 {
+            return Err(Unvouched::State(state));
+        }
+    }
+    let lies = usize::from(tail.dump_length().length()).checked_sub(WifiRxControlTail::SIZE);
+    let sent = usize::from(tail.signal_length().length()).checked_sub(FCS);
+    let (Some(octets), Some(sent)) = (lies, sent) else {
+        return Err(Unvouched::Length);
+    };
+    if octets.checked_next_multiple_of(4) != Some(written.get()) {
+        return Err(Unvouched::Length);
+    }
+    let mic = match sent.checked_sub(octets) {
+        Some(0) => Mic::AsSent,
+        Some(MIC) => Mic::Checked,
+        _ => return Err(Unvouched::Length),
+    };
+    Ok(Frame { octets, mic })
+}
 
 /// How the frame behind `header` was carried in its PPDU.
 ///

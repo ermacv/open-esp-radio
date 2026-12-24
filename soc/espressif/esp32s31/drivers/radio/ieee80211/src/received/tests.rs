@@ -1,3 +1,5 @@
+use std::vec::Vec;
+
 use super::*;
 
 const NOTHING: HtSig = HtSig::from_bytes([0; 4]);
@@ -123,6 +125,97 @@ fn a_header_of_ht_tells_an_aggregate_by_its_ht_sig() {
             Aggregation::Single
         };
         assert_eq!(aggregation(&header), observed(expected));
+    }
+    assert!(told.iter().all(|&count| count != 0), "{told:?}");
+}
+
+/// A receive header as the MAC writes it with nothing optional: the tail's two lengths and its state.
+fn header(signal: u16, dump: u16, state: u8) -> [u8; HEADER] {
+    let mut header = [0; HEADER];
+    let tail = header.last_chunk_mut::<8>().unwrap();
+    let ([s0, s1], [d0, d1]) = (signal.to_le_bytes(), dump.to_le_bytes());
+    *tail = [s0, s1, d0, d1, state, 0, 0, 0];
+    header
+}
+
+/// The headers and the ring's lengths that the runs captured
+/// (`HW_RX_LENGTHS_OF_A_FRAME_20261224`), each with the frame that was in the buffer.
+#[test]
+fn each_frame_that_was_captured_has_its_exact_length_and_its_mic_s_end() {
+    for (signal, dump, written, octets, mic) in [
+        (32, 36, 28, 28, Mic::AsSent),
+        (48, 52, 44, 44, Mic::AsSent),
+        (704, 708, 700, 700, Mic::AsSent),
+        (1_504, 1_508, 1_500, 1_500, Mic::AsSent),
+        (1_538, 1_542, 1_536, 1_534, Mic::AsSent),
+        (48, 44, 36, 36, Mic::Checked),
+        (46, 42, 36, 34, Mic::Checked),
+        (84, 80, 72, 72, Mic::Checked),
+    ] {
+        assert_eq!(
+            frame(&header(signal, dump, 0), FrameBytes::new(written)),
+            Ok(Frame { octets, mic }),
+            "{signal} {dump}"
+        );
+    }
+}
+
+/// Of all pairs of the two lengths around a frame of 34 octets, those alone are taken that leave no
+/// octet unaccounted: as sent, or eight fewer.
+#[test]
+fn lengths_that_do_not_agree_are_refused() {
+    let written = FrameBytes::new(36);
+    let mut taken = Vec::new();
+    for signal in 0..200 {
+        for dump in 0..200 {
+            match frame(&header(signal, dump, 0), written) {
+                Ok(Frame { octets, mic }) => {
+                    assert_eq!(usize::from(dump), octets + 8);
+                    let cut = if mic == Mic::Checked { 8 } else { 0 };
+                    assert_eq!(usize::from(signal), octets + cut + 4);
+                    taken.push(octets);
+                }
+                Err(refused) => assert_eq!(refused, Unvouched::Length),
+            }
+        }
+    }
+    taken.sort_unstable();
+    // The lengths that round up to 36, each twice.
+    assert_eq!(taken, [33, 33, 34, 34, 35, 35, 36, 36]);
+}
+
+/// A state of either end that is not success, and optional octets, which make the tail lie
+/// elsewhere, are refused before any length is believed.
+#[test]
+fn a_failed_reception_and_optional_octets_are_refused() {
+    let written = FrameBytes::new(28);
+    let good = header(32, 36, 0);
+    assert!(frame(&good, written).is_ok());
+    for state in 1..=u8::MAX {
+        assert_eq!(
+            frame(&header(32, 36, state), written),
+            Err(Unvouched::State(state))
+        );
+    }
+    let mut told = [0_usize; 2];
+    for (at, value) in
+        (0..WifiRxControlPrefix::SIZE).flat_map(|at| (1..=u8::MAX).map(move |value| (at, value)))
+    {
+        let mut header = good;
+        header[at] = value;
+        let prefix = WifiRxControlPrefix::new(header.first_chunk().unwrap());
+        let optional = prefix.channel_estimate().length() != 0 || prefix.he_sig_b().present();
+        let state = prefix.rxend_state().value();
+        let expected = if optional {
+            told[0] += 1;
+            Err(Unvouched::Optional)
+        } else if state != 0 {
+            told[1] += 1;
+            Err(Unvouched::State(state))
+        } else {
+            frame(&good, written)
+        };
+        assert_eq!(frame(&header, written), expected, "{at} {value}");
     }
     assert!(told.iter().all(|&count| count != 0), "{told:?}");
 }
