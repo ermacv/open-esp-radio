@@ -14,7 +14,8 @@ Its policy, unit by unit in the walk's order:
   service stops.
 
 Down goes one sum, `Down`: a rebound buffer with its frame's bytes, or a long
-place with the chain's. Spares and long places come up on queues of their
+place with the chain's unit from its first octet, its header included, so that
+a reader finds the header at the head of both. Spares and long places come up on queues of their
 own. The ends are `oer-portable-memory-hand-over`'s affine SPSC ends, held in the
 keeper's owner's place (`Ends`); their other ends belong to the consumer.
 

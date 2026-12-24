@@ -63,8 +63,8 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         },
         ring: Some(RingState {
             standing: Standing {
-                last: Some(u8::MAX),
-                next: NextAt::Ring(u8::MAX),
+                last: PointsAt::Ring(u8::MAX),
+                next: PointsAt::Ring(u8::MAX),
                 tail: u8::MAX,
                 tail_word: TailWord::Completed,
                 cursor: Cursor::Moved,

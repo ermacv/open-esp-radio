@@ -239,6 +239,9 @@ pub enum Refusal {
     /// The image was built without what the request reads (the receiver's
     /// `restore-fields` feature for [`RestoreFields`]).
     NotBuilt,
+    /// The receiver's keeper serves nothing more after its walk's anomaly, so
+    /// nobody reads the ring; the stop's record names the anomaly.
+    NotServed,
 }
 
 /// A failure inside a step: the probe's phase and its index there, the
@@ -724,6 +727,8 @@ pub enum Counters {
         mac: MacCounters,
         decode: DecodeCounters,
         hang: HangCounters,
+        /// The ring's state; none from a board without a ring, and from a
+        /// keeper that serves nothing more after its walk's anomaly.
         ring: Option<RingState>,
     },
     Refused(Refusal),
@@ -797,9 +802,8 @@ pub enum Seat {
 /// What the ring's walker read (`RxRing::standing`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Standing {
-    /// LAST's ring index; `None` outside the ring.
-    pub last: Option<u8>,
-    pub next: NextAt,
+    pub last: PointsAt,
+    pub next: PointsAt,
     pub tail: u8,
     /// The accepted tail's descriptor, read between the two cursor reads.
     pub tail_word: TailWord,
@@ -823,9 +827,9 @@ pub enum Cursor {
     Moved,
 }
 
-/// Where NEXT points.
+/// Where LAST or NEXT points.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub enum NextAt {
+pub enum PointsAt {
     #[default]
     Zero,
     Ring(u8),
@@ -1797,8 +1801,8 @@ pub enum Record {
 pub enum Windowed {
     Counted {
         counts: Counts,
-        /// The RSSI the receive header reported for the sender's single
-        /// units over the window.
+        /// The RSSI the receive headers of the sender's units reported over
+        /// the window, of a joined chain's too.
         signal: Signal,
         spares: u8,
         /// The fewest places of the ring that held no completed unit at a
@@ -1863,8 +1867,8 @@ pub struct Counts {
     pub interrupts: Interrupts,
     /// The keeper's run over the window, by the receiver's stamps.
     pub keeper: KeeperTimes,
-    /// The rates the receive header reported for the sender's single
-    /// units.
+    /// The rates the receive headers of the sender's units reported, of a
+    /// joined chain's too.
     pub rates: Rates,
 }
 
@@ -2056,6 +2060,10 @@ pub enum AnomalySeen {
     Length { word: u32 },
     /// The doorbell still pending past its settle.
     DoorbellPending,
+    /// LAST zero after the walker had completed a descriptor.
+    LastZero,
+    /// LAST at an address outside the ring.
+    LastElsewhere,
 }
 
 /// Withhold the spares from the ring's keeper for `millis`, so that the

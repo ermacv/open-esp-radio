@@ -69,7 +69,8 @@ stands at LAST with NEXT zero; LAST's unit is given only after a cursor read
 of the service showed NEXT off zero (`HW_RX_WITHHELD_LAST_LEAVES_ZERO_20261127`).
 The walk's end rings the doorbell for what was re-armed, and again when NEXT
 stayed zero short of the tail, each wait within `RELOAD_SETTLE`; a length the
-walker must not write and a doorbell it does not accept are its anomalies,
+walker must not write, a doorbell it does not accept and a LAST that names no
+descriptor of the ring are its anomalies,
 which the walk's end answers to the order's caller. The zero link of the tail is the list's fence: a
 ring closed by a link from its last descriptor to its first is written round
 over completed descriptors (`HW_RX_CLOSED_RING_LAPS_20261129`), so the ring is
@@ -82,7 +83,8 @@ nothing: each does the write it names, and the rebind and the re-arm take the
 order's proofs of their limits.
 A unit's header is read from the
 floor of the `Handle` its holder has (`Arena::floor`), by the PAC's
-layouts; bytes 48 to 52 of the prefix, which the MAC writes late, hold no
+layouts; a chain is joined from its unit's first octet, so its header lies at
+the head of the place it is joined into. Bytes 48 to 52 of the prefix, which the MAC writes late, hold no
 field of `WifiRxControlPrefix`.
 
 ## The ring's start and stop

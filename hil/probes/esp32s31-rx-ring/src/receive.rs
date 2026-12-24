@@ -4,20 +4,22 @@
 
 use oer_portable_machine_mmio::LayoutWord;
 use oer_portable_memory_dma::arena::Handle;
-use oer_portable_memory_hand_over::{AffineSpscQueue, AffineSpscTrySendError, Latch, Question};
+use oer_portable_memory_hand_over::{
+    AffineSpscQueue, AffineSpscTrySendError, Answerer, Ask, Asked, Asker, Latch, Question,
+};
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     self as port, HalRing, Indication, KeeperOutcome, KeeperParts, KeeperRecord, Orders, PortEnds,
-    RingWords,
 };
 use oer_soc_espressif_esp32s31_hal::layouts::WifiRxDmaDescriptorControl;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{NextAt, Standing};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::Standing;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEnable;
 use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, TaskControl};
 use oer_soc_espressif_family_interrupt_table::Pend;
 use oer_soc_espressif_family_platform_executor::{LevelLine, LevelRaise, OwnLevel, Resting};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place};
+use oer_soc_espressif_family_radio_ieee80211_receive_list::{Raw, RawPointer};
 
 use crate::image::{BYTES, COPY, KeeperTask, RING, RadioTask, RingRx, SPARES, WakeToken, WifiIrq};
 
@@ -27,7 +29,7 @@ pub(crate) const LONG: usize = 2;
 pub(crate) const REPORT: usize = 2 * RING + 4;
 
 /// The ring as the HAL publishes it to the port.
-pub(crate) type PortRing = HalRing<RingRx, BYTES, RING, WifiRxDmaRegisters, RingState>;
+pub(crate) type PortRing = HalRing<RingRx, BYTES, RING, WifiRxDmaRegisters>;
 /// The ring as its keeper serves it: the port's, each service stamped.
 pub(crate) type KeeperRing = Stamped;
 /// The pend of the radio task below the keeper, from the keeper's task: a
@@ -42,10 +44,10 @@ pub(crate) type KeeperRaise =
 pub(crate) type KeeperPend = Pend<KeeperTask, WifiIrq, RadioTask, LinePend<'static, 0, 20>, 0>;
 /// What the keeper is started with.
 pub(crate) type KeeperStart =
-    port::KeeperStart<KeeperRing, RadioFromKeeper, COPY, COPY, RING, SPARES, LONG, REPORT>;
+    port::KeeperStart<KeeperRing, RadioFromKeeper, COPY, COPY, RING, SPARES, LONG>;
 /// What the keeper's end gives back.
 pub(crate) type KeeperEnd =
-    port::KeeperEnd<KeeperRing, RadioFromKeeper, COPY, COPY, RING, SPARES, LONG, REPORT>;
+    port::KeeperEnd<KeeperRing, RadioFromKeeper, COPY, COPY, RING, SPARES, LONG>;
 
 pub(crate) type KeeperRun<'a> = impl core::future::Future<Output = KeeperEnd>;
 
@@ -91,43 +93,39 @@ pub(crate) fn least_free() -> u8 {
     u8::try_from(ring.saturating_sub(most)).unwrap_or(u8::MAX)
 }
 
-/// The port's ring, each of its services stamped for the probe's record.
-pub(crate) struct Stamped(PortRing);
+/// The port's ring, each of its services stamped for the probe's record, and
+/// the probe's question of the ring's state answered before the service that
+/// finds it.
+pub(crate) struct Stamped {
+    ring: PortRing,
+    question: Answerer<REPORT>,
+}
 
 impl Stamped {
-    /// The port's ring, stamped.
-    pub(crate) const fn new(ring: PortRing) -> Self {
-        Self(ring)
+    /// The port's ring, stamped, with the answerer's end of the question.
+    pub(crate) const fn new(ring: PortRing, question: Answerer<REPORT>) -> Self {
+        Self { ring, question }
     }
 
-    /// The ring's place, given back.
-    pub(crate) fn into_ring(
+    /// The ring's place and the answerer's end, given back.
+    pub(crate) fn into_parts(
         self,
-    ) -> oer_portable_memory_placement::Occupied<
-        'static,
-        oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::RxRing<
-            RingRx,
-            BYTES,
-            RING,
-            WifiRxDmaRegisters,
-        >,
-    > {
-        self.0.into_ring()
+    ) -> (
+        oer_portable_memory_placement::Occupied<'static, crate::image::Ring>,
+        Answerer<REPORT>,
+    ) {
+        (self.ring.into_ring(), self.question)
     }
 }
 
-impl port::KeeperRing<REPORT> for Stamped {
-    type Enabled = <PortRing as port::KeeperRing<REPORT>>::Enabled;
-    type Edge = <PortRing as port::KeeperRing<REPORT>>::Edge;
-    type Buffer = <PortRing as port::KeeperRing<REPORT>>::Buffer;
-    type Control = <PortRing as port::KeeperRing<REPORT>>::Control;
+impl port::KeeperRing for Stamped {
+    type Enabled = <PortRing as port::KeeperRing>::Enabled;
+    type Edge = <PortRing as port::KeeperRing>::Edge;
+    type Buffer = <PortRing as port::KeeperRing>::Buffer;
+    type Control = <PortRing as port::KeeperRing>::Control;
 
     fn stop(&mut self, enabled: Self::Enabled) -> Self::Edge {
-        self.0.stop(enabled)
-    }
-
-    fn report(&mut self) -> [u32; REPORT] {
-        self.0.report()
+        self.ring.stop(enabled)
     }
 
     fn serve<
@@ -149,10 +147,14 @@ impl port::KeeperRing<REPORT> for Stamped {
             PLACES_,
         >,
     ) -> port::Service<Self::Control> {
+        if let Some(permit) = self.question.question() {
+            let ring = self.ring.ring();
+            permit.answer(words(ring.standing(), ring.descriptor_controls()));
+        }
         let cause = stamps::take_cause();
         let began = oer_portable_machine_riscv::cycle32();
         let spares = ends.spares.len();
-        let service = self.0.serve(ends);
+        let service = self.ring.serve(ends);
         MOST_TAKEN.fetch_max(
             service.served.rebound.saturating_add(service.served.joined),
             core::sync::atomic::Ordering::Relaxed,
@@ -355,10 +357,10 @@ pub(crate) mod stamps {
 pub(crate) type Line = LevelLine<KeeperLevel, TaskControl<0>>;
 
 /// The receive port of the receiver.
-pub(crate) type Receive = port::Receive<Line, Handle<RingRx>, COPY, RING, SPARES, LONG, REPORT>;
+pub(crate) type Receive = port::Receive<Line, Handle<RingRx>, COPY, RING, SPARES, LONG>;
 /// Its keeper at rest.
 pub(crate) type AtRest =
-    port::AtRest<Line, Handle<RingRx>, RadioFromKeeper, COPY, COPY, RING, SPARES, LONG, REPORT>;
+    port::AtRest<Line, Handle<RingRx>, RadioFromKeeper, COPY, COPY, RING, SPARES, LONG>;
 /// Its keeper running.
 pub(crate) type Running<'e> = port::Running<'e, MacInterruptEnable>;
 /// What its stop gives back.
@@ -373,7 +375,6 @@ pub(crate) type Stopped<'e> = port::Stopped<
     RING,
     SPARES,
     LONG,
-    REPORT,
 >;
 
 static DOWN: static_cell::ConstStaticCell<
@@ -405,7 +406,7 @@ pub(crate) fn claim(
     resting: Resting<KeeperLevel>,
     pend: RadioFromKeeper,
     spares: impl Iterator<Item = Handle<RingRx>>,
-) -> Result<(Receive, AtRest), Unclaimed> {
+) -> Result<(Receive, AtRest, StateQuestion), Unclaimed> {
     let (
         Some(down),
         Some(spare),
@@ -451,7 +452,6 @@ pub(crate) fn claim(
                 places: places_up,
                 orders: order,
                 indication: indications,
-                question: asker,
             },
         ),
         port::AtRest::new(
@@ -465,10 +465,15 @@ pub(crate) fn claim(
                 orders: orders_taken,
                 indication: indicated,
                 pend,
-                question: answerer,
             },
-            ask,
         ),
+        StateQuestion {
+            reader: StateReader {
+                asker,
+                asking: Asking::May(ask),
+            },
+            answerer,
+        },
     ))
 }
 
@@ -498,7 +503,7 @@ pub(crate) fn record_of(
     outcome: KeeperOutcome<WifiRxDmaDescriptorControl>,
 ) -> oer_hil_services_radio_pair::KeeperRecord {
     use oer_hil_services_radio_pair::AnomalySeen;
-    use oer_soc_espressif_family_radio_ieee80211_receive_list::Anomaly;
+    use oer_soc_espressif_family_radio_ieee80211_receive_list::{Anomaly, LastLost};
     oer_hil_services_radio_pair::KeeperRecord {
         entries: record.entries,
         rebound: record.rebound,
@@ -521,21 +526,82 @@ pub(crate) fn record_of(
             KeeperOutcome::AfterAnomaly(Anomaly::DoorbellPending) => {
                 Some(AnomalySeen::DoorbellPending)
             }
+            KeeperOutcome::AfterAnomaly(Anomaly::Last(LastLost::Zero)) => {
+                Some(AnomalySeen::LastZero)
+            }
+            KeeperOutcome::AfterAnomaly(Anomaly::Last(LastLost::Elsewhere)) => {
+                Some(AnomalySeen::LastElsewhere)
+            }
         },
     }
 }
 
-/// The ring's state as the keeper tells it: the standing's four words,
-/// then each descriptor's control word, then each descriptor's seat. The
-/// keeper reads each image once, on its own task; the probe's side keeps
-/// the numbers and no image.
-pub(crate) struct RingState;
+/// The probe's question of the ring's state at rest: the reader's side, and the
+/// answerer's end, which each run's ring carries.
+pub(crate) struct StateQuestion {
+    pub(crate) reader: StateReader,
+    pub(crate) answerer: Answerer<REPORT>,
+}
+
+/// The reader's side of the question of the ring's state.
+pub(crate) struct StateReader {
+    asker: Asker<REPORT>,
+    asking: Asking,
+}
+
+/// Whether a question may be asked.
+enum Asking {
+    /// None is out.
+    May(Ask),
+    /// One is, left by a keeper that served nothing more.
+    Out(Asked),
+}
+
+/// How often an answer is looked for, a hundred microseconds apart. The keeper
+/// stands above the asking task, so its entry has answered before the first
+/// look; the rest is for a service that was under way.
+const LOOKS: usize = 10;
+
+impl StateReader {
+    /// The ring's state, asked of the running keeper: its line pended and its
+    /// next service's answer taken. `None` from a keeper that serves nothing
+    /// more, after its walk's anomaly.
+    pub(crate) async fn read(
+        self,
+        receive: &Receive,
+        own: &OwnLevel,
+        timer: &crate::radio::RadioTimer<'_>,
+    ) -> (Option<[u32; REPORT]>, Self) {
+        let Self { mut asker, asking } = self;
+        let mut asked = match asking {
+            Asking::May(ask) => asker.ask(ask),
+            // An answer to the question left out is of an earlier run.
+            Asking::Out(asked) => match asker.answer(asked) {
+                Ok((_, ask)) => asker.ask(ask),
+                Err(asked) => asked,
+            },
+        };
+        receive.pend(own.hart());
+        for _ in 0..LOOKS {
+            match asker.answer(asked) {
+                Ok((words, ask)) => {
+                    let asking = Asking::May(ask);
+                    return (Some(words), Self { asker, asking });
+                }
+                Err(out) => asked = out,
+            }
+            crate::image::wait_micros(timer, 100).await;
+        }
+        let asking = Asking::Out(asked);
+        (None, Self { asker, asking })
+    }
+}
 
 /// The words before the descriptors' control words.
 const HEAD: usize = 4;
-/// An index absent, or `NEXT` zero.
+/// A zero pointer, or an index absent.
 const NONE: u32 = u32::MAX;
-/// `NEXT` at another address.
+/// A pointer to another address.
 const ELSEWHERE: u32 = u32::MAX - 1;
 
 const _: () = {
@@ -544,39 +610,40 @@ const _: () = {
     }
 };
 
-impl RingWords<RING, REPORT> for RingState {
-    fn words(standing: Standing, controls: [WifiRxDmaDescriptorControl; RING]) -> [u32; REPORT] {
-        let index = |at: usize| u32::try_from(at).unwrap_or(NONE);
-        let head = [
-            standing.last.map_or(NONE, index),
-            match standing.next {
-                NextAt::Zero => NONE,
-                NextAt::Elsewhere => ELSEWHERE,
-                NextAt::Ring(at) => index(at),
-            },
-            index(standing.tail),
-            u32::from(standing.tail_done) | (u32::from(standing.unchanged) << 1),
-        ];
-        core::array::from_fn(|at| {
-            match at.checked_sub(HEAD) {
-            None => head.get(at).copied().unwrap_or(NONE),
-            Some(descriptor) => match descriptor.checked_sub(RING) {
-                None => controls
-                    .get(descriptor)
-                    .map_or(NONE, |control| {
-                        #[expect(
-                            clippy::disallowed_methods,
-                            reason = "the probe reports a descriptor's control word as the hardware holds it"
-                        )]
-                        control.word()
-                    }),
-                Some(seat) => controls.get(seat).map_or(NONE, |control| {
-                    crate::seat::seat_word(crate::pair::seat(*control))
-                }),
-            },
-        }
-        })
+/// The ring's state as the keeper tells it: the standing's four words, then
+/// each descriptor's control word, then each descriptor's seat. The keeper
+/// reads each image once, on its own task; the probe's side keeps the numbers
+/// and no image.
+fn words(standing: Standing, controls: [WifiRxDmaDescriptorControl; RING]) -> [u32; REPORT] {
+    let index = |at: usize| u32::try_from(at).unwrap_or(NONE);
+    let pointer = |at| match at {
+        RawPointer::Zero => NONE,
+        RawPointer::Elsewhere => ELSEWHERE,
+        RawPointer::At(at) => index(at),
+    };
+    let head = [
+        pointer(standing.cursor.last),
+        pointer(standing.cursor.next),
+        index(standing.tail),
+        u32::from(standing.tail_done) | (u32::from(standing.unchanged) << 1),
+    ];
+    core::array::from_fn(|at| {
+        match at.checked_sub(HEAD) {
+        None => head.get(at).copied().unwrap_or(NONE),
+        Some(descriptor) => match descriptor.checked_sub(RING) {
+            None => controls.get(descriptor).map_or(NONE, |control| {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "the probe reports a descriptor's control word as the hardware holds it"
+                )]
+                control.word()
+            }),
+            Some(seat) => controls.get(seat).map_or(NONE, |control| {
+                crate::seat::seat_word(crate::pair::seat(*control))
+            }),
+        },
     }
+    })
 }
 
 /// The ring's standing, its descriptors' control words and their seats,
@@ -591,15 +658,15 @@ pub(crate) fn ring_report(
     let word = |at: usize| words.get(at).copied().unwrap_or(NONE);
     let index = |word: u32| usize::try_from(word).ok();
     let flags = word(3);
+    let pointer = |word| match word {
+        NONE => RawPointer::Zero,
+        ELSEWHERE => RawPointer::Elsewhere,
+        at => index(at).map_or(RawPointer::Elsewhere, RawPointer::At),
+    };
     let standing = Standing {
-        last: match word(0) {
-            NONE => None,
-            at => index(at),
-        },
-        next: match word(1) {
-            NONE => NextAt::Zero,
-            ELSEWHERE => NextAt::Elsewhere,
-            at => index(at).map_or(NextAt::Elsewhere, NextAt::Ring),
+        cursor: Raw {
+            last: pointer(word(0)),
+            next: pointer(word(1)),
         },
         tail: index(word(2)).unwrap_or(0),
         tail_done: flags & 1 != 0,

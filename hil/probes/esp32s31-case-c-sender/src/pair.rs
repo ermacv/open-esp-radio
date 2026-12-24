@@ -4,10 +4,10 @@
 
 use oer_hil_services_radio_pair as service;
 use oer_soc_espressif_esp32s31_hal::{
-    radio::ieee80211::dma::receive::{NextAt, Standing},
-    radio::phy::power_words::RadioPowerWords,
+    radio::ieee80211::dma::receive::Standing, radio::phy::power_words::RadioPowerWords,
     system::owner::RadioAccess,
 };
+use oer_soc_espressif_family_radio_ieee80211_receive_list::RawPointer;
 use service::{Item, PAGE_READINGS, Reading, Refusal, SnapshotPage, Value};
 
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::UsbReceived;
@@ -321,13 +321,14 @@ pub(crate) fn seat(
 /// The ring's standing in the service's words.
 pub(crate) fn standing_of(standing: Standing) -> service::Standing {
     let index = |at: usize| u8::try_from(at).unwrap_or(u8::MAX);
+    let pointer = |at| match at {
+        RawPointer::Zero => service::PointsAt::Zero,
+        RawPointer::At(at) => service::PointsAt::Ring(index(at)),
+        RawPointer::Elsewhere => service::PointsAt::Elsewhere,
+    };
     service::Standing {
-        last: standing.last.map(index),
-        next: match standing.next {
-            NextAt::Zero => service::NextAt::Zero,
-            NextAt::Ring(at) => service::NextAt::Ring(index(at)),
-            NextAt::Elsewhere => service::NextAt::Elsewhere,
-        },
+        last: pointer(standing.cursor.last),
+        next: pointer(standing.cursor.next),
         tail: index(standing.tail),
         tail_word: if standing.tail_done {
             service::TailWord::Completed

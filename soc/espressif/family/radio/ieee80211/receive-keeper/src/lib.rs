@@ -95,7 +95,7 @@ pub trait Exchange {
 /// Why a chain does not fit a long place.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FitRefused<K> {
-    /// Its frame is longer than a place.
+    /// Its unit is longer than a place.
     Longer,
     /// It may not leave now.
     Blocked(K),
@@ -126,7 +126,8 @@ pub trait Chain: Sized {
 
 /// A chain inside the limits of a join into a place of `L` bytes.
 pub trait Fit<const L: usize> {
-    /// The frame joined into `place`: its bytes.
+    /// The unit joined into `place` from its first octet, its header included:
+    /// its bytes.
     fn join(self, place: &mut [u8; L]) -> usize;
 }
 
@@ -143,17 +144,18 @@ pub enum Down<'p, B, const L: usize> {
         /// Its frame's bytes.
         len: usize,
     },
-    /// A chain joined into a long place: its frame's first `len` bytes.
+    /// A chain joined into a long place from its unit's first octet: its
+    /// header, then its frame, as they lie in a rebound unit's buffer.
     Joined {
         /// The place.
         place: Place<'p, L>,
-        /// Its frame's bytes.
+        /// Its unit's bytes, its header's included.
         len: usize,
     },
 }
 
 /// The keeper's ends of its three queues, held in its owner's place, for
-/// units of `LONGEST` bytes at most: a long place of `L` bytes holds the
+/// units of `LONGEST` bytes at most, their headers' included: a long place of `L` bytes holds the
 /// longest, checked at monomorphization.
 ///
 /// ```compile_fail,E0080

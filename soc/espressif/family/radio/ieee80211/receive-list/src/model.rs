@@ -30,7 +30,7 @@ use oer_portable_values_bounded::Index;
 use std::vec::Vec;
 
 use crate::{
-    Completed, Exchangeable, Geometry, LeftRaw, Port, Raw, RawNext, Rearmable, Rung, Word,
+    Completed, Exchangeable, Geometry, LeftRaw, Port, Raw, RawPointer, Rearmable, Rung, Word,
 };
 
 /// A buffer's identity: the frame it last held, if any.
@@ -96,6 +96,9 @@ pub(crate) enum Doorbell {
 pub(crate) struct Model<const N: usize> {
     descriptors: [Descriptor; N],
     last: Option<usize>,
+    /// What `LAST` reads as in place of where the walker stands: a cursor
+    /// lost, what it must not do.
+    pub(crate) reads_last: Option<RawPointer>,
     /// `None`: `NEXT` zero.
     next: Option<usize>,
     serial: u32,
@@ -121,6 +124,7 @@ impl<const N: usize> Model<N> {
         Self {
             descriptors,
             last: None,
+            reads_last: None,
             next: Some(0),
             serial: 0,
             doorbell: Doorbell::Taken,
@@ -225,7 +229,7 @@ impl<const N: usize> Model<N> {
 }
 
 impl<const N: usize> Geometry for Model<N> {
-    const BYTES_ABOVE_FLOOR: usize = SIZE - FLOOR;
+    const BUFFER_BYTES: usize = SIZE;
 }
 
 impl<const N: usize> Port<N> for Model<N> {
@@ -235,12 +239,10 @@ impl<const N: usize> Port<N> for Model<N> {
     type Last = usize;
 
     fn cursor(&mut self) -> Raw {
+        let raw = |at: Option<usize>| at.map_or(RawPointer::Zero, RawPointer::At);
         Raw {
-            last: self.last,
-            next: match self.next {
-                None => RawNext::Zero,
-                Some(at) => RawNext::At(at),
-            },
+            last: self.reads_last.unwrap_or(raw(self.last)),
+            next: raw(self.next),
         }
     }
 
@@ -271,7 +273,7 @@ impl<const N: usize> Port<N> for Model<N> {
     }
 
     fn chain_len(&self, count: usize, last: usize) -> usize {
-        (SIZE - FLOOR) + (count - 2) * SIZE + last
+        (count - 1) * SIZE + last
     }
 
     fn rebind(&mut self, unit: Exchangeable<N, usize>, spare: Buffer) -> Buffer {

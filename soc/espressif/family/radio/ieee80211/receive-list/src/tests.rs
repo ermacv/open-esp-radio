@@ -7,7 +7,8 @@ use std::vec::Vec;
 
 use crate::model::{Air, Buffer, Doorbell, FLOOR, Fate, Model, SIZE};
 use crate::{
-    Anomaly, CopyRefused, Cursor, Next, Offered, Raw, RawNext, RebindBlocked, ReceiveList,
+    Anomaly, CopyRefused, Cursor, LastLost, Offered, Pointer, Raw, RawPointer, RebindBlocked,
+    ReceiveList,
 };
 
 const N: usize = 8;
@@ -35,6 +36,9 @@ enum Keep {
 
 /// The longest chain the tests join.
 const PLACE: usize = 4096;
+
+/// The unit of a frame of 600 bytes, from its header's first octet.
+const UNIT: usize = FLOOR + 600;
 
 /// A spare buffer.
 const fn spare(id: u32) -> Buffer {
@@ -322,11 +326,11 @@ fn a_chain_longer_than_a_place_is_refused_with_the_unit_back() {
     let Err((refused, chain)) = chain.fit::<50>() else {
         panic!("refused");
     };
-    assert_eq!(refused, CopyRefused::Short { needed: 600 });
+    assert_eq!(refused, CopyRefused::Short { needed: UNIT });
     let Ok(fit) = chain.fit::<PLACE>() else {
         panic!("fits");
     };
-    assert_eq!(fit.join(&mut [0_u8; PLACE]), 600);
+    assert_eq!(fit.join(&mut [0_u8; PLACE]), UNIT);
     assert_eq!(walk.end(), Ok(()));
 }
 
@@ -334,16 +338,16 @@ fn a_chain_longer_than_a_place_is_refused_with_the_unit_back() {
 fn a_rebind_is_blocked_at_next_and_at_last_with_nothing_armed_ahead() {
     let at = |index| Index::<N>::new(index).unwrap();
     let zero = Cursor::<N>::placed(Raw {
-        last: Some(3),
-        next: RawNext::Zero,
+        last: RawPointer::At(3),
+        next: RawPointer::Zero,
     });
     assert_eq!(zero.blocks(at(3)), Some(RebindBlocked::NothingArmedAhead));
     assert_eq!(zero.blocks(at(2)), None);
     let moving = Cursor::<N>::placed(Raw {
-        last: Some(3),
-        next: RawNext::At(4),
+        last: RawPointer::At(3),
+        next: RawPointer::At(4),
     });
-    assert_eq!(moving.next, Next::At(at(4)));
+    assert_eq!(moving.next, Pointer::At(at(4)));
     assert_eq!(moving.blocks(at(4)), Some(RebindBlocked::AtNext));
     assert_eq!(moving.blocks(at(3)), None);
 }
@@ -517,15 +521,15 @@ fn a_join_takes_a_place_of_exactly_the_chain_s_bytes() {
     let Some(Offered::Chain(chain)) = walk.next_unit() else {
         panic!("a chain");
     };
-    assert_eq!((chain.len(), chain.is_empty()), (600, false));
-    let Err((refused, chain)) = chain.fit::<599>() else {
+    assert_eq!((chain.len(), chain.is_empty()), (UNIT, false));
+    let Err((refused, chain)) = chain.fit::<{ UNIT - 1 }>() else {
         panic!("refused");
     };
-    assert_eq!(refused, CopyRefused::Short { needed: 600 });
-    let Ok(fit) = chain.fit::<600>() else {
+    assert_eq!(refused, CopyRefused::Short { needed: UNIT });
+    let Ok(fit) = chain.fit::<UNIT>() else {
         panic!("fits");
     };
-    assert_eq!(fit.join(&mut [0_u8; 600]), 600);
+    assert_eq!(fit.join(&mut [0_u8; UNIT]), UNIT);
     let Some(Offered::Single(empty)) = walk.next_unit() else {
         panic!("a single unit");
     };
@@ -653,7 +657,7 @@ fn the_keeper_over_the_order_sends_every_frame_down_in_order_and_stops_without_a
                     spares_tx.try_send(buffer).unwrap();
                 }
                 Down::Joined { place, len } => {
-                    assert_eq!(len, 600);
+                    assert_eq!(len, UNIT);
                     given.push(u32::from(place[0]));
                     places_tx.try_send(place).unwrap();
                 }
@@ -1008,3 +1012,88 @@ assert_not_impl_any!(crate::Exchangeable<2, ()>: Clone, Copy, Default);
 // The HAL gives the walker the unit's buffers for each of these: a second one
 // would give them while the processor holds them.
 assert_not_impl_any!(crate::Rearmable<2>: Clone, Copy, Default);
+
+/// Nothing more is offered and no doorbell is rung after `LAST` was lost, and
+/// every later walk's end says so, with a cursor that reads well again too.
+fn stays_lost(list: &mut ReceiveList<N>, model: &mut Model<N>, lost: LastLost) {
+    let rings = model.rings;
+    for reads_last in [model.reads_last, None] {
+        model.reads_last = reads_last;
+        let mut walk = list.walk(model);
+        assert!(walk.next_unit().is_none());
+        assert_eq!(walk.end(), Err(Anomaly::Last(lost)));
+    }
+    assert_eq!(model.rings, rings);
+}
+
+#[test]
+fn a_last_at_zero_is_the_walker_s_own_until_its_first_completion() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
+    let mut spare = 0;
+    // Nothing completed since the publication: a service finds nothing.
+    let nothing = serve(&mut list, &mut model, Keep::Spares(N), &mut spare);
+    assert_eq!(nothing, (Served::default(), Ok(())));
+    model.air(100, Air::Addressed);
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(N), &mut spare);
+    assert_eq!((served.rebound.len(), ended), (1, Ok(())));
+    // After the first completion the same zero is a cursor lost.
+    model.air(100, Air::Addressed);
+    model.reads_last = Some(RawPointer::Zero);
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(N), &mut spare);
+    assert_eq!(served, Served::default());
+    assert_eq!(ended, Err(Anomaly::Last(LastLost::Zero)));
+    stays_lost(&mut list, &mut model, LastLost::Zero);
+}
+
+#[test]
+fn a_last_outside_the_list_is_an_anomaly_before_and_after_the_first_completion() {
+    // Beyond the list's end, as a position and as an address of no position.
+    for foreign in [RawPointer::Elsewhere, RawPointer::At(N)] {
+        for completed in [0, 1] {
+            let mut model = Model::<N>::published();
+            let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
+            let mut spare = 0;
+            for _ in 0..completed {
+                model.air(100, Air::Addressed);
+                let (_, ended) = serve(&mut list, &mut model, Keep::Spares(N), &mut spare);
+                assert_eq!(ended, Ok(()));
+            }
+            model.air(100, Air::Addressed);
+            model.reads_last = Some(foreign);
+            let (served, ended) = serve(&mut list, &mut model, Keep::Spares(N), &mut spare);
+            assert_eq!(served, Served::default(), "{foreign:?} after {completed}");
+            assert_eq!(ended, Err(Anomaly::Last(LastLost::Elsewhere)));
+            stays_lost(&mut list, &mut model, LastLost::Elsewhere);
+        }
+    }
+}
+
+#[test]
+fn a_last_lost_during_a_service_ends_it_with_what_it_gave() {
+    // At the end's doorbell: what was given stays given, and the end answers.
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
+    model.air(100, Air::Addressed);
+    let mut walk = list.walk(&mut model);
+    let Some(Offered::Single(first)) = walk.next_unit() else {
+        panic!("a single unit");
+    };
+    let Ok(exchange) = first.exchange() else {
+        panic!("exchangeable");
+    };
+    assert_eq!(serial(&exchange.rebind(spare(1000))), 1);
+    walk.port_for_tests().reads_last = Some(RawPointer::Elsewhere);
+    assert_eq!(walk.end(), Err(Anomaly::Last(LastLost::Elsewhere)));
+    stays_lost(&mut list, &mut model, LastLost::Elsewhere);
+    // At the doorbell that sends the walker on from the unit at `LAST`: the
+    // unit is not given.
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
+    model.air(WHOLE, Air::Unacknowledged);
+    let mut walk = list.walk(&mut model);
+    walk.port_for_tests().reads_last = Some(RawPointer::Zero);
+    assert!(walk.next_unit().is_none());
+    assert_eq!(walk.end(), Err(Anomaly::Last(LastLost::Zero)));
+    stays_lost(&mut list, &mut model, LastLost::Zero);
+}
