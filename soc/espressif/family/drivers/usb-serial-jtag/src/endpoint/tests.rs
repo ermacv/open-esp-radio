@@ -157,6 +157,91 @@ fn a_write_ending_on_a_full_packet_ends_the_transfer_with_an_empty_one() {
     assert_eq!(block.lock().packets, vec![bytes.to_vec(), Vec::new()]);
 }
 
+/// The host resets the bus, and the interrupt fires.
+fn host_resets_the_bus(block: &Shared, interrupt: &'static Interrupt<Host, Irq>) {
+    block.lock().host_resets_the_bus();
+    interrupt.service(&mut Irq(block.clone()));
+}
+
+/// A device that wrote before the host found it: the reset takes the packet and tells no
+/// reading, as often as the host resets the bus.
+#[test]
+fn a_packet_that_a_bus_reset_took_goes_again_once_the_host_reads() {
+    let Console {
+        block,
+        mut endpoint,
+        interrupt,
+    } = Console::new();
+    let bytes: Vec<u8> = (0..PACKET as u8 + 6).collect();
+    let mut write = pin!(endpoint.write(&bytes));
+    assert!(poll(write.as_mut()).is_pending());
+    host_reads(&block, interrupt);
+    assert!(poll(write.as_mut()).is_pending(), "the second one is out");
+    for _ in 0..2 {
+        host_resets_the_bus(&block, interrupt);
+        assert!(poll(write.as_mut()).is_pending());
+        assert!(!block.lock().in_flight, "nothing goes into the reset");
+        block.lock().in_reset = false;
+        assert!(poll(write.as_mut()).is_pending());
+        assert!(block.lock().in_flight, "an empty one asks for the host");
+        assert!(block.lock().fifo.is_empty());
+    }
+    host_reads(&block, interrupt);
+    assert!(
+        poll(write.as_mut()).is_pending(),
+        "the lost one is out again"
+    );
+    host_reads(&block, interrupt);
+    assert_eq!(poll(write.as_mut()), Poll::Ready(Ok(bytes.len())));
+    assert_eq!(
+        block.lock().packets,
+        vec![
+            bytes[..PACKET].to_vec(),
+            Vec::new(),
+            bytes[PACKET..].to_vec()
+        ]
+    );
+}
+
+#[test]
+fn a_transfer_s_end_that_a_bus_reset_took_goes_again() {
+    let Console {
+        block,
+        mut endpoint,
+        interrupt,
+    } = Console::new();
+    let bytes = [0x5a; PACKET];
+    let mut write = pin!(endpoint.write(&bytes));
+    assert!(poll(write.as_mut()).is_pending());
+    host_reads(&block, interrupt);
+    assert!(poll(write.as_mut()).is_pending(), "its end is out");
+    host_resets_the_bus(&block, interrupt);
+    block.lock().in_reset = false;
+    assert!(poll(write.as_mut()).is_pending());
+    host_reads(&block, interrupt);
+    assert_eq!(poll(write.as_mut()), Poll::Ready(Ok(PACKET)));
+    assert_eq!(block.lock().packets, vec![bytes.to_vec(), Vec::new()]);
+}
+
+/// The reset had begun before the write, whose packet it would take without another event.
+#[test]
+fn a_write_waits_for_the_end_of_a_bus_reset_and_loses_nothing_to_it() {
+    let Console {
+        block,
+        mut endpoint,
+        interrupt,
+    } = Console::new();
+    host_resets_the_bus(&block, interrupt);
+    let mut write = pin!(endpoint.write(b"ok"));
+    assert!(poll(write.as_mut()).is_pending());
+    assert!(!block.lock().in_flight);
+    block.lock().in_reset = false;
+    assert!(poll(write.as_mut()).is_pending());
+    host_reads(&block, interrupt);
+    assert_eq!(poll(write.as_mut()), Poll::Ready(Ok(2)));
+    assert_eq!(block.lock().packets, vec![b"ok".to_vec()]);
+}
+
 #[test]
 fn a_read_takes_what_the_host_sent_and_waits_for_more() {
     let Console {
@@ -264,8 +349,8 @@ fn the_handler_raises_only_what_it_acknowledged() {
         block.lock().acknowledged,
         vec![
             Events {
-                in_empty: false,
-                out_received: true
+                out_received: true,
+                ..Events::NONE
             },
             Events::NONE
         ]

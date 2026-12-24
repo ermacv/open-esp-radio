@@ -52,7 +52,7 @@ description = "The USB Serial/JTAG console: its data FIFO, interrupts and pads, 
 [[partitions.parts]]
 name = "UsbSerialJtagTask"
 instance = "USB_DEVICE"
-registers = ["EP1", "EP1_CONF", "INT_ENA"]
+registers = ["EP1", "EP1_CONF", "INT_ENA", "BUS_RESET_ST"]
 
 [[partitions.parts]]
 name = "UsbSerialJtagIrq"
@@ -1551,7 +1551,7 @@ reason = "No owner yet: no driver reaches these words."
 
 [[unclaimed]]
 instance = "USB_DEVICE"
-registers = ["TEST", "JFIFO_ST", "FRAM_NUM", "IN_EP0_ST", "IN_EP1_ST", "IN_EP2_ST", "IN_EP3_ST", "OUT_EP0_ST", "OUT_EP1_ST", "OUT_EP2_ST", "MISC_CONF", "MEM_CONF", "CHIP_RST", "SET_LINE_CODE_W0", "SET_LINE_CODE_W1", "GET_LINE_CODE_W0", "GET_LINE_CODE_W1", "CONFIG_UPDATE", "SER_AFIFO_CONFIG", "BUS_RESET_ST", "SERIAL_EP_TIMEOUT0", "SERIAL_EP_TIMEOUT1", "DATE"]
+registers = ["TEST", "JFIFO_ST", "FRAM_NUM", "IN_EP0_ST", "IN_EP1_ST", "IN_EP2_ST", "IN_EP3_ST", "OUT_EP0_ST", "OUT_EP1_ST", "OUT_EP2_ST", "MISC_CONF", "MEM_CONF", "CHIP_RST", "SET_LINE_CODE_W0", "SET_LINE_CODE_W1", "GET_LINE_CODE_W0", "GET_LINE_CODE_W1", "CONFIG_UPDATE", "SER_AFIFO_CONFIG", "SERIAL_EP_TIMEOUT0", "SERIAL_EP_TIMEOUT1", "DATE"]
 reason = "No owner yet: no driver reaches these words."
 
 [[unclaimed]]
@@ -1622,7 +1622,7 @@ reason = "No owner yet: no driver reaches these words."
 [[interrupt-snapshots]]
 name = "usb_serial_jtag_interrupt"
 status = "USB_DEVICE.INT_ST"
-events = ["USB_DEVICE.INT_ST.SERIAL_OUT_RECV_PKT_INT_ST", "USB_DEVICE.INT_ST.SERIAL_IN_EMPTY_INT_ST"]
+events = ["USB_DEVICE.INT_ST.SERIAL_OUT_RECV_PKT_INT_ST", "USB_DEVICE.INT_ST.SERIAL_IN_EMPTY_INT_ST", "USB_DEVICE.INT_ST.USB_BUS_RESET_INT_ST"]
 sources = ["ESP_IDF_4D59230D_S31_USB_SERIAL_JTAG"]
 
 # What stands in RAW, a masked cause among it (STATUS hides those).

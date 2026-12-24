@@ -3,7 +3,8 @@
 //! How the last start ended, and how many came in a row, over the probe
 //! `esp32s31-last-boot`: each way a program ends is made on the board, and the next
 //! start says what it reads. One case, since each step stands on the count the one
-//! before it left; every step is measured before any is judged. See the README.
+//! before it left; every step is measured before any is judged. Another cuts the power again
+//! and again: each start has to answer. See the README.
 
 use std::time::Duration;
 
@@ -42,10 +43,21 @@ const UNREAD_AT_LEAST: Duration = Duration::from_millis(200);
 /// The bound of an end: longer than any hold of the watchdog.
 const GONE: Duration = Duration::from_secs(20);
 
-const CASES: &[Case] = &[Case {
-    name: "each-end-is-told",
-    run,
-}];
+const CASES: &[Case] = &[
+    Case {
+        name: "each-end-is-told",
+        run,
+    },
+    Case {
+        name: "each-cut-is-answered",
+        run: cuts,
+    },
+];
+
+/// The cuts of the board's power, one after the other. Whether the host's search for the board
+/// falls on the program's first words is a matter of milliseconds: where that lost them, it
+/// was in seven starts of twelve.
+const CUTS: usize = 12;
 
 fn main() -> oer_hil_host_harness::Main {
     oer_hil_host_harness::main(&SCENARIO, &[oer_hil_host_harness::Group::any(CASES)])
@@ -487,6 +499,14 @@ fn began_untimely(act: Act, started: &Started) -> Option<String> {
     (!expected.contains(&after)).then(|| {
         format!("the program began {after:?} after the bootstrap, expected within {expected:?}")
     })
+}
+
+/// Each start after a cut of the power says its Hello.
+fn cuts(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    for _ in 0..CUTS {
+        cx.power_cycle()?;
+    }
+    Ok(())
 }
 
 fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {

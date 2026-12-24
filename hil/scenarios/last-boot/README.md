@@ -32,6 +32,10 @@ many starts came in a row. The board's hub port has to cut its power.
 | nothing feeds the watchdog, and nobody reads the console until the next start has long run | as the first time | 2 |
 | the program restarts, and nine starts refuse one after the other | the start refused; the whole chip was reset after the second, the fourth and the eighth, by the software after every other | 10 |
 
+A second case, `each-cut-is-answered`, cuts the port's power twelve times, and each start has
+to say its Hello. The host finds the board with a reset of the bus, which takes what the
+program had written and nobody had read; the console writes that again.
+
 A hang has the narrow reset, which keeps where the program stood, but in a start whose last
 start hung, or failed by its record without having called itself well. A start that came of the
 whole chip's reset is clean, so its hang has the narrow one. A failure that is recorded has the
