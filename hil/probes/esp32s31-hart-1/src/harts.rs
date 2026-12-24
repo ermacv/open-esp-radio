@@ -9,13 +9,14 @@ use core::{
 };
 
 use oer_hil_services_hart_1::{Arbitration, Crossed, Miss, Missed, Strayed};
-use oer_portable_machine_riscv::OnHart;
+use oer_portable_machine_riscv::{HartCycles, OnHart};
 use oer_portable_memory_hand_over::{
     AtomicWaker, QueueNotify,
     exchange::{Answering, Asked, Asking, Exchange, Given},
 };
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::{Duration, Instant};
+use oer_portable_values_counter::Ticks;
 use oer_soc_espressif_esp32s31_drivers_cache::{ARBITRATION, CacheArbitration, L1Cache};
 
 use crate::{misses, stray};
@@ -118,7 +119,7 @@ pub struct Shared {
     /// What hart 1 does, and how it went once it has asked.
     job: Between<Ask<Job>, Did>,
     /// Hart 1 polls its word until it is zero, and says for how many cycles it did.
-    poll: Between<Ask<()>, u64>,
+    poll: Between<Ask<()>, Ticks<HartCycles, u64>>,
 }
 
 /// Hart 0's ends.
@@ -131,7 +132,7 @@ pub struct Ends0 {
 pub struct Askings {
     down: Asks<Ask<u32>, u32>,
     job: Asks<Ask<Job>, Did>,
-    poll: Asks<Ask<()>, u64>,
+    poll: Asks<Ask<()>, Ticks<HartCycles, u64>>,
 }
 
 /// Hart 1's ends, which it is lent for each run.
@@ -139,7 +140,7 @@ pub struct Ends1 {
     pub down: Answers<Ask<u32>, u32>,
     pub job: Answers<Ask<Job>, Did>,
     pub up: Up,
-    pub poll: Answers<Ask<()>, u64>,
+    pub poll: Answers<Ask<()>, Ticks<HartCycles, u64>>,
 }
 
 impl Shared {
@@ -264,14 +265,14 @@ fn keep(clock: &impl Clock) -> ! {
 
 /// Hart 1 polls its word each time hart 0 asks, and gives its hart to nobody meanwhile;
 /// until the end.
-pub async fn poll(end: &mut Answers<Ask<()>, u64>) {
+pub async fn poll(end: &mut Answers<Ask<()>, Ticks<HartCycles, u64>>) {
     loop {
         match end.next().await {
             (Ask::This(()), reply) => {
                 reply.answer(misses::poll());
             }
             (Ask::End, reply) => {
-                reply.answer(0);
+                reply.answer(Ticks::ZERO);
                 return;
             }
         }
@@ -394,10 +395,10 @@ impl Askings {
         Ok((
             Missed {
                 reads: walk.reads,
-                longest_cycles: walk.longest,
-                cycles: walk.cycles,
+                longest_cycles: walk.longest.count(),
+                cycles: walk.cycles.count(),
                 took_micros: micros(took),
-                polled_cycles,
+                polled_cycles: polled_cycles.count(),
                 polled,
                 walked,
             },

@@ -641,7 +641,7 @@ impl<'id> Sender<'_, 'id> {
                     },
                     &mut told,
                 );
-                (went, timer.sample().wrapping_sub(began))
+                (went, timer.sample().since(began))
             });
             seen.tally.lost = seen.tally.lost.saturating_add(told.lost);
             match went {
@@ -723,7 +723,7 @@ impl<'id> Sender<'_, 'id> {
             let (took, cycles) = self.with_transmit(access, timer, seen, |tx| {
                 let began = timer.sample();
                 let took = laying.lay(tx, now);
-                (took, timer.sample().wrapping_sub(began))
+                (took, timer.sample().since(began))
             });
             match took {
                 Took::Laid => {}

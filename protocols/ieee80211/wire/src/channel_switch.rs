@@ -329,7 +329,10 @@ pub fn parse_channel_switch_action(
 fn operating_class_of(channel: Channel) -> OperatingClass {
     let number = channel.number();
     match (channel.band(), channel.width()) {
-        (Band::Ghz2_4, ChannelWidth::Mhz20) => OperatingClass::GHZ2_4_MHZ20,
+        (Band::Ghz2_4, ChannelWidth::Mhz20) => match number {
+            14 => OperatingClass::GHZ2_4_MHZ20_CHANNEL_14,
+            _ => OperatingClass::GHZ2_4_MHZ20,
+        },
         (Band::Ghz2_4, ChannelWidth::Mhz40Above) => OperatingClass::GHZ2_4_MHZ40_ABOVE,
         (Band::Ghz2_4, ChannelWidth::Mhz40Below) => OperatingClass::GHZ2_4_MHZ40_BELOW,
         (Band::Ghz5, width) => {

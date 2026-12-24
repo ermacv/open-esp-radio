@@ -304,20 +304,26 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {{
         &format!("trap-exits-{}", NEXT.fetch_add(1, Ordering::Relaxed)),
         OnFailure::Remove,
     );
-    // `oer-portable-machine-riscv` names `oer-portable-values-bounded`: the program takes
-    // it as the image does, a crate of its own for the same target.
+    // `oer-portable-machine-riscv` names `oer-portable-values-bounded` and
+    // `oer-portable-values-counter`: the program takes each as the image does, a crate of
+    // its own for the same target.
     let directory = build.case("main");
     let bounded = toolchain::library(
         &directory,
         "oer_portable_values_bounded",
         "portable/values/bounded/src/lib.rs",
     );
+    let counter = toolchain::library(
+        &directory,
+        "oer_portable_values_counter",
+        "portable/values/counter/src/lib.rs",
+    );
     std::fs::read(toolchain::program_elf_with(
         &directory,
         &source,
         "s",
         &link,
-        &[bounded],
+        &[bounded, counter],
     ))
     .unwrap()
 }

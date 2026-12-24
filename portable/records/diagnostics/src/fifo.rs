@@ -13,19 +13,23 @@
 use core::convert::Infallible;
 use core::sync::atomic::{AtomicU32, Ordering};
 
+use oer_portable_values_counter::{Reading, Ticks};
+
 use crate::{Note, emit_note};
 
 /// The transmit side of a hardware FIFO.
 pub trait Fifo {
+    /// The counter a wait for room is counted on: the CPU's cycles.
+    type Counter;
     /// Whether [`Fifo::push`] would be accepted now.
     fn has_room(&self) -> bool;
     /// Appends one byte; called only after `has_room` said yes.
     fn push(&mut self, byte: u8);
     /// Hands the bytes pushed so far to the receiver; never waits.
     fn flush(&mut self);
-    /// A sample of the CPU's free-running cycle counter, which wraps: the
-    /// writer's [`Patience`] counts its difference.
-    fn cycles(&self) -> u32;
+    /// Where the CPU's free-running cycle counter stands: the writer's
+    /// [`Patience`] is a span of it.
+    fn cycles(&self) -> Reading<Self::Counter>;
 }
 
 /// Bytes dropped by the writers of one chip, shared by every writer that
@@ -76,23 +80,30 @@ impl Default for Lost {
 /// and shared by all its bytes. A cycle count is a time only at a CPU rate:
 /// the chip makes the count of a duration at its fastest rate, so at a
 /// slower one the same count lasts longer.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Patience(u32);
+pub struct Patience<C>(Ticks<C>);
 
-impl Patience {
+impl<C> Patience<C> {
     /// Never waits: a byte without room is dropped at once.
-    pub const NONE: Self = Self(0);
+    pub const NONE: Self = Self(Ticks::ZERO);
 
     /// A wait of `cycles` of the CPU per record.
-    pub const fn cycles(cycles: u32) -> Self {
+    pub const fn cycles(cycles: Ticks<C>) -> Self {
         Self(cycles)
     }
 
     /// The cycles of the wait.
-    pub const fn get(self) -> u32 {
+    pub const fn get(self) -> Ticks<C> {
         self.0
     }
 }
+
+impl<C> Clone for Patience<C> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<C> Copy for Patience<C> {}
 
 /// What became of one record of an early writer. Only [`Written::Whole`]
 /// acknowledges the record: the FIFO took every byte and its sending was
@@ -137,26 +148,25 @@ impl Written {
 }
 
 /// Where the record being written stands with its patience.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Wait {
+enum Wait<C> {
     /// The writer has no patience, or the record's patience is spent: a
     /// byte without room is dropped at once.
     Over,
-    /// The record may wait until its patience is spent, counted from the
-    /// cycle counter's sample at its start.
-    Since(u32),
+    /// The record may wait until its patience is spent, counted from where
+    /// the cycle counter stood at its start.
+    Since(Reading<C>),
 }
 
 /// The one writer of a FIFO at a time.
-pub struct FifoWriter<'a, F> {
+pub struct FifoWriter<'a, F: Fifo> {
     fifo: F,
     lost: &'a Lost,
-    patience: Patience,
-    wait: Wait,
+    patience: Patience<F::Counter>,
+    wait: Wait<F::Counter>,
 }
 
 impl<'a, F: Fifo> FifoWriter<'a, F> {
-    pub const fn new(fifo: F, lost: &'a Lost, patience: Patience) -> Self {
+    pub const fn new(fifo: F, lost: &'a Lost, patience: Patience<F::Counter>) -> Self {
         Self {
             fifo,
             lost,
@@ -167,7 +177,7 @@ impl<'a, F: Fifo> FifoWriter<'a, F> {
 
     /// Starts a record: its patience counts from here.
     fn start_record(&mut self) {
-        self.wait = if self.patience == Patience::NONE {
+        self.wait = if self.patience.0.is_zero() {
             Wait::Over
         } else {
             Wait::Since(self.fifo.cycles())
@@ -186,9 +196,8 @@ impl<'a, F: Fifo> FifoWriter<'a, F> {
         // appear.
         self.fifo.flush();
         loop {
-            // The counter wraps; the difference is the cycles since the
-            // record's start while it is below 2^32 cycles.
-            let spent = self.fifo.cycles().wrapping_sub(started) >= self.patience.0;
+            // Exact while the record waits less than the counter's wrap.
+            let spent = self.fifo.cycles().since(started) >= self.patience.0;
             if self.fifo.has_room() {
                 return true;
             }

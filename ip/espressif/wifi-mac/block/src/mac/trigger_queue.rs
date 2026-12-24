@@ -1,0 +1,312 @@
+//! A transmit queue whose frames may go as the answer to a Trigger: the table
+//! of its MPDUs' lengths, its control word and its buffer status.
+
+use oer_portable_machine_mmio::Placement;
+use oer_portable_values_bounded::{Index, bits::U32};
+
+use super::{Mac, MacHeTid, values::MacTxQueueIndex};
+use crate::registers::{control_n, he_scratch, queue_control, software_bsr};
+
+/// One MPDU length of a Trigger-based queue: non-zero, within the
+/// fourteen-bit length of its link entry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MacHeMpduLength(U32<{ he_scratch::MPDU_LENGTH_WIDTH }>);
+
+impl MacHeMpduLength {
+    /// The length, or none for zero.
+    pub const fn new(octets: U32<{ he_scratch::MPDU_LENGTH_WIDTH }>) -> Option<Self> {
+        if octets.get() == 0 {
+            None
+        } else {
+            Some(Self(octets))
+        }
+    }
+}
+
+/// How many traffic identifiers an answer to a Trigger may hold, which says
+/// which of them and how the table of lengths is divided.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum MacHeTbTidLimit {
+    /// TID 0.
+    One,
+    /// TIDs 0 and 7.
+    Two,
+    /// TIDs 0, 5 and 7.
+    #[default]
+    Three,
+    /// TIDs 0, 1, 5 and 7.
+    Four,
+}
+
+impl MacHeTbTidLimit {
+    /// SOURCE(esp32s31): complete
+    /// `libpp[if_hecfg.o]::wifi_he_get_hetb_tid_bitmap` and its four octets,
+    /// `0x01`, `0x81`, `0xa1` and `0xa3`.
+    const fn holds(self, tid: MacHeTid) -> bool {
+        match self {
+            Self::One => matches!(tid.get(), 0),
+            Self::Two => matches!(tid.get(), 0 | 7),
+            Self::Three => matches!(tid.get(), 0 | 5 | 7),
+            Self::Four => matches!(tid.get(), 0 | 1 | 5 | 7),
+        }
+    }
+}
+
+/// An entry of the table of MPDU lengths.
+type Link = Index<{ he_scratch::COUNT }>;
+
+/// What an entry links to: the next one, or the end.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum NextLink {
+    Link(Link),
+    End,
+}
+
+/// The first entry of `queue`'s part of the table and its entries: the parts
+/// of one limit do not meet, and one aggregate of a queue is in the hardware at
+/// a time, so the part's beginning is free where the vendor asks a bitmap for a
+/// free entry. Parts of two limits do meet, so every queue that is prepared at
+/// once has the same limit.
+///
+/// SOURCE(esp32s31): complete
+/// `libpp[hal_he_common.o]::hal_he_get_mplen_addr_start`,
+/// `libpp[hal_he_common.o]::hal_he_get_mplen_addr_end` and their tables: one
+/// division for a single TID, another for every other limit.
+const fn links_of(limit: MacHeTbTidLimit, queue: MacTxQueueIndex) -> (Link, usize) {
+    match limit {
+        MacHeTbTidLimit::One => match queue {
+            MacTxQueueIndex::Zero => (Index::constant::<64>(), 18),
+            MacTxQueueIndex::One => (Index::constant::<82>(), 18),
+            MacTxQueueIndex::Two => (Index::constant::<0>(), 64),
+            MacTxQueueIndex::Three => (Index::constant::<100>(), 18),
+        },
+        MacHeTbTidLimit::Two | MacHeTbTidLimit::Three | MacHeTbTidLimit::Four => match queue {
+            MacTxQueueIndex::Zero => (Index::constant::<32>(), 32),
+            MacTxQueueIndex::One => (Index::constant::<64>(), 32),
+            MacTxQueueIndex::Two => (Index::constant::<0>(), 32),
+            MacTxQueueIndex::Three => (Index::constant::<96>(), 24),
+        },
+    }
+}
+
+/// Whether a part's entries lie in the table.
+const fn lies_in_the_table((first, entries): (Link, usize)) -> bool {
+    first.get().saturating_add(entries) <= he_scratch::COUNT
+}
+
+/// Every part lies in the table.
+const _: () = {
+    let mut queues: &[MacTxQueueIndex] = &MacTxQueueIndex::ALL;
+    while let [queue, rest @ ..] = queues {
+        if !lies_in_the_table(links_of(MacHeTbTidLimit::One, *queue)) {
+            panic!("a queue's part for one traffic identifier passes the table");
+        }
+        if !lies_in_the_table(links_of(MacHeTbTidLimit::Three, *queue)) {
+            panic!("a queue's part for several traffic identifiers passes the table");
+        }
+        queues = rest;
+    }
+};
+
+/// Why a chain cannot go as the answer to a Trigger.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MacHeTbProgramError {
+    /// The limit leaves the traffic identifier out.
+    TidNotEligible,
+    /// The chain has no frame.
+    NoFrame,
+    /// The queue's part of the table has fewer entries than the chain frames.
+    MoreFramesThanLinks,
+}
+
+/// A queue's chain as the answer to a Trigger takes it: the lengths of its
+/// MPDUs in their order, its traffic identifier and its octets.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MacHeTbProgram<'l> {
+    queue: MacTxQueueIndex,
+    links: Link,
+    tid: MacHeTid,
+    first: MacHeMpduLength,
+    further: &'l [MacHeMpduLength],
+    queued: U32<{ software_bsr::VALUE_WIDTH }>,
+}
+
+impl<'l> MacHeTbProgram<'l> {
+    /// The chain of `queue` whose MPDUs hold `lengths` octets each, their
+    /// MSDUs `queued` in all.
+    ///
+    /// The sum is the caller's. The vendor adds the first frame's length once
+    /// for each frame (`libpp[hal_mac_tx.o]::mac_tx_set_tb`, +0x12e), which is
+    /// the sum of a chain whose frames are alike.
+    pub const fn new(
+        limit: MacHeTbTidLimit,
+        queue: MacTxQueueIndex,
+        tid: MacHeTid,
+        lengths: &'l [MacHeMpduLength],
+        queued: U32<{ software_bsr::VALUE_WIDTH }>,
+    ) -> Result<Self, MacHeTbProgramError> {
+        if !limit.holds(tid) {
+            return Err(MacHeTbProgramError::TidNotEligible);
+        }
+        let [first, further @ ..] = lengths else {
+            return Err(MacHeTbProgramError::NoFrame);
+        };
+        let (links, entries) = links_of(limit, queue);
+        if lengths.len() > entries {
+            return Err(MacHeTbProgramError::MoreFramesThanLinks);
+        }
+        Ok(Self {
+            queue,
+            links,
+            tid,
+            first: *first,
+            further,
+            queued,
+        })
+    }
+
+    /// The table's entries in their order, each with what it links to and its
+    /// length.
+    fn entries(self) -> impl Iterator<Item = (Link, NextLink, MacHeMpduLength)> {
+        let links = core::iter::successors(Some(self.links), |link| link.next());
+        let nexts = links
+            .clone()
+            .skip(1)
+            .take(self.further.len())
+            .map(NextLink::Link)
+            .chain(core::iter::once(NextLink::End));
+        let lengths = core::iter::once(self.first).chain(self.further.iter().copied());
+        links
+            .zip(nexts)
+            .zip(lengths)
+            .map(|((link, next), length)| (link, next, length))
+    }
+}
+
+/// The queue by its own number, as its timer and its buffer status lie.
+const fn number(queue: MacTxQueueIndex) -> Index<{ control_n::COUNT }> {
+    match queue {
+        MacTxQueueIndex::Zero => Index::constant::<0>(),
+        MacTxQueueIndex::One => Index::constant::<1>(),
+        MacTxQueueIndex::Two => Index::constant::<2>(),
+        MacTxQueueIndex::Three => Index::constant::<3>(),
+    }
+}
+
+impl<P: Placement> Mac<P> {
+    /// Let a queue's chain go as the answer to a Trigger.
+    ///
+    /// The queue is idle, its PPDU programmed and not started: a program begins
+    /// with [`Self::clear_he_trigger_based_queue`], and
+    /// [`Self::start_chain_mac_tx`] clears the answer's bit too, so the queue
+    /// goes by contention from there. A PPDU with software's HE Control is none
+    /// that the vendor prepares (`libpp[hal_mac_tx.o]::mac_tx_set_hesig`).
+    /// Nothing calls this: no chain of the port goes as an answer, and without
+    /// it the MAC answers a Trigger with a QoS Null.
+    ///
+    /// The queue's word is read once, before all: of it the vendor keeps one
+    /// bit. The validity bit is the last edge and its publication. No read
+    /// stands between the buffer status and it: the hardware changes that word
+    /// itself.
+    ///
+    /// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::mac_tx_set_tb` and
+    /// `libpp[hal_mac_tx.o]::mac_tx_set_mplen`, whose bitmap of free entries
+    /// is software's alone.
+    pub fn prepare_he_trigger_based_queue(&mut self, program: MacHeTbProgram<'_>) {
+        let queue = program.queue;
+        let element = queue.he_control();
+        let kept = self
+            .he_init_suffix
+            .read_queue_control(element)
+            .qos_null_to_translated_bss();
+
+        self.he_mu_edca_timer.modify_timer(number(queue), |w| {
+            w.set_enable();
+        });
+
+        let mut entries = program.entries();
+        if let Some((link, next, length)) = entries.next() {
+            self.link_mpdu_length(queue, link, next, length);
+        }
+        self.he_init_suffix.store_queue_control(
+            element,
+            queue_control::Whole {
+                low_cleared_by_tb_setup: U32::ZERO,
+                qos_null_to_translated_bss: U32::<1>::field::<0>(u32::from(kept)),
+                trigger_based_enable: U32::constant::<1>(),
+                mu_edca_timer_select: number(queue).into(),
+                mpdu_length_link_address: program.links.into(),
+                tid: program.tid.into(),
+                minimum_tx_power: U32::ZERO,
+                high_cleared_by_tb_setup: U32::ZERO,
+            },
+        );
+        for (link, next, length) in entries {
+            self.link_mpdu_length(queue, link, next, length);
+        }
+
+        let status = &mut self.he_buffer_status;
+        status.modify_software_bsr(number(queue).widen(), |w| {
+            w.set_value(program.queued);
+        });
+        status.modify_he_buffer_status_control(|w| {
+            match queue {
+                MacTxQueueIndex::Zero => w.set_valid_0(),
+                MacTxQueueIndex::One => w.set_valid_1(),
+                MacTxQueueIndex::Two => w.set_valid_2(),
+                MacTxQueueIndex::Three => w.set_valid_3(),
+            };
+        });
+    }
+
+    /// Write one entry of the table, and for the last one the queue's tail
+    /// before it.
+    ///
+    /// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::mac_tx_set_mplen`: the
+    /// entry is stored whole and not read.
+    fn link_mpdu_length(
+        &mut self,
+        queue: MacTxQueueIndex,
+        link: Link,
+        next: NextLink,
+        length: MacHeMpduLength,
+    ) {
+        let next = match next {
+            NextLink::Link(next) => next.into(),
+            NextLink::End => {
+                self.tx_queue_vector
+                    .modify_he_mpdu_length_tail(queue.bank(), |w| {
+                        w.set_link_index(link.into());
+                    });
+                he_scratch::NextLink::End.into()
+            }
+        };
+        self.he_init_suffix.store_he_scratch(
+            link,
+            he_scratch::Whole {
+                mpdu_length: length.0,
+                next_link: next,
+                bits_21_31_opaque: U32::ZERO,
+            },
+        );
+    }
+
+    /// The queue's chain is no answer to a Trigger: before a program and a start,
+    /// and once a prepared queue has returned to software. That a Trigger which
+    /// the MAC has begun to answer no longer takes the queue is not shown.
+    ///
+    /// SOURCE(esp32s31): complete
+    /// `libpp[hal_mac_tx.o]::hal_mac_tx_clr_mplen`, size `0x1aa`, whose one
+    /// write is this; its reads find the entries that its bitmap frees. It asks
+    /// first whether the bit is set (+0x2e) and writes nothing where it is
+    /// clear.
+    pub fn clear_he_trigger_based_queue(&mut self, queue: MacTxQueueIndex) {
+        self.he_init_suffix
+            .modify_queue_control(queue.he_control(), |w| {
+                w.clear_trigger_based_enable();
+            });
+    }
+}
+
+#[cfg(test)]
+mod tests;

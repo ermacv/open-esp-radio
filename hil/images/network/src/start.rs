@@ -9,20 +9,21 @@ use oer::esp32s31::{
 use oer::network::core::{ImageNetwork, NetworkClaim};
 use oer::network::runtime::EndCause;
 use oer_hil_agent::{Mount, Writer};
-use oer_hil_services_ethernet::{Carrier, Frame, Request, Work, Worked};
+use oer_hil_services_ethernet::{Carrier, Request, Work, Worked};
 use oer_portable_memory_placement::{Next, Place, zeroed::zeroed};
 use oer_portable_records_diagnostics::name;
 
+use crate::cable::Cable;
 use crate::channel::{Channel, Notify};
 use crate::place::{self, Ends, Made, NotPlaced, Places};
-use crate::port::{DEPTH, HostPort};
+use crate::port::HostPort;
 use crate::{echo, services};
 
 /// The console's state: only the console's future touches it.
 static WRITER: Place<First, Writer> = Place::new(Writer::new());
 type Wire = Next<First>;
 /// The wire: the host's frames to the network, and the network's back.
-static WIRE: Place<Wire, Channel<Frame, Frame, DEPTH>> = Place::new(Channel::new());
+static WIRE: Place<Wire, Cable> = Place::new(Cable::new());
 type Counted = Next<Wire>;
 /// What the network counted, asked by the console.
 static COUNTED: Place<Counted, Channel<Work, Worked, 1>> = Place::new(Channel::new());

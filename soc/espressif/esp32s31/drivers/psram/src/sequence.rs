@@ -74,7 +74,7 @@ const SPEED: Speed = const {
 /// The cache's access to the die at the driver's clock.
 const ACCESS: MappedAccess<OctalDdr> = mapped::access(SPEED.sync_read, SPEED.sync_write);
 
-/// The PSRAM PHY supply's level, in millivolts.
+/// The PSRAM PHY supply's level, in millivolts: read by [`SUPPLY`] alone.
 ///
 /// SOURCE: ESP-IDF 4d80c1b2
 /// `components/esp_hw_support/port/esp32s31/Kconfig.ldo:21-33`
@@ -82,8 +82,9 @@ const ACCESS: MappedAccess<OctalDdr> = mapped::access(SPEED.sync_read, SPEED.syn
 const SUPPLY_MV: u32 = 1800;
 
 /// The external LDO's reference and multiplier codes nearest
-/// [`SUPPLY_MV`]: `vout = vref × (4 + mul) / 4 × 20`, `vref` 10 + dref
-/// below 9, else 20 + 2 × (dref − 9); the first closest pair in order.
+/// [`SUPPLY_MV`]: `vout = vref × (4 + mul) / 4 × 50` mV, `vref` in twentieths
+/// of a volt: 10 + dref below 9, else 20 + 2 × (dref − 9); the first closest
+/// pair in order.
 ///
 /// SOURCE: ESP-IDF 4d80c1b2
 /// `components/esp_hal_pmu/esp32s31/include/hal/ldo_ll.h:61-94`

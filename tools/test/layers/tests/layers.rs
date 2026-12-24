@@ -1681,7 +1681,7 @@ enum Role {
     Hal,
     /// `soc/<vendor>/<soc>/ip/*/block`: one IP block's devices and their atoms, each
     /// device over one PAC partition. It names no other block.
-    Ip,
+    ChipBlock,
     /// `ip/<vendor>/<unit>/block`: a block inside a SoC bound to no chip, its
     /// registers rendered from its own facts beside it. It stands on
     /// `portable/` alone: the chip's PAC makes its instances and claims
@@ -1808,7 +1808,7 @@ fn role_of_path(path: &str) -> Option<Role> {
         // A unit's or a block's directory holds its parts.
         ["ip", _, _, "block"] => Role::Unit,
         ["ip", _, _, "model"] => Role::UnitModel,
-        ["soc", _, _, "ip", _, "block"] => Role::Ip,
+        ["soc", _, _, "ip", _, "block"] => Role::ChipBlock,
         ["soc", _, _, "ip", _, "model"] => Role::BlockModel,
         // What every chip of a vendor's family shares.
         ["soc", _, "family", "registers", _] => Role::Facts,
@@ -1866,7 +1866,7 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
     let below_a_driver = matches!(
         to,
         Role::Hal
-            | Role::Ip
+            | Role::ChipBlock
             | Role::HardwareDriver
             | Role::PlatformContract
             | Role::Facts
@@ -1918,7 +1918,7 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         // A block stands on its PAC partitions alone: no other block, no HAL.
         // A block's device, and the family's register vocabulary its
         // transactions are typed by (the analog bus's fields).
-        Role::Ip => matches!(
+        Role::ChipBlock => matches!(
             to,
             Role::Pac | Role::Facts | Role::Portable | Role::HardwareAccess
         ),
@@ -1930,7 +1930,11 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
             family_driver
                 || matches!(
                     to,
-                    Role::Ip | Role::Unit | Role::Facts | Role::Portable | Role::HardwareAccess
+                    Role::ChipBlock
+                        | Role::Unit
+                        | Role::Facts
+                        | Role::Portable
+                        | Role::HardwareAccess
                 )
         }
         Role::PlatformContract => matches!(
@@ -1945,7 +1949,7 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 || matches!(
                     to,
                     Role::Pac
-                        | Role::Ip
+                        | Role::ChipBlock
                         | Role::Unit
                         | Role::PlatformContract
                         | Role::Facts
@@ -1977,7 +1981,7 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         // accessors and answers the journal.
         Role::BlockModel => matches!(
             to,
-            Role::Pac | Role::Ip | Role::Portable | Role::HardwareAccess | Role::TestSupport
+            Role::Pac | Role::ChipBlock | Role::Portable | Role::HardwareAccess | Role::TestSupport
         ),
         // A unit's model has its unit's accessors and commands, no chip and no
         // PAC.
@@ -2083,7 +2087,7 @@ fn keeps_the_backend_rule(role: Role) -> bool {
         Role::Facts
             | Role::Pac
             | Role::Hal
-            | Role::Ip
+            | Role::ChipBlock
             | Role::IpDriver
             | Role::HardwareDriver
             | Role::ChipAdapter
@@ -2437,7 +2441,7 @@ fn workspace_dependency_graph() -> BTreeMap<String, BTreeSet<String>> {
 fn may_settle(path: &str) -> bool {
     path == "soc/espressif/esp32s31/hal"
         || path == "soc/espressif/family/boot"
-        || matches!(role(path), Some(Role::Ip | Role::Unit))
+        || matches!(role(path), Some(Role::ChipBlock | Role::Unit))
         || path.starts_with("soc/espressif/esp32s31/drivers/")
         || path.starts_with("soc/espressif/family/drivers/")
         || path.starts_with("soc/espressif/family/radio/")
@@ -7692,6 +7696,7 @@ const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
             "oer-portable-records-contracts-events",
             "oer-portable-memory-hand-over",
             "oer-portable-time-values",
+            "oer-portable-values-counter",
             "oer-protocols-network-core",
             "oer-protocols-network-contracts-ethernet",
             "oer-protocols-network-wire",
@@ -8569,11 +8574,6 @@ const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
 /// result names the step that writes its code last; a correct binding says
 /// what it holds. The list only shrinks.
 const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
-    (
-        "soc/espressif/esp32s31/hal/src/radio/ieee80211/registers/he/ofdma.rs::_initial",
-        1,
-        "correct: the vendor's separate first read of the word, kept for its effect (the method's SOURCE)",
-    ),
     (
         "soc/espressif/esp32s31/hal/src/system/cores.rs::_clock",
         1,
@@ -10863,12 +10863,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_SMALL_BLOCKS,
     ),
     (
-        "soc/espressif/esp32s31/hal/src/peripherals/usb_serial_jtag.rs",
-        "clippy::disallowed_methods",
-        2,
-        BY_SMALL_BLOCKS,
-    ),
-    (
         "soc/espressif/esp32s31/hal/src/power/sleep.rs",
         "clippy::disallowed_methods",
         1,
@@ -12615,7 +12609,11 @@ mod pac_authority {
                         "soc/espressif/esp32s31/hal" | TIMER_FACTS | HART_1 | RX_RING | SENDER
                     ) || matches!(
                         super::role(owner),
-                        Some(super::Role::Ip | super::Role::ChipModels | super::Role::BlockModel)
+                        Some(
+                            super::Role::ChipBlock
+                                | super::Role::ChipModels
+                                | super::Role::BlockModel
+                        )
                     ) || (matches!(
                         owner,
                         CPU_CLOCK | BROWNOUT | LP_CLOCKS | CACHE | WATCHDOG | PSRAM | FLASH | ECC
@@ -12732,14 +12730,14 @@ fn a_unit_is_bound_to_no_chip_and_the_chip_stands_on_it() {
     for (to, path) in [
         (Role::Pac, "soc/espressif/esp32s31/pac"),
         (Role::Hal, "soc/espressif/esp32s31/hal"),
-        (Role::Ip, "soc/espressif/esp32s31/ip/pmu/block"),
+        (Role::ChipBlock, "soc/espressif/esp32s31/ip/pmu/block"),
         (Role::Unit, unit),
         (Role::Facts, "soc/espressif/esp32s31/knowledge"),
     ] {
         assert!(!role_allows(Role::Unit, to, path), "{path}");
     }
     // A chip's own block stands on its PAC, never on a unit.
-    assert!(!role_allows(Role::Ip, Role::Unit, unit));
+    assert!(!role_allows(Role::ChipBlock, Role::Unit, unit));
 }
 
 /// A model is the component `model` of its unit's or its block's directory,
@@ -12753,7 +12751,7 @@ fn a_model_is_the_model_component_of_its_unit_s_directory() {
     assert_eq!(role("ip/another/unit/model"), Some(Role::UnitModel));
     assert_eq!(
         role("soc/espressif/esp32s31/ip/memspi3/block"),
-        Some(Role::Ip)
+        Some(Role::ChipBlock)
     );
     assert_eq!(role("soc/espressif/esp32s31/ip/memspi3"), None);
     assert_eq!(
@@ -12807,7 +12805,7 @@ fn the_models_edges_keep_a_unit_s_model_off_the_chip() {
         "soc/espressif/esp32s31/ip/b/model"
     ));
     assert!(!role_allows(
-        Role::Ip,
+        Role::ChipBlock,
         Role::BlockModel,
         "soc/espressif/esp32s31/ip/b/model"
     ));

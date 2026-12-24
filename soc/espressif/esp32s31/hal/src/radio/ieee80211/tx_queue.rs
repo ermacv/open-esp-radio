@@ -18,7 +18,7 @@
 //! [`ResetMac`]: crate::radio::ieee80211::client::ResetMac
 
 use oer_ip_espressif_wifi_mac_block::{
-    MacHtAmpduCompletionObservation, MacTxAbortOutcome, MacTxCompleted, MacTxCompletionObservation,
+    MacTxAbortOutcome, MacTxBlockAckCompletion, MacTxCompleted, MacTxCompletionObservation,
     MacTxDetachStuck, MacTxEnds, MacTxProgram, MacTxQueueAborted, MacTxQueueIndex, MacTxTimedOut,
 };
 use oer_portable_values_bounded::Index;
@@ -105,7 +105,7 @@ impl<'m, M: MacPlacement> MacTransmit<'m, M> {
     pub fn take_block_ack_completion(
         &mut self,
         completed: MacTxCompleted,
-    ) -> MacHtAmpduCompletionObservation {
+    ) -> MacTxBlockAckCompletion {
         self.registers.mac.take_mac_block_ack_completion(completed)
     }
 

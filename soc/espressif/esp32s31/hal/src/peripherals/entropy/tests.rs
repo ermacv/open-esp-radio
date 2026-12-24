@@ -3,6 +3,7 @@
 use std::{vec, vec::Vec};
 
 use oer_portable_time_model::VirtualCounter;
+use oer_portable_values_counter::{Reading, Ticks};
 use oer_soc_espressif_esp32s31_pac::instances;
 
 use super::{Entropy, EntropyError, EntropyRegisters, READ_GAP};
@@ -31,10 +32,14 @@ fn the_first_read_does_not_wait_and_later_reads_keep_the_gap() {
     );
     assert_eq!(entropy.random(), Ok(HEALTHY));
     let first = entropy.last.expect("a read records its time");
-    assert_eq!(clock.now(), 101, "the first read took one sample");
+    assert_eq!(
+        clock.now(),
+        Reading::new(101),
+        "the first read took one sample"
+    );
     entropy.random().expect("a healthy generator gives a word");
     let second = entropy.last.expect("a read records its time");
-    assert!(u64::from(second.wrapping_sub(first)) >= READ_GAP.as_micros());
+    assert!(u64::from(second.since(first).count()) >= READ_GAP.as_micros());
 }
 
 #[test]
@@ -77,13 +82,13 @@ fn a_read_keeps_the_gap_across_the_counter_s_wrap() {
     let first = entropy.last.expect("a read records its sample");
     entropy.random().expect("the second read keeps the gap");
     let second = entropy.last.expect("a read records its sample");
-    assert!(u64::from(second.wrapping_sub(first)) >= READ_GAP.as_micros());
+    assert!(u64::from(second.since(first).count()) >= READ_GAP.as_micros());
     // A counter that wrapped round to the last read's sample reads "too
     // soon": the read waits one gap more, never less.
-    clock.advance(u32::MAX - 3);
+    clock.advance(Ticks::new(u32::MAX - 3));
     let before = clock.now();
     entropy.random().expect("a later read keeps the gap");
-    assert!(u64::from(clock.now().wrapping_sub(before)) >= READ_GAP.as_micros());
+    assert!(u64::from(clock.now().since(before).count()) >= READ_GAP.as_micros());
 }
 
 #[test]
@@ -107,11 +112,15 @@ fn a_read_sooner_than_the_gap_waits_it_out_and_a_later_one_does_not_wait() {
     /// 200 samples, far more than a read takes.
     struct Fast(VirtualCounter);
     impl oer_portable_time_contracts_settle::SettleCounter for Fast {
-        fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
-            limit.micros() * 100
+        type Counter = Self;
+        fn cycles(
+            &self,
+            limit: oer_portable_time_contracts_settle::SettleLimit,
+        ) -> oer_portable_values_counter::Ticks<Self::Counter> {
+            oer_portable_values_counter::Ticks::new(limit.micros() * 100)
         }
-        fn sample(&self) -> u32 {
-            self.0.sample()
+        fn sample(&self) -> oer_portable_values_counter::Reading<Self::Counter> {
+            oer_portable_values_counter::Reading::new(self.0.sample().count())
         }
     }
     let gap = u32::try_from(READ_GAP.as_micros() * 100).expect("a test gap fits");
@@ -125,22 +134,22 @@ fn a_read_sooner_than_the_gap_waits_it_out_and_a_later_one_does_not_wait() {
     entropy.random().expect("the first read does not wait");
     let first = entropy.last.expect("a read records its sample");
     // Less than the gap passes before the next read.
-    counter.0.advance(gap / 4);
+    counter.0.advance(Ticks::new(gap / 4));
     entropy.random().expect("the second read waits out the gap");
     let second = entropy.last.expect("a read records its sample");
     assert!(
-        second.wrapping_sub(first) >= gap,
+        second.since(first) >= Ticks::new(gap),
         "the second read came {} cycles after the first",
-        second.wrapping_sub(first)
+        second.since(first).count()
     );
     // More than the gap passes: the next read does not wait.
-    counter.0.advance(gap * 5);
+    counter.0.advance(Ticks::new(gap * 5));
     let before = counter.0.now();
     entropy.random().expect("a later read does not wait");
     assert!(
-        counter.0.now().wrapping_sub(before) <= 4,
+        counter.0.now().since(before) <= Ticks::new(4),
         "a read after the gap took {} samples",
-        counter.0.now().wrapping_sub(before)
+        counter.0.now().since(before).count()
     );
 }
 

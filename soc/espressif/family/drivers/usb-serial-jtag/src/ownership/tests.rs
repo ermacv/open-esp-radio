@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::vec::Vec;
 
 use oer_portable_records_diagnostics::{Note, Patience, Written};
+use oer_portable_values_counter::{Reading, Ticks};
 
 use super::{Console, Ownership, RetireError};
 use crate::EndpointRegisters;
@@ -33,17 +34,18 @@ fn cycles_now() -> u32 {
 
 impl<R: EndpointRegisters> Console for Parts<R> {
     type Endpoint = R;
-    const PATIENCE: Patience = Patience::cycles(1_000);
+    type Counter = ();
+    const PATIENCE: Patience<()> = Patience::cycles(Ticks::new(1_000));
 
     fn endpoint(&mut self) -> &mut R {
         &mut self.0
     }
 
-    fn cycles() -> u32 {
+    fn cycles() -> Reading<()> {
         CYCLE.with(|cycle| {
             let now = cycle.get();
             cycle.set(now.wrapping_add(1));
-            now
+            Reading::new(now)
         })
     }
 }

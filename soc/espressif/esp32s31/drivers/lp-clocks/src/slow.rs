@@ -23,9 +23,10 @@ use oer_ip_espressif_timg_block::{Count, Mode};
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_counter::Hertz;
 pub use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CalibrationClock;
 use oer_soc_espressif_family_boot::{
-    slow_clock::{Hertz, SlowClockFailure, SlowClockRate},
+    slow_clock::{SlowClockFailure, SlowClockRate},
     wait::{BootDeadline, BootWait, WaitFailure},
 };
 
@@ -33,13 +34,14 @@ use oer_soc_espressif_family_boot::{
 mod tests;
 
 /// The measurement's policy: the crystal counted, the slow cycles a count
-/// runs over and the crystal cycles after which the counter gives up, and
-/// the two waits.
+/// runs over and the crystal cycles after which the counter gives up, the
+/// highest rate that is one, and the two waits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Profile {
     crystal: Hertz,
     cycles: U32<15>,
     timeout: U32<25>,
+    highest: Hertz,
     end_periodic: BootWait,
     count: BootWait,
 }
@@ -51,9 +53,13 @@ impl Profile {
     /// fit the field's twenty-five.
     ///
     /// SOURCE: ESP-IDF 4d80c1b2 `rtc_time.c:26` (`CLK_CAL_TIMEOUT_THRES`).
+    ///
+    /// That timeout is the lowest rate a count can say. A count that says
+    /// more than `highest` is wrong, and is refused.
     pub const fn new(
         crystal: Hertz,
         cycles: U32<15>,
+        highest: Hertz,
         end_periodic: BootWait,
         count: BootWait,
     ) -> Self {
@@ -61,6 +67,7 @@ impl Profile {
             crystal,
             cycles,
             timeout: U32::<25>::field::<0>(cycles.place::<10>(0)),
+            highest,
             end_periodic,
             count,
         }
@@ -104,7 +111,7 @@ pub enum MeasureFailure {
 ///
 /// [`MeasureFailure::Wait`]: a wait passed its bound or the deadline;
 /// [`MeasureFailure::Count`]: the counter's own timeout, or a count that
-/// gives no rate.
+/// gives no rate or one above the profile's highest.
 pub fn measure<P: Placement, Q: Placement, C: Clock + ?Sized>(
     counter: &mut FrequencyCounter<P>,
     clock: &mut CalibrationClock<Q>,
@@ -133,6 +140,10 @@ pub fn measure<P: Placement, Q: Placement, C: Clock + ?Sized>(
     let crystal_cycles = counted
         .map_err(MeasureFailure::Wait)?
         .map_err(MeasureFailure::Count)?;
-    SlowClockRate::counted(profile.crystal, profile.cycles, crystal_cycles)
-        .map_err(MeasureFailure::Count)
+    let rate = SlowClockRate::counted(profile.crystal, profile.cycles, crystal_cycles)
+        .map_err(MeasureFailure::Count)?;
+    if rate.rate() > profile.highest {
+        return Err(MeasureFailure::Count(SlowClockFailure::RateOutOfRange));
+    }
+    Ok(rate)
 }

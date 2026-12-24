@@ -725,6 +725,33 @@ fn a_refused_offer_does_not_hold_back_the_next_in_the_first_poll() {
     });
 }
 
+/// The table of `docs/network.md`: a producer writes where the port sends from.
+#[test]
+fn a_producer_s_datagram_is_not_copied() {
+    with_local_network(|right| {
+        let Bench {
+            mut service,
+            socket,
+            line,
+            script,
+            clock,
+            ..
+        } = direct(right);
+        script.push(tag(0, 0), broadcast(), 60);
+        {
+            let mut events = ();
+            let mut run = pin!(service.run(clock, &mut events));
+            let cx = &mut Context::from_waker(Waker::noop());
+            assert!(poll(&mut run, cx).is_pending());
+        }
+        let data = data_of(tag(0, 0), 60);
+        assert_eq!(line.produced(), core::slice::from_ref(&data));
+        let mut ended = service.retire();
+        assert_eq!(super::copies::blocks(&mut ended.retired.pool, &data), 0);
+        drop(socket);
+    });
+}
+
 #[test]
 fn eight_final_refusals_spend_the_turn_and_the_next_turn_goes_on() {
     with_local_network(|right| {
@@ -1772,6 +1799,11 @@ fn a_producer_held_without_an_address_offers_once_the_lease_comes_and_the_watch_
 
 /// The peer's echo request to us.
 fn peer_pings() -> Vec<u8> {
+    pings(b"ping")
+}
+
+/// The peer's echo request with `data`.
+pub(super) fn pings(data: &[u8]) -> Vec<u8> {
     use oer_protocols_network_wire::icmp::{Echo, MessageType as Icmp};
     use oer_protocols_network_wire::ip::{DsField, Ipv4Fields};
     let request = Echo {
@@ -1780,10 +1812,10 @@ fn peer_pings() -> Vec<u8> {
         checksum: 0,
         identifier: 1,
         sequence: 1,
-        data: b"ping",
+        data,
     };
     let mut message = request.header(Icmp::Echo).to_vec();
-    message.extend_from_slice(b"ping");
+    message.extend_from_slice(data);
     let mut frame = EthernetHeader {
         destination: Eui48::new(LOCAL),
         source: Eui48::new(PEER),

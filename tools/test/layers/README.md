@@ -35,7 +35,7 @@ network's Ethernet contract its two codecs.
 | `Unit` | `ip/<vendor>/<unit>/block` | portable, hardware access. A unit whose type says `space = "byte-registers"` lies beside the SoC: its packages take `portable/` above the unsafe boundary and themselves alone, and the PAC does not take them |
 | `Facts` | a family's `registers/*`, a chip's `knowledge` | facts, portable, shared vocabulary, wire |
 | `Pac` | a chip's `pac` | units, facts, portable, hardware access |
-| `Ip` | a chip's `ip/<block>/block` | PAC, facts, portable, hardware access |
+| `ChipBlock` | a chip's `ip/<block>/block` | PAC, facts, portable, hardware access |
 | `Hal` | a chip's `hal` | PAC, units, blocks, facts, platform contracts, family hardware drivers (their register ports), portable, hardware access, test support (under its `test-support` feature only) |
 | `IpDriver` | a chip's `drivers/*` but `drivers/aes` | blocks, units, facts, family hardware drivers, portable, hardware access; no HAL |
 | `HardwareDriver` | a family's `boot`, `drivers/*`, `radio/**`; a chip's `drivers/radio/phy`; beside the path: a chip's `drivers/aes` | HAL, blocks, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher, contracts |

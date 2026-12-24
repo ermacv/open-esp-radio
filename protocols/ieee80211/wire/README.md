@@ -3,9 +3,9 @@
 `oer-protocols-ieee80211-wire`: allocation-free IEEE 802.11 frame formats, parsers, encoders
 and the constants of the standard. Fixed-width fields use `oer-portable-values-wire::bitfield!`
 declarations with standard-clause sources; bounded readers and writers handle
-byte streams. The crate holds no time, policy or state: it has no normal
-dependency on `oer-portable-time-values` or on an IEEE 802.11 crate above it
-(`oer-tools-test-layers`). Mutable exchange state, timing and selection policy belong
+byte streams. The crate holds no policy or state and reads no clock: of time it
+has the types of its fields (`oer-portable-time-values`), and it depends on no
+IEEE 802.11 crate above it (`oer-tools-test-layers`). Mutable exchange state, timing and selection policy belong
 to upper-mac, the role cores and the runtime. The lower-MAC port's codecs live
 here: the data and management MAC header (`frame::MacHeader`) with its QoS
 Control field, the legacy rates of the Supported Rates elements (`rates`) and
