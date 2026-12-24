@@ -28,7 +28,7 @@ pub fn fatal_halt<P: Platform>(
     P::fatal(|fatal| {
         let claim = match crate::retained_fault::claim(Ends::Halt) {
             Ok(claim) => claim,
-            Err(taken) => return lost::<P>(fatal, taken),
+            Err(taken) => return reset_unclaimed::<P>(fatal, taken),
         };
         if P::fatal_hart(&fatal).is_err() {
             reset_claimed_with::<P>(fatal, &claim, |_, _| ());
@@ -64,7 +64,7 @@ fn reset_recording_with<P: Platform>(
 ) {
     let claim = match crate::retained_fault::claim(Ends::Reset) {
         Ok(claim) => claim,
-        Err(taken) => return lost::<P>(fatal, taken),
+        Err(taken) => return reset_unclaimed::<P>(fatal, taken),
     };
     reset_claimed_with::<P>(fatal, &claim, record);
 }
@@ -84,7 +84,7 @@ pub(crate) fn reset_claimed<P: Platform>(
 /// reset ends does nothing: it returns, and its hart halts, masked. Any other resets the
 /// chip itself, and the record that lies there stays.
 #[cfg(target_arch = "riscv32")]
-pub(crate) fn lost<P: Platform>(fatal: P::Fatal<'_>, taken: Taken) {
+pub(crate) fn reset_unclaimed<P: Platform>(fatal: P::Fatal<'_>, taken: Taken) {
     match taken {
         Taken::Awaited => {}
         Taken::Unawaited => reset_platform_once::<P>(fatal),
@@ -153,7 +153,7 @@ fn end<P: Platform>(said: Said<'_>, report: impl FnOnce()) -> ! {
     P::fatal(|fatal| {
         let claim = match crate::retained_fault::claim(Ends::Reset) {
             Ok(claim) => claim,
-            Err(taken) => return lost::<P>(fatal, taken),
+            Err(taken) => return reset_unclaimed::<P>(fatal, taken),
         };
         let (head, text) = said.record(oer_portable_machine_riscv::hart_id() as u32);
         claim.record(&crate::panic::SLOT, head, &[text]);

@@ -435,7 +435,7 @@ pub fn handle<'i, P: oer_soc_espressif_family_contracts_platform::Platform>(
         Ok((claim, details)) => {
             crate::fatal::reset_claimed::<P>(&claim, |claim, stop| hook(claim, &details, stop))
         }
-        Err(taken) => P::fatal(|fatal| crate::fatal::lost::<P>(fatal, taken)),
+        Err(taken) => P::fatal(|fatal| crate::fatal::reset_unclaimed::<P>(fatal, taken)),
     }
 }
 fn with_panic_mask<T>(

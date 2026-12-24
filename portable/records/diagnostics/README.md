@@ -12,11 +12,14 @@ the shared conversion of its unchanged `PanicRecord` to `PreviousPanic`.
 `fault::Record` is the one staged fault format: numeric version, payload length,
 registry class, domain/reason, captured hart or an unavailable sentinel, and domain-specific context,
 280 observation bytes, checksum and a completion marker (320 bytes total).
-The codec owns no storage, election or reset. `new` refuses oversized dynamic
-payloads; `encode` checks fixed payload geometry at compile time. `peek`
-returns typed errors for incomplete, corrupt or unsupported records.
-`commit` publishes completion last; `report` clears only after its complete
-emitter succeeds. No old-format decoder is provided. Staged runtime owns the
+The codec owns no storage, election or reset. A record is written where it lies, its
+completion marker last: `write` takes parts and refuses more than a payload holds,
+`write_words` takes words, whose count is checked as the program is built. `supplement`
+writes what was read after the record beside it, in the payload's octets past the
+committed ones, with a mark, a count and a sum of its own: it is read whole or is absent,
+and the record is whole either way. `peek`
+returns typed errors for incomplete, corrupt or unsupported records; `report` clears only
+after its complete emitter succeeds. No old-format decoder is provided. Staged runtime owns the
 boot-initialized terminal election and the retained cells. Retention is best
 effort, without a power-loss or RTC-watchdog guarantee.
 

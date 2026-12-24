@@ -35,7 +35,7 @@ pub enum End<E = PreviousException> {
     Program(Reason),
     /// The program restarted the chip by its own word.
     Restart,
-    /// Nothing says: a watchdog, the supply, a lock-up.
+    /// Nothing says: a watchdog, the supply, a lock-up before any record was whole.
     Unrecorded,
 }
 

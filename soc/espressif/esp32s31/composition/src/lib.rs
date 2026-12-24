@@ -14,12 +14,10 @@
 //!   waker vtable. Images name it in every executor type
 //!   (`Executor<Esp32s31, 0>`) and declare their Embassy time driver.
 //!
-//! It also holds the chip's retained fault records, which need both the
-//! HAL's types and the runtime's retained memory and fatal path, so neither
-//! of them can hold them:
+//! It also holds what the chip adds to the runtime's fault records, which needs both the
+//! HAL's types and the runtime's fatal path, so neither of them can hold it:
 //!
-//! - [`diagnostic_text`]: a variant path as a record's text, which those
-//!   records and the image's boot-failure reasons share;
+//! - [`diagnostic_text`]: a variant path as a record's text;
 //! - [`exception`]: the exception hook of a program that observes the interrupt
 //!   controller at its end (`start::Controller`), which retains what the interrupt controller showed after the trap
 //!   beside the runtime's trap-time frame, and the next boot's report.

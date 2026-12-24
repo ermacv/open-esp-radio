@@ -130,7 +130,7 @@ guard does not trigger again, and the guard holds that frame when the
 exception bound plus the largest reached frame fits it (the guard table of
 `interrupt-stack.txt`). The handler (`trap::handle`) commits `mcause`,
 `mepc` and `mtval` as the retained CPU-exception record (`Domain::CpuException`)
-and resets through the platform's reset (`fatal::reset_claimed`); the next
+and resets through the platform's reset (`fatal`); the next
 boot's `adoption::run` reports the record. What
 `mtval` holds for a trigger hit on this core is not established. A store
 that lowers `sp` past the guard in one frame, or a write that skips it, is
@@ -181,7 +181,8 @@ checksums are no guarantee over a loss of power.
 ## How the last start ended
 
 The starts are counted, not their ends, since a watchdog, a brown-out and a lock-up leave
-no word. Each word is checked by itself and has one writer:
+no word: a lock-up inside the exception's handler finds the first exception's record there,
+and it is that record which tells the end. Each word is checked by itself and has one writer:
 
 | Word | Writer | Where |
 | --- | --- | --- |
@@ -245,9 +246,8 @@ it for a bounded stretch. The list of one image is its `interrupt-masks.txt`
 
 ## Neighbours
 
-Chip composition owns PHY and Wi-Fi fault records (`oer-soc-espressif-esp32s31-composition`).
-The runtime's generic `fatal::reset_recording` performs their final reset;
-protocol cores do not acquire that policy. The
+What a program observes at its end beside the runtime's record is the chip composition's
+(`oer-soc-espressif-esp32s31-composition`). The
 [bootstrap](../bootstrap/README.md) owns cold initialization and
 [staged layout](../../contracts/layout/README.md) owns the image boundary.
 

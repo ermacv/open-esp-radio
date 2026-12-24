@@ -190,7 +190,7 @@ pub fn handle<P: oer_soc_espressif_family_contracts_platform::Platform>(
     P::fatal(|fatal| {
         let claim = match crate::retained_fault::claim(Ends::Reset) {
             Ok(claim) => claim,
-            Err(taken) => return crate::fatal::lost::<P>(fatal, taken),
+            Err(taken) => return crate::fatal::reset_unclaimed::<P>(fatal, taken),
         };
         let mut recorded = {
             let (head, words) = exception_record(

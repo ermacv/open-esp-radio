@@ -132,8 +132,7 @@ impl Observe for Controller {
     }
 }
 
-/// A CPU exception's trap, with what the hook read after it where its record is of this
-/// trap.
+/// A CPU exception's trap, with what the hook read after it, where that was written whole.
 pub type Trapped = (PreviousException, Option<exception::Observed>);
 
 /// How the last start ended, and how many ended so in a row: what a program decides by

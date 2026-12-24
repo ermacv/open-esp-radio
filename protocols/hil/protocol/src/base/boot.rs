@@ -46,7 +46,7 @@ pub const END_NAME: usize = 32;
 /// How a start ended, as the retained memory of the chip tells the next.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
 pub enum End {
-    /// Nothing says: a watchdog, the supply, a lock-up.
+    /// Nothing says: a watchdog, the supply, a lock-up before any record was whole.
     Unrecorded,
     /// Before its program: in the bootstrap, at this stage.
     Bootstrap {

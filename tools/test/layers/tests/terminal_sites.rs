@@ -257,6 +257,8 @@ fn terminal_api(name: &str) -> bool {
     [
         "reset_recording",
         "reset_claimed",
+        "reset_claimed_with",
+        "reset_unclaimed",
         "reset_platform_once",
         "boot_failure",
         "program_fault",
