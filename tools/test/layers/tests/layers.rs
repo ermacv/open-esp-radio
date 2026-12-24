@@ -8463,7 +8463,7 @@ const CLAIMS: &[(&str, usize, &str)] = &[
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/receive.rs",
-        7,
+        6,
         BY_RADIO_PROBES,
     ),
     (
