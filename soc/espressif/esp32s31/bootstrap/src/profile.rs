@@ -138,8 +138,7 @@ const _: () = {
     }
 };
 
-/// The board's PSRAM: the layout's PSRAM region's size (the module's),
-/// the memory PLL's analog setting the HAL names.
+/// The board's PSRAM: the layout's PSRAM region's size (the module's).
 pub const PSRAM: psram::PsramProfile = const {
     let size = match psram::Size::new(
         oer_soc_espressif_esp32s31_platform_layout::LAYOUT
@@ -149,7 +148,7 @@ pub const PSRAM: psram::PsramProfile = const {
         Ok(size) => size,
         Err(_) => panic!("the layout's PSRAM fits the PSRAM window"),
     };
-    match psram::PsramProfile::octal(size, boot::MEMORY_PLL_IR_CAL_EXT_CAP) {
+    match psram::PsramProfile::octal(size) {
         Ok(profile) => profile,
         Err(_) => panic!("the PSRAM holds a cache line"),
     }
@@ -167,11 +166,12 @@ pub const PSRAM_WAITS: psram::PsramWaits = psram::PsramWaits {
             Err(_) => panic!("a boot wait has a nonzero bound"),
         }
     },
-    // Ours: the vendor's `regi2c_write_mask` waits without a bound; 1 ms
-    // bounds each of the memory PLL's analog write's four waits, as the
-    // brownout threshold's bounds its own.
-    memory_pll_analog: const {
-        match BootWait::new("psram-mpll-analog", Duration::from_millis(1)) {
+    // The vendor's `clk_ll_mpll_set_config` (ESP-IDF b30ad8ba `clk_tree_ll.h:551`)
+    // polls without a limit; the CPU PLL's bound is kept for this one. From its power
+    // to its calibration's end the PLL took 2591 cycles of the CPU, 8.1 us at 320 MHz
+    // (HW_S31_MPLL_START_20261224).
+    memory_pll_calibration: const {
+        match BootWait::new("psram-mpll-calibration", Duration::from_millis(1)) {
             Ok(wait) => wait,
             Err(_) => panic!("a boot wait has a nonzero bound"),
         }
@@ -183,7 +183,7 @@ pub const PSRAM_WAITS: psram::PsramWaits = psram::PsramWaits {
 const _: () = {
     let budget = oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET;
     if !budget.admits(PSRAM_WAITS.supply_settle)
-        || !budget.admits(PSRAM_WAITS.memory_pll_analog)
+        || !budget.admits(PSRAM_WAITS.memory_pll_calibration)
         || !budget.admits(PSRAM_WAITS.transaction)
     {
         panic!("the boot budget admits the PSRAM bring-up's waits");
@@ -361,8 +361,7 @@ pub fn apply_brownout<C: oer_portable_time_contracts_clock::Clock + ?Sized>(
         .map_err(|fault| oer_soc_espressif_family_boot::BootFailure::Wait(fault.exhausted))
 }
 
-/// The boot's failure of the PSRAM's: a wait by its name, the analog
-/// write's among them, the density as the PSRAM's, the mapping's
+/// The boot's failure of the PSRAM's: a wait by its name, the density as the PSRAM's, the mapping's
 /// as it is, lines not dropped as the caches'.
 pub fn psram_failure(
     failure: psram::PsramStartFailure,
@@ -371,7 +370,6 @@ pub fn psram_failure(
     use psram::PsramStartFailure;
     match failure {
         PsramStartFailure::Wait(wait) => BootFailure::Wait(wait),
-        PsramStartFailure::Analog(fault) => BootFailure::Wait(fault.exhausted),
         PsramStartFailure::UnsupportedDensity(code) => {
             BootFailure::Psram(PsramFailure::UnsupportedDensity(code))
         }

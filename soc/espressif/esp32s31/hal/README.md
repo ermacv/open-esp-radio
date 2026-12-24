@@ -216,14 +216,12 @@ lends it to the chip's brownout driver.
 command memory and the master's clock (`boot::AnalogMasterClock`).
 `AnalogBus::on` switches the clock on and lends the master as
 `boot::AnalogBusOn`, whose end switches the clock off; the bootstrap's
-runner lends that to the brownout's driver and, for its whole start, to the
-PSRAM's, each of which is lent the master from it (`AnalogBusOn::master`).
+runner lends that to the brownout's driver, which is lent the master from it
+(`AnalogBusOn::master`).
 The bus names nothing of the boot: each wait of a field's write is a poll of
 the user's wait under the deadline. The clock tree (`boot::BootClockTree`, its IP
 devices, which the bootstrap lends to the CPU clock's, the PSRAM's and the
-flash's drivers) is no user of the bus; the PSRAM's driver writes
-`boot::MEMORY_PLL_IR_CAL_EXT_CAP` (3) through it before the memory PLL is
-powered. The brownout's threshold field is the detector's IP block's
+flash's drivers) is no user of the bus. The brownout's threshold field is the detector's IP block's
 (`THRESHOLD`); its level is the bootstrap profile's const. Order and timeout
 live in `oer-soc-espressif-esp32s31-drivers-brownout`; the chip's waits,
 thresholds and actions live in `oer-soc-espressif-esp32s31-bootstrap`.
