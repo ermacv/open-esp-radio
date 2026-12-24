@@ -187,7 +187,7 @@ impl SupplyRecord {
 }
 
 /// Print the harts' regulator's `OER_BOOT` line: whether the voltage monitor's loop drives
-/// it, and the codes and the count that the loop had come to.
+/// it, and the codes and the count at the end of its start, from which the loop moves on.
 #[cfg(target_arch = "riscv32")]
 pub fn voltage_driven<C: EarlyText>(by: oer_soc_espressif_family_boot::voltage::CoreVoltage) {
     say::<C>(Line::CoreVoltage, |text| {
@@ -201,11 +201,11 @@ struct VoltageRecord(oer_soc_espressif_family_boot::voltage::CoreVoltage);
 #[cfg(any(test, target_arch = "riscv32"))]
 impl VoltageRecord {
     fn write(self, mut output: impl FnMut(&[u8])) {
-        use oer_soc_espressif_family_boot::voltage::{CoreVoltage, LoopReached};
+        use oer_soc_espressif_family_boot::voltage::{CoreVoltage, LoopStarted};
         output(b"OER_BOOT core-voltage=");
         match self.0 {
             CoreVoltage::Fixed => output(b"fixed"),
-            CoreVoltage::Automatic(LoopReached {
+            CoreVoltage::Automatic(LoopStarted {
                 harts,
                 lp_system,
                 count,

@@ -76,6 +76,7 @@ pub struct RuntimeResources {
     pub(super) efuse: EfuseRegisters,
     pub(super) entropy: EntropyRegisters,
     pub(super) sleep: crate::power::sleep::SleepRegisters,
+    pub(super) core_voltage: super::CoreVoltageParts,
     pub(super) reset_cause: ResetCauseRegisters,
     pub(super) hart1: Hart1Parts,
     pub(super) wifi_interrupts: WifiInterruptBanks,
@@ -156,6 +157,10 @@ pub struct Hardware {
     pub entropy: EntropyRegisters,
     /// The PMU's light-sleep request and the LP timer that wakes it.
     pub sleep: crate::power::sleep::SleepRegisters,
+    /// The regulators of the harts and of the LP system, and on a calibrated chip the loop
+    /// that drives them, running, as the bootstrap handed it over. A read of the codes writes
+    /// nothing; to let the parts go writes nothing either, and the loop runs on.
+    pub core_voltage: super::CoreVoltageParts,
     pub reset_cause: ResetCauseRegisters,
     pub wifi_interrupts: WifiInterruptBanks,
     pub radio: RadioHardware,
@@ -224,6 +229,7 @@ impl Port for RuntimePort {
             efuse,
             entropy,
             sleep,
+            core_voltage,
             reset_cause,
             hart1,
             wifi_interrupts,
@@ -253,6 +259,7 @@ impl Port for RuntimePort {
                 efuse,
                 entropy,
                 sleep,
+                core_voltage,
                 reset_cause,
                 wifi_interrupts,
                 radio,

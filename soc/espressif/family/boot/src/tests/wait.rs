@@ -231,6 +231,22 @@ fn a_device_s_wait_counts_its_bound_from_its_own_start() {
     );
 }
 
+/// A settle begun at the very end of a tick has its whole bound yet.
+#[test]
+fn a_hold_begun_at_a_tick_s_end_lasts_its_whole_bound() {
+    let clock = Fine {
+        nanos: Cell::new(899),
+        step_nanos: Cell::new(0),
+    };
+    let deadline = BootDeadline::<_, Boot>::start(&clock, budget(1_000));
+    clock.step_nanos.set(100);
+    let started = clock.nanos.get() + 100;
+    assert_eq!(deadline.hold(WAIT), Ok(()));
+    let held = clock.nanos.get() - started;
+    let bound = WAIT.bound().as_micros() * 1_000;
+    assert!((bound..=bound + 1_100).contains(&held), "{held} ns");
+}
+
 /// Time kept in nanoseconds and shown in whole microseconds, moved
 /// `step_nanos` at every read: a clock whose tick turns between reads.
 struct Fine {

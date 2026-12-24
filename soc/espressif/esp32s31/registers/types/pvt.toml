@@ -5,7 +5,7 @@ schema = 3
 
 [type]
 name = "PVT"
-description = "The voltage monitor (process, voltage, temperature): delay cells that a clock's edge is counted through, a loop that moves the regulators' codes to hold that count between two limits, and a charge pump."
+description = "The voltage monitor (process, voltage, temperature): delay cells that a clock's edge is counted through, a loop that moves the regulators' codes to bring that count between two limits, where it holds it at rest, and a charge pump."
 sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG", "ESP_IDF_B30AD8BA_S31_PVT_LOOP", "HW_S31_VOLTAGE_MONITOR_20261224"]
 
 [review]
@@ -323,7 +323,7 @@ description = "The loop runs."
 [[registers]]
 name = "COMB_PD_SITE2_UNIT0_VT1_CONF1"
 offset = 0xd8
-description = "Monitor 0 of the TOP domain's second site; its limit is the loop's upper limit."
+description = "Monitor 0 of the TOP domain's site 2, the third; its limit is the loop's upper limit."
 reset = { value = 0x50 }
 reserved = { mask = 0x7ffc00, sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"] }
 
@@ -360,7 +360,7 @@ description = "The count lies below the limit."
 [[registers]]
 name = "COMB_PD_SITE2_UNIT1_VT1_CONF1"
 offset = 0xdc
-description = "Monitor 1 of the TOP domain's second site; its limit is the loop's lower limit."
+description = "Monitor 1 of the TOP domain's site 2, the third; its limit is the loop's lower limit."
 reset = { value = 0x50 }
 reserved = { mask = 0x7ffc00, sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"] }
 
@@ -397,7 +397,7 @@ description = "The count lies below the limit."
 [[registers]]
 name = "COMB_PD_SITE2_UNIT2_VT1_CONF1"
 offset = 0xe0
-description = "Monitor 2 of the TOP domain's second site; its limit is the charge pump's limit."
+description = "Monitor 2 of the TOP domain's site 2, the third; its limit is the charge pump's limit."
 reset = { value = 0x50 }
 reserved = { mask = 0x7ffc00, sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"] }
 

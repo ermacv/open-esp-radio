@@ -229,13 +229,15 @@ impl<'clock, C: Clock<D> + ?Sized, D: Deadlines> BootDeadline<'clock, C, D> {
         }
     }
 
-    /// Hold for exactly `wait`'s bound: a fixed settle the source states
-    /// (a PLL after its calibration, a regulator after its enable). Fails at
+    /// Hold for `wait`'s bound at least, and one [`TICK`] more at most: a fixed settle the
+    /// source states (a PLL after its calibration, a regulator after its enable). Fails at
     /// once, without waiting, when the hold would end past the deadline.
     pub fn hold(&self, wait: BootWait) -> Result<(), WaitFailure> {
         let start = self.clock.now();
+        // One tick more: the start's tick may be nearly over when it is read.
         let end = start
             .checked_add(on_its_clock(wait.bound))
+            .and_then(|end| end.checked_add(on_its_clock(TICK)))
             .ok_or(WaitFailure::DeadlineExceeded(wait.name))?;
         if end > self.end {
             return Err(WaitFailure::DeadlineExceeded(wait.name));

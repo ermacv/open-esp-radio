@@ -68,3 +68,16 @@ fn the_lp_system_s_supply_is_the_vendor_s_active_state() {
         assert_eq!(changed(&before, &after).len(), 1, "one word");
     }
 }
+
+/// The loop's codes, each its regulator's: the harts' 23 and the LP system's 31, as the
+/// loop came to them.
+///
+/// SOURCE: HW_S31_VOLTAGE_MONITOR_20261224.
+#[test]
+fn a_reading_tells_the_harts_code_from_the_lp_system_s() {
+    let mut words = memory(0);
+    // As read on s31-b and s31-c with the loop running.
+    words[0x34 / 4] = 0xd004_2ff0;
+    let codes = supply(&mut words).loop_codes();
+    assert_eq!((codes.harts.get(), codes.lp_system.get()), (23, 31));
+}

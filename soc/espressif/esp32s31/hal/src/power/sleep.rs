@@ -4,8 +4,9 @@
 //! [`SleepRegisters`] implements the family sleep port
 //! (`oer_soc_espressif_family_drivers_pmu::sleep::Registers`), one register operation per
 //! method. The state it writes powers no domain down and keeps the PLLs, the
-//! main crystal and the fast RC oscillator on, with the regulators at their
-//! active output: only the CPU stalls, and the clock gates follow the
+//! main crystal and the fast RC oscillator on, with the regulators at the active
+//! state's fixed code ([`ACTIVE_OUTPUT`]; not at the code of the automatic voltage's loop,
+//! which drives the active state on a calibrated chip): only the CPU stalls, and the clock gates follow the
 //! request. The active state a wake returns to is the bootstrap's
 //! (`oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower`), written at the start.
 //!
@@ -277,7 +278,7 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
                 .set_hp_sleep_pd_cur(PowerDown::Powered)
                 .set_sleep();
         });
-        // Both regulators keep their active output while the crystal stays on.
+        // Both regulators keep the active state's fixed code while the crystal stays on.
         // SOURCE: `pmu_sleep.c:229-234` (kept unless the crystal and the fast RC
         // oscillator both power down).
         state.modify_hp_sleep_hp_regulator0(|w| {

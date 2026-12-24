@@ -1,8 +1,8 @@
 //! The loop's start and its stop on the journal of register accesses: their order, their
 //! settles, and a start that the boot's deadline ends half way.
 
-use super::{Devices, LoopDistance, Waits, hold_baseband_pll, start};
-use oer_portable_machine_mmio::Block;
+use super::{AutomaticVoltage, Devices, LoopDistance, Waits, hold_baseband_pll, start};
+use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Region, Unmarked};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
@@ -33,7 +33,7 @@ const fn wait(name: &'static str, micros: u64) -> BootWait {
 const WAITS: Waits = Waits {
     settle: wait("voltage-settle", 10),
     loop_start: wait("voltage-loop", 30),
-    reached: wait("voltage-reached", 1_000),
+    started: wait("voltage-started", 1_000),
 };
 
 /// What one write did, of what the order is about.
@@ -93,9 +93,17 @@ fn told(log: &Log) -> Vec<Did> {
     told
 }
 
-/// Start the loop under a boot's budget of `budget` microseconds, let `running` see it, and
-/// let it go: the journal of all of it, and what the start answered.
+type Running<'a, 'log> =
+    AutomaticVoltage<'a, Hooked<'log, Log>, Hooked<'log, Log>, Hooked<'log, Log>>;
+
+/// Start the loop under a boot's budget of `budget` microseconds, and let it go: the journal
+/// of all of it, and what the start answered.
 fn run(budget: u64) -> (Log, Result<(), WaitFailure>) {
+    run_to(budget, |_, running| drop(running))
+}
+
+/// The same, `end` ending the loop.
+fn run_to(budget: u64, end: impl FnOnce(&Log, Running<'_, '_>)) -> (Log, Result<(), WaitFailure>) {
     let mut log = Log::new(AsWritten);
     let pmu = log.block(regions::pmu::REGION, 0);
     let clkrst = log.block(regions::hp_sys_clkrst::REGION, 0);
@@ -135,7 +143,7 @@ fn run(budget: u64) -> (Log, Result<(), WaitFailure>) {
             WAITS,
             &deadline,
         )
-        .map(drop)
+        .map(|running| end(log, running))
     };
     (log, answered)
 }
@@ -170,6 +178,36 @@ fn the_loop_starts_in_the_vendor_s_order_and_stops_with_the_register_first() {
     assert_eq!(told[0], Did::Select(Drive::Register));
     assert_eq!(told[1..8], START);
     assert_eq!(told[8..], STOP);
+}
+
+/// A program that hands the chip on leaves the loop running and the regulators to it.
+#[test]
+fn a_hand_off_leaves_the_loop_running_and_writes_nothing() {
+    let mut before = 0;
+    let (log, answered) = run_to(10_000, |log, running| {
+        before = log.accesses().len();
+        running.hand_off();
+    });
+    assert!(answered.is_ok());
+    assert_eq!(log.accesses().len(), before, "no access behind the start");
+    assert_eq!(told(&log)[1..], START);
+}
+
+#[test]
+fn a_reading_writes_nothing() {
+    let (log, _) = run_to(10_000, |log, running| {
+        let before = log.accesses().len();
+        let _reading = running.read();
+        let after = log.accesses();
+        assert!(after.len() > before, "it reads the hardware");
+        assert!(
+            after[before..]
+                .iter()
+                .all(|access| access.direction == Direction::Read)
+        );
+        running.hand_off();
+    });
+    assert_eq!(told(&log)[1..], START);
 }
 
 /// The loop's code is copied while the register still drives.
@@ -210,7 +248,7 @@ fn a_start_that_the_deadline_ends_is_taken_down() {
         (18, "voltage-settle", 5),
         (40, "voltage-loop", 6),
         (60, "voltage-settle", 6),
-        (900, "voltage-reached", 7),
+        (900, "voltage-started", 7),
     ] {
         let (log, answered) = run(budget);
         assert_eq!(

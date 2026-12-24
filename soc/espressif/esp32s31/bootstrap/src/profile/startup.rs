@@ -270,7 +270,7 @@ impl BootProfile for S31 {
         ),
         oer_soc_espressif_family_boot::BootFailure,
     > {
-        use oer_soc_espressif_family_boot::voltage::{CoreVoltage, LoopReached};
+        use oer_soc_espressif_family_boot::voltage::{CoreVoltage, LoopStarted};
         let CoreVoltageParts {
             supply,
             monitor,
@@ -294,12 +294,17 @@ impl BootProfile for S31 {
             deadline,
         )?;
         let reading = driven.read();
-        let reached = LoopReached {
+        let started = LoopStarted {
             harts: reading.codes.harts.to_u8(),
             lp_system: reading.codes.lp_system.to_u8(),
             count: reading.count.get(),
         };
-        Ok((Some(driven), CoreVoltage::Automatic(reached)))
+        Ok((Some(driven), CoreVoltage::Automatic(started)))
+    }
+    fn hand_off_voltage(kept: Self::VoltageKept<'_>) {
+        if let Some(driven) = kept {
+            driven.hand_off();
+        }
     }
     fn slow_clock(
         owner: &mut Self::SlowClock,
