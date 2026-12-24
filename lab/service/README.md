@@ -183,7 +183,7 @@ the air, shared at least.
   confirmed or unconfirmed result; an intent the journal refuses writes
   nothing, and an unconfirmed change is never retried. A station's own
   limits end with the station. A monitor capture needs the router held
-  exclusively: it streams one channel's pcap as the operation's output
+  exclusively: it streams one channel's pcap, at the width asked for, as the operation's output
   alone, until the operation stops, and tells its client `Ready` (a reply
   apart from the bytes) once `tcpdump` listens (`oer-lab-router::monitor`); an
   output its client does not take ends it, and the bytes refused are
