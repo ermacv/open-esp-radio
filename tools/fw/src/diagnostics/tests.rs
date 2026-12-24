@@ -167,3 +167,29 @@ fn arbitrary_read_boundaries_preserve_the_rendered_records() {
         );
     }
 }
+
+/// The records that went out while the board was off USB are lost, and those after are in order.
+#[test]
+fn a_console_opened_again_goes_on_from_the_first_record_it_hears() {
+    let note = |sequence| {
+        let mut bytes = Vec::new();
+        Console::starting_at(write(&mut bytes), sequence)
+            .note(&oer_portable_records_diagnostics::Note::runtime_fail(
+                oer_portable_records_diagnostics::name!("refused"),
+            ))
+            .unwrap();
+        bytes
+    };
+    let reopened = format!("{}\r\n", crate::console::REOPENED).into_bytes();
+    let bytes = [note(0), reopened.clone(), note(2), note(3)].concat();
+    let text = rendered(&bytes).unwrap();
+    assert_eq!(text.matches("reason=refused").count(), 3, "{text}");
+    assert!(text.contains(crate::console::REOPENED));
+    // Without it, and after it, a missing record is an error.
+    for lost in [
+        [note(0), note(2)].concat(),
+        [note(0), reopened, note(2), note(4)].concat(),
+    ] {
+        assert!(rendered(&lost).is_err());
+    }
+}

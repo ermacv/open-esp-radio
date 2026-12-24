@@ -14,7 +14,10 @@ use oer_lab_client::client::{Client, Running};
 use oer_lab_client::protocol::{LeaseRequest, Operation};
 use oer_lab_records::claims::Claim;
 
-use crate::image;
+use crate::{
+    console::{Followed, Opened, REOPENS, Stops, lines},
+    image,
+};
 use oer_build_image_build::{Check, Enforced, Result};
 use oer_build_image_bundle::ImageBundle;
 
@@ -122,48 +125,29 @@ fn write_image(
     Ok(())
 }
 
-/// The lines of a console stream, each without its line ending; the channel
-/// ends with the stream.
-fn lines(console: Running) -> std::sync::mpsc::Receiver<Vec<u8>> {
-    let (send, lines) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        use std::io::BufRead as _;
-        for line in std::io::BufReader::new(console).split(b'\n') {
-            let Ok(mut line) = line else {
-                break;
-            };
-            if line.last() == Some(&b'\r') {
-                line.pop();
-            }
-            if send.send(line).is_err() {
-                break;
-            }
-        }
-    });
-    lines
+/// The console operation of `board`, with a reset into its image where `reset`.
+fn console(
+    client: &mut Client,
+    board: &stand::Board,
+    reset: bool,
+) -> std::result::Result<Running, String> {
+    client.start(Operation::Console {
+        board: board.mac.clone(),
+        reset,
+    })
 }
 
-/// The next console line within `within`: `Ok(None)` when none came,
-/// an error when the console closed.
-fn next_line(
-    lines: &std::sync::mpsc::Receiver<Vec<u8>>,
-    within: Duration,
-) -> std::result::Result<Option<Vec<u8>>, ()> {
-    let deadline = Instant::now() + within;
-    loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        match lines.recv_timeout(remaining) {
-            // An empty message only keeps the reader alive.
-            Ok(line) if line.is_empty() => {
-                if remaining.is_zero() {
-                    return Ok(None);
-                }
-            }
-            Ok(line) => return Ok(Some(line)),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return Ok(None),
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err(()),
-        }
-    }
+/// The lines of `board`'s console, followed over the resets that take its USB away; opened first
+/// with a reset into its image where `reset`.
+fn follow(
+    client: &mut Client,
+    board: &stand::Board,
+    reset: bool,
+) -> Result<Followed<Stops, impl FnMut() -> Opened<Stops>>> {
+    let first = lines(console(client, board, reset)?);
+    Ok(Followed::new(first, REOPENS, move || {
+        console(client, board, false).map(lines)
+    }))
 }
 
 /// An image's verdict.
@@ -242,12 +226,7 @@ pub fn run(
     let mut log = std::fs::File::create(&log_path)?;
     let mut raw_log = std::fs::File::create(run.join("console.raw.txt"))?;
     let mut diagnostics = crate::diagnostics::Decoder::default();
-    let console = client.start(Operation::Console {
-        board: board.mac.clone(),
-        reset: true,
-    })?;
-    let stop = console.input();
-    let lines = lines(console);
+    let mut lines = follow(&mut client, &board, true)?;
     eprintln!(
         "fw: {} reset into {image}; reading its console for {}s",
         board.id,
@@ -258,8 +237,8 @@ pub fn run(
         let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
             break None;
         };
-        match next_line(&lines, remaining) {
-            Ok(Some(line)) => {
+        match lines.next(remaining)? {
+            Some(line) => {
                 raw_log.write_all(&line)?;
                 raw_log.write_all(b"\n")?;
                 let Some(text) = diagnostics.line(&line)? else {
@@ -271,11 +250,9 @@ pub fn run(
                     break Some(verdict);
                 }
             }
-            Ok(None) => break None,
-            Err(()) => return Err("the board's console closed".into()),
+            None => break None,
         }
     };
-    let _ = stop.cancel();
     drop(lines);
     eprintln!("fw: log {}", log_path.display());
     let code = match verdict {
@@ -301,6 +278,13 @@ fn end_lease(client: &mut Client, code: ExitCode) -> ExitCode {
     ended.exit_code(code)
 }
 
+/// Print what the device wrote on `link` beside its frames.
+fn print_notes(link: &oer_hil_host_link::Link) {
+    for note in link.take_notes().lines {
+        println!("{note}");
+    }
+}
+
 /// `run` of an image whose console speaks the HIL protocol: it prints no
 /// `OER-RESULT:`, its verdict is its scenario's (`cargo hil run`). The board
 /// is reset into the image and its link opened; the exit says only whether
@@ -317,26 +301,36 @@ fn hil_run(
         .as_ref()
         .map(|staged| staged.runtime_crc32)
         .ok_or("the image is not staged: it has no identity to check")?;
-    let console = client.start(Operation::Console {
-        board: board.mac.clone(),
-        reset: true,
-    })?;
-    let line = oer_lab_client::line::bridge(console)?;
-    let link = oer_hil_host_link::Link::start(
-        Box::new(line),
-        std::sync::Arc::new(oer_os_clock::HostClock::new()),
-    )?;
+    let mut open = |reset| -> Result<oer_hil_host_link::Link> {
+        let line = oer_lab_client::line::bridge(console(&mut client, board, reset)?)?;
+        Ok(oer_hil_host_link::Link::start(
+            Box::new(line),
+            std::sync::Arc::new(oer_os_clock::HostClock::new()),
+        )?)
+    };
+    let deadline = Instant::now() + timeout;
+    let mut link = open(true)?;
     eprintln!(
         "fw: {} reset into {image}, which speaks the HIL protocol: waiting {}s for its Hello; \
          its verdict is its scenario's (`cargo hil run`)",
         board.id,
         timeout.as_secs()
     );
-    let booted = link.boot(timeout);
-    let notes = link.take_notes();
-    for note in notes.lines {
-        println!("{note}");
-    }
+    // A start may begin with the reset of the whole chip that the program before it asked for,
+    // whatever image that was: the line closes, and the board is back on USB soon after.
+    let mut openings = 0..REOPENS.openings;
+    let booted = loop {
+        let booted = link.boot(deadline.saturating_duration_since(Instant::now()));
+        let closed = matches!(booted, Err(oer_hil_host_link::LinkError::Transport(_)));
+        if !closed || openings.next().is_none() || Instant::now() >= deadline {
+            break booted;
+        }
+        print_notes(&link);
+        eprintln!("fw: the console closed; waiting for the board");
+        std::thread::sleep(REOPENS.pause);
+        link = open(false)?;
+    };
+    print_notes(&link);
     drop(link);
     let code = match booted {
         Ok(boot) if boot.hello.image_crc32 == expected => {
@@ -368,21 +362,17 @@ fn hil_run(
 pub fn monitor(parent: oer_os_process::Parent, selector: &str, start: bool) -> Result<()> {
     let board = board(selector)?;
     let mut client = lease(parent, &board)?;
-    let lines = lines(client.start(Operation::Console {
-        board: board.mac.clone(),
-        reset: start,
-    })?);
+    let mut lines = follow(&mut client, &board, start)?;
     eprintln!("fw: console of {}", board.id);
     let mut diagnostics = crate::diagnostics::Decoder::default();
     loop {
-        match next_line(&lines, Duration::from_secs(1)) {
-            Ok(Some(line)) => match diagnostics.line(&line) {
-                Ok(Some(text)) => println!("{text}"),
-                Ok(None) => {}
-                Err(error) => eprintln!("fw: {error}"),
-            },
+        let Some(line) = lines.next(Duration::from_secs(1))? else {
+            continue;
+        };
+        match diagnostics.line(&line) {
+            Ok(Some(text)) => println!("{text}"),
             Ok(None) => {}
-            Err(()) => return Err("the board's console closed".into()),
+            Err(error) => eprintln!("fw: {error}"),
         }
     }
 }
