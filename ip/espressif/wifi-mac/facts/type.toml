@@ -2440,11 +2440,11 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."ENABLE.BIT_12_OPAQUE"]
-sources = ["BLOB_LIBPP_HAL_INIT_TAIL", "S31_MMIO_DECLARED_20104C40", "BLOB_WIFI_MAC_SNAPSHOT_SERVICE_20261027"]
+sources = ["BLOB_LIBPP_HAL_INIT_MASK_20261224", "BLOB_LIBPP_HAL_INIT_TAIL", "S31_MMIO_DECLARED_20104C40", "BLOB_WIFI_MAC_SNAPSHOT_SERVICE_20261027"]
 accuracy = "exact"
 
 [review.entity."ENABLE.BIT_13_OPAQUE"]
-sources = ["BLOB_LIBPP_HAL_INIT_TAIL", "S31_MMIO_DECLARED_20104C40", "BLOB_WIFI_MAC_SNAPSHOT_SERVICE_20261027"]
+sources = ["BLOB_LIBPP_HAL_INIT_MASK_20261224", "BLOB_LIBPP_HAL_INIT_TAIL", "S31_MMIO_DECLARED_20104C40", "BLOB_WIFI_MAC_SNAPSHOT_SERVICE_20261027"]
 accuracy = "exact"
 
 [review.entity."ENABLE.RX_SUCCESS"]
@@ -2720,19 +2720,19 @@ sources = ["S31_MMIO_DECLARED_20104C60"]
 [review.entity."GATE_CONTROL.BIT_31_OPAQUE"]
 sources = ["S31_MMIO_DECLARED_20104C60"]
 
-[review.entity."WORD_0C68_OPAQUE"]
-sources = ["BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104"]
+[review.entity."RX_DESCRIPTOR_UPPER_LIMIT"]
+sources = ["BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104"]
 accuracy = "exact"
 
-[review.entity."WORD_0C68_OPAQUE.BITS_0_19_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_20104C68", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104"]
+[review.entity."RX_DESCRIPTOR_UPPER_LIMIT.OFFSET"]
+sources = ["BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125", "S31_MMIO_DECLARED_20104C68", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104"]
 
-[review.entity."WORD_0C6C_OPAQUE"]
-sources = ["BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104"]
+[review.entity."RX_DESCRIPTOR_LOWER_LIMIT"]
+sources = ["BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104"]
 accuracy = "exact"
 
-[review.entity."WORD_0C6C_OPAQUE.BITS_0_19_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_20104C6C", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104"]
+[review.entity."RX_DESCRIPTOR_LOWER_LIMIT.OFFSET"]
+sources = ["BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125", "S31_MMIO_DECLARED_20104C6C", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104"]
 
 [review.entity."RX_DESCRIPTOR_HIGH_WINDOW"]
 sources = ["HW_WIFIMAC_RESET_THEN_KEYS_ERASED_20261223", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "ROM_REV0_HAL_MAC_RX_LAST_DESCRIPTOR", "HIL_OPEN_RX_LIVE_APPEND_2026_07_27"]
@@ -10295,13 +10295,13 @@ description = "Enable for the MAC watchdog event."
 name = "BIT_12_OPAQUE"
 bits = "12"
 class = "plain"
-description = "Unknown event enabled by the complete cold receive mask. The common vendor FIQ includes this lane in its aggregate nonempty test and full-snapshot acknowledgement before dispatch, with no separate bit test or task action for it. Neither the cold enable image nor that acknowledgement identifies a producer. SOURCE: BLOB_WIFI_MAC_SNAPSHOT_SERVICE_20261027."
+description = "Unknown event, enabled by the pin's cold receive mask and by none of the head's (BLOB_LIBPP_HAL_INIT_MASK_20261224). The common vendor FIQ includes this lane in its aggregate nonempty test and full-snapshot acknowledgement before dispatch, with no separate bit test or task action for it. Neither the cold enable image nor that acknowledgement identifies a producer. SOURCE: BLOB_WIFI_MAC_SNAPSHOT_SERVICE_20261027."
 
 [[registers.fields]]
 name = "BIT_13_OPAQUE"
 bits = "13"
 class = "plain"
-description = "Unknown event enabled by the complete cold receive mask. The common vendor FIQ includes this lane in its aggregate nonempty test and full-snapshot acknowledgement before dispatch, with no separate bit test or task action for it. Neither the cold enable image nor that acknowledgement identifies a producer. SOURCE: BLOB_WIFI_MAC_SNAPSHOT_SERVICE_20261027."
+description = "Unknown event, enabled by the pin's cold receive mask and by none of the head's (BLOB_LIBPP_HAL_INIT_MASK_20261224). The common vendor FIQ includes this lane in its aggregate nonempty test and full-snapshot acknowledgement before dispatch, with no separate bit test or task action for it. Neither the cold enable image nor that acknowledgement identifies a producer. SOURCE: BLOB_WIFI_MAC_SNAPSHOT_SERVICE_20261027."
 
 [[registers.fields]]
 name = "RX_SUCCESS"
@@ -10673,26 +10673,28 @@ bits = "31:24"
 class = "read-only"
 
 [[registers]]
-name = "WORD_0C68_OPAQUE"
+name = "RX_DESCRIPTOR_UPPER_LIMIT"
 offset = 0xc68
-description = "The inspected startup chain wifi_hw_start -> ic_set_interrupt_handler -> hal_init -> mac_rxbuf_init writes 0xfffff to the low twenty bits before RX descriptor publication. Its units and individual hardware function remain unknown; no buffer-count, length or threshold identity is established."
+description = "The last offset the walker may load a descriptor from, below the high bits RX_DESCRIPTOR_HIGH_WINDOW gives. A name of ours: the vendor has none, and that the three words are a window is our reading of their constants and of its commit's message. mac_rxbuf_init writes the last offset of the chip's internal SRAM (0x7ffff on the ESP32-S31) before the base; until the vendor's change of 2026-11-25 it wrote 0xfffff. SOURCE: BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125."
 
 [[registers.fields]]
-name = "BITS_0_19_OPAQUE"
+name = "OFFSET"
 bits = "19:0"
 class = "plain"
 write-range = { min = 0x0, max = 0xfffff }
+description = "Bits 19:0 of the last address."
 
 [[registers]]
-name = "WORD_0C6C_OPAQUE"
+name = "RX_DESCRIPTOR_LOWER_LIMIT"
 offset = 0xc6c
-description = "The inspected startup chain wifi_hw_start -> ic_set_interrupt_handler -> hal_init -> mac_rxbuf_init writes four to the low twenty bits before RX descriptor publication. Its units and individual hardware function remain unknown; no buffer-count, length or threshold identity is established."
+description = "The first offset the walker may load a descriptor from, read as RX_DESCRIPTOR_UPPER_LIMIT is. mac_rxbuf_init writes four before the base, so a null lies under it. SOURCE: BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125."
 
 [[registers.fields]]
-name = "BITS_0_19_OPAQUE"
+name = "OFFSET"
 bits = "19:0"
 class = "plain"
 write-range = { min = 0x0, max = 0xfffff }
+description = "Bits 19:0 of the first address."
 
 [[registers]]
 name = "RX_DESCRIPTOR_HIGH_WINDOW"

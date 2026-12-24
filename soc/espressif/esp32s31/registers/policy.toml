@@ -1663,33 +1663,36 @@ value = 0
 whole-word = true
 sources = ["BLOB_LIBBTDM_LP_PENDING_WORDS_CURRENT", "HW_BLE_LP_CAUSES_2026_10_26", "BLOB_BX16_LIBBTDM_LP_IMAGE_LANES_20261027"]
 
+# The modem's clock changes its source in two stores: both sources' gates off
+# with the selector as it stands, then the selector moved and the target's gate
+# on in one. The two sources never run together at the selector.
 [[fixed-register-images]]
 name = "prepare_open_modem_pll_source_gate"
 register = "HP_SYS_CLKRST.MODEM_CONF"
-value = 0x00000015
+value = 0x00000005
 whole-word = true
-sources = ["ESP_IDF_4D59230D_S31_MODEM_PLL_GATE"]
+sources = ["ESP_IDF_B30AD8BA_S31_MODEM_CLOCK_SOURCE", "ESP_IDF_4D59230D_S31_MODEM_PLL_GATE"]
 
 [[fixed-register-images]]
 name = "prepare_close_modem_pll_source_gate"
 register = "HP_SYS_CLKRST.MODEM_CONF"
-value = 0x0000002d
+value = 0x0000000d
 whole-word = true
-sources = ["ESP_IDF_4D59230D_S31_MODEM_PLL_GATE"]
+sources = ["ESP_IDF_B30AD8BA_S31_MODEM_CLOCK_SOURCE", "ESP_IDF_4D59230D_S31_MODEM_PLL_GATE"]
 
 [[fixed-register-images]]
 name = "open_modem_pll_source_gate"
 register = "HP_SYS_CLKRST.MODEM_CONF"
 value = 0x0000001d
 whole-word = true
-sources = ["ESP_IDF_4D59230D_S31_MODEM_PLL_GATE"]
+sources = ["ESP_IDF_B30AD8BA_S31_MODEM_CLOCK_SOURCE", "ESP_IDF_4D59230D_S31_MODEM_PLL_GATE"]
 
 [[fixed-register-images]]
 name = "close_modem_pll_source_gate"
 register = "HP_SYS_CLKRST.MODEM_CONF"
 value = 0x00000025
 whole-word = true
-sources = ["ESP_IDF_4D59230D_S31_MODEM_PLL_GATE"]
+sources = ["ESP_IDF_B30AD8BA_S31_MODEM_CLOCK_SOURCE", "ESP_IDF_4D59230D_S31_MODEM_PLL_GATE"]
 
 [[fixed-register-images]]
 name = "clear_bluetooth_primary_baseline_bank_0"

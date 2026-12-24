@@ -4,9 +4,11 @@
 //! `RX_DESCRIPTOR_HIGH_WINDOW` only to its placement's prefix, and the
 //! append/reload request is the generated doorbell with its pending read.
 
-use oer_portable_memory_dma::DmaRef;
+use oer_portable_memory_dma::{DmaRef, DmaWindow as Window};
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::layouts::WifiRxDmaDescriptor;
 
+use crate::layouts::DmaWindow;
 use crate::radio::ieee80211::registers::{MacPlacement, WifiRxDmaRegisters};
 
 /// Field-level observation of `RX_NEXT_DESCRIPTOR`.
@@ -33,18 +35,24 @@ impl MacRxNextDescriptorObservation {
     }
 }
 
-/// The opaque twenty-bit initialization image published to `0x0c68` before
-/// the descriptor base. Its units and hardware function are not established.
+/// The last offset the walker may load a descriptor from: the end of the
+/// chip's DMA window, its internal SRAM.
 ///
-/// SOURCE: complete pinned `libpp.a[hal_mac.o]::mac_rxbuf_init`.
-const RX_C68_INIT_IMAGE: oer_portable_values_bounded::bits::U32<20> =
-    oer_portable_values_bounded::bits::U32::constant::<0x000f_ffff>();
+/// The vendor wrote `0xfffff`, half a megabyte past the memory, until its
+/// "workaround to fix cpu lockup caused by rx reload null". Our ring does bring
+/// the walker to a null: a tail's link is zero, and `NEXT` reads zero once the
+/// tail is written (`HW_RX_BASE_TAKEN_AT_NEXT_ZERO_20261127`); a doorbell
+/// follows the link that ends it. No run of ours has shown the lockup. How a
+/// null, which lies under [`FIRST_OFFSET`], comes to an address above the memory
+/// is not known.
+///
+/// SOURCE: `BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125`.
+const LAST_OFFSET: U32<20> = U32::field::<0>(<DmaWindow as Window>::RANGE.end - 1);
 
-/// The opaque twenty-bit value `mac_rxbuf_init` publishes to `0x0c6c`.
+/// The first offset the walker may load a descriptor from: none is at zero.
 ///
-/// SOURCE: complete pinned `libpp.a[hal_mac.o]::mac_rxbuf_init`.
-const RX_C6C_INIT_IMAGE: oer_portable_values_bounded::bits::U32<20> =
-    oer_portable_values_bounded::bits::U32::constant::<4>();
+/// SOURCE: `BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125`.
+const FIRST_OFFSET: U32<20> = U32::constant::<4>();
 
 impl<M: MacPlacement> WifiRxDmaRegisters<M> {
     /// Initialize the RX walker configuration without publishing a descriptor.
@@ -52,12 +60,13 @@ impl<M: MacPlacement> WifiRxDmaRegisters<M> {
     /// SOURCE: first four RMWs of complete pinned
     /// `libpp.a[hal_mac.o]::mac_rxbuf_init`. Its final descriptor-base store
     /// is deliberately excluded because the RX ring owner publishes it later.
+    /// The first word's value is the vendor's later one ([`LAST_OFFSET`]).
     pub(crate) fn initialize_mac_rx_buffer_prefix(&mut self) {
-        self.dma.modify_word_0c68_opaque(|w| {
-            w.set_bits_0_19_opaque(RX_C68_INIT_IMAGE);
+        self.dma.modify_rx_descriptor_upper_limit(|w| {
+            w.set_offset(LAST_OFFSET);
         });
-        self.dma.modify_word_0c6c_opaque(|w| {
-            w.set_bits_0_19_opaque(RX_C6C_INIT_IMAGE);
+        self.dma.modify_rx_descriptor_lower_limit(|w| {
+            w.set_offset(FIRST_OFFSET);
         });
         self.dma.modify_rx_descriptor_high_window(|w| {
             w.set_address_high_prefix();
