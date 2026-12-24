@@ -58,13 +58,21 @@ fn a_loan_gives_its_own_bytes_and_comes_home_whole_by_its_drop() {
     assert_eq!(second.advance(20), Ok(()));
     assert!(second.bytes().is_empty());
 
+    // What its holder keeps of a buffer goes on loan, and no more.
+    let mut kept = first;
+    assert_eq!(kept.handle.keep(25), Err(Beyond));
+    assert_eq!(kept.handle.keep(5), Ok(()));
+    assert_eq!(kept.handle.keep(6), Err(Beyond));
+    let first = kept;
+    assert_eq!(first.bytes(), [1; 5]);
+
     // Dropped in another thread: home, told once, and nobody else's buffer touched.
     assert_eq!((SET.resting(), TOLD.load(Ordering::Relaxed)), (0, 0));
     std::thread::spawn(move || drop(second)).join().unwrap();
     assert_eq!((SET.resting(), TOLD.load(Ordering::Relaxed)), (1, 1));
     assert_eq!(
         (first.bytes(), arena.bytes(&last)),
-        (&[1; 24][..], &[3; 24][..])
+        (&[1; 5][..], &[3; 24][..])
     );
     // The whole buffer is back, with what its last holder left.
     let home = SET.pick().unwrap();

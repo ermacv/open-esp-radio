@@ -322,6 +322,18 @@ impl<B: Brand> Handle<B> {
         self.span
     }
 
+    /// Hold no more than the first `octets` of the buffer's CPU bytes: a frame shorter than what
+    /// the hardware wrote.
+    ///
+    /// # Errors
+    ///
+    /// [`Beyond`]: there are fewer bytes than that; nothing changed.
+    pub fn keep(&mut self, octets: usize) -> Result<(), Beyond> {
+        let within = Span::new(self.span.start(), octets).filter(|kept| kept.end <= self.span.end);
+        self.span = within.ok_or(Beyond)?;
+        Ok(())
+    }
+
     fn full(index: u16) -> Self {
         Self {
             index,

@@ -65,15 +65,15 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     GroupSlot, HardwareIs, HeSu, Ieee80211Capabilities, IndeterminateCause, InstalledGroup,
     InstalledPairwise, InterfaceCounts, InterfaceLayout, InterfaceProtection, InterfaceRole, Joins,
     Laying, LayingBlock, Layout, LayoutRights, Lendable, LinkCommands, LiveRunning, LongestAmpdu,
-    LowerMacCapabilities, NoBuffer, NotLaid, OutsideTheUnit, PairwiseAt, PairwiseSlot, PortBase,
-    PortKey, PortPools, PortRates, PortWake, Ppdu, Protection, Publish, Published, QueueNow,
-    RadioLayout, RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving, RegulatedChannel,
-    Rest, Retired, RetuneFailure, RetunePoll, Retuning, RingUnits, Running, RxHead, RxMeta, Seal,
-    Sent, SentOf, Settlement, Signal, SingleEnd, SingleOutcome, SinglePhy, SinglePpdu,
-    SingleResponse, Staged, StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station,
-    StationHe, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck,
-    SupportedChannel, TxOutcome, TxPort, TxQueue, TxTypes, UnitsHome, ValueCommand, VifRole,
-    Waiting,
+    LowerMacCapabilities, NoBuffer, NotLaid, OutsideTheUnit, PairwiseAt, PairwiseSlot, PlaceSet,
+    PortBase, PortKey, PortPools, PortRates, PortWake, Ppdu, Protection, Publish, Published,
+    QueueNow, RadioLayout, RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving,
+    RegulatedChannel, Rest, Retired, RetuneFailure, RetunePoll, Retuning, RingUnits, Running,
+    RxHead, RxMeta, Seal, Sent, SentOf, Settlement, Signal, SingleEnd, SingleOutcome, SinglePhy,
+    SinglePpdu, SingleResponse, Staged, StagedPlaces, StartFailed, StartFailure, StartPoll,
+    Starting, Station, StationHe, StopFrom, StopPoll, StopRight, Stopped, Stopping,
+    SupportedBlockAck, SupportedChannel, TxOutcome, TxPort, TxQueue, TxTypes, UnitsHome,
+    ValueCommand, VifRole, Waiting,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::block_ack::frame::parse_compressed_block_ack_request;
@@ -811,21 +811,20 @@ impl Place {
 /// A unit lent to the network: its drop returns it to the model's ring.
 #[derive(Debug)]
 pub struct ModelLent {
-    place: u8,
-    returns: Rc<Cell<u64>>,
+    place: Index<PORT_PLACES>,
+    returns: Rc<Cell<PlaceSet>>,
 }
 
 impl ModelLent {
     /// The unit's place.
     pub const fn place(&self) -> u8 {
-        self.place
+        self.place.to_u8()
     }
 }
 
 impl Drop for ModelLent {
     fn drop(&mut self) {
-        let place = 1_u64.checked_shl(u32::from(self.place)).unwrap_or(0);
-        self.returns.set(self.returns.get() | place);
+        self.returns.set(self.returns.get().with(self.place));
     }
 }
 
@@ -881,7 +880,7 @@ pub struct ModelPort<
     /// The traffic behind the ring: the MPDU that lands as one is taken,
     /// and how many more do.
     traffic: (Vec<u8>, usize),
-    returns: Rc<Cell<u64>>,
+    returns: Rc<Cell<PlaceSet>>,
     /// The frames the next aggregate's BlockAck acknowledges.
     acknowledge: Option<FrameSet>,
     /// Every publication, in order.
@@ -974,7 +973,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             installed: Vec::new(),
             stamp: Stamp(0),
             traffic: (Vec::new(), 0),
-            returns: Rc::new(Cell::new(0)),
+            returns: Rc::new(Cell::new(PlaceSet::EMPTY)),
             acknowledge: None,
             published: Vec::new(),
             record: Vec::new(),
@@ -1325,7 +1324,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             .map(|landed| (landed.bytes.as_slice(), self.crypto(landed)))
             .collect();
         std::format!(
-            "{ring:?}|{}|{places:?}|{}",
+            "{ring:?}|{}|{places:?}|{:?}",
             self.running.is_some(),
             self.returns.get()
         )
@@ -1539,10 +1538,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         }
     }
 
-    /// The places of the mask `back` are free.
-    fn free(&mut self, back: u64) {
+    /// The places of `back` are free.
+    fn free(&mut self, back: PlaceSet) {
         for at in Index::<PLACES>::every() {
-            if back & (1_u64 << at.get()) != 0 {
+            if back.has(at.widen()) {
                 at.slot(&mut self.places).is = PlaceIs::Free;
             }
         }
@@ -1801,7 +1800,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
 
     fn poll_units_home(&mut self, _cx: &mut Context<'_>) -> Poll<UnitsHome<'id>> {
         self.call();
-        let returned = self.returns.replace(0);
+        let returned = self.returns.replace(PlaceSet::EMPTY);
         self.free(returned);
         let lent = self.places.iter().any(|place| place.is == PlaceIs::Lent);
         if lent || !self.lent.out.is_empty() {
@@ -1814,7 +1813,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
     fn retire(&mut self, stopped: Stopped<'id>, units: UnitsHome<'id>) -> Retired<'id> {
         self.call();
         // After a retirement the state is the state after the install.
-        self.free(u64::MAX);
+        self.free(PlaceSet::ALL);
         self.ring.clear();
         self.key.retire(stopped, units)
     }
@@ -1859,7 +1858,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> PortWake<'id>
         };
         let facts = Facts {
             tx: signal(ended),
-            rx: signal(lies || self.returns.get() != 0),
+            rx: signal(lies || !self.returns.get().is_empty()),
             needs_stop: signal(self.parts.has(Part::NeedsStop)),
         };
         if self.fault != Some(Fault::FactsOnce) {
@@ -2436,10 +2435,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
     fn round_open(&mut self, _seal: &Sealed, _now: Instant) -> usize {
         self.call();
         self.counts.rounds = self.counts.rounds.saturating_add(1);
-        let returned = self.returns.replace(0);
+        let returned = self.returns.replace(PlaceSet::EMPTY);
         self.free(returned);
         self.held.set(self.places_held());
-        usize::try_from(returned.count_ones()).unwrap_or(0)
+        returned.len()
     }
 
     fn round_service(&mut self, _seal: &Sealed) -> StagedPlaces {
@@ -2499,7 +2498,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
     fn round_lend(&mut self, _seal: &Sealed, place: Index<PORT_PLACES>) -> Self::Lent {
         Self::own(place).slot(&mut self.places).is = PlaceIs::Lent;
         ModelLent {
-            place: place.to_u8(),
+            place,
             returns: Rc::clone(&self.returns),
         }
     }
@@ -2525,7 +2524,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
         Ok(())
     }
 
-    fn round_close(&mut self, _seal: &Sealed, back: u64) -> Rest {
+    fn round_close(&mut self, _seal: &Sealed, back: PlaceSet) -> Rest {
         self.call();
         self.counts.closes = self.counts.closes.saturating_add(1);
         self.free(back);

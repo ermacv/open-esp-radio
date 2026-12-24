@@ -52,6 +52,7 @@ mod port;
 pub mod received;
 mod ring;
 pub mod run;
+pub mod staged;
 pub mod transmit;
 pub use mac::{MacEvents, MacRaise, MacSeen, mac_hand_over, wifi_interrupt};
 pub use port::{AtRest, KeeperParts, Receive, Running, Stopped};

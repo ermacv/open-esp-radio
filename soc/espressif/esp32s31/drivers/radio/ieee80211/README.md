@@ -63,6 +63,14 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   carried in its PPDU, as the port contract's evidence, and none for a format no
   run showed. A joined unit has its header as a rebound one has: a long place
   holds the unit from its first octet, the header's 64, then the frame.
+- **The staging places** (`staged`) are where a unit lies from the queue down to
+  its return, over the rounds of the port contract. A unit that the port cannot
+  vouch for, or that no interface's rule asks for, goes back at once, counted by
+  its reason. A unit in its buffer may be lent: the loan comes home by its drop,
+  whoever drops it and in whatever order, and the next round frees a place for
+  each. A joined unit is read and rewritten in its long place and is never lent.
+  That the arena is the ring, a buffer a staging place and a reserve, and that
+  the queue down has a cell for all that can be in it, is held at build.
 
 The crate names no executor and no hart. It is written over the
 platform's level-task contract: the keeper raises the port and waits for

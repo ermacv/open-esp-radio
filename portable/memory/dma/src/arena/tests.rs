@@ -49,8 +49,10 @@ mod brands {
             placed by test_static in ".dma.bss.test_inspect";
     }
 }
+#[cfg(not(feature = "loom"))]
+pub(super) use brands::Ln;
+pub(super) use brands::Rx;
 use brands::{Fl, In, Tx};
-pub(super) use brands::{Ln, Rx};
 
 /// Where the host model places each storage.
 const BASE: u32 = crate::placed::host_base::<Window>();

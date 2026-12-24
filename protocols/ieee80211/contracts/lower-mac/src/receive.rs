@@ -265,7 +265,55 @@ pub trait ReceivePort<'id>: PortBase<'id> {
         addresses: EthernetAddresses,
     ) -> Result<(), OutsideTheUnit>;
     /// Close the round: the units of `back` go back to the ring.
-    fn round_close(&mut self, seal: &Sealed, back: u64) -> Rest;
+    fn round_close(&mut self, seal: &Sealed, back: PlaceSet) -> Rest;
+}
+
+/// A set of staging places.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct PlaceSet(u64);
+
+impl PlaceSet {
+    /// No place.
+    pub const EMPTY: Self = Self(0);
+    /// Every place.
+    pub const ALL: Self = Self(u64::MAX);
+
+    /// The set and `place`.
+    #[must_use]
+    pub const fn with(self, place: Index<PLACES>) -> Self {
+        Self(self.0 | bit(place))
+    }
+
+    /// The set less `place`.
+    #[must_use]
+    pub const fn without(self, place: Index<PLACES>) -> Self {
+        Self(self.0 & !bit(place))
+    }
+
+    /// How many are in it.
+    pub const fn len(self) -> usize {
+        Index::<65>::ones(self.0).get()
+    }
+
+    /// Whether none is.
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Whether `place` is in it.
+    pub const fn has(self, place: Index<PLACES>) -> bool {
+        self.0 & bit(place) != 0
+    }
+}
+
+/// The bit of `place`: a set has one for each.
+const fn bit(place: Index<PLACES>) -> u64 {
+    const {
+        if PLACES > u64::BITS as usize {
+            panic!("a set of places is one word");
+        }
+    }
+    1 << place.get()
 }
 
 /// The places one service of the ring staged into, in ring order, each once.
@@ -306,14 +354,12 @@ pub struct Round<'p, 'id, P: ReceivePort<'id>> {
     port: &'p mut P,
     seal: Sealed,
     reclaimed: usize,
-    staged: StagedPlaces,
+    /// What the one service of the ring staged; none before the first unit is asked for.
+    staged: Option<StagedPlaces>,
+    /// How many of them were given.
     next: u8,
-    /// The staged units handed out by `next`.
-    handed: u64,
-    /// The units the engine took and has not lent or released.
-    taken: u64,
     /// The units to go back at the close.
-    back: u64,
+    back: PlaceSet,
     brand: Brand<'id>,
 }
 
@@ -341,11 +387,9 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
             port,
             seal,
             reclaimed,
-            staged: StagedPlaces::EMPTY,
+            staged: None,
             next: 0,
-            handed: 0,
-            taken: 0,
-            back: 0,
+            back: PlaceSet::EMPTY,
             brand: PhantomData,
         }
     }
@@ -358,15 +402,19 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
     /// The next staged unit, in ring order: the ring is serviced once a
     /// round, at the first call.
     pub fn staged(&mut self) -> Option<Unit<'_, 'p, 'id, P>> {
-        if self.handed == 0 && self.next == 0 {
-            self.staged = self.port.round_service(&self.seal);
-        }
-        let place = *self.staged.places().get(usize::from(self.next))?;
-        self.next = self.next.saturating_add(1);
-        let bit = bit(place);
-        self.handed |= bit;
+        let Self {
+            port,
+            seal,
+            staged,
+            next,
+            back,
+            ..
+        } = &mut *self;
+        let staged = staged.get_or_insert_with(|| port.round_service(seal));
+        let place = *staged.places().get(usize::from(*next))?;
+        *next = next.saturating_add(1);
         // A unit not taken goes back at the close.
-        self.back |= bit;
+        *back = back.with(place);
         Some(Unit { round: self, place })
     }
 
@@ -406,16 +454,13 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
     pub fn lend(&mut self, handle: UnitHandle<'id>, lendable: Lendable) -> P::Lent {
         let Lendable(()) = lendable;
         let UnitHandle { place, brand: _ } = handle;
-        self.taken &= !bit(place);
         self.port.round_lend(&self.seal, place)
     }
 
     /// Release a taken unit: it goes back at the close.
     pub fn release(&mut self, handle: UnitHandle<'id>) {
         let UnitHandle { place, brand: _ } = handle;
-        let bit = bit(place);
-        self.taken &= !bit;
-        self.back |= bit;
+        self.back = self.back.with(place);
     }
 
     /// Close the round: one return of everything not taken or released.
@@ -425,11 +470,6 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
         } = self;
         port.round_close(&seal, back)
     }
-}
-
-/// The bit of `place` in a round's sets.
-const fn bit(place: Index<PLACES>) -> u64 {
-    1 << place.get()
 }
 
 /// A staged unit of a round, before the engine takes it.
@@ -446,9 +486,7 @@ impl<'id, P: ReceivePort<'id>> Unit<'_, '_, 'id, P> {
 
     /// Take the unit: it stays in its place, and the engine names it.
     pub fn take(self) -> UnitHandle<'id> {
-        let bit = bit(self.place);
-        self.round.back &= !bit;
-        self.round.taken |= bit;
+        self.round.back = self.round.back.without(self.place);
         UnitHandle {
             place: self.place,
             brand: PhantomData,
