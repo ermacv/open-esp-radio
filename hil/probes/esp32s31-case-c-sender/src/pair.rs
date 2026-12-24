@@ -370,5 +370,10 @@ pub(crate) fn words(request: &service::Words) -> service::WordsAre {
                 .write_volatile(*value);
         }
     }
-    service::WordsAre::Read(request.reads.iter().map(|offset| word(*offset)).collect())
+    let mut read = heapless::Vec::new();
+    for offset in &request.reads {
+        // As many words fit as offsets.
+        let _fits = read.push(word(*offset));
+    }
+    service::WordsAre::Read(read)
 }
