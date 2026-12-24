@@ -32,7 +32,7 @@ impl TransmitStatistics {
 impl<P: Placement> Mac<P> {
     /// The transmit counters, each word read once.
     ///
-    /// SOURCE: complete `libpp[pp_debug.o]::dbg_lmac_hw_statis_dump`.
+    /// SOURCE(esp32s31): complete `libpp[pp_debug.o]::dbg_lmac_hw_statis_dump`.
     pub fn transmit_statistics(&self) -> TransmitStatistics {
         let words = &self.tx_statistics;
         TransmitStatistics {

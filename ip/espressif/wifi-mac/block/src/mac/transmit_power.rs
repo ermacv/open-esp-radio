@@ -48,7 +48,7 @@ pub enum PartialRu {
 impl PartialRu {
     /// The RU of an encoding; one the vendor's HAL refuses has none.
     ///
-    /// SOURCE: `libnet80211.a[ieee80211_api.o]` complete
+    /// SOURCE(esp32s31): `libnet80211.a[ieee80211_api.o]` complete
     /// `esp_wifi_internal_{get,set}_partial_ru_max_tx_pwr` and
     /// `[ieee80211_ioctl.o]` process leaves pass this byte unchanged to
     /// complete `libpp.a[hal_mac_ctl.o]::hal_mac_{get,set}_tb_max_pwr`. Both
@@ -97,7 +97,7 @@ pub struct TxPowerPair {
 /// cold start's words take 0 to 25. So a table by this type holds no entry
 /// without a target.
 ///
-/// SOURCE: complete `libpp[hal_mac_tx.o]::hal_mac_tx_set_ppdu`, which indexes
+/// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::hal_mac_tx_set_ppdu`, which indexes
 /// `s_phy_get_max_pwr` by the whole rate byte of the frame's flags, a byte
 /// above 25 ten lower; `hal_get_tx_pwr` does the same, and complete
 /// `hal_init_tx_pwr` fills the 43.
@@ -163,7 +163,7 @@ const fn above(base: u8, floor: u8) -> u8 {
 impl<P: Placement> Mac<P> {
     /// Replace the power of one RU, the others' kept.
     ///
-    /// SOURCE: complete `hal_mac_set_tb_max_pwr` with both its jump tables: one
+    /// SOURCE(esp32s31): complete `hal_mac_set_tb_max_pwr` with both its jump tables: one
     /// fresh-read edge of the six-bit field.
     pub fn set_partial_ru_power(&mut self, ru: PartialRu, power: TxPowerIndex) {
         let words = &mut self.tx_power_init;
@@ -195,7 +195,7 @@ impl<P: Placement> Mac<P> {
     /// Publish the powers of the answers to a Trigger by rate, of the
     /// immediate responses, and of the answers by RU, in this order.
     ///
-    /// SOURCE: the complete functions of the pinned `libpp.a` that
+    /// SOURCE(esp32s31): the complete functions of the pinned `libpp.a` that
     /// `BLOB_LIBPP_HAL_TX_POWER_INIT` records: 56 fresh-read edges, one a field.
     pub fn init_transmit_power(&mut self, table: &TxPowerTable) {
         self.init_trigger_based_power(table);

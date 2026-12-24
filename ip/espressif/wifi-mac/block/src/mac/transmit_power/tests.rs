@@ -84,7 +84,7 @@ fn cold(
     tail(mac, tones_242);
 }
 
-/// SOURCE: `BLOB_LIBPP_HAL_TX_POWER_INIT`, `hal_init_imrsp_power`: each word's
+/// SOURCE(esp32s31): `BLOB_LIBPP_HAL_TX_POWER_INIT`, `hal_init_imrsp_power`: each word's
 /// format, its rate, and the power of the rate it looks up (rates 0, 0, 5, 11,
 /// 10, 9, 16, 17, 18, 18).
 #[test]
@@ -152,7 +152,7 @@ fn an_ru_s_power_is_what_its_byte_has_above_its_step() {
     }
 }
 
-/// SOURCE: complete `hal_mac_set_tb_max_pwr`, its two jump tables.
+/// SOURCE(esp32s31): complete `hal_mac_set_tb_max_pwr`, its two jump tables.
 #[test]
 fn an_ru_s_power_goes_to_its_encoding_s_own_field() {
     const POWER: U32<6> = U32::constant::<0x2b>();
