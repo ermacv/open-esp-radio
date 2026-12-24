@@ -350,7 +350,9 @@ A probe whose loop is the subject names the function,
 such loop answers to is refused.
 
 What the check does not see: a poll through a function that is not inlined, whose call ends
-the search; a loop over an indirect jump the analysis did not follow; the ROM's loops.
+the search; a loop that stores something at each turn too, of which no run has shown that the
+store lets the other hart in; a loop over an indirect jump the analysis did not follow; the
+ROM's loops.
 
 The S31 accesses flash and PSRAM through separate MSPI controllers: a flash
 operation does not disable the PSRAM cache. Placement follows this hardware
