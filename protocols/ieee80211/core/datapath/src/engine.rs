@@ -81,11 +81,12 @@ use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint as AccessPointRole, BackoffSource, ChainLength, ControlCommands, EmptyGroup,
-    FrontLength, GateIs, GateNow, GroupNow, GroupPlace, GroupSlot, Ieee80211Capabilities,
-    InterfaceLayout, InterfaceRights, InterfaceRole, KeyWritten, LinkCommands, NotLaid, PLACES,
-    PortRate, RadioLayout, Received, RetryPlan, RingUnits, RuleNow, RuleOff, RulePlace, RuleSet,
-    RxMetadata, Station as StationRole, Stopped, TransmitGate, TxTypes, UnitHandle, VifRole,
+    AccessPoint as AccessPointRole, BackoffSource, ChainLength, ControlCommands, FrontLength,
+    GateIs, GateNow, GroupIs, GroupPlace, GroupSlot, Ieee80211Capabilities, InterfaceLayout,
+    InterfaceProtection, InterfaceRights, InterfaceRole, KeyStays, KeyWritten, LinkCommands,
+    NewGroup, NotLaid, PLACES, PortRate, RadioLayout, Received, RetryPlan, RingUnits, RuleNow,
+    RuleOff, RulePlace, RuleSet, RxMetadata, Station as StationRole, Stopped, TransmitGate,
+    UnitHandle, VifRole,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
@@ -330,9 +331,9 @@ pub type AccessPointLayout<const PEERS: usize, const GROUPS: usize, const AGREEM
 
 /// A station's link to its access point, as its controller makes it, with
 /// what the BSS it joined goes by.
-pub struct StationLink<K, L> {
+pub struct StationLink<K> {
     pub bss: BssData<K>,
-    pub link: NewLink<L>,
+    pub link: NewLink,
 }
 
 /// Whether a client listens, as the last exchange that it began says (IEEE Std 802.11-2020,
@@ -1600,7 +1601,7 @@ where
     >(
         &mut self,
         peer: PeerOf<I, COUNT>,
-        link: NewLink<P::Link<I>>,
+        link: NewLink,
         carrying: Carrying,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
@@ -1663,7 +1664,7 @@ where
         let part = parts.part_mut();
         let others = all.less(part.agreements.retained());
         part.agreements.give_up_holes(peer.index(), &mut ());
-        receive.deliver_released::<_, _, _, _, _, _, PEERS, _, _, _, _>(
+        receive.deliver_released::<_, _, _, _, _, PEERS, _, _, _, _>(
             turn.port,
             part.links(),
             others,
@@ -1691,9 +1692,7 @@ where
         }
         if I::ROLE == VifRole::Station {
             for group in &mut part.groups {
-                if let GroupNow::Installed(live) = group.now() {
-                    live.remove(turn.port, |_key| {});
-                }
+                let _: Option<KeyWritten> = group.write(turn.port, || None, |_| KeyStays::Leaves);
             }
         }
     }
@@ -1894,16 +1893,27 @@ pub struct NoRule<'a, 'id, I> {
 pub struct SetRule<'a, 'id, I>(RuleSet<'a, 'id, I>);
 
 impl<'id, I: InterfaceRole> NoRule<'_, 'id, I> {
-    /// Set `rule` on `port`, at the interface's own address.
-    pub fn set<P: ControlCommands<'id>>(self, rule: &I::Receive<P::Caps>, port: &mut P) {
-        let _: RuleSet<'_, 'id, I> = self.off.set(port, self.own, rule);
+    /// Set `rule` on `port`, at the interface's own address, its protected frames treated as
+    /// `protection` says.
+    pub fn set<P: ControlCommands<'id>>(
+        self,
+        rule: &I::Receive<P::Caps>,
+        protection: InterfaceProtection,
+        port: &mut P,
+    ) {
+        let _: RuleSet<'_, 'id, I> = self.off.set(port, self.own, rule, protection);
     }
 }
 
 impl<'id, I: InterfaceRole> SetRule<'_, 'id, I> {
-    /// `rule` holds from now on.
-    pub fn change<P: ControlCommands<'id>>(&mut self, rule: &I::Receive<P::Caps>, port: &mut P) {
-        self.0.change(port, rule);
+    /// `rule` and `protection` hold from now on.
+    pub fn change<P: ControlCommands<'id>>(
+        &mut self,
+        rule: &I::Receive<P::Caps>,
+        protection: InterfaceProtection,
+        port: &mut P,
+    ) {
+        self.0.change(port, rule, protection);
     }
 
     /// End the rule: the address and the rule leave the hardware.
@@ -1934,10 +1944,9 @@ pub enum GroupKeyPlace<'a, 'id, E, M> {
     Installed(InstalledGroupKey<'a, E, M>),
 }
 
-/// The handle of a group key that is not installed: the contract's proof of
-/// an empty slot.
+/// The handle of a group key that is not installed, and of an empty slot for it.
 pub struct EmptyGroupKey<'a, 'id> {
-    slot: EmptyGroup<'a, 'id, StationRole, GroupKey>,
+    place: &'a mut GroupPlace<'id, StationRole, GroupKey>,
     key_id: GroupKeyId,
 }
 
@@ -2131,7 +2140,7 @@ where
     >(
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
-        change: impl FnOnce(&mut Linked<P::Link<I>, Kept>),
+        change: impl FnOnce(&mut Linked<Kept>),
     ) -> Rest {
         let sleeper = self.engine.0.parts.sleeper();
         if let Some(linked) = self.engine.part_mut().plane.linked_mut(self.peer) {
@@ -2539,7 +2548,7 @@ where
             key.rest(stopped);
         }
         for group in &mut places.groups {
-            group.rest(stopped, |_key| {});
+            group.rest(stopped);
         }
         places.agreements.rest(stopped);
         places.rule.rest(stopped);
@@ -2568,8 +2577,8 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
-    /// Link the access point: the plane takes the link's data state, the
-    /// entry the port's link and the numbers. While the gate is open its data
+    /// Link the access point: the plane takes the link's data state and its
+    /// numbers. While the gate is open its data
     /// goes from this call on, or waits, as `carrying` says.
     pub fn link<
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
@@ -2579,7 +2588,7 @@ where
         D: BackoffSource,
     >(
         self,
-        link: StationLink<P::Caps, P::Link<StationRole>>,
+        link: StationLink<P::Caps>,
         carrying: Carrying,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
@@ -2619,7 +2628,7 @@ where
         D: BackoffSource,
     >(
         self,
-        link: NewLink<P::Link<AccessPointRole>>,
+        link: NewLink,
         carrying: Carrying,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
@@ -2718,12 +2727,9 @@ where
             .part_mut()
             .groups
             .iter_mut()
-            .find_map(|group| match group.now() {
-                GroupNow::Empty(slot) => Some(slot),
-                GroupNow::Installed(_) => None,
-            });
+            .find(|group| group.is() == GroupIs::Empty);
         match empty {
-            Some(slot) => GroupKeyPlace::Empty(EmptyGroupKey { slot, key_id }),
+            Some(place) => GroupKeyPlace::Empty(EmptyGroupKey { place, key_id }),
             None => GroupKeyPlace::Full,
         }
     }
@@ -2919,12 +2925,16 @@ impl<'id> EmptyGroupKey<'_, 'id> {
         received: CcmpPacketNumber,
         port: &mut P,
     ) {
-        let Self { slot, key_id } = self;
-        let live = GroupKey {
-            key_id,
-            receive: CcmpRxReplayState::new(received),
+        let Self { place, key_id } = self;
+        let new = || {
+            let live = GroupKey {
+                key_id,
+                receive: CcmpRxReplayState::new(received),
+            };
+            Some(NewGroup { key_id, key, live })
         };
-        slot.install(port, key_id, key, live);
+        // The place is empty for as long as this handle borrows it.
+        let _: Option<KeyWritten> = place.write(port, new, |_| KeyStays::Stays);
     }
 }
 
@@ -2961,11 +2971,14 @@ where
     ) -> Rest {
         let Self { mut engine, key_id } = self;
         for group in &mut engine.part_mut().groups {
-            if group.live().is_some_and(|key| key.key_id == key_id)
-                && let GroupNow::Installed(live) = group.now()
-            {
-                live.remove(turn.port, |_key| {});
-            }
+            let stays = |key: &mut GroupKey| {
+                if key.key_id == key_id {
+                    KeyStays::Leaves
+                } else {
+                    KeyStays::Stays
+                }
+            };
+            let _: Option<KeyWritten> = group.write(turn.port, || None, stays);
         }
         engine.0.receive_round(None, turn).rest
     }
@@ -3370,7 +3383,7 @@ where
         D: BackoffSource,
     >(
         self,
-        link: NewGroupLink<'id, P::Caps, P::Link<AccessPointRole>>,
+        link: NewGroupLink<'id, P::Caps>,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let Self(mut engine, _) = self;
@@ -3630,8 +3643,6 @@ impl<
     const FRAMES: usize,
     const WINDOW: usize,
 > EngineOfStation<'id, P, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, WINDOW>
-where
-    P::Link<StationRole>: core::fmt::Debug,
 {
     /// The engine's whole state, read from its private fields, for the
     /// search that merges equal states.
@@ -3672,9 +3683,20 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> EngineOfAccessPoint<'id, P, PEERS, CLIENTS, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, WINDOW>
-where
-    P::Link<AccessPointRole>: core::fmt::Debug,
+>
+    EngineOfAccessPoint<
+        'id,
+        P,
+        PEERS,
+        CLIENTS,
+        LENT,
+        GROUPS,
+        AGREEMENTS,
+        MSDU,
+        BYTES,
+        FRAMES,
+        WINDOW,
+    >
 {
     /// The engine's whole state, read from its private fields, for the
     /// search that merges equal states.
@@ -3734,9 +3756,6 @@ impl<
         FRAMES,
         WINDOW,
     >
-where
-    P::Link<StationRole>: core::fmt::Debug,
-    P::Link<AccessPointRole>: core::fmt::Debug,
 {
     /// The engine's whole state, as an engine's of one interface.
     pub(crate) fn key(&self) -> std::string::String {

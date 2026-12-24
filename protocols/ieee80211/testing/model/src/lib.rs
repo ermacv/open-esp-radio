@@ -58,20 +58,22 @@ use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::PLACES as PORT_PLACES;
 use oer_protocols_ieee80211_contracts_lower_mac::data::Sealed;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, AggregateEnd, AggregateOutcome, AggregatePpdu, Agreement, AgreementSlot,
-    Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, AmpduPhy, BlockAckReport, ByCategory,
-    CHAIN_FRAMES, ChainLength, Channel, ChannelWidth, ControlCommands, Delivery, EthernetAddresses,
-    Facts, FrameRoom, FrameSet, FrontLength, GatePort, GroupSlot, HardwareIs, HeSu,
-    Ieee80211Capabilities, IndeterminateCause, InstalledGroup, InstalledPairwise, InterfaceLayout,
-    InterfaceRole, Joins, Laying, Layout, LayoutRights, Lendable, LinkCommands, LiveRunning,
-    LongestAmpdu, LowerMacCapabilities, NoBuffer, NotLaid, OutsideTheUnit, PairwiseSlot, PortBase,
+    AccessPoint, AggregateEnd, AggregateOutcome, AggregatePpdu, Agreement, AgreementAt,
+    AgreementSlot, Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, AmpduPhy, BlockAckReport,
+    ByCategory, CHAIN_FRAMES, ChainKey, ChainLength, Channel, ChannelWidth, ControlCommands,
+    Delivery, EthernetAddresses, Facts, FrameRoom, FrameSet, FrontLength, GatePort, GroupAt,
+    GroupSlot, HardwareIs, HeSu, Ieee80211Capabilities, IndeterminateCause, InstalledGroup,
+    InstalledPairwise, InterfaceCounts, InterfaceLayout, InterfaceProtection, InterfaceRole, Joins,
+    Laying, Layout, LayoutRights, Lendable, LinkCommands, LiveRunning, LongestAmpdu,
+    LowerMacCapabilities, NoBuffer, NotLaid, OutsideTheUnit, PairwiseAt, PairwiseSlot, PortBase,
     PortKey, PortPools, PortRates, PortWake, Ppdu, Protection, Publish, Published, QueueNow,
     RadioLayout, RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving, RegulatedChannel,
-    Rest, Retired, RetuneFailure, RetunePoll, Retuning, RingUnits, Running, RxHead, RxMeta, Sent,
-    SentOf, Settlement, Signal, SingleEnd, SingleOutcome, SinglePhy, SinglePpdu, SingleResponse,
-    Staged, StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station, StationHe,
-    StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel,
-    TxOutcome, TxPort, TxQueue, TxTypes, UnitsHome, ValueCommand, VifRole, Waiting,
+    Rest, Retired, RetuneFailure, RetunePoll, Retuning, RingUnits, Running, RxHead, RxMeta, Seal,
+    Sent, SentOf, Settlement, Signal, SingleEnd, SingleOutcome, SinglePhy, SinglePpdu,
+    SingleResponse, Staged, StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station,
+    StationHe, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck,
+    SupportedChannel, TxOutcome, TxPort, TxQueue, TxTypes, UnitsHome, ValueCommand, VifRole,
+    Waiting,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId, GroupKeyId};
@@ -79,7 +81,6 @@ use oer_protocols_ieee80211_wire::frame::DecodedHeader;
 use oer_protocols_ieee80211_wire::frame::sequence_control;
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, PhyRate};
-use oer_protocols_ieee80211_wire::security::Spp;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
@@ -160,7 +161,6 @@ pub const MODEL_CAPABILITIES: LowerMacCapabilities = LowerMacCapabilities {
 pub struct ModelCaps;
 
 impl Ieee80211Capabilities for ModelCaps {
-    type SppScope = oer_protocols_ieee80211_wire::security::spp::Interface;
     const CAPS: LowerMacCapabilities = MODEL_CAPABILITIES;
 }
 
@@ -223,32 +223,21 @@ mod served {
 }
 
 /// A layout the model serves: a port serves the layouts its `PortBase` is
-/// implemented for, and the model is implemented for these.
-pub trait Served: served::Sealed + Layout {
-    /// The pairwise key places of the layout's station, none without one.
-    const STATION_PAIRWISE: usize;
-    /// The pairwise key places of the layout's access point, none without
-    /// one.
-    const ACCESS_POINT_PAIRWISE: usize;
-}
+/// implemented for, and the model is implemented for these. Its tables are as long as the
+/// layout says ([`Layout::COUNTS`]).
+pub trait Served: served::Sealed + Layout {}
 
 impl served::Sealed for StationModel {}
 impl<const PAIRWISE: usize> served::Sealed for AccessPointModel<PAIRWISE> {}
 impl<const PAIRWISE: usize> served::Sealed for StationAccessPointModel<PAIRWISE> {}
 
-impl Served for StationModel {
-    const STATION_PAIRWISE: usize = 1;
-    const ACCESS_POINT_PAIRWISE: usize = 0;
-}
+impl Served for StationModel {}
+impl<const PAIRWISE: usize> Served for AccessPointModel<PAIRWISE> {}
+impl<const PAIRWISE: usize> Served for StationAccessPointModel<PAIRWISE> {}
 
-impl<const PAIRWISE: usize> Served for AccessPointModel<PAIRWISE> {
-    const STATION_PAIRWISE: usize = 0;
-    const ACCESS_POINT_PAIRWISE: usize = PAIRWISE;
-}
-
-impl<const PAIRWISE: usize> Served for StationAccessPointModel<PAIRWISE> {
-    const STATION_PAIRWISE: usize = 1;
-    const ACCESS_POINT_PAIRWISE: usize = PAIRWISE;
+/// The pairwise key places of an interface of `counts`, none without one.
+fn pairwise(counts: Option<InterfaceCounts>) -> usize {
+    counts.map_or(0, |counts| counts.pairwise)
 }
 
 /// One publication of an arena, as the model put it on the air.
@@ -263,6 +252,8 @@ pub struct Publication {
     /// The protection it went behind: an aggregate's, or each stage's of a
     /// single's plan.
     pub protection: Vec<Protection>,
+    /// The key a sealed chain named as it started; none of an open one.
+    pub sealed: Option<SealedUnder>,
     /// The MPDUs' fronts as they went, the Retry bit set on a frame that
     /// went before.
     pub frames: Vec<Vec<u8>>,
@@ -274,11 +265,16 @@ pub struct Publication {
     pub lifetime: RemainingLifetime,
 }
 
-/// The link an arena is opened for.
+/// The key that a sealed chain named as it started.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ModelLink {
-    /// The pairwise key place its frames go under; none on an open link.
-    pub key: Option<u8>,
+pub struct SealedUnder {
+    /// The interface of its frames.
+    pub role: VifRole,
+    /// The place that the publication named.
+    pub key: ChainKey,
+    /// The installation that the place held then: the key which sealed the chain. None: the
+    /// place was empty.
+    pub stamp: Option<Stamp>,
 }
 
 /// What the air does with the next frame of a queue.
@@ -333,14 +329,18 @@ pub enum Programmed {
     /// The gate opened or closed.
     Gate(bool),
     /// An interface's pairwise key place installed or cleared.
-    Pairwise(VifRole, u8, bool),
+    Pairwise(VifRole, PairwiseAt, bool),
     /// An interface's group key slot installed or cleared.
-    Group(VifRole, u8, bool),
+    Group(VifRole, GroupAt, bool),
     /// An interface's receive agreement begun or ended.
-    Agreement(VifRole, u8, bool),
-    /// An interface's receive rule set with its address, changed (the same
+    Agreement(VifRole, AgreementAt, bool),
+    /// An interface's receive rule set with its address and its protection, changed (the same
     /// address) or ended (none).
-    Receive(VifRole, Option<IndividualAddress>),
+    Receive(
+        VifRole,
+        Option<IndividualAddress>,
+        Option<InterfaceProtection>,
+    ),
     /// The station's HE state set.
     He,
     /// The MAC's block reset of the stop's last resort.
@@ -356,7 +356,7 @@ impl Programmed {
             Self::Pairwise(role, ..)
             | Self::Group(role, ..)
             | Self::Agreement(role, ..)
-            | Self::Receive(role, _) => Some(role),
+            | Self::Receive(role, ..) => Some(role),
             Self::Channel(_)
             | Self::Interrupts(_)
             | Self::Queues(_)
@@ -386,16 +386,30 @@ pub struct Counts {
     /// The units neither a data, a management nor a control frame: given
     /// back to the ring at their staging.
     pub dropped: u32,
-    /// The writes (an installation or a removal) of a pairwise key's place
-    /// while a chain published under it was on the air: what the port's barrier held before the engine's order
-    /// did. A test asserts none.
+    /// The writes (an installation or a removal) of a key's place while a chain sealed by it was
+    /// on the air: what the port's barrier held before the engine's order did. A test asserts
+    /// none.
     pub keys_under_air: u32,
+    /// The sealed chains that named a place without a key. A test asserts none.
+    pub sealed_by_nothing: u32,
+    /// The frames laid with a seal that the Protected bit of their header does not say
+    /// (IEEE Std 802.11-2020, 9.2.4.1.9). A test asserts none.
+    pub unlike_seals: u32,
     /// The shut gate used (a retune begun, or an opening) while the modelled
     /// gate was open: a closing that shut the place before what was on the
     /// air ended. A test asserts none.
     pub gates_used_open: u32,
     /// The gate's closings begun.
     pub closings: u32,
+}
+
+impl Counts {
+    /// Whether every sealed chain went under a key that lay in the place it named and stayed
+    /// there until the chain's end, and every frame was laid with the seal its header says. A
+    /// search holds it at every step.
+    pub const fn sealed_well(&self) -> bool {
+        self.keys_under_air == 0 && self.sealed_by_nothing == 0 && self.unlike_seals == 0
+    }
 }
 
 /// A part of the modelled hardware that is on or off, or one of the
@@ -499,6 +513,8 @@ pub struct InterfaceState {
     pub pairwise: Vec<Option<IndividualAddress>>,
     /// The address the receive rule is set with, or none.
     pub receive: Option<IndividualAddress>,
+    /// What is done with the interface's protected frames; none while no rule is set.
+    pub protection: Option<InterfaceProtection>,
     /// The group key slots installed.
     pub groups: [bool; MODEL_GROUPS],
     /// The agreements running.
@@ -511,6 +527,7 @@ impl InterfaceState {
         Self {
             pairwise: std::vec![None; pairwise],
             receive: None,
+            protection: None,
             groups: [false; MODEL_GROUPS],
             agreements: [false; MODEL_AGREEMENTS],
         }
@@ -520,6 +537,7 @@ impl InterfaceState {
     fn clear(&mut self) {
         self.pairwise.iter_mut().for_each(|place| *place = None);
         self.receive = None;
+        self.protection = None;
         self.groups = [false; MODEL_GROUPS];
         self.agreements = [false; MODEL_AGREEMENTS];
     }
@@ -547,9 +565,9 @@ struct Laid<R> {
     record: R,
     /// The MPDU as the engine wrote it, and as a settlement rewrote it.
     mpdu: Vec<u8>,
-    /// The interface and the key place of the protected link it was laid for:
-    /// it goes under the pairwise key there.
-    under: Option<(VifRole, u8)>,
+    /// The interface it was laid for.
+    role: VifRole,
+    seal: Seal,
     /// Where its buffer is.
     buffer: BufferIs,
 }
@@ -662,6 +680,8 @@ struct Chain<Q, S, A> {
     /// The hardware queue it went on.
     on: WmmAccessCategory,
     count: ChainLength,
+    /// The key that sealed it.
+    sealed: Option<SealedUnder>,
     is: ChainIs<S, A>,
 }
 
@@ -685,6 +705,8 @@ pub enum Fault {
     /// A settlement's rewrite of a kept frame is lost: the frame goes again
     /// as it was laid.
     RewriteLost,
+    /// A rewrite of what waits misses the last frame, which stays as it was laid, its record too.
+    RewriteMissesTheLast,
     /// A settlement's write into a kept frame's record is lost: the frame
     /// rests with the record it was laid with.
     RecordUnwritten,
@@ -835,9 +857,16 @@ pub struct Stamp(u32);
 #[derive(Clone, Copy, Debug)]
 struct Installation {
     role: VifRole,
-    place: u8,
+    place: ChainKey,
     of: KeyOf,
     stamp: Stamp,
+}
+
+impl Installation {
+    /// Whether it is the key at `place` of the interface of `role`.
+    fn is(&self, role: VifRole, place: ChainKey) -> bool {
+        (self.role, self.place) == (role, place)
+    }
 }
 
 /// What a key's frames are.
@@ -876,8 +905,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             channel,
             start_failure: None,
             parts: Parts(0),
-            station: InterfaceState::empty(L::STATION_PAIRWISE),
-            access_point: InterfaceState::empty(L::ACCESS_POINT_PAIRWISE),
+            station: InterfaceState::empty(pairwise(L::COUNTS.station)),
+            access_point: InterfaceState::empty(pairwise(L::COUNTS.access_point)),
             values: Values::default(),
             anomaly: None,
             due: None,
@@ -1071,7 +1100,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             .map(|key| key.stamp)
     }
 
-    fn stamp_key(&mut self, role: VifRole, place: u8, of: KeyOf) {
+    fn stamp_key(&mut self, role: VifRole, place: ChainKey, of: KeyOf) {
         self.stamp = Stamp(self.stamp.0.saturating_add(1));
         self.installed.push(Installation {
             role,
@@ -1081,9 +1110,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         });
     }
 
-    fn unstamp_key(&mut self, role: VifRole, place: u8, kind: impl Fn(KeyOf) -> bool) {
-        self.installed
-            .retain(|key| key.role != role || key.place != place || !kind(key.of));
+    fn unstamp_key(&mut self, role: VifRole, place: ChainKey) {
+        self.installed.retain(|key| !key.is(role, place));
     }
 
     /// Set the air of a queue for its next frames; a chain goes on its
@@ -1370,8 +1398,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         // The reset clears what the hardware holds of each interface (its
         // keys, agreements and receive rule) and shuts the gate: what the
         // contract's places write at rest.
-        self.station = InterfaceState::empty(L::STATION_PAIRWISE);
-        self.access_point = InterfaceState::empty(L::ACCESS_POINT_PAIRWISE);
+        self.station = InterfaceState::empty(pairwise(L::COUNTS.station));
+        self.access_point = InterfaceState::empty(pairwise(L::COUNTS.access_point));
         self.installed.clear();
         self.parts.off(Part::Gate);
         // The reset takes the values back to what they were before the
@@ -1419,6 +1447,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
                 | Fault::DisownForgotten
                 | Fault::EveryKeyPresent
                 | Fault::RewriteLost
+                | Fault::RewriteMissesTheLast
                 | Fault::RecordUnwritten
                 | Fault::RemovalClearsOtherKeys
                 | Fault::EndLeavesReceive
@@ -1788,7 +1817,6 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> GatePort<'id>
 impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> TxTypes
     for ModelPort<'id, L, PLACES, R, Q>
 {
-    type Link<I: InterfaceRole> = ModelLink;
     type Room = ModelRoom;
     type Ack = ();
     type BlockAck = ();
@@ -1815,25 +1843,33 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
         })
     }
 
-    fn lay<'l, I: InterfaceRole, T>(
+    fn lay<I: InterfaceRole, T>(
         &mut self,
         mut room: ModelRoom,
-        write: impl FnOnce(Q, &mut [u8]) -> Result<Laying<'l, ModelLink, R, MODEL_TX_BYTES>, T>,
+        write: impl FnOnce(Q, &mut [u8]) -> Result<Laying<R, MODEL_TX_BYTES>, T>,
     ) -> Result<(), NotLaid<T>> {
         self.call();
         let queue = self.lent.back(&room).ok_or(NotLaid::Disowned)?;
         let front = room.front.get();
         let Laying {
-            link,
+            seal,
             record,
             length,
         } = write(queue, room.octets.get_mut(..front).unwrap_or_default())
             .map_err(NotLaid::Refused)?;
         room.octets.truncate(length.get());
+        let protected = room
+            .octets
+            .get(1)
+            .is_some_and(|control| control & 0x40 != 0);
+        if protected != (seal != Seal::Open) {
+            self.counts.unlike_seals = self.counts.unlike_seals.saturating_add(1);
+        }
         let frame = Laid {
             record,
             mpdu: room.octets,
-            under: link.key.map(|place| (I::ROLE, place)),
+            role: I::ROLE,
+            seal,
             buffer: BufferIs::Here,
         };
         self.lists.push(queue, frame);
@@ -1883,14 +1919,15 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
         if let Some(head) = list.pop_front_if(|head| head.buffer == BufferIs::Astray) {
             return Published::Lost(head.record);
         }
-        // A frame without its buffer ends the chain before it.
-        let mut frames = list
-            .iter()
-            .take_while(|frame| frame.buffer == BufferIs::Here)
-            .peekable();
-        let Some(head) = frames.next() else {
+        let Some(head) = list.front() else {
             return Published::Nothing;
         };
+        // A frame without its buffer ends the chain before it, and so does one of another seal.
+        let mut frames = list
+            .iter()
+            .skip(1)
+            .take_while(|frame| frame.buffer == BufferIs::Here && frame.seal == head.seal)
+            .peekable();
         let next = frames.peek().map(|frame| &frame.record);
         let Some(ppdu) = publication.first(&head.record, next) else {
             return Published::Nothing;
@@ -1925,8 +1962,22 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
                 .take(count.get().saturating_sub(1))
                 .map(|frame| &frame.record),
         );
+        // An open chain is started without a question.
+        let sealed = (head.seal != Seal::Open).then(|| {
+            let (role, key) = (head.role, publication.key(&head.record));
+            let of = |kept: &&Installation| kept.is(role, key);
+            SealedUnder {
+                role,
+                key,
+                stamp: self.installed.iter().find(of).map(|kept| kept.stamp),
+            }
+        });
+        if sealed.is_some_and(|sealed| sealed.stamp.is_none()) {
+            self.counts.sealed_by_nothing = self.counts.sealed_by_nothing.saturating_add(1);
+        }
         self.published.push(Publication {
             single,
+            sealed,
             rate,
             color,
             protection,
@@ -1943,6 +1994,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
             from: queue,
             on: self.on(category),
             count,
+            sealed,
             is: ChainIs::OnAir(ppdu),
         });
         Published::Sent
@@ -2053,22 +2105,24 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
             .map(|frame| frame.record)
     }
 
-    fn rewrite(&mut self, queue: Q, mut write: impl FnMut(&R, Waiting<'_>)) {
+    fn rewrite(&mut self, queue: Q, mut write: impl FnMut(&mut R, Waiting<'_>)) {
         self.call();
         let out = self
             .chains
             .iter()
             .find(|chain| chain.from == queue)
             .map_or(0, |chain| chain.count.get());
+        let missed = usize::from(self.fault == Some(Fault::RewriteMissesTheLast));
         let Some(list) = self.lists.list(queue) else {
             return;
         };
-        for frame in list.iter_mut().skip(out) {
+        let reached = list.len().saturating_sub(missed);
+        for frame in list.iter_mut().take(reached).skip(out) {
             let found = match frame.buffer {
                 BufferIs::Here => Waiting::Mpdu(&mut frame.mpdu),
                 BufferIs::Astray => Waiting::Lost,
             };
-            write(&frame.record, found);
+            write(&mut frame.record, found);
         }
         list.retain(|frame| frame.buffer == BufferIs::Here);
     }
@@ -2083,13 +2137,13 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         slot: &PairwiseSlot<'id, I>,
         peer: IndividualAddress,
         _key: &Ccmp128Key,
-        _spp: Spp,
     ) {
         // The model programs none of the key's values but its peer.
         self.call();
-        self.key_written::<I>(slot.index());
-        self.set_pairwise::<I>(slot.index(), Some(peer));
-        self.stamp_key(I::ROLE, slot.index(), KeyOf::Pairwise(peer));
+        let place = ChainKey::Pairwise(slot.at());
+        self.key_written::<I>(place);
+        self.set_pairwise::<I>(slot.at(), Some(peer));
+        self.stamp_key(I::ROLE, place, KeyOf::Pairwise(peer));
     }
 
     fn remove_pairwise<I: InterfaceRole>(
@@ -2098,9 +2152,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         key: &InstalledPairwise<'id, I>,
     ) {
         self.call();
-        self.key_written::<I>(key.index());
-        self.set_pairwise::<I>(key.index(), None);
-        self.unstamp_key(I::ROLE, key.index(), |of| matches!(of, KeyOf::Pairwise(_)));
+        let place = ChainKey::Pairwise(key.at());
+        self.key_written::<I>(place);
+        self.set_pairwise::<I>(key.at(), None);
+        self.unstamp_key(I::ROLE, place);
     }
 
     fn install_group<I: InterfaceRole>(
@@ -2111,8 +2166,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         _key: &Ccmp128Key,
     ) {
         self.call();
-        self.set_group::<I>(slot.index(), Slot::Held);
-        self.stamp_key(I::ROLE, slot.index(), KeyOf::Group(key_id));
+        let place = ChainKey::Group(slot.at());
+        self.key_written::<I>(place);
+        self.set_group::<I>(slot.at(), Slot::Held);
+        self.stamp_key(I::ROLE, place, KeyOf::Group(key_id));
     }
 
     fn remove_group<I: InterfaceRole>(
@@ -2121,10 +2178,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         installed: &InstalledGroup<'id, I>,
     ) {
         self.call();
-        self.set_group::<I>(installed.index(), Slot::Empty);
-        self.unstamp_key(I::ROLE, installed.index(), |of| {
-            matches!(of, KeyOf::Group(_))
-        });
+        let place = ChainKey::Group(installed.at());
+        self.key_written::<I>(place);
+        self.set_group::<I>(installed.at(), Slot::Empty);
+        self.unstamp_key(I::ROLE, place);
     }
 
     fn add_agreement<I: InterfaceRole>(
@@ -2134,12 +2191,12 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         _agreement: &SupportedBlockAck<Self::Caps>,
     ) {
         self.call();
-        self.set_agreement::<I>(slot.index(), Slot::Held);
+        self.set_agreement::<I>(slot.at(), Slot::Held);
     }
 
     fn end_agreement<I: InterfaceRole>(&mut self, _token: Sealed, agreement: &Agreement<'id, I>) {
         self.call();
-        self.set_agreement::<I>(agreement.index(), Slot::Empty);
+        self.set_agreement::<I>(agreement.at(), Slot::Empty);
     }
 }
 
@@ -2152,10 +2209,11 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
         _off: &ReceiveOff<'id, I>,
         address: IndividualAddress,
         _rule: &I::Receive<Self::Caps>,
+        protection: InterfaceProtection,
     ) {
-        // The model programs the rule as a whole; only the address is kept.
+        // The model programs the rule as a whole; the address and the protection are kept.
         self.call();
-        self.set_receive::<I>(Some(address));
+        self.set_receive::<I>(Some(address), Some(protection));
     }
 
     fn change_receive<I: InterfaceRole>(
@@ -2163,16 +2221,17 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
         _token: Sealed,
         _receiving: &Receiving<'id, I>,
         _rule: &I::Receive<Self::Caps>,
+        protection: InterfaceProtection,
     ) {
         self.call();
         let address = self.of::<I>().receive;
-        self.set_receive::<I>(address);
+        self.set_receive::<I>(address, Some(protection));
     }
 
     fn end_receive<I: InterfaceRole>(&mut self, _token: Sealed, _receiving: &Receiving<'id, I>) {
         self.call();
         if self.fault != Some(Fault::EndLeavesReceive) {
-            self.set_receive::<I>(None);
+            self.set_receive::<I>(None, None);
         }
     }
 
@@ -2199,17 +2258,22 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     }
 
     /// The receive rule of `I` is set with `address`, or none.
-    fn set_receive<I: InterfaceRole>(&mut self, address: Option<IndividualAddress>) {
-        self.of::<I>().receive = address;
-        self.program(Programmed::Receive(I::ROLE, address));
+    fn set_receive<I: InterfaceRole>(
+        &mut self,
+        address: Option<IndividualAddress>,
+        protection: Option<InterfaceProtection>,
+    ) {
+        let state = self.of::<I>();
+        (state.receive, state.protection) = (address, protection);
+        self.program(Programmed::Receive(I::ROLE, address, protection));
     }
 
     /// A pairwise key place of `I` now holds the key of `peer`, or none.
-    fn set_pairwise<I: InterfaceRole>(&mut self, index: u8, peer: Option<IndividualAddress>) {
-        if let Some(place) = self.of::<I>().pairwise.get_mut(usize::from(index)) {
+    fn set_pairwise<I: InterfaceRole>(&mut self, at: PairwiseAt, peer: Option<IndividualAddress>) {
+        if let Some(place) = self.of::<I>().pairwise.get_mut(usize::from(at.number())) {
             *place = peer;
         }
-        self.program(Programmed::Pairwise(I::ROLE, index, peer.is_some()));
+        self.program(Programmed::Pairwise(I::ROLE, at, peer.is_some()));
         if peer.is_none() && self.fault == Some(Fault::RemovalClearsOtherKeys) {
             // The fault: a removal clears every other pairwise key place,
             // of each interface.
@@ -2219,20 +2283,17 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         }
     }
 
-    fn set_group<I: InterfaceRole>(&mut self, index: u8, slot: Slot) {
+    fn set_group<I: InterfaceRole>(&mut self, at: GroupAt, slot: Slot) {
         let installed = matches!(slot, Slot::Held);
-        if let Some(place) = self.of::<I>().groups.get_mut(usize::from(index)) {
-            *place = installed;
-        }
-        self.program(Programmed::Group(I::ROLE, index, installed));
+        *at.of::<MODEL_GROUPS>().slot(&mut self.of::<I>().groups) = installed;
+        self.program(Programmed::Group(I::ROLE, at, installed));
     }
 
-    fn set_agreement<I: InterfaceRole>(&mut self, index: u8, slot: Slot) {
+    fn set_agreement<I: InterfaceRole>(&mut self, at: AgreementAt, slot: Slot) {
         let running = matches!(slot, Slot::Held);
-        if let Some(place) = self.of::<I>().agreements.get_mut(usize::from(index)) {
-            *place = running;
-        }
-        self.program(Programmed::Agreement(I::ROLE, index, running));
+        *at.of::<MODEL_AGREEMENTS>()
+            .slot(&mut self.of::<I>().agreements) = running;
+        self.program(Programmed::Agreement(I::ROLE, at, running));
         if !running && self.fault == Some(Fault::EndClearsOtherAgreements) {
             let other = match I::ROLE {
                 VifRole::Station => &mut self.access_point,
@@ -2242,16 +2303,14 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         }
     }
 
-    /// The pairwise key at `place` of `I` is written: a chain under it still
-    /// on the air is counted.
-    fn key_written<I: InterfaceRole>(&mut self, place: u8) {
-        let lists = &self.lists;
+    /// The key at `place` of `I` is written: a chain that it sealed and that is still on the air
+    /// is counted.
+    fn key_written<I: InterfaceRole>(&mut self, place: ChainKey) {
         let under = self.chains.iter().any(|chain| {
             matches!(chain.is, ChainIs::OnAir(_))
-                && lists
-                    .of(chain.from)
-                    .take(chain.count.get())
-                    .any(|frame| frame.under == Some((I::ROLE, place)))
+                && chain
+                    .sealed
+                    .is_some_and(|sealed| (sealed.role, sealed.key) == (I::ROLE, place))
         });
         if under {
             self.counts.keys_under_air = self.counts.keys_under_air.saturating_add(1);
@@ -2375,18 +2434,15 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
 #[cfg(test)]
 mod places {
     use super::*;
+    use oer_protocols_ieee80211_contracts_lower_mac::LayoutCounts;
 
     /// The model holds a pairwise key place for each of its layout's: a
     /// station's one, an access point's one a client.
     #[test]
     fn the_model_holds_every_pairwise_place_of_its_layout() {
-        assert_eq!(<StationModel as Served>::STATION_PAIRWISE, 1);
-        assert_eq!(<StationModel as Served>::ACCESS_POINT_PAIRWISE, 0);
-        assert_eq!(<AccessPointModel<3> as Served>::ACCESS_POINT_PAIRWISE, 3);
-        assert_eq!(<StationAccessPointModel<2> as Served>::STATION_PAIRWISE, 1);
-        assert_eq!(
-            <StationAccessPointModel<2> as Served>::ACCESS_POINT_PAIRWISE,
-            2
-        );
+        let of = |counts: LayoutCounts| (pairwise(counts.station), pairwise(counts.access_point));
+        assert_eq!(of(StationModel::COUNTS), (1, 0));
+        assert_eq!(of(AccessPointModel::<3>::COUNTS), (0, 3));
+        assert_eq!(of(StationAccessPointModel::<2>::COUNTS), (1, 2));
     }
 }

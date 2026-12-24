@@ -1,0 +1,93 @@
+//! Which entry of the MAC's key table each key of the port lies in.
+//!
+//! The one map, for the write of a key and for the start of a chain that it seals: by whose
+//! key it is, its kind and its place, and never by the Key ID, which an entry holds as a field.
+//! The vendor computes the entry of the Key ID, so that his station's group key of Key ID 3,
+//! which an access point may send, lands in the entry of its pairwise key.
+//!
+//! | Whose key | Place | Entry |
+//! |---|---|---|
+//! | the station's, group | 0; 1 | 0; 1 |
+//! | the access point's, group | 0; 1 | 2; 3 |
+//! | the station's, pairwise | 0 | 4 |
+//! | the access point's, of a client | its place | 8 and on |
+//!
+//! SOURCE(esp32s31): the vendor's numbers for the two Key IDs a renewal goes between, from
+//! `esp32-wifi-lib@5ac14987`: `libnet80211[ieee80211_supplicant.o]`'s
+//! `esp_wifi_get_sta_hw_key_idx_internal` (0 and 1; 4, and 5 for a pairwise key of Key ID 1),
+//! its `esp_wifi_set_ap_key_internal` +0x20..+0x26 (the Key ID and one), and
+//! `libnet80211[wl_cnx.o]::cnx_node_alloc` +0xaa..+0xb8 (a client's number from one, and 7).
+
+use oer_ip_espressif_wifi_mac_block::MacKeyEntryIndex;
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    ChainKey, InterfaceCounts, Layout, LayoutCounts, VifRole,
+};
+
+/// The entries from `$first` on, as many as the constant has. One past the table's does not
+/// build.
+macro_rules! entries {
+    ($first:literal) => {{
+        let mut entries = [MacKeyEntryIndex::ZERO; _];
+        let mut rest: &mut [MacKeyEntryIndex] = &mut entries;
+        let mut next = $first;
+        while let [entry, after @ ..] = rest {
+            *entry = match MacKeyEntryIndex::new(next) {
+                Some(entry) => entry,
+                None => panic!("the key table has the entry"),
+            };
+            next = next.saturating_add(1);
+            rest = after;
+        }
+        entries
+    }};
+}
+
+const STATION_GROUP: [MacKeyEntryIndex; 2] = entries!(0);
+const ACCESS_POINT_GROUP: [MacKeyEntryIndex; 2] = entries!(2);
+const STATION_PAIRWISE: [MacKeyEntryIndex; 1] = entries!(4);
+/// Of the widest access point: fifteen clients.
+const CLIENTS: [MacKeyEntryIndex; 15] = entries!(8);
+
+/// The receive agreements one of the MAC's two banks holds. A radio of both interfaces has a
+/// bank for each.
+const BANK: usize = oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_entry_control::COUNT;
+
+/// The entry of the key at `key` of the interface of `role`.
+pub fn entry(role: VifRole, key: ChainKey) -> MacKeyEntryIndex {
+    match (role, key) {
+        (VifRole::Station, ChainKey::Pairwise(at)) => at.of().read(&STATION_PAIRWISE),
+        (VifRole::Station, ChainKey::Group(at)) => at.of().read(&STATION_GROUP),
+        (VifRole::AccessPoint, ChainKey::Pairwise(at)) => at.of().read(&CLIENTS),
+        (VifRole::AccessPoint, ChainKey::Group(at)) => at.of().read(&ACCESS_POINT_GROUP),
+    }
+}
+
+/// Whether each place of the interface of `role` that `counts` counts has an entry of its own,
+/// and its agreements a bank.
+const fn holds(role: VifRole, counts: Option<InterfaceCounts>) -> bool {
+    let Some(counts) = counts else {
+        return true;
+    };
+    let (pairwise, groups) = match role {
+        VifRole::Station => (STATION_PAIRWISE.len(), STATION_GROUP.len()),
+        VifRole::AccessPoint => (CLIENTS.len(), ACCESS_POINT_GROUP.len()),
+    };
+    counts.pairwise <= pairwise && counts.groups <= groups && counts.agreements <= BANK
+}
+
+/// Whether the key table and the receive agreements' banks hold a layout of `counts`.
+const fn held(counts: LayoutCounts) -> bool {
+    holds(VifRole::Station, counts.station) && holds(VifRole::AccessPoint, counts.access_point)
+}
+
+/// The layout `L` is one the MAC's tables hold: a port of another does not build.
+pub const fn serves<L: Layout>() {
+    const {
+        if !held(L::COUNTS) {
+            panic!("every key place has an entry of the MAC's, and every agreement a bank's");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

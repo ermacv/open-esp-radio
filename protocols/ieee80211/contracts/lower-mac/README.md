@@ -95,10 +95,8 @@ are the radio's and have no place in a bundle.
 `I: InterfaceRole` (sealed: `Station`, `AccessPoint`), its index the
 interface's own; a command and its held and end values carry it too. A
 port reads the hardware's selector from the type: a chain's interface is
-its link's (`TxTypes::Link<I>`, `TxPort::lay::<I>`), so a frame names its
-interface with no argument. A right or a link of one interface does not
-build in another's call (`tests/ui/foreign_interface_link.rs`,
-`tests/ui/foreign_interface_key.rs`).
+the one its frames were laid for (`TxPort::lay::<I>`). A right of one interface does not
+build in another's place (`tests/ui/foreign_interface_key.rs`).
 An installation has at most one interface of a role.
 
 **The layout** is a tuple of one or two interface layouts
@@ -108,17 +106,22 @@ of the bundles for two, and its one check, evaluated
 where it is named, refuses two members of one role
 (`tests/ui/one_interface_a_role.rs`). A port serves the layouts its
 `PortBase` is implemented for (`PortBase::Layout`); a layout it does not
-serve does not build.
+serve does not build. What a layout has of each kind is a constant (`Layout::COUNTS`, a count of
+places by role), so a port whose hardware has tables of a fixed length refuses at its build a
+layout that does not fit them.
 
 **The receive rule is a right.** An interface's bundle holds
-`ReceiveOff<'id, I>`. `ReceiveCommand::Set` gives the port the interface's
-own address and its role's rule (`I::Receive<K>`: `StationReceive`,
-`AccessPointReceive`) and ends `Receiving<'id, I>`; `Change` takes and gives
-back `Receiving`; `End` takes `Receiving` and ends `ReceiveOff`. As a key's
-command, its end always returns the right, set or off: a setting that
-expires ends off, the hardware as before it; a change that expires ends off,
-the port having cleared the address and the rule. Receiving nothing is the
+`ReceiveOff<'id, I>`. `RuleOff::set` gives the port the interface's own address, its role's rule
+(`I::Receive<K>`: `StationReceive`, `AccessPointReceive`) and what is done with the interface's
+protected frames (`InterfaceProtection`); `RuleSet::change` gives the last two anew, and
+`RuleSet::end` ends all three, the hardware as before the setting. Receiving nothing is the
 right off, no value of a rule.
+
+`InterfaceProtection` is one value for all the interface's associations: open, or CCMP-128 with one
+decision of SPP A-MSDUs. Under it the port gives a protected data frame, and a protected
+individually addressed management frame, verified or not at all. An access point's clients that
+cannot share the decision are refused at their association
+(`oer_protocols_ieee80211_wire::security::spp`).
 
 **Who holds what.** An engine builds every place of each interface from
 its bundle once, where the engine lives, and holds
@@ -202,16 +205,31 @@ engine's. The device writes the values and keeps none.
 | Call | What it does | Its answer |
 | --- | --- | --- |
 | `lend(queue, front)` | lends a free buffer for the queue's next frame, whose front is `front` long; it counts for the queue until it comes back | the buffer (`TxTypes::Room`, a `FrameRoom`), or `NoBuffer` |
-| `lay::<I>(room, write)` | the buffer came back with its payload written: `write` is given the queue it was lent for and the front's octets, reads what the payload's writer left in them, writes the front over them and answers the frame (`Laying`: its link, its record, its MPDU's length), which lies at the tail of that queue | `Ok`, or `NotLaid`, the buffer free: `Refused` by `write`, or `Disowned`, `write` not called |
+| `lay::<I>(room, write)` | the buffer came back with its payload written: `write` is given the queue it was lent for and the front's octets, reads what the payload's writer left in them, writes the front over them and answers the frame (`Laying`: its seal, its record, its MPDU's length), which lies at the tail of that queue | `Ok`, or `NotLaid`, the buffer free: `Refused` by `write`, or `Disowned`, `write` not called |
 | `unused(room)` | the buffer came back unused: it is free | nothing |
 | `disown(queue)` | the buffers lent for the queue are nobody's: each is free as it comes back, and its frame is laid nowhere; the queue has nothing lent | nothing: it waits for nobody |
-| `publish(queue, publication)` | of the list's waiting frames, the head's record names the PPDU (`Publish::first`, shown the next record too), an aggregate takes each next frame while it joins (`Publish::joins`) | `Published::Sent`, `Nothing` (no frame, or none chosen), `Busy` (the hardware queue of the list's category has a chain out) or `Lost` (below) |
+| `publish(queue, publication)` | of the list's waiting frames, the head's record names the PPDU (`Publish::first`, shown the next record too), an aggregate takes each next frame while it joins (`Publish::joins`); a sealed chain asks its key (`Publish::key`) as it starts | `Published::Sent`, `Nothing` (no frame, or none chosen), `Busy` (the hardware queue of the list's category has a chain out) or `Lost` (below) |
 | `settle(ended)` | the first chain that ended, of any hardware queue: `ended` makes the settlement from the logical queue and the chain as it went (`Sent`); each frame is asked of it in order (`Settlement::frame`), one that `Leaves` goes with its record and frees its buffer, one `Kept` stays at its queue's front, its record as the settlement wrote it, its MPDU marked by `retry` | the settlement, or `None` while no chain ended |
 | `rooms_out()` | reads, at once and changing nothing | how many buffers are lent and not come back, of every queue, the disowned ones among them |
 | `queue(queue)` | reads, at once and changing nothing | `QueueNow`: the buffers lent for it, the frames laid in its list, and the frames of the chain out of it (zero when the chain out is another queue's); `waiting` is the first less the second |
 | `air(category)` | reads, at once and changing nothing | the air of the category's hardware queue: `HardwareIs::Free`, or `Out` until the chain is settled |
 | `withdraw(queue)` | takes the oldest frame that waits in the list, behind the chain out of it, whatever is on the air; its buffer is free at once | its record, or `None`: no frame waits |
-| `rewrite(queue, write)` | lends each frame that waits in the list, behind the chain out of it, oldest first, to `write`: its record and its MPDU, of the length laid (`Waiting`); whatever is on the air. For frames that go on under another key | nothing: it is never refused |
+| `rewrite(queue, write)` | lends each frame that waits in the list, behind the chain out of it, oldest first, to `write`: its record, which `write` may change, and its MPDU, of the length laid (`Waiting`); whatever is on the air. For frames that go on under another key | nothing: it is never refused |
+
+**A frame says whether it is sealed, and a chain which key seals it.** The hardware seals a
+frame by the Protected bit of its header, and its queue always names an entry of the key table;
+so what is said at the lay and at the start must agree, or a sealed frame goes under another's
+key with a packet number of its own.
+
+- `Laying::seal` (`Seal`) is said of each frame as it is laid, by who writes its header, from the
+  one value that the bit is written from.
+- A chain is of one seal: a frame of another than the head's ends it, and nobody is asked
+  about that frame.
+- `Publish::key` is asked once as a sealed chain starts, of its head's record, and answers the place
+  of the key (`ChainKey`: a pairwise key's or a group key's of the frame's interface). There is
+  always one, since an open chain is started without the question. The record's key is the one
+  that the packet number in the frame's header was drawn of, whatever is installed now; a frame
+  whose key was replaced is withdrawn by its engine and not published.
 
 **A buffer lent.** Whoever writes the payload holds the buffer, on another task too.
 The port knows for which queue each is out, so the engine keeps no list of them. A
@@ -241,12 +259,13 @@ and over the book on a model device.
 (`KeyPlace`), with what its holder keeps of the installed key, or of a key
 that waits while the place is empty; a group key's (`GroupPlace`), with what
 its holder keeps of the installed key; a receive agreement's
-(`AgreementPlace`) and an interface's receive rule (`RulePlace`). A pairwise
-key's place has one write (`KeyPlace::write`), which its state chooses: what
-the holder kept there says which key is installed, or that the key goes. The
-state of the others is read as a proof that borrows the place (`GroupNow`,
-`AgreementNow::{Free, Live}`, `RuleNow::{Off, Set}`), and a write is the
-proof's method. Each write lends the slot's right to the port's sealed write (`LinkCommands::install_pairwise`, `remove_pairwise`,
+(`AgreementPlace`) and an interface's receive rule (`RulePlace`). A place that
+keeps something has one write (`KeyPlace::write`, `GroupPlace::write`,
+`AgreementPlace::write`), which its state chooses: the holder says which key is installed or
+which agreement added, or that what is there goes. A pairwise key lies in its place while it
+waits, and is lent to the write where it lies. The
+rule's place keeps nothing, and is read as a proof that borrows it
+(`RuleNow::{Off, Set}`), whose methods are the writes. Each write lends the slot's right to the port's sealed write (`LinkCommands::install_pairwise`, `remove_pairwise`,
 `install_group`, `remove_group`, `add_agreement`, `end_agreement`;
 `ControlCommands::set_receive`, `change_receive`, `end_receive`), which answers at once, and writes the
 successor in the place. Nothing of a slot is begun and polled, and no

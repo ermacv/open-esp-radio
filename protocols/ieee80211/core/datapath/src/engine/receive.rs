@@ -299,7 +299,6 @@ pub enum Ring {
 pub(super) struct Links<
     'a,
     'id,
-    L,
     I: InterfaceRole,
     K: Ieee80211Capabilities,
     const COUNT: usize,
@@ -307,12 +306,12 @@ pub(super) struct Links<
     const BANKS: usize,
     const WINDOW: usize,
 > {
-    pub(super) senders: Senders<'a, 'id, K, L, I, COUNT, GROUPS>,
+    pub(super) senders: Senders<'a, 'id, K, I, COUNT, GROUPS>,
     pub(super) agreements: &'a mut Agreements<'id, I, K, COUNT, BANKS, WINDOW>,
 }
 
-impl<'id, L, I, K, const COUNT: usize, const GROUPS: usize, const BANKS: usize, const WINDOW: usize>
-    Links<'_, 'id, L, I, K, COUNT, GROUPS, BANKS, WINDOW>
+impl<'id, I, K, const COUNT: usize, const GROUPS: usize, const BANKS: usize, const WINDOW: usize>
+    Links<'_, 'id, I, K, COUNT, GROUPS, BANKS, WINDOW>
 where
     I: InterfaceRole,
     K: Ieee80211Capabilities,
@@ -641,7 +640,6 @@ impl<'id> Receive<'id> {
         P,
         N,
         C,
-        L,
         I,
         K,
         const PEERS: usize,
@@ -652,7 +650,7 @@ impl<'id> Receive<'id> {
     >(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        links: Links<'_, 'id, L, I, K, COUNT, GROUPS, BANKS, WINDOW>,
+        links: Links<'_, 'id, I, K, COUNT, GROUPS, BANKS, WINDOW>,
         others: Length<PLACES>,
         handle: UnitHandle<'id>,
     ) -> LastPlace
@@ -750,7 +748,6 @@ impl<'id> Receive<'id> {
     /// own that reads nothing of the ring. The hardware's agreements end with the radio.
     pub(super) fn stop<
         P,
-        L,
         I,
         K,
         const COUNT: usize,
@@ -760,7 +757,7 @@ impl<'id> Receive<'id> {
     >(
         &mut self,
         port: &mut P,
-        links: Links<'_, 'id, L, I, K, COUNT, GROUPS, BANKS, WINDOW>,
+        links: Links<'_, 'id, I, K, COUNT, GROUPS, BANKS, WINDOW>,
         now: Instant,
     ) where
         P: DataPlanePort<'id, Caps = K>,
@@ -817,7 +814,6 @@ impl<'id> Receive<'id> {
         P,
         N,
         C,
-        L,
         I,
         K,
         const PEERS: usize,
@@ -828,7 +824,7 @@ impl<'id> Receive<'id> {
     >(
         &mut self,
         port: &mut P,
-        links: Links<'_, 'id, L, I, K, COUNT, GROUPS, BANKS, WINDOW>,
+        links: Links<'_, 'id, I, K, COUNT, GROUPS, BANKS, WINDOW>,
         others: Length<PLACES>,
         network: &mut N,
         told: &mut C,
@@ -852,7 +848,6 @@ impl<'id> Receive<'id> {
         P,
         N,
         C,
-        L,
         I,
         K,
         const PEERS: usize,
@@ -863,7 +858,7 @@ impl<'id> Receive<'id> {
     >(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        links: Links<'_, 'id, L, I, K, COUNT, GROUPS, BANKS, WINDOW>,
+        links: Links<'_, 'id, I, K, COUNT, GROUPS, BANKS, WINDOW>,
         others: Length<PLACES>,
     ) where
         P: DataPlanePort<'id>,
@@ -889,20 +884,10 @@ impl<'id> Receive<'id> {
     ///
     /// The packet number is read here, before a delivery writes Ethernet
     /// addresses over its header; what waits for the network was checked.
-    fn next_in_order<
-        P,
-        N,
-        C,
-        L,
-        I,
-        K,
-        const PEERS: usize,
-        const COUNT: usize,
-        const GROUPS: usize,
-    >(
+    fn next_in_order<P, N, C, I, K, const PEERS: usize, const COUNT: usize, const GROUPS: usize>(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        senders: &mut Senders<'_, 'id, K, L, I, COUNT, GROUPS>,
+        senders: &mut Senders<'_, 'id, K, I, COUNT, GROUPS>,
         handle: UnitHandle<'id>,
         outside: Length<PLACES>,
     ) where
@@ -1133,9 +1118,9 @@ fn offer<
 
 /// The agreement a BlockAckReq of a linked peer to this interface names, and
 /// the number it moves the window to.
-fn window<M, K, L, I, const COUNT: usize, const GROUPS: usize>(
+fn window<M, K, I, const COUNT: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
-    senders: &mut Senders<'_, '_, K, L, I, COUNT, GROUPS>,
+    senders: &mut Senders<'_, '_, K, I, COUNT, GROUPS>,
 ) -> Option<(RxLane<COUNT>, SequenceNumber)>
 where
     K: Ieee80211Capabilities,
@@ -1195,9 +1180,9 @@ const fn carried(meta: &RxMeta) -> Carried {
 
 /// The route of a staged unit. It takes nothing: a frame's packet number
 /// and Sequence Control are taken as it leaves the reorder ([`accept`]).
-fn route<'s, 'id, M: RxMetadata, K, L, I, const COUNT: usize, const GROUPS: usize>(
+fn route<'s, 'id, M: RxMetadata, K, I, const COUNT: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
-    senders: &'s mut Senders<'_, 'id, K, L, I, COUNT, GROUPS>,
+    senders: &'s mut Senders<'_, 'id, K, I, COUNT, GROUPS>,
 ) -> Route<'s, 'id, I, COUNT, GROUPS>
 where
     K: Ieee80211Capabilities,

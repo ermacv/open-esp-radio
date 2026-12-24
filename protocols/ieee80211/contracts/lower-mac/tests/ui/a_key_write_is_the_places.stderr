@@ -1,7 +1,7 @@
 error[E0423]: cannot initialize a tuple struct which contains private fields
-  --> tests/ui/a_key_write_is_the_places.rs:18:27
+  --> tests/ui/a_key_write_is_the_places.rs:16:27
    |
-18 |     port.install_pairwise(Sealed(()), &slot, peer, &key, spp); // ui-error: E0423
+16 |     port.install_pairwise(Sealed(()), &slot, peer, &key); // ui-error: E0423
    |                           ^^^^^^
    |
 note: constructor is not visible here due to private fields
@@ -11,6 +11,6 @@ note: constructor is not visible here due to private fields
    |                   ^^ private field
 help: you might have meant to use the `new` associated function
    |
-18 -     port.install_pairwise(Sealed(()), &slot, peer, &key, spp); // ui-error: E0423
-18 +     port.install_pairwise(Sealed::new(), &slot, peer, &key, spp); // ui-error: E0423
+16 -     port.install_pairwise(Sealed(()), &slot, peer, &key); // ui-error: E0423
+16 +     port.install_pairwise(Sealed::new(), &slot, peer, &key); // ui-error: E0423
    |

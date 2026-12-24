@@ -2,7 +2,8 @@
 
 The ESP32-S31 Wi-Fi driver over the HAL, which fulfils the lower MAC's
 contract: its receive side over the receive
-ring, its transmit device (`transmit`) and the MAC's run (`run`).
+ring, its transmit device (`transmit`), the map of the port's keys to the entries of the
+MAC's key table (`transmit::entries`) and the MAC's run (`run`).
 
 - **The keeper** (`keep`) is a level task's future: the task of its own
   level, between the MAC handler above it and the port's task below it.

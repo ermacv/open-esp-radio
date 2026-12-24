@@ -211,7 +211,10 @@ key before:
   goes meanwhile, so no aggregate has frames of two keys. What waits in the port
   then, a retry among it, takes the new key's next packet numbers in place
   (`DataPlane::renumber`, `TxPort::rewrite`) and keeps its Sequence Number, its
-  Retry bit and its attempts, whatever chain of another client is on the air.
+  Retry bit and its attempts, whatever chain of another client is on the air. Its record takes
+  the new key's serial with the number. A frame goes under the key of its record or not at
+  all: a sealed one whose serial is not the installed key's joins no chain, and at the head of
+  its queue it is withdrawn and told as left behind.
 
 **A frame whose buffer is not the port's**, which the port's book excludes, never goes:
 met at a publication, a settlement or a renewal it is told as lost
@@ -463,7 +466,8 @@ The plane keeps two things apart:
 | `PeerLink` | the header template, the aggregate retry, the HT limits, whether management frames are protected, each TID's `TxWindow` | each linked peer's |
 
 `DataPlane::link` takes a peer's `PeerLink` into its place, a new generation
-of the link that every record laid under it carries;
+of the link that every record laid under it carries. A record says of a sealed frame, too, where
+its link's key lies and which installation of it (`KeySerial`) its packet number was drawn of;
 `DataPlane::stop` ends it and withdraws what waits
 of it in the port (`DataLoss::LeftBehind`);
 `DataPlane::withdraw_unpublished` withdraws every frame, keeping the link,

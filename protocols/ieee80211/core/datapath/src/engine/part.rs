@@ -14,10 +14,10 @@ use super::{
     Hold, Instant, InterfacePolicy, InterfaceRights, InterfaceRole, Kept, KeyIs, KeyWritten,
     LinkProtection, NotLaid, NotRenumbered, PLACES, Peer, PlanRates, QueueId, RX_BLOCK_ACK_WINDOW,
     Receives, Retrieval, RulePlace, RxBlockAckStorage, SequenceNumber, Sleep, Starting, Told,
-    TxTypes, VifRole, WmmUserPriority, here, more_than, withdraw_queue,
+    VifRole, WmmUserPriority, here, more_than, withdraw_queue,
 };
 use crate::names::{self, Member, PeerOf, QueueOf, Whose};
-use crate::plane::{Form, IntakeRefusal, PeerLink, transmissions};
+use crate::plane::{Form, IntakeRefusal, Order, PeerLink, transmissions};
 use crate::queues::{QueueSet, TxQueues};
 use crate::record::{Attempt, Ended, Frame, Holds, Miss, NextWindow, settle_one};
 use oer_portable_values_bounded::Length;
@@ -35,7 +35,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 /// while it is stopped, and rest at each radio's stop.
 pub struct Part<
     'id,
-    P: TxTypes + PortBase<'id>,
+    P: PortBase<'id>,
     I: InterfaceRole,
     const COUNT: usize,
     const GROUPS: usize,
@@ -47,7 +47,7 @@ pub struct Part<
     pub(super) own: IndividualAddress,
     pub(super) data: Data,
     /// The data plane: the BSS and each peer, with all that its link is.
-    pub(super) plane: DataPlane<P::Caps, P::Link<I>, Kept, I, COUNT>,
+    pub(super) plane: DataPlane<P::Caps, Kept, I, COUNT>,
     /// The peers' pairwise key places, each with the write that waits for its
     /// peer's air.
     pub(super) keys: [PeerKey<'id, I>; COUNT],
@@ -64,7 +64,7 @@ pub struct Part<
 
 impl<
     'id,
-    P: TxTypes + PortBase<'id>,
+    P: PortBase<'id>,
     I: InterfaceRole,
     const COUNT: usize,
     const GROUPS: usize,
@@ -102,10 +102,7 @@ impl<
 
     /// The part's state, for the search that merges equal states.
     #[cfg(test)]
-    pub(super) fn key(&self) -> std::string::String
-    where
-        P::Link<I>: core::fmt::Debug,
-    {
+    pub(super) fn key(&self) -> std::string::String {
         std::format!(
             "{:?} {:?}|{}",
             self.keys
@@ -510,9 +507,9 @@ macro_rules! of_one_part {
                 peer,
                 |part, own| {
                     let Part { plane, keys, .. } = part;
-                    plane.lay(port, own, room, payload, now, || {
-                        own.index().slot(keys).transmit()
-                    })
+                    let key = own.index().slot(keys);
+                    let place = key.at();
+                    plane.lay(port, own, room, payload, now, (place, || key.transmit()))
                 },
                 |_ap, group| group.lay(port, room, payload, now)
             )
@@ -546,9 +543,11 @@ macro_rules! of_one_part {
                 queue.peer(),
                 |part, own| {
                     let queue = own.queue(queue.tid());
+                    let key = own.index().entry(&part.keys).installed();
+                    let order = Order { form, key };
                     let did = part
                         .plane
-                        .attempt(port, gate, queue, form, starting, events);
+                        .attempt(port, gate, queue, order, starting, events);
                     match (form, &did) {
                         (Form::Alone(_), Attempt::Went) => {
                             part.poll_is(own, Retrieval::Sent(queue.tid()));
@@ -1057,7 +1056,7 @@ where
 
 impl<
     'id,
-    P: TxTypes + PortBase<'id>,
+    P: PortBase<'id>,
     I: InterfaceRole,
     const COUNT: usize,
     const GROUPS: usize,
@@ -1074,7 +1073,7 @@ impl<
 
 impl<
     'id,
-    P: TxTypes + PortBase<'id>,
+    P: PortBase<'id>,
     const CLIENTS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -1093,7 +1092,7 @@ impl<
 
 impl<
     'id,
-    P: TxTypes + PortBase<'id>,
+    P: PortBase<'id>,
     const CLIENTS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -1111,7 +1110,7 @@ impl<
 
 impl<
     'id,
-    P: TxTypes + PortBase<'id>,
+    P: PortBase<'id>,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
     const STATION_AGREEMENTS: usize,
@@ -1142,7 +1141,7 @@ impl<M> Has<M> for (M,) {
 
 impl<
     'id,
-    P: TxTypes + PortBase<'id>,
+    P: PortBase<'id>,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
     const STATION_AGREEMENTS: usize,
@@ -1165,7 +1164,7 @@ impl<
 
 impl<
     'id,
-    P: TxTypes + PortBase<'id>,
+    P: PortBase<'id>,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
     const STATION_AGREEMENTS: usize,
@@ -1186,7 +1185,7 @@ impl<
 
 impl<
     'id,
-    P: TxTypes + PortBase<'id>,
+    P: PortBase<'id>,
     I: InterfaceRole,
     const COUNT: usize,
     const GROUPS: usize,
@@ -1197,7 +1196,7 @@ impl<
     /// Who sends to the interface.
     pub(super) fn links(
         &mut self,
-    ) -> Links<'_, 'id, P::Link<I>, I, P::Caps, COUNT, GROUPS, AGREEMENTS, WINDOW> {
+    ) -> Links<'_, 'id, I, P::Caps, COUNT, GROUPS, AGREEMENTS, WINDOW> {
         let Self {
             own,
             data,

@@ -8,21 +8,22 @@ use crate::model::{FixedDraws, Installed, StationPort, installed, installed_on};
 use crate::network::{Grant, Priorities};
 use core::num::{NonZeroU8, NonZeroU16};
 use oer_portable_time_values::Duration;
+use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, ChainLength, EdcaParameterSet, FrameSet, SingleOutcome,
     SingleResponse, Station, SupportedEdca, TxEstimate, TxPort, TxResponse,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AmpduRate, GateNow, PhyRate, PortRate, PortRates, Protection, RetryPlan, RetryStage, RxMeta,
-    TransmitGate,
+    AmpduRate, GateNow, PairwiseAt, PhyRate, PortRate, PortRates, Protection, RetryPlan,
+    RetryStage, RxMeta, TransmitGate,
 };
-use oer_protocols_ieee80211_core_upper_mac::ccmp::{CcmpPacketNumberStep, CcmpTxPacketNumber};
+use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
 use oer_protocols_ieee80211_core_upper_mac::rate_selection::{FrameRates, RateSelection};
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_testing_model::{
-    Air, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelCaps, ModelLink, Went,
+    Air, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelCaps, Went,
 };
 use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpHeader, CcmpKeyId};
@@ -165,12 +166,9 @@ struct Outcome {
 const ETHERNET_HEADER_LEN: usize = 14;
 
 /// The link `data` over the model, each of its sequence spaces from `first`.
-fn linking(data: PeerLink, first: u16) -> NewLink<ModelLink> {
+fn linking(data: PeerLink, first: u16) -> NewLink {
     let counter = SequenceCounter::new(SequenceNumber::new(first).unwrap());
     NewLink {
-        port: ModelLink {
-            key: (data.header.protection() == LinkProtection::Ccmp).then_some(0),
-        },
         numbers: TxNumbers::new(counter, Some([counter; 8])),
         data,
     }
@@ -221,7 +219,7 @@ enum Intake {
 struct World<'id> {
     port: StationPort<'id>,
     gate: TransmitGate<'id>,
-    plane: DataPlane<ModelCaps, ModelLink, (), Station, 1>,
+    plane: DataPlane<ModelCaps, (), Station, 1>,
     single: PortRate<'id, ModelCaps>,
     /// The rate it answers for an aggregate; none while the selection
     /// sends none.
@@ -230,7 +228,7 @@ struct World<'id> {
     /// [`Self::single`] unless a test sets another.
     plan: RetryPlan<PortRate<'id, ModelCaps>>,
     /// The station's pairwise key and its packet numbers.
-    key: Option<CcmpTxPacketNumber>,
+    key: Option<KeyNumbers>,
     /// The numbers that left the port's book and were not read yet.
     left: Vec<u16>,
     /// The cost of each attempt that settled, in order.
@@ -322,7 +320,10 @@ impl<'id> World<'id> {
             room,
             payload,
             now,
-            || key,
+            (
+                ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST)),
+                || key,
+            ),
         );
         match laid {
             Ok(()) => Intake::Taken(queue.tid()),
@@ -360,10 +361,14 @@ impl<'id> World<'id> {
         let mut how = self.how();
         let now = self.now();
         let mut told = Told::default();
+        let order = Order {
+            form: Form::Fits,
+            key: self.key.as_ref().map(KeyNumbers::serial),
+        };
         let went = self.plane.publish(
             &mut self.port,
             &open_view(&mut self.gate),
-            |_| true,
+            |_| Some(order),
             QueueSet::first,
             Starting {
                 now,
@@ -1261,7 +1266,10 @@ fn other_tid(model: Installed<'_>) {
 fn key_and_link(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Ccmp));
     assert_eq!(world.take(0, BE), Intake::Refused(IntakeRefusal::NoKey));
-    world.key = Some(CcmpTxPacketNumber::of_new_key(CcmpPacketNumberStep::ONE));
+    world.key = Some(KeyNumbers::of_new_key(
+        KeySerial::BEFORE_ANY,
+        CcmpPacketNumberStep::ONE,
+    ));
     world.taken(1, BE);
     let (went, frames) = world.publish();
     assert_eq!(went, Went::Single);
@@ -1414,7 +1422,7 @@ fn shared_spaces(model: Installed<'_>) {
 
 fn spent_key(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Ccmp));
-    let mut spent = CcmpTxPacketNumber::of_new_key(CcmpPacketNumberStep::ONE);
+    let mut spent = KeyNumbers::of_new_key(KeySerial::BEFORE_ANY, CcmpPacketNumberStep::ONE);
     spent.exhaust();
     world.key = Some(spent);
     assert_eq!(

@@ -809,7 +809,9 @@ fn writes_of(record: &[Programmed], role: VifRole) -> Vec<(u8, bool)> {
     record
         .iter()
         .filter_map(|programmed| match *programmed {
-            Programmed::Agreement(of, slot, running) if of == role => Some((slot, running)),
+            Programmed::Agreement(of, slot, running) if of == role => {
+                Some((slot.number(), running))
+            }
             _ => None,
         })
         .collect()
@@ -2228,7 +2230,9 @@ fn a_group_key_has_one_slot_of_the_interfaces() {
             .record()
             .iter()
             .filter_map(|programmed| match *programmed {
-                Programmed::Group(VifRole::Station, slot, installed) => Some((slot, installed)),
+                Programmed::Group(VifRole::Station, slot, installed) => {
+                    Some((slot.number(), installed))
+                }
                 _ => None,
             })
             .collect();
@@ -3527,7 +3531,7 @@ fn unlink<'id>(engine: &mut ApEngine<'id, 2, 3, 8>, around: &mut Around<'id, Acc
 fn relink<'id>(
     engine: &mut ApEngine<'id, 2, 3, 8>,
     around: &mut Around<'id, AccessPointModel<2>>,
-    link: NewLink<oer_protocols_ieee80211_testing_model::ModelLink>,
+    link: NewLink,
 ) {
     let mut flowing = ap_flowing(engine);
     let PeerPlace::Free(free) = flowing.client(Client::new(0).unwrap()) else {

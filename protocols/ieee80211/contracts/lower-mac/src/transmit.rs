@@ -19,8 +19,9 @@
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
+use oer_protocols_ieee80211_wire::security::LinkProtection;
 
-use crate::{AggregateOutcome, ChainLength, InterfaceRole, SingleOutcome};
+use crate::{AggregateOutcome, ChainLength, GroupAt, InterfaceRole, PairwiseAt, SingleOutcome};
 
 /// A logical queue of the engine: the frames of one lie in one list, in the
 /// order they were laid, and wait for no other queue's.
@@ -74,10 +75,51 @@ pub trait FrameRoom {
     fn octets(&mut self) -> &mut [u8];
 }
 
+/// Whether the hardware seals a frame.
+///
+/// It says what the Protected bit of the frame's own header says (IEEE Std 802.11-2020,
+/// 9.2.4.1.9), and the engine writes both from one value: hardware that seals by the header's
+/// bit asks a sealed frame's chain for its key, and there is none to give for a chain that is
+/// taken for an open one.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum Seal {
+    /// It goes as it was laid.
+    #[default]
+    Open,
+    /// CCMP-128: the hardware encrypts its body and puts the MIC behind it. The CCMP header
+    /// lies in the frame already.
+    Ccmp128,
+}
+
+impl Seal {
+    /// The seal of the frames that `protection` says: the one value of the header's Protected
+    /// bit.
+    pub const fn of(protection: LinkProtection) -> Self {
+        match protection {
+            LinkProtection::Open => Self::Open,
+            LinkProtection::Ccmp => Self::Ccmp128,
+        }
+    }
+}
+
+/// The key that a sealed chain goes under: its place among those of the interface that the
+/// chain's frames were laid for.
+///
+/// There is no word for "none": the port asks it of a sealed chain alone
+/// ([`Publish::key`]) and starts an open one by itself.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum ChainKey {
+    /// A peer's pairwise key.
+    Pairwise(PairwiseAt),
+    /// A group key.
+    Group(GroupAt),
+}
+
 /// A frame as the engine lays it in a buffer that came back.
-pub struct Laying<'l, L, R, const BYTES: usize> {
-    /// Its link.
-    pub link: &'l L,
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Laying<R, const BYTES: usize> {
+    /// Whether the hardware seals it.
+    pub seal: Seal,
     /// The engine's record of it.
     pub record: R,
     /// Its MPDU's length: the front the buffer was lent with, and the payload.
@@ -142,13 +184,21 @@ pub enum Published<R> {
 /// their order: the head's chooses the PPDU, each next one of an aggregate
 /// whether it joins, and the queue's category its contention, of a port
 /// whose capabilities are `K`.
+///
+/// **A chain is of one seal.** The port compares the seals its frames were laid with
+/// ([`Laying::seal`]) and offers only those of the head's: a frame of another ends the chain
+/// before it, and the publication is not asked about it.
 pub trait Publish<R, S, A, K> {
     /// The PPDU the frame of `head` begins, `next` the record of the frame
-    /// after it in its queue, if one is laid; `None`: nothing goes.
+    /// after it in its queue, if one is laid with the same seal; `None`: nothing goes.
     fn first(&mut self, head: &R, next: Option<&R>) -> Option<Ppdu<S, A>>;
     /// Whether the frame of `next`, after those that joined, joins the
     /// aggregate.
     fn joins(&mut self, next: &R) -> Joins;
+    /// The key that seals the chain, of the record of its `head`: the one that the frame's
+    /// packet number was drawn of, whatever key its peer or group has now. The port asks it once,
+    /// as it starts a chain whose head is sealed, and never of an open one.
+    fn key(&mut self, head: &R) -> ChainKey;
     /// The contention the chain starts with: its category's AIFSN and a
     /// backoff drawn for this start. The port asks it once, as
     /// it starts the chain, and never when nothing goes or the queue is
@@ -251,9 +301,6 @@ impl<const FRAMES: usize> QueueNow<FRAMES> {
 
 /// The types of a port's transmit side.
 pub trait TxTypes {
-    /// The link of the interface `I` a frame is laid for: it names the
-    /// interface the frame goes as and whether a key protects it.
-    type Link<I: InterfaceRole>;
     /// One of its buffers, lent.
     type Room: FrameRoom;
     /// The evidence of a single's acknowledgement.
@@ -289,8 +336,8 @@ pub trait TxPort<Q: TxQueue, R: Copy, S: Copy, A: Copy, const BYTES: usize, cons
     /// [`NoBuffer`]: none is free.
     fn lend(&mut self, queue: Q, front: FrontLength) -> Result<Self::Room, NoBuffer>;
 
-    /// `room` came back with its payload written: lay its frame at the tail of the
-    /// queue it was lent for. `write` is given that queue and the octets of the
+    /// `room` came back with its payload written: lay its frame, of the interface `I`, at the tail
+    /// of the queue it was lent for. `write` is given that queue and the octets of the
     /// front, as many as the buffer was lent with: it reads what the payload's writer
     /// left in them, writes the front over them and answers the frame.
     ///
@@ -301,13 +348,11 @@ pub trait TxPort<Q: TxQueue, R: Copy, S: Copy, A: Copy, const BYTES: usize, cons
     ///
     /// [`NotLaid`]: the buffer is free. `write` is not called for one that nobody
     /// owns.
-    fn lay<'l, I: InterfaceRole, T>(
+    fn lay<I: InterfaceRole, T>(
         &mut self,
         room: Self::Room,
-        write: impl FnOnce(Q, &mut [u8]) -> Result<Laying<'l, Self::Link<I>, R, BYTES>, T>,
-    ) -> Result<(), NotLaid<T>>
-    where
-        Self::Link<I>: 'l;
+        write: impl FnOnce(Q, &mut [u8]) -> Result<Laying<R, BYTES>, T>,
+    ) -> Result<(), NotLaid<T>>;
 
     /// `room` came back unused: it is free.
     fn unused(&mut self, room: Self::Room);
@@ -356,8 +401,9 @@ pub trait TxPort<Q: TxQueue, R: Copy, S: Copy, A: Copy, const BYTES: usize, cons
 
     /// Lend each frame of `queue` that waits, behind the chain out of it, oldest
     /// first, to `write`: its record and its MPDU, of the length it was laid
-    /// with, which stays. It is for a frame that goes on under another key,
-    /// whose packet number it takes. What the hardware reads is not touched, the
+    /// with, which stays, as its seal does. It is for a frame that goes on under another key,
+    /// whose packet number it takes: the record is written with it, since the chain's key is
+    /// told of it ([`Publish::key`]). What the hardware reads is not touched, the
     /// frames of a chain out: so it is never refused, whatever is on the air.
-    fn rewrite(&mut self, queue: Q, write: impl FnMut(&R, Waiting<'_>));
+    fn rewrite(&mut self, queue: Q, write: impl FnMut(&mut R, Waiting<'_>));
 }

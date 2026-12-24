@@ -32,15 +32,17 @@ use std::vec::Vec;
 
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, AgreementIs, AgreementNow, AgreementPlace, ControlCommands, GateIs, GateNow,
-    GroupIs, GroupNow, GroupPlace, InterfaceLayout, InterfaceRights, InterfaceRole, KeyIs,
-    KeyPlace, KeyWritten, Layout, LayoutRights, LinkCommands, LiveRunning, NewPairwise,
-    PairwiseSlot, PortBase, PortWake, RadioLayout, RadioPort, ReceivePort, Rest, RetunePoll, Round,
-    RuleIs, RuleNow, RulePlace, RxCryptoStatus, RxEvidence, RxMetadata, Signal, StartFailed,
-    StartPoll, Station, StationHe, StationReceive, StopFrom, StopPoll, StopRight, Stopped,
-    TransmitGate, ValueCommand,
+    AccessPoint, AgreementIs, AgreementNext, AgreementPlace, AgreementWritten, ControlCommands,
+    GateIs, GateNow, GroupIs, GroupPlace, InterfaceLayout, InterfaceProtection, InterfaceRights,
+    InterfaceRole, KeyIs, KeyNow, KeyPlace, KeyStays, KeyWritten, Layout, LayoutRights,
+    LinkCommands, LiveRunning, NewGroup, NewPairwise, PairwiseSlot, PortBase, PortWake,
+    RadioLayout, RadioPort, ReceivePort, Rest, RetunePoll, Round, RuleIs, RuleNow, RulePlace,
+    RxCryptoStatus, RxEvidence, RxMetadata, Signal, StartFailed, StartPoll, Station, StationHe,
+    StationReceive, StopFrom, StopPoll, StopRight, Stopped, TransmitGate, ValueCommand,
 };
+use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
+use oer_protocols_ieee80211_wire::security::Spp;
 
 pub mod transmit;
 
@@ -280,40 +282,48 @@ fn protected_mpdu(receiver: Eui48, key_id: u8) -> Vec<u8> {
 }
 
 /// The suite's key of `byte`.
-fn key_of(byte: u8) -> oer_protocols_ieee80211_contracts_security::Ccmp128Key {
-    oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(&[byte; 16])
+fn key_of(byte: u8) -> Ccmp128Key {
+    Ccmp128Key::new(&[byte; 16])
 }
+
+/// A pairwise key's place, which keeps the key that waits to be installed and its peer.
+type Key<'id, I> = KeyPlace<'id, I, (), Option<(IndividualAddress, Ccmp128Key)>>;
 
 /// Install a pairwise key of `byte` for `peer` in the empty `place`.
 fn install_key<'id, P: LinkCommands<'id>, I: InterfaceRole>(
     port: &mut P,
-    place: &mut KeyPlace<'id, I>,
+    place: &mut Key<'id, I>,
     peer: IndividualAddress,
     byte: u8,
 ) {
-    let new = NewPairwise {
-        peer,
-        key: key_of(byte),
-        spp: oer_protocols_ieee80211_wire::security::Spp::NotNegotiated,
-        live: (),
-    };
-    let written = place.write(port, |()| Some(new), |()| None);
+    if let KeyNow::Empty(waits) = place.now() {
+        *waits = Some((peer, key_of(byte)));
+    }
+    let written = place.write(
+        port,
+        |waits| {
+            let (peer, key) = waits.as_ref()?;
+            Some(NewPairwise {
+                peer: *peer,
+                key,
+                live: (),
+            })
+        },
+        |()| None,
+    );
     assert_eq!(written, Some(KeyWritten::Installed), "the place was empty");
 }
 
 /// Remove the pairwise key `place` holds.
-fn remove_key<'id, P: LinkCommands<'id>, I: InterfaceRole>(
-    port: &mut P,
-    place: &mut KeyPlace<'id, I>,
-) {
-    let written = place.write(port, |()| None, |()| Some(()));
+fn remove_key<'id, P: LinkCommands<'id>, I: InterfaceRole>(port: &mut P, place: &mut Key<'id, I>) {
+    let written = place.write(port, |_| None, |()| Some(None));
     assert_eq!(written, Some(KeyWritten::Removed), "the key was installed");
 }
 
 /// The slot of the empty `place`.
-fn home_slot<I: InterfaceRole>(place: KeyPlace<'_, I>) -> PairwiseSlot<'_, I> {
+fn home_slot<I: InterfaceRole>(place: Key<'_, I>) -> PairwiseSlot<'_, I> {
     match place.into_slot() {
-        Ok((slot, ())) => slot,
+        Ok((slot, _waits)) => slot,
         Err(_) => panic!("the key's place is empty"),
     }
 }
@@ -324,11 +334,14 @@ fn install_group<'id, P: LinkCommands<'id>, I: InterfaceRole>(
     place: &mut GroupPlace<'id, I>,
     byte: u8,
 ) {
-    let GroupNow::Empty(empty) = place.now() else {
-        panic!("the group key's place is empty");
+    let key = &key_of(byte);
+    let new = NewGroup {
+        key_id: oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(1).unwrap(),
+        key,
+        live: (),
     };
-    let key_id = oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(1).unwrap();
-    let _ = empty.install(port, key_id, &key_of(byte), ());
+    let written = place.write(port, || Some(new), |()| KeyStays::Stays);
+    assert_eq!(written, Some(KeyWritten::Installed), "the place was empty");
 }
 
 /// Remove the group key `place` holds.
@@ -336,11 +349,12 @@ fn remove_group<'id, P: LinkCommands<'id>, I: InterfaceRole>(
     port: &mut P,
     place: &mut GroupPlace<'id, I>,
 ) {
-    let GroupNow::Installed(live) = place.now() else {
-        panic!("the group key is installed");
-    };
-    let _ = live.remove(port, |()| {});
+    let written = place.write(port, || None, |()| KeyStays::Leaves);
+    assert_eq!(written, Some(KeyWritten::Removed), "the key was installed");
 }
+
+/// What the suite's rules do with protected frames.
+const SEALED: InterfaceProtection = InterfaceProtection::Ccmp128(Spp::NotNegotiated);
 
 /// Set the rule `rule` with the own `address` in the rule's place, off.
 fn set_rule<'id, P: ControlCommands<'id>, I: InterfaceRole>(
@@ -352,7 +366,7 @@ fn set_rule<'id, P: ControlCommands<'id>, I: InterfaceRole>(
     let RuleNow::Off(off) = place.now() else {
         panic!("the rule is off");
     };
-    let _ = off.set(port, address, rule);
+    let _ = off.set(port, address, rule, SEALED);
 }
 
 /// End the rule set in `place`.
@@ -380,10 +394,8 @@ fn agree<'id, P: LinkCommands<'id>, I: InterfaceRole>(
         oer_protocols_ieee80211_wire::sequence::SequenceNumber::ZERO,
         oer_protocols_ieee80211_wire::block_ack::frame::WindowWithin::<16>::WHOLE,
     );
-    let AgreementNow::Slot(free) = place.now() else {
-        panic!("the agreement's slot is free");
-    };
-    let _ = free.add(port, &agreement, |()| ());
+    let written = place.write(port, |()| Some((agreement, ())), |()| AgreementNext::Stays);
+    assert_eq!(written, Some(AgreementWritten::Added), "the slot was free");
 }
 
 /// End the agreement running in `place`: its slot is free.
@@ -391,10 +403,8 @@ fn disagree<'id, P: LinkCommands<'id>, I: InterfaceRole>(
     port: &mut P,
     place: &mut AgreementPlace<'id, I>,
 ) {
-    let AgreementNow::Running(live) = place.now() else {
-        panic!("the agreement runs");
-    };
-    let _ = live.end(port, |()| ());
+    let written = place.write(port, |()| None, |()| AgreementNext::Ends(()));
+    assert_eq!(written, Some(AgreementWritten::Ended), "the agreement ran");
 }
 
 /// The data path's settings over the port, each taken down by its own
@@ -416,7 +426,7 @@ fn data_run<'id, H, const G: usize, const A: usize>(
         receive,
     } = rights.data.take().expect("the data's rights are home");
     let peer = IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 2])).unwrap();
-    let mut key = KeyPlace::new(pairwise, ());
+    let mut key = KeyPlace::new(pairwise, None);
     install_key(harness.port(), &mut key, peer, 1);
     assert_eq!(
         key.is(),
@@ -528,7 +538,8 @@ where
 /// **The receive rule is a right**: the station's rule is set with its
 /// own address, changed and ended, its place holding the right set or off;
 /// the ended rule leaves the hardware as before its setting. `rule` and
-/// `other` are two rules the port admits.
+/// `other` are two rules the port admits. What is done with protected frames is the hardware's
+/// from the rule's setting to its end, and changes with the rule or alone.
 pub fn the_receive_rule_is_a_right<'id, H, const G: usize, const A: usize>(
     harness: &mut H,
     mut rights: Rights<'id, StationLayout<G, A>>,
@@ -552,7 +563,18 @@ pub fn the_receive_rule_is_a_right<'id, H, const G: usize, const A: usize>(
     let RuleNow::Set(mut set) = place.now() else {
         panic!("the rule is set");
     };
-    set.change(harness.port(), &other);
+    // The protection alone, and then the rule: each is a change of what the hardware holds.
+    let mut held = harness.state();
+    for protection in [
+        InterfaceProtection::Ccmp128(Spp::Negotiated),
+        InterfaceProtection::Open,
+    ] {
+        set.change(harness.port(), &rule, protection);
+        let now = harness.state();
+        assert_ne!(now, held, "the hardware holds {protection:?}");
+        held = now;
+    }
+    set.change(harness.port(), &other, SEALED);
     assert_eq!(place.is(), RuleIs::Set, "a change keeps the rule set");
     end_rule(harness.port(), &mut place);
     assert_eq!(place.is(), RuleIs::Off, "the place holds the right off");
@@ -591,14 +613,14 @@ pub fn a_clients_key_goes_alone<'id, H, const P: usize, const G: usize, const A:
     let (running, _live) = run(harness, &mut rights);
     let access_point = rights.data.take().expect("the rights are home");
     let mut slots: Vec<_> = access_point.pairwise.into_iter().collect();
-    let mut second = KeyPlace::new(slots.remove(1), ());
-    let mut first = KeyPlace::new(slots.remove(0), ());
+    let mut second = KeyPlace::new(slots.remove(1), None);
+    let mut first = KeyPlace::new(slots.remove(0), None);
     let empty = harness.state();
     install_key(harness.port(), &mut first, client(1), 1);
     let first_alone = harness.state();
     install_key(harness.port(), &mut second, client(2), 2);
     assert_eq!(
-        (first.index(), second.index()),
+        (first.at().number(), second.at().number()),
         (0, 1),
         "each key in its own place"
     );
@@ -651,7 +673,7 @@ pub struct TwoInterfaces<K> {
 /// The station's places the case sets up: its pairwise key's, a group
 /// key's, an agreement's and its rule's.
 struct StationPlaces<'id> {
-    pairwise: KeyPlace<'id, Station>,
+    pairwise: Key<'id, Station>,
     group: GroupPlace<'id, Station>,
     agreement: AgreementPlace<'id, Station>,
     receive: RulePlace<'id, Station>,
@@ -758,7 +780,7 @@ pub fn one_stops_while_the_other_runs<'id, H, const P: usize, const G: usize, co
     let mut groups: Vec<_> = groups.into_iter().collect();
     let mut agreements: Vec<_> = agreements.into_iter().collect();
     let mut places = StationPlaces {
-        pairwise: KeyPlace::new(pairwise, ()),
+        pairwise: KeyPlace::new(pairwise, None),
         group: GroupPlace::new(groups.remove(0)),
         agreement: AgreementPlace::new(agreements.remove(0), ()),
         receive: RulePlace::new(receive),
@@ -768,7 +790,7 @@ pub fn one_stops_while_the_other_runs<'id, H, const P: usize, const G: usize, co
     // with the client, its rule.
     let mut ap_slots: Vec<_> = access_point.pairwise.into_iter().collect();
     let mut ap_agreements: Vec<_> = access_point.agreements.into_iter().collect();
-    let mut ap_key = KeyPlace::new(ap_slots.remove(0), ());
+    let mut ap_key = KeyPlace::new(ap_slots.remove(0), None);
     let mut ap_agreement = AgreementPlace::new(ap_agreements.remove(0), ());
     let mut ap_rule = RulePlace::new(access_point.receive);
     install_key(harness.port(), &mut ap_key, settings.client, 2);
@@ -1073,7 +1095,7 @@ pub fn a_stop_takes_every_place_in_any_state<'id, H, const G: usize, const A: us
         } = rights.data.take().expect("the data's rights are home");
         let mut groups = Vec::from(groups);
         let mut agreements = Vec::from(agreements);
-        let mut key = KeyPlace::new(pairwise, ());
+        let mut key = KeyPlace::new(pairwise, None);
         let mut group = GroupPlace::new(groups.remove(0));
         let mut agreement = AgreementPlace::new(agreements.remove(0), ());
         let mut receiving = RulePlace::new(receive);
@@ -1094,8 +1116,8 @@ pub fn a_stop_takes_every_place_in_any_state<'id, H, const G: usize, const A: us
         }
         stop(harness, &mut rights, running);
         let stopped = rights.stopped.as_ref().expect("the radio is stopped");
-        key.rest(stopped, ());
-        group.rest(stopped, |()| {});
+        key.rest(stopped, None);
+        group.rest(stopped);
         agreement.rest(stopped, |()| ());
         receiving.rest(stopped);
         rights.gate.rest(stopped);
@@ -1415,7 +1437,7 @@ pub fn a_unit_says_whether_its_key_is_still_there<'id, H, const G: usize, const 
     let (running, _live) = run(harness, &mut rights);
     let mut data = rights.data.take().expect("the data's rights are home");
     let [pairwise] = data.pairwise;
-    let mut key = KeyPlace::new(pairwise, ());
+    let mut key = KeyPlace::new(pairwise, None);
     let mut groups = Vec::from(data.groups);
     let mut group = GroupPlace::new(groups.remove(0));
     let peer = IndividualAddress::new(PEER).expect("one station's address");

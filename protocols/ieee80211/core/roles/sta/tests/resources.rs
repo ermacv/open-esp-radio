@@ -6,7 +6,6 @@ use oer_protocols_ieee80211_core_roles_sta::machine::{
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs};
 struct Caps;
 impl Ieee80211Capabilities for Caps {
-    type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         bands: Band::Ghz2_4.set(),
         formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths {
