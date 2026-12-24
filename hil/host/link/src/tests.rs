@@ -266,6 +266,22 @@ fn another_boot_ends_the_requests_of_the_earlier_one() {
     assert_eq!(link.health().boots, 2);
 }
 
+/// A device leaves its boot by another boot's frame and by the end of its line, and by
+/// nothing else.
+#[test]
+fn a_boot_is_left_by_the_next_one_or_by_the_end_of_the_line() {
+    let (mut device, link) = Device::new(1);
+    device.send(0, HELLO);
+    assert_eq!(link.boot(TIMEOUT).unwrap().boot_id, 1);
+    device.send(0, Pong(1));
+    assert_eq!(link.left(1, Duration::ZERO), Ok(None));
+    device.reboot(2, HELLO);
+    assert!(matches!(link.left(1, TIMEOUT), Ok(Some(_))));
+    assert_eq!(link.left(2, Duration::ZERO), Ok(None));
+    drop(device);
+    assert!(matches!(link.left(2, TIMEOUT), Ok(Some(_))));
+}
+
 #[test]
 fn a_new_boot_keeps_the_ended_boot_s_counters_and_starts_its_own() {
     let (mut device, link) = Device::new(1);

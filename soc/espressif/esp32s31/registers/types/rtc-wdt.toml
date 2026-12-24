@@ -84,6 +84,13 @@ sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H", "ESP_PACS
 [review.entity."SWD_WPROTECT.SWD_WKEY"]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD", "ESP_IDF_4D59230D_S31_RTC_WDT"]
 
+[[dictionaries]]
+name = "STAGE_ACTION"
+description = "What a stage of the RTC watchdog does when its hold expires: nothing, an interrupt, or a reset of the harts, of the HP system or of the RTC domain."
+width = 3
+values = [{ name = "OFF", value = 0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H"] }, { name = "INTERRUPT", value = 1, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H"] }, { name = "RESET_CPU", value = 2, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H"] }, { name = "RESET_SYSTEM", value = 3, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H"] }, { name = "RESET_RTC", value = 4, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H"] }]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H"]
+
 [[registers]]
 name = "CONFIG0"
 offset = 0x0
@@ -132,26 +139,32 @@ description = "CPU reset signal length selector."
 name = "WDT_STG3"
 bits = "21:19"
 class = "plain"
-description = "Timeout action of stage 3: 0 none, 1 interrupt, 2 CPU reset, 3 system reset, 4 RTC reset."
+description = "Timeout action of stage 3."
+values = { dictionary = "STAGE_ACTION" }
+write-values-only = true
 
 [[registers.fields]]
 name = "WDT_STG2"
 bits = "24:22"
 class = "plain"
-description = "Timeout action of stage 2: 0 none, 1 interrupt, 2 CPU reset, 3 system reset, 4 RTC reset."
+description = "Timeout action of stage 2."
+values = { dictionary = "STAGE_ACTION" }
+write-values-only = true
 
 [[registers.fields]]
 name = "WDT_STG1"
 bits = "27:25"
 class = "plain"
-description = "Timeout action of stage 1: 0 none, 1 interrupt, 2 CPU reset, 3 system reset, 4 RTC reset."
+description = "Timeout action of stage 1."
+values = { dictionary = "STAGE_ACTION" }
+write-values-only = true
 
 [[registers.fields]]
 name = "WDT_STG0"
 bits = "30:28"
 class = "plain"
-description = "Timeout action of stage 0: 0 none, 1 interrupt, 2 CPU reset, 3 system reset, 4 RTC reset."
-values = [{ name = "OFF", value = 0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H"] }, { name = "INTERRUPT", value = 1, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H"] }, { name = "RESET_CPU", value = 2, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H"] }, { name = "RESET_SYSTEM", value = 3, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H"] }, { name = "RESET_RTC", value = 4, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H"] }]
+description = "Timeout action of stage 0."
+values = { dictionary = "STAGE_ACTION" }
 write-values-only = true
 
 [[registers.fields]]
