@@ -74,7 +74,7 @@ struct Shape {
 
 struct World<'w, 'id> {
     shape: Shape,
-    engine: &'w mut StationEngine<'id, 8>,
+    engine: &'w mut StationEngine<'w, 'id, 8>,
     around: Around<'id, StationModel>,
     block: Option<ModelBlock>,
     management: bool,

@@ -3288,6 +3288,7 @@ dependencies = [
 name = "oer-protocols-ieee80211-core-upper-mac"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-memory-placement",
  "oer-portable-records-contracts-events",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-model",
@@ -3305,6 +3306,7 @@ name = "oer-protocols-ieee80211-runtime"
 version = "0.1.0"
 dependencies = [
  "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
  "oer-portable-records-contracts-events",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-model",

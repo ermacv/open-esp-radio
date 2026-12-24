@@ -120,7 +120,7 @@ enum Open {
 }
 
 struct World<'w, 'id> {
-    engine: &'w mut Two<'id>,
+    engine: &'w mut Two<'w, 'id>,
     around: Beside<'id>,
     /// What is left to happen, and the priorities.
     left: Bounds,

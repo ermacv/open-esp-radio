@@ -114,7 +114,8 @@ impl Came {
 ///
 /// It takes nothing from anybody: let go, it leaves all as it was.
 pub async fn wait<
-    'id,
+    'r,
+    'id: 'r,
     P,
     S,
     const PEERS: usize,
@@ -123,7 +124,7 @@ pub async fn wait<
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    engine: &Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
     port: &mut P,
     network: &mut impl NetworkWake,
     owed: Rest,
@@ -172,7 +173,8 @@ fn wake_at(engine: Option<Instant>, port: Option<Instant>) -> Option<Instant> {
 /// Longest run: three sections: a receive round and the deadline's, behind the port's ends or
 /// before an intake.
 pub fn turn<
-    'id,
+    'r,
+    'id: 'r,
     P,
     S,
     N,
@@ -186,7 +188,7 @@ pub fn turn<
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    engine: &mut Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
     owed: Rest,
     came: Came,
     turn: &mut Turn<'_, P, N, R, E, C, D>,

@@ -205,7 +205,7 @@ enum KeyTold {
 
 /// The engine and everything around it.
 struct World<'w, 'id> {
-    engine: &'w mut StationEngine<'id, LENT>,
+    engine: &'w mut StationEngine<'w, 'id, LENT>,
     around: Around<'id, StationModel>,
     /// The radio runs: a data's stop stops it and starts it again.
     running: Option<oer_protocols_ieee80211_contracts_lower_mac::Running<'id>>,
@@ -264,7 +264,7 @@ struct World<'w, 'id> {
 impl<'w, 'id> World<'w, 'id> {
     fn new(
         run: Running<'id, StationModel>,
-        slot: &'w mut MaybeUninit<StationEngine<'id, LENT>>,
+        slot: &'w mut MaybeUninit<RoomOf<StationEngine<'w, 'id, LENT>>>,
         bounds: Bounds,
     ) -> Self {
         let Running {
@@ -276,7 +276,7 @@ impl<'w, 'id> World<'w, 'id> {
             right,
         } = run;
         Self {
-            engine: StationEngine::place(
+            engine: held(StationEngine::place(
                 slot,
                 BUDGET,
                 POLICY,
@@ -284,7 +284,7 @@ impl<'w, 'id> World<'w, 'id> {
                 rights,
                 gate,
                 &mut [],
-            ),
+            )),
             around: Around::new(
                 port,
                 live,

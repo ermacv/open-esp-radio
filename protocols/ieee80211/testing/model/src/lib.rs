@@ -1297,6 +1297,11 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         self.ring.len()
     }
 
+    /// The buffers of received units that are out: a taken unit's owner's, or the network's.
+    pub fn buffers_out(&self) -> usize {
+        self.out.get().len()
+    }
+
     /// The staging places that hold a unit: staged, taken or lent.
     pub fn places_held(&self) -> usize {
         self.places.iter().filter(|place| place.holds()).count()

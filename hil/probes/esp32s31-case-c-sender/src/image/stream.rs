@@ -30,7 +30,7 @@ use oer_protocols_ieee80211_core_datapath::names::QueueOf;
 use oer_protocols_ieee80211_core_datapath::numbers::{KeyNumbers, KeySerial};
 use oer_protocols_ieee80211_core_datapath::plane::{
     AggregateRates, BssData, DataLink, DataPlane, Form, HtLimits, NewLink, Order, PeerLink,
-    PlanRates, PpduPlan, Publishing, Starting, TxWindow,
+    PlanRates, PlaneRoom, PpduPlan, Publishing, Starting, TxWindow,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::NextWindow;
@@ -269,7 +269,7 @@ impl<'id, K: SettleCounter>
 /// What a stream's MSDUs are laid with: the plane that takes them and the
 /// link's numbers.
 struct Source<'f> {
-    plane: DataPlane<Caps, (), Station, 1>,
+    plane: DataPlane<'f, Caps, (), Station, 1>,
     /// Every MSDU of the stream, one and the same.
     frame: &'f [u8],
     queue: QueueOf<Station, 1>,
@@ -620,8 +620,9 @@ impl<'id> Sender<'_, 'id> {
             disturb: request.disturb,
             block_ack: None,
         };
+        let mut peers = PlaneRoom::EMPTY;
         let mut laying = Source {
-            plane: DataPlane::new(link.bss),
+            plane: DataPlane::new(&mut peers, link.bss),
             frame,
             queue,
             key,

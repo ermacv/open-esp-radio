@@ -351,7 +351,8 @@ pub trait ReceivePort<'id>: PortBase<'id> {
     /// Dropped, it brings the buffer home by itself, wherever that is: a round's opening takes
     /// every buffer that came home. It says nothing of the unit's place, which is given back by a
     /// round's close, or freed by the radio's stop.
-    type Held;
+    /// Whoever keeps it for the installation's time may: it borrows nothing shorter.
+    type Held: 'id;
     /// A unit lent to the network, in place.
     type Lent;
     /// The port's staging places: every unit out of the ring is in one. At

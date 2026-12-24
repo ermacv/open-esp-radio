@@ -7,8 +7,8 @@ use oer_protocols_ieee80211_testing_model::{
     StationAccessPointModel,
 };
 
-pub type Both<'id> = EngineOfBoth<
-    'id,
+pub type Both<'r, 'id> = EngineOfBoth<
+    'r, 'id,
     ModelPort<'id, StationAccessPointModel<2>, MODEL_PLACES, Frame, TxList<4>>,
     4,
     2,
@@ -25,7 +25,7 @@ pub type Both<'id> = EngineOfBoth<
 
 // The group is a peer of the radio and no client: what the engine calls it by is no client's
 // name, so it has no agreement, no pairwise key and no poll.
-pub fn the_group_as_a_client(engine: &mut Both<'_>, whose: Whose<2>) {
+pub fn the_group_as_a_client(engine: &mut Both<'_, '_>, whose: Whose<2>) {
     if let DataPlace::Flowing(mut data) = engine.access_point()
         && let Whose::AccessPoint(group @ Member::Group) = whose
     {
@@ -36,7 +36,7 @@ pub fn the_group_as_a_client(engine: &mut Both<'_>, whose: Whose<2>) {
 }
 
 // Nor has a station a group to send to: its access point does that.
-pub fn the_group_of_a_station(engine: &mut Both<'_>) {
+pub fn the_group_of_a_station(engine: &mut Both<'_, '_>) {
     if let DataPlace::Flowing(mut data) = engine.station() {
         let _ = data.access_point();
         #[cfg(ui_reject)]

@@ -43,7 +43,8 @@ use oer_protocols_radio_contracts_installation::{Mint, branded};
 
 type Port<'id> = ModelPort<'id, StationModel, MODEL_PLACES, Frame, TxList<1>>;
 const MSDU: usize = MODEL_TX_BYTES - DataHeaderTemplate::MAX_PREFIX_LEN;
-type StationEngine<'id, 'lane> = EngineOfStation<
+type StationEngine<'r, 'id, 'lane> = EngineOfStation<
+    'r,
     'id,
     Port<'id>,
     8,
@@ -166,7 +167,7 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                     ends: take,
                 };
                 let mut slot = MaybeUninit::uninit();
-                let engine = StationEngine::place(
+                let mut engine = StationEngine::place(
                     &mut slot,
                     8,
                     ReceivePolicy {
@@ -221,13 +222,13 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                     data: Rest::Event,
                     station,
                 };
-                let ends = give_ends(engine, &mut radio, Rest::Event, &mut turn);
+                let ends = give_ends(&mut engine, &mut radio, Rest::Event, &mut turn);
                 assert_eq!(ends, given(Signal::Quiet));
-                let rest = take_commands(engine, &mut radio, Rest::Event, &mut turn);
+                let rest = take_commands(&mut engine, &mut radio, Rest::Event, &mut turn);
                 assert_eq!(rest, Rest::Event);
-                let ends = give_ends(engine, &mut radio, rest, &mut turn);
+                let ends = give_ends(&mut engine, &mut radio, rest, &mut turn);
                 assert_eq!(ends, given(Signal::Raised));
-                let ends = give_ends(engine, &mut radio, rest, &mut turn);
+                let ends = give_ends(&mut engine, &mut radio, rest, &mut turn);
                 assert_eq!(ends, given(Signal::Quiet));
                 let Some(StationEnd::Asked(ask, FrameEnd::NotSent(Unsent::Over))) = station.take()
                 else {

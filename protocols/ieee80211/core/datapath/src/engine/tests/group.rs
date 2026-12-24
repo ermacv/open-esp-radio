@@ -29,7 +29,7 @@ pub(super) use group;
 
 /// Link the group of `engine`, its frames at 6 Mb/s.
 pub(super) fn link<'id>(
-    engine: &mut Two<'id>,
+    engine: &mut Two<'_, 'id>,
     around: &mut Beside<'id>,
     protection: LinkProtection,
 ) {
@@ -46,9 +46,9 @@ pub(super) fn link<'id>(
 
 /// The access point with both clients and an open group linked, voice held on the air as best
 /// effort is.
-fn on_group(act: impl for<'e, 'id> FnOnce(&'e mut Two<'id>, Beside<'id>)) {
+fn on_group(act: impl for<'e, 'id> FnOnce(&'e mut Two<'e, 'id>, Beside<'id>)) {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<Two<'_>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<Two<'_, '_>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 16);
         around.port.set_air(VOICE, Air::Hold);
         super::lists::transmissions(&mut around, 8);
@@ -58,7 +58,7 @@ fn on_group(act: impl for<'e, 'id> FnOnce(&'e mut Two<'id>, Beside<'id>)) {
 }
 
 pub(super) fn offer<'id>(
-    engine: &mut Two<'id>,
+    engine: &mut Two<'_, 'id>,
     around: &mut Beside<'id>,
     (to, tid): ([u8; 6], WmmUserPriority),
     ids: core::ops::Range<u32>,
@@ -69,12 +69,12 @@ pub(super) fn offer<'id>(
     let _ = engine.offered(&mut around.turn());
 }
 
-fn sleeps<'id>(engine: &mut Two<'id>, around: &mut Beside<'id>, client: [u8; 6]) {
+fn sleeps<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, client: [u8; 6]) {
     let _ = says(engine, around, client, StaPowerManagement::PowerSave);
 }
 
 /// A DTIM beacon that announced the group went.
-pub(super) fn beacon<'id>(engine: &mut Two<'id>, around: &mut Beside<'id>) {
+pub(super) fn beacon<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) {
     group!(engine, Linked, |mut group| {
         let _ = group.after_beacon(&mut around.turn());
     });
@@ -128,7 +128,7 @@ impl<G, const PEERS: usize> Receives<ModelLent, PEERS> for Shallow<'_, G> {
 }
 
 /// The same of a network whose store holds one frame to the group.
-pub(super) fn beacon_of_a_shallow_store<'id>(engine: &mut Two<'id>, around: &mut Beside<'id>) {
+pub(super) fn beacon_of_a_shallow_store<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) {
     let Turn {
         port,
         network,
@@ -151,7 +151,7 @@ pub(super) fn beacon_of_a_shallow_store<'id>(engine: &mut Two<'id>, around: &mut
     });
 }
 
-pub(super) fn traffic<'id>(engine: &mut Two<'id>, around: &Beside<'id>) -> GroupTraffic {
+pub(super) fn traffic<'id>(engine: &mut Two<'_, 'id>, around: &Beside<'id>) -> GroupTraffic {
     group!(engine, Linked, |group| group.traffic(&around.port))
 }
 
@@ -460,7 +460,7 @@ fn key_id(id: u8) -> GroupKeyId {
 }
 
 /// Install a key of `id` for the group.
-pub(super) fn install<'id>(engine: &mut Two<'id>, around: &mut Beside<'id>, id: u8) {
+pub(super) fn install<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, id: u8) {
     group!(engine, Linked, |mut group| {
         let GroupTxKeyPlace::Empty(empty) = group.key() else {
             panic!("no key is installed");
@@ -481,7 +481,7 @@ fn numbers(around: &Beside<'_>) -> Vec<(u8, u8)> {
     frames.map(|frame| (frame[24], frame[27] >> 6)).collect()
 }
 
-fn on_protected(act: impl for<'e, 'id> FnOnce(&'e mut Two<'id>, Beside<'id>)) {
+fn on_protected(act: impl for<'e, 'id> FnOnce(&'e mut Two<'e, 'id>, Beside<'id>)) {
     on_group(|engine, mut around| {
         group!(engine, Linked, |group| {
             let _ = group.unlink(&mut around.turn());
@@ -575,7 +575,7 @@ fn a_frame_to_one_device_does_not_go_to_the_group() {
 #[test]
 fn the_groups_link_ends_with_the_data() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<Two<'_>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<Two<'_, '_>>>::uninit();
         let (engine, mut around, radio, mut right) = access_point_with_radio(run, &mut slot, 16);
         link(engine, &mut around, LinkProtection::Ccmp);
         install(engine, &mut around, 1);

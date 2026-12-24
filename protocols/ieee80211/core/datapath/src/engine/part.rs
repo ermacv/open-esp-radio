@@ -7,33 +7,37 @@
 use super::group::{GROUP_CATEGORY, GROUP_TID, GroupPeer, Sleeper, WindowIs};
 use super::keys::{EmptyKeyRoom, KeyAir, Keyed, PeerKey};
 use super::receive::{Links, Receive, Section};
+use super::room::{RoomOf, Roomed};
 use super::senders::{At, OwnAddresses, Senders};
 use super::station::StationLane;
 use super::{
-    Agreements, BackoffSource, BufferedTraffic, Carriage, Carrying, DataEvent, DataPlane, Duration,
-    EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace, Hold, Instant,
-    InterfacePolicy, InterfaceRights, InterfaceRole, Kept, KeyIs, KeyWritten, LinkProtection,
-    NotLaid, NotRenumbered, PLACES, Peer, PlanRates, QueueId, RX_BLOCK_ACK_WINDOW, Receives,
-    Retrieval, RulePlace, RxBlockAckStorage, Sleep, Starting, Told, VifRole, WmmUserPriority, here,
-    more_than, withdraw_queue,
+    Agreements, AgreementsRoom, BackoffSource, BufferedTraffic, Carriage, Carrying, DataEvent,
+    DataPlane, Duration, EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace,
+    Hold, Instant, InterfacePolicy, InterfaceRights, InterfaceRole, Kept, KeyIs, KeyWritten,
+    LinkProtection, NotLaid, NotRenumbered, PLACES, Peer, PlanRates, QueueId, RX_BLOCK_ACK_WINDOW,
+    Receives, Retrieval, RulePlace, RxBlockAckRoom, RxBlockAckStorage, Sleep, Starting, Told,
+    VifRole, WmmUserPriority, here, more_than, withdraw_queue,
 };
 use crate::names::{self, Member, PeerOf, QueueOf, Whose};
 use crate::own::{
     self, Came, Fate, Going, Lane, Line, Lying, Manner, Names, Owed, OwnEnded, OwnKind,
 };
 use crate::plane::{
-    Form, Given, IntakeRefusal, Linked, Order, PeerLink, Publishing, transmissions,
+    Form, Given, IntakeRefusal, Linked, Order, PeerLink, PlaneRoom, Publishing, transmissions,
 };
 use crate::queues::{QueueSet, TxList, TxQueues};
 use crate::record::{
     Attempt, Ended, Frame, Holds, LinkSerial, Miss, NextWindow, OwnReads, PacketNumberOf, Settled,
     Settling, What, settle_one,
 };
+use core::mem::MaybeUninit;
+use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, DataPlanePort, HardwareIs, ManagementTxPlan, OpenGate, PhyRate, PortBase,
-    PortRates, QueueNow, ReceivePort, Station, Stopped, TxTypes, UnitHandle, Waiting,
+    AccessPoint, DataPlanePort, GroupSlot, HardwareIs, ManagementTxPlan, OpenGate, PairwiseSlot,
+    PhyRate, PortBase, PortRates, QueueNow, ReceivePort, Station, Stopped, TxTypes, UnitHandle,
+    Waiting,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, RxLane};
 use oer_protocols_ieee80211_wire::ccmp::CcmpKeyId;
@@ -49,6 +53,7 @@ use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 /// Its places are built once for the installation's life: they stay while the data flows and
 /// while it is stopped, and rest at each radio's stop.
 pub struct Part<
+    'r,
     'id,
     P: ReceivePort<'id>,
     I: InterfaceRole,
@@ -62,16 +67,16 @@ pub struct Part<
     pub(super) own: IndividualAddress,
     pub(super) data: Data,
     /// The data plane: the BSS and each peer, with all that its link is.
-    pub(super) plane: DataPlane<P::Caps, Kept, I, COUNT>,
+    pub(super) plane: DataPlane<'r, P::Caps, Kept, I, COUNT>,
     /// The peers' pairwise key places, each with the write that waits for its
     /// peer's air.
-    pub(super) keys: [PeerKey<'id, I>; COUNT],
+    pub(super) keys: [Occupied<'r, PeerKey<'id, I>>; COUNT],
     /// The group key places: a station's hold the keys it receives group
     /// frames with, at most one of a key ID. An access point receives none from its group,
     /// and has none here: its slots are the group's own ([`GroupPeer`]).
-    pub(super) groups: [GroupPlace<'id, I, GroupKey>; GROUPS],
+    pub(super) groups: [Occupied<'r, GroupPlace<'id, I, GroupKey>>; GROUPS],
     /// The peers' receive agreements and the reorder.
-    pub(super) agreements: Agreements<'id, I, P::Caps, P::Held, COUNT, AGREEMENTS, WINDOW>,
+    pub(super) agreements: Agreements<'r, 'id, I, P::Caps, P::Held, COUNT, AGREEMENTS, WINDOW>,
     /// The interface's receive rule's place, which its controller sets
     /// ([`FlowingData::rule`](super::FlowingData::rule)).
     pub(super) rule: RulePlace<'id, I>,
@@ -87,6 +92,45 @@ pub struct Part<
     pub(super) asked: Asked<PeerOf<I, COUNT>>,
     /// What its controller has it tell its first peer, a station's one, of its sleep.
     pub(super) says: Says,
+}
+
+/// The places of a [`Part`]'s tables.
+pub struct PartRoom<
+    'r,
+    'id,
+    P: ReceivePort<'id>,
+    I: InterfaceRole,
+    const COUNT: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const WINDOW: usize,
+> {
+    part: MaybeUninit<Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, WINDOW>>,
+    peers: PlaneRoom<Kept, COUNT>,
+    keys: [MaybeUninit<PeerKey<'id, I>>; COUNT],
+    groups: [MaybeUninit<GroupPlace<'id, I, GroupKey>>; GROUPS],
+    agreements: AgreementsRoom<'id, I, P::Caps, P::Held, COUNT, AGREEMENTS, WINDOW>,
+}
+
+impl<
+    'r,
+    'id,
+    P: ReceivePort<'id>,
+    I: InterfaceRole,
+    const COUNT: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const WINDOW: usize,
+> Roomed for Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, WINDOW>
+{
+    type Room = PartRoom<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, WINDOW>;
+    const EMPTY: Self::Room = PartRoom {
+        part: MaybeUninit::uninit(),
+        peers: PlaneRoom::EMPTY,
+        keys: [const { MaybeUninit::uninit() }; COUNT],
+        groups: [const { MaybeUninit::uninit() }; GROUPS],
+        agreements: RxBlockAckRoom::EMPTY,
+    };
 }
 
 /// Where the word that the station sleeps, or does not, stands.
@@ -121,22 +165,26 @@ pub(super) enum Asked<W> {
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: ReceivePort<'id>,
     I: InterfaceRole,
     const COUNT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const WINDOW: usize,
-> Part<'id, P, I, COUNT, GROUPS, AGREEMENTS, WINDOW>
+> Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, WINDOW>
 {
-    /// The part of its interface's `rights`, at rest, at `own`.
+    /// The part of its interface's `rights`, at rest, at `own`, its tables made in `room`.
+    // Of its own, so that the frames of an engine's making do not add up in one.
+    #[inline(never)]
     pub(super) fn new(
+        room: &'r mut RoomOf<Self>,
         own: IndividualAddress,
         interface: InterfacePolicy<P::Caps>,
         rights: InterfaceRights<'id, I, COUNT, GROUPS, AGREEMENTS>,
         gap: Duration,
-    ) -> Self {
+    ) -> Occupied<'r, Self> {
         let InterfacePolicy {
             bss,
             agreements: share,
@@ -147,21 +195,35 @@ impl<
             agreements,
             receive: rule,
         } = rights;
-        Self {
-            own,
-            data: Data::Rested,
-            plane: DataPlane::new(bss),
-            keys: pairwise.map(PeerKey::new),
-            groups: groups.map(GroupPlace::new),
-            agreements: RxBlockAckStorage::new(agreements, gap, share),
-            rule: RulePlace::new(rule),
-            served: PeerOf::of_index(Index::residue(0)),
-            names: Names::NONE,
-            written: Line::EMPTY,
-            given: Line::EMPTY,
-            asked: Asked::Nothing,
-            says: Says::Nothing,
-        }
+        let PartRoom {
+            part,
+            peers,
+            keys,
+            groups: group_places,
+            agreements: banks,
+        } = room;
+        Occupied::fill(
+            part,
+            Self {
+                own,
+                data: Data::Rested,
+                plane: DataPlane::new(peers, bss),
+                keys: PairwiseSlot::onto(pairwise, keys.each_mut(), |place, slot| {
+                    Occupied::fill(place, PeerKey::new(slot))
+                }),
+                groups: GroupSlot::onto(groups, group_places.each_mut(), |place, slot| {
+                    Occupied::fill(place, GroupPlace::new(slot))
+                }),
+                agreements: RxBlockAckStorage::new(banks, agreements, gap, share),
+                rule: RulePlace::new(rule),
+                served: PeerOf::of_index(Index::residue(0)),
+                names: Names::NONE,
+                written: Line::EMPTY,
+                given: Line::EMPTY,
+                asked: Asked::Nothing,
+                says: Says::Nothing,
+            },
+        )
     }
 
     /// The part's state, for the search that merges equal states.
@@ -175,7 +237,7 @@ impl<
             self.says,
             self.keys
                 .iter()
-                .map(PeerKey::describe)
+                .map(|key| key.describe())
                 .collect::<std::vec::Vec<_>>(),
             self.groups
                 .iter()
@@ -450,7 +512,7 @@ pub trait Parts<
     /// is nobody's ([`Receive::foreign`]).
     fn staged<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'id, P::Held>,
+        receive: &mut Receive<'_, 'id, P::Held>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
         handle: UnitHandle<'id, P::Held>,
     ) -> LastPlace;
@@ -458,7 +520,7 @@ pub trait Parts<
     /// Deliver what the reorder released ([`Receive::ready`]).
     fn ready<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'id, P::Held>,
+        receive: &mut Receive<'_, 'id, P::Held>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
     );
 
@@ -615,7 +677,7 @@ macro_rules! of_one_part {
                 self,
                 peer,
                 |part, own| {
-                    let Part { plane, keys, .. } = part;
+                    let Part { plane, keys, .. } = &mut **part;
                     let key = own.index().slot(keys);
                     let place = key.at();
                     plane.lay(port, own, room, payload, now, (place, || key.transmit()))
@@ -855,6 +917,7 @@ macro_rules! of_the_group {
 /// The parts of a radio that is a station: its interface, and the places of the commands that its
 /// controller gives with tickets `T`.
 pub type StationParts<
+    'r,
     'id,
     P,
     const GROUPS: usize,
@@ -862,13 +925,14 @@ pub type StationParts<
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
     T = (),
 > = (
-    Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>,
+    Occupied<'r, Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>,
     StationLane<T, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
 );
 
 /// The parts of a radio that is an access point of `CLIENTS` clients: its interface, and its
 /// group, which has the group key slots.
 pub type AccessPointParts<
+    'r,
     'id,
     P,
     const CLIENTS: usize,
@@ -876,12 +940,13 @@ pub type AccessPointParts<
     const AGREEMENTS: usize,
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
 > = (
-    Part<'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW>,
-    GroupPeer<'id, P, GROUPS>,
+    Occupied<'r, Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW>>,
+    Occupied<'r, GroupPeer<'id, P, GROUPS>>,
 );
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, 1, BYTES, FRAMES>,
     T,
     const GROUPS: usize,
@@ -889,7 +954,7 @@ impl<
     const WINDOW: usize,
     const BYTES: usize,
     const FRAMES: usize,
-> Parts<'id, P, 1, BYTES, FRAMES> for StationParts<'id, P, GROUPS, AGREEMENTS, WINDOW, T>
+> Parts<'id, P, 1, BYTES, FRAMES> for StationParts<'r, 'id, P, GROUPS, AGREEMENTS, WINDOW, T>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -968,7 +1033,7 @@ where
 
     fn staged<N: Receives<P::Lent, 1>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'id, P::Held>,
+        receive: &mut Receive<'_, 'id, P::Held>,
         section: &mut Section<'_, '_, 'id, P, N, C, 1>,
         handle: UnitHandle<'id, P::Held>,
     ) -> LastPlace {
@@ -987,7 +1052,7 @@ where
 
     fn ready<N: Receives<P::Lent, 1>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'id, P::Held>,
+        receive: &mut Receive<'_, 'id, P::Held>,
         section: &mut Section<'_, '_, 'id, P, N, C, 1>,
     ) {
         receive.ready(section, self.0.links(), Length::ZERO);
@@ -1007,7 +1072,8 @@ where
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     const PEERS: usize,
     const CLIENTS: usize,
@@ -1017,7 +1083,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
 > Parts<'id, P, PEERS, BYTES, FRAMES>
-    for AccessPointParts<'id, P, CLIENTS, GROUPS, AGREEMENTS, WINDOW>
+    for AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, WINDOW>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1094,7 +1160,7 @@ where
 
     fn staged<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'id, P::Held>,
+        receive: &mut Receive<'_, 'id, P::Held>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
         handle: UnitHandle<'id, P::Held>,
     ) -> LastPlace {
@@ -1113,7 +1179,7 @@ where
 
     fn ready<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'id, P::Held>,
+        receive: &mut Receive<'_, 'id, P::Held>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
     ) {
         receive.ready(section, self.0.links(), Length::ZERO);
@@ -1134,6 +1200,7 @@ where
 
 /// The parts of a radio that is a station and an access point of `CLIENTS` clients.
 pub type Both<
+    'r,
     'id,
     P,
     const CLIENTS: usize,
@@ -1144,16 +1211,17 @@ pub type Both<
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
     T = (),
 > = (
-    Part<'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, WINDOW>,
-    Part<'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW>,
-    GroupPeer<'id, P, GROUPS>,
+    Occupied<'r, Part<'r, 'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, WINDOW>>,
+    Occupied<'r, Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW>>,
+    Occupied<'r, GroupPeer<'id, P, GROUPS>>,
     StationLane<T, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
 );
 
 /// Both are asked, the station first; a received frame is for one of them at most, as each
 /// hears its own address and direction alone.
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     T,
     const PEERS: usize,
@@ -1166,7 +1234,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
 > Parts<'id, P, PEERS, BYTES, FRAMES>
-    for Both<'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW, T>
+    for Both<'r, 'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW, T>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1285,7 +1353,7 @@ where
 
     fn staged<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'id, P::Held>,
+        receive: &mut Receive<'_, 'id, P::Held>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
         handle: UnitHandle<'id, P::Held>,
     ) -> LastPlace {
@@ -1309,7 +1377,7 @@ where
 
     fn ready<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'id, P::Held>,
+        receive: &mut Receive<'_, 'id, P::Held>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
     ) {
         let (station, access_point, ..) = self;
@@ -1343,14 +1411,15 @@ where
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: ReceivePort<'id>,
     I: InterfaceRole,
     const COUNT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const WINDOW: usize,
-> Interface for Part<'id, P, I, COUNT, GROUPS, AGREEMENTS, WINDOW>
+> Interface for Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, WINDOW>
 {
     type Peer = PeerOf<I, COUNT>;
 
@@ -1360,32 +1429,35 @@ impl<
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: ReceivePort<'id>,
     const CLIENTS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const WINDOW: usize,
-> Has<Part<'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW>>
-    for AccessPointParts<'id, P, CLIENTS, GROUPS, AGREEMENTS, WINDOW>
+> Has<Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW>>
+    for AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, WINDOW>
 {
-    fn part(&self) -> &Part<'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW> {
+    fn part(&self) -> &Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW> {
         &self.0
     }
 
-    fn part_mut(&mut self) -> &mut Part<'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW> {
+    fn part_mut(&mut self) -> &mut Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW> {
         &mut self.0
     }
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: ReceivePort<'id>,
     const CLIENTS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const WINDOW: usize,
-> Has<GroupPeer<'id, P, GROUPS>> for AccessPointParts<'id, P, CLIENTS, GROUPS, AGREEMENTS, WINDOW>
+> Has<GroupPeer<'id, P, GROUPS>>
+    for AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, WINDOW>
 {
     fn part(&self) -> &GroupPeer<'id, P, GROUPS> {
         &self.1
@@ -1397,7 +1469,8 @@ impl<
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: ReceivePort<'id> + TxTypes,
     T,
     const CLIENTS: usize,
@@ -1407,7 +1480,7 @@ impl<
     const AGREEMENTS: usize,
     const WINDOW: usize,
 > Has<GroupPeer<'id, P, GROUPS>>
-    for Both<'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW, T>
+    for Both<'r, 'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW, T>
 {
     fn part(&self) -> &GroupPeer<'id, P, GROUPS> {
         &self.2
@@ -1419,13 +1492,14 @@ impl<
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: ReceivePort<'id> + TxTypes,
     T,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const WINDOW: usize,
-> HasLane<T, P::Block, P::Caps> for StationParts<'id, P, GROUPS, AGREEMENTS, WINDOW, T>
+> HasLane<T, P::Block, P::Caps> for StationParts<'r, 'id, P, GROUPS, AGREEMENTS, WINDOW, T>
 {
     fn lane(&mut self) -> &mut StationLane<T, P::Block, P::Caps> {
         &mut self.1
@@ -1433,7 +1507,8 @@ impl<
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: ReceivePort<'id> + TxTypes,
     T,
     const CLIENTS: usize,
@@ -1443,7 +1518,7 @@ impl<
     const AGREEMENTS: usize,
     const WINDOW: usize,
 > HasLane<T, P::Block, P::Caps>
-    for Both<'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW, T>
+    for Both<'r, 'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW, T>
 {
     fn lane(&mut self) -> &mut StationLane<T, P::Block, P::Caps> {
         &mut self.3
@@ -1451,26 +1526,28 @@ impl<
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: ReceivePort<'id> + TxTypes,
     T,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const WINDOW: usize,
-> Has<Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>
-    for StationParts<'id, P, GROUPS, AGREEMENTS, WINDOW, T>
+> Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>
+    for StationParts<'r, 'id, P, GROUPS, AGREEMENTS, WINDOW, T>
 {
-    fn part(&self) -> &Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW> {
+    fn part(&self) -> &Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW> {
         &self.0
     }
 
-    fn part_mut(&mut self) -> &mut Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW> {
+    fn part_mut(&mut self) -> &mut Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW> {
         &mut self.0
     }
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: ReceivePort<'id> + TxTypes,
     T,
     const CLIENTS: usize,
@@ -1479,22 +1556,23 @@ impl<
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const WINDOW: usize,
-> Has<Part<'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, WINDOW>>
-    for Both<'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW, T>
+> Has<Part<'r, 'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, WINDOW>>
+    for Both<'r, 'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW, T>
 {
-    fn part(&self) -> &Part<'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, WINDOW> {
+    fn part(&self) -> &Part<'r, 'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, WINDOW> {
         &self.0
     }
 
     fn part_mut(
         &mut self,
-    ) -> &mut Part<'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, WINDOW> {
+    ) -> &mut Part<'r, 'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, WINDOW> {
         &mut self.0
     }
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: ReceivePort<'id> + TxTypes,
     T,
     const CLIENTS: usize,
@@ -1503,32 +1581,33 @@ impl<
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const WINDOW: usize,
-> Has<Part<'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW>>
-    for Both<'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW, T>
+> Has<Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW>>
+    for Both<'r, 'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW, T>
 {
-    fn part(&self) -> &Part<'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW> {
+    fn part(&self) -> &Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW> {
         &self.1
     }
 
-    fn part_mut(&mut self) -> &mut Part<'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW> {
+    fn part_mut(&mut self) -> &mut Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW> {
         &mut self.1
     }
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: ReceivePort<'id>,
     I: InterfaceRole,
     const COUNT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const WINDOW: usize,
-> Part<'id, P, I, COUNT, GROUPS, AGREEMENTS, WINDOW>
+> Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, WINDOW>
 {
     /// Who sends to the interface.
     pub(super) fn links(
         &mut self,
-    ) -> Links<'_, 'id, I, P::Caps, P::Held, COUNT, GROUPS, AGREEMENTS, WINDOW> {
+    ) -> Links<'_, 'r, 'id, I, P::Caps, P::Held, COUNT, GROUPS, AGREEMENTS, WINDOW> {
         let Self {
             own,
             data,

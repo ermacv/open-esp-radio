@@ -7,8 +7,8 @@ use oer_protocols_ieee80211_testing_model::{
     StationAccessPointModel,
 };
 
-pub type Both<'id> = EngineOfBoth<
-    'id,
+pub type Both<'r, 'id> = EngineOfBoth<
+    'r, 'id,
     ModelPort<'id, StationAccessPointModel<2>, MODEL_PLACES, Frame, TxList<4>>,
     4,
     2,
@@ -25,7 +25,7 @@ pub type Both<'id> = EngineOfBoth<
 
 // Each interface's view takes its own peers' names: a client's is no name in the station's,
 // whose one peer has none.
-pub fn a_client_of_the_station(engine: &mut Both<'_>, client: Client<2>) {
+pub fn a_client_of_the_station(engine: &mut Both<'_, '_>, client: Client<2>) {
     if let DataPlace::Flowing(mut data) = engine.station() {
         let _ = data.access_point();
         let _ = &client;
@@ -35,7 +35,7 @@ pub fn a_client_of_the_station(engine: &mut Both<'_>, client: Client<2>) {
 }
 
 // Nor is one of another count of clients.
-pub fn a_client_of_another_access_point(engine: &mut Both<'_>, client: Client<4>) {
+pub fn a_client_of_another_access_point(engine: &mut Both<'_, '_>, client: Client<4>) {
     if let DataPlace::Flowing(mut data) = engine.access_point() {
         let _ = (data.refusals(), &client);
         #[cfg(ui_reject)]

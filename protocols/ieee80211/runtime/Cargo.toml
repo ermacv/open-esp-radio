@@ -18,6 +18,7 @@ oer-protocols-ieee80211-core-datapath = { path = "../core/datapath" }
 oer-protocols-ieee80211-core-installation = { path = "../core/installation" }
 
 [dev-dependencies]
+oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-time-model = { path = "../../../portable/time/model" }
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }

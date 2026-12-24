@@ -6,7 +6,7 @@ use oer_protocols_ieee80211_core_upper_mac::block_ack::RxBlockAckStorage;
 use oer_protocols_ieee80211_testing_model::{MODEL_AGREEMENTS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, MODEL_GROUPS, ModelCaps, ModelHeld, ModelPort, StationModel};
 
 pub type StationEngine<const WINDOW: usize> = EngineOfStation<
-    'static,
+    'static, 'static,
     ModelPort<'static, StationModel, MODEL_PLACES, Frame, TxList<1>>,
     8,
     MODEL_GROUPS,
@@ -17,7 +17,7 @@ pub type StationEngine<const WINDOW: usize> = EngineOfStation<
     WINDOW,
 >;
 pub type Agreements<const FRAMES: usize, const WINDOW: usize> =
-    RxBlockAckStorage<'static, oer_protocols_ieee80211_contracts_lower_mac::Station, EngineAgreements<'static, oer_protocols_ieee80211_contracts_lower_mac::Station, ModelCaps, ModelHeld>, 1, 1, FRAMES, WINDOW>;
+    RxBlockAckStorage<'static, 'static, oer_protocols_ieee80211_contracts_lower_mac::Station, EngineAgreements<'static, oer_protocols_ieee80211_contracts_lower_mac::Station, ModelCaps, ModelHeld>, 1, 1, FRAMES, WINDOW>;
 
 // The model's capabilities name a window of at most 64.
 #[cfg(not(ui_reject))]

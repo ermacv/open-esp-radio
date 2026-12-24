@@ -23,7 +23,7 @@ macro_rules! linked {
 
 /// Best effort's chain ends as `air` says, and what goes after it is held on the air.
 fn ends<'id, const CLIENTS: usize, const PEERS: usize>(
-    engine: &mut ApEngine<'id, CLIENTS, PEERS, 8>,
+    engine: &mut ApEngine<'_, 'id, CLIENTS, PEERS, 8>,
     around: &mut Around<'id, AccessPointModel<CLIENTS>>,
     air: Air,
 ) where
@@ -36,7 +36,7 @@ fn ends<'id, const CLIENTS: usize, const PEERS: usize>(
 
 /// The network offers `client` the MSDUs `ids` of `priority`.
 fn offer<'id, const CLIENTS: usize, const PEERS: usize>(
-    engine: &mut ApEngine<'id, CLIENTS, PEERS, 8>,
+    engine: &mut ApEngine<'_, 'id, CLIENTS, PEERS, 8>,
     around: &mut Around<'id, AccessPointModel<CLIENTS>>,
     client: [u8; 6],
     priority: WmmUserPriority,
@@ -68,7 +68,7 @@ where
 #[test]
 fn a_client_that_was_empty_for_a_moment_shares_the_air_with_who_came_in_it() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         offer(engine, &mut around, CLIENT_A, UP0, 1..2);
         engine
@@ -91,7 +91,7 @@ fn a_client_that_was_empty_for_a_moment_shares_the_air_with_who_came_in_it() {
 #[test]
 fn a_client_that_slept_is_owed_nothing_for_it() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         let _ = linked!(engine, 1).hold(&mut around.turn());
         offer(engine, &mut around, CLIENT_B, UP0, 100..140);
@@ -117,7 +117,7 @@ fn a_client_that_slept_is_owed_nothing_for_it() {
 fn a_new_client_in_a_left_ones_place_pays_what_is_left_of_its_debt_once() {
     const DEBT: usize = 6;
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         offer(engine, &mut around, CLIENT_B, UP0, 100..160);
         offer(engine, &mut around, CLIENT_A, UP0, 1..41);
@@ -158,7 +158,7 @@ fn a_new_client_in_a_left_ones_place_pays_what_is_left_of_its_debt_once() {
 #[test]
 fn a_client_whose_frames_miss_holds_nobody() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         super::lists::transmissions(&mut around, 3);
         offer(engine, &mut around, CLIENT_A, UP0, 1..3);
@@ -182,7 +182,7 @@ fn frames_that_miss_leave_a_higher_category_a_whole_loan() {
     const LENT: usize = 8;
     let client = |index: u8| [2, 0, 0, 0, 0, 0x40 + index];
     running::<AccessPointModel<CLIENTS>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, CLIENTS, PEERS, LENT>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, CLIENTS, PEERS, LENT>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 64);
         for index in 0..CLIENTS as u8 {
             let mut data = ap_flowing(&mut *engine);

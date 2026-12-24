@@ -12,8 +12,10 @@
 //! [`EngineOfAccessPoint`]), or a station's and
 //! an access point's ([`EngineOfBoth`]).
 //!
-//! **A state is a sum.** The engine is written where it lives, once, of
-//! its interfaces' rights ([`EngineOfStation::place`], [`EngineOfBoth::place`]), and holds every place of the
+//! **A state is a sum.** The engine is made where it stays, once, of
+//! its interfaces' rights ([`EngineOfStation::place`], [`EngineOfBoth::place`]): each of its tables,
+//! each part and the engine itself has a place in one room ([`RoomOf`]), which lies on a static's
+//! octets for the installation's time. It holds every place of the
 //! contract for the installation's life: the data plane, the
 //! gate's, the keys', the groups', the receive agreements' and the rule's
 //! places. The data's state is stopped or flowing; a peer's entry is free, or linked with its link. Where a large value is built into a
@@ -73,6 +75,7 @@
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::num::NonZeroUsize;
+use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::IndividualAddress;
 
@@ -86,7 +89,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     RuleSet, RxMetadata, Station as StationRole, Stopped, TransmitGate, UnitHandle, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
-    BankShare, RX_BLOCK_ACK_WINDOW, RxBlockAckStorage, RxBlockAckTypes,
+    BankShare, RX_BLOCK_ACK_WINDOW, RxBlockAckRoom, RxBlockAckStorage, RxBlockAckTypes,
 };
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayState;
 use oer_protocols_ieee80211_core_upper_mac::duplicate::RxDuplicateFilter;
@@ -402,8 +405,36 @@ impl<'id, I: InterfaceRole, K: Ieee80211Capabilities, H> RxBlockAckTypes
 /// The receive agreements of the data: `AGREEMENTS` banks, each the port's
 /// slot's place, for the agreements of `PEERS` peers, and a cell for each
 /// place a port may have, since every unit the reorder retains is in one.
-type Agreements<'id, I, K, H, const PEERS: usize, const AGREEMENTS: usize, const WINDOW: usize> =
-    RxBlockAckStorage<'id, I, EngineAgreements<'id, I, K, H>, PEERS, AGREEMENTS, PLACES, WINDOW>;
+type Agreements<
+    'r,
+    'id,
+    I,
+    K,
+    H,
+    const PEERS: usize,
+    const AGREEMENTS: usize,
+    const WINDOW: usize,
+> = RxBlockAckStorage<
+    'r,
+    'id,
+    I,
+    EngineAgreements<'id, I, K, H>,
+    PEERS,
+    AGREEMENTS,
+    PLACES,
+    WINDOW,
+>;
+
+/// The places of their tables.
+type AgreementsRoom<
+    'id,
+    I,
+    K,
+    H,
+    const PEERS: usize,
+    const AGREEMENTS: usize,
+    const WINDOW: usize,
+> = RxBlockAckRoom<'id, I, EngineAgreements<'id, I, K, H>, PEERS, AGREEMENTS, PLACES, WINDOW>;
 
 /// Whether a link's data goes, as its controller says: at the link's making,
 /// and at each hold and release of it.
@@ -615,6 +646,7 @@ impl Backlog {
 ///
 /// What it needs of a part it asks (`part::Parts`).
 pub struct Engine<
+    'r,
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
@@ -629,8 +661,8 @@ pub struct Engine<
     /// The installation's transmit gate, whose state lies here alone.
     gate: TransmitGate<'id>,
     /// The received units the engine holds for the network.
-    receive: Receive<'id, P::Held>,
-    queues: TxQueues<PEERS>,
+    receive: Receive<'r, 'id, P::Held>,
+    queues: Occupied<'r, TxQueues<PEERS>>,
     /// The interfaces, each with its places, built once.
     parts: S,
     /// The relations were checked: no engine is built without them.
@@ -643,6 +675,7 @@ pub struct Engine<
 /// receive agreements and the receive window `WINDOW`. Its controller's commands come with tickets
 /// `T`.
 pub type EngineOfStation<
+    'r,
     'id,
     P,
     const LENT: usize,
@@ -654,9 +687,10 @@ pub type EngineOfStation<
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
     T = (),
 > = Engine<
+    'r,
     'id,
     P,
-    StationParts<'id, P, GROUPS, AGREEMENTS, WINDOW, T>,
+    StationParts<'r, 'id, P, GROUPS, AGREEMENTS, WINDOW, T>,
     1,
     LENT,
     MSDU,
@@ -667,6 +701,7 @@ pub type EngineOfStation<
 /// The engine of an installation that is an access point of `CLIENTS` clients: of `PEERS`
 /// peers, one more than the clients, the group.
 pub type EngineOfAccessPoint<
+    'r,
     'id,
     P,
     const PEERS: usize,
@@ -679,9 +714,10 @@ pub type EngineOfAccessPoint<
     const FRAMES: usize,
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
 > = Engine<
+    'r,
     'id,
     P,
-    AccessPointParts<'id, P, CLIENTS, GROUPS, AGREEMENTS, WINDOW>,
+    AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, WINDOW>,
     PEERS,
     LENT,
     MSDU,
@@ -693,6 +729,7 @@ pub type EngineOfAccessPoint<
 /// of `PEERS` peers, two more than the clients. Each has its group key slots and receive
 /// agreements; the receive window is one.
 pub type EngineOfBoth<
+    'r,
     'id,
     P,
     const PEERS: usize,
@@ -708,9 +745,10 @@ pub type EngineOfBoth<
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
     T = (),
 > = Engine<
+    'r,
     'id,
     P,
-    Both<'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW, T>,
+    Both<'r, 'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW, T>,
     PEERS,
     LENT,
     MSDU,
@@ -737,28 +775,28 @@ pub struct EngineFits(());
 /// The engine type of a handle's methods, of parts `S`.
 macro_rules! engine {
     () => {
-        Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>
+        Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>
     };
 }
 
 /// The part a handle's methods act on.
 macro_rules! part {
     () => {
-        Part<'id, P, I, COUNT, GROUPS, AGREEMENTS, WINDOW>
+        Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, WINDOW>
     };
 }
 
 /// A station's part.
 macro_rules! station {
     () => {
-        Part<'id, P, StationRole, 1, GROUPS, AGREEMENTS, WINDOW>
+        Part<'r, 'id, P, StationRole, 1, GROUPS, AGREEMENTS, WINDOW>
     };
 }
 
 /// An access point's part, whose group key slots are its group's.
 macro_rules! access_point {
     () => {
-        Part<'id, P, AccessPointRole, COUNT, 0, AGREEMENTS, WINDOW>
+        Part<'r, 'id, P, AccessPointRole, COUNT, 0, AGREEMENTS, WINDOW>
     };
 }
 
@@ -773,7 +811,8 @@ impl<E, M> Reach<'_, E, M> {
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Has<M>,
     M,
@@ -794,7 +833,8 @@ impl<
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, 1, BYTES, FRAMES>,
     T,
     const LENT: usize,
@@ -804,7 +844,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> EngineOfStation<'id, P, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, WINDOW, T>
+> EngineOfStation<'r, 'id, P, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, WINDOW, T>
 {
     /// The engine's relations, checked where it is built: a port stages
     /// into at most the contract's places; the receive window is 1 to the
@@ -826,7 +866,8 @@ impl<
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     const PEERS: usize,
     const CLIENTS: usize,
@@ -839,6 +880,7 @@ impl<
     const WINDOW: usize,
 >
     EngineOfAccessPoint<
+        'r,
         'id,
         P,
         PEERS,
@@ -873,7 +915,8 @@ impl<
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
     const PEERS: usize,
@@ -881,7 +924,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
-> Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>
+> Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>
 {
     /// The place of the data of the interface `M`: what it is now, and the transitions it
     /// offers. An engine of one interface has one `M`; one of both names each
@@ -907,7 +950,8 @@ impl<
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES>,
     const PEERS: usize,
@@ -915,7 +959,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
-> Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>
+> Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1599,7 +1643,8 @@ where
 
 /// What a view of a part does through the radio.
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
     I: InterfaceRole,
@@ -1970,7 +2015,8 @@ pub struct WritingKey<'a, E>(PhantomData<&'a mut E>);
 
 impl<
     'a,
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
     I: InterfaceRole,
@@ -2094,7 +2140,8 @@ where
 
 impl<
     'a,
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
     I: InterfaceRole,
@@ -2270,7 +2317,8 @@ where
 
 impl<
     'a,
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
     I: InterfaceRole,
@@ -2316,7 +2364,8 @@ where
 }
 impl<
     'a,
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
     I: InterfaceRole,
@@ -2357,7 +2406,8 @@ where
 }
 impl<
     'a,
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
     I: InterfaceRole,
@@ -2432,7 +2482,8 @@ where
 
 impl<
     'a,
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
     I: InterfaceRole,
@@ -2458,7 +2509,8 @@ impl<
 
 impl<
     'a,
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
     I: InterfaceRole,
@@ -2519,7 +2571,8 @@ where
 
 impl<
     'a,
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<station!()>,
     const PEERS: usize,
@@ -2560,7 +2613,8 @@ where
 
 impl<
     'a,
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<access_point!()>,
     const PEERS: usize,
@@ -2599,7 +2653,8 @@ where
 /// Whom a station's data goes to: its access point alone.
 impl<
     'a,
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<station!()>,
     const PEERS: usize,
@@ -2625,7 +2680,8 @@ where
 /// Whom an access point's data goes to: its clients.
 impl<
     'a,
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<access_point!()>,
     const PEERS: usize,
@@ -2650,7 +2706,8 @@ where
 
 impl<
     'a,
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
     I: InterfaceRole,
@@ -2701,7 +2758,8 @@ where
 
 impl<
     'a,
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
     I: InterfaceRole,
@@ -2803,7 +2861,8 @@ where
 /// What is asked of an access point's client.
 impl<
     'a,
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<access_point!()>,
     const PEERS: usize,
@@ -2828,7 +2887,8 @@ impl<
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, 1, BYTES, FRAMES, Layout = StationLayout<GROUPS, AGREEMENTS>>,
     T,
     const LENT: usize,
@@ -2838,41 +2898,46 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> EngineOfStation<'id, P, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, WINDOW, T>
+> EngineOfStation<'r, 'id, P, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, WINDOW, T>
 {
-    /// The engine of stopped data, written into `slot` and built once of its
+    /// The engine of stopped data, made in `room`, where it stays, once of its
     /// interface's `rights` and the installation's `gate`, which it holds for
     /// the installation's life: the plane, the peers' pairwise key places, the
     /// group slots, the receive agreements and the rule. It takes at most
     /// `budget` grants a section (at least one), its receive half under
     /// `policy`, the composition's, its interface at `own` until another address is given
     /// ([`Engine::addresses`]).
-    pub fn place<'s, const CONTEXTS: usize>(
-        slot: &'s mut MaybeUninit<Self>,
+    pub fn place<const CONTEXTS: usize>(
+        room: &'r mut MaybeUninit<RoomOf<Self>>,
         budget: u8,
         policy: ReceivePolicy,
         (own, interface): (IndividualAddress, InterfacePolicy<P::Caps>),
         rights: InterfaceRights<'id, StationRole, 1, GROUPS, AGREEMENTS>,
         gate: TransmitGate<'id>,
-        fragments: &'id mut [FragmentContext; CONTEXTS],
-    ) -> &'s mut Self {
+        fragments: &'r mut [FragmentContext; CONTEXTS],
+    ) -> Occupied<'r, Self> {
+        let EngineRoom {
+            engine,
+            receive,
+            queues,
+            parts: (part, ()),
+        } = room.write(Self::EMPTY);
         let parts = (
-            Part::new(own, interface, rights, policy.gap),
+            Part::new(part, own, interface, rights, policy.gap),
             StationLane::new(),
         );
-        slot.write(Self::with(
-            parts,
-            budget,
-            policy,
-            gate,
-            fragments,
-            Self::GEOMETRY,
-        ))
+        let radio = (receive, queues);
+        let fits = Self::GEOMETRY;
+        Occupied::fill(
+            engine,
+            Self::with(radio, parts, budget, policy, gate, fragments, fits),
+        )
     }
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES, Layout = AccessPointLayout<CLIENTS, GROUPS, AGREEMENTS>>,
     const PEERS: usize,
     const CLIENTS: usize,
@@ -2885,6 +2950,7 @@ impl<
     const WINDOW: usize,
 >
     EngineOfAccessPoint<
+        'r,
         'id,
         P,
         PEERS,
@@ -2898,41 +2964,46 @@ impl<
         WINDOW,
     >
 {
-    /// The engine of stopped data, written into `slot` and built once of its
+    /// The engine of stopped data, made in `room`, where it stays, once of its
     /// interface's `rights` and the installation's `gate`, which it holds for
     /// the installation's life: the plane, the peers' pairwise key places, the
     /// group slots, the receive agreements and the rule. It takes at most
     /// `budget` grants a section (at least one), its receive half under
     /// `policy`, the composition's, its interface at `own` until another address is given
     /// ([`Engine::addresses`]).
-    pub fn place<'s, const CONTEXTS: usize>(
-        slot: &'s mut MaybeUninit<Self>,
+    pub fn place<const CONTEXTS: usize>(
+        room: &'r mut MaybeUninit<RoomOf<Self>>,
         budget: u8,
         policy: ReceivePolicy,
         (own, interface): (IndividualAddress, InterfacePolicy<P::Caps>),
         rights: InterfaceRights<'id, AccessPointRole, CLIENTS, GROUPS, AGREEMENTS>,
         gate: TransmitGate<'id>,
-        fragments: &'id mut [FragmentContext; CONTEXTS],
-    ) -> &'s mut Self {
+        fragments: &'r mut [FragmentContext; CONTEXTS],
+    ) -> Occupied<'r, Self> {
         let (rights, groups) = without_groups(rights);
+        let EngineRoom {
+            engine,
+            receive,
+            queues,
+            parts: (part, group),
+        } = room.write(Self::EMPTY);
         let parts = (
-            Part::new(own, interface, rights, policy.gap),
-            GroupPeer::new(groups),
+            Part::new(part, own, interface, rights, policy.gap),
+            GroupPeer::new(group, groups),
         );
-        slot.write(Self::with(
-            parts,
-            budget,
-            policy,
-            gate,
-            fragments,
-            Self::GEOMETRY,
-        ))
+        let radio = (receive, queues);
+        let fits = Self::GEOMETRY;
+        Occupied::fill(
+            engine,
+            Self::with(radio, parts, budget, policy, gate, fragments, fits),
+        )
     }
 
     /// The place of the access point's data.
     pub fn access_point(
         &mut self,
-    ) -> DataPlace<'_, Self, Part<'id, P, AccessPointRole, CLIENTS, 0, AGREEMENTS, WINDOW>> {
+    ) -> DataPlace<'_, Self, Part<'r, 'id, P, AccessPointRole, CLIENTS, 0, AGREEMENTS, WINDOW>>
+    {
         self.data()
     }
 }
@@ -2960,7 +3031,8 @@ fn without_groups<'id, const CLIENTS: usize, const GROUPS: usize, const AGREEMEN
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<
             'id,
             PEERS,
@@ -2982,6 +3054,7 @@ impl<
     const WINDOW: usize,
 >
     EngineOfBoth<
+        'r,
         'id,
         P,
         PEERS,
@@ -3021,12 +3094,8 @@ impl<
 
     /// The engine of both, as [`EngineOfStation::place`]: the station's policy and rights first,
     /// then the access point's.
-    ///
-    /// Both parts are built beside `slot` and moved there once, some kilobytes as the
-    /// installation is made: a part's arrays are made of the rights, and to write them where
-    /// they will live would take `unsafe`.
-    pub fn place<'s, const CONTEXTS: usize>(
-        slot: &'s mut MaybeUninit<Self>,
+    pub fn place<const CONTEXTS: usize>(
+        room: &'r mut MaybeUninit<RoomOf<Self>>,
         budget: u8,
         policy: ReceivePolicy,
         (own, station, access_point): (
@@ -3039,48 +3108,64 @@ impl<
             InterfaceRights<'id, AccessPointRole, CLIENTS, GROUPS, AGREEMENTS>,
         ),
         gate: TransmitGate<'id>,
-        fragments: &'id mut [FragmentContext; CONTEXTS],
-    ) -> &'s mut Self {
+        fragments: &'r mut [FragmentContext; CONTEXTS],
+    ) -> Occupied<'r, Self> {
         let (access_point_rights, groups) = without_groups(access_point_rights);
+        let EngineRoom {
+            engine,
+            receive,
+            queues,
+            parts: (station_room, access_point_room, group, ()),
+        } = room.write(Self::EMPTY);
         let parts = (
-            Part::new(own.station(), station, station_rights, policy.gap),
             Part::new(
+                station_room,
+                own.station(),
+                station,
+                station_rights,
+                policy.gap,
+            ),
+            Part::new(
+                access_point_room,
                 own.access_point(),
                 access_point,
                 access_point_rights,
                 policy.gap,
             ),
-            GroupPeer::new(groups),
+            GroupPeer::new(group, groups),
             StationLane::new(),
         );
-        slot.write(Self::with(
-            parts,
-            budget,
-            policy,
-            gate,
-            fragments,
-            Self::GEOMETRY,
-        ))
+        let radio = (receive, queues);
+        let fits = Self::GEOMETRY;
+        Occupied::fill(
+            engine,
+            Self::with(radio, parts, budget, policy, gate, fragments, fits),
+        )
     }
 
     /// The place of the station's data.
     pub fn station(
         &mut self,
-    ) -> DataPlace<'_, Self, Part<'id, P, StationRole, 1, STATION_GROUPS, STATION_AGREEMENTS, WINDOW>>
-    {
+    ) -> DataPlace<
+        '_,
+        Self,
+        Part<'r, 'id, P, StationRole, 1, STATION_GROUPS, STATION_AGREEMENTS, WINDOW>,
+    > {
         self.data()
     }
 
     /// The place of the access point's data.
     pub fn access_point(
         &mut self,
-    ) -> DataPlace<'_, Self, Part<'id, P, AccessPointRole, CLIENTS, 0, AGREEMENTS, WINDOW>> {
+    ) -> DataPlace<'_, Self, Part<'r, 'id, P, AccessPointRole, CLIENTS, 0, AGREEMENTS, WINDOW>>
+    {
         self.data()
     }
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
     const PEERS: usize,
@@ -3088,22 +3173,30 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
-> Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>
+> Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>
 {
-    /// The radio of `parts`.
+    /// The radio of `parts`, its own tables made in their places.
     fn with<const CONTEXTS: usize>(
+        (receive, queues): (
+            &'r mut ReceiveRoom<'r, 'id, P::Held>,
+            &'r mut MaybeUninit<TxQueues<PEERS>>,
+        ),
         parts: S,
         budget: u8,
         policy: ReceivePolicy,
         gate: TransmitGate<'id>,
-        fragments: &'id mut [FragmentContext; CONTEXTS],
+        fragments: &'r mut [FragmentContext; CONTEXTS],
         fits: EngineFits,
     ) -> Self {
         Self {
             budget: if budget == 0 { 1 } else { budget },
             gate,
-            receive: Receive::new(policy.late, Fragments::new(fragments, policy.reassembly)),
-            queues: TxQueues::new(),
+            receive: Receive::new(
+                receive,
+                policy.late,
+                Fragments::new(fragments, policy.reassembly),
+            ),
+            queues: Occupied::fill(queues, const { TxQueues::new() }),
             parts,
             _fits: fits,
             port: PhantomData,
@@ -3112,7 +3205,8 @@ impl<
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<access_point!()>,
     const PEERS: usize,
@@ -3172,7 +3266,8 @@ pub struct LinkedGroup<'a, E, G, M>(Reach<'a, E, G>, PhantomData<fn() -> M>);
 
 impl<
     'a,
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<access_point!()>,
     const PEERS: usize,
@@ -3207,7 +3302,8 @@ where
 
 impl<
     'a,
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<GroupPeer<'id, P, GROUPS>>,
     M,
@@ -3245,7 +3341,8 @@ where
 
 impl<
     'a,
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<GroupPeer<'id, P, GROUPS>>,
     M,
@@ -3527,7 +3624,8 @@ impl GroupKey {
 
 #[cfg(test)]
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, 1, BYTES, FRAMES>,
     T,
     const LENT: usize,
@@ -3537,7 +3635,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> EngineOfStation<'id, P, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, WINDOW, T>
+> EngineOfStation<'r, 'id, P, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, WINDOW, T>
 {
     /// The engine's whole state, read from its private fields, for the
     /// search that merges equal states.
@@ -3567,7 +3665,8 @@ impl<
 
 #[cfg(test)]
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     const PEERS: usize,
     const CLIENTS: usize,
@@ -3580,6 +3679,7 @@ impl<
     const WINDOW: usize,
 >
     EngineOfAccessPoint<
+        'r,
         'id,
         P,
         PEERS,
@@ -3622,7 +3722,8 @@ impl<
 
 #[cfg(test)]
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     T,
     const PEERS: usize,
@@ -3638,6 +3739,7 @@ impl<
     const WINDOW: usize,
 >
     EngineOfBoth<
+        'r,
         'id,
         P,
         PEERS,
@@ -3679,6 +3781,7 @@ mod group;
 mod keys;
 mod part;
 mod receive;
+mod room;
 mod senders;
 mod station;
 pub use group::{EmptyGroupTxKey, GroupPeer, GroupTxKeyPlace, InstalledGroupTxKey, NewGroupLink};
@@ -3688,7 +3791,9 @@ pub use keys::{EmptyKeyRoom, KeyRoom, NewKey};
 use part::{AccessPointParts, Both, Data, Has, Interface, StationParts, disown};
 pub use part::{BothAddresses, Part, Parts, SaysHow};
 pub use receive::{AMSDU_MSDUS, CopyPermit, EthernetSpan, LendPermit, Room, RxRefusal, RxRefusals};
-use receive::{Receive, Ring, Rounded};
+use receive::{Receive, ReceiveRoom, Ring, Rounded};
+use room::EngineRoom;
+pub use room::{RoomOf, Roomed};
 pub use station::{
     Agreed, Done, EmptyGroupRoom, EmptyLinkRoom, EmptyRooms, EndWord, FrameClass, FrameEnd,
     FrameKeys, FrameOrder, GivenFrame, GroupRoom, GroupWord, Keys, LinkFacts, LinkRoom,
