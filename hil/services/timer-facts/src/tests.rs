@@ -1,5 +1,6 @@
 extern crate std;
 
+use oer_portable_time_values::{SignedTicks, Ticks};
 use oer_protocols_hil_protocol::{MAX_POSTCARD_BYTES, Service};
 use serde::Serialize;
 
@@ -120,7 +121,11 @@ fn every_request_fits_one_frame() {
 
 #[test]
 fn a_spread_keeps_its_least_greatest_and_sum() {
-    let spread = [5, -3, 9, 0].into_iter().fold(Spread::EMPTY, Spread::with);
+    let spread = [5, -3, 9, 0]
+        .into_iter()
+        .fold(Spread::EMPTY, |spread, sample| {
+            spread.with(SignedTicks::<()>::new(sample))
+        });
     assert_eq!(
         spread,
         Spread {
@@ -136,4 +141,14 @@ fn a_spread_keeps_its_least_greatest_and_sum() {
 #[test]
 fn the_service_has_seven_endpoints_and_their_answers() {
     assert_eq!(Request::KEYS.len(), 14);
+}
+
+#[test]
+fn a_rate_s_cycles_are_rounded_down_and_a_rate_of_no_ticks_has_the_greatest() {
+    let rate = Rate::new(160_000, Ticks::new(3_200_001));
+    assert_eq!(rate.cycles_of(1_600), Ticks::new(32_000));
+    assert_eq!(rate.cycles_of_quarters(1), Ticks::new(5));
+    // Past a hart's low word, where the probe holds it and the host does not.
+    assert_eq!(rate.cycles_of(1 << 33), Ticks::new(171_798_745_527));
+    assert_eq!(Rate::new(0, Ticks::new(1)).cycles_of(1), Ticks::MAX);
 }

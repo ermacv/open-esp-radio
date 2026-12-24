@@ -16,9 +16,11 @@ use std::time::Duration;
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario, check};
 use oer_hil_services_timer_facts::{
     Apart, Attempt, COUNTER_BITS, Calibrate, Calibrated, Case as Load, Concurrent, Far, Looped,
-    MOST_ATTEMPTS, MOST_TRIALS, Mixed, New, Order, Ran, Reached, Request, Run, SWEEP_NEW, Short,
-    Shot, Spread, Standing, Sweep, Swept, TOLERANCE, Tally, Timed, Words, WordsRead,
+    MOST_ATTEMPTS, MOST_TRIALS, Mixed, New, Order, Ran, Rate, Reached, Request, Run, SWEEP_NEW,
+    Short, Shot, Spread, Standing, Sweep, Swept, TOLERANCE, Tally, Timed, Words, WordsRead,
 };
+use oer_portable_machine_riscv::HartCycles;
+use oer_portable_time_values::Ticks;
 use oer_protocols_hil_protocol::Service as _;
 
 const SCENARIO: Scenario = Scenario::new("timer-facts", "esp32s31-timer-facts", &[Request::KEYS]);
@@ -75,34 +77,13 @@ fn main() -> oer_hil_host_harness::Main {
     oer_hil_host_harness::main(&SCENARIO, &[oer_hil_host_harness::Group::any(&CASES)])
 }
 
-/// The image's rate: the cycles of `ticks`.
-#[derive(Clone, Copy)]
-struct Rate {
-    ticks: u32,
-    cycles: u32,
-}
-
-impl Rate {
-    fn cycles_of(self, ticks: u64) -> i64 {
-        u128::from(ticks)
-            .saturating_mul(u128::from(self.cycles))
-            .checked_div(u128::from(self.ticks))
-            .and_then(|cycles| i64::try_from(cycles).ok())
-            .unwrap_or(i64::MAX)
-    }
-
-    /// The cycles of `quarters` quarter ticks, signed.
-    fn cycles_of_quarters(self, quarters: i16) -> i64 {
-        let magnitude = i128::from(quarters.unsigned_abs())
-            .saturating_mul(i128::from(self.cycles))
-            .checked_div(i128::from(self.ticks).saturating_mul(4))
-            .and_then(|cycles| i64::try_from(cycles).ok())
-            .unwrap_or(i64::MAX);
-        if quarters < 0 {
-            magnitude.saturating_neg()
-        } else {
-            magnitude
-        }
+/// `span` with the sign of `quarters`, as the record's offsets are compared.
+fn signed(span: Ticks<HartCycles, u64>, quarters: i16) -> i64 {
+    let span = i64::try_from(span.count()).unwrap_or(i64::MAX);
+    if quarters < 0 {
+        span.saturating_neg()
+    } else {
+        span
     }
 }
 
@@ -113,7 +94,7 @@ fn rate(cx: &mut Cx<'_>) -> Result<Rate, Failure> {
                 "rate",
                 serde_json::json!({ "ticks": ticks, "cycles": cycles }),
             );
-            Ok(Rate { ticks, cycles })
+            Ok(Rate::new(ticks, Ticks::new(cycles)))
         }
         Calibrated::Missed => Err(Failure::Incomplete(
             "the image's rate measurement saw no alarm".into(),
@@ -251,13 +232,17 @@ fn future_raised(attempt: &Attempt, new_at: i64, tolerance: i64) -> bool {
 /// d′'s sweep: every strobe offset, both new targets, each attempt as it
 /// happened. Answers the count of future targets left without an alarm.
 fn sweep(cx: &mut Cx<'_>, rate: Rate, prefix: &str) -> Result<u32, Failure> {
-    let new_at = rate.cycles_of(SWEEP_NEW);
-    let tolerance = rate.cycles_of(TOLERANCE);
+    let new_at = signed(rate.cycles_of(SWEEP_NEW), 1);
+    let tolerance = signed(rate.cycles_of(TOLERANCE), 1);
     let mut unraised = 0_u32;
     for (label, new) in [("future", New::Future), ("behind", New::Behind)] {
         let mut rows = Vec::new();
         for quarters in QUARTERS.saturating_neg()..=QUARTERS {
-            let offset = i32::try_from(rate.cycles_of_quarters(quarters)).unwrap_or(i32::MAX);
+            let offset = i32::try_from(signed(
+                rate.cycles_of_quarters(quarters.unsigned_abs()),
+                quarters,
+            ))
+            .unwrap_or(i32::MAX);
             let attempts = match cx.call(
                 Sweep {
                     offset,

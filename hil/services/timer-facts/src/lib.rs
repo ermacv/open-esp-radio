@@ -27,6 +27,8 @@
 //! The messages are shared by the image, which answers them, and the host
 //! program, which sends them and decides.
 
+use oer_portable_machine_riscv::HartCycles;
+use oer_portable_time_values::{SignedTicks, Ticks};
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 
@@ -103,6 +105,47 @@ pub enum Refusal {
     Hart1Silent,
     /// The counter's read did not verify.
     Unverified,
+}
+
+/// The rate of two counters: `cycles` of a hart between two alarms `ticks` of
+/// the system timer apart. The one conversion of the probe and of its
+/// scenario.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Rate {
+    ticks: u32,
+    cycles: Ticks<HartCycles>,
+}
+
+impl Rate {
+    /// `cycles` were counted over `ticks`.
+    pub const fn new(ticks: u32, cycles: Ticks<HartCycles>) -> Self {
+        Self { ticks, cycles }
+    }
+
+    /// The cycles of `ticks` at this rate, rounded down and at most a span's.
+    #[must_use]
+    pub fn cycles_of(self, ticks: u64) -> Ticks<HartCycles, u64> {
+        self.of(ticks, u128::from(self.ticks))
+    }
+
+    /// The cycles of `quarters` quarter ticks, rounded down.
+    #[must_use]
+    pub fn cycles_of_quarters(self, quarters: u16) -> Ticks<HartCycles, u64> {
+        self.of(
+            u64::from(quarters),
+            u128::from(self.ticks).saturating_mul(4),
+        )
+    }
+
+    /// The cycles of `steps`, of which `whole` make the counted cycles.
+    fn of(self, steps: u64, whole: u128) -> Ticks<HartCycles, u64> {
+        // A rate of no ticks has no cycles: the greatest span.
+        u128::from(steps)
+            .saturating_mul(u128::from(self.cycles.count()))
+            .checked_div(whole)
+            .and_then(|cycles| u64::try_from(cycles).ok())
+            .map_or(Ticks::MAX, Ticks::new)
+    }
 }
 
 /// The boot's rate: the cycles of [`RATE_TICKS`] between two alarms.
@@ -240,7 +283,8 @@ impl Spread {
 
     /// The spread with `sample` among its samples.
     #[must_use]
-    pub const fn with(self, sample: i32) -> Self {
+    pub const fn with<C>(self, sample: SignedTicks<C>) -> Self {
+        let sample = sample.count();
         Self {
             count: self.count.saturating_add(1),
             least: if sample < self.least {

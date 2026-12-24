@@ -6,9 +6,11 @@ use oer_hil_services_ecc_facts::{
     Calculate, Calculated, Chain, Chained, Clocks, Encrypt, Encrypted, End, Found, MOST_MICROS,
     Number, Operands, Operate, Operated, Work,
 };
+use oer_portable_machine_riscv::HartCycles;
 use oer_portable_machine_riscv::interrupt_free;
 use oer_portable_memory_placement::{Next, Place, Right};
 use oer_portable_time_contracts_settle::SettleCounter as _;
+use oer_portable_time_values::{Reading, Ticks};
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_composition::crypto::{EccWaits, ecc_interrupt};
 use oer_soc_espressif_esp32s31_composition::start::{self, Timer};
@@ -53,7 +55,7 @@ pub(crate) struct Bench<'t> {
     fuses: Fuses,
     group: Group,
     cycles: CycleCounter,
-    per_micro: u32,
+    per_micro: Ticks<HartCycles>,
     before: Clocks,
     timer: Timer<'t>,
 }
@@ -85,7 +87,7 @@ impl<'t> Bench<'t> {
     pub(crate) fn new(
         crypto: Crypto,
         cycles: CycleCounter,
-        per_micro: u32,
+        per_micro: Ticks<HartCycles>,
         timer: Timer<'t>,
         right: Right<StatusRight>,
     ) -> (Self, Done<'static, EccPlacement>) {
@@ -123,7 +125,7 @@ impl<'t> Bench<'t> {
             before: self.before,
             fused_constant_time: self.fuses.constant_time,
             fused_level: self.fuses.level,
-            cycles_a_micro: self.per_micro,
+            cycles_a_micro: self.per_micro.count(),
         }
     }
 
@@ -168,12 +170,12 @@ impl<'t> Bench<'t> {
 
     /// Start `work` and poll it to its end: the cycles, or `None` after
     /// [`MOST_MICROS`], the block then reset by its clock word.
-    fn run(&mut self, work: Work) -> Option<u32> {
+    fn run(&mut self, work: Work) -> Option<Ticks<HartCycles>> {
         let start = self.cycles.sample();
         let polled = self.ecc.poll(calculation(work));
         loop {
             let ended = polled.is_ended();
-            let now = self.cycles.sample().wrapping_sub(start);
+            let now = self.cycles.sample().since(start);
             if ended {
                 return Some(now);
             }
@@ -190,7 +192,7 @@ impl<'t> Bench<'t> {
             return Calculated::Late;
         };
         let end = End {
-            cycles,
+            cycles: cycles.count(),
             on_curve: self.on_curve(),
             memories: self.memories(),
         };
@@ -262,11 +264,11 @@ impl<'t> Bench<'t> {
             let middle = raise(high, 96, Some(&request.base))?;
             raise(middle, 94, None)
         });
-        let cycles = self.cycles.sample().wrapping_sub(start);
+        let cycles = self.cycles.sample().since(start);
         self.ecc.erase();
         match root {
             Some(root) => Chained::Ended {
-                cycles,
+                cycles: cycles.count(),
                 multiplications,
                 root,
             },
@@ -290,7 +292,7 @@ impl<'t> Bench<'t> {
         aes.write_key(&key);
         aes.encrypt128();
         let mut block = request.block;
-        let (mut least, mut most) = (u32::MAX, 0);
+        let (mut least, mut most) = (Ticks::MAX, Ticks::ZERO);
         for _ in 0..request.blocks {
             aes.write_block(&block);
             let Some(cycles) = interrupt_free(|| one_block(aes, cycles, per_micro)) else {
@@ -300,10 +302,14 @@ impl<'t> Bench<'t> {
             most = most.max(cycles);
             block = aes.read_block();
         }
-        Encrypted::Ended { least, most, block }
+        Encrypted::Ended {
+            least: least.count(),
+            most: most.count(),
+            block,
+        }
     }
 
-    pub(crate) fn sample(&self) -> u32 {
+    pub(crate) fn sample(&self) -> Reading<HartCycles> {
         self.cycles.sample()
     }
 }
@@ -325,12 +331,16 @@ const fn calculation(work: Work) -> Calculation {
 }
 
 /// One AES block from its start to the read that saw its end.
-fn one_block(aes: &mut AesRegisters<'_>, cycles: CycleCounter, per_micro: u32) -> Option<u32> {
+fn one_block(
+    aes: &mut AesRegisters<'_>,
+    cycles: CycleCounter,
+    per_micro: Ticks<HartCycles>,
+) -> Option<Ticks<HartCycles>> {
     let start = cycles.sample();
     aes.start();
     loop {
         let idle = aes.state() == State::Idle.bits();
-        let now = cycles.sample().wrapping_sub(start);
+        let now = cycles.sample().since(start);
         if idle {
             return Some(now);
         }

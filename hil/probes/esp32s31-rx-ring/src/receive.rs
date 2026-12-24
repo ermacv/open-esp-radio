@@ -177,40 +177,37 @@ impl port::KeeperRing<REPORT> for Stamped {
 pub(crate) mod stamps {
     use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-    /// A stamp taken: one set bit below, so that zero is "none".
-    const fn stamp(cycles: u32) -> u32 {
-        cycles | 1
-    }
+    use oer_portable_machine_riscv::HartCycles;
+    use oer_portable_time_values::{Reading, Ticks};
+
+    use crate::cells::{Between, LongStamp, Longest, Stamp, Sum};
 
     // The MAC handler's: its first entry since the last service, and its
     // last statement.
-    static CAUSE: AtomicU32 = AtomicU32::new(0);
-    static EXIT: AtomicU32 = AtomicU32::new(0);
+    static CAUSE: Stamp = Stamp::new();
+    static EXIT: Stamp = Stamp::new();
     // The first entry with `Auxiliary` alone since the last entry with
-    // `RxSuccess`, and the spans from it to that next entry.
-    static AUXILIARY: AtomicU32 = AtomicU32::new(0);
-    static SPANS: AtomicU32 = AtomicU32::new(0);
-    static SPAN_SHORTEST: AtomicU32 = AtomicU32::new(u32::MAX);
-    static SPAN_LONGEST: AtomicU32 = AtomicU32::new(0);
+    // `RxSuccess`, which the MAC handler alone reaches, and the spans from it to
+    // that next entry: minutes may lie between the two.
+    static AUXILIARY: LongStamp = LongStamp::new();
+    static SPANS: Between = Between::new();
     // The last service of the poll in progress: its cycles and units.
-    static SERVICE: AtomicU32 = AtomicU32::new(0);
+    static SERVICE: Longest = Longest::new();
     static REBOUND: AtomicU32 = AtomicU32::new(0);
     static JOINED: AtomicU32 = AtomicU32::new(0);
     // The record, since the last take.
     static SERVING: AtomicU32 = AtomicU32::new(0);
     static UNITS: AtomicU32 = AtomicU32::new(0);
-    static SERVING_CYCLES: AtomicU32 = AtomicU32::new(0);
-    static EXCHANGE_POLL: AtomicU32 = AtomicU32::new(0);
-    static EXCHANGE_SERVICE: AtomicU32 = AtomicU32::new(0);
-    static JOIN_POLL: AtomicU32 = AtomicU32::new(0);
-    static JOIN_SERVICE: AtomicU32 = AtomicU32::new(0);
+    static SERVING_CYCLES: Sum = Sum::new();
+    static EXCHANGE_POLL: Longest = Longest::new();
+    static EXCHANGE_SERVICE: Longest = Longest::new();
+    static JOIN_POLL: Longest = Longest::new();
+    static JOIN_SERVICE: Longest = Longest::new();
     static EMPTY: AtomicU32 = AtomicU32::new(0);
-    static EMPTY_CYCLES: AtomicU32 = AtomicU32::new(0);
-    static EMPTY_LONGEST: AtomicU32 = AtomicU32::new(0);
-    static WAIT_LONGEST: AtomicU32 = AtomicU32::new(0);
-    static GAPS: AtomicU32 = AtomicU32::new(0);
-    static GAP_SHORTEST: AtomicU32 = AtomicU32::new(u32::MAX);
-    static GAP_LONGEST: AtomicU32 = AtomicU32::new(0);
+    static EMPTY_CYCLES: Sum = Sum::new();
+    static EMPTY_LONGEST: Longest = Longest::new();
+    static WAIT_LONGEST: Longest = Longest::new();
+    static GAPS: Between = Between::new();
     static LEAST_SPARES: AtomicU32 = AtomicU32::new(u32::MAX);
 
     // ORDERING: Relaxed throughout: each word is the probe's diagnostic,
@@ -224,99 +221,88 @@ pub(crate) mod stamps {
     /// nothing, and a unit an `Auxiliary` entry served before its
     /// `RxSuccess` entry is not timed: the empty service after that entry
     /// takes the stamp.
-    pub(crate) fn cause(cycles: u32) {
-        let _kept = CAUSE.compare_exchange(0, stamp(cycles), Relaxed, Relaxed);
-        let auxiliary = AUXILIARY.swap(0, Relaxed);
-        if auxiliary != 0 {
-            let span = stamp(cycles).wrapping_sub(auxiliary);
-            SPANS.fetch_add(1, Relaxed);
-            SPAN_SHORTEST.fetch_min(span, Relaxed);
-            SPAN_LONGEST.fetch_max(span, Relaxed);
+    pub(crate) fn cause(at: Reading<HartCycles, u64>) {
+        CAUSE.keep(at.low());
+        if let Some(auxiliary) = AUXILIARY.take() {
+            SPANS.with(at.since(auxiliary).narrow().unwrap_or(Ticks::MAX));
         }
     }
 
     /// The first statement of a MAC handler's entry whose STATUS sample held
     /// `Auxiliary` without `RxSuccess`: kept, if none is, until the next
     /// entry with `RxSuccess`, which takes the span from it.
-    pub(crate) fn auxiliary(cycles: u32) {
-        let _kept = AUXILIARY.compare_exchange(0, stamp(cycles), Relaxed, Relaxed);
+    pub(crate) fn auxiliary(at: Reading<HartCycles, u64>) {
+        AUXILIARY.keep(at);
     }
 
     /// The cause kept for the service about to begin: taken before its
     /// first count, so that an entry during the service stamps the next.
-    pub(crate) fn take_cause() -> u32 {
-        CAUSE.swap(0, Relaxed)
+    pub(crate) fn take_cause() -> Option<Reading<HartCycles>> {
+        CAUSE.take()
     }
 
     /// The spans from an entry with `Auxiliary` alone to the next entry
     /// with `RxSuccess` since the last take, emptied.
     pub(crate) fn take_spans() -> oer_hil_services_radio_pair::Spans {
-        let shortest = SPAN_SHORTEST.swap(u32::MAX, Relaxed);
-        oer_hil_services_radio_pair::Spans {
-            count: SPANS.swap(0, Relaxed),
-            shortest: (shortest != u32::MAX).then_some(shortest),
-            longest: SPAN_LONGEST.swap(0, Relaxed),
-        }
+        SPANS.take()
     }
 
     /// The MAC handler's last statement.
-    pub(crate) fn exit(cycles: u32) {
-        EXIT.store(stamp(cycles), Relaxed);
+    pub(crate) fn exit(at: Reading<HartCycles>) {
+        EXIT.set(at);
     }
 
-    /// The keeper's poll's first statement, at `cycles`: the gap from the
+    /// The keeper's poll's first statement, at `at`: the gap from the
     /// handler's last statement before it, if one is kept.
-    pub(crate) fn entered(cycles: u32) {
-        let exit = EXIT.swap(0, Relaxed);
-        if exit != 0 {
-            let gap = cycles.wrapping_sub(exit);
-            GAPS.fetch_add(1, Relaxed);
-            GAP_SHORTEST.fetch_min(gap, Relaxed);
-            GAP_LONGEST.fetch_max(gap, Relaxed);
+    pub(crate) fn entered(at: Reading<HartCycles>) {
+        if let Some(exit) = EXIT.take() {
+            GAPS.with(at.since(exit));
         }
-        SERVICE.store(0, Relaxed);
+        SERVICE.set(Ticks::ZERO);
         REBOUND.store(0, Relaxed);
         JOINED.store(0, Relaxed);
     }
 
     /// One service, from `began` to `ended`, with `spares` in the keeper's
     /// queue at its start and what it served; `cause` is the stamp taken
-    /// before `began` ([`take_cause`]), zero if none was kept.
+    /// before `began` ([`take_cause`]), if one was kept.
     pub(crate) fn served(
-        cause: u32,
-        began: u32,
-        ended: u32,
+        cause: Option<Reading<HartCycles>>,
+        began: Reading<HartCycles>,
+        ended: Reading<HartCycles>,
         spares: usize,
         rebound: u32,
         joined: u32,
     ) {
-        SERVICE.store(ended.wrapping_sub(began), Relaxed);
+        SERVICE.set(ended.since(began));
         REBOUND.store(rebound, Relaxed);
         JOINED.store(joined, Relaxed);
         LEAST_SPARES.fetch_min(u32::try_from(spares).unwrap_or(u32::MAX), Relaxed);
-        if cause != 0 && rebound.saturating_add(joined) != 0 {
-            WAIT_LONGEST.fetch_max(began.wrapping_sub(cause), Relaxed);
+        if let Some(cause) = cause
+            && rebound.saturating_add(joined) != 0
+        {
+            WAIT_LONGEST.with(began.since(cause));
         }
     }
 
     /// The keeper's poll that began at `entered` returned at `returned`.
-    pub(crate) fn polled(entered: u32, returned: u32) {
+    pub(crate) fn polled(entered: Reading<HartCycles>, returned: Reading<HartCycles>) {
         // A handler's exit written during this poll preempted it: the next
         // poll does not follow it, so it is no gap.
-        let _preempted = EXIT.swap(0, Relaxed);
-        let poll = returned.wrapping_sub(entered);
-        let service = SERVICE.load(Relaxed);
+        let _preempted = EXIT.take();
+        let poll = returned.since(entered);
+        let service = SERVICE.get();
         let (rebound, joined) = (REBOUND.load(Relaxed), JOINED.load(Relaxed));
         let units = rebound.saturating_add(joined);
         if units == 0 {
             EMPTY.fetch_add(1, Relaxed);
-            add(&EMPTY_CYCLES, poll);
-            EMPTY_LONGEST.fetch_max(poll, Relaxed);
+            EMPTY_CYCLES.with(poll);
+            EMPTY_LONGEST.with(poll);
             return;
         }
         SERVING.fetch_add(1, Relaxed);
         add(&UNITS, units);
-        add(&SERVING_CYCLES, poll);
+        SERVING_CYCLES.with(poll);
         let longest = if joined != 0 {
             Some((&JOIN_POLL, &JOIN_SERVICE))
         } else if rebound == 1 {
@@ -326,10 +312,10 @@ pub(crate) mod stamps {
             None
         };
         if let Some((longest_poll, longest_service)) = longest
-            && poll > longest_poll.load(Relaxed)
+            && poll > longest_poll.get()
         {
-            longest_poll.store(poll, Relaxed);
-            longest_service.store(service, Relaxed);
+            longest_poll.set(poll);
+            longest_service.set(service);
         }
     }
 
@@ -339,27 +325,27 @@ pub(crate) mod stamps {
 
     /// The record since the last take, the record emptied.
     pub(crate) fn take() -> oer_hil_services_radio_pair::KeeperTimes {
-        let gap_shortest = GAP_SHORTEST.swap(u32::MAX, Relaxed);
+        let gaps = GAPS.take();
         let least = LEAST_SPARES.swap(u32::MAX, Relaxed);
         oer_hil_services_radio_pair::KeeperTimes {
             serving: SERVING.swap(0, Relaxed),
             units: UNITS.swap(0, Relaxed),
-            serving_cycles: SERVING_CYCLES.swap(0, Relaxed),
+            serving_cycles: SERVING_CYCLES.take().count(),
             exchange: oer_hil_services_radio_pair::Longest {
-                poll: EXCHANGE_POLL.swap(0, Relaxed),
-                service: EXCHANGE_SERVICE.swap(0, Relaxed),
+                poll: EXCHANGE_POLL.take().count(),
+                service: EXCHANGE_SERVICE.take().count(),
             },
             join: oer_hil_services_radio_pair::Longest {
-                poll: JOIN_POLL.swap(0, Relaxed),
-                service: JOIN_SERVICE.swap(0, Relaxed),
+                poll: JOIN_POLL.take().count(),
+                service: JOIN_SERVICE.take().count(),
             },
             empty: EMPTY.swap(0, Relaxed),
-            empty_cycles: EMPTY_CYCLES.swap(0, Relaxed),
-            empty_longest: EMPTY_LONGEST.swap(0, Relaxed),
-            wait_longest: WAIT_LONGEST.swap(0, Relaxed),
-            gaps: GAPS.swap(0, Relaxed),
-            gap_shortest: (gap_shortest != u32::MAX).then_some(gap_shortest),
-            gap_longest: GAP_LONGEST.swap(0, Relaxed),
+            empty_cycles: EMPTY_CYCLES.take().count(),
+            empty_longest: EMPTY_LONGEST.take().count(),
+            wait_longest: WAIT_LONGEST.take().count(),
+            gaps: gaps.count,
+            gap_shortest: gaps.shortest,
+            gap_longest: gaps.longest,
             least_spares: (least != u32::MAX).then_some(least),
         }
     }

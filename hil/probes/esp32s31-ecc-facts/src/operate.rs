@@ -5,9 +5,10 @@ use oer_hil_services_ecc_facts::{self as service, Number, Operate, Operated, Ope
 use oer_portable_crypto_contracts_engine::curve::{
     self, FieldElement, Kind, LEN, MAP_LEN, Point, Request, Scalar, Step,
 };
+use oer_portable_machine_riscv::HartCycles;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_contracts_settle::SettleCounter as _;
-use oer_portable_time_values::Duration;
+use oer_portable_time_values::{Duration, Ticks};
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_composition::crypto::{EccEngine, EccStop, RawStatus};
 use oer_soc_espressif_esp32s31_composition::start::Timer;
@@ -90,16 +91,13 @@ async fn ask<'s, S: Step<Lent<'s> = ()>>(
     engine: &mut Engine<'_, '_, '_>,
     pace: Pace<'_>,
     step: &'s S,
-    let_go: Option<u16>,
-) -> Result<(u32, <S::Kind as Kind>::Answer), Operated> {
+    let_go: Option<Duration>,
+) -> Result<(Ticks<HartCycles>, <S::Kind as Kind>::Answer), Operated> {
     let start = pace.cycles.sample();
     let limit = async {
         match let_go {
-            Some(micros) => {
-                let end = pace
-                    .timer
-                    .now()
-                    .saturating_add(Duration::from_micros(u64::from(micros)));
+            Some(after) => {
+                let end = pace.timer.now().saturating_add(after);
                 pace.timer.wait_until(end).await;
             }
             None => core::future::pending().await,
@@ -113,7 +111,7 @@ async fn ask<'s, S: Step<Lent<'s> = ()>>(
     else {
         return Err(Operated::LetGo);
     };
-    let taken = pace.cycles.sample().wrapping_sub(start);
+    let taken = pace.cycles.sample().since(start);
     match completion.answer(step) {
         Ok(answer) => Ok((taken, answer)),
         Err(_) => Err(Operated::Stopped(engine.last_stop().map(
@@ -159,7 +157,7 @@ pub(crate) async fn run(
 ) -> Operated {
     match answered(engine, pace, request).await {
         Ok((cycles, point)) => Operated::Ended {
-            cycles,
+            cycles: cycles.count(),
             point: point.as_ref().map(given),
         },
         Err(why) => why,
@@ -170,8 +168,10 @@ async fn answered(
     engine: &mut Engine<'_, '_, '_>,
     pace: Pace<'_>,
     request: &Operate,
-) -> Result<(u32, Option<Point>), Operated> {
-    let let_go = request.let_go;
+) -> Result<(Ticks<HartCycles>, Option<Point>), Operated> {
+    let let_go = request
+        .let_go
+        .map(|micros| Duration::from_micros(u64::from(micros)));
     Ok(match &request.operation {
         Operation::Multiply { k, point: by } => {
             let point = point(engine, pace, by).await?;

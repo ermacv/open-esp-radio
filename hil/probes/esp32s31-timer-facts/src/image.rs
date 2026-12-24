@@ -10,14 +10,15 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use oer_hil_services_timer_facts::{
     self as service, ACT_AFTER, AFTER_ALARM_AHEAD, APART_AHEAD, APART_LOW, Apart, Attempt,
     Calibrated, Case, Concurrent, EARLIER_BEFORE_STANDING, LATER_PAST_STANDING, LOOP_STEP, Looped,
-    MOST_ATTEMPTS, MOST_TRIALS, Mixed, New, Order, RATE_TICKS, REFERENCE_AHEAD, Ran, Reached,
+    MOST_ATTEMPTS, MOST_TRIALS, Mixed, New, Order, RATE_TICKS, REFERENCE_AHEAD, Ran, Rate, Reached,
     Refusal, Request, STANDING_AHEAD, SWEEP_NEW, Shot, Standing, Swept, TOLERANCE, Tally, Timed,
     WINDOW, WordsRead,
 };
+use oer_portable_machine_riscv::HartCycles;
 use oer_portable_memory_placement::Place;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_contracts_settle::{SettleCounter as _, SettleLimit};
-use oer_portable_time_values::Duration;
+use oer_portable_time_values::{Duration, SignedTicks};
 use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     platform::Entropy,
@@ -34,8 +35,8 @@ use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_contracts_platform::AlarmPart as _;
 use oer_soc_espressif_family_platform_executor::Root;
 
-use crate::comparators::{One, Ticks, Two};
-use crate::trial::{Rate, Seen, before, classify, offset};
+use crate::comparators::{Counter, One, Two};
+use crate::trial::{Cycle, Cycles, Seen, before, classify, expected, narrow};
 use crate::usb;
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
@@ -83,14 +84,11 @@ struct Hart1Parts {
     two: Two,
     alarm: SystimerAlarm2,
     cycles: CycleCounter,
-    per_micro: u32,
+    per_micro: Cycles,
 }
 
 /// One microsecond, by which the hart's cycles are counted.
-const MICROSECOND: SettleLimit = match SettleLimit::new(Duration::from_micros(1)) {
-    Some(limit) => limit,
-    None => panic!("a microsecond is a settle's length"),
-};
+const MICROSECOND: SettleLimit = SettleLimit::constant::<1>();
 
 /// Bring the probe up and run it for good.
 fn start(chip: Chip) -> Result<Infallible, StartFault> {
@@ -158,16 +156,16 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
 struct Bench {
     one: One,
     alarm: SystimerAlarm1,
-    ticks: Ticks,
+    ticks: Counter,
     cycles: CycleCounter,
-    per_micro: u32,
+    per_micro: Cycles,
 }
 
 /// A trial's reference: its target and the cycle its alarm was seen at.
 #[derive(Clone, Copy)]
 struct Reference {
     target: u64,
-    seen: u32,
+    seen: Cycle,
 }
 
 /// What one trial of a [`Run`](service::Run) saw: the alarms before its
@@ -176,30 +174,30 @@ struct Reference {
 struct Observed {
     before: Seen,
     after: Seen,
-    expected: u32,
+    expected: Cycle,
 }
 
 /// The cycles before an act within which its wait stops polling the
 /// comparator and spins on the cycle counter alone, so that the strobe
 /// falls on its cycle.
-const SPIN_CYCLES: u32 = 64;
+const SPIN: SignedTicks<HartCycles> = SignedTicks::new(-64);
 
 /// One high word of the counter, in ticks.
 const HIGH_WORD: u64 = 1 << 32;
 
 impl Bench {
-    fn sample(&self) -> u32 {
+    fn sample(&self) -> Cycle {
         self.cycles.sample()
     }
 
     /// The cycle `micros` after `from`.
-    fn after_micros(&self, from: u32, micros: u32) -> u32 {
-        from.wrapping_add(self.per_micro.saturating_mul(micros))
+    fn after_micros(&self, from: Cycle, micros: u32) -> Cycle {
+        from.after(self.per_micro.saturating_mul(micros))
     }
 
     /// Comparator 1's alarms until `until`, each acknowledged when seen;
     /// each round polls `INT_RAW` first, then the cycle counter.
-    fn watch(&mut self, until: u32, mut seen: Seen) -> Seen {
+    fn watch(&mut self, until: Cycle, mut seen: Seen) -> Seen {
         loop {
             let raised = self.one.raised();
             let now = self.sample();
@@ -214,7 +212,7 @@ impl Bench {
     }
 
     /// The first alarm before `until`, acknowledged: its cycle.
-    fn first(&mut self, until: u32) -> Option<u32> {
+    fn first(&mut self, until: Cycle) -> Option<Cycle> {
         loop {
             let raised = self.one.raised();
             let now = self.sample();
@@ -230,8 +228,8 @@ impl Bench {
 
     /// The strobe at cycle `at`: the alarms until shortly before it, then
     /// a spin on the cycle counter alone; the strobe's cycle.
-    fn strobe_at(&mut self, at: u32, seen: Seen) -> (Seen, u32) {
-        let seen = self.watch(at.wrapping_sub(SPIN_CYCLES), seen);
+    fn strobe_at(&mut self, at: Cycle, seen: Seen) -> (Seen, Cycle) {
+        let seen = self.watch(at.offset(SPIN), seen);
         while before(self.sample(), at) {}
         let strobe = self.sample();
         self.one.strobe();
@@ -270,7 +268,7 @@ impl Bench {
         match (self.first(bound), u32::try_from(RATE_TICKS)) {
             (Some(end), Ok(ticks)) => Calibrated::Rate {
                 ticks,
-                cycles: end.wrapping_sub(start.seen),
+                cycles: end.since(start.seen).count(),
             },
             _ => Calibrated::Missed,
         }
@@ -293,11 +291,11 @@ impl Bench {
     fn trial(&mut self, case: Case, rate: Rate) -> Option<Observed> {
         let reference = self.reference(REFERENCE_AHEAD)?;
         let r = reference.target;
-        let at = |ticks| rate.expected(reference.seen, ticks);
+        let at = |ticks| expected(rate, reference.seen, ticks);
         let act = at(ACT_AFTER);
         // The ticks after the reference the alarm is expected at: `None`
         // for an alarm expected at the strobe.
-        let (before_strobe, strobe, expected) = match case {
+        let (before_strobe, strobe, ahead) = match case {
             Case::Later | Case::Earlier => {
                 let new = match case {
                     Case::Later => STANDING_AHEAD.saturating_add(LATER_PAST_STANDING),
@@ -354,9 +352,9 @@ impl Bench {
                 (seen, strobe, Some(new))
             }
         };
-        let (until, expected) = match expected {
+        let (until, expected) = match ahead {
             Some(new) => (at(new.saturating_add(WINDOW)), at(new)),
-            None => (strobe.wrapping_add(rate.cycles_of(WINDOW)), strobe),
+            None => (strobe.after(narrow(rate.cycles_of(WINDOW))), strobe),
         };
         let after = self.watch(until, Seen::NONE);
         Some(Observed {
@@ -368,22 +366,28 @@ impl Bench {
 
     /// One trial of case d′: the standing target, and the new one strobed
     /// `asked` cycles from the standing target's expected cycle.
-    fn attempt(&mut self, asked: i32, new: New, rate: Rate) -> Attempt {
+    fn attempt(&mut self, asked: SignedTicks<HartCycles>, new: New, rate: Rate) -> Attempt {
         self.attempted(asked, new, rate).unwrap_or(Attempt::Lost)
     }
 
-    fn attempted(&mut self, asked: i32, new: New, rate: Rate) -> Option<Attempt> {
+    fn attempted(
+        &mut self,
+        asked: SignedTicks<HartCycles>,
+        new: New,
+        rate: Rate,
+    ) -> Option<Attempt> {
         let reference = self.reference(REFERENCE_AHEAD)?;
         let standing = reference.target.wrapping_add(STANDING_AHEAD);
-        let expiry = rate.expected(reference.seen, STANDING_AHEAD);
+        let expiry = expected(rate, reference.seen, STANDING_AHEAD);
         self.one.load(standing).ok()?;
         let target = match new {
             New::Future => standing.wrapping_add(SWEEP_NEW),
             New::Behind => standing.wrapping_sub(SWEEP_NEW),
         };
         self.one.prepare(target).ok()?;
-        let (seen, strobe) = self.strobe_at(expiry.wrapping_add_signed(asked), Seen::NONE);
-        let until = rate.expected(
+        let (seen, strobe) = self.strobe_at(expiry.offset(asked), Seen::NONE);
+        let until = expected(
+            rate,
             reference.seen,
             STANDING_AHEAD
                 .saturating_add(SWEEP_NEW)
@@ -391,10 +395,10 @@ impl Bench {
         );
         let seen = self.watch(until, seen);
         Some(Attempt::Made {
-            strobe: offset(strobe, expiry),
+            strobe: strobe.from(expiry).count(),
             alarms: seen.count,
-            first: seen.first.map(|cycle| offset(cycle, expiry)),
-            second: seen.second.map(|cycle| offset(cycle, expiry)),
+            first: seen.first.map(|cycle| cycle.from(expiry).count()),
+            second: seen.second.map(|cycle| cycle.from(expiry).count()),
         })
     }
 
@@ -409,24 +413,26 @@ impl Bench {
         let reference = self.reference(REFERENCE_AHEAD)?;
         self.stand(reference, over)?;
         let target = reference.target.wrapping_add(ACT_AFTER);
-        let expected = rate.expected(reference.seen, ACT_AFTER);
+        let expected = expected(rate, reference.seen, ACT_AFTER);
         self.one.prepare(target).ok()?;
         // Ahead by `quarters` at the strobe: the strobe that much before
         // the target's cycle.
-        let lead = rate.cycles_of_quarters(quarters.unsigned_abs());
-        let at = if quarters >= 0 {
-            expected.wrapping_sub(lead)
+        let lead = narrow(rate.cycles_of_quarters(quarters.unsigned_abs()))
+            .count()
+            .cast_signed();
+        let at = expected.offset(SignedTicks::new(if quarters >= 0 {
+            lead.wrapping_neg()
         } else {
-            expected.wrapping_add(lead)
-        };
+            lead
+        }));
         let (_, strobe) = self.strobe_at(at, Seen::NONE);
         let read = self.ticks.now().ok()?;
-        let seen = self.watch(strobe.wrapping_add(rate.cycles_of(WINDOW)), Seen::NONE);
+        let seen = self.watch(strobe.after(narrow(rate.cycles_of(WINDOW))), Seen::NONE);
         Some(Timed::Made {
-            strobe: offset(strobe, expected),
+            strobe: strobe.from(expected).count(),
             read: i32::try_from(read.wrapping_sub(target).cast_signed()).unwrap_or(i32::MAX),
             alarms: seen.count,
-            first: seen.first.map(|cycle| cycle.wrapping_sub(strobe)),
+            first: seen.first.map(|cycle| cycle.since(strobe).count()),
         })
     }
 
@@ -449,9 +455,9 @@ impl Bench {
         self.alarm.acknowledge();
         let strobe = self.sample();
         self.one.strobe();
-        match self.first(strobe.wrapping_add(rate.cycles_of(WINDOW))) {
+        match self.first(strobe.after(narrow(rate.cycles_of(WINDOW)))) {
             Some(cycle) => Reached::AtOnce {
-                latency: cycle.wrapping_sub(strobe),
+                latency: cycle.since(strobe).count(),
             },
             None => Reached::Waiting,
         }
@@ -504,7 +510,7 @@ fn follow(parts: Hart1Parts) -> ! {
                     alarms = alarms.wrapping_add(1);
                     break;
                 }
-                if cycles.sample().wrapping_sub(start) >= bound {
+                if cycles.sample().since(start) >= bound {
                     missed = missed.wrapping_add(1);
                     break;
                 }
@@ -565,7 +571,7 @@ impl Owner<'_> {
             self.rate = oer_portable_machine_riscv::interrupt_free(|| self.bench.calibrate());
         }
         match self.rate {
-            Calibrated::Rate { ticks, cycles } => Some(Rate { ticks, cycles }),
+            Calibrated::Rate { ticks, cycles } => Some(Rate::new(ticks, Cycles::new(cycles))),
             Calibrated::Missed => None,
         }
     }
@@ -584,7 +590,7 @@ impl service::Commander for Owner<'_> {
             return Ran::Refused(Refusal::Trials);
         }
         let mut tally = Tally::EMPTY;
-        let tolerance = rate.cycles_of(TOLERANCE);
+        let tolerance = narrow(rate.cycles_of(TOLERANCE));
         for _ in 0..request.trials {
             let observed =
                 oer_portable_machine_riscv::interrupt_free(|| self.bench.trial(request.case, rate));
@@ -600,7 +606,7 @@ impl service::Commander for Owner<'_> {
                 *bin = bin.saturating_add(1);
             }
             if let Some(first) = observed.after.first {
-                tally.first = tally.first.with(offset(first, observed.expected));
+                tally.first = tally.first.with(first.from(observed.expected));
             }
             let (early, on_time) = classify(observed.after, observed.expected, tolerance);
             if early {
@@ -624,7 +630,8 @@ impl service::Commander for Owner<'_> {
         let mut attempts = heapless::Vec::new();
         for _ in 0..request.trials {
             let attempt = oer_portable_machine_riscv::interrupt_free(|| {
-                self.bench.attempt(request.offset, request.new, rate)
+                self.bench
+                    .attempt(SignedTicks::new(request.offset), request.new, rate)
             });
             // At most `MOST_ATTEMPTS` trials: the list has room for each.
             if attempts.push(attempt).is_err() {

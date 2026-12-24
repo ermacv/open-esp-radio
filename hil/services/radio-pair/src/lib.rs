@@ -124,8 +124,8 @@ pub struct WaitSample {
     /// The wait on the hart's cycle counter, in cycles.
     pub cycles: u32,
     /// From the alarm's handler to the task's first statement after the
-    /// wait, in cycles.
-    pub alarm_to_poll_cycles: u32,
+    /// wait, in cycles; none where the handler did not run in the wait.
+    pub alarm_to_poll_cycles: Option<u32>,
     /// The alarm's handler's entries over the wait.
     pub alarms: u32,
 }
@@ -1346,8 +1346,9 @@ impl CycleSpans {
         sum: 0,
     };
 
-    /// `cycles` counted.
-    pub const fn add(&mut self, cycles: u32) {
+    /// `span` counted.
+    pub const fn add<C>(&mut self, span: oer_portable_time_values::Ticks<C>) {
+        let cycles = span.count();
         if self.count == 0 || cycles < self.least {
             self.least = cycles;
         }

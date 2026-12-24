@@ -2,55 +2,37 @@
 //! target counted from the reference alarm, a cycle against another as a
 //! signed offset, and the alarms a window saw.
 
-/// The boot's rate: `cycles` of the hart between two alarms `ticks` apart.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Rate {
-    pub(crate) ticks: u32,
-    pub(crate) cycles: u32,
+use oer_hil_services_timer_facts::Rate;
+use oer_portable_machine_riscv::HartCycles;
+use oer_portable_time_values::{Reading, SignedTicks, Ticks};
+
+/// Where the hart's cycle counter stood.
+pub(crate) type Cycle = Reading<HartCycles>;
+/// A span of it.
+pub(crate) type Cycles = Ticks<HartCycles>;
+
+/// `span` as the counter's low word holds it; the longest that does past it.
+pub(crate) fn narrow(span: Ticks<HartCycles, u64>) -> Cycles {
+    span.narrow().unwrap_or(Ticks::MAX)
 }
 
-impl Rate {
-    /// The cycles of `ticks` at this rate, rounded down; `u32::MAX` past it.
-    pub(crate) fn cycles_of(self, ticks: u64) -> u32 {
-        let cycles = u128::from(ticks)
-            .saturating_mul(u128::from(self.cycles))
-            .checked_div(u128::from(self.ticks))
-            .unwrap_or(u128::MAX);
-        u32::try_from(cycles).unwrap_or(u32::MAX)
-    }
-
-    /// The cycles of `quarters` quarter ticks, rounded down.
-    pub(crate) fn cycles_of_quarters(self, quarters: u16) -> u32 {
-        let cycles = u128::from(quarters)
-            .saturating_mul(u128::from(self.cycles))
-            .checked_div(u128::from(self.ticks).saturating_mul(4))
-            .unwrap_or(u128::MAX);
-        u32::try_from(cycles).unwrap_or(u32::MAX)
-    }
-
-    /// The cycle `ticks` after the reference alarm seen at `reference`.
-    pub(crate) fn expected(self, reference: u32, ticks: u64) -> u32 {
-        reference.wrapping_add(self.cycles_of(ticks))
-    }
+/// The cycle `ticks` after the reference alarm seen at `reference`.
+pub(crate) fn expected(rate: Rate, reference: Cycle, ticks: u64) -> Cycle {
+    reference.after(narrow(rate.cycles_of(ticks)))
 }
 
-/// `cycle` less `from`, as the signed offset of two samples of one
-/// wrapping 32-bit counter less than 2^31 cycles apart.
-pub(crate) const fn offset(cycle: u32, from: u32) -> i32 {
-    cycle.wrapping_sub(from).cast_signed()
-}
-
-/// Whether `now` lies before `until` on the wrapping counter.
-pub(crate) const fn before(now: u32, until: u32) -> bool {
-    offset(now, until) < 0
+/// Whether `now` lies before `until` on the wrapping counter, the two less
+/// than half its width apart.
+pub(crate) fn before(now: Cycle, until: Cycle) -> bool {
+    now.from(until) < SignedTicks::new(0)
 }
 
 /// The alarms one window saw: their count and the cycles of the first two.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Seen {
     pub(crate) count: u8,
-    pub(crate) first: Option<u32>,
-    pub(crate) second: Option<u32>,
+    pub(crate) first: Option<Cycle>,
+    pub(crate) second: Option<Cycle>,
 }
 
 impl Seen {
@@ -62,7 +44,7 @@ impl Seen {
 
     /// The window with one more alarm, seen at `cycle`.
     #[must_use]
-    pub(crate) const fn with(self, cycle: u32) -> Self {
+    pub(crate) const fn with(self, cycle: Cycle) -> Self {
         Self {
             count: self.count.saturating_add(1),
             first: match self.first {
@@ -89,16 +71,20 @@ impl Seen {
 /// How a window's first two alarms lie against the `expected` cycle:
 /// whether one came more than `tolerance` cycles early, and the deviation
 /// of the first within `tolerance` of it.
-pub(crate) fn classify(seen: Seen, expected: u32, tolerance: u32) -> (bool, Option<i32>) {
-    let tolerance = i64::from(tolerance);
+pub(crate) fn classify(
+    seen: Seen,
+    expected: Cycle,
+    tolerance: Cycles,
+) -> (bool, Option<SignedTicks<HartCycles>>) {
+    let tolerance = i64::from(tolerance.count());
     let deviations = [seen.first, seen.second]
         .into_iter()
         .flatten()
-        .map(|cycle| offset(cycle, expected));
+        .map(|cycle| cycle.from(expected));
     let mut early = false;
     let mut on_time = None;
     for deviation in deviations {
-        let wide = i64::from(deviation);
+        let wide = i64::from(deviation.count());
         if wide < tolerance.saturating_neg() {
             early = true;
         } else if wide <= tolerance && on_time.is_none() {

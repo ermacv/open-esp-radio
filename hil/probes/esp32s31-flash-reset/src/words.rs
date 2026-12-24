@@ -6,11 +6,12 @@ use oer_hil_services_flash_reset::{
     Controller, Ctrl1, Ctrl2, Found, MMU_CHUNK, RECORD_CHUNK, ResetLine, ResetState, Resets, Start,
     TimingCali, Words,
 };
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_machine_riscv::HartCycles;
+use oer_portable_time_values::{CounterRate, Duration, Instant, Reading, Ticks};
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache, Suspended};
 use oer_soc_espressif_esp32s31_drivers_flash::{Flash, Found as Compared, IDLE_WAIT};
-use oer_soc_espressif_esp32s31_hal::system::boot::CPLL_HZ;
+use oer_soc_espressif_esp32s31_hal::system::boot::CPLL;
 use oer_soc_espressif_esp32s31_hal::system::root::FlashParts;
 use oer_soc_espressif_esp32s31_ip_cache_block::Placed;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, Reset};
@@ -157,16 +158,13 @@ fn chunk(list: &[u32], first: u16) -> Option<[u32; RECORD_CHUNK]> {
 /// peripheral bus; the cycles it took are its answer, measured from the
 /// mask to the last read.
 #[oer_portable_memory_hot::hot(1)]
-pub fn pulse(flash: &FlashParts, clocks: &mut BootClocks) -> (Words, u32) {
+pub fn pulse(flash: &FlashParts, clocks: &mut BootClocks) -> (Words, Ticks<HartCycles>) {
     oer_portable_machine_riscv::interrupt_free(|| {
         let start = oer_portable_machine_riscv::cycle32();
         clocks.reset_flash_controller(Reset::Asserted);
         clocks.reset_flash_controller(Reset::Released);
         let words = read(flash, clocks);
-        (
-            words,
-            oer_portable_machine_riscv::cycle32().wrapping_sub(start),
-        )
+        (words, oer_portable_machine_riscv::cycle32().since(start))
     })
 }
 
@@ -175,24 +173,24 @@ pub fn pulse(flash: &FlashParts, clocks: &mut BootClocks) -> (Words, u32) {
 /// after 13 s, far past [`BUDGET`]. The controllers' wait before their
 /// reset is a wait for the hardware and ends by it.
 pub struct Cycles {
-    begun: u32,
+    begun: Reading<HartCycles>,
 }
 
 impl Cycles {
-    /// The time from the count `begun`.
-    pub const fn since(begun: u32) -> Self {
+    /// The time from the reading `begun`.
+    pub const fn since(begun: Reading<HartCycles>) -> Self {
         Self { begun }
     }
 }
 
-/// The CPU's cycles in a microsecond.
-pub const CYCLES_A_MICROSECOND: u32 = CPLL_HZ / 1_000_000;
+/// The CPU's cycles in a microsecond, at the CPU PLL's rate.
+pub const MICROSECOND: Ticks<HartCycles> = CounterRate::new(CPLL).micro_up();
 
 impl oer_portable_time_contracts_clock::Clock for Cycles {
     #[inline(always)]
     fn now(&self) -> Instant {
-        let passed = oer_portable_machine_riscv::cycle32().wrapping_sub(self.begun);
-        Instant::from_micros(u64::from(passed / CYCLES_A_MICROSECOND))
+        let passed = oer_portable_machine_riscv::cycle32().since(self.begun);
+        Instant::from_micros(passed.whole(MICROSECOND).map_or(0, u64::from))
     }
 }
 
@@ -272,7 +270,7 @@ pub fn take(
     parts: FlashParts,
     clocks: &mut BootClocks,
     caches: &mut L1Cache,
-) -> Option<(Start, Start, u32)> {
+) -> Option<(Start, Start, Ticks<HartCycles>)> {
     let mut driver = Flash::new(
         FlashController::new(parts.cache_side),
         FlashCommandPort::new(parts.command_port),
@@ -286,7 +284,7 @@ pub fn take(
         Some((
             first,
             second,
-            oer_portable_machine_riscv::cycle32().wrapping_sub(begun),
+            oer_portable_machine_riscv::cycle32().since(begun),
         ))
     })
 }

@@ -6,6 +6,8 @@
 //! that the time is the operation's alone.
 
 use core::ops::{Add, Mul};
+use oer_portable_machine_riscv::HartCycles;
+use oer_portable_time_values::Reading;
 
 use oer_hil_services_ecc_facts::{Compute, Computed, Number, SoftwareWork};
 use p256::{
@@ -72,11 +74,11 @@ fn answer(point: ProjectivePoint) -> (Number, Number) {
 }
 
 /// Compute `request`, its operation alone between two calls of `sample`.
-pub(crate) fn compute(request: &Compute, sample: impl Fn() -> u32) -> Computed {
+pub(crate) fn compute(request: &Compute, sample: impl Fn() -> Reading<HartCycles>) -> Computed {
     computed(request, sample).unwrap_or(Computed::Refused)
 }
 
-fn computed(request: &Compute, sample: impl Fn() -> u32) -> Option<Computed> {
+fn computed(request: &Compute, sample: impl Fn() -> Reading<HartCycles>) -> Option<Computed> {
     let x = element(&request.px)?;
     let odd = request.py.first()?.to_le_bytes()[0] & 1;
     let point: Option<AffinePoint> =
@@ -101,9 +103,12 @@ fn computed(request: &Compute, sample: impl Fn() -> u32) -> Option<Computed> {
 }
 
 /// `work` between two calls of `sample`.
-fn timed(sample: impl Fn() -> u32, work: impl FnOnce() -> (Number, Number)) -> Computed {
+fn timed(
+    sample: impl Fn() -> Reading<HartCycles>,
+    work: impl FnOnce() -> (Number, Number),
+) -> Computed {
     let start = sample();
     let (x, y) = core::hint::black_box(work());
-    let cycles = sample().wrapping_sub(start);
+    let cycles = sample().since(start).count();
     Computed::Ended { cycles, x, y }
 }
