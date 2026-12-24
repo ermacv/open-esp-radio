@@ -107,7 +107,7 @@ fn waiting_chain(cx: &mut Cx<'_>, table: &mut Vec<serde_json::Value>) -> Result<
         })?;
         let sent = match kind {
             None => None,
-            Some(kind) => Some(
+            Some((kind, aid)) => Some(
                 cx.device(SENDER)?.call(
                     SendFrame {
                         octets: trigger(kind, aid, Sense::No, a, b)
