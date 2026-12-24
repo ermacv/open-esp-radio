@@ -280,7 +280,7 @@ impl Farewell {
     /// (4 and 2) and then a Deauthentication (2), a handshake's end (15) and
     /// a late association (2) a Deauthentication alone: pinned
     /// `libnet80211.a[ieee80211_hostap.o]::hostap_handle_timer_process`
-    /// +0x146..0x164 and +0x1b0..0x1bc, `wifi_softap_stop` +0x16a..0x182;
+    /// +0x132..0x150 and +0x1b4..0x1c0, `wifi_softap_stop` +0x16a..0x182;
     /// ESP-IDF `4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d`
     /// `components/wpa_supplicant/src/ap/wpa_auth.c` (`wpa_sta_disconnect`,
     /// `WLAN_REASON_4WAY_HANDSHAKE_TIMEOUT`).
@@ -572,7 +572,7 @@ impl LastHeard<'_> {
         let until = at.saturating_add(policy.inactivity);
         // Nothing asks a silent client whether it is there before it goes.
         // SOURCE(esp32s31): pinned `libnet80211.a[ieee80211_hostap.o]::
-        // hostap_handle_timer_process` +0xec..0x150.
+        // hostap_handle_timer_process` +0xd8..0x13c.
         *self.0 = if until <= now {
             Watch::Silent
         } else {

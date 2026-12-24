@@ -7,7 +7,7 @@ description = "SOURCE: esp32-wifi-lib 5ac149878db2f1306790587d2a4a60e6fede218e, 
 
 [[sources]]
 id = "BLOB_LIBPP_HAL_INIT_MASK_20261224"
-description = "SOURCE: esp32-wifi-lib 5ac149878db2f1306790587d2a4a60e6fede218e, esp32s31/libpp.a sha256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, hal_mac.o::hal_init+0xd0..+0xdc publishes ENABLE=0x19a849e0. The pin f856b5db55cb18e2d1826044430f3f4089e47cf9 publishes 0x19a879e0 at the same place: bits 12 and 13 are the difference. No branch of the pin's libpp[wdev.o]::wDev_ProcessFiq tests either bit (BLOB_WIFI_MAC_SNAPSHOT_SERVICE_20261027)."
+description = "SOURCE: esp32-wifi-lib 5ac149878db2f1306790587d2a4a60e6fede218e, esp32s31/libpp.a sha256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, hal_mac.o::hal_init+0xd0..+0xdc publishes ENABLE=0x19a849e0. The pin before it, f856b5db55cb18e2d1826044430f3f4089e47cf9, publishes 0x19a879e0 at the same place: bits 12 and 13 are the difference. No branch of that earlier libpp[wdev.o]::wDev_ProcessFiq tests either bit (BLOB_WIFI_MAC_SNAPSHOT_SERVICE_20261027)."
 
 [[sources]]
 id = "BLOB_MAC_RX_STARTUP_CONTEXT_20261104"
@@ -2185,7 +2185,7 @@ description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788
 
 [[sources]]
 id = "BLOB_LIBPP_HAL_COEX_RUNTIME"
-description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_coex.o hal_set_rx_beacon_time size 0x2c, hal_set_rx_beacon_pti size 0x2a, hal_clear_rx_beacon_pti size 0x12, hal_set_itwt_pti size 0x26 and hal_clr_itwt_pti size 0x16."
+description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_coex.o hal_set_rx_beacon_time size 0x2c, hal_set_rx_beacon_pti size 0x2a and hal_clear_rx_beacon_pti size 0x12. The priorities of a target wake time are BLOB_LIBPP_HAL_TWT_PTI_20261028's."
 
 [[sources]]
 id = "BLOB_LIBPP_HAL_RUNTIME_MMIO_LEAVES"

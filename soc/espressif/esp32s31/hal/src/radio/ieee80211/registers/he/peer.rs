@@ -194,13 +194,13 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Response, in the vendor's order: the capabilities' packet padding
     /// (`ieee80211_parse_hecap`), the operation's BSS color, default PE,
     /// co-hosted BSS, HE RTS threshold and ER-SU (`ieee80211_parse_heopr`
-    /// +0x3c..0x27a), then the node's setup
+    /// +0x70..0x2ae), then the node's setup
     /// (`libnet80211.a[wl_cnx.o]::ic_set_sta` +0x13c..0x170: MMSS and AID,
     /// packet padding, BSR initialization). HE BSSID matching is
     /// [`Self::connect_he_bss`]'s, before authentication.
     ///
     /// The color is the response's, always: `ieee80211_parse_heopr`
-    /// +0x3c..0x62 writes it (`hal_he_set_bss_color(0, !b7, b5:0, b6)`)
+    /// +0x70..0x96 writes it (`hal_he_set_bss_color(0, !b7, b5:0, b6)`)
     /// only for a connected station whose color byte is not zero but for
     /// bit 6, so the vendor keeps the scan's color written at the connect
     /// when the response names another; this station's association takes
@@ -234,7 +234,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.set_co_hosted_bss(peer.max_co_hosted_bssid_indicator);
         // SOURCE: complete pinned `hal_he_disable_rts_threshold`
         // (size `0x32`): bit 17 of each ordinary queue's HE RTS word, queue
-        // 0 first; `ieee80211_parse_heopr` +0x19e..0x1a4 calls it for a
+        // 0 first; `ieee80211_parse_heopr` +0x1d2..0x1d8 calls it for a
         // threshold of 0 or 1023, and `ic_set_sta` +0x2ca for a node without
         // HE.
         crate::radio::ieee80211::registers::tx::queue::disable_he_rts_threshold(

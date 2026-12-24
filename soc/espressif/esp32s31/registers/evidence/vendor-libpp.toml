@@ -65,7 +65,7 @@ description = "SOURCE: esp32-wifi-lib 5ac149878db2f1306790587d2a4a60e6fede218e, 
 
 [[sources]]
 id = "BLOB_LIBPP_HAL_COEX_RUNTIME"
-description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_coex.o hal_set_rx_beacon_time size 0x2c, hal_set_rx_beacon_pti size 0x2a, hal_clear_rx_beacon_pti size 0x12, hal_set_itwt_pti size 0x26 and hal_clr_itwt_pti size 0x16."
+description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_coex.o hal_set_rx_beacon_time size 0x2c, hal_set_rx_beacon_pti size 0x2a and hal_clear_rx_beacon_pti size 0x12. The priorities of a target wake time are BLOB_LIBPP_HAL_TWT_PTI_20261028's."
 
 [[sources]]
 id = "BLOB_LIBPP_HAL_PWR"

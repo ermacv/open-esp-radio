@@ -228,7 +228,7 @@ fn associated_control_frames_walk_the_association_record_and_leaving_restores_th
         .unwrap()
         .association()
         .control_schedule();
-    // An 802.11g association: the vendor's BasicOFDMSched, from 6 Mb/s.
+    // An 802.11g association: the vendor's Basic11BGSched, from 6 Mb/s.
     assert_eq!(
         schedule,
         crate::rate_schedule::rate_schedule(RateScheduleKind::BasicOfdm, 0).unwrap()
