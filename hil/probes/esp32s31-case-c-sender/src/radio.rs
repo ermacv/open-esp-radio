@@ -129,19 +129,16 @@ pub(crate) const POLICY: oer_soc_espressif_esp32s31_drivers_radio_session::Polic
         oer_portable_time_values::Duration::from_millis(5),
     );
 
-/// The radio's place, for the image's life.
-static RADIO_PLACE: static_cell::StaticCell<MaybeUninit<Radio>> = static_cell::StaticCell::new();
-
-/// Split the radio between its two tasks, once an image; `None` the second
-/// time. No register is written.
+/// Split the radio between its two tasks, its domain in `place`. No register is written.
 pub(crate) fn split(
+    place: &'static mut MaybeUninit<Radio>,
     radio: oer_soc_espressif_esp32s31_hal::system::root::RadioHardware,
     mac_irq: MacInterruptEnable,
     power_irq: MacPowerInterruptRegisters,
     identity: Identity,
     cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
-) -> Option<(SessionParts, PortParts)> {
-    let (radio, partitions) = radio.split(RADIO_PLACE.try_init(MaybeUninit::uninit())?);
+) -> (SessionParts, PortParts) {
+    let (radio, partitions) = radio.split(place);
     let oer_soc_espressif_esp32s31_hal::system::root::ProtocolPartitions {
         wifi,
         phy: right,
@@ -149,7 +146,7 @@ pub(crate) fn split(
         sensor,
     } = partitions;
     let (wifi, walker) = WifiOff::from_partition(wifi);
-    Some((
+    (
         SessionParts {
             radio,
             right,
@@ -165,7 +162,7 @@ pub(crate) fn split(
             identity,
             cycles,
         },
-    ))
+    )
 }
 
 /// The platform values the MAC cold start reads.

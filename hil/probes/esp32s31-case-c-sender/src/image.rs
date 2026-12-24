@@ -67,6 +67,11 @@ oer_soc_espressif_esp32s31_hal::dma_static! {
 }
 type Ring = RxRing<SenderRx, BYTES, RING, WifiRxDmaRegisters>;
 static RING_PLACE: static_cell::StaticCell<MaybeUninit<Ring>> = static_cell::StaticCell::new();
+/// The radio's domain, for the image's life: the program's first place.
+static RADIO_PLACE: oer_portable_memory_placement::Place<
+    oer_soc_espressif_esp32s31_composition::start::First,
+    MaybeUninit<crate::radio::Radio>,
+> = oer_portable_memory_placement::Place::new(MaybeUninit::uninit());
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
@@ -174,6 +179,7 @@ fn main(
             runtime_cycles,
             runtime_timg0,
             runtime_pend_lines,
+            runtime_rights,
         ),
         adopted,
     ) = match oer_soc_espressif_family_platform_runtime::adoption::run::<
@@ -216,6 +222,7 @@ fn main(
                 hardware.cycles,
                 hardware.timg0_alarm,
                 hardware.pend_lines,
+                hardware.rights,
             )
         },
     ) {
@@ -312,10 +319,15 @@ fn main(
     }
     let observing = Observing { cold };
     let identity = Identity { seed, station, ap };
-    let Some((session, parts)) = split(runtime_radio, mac_irq, power_irq, identity, runtime_cycles)
-    else {
-        fail(name!("radio-split"; 32));
-    };
+    let (radio_place, _rights) = runtime_rights.next();
+    let (session, parts) = split(
+        RADIO_PLACE.take(radio_place),
+        runtime_radio,
+        mac_irq,
+        power_irq,
+        identity,
+        runtime_cycles,
+    );
     let notify = || RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>()));
     let (Some(link), Some(release)) = (
         LINK.try_init(Link::new(notify)),
