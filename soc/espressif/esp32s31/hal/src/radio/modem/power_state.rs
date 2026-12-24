@@ -9,9 +9,7 @@
 //! one writer at run time; the vendor's bootloader opens the bus clock
 //! before the radio exists, and the radio closes it at rest.
 
-use oer_soc_espressif_esp32s31_pac::{
-    dictionaries::IcgStateMap, pmu::hp_active_icg_modem::HpActiveDigIcgModemCode,
-};
+use oer_soc_espressif_esp32s31_pac::dictionaries::IcgStateMap;
 
 use crate::radio::phy::RadioPhyRegisters;
 
@@ -60,11 +58,7 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
                     .set_clk_modem_peri_st_map(none)
                     .set_clk_modem_apb_st_map(none);
             });
-        self.peripherals.pmu_radio.modify_hp_active_icg_modem(|w| {
-            w.set_hp_active_dig_icg_modem_code(HpActiveDigIcgModemCode::Sleep.into());
-        });
-        self.apply_modem_icg_selection();
-        self.apply_sleep_icg_selection();
+        super::ops::rest_modem_icg(&mut self.peripherals.pmu_radio);
         super::ops::disable_modem_register_bus_clock(&mut self.peripherals.hp_sys_clkrst_radio);
     }
 }
