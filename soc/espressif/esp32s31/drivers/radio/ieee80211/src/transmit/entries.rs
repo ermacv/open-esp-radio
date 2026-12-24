@@ -50,7 +50,8 @@ const CLIENTS: [MacKeyEntryIndex; 15] = entries!(8);
 
 /// The receive agreements one of the MAC's two banks holds. A radio of both interfaces has a
 /// bank for each.
-const BANK: usize = oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_entry_control::COUNT;
+pub(crate) const BANK: usize =
+    oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_entry_control::COUNT;
 
 /// The entry of the key at `key` of the interface of `role`.
 pub fn entry(role: VifRole, key: ChainKey) -> MacKeyEntryIndex {

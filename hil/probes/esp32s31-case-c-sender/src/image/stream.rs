@@ -491,22 +491,20 @@ impl<'id> Sender<'_, 'id> {
                 )
                 .await
             }
-            StreamCipher::Ccmp128 => match install_key(access, to.receiver) {
-                Err(failure) => Err(failure),
-                Ok(()) => {
-                    let sent = self
-                        .chains(
-                            access,
-                            timer,
-                            (to, request, msdu),
-                            (link, rates, gate),
-                            streamed,
-                        )
-                        .await;
-                    remove_key(access);
-                    sent
-                }
-            },
+            StreamCipher::Ccmp128 => {
+                install_key(access, to.receiver);
+                let sent = self
+                    .chains(
+                        access,
+                        timer,
+                        (to, request, msdu),
+                        (link, rates, gate),
+                        streamed,
+                    )
+                    .await;
+                remove_key(access);
+                sent
+            }
         };
         streamed.tally.raised = self.raised();
         if let Err((phase, index)) = sent {

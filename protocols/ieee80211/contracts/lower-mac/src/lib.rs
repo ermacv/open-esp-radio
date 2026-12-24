@@ -68,9 +68,10 @@ pub use operation::{ConnectionFrame, Operation, TxOperation};
 pub use owner::{
     AccessPoint, AckHeader, AggregateRate, AmpduPhy, AmpduRate, FrameHeader, HeSu, HeaderSpec,
     Ieee80211Capabilities, InterfaceRole, LegacyPortRate, MinimumSubframe, MpduLength, NoAckHeader,
-    PortRate, PpduRate, QosBody, QosControl, ReceiverAddress, ResponseHeader, ServicePeriod,
-    SinglePhy, SingleRate, SizedFrame, Station, StationReceive, StorageTooShort, SupportedBlockAck,
-    SupportedChannel, SupportedEdca, SupportedFilter, SupportedNoAck, SupportedPower, SupportedTid,
+    PortRate, PpduRate, QosBody, QosControl, ReceiverAddress, Receives, ResponseHeader,
+    ServicePeriod, SinglePhy, SingleRate, SizedFrame, Station, StationReceive, StorageTooShort,
+    SupportedBlockAck, SupportedChannel, SupportedEdca, SupportedFilter, SupportedNoAck,
+    SupportedPower, SupportedTid,
 };
 pub use rx::{
     Aggregation, LinkMetric, RxCryptoStatus, RxEvidence, RxMeta, RxMetadata, SignalMetadata,

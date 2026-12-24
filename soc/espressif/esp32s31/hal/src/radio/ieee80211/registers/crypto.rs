@@ -25,15 +25,21 @@ pub use oer_ip_espressif_wifi_mac_block::registers::dictionaries::SppAmsdu as Ma
 /// and key-byte packing are private implementation details.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MacCcmpKeyIdentity {
-    Pairwise { peer: [u8; 6] },
-    Group { key_id: u8 },
+    Pairwise {
+        peer: [u8; 6],
+    },
+    Group {
+        key_id: U32<{ entry_peer_control::LOGICAL_KEY_INDEX_WIDTH }>,
+    },
 }
 
+/// What an interface does with the frames that its keys are for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MacKeyInstallOutcome {
-    Installed,
-    Occupied,
-    Rejected,
+pub enum MacInterfaceCipher {
+    /// Nothing: the state of the cold start.
+    Bypass,
+    /// CCMP, with this authentication of the A-MSDU-present bit.
+    Ccmp(MacSppMode),
 }
 
 /// The key-table element of a bounded entry index.
@@ -174,6 +180,16 @@ struct InterfaceControl {
     spp_amsdu: MacSppMode,
     /// The two are one value in every store of ours.
     bits_16_17: U32<1>,
+}
+
+/// The interface's word with no cipher.
+const fn bypass(bits_16_17: U32<1>) -> InterfaceControl {
+    InterfaceControl {
+        bits_0_1: U32::ZERO,
+        bit_8: U32::ZERO,
+        spp_amsdu: MacSppMode::Unauthenticated,
+        bits_16_17,
+    }
 }
 
 /// Store one interface-control word whole, not read before.
@@ -355,16 +371,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             (MacCryptoInterface::AccessPoint, U32::constant::<1>()),
             (MacCryptoInterface::Context2, U32::ZERO),
         ] {
-            store_interface_control(
-                control,
-                control_of(interface),
-                InterfaceControl {
-                    bits_0_1: U32::ZERO,
-                    bit_8: U32::ZERO,
-                    spp_amsdu: MacSppMode::Unauthenticated,
-                    bits_16_17,
-                },
-            );
+            store_interface_control(control, control_of(interface), bypass(bits_16_17));
         }
         control.store_word_080c_opaque(word_080c_opaque::Whole {
             bits_0_31_opaque: 0,
@@ -395,84 +402,52 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.mac.crypto_control.order(Fence::All);
     }
 
-    /// Encode and install one semantic STA CCMP key into an invalid entry.
+    /// End the interface's cipher: its word is the cold start's again, whose value of bits 16 and
+    /// 17 the station's and the access point's share. The interface has no key left.
+    ///
+    /// SOURCE: the value of complete `libpp.a[hal_crypto.o]::hal_crypto_init`.
+    pub fn bypass_mac_crypto(&mut self, interface: MacCryptoInterface) {
+        let bits_16_17 = match interface {
+            MacCryptoInterface::Station | MacCryptoInterface::AccessPoint => U32::constant::<1>(),
+            MacCryptoInterface::Context2 => U32::ZERO,
+        };
+        let control = &mut self.mac.crypto_control;
+        store_interface_control(control, control_of(interface), bypass(bits_16_17));
+        control.order(Fence::All);
+    }
+
+    /// Write one CCMP key into its entry, which holds none: its caller owns the entry's place.
+    ///
+    /// The interface's word is written again with every key, as the vendor writes it; a bypassed
+    /// interface keeps its word and opens no frame with the key.
     ///
     /// SOURCE: complete `libpp.a::hal_crypto_clr_key_entry`,
-    /// `hal_crypto_set_key_entry`, `hal_crypto_is_key_valid`, and the reachable
-    /// `hal_crypto_enable` CCMP branch, with the association's SPP decision.
-    pub fn install_sta_ccmp_key_entry(
-        &mut self,
-        index: MacKeyEntryIndex,
-        identity: MacCcmpKeyIdentity,
-        temporal_key: &[u8; 16],
-        spp: MacSppMode,
-    ) -> MacKeyInstallOutcome {
-        self.install_ccmp_key_entry(
-            MacCryptoInterface::Station,
-            index,
-            identity,
-            temporal_key,
-            spp,
-        )
-    }
-
-    /// Encode and install one semantic AP CCMP key into an invalid entry.
-    ///
-    /// SOURCE: complete `wDev_Insert_KeyEntry` passes interface one to the
-    /// same `hal_crypto_enable` transaction.
-    pub fn install_ap_ccmp_key_entry(
-        &mut self,
-        index: MacKeyEntryIndex,
-        identity: MacCcmpKeyIdentity,
-        temporal_key: &[u8; 16],
-        spp: MacSppMode,
-    ) -> MacKeyInstallOutcome {
-        self.install_ccmp_key_entry(
-            MacCryptoInterface::AccessPoint,
-            index,
-            identity,
-            temporal_key,
-            spp,
-        )
-    }
-
-    fn install_ccmp_key_entry(
+    /// `hal_crypto_set_key_entry`, and the reachable
+    /// `hal_crypto_enable` CCMP branch, with the association's SPP decision;
+    /// complete `wDev_Insert_KeyEntry` passes interface zero or one to it.
+    pub fn install_ccmp_key_entry(
         &mut self,
         interface: MacCryptoInterface,
         index: MacKeyEntryIndex,
         identity: MacCcmpKeyIdentity,
         temporal_key: &[u8; 16],
-        spp: MacSppMode,
-    ) -> MacKeyInstallOutcome {
+        cipher: MacInterfaceCipher,
+    ) {
         let (peer, direction, logical_key_index) = match identity {
             MacCcmpKeyIdentity::Pairwise { peer } => (
                 peer,
                 U32::from(entry_peer_control::Direction::Pairwise),
                 U32::from(entry_peer_control::LogicalKeyIndex::Pairwise),
             ),
-            MacCcmpKeyIdentity::Group { key_id } => {
-                // The field's own bound: a wider identifier is refused.
-                let Ok(key_id) = U32::new(u32::from(key_id)) else {
-                    return MacKeyInstallOutcome::Rejected;
-                };
-                (
-                    [u8::MAX; 6],
-                    U32::from(entry_peer_control::Direction::Group),
-                    key_id,
-                )
-            }
+            MacCcmpKeyIdentity::Group { key_id } => (
+                [u8::MAX; 6],
+                U32::from(entry_peer_control::Direction::Group),
+                key_id,
+            ),
         };
-        let position = index.get() as usize;
         let entry = key_entry(index);
-        let control_index = control_of(interface);
         let mut validity = key_entry_validity(&self.mac.crypto_control);
-        let Some(valid) = validity.get_mut(position) else {
-            return MacKeyInstallOutcome::Rejected;
-        };
-        if *valid {
-            return MacKeyInstallOutcome::Occupied;
-        }
-        *valid = true;
+        *entry.slot(&mut validity) = true;
 
         let table = &mut self.mac.key_table;
         clear_key_entry_words(table, entry);
@@ -527,18 +502,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
         let control = &mut self.mac.crypto_control;
         publish_key_entry_validity(control, validity);
-        enable_ccmp(control, control_index, spp);
-        control.order(Fence::All);
-
-        if key_entry_validity(control)
-            .get(position)
-            .copied()
-            .unwrap_or(false)
-        {
-            MacKeyInstallOutcome::Installed
-        } else {
-            MacKeyInstallOutcome::Rejected
+        if let MacInterfaceCipher::Ccmp(spp) = cipher {
+            enable_ccmp(control, control_of(interface), spp);
         }
+        control.order(Fence::All);
     }
 
     /// Invalidate and zero all ten words of one hardware key entry.
@@ -548,9 +515,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     pub fn clear_mac_key_entry(&mut self, index: MacKeyEntryIndex) {
         let control = &mut self.mac.crypto_control;
         let mut validity = key_entry_validity(control);
-        if let Some(valid) = validity.get_mut(index.get() as usize) {
-            *valid = false;
-        }
+        *key_entry(index).slot(&mut validity) = false;
         publish_key_entry_validity(control, validity);
         clear_key_entry_words(&mut self.mac.key_table, key_entry(index));
         self.mac.key_table.order(Fence::All);

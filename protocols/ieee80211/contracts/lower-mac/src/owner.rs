@@ -231,6 +231,16 @@ pub trait InterfaceRole: crate::life::sealed::Sealed + 'static {
     const ROLE: VifRole;
     /// The role's receive rule over the capabilities `K`.
     type Receive<K>;
+    /// The rule `rule` as the sum of both roles', which a port reads.
+    fn receives<K>(rule: &Self::Receive<K>) -> Receives<K>;
+}
+
+/// An interface's receive rule, of either role ([`InterfaceRole::receives`]).
+pub enum Receives<K> {
+    /// A station's.
+    Station(StationReceive<K>),
+    /// An access point's.
+    AccessPoint(crate::AccessPointReceive<K>),
 }
 
 /// The station role.
@@ -247,11 +257,17 @@ impl crate::life::sealed::Sealed for AccessPoint {}
 impl InterfaceRole for Station {
     const ROLE: VifRole = VifRole::Station;
     type Receive<K> = StationReceive<K>;
+    fn receives<K>(rule: &StationReceive<K>) -> Receives<K> {
+        Receives::Station(*rule)
+    }
 }
 
 impl InterfaceRole for AccessPoint {
     const ROLE: VifRole = VifRole::AccessPoint;
     type Receive<K> = crate::AccessPointReceive<K>;
+    fn receives<K>(rule: &crate::AccessPointReceive<K>) -> Receives<K> {
+        Receives::AccessPoint(*rule)
+    }
 }
 
 /// Receive rules an interface of role `R` may request of `K`.

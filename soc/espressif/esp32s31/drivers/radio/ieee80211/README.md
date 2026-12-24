@@ -69,6 +69,12 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   carried in its PPDU, as the port contract's evidence, and none for a format no
   run showed. A joined unit has its header as a rebound one has: a long place
   holds the unit from its first octet, the header's 64, then the frame.
+- **The writes of a link and of an interface** (`writes`), for both roles: a key in
+  its entry, a receive agreement in its role's bank of eight, a receive rule with
+  the interface's address, and the word that says what the MAC does with the
+  interface's sealed frames. None can refuse. That word goes back to none with the
+  last key of an interface whose rule is off, or with the rule of one without
+  a key. The MAC passes more than the rules say, and `LinkWrites::asks` narrows it.
 - **The staging places** (`staged`) are where a unit lies from the queue down to
   its return, over the rounds of the port contract. A unit that the port cannot
   vouch for, or that no interface's rule asks for, goes back at once, counted by

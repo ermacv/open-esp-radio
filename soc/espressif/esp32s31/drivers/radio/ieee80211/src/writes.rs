@@ -1,0 +1,454 @@
+//! What the port writes into the MAC for a link and for an interface: its keys, its receive
+//! agreements, its receive rule and what it does with sealed frames.
+//!
+//! The contract's places say which key and which agreement there is, so nothing here can refuse.
+//! [`LinkWrites`] keeps of an interface what a later write or a received frame depends on: its rule,
+//! its cipher and how many keys it has. The MAC is lent to each write.
+//!
+//! An interface's cipher has one word, written with its rule and again with each of its keys, as
+//! the vendor writes it. It goes back to none with the last key of an interface whose rule is off,
+//! or with the rule of one that has no key: so it changes under no key, and under no frame that a
+//! key seals.
+//!
+//! | Whose agreement | Place | Bank |
+//! |---|---|---|
+//! | the station's | 0 to 7 | the ordinary one's 0 to 7 |
+//! | the access point's | 0 to 7 | the second one's 0 to 7 |
+//!
+//! SOURCE(esp32s31): complete `libnet80211[ieee80211_ht.o]::ampdu_rx_start` of
+//! `esp32-wifi-lib@66c5b501` takes an access point's agreement an entry of the second bank first
+//! (`ampdu_alloc_extra_softap_rx_ba_index`, eight), then one of the ordinary bank's 4 to 7; a
+//! station's has 0 to 3 of the ordinary bank alone (`ampdu_alloc_rx_ba_index`). Ours gives the
+//! station the ordinary bank whole, since the access point has a bank of its own.
+
+use oer_ip_espressif_wifi_mac_block::registers::entry_peer_control;
+use oer_portable_values_bounded::{Index, Length, bits::U32};
+use oer_protocols_ieee802_wire::{Eui48, Eui48Kind, IndividualAddress};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    AgreementAt, ChainKey, Ieee80211Capabilities, InterfaceProtection, ReceiveFilter, ReceiveRule,
+    Receives, RxHead, RxHeader, StationReceive, SupportedBlockAck, VifRole,
+};
+use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
+use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, frame::ManagementSubtype, security::Spp};
+use oer_soc_espressif_esp32s31_hal::{
+    radio::ieee80211::{
+        mac::WifiMacHal,
+        registers::{
+            MacCcmpKeyIdentity, MacCryptoInterface, MacExtraSoftApRxBlockAckEntryIndex,
+            MacInterfaceCipher, MacPlacement, MacRxBlockAckEntryIndex,
+            MacRxBlockAckStartingSequence, MacRxBlockAckTid, MacRxBlockAckWindow, MacSppMode,
+        },
+    },
+    types::MacInterface,
+};
+
+use crate::{
+    staged::Asked,
+    transmit::entries::{self, BANK},
+};
+
+const ORDINARY: [MacRxBlockAckEntryIndex; BANK] = {
+    let mut bank = [match MacRxBlockAckEntryIndex::new(0) {
+        Some(entry) => entry,
+        None => panic!("the bank has an entry"),
+    }; BANK];
+    let mut rest: &mut [MacRxBlockAckEntryIndex] = &mut bank;
+    let mut next = 0;
+    while let [entry, after @ ..] = rest {
+        *entry = match MacRxBlockAckEntryIndex::new(next) {
+            Some(entry) => entry,
+            None => panic!("the bank has the entry"),
+        };
+        next = next.saturating_add(1);
+        rest = after;
+    }
+    bank
+};
+
+const SECOND: [MacExtraSoftApRxBlockAckEntryIndex; BANK] = {
+    let mut bank = [match MacExtraSoftApRxBlockAckEntryIndex::new(0) {
+        Some(entry) => entry,
+        None => panic!("the bank has an entry"),
+    }; BANK];
+    let mut rest: &mut [MacExtraSoftApRxBlockAckEntryIndex] = &mut bank;
+    let mut next = 0;
+    while let [entry, after @ ..] = rest {
+        *entry = match MacExtraSoftApRxBlockAckEntryIndex::new(next) {
+            Some(entry) => entry,
+            None => panic!("the bank has the entry"),
+        };
+        next = next.saturating_add(1);
+        rest = after;
+    }
+    bank
+};
+
+/// The window that the MAC is given for every agreement, whatever was agreed: the reorder of the
+/// engine keeps the agreed one. The standard's recipient has the smaller of 64 and the agreed size
+/// (IEEE Std 802.11-2020, 10.25.6.3). The two differ for a peer alone that sends past its window:
+/// its frame is acknowledged, and moves the window of the reorder.
+///
+/// SOURCE(esp32s31): `libnet80211[ieee80211_ht.o]::ht_recv_action_ba_addba_request` of
+/// `esp32-wifi-lib@66c5b501` passes 64 to `ic_add_rx_ba` and `ic_add_extra_softap_rx_ba`
+/// (`+0x356`), beside the window that it answers.
+const WINDOW: MacRxBlockAckWindow = match MacRxBlockAckWindow::new(64) {
+    Some(window) => window,
+    None => panic!("the MAC has the window"),
+};
+
+/// The most keys an interface has: a key for each entry of the table.
+const KEYS: usize = entry_peer_control::COUNT;
+
+/// An interface's receive rule, as the port narrows what the MAC passes to it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Rule {
+    Off,
+    /// The interface has this address, and receives by these rules: those of a BSS in `bssid`,
+    /// when it is in one.
+    Set {
+        address: Eui48,
+        bssid: Option<Eui48>,
+        filter: ReceiveFilter,
+    },
+}
+
+/// What the MAC holds of one interface.
+#[derive(Clone, Copy, Debug)]
+struct Interface {
+    rule: Rule,
+    cipher: MacInterfaceCipher,
+    keys: Length<KEYS>,
+}
+
+impl Interface {
+    const COLD: Self = Self {
+        rule: Rule::Off,
+        cipher: MacInterfaceCipher::Bypass,
+        keys: Length::ZERO,
+    };
+
+    /// Whether the interface's rule asks for `head`.
+    fn asks(&self, head: &RxHead) -> Asked {
+        let Rule::Set {
+            address,
+            bssid,
+            filter,
+        } = self.rule
+        else {
+            return Asked::ByNone;
+        };
+        let by = match head {
+            RxHead::Control(_) => ReceiveRule::OwnControl.set(),
+            RxHead::Frame(header) => rules_of(header, address, bssid),
+        };
+        match filter.intersection(by).is_empty() {
+            false => Asked::For,
+            true => Asked::ByNone,
+        }
+    }
+}
+
+/// The rules that admit the frame `header` for the interface at `address`, of the BSS `bssid`.
+fn rules_of(header: &RxHeader, address: Eui48, bssid: Option<Eui48>) -> ReceiveFilter {
+    let own = header.receiver == address;
+    let of_our_bss = bssid.is_some_and(|bssid| {
+        // Of a data frame from its access point the BSSID is Address 2, of every other Address 3.
+        header.address3 == bssid || header.transmitter == bssid
+    });
+    let mut rules = ReceiveFilter::EMPTY;
+    if own {
+        rules = rules.union(ReceiveRule::OwnUnicast.set());
+    }
+    let subtype = header
+        .control
+        .is_management_frame()
+        .then(|| header.control.management_subtype());
+    match subtype {
+        Some(ManagementSubtype::Beacon) => {
+            rules = rules.union(ReceiveRule::OtherBssManagement.set());
+            if of_our_bss {
+                rules = rules.union(ReceiveRule::OwnBssBeacons.set());
+            }
+        }
+        Some(ManagementSubtype::ProbeResponse) => {
+            rules = rules.union(ReceiveRule::OtherBssManagement.set());
+        }
+        Some(ManagementSubtype::ProbeRequest) => {
+            let to_us = own || header.receiver == Eui48::BROADCAST;
+            let about_us = header.address3 == address || header.address3 == Eui48::BROADCAST;
+            if to_us && about_us {
+                rules = rules.union(ReceiveRule::ProbeRequests.set());
+            }
+        }
+        _ => {
+            if of_our_bss && matches!(header.receiver.kind(), Eui48Kind::Group(_)) {
+                rules = rules.union(ReceiveRule::OwnBssGroup.set());
+            }
+        }
+    }
+    rules
+}
+
+/// The MAC's names of the interface of `role`.
+const fn of(role: VifRole) -> (MacInterface, MacCryptoInterface) {
+    match role {
+        VifRole::Station => (MacInterface::Station, MacCryptoInterface::Station),
+        VifRole::AccessPoint => (MacInterface::AccessPoint, MacCryptoInterface::AccessPoint),
+    }
+}
+
+const fn cipher_of(protection: InterfaceProtection) -> MacInterfaceCipher {
+    match protection {
+        InterfaceProtection::Open => MacInterfaceCipher::Bypass,
+        InterfaceProtection::Ccmp128(Spp::Negotiated) => {
+            MacInterfaceCipher::Ccmp(MacSppMode::Authenticated)
+        }
+        InterfaceProtection::Ccmp128(Spp::NotNegotiated) => {
+            MacInterfaceCipher::Ccmp(MacSppMode::Unauthenticated)
+        }
+    }
+}
+
+/// The port's writes for its interfaces' links, and what it keeps of them. It is as the MAC's
+/// block is after its reset: a run begins with a new one.
+#[derive(Debug)]
+pub struct LinkWrites {
+    station: Interface,
+    access_point: Interface,
+}
+
+impl Default for LinkWrites {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LinkWrites {
+    /// Of a MAC that its reset left without a key, a rule or an agreement.
+    pub const fn new() -> Self {
+        Self {
+            station: Interface::COLD,
+            access_point: Interface::COLD,
+        }
+    }
+
+    const fn interface(&mut self, role: VifRole) -> &mut Interface {
+        match role {
+            VifRole::Station => &mut self.station,
+            VifRole::AccessPoint => &mut self.access_point,
+        }
+    }
+
+    /// Whether an interface's rule asks for the frame `head`: the MAC passes more than the rules
+    /// say.
+    pub fn asks(&self, head: &RxHead) -> Asked {
+        match (self.station.asks(head), self.access_point.asks(head)) {
+            (Asked::ByNone, Asked::ByNone) => Asked::ByNone,
+            (Asked::For, _) | (_, Asked::For) => Asked::For,
+        }
+    }
+
+    /// Install `key`, a pairwise one of `peer`, at the empty place `at` of the interface of `role`.
+    pub fn install_pairwise<M: MacPlacement>(
+        &mut self,
+        mac: &mut WifiMacHal<'_, M>,
+        (role, at): (VifRole, ChainKey),
+        peer: IndividualAddress,
+        key: &Ccmp128Key,
+    ) {
+        let peer = peer.get().octets();
+        self.install(mac, (role, at), MacCcmpKeyIdentity::Pairwise { peer }, key);
+    }
+
+    /// Install `key`, a group one under `key_id`, at the empty place `at` of the interface of
+    /// `role`.
+    pub fn install_group<M: MacPlacement>(
+        &mut self,
+        mac: &mut WifiMacHal<'_, M>,
+        (role, at): (VifRole, ChainKey),
+        key_id: GroupKeyId,
+        key: &Ccmp128Key,
+    ) {
+        let key_id = U32::field::<0>(u32::from(key_id.get()));
+        self.install(mac, (role, at), MacCcmpKeyIdentity::Group { key_id }, key);
+    }
+
+    fn install<M: MacPlacement>(
+        &mut self,
+        mac: &mut WifiMacHal<'_, M>,
+        (role, at): (VifRole, ChainKey),
+        identity: MacCcmpKeyIdentity,
+        key: &Ccmp128Key,
+    ) {
+        let (_, crypto) = of(role);
+        let interface = self.interface(role);
+        interface.keys = interface.keys.increment();
+        mac.install_ccmp_entry(
+            crypto,
+            entries::entry(role, at),
+            identity,
+            key.as_bytes(),
+            interface.cipher,
+        );
+    }
+
+    /// Remove the key at the place `at` of the interface of `role`.
+    pub fn remove_key<M: MacPlacement>(
+        &mut self,
+        mac: &mut WifiMacHal<'_, M>,
+        role: VifRole,
+        at: ChainKey,
+    ) {
+        mac.clear_ccmp_entry(entries::entry(role, at));
+        let interface = self.interface(role);
+        interface.keys = interface.keys.decrement();
+        if interface.rule == Rule::Off {
+            self.end_cipher(mac, role);
+        }
+    }
+
+    /// The cipher of an interface whose rule is off ends with its last key.
+    fn end_cipher<M: MacPlacement>(&mut self, mac: &mut WifiMacHal<'_, M>, role: VifRole) {
+        let interface = self.interface(role);
+        if interface.keys == Length::ZERO && interface.cipher != MacInterfaceCipher::Bypass {
+            interface.cipher = MacInterfaceCipher::Bypass;
+            mac.bypass_crypto(of(role).1);
+        }
+    }
+
+    /// Set the rule of the interface of `role`, which is off: its address, what it receives and
+    /// its protection.
+    pub fn set_receive<K: Ieee80211Capabilities, M: MacPlacement>(
+        &mut self,
+        mac: &mut WifiMacHal<'_, M>,
+        role: VifRole,
+        address: IndividualAddress,
+        (rule, protection): (Receives<K>, InterfaceProtection),
+    ) {
+        let address = address.get();
+        self.protect(mac, role, protection);
+        if role == VifRole::Station {
+            // The access point's address is written with its policy.
+            mac.program_interface_address(MacInterface::Station, address.octets());
+        }
+        self.receive(mac, role, address, rule);
+    }
+
+    /// Change the rule of the interface of `role`, which is set, and its protection.
+    pub fn change_receive<K: Ieee80211Capabilities, M: MacPlacement>(
+        &mut self,
+        mac: &mut WifiMacHal<'_, M>,
+        role: VifRole,
+        (rule, protection): (Receives<K>, InterfaceProtection),
+    ) {
+        self.protect(mac, role, protection);
+        if let Rule::Set { address, .. } = self.interface(role).rule {
+            self.receive(mac, role, address, rule);
+        }
+    }
+
+    /// The interface receives by `rule`.
+    fn receive<K: Ieee80211Capabilities, M: MacPlacement>(
+        &mut self,
+        mac: &mut WifiMacHal<'_, M>,
+        role: VifRole,
+        address: Eui48,
+        rule: Receives<K>,
+    ) {
+        let (bssid, filter) = match rule {
+            Receives::Station(StationReceive::OtherBssManagement) => {
+                mac.configure_station_scan_policy(Eui48::BROADCAST.octets());
+                (None, ReceiveRule::OtherBssManagement.set())
+            }
+            Receives::Station(StationReceive::Bss { bssid, filter }) => {
+                let (bssid, filter) = (bssid.get(), filter.get());
+                if filter.contains(ReceiveRule::OtherBssManagement) {
+                    mac.configure_station_scan_policy(bssid.octets());
+                } else {
+                    mac.configure_station_receive_policy(bssid.octets());
+                }
+                (Some(bssid), filter)
+            }
+            Receives::AccessPoint(access_point) => {
+                mac.configure_access_point_receive_policy(address.octets());
+                (Some(address), access_point.filter.get())
+            }
+        };
+        self.interface(role).rule = Rule::Set {
+            address,
+            bssid,
+            filter,
+        };
+    }
+
+    /// The interface's protection is `protection` from now on: its word is written as it changes,
+    /// while it has no key.
+    fn protect<M: MacPlacement>(
+        &mut self,
+        mac: &mut WifiMacHal<'_, M>,
+        role: VifRole,
+        protection: InterfaceProtection,
+    ) {
+        let cipher = cipher_of(protection);
+        let interface = self.interface(role);
+        if interface.cipher == cipher {
+            return;
+        }
+        interface.cipher = cipher;
+        match cipher {
+            MacInterfaceCipher::Bypass => mac.bypass_crypto(of(role).1),
+            MacInterfaceCipher::Ccmp(spp) => mac.configure_ccmp_association(of(role).1, spp),
+        }
+    }
+
+    /// End the rule of the interface of `role`: it receives nothing, and its address answers
+    /// nobody. Its cipher goes with it, or with the last of its keys.
+    pub fn end_receive<M: MacPlacement>(&mut self, mac: &mut WifiMacHal<'_, M>, role: VifRole) {
+        match role {
+            VifRole::Station => mac.disable_station_receive_policy(),
+            VifRole::AccessPoint => mac.disable_access_point_receive_policy(),
+        }
+        self.interface(role).rule = Rule::Off;
+        self.end_cipher(mac, role);
+    }
+}
+
+/// Add `agreement` at the empty place `at` of the interface of `role`.
+pub fn add_agreement<K: Ieee80211Capabilities, M: MacPlacement>(
+    mac: &mut WifiMacHal<'_, M>,
+    role: VifRole,
+    at: AgreementAt,
+    agreement: &SupportedBlockAck<K>,
+) {
+    let (peer, tid, start, _) = agreement.get();
+    let peer = peer.get().octets();
+    let tid = MacRxBlockAckTid::from_bits(U32::field::<0>(u32::from(tid.get())));
+    let start = MacRxBlockAckStartingSequence::from_bits(U32::field::<0>(u32::from(start.get())));
+    let at: Index<BANK> = at.of();
+    let interface = of(role).0;
+    match role {
+        VifRole::Station => {
+            mac.program_rx_block_ack_entry(at.read(&ORDINARY), interface, peer, tid, start, WINDOW);
+        }
+        VifRole::AccessPoint => mac.program_extra_softap_rx_block_ack_entry(
+            at.read(&SECOND),
+            interface,
+            peer,
+            tid,
+            start,
+            WINDOW,
+        ),
+    }
+}
+
+/// End the agreement at the place `at` of the interface of `role`.
+pub fn end_agreement<M: MacPlacement>(mac: &mut WifiMacHal<'_, M>, role: VifRole, at: AgreementAt) {
+    let at: Index<BANK> = at.of();
+    match role {
+        VifRole::Station => mac.delete_rx_block_ack_entry(at.read(&ORDINARY)),
+        VifRole::AccessPoint => mac.delete_extra_softap_rx_block_ack_entry(at.read(&SECOND)),
+    }
+}
+
+#[cfg(test)]
+mod tests;

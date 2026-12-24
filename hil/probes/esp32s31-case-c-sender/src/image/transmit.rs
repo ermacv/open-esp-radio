@@ -51,7 +51,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::query_tx_power_table
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Chip;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::MacTransmit;
 use oer_soc_espressif_esp32s31_hal::types::{
-    MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, MacSppMode,
+    MacCcmpKeyIdentity, MacCryptoInterface, MacInterfaceCipher, MacSppMode,
 };
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, Chain, Port};
 use service::Rate;
@@ -114,7 +114,6 @@ pub(super) mod tx_phase {
     pub const FRAME: u32 = 32;
     pub const START: u32 = 33;
     pub const END: u32 = 34;
-    pub const KEY: u32 = 36;
     /// A stream's step: 1, its MSDU's place; 2, an MSDU refused; 3, a
     /// withdrawal with nothing waiting; 4, a publication that sent nothing
     /// of what waits; 5, nothing taken with nothing waiting.
@@ -811,7 +810,7 @@ impl<'id> Sender<'_, 'id> {
         frames: u16,
         sequence: &mut u16,
     ) -> Result<service::KeyedSent, Failure> {
-        install_key(access, data.addresses.receiver)?;
+        install_key(access, data.addresses.receiver);
         let sent = self
             .keyed_frames(access, timer, data, frames, sequence)
             .await;
@@ -903,18 +902,16 @@ impl<'id> Sender<'_, 'id> {
 pub(super) const KEY: ChainKey = ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST));
 
 /// The pair's pairwise key for `peer` in its place's entry.
-pub(super) fn install_key(access: &mut OpenMac, peer: [u8; 6]) -> Result<(), Failure> {
+pub(super) fn install_key(access: &mut OpenMac, peer: [u8; 6]) {
     let mut hal = access.wifi_mac_hal();
     hal.configure_ccmp_association(MacCryptoInterface::Station, MacSppMode::Unauthenticated);
-    match hal.install_station_ccmp_entry(
+    hal.install_ccmp_entry(
+        MacCryptoInterface::Station,
         entries::entry(VifRole::Station, KEY),
         MacCcmpKeyIdentity::Pairwise { peer },
         &crate::case_c::TEMPORAL_KEY,
-        MacSppMode::Unauthenticated,
-    ) {
-        MacKeyInstallOutcome::Installed => Ok(()),
-        _ => Err((tx_phase::KEY, 1)),
-    }
+        MacInterfaceCipher::Ccmp(MacSppMode::Unauthenticated),
+    );
 }
 
 /// The key's entry cleared.

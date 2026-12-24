@@ -4,7 +4,7 @@
 //! physical registers belong to the 802.11 MAC and are not reusable by
 //! Bluetooth, BLE or IEEE 802.15.4 PHY paths.
 
-pub use crate::types::{MacInterface, MacKeyInstallOutcome, RxBlockAckEntrySnapshot};
+pub use crate::types::{MacInterface, RxBlockAckEntrySnapshot};
 use oer_ip_espressif_wifi_mac_block::{
     MacBeamformingReportRate, MacHeAssociation, MacHeBssColor, MacHeTbProgram, MacHeTbStatistics,
     MacHeTbTxDiagnostics, MacHeTid, MacKeyEntryIndex, MacOrdinaryTxQueueSnapshot, MacTxPtiProgram,
@@ -166,12 +166,12 @@ impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
     }
 }
 
-impl<'registers> WifiMacHal<'registers> {
-    fn pac(&self) -> &WifiRadioRegisters {
+impl<M: MacPlacement> WifiMacHal<'_, M> {
+    fn pac(&self) -> &WifiRadioRegisters<M> {
         self.registers
     }
 
-    fn pac_mut(&mut self) -> &mut WifiRadioRegisters {
+    fn pac_mut(&mut self) -> &mut WifiRadioRegisters<M> {
         self.registers
     }
 
@@ -281,30 +281,26 @@ impl<'registers> WifiMacHal<'registers> {
             .configure_mac_ccmp_association(interface, mode);
     }
 
-    /// Install one reviewed semantic station CCMP key. Slot selection and key
-    /// lifetime remain driver policy; register encoding is owned by the PAC.
-    pub fn install_station_ccmp_entry(
+    /// Write one CCMP key into its entry, which holds none. Which entry a key has and how long it
+    /// is there are the driver's.
+    pub fn install_ccmp_entry(
         &mut self,
+        interface: crate::radio::ieee80211::registers::MacCryptoInterface,
         index: MacKeyEntryIndex,
         identity: crate::types::MacCcmpKeyIdentity,
         temporal_key: &[u8; 16],
-        spp: crate::types::MacSppMode,
-    ) -> MacKeyInstallOutcome {
+        cipher: crate::types::MacInterfaceCipher,
+    ) {
         self.pac_mut()
-            .install_sta_ccmp_key_entry(index, identity, temporal_key, spp)
+            .install_ccmp_key_entry(interface, index, identity, temporal_key, cipher);
     }
 
-    /// Install one reviewed semantic access-point CCMP key. Association/key-ID
-    /// mapping remains driver policy; register encoding is owned by the PAC.
-    pub fn install_access_point_ccmp_entry(
+    /// End the interface's cipher, its last key gone.
+    pub fn bypass_crypto(
         &mut self,
-        index: MacKeyEntryIndex,
-        identity: crate::types::MacCcmpKeyIdentity,
-        temporal_key: &[u8; 16],
-        spp: crate::types::MacSppMode,
-    ) -> MacKeyInstallOutcome {
-        self.pac_mut()
-            .install_ap_ccmp_key_entry(index, identity, temporal_key, spp)
+        interface: crate::radio::ieee80211::registers::MacCryptoInterface,
+    ) {
+        self.pac_mut().bypass_mac_crypto(interface);
     }
 
     /// Clear one key-table entry.
@@ -487,7 +483,7 @@ impl<'registers> WifiMacHal<'registers> {
         tid: MacRxBlockAckTid,
         starting_sequence: MacRxBlockAckStartingSequence,
         window: MacRxBlockAckWindow,
-    ) -> bool {
+    ) {
         self.pac_mut().program_extra_softap_rx_block_ack_entry(
             index,
             interface,
@@ -495,7 +491,7 @@ impl<'registers> WifiMacHal<'registers> {
             tid,
             starting_sequence,
             window,
-        )
+        );
     }
 
     pub fn delete_extra_softap_rx_block_ack_entry(

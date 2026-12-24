@@ -9,8 +9,8 @@
 /// `oer_ip_espressif_wifi_mac_block` gives.
 pub use crate::radio::ieee80211::registers::{
     MacCcmpKeyIdentity, MacCryptoInterface, MacExtraSoftApRxBlockAckEntryIndex, MacInterface,
-    MacInterruptCause, MacInterruptEvents, MacInterruptMask, MacInterruptObservation,
-    MacInterruptRawSnapshot, MacInterruptSideEvent, MacInterruptSnapshot, MacKeyInstallOutcome,
+    MacInterfaceCipher, MacInterruptCause, MacInterruptEvents, MacInterruptMask,
+    MacInterruptObservation, MacInterruptRawSnapshot, MacInterruptSideEvent, MacInterruptSnapshot,
     MacPowerInterruptCause, MacPowerInterruptObservation, MacPowerInterruptSnapshot,
     MacRtcCalibration, MacRxBlockAckEntryIndex, MacRxBlockAckStartingSequence, MacRxBlockAckTid,
     MacRxBlockAckWindow, MacRxLane, MacSppMode, RxBlockAckEntrySnapshot, StaTbttSchedule,
