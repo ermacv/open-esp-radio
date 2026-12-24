@@ -64,6 +64,11 @@ const CASES: &[Case] = &[Case {
 }];
 
 fn hart_1_locks(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let before = cx.call(GetBootStatus, ANSWER)?;
+    cx.measure(
+        "before",
+        serde_json::json!({ "cause": before.raw_reset_reason, "starts": before.starts }),
+    );
     for time in 0..2 {
         let found = cx.call(oer_hil_services_hart_1::Lock(u8::from(time == 0)), ANSWER)?;
         cx.measure(
@@ -76,7 +81,7 @@ fn hart_1_locks(cx: &mut Cx<'_>) -> Result<(), Failure> {
         if time == 1 {
             break;
         }
-        std::thread::sleep(Duration::from_secs(12));
+        std::thread::sleep(Duration::from_secs(25));
         cx.follow_restart()?;
         let told = cx.call(GetBootStatus, ANSWER)?;
         cx.measure(

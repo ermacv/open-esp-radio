@@ -125,6 +125,26 @@ enum Does {
 oer_soc_espressif_esp32s31_composition::entry!(main);
 second!(Second: &'static mut Parts => second, table InterruptTable);
 
+/// The RTC watchdog's stage 0 resets the harts' system, its stage 1 the RTC's domain as long
+/// after: a throwaway write past the watchdog's owner, which feeds it as before.
+fn two_stages() {
+    const BASE: usize = 0x2080_1000;
+    #[allow(unsafe_code)]
+    // SAFETY: the LP watchdog's own words, which no memory rests on; its owner does not run
+    // yet, and changes neither field later.
+    unsafe {
+        let word = |offset: usize| (BASE + offset) as *mut u32;
+        word(0x18).write_volatile(0x50d8_3aa1);
+        let hold = word(0x4).read_volatile();
+        word(0x8).write_volatile(hold);
+        let config = word(0x0).read_volatile();
+        let actions = 0b111 << 28 | 0b111 << 25;
+        word(0x0).write_volatile(config & !actions | 3 << 28 | 4 << 25);
+        word(0x14).write_volatile(1 << 31);
+        word(0x18).write_volatile(0);
+    }
+}
+
 placed_static! {
     static LOCKS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false), in critical_data "locks";
 }
@@ -161,6 +181,7 @@ fn start(chip: Chip<Locks>) -> Result<Infallible, StartFault> {
         alarm1,
     } = irq;
     let timer = chip.system_timer;
+    two_stages();
     let mut time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm0)?;
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     // The pads stay held by this frame, which lives as long as the program.
