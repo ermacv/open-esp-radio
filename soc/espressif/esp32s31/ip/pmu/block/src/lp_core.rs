@@ -27,14 +27,19 @@ impl<P: Placement> LpCore<P> {
         Self { part }
     }
 
-    /// Hold the core: a sleep stalls it and lays it in reset, nothing wakes it, and
-    /// it is asked to sleep. Constants, whatever is found, also where it sleeps
-    /// already. It still writes for some microseconds after the request: who reads
-    /// its memory next lets them pass first.
+    /// Hold the core: a sleep stalls it and lays it in reset, its wake-up sources are
+    /// none, and it is asked to sleep. Constants, whatever is found, also where it
+    /// sleeps already. It still writes for some microseconds after the request: who
+    /// reads its memory next lets them pass first. A program that set itself a source
+    /// in that time would be woken by it; the vendor's library for that core has none
+    /// that does.
     ///
-    /// The order is the vendor's `ulp_lp_core_stop`. A departure: the vendor makes no
+    /// The order is the vendor's `ulp_lp_core_stop`. Two departures. The vendor makes no
     /// such store at a start, and sets the stall and the reset as it starts the core,
-    /// not as it stops it. Here nobody knows who started it.
+    /// not as it stops it: here nobody knows who started it. And the vendor first saves
+    /// what woke the harts, since by its account the PMU clears that word with this
+    /// core's request to sleep: here it is gone at every start, and no program of ours
+    /// reads it.
     ///
     /// SOURCE: ESP_IDF_4D80C1B2_S31_LP_CORE_STOP; HW_S31_LP_CORE_RESETS_20261224 (the
     /// writes after the request). The other fields of the word are its reset's

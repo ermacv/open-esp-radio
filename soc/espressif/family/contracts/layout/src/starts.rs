@@ -4,8 +4,9 @@
 //!
 //! A start ends without a word where a watchdog expired, the supply fell or the
 //! bootstrap itself failed. So the starts are counted and not their ends: the bootstrap
-//! raises the number as its first act, and keeps the stage it found, which is where the
-//! start before this one ended. The bootstrap alone writes these words.
+//! raises the number as soon as it holds the core beside the harts, which could write this
+//! memory, and keeps the stage it found, which is where the start before this one ended.
+//! The bootstrap alone writes these words. A start that ends before that is not counted.
 //!
 //! A word is checked by itself, since a reset may come between two of them and other
 //! words have another writer: it lies beside its complement ([`checked`]). Memory without
