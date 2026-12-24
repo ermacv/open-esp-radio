@@ -25,9 +25,12 @@ pub(crate) struct PpduLimit {
 impl PpduLimit {
     /// At most `subframes` subframes (and [`MAX_AGGREGATE`]) and
     /// `max_length` octets (the recipient's Maximum A-MPDU Length and the
-    /// port's at `rate`, the lower), its PPDU at `rate` lasting at most
-    /// `air`; `None` bounds no time. A time in which no PPDU at the rate
-    /// ends leaves no octet.
+    /// port's at `rate`, the lower), its PPDU lasting at most `air`; `None`
+    /// bounds no time. A time in which no PPDU at the rate ends leaves no octet.
+    ///
+    /// The time is that of the PPDU at 20 MHz ([`PhyRate::at_20_mhz`]), whatever width `rate`
+    /// names: the MAC may send it so, where the second channel is busy, and the aggregate is
+    /// made before anybody knows. At its own width it is shorter then.
     pub(crate) fn new(
         subframes: usize,
         max_length: u32,
@@ -37,6 +40,7 @@ impl PpduLimit {
         let octets = match air {
             None => max_length,
             Some(air) => rate
+                .at_20_mhz()
                 .max_psdu_within(air)
                 .map_or(0, |octets| octets.min(max_length)),
         };
@@ -102,6 +106,24 @@ mod tests {
         assert_eq!(limit(4_095, Some(1_504)), 4_095);
         assert_eq!(limit(65_535, None), 65_535);
         assert_eq!(limit(65_535, Some(30)), 0);
+    }
+
+    /// An aggregate at 40 MHz takes what the same rate sends in the time at 20 MHz.
+    #[test]
+    fn the_time_bounds_a_wide_aggregate_as_the_narrow_one() {
+        let wide = PhyRate::Ht(
+            HtRate::new(
+                HtMcs::new(7).unwrap(),
+                PpduBandwidth::Mhz40,
+                HtGuardInterval::Normal,
+            )
+            .unwrap(),
+        );
+        for air in [1_504, 5_484].map(Duration::from_micros) {
+            let limit = |rate| PpduLimit::new(MAX_AGGREGATE, 65_535, rate, Some(air));
+            assert_eq!(limit(wide), limit(mcs7()));
+            assert!(limit(wide).octets() < wide.max_psdu_within(air).unwrap());
+        }
     }
 
     #[test]

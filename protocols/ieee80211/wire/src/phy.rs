@@ -679,6 +679,20 @@ impl PhyRate {
         }
     }
 
+    /// The same rate in a PPDU of 20 MHz: its modulation, coding, streams and guard interval.
+    ///
+    /// A PPDU meant for a wider channel may go so. A station whose secondary channel was busy
+    /// ahead of its transmission may send in the primary one instead (IEEE Std 802.11-2020,
+    /// 11.15.9).
+    pub const fn at_20_mhz(self) -> Self {
+        let bandwidth = PpduBandwidth::Mhz20;
+        match self {
+            Self::Legacy(rate) => Self::Legacy(rate),
+            Self::Ht(rate) => Self::Ht(HtRate { bandwidth, ..rate }),
+            Self::He(rate) => Self::He(HeRate { bandwidth, ..rate }),
+        }
+    }
+
     /// The nominal data rate in kb/s.
     pub const fn nominal_kbps(self) -> u32 {
         match self {

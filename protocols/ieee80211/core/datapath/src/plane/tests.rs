@@ -4,7 +4,7 @@ use super::*;
 use crate::cost::{PsduOctets, transmission_air};
 use crate::engine::MSDU;
 use crate::events::DataLoss;
-use crate::model::{FixedDraws, Installed, StationPort, installed};
+use crate::model::{FixedDraws, Installed, StationPort, installed, installed_on};
 use crate::network::{Grant, Priorities};
 use core::num::{NonZeroU8, NonZeroU16};
 use oer_portable_time_values::Duration;
@@ -1615,6 +1615,41 @@ fn txop_limit(model: Installed<'_>) {
         let one_more: Vec<_> = frames.iter().cloned().chain([frames[0].clone()]).collect();
         assert!(air_of(&one_more) > limit);
     }
+}
+
+/// The voice limit holds four such frames at MCS 0 of 40 MHz, and two at 20 MHz: two go, since
+/// the MAC may send the aggregate there.
+#[test]
+fn an_aggregate_at_40_mhz_is_within_its_limit_at_20_mhz_too() {
+    let width = oer_protocols_ieee80211_wire::channel::ChannelWidth::Mhz40Above;
+    installed_on(width, txop_limit_of_a_wide_rate);
+}
+
+fn txop_limit_of_a_wide_rate(model: Installed<'_>) {
+    let wide = PhyRate::Ht(
+        HtRate::new(
+            HtMcs::new(0).unwrap(),
+            PpduBandwidth::Mhz40,
+            oer_protocols_ieee80211_wire::phy::HtGuardInterval::Normal,
+        )
+        .unwrap(),
+    );
+    let mut world = World::at(model, link(LinkProtection::Open), wide);
+    let voice = WmmUserPriority::UP6;
+    world.agree(voice, 64);
+    world.port.set_air(voice.access_category(), Air::Hold);
+    for tag in 0..8 {
+        assert_eq!(
+            world.offer(&ethernet(tag, 500), voice),
+            Intake::Taken(voice)
+        );
+    }
+    let (went, frames) = world.publish();
+    assert_eq!((went, frames.len()), (Went::Aggregate, 2));
+    assert_eq!(world.went_at(), wide);
+    assert!(air_of(&frames) <= 47 * 32);
+    let four = transmission_air(wide, PsduOctets(4 * 544 - 2), TxResponse::BlockAck);
+    assert!(four.unwrap().as_micros() <= 47 * 32);
 }
 
 /// MCS 7 of 20 MHz at the short guard interval: 260 bits a 3.6 us symbol.

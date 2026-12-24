@@ -16,7 +16,8 @@ pub struct AmpduCapabilities {
     /// of another format has no checked aggregate rate.
     pub formats: Set<PhyFormat>,
     /// The longest A-MPDU in octets, delimiters and padding included, that
-    /// the backend sends at each rate of `formats`. The caller sizes an
+    /// the backend sends at each rate of `formats`, in a narrower PPDU than the rate names too
+    /// where it sends one. The caller sizes an
     /// aggregate within it at the aggregate's rate, and within the
     /// recipient's own Maximum A-MPDU Length and the TXOP limit of the
     /// attempt's access category, before it takes the aggregate's frames;
