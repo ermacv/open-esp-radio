@@ -62,7 +62,7 @@ pub struct PrimaryStatisticsDelta {
 impl PrimaryStatistics {
     /// Return counter increments since an earlier hardware snapshot.
     ///
-    /// SOURCE: complete pinned `libpp.a[hal_debug.o]::
+    /// SOURCE(esp32s31): complete pinned `libpp.a[hal_debug.o]::
     /// dbg_read_rx_count` reads these values as unsigned halfwords. Hardware
     /// runs show the primary counters crossing `0xffff` during sustained HE20
     /// traffic, so interval telemetry must use 16-bit wrapping subtraction
@@ -237,7 +237,7 @@ impl<P: Placement> Mac<P> {
     /// This is a best-effort multi-register diagnostic sample: the hardware
     /// counters continue changing while the snapshot is assembled.
     ///
-    /// SOURCE: complete pinned `libpp.a[hal_debug.o]`
+    /// SOURCE(esp32s31): complete pinned `libpp.a[hal_debug.o]`
     /// `dbg_read_rx_count`, size `0x21a`, and its two format strings.
     pub fn receive_statistics(&self) -> ReceiveStatistics {
         let registers = &self.rx_statistics;
@@ -299,7 +299,7 @@ impl<P: Placement> Mac<P> {
 /// The signed upper half of `WDEVRX_MPDU` multiplied by 40, exactly as the
 /// complete blob decoder prints `WDEVRX_CFO`.
 ///
-/// SOURCE: complete pinned `libpp.a[hal_debug.o]` `dbg_read_rx_count`.
+/// SOURCE(esp32s31): complete pinned `libpp.a[hal_debug.o]` `dbg_read_rx_count`.
 fn cfo_scaled_40(accumulator: u16) -> i32 {
     // The halfword's two's-complement value, then the decoder's scale.
     let signed = i16::from_le_bytes(accumulator.to_le_bytes());

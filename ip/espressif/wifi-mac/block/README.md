@@ -49,7 +49,7 @@ What the MAC has once and what it has for each interface, as the lower MAC's
 contract reads it
 ([the contract's interfaces](../../../../protocols/ieee80211/contracts/lower-mac/README.md#interfaces)).
 
-| Thing | How many | Per what | `SOURCE:` |
+| Thing | How many | Per what | `SOURCE(esp32s31):` |
 |---|---|---|---|
 | Interface contexts | three: Station, AccessPoint, Context2 | the selector (`dictionaries::Interface`) | complete pinned `libpp.a[hal_mac.o]::hal_init` and `hal_mac_rx_set_policy` |
 | Receive policies (queues) | four | queues zero to two are also interface contexts; queue three has none | as above |
