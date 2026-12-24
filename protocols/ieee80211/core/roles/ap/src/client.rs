@@ -23,7 +23,6 @@ use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_security_rsn::authenticator::{
     Message1, Message3, RSN_AP_REPLAY_WINDOW, RsnApEapol, RsnApError, RsnApHandshake, RsnApMessage,
 };
-use oer_protocols_ieee80211_core_security_rsn::management_ccmp::ManagementCcmpReceiver;
 use oer_protocols_ieee80211_core_security_rsn::{OwnedEapolFrame, Pmk};
 use oer_protocols_ieee80211_wire::ap::{ApAssociationAsked, ApPeerDisconnectKind};
 use oer_protocols_ieee80211_wire::data::PeerQos;
@@ -200,15 +199,6 @@ pub(crate) enum Exchanging {
     Await(Attempt, Instant),
 }
 
-/// What protects a client's robust management frames while its handshake
-/// runs.
-pub(crate) enum Shield {
-    /// Nothing: the association protects none, or has no key yet.
-    Open,
-    /// The pairwise key of the verified Message 2.
-    Ccmp(ManagementCcmpReceiver),
-}
-
 /// State 3: associated, the four-way handshake running, the controlled port
 /// closed.
 pub(crate) struct Handshaking {
@@ -216,10 +206,15 @@ pub(crate) struct Handshaking {
     pub facts: ClientFacts,
     pub handshake: RsnApHandshake,
     pub step: Exchanging,
-    pub shield: Shield,
 }
 
 impl Handshaking {
+    /// Whether the client's robust management frames are protected: an SAE association protects
+    /// them, from the moment its key is known.
+    const fn shielded(&self) -> bool {
+        matches!(self.handshake.akm(), Akm::Sae) && self.handshake.ptk().is_some()
+    }
+
     /// The pairwise key as the port holds it.
     const fn key(&self) -> PortKey {
         match self.step {
@@ -362,25 +357,16 @@ pub(crate) enum Client {
 }
 
 impl Client {
-    /// The receiver of the client's protected management frames, once its key
-    /// is known.
-    pub const fn receiver(&mut self) -> Option<&mut ManagementCcmpReceiver> {
+    /// Whether the client's robust management frames are protected, its key known.
+    pub const fn shielded(&self) -> bool {
         match self {
-            Self::Handshaking(Handshaking {
-                shield: Shield::Ccmp(receiver),
-                ..
-            })
-            | Self::Authorized(Authorized {
-                management: Management::Ccmp(Protection { receiver, .. }),
-                ..
-            }) => Some(receiver),
+            Self::Handshaking(client) => client.shielded(),
+            Self::Authorized(client) => matches!(client.management, Management::Ccmp(_)),
             Self::Free
             | Self::Authenticated(_)
             | Self::Associating(_)
-            | Self::Handshaking(_)
-            | Self::Authorized(_)
             | Self::Leaving(_)
-            | Self::Left(..) => None,
+            | Self::Left(..) => false,
         }
     }
 
@@ -753,9 +739,10 @@ impl Place {
             Client::Handshaking(client) => (
                 client.peer,
                 Stage::Associated,
-                match (&client.shield, client.key()) {
-                    (Shield::Ccmp(_), PortKey::Installed) => Holds::Shielded,
-                    (_, key) => Holds::Link(key),
+                if client.shielded() && client.key() == PortKey::Installed {
+                    Holds::Shielded
+                } else {
+                    Holds::Link(client.key())
                 },
             ),
             Client::Authorized(client) => (
@@ -1068,7 +1055,6 @@ impl Place {
                             facts,
                             handshake,
                             step: Exchanging::Begin,
-                            shield: Shield::Open,
                         }),
                     };
                 } else {
@@ -1127,11 +1113,6 @@ impl Place {
         match client.handshake.on_eapol(pmk, frame, aes) {
             Ok(RsnApEapol::Keyed) => {
                 client.step = Exchanging::Begin;
-                // An SAE association protects its management frames, from the
-                // moment its key is known.
-                if let (Akm::Sae, Some(ptk)) = (client.handshake.akm(), client.handshake.ptk()) {
-                    client.shield = Shield::Ccmp(ManagementCcmpReceiver::new(ptk.install_key()));
-                }
             }
             // Its Message 4 verified: the controlled port opens.
             Ok(RsnApEapol::Authorized) => {
@@ -1139,12 +1120,10 @@ impl Place {
                     client.peer,
                     client.facts,
                     PortKey::Installed,
-                    // The receiver, with the numbers it accepted, moves into
-                    // the next state: as `Start::Open` above, `Shield::Open`
-                    // holds nothing.
-                    match core::mem::replace(&mut client.shield, Shield::Open) {
-                        Shield::Open => Management::Open,
-                        Shield::Ccmp(receiver) => Management::Ccmp(Protection::new(receiver)),
+                    if client.shielded() {
+                        Management::Ccmp(Protection::new())
+                    } else {
+                        Management::Open
                     },
                     now.saturating_add(policy.inactivity),
                 ));

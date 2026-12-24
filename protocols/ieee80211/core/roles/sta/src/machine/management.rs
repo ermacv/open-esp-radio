@@ -4,15 +4,14 @@ use core::num::NonZeroU8;
 
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_security_rsn::{
     bip::BipReceiver,
     frames::RsnIgtk,
-    management_ccmp::ManagementCcmpReceiver,
     sa_query::{
         RunningSaQuery, SaQueryDeadlineOverflow, SaQueryMatch, SaQueryNumbers, SaQueryStep,
     },
 };
+use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_wire::bip::MANAGEMENT_MIC_ELEMENT_LEN;
 use oer_protocols_ieee80211_wire::management::ReasonCodeField;
 use oer_protocols_ieee80211_wire::status::ReasonCode;
@@ -52,7 +51,6 @@ pub(super) enum ManagementEvent {
 }
 
 pub(super) struct ManagementProtection {
-    individual: ManagementCcmpReceiver,
     // The IGTK becomes usable at the corresponding group-install terminal.
     group: Option<BipReceiver>,
     query: Query,
@@ -61,21 +59,13 @@ pub(super) struct ManagementProtection {
 }
 
 impl ManagementProtection {
-    pub(super) fn new(temporal_key: Ccmp128Key) -> Self {
+    pub(super) const fn new() -> Self {
         Self {
-            individual: ManagementCcmpReceiver::new(temporal_key),
             group: None,
             query: Query::Idle,
             request: None,
             response: None,
         }
-    }
-
-    /// The pairwise key is replaced by `temporal_key`, for which the frames of
-    /// the old one are refused from now on. The group's key and the queries
-    /// under way stay.
-    pub(super) fn renew(&mut self, temporal_key: Ccmp128Key) {
-        self.individual = ManagementCcmpReceiver::new(temporal_key);
     }
 
     pub(super) fn install_igtk(&mut self, igtk: &RsnIgtk) {
@@ -85,11 +75,13 @@ impl ManagementProtection {
         }
     }
 
-    /// Metadata claiming integrity never bypasses CCMP/BIP verification,
-    /// which runs on `engine`; a refusal drops the frame like a MIC failure.
+    /// A frame to the station alone counts when the port says by `integrity` that it was opened
+    /// under the pairwise key. One to the group is verified here by its MIC element, on `engine`;
+    /// a refusal drops the frame like a MIC failure.
     pub(super) fn receive<E: oer_portable_crypto_contracts_engine::block::Aes128Engine>(
         &mut self,
         engine: &mut E,
+        integrity: Integrity,
         frame: &[u8],
         local: OwnAddress,
         bssid: Bssid,
@@ -112,10 +104,6 @@ impl ManagementProtection {
             return None;
         }
         let group = header.receiver() == Eui48::BROADCAST;
-        // All management events this machine handles fit in this bounded copy:
-        // disconnect (26 + protection), SA Query (28 + protection),
-        // ADDBA (33 + protection) and DELBA (30 + protection).
-        let mut copied = [0; 96];
         let body = if group {
             // BIP has a clear Protected bit and leaves the body in plaintext.
             if control.protected() {
@@ -125,11 +113,7 @@ impl ManagementProtection {
             frame
                 .get(MANAGEMENT_HEADER_LEN..frame.len().checked_sub(MANAGEMENT_MIC_ELEMENT_LEN)?)?
         } else {
-            let copied = copied.get_mut(..frame.len())?;
-            for (destination, source) in copied.iter_mut().zip(frame) {
-                *destination = *source;
-            }
-            self.individual.open(engine, copied).ok()?
+            integrity.management_body(&header)?
         };
         match (disconnect, action) {
             (true, _) => {

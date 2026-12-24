@@ -21,7 +21,9 @@
 //! payloads carry.
 
 use super::*;
+use crate::names::QueueOf;
 use oer_protocols_ieee80211_contracts_lower_mac::ChainLength;
+use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceSpace;
 use oer_protocols_ieee80211_testing_model::StationModel;
 use oer_protocols_ieee80211_testing_model::Went;
 use std::string::String;
@@ -86,6 +88,8 @@ enum Ask {
 enum Fact {
     /// An aggregate went under an agreement.
     AnAggregateWent,
+    /// A BlockAckReq moved the recipient's window.
+    AskedToMove,
     /// An agreement's window was full, and an MSDU waited for it at the network.
     TheWindowWasFull,
     /// Of an aggregate some frames were acknowledged, and one that was not stayed.
@@ -102,6 +106,8 @@ enum Fact {
     NamedAtAnUnusedBuffer,
     /// What waited through a hold went with its release.
     WentWithTheRelease,
+    /// So did a BlockAckReq.
+    AskedWithTheRelease,
     /// A link ended while its chain was on the air.
     UnlinkedUnderItsChain,
     /// The data stopped while a chain was on the air.
@@ -210,6 +216,12 @@ struct World<'w, 'id> {
     owed: Rest,
     stop: Stop,
     /// A close asked, no `gate_closed` yet.
+    /// A BlockAckReq went in this step.
+    asked_to_move: bool,
+    /// It did on a link that was held until this step.
+    asked_by_a_release: bool,
+    /// The chain on the air is a BlockAckReq.
+    asking: bool,
     closing: Awaited,
     /// The gate's closings told ended so far.
     gates_told: u32,
@@ -294,6 +306,9 @@ impl<'w, 'id> World<'w, 'id> {
             checked: 0,
             link_from: (0, 0),
             closing: Awaited::No,
+            asked_to_move: false,
+            asked_by_a_release: false,
+            asking: false,
             gates_told: 0,
             keying: Awaited::No,
             key: KeyTold::Empty,
@@ -396,12 +411,9 @@ impl<'w, 'id> World<'w, 'id> {
             moves.push(Move::Ended(Answer::Ack));
             if self.left.losses > 0 {
                 moves.push(Move::Ended(Answer::NoAck));
-                let aggregate = self
-                    .around
-                    .port
-                    .published()
-                    .last()
-                    .is_some_and(|went| went.single == Went::Aggregate);
+                let last = self.around.port.published().last();
+                let aggregate =
+                    !self.asking && last.is_some_and(|went| went.single == Went::Aggregate);
                 if aggregate {
                     moves.push(Move::Ended(Answer::First));
                     moves.push(Move::Ended(Answer::AllButFirst));
@@ -498,7 +510,10 @@ impl<'w, 'id> World<'w, 'id> {
                         port.acknowledge(FrameSet::from_bits(u64::MAX << 1));
                     }
                 }
-                Some(self.engine.transmitted(&mut self.around.turn()))
+                let rest = self.engine.transmitted(&mut self.around.turn());
+                // The chain that went in this step has its end in a step of its own.
+                self.around.port.set_air(BEST_EFFORT, Air::Hold);
+                Some(rest)
             }
             Move::Asked(ask) => {
                 self.left.requests -= 1;
@@ -541,6 +556,7 @@ impl<'w, 'id> World<'w, 'id> {
                 *written = mpdu_of(&self.around, id);
             }
         }
+        self.check_own(&before);
         self.reach(&before, step);
         self.check_step(&before, step);
         self.check(rest);
@@ -554,6 +570,67 @@ impl<'w, 'id> World<'w, 'id> {
                 self.problems.push("a closing's end told but at its end");
             }
             self.closing = Awaited::No;
+        }
+    }
+
+    /// What the engine wrote itself in this step is taken out: a BlockAckReq of an agreement that
+    /// stands, to a number behind which no frame of the TID lies, and never on a link that is held.
+    /// And none is owed that a call is still to be made for.
+    fn check_own(&mut self, before: &Before) {
+        let own = named_own(&take_own(&mut self.around));
+        if !own.is_empty() {
+            self.asking = true;
+            if self.held() {
+                self.problems
+                    .push("what the engine wrote itself went on a held link");
+            }
+            self.asked_by_a_release = before.held;
+        } else if !self.on_air() || self.around.port.published().len() != before.published {
+            self.asking = false;
+        } else {
+            // The chain on the air is the one that was.
+        }
+        for (_, frame) in own {
+            let Own::Request(tid, start) = frame else {
+                self.problems.push("a reply went to nobody's request");
+                continue;
+            };
+            let Some(tid) = TIDS.iter().position(|of| of.value() == tid) else {
+                self.problems
+                    .push("a BlockAckReq of a TID nobody offered went");
+                continue;
+            };
+            if !self.agreed[tid] {
+                self.problems
+                    .push("a BlockAckReq went without an agreement");
+            }
+            self.asked_to_move = true;
+            let start = SequenceNumber::new(start).unwrap();
+            let skips = laid(&self.around)
+                .into_iter()
+                .filter(|id| self.tids[*id as usize - 1] == tid)
+                .filter_map(|id| mpdu_of(&self.around, id))
+                .any(|mpdu| {
+                    let control =
+                        oer_protocols_ieee80211_wire::sequence::SequenceControl::from_bytes([
+                            mpdu[22], mpdu[23],
+                        ]);
+                    SequenceNumber::from_sequence_control(control).precedes(start)
+                });
+            if skips {
+                self.problems
+                    .push("a BlockAckReq passes a frame that is to go yet");
+            }
+        }
+        let part = &self.engine.parts.0;
+        let owed = TIDS
+            .iter()
+            .any(|tid| part.plane.bar_owed(QueueOf::of_tid(*tid)).is_some());
+        let lies =
+            TxList::own(VifRole::Station).any(|list| self.around.port.queue(list).laid.get() != 0);
+        if owed && !lies && self.engine.parts.goes(crate::engine::ACCESS_POINT) == Goes::All {
+            self.problems
+                .push("a BlockAckReq is owed, and nobody writes it");
         }
     }
 
@@ -583,6 +660,11 @@ impl<'w, 'id> World<'w, 'id> {
         let wrote = laid.iter().any(|id| before.offered.contains(id));
         let facts = [
             (Fact::AnAggregateWent, aggregate),
+            (Fact::AskedToMove, core::mem::take(&mut self.asked_to_move)),
+            (
+                Fact::AskedWithTheRelease,
+                core::mem::take(&mut self.asked_by_a_release),
+            ),
             (Fact::TheWindowWasFull, full),
             (Fact::PartOfAnAggregateStayed, partly && stayed),
             (
@@ -654,7 +736,7 @@ impl<'w, 'id> World<'w, 'id> {
             .filter(|id| quiet && self.aired_of(*id) > 0)
             .collect();
         let single = match self.around.port.published().last() {
-            Some(went) if !quiet && went.single == Went::Single => {
+            Some(went) if !quiet && !self.asking && went.single == Went::Single => {
                 went.frames.first().and_then(|mpdu| named(mpdu))
             }
             _ => None,
@@ -989,7 +1071,7 @@ impl<'w, 'id> World<'w, 'id> {
         // The frames of the chain at the stop, on the air or ended and not settled.
         let chained = self.around.port.air(BEST_EFFORT) != HardwareIs::Free;
         let aired = match self.around.port.published().last() {
-            Some(went) if chained => went.frames.len(),
+            Some(went) if chained && !self.asking => went.frames.len(),
             _ => 0,
         };
         let DataPlace::Flowing(flowing) = self.engine.data() else {
@@ -1262,7 +1344,8 @@ pub(super) struct Found {
     pub problems: Vec<(&'static str, String)>,
 }
 
-pub(super) fn search(bounds: Bounds, ceiling: usize) -> Found {
+/// Every order behind the steps `from`.
+fn search(from: &[Move], bounds: Bounds, ceiling: usize) -> Found {
     let mut found = Found {
         nodes: 0,
         ways: 0,
@@ -1271,7 +1354,7 @@ pub(super) fn search(bounds: Bounds, ceiling: usize) -> Found {
         problems: Vec::new(),
     };
     let mut seen = std::collections::HashSet::new();
-    let mut stack: Vec<Vec<Move>> = std::vec![Vec::new()];
+    let mut stack: Vec<Vec<Move>> = std::vec![from.to_vec()];
     while let Some(path) = stack.pop() {
         let visit = replay(&path, bounds);
         found.ways += 1;
@@ -1329,7 +1412,8 @@ const ORDINARY_CEILING: usize = 200_000;
 const NAMED_CEILING: usize = 3_000_000;
 
 /// What each search beside a network that answers at once must reach.
-const EVERY: [Fact; 11] = [
+const EVERY: [Fact; 12] = [
+    Fact::AskedToMove,
     Fact::AnAggregateWent,
     Fact::TheWindowWasFull,
     Fact::PartOfAnAggregateStayed,
@@ -1354,13 +1438,13 @@ const LATER: [Fact; 7] = [
     Fact::WroteAtAChainsEnd,
 ];
 
-/// Run the search at `bounds`, print its size, time and problems, and hold that nothing was
+/// Run the search at `bounds` behind the steps `from`, print its size, time and problems, and hold that nothing was
 /// wrong and that each fact of `must` was reached.
-fn run(bounds: Bounds, ceiling: usize, must: &[Fact]) {
+fn run(from: &[Move], bounds: Bounds, ceiling: usize, must: &[Fact]) {
     let start = Clock::now();
-    let found = search(bounds, ceiling);
+    let found = search(from, bounds, ceiling);
     std::println!(
-        "search {bounds:?}: {} states, {} ways, depth {}, {:?}",
+        "search {bounds:?} behind {from:?}: {} states, {} ways, depth {}, {:?}",
         found.nodes,
         found.ways,
         found.depth,
@@ -1382,6 +1466,7 @@ fn run(bounds: Bounds, ceiling: usize, must: &[Fact]) {
 #[test]
 fn every_order_of_the_station_engines_sections_keeps_its_properties() {
     run(
+        &[],
         Bounds {
             offers: 3,
             losses: 1,
@@ -1399,6 +1484,7 @@ fn every_order_of_the_station_engines_sections_keeps_its_properties() {
 #[test]
 fn every_order_beside_a_network_that_answers_later() {
     run(
+        &[],
         Bounds {
             offers: 2,
             losses: 0,
@@ -1410,6 +1496,36 @@ fn every_order_beside_a_network_that_answers_later() {
     );
 }
 
+/// Every order behind a transmit agreement of a link that is held as what it owes is asked: the
+/// BlockAckReq of a frame that was given up under the hold goes with the release, and none
+/// before.
+#[test]
+fn every_order_of_a_hold_under_an_agreement() {
+    let agreed = [
+        Ask::Flows,
+        Ask::OpenGate,
+        Ask::Link,
+        Ask::Sequence(1),
+        Ask::Agree(1),
+    ]
+    .map(Move::Asked);
+    run(
+        &agreed,
+        Bounds {
+            offers: 2,
+            losses: 1,
+            requests: 8,
+            pace: Pace::AtOnce,
+        },
+        ORDINARY_CEILING,
+        &[
+            Fact::AskedToMove,
+            Fact::WentWithTheRelease,
+            Fact::AskedWithTheRelease,
+        ],
+    );
+}
+
 /// The search at the bounds the model's mutants run at (two links and an
 /// agreement on the second need six requests). Named, not run by default:
 /// its size and time are in the pull request.
@@ -1417,6 +1533,7 @@ fn every_order_beside_a_network_that_answers_later() {
 #[ignore = "the mutants' bounds: run by name"]
 fn every_order_at_the_mutants_bounds() {
     run(
+        &[],
         Bounds {
             offers: 3,
             losses: 1,
@@ -1434,6 +1551,7 @@ fn every_order_at_the_mutants_bounds() {
 #[ignore = "the window's bounds: run by name"]
 fn every_order_at_the_windows_bounds() {
     run(
+        &[],
         Bounds {
             offers: 4,
             losses: 1,
@@ -1451,6 +1569,7 @@ fn every_order_at_the_windows_bounds() {
 #[ignore = "the attempts' bounds: run by name"]
 fn every_order_at_the_attempts_bounds() {
     run(
+        &[],
         Bounds {
             offers: 3,
             losses: 2,

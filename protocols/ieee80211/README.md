@@ -35,7 +35,7 @@ and the runtime's `drive` carries its steps out on the port.
 | `wire/src/sequence.rs` | Twelve-bit sequence numbers: the checked Sequence Number subfield |
 | `core/upper-mac/src/sequence.rs` | Modulo-4096 sequence arithmetic (`SequenceSpace`) and the owner of one transmit sequence space (`SequenceCounter`) |
 | `core/upper-mac/src/ccmp.rs` | CCMP transmit packet numbers and the receive replay frontier of every CCMP user |
-| `contracts/security` | The CCMP-128 temporal-key owner that RSN, the port, the software cipher and a backend share |
+| `contracts/security` | The CCMP-128 temporal-key owner that RSN, the port, a backend and the cipher of the port's models share |
 | `core/security/rsn/src/pmksa.rs` | The PMKSA cache of the station and of the access point |
 | `core/security/rsn/src/authenticator.rs` | The access point's four-way handshake |
 | `core/security/rsn/src/sae/responder.rs` | The access point's SAE exchanges |
@@ -105,11 +105,9 @@ the port's transmit side, the link's transmit numbers (`TxNumbers`) and the
 MAC's transmit queues. The upper MAC's
 `block_ack/banks.rs` owns an association's receive agreements and reordering.
 Its `ccmp.rs` is the one owner of CCMP numbering: the receive replay frontier
-(`CcmpReplayFrontier`) of the
-station, the access point's protected management frames and the RSN management
-receiver, and the transmit packet-number allocator, which
-numbers each fresh protected MPDU before the port takes it (the station's
-pairwise key in `core/roles/sta/src/port.rs` holds it); the backend encrypts with the
+(`CcmpReplayFrontier`), a lane of a key's data and one of its management frames, and the transmit
+packet-number allocator, which numbers each fresh protected MPDU before the port takes it. Both lie
+with an installed key in the data engine; the backend encrypts with the
 supplied number. Its `sequence.rs` owns the transmit sequence spaces of every
 role. Espressif policy parameters live in
 [`oer-soc-espressif-family-radio-ieee80211-policy`](../../soc/espressif/family/radio/ieee80211/policy/README.md).

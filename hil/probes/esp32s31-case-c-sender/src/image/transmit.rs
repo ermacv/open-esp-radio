@@ -33,7 +33,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Ppdu, Protection, Publish, Published, RemainingLifetime, Seal, Sent, Settlement, SingleEnd,
     SingleOutcome, SingleResponse, SupportedEdca, TxOutcome, TxPort, TxResponse, TxStage, VifRole,
 };
-use oer_protocols_ieee80211_core_datapath::queues::QueueId;
+use oer_protocols_ieee80211_core_datapath::queues::{QueueId, TxList};
 use oer_protocols_ieee80211_core_datapath::record;
 use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
 use oer_protocols_ieee80211_wire::frame::set_retry_bit;
@@ -195,10 +195,10 @@ type Installation = TxInstallation<BUFFERS, BYTES>;
 /// The device's place: the plans it holds are of the installation `'id`.
 pub(super) type Air<'id> = TxAir<'id, Caps, Chain<Queue>>;
 /// The book's queues are the engine's: a TID each.
-type Queue = QueueId<1>;
+type Queue = TxList<1>;
 const TX_LISTS: usize = Queue::COUNT;
 /// The queue every frame waits in, but a stream's.
-const LIST: Queue = QueueId::of_tid(PRIORITY);
+const LIST: Queue = QueueId::of_tid(PRIORITY).list();
 type TxBook =
     Book<Queue, Record, TxRoom<BUFFERS, BYTES>, TxLaid<BYTES>, BUFFERS, TX_QUEUES, TX_LISTS>;
 type Device<'a, 'm, 'id, K> =
@@ -606,7 +606,7 @@ impl<'id> Sender<'_, 'id> {
             }
             for tid in WmmUserPriority::ALL {
                 for _ in 0..BUFFERS {
-                    if port.withdraw(QueueId::of_tid(tid)).is_none() {
+                    if port.withdraw(QueueId::of_tid(tid).list()).is_none() {
                         break;
                     }
                 }

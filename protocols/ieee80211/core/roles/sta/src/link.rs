@@ -48,7 +48,7 @@ use oer_protocols_ieee80211_core_datapath::plane::{DataLink, TxWindow};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FrameNumber {
     /// The station numbered it: before its link is and after it ended, and a
-    /// frame without Sequence Control (a BlockAckReq).
+    /// frame without Sequence Control.
     Open,
     /// The link's holder numbers it as it submits it: its Sequence Number
     /// from `space` and, `protected`, its CCMP packet number from the
@@ -77,8 +77,6 @@ pub fn number<K: Ieee80211Capabilities>(
     let length = match &transmit.frame {
         StaFrame::Individual(frame) => frame.len().get(),
         StaFrame::Group(frame) => frame.len().get(),
-        // A control frame has no Sequence Control.
-        StaFrame::BlockAckRequest { .. } => return Ok(()),
     };
     let short = TxRefusal::Layout(StorageTooShort);
     let bytes = transmit.bytes.get_mut(..length).ok_or(short)?;

@@ -18,12 +18,12 @@ use oer_protocols_radio_contracts_installation::{Mint, branded};
 
 use crate::engine::MSDU;
 use crate::network::Grant;
-use crate::queues::QueueId;
+use crate::queues::TxList;
 use crate::record::Frame;
 
 /// A station's model port, carrying the engine's records.
 pub(crate) type StationPort<'id, const P: usize = MODEL_PLACES> =
-    ModelPort<'id, StationModel, P, Frame, QueueId<1>>;
+    ModelPort<'id, StationModel, P, Frame, TxList<1>>;
 
 /// A layout's queues: the engine's, of its peers.
 pub(crate) trait Queues: Served {
@@ -34,7 +34,7 @@ pub(crate) trait Queues: Served {
 }
 
 impl Queues for StationModel {
-    type Queue = QueueId<1>;
+    type Queue = TxList<1>;
     type Grant = Grant<ModelRoom, 1, MSDU>;
 }
 
@@ -43,7 +43,7 @@ impl Queues for StationModel {
 macro_rules! queues {
     ($layout:ty, $peers:expr) => {
         impl Queues for $layout {
-            type Queue = QueueId<{ $peers }>;
+            type Queue = TxList<{ $peers }>;
             type Grant = Grant<ModelRoom, { $peers }, MSDU>;
         }
     };

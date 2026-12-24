@@ -108,6 +108,7 @@ use oer_protocols_ieee80211_core_security_rsn::{
 };
 use oer_protocols_ieee80211_core_upper_mac::qos::AcAdmission;
 use oer_protocols_ieee80211_core_upper_mac::rate_selection::{FrameRates, RateSelection};
+use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::eapol::Nonce;
@@ -157,11 +158,8 @@ mod group_keys;
 mod management;
 mod tx_block_ack;
 use crate::power_save::{NullOutcome, PowerSaveDecision, PowerSaveView};
+pub use block_ack::BlockAckAdmission;
 use block_ack::SendRoom;
-pub use block_ack::{
-    BlockAckAdmission, BlockAckReplyRefusal, BlockAckReplyResult, PendingRxBlockAck,
-    RxBlockAckReply,
-};
 use commands::Commands;
 pub use commands::{
     BackgroundScanEnd, CommandRefusal, ConnectCommand, DisconnectCommand, ScanCommand,
@@ -357,8 +355,6 @@ pub enum StaAction<'a, 'id, T: StaTypes, K> {
     /// ([`crate::link`]): take it, hold or release its data, a transmit
     /// agreement's change, or give it back ([`Station::link_returned`]).
     Link(LinkAction<K>),
-    /// A validated Block Ack action of the current BSS, for its RX bank owner.
-    BlockAck(PendingRxBlockAck),
     /// Ask the arbiter for a channel, with the station's place; the service
     /// hands the answer back ([`StaInput::Answer`]) in the same step.
     RequestChannel(ChannelRequest<K>, LeasePlace<'id, T::ArbiterPath>),
@@ -482,7 +478,7 @@ pub struct StaTransmit<'a, K> {
     pub tag: StaTxTag,
     /// The station's buffer holding the frame from its header on; `frame`
     /// names its length. The link's holder writes its Sequence Number in
-    /// place ([`crate::link::number`]); a BlockAckReq has no bytes.
+    /// place ([`crate::link::number`]).
     pub bytes: &'a mut [u8],
     /// The frame's kind: its receiver, header and length.
     pub frame: StaFrame<K>,
@@ -619,18 +615,6 @@ pub enum StaFrame<K> {
     Individual(SizedFrame<AckHeader, K>),
     /// A group frame.
     Group(SizedFrame<HeaderSpec<GroupAddress>, K>),
-    /// A BlockAckReq of a transmit agreement, which the port encodes and
-    /// which solicits a BlockAck.
-    BlockAckRequest {
-        /// The agreement's recipient.
-        receiver: IndividualAddress,
-        /// The station's address.
-        transmitter: Eui48,
-        /// The agreement's TID.
-        tid: oer_protocols_ieee80211_wire::qos::Tid,
-        /// Where the recipient's window moves.
-        starting_sequence: SequenceNumber,
-    },
 }
 
 /// The rates a station frame goes at, which the service turns into the
@@ -839,8 +823,8 @@ const QOS_SEQUENCES: [SequenceCounter; 8] = [SequenceCounter::new(SequenceNumber
 pub trait StaCallbacks {
     /// The synchronous AES-128 engine of every AES operation of the station,
     /// in its step: the EAPOL-Key data unwrap (RFC 3394), the AES-CMAC
-    /// EAPOL-Key MIC (PSK-SHA256, SAE), and the CCMP and BIP of protected
-    /// management frames. The composition chooses it, a software block or
+    /// EAPOL-Key MIC (PSK-SHA256, SAE), and the BIP of management
+    /// frames to the group. The composition chooses it, a software block or
     /// the chip's accelerator. A refused key or block fails the operation as
     /// a handled error: an unwrap like corrupted key data, a received
     /// management frame like one that does not verify.
@@ -1314,7 +1298,6 @@ impl<T: StaTypes, K> State<T, K> {
             } else {
                 Owing::Clear
             },
-            block_ack: None,
             tx_block_ack: TxAgreements::Unstarted,
             rsn: None,
         });
@@ -1598,8 +1581,6 @@ struct Connected<T: StaTypes, K> {
     background: Option<Background>,
     /// The application has yet to hear the station connected.
     connected_notice: Owing,
-    /// Parsed management to hand to the service before the next RX input.
-    block_ack: Option<oer_protocols_ieee80211_wire::block_ack::frame::BlockAckAction>,
     /// Whether the transmit Block Ack originator started this association.
     tx_block_ack: TxAgreements,
     /// The supplicant of a protected link and its group key's handshake.
@@ -1660,14 +1641,10 @@ enum Sending {
     RenewalMessage4,
     /// A protected SA Query Request or Response.
     SaQuery,
-    /// A response to the AP's receive Block Ack negotiation.
-    BlockAck,
     /// An ADDBA Request negotiating the station's transmit agreement of `tid`.
     AddbaRequest { tid: WmmUserPriority },
     /// A DELBA ending one of the station's transmit agreements.
     Delba,
-    /// A BlockAckReq moving the recipient's window of `tid`.
-    BlockAckRequest { tid: WmmUserPriority },
 }
 
 /// The DELBA body that ends the station's own transmit agreement of `tid`
@@ -1710,16 +1687,16 @@ fn block_ack_admission<T: StaTypes, K>(connected: &Connected<T, K>) -> BlockAckA
     }
 }
 
-/// Hand a received Block Ack action to the transmit agreements, or keep it
-/// for the receive agreements.
+/// Hand a received Block Ack action to the transmit agreements. One of a receive agreement is
+/// none of the station's: the data engine reads those that prove whose they are.
 fn route_block_ack<T: StaTypes, K>(
     tx: &mut Option<StaTxBlockAck>,
     connected: &mut Connected<T, K>,
     action: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckAction,
     now: Instant,
 ) {
-    if !tx_agreements(tx, connected).is_some_and(|tx| tx.on_action(action, now)) {
-        connected.block_ack = Some(action);
+    if let Some(tx) = tx_agreements(tx, connected) {
+        tx.on_action(action, now);
     }
 }
 
@@ -2401,7 +2378,6 @@ type StaDone<T> = Done<<T as StaTypes>::AckEvidence, <T as StaTypes>::AirDenied>
 
 /// An action a state owes.
 enum Owed<'id, T: StaTypes, K> {
-    BlockAck(PendingRxBlockAck),
     InstallPairwise {
         peer: IndividualAddress,
         key: Ccmp128Key,
@@ -3016,7 +2992,6 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
             }
         };
         Some(match owed {
-            Owed::BlockAck(request) => StaAction::BlockAck(request),
             // Owed only while the station holds its primary lease; without
             // it the place stays, and nothing is asked.
             Owed::Absence(request, place) => match &self.lease {
@@ -3176,22 +3151,6 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
             StaTraffic::Input
         } else {
             StaTraffic::Recorded
-        }
-    }
-
-    /// The data plane dropped a frame of `tid` under its transmit agreement
-    /// and moved its window to `head`: the access point is owed a
-    /// BlockAckReq moving its own window there.
-    pub fn tx_block_ack_request(
-        &mut self,
-        tid: WmmUserPriority,
-        head: oer_protocols_ieee80211_wire::sequence::SequenceNumber,
-    ) {
-        let State::Connected(connected) = &mut self.state else {
-            return;
-        };
-        if let Some(tx) = tx_agreements(&mut self.config.tx_block_ack, connected) {
-            tx.request(tid, head);
         }
     }
 
@@ -4052,14 +4011,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         tx.request_failed(tid, now);
                     }
                 }
-                Sending::BlockAckRequest { tid } => {
-                    if outcome != NullOutcome::Delivered
-                        && let Some(tx) = self.config.tx_block_ack.as_mut()
-                    {
-                        tx.request_unanswered(tid);
-                    }
-                }
-                Sending::Probe | Sending::SaQuery | Sending::BlockAck | Sending::Delba => {}
+                Sending::Probe | Sending::SaQuery | Sending::Delba => {}
             }
             if let Some(background) = &connected.background
                 && background.step == BackgroundStep::NeedAbsence
@@ -4615,6 +4567,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     handshake.management.as_mut().and_then(|management| {
                         match management.receive(
                             self.config.callbacks.aes_engine(),
+                            Integrity::of(meta.common().crypto),
                             frame,
                             self.config.address,
                             handshake.bssid,
@@ -4660,6 +4613,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             Some(management) => {
                 match management.receive(
                     self.config.callbacks.aes_engine(),
+                    Integrity::of(meta.common().crypto),
                     frame,
                     self.config.address,
                     connected.bssid,
@@ -5046,8 +5000,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         let (pairwise, group) = request.into_parts();
                         let key = pairwise.into_key();
                         if protected && handshake.management.is_none() {
-                            handshake.management =
-                                Some(ManagementProtection::new(Ccmp128Key::new(key.as_bytes())));
+                            handshake.management = Some(ManagementProtection::new());
                         }
                         (
                             HandshakeStep::InstallGroup(group, protection),
@@ -5169,20 +5122,6 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             let owed = self.remove_group(key_id);
             return (Change::Keep, ActionProgress::Action(owed));
         }
-        if let Some(action) = connected.block_ack.take()
-            && let Some(epoch) = (*self.epoch)
-        {
-            let request = PendingRxBlockAck::new(
-                epoch,
-                connected.bssid,
-                action,
-                block_ack_admission(connected),
-            );
-            return (
-                Change::Keep,
-                ActionProgress::Action(Owed::BlockAck(request)),
-            );
-        }
         if connected.connected_notice == Owing::Owed {
             connected.connected_notice = Owing::Clear;
             let notice = StaNotice::Connected {
@@ -5216,7 +5155,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         if let Some(action) = self.owe_sa_query(connected, now) {
             return owed(connected, action);
         }
-        if let Some(action) = self.owe_tx_block_ack(connected, now, events) {
+        if let Some(action) = self.owe_tx_block_ack(connected, now) {
             return owed(connected, action);
         }
         if let Some(action) = self.owe_pairwise_response(connected, pairwise_purpose) {
@@ -5282,7 +5221,6 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         &mut self,
         connected: &mut Connected<T, K>,
         now: Instant,
-        events: &mut impl EventSink<StaEvent>,
     ) -> Option<Result<Owed<'id, T, K>, StaDisconnectReason>> {
         let room = if (connected.transmission == Transmission::Free)
             && data_link_up(connected, self.absence.as_ref())
@@ -5322,9 +5260,6 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             None => tx.poll(now, room)?,
         };
         let body = match owed {
-            TxBlockAckOwed::Request { tid, start } => {
-                return self.owe_block_ack_request(connected, tid, start, events);
-            }
             TxBlockAckOwed::Delba { tid } => Body::Delba(tid, own_delba(tid)),
             TxBlockAckOwed::Negotiate { tid } => {
                 // The link's holder numbers the TID: it tells the TID's next
@@ -5379,50 +5314,6 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 TxRefusal::LinkChanged,
             ))),
         }
-    }
-
-    /// A BlockAckReq of the agreement of `tid`, moving the recipient's
-    /// window to `start`, as a connected station's frame.
-    fn owe_block_ack_request(
-        &mut self,
-        connected: &mut Connected<T, K>,
-        tid: WmmUserPriority,
-        start: SequenceNumber,
-        events: &mut impl EventSink<StaEvent>,
-    ) -> Option<Result<Owed<'id, T, K>, StaDisconnectReason>> {
-        let receiver = connected.bssid.individual();
-        let purpose = TxPurpose::Connected(Sending::BlockAckRequest { tid });
-        let epoch = match self.reserve_transmit(purpose) {
-            Ok(epoch) => epoch,
-            Err(Unsent::NoConnection) => {
-                return Some(Err(StaDisconnectReason::TransmitRefused(
-                    TxRefusal::LinkChanged,
-                )));
-            }
-            Err(Unsent::Out | Unsent::Encode) => return None,
-        };
-        if let Some(tx) = self.config.tx_block_ack.as_mut() {
-            tx.request_sent(tid);
-        }
-        report(events, || StaEvent::BlockAckRequestSent);
-        connected.transmission = Transmission::Busy;
-        // The port encodes a BlockAckReq: nothing of it is in the buffer.
-        self.out.take(purpose);
-        Some(Ok(Owed::Transmit(Encoded {
-            tag: StaTxTag { epoch, purpose },
-            frame: StaFrame::BlockAckRequest {
-                receiver,
-                transmitter: self.config.address.get(),
-                tid: tid.tid(),
-                starting_sequence: start,
-            },
-            class: StaFrameClass::Normal,
-            plan: StaRatePlan::Management,
-            // The request contends with the data whose window it moves.
-            access_category: tid.access_category(),
-            // A control frame has no Sequence Control.
-            number: FrameNumber::Open,
-        })))
     }
 
     fn owe_pairwise_response(
@@ -5637,9 +5528,6 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             RenewalStep::Replace if free && self.keys.keyed() => {
                 *step = RenewalStep::Replacing;
                 let key = keys.pairwise.key().as_bytes();
-                if let Some(management) = &mut rsn.management {
-                    management.renew(Ccmp128Key::new(key));
-                }
                 self.keys.pairwise = PairwiseKey::Installing;
                 connected.transmission = Transmission::Keying;
                 Some(Ok(Owed::InstallPairwise {

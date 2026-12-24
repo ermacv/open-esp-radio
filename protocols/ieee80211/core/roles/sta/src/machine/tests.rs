@@ -312,7 +312,6 @@ impl EventSink<StaEvent> for Losses {
         match event {
             StaEvent::RsnInputDropped(_) => self.rsn += 1,
             StaEvent::ScanBssObserved(outcome) => self.scan = Some(outcome),
-            StaEvent::BlockAckRequestSent => {}
             StaEvent::ConnectStep { step, channel, .. } => {
                 if self.steps.last() != Some(&(step, channel)) {
                     self.steps.push((step, channel));
@@ -708,13 +707,11 @@ macro_rules! record {
     };
 }
 
-/// The octets of a frame in its buffer; the port encodes a BlockAckReq, and
-/// the buffer holds none of it.
+/// The octets of a frame in its buffer.
 fn frame_length(transmit: &StaTransmit<'_, Caps>) -> usize {
     match &transmit.frame {
         StaFrame::Individual(frame) => frame.len().get(),
         StaFrame::Group(frame) => frame.len().get(),
-        StaFrame::BlockAckRequest { .. } => 0,
     }
 }
 
@@ -929,25 +926,6 @@ impl<'id, const G: usize> World<'id, G> {
                         self.station
                             .input(now, StaInput::AbsenceAnswer(answer), &mut self.losses);
                     }
-                    StaAction::BlockAck(request) => {
-                        if matches!(
-                            request.action(),
-                            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckAction::AddbaRequest { .. }
-                        ) {
-                            let reply = request.decline().map_err(|_| "valid request").unwrap();
-                            let action = self
-                                .station
-                                .try_block_ack_reply(reply)
-                                .map_err(|(_, reason)| reason)
-                                .unwrap();
-                            match action {
-                                StaAction::Transmit(transmit) => {
-                                    transmitted(record!(self), transmit)
-                                }
-                                _ => panic!("a Block Ack response is a control transmission"),
-                            }
-                        }
-                    }
                     StaAction::Ready(id) => self.arbiter.ready(id),
                     StaAction::SetHe(he) => self.seen.push(Seen::He(he)),
                     StaAction::InstallPairwiseKey { peer, key } => {
@@ -972,7 +950,8 @@ impl<'id, const G: usize> World<'id, G> {
                         }
                     }
                     StaAction::RaiseGroupKey { key_id, received } => {
-                        self.seen.push(Seen::RaiseGroup(key_id.get(), received.value()));
+                        self.seen
+                            .push(Seen::RaiseGroup(key_id.get(), received.value()));
                         if let Some(engine) = &mut engine {
                             engine.raise_group(key_id, received);
                         }
@@ -3157,7 +3136,7 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
         };
         use oer_protocols_ieee80211_core_datapath::names::QueueOf;
         use oer_protocols_ieee80211_core_datapath::plane::{BssData, DataPlane, NewLink, PeerLink};
-        use oer_protocols_ieee80211_core_datapath::queues::QueueId;
+        use oer_protocols_ieee80211_core_datapath::queues::TxList;
         use oer_protocols_ieee80211_core_datapath::record::Frame;
         use oer_protocols_ieee80211_testing_model::{
             MODEL_PLACES, ModelCaps, ModelPort, StationModel,
@@ -3183,7 +3162,7 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
         let model = core::pin::pin!(branded(
             async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
                 let install = mint.into_pools();
-                let mut port = ModelPort::<'_, StationModel, MODEL_PLACES, Frame, QueueId<1>>::new(
+                let mut port = ModelPort::<'_, StationModel, MODEL_PLACES, Frame, TxList<1>>::new(
                     install.key,
                     channel::<ModelCaps>(1),
                 );
@@ -3240,7 +3219,7 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                     ethernet[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
                     let queue = access_point.queue(priority);
                     let front = plane.may_lend(&port, |_| true, queue).unwrap();
-                    let mut room = port.lend(queue.id(), front).unwrap();
+                    let mut room = port.lend(queue.id().list(), front).unwrap();
                     room.octets()[front.get() - 14..][..ethernet.len()].copy_from_slice(&ethernet);
                     let laid = plane.lay(
                         &mut port,

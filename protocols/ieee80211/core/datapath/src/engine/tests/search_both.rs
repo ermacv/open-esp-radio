@@ -796,13 +796,11 @@ mod ring {
             around.port.land(&addba(0), meta());
             around.port.land(&to_own(CLIENT_A, addba(0)), meta());
             let _ = engine.received(&mut around.turn());
-            let _ = engine.round(&mut around.turn());
-            linked!(engine, up, |mut peer| peer.rx_reply().unwrap().sent());
-            linked!(engine, 0, |mut peer| peer.rx_reply().unwrap().sent());
+            assert_eq!(own_frames!(engine, around).len(), 2);
             if agrees {
                 around.port.land(&to_own(CLIENT_B, addba(0)), meta());
                 let _ = engine.received(&mut around.turn());
-                linked!(engine, 1, |mut peer| peer.rx_reply().unwrap().sent());
+                assert_eq!(own_frames!(engine, around).len(), 1);
             }
             let mut world = World {
                 engine,

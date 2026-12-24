@@ -400,37 +400,6 @@ fn a_stale_response_changes_nothing() {
 }
 
 #[test]
-fn a_dropped_frame_owes_a_block_ack_request_at_the_planes_head() {
-    let mut tx = StaTxBlockAck::new(POLICY).unwrap();
-    tx.associate(BlockAckAdmission::Admitted);
-    // Without an operational agreement the plane's head owes nothing.
-    tx.request(WmmUserPriority::UP0, SequenceNumber::new(4).unwrap());
-    assert_eq!(tx.poll(at(2), SendRoom::Free), None);
-    let mut tx = operational();
-    let start = SequenceNumber::new(9).unwrap();
-    tx.request(WmmUserPriority::UP0, start);
-    assert_eq!(tx.deadline(SendRoom::Free), Some(Instant::EPOCH));
-    assert_eq!(
-        tx.poll(at(3), SendRoom::Free),
-        Some(TxBlockAckOwed::Request {
-            tid: WmmUserPriority::UP0,
-            start
-        })
-    );
-    tx.request_sent(WmmUserPriority::UP0);
-    assert_eq!(tx.poll(at(3), SendRoom::Free), None);
-    // Unanswered, it is owed again at the plane's last head.
-    tx.request_unanswered(WmmUserPriority::UP0);
-    assert_eq!(
-        tx.poll(at(4), SendRoom::Free),
-        Some(TxBlockAckOwed::Request {
-            tid: WmmUserPriority::UP0,
-            start
-        })
-    );
-}
-
-#[test]
 fn traffic_changes_the_agreements_only_when_it_queues_a_negotiation() {
     let mut tx = StaTxBlockAck::new(POLICY).unwrap();
     assert!(

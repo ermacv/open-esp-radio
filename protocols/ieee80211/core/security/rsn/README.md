@@ -13,7 +13,7 @@ execute its typed transmit and key-install requests.
 | `sae::station` | A station's three computations: its Commit, the check of the access point's, the keys |
 | `sae::responder`, `sae::anti_clogging` | An access point's SAE exchanges with its stations, and the anti-clogging tokens |
 | `sae::computation`, `sae::token` | SAE's computation as operations of a curve engine, one at a time: the three parts of an exchange, and a network's password token |
-| `bip`, `management_ccmp` | BIP replay, and the management CCMP receiver over the stateless transforms in `oer-protocols-ieee80211-core-security-cipher`; the management receiver's PN frontier is `oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpReplayFrontier`; their receive errors add `Replay` to the transform's refusals |
+| `bip` | BIP replay over the stateless transform in `oer-protocols-ieee80211-core-security-cipher`; its receive errors add `Replay` to the transform's refusals. A protected management frame to one station is opened by the MAC, and its replay counter is the data engine's |
 | `element` | Association RSN element policy and selection of its first supported suite; wire syntax is `oer_protocols_ieee80211_wire::security::rsn` |
 | `crypto` | Zeroizing PMK/PTK owners, PSK passphrase derivation and the association security binding |
 | `nonce` | Boot-seeded ChaCha20 owner for fresh nonces and a run's group key: a role's `oer_portable_crypto_contracts_engine::random::RandomSource` |
@@ -29,7 +29,7 @@ execute its typed transmit and key-install requests.
 `oer-protocols-ieee80211-core-security-cipher` owns CCMP and BIP-CMAC-128 over the
 caller's AES-128 engine and the WPA2 key data's place (`key_data::RsnKeyData`);
 the software AES-128 engine is `oer-portable-crypto-software-aes`'s, and the CCM,
-AES-CMAC and RFC 3394 algorithms are `oer-portable-crypto-modes`'. `bip`, `management_ccmp` and the EAPOL-Key MIC of PSK-SHA256
+AES-CMAC and RFC 3394 algorithms are `oer-portable-crypto-modes`'. `bip` and the EAPOL-Key MIC of PSK-SHA256
 and SAE take the same `Aes128Engine` as the unwrap; its refusal is each
 call's typed `Engine` error, never a software fallback. The AAD, nonce and Management MIC element it authenticates
 are `oer-protocols-ieee80211-wire`'s (`ccmp::protected`, `bip`). Key data is bounded by
@@ -100,7 +100,7 @@ output and zeroizes its storage on drop. RSN copies directly from borrowed,
 zeroizing PTK/GTK storage into this owner; lower-MAC installation moves the
 same type without extracting an intermediate array. PTK derivation writes
 directly into the zeroizing PTK, and GTK parsing borrows the key-data buffer
-into a zeroizing GTK. Pending actions, PMF reception and retained station
+into a zeroizing GTK. Pending actions and retained station
 records use the common owner; adapters and comparisons borrow its bytes.
 This covers those owners, not arbitrary compiler temporaries. The software
 engine's (`oer-portable-crypto-software-aes`) AES-128 key schedule enables RustCrypto's `zeroize` feature and wipes
@@ -118,11 +118,7 @@ management nonce flag, independently of SPP. The model applies this transform
 to transmitted wire bytes and verifies incoming encrypted fixtures; a failed
 MIC erases the tentative plaintext before returning the error. Packet-number
 allocation and replay admission remain with their separate installed owners.
-`ManagementCcmpReceiver` starts its management PN frontier at zero, rejects
-PN zero and admits only KeyID zero with an individually addressed A1 around
-that same transform, so a rejected MIC erases the tentative body on the station's PMF
-path too. Its constructor moves a `Ccmp128Key`; CCMP transforms borrow that
-typed owner instead of accepting raw key arrays. The CCM authenticator accepts only the closed `Aad` type built from
+CCMP transforms borrow a typed `Ccmp128Key` instead of accepting raw key arrays. The CCM authenticator accepts only the closed `Aad` type built from
 a decoded MAC header: its four layouts occupy 22, 24, 28 or 30 bytes. It
 cannot accept an arbitrary slice whose suffix would escape authentication.
 

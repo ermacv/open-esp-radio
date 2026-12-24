@@ -11,7 +11,6 @@ use oer_protocols_ieee80211_core_security_cipher::ccmp_mpdu::CcmpAssociation;
 /// its management frames.
 const BIP: Option<oer_protocols_ieee80211_wire::security::GroupManagementCipher> =
     Some(oer_protocols_ieee80211_wire::security::GroupManagementCipher::BipCmac128);
-use oer_protocols_ieee80211_wire::management_ccmp_vector::management_wire;
 
 use std::vec::Vec;
 
@@ -27,7 +26,6 @@ use crate::{
         captured_m3::{MESSAGE3, RSN_IE, SNONCE},
         parse_group_gtk_key_data, parse_gtk_key_data,
     },
-    management_ccmp::ManagementCcmpReceiver,
     sae::whole::{SaeCommit, SaeCommitSecret, SaePasswordElement, WholeError},
 };
 use oer_portable_crypto_software_aes::SoftwareAes128;
@@ -211,24 +209,25 @@ fn bip_never_panics_full() {
     bip(FULL);
 }
 
+/// SA Query Response, Retry, sequence 0x123 fragment 5, PN 0xa1, key 00..0f.
+/// Encrypted independently with Python cryptography AESCCM.
+const MANAGEMENT_WIRE: [u8; 44] = [
+    0xd0, 0x48, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x00, 0x00, 0x00, 0x02,
+    0x02, 0x00, 0x00, 0x00, 0x00, 0x02, 0x35, 0x12, 0xa1, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00,
+    0x12, 0x71, 0x4e, 0xe3, 0xc7, 0xf2, 0x39, 0x1e, 0xa4, 0x6c, 0xca, 0xbd,
+];
+
 fn ccmp(count: usize) {
-    let wire = management_wire();
     let key = oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(&core::array::from_fn(
         |index| index as u8,
     ));
     let mut copy = Vec::new();
-    inputs(&[&wire], count, 120, |bytes| {
+    inputs(&[&MANAGEMENT_WIRE], count, 120, |bytes| {
         for spp in [Spp::NotNegotiated, Spp::Negotiated] {
             copy.clear();
             copy.extend_from_slice(bytes);
             let _ = CcmpAssociation::new(spp).open(&mut SoftwareAes128, &key, &mut copy);
         }
-        copy.clear();
-        copy.extend_from_slice(bytes);
-        let _ = ManagementCcmpReceiver::new(
-            oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(key.as_bytes()),
-        )
-        .open(&mut SoftwareAes128, &mut copy);
     });
 }
 

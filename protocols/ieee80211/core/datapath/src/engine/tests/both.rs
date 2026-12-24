@@ -27,7 +27,7 @@ pub(super) type BothEngine<
     const W: usize = MODEL_WINDOW,
 > = EngineOfBoth<
     'id,
-    ModelPort<'id, Layout, P, Frame, QueueId<PEERS>>,
+    ModelPort<'id, Layout, P, Frame, TxList<PEERS>>,
     PEERS,
     2,
     LENT,
@@ -387,7 +387,11 @@ fn one_device_may_be_our_access_point_and_our_client() {
         }
         around.port.land(&addba(0), meta());
         let _ = engine.received(&mut around.turn());
-        assert_eq!(around.told.replies, [UP], "the station's agreement");
+        assert_eq!(
+            named_own(&own_frames!(engine, around)),
+            [(ACCESS_POINT_ADDRESS, Own::Response(0))],
+            "the station's agreement"
+        );
         // The same number twice, a hole before the station's: the client's goes at once.
         around.port.land(&qos_data(1, 1), meta());
         around
@@ -476,18 +480,12 @@ fn a_sleeping_clients_frames_give_their_buffers_to_the_station() {
             engine,
             &mut around,
             CLIENT_A,
-            100..100 + MODEL_TX_BUFFERS as u32,
+            100..100 + DATA_BUFFERS as u32,
         );
         while engine.round(&mut around.turn()) == Rest::Round {}
-        let free = |around: &Around<'_, Layout>| {
-            crate::record::free::<_, PEERS, MODEL_TX_BYTES, MODEL_TX_BUFFERS>(&around.port)
-        };
-        assert_eq!(
-            laid(&around).len(),
-            MODEL_TX_BUFFERS,
-            "every buffer is laid"
-        );
-        assert_eq!(free(&around), 0, "both interfaces' frames are counted");
+        let free = |around: &Around<'_, Layout>| around.port.buffers_free().get();
+        assert_eq!(laid(&around).len(), DATA_BUFFERS, "every buffer is laid");
+        assert_eq!(free(&around), 1, "both interfaces' frames are counted");
         linked!(engine, 0, |mut client| {
             let _ = client.hold(&mut around.turn());
         });
@@ -733,6 +731,7 @@ fn a_stopped_interfaces_agreement_does_not_run_out() {
             };
             around.port.land(&request, meta());
             let _ = engine.received(&mut around.turn());
+            assert_eq!(own_frames!(engine, around).len(), 1);
             assert!(engine.deadline().is_some(), "it has a deadline");
             let rest = if station_stops {
                 flowing!(engine, station).stop(&mut around.turn())
@@ -741,11 +740,11 @@ fn a_stopped_interfaces_agreement_does_not_run_out() {
             };
             assert_eq!(rest, Rest::Event);
             assert_eq!(engine.deadline(), None);
-            let (writes, replies) = (around.port.record().len(), around.told.replies.len());
+            let writes = around.port.record().len();
             around.pass(1_100);
             assert_eq!(engine.due(&mut around.turn()), Rest::Event);
             assert_eq!(around.port.record().len(), writes);
-            assert_eq!(around.told.replies.len(), replies);
+            assert!(own_frames!(engine, around).is_empty());
         });
     }
 }
@@ -1026,7 +1025,13 @@ fn the_oldest_hole_of_both_interfaces_gives_way() {
             around.port.land(&addba(0), meta());
             around.port.land(&to_own(CLIENT_A, addba(0)), meta());
             let _ = engine.received(&mut around.turn());
-            assert_eq!(around.told.replies, [UP, A]);
+            assert_eq!(
+                named_own(&own_frames!(engine, around)),
+                [
+                    (ACCESS_POINT_ADDRESS, Own::Response(0)),
+                    (CLIENT_A, Own::Response(0))
+                ]
+            );
             let frame = |of_station: bool, number: u16| {
                 let tag = number as u8 + if of_station { 0 } else { 100 };
                 let frame = qos_data(number, tag);

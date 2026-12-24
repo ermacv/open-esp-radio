@@ -37,7 +37,7 @@
 //!   [`LinkedPeer::hold`], [`LinkedPeer::release`], an access point's client's
 //!   `LinkedPeer::polled`,
 //!   [`LinkedPeer::own_number`], [`LinkedPeer::naming`],
-//!   [`LinkedPeer::bar_owed`], [`LinkedPeer::tx_agreement_ended`];
+//!   [`LinkedPeer::tx_agreement_ended`];
 //! - [`NamePlace`]: [`UnnamedTids::name`]; [`DrainingTid::release`];
 //!   [`NamedTid::release`],
 //!   [`NamedTid::tx_agreement`]: a TID's agreement begins only on its named
@@ -84,20 +84,19 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint as AccessPointRole, BackoffSource, ChainLength, ControlCommands, FrontLength,
     GateIs, GateNow, GroupIs, GroupPlace, GroupSlot, Ieee80211Capabilities, InterfaceLayout,
     InterfaceProtection, InterfaceRights, InterfaceRole, KeyStays, KeyWritten, LinkCommands,
-    NewGroup, NotLaid, PLACES, PortRate, RadioLayout, Received, RetryPlan, RingUnits, RuleNow,
-    RuleOff, RulePlace, RuleSet, RxMetadata, Station as StationRole, Stopped, TransmitGate,
-    UnitHandle, VifRole,
+    NewGroup, NoBuffer, NotLaid, PLACES, PortRate, RadioLayout, Received, RetryPlan, RingUnits,
+    RuleNow, RuleOff, RulePlace, RuleSet, RxMetadata, Station as StationRole, Stopped,
+    TransmitGate, UnitHandle, VifRole,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
-    BankShare, RX_BLOCK_ACK_WINDOW, RxBlockAckReply, RxBlockAckStorage, RxBlockAckTypes, RxLane,
+    BankShare, RX_BLOCK_ACK_WINDOW, RxBlockAckStorage, RxBlockAckTypes,
 };
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayState;
 use oer_protocols_ieee80211_core_upper_mac::duplicate::RxDuplicateFilter;
 pub use oer_protocols_ieee80211_core_upper_mac::fragmentation::FragmentContext;
 use oer_protocols_ieee80211_core_upper_mac::fragmentation::Fragments;
 use oer_protocols_ieee80211_wire::beacon::GroupTraffic;
-use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckAction;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::management::AssociationId;
 #[cfg(test)]
@@ -113,14 +112,15 @@ use crate::names;
 pub use crate::names::{Client, Member, PeerOf, Whose};
 use crate::network::Said;
 use crate::numbers::LinkSpace;
+use crate::own::OWN_BLOCKS;
 pub use crate::plane::NewLink;
 use crate::plane::{
     AggregateRates, BssData, DataPlane, Form, Linked, NotRenumbered, PlanRates, PpduPlan,
     Publishing, RateLesson, Starting, TxWindow, Withdrawn, rest_chains, withdraw_queue,
 };
-use crate::queues::{QueueId, QueueSet, TxQueues, rank};
+use crate::queues::{QueueId, QueueSet, TxList, TxQueues, rank};
 pub use crate::record::{AggregatePlan, EnginePort, EngineTx, Frame, SinglePlan};
-use crate::record::{Attempt, free, publish_chosen};
+use crate::record::{Attempt, Settled, publish_chosen};
 
 pub use crate::network::{Answer, Grant, More, Network, Priorities, Receives, Sends};
 
@@ -177,15 +177,12 @@ pub trait Told<'id> {
     /// A key's write that waited for the air is written.
     fn key_ended<const PEERS: usize>(&mut self, peer: Peer<PEERS>, end: KeyWritten);
 
-    /// The receive agreements owe `peer` a reply (an ADDBA Response or a
-    /// DELBA): its linked peer's `rx_reply` holds it.
-    fn reply_owed<const PEERS: usize>(&mut self, peer: Peer<PEERS>);
-
     /// A received management frame or EAPOL `of` a peer, or of none to one of
     /// the interfaces, read in place inside the round: it goes back to the ring
-    /// after the call. A Block Ack Action among them is verified by the
-    /// controller, which hands a receive agreement's back
-    /// (`LinkedPeer::verified_action`).
+    /// after the call. A protected one of a peer was verified by the port, and its packet number is
+    /// above every one before it; an open one of a peer whose link protects its management frames
+    /// proves nothing. The Block Ack Actions of a receive agreement are the engine's, which
+    /// answers them.
     fn frame<M: RxMetadata, const PEERS: usize>(
         &mut self,
         of: FrameOf<PEERS>,
@@ -483,7 +480,7 @@ impl Hold {
 pub struct LastHeard {
     /// By any frame in its name, which anybody can send.
     pub frame: Instant,
-    /// By a data frame that its pairwise key verified and whose packet number was new: the
+    /// By a frame that its pairwise key verified and whose packet number was new: the
     /// client holds its association. A frame that is played back says nothing.
     pub verified: Instant,
 }
@@ -513,7 +510,7 @@ pub enum Rest {
     /// receive fact stands for it.
     Event,
     /// The intake owes a round ([`Engine::round`]), in the pump's next pass: it has more to
-    /// grant than its budget, or a client woke.
+    /// grant than its budget, a client woke, or a receive agreement owes its peer a reply.
     Round,
 }
 
@@ -533,7 +530,8 @@ impl Rest {
 /// capability; the reorder's frames (the window) leave a staging place free.
 ///
 /// Of its `lent` buffers out at once and its port's `frames`: one at least, and no more than
-/// there are. Of the port's `subframes` one at least: a publication takes a frame.
+/// there are beside the engine's own. Of the port's `subframes` one at least: a publication takes a
+/// frame.
 const fn engine_refusal(
     staging: usize,
     window: usize,
@@ -544,8 +542,10 @@ const fn engine_refusal(
 ) -> Option<&'static str> {
     if subframes.get() == 0 {
         Some("a port's A-MPDU has one subframe at least")
-    } else if lent == 0 || lent > frames {
-        Some("the buffers out at once are 1 to the port's FRAMES")
+    } else if lent == 0 || lent.saturating_add(OWN_BLOCKS) > frames {
+        Some(
+            "the buffers out at once are 1 to one less than the port's FRAMES: one is the engine's",
+        )
     } else if staging > PLACES {
         Some("a port stages into at most the contract's PLACES")
     } else if window == 0
@@ -990,7 +990,7 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        let rest = self.receive_round(None, turn).rest;
+        let rest = self.receive_round(turn).rest;
         // A wait the round ended (the air quiet for a key) advances.
         rest.and(self.advance_places(turn))
     }
@@ -1006,7 +1006,7 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        let rest = self.receive_round(None, turn).rest;
+        let rest = self.receive_round(turn).rest;
         // A wait the round ended (the air quiet for a key) advances.
         rest.and(self.advance_places(turn))
     }
@@ -1022,7 +1022,7 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        let rest = self.receive_round(None, turn).rest;
+        let rest = self.receive_round(turn).rest;
         // A wait the round ended (the air quiet for a key) advances.
         rest.and(self.advance_places(turn))
     }
@@ -1162,7 +1162,7 @@ where
             let answered = match self.parts.goes(peer) {
                 Goes::Nothing | Goes::All | Goes::Ahead | Goes::First => continue,
                 Goes::Next => self.next_of(port, peer).is_none(),
-                Goes::Again(tid) => port.queue(QueueId::new(peer, tid)).laid.get() == 0,
+                Goes::Again(tid) => port.queue(QueueId::new(peer, tid).list()).laid.get() == 0,
             };
             if answered {
                 self.parts.poll_ended(peer);
@@ -1198,8 +1198,7 @@ where
             .fold(Priorities::EMPTY, Priorities::with)
     }
 
-    /// One receive round over the port. A Block Ack Action of a peer the
-    /// controller `verified` is offered to the agreements first.
+    /// One receive round over the port.
     fn receive_round<
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R,
@@ -1208,7 +1207,6 @@ where
         D: BackoffSource,
     >(
         &mut self,
-        verified: Option<(Peer<PEERS>, BlockAckAction)>,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rounded {
         let sleeper = self.parts.sleeper();
@@ -1218,7 +1216,6 @@ where
             turn.told,
             turn.now,
             &mut self.parts,
-            verified,
         );
         self.sleeper_was(sleeper, turn.now);
         rounded
@@ -1264,7 +1261,7 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        let received = self.receive_round(None, turn).rest;
+        let received = self.receive_round(turn).rest;
         let places = self.advance_places(turn);
         received.and(places).and(self.intake(turn))
     }
@@ -1283,7 +1280,7 @@ where
     ) -> Rest {
         let mut backlog = Backlog::of(P::RING);
         loop {
-            let round = self.receive_round(None, turn);
+            let round = self.receive_round(turn);
             match backlog.after(round.staged, round.ring) {
                 Some(left) => backlog = left,
                 None => return round.rest,
@@ -1332,7 +1329,7 @@ where
                 continue;
             };
             let after = match written {
-                KeyWritten::Removed => self.receive_round(None, turn).rest,
+                KeyWritten::Removed => self.receive_round(turn).rest,
                 KeyWritten::Installed => Rest::Event,
             };
             rest = Some(rest.map_or(after, |before| before.and(after)));
@@ -1374,6 +1371,8 @@ where
                     ended => break ended,
                 }
             };
+            // Behind the grants: what the data left the port is the engine's own.
+            self.parts.write_own(turn.port, turn.now);
             if self.publish(turn) == Publishing::Nothing {
                 break match granted {
                     Granting::Owed => Rest::Round,
@@ -1392,10 +1391,10 @@ where
     ///
     /// **A buffer is lent past the frames of a queue that had more air.** A peer whose frames
     /// miss keeps them in the port through all their attempts, and would hold its category's
-    /// other peers as long. Such a loan leaves `LENT` buffers free, as many as are ever lent
-    /// at once: a higher category that asks finds a whole loan, or finds it taken by others'
-    /// first publications, as it would without this. A port of no more buffers than `LENT`
-    /// lends none so.
+    /// other peers as long. Such a loan leaves `LENT` buffers free beside the engine's own, as many
+    /// as are ever lent at once: a higher category that asks finds a whole loan, or finds it taken
+    /// by others' first publications, as it would without this. A port of no more buffers than
+    /// these lends none so.
     fn grantable(
         &self,
         port: &P,
@@ -1408,7 +1407,10 @@ where
         }
         let first = self.first();
         let bars = |other: QueueId<PEERS>| {
-            let past = || self.queues.had_less(queue, other) && free(port) > LENT;
+            let past = || {
+                self.queues.had_less(queue, other)
+                    && port.buffers_free().get() > LENT.saturating_add(OWN_BLOCKS)
+            };
             // Behind a DTIM beacon the group's frame goes first whatever is laid beside it, so
             // what is laid meanwhile is ready for the moment that the group has none here.
             going.has(other) && first != Some(other) && !past()
@@ -1466,7 +1468,12 @@ where
                 if turn.port.rooms_out().get() >= LENT {
                     return done;
                 }
-                let Ok(room) = turn.port.lend(queue, front) else {
+                let room = if spares(turn.port) {
+                    turn.port.lend(queue.list(), front)
+                } else {
+                    Err(NoBuffer)
+                };
+                let Ok(room) = room else {
                     if certain && give_up_held(turn.port, &mut self.parts, &standing, turn.events) {
                         continue;
                     }
@@ -1503,7 +1510,9 @@ where
             draws: &mut *turn.draws,
         };
         let events = &mut *turn.events;
-        publish_chosen(
+        // What the engine wrote itself goes first of its category.
+        let own = parts.publish_own(turn.port, &gate, &mut starting);
+        let data = publish_chosen(
             turn.port,
             |queue| going.has(queue),
             |among| first_of(first, among, queues),
@@ -1518,7 +1527,12 @@ where
                 };
                 parts.attempt(port, &gate, queue, form, &mut starting, events)
             },
-        )
+        );
+        match (own, data) {
+            (Publishing::Nothing, did) | (did, Publishing::Nothing) => did,
+            (Publishing::Dropped, Publishing::Dropped) => Publishing::Dropped,
+            (Publishing::Went, _) | (_, Publishing::Went) => Publishing::Went,
+        }
     }
 
     /// Settle every chain the port ended.
@@ -1538,13 +1552,18 @@ where
             let ended = self
                 .parts
                 .completed(turn.port, turn.now, &mut rates, turn.events);
-            let Some(ended) = ended else {
-                break;
-            };
-            if let Some(lesson) = ended.lesson {
-                turn.rates.learn(ended.queue.peer(), lesson, turn.now);
+            match ended {
+                None => break,
+                Some(Settled::Data(ended)) => {
+                    if let Some(lesson) = ended.lesson {
+                        turn.rates.learn(ended.queue.peer(), lesson, turn.now);
+                    }
+                    self.queues.charge(ended.queue, ended.cost);
+                }
+                // It goes at a rate that nothing teaches, and is no data of the peer's: no account
+                // of the air has it.
+                Some(Settled::Own(_)) => {}
             }
-            self.queues.charge(ended.queue, ended.cost);
         }
     }
 }
@@ -1638,7 +1657,7 @@ where
         let radio = &mut *self.0;
         let received = match radio.write_waiting(turn) {
             Some(rest) => rest,
-            None => radio.receive_round(None, turn).rest,
+            None => radio.receive_round(turn).rest,
         };
         let places = radio.advance_places(turn);
         received.and(places).and(radio.intake(turn))
@@ -1843,43 +1862,6 @@ pub struct NamedTid<'a, E, M: Interface> {
     number: SequenceNumber,
 }
 
-/// A reply the receive agreements owe, lent the controller's step.
-pub struct RxReply<'a, E, M, const COUNT: usize> {
-    engine: Reach<'a, E, M>,
-    reply: RxBlockAckReply,
-    lane: RxLane<COUNT>,
-}
-
-impl<
-    'id,
-    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
-    I: InterfaceRole,
-    const PEERS: usize,
-    const COUNT: usize,
-    const LENT: usize,
-    const GROUPS: usize,
-    const AGREEMENTS: usize,
-    const MSDU: usize,
-    const BYTES: usize,
-    const FRAMES: usize,
-    const WINDOW: usize,
-> RxReply<'_, engine!(), part!(), COUNT>
-{
-    /// The Action body to send.
-    pub const fn body(&self) -> &[u8] {
-        self.reply.body()
-    }
-
-    /// The reply went: it is owed no more.
-    pub fn sent(self) {
-        let Self {
-            mut engine, lane, ..
-        } = self;
-        engine.part_mut().agreements.sent(lane);
-    }
-}
-
 /// What an interface's receive rule is now ([`FlowingData::rule`]).
 pub enum ReceiveRule<'a, 'id, I> {
     /// None is set.
@@ -2078,6 +2060,7 @@ where
         if I::ROLE == VifRole::AccessPoint {
             engine.0.unlink_group(turn);
         }
+        withdraw_own::<I, _, PEERS, _, _>(turn.port);
         let Engine { receive, parts, .. } = &mut *engine.0;
         let part = parts.part_mut();
         receive.stop(turn.port, part.links(), turn.now);
@@ -2206,18 +2189,6 @@ where
         more_than(&self.engine.0.queues, port, self.peer.peer(), 0)
     }
 
-    /// The BlockAckReq owed for `tid`, to its window's head: the plane's
-    /// window holds the debt.
-    pub fn bar_owed(&self, tid: WmmUserPriority) -> Option<SequenceNumber> {
-        self.engine.part().plane.bar_owed(self.peer.queue(tid))
-    }
-
-    /// The BlockAckReq owed for `tid` went: it is owed no more.
-    pub fn bar_sent(&mut self, tid: WmmUserPriority) {
-        let queue = self.peer.queue(tid);
-        self.engine.part_mut().plane.bar_sent(queue);
-    }
-
     /// The TID's transmit agreement ended.
     pub fn tx_agreement_ended<
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
@@ -2245,29 +2216,6 @@ where
         }
     }
 
-    /// A Block Ack Action of the peer the controller took from a
-    /// protected frame ([`Told::frame`]) and verified: the agreements take
-    /// it in one receive round, in which what it released is delivered. The
-    /// engine has no key of management frames, so on a link that protects
-    /// them ([`PeerLink::management`](crate::plane::PeerLink::management))
-    /// this is an Action's one way to the agreements.
-    pub fn verified_action<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        action: BlockAckAction,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
-        let radio = &mut *self.engine.0;
-        let Rounded { rest, .. } = radio.receive_round(Some((self.peer.peer(), action)), turn);
-        // A wait the round ended (the air quiet for a key) advances.
-        rest.and(radio.advance_places(turn))
-    }
-
     /// Take the next number of the link's own space, for a frame of the
     /// controller that carries it (management, EAPOL, a non-QoS BSS's data).
     /// `None` never for a linked peer's handle, which borrows the engine.
@@ -2292,19 +2240,6 @@ where
                 number,
             }),
         }
-    }
-
-    /// The reply the receive agreements owe the peer (an ADDBA Response
-    /// or a DELBA body), when they owe one: the controller sends it, then
-    /// says so ([`RxReply::sent`]).
-    pub fn rx_reply(&mut self) -> Option<RxReply<'_, engine!(), part!(), COUNT>> {
-        let part = self.engine.part();
-        let (lane, reply) = part.agreements.next_reply(self.peer.index())?;
-        Some(RxReply {
-            engine: self.engine.lent(),
-            reply,
-            lane,
-        })
     }
 
     /// The link's state, for the crate's search.
@@ -2543,6 +2478,7 @@ where
                 let _: Withdrawn = withdraw_queue(peer.queue(tid).id::<PEERS>(), port, events);
             }
         }
+        withdraw_own::<I, _, PEERS, _, _>(port);
         if I::ROLE == VifRole::AccessPoint {
             let _: Withdrawn =
                 withdraw_queue(QueueId::new(names::group(), GROUP_TID), port, events);
@@ -2996,7 +2932,7 @@ where
             };
             let _: Option<KeyWritten> = group.write(turn.port, || None, stays);
         }
-        engine.0.receive_round(None, turn).rest
+        engine.0.receive_round(turn).rest
     }
 }
 
@@ -3541,8 +3477,45 @@ fn here<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
 where
     P: EngineTx<'id, PEERS, BYTES, FRAMES>,
 {
-    let now = port.queue(queue);
+    let now = port.queue(queue.list());
     now.waiting().get().saturating_add(now.lent.get())
+}
+
+/// Withdraw what the interface of role `I` wrote itself: every link of it ended, and nobody is owed
+/// it any more.
+fn withdraw_own<
+    'id,
+    I: InterfaceRole,
+    P,
+    const PEERS: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+>(
+    port: &mut P,
+) where
+    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+{
+    for list in TxList::own(I::ROLE) {
+        // One frame of it lies in the port at most.
+        let _: Option<Frame> = port.withdraw(list);
+    }
+}
+
+/// Whether the port has a buffer for the network beside the one that is the engine's
+/// ([`OWN_BLOCKS`]), which is free unless what the engine wrote lies in it.
+fn spares<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(port: &P) -> bool
+where
+    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+{
+    let own = [VifRole::Station, VifRole::AccessPoint]
+        .into_iter()
+        .flat_map(TxList::<PEERS>::own)
+        .map(|list| port.queue(list).laid.get())
+        .fold(0, usize::saturating_add);
+    port.buffers_free()
+        .get()
+        .saturating_add(own.min(OWN_BLOCKS))
+        > OWN_BLOCKS
 }
 
 /// No buffer is free: of the peers that are held or sleep the one that waits longest
@@ -3587,7 +3560,7 @@ where
             .into_iter()
             .map(move |tid| QueueId::new(peer, tid))
             .filter(|queue| {
-                let now = port.queue(*queue);
+                let now = port.queue(queue.list());
                 !going.has(*queue) && now.waiting().get() != 0 && now.out.get() == 0
             })
             .min_by_key(|queue| rank(queue.tid()))
@@ -3598,7 +3571,7 @@ where
     let Some((_, queue)) = longest else {
         return false;
     };
-    let Some(record) = port.withdraw(queue) else {
+    let Some(record) = port.withdraw(queue.list()) else {
         return false;
     };
     report(events, || DataEvent::DataLost(DataLoss::HeldTooLong));

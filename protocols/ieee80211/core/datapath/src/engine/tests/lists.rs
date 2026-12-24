@@ -31,8 +31,7 @@ fn chains_end<'id, const CLIENTS: usize, const PEERS: usize>(
     engine: &mut ApEngine<'id, CLIENTS, PEERS, 8>,
     around: &mut Around<'id, AccessPointModel<CLIENTS>>,
 ) where
-    AccessPointModel<CLIENTS>:
-        Queues<Queue = QueueId<PEERS>, Grant = Grant<ModelRoom, PEERS, MSDU>>,
+    AccessPointModel<CLIENTS>: Queues<Queue = TxList<PEERS>, Grant = Grant<ModelRoom, PEERS, MSDU>>,
 {
     for category in WmmAccessCategory::ALL {
         around.port.set_air(category, Air::Ack);
@@ -51,8 +50,7 @@ fn offer_each<'id, const CLIENTS: usize, const PEERS: usize>(
     first: u32,
     client: [u8; 6],
 ) where
-    AccessPointModel<CLIENTS>:
-        Queues<Queue = QueueId<PEERS>, Grant = Grant<ModelRoom, PEERS, MSDU>>,
+    AccessPointModel<CLIENTS>: Queues<Queue = TxList<PEERS>, Grant = Grant<ModelRoom, PEERS, MSDU>>,
 {
     for (id, tid) in (first..).zip(EACH) {
         around.net.offer(id, tid, client);
@@ -178,12 +176,18 @@ fn a_client_that_carries_gets_the_buffers_of_the_one_held_longest() {
         }
         // The one that carries has a chain on the air in every category.
         offer_each(&mut *engine, &mut around, 1, client(CARRIES));
-        // Seven clients fill the port, four frames each, and are held.
-        for (first, index) in (5..).step_by(4).zip([LONGEST, 0, 1, 2, 4, 5, 6]) {
+        // Seven clients fill the port, four frames each but the last, whose fourth would take
+        // the engine's own buffer, and are held.
+        for (first, index) in (5..).step_by(4).zip([LONGEST, 0, 1, 2, 4, 5]) {
             offer_each(&mut *engine, &mut around, first, client(index));
             let _ = linked!(engine, index).hold(&mut around.turn());
         }
-        assert_eq!(laid(&around).len(), 32, "every buffer is taken");
+        for (id, tid) in (29..32).zip(EACH) {
+            around.net.offer(id, tid, client(6));
+        }
+        let _ = engine.offered(&mut around.turn());
+        let _ = linked!(engine, 6).hold(&mut around.turn());
+        assert_eq!(laid(&around).len(), DATA_BUFFERS, "every buffer is taken");
         // Held again, it is held as long as it was.
         let _ = linked!(engine, LONGEST).hold(&mut around.turn());
         assert!(around.seen.0.is_empty());

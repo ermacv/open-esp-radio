@@ -19,10 +19,10 @@ use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AmpduRate, BackoffDraw, BackoffSource, BlockAckReport, FrameRoom, FrontLength,
-    HardwareIs, Ieee80211Capabilities, InterfaceRole, Laying, NoBuffer, NotLaid, OpenGate,
-    PortBase, PortRate, PortRates, Protection, Publish, Published, QueueNow, RetryPlan, RetryStage,
-    Sent, SentOf, Settlement, SingleEnd, Station, SupportedEdca, TxOutcome, TxPort, TxTypes,
-    Waiting,
+    HardwareIs, Ieee80211Capabilities, InterfaceRole, Laying, LayingBlock, NoBuffer, NotLaid,
+    OpenGate, PortBase, PortRate, PortRates, Protection, Publish, Published, QueueNow, RetryPlan,
+    RetryStage, Sent, SentOf, Settlement, SingleEnd, Station, SupportedEdca, TxOutcome, TxPort,
+    TxTypes, Waiting,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
@@ -32,7 +32,7 @@ use oer_protocols_ieee80211_core_datapath::plane::{
     AggregateRates, BssData, DataLink, DataPlane, Form, HtLimits, NewLink, Order, PeerLink,
     PlanRates, PpduPlan, Publishing, Starting, TxWindow,
 };
-use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
+use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::NextWindow;
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
@@ -47,7 +47,7 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{NoDenial, TxSent};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::TxRoom;
-use oer_soc_espressif_family_radio_ieee80211_transmit_book::Room;
+use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Block, Room};
 use service::{AmpduAir, Disturb, SingleAir, StreamCipher, StreamEnded, StreamPpdu, Streamed};
 
 /// The time a stream's MSDU has to leave, in TU: longer than its longest
@@ -175,23 +175,24 @@ impl<'id, K: SettleCounter> PortBase<'id> for Transmit<'_, '_, '_, '_, '_, 'id, 
 
 impl<K: SettleCounter> TxTypes for Transmit<'_, '_, '_, '_, '_, '_, K> {
     type Room = Room<TxRoom<BUFFERS, BYTES>, BUFFERS>;
+    type Block = Block<TxRoom<BUFFERS, BYTES>, BUFFERS>;
     type Ack = MacAckSnr;
     type BlockAck = MacAckSnr;
     type Denial = NoDenial;
 }
 
 impl<'id, K: SettleCounter>
-    TxPort<QueueId<1>, Record, SinglePlan<'id>, AggregatePlan<'id>, BYTES, BUFFERS>
+    TxPort<TxList<1>, Record, SinglePlan<'id>, AggregatePlan<'id>, BYTES, BUFFERS>
     for Transmit<'_, '_, '_, '_, '_, 'id, K>
 {
-    fn lend(&mut self, queue: QueueId<1>, front: FrontLength) -> Result<Self::Room, NoBuffer> {
+    fn lend(&mut self, queue: TxList<1>, front: FrontLength) -> Result<Self::Room, NoBuffer> {
         self.port.lend(queue, front)
     }
 
     fn lay<I: InterfaceRole, T>(
         &mut self,
         room: Self::Room,
-        write: impl FnOnce(QueueId<1>, &mut [u8]) -> Result<Laying<Record, BYTES>, T>,
+        write: impl FnOnce(TxList<1>, &mut [u8]) -> Result<Laying<Record, BYTES>, T>,
     ) -> Result<(), NotLaid<T>> {
         self.port.lay::<I, T>(room, write)
     }
@@ -200,17 +201,39 @@ impl<'id, K: SettleCounter>
         self.port.unused(room);
     }
 
+    fn lend_block(&mut self) -> Result<Self::Block, NoBuffer> {
+        self.port.lend_block()
+    }
+
+    fn lay_block<I: InterfaceRole, T>(
+        &mut self,
+        queue: TxList<1>,
+        block: Self::Block,
+        length: Length<BYTES>,
+        write: impl FnOnce(&mut [u8]) -> Result<LayingBlock<Record>, T>,
+    ) -> Result<(), T> {
+        self.port.lay_block::<I, T>(queue, block, length, write)
+    }
+
+    fn block_unused(&mut self, block: Self::Block) {
+        self.port.block_unused(block);
+    }
+
+    fn buffers_free(&self) -> Length<BUFFERS> {
+        self.port.buffers_free()
+    }
+
     fn rooms_out(&self) -> Length<BUFFERS> {
         self.port.rooms_out()
     }
 
-    fn disown(&mut self, queue: QueueId<1>) {
+    fn disown(&mut self, queue: TxList<1>) {
         self.port.disown(queue);
     }
 
     fn publish<C: Ieee80211Capabilities>(
         &mut self,
-        queue: QueueId<1>,
+        queue: TxList<1>,
         publication: &mut impl Publish<Record, SinglePlan<'id>, AggregatePlan<'id>, C>,
     ) -> Published<Record> {
         self.port.publish(queue, publication)
@@ -218,13 +241,13 @@ impl<'id, K: SettleCounter>
 
     fn settle<T: Settlement<Record>>(
         &mut self,
-        ended: impl FnOnce(QueueId<1>, SentOf<Self, SinglePlan<'id>, AggregatePlan<'id>>) -> T,
+        ended: impl FnOnce(TxList<1>, SentOf<Self, SinglePlan<'id>, AggregatePlan<'id>>) -> T,
     ) -> Option<T> {
         let Self { port, seen: at, .. } = self;
         port.settle(|queue, sent| ended(queue, seen(at, sent)))
     }
 
-    fn queue(&self, queue: QueueId<1>) -> QueueNow<BUFFERS> {
+    fn queue(&self, queue: TxList<1>) -> QueueNow<BUFFERS> {
         self.port.queue(queue)
     }
 
@@ -232,11 +255,11 @@ impl<'id, K: SettleCounter>
         self.port.air(category)
     }
 
-    fn withdraw(&mut self, queue: QueueId<1>) -> Option<Record> {
+    fn withdraw(&mut self, queue: TxList<1>) -> Option<Record> {
         self.port.withdraw(queue)
     }
 
-    fn rewrite(&mut self, queue: QueueId<1>, write: impl FnMut(&mut Record, Waiting<'_>)) {
+    fn rewrite(&mut self, queue: TxList<1>, write: impl FnMut(&mut Record, Waiting<'_>)) {
         self.port.rewrite(queue, write)
     }
 }
@@ -271,7 +294,7 @@ impl Source<'_> {
         let Ok(front) = self.plane.may_lend(tx, |_| true, self.queue) else {
             return Took::Waits;
         };
-        let Ok(mut room) = tx.lend(self.queue.id(), front) else {
+        let Ok(mut room) = tx.lend(self.queue.id().list(), front) else {
             return Took::Waits;
         };
         let payload = self
@@ -615,7 +638,7 @@ impl<'id> Sender<'_, 'id> {
             };
             self.lay(access, timer, &mut seen, &mut laying, most)?;
             let waiting = self.with_transmit(access, timer, &mut seen, |tx| {
-                tx.queue(queue.id()).waiting().get()
+                tx.queue(queue.id().list()).waiting().get()
             });
             if waiting == 0 {
                 if seen.tally.laid >= request.frames {
@@ -655,8 +678,10 @@ impl<'id> Sender<'_, 'id> {
                 // an aggregate fills the buffers, so the next frame is laid
                 // into the one the withdrawal gave.
                 self.lay(access, timer, &mut seen, &mut laying, request.frames)?;
-                self.with_transmit(access, timer, &mut seen, |tx| tx.withdraw(queue.id()))
-                    .ok_or((tx_phase::STREAM, 3))?;
+                self.with_transmit(access, timer, &mut seen, |tx| {
+                    tx.withdraw(queue.id().list())
+                })
+                .ok_or((tx_phase::STREAM, 3))?;
                 seen.tally.withdrawn = seen.tally.withdrawn.saturating_add(1);
                 self.lay(access, timer, &mut seen, &mut laying, request.frames)?;
                 disturb = Disturb::Nothing;

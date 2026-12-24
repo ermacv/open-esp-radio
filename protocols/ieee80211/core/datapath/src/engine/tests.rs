@@ -29,6 +29,9 @@ use oer_protocols_ieee80211_testing_model::{
     ModelLent, ModelPort, ModelRoom, Went,
 };
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
+use oer_protocols_ieee80211_wire::block_ack::frame::{
+    BlockAckAction, parse_block_ack_action, parse_compressed_block_ack_request,
+};
 use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, PeerQos};
 use oer_protocols_ieee80211_wire::phy::{
     HtGuardInterval, HtMcs, HtRate, LegacyRate, PhyRate, PpduBandwidth,
@@ -58,6 +61,7 @@ mod search_window;
 mod sleep;
 mod sleeper;
 mod stray;
+mod written;
 
 /// The pressure episode's bound the tests' engines take: the deleted
 /// actor's 10 ms.
@@ -107,7 +111,7 @@ pub(super) type StationEngine<'id, const LENT: usize> =
 pub(super) type StationEngineOn<'id, const LENT: usize, const P: usize, const W: usize> =
     EngineOfStation<
         'id,
-        ModelPort<'id, StationModel, P, Frame, QueueId<1>>,
+        ModelPort<'id, StationModel, P, Frame, TxList<1>>,
         LENT,
         MODEL_GROUPS,
         MODEL_AGREEMENTS,
@@ -122,7 +126,7 @@ pub(super) type StationEngineOn<'id, const LENT: usize, const P: usize, const W:
 pub(super) type ApEngine<'id, const CLIENTS: usize, const PEERS: usize, const LENT: usize> =
     EngineOfAccessPoint<
         'id,
-        ModelPort<'id, AccessPointModel<CLIENTS>, MODEL_PLACES, Frame, QueueId<PEERS>>,
+        ModelPort<'id, AccessPointModel<CLIENTS>, MODEL_PLACES, Frame, TxList<PEERS>>,
         PEERS,
         CLIENTS,
         LENT,
@@ -589,8 +593,6 @@ pub(super) struct Controller {
     pub clients: Vec<Heard>,
     /// The frames read as each was told.
     pub frames_at_client: Vec<usize>,
-    /// The peers a reply of the receive agreements was told owed to.
-    pub replies: Vec<u8>,
     /// The key ID of each group frame told as taken while two group keys were installed.
     pub groups_heard: Vec<u8>,
 }
@@ -642,10 +644,6 @@ impl<'id> Told<'id> for Controller {
         });
     }
 
-    fn reply_owed<const PEERS: usize>(&mut self, peer: Peer<PEERS>) {
-        self.replies.push(peer.to_u8());
-    }
-
     fn group_heard<const PEERS: usize>(&mut self, _peer: Peer<PEERS>, key_id: GroupKeyId) {
         self.groups_heard.push(key_id.get());
     }
@@ -663,6 +661,75 @@ impl<'id> Told<'id> for Controller {
         self.of.push((peer, role));
         self.frames.push((peer, frame.bytes.to_vec()));
     }
+}
+
+/// What the engine wrote itself.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Own {
+    /// An ADDBA Response of this TID.
+    Response(u8),
+    /// A recipient's DELBA of this TID.
+    Delba(u8),
+    /// A BlockAckReq of this TID to this number.
+    Request(u8, u16),
+}
+
+/// What `mpdu` is of the engine's own, and whom it is for; `None` for data.
+pub(super) fn own(mpdu: &[u8]) -> Option<([u8; 6], Own)> {
+    let to = mpdu[4..10].try_into().unwrap();
+    if let Some(request) = parse_compressed_block_ack_request(mpdu) {
+        let start = request.starting_sequence.get();
+        return Some((to, Own::Request(request.tid.get(), start)));
+    }
+    if mpdu[0] != 0xd0 {
+        assert_eq!(mpdu[0] & 0x0c, 0x08, "data");
+        return None;
+    }
+    let body = &mpdu[if mpdu[1] & 0x40 == 0 { 24 } else { 32 }..];
+    let what = match parse_block_ack_action(body).unwrap() {
+        BlockAckAction::AddbaResponse { parameters, .. } => Own::Response(parameters.tid().get()),
+        BlockAckAction::Delba { tid, .. } => Own::Delba(tid.get()),
+        BlockAckAction::AddbaRequest { .. } => panic!("the engine asks for no agreement"),
+    };
+    Some((to, what))
+}
+
+/// The buffers of the model that the network's frames may take.
+pub(super) const DATA_BUFFERS: usize = MODEL_TX_BUFFERS - OWN_BLOCKS;
+
+/// What the engine wrote itself of what went, taken out of what the port published.
+pub(super) fn take_own<L: Queues, const P: usize>(around: &mut Around<'_, L, P>) -> Vec<Vec<u8>> {
+    let mut taken = Vec::new();
+    around.port.published_mut().retain(|went| {
+        let is_own = own(&went.frames[0]).is_some();
+        if is_own {
+            taken.extend(went.frames.iter().cloned());
+        }
+        !is_own
+    });
+    taken
+}
+
+/// Let the engine write what it owes and its peers acknowledge it: whom each frame was for and what
+/// it was, in their order.
+macro_rules! own_frames {
+    ($engine:expr, $around:expr) => {{
+        let mut went = Vec::new();
+        $around.port.set_air(WmmAccessCategory::Voice, Air::Ack);
+        for _ in 0..4 {
+            let _ = $engine.round(&mut $around.turn());
+            let _ = $engine.transmitted(&mut $around.turn());
+            went.extend($crate::engine::tests::take_own(&mut $around));
+        }
+        $around.port.set_air(WmmAccessCategory::Voice, Air::Hold);
+        went
+    }};
+}
+pub(super) use own_frames;
+
+/// The same of the engine's peers and kinds alone.
+pub(super) fn named_own(frames: &[Vec<u8>]) -> Vec<([u8; 6], Own)> {
+    frames.iter().map(|mpdu| own(mpdu).unwrap()).collect()
 }
 
 /// HT MCS 7 on 20 MHz.
@@ -818,7 +885,6 @@ impl<'id, L: Queues, const P: usize> Around<'id, L, P> {
                 of: Vec::new(),
                 clients: Vec::new(),
                 frames_at_client: Vec::new(),
-                replies: Vec::new(),
                 groups_heard: Vec::new(),
             },
             micros: 1,
@@ -849,7 +915,7 @@ impl<'id, L: Queues, const P: usize> Around<'id, L, P> {
 pub(super) type StationPart<'id, const P: usize = MODEL_PLACES, const W: usize = MODEL_WINDOW> =
     super::Part<
         'id,
-        ModelPort<'id, StationModel, P, Frame, QueueId<1>>,
+        ModelPort<'id, StationModel, P, Frame, TxList<1>>,
         StationRole,
         1,
         MODEL_GROUPS,
@@ -860,7 +926,7 @@ pub(super) type StationPart<'id, const P: usize = MODEL_PLACES, const W: usize =
 /// The access point's part of its engine.
 pub(super) type ApPart<'id, const CLIENTS: usize, const PEERS: usize> = super::Part<
     'id,
-    ModelPort<'id, AccessPointModel<CLIENTS>, MODEL_PLACES, Frame, QueueId<PEERS>>,
+    ModelPort<'id, AccessPointModel<CLIENTS>, MODEL_PLACES, Frame, TxList<PEERS>>,
     AccessPointRole,
     CLIENTS,
     0,
@@ -883,8 +949,7 @@ pub(super) fn ap_flowing<'e, 'id, const CLIENTS: usize, const PEERS: usize, cons
     engine: &'e mut ApEngine<'id, CLIENTS, PEERS, LENT>,
 ) -> FlowingData<'e, ApEngine<'id, CLIENTS, PEERS, LENT>, ApPart<'id, CLIENTS, PEERS>>
 where
-    AccessPointModel<CLIENTS>:
-        Queues<Queue = QueueId<PEERS>, Grant = Grant<ModelRoom, PEERS, MSDU>>,
+    AccessPointModel<CLIENTS>: Queues<Queue = TxList<PEERS>, Grant = Grant<ModelRoom, PEERS, MSDU>>,
 {
     match engine.access_point() {
         DataPlace::Flowing(flowing) => flowing,
@@ -1261,11 +1326,10 @@ fn a_key_change_owes_a_block_ack_request_for_a_transmitted_frame_it_sent_home() 
         // home.
         assert_eq!(around.told.keys, [KeyWritten::Installed]);
         assert_eq!(around.net.home(), [1, 2]);
-        let mut owed = None;
-        linked(&mut *engine, |peer| {
-            owed = peer.bar_owed(WmmUserPriority::UP0)
-        });
-        assert_eq!(owed.map(SequenceNumber::get), Some(2));
+        assert_eq!(
+            named_own(&take_own(&mut around)),
+            [(ACCESS_POINT_ADDRESS, Own::Request(0, 2))]
+        );
     });
 }
 
@@ -1307,12 +1371,11 @@ fn a_key_change_owes_a_block_ack_request_to_the_next_number_and_it_ends_once_sen
             ],
             "the kept frames and the one laid under the old key were withdrawn"
         );
-        linked(&mut *engine, |peer| {
-            let owed = peer.bar_owed(WmmUserPriority::UP0);
-            assert_eq!(owed.map(SequenceNumber::get), Some(2));
-            peer.bar_sent(WmmUserPriority::UP0);
-            assert_eq!(peer.bar_owed(WmmUserPriority::UP0), None);
-        });
+        assert_eq!(
+            named_own(&take_own(&mut around)),
+            [(ACCESS_POINT_ADDRESS, Own::Request(0, 2))]
+        );
+        assert!(own_frames!(engine, around).is_empty(), "once");
         // 4 goes under the new key with the number 3 gave back.
         around.net.offer(4, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
@@ -1550,6 +1613,7 @@ fn an_aggregates_retry_spends_the_attempts_of_its_missed_frames() {
         let mut home = around.net.home().clone();
         home.sort_unstable();
         assert_eq!(home, [1, 2, 3]);
+        assert_eq!(take_own(&mut around).len(), 1);
         assert_eq!(around.port.published().len(), 2, "no third attempt");
     });
 }
@@ -2304,7 +2368,7 @@ fn access_point<'e, 'id, const CLIENTS: usize, const PEERS: usize, const LENT: u
 )
 where
     AccessPointModel<CLIENTS>:
-        Queues<Queue = QueueId<PEERS>, Grant = Grant<ModelRoom, PEERS, MSDU>> + Clients<CLIENTS>,
+        Queues<Queue = TxList<PEERS>, Grant = Grant<ModelRoom, PEERS, MSDU>> + Clients<CLIENTS>,
 {
     let (engine, around, _, _) = access_point_with_radio(run, slot, budget);
     (engine, around)
@@ -2323,7 +2387,7 @@ fn access_point_with_radio<'e, 'id, const CLIENTS: usize, const PEERS: usize, co
 )
 where
     AccessPointModel<CLIENTS>:
-        Queues<Queue = QueueId<PEERS>, Grant = Grant<ModelRoom, PEERS, MSDU>> + Clients<CLIENTS>,
+        Queues<Queue = TxList<PEERS>, Grant = Grant<ModelRoom, PEERS, MSDU>> + Clients<CLIENTS>,
 {
     let Running {
         port,
@@ -2849,7 +2913,7 @@ fn the_sizes_of_the_values_built_into_a_variant() {
     use core::mem::size_of;
     type Station = super::Part<
         'static,
-        ModelPort<'static, StationModel, MODEL_PLACES, Frame, QueueId<1>>,
+        ModelPort<'static, StationModel, MODEL_PLACES, Frame, TxList<1>>,
         StationRole,
         1,
         MODEL_GROUPS,
@@ -2858,7 +2922,7 @@ fn the_sizes_of_the_values_built_into_a_variant() {
     >;
     type Ap = super::Part<
         'static,
-        ModelPort<'static, AccessPointModel<2>, MODEL_PLACES, Frame, QueueId<2>>,
+        ModelPort<'static, AccessPointModel<2>, MODEL_PLACES, Frame, TxList<2>>,
         AccessPointRole,
         2,
         MODEL_GROUPS,
@@ -2940,6 +3004,10 @@ fn a_member_missed_within_its_lifetime_is_kept_and_one_missed_after_it_is_droppe
         let _ = engine.transmitted(&mut around.turn());
         assert!(laid(&around).is_empty(), "{}", shown(&around));
         assert_eq!(expired(&around), 2, "{}", shown(&around));
+        assert_eq!(
+            named_own(&take_own(&mut around)),
+            [(ACCESS_POINT_ADDRESS, Own::Request(0, 3))]
+        );
         assert_eq!(around.port.published().len(), 2);
     });
 }
@@ -2981,6 +3049,7 @@ fn a_kept_member_that_ages_while_the_gate_closes_is_withdrawn_expired_when_it_op
         let _ = engine.round(&mut around.turn());
         assert_eq!(laid(&around), [2, 3], "{}", shown(&around));
         let _ = open_gate!(station_flowing(&mut *engine), around);
+        assert_eq!(take_own(&mut around).len(), 1);
         assert_eq!(around.port.published().len(), 1, "nothing went again");
         assert!(laid(&around).is_empty(), "{}", shown(&around));
         assert_eq!(expired(&around), 2);
@@ -3049,7 +3118,7 @@ fn an_engines_window_is_refused_exactly_at_its_bounds() {
     let staging = "a port stages into at most the contract's PLACES";
     let capability = "the receive window is 1 to the capabilities' rx_block_ack_max_window";
     let below = "the receive window is below the port's staging places: WINDOW < STAGING";
-    let refusal = |staging, window, max_window| engine_refusal(staging, window, max_window, 1, 1);
+    let refusal = |staging, window, max_window| engine_refusal(staging, window, max_window, 1, 2);
     assert_eq!(refusal(PLACES, 16, 64), None);
     assert_eq!(refusal(PLACES + 1, 16, 64), Some(staging));
     assert_eq!(refusal(17, 16, 64), None);
@@ -3066,7 +3135,7 @@ fn an_engines_window_is_refused_exactly_at_its_bounds() {
 #[test]
 fn a_port_of_no_subframe_is_refused() {
     let window = oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::new(64);
-    let of = |subframes| super::engine_refusal(PLACES, 16, window, subframes, 1, 1);
+    let of = |subframes| super::engine_refusal(PLACES, 16, window, subframes, 1, 2);
     let refused = Some("a port's A-MPDU has one subframe at least");
     assert_eq!(of(ChainLength::ZERO), refused);
     assert_eq!(of(ChainLength::constant::<1>()), None);
@@ -3074,10 +3143,12 @@ fn a_port_of_no_subframe_is_refused() {
 
 #[test]
 fn an_engines_buffers_out_are_refused_exactly_at_their_bounds() {
-    let refused = Some("the buffers out at once are 1 to the port's FRAMES");
+    let refused = Some(
+        "the buffers out at once are 1 to one less than the port's FRAMES: one is the engine's",
+    );
     let of = |lent, frames| engine_refusal(PLACES, 16, 64, lent, frames);
     assert_eq!(
-        [of(0, 8), of(1, 8), of(8, 8), of(9, 8)],
+        [of(0, 8), of(1, 8), of(7, 8), of(8, 8)],
         [refused, None, None, refused]
     );
 }

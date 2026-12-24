@@ -13,9 +13,12 @@ use oer_protocols_ieee80211_contracts_lower_mac as port;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, BackoffDraw, BlockAckReport, ChainKey, Contention, Delivery, EdcaParameterSet,
     FrameRoom, FrameSet, FrontLength, HardwareIs, Ieee80211Capabilities, IndeterminateCause, Joins,
-    Laying, NoBuffer, NotLaid, PairwiseAt, Ppdu, Publish, Published, QueueNow, RemainingLifetime,
-    Seal, Sent, Settlement, SingleEnd, SingleResponse, Station, SupportedEdca, TxOutcome, TxPort,
-    TxTypes, Waiting,
+    Laying, LayingBlock, NoBuffer, NotLaid, PairwiseAt, Ppdu, Publish, Published, QueueNow,
+    RemainingLifetime, Seal, Sent, Settlement, SingleEnd, SingleResponse, Station, SupportedEdca,
+    TxOutcome, TxPort, TxTypes, Waiting,
+};
+use oer_protocols_ieee80211_wire::block_ack::frame::{
+    encode_block_ack_request, parse_compressed_block_ack_request,
 };
 use oer_protocols_ieee80211_wire::frame::{sequence_control, write_sequence_control};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
@@ -56,6 +59,8 @@ pub trait TxHarness<const BYTES: usize, const FRAMES: usize> {
     fn single(&self) -> Self::Single;
     /// The same of one that solicits no response, as a frame to a group.
     fn unsolicited(&self) -> Self::Single;
+    /// The same of one that solicits a BlockAck, as a BlockAckReq.
+    fn asking(&self) -> Self::Single;
     /// An aggregate's publication.
     fn aggregate(&self) -> Self::Aggregate;
     /// What tells one publication from another.
@@ -122,8 +127,13 @@ fn mpdu(tag: u8, length: usize) -> Vec<u8> {
 
 /// The BlockAck a device's model answers a chain of the suite's MPDUs
 /// `frames` with, acknowledging those `acknowledged` names by their
-/// positions: its window begins at the first one's sequence number.
+/// positions: its window begins at the first one's sequence number. A BlockAckReq is answered with
+/// the window that it names, whose bits are `acknowledged`'s.
 pub fn block_ack(frames: &[Vec<u8>], acknowledged: FrameSet) -> BlockAckReport {
+    let asked = frames.first().map(Vec::as_slice);
+    if let Some(request) = asked.and_then(parse_compressed_block_ack_request) {
+        return BlockAckReport::new(request.starting_sequence, acknowledged.bits());
+    }
     let numbers = frames
         .iter()
         .map(|mpdu| {
@@ -436,7 +446,13 @@ impl Settle {
             let (single, report, unknown) = match sent {
                 Sent::Single { outcome, .. } => (
                     true,
-                    None,
+                    match &outcome {
+                        TxOutcome::Ended(SingleEnd::Delivered {
+                            response: SingleResponse::BlockAck { report, .. },
+                            ..
+                        }) => Some(*report),
+                        _ => None,
+                    },
                     match outcome {
                         TxOutcome::Indeterminate(cause) => Some(cause),
                         _ => None,
@@ -1422,6 +1438,85 @@ pub fn a_frame_that_solicits_nothing_ends_as_delivered<
     drop(harness.went());
 }
 
+/// **A block is lent for no queue**: it has a whole buffer and no front, counts for no queue and
+/// not among the rooms that are out, and is not disowned with a queue's. Laid, it names its
+/// queue, whose last frame it is then, as it was encoded and numbered; one that was refused or
+/// came back unused is free. A stop changes nothing of one that is lent.
+pub fn a_block_is_lent_for_no_queue_and_laid_in_one<
+    const BYTES: usize,
+    const FRAMES: usize,
+    H: TxHarness<BYTES, FRAMES>,
+>(
+    harness: &mut H,
+) {
+    use WmmAccessCategory as Ac;
+    let free = |harness: &mut H| harness.port().buffers_free().get();
+    let whole = |harness: &mut H, tag: u8, length: usize| {
+        let mut block = harness
+            .port()
+            .lend_block()
+            .unwrap_or_else(|_| panic!("one is free"));
+        assert_eq!(block.front().get(), 0);
+        let octets = block.octets();
+        assert_eq!(octets.len(), BYTES, "a whole buffer");
+        octets[..length].copy_from_slice(&mpdu(tag, length));
+        block
+    };
+    assert_eq!(free(harness), FRAMES);
+    let first = whole(harness, 2, 40);
+    let other = whole(harness, 9, 30);
+    assert_eq!(free(harness), FRAMES - 2);
+    assert_eq!(harness.port().rooms_out().get(), 0, "it is no room");
+    harness.port().disown(Ac::BestEffort);
+    harness.stop();
+    lay(harness, Ac::BestEffort, 1, 40).expect("a buffer is free");
+    let length = Length::new(40).expect("the frame fits the buffer");
+    let laid = harness
+        .port()
+        .lay_block::<Station, ()>(Ac::BestEffort, first, length, |mpdu| {
+            assert_eq!(mpdu.len(), 40, "the MPDU's octets and no more");
+            mpdu[10] = REWRITTEN;
+            Ok(LayingBlock {
+                seal: Seal::Open,
+                record: Record::laid(2),
+            })
+        });
+    assert_eq!(laid, Ok(()));
+    let refused = harness
+        .port()
+        .lay_block::<Station, u8>(Ac::BestEffort, other, length, |_| Err(7));
+    assert_eq!(refused, Err(7));
+    assert_eq!(now(harness, Ac::BestEffort).0, 2);
+    assert_eq!(free(harness), FRAMES - 2);
+    let unused = whole(harness, 3, 24);
+    harness.port().block_unused(unused);
+    drop(harness.went());
+    harness.answer(Ac::BestEffort, Answer::Ack);
+    for tag in [1, 2] {
+        let single = harness.single();
+        let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
+        assert_eq!(
+            harness.port().publish(Ac::BestEffort, &mut choice),
+            Published::Sent
+        );
+        assert_eq!(choice.asked, [tag], "in the order of the lays");
+        let mut expected = mpdu(tag, 40);
+        if tag == 2 {
+            expected[10] = REWRITTEN;
+        }
+        assert_eq!(harness.went(), [[expected]]);
+        drop(settle_all(harness, &[]));
+    }
+    // Every buffer may be a block, and then none is left for a queue.
+    let blocks: Vec<_> = (0..FRAMES).map(|_| whole(harness, 4, 24)).collect();
+    assert!(harness.port().lend_block().is_err());
+    assert!(harness.port().lend(Ac::Voice, front(24)).is_err());
+    for block in blocks {
+        harness.port().block_unused(block);
+    }
+    assert_eq!(free(harness), FRAMES);
+}
+
 /// **A chain is of one seal**: the first frame of another seal than the head's ends the chain,
 /// and nobody is asked whether it joins, nor shown it as the one after the head. The key is
 /// asked of a sealed chain alone, once, of its head: an open one is started without a question.
@@ -1472,6 +1567,60 @@ pub fn a_chain_is_of_one_seal<
     assert_eq!(now(harness, Ac::BestEffort), (0, 0, HardwareIs::Free));
 }
 
+/// **A BlockAckReq is answered by a BlockAck**: a single that solicits one ends with the
+/// recipient's window, from the number that the request names, and its bits; without an answer it
+/// ends as any single does.
+pub fn a_single_that_asks_for_a_block_ack_is_told_it<
+    const BYTES: usize,
+    const FRAMES: usize,
+    H: TxHarness<BYTES, FRAMES>,
+>(
+    harness: &mut H,
+) {
+    use WmmAccessCategory as Ac;
+    let start = number(1).wrapping_add(300);
+    let address = |last| oer_protocols_ieee802_wire::Eui48::new([2, 0, 0, 0, 0, last]);
+    let tid = oer_protocols_ieee80211_wire::qos::Tid::constant::<0>();
+    let request = encode_block_ack_request(address(1), address(2), tid, start);
+    for (answer, bits) in [(Answer::Ack, Some(0b1011)), (Answer::Nothing, None)] {
+        let mut block = harness
+            .port()
+            .lend_block()
+            .unwrap_or_else(|_| panic!("one is free"));
+        block.octets()[..request.len()].copy_from_slice(&request);
+        let length = Length::new(request.len()).expect("the request fits the buffer");
+        let laid = harness
+            .port()
+            .lay_block::<Station, ()>(Ac::Voice, block, length, |_| {
+                Ok(LayingBlock {
+                    seal: Seal::Open,
+                    record: Record::laid(1),
+                })
+            });
+        assert_eq!(laid, Ok(()));
+        harness.answer(Ac::Voice, answer);
+        if let Some(bits) = bits {
+            harness.acknowledge(FrameSet::from_bits(bits));
+        }
+        let asking = Ppdu::Single(harness.asking());
+        let mut choice = Choice::new(Some(asking), &[], harness.contention());
+        assert_eq!(
+            harness.port().publish(Ac::Voice, &mut choice),
+            Published::Sent
+        );
+        let settled = settle_all(harness, &[]);
+        assert_eq!(settled.len(), 1);
+        assert_eq!(
+            settled[0].report,
+            bits.map(|bits| BlockAckReport::new(start, bits))
+        );
+        // One that nothing answered was not delivered, by an ACK or without one either.
+        assert_eq!(settled[0].response, bits.map(|_| Response::Solicited));
+    }
+    harness.answer(Ac::Voice, Answer::Ack);
+    drop(harness.went());
+}
+
 /// Every case of the transmit side, each on the port as the last left it.
 pub fn every_case<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
     harness: &mut H,
@@ -1488,6 +1637,8 @@ pub fn every_case<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, F
     a_withdrawal_takes_the_oldest_that_waits(harness);
     a_rewrite_lends_each_frame_that_waits_whatever_is_on_the_air(harness);
     a_chain_is_of_one_seal(harness);
+    a_block_is_lent_for_no_queue_and_laid_in_one(harness);
+    a_single_that_asks_for_a_block_ack_is_told_it(harness);
     an_unanswered_chain_acknowledges_nothing(harness);
     a_frame_that_solicits_nothing_ends_as_delivered(harness);
     a_read_counts_the_frames_and_names_the_air(harness);

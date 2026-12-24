@@ -1,6 +1,6 @@
 #![no_std]
 use oer_protocols_ieee80211_core_datapath::engine::{Client, DataPlace, EngineOfBoth};
-use oer_protocols_ieee80211_core_datapath::queues::QueueId;
+use oer_protocols_ieee80211_core_datapath::queues::{TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_testing_model::{
     MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelPort,
@@ -9,7 +9,7 @@ use oer_protocols_ieee80211_testing_model::{
 
 pub type Both<'id> = EngineOfBoth<
     'id,
-    ModelPort<'id, StationAccessPointModel<2>, MODEL_PLACES, Frame, QueueId<4>>,
+    ModelPort<'id, StationAccessPointModel<2>, MODEL_PLACES, Frame, TxList<4>>,
     4,
     2,
     8,

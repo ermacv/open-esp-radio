@@ -10164,10 +10164,6 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
         BY_CONTROLLER,
     ),
     (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::Connected.block_ack",
-        BY_CONTROLLER,
-    ),
-    (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::Connected.confirmation",
         BY_CONTROLLER,
     ),

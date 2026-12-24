@@ -1,14 +1,12 @@
-//! Full negotiated PMF exchanges with independent AESCCM/CMAC wire vectors.
+//! Full negotiated PMF exchanges: a frame to the station alone as the port gives it, opened behind
+//! its CCMP header, and one to the group with independent CMAC wire vectors.
 use super::*;
-use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_security_rsn::{Ptk, frames::RsnTxFrame};
-use oer_protocols_ieee80211_wire::management::DialogToken;
-use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::security::rsn::Akm;
 
 #[test]
 fn sa_query_requests_fresh_entropy_only_for_a_new_procedure() {
-    let mut management = ManagementProtection::new(Ccmp128Key::new(&[0x11; 16]));
+    let mut management = ManagementProtection::new();
     let calls = core::cell::Cell::new(0);
     let start = |management: &mut ManagementProtection| {
         management
@@ -33,20 +31,8 @@ fn sa_query_requests_fresh_entropy_only_for_a_new_procedure() {
     assert_eq!(calls.get(), 2);
 }
 
-// Generated with Python cryptography AESCCM(tag_length=8) and AES-CMAC.
-// PTK = WPA2 PRF(PMK=[7;32], LOCAL/BSSID, SNonce=[3;32], ANonce=[4;32]);
-// CCMP nonce = 0x10 || BSSID || big-endian PN, AAD masks SN.
+// Generated with Python cryptography AES-CMAC.
 // BIP IGTK id=4, key=[0x77;16] (NEW_KEY=[0x66;16]), initial IPN=1.
-const DEAUTH: &str =
-    "c040000002000012345630055c11223330055c112233000014000020000000003f30f05c26540ce829d1";
-const DISASSOC: &str =
-    "a040000002000012345630055c11223330055c112233000014000020000000003f308bba994254b384b9";
-const QUERY_REQUEST: &str =
-    "d040000002000012345630055c11223330055c11223300000a000020000000006b95b1212ce85ff73d8c1d00";
-const QUERY_RESPONSE: &str =
-    "d040000002000012345630055c11223330055c11223300000b000020000000002466b98a523fa8d99bcb9d1c";
-const QUERY_REQUEST_NEXT: &str =
-    "d040000002000012345630055c11223330055c11223300000c00002000000000cdddb81459a2edf799b89e2a";
 const GROUP_DEAUTH: &str =
     "c0000000ffffffffffff30055c11223330055c112233000007004c100400050000000000db3f777c91e12cc6";
 const GROUP_DISASSOC: &str =
@@ -64,9 +50,24 @@ fn wire(hex: &str) -> Vec<u8> {
         .collect()
 }
 
-/// The access point's Deauthentication under the first handshake's key.
+/// The access point's protected frame of `subtype`, packet number `number` and `body`, as the port
+/// gives it: opened, its CCMP header before it.
+fn opened(subtype: u8, number: u8, body: &[u8]) -> Vec<u8> {
+    let mut frame = plain_disconnect(subtype, 0);
+    frame.truncate(24);
+    frame[1] = 0x40;
+    frame.extend_from_slice(&[number, 0, 0, 0x20, 0, 0, 0, 0]);
+    frame.extend_from_slice(body);
+    frame
+}
+
+const DEAUTHENTICATION: u8 = 0xc0;
+const DISASSOCIATION: u8 = 0xa0;
+const ACTION: u8 = 0xd0;
+
+/// The access point's Deauthentication under the pairwise key, of reason 7.
 pub(super) fn protected_deauthentication() -> Vec<u8> {
-    wire(DEAUTH)
+    opened(DEAUTHENTICATION, 0x14, &[7, 0])
 }
 
 fn plain_disconnect(subtype: u8, reason: u16) -> Vec<u8> {
@@ -191,20 +192,33 @@ fn sa_query_deadline_overflow_disconnects_once_and_returns_every_key_and_credit(
 
 #[test]
 fn only_authenticated_management_disconnects_end_the_negotiated_link() {
-    for vector in [DEAUTH, DISASSOC, GROUP_DEAUTH, GROUP_DISASSOC] {
+    let alone = [DEAUTHENTICATION, DISASSOCIATION].map(|of| (opened(of, 0x14, &[7, 0]), true));
+    let group = [GROUP_DEAUTH, GROUP_DISASSOC].map(|vector| (wire(vector), false));
+    for (valid, alone) in alone.into_iter().chain(group) {
         installed(|mint| {
             let (mut world, _, _) = connected(mint);
-            let valid = wire(vector);
-            for position in [4, 10, 16, 24, valid.len() - 1] {
+            // One to the group has its own proof, which its last octet is of.
+            let forged: &[usize] = if alone {
+                &[4, 10, 16]
+            } else {
+                &[4, 10, 16, 24, valid.len() - 1]
+            };
+            for position in forged {
                 let mut changed = valid.clone();
-                changed[position] ^= 1;
+                changed[*position] ^= 1;
                 world.receive_verified(at(40), &changed);
                 assert!(
                     world.station.is_connected(),
                     "forged frame at octet {position}"
                 );
             }
-            world.receive(at(50), &valid);
+            if alone {
+                world.receive(at(45), &valid);
+                assert!(world.station.is_connected(), "the port verified nothing");
+                world.receive_verified(at(50), &valid);
+            } else {
+                world.receive(at(50), &valid);
+            }
             assert!(!world.station.is_connected());
             assert_released(&mut world);
             assert_eq!(
@@ -225,49 +239,38 @@ fn only_authenticated_management_disconnects_end_the_negotiated_link() {
 }
 
 #[test]
-fn a_refused_engine_drops_a_protected_disconnect_without_advancing_its_replay_state() {
-    for vector in [DEAUTH, GROUP_DEAUTH] {
-        installed(|mint| {
-            let (mut world, _, _) = connected(mint);
-            let valid = wire(vector);
-            let loads = world.station.config.callbacks.blocks.loads;
-            world.station.config.callbacks.blocks.refuse = true;
-            world.receive_verified(at(40), &valid);
-            assert!(world.station.is_connected(), "a refused CCMP or BIP key");
-            assert_eq!(world.station.config.callbacks.blocks.loads, loads + 1);
-            world.station.config.callbacks.blocks.refuse = false;
-            world.receive(at(50), &valid);
-            assert!(
-                !world.station.is_connected(),
-                "the same packet number still verifies"
-            );
-            assert_released(&mut world);
-        });
-    }
+fn a_refused_engine_drops_a_group_disconnect_without_advancing_its_replay_state() {
+    installed(|mint| {
+        let (mut world, _, _) = connected(mint);
+        let valid = wire(GROUP_DEAUTH);
+        let loads = world.station.config.callbacks.blocks.loads;
+        world.station.config.callbacks.blocks.refuse = true;
+        world.receive_verified(at(40), &valid);
+        assert!(world.station.is_connected(), "a refused BIP key");
+        assert_eq!(world.station.config.callbacks.blocks.loads, loads + 1);
+        world.station.config.callbacks.blocks.refuse = false;
+        world.receive(at(50), &valid);
+        assert!(
+            !world.station.is_connected(),
+            "the same packet number still verifies"
+        );
+        assert_released(&mut world);
+    });
 }
 
 #[test]
-fn query_requests_are_protected_and_replays_cannot_create_another_response() {
+fn a_verified_query_is_answered_under_protection() {
     installed(|mint| {
-        let (mut world, ptk, _) = connected(mint);
-        let first = wire(QUERY_REQUEST);
-        world.receive(at(40), &first);
+        let (mut world, _, _) = connected(mint);
+        let count = world.frames.len();
+        let first = opened(ACTION, 10, &[8, 0, 0x12, 0x34]);
+        world.receive(at(39), &first);
+        assert_eq!(world.frames.len(), count, "the port verified nothing");
+        world.receive_verified(at(40), &first);
         let response = world.frames.last().unwrap();
         assert_eq!(response[..2], [0xd0, 0x40]);
         assert_eq!(response[32..36], [8, 1, 0x12, 0x34]);
-        let count = world.frames.len();
-        world.receive(at(41), &first);
-        assert_eq!(world.frames.len(), count);
-        // A Message 3 that comes again must not reset PMF's pairwise PN.
-        world.receive(at(42), &message3(&ptk, 3));
-        let count = world.frames.len();
-        world.receive(at(43), &first);
-        assert_eq!(world.frames.len(), count);
-        let mut damaged = wire(QUERY_REQUEST_NEXT);
-        *damaged.last_mut().unwrap() ^= 1;
-        world.receive(at(44), &damaged);
-        assert_eq!(world.frames.len(), count);
-        world.receive(at(45), &wire(QUERY_REQUEST_NEXT));
+        world.receive_verified(at(45), &opened(ACTION, 12, &[8, 0, 0x22, 0x34]));
         assert_eq!(world.frames.last().unwrap()[32..36], [8, 1, 0x22, 0x34]);
     });
 }
@@ -289,78 +292,6 @@ fn the_handed_over_link_says_whether_its_management_frames_are_protected() {
     installed(|mint| {
         let (mut world, _) = super::wpa2_connected::<2>(mint);
         assert_eq!(management(&mut world), FrameProtection::Unprotected);
-    });
-}
-
-#[test]
-fn addba_on_a_pmf_link_requires_authentication_and_responds_with_protection_once() {
-    use oer_portable_time_contracts_clock::Clock;
-    use oer_protocols_ieee80211_wire::{
-        block_ack::frame::{BlockAckAction, encode_addba_request, parse_block_ack_action},
-        ccmp::{CcmpHeader, CcmpKeyId, CcmpPacketNumber},
-        sequence::SequenceNumber,
-    };
-    installed(|mint| {
-        let (mut world, ptk, _) = connected(mint);
-        let clock = oer_portable_time_model::VirtualClock::<8>::starting_at(at(40));
-        world.frames.clear();
-        let body = encode_addba_request(
-            DialogToken::new(17),
-            Tid::constant::<15>(),
-            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<16>(),
-            oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0),
-            oer_protocols_ieee80211_wire::block_ack::frame::AmsduSupport::Supported,
-            SequenceNumber::ZERO,
-        );
-        let mut request = plain_disconnect(0xd0, 0);
-        request.truncate(24);
-        request.extend_from_slice(&body);
-        world.receive_verified(clock.now(), &request);
-        assert!(
-            world.frames.is_empty(),
-            "RX integrity metadata cannot authenticate a clear action"
-        );
-
-        request.truncate(24);
-        request[1] = 0x40;
-        request.extend_from_slice(
-            &CcmpHeader::new(
-                CcmpPacketNumber::new(1).unwrap(),
-                CcmpKeyId::new(0).unwrap(),
-            )
-            .encode(),
-        );
-        request.extend_from_slice(&body);
-        request.extend_from_slice(&[0; 8]);
-        oer_protocols_ieee80211_core_security_cipher::ccmp_mpdu::CcmpAssociation::new(
-            oer_protocols_ieee80211_wire::security::Spp::NotNegotiated,
-        )
-        .seal(&mut SoftwareAes128, ptk.temporal_key(), &mut request)
-        .unwrap();
-        let mut damaged = request.clone();
-        *damaged.last_mut().unwrap() ^= 1;
-        world.receive_verified(clock.now(), &damaged);
-        assert!(world.frames.is_empty());
-        world.receive(clock.now(), &request);
-        assert_eq!(world.frames.len(), 1);
-        let response = &world.frames[0];
-        assert_eq!(response[..2], [0xd0, 0x40]);
-        assert!(matches!(
-            parse_block_ack_action(&response[32..]),
-            Some(BlockAckAction::AddbaResponse {
-                dialog_token,
-                status: oer_protocols_ieee80211_wire::status::StatusCode::REQUEST_DECLINED,
-                parameters,
-                ..
-            }) if dialog_token == DialogToken::new(17)
-                && parameters.tid() == Tid::constant::<15>()
-        ));
-        world.receive(clock.now(), &request);
-        assert_eq!(
-            world.frames.len(),
-            1,
-            "a replay cannot allocate another response"
-        );
     });
 }
 
@@ -402,12 +333,13 @@ fn a_forged_disconnect_starts_query_and_only_a_protected_matching_response_ends_
         let request = world.frames.last().unwrap();
         assert_eq!(request[..2], [0xd0, 0x40]);
         assert_eq!(request[32..34], [8, 0]);
+        let answer = opened(ACTION, 11, &[8, 1, request[34], request[35]]);
         assert!(world.station.is_connected());
-        let mut unprotected = wire(QUERY_RESPONSE);
+        let mut unprotected = answer.clone();
         unprotected[1] = 0;
         world.receive_verified(at(51), &unprotected);
         assert!(world.station.poll_deadline().is_some());
-        world.receive(at(52), &wire(QUERY_RESPONSE));
+        world.receive_verified(at(52), &answer);
         assert!(world.station.poll_deadline().is_none());
         world.run(at(1100));
         assert!(world.station.is_connected());
@@ -532,38 +464,19 @@ fn a_protected_deauthentication_goes_under_the_links_key_before_the_link_ends() 
 /// link's, though its key is.
 #[test]
 fn a_sealed_disconnect_is_the_link_s_only_by_every_address() {
-    use oer_protocols_ieee80211_wire::{
-        address::{Bssid, OwnAddress},
-        ccmp::{CcmpHeader, CcmpKeyId, CcmpPacketNumber},
-    };
+    use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
     const OTHER: [u8; 6] = [2, 0, 0, 0, 0, 0x77];
     let individual = |octets| IndividualAddress::new(Eui48::new(octets)).unwrap();
-    let key = || Ccmp128Key::new(&[0x11; 16]);
     let received = |other: Option<usize>, fragment: u8| {
-        let mut frame = plain_disconnect(0xc0, 7);
-        frame.truncate(24);
-        frame[1] = 0x40;
+        let mut frame = protected_deauthentication();
         frame[22] = fragment;
         if let Some(at) = other {
             frame[at..at + 6].copy_from_slice(&OTHER);
         }
-        frame.extend_from_slice(
-            &CcmpHeader::new(
-                CcmpPacketNumber::new(1).unwrap(),
-                CcmpKeyId::new(0).unwrap(),
-            )
-            .encode(),
-        );
-        frame.extend_from_slice(&7_u16.to_le_bytes());
-        frame.extend_from_slice(&[0; 8]);
-        oer_protocols_ieee80211_core_security_cipher::ccmp_mpdu::CcmpAssociation::new(
-            oer_protocols_ieee80211_wire::security::Spp::NotNegotiated,
-        )
-        .seal(&mut SoftwareAes128, &key(), &mut frame)
-        .unwrap();
-        ManagementProtection::new(key())
+        ManagementProtection::new()
             .receive(
                 &mut SoftwareAes128,
+                Integrity::DecryptedAndVerified,
                 &frame,
                 OwnAddress::new(individual(LOCAL)),
                 Bssid::new(individual(BSSID)).unwrap(),

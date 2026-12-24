@@ -10,7 +10,6 @@
 
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_time_values::{Duration, Instant};
-use oer_protocols_ieee80211_core_security_rsn::management_ccmp::ManagementCcmpReceiver;
 use oer_protocols_ieee80211_core_security_rsn::sa_query::{
     RunningSaQuery, SaQueryMatch, SaQueryStep,
 };
@@ -87,7 +86,6 @@ enum Owing {
 /// The management protection of an authorized client: its receiver, and the
 /// SA Query of each side.
 pub(crate) struct Protection {
-    pub receiver: ManagementCcmpReceiver,
     query: Query,
     response: Owing,
 }
@@ -109,9 +107,8 @@ pub(crate) enum Passage {
 }
 
 impl Protection {
-    pub const fn new(receiver: ManagementCcmpReceiver) -> Self {
+    pub const fn new() -> Self {
         Self {
-            receiver,
             query: Query::Idle,
             response: Owing::None,
         }

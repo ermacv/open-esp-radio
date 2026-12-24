@@ -207,6 +207,8 @@ const AIR: Air = Air {
     rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
 };
 
+/// The plan of a single that solicits a BlockAck.
+const ASKING: u8 = 8;
 /// The plan of a single that solicits no response.
 const UNSOLICITED: u8 = 9;
 
@@ -218,6 +220,13 @@ fn answered(ppdu: Ppdu<u8, u8>, Acked(report): Acked) -> Sent<u8, u8, (), (), ()
             outcome: TxOutcome::Ended(SingleEnd::Delivered {
                 air: AIR,
                 response: SingleResponse::Unsolicited,
+            }),
+        },
+        Ppdu::Single(plan @ ASKING) if report.bitmap != 0 => Sent::Single {
+            plan,
+            outcome: TxOutcome::Ended(SingleEnd::Delivered {
+                air: AIR,
+                response: SingleResponse::BlockAck { report, ack: () },
             }),
         },
         Ppdu::Single(plan) => Sent::Single {
@@ -805,7 +814,7 @@ fn each_in_one_list<const N: usize, const H: usize>(
                 *seen += 1;
                 *queue.place().slot(&mut out) += 1;
             }
-            Buffer::Disowned => *seen += 1,
+            Buffer::Disowned | Buffer::Block => *seen += 1,
         }
     }
     assert_eq!(seen, [1; N], "every buffer is in exactly one list or lent");
@@ -1998,6 +2007,9 @@ mod suite {
         }
         fn single(&self) -> u8 {
             1
+        }
+        fn asking(&self) -> u8 {
+            ASKING
         }
         fn unsolicited(&self) -> u8 {
             UNSOLICITED

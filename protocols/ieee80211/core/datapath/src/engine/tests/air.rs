@@ -27,8 +27,7 @@ fn ends<'id, const CLIENTS: usize, const PEERS: usize>(
     around: &mut Around<'id, AccessPointModel<CLIENTS>>,
     air: Air,
 ) where
-    AccessPointModel<CLIENTS>:
-        Queues<Queue = QueueId<PEERS>, Grant = Grant<ModelRoom, PEERS, MSDU>>,
+    AccessPointModel<CLIENTS>: Queues<Queue = TxList<PEERS>, Grant = Grant<ModelRoom, PEERS, MSDU>>,
 {
     around.port.set_air(BEST_EFFORT, air);
     let _ = engine.transmitted(&mut around.turn());
@@ -43,8 +42,7 @@ fn offer<'id, const CLIENTS: usize, const PEERS: usize>(
     priority: WmmUserPriority,
     ids: core::ops::Range<u32>,
 ) where
-    AccessPointModel<CLIENTS>:
-        Queues<Queue = QueueId<PEERS>, Grant = Grant<ModelRoom, PEERS, MSDU>>,
+    AccessPointModel<CLIENTS>: Queues<Queue = TxList<PEERS>, Grant = Grant<ModelRoom, PEERS, MSDU>>,
 {
     for id in ids {
         around.net.offer(id, priority, client);
@@ -57,8 +55,7 @@ fn went<const CLIENTS: usize, const PEERS: usize>(
     around: &Around<'_, AccessPointModel<CLIENTS>>,
 ) -> Vec<u32>
 where
-    AccessPointModel<CLIENTS>:
-        Queues<Queue = QueueId<PEERS>, Grant = Grant<ModelRoom, PEERS, MSDU>>,
+    AccessPointModel<CLIENTS>: Queues<Queue = TxList<PEERS>, Grant = Grant<ModelRoom, PEERS, MSDU>>,
 {
     let published = around.port.published().iter();
     published
@@ -227,11 +224,7 @@ fn frames_that_miss_leave_a_higher_category_a_whole_loan() {
             senders.len() > 1,
             "past the first one's frames: {senders:?}"
         );
-        assert_eq!(
-            laid(&around).len(),
-            MODEL_TX_BUFFERS - LENT,
-            "and no further"
-        );
+        assert_eq!(laid(&around).len(), DATA_BUFFERS - LENT, "and no further");
 
         let lost = around.seen.0.len();
         around.port.set_air(WmmAccessCategory::Voice, Air::Hold);

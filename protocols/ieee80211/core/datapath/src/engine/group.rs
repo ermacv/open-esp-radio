@@ -269,7 +269,7 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
     ) where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
     {
-        let on_its_way = port.queue(queue).out.get() != 0;
+        let on_its_way = port.queue(queue.list()).out.get() != 0;
         if let Some(linked) = self.linked_mut() {
             let left = match linked.kept.window {
                 // So it said, of a window that is over or was none.
@@ -293,7 +293,7 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
     {
         if let Some(linked) = self.linked_mut()
             && let Window::Open { left } = linked.kept.window
-            && port.queue(queue).out.get() == 0
+            && port.queue(queue.list()).out.get() == 0
             && (left == 0 || waits == BufferedTraffic::Clear)
         {
             linked.kept.window = Window::Shut;
@@ -403,7 +403,7 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
                 };
                 let Ok(drawn) = key.transmit.draw(key.key_id.key_id()) else {
                     // It goes under no key any more.
-                    if port.withdraw(queue).is_some() {
+                    if port.withdraw(queue.list()).is_some() {
                         report(events, || DataEvent::DataLost(DataLoss::LeftBehind));
                     }
                     return Attempt::Dropped;

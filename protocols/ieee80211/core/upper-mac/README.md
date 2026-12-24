@@ -83,10 +83,9 @@ window, a frame that its caller retains in the last place (`RxDisposition::Retai
 the oldest hole give way, one peer has at most a share of the banks
 (`BankShare`), and a reply has a place for each peer and TID, so none is
 dropped. `ccmp` owns transmit PN allocation and receive replay frontiers for every
-CCMP user: one strictly increasing `CcmpReplayFrontier` per lane, key or
-peer, borrowed by an admission candidate until commit, for the station's
-data, and the access point's and the RSN receiver's protected management
-frames; key material, headers and PN values are wire vocabulary.
+CCMP user: one strictly increasing `CcmpReplayFrontier` per lane, borrowed by an admission
+candidate until commit: a TID's data under a key, and all the protected management frames of a
+peer in one; key material, headers and PN values are wire vocabulary.
 `sequence` owns the transmit sequence spaces (`SequenceCounter`) of the station and the access point. `duplicate` owns
 receive duplicate history, asked before a frame's checks and told once they
 passed, `fragmentation` the MSDUs that come in fragments, a context each of its owner's

@@ -126,6 +126,15 @@ pub struct Laying<R, const BYTES: usize> {
     pub length: Length<BYTES>,
 }
 
+/// What goes with a frame that lies whole in a block ([`TxPort::lay_block`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LayingBlock<R> {
+    /// Whether the hardware seals it.
+    pub seal: Seal,
+    /// The engine's record of it.
+    pub record: R,
+}
+
 /// Why a frame was not laid. Its buffer is free.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NotLaid<T> {
@@ -303,6 +312,10 @@ impl<const FRAMES: usize> QueueNow<FRAMES> {
 pub trait TxTypes {
     /// One of its buffers, lent.
     type Room: FrameRoom;
+    /// One of its buffers, lent for no queue: whoever encodes a frame whole holds it from one
+    /// frame to the next. Its front is empty, since the MPDU begins at its first octet. A type of
+    /// its own, so that neither loan is taken for the other.
+    type Block: FrameRoom;
     /// The evidence of a single's acknowledgement.
     type Ack;
     /// The evidence of an aggregate's BlockAck.
@@ -357,12 +370,45 @@ pub trait TxPort<Q: TxQueue, R: Copy, S: Copy, A: Copy, const BYTES: usize, cons
     /// `room` came back unused: it is free.
     fn unused(&mut self, room: Self::Room);
 
-    /// The buffers lent and not come back, of every queue, and nobody's among them.
+    /// The buffers lent for a queue's frames and not come back, of every queue, and the disowned
+    /// among them. A block is none ([`Self::lend_block`]).
     fn rooms_out(&self) -> Length<FRAMES>;
+
+    /// The buffers that are free: neither lent, for a queue or as a block, nor laid, in a list or a
+    /// chain.
+    fn buffers_free(&self) -> Length<FRAMES>;
 
     /// The buffers lent for `queue` are nobody's from now on: each is free as it comes
     /// back, and its frame is not laid. The queue begins anew, with nothing lent.
     fn disown(&mut self, queue: Q);
+
+    /// Lend a free buffer for a frame that somebody encodes whole, for no queue yet: `lay_block`
+    /// names it. It is nobody's from the first, so nothing disowns it, and it counts for no
+    /// queue and not among [`Self::rooms_out`]. The installation's retirement waits for it as for
+    /// every buffer.
+    ///
+    /// # Errors
+    ///
+    /// [`NoBuffer`]: none is free.
+    fn lend_block(&mut self) -> Result<Self::Block, NoBuffer>;
+
+    /// `block` came back with an MPDU of `length` in it: lay it, of the interface `I`, at the
+    /// tail of `queue`. `write` is given the MPDU's octets, numbers it and answers what goes with
+    /// it.
+    ///
+    /// # Errors
+    ///
+    /// What `write` refused with: nothing is laid, and the buffer is free.
+    fn lay_block<I: InterfaceRole, T>(
+        &mut self,
+        queue: Q,
+        block: Self::Block,
+        length: Length<BYTES>,
+        write: impl FnOnce(&mut [u8]) -> Result<LayingBlock<R>, T>,
+    ) -> Result<(), T>;
+
+    /// `block` came back unused: it is free.
+    fn block_unused(&mut self, block: Self::Block);
 
     /// Send the frames at the head of `queue` as `publication` chooses: the
     /// head's record names the PPDU, and an aggregate takes each next frame

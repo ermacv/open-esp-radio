@@ -330,27 +330,10 @@ where
         P: DataPlanePort<'id, Caps = K>,
         C: Told<'id>,
     {
-        let owed = |peer| {
-            let peer = PeerOf::<I, COUNT>::of_index(peer);
-            section.told.reply_owed(peer.peer::<PEERS>());
-        };
-        self.agreements
-            .tick(section.round.link(), section.now, owed, &mut ());
-    }
-
-    /// Offer `action` of `peer`, which the controller verified, to its agreements.
-    pub(super) fn verified<P, N, C, const PEERS: usize>(
-        self,
-        section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        peer: PeerOf<I, COUNT>,
-        action: BlockAckAction,
-    ) where
-        P: DataPlanePort<'id, Caps = K>,
-        C: Told<'id>,
-    {
-        if let Some(from) = self.senders.peer(peer) {
-            offer(section, self.agreements, &from, action);
-        }
+        let owed = self
+            .agreements
+            .tick(section.round.link(), section.now, &mut ());
+        section.replies(owed);
     }
 }
 
@@ -398,16 +381,16 @@ pub struct Section<'s, 'p, 'id, P: ReceivePort<'id>, N, C, const PEERS: usize> {
     network: &'s mut N,
     told: &'s mut C,
     now: Instant,
-    clients: Clients,
+    after: After,
 }
 
-/// Whether a round owes its clients an intake.
+/// Whether an intake is owed behind a round.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Clients {
-    /// No client that slept listens again.
-    AsTheyWere,
-    /// One does, and what waited for it goes.
-    Woke,
+enum After {
+    Nothing,
+    /// A client that slept listens again and what waited for it goes, or a receive agreement owes
+    /// its peer a reply.
+    Intake,
 }
 
 impl<'s, 'p, 'id, P: DataPlanePort<'id>, N, C, const PEERS: usize>
@@ -423,7 +406,15 @@ impl<'s, 'p, 'id, P: DataPlanePort<'id>, N, C, const PEERS: usize>
             network,
             told,
             now,
-            clients: Clients::AsTheyWere,
+            after: After::Nothing,
+        }
+    }
+
+    /// What a step of the receive agreements left to answer.
+    const fn replies(&mut self, owed: RxReplyOwed) {
+        match owed {
+            RxReplyOwed::Owed => self.after = After::Intake,
+            RxReplyOwed::Nothing => {}
         }
     }
 
@@ -554,8 +545,7 @@ impl<'id> Receive<'id> {
         self.delivery.pressure.bound()
     }
 
-    /// One round over `port` for the interfaces `parts`. A Block Ack Action of a peer the
-    /// controller `verified` is offered to its agreements first.
+    /// One round over `port` for the interfaces `parts`.
     pub(super) fn round<P, N, C, S, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
@@ -563,7 +553,6 @@ impl<'id> Receive<'id> {
         told: &mut C,
         now: Instant,
         parts: &mut S,
-        verified: Option<(Peer<PEERS>, BlockAckAction)>,
     ) -> Rounded
     where
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
@@ -574,9 +563,6 @@ impl<'id> Receive<'id> {
         network.round_begins();
         let mut section = Section::open(port, network, told, now);
         self.delivery.pressure.reclaimed(section.round.reclaimed());
-        if let Some((peer, action)) = verified {
-            parts.verified(&mut section, peer, action);
-        }
         // What waits goes first, each interface's from its head, as the core decides with
         // what the round reads of each: until the head still waits.
         for line in LINES {
@@ -628,15 +614,15 @@ impl<'id> Receive<'id> {
         // and an agreement that was idle too long by the one that shows it is not.
         parts.tick(&mut section);
         parts.ready(self, &mut section);
-        let clients = section.clients;
+        let after = section.after;
         // What the ring holds yet is the port's to say: its receive fact stands.
         let ring = match section.round.close() {
             PortRest::Round => Ring::Holds,
             PortRest::Signal => Ring::Empty,
         };
-        let rest = match clients {
-            Clients::AsTheyWere => Rest::Event,
-            Clients::Woke => Rest::Round,
+        let rest = match after {
+            After::Nothing => Rest::Event,
+            After::Intake => Rest::Round,
         };
         Rounded { rest, staged, ring }
     }
@@ -676,11 +662,11 @@ impl<'id> Receive<'id> {
         let view = section.round.unit(&handle);
         if let Some(event) = senders.heard::<_, PEERS>(&view, now) {
             if let ClientEvent::Woke(_) = event {
-                section.clients = Clients::Woke;
+                section.after = After::Intake;
             }
             section.told.client(event);
         }
-        match route(&view, &mut senders) {
+        match route(&view, &mut senders, now) {
             Route::Back => {}
             Route::Controller(peer) => {
                 let of = peer.map_or(FrameOf::Stranger(I::ROLE), |peer: PeerOf<I, COUNT>| {
@@ -1071,8 +1057,8 @@ enum Route<'s, 'id, I, const COUNT: usize, const GROUPS: usize> {
     /// A BlockAckReq of the linked peer: the agreement's window moves to the
     /// number.
     Window(RxLane<COUNT>, SequenceNumber),
-    /// An open Block Ack Action of a receive agreement, of a linked peer
-    /// whose management frames are not protected: the agreements take it.
+    /// A Block Ack Action of a receive agreement that a linked peer sent: the agreements take
+    /// it.
     Agreements(RxPeer<I, COUNT>, BlockAckAction),
     /// Refused, counted, back.
     Refuse(RxRefusal),
@@ -1098,7 +1084,7 @@ const fn receives(action: BlockAckAction) -> bool {
 }
 
 /// Offer `action` of the linked peer `from` to its receive agreements, in
-/// `section`: a request is always answered, and the controller told so.
+/// `section`: a request is always answered.
 fn offer<
     'id,
     P,
@@ -1126,10 +1112,8 @@ fn offer<
         address: from.address,
         agreements: from.agreements,
     };
-    match agreements.offer(section.round.link(), section.now, offer, action, &mut ()) {
-        RxReplyOwed::Owed => section.told.reply_owed(from.peer.peer::<PEERS>()),
-        RxReplyOwed::Nothing => {}
-    }
+    let owed = agreements.offer(section.round.link(), section.now, offer, action, &mut ());
+    section.replies(owed);
 }
 
 /// The agreement a BlockAckReq of a linked peer to this interface names, and
@@ -1194,11 +1178,13 @@ const fn carried(meta: &RxMeta) -> Carried {
     }
 }
 
-/// The route of a staged unit. It takes nothing: a frame's packet number
-/// and Sequence Control are taken as it leaves the reorder ([`accept`]).
+/// The route of a staged unit. Of data it takes nothing: a frame's packet number
+/// and Sequence Control are taken as it leaves the reorder ([`accept`]). A management frame waits
+/// for none, and its number is taken here.
 fn route<'s, 'id, M: RxMetadata, K, I, const COUNT: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
     senders: &'s mut Senders<'_, 'id, K, I, COUNT, GROUPS>,
+    now: Instant,
 ) -> Route<'s, 'id, I, COUNT, GROUPS>
 where
     K: Ieee80211Capabilities,
@@ -1210,25 +1196,8 @@ where
         });
     };
     let sender = senders.of(header.receiver, header.transmitter);
-    let from = sender.as_ref().map(|sender| sender.from);
     if header.control.is_management_frame() {
-        // Of a link that protects its management frames every Action is the
-        // controller's, which verifies it: a protected frame's body begins
-        // with its CCMP header, whose octets name no category, and an open
-        // one proves nothing.
-        if let Some(from) = from.filter(|from| from.management == FrameProtection::Unprotected)
-            && !header.control.protected()
-            && header.control.management_subtype()
-                == oer_protocols_ieee80211_wire::frame::ManagementSubtype::Action
-            && let Some(action) = view
-                .bytes
-                .get(usize::from(header.body)..)
-                .and_then(parse_block_ack_action)
-            && receives(action)
-        {
-            return Route::Agreements(from, action);
-        }
-        return Route::Controller(from.map(|from| from.peer));
+        return management(view, header, now, sender);
     }
     let Some(mut sender) = sender.filter(|_| header.control.is_data()) else {
         return Route::Back;
@@ -1265,6 +1234,58 @@ where
         Ok(age) => Route::Data(ordered(view, header, from.peer, age)),
         Err(reason) => Route::Refuse(reason),
     }
+}
+
+/// The route of a management frame of `sender`, when it is a linked peer's.
+///
+/// A protected one is taken once: the port says that it was verified, and its number is above
+/// every one taken of the peer's. What is of a receive agreement is read here; an open Action on
+/// a link that protects its management frames proves nothing, and is the controller's to judge.
+fn management<'s, 'id, M: RxMetadata, I, const COUNT: usize, const GROUPS: usize>(
+    view: &Received<'_, M>,
+    header: &RxHeader,
+    now: Instant,
+    sender: Option<Sender<'s, 'id, I, COUNT, GROUPS>>,
+) -> Route<'s, 'id, I, COUNT, GROUPS>
+where
+    I: InterfaceRole,
+{
+    let Some(mut sender) = sender else {
+        return Route::Controller(None);
+    };
+    let from = sender.from;
+    let genuine = match numbered(view, header) {
+        Ok(None) => from.management == FrameProtection::Unprotected,
+        // To a group it is protected by its MIC element, and is never encrypted.
+        Ok(Some(_)) if !individual(header) => return Route::Refuse(RxRefusal::Undecapsulable),
+        Ok(Some(numbered)) => {
+            let taken = verified(view.meta.common().crypto).and_then(|()| {
+                sender
+                    .management()
+                    .ok_or(RxRefusal::NoKey)?
+                    .commit_immediate(numbered.number)
+                    .map_err(|_| RxRefusal::Replayed)
+            });
+            if let Err(reason) = taken {
+                return Route::Refuse(reason);
+            }
+            *sender.verified = now;
+            true
+        }
+        Err(reason) => return Route::Refuse(reason),
+    };
+    if genuine
+        && individual(header)
+        && !fragment(header)
+        && header.control.management_subtype()
+            == oer_protocols_ieee80211_wire::frame::ManagementSubtype::Action
+        && let Some((body, _)) = payload_of(header, view.bytes)
+        && let Some(action) = view.bytes.get(body..).and_then(parse_block_ack_action)
+        && receives(action)
+    {
+        return Route::Agreements(from, action);
+    }
+    Route::Controller(Some(from.peer))
 }
 
 /// Whether a frame is a part of its MSDU: more follow, or it is not the

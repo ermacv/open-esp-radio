@@ -15,9 +15,6 @@ pub enum StaEvent {
     /// The station heard one well-formed beacon or probe response while
     /// scanning.
     ScanBssObserved(ScanOutcome),
-    /// The station sent a BlockAckReq to move a recipient's window past a
-    /// dropped MPDU.
-    BlockAckRequestSent,
     /// The station's step of a connect at `at`, reported at every entry
     /// whether it changed or not: a sink keeps the changes.
     ConnectStep {

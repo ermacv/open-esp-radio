@@ -139,7 +139,7 @@ pub use receive::{
     Round, RxHead, RxHeader, Staged, StagedPlaces, Unit, UnitHandle,
 };
 pub use transmit::{
-    ChainKey, Delivery, FrameRoom, FrontLength, HardwareIs, Joins, Laying, NoBuffer, NotLaid, Ppdu,
-    Publish, Published, QueueNow, Seal, Sent, SentOf, Settlement, TxPort, TxQueue, TxQueuePlace,
-    TxTypes, Waiting,
+    ChainKey, Delivery, FrameRoom, FrontLength, HardwareIs, Joins, Laying, LayingBlock, NoBuffer,
+    NotLaid, Ppdu, Publish, Published, QueueNow, Seal, Sent, SentOf, Settlement, TxPort, TxQueue,
+    TxQueuePlace, TxTypes, Waiting,
 };

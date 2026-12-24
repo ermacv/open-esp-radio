@@ -66,6 +66,8 @@ register accesses.
 | `a_withdrawal_takes_the_oldest_that_waits` | The frame at the queue's front comes back by its record; the others stay in their order; an empty queue gives none |
 | `a_rewrite_lends_each_frame_that_waits_whatever_is_on_the_air` | A queue's frames behind its chain are lent oldest first with their records, of the length laid, and go as written; the chain's own are not lent; another queue's chain on the same hardware queue changes nothing |
 | `a_chain_is_of_one_seal` | The first frame of another seal than the head's ends the chain and nobody is asked of it; the key is asked of a sealed chain alone, once, of its head |
+| `a_block_is_lent_for_no_queue_and_laid_in_one` | A block is a whole buffer without a front, counts for no queue and among no rooms, and is not disowned; laid, it is its queue's last frame, as it was encoded and numbered; refused or unused, it is free |
+| `a_single_that_asks_for_a_block_ack_is_told_it` | A single that solicits a BlockAck ends with the window and the bits of the answer; without one it is not delivered |
 | `a_frame_that_solicits_nothing_ends_as_delivered` | A frame that solicits no response ends as delivered and unsolicited whatever the air answers; one that solicits an ACK and has none does not |
 | `a_read_counts_the_frames_and_names_the_air` | A queue's read counts its frames and the frames of its chain out, none when the chain out is another category's, and names its hardware queue's air: free, or out until the chain is settled; it changes nothing |
 | `a_stop_ends_the_air_and_drops_nothing` | After the stop the chain on the air has ended as aborted and settles once; every frame rests where it lay until it is withdrawn |

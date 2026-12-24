@@ -305,7 +305,7 @@ impl<'id> World<'id> {
             Ok(front) => front,
             Err(waits) => return Intake::Wait(waits),
         };
-        let Ok(room) = self.port.lend(queue.id(), front) else {
+        let Ok(room) = self.port.lend(queue.id().list(), front) else {
             return Intake::NoBuffer;
         };
         let mut grant =
@@ -402,7 +402,7 @@ impl<'id> World<'id> {
             .into_iter()
             .find(|tid| self.plane.bar_owed(QueueOf::of_tid(*tid)).is_some())?;
         let head = self.plane.bar_owed(QueueOf::of_tid(tid))?;
-        self.plane.bar_sent(QueueOf::of_tid(tid));
+        self.plane.bar_written(QueueOf::of_tid(tid));
         Some((tid, head))
     }
 
@@ -538,7 +538,7 @@ fn expired_owes(model: Installed<'_>) {
         Some(2)
     );
     // Sent, it is owed no more; the window stays.
-    world.plane.bar_sent(QueueOf::of_tid(BE));
+    world.plane.bar_written(QueueOf::of_tid(BE));
     assert_eq!(world.plane.bar_owed(QueueOf::of_tid(BE)), None);
     assert_eq!(
         world.plane.window(QueueOf::of_tid(BE)).unwrap().head.get(),

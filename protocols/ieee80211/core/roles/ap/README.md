@@ -44,8 +44,8 @@ table, run through the public calls.
 | Free | nothing |
 | Authenticated | the address, what it proved (nothing, or the password by SAE), its response, a deadline to associate |
 | Associating | the request's facts, the start (open, or the handshake), and how far the former link (a frame that tells of its end first, if its client answered no query), its key and the response are |
-| Handshaking | the handshake and where its present message stands; the pairwise key is written between Message 2 and Message 3; from Message 2 on, a WPA3 client's receiver of protected management frames |
-| Authorized | the key's place, what the link's holder and the application were told, when its silence is asked after; a WPA3 client's receiver and its SA Query |
+| Handshaking | the handshake and where its present message stands; the pairwise key is written between Message 2 and Message 3; from Message 2 on, a WPA3 client's management frames are protected |
+| Authorized | the key's place, what the link's holder and the application were told, when its silence is asked after; a WPA3 client's SA Query |
 | Leaving | the cause and what is left: the frames that tell it, the link's end, the key's removal |
 | Left | an associated client of which nothing is left but its notice |
 
@@ -97,8 +97,9 @@ point.**
   dropped before its association is told 53 and proves itself again.
 - Open System is answered: a client that names a PMKID of the cache resumes it.
   Without one its association is refused with status 53.
-- A client's Deauthentication, Disassociation and SA Query are opened under its
-  pairwise key from Message 2 on. An open one changes nothing from then on, nor
+- A client's Deauthentication, Disassociation and SA Query are protected under its
+  pairwise key from Message 2 on: the port opens them, and the data engine counts their packet
+  numbers. An open one changes nothing from then on, nor
   does a replay.
 - What tells such a client that it leaves goes under its key and is numbered by
   its link, so the link ends after the last of these frames.
