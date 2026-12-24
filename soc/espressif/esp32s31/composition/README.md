@@ -43,23 +43,17 @@ program's own places are opened by the rights the chip comes with (`chip.rights`
 first of which is `start::First`).
 
 `exception::capture` is the exception hook of a program that observes the controller
-(`start::Controller`). The runtime has already retained the trap frame before it stopped
-the other hart; the hook adds only what it reads afterwards: the trapping
+(`start::Controller`). The runtime has already written the exception's record before it
+stopped the other hart; the hook adds only what it reads afterwards: the trapping
 hart's pending sources, `mtvec` and `mtvt`, and, for an interrupt of a line
 without a handler, the routes to that line and its state, which it reads
-only when the stop held. The record names its start, as the runtime's frame record does, and copies the frame's
-identifying registers (`mcause`, `mepc`, `mtval`, `ra`, `sp`): the two
-records are committed and cleared independently, and a later trap at the
-same place may leave the same registers, so an image pairs the observations
-with a retained trap only when `Observed::follows` it, by start and
-registers. The printed notes start with their trap's start, `mepc` and
-the trap vector registers (`fatal_trap_vectors`), also for an exception,
-which names no line; the frame's `fatal_start` names the same start. It
-allocates, waits and panics nowhere.
-`exception::report_previous` prints the record at the next boot and clears
-it only after every note was written whole; `peek_previous` reads it first
-without clearing, for an image that serves it. `report_stack_guard` prints
-the task stack's watchpoint.
+only when the stop held. It goes beside that record as its supplement, so it is never
+another trap's, and it is whole or absent. The printed notes start with their trap's start,
+`mepc` and the trap vector registers (`fatal_trap_vectors`), also for an exception,
+which names no line. It allocates, waits and panics nowhere.
+`exception::report_previous` prints it at the next boot, before the runtime prints the
+record and clears both; `peek_previous` reads it first without clearing, for an image that
+serves it. `report_stack_guard` prints the task stack's watchpoint.
 
 `secondary` is hart 1, in two levels with two owners. **The image's start brings it up**:
 `Chip::adopt_both`, for a program that names its side of hart 1 by `second!`, adopts the

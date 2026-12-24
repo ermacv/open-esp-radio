@@ -30,7 +30,7 @@ use oer_soc_espressif_esp32s31_ip_cache_block::L1Cache;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, LpFastClock};
-use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower};
+use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, LpCore};
 use oer_soc_espressif_esp32s31_pac::{
     instances,
     ownership::{
@@ -185,6 +185,7 @@ impl Root {
             hp_sys_clkrst_boot_clock,
             lp_aon_clkrst_cpll,
             pmu_boot_clock,
+            pmu_lp_core,
             hp_alive_sys_pll_clock,
             cache_boot,
             spi0_flash,
@@ -207,6 +208,7 @@ impl Root {
         } = watchdog;
         Bootstrap {
             console: (console, self.console),
+            lp_core: LpCore::new(pmu_lp_core),
             timer,
             soc: Soc::new(
                 lp_apm_filter,
@@ -336,6 +338,8 @@ impl Root {
             // The PLLs' ties to the active state and the PSRAM's supply: the bootstrap
             // set them for the CPU's clock and the memory this program runs from.
             pmu_boot_clock: _,
+            // The third core, which the bootstrap holds for the program's life.
+            pmu_lp_core: _,
             // The PLLs' gates, open for the same two.
             hp_alive_sys_pll_clock: _,
             cache_boot,
@@ -503,6 +507,8 @@ impl Root {
 pub struct Bootstrap {
     /// The early writer's parts, not yet installed.
     pub console: crate::peripherals::usb_serial_jtag::ConsoleSetup,
+    /// The third core, as the program before left it.
+    pub lp_core: LpCore,
     /// The timer clock and latch, not yet started.
     pub timer: BootstrapTimer,
     /// The SoC initialization.

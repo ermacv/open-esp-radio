@@ -17,6 +17,23 @@ use oer_soc_espressif_family_boot::{
 
 include!(concat!(env!("OUT_DIR"), "/lp-fast-source.rs"));
 
+/// How long the third core may still write once its sleep is asked for: the longest a
+/// settle may be, over three times what was seen.
+///
+/// SOURCE: HW_S31_LP_CORE_RESETS_20261224 (its last write 5.5 us after the request).
+pub const LP_CORE_SLEEP: BootWait = const {
+    match BootWait::new("lp-core-sleep", Duration::from_micros(20)) {
+        Ok(wait) => wait,
+        Err(_) => panic!("a boot wait has a nonzero bound"),
+    }
+};
+
+const _: () = {
+    if !oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET.admits(LP_CORE_SLEEP) {
+        panic!("the boot budget admits the third core's sleep");
+    }
+};
+
 /// SOURCE: ESP-IDF 4d59230d `rtc_clk.c:122-126`, `soc/rtc.h:56`:
 /// `SOC_DELAY_RTC_FAST_CLK_SWITCH`, 3 µs after the selector write.
 pub const LP_FAST: fast::Profile = fast::Profile {

@@ -17,7 +17,7 @@ use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::Duration;
 
 pub use self::cold::{
-    coex::{MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdCoexPti},
+    coex::{MacCoexEvent, MacCoexPti, MacCoexPtiSource, query_cold_priorities},
     hal_tail::MacSlowClockCalibration,
     handshake::{
         MAC_COLD_HANDSHAKE_DEADLINE, MAC_COLD_HANDSHAKE_RESAMPLE, MacColdStartError,
@@ -113,10 +113,11 @@ impl<M: MacPlacement> ResetMac<M> {
 
         // The vendor lifecycle's `wifi_reset_mac()` after `wifi_clock_enable()` is
         // Wi-Fi's level's: this MAC is at its reset.
-        let outcome = match run_cold_handshake(registers, timer, config.handshake_deadline).await {
-            Ok(outcome) => outcome,
-            Err(error) => return Err((MacAtRest { access }, error)),
-        };
+        let outcome =
+            match run_cold_handshake(&mut registers.mac, timer, config.handshake_deadline).await {
+                Ok(outcome) => outcome,
+                Err(error) => return Err((MacAtRest { access }, error)),
+            };
         // The handshake is complete, but no receive addresses or ring exist yet.
         // Keep the core held throughout configuration and the first BASE write.
         registers.mac.hold();
@@ -134,7 +135,7 @@ impl<M: MacPlacement> ResetMac<M> {
         // `mac_rxbuf_init`'s prefix is the receive ring's cold publication's,
         // before its one BASE (`RxRing::publish_cold`).
 
-        registers.initialize_mac_he_prefix();
+        registers.mac.init_he_prefix();
         // Complete hal_init_tx_pwr queries its calibrated PHY pairs before its
         // first MAC table write. The fixed Rust value owns that snapshot, of the
         // entries that are read (`MacTxPowerEntry`); no MAC code retains a pointer
@@ -145,7 +146,7 @@ impl<M: MacPlacement> ResetMac<M> {
         // (`BLOB_LIBPP_DBG_READ_TX_POWER`): 25 more queries of the PHY, their
         // answers dropped. Its ROM reasserts fields of the PHY's that our PHY's
         // initialization owns; ours would compute and drop, so it is not made.
-        registers.initialize_mac_he_suffix();
+        registers.mac.init_he_suffix();
 
         // Complete `mac_last_rxbuf_init`, including its three separate enable RMWs.
         registers.mac.init_last_rx_buffer();
@@ -171,11 +172,15 @@ impl<M: MacPlacement> ResetMac<M> {
         // callback result retains whether the platform actually supplied a
         // calibration.
         let slow_clock_calibration = platform.mac_slow_clock_calibration();
-        registers.initialize_mac_hal_tail(walker, slow_clock_calibration.register_value());
+        registers.mac.init_tail();
+        walker.enable_mac_rx_hw_beacon_reload();
+        registers.start_timer_update_by_slow_clock(slow_clock_calibration.register_value());
 
         // Complete seventeen-edge COEX/PTI tail. Query values in the blob's exact
         // callback order before the finite program.
-        MacColdCoexPti::query(platform).program(registers);
+        registers
+            .mac
+            .init_priorities(query_cold_priorities(platform));
 
         // The IRQ suffix of `hal_enable_mac`, the station mask's publication,
         // belongs to the MAC bank's owner; the core-enable edge is the opening's.
@@ -183,11 +188,12 @@ impl<M: MacPlacement> ResetMac<M> {
         // `wifi_set_rx_policy(0)` publishes both valid interface addresses after
         // `hal_init`; the address-valid bits are part of the S31 RX start gate even
         // when the sniffer subsequently disables address filtering.
-        registers.program_receive_interface_address(MacInterface::Station, config.station_address);
-        registers.program_receive_interface_address(
-            MacInterface::AccessPoint,
-            config.access_point_address,
-        );
+        registers
+            .mac
+            .publish_address(MacInterface::Station, config.station_address);
+        registers
+            .mac
+            .publish_address(MacInterface::AccessPoint, config.access_point_address);
 
         Ok((PreparedMac { access }, outcome))
     }

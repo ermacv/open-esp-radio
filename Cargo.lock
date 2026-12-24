@@ -3895,8 +3895,10 @@ name = "oer-soc-espressif-esp32s31-ip-pmu-block"
 version = "0.1.0"
 dependencies = [
  "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
 ]
 
 [[package]]

@@ -9,3 +9,8 @@ description = "SOURCE: s31-a rev0, lease 20, a RAM-loaded probe at c8009301 (bra
 [[sources]]
 id = "ROM_REV0_PMA_ENTRIES_20261220"
 description = "SOURCE: Blobray over the ROM esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87: riscv_pma_init_cfg (0x2f83e82e) and riscv_pma_flash_boot_cfg (0x2f83e95e) program PMA entries 12 to 15 on the hart they run on, NAPOT, enabled and without the lock bit: LP RAM RW, ROM RX, SRAM RWX, 0x40000000 with 512 MiB RX. No writable entry covers the PSRAM."
+
+[[sources]]
+id = "HW_S31_PMA_GRANULE_20261224"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c rev0, tasks/744, 2026-12-24, the bootstrap of hil/probes/esp32s31-last-boot at 2111324f6: hart 0's entry wrote 0x3fffffff to pmaaddr13 (CSR 0xbdd) of a disabled entry and read back 0x3fffffe0, so the CSR keeps no bit below 128 bytes. Log SHA-256 77a47f6d2b1ce5b2814720fc6e7a1150faa88203c566570085c96fad83300b49."

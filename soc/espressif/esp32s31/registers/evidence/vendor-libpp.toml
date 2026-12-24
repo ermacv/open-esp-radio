@@ -60,6 +60,10 @@ id = "BLOB_LIBPP_HAL_TSF_RUNTIME"
 description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_tsf.o hal_enable_nan_tsf size 0x26, hal_disable_nan_tsf size 0x22, hal_disable_softap_tsf size 0x12, hal_set_sta_tbtt size 0x6e, hal_set_sta_tbtt_interval size 0x18, hal_set_sta_light_sleep_wake_ahead_time size 0x16, hal_is_sta_tsf_active size 0x0c and libpp[hal_tsf.o]::hal_tsf_clear_soc_wakeup_request size 0x14; complete hal_mac.o hal_enable_sta_btwt_tsf size 0x3e."
 
 [[sources]]
+id = "BLOB_LIBPP_HAL_TWT_PTI_20261028"
+description = "SOURCE: esp32-wifi-lib 5ac149878db2f1306790587d2a4a60e6fede218e, esp32s31/libpp.a sha256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, hal_coex.o::hal_set_twt_pti and hal_clr_twt_pti, complete. For a timer index n of 0 to 3 (another returns before the first access) the first ORs 0xff into octet n of 0x2010d8a4, then replaces bits 19+4n:16+4n of 0x2010d8a8 with the low four bits of its third argument; the second sets bit 4+n of 0x2010d89c. They came with commit 15718ea4f of 2026-10-28, 'correct twt pti maintain counter and target register fields', in place of hal_set_itwt_pti and hal_clr_itwt_pti (BLOB_LIBPP_HAL_COEX_RUNTIME), which wrote bits 3:0 of 0x2010d8a8, the station beacon's, and set bit n of 0x2010d89c, whose bit 0 takes the beacon's priority back. hal_set_rx_beacon_pti and hal_clear_rx_beacon_pti are the same in both."
+
+[[sources]]
 id = "BLOB_LIBPP_HAL_COEX_RUNTIME"
 description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_coex.o hal_set_rx_beacon_time size 0x2c, hal_set_rx_beacon_pti size 0x2a, hal_clear_rx_beacon_pti size 0x12, hal_set_itwt_pti size 0x26 and hal_clr_itwt_pti size 0x16."
 

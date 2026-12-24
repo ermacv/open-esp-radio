@@ -8546,7 +8546,7 @@ const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
     ),
     (
         "soc/espressif/family/platform/bootstrap/src/startup.rs",
-        3,
+        2,
         BY_UNOWNED_ROWS,
     ),
     (
@@ -11402,6 +11402,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         1,
         "the probe reads one word through the flash's window, at an address the MMU maps",
+    ),
+    (
+        "hil/probes/esp32s31-last-boot/src/main.rs",
+        "unsafe_code",
+        1,
+        "the probe loads from a page that nothing maps, which is what it asks of the hart",
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/session.rs",

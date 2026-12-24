@@ -7,7 +7,9 @@
 //!   PHY's supply, the bootstrap's;
 //! - [`ActivePower`] (`PmuActiveCkPower`): the active state's clock power and
 //!   the supplies of the harts and of the LP system, in the bootstrap's stage ([`Plls`]) or the radio's
-//!   ([`Radio`]).
+//!   ([`Radio`]);
+//! - [`LpCore`] (`PmuLpCore`): the third core's sleep, by which the bootstrap
+//!   holds it.
 //!
 //! Each field has one writer: the CPU clock's lane and the memory PLL's
 //! lane of the ties are two atoms, each with its own order.
@@ -16,8 +18,10 @@
 extern crate std;
 
 mod active;
+mod lp_core;
 
 pub use active::{ACTIVE_OUTPUT, ActivePower, Plls, Radio};
+pub use lp_core::LpCore;
 
 use oer_portable_machine_mmio::{At, Placement};
 use oer_portable_values_bounded::bits::U32;

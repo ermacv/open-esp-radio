@@ -1,7 +1,7 @@
 //! The receive-policy transitions over host memory: what each writes and
 //! what it keeps.
 
-use crate::radio::ieee80211::registers::interface_index;
+use oer_ip_espressif_wifi_mac_block::interface_index;
 use oer_ip_espressif_wifi_mac_block::registers::InterfaceAddress;
 use oer_soc_espressif_esp32s31_pac::instances;
 

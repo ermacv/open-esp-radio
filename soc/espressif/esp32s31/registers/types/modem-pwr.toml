@@ -615,13 +615,31 @@ accuracy = "unknown"
 completeness = "unknown"
 
 [review.entity."CLEAR_REQUEST"]
-sources = ["BLOB_LIBPP_HAL_COEX_RUNTIME"]
-completeness = "unknown"
+sources = ["BLOB_LIBPP_HAL_COEX_RUNTIME", "BLOB_LIBPP_HAL_TWT_PTI_20261028"]
+completeness = "partial"
 
-[review.entity."CLEAR_REQUEST.BITS_0_31_OPAQUE"]
+[review.entity."CLEAR_REQUEST.RX_BEACON"]
+sources = ["BLOB_LIBPP_HAL_COEX_RUNTIME"]
+
+[review.entity."CLEAR_REQUEST.BITS_1_3_OPAQUE"]
 sources = ["S31_MMIO_DECLARED_2010D89C"]
-accuracy = "unknown"
-completeness = "unknown"
+completeness = "partial"
+
+[review.entity."CLEAR_REQUEST.TWT_0"]
+sources = ["BLOB_LIBPP_HAL_TWT_PTI_20261028"]
+
+[review.entity."CLEAR_REQUEST.TWT_1"]
+sources = ["BLOB_LIBPP_HAL_TWT_PTI_20261028"]
+
+[review.entity."CLEAR_REQUEST.TWT_2"]
+sources = ["BLOB_LIBPP_HAL_TWT_PTI_20261028"]
+
+[review.entity."CLEAR_REQUEST.TWT_3"]
+sources = ["BLOB_LIBPP_HAL_TWT_PTI_20261028"]
+
+[review.entity."CLEAR_REQUEST.BITS_8_31_OPAQUE"]
+sources = ["S31_MMIO_DECLARED_2010D89C"]
+completeness = "partial"
 
 [review.entity."RX_BEACON_TIME_HIGH"]
 sources = ["BLOB_LIBPP_HAL_COEX_RUNTIME"]
@@ -635,29 +653,43 @@ completeness = "unknown"
 sources = ["S31_MMIO_USE_2010D8A0", "S31_MMIO_DECLARED_2010D8A0"]
 completeness = "partial"
 
-[review.entity."ITWT_CONTROL"]
-sources = ["BLOB_LIBPP_HAL_COEX_RUNTIME"]
-completeness = "unknown"
+[review.entity."TWT_PTI_KEEP_TIME"]
+sources = ["BLOB_LIBPP_HAL_TWT_PTI_20261028"]
 
-[review.entity."ITWT_CONTROL.BITS_0_7_OPAQUE"]
-sources = ["S31_MMIO_MANUAL_2010D8A4", "S31_MMIO_DECLARED_2010D8A4"]
+[review.entity."TWT_PTI_KEEP_TIME.TIMER_0"]
+sources = ["BLOB_LIBPP_HAL_TWT_PTI_20261028"]
+
+[review.entity."TWT_PTI_KEEP_TIME.TIMER_1"]
+sources = ["BLOB_LIBPP_HAL_TWT_PTI_20261028"]
+
+[review.entity."TWT_PTI_KEEP_TIME.TIMER_2"]
+sources = ["BLOB_LIBPP_HAL_TWT_PTI_20261028"]
+
+[review.entity."TWT_PTI_KEEP_TIME.TIMER_3"]
+sources = ["BLOB_LIBPP_HAL_TWT_PTI_20261028"]
+
+[review.entity."BEACON_AND_TWT_PTI"]
+sources = ["BLOB_LIBPP_HAL_COEX_RUNTIME", "BLOB_LIBPP_HAL_TWT_PTI_20261028"]
 completeness = "partial"
 
-[review.entity."ITWT_CONTROL.BITS_8_31_OPAQUE"]
-sources = ["S31_MMIO_USE_2010D8A4", "S31_MMIO_DECLARED_2010D8A4"]
-completeness = "partial"
+[review.entity."BEACON_AND_TWT_PTI.BEACON"]
+sources = ["BLOB_LIBPP_HAL_COEX_RUNTIME", "BLOB_LIBPP_HAL_TWT_PTI_20261028"]
 
-[review.entity."SHARED_RX_PTI"]
-sources = ["BLOB_LIBPP_HAL_COEX_RUNTIME"]
-
-[review.entity."SHARED_RX_PTI.PTI"]
-sources = ["BLOB_LIBPP_HAL_COEX_RUNTIME"]
-accuracy = "unknown"
-completeness = "unknown"
-
-[review.entity."SHARED_RX_PTI.BITS_4_31_OPAQUE"]
+[review.entity."BEACON_AND_TWT_PTI.BITS_4_15_OPAQUE"]
 sources = ["S31_MMIO_USE_2010D8A8", "S31_MMIO_DECLARED_2010D8A8"]
 completeness = "partial"
+
+[review.entity."BEACON_AND_TWT_PTI.TWT_0"]
+sources = ["BLOB_LIBPP_HAL_TWT_PTI_20261028"]
+
+[review.entity."BEACON_AND_TWT_PTI.TWT_1"]
+sources = ["BLOB_LIBPP_HAL_TWT_PTI_20261028"]
+
+[review.entity."BEACON_AND_TWT_PTI.TWT_2"]
+sources = ["BLOB_LIBPP_HAL_TWT_PTI_20261028"]
+
+[review.entity."BEACON_AND_TWT_PTI.TWT_3"]
+sources = ["BLOB_LIBPP_HAL_TWT_PTI_20261028"]
 
 [review.entity."RX_BEACON_PTI"]
 sources = ["BLOB_LIBPP_HAL_COEX_RUNTIME"]
@@ -2348,14 +2380,49 @@ class = "plain"
 [[registers]]
 name = "CLEAR_REQUEST"
 offset = 0x89c
-description = "Complete hal_clear_rx_beacon_pti sets bit zero through a fresh-read RMW. Complete hal_clr_itwt_pti sets the input-selected bit through the same word; the accepted index domain and remaining bit identities are not inferred."
+description = "Takes a priority back: one bit for the station beacon's, one for each TSF timer's wake time. Each leaf sets its bit in one fresh-read RMW. SOURCE: BLOB_LIBPP_HAL_COEX_RUNTIME, BLOB_LIBPP_HAL_TWT_PTI_20261028."
 
 [[registers.fields]]
-name = "BITS_0_31_OPAQUE"
-values = [{ name = "RX_BEACON", value = 1 }]
-bits = "31:0"
+name = "RX_BEACON"
+bits = "0"
 class = "plain"
-write-range = { min = 0x0, max = 0xffffffff }
+description = "Take the priorities of the station beacon back."
+
+[[registers.fields]]
+name = "BITS_1_3_OPAQUE"
+bits = "3:1"
+class = "plain"
+description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "TWT_0"
+bits = "4"
+class = "plain"
+description = "Take the priority of TSF timer 0's wake time back."
+
+[[registers.fields]]
+name = "TWT_1"
+bits = "5"
+class = "plain"
+description = "Take the priority of TSF timer 1's wake time back."
+
+[[registers.fields]]
+name = "TWT_2"
+bits = "6"
+class = "plain"
+description = "Take the priority of TSF timer 2's wake time back."
+
+[[registers.fields]]
+name = "TWT_3"
+bits = "7"
+class = "plain"
+description = "Take the priority of TSF timer 3's wake time back."
+
+[[registers.fields]]
+name = "BITS_8_31_OPAQUE"
+bits = "31:8"
+class = "plain"
+description = "Observed source use; the individual hardware meaning is unknown."
 
 [[registers]]
 name = "RX_BEACON_TIME_HIGH"
@@ -2375,37 +2442,67 @@ class = "plain"
 description = "Observed source use; the individual hardware meaning is unknown."
 
 [[registers]]
-name = "ITWT_CONTROL"
+name = "TWT_PTI_KEEP_TIME"
 offset = 0x8a4
-description = "Complete hal_set_itwt_pti clears the low byte and then writes seqz(argument zero) into bit zero. The remaining low-byte semantics are unknown."
+description = "How long each of the four TSF timers' wake times keeps its priority. The vendor writes the longest, 255. Its unit is not established. Until 2026-10-28 the vendor wrote zero or one to the low octet whatever the timer was. SOURCE: BLOB_LIBPP_HAL_TWT_PTI_20261028."
 
 [[registers.fields]]
-name = "BITS_0_7_OPAQUE"
+name = "TIMER_0"
 bits = "7:0"
 class = "plain"
 
 [[registers.fields]]
-name = "BITS_8_31_OPAQUE"
-bits = "31:8"
+name = "TIMER_1"
+bits = "15:8"
 class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "SHARED_RX_PTI"
-offset = 0x8a8
-description = "Shared receive PTI word updated from the second argument by complete hal_set_rx_beacon_pti and hal_set_itwt_pti. Both leaves preserve bits 31:4 and replace only bits 3:0."
 
 [[registers.fields]]
-name = "PTI"
+name = "TIMER_2"
+bits = "23:16"
+class = "plain"
+
+[[registers.fields]]
+name = "TIMER_3"
+bits = "31:24"
+class = "plain"
+
+[[registers]]
+name = "BEACON_AND_TWT_PTI"
+offset = 0x8a8
+description = "The station beacon's priority and those of the four TSF timers' wake times. Until 2026-10-28 the vendor wrote a wake time's over the beacon's. SOURCE: BLOB_LIBPP_HAL_COEX_RUNTIME, BLOB_LIBPP_HAL_TWT_PTI_20261028."
+
+[[registers.fields]]
+name = "BEACON"
 bits = "3:0"
 class = "plain"
 value-range = { min = 0x0, max = 0xf, sources = ["BLOB_LIBPP_HAL_COEX_RUNTIME", "BLOB_LIBPP_HAL_INIT_COEX", "BLOB_LIBPP_HAL_MAC_TX"] }
+description = "The station beacon's: the second argument of hal_set_rx_beacon_pti."
 
 [[registers.fields]]
-name = "BITS_4_31_OPAQUE"
-bits = "31:4"
+name = "BITS_4_15_OPAQUE"
+bits = "15:4"
 class = "plain"
 description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "TWT_0"
+bits = "19:16"
+class = "plain"
+
+[[registers.fields]]
+name = "TWT_1"
+bits = "23:20"
+class = "plain"
+
+[[registers.fields]]
+name = "TWT_2"
+bits = "27:24"
+class = "plain"
+
+[[registers.fields]]
+name = "TWT_3"
+bits = "31:28"
+class = "plain"
 
 [[registers]]
 name = "RX_BEACON_PTI"

@@ -46,6 +46,43 @@ pub struct CoreStart {
     pub ipc: Vec<String>,
 }
 
+/// The `[lp-core]` table: the core beside the harts, a processor of its own. No code of
+/// ours is built for it; what the chip has of it is said here once.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LpCore {
+    /// Its ISA, named as [`Facts::isa`](crate::Facts::isa).
+    pub isa: String,
+    /// The region of `[memory]` it runs from, which the harts share.
+    pub memory: RegionName,
+    /// The identities of its interrupts, ascending: each source has a fixed one.
+    pub interrupts: Vec<u8>,
+    /// What its `mhartid` reads. It may be a hart's too: the register tells a core
+    /// only among the cores of its own environment.
+    pub mhartid: u32,
+}
+
+impl LpCore {
+    /// What the table states is one that a processor can have.
+    ///
+    /// # Errors
+    /// An ISA that is none, a memory the chip does not name, or interrupts that do not
+    /// ascend below 32.
+    pub fn check(&self, memory: Option<&Memory>) -> Result<()> {
+        crate::Widths::of(&self.isa)?;
+        if self.memory == RegionName::Retained
+            && memory.and_then(|memory| memory.retained).is_none()
+        {
+            return Err("`[lp-core] memory` names `retained`, which `[memory]` lacks".into());
+        }
+        let ascend = self.interrupts.is_sorted_by(|one, next| one < next);
+        if !ascend || self.interrupts.last().is_none_or(|last| *last >= 32) {
+            return Err("`[lp-core] interrupts` ascend below 32".into());
+        }
+        Ok(())
+    }
+}
+
 /// The `[interrupt-layout]` table of a chip: the levels of the application
 /// entry's contexts and the line, context and hart of each entry.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -81,6 +118,8 @@ pub struct PmaCsrs {
     pub entries: u16,
     /// An address CSR holds the byte address shifted right by this.
     pub address_shift: u8,
+    /// The bytes every bound is a multiple of: an address CSR keeps no lower bits.
+    pub granule: u32,
     /// Configuration bits.
     pub enable: u32,
     pub execute: u32,
