@@ -88,6 +88,12 @@ impl port::Platform for Port {
     }
 
     #[inline(always)]
+    fn close_unserved() {
+        #[cfg(target_arch = "riscv32")]
+        super::interrupt_controller::close_unserved();
+    }
+
+    #[inline(always)]
     fn software_reset(fatal: Self::Fatal<'_>) -> port::AwaitWatchdog<Self::StopError> {
         let cores::AwaitWatchdog { reason } = cores::software_reset(fatal);
         port::AwaitWatchdog { reason }

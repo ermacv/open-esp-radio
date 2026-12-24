@@ -81,6 +81,7 @@ pub(crate) fn partial(partial: u32) -> InterruptStacks {
         misplaced: Vec::new(),
         hardware: Vec::new(),
         strict_data: Vec::new(),
+        enters_again: Vec::new(),
     }
 }
 
@@ -110,6 +111,7 @@ pub(crate) fn facts(
         level_drops: Vec::new(),
         trap_state_writes: Vec::new(),
         float_sites: Vec::new(),
+        calls_to_trap: Vec::new(),
         holes: Vec::new(),
         alternate_links: Vec::new(),
         alternate_return: None,

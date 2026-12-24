@@ -425,6 +425,9 @@ pub(crate) struct Swept {
     /// Floating-point instructions and accesses of the floating-point CSRs
     /// (`fflags`, `frm`, `fcsr`): each traps while `mstatus.FS` is off.
     pub float_sites: Vec<Address<Image>>,
+    /// `ecall` and `ebreak`, by site: the two exceptions that enter a handler again which an
+    /// exception entered.
+    pub calls_to_trap: Vec<Address<Image>>,
     /// Encodings the decoder refuses that are not known to carry no
     /// transfer, by site: each may hide a callee.
     pub undecoded: Vec<Address<Image>>,
@@ -520,6 +523,7 @@ pub(crate) fn transfers(
     let mut level_drops = Vec::new();
     let mut trap_state_writes = Vec::new();
     let mut float_sites = Vec::new();
+    let mut calls_to_trap = Vec::new();
     let mut undecoded = Vec::new();
     let mut outside_set = Vec::new();
     let mut alternate_links = Vec::new();
@@ -590,6 +594,9 @@ pub(crate) fn transfers(
         // A trap return restores `mil` from `mcause.mpil`.
         if let Flow::TrapReturn(_) = instruction.flow() {
             level_drops.push((pc, LevelDrop::Return));
+        }
+        if let Flow::Trap(Trap::EnvironmentCall | Trap::Breakpoint) = instruction.flow() {
+            calls_to_trap.push(pc);
         }
         // A float register read or written, or a float CSR accessed.
         if instruction.reads().union(instruction.writes()).has_float()
@@ -811,6 +818,7 @@ pub(crate) fn transfers(
         level_drops,
         trap_state_writes,
         float_sites,
+        calls_to_trap,
         undecoded,
         outside_set,
         alternate_links,

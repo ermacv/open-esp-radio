@@ -97,7 +97,7 @@ pub struct ExceptionFault {
     /// stopped the other hart.
     pub trap: TrapState,
     /// What the image's exception hook read after that stop; `None` when
-    /// the image keeps no such record. A source may have become pending, or
+    /// the image's hook reads nothing, or its path ended before that was whole. A source may have become pending, or
     /// a route changed, between the trap and these reads.
     pub observed: Option<TrapObservation>,
 }

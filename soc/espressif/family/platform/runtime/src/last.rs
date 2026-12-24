@@ -4,9 +4,13 @@
 //! printed whole, so an older one may lie there still: only one of the start just
 //! before tells how that one ended.
 
-#[cfg(any(test, target_arch = "riscv32"))]
-use oer_portable_records_diagnostics::fault::{Class, Head};
 use oer_portable_records_diagnostics::fault::{Domain, View};
+#[cfg(any(test, target_arch = "riscv32"))]
+use oer_portable_records_diagnostics::{
+    Name,
+    fault::{Class, Head},
+    name,
+};
 use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
 
 use crate::{
@@ -96,11 +100,11 @@ impl core::fmt::Debug for Reason {
 #[cfg(any(test, target_arch = "riscv32"))]
 /// An end that a program says itself, by a name: what its record is told by.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Said<'a> {
+pub(crate) enum Said {
     /// A step of the start refused.
-    Refused(&'a str),
+    Refused(Name<REASON>),
     /// The running program ended by its own fault.
-    Program(&'a str),
+    Program(Name<REASON>),
     /// The program restarts the chip.
     Restart,
 }
@@ -110,13 +114,13 @@ pub(crate) enum Said<'a> {
 const SAID: u32 = 1;
 
 #[cfg(any(test, target_arch = "riscv32"))]
-impl<'a> Said<'a> {
+impl Said {
     /// Its record: the head, of `hart`, and the text that says it.
-    pub(crate) const fn record(self, hart: u32) -> (Head, &'a [u8]) {
+    pub(crate) const fn record(self, hart: u32) -> (Head, Name<REASON>) {
         let (class, domain, reason) = match self {
             Self::Refused(reason) => (Class::ConfigurationBoot, Domain::Boot, reason),
             Self::Program(reason) => (Class::SoftwareInvariant, Domain::Program, reason),
-            Self::Restart => (Class::RequestedReset, Domain::Restart, ""),
+            Self::Restart => (Class::RequestedReset, Domain::Restart, name!(""; REASON)),
         };
         let head = Head {
             class,
@@ -126,7 +130,7 @@ impl<'a> Said<'a> {
             context: 0,
             start: 0,
         };
-        (head, reason.as_bytes())
+        (head, reason)
     }
 }
 
@@ -181,18 +185,16 @@ mod tests {
     const ENTERED: Option<BootStage> = Some(BootStage::RuntimeEntered);
 
     /// What a start after `number` is told, whose memory holds `said` of `made`.
-    fn ends(found: Option<BootStage>, number: u32, said: Said<'_>, made: u32) -> End {
+    fn ends(found: Option<BootStage>, number: u32, said: Said, made: u32) -> End {
         let (head, text) = said.record(0);
         let mut record = Record::EMPTY;
-        record
-            .write(
-                Head {
-                    start: made,
-                    ..head
-                },
-                &[text],
-            )
-            .unwrap();
+        record.write_text(
+            Head {
+                start: made,
+                ..head
+            },
+            text,
+        );
         told(
             found,
             Start::new(number).map(Start::next),
@@ -202,20 +204,16 @@ mod tests {
 
     #[test]
     fn a_record_of_the_start_before_tells_its_end() {
-        let End::Refused(reason) = ends(ENTERED, 7, Said::Refused("entropy"), 7) else {
+        let End::Refused(reason) = ends(ENTERED, 7, Said::Refused(name!("entropy"; REASON)), 7)
+        else {
             panic!("a start that refused");
         };
         assert_eq!(reason.as_str(), "entropy");
-        let End::Program(reason) = ends(ENTERED, 7, Said::Program("network"), 7) else {
+        let End::Program(reason) = ends(ENTERED, 7, Said::Program(name!("network"; REASON)), 7)
+        else {
             panic!("a program that ended");
         };
         assert_eq!(reason.as_str(), "network");
-        let longer = "a reason that no name of an end is as long as";
-        assert_eq!(
-            ends(ENTERED, 7, Said::Program(longer), 7),
-            End::Unrecorded,
-            "never half a reason"
-        );
         assert_eq!(ends(ENTERED, 7, Said::Restart, 7), End::Restart);
     }
 

@@ -125,6 +125,18 @@ impl LevelBits {
     }
 }
 
+/// The line whose interrupt `mcause` names; none where it names an exception.
+///
+/// SOURCE: RISC-V CLIC specification §5.7: the exception code is `mcause` bits 11:0, bit
+/// `MXLEN-1` tells an interrupt.
+pub const fn line_of_cause(mcause: usize) -> Option<usize> {
+    if mcause.cast_signed() < 0 {
+        Some(mcause & 0xfff)
+    } else {
+        None
+    }
+}
+
 /// A `clicintctl` byte, including raw observations of all eight bits.
 ///
 /// SOURCE: RISC-V CLIC specification §4.7: implemented bits are left
@@ -134,9 +146,6 @@ impl LevelBits {
 pub struct Control(u8);
 
 impl Control {
-    /// The byte of a line that is disabled: no level, every bit zero.
-    pub const DISABLED: Self = Self(0);
-
     /// The byte the control is: what a write stores in the line's
     /// `clicintctl`, or a record keeps.
     pub const fn byte(self) -> u8 {
@@ -164,6 +173,15 @@ impl Control {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cause_names_its_line_whatever_else_it_holds_and_an_exception_none() {
+        let interrupt = 1_usize << (usize::BITS - 1);
+        // The previous level and privilege stand beside the code.
+        assert_eq!(line_of_cause(interrupt | 0x38ff_0000 | 47), Some(47));
+        assert_eq!(line_of_cause(interrupt), Some(0));
+        assert_eq!(line_of_cause(0x3800_0002), None);
+    }
 
     #[test]
     fn each_level_preserves_order_and_lower_priority_ones() {

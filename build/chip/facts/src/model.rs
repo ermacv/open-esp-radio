@@ -731,6 +731,9 @@ pub struct InterruptContract {
     /// The debug triggers each hart has (breakpoints and watchpoints share
     /// them); the platform's runtime names the ones it arms.
     pub debug_triggers: u32,
+    /// The exception entries that stand at once on a hart's interrupt stack: one where a
+    /// second exception inside the handler locks the hart.
+    pub exception_frames: u32,
     /// The interrupt stacks' guard bytes keyed by hart: not a fact of the
     /// chip but the stack policy's, which writes them into an image's
     /// profile (`StackPolicy::runtime_profile`), zero for each hart of an
@@ -797,6 +800,9 @@ impl InterruptContract {
         }
         if self.debug_triggers == 0 {
             return Err("a hart has at least one debug trigger".into());
+        }
+        if self.exception_frames == 0 {
+            return Err("an exception has at least one frame".into());
         }
         if self.control_bits > 8 || self.level_bits > self.control_bits {
             return Err("CLIC level bits must fit the implemented control bits (at most 8)".into());

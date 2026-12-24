@@ -41,6 +41,7 @@ fn facts(entry: u32, name: &str, dispatcher: Dispatcher) -> FunctionFacts {
         level_drops: Vec::new(),
         trap_state_writes: Vec::new(),
         float_sites: Vec::new(),
+        calls_to_trap: Vec::new(),
         holes: dispatcher
             .holes
             .into_iter()

@@ -1,11 +1,11 @@
 //! The texts of a chip's vectors ([`Vectors`]): the runtime's entry
-//! instantiations and secondary entries, its vector tables and markers,
-//! the linker script's handler defaults and the interrupt table's lines.
+//! instantiations and secondary entries, its vector tables' constructor and markers,
+//! and the interrupt table's lines.
 
 use alloc::{format, string::String};
 
 use oer_build_chip_facts::stacks::{Stack, Symbol, symbol};
-use oer_build_chip_facts::{Pma, Result, TieBreak, Vectors, sections::LinkSymbols};
+use oer_build_chip_facts::{Pma, Result, TieBreak, Vectors};
 
 /// Assembly entry instantiations and boot-stack operands. Vector data
 /// is emitted separately as typed Rust; secondary entries are
@@ -71,7 +71,7 @@ pub fn secondary_rust(vectors: &Vectors) -> String {
     for hart in vectors.secondaries() {
         add_line!(
             text,
-            "impl crate::secondary::Entry for crate::secondary::SecondaryHart<{hart}> {{\n    const HART: u8 = {hart};\n    fn entry() -> oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry {{\n        // SAFETY: `{entry}` is the generated entry of hart {hart} in this\n        // module's assembly: it implements the ROM-entry and launch handshake\n        // contract of `SecondaryEntry::new` and runs only from internal SRAM.\n        unsafe {{\n            oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry::new::<{hart}>(\n                core::ptr::addr_of!({entry}) as usize as u32,\n            )\n        }}\n    }}\n}}",
+            "impl crate::secondary::Entry for crate::secondary::SecondaryHart<{hart}> {{\n    const HART: u8 = {hart};\n}}\nimpl crate::secondary::entered::Entered for crate::secondary::SecondaryHart<{hart}> {{\n    fn entry() -> oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry {{\n        // SAFETY: `{entry}` is the generated entry of hart {hart} in this\n        // module's assembly: it implements the ROM-entry and launch handshake\n        // contract of `SecondaryEntry::new` and runs only from internal SRAM.\n        unsafe {{\n            oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry::new::<{hart}>(\n                core::ptr::addr_of!({entry}) as usize as u32,\n            )\n        }}\n    }}\n}}",
             entry = Vectors::secondary_entry(hart),
         );
     }
@@ -92,38 +92,51 @@ pub fn vector_markers(vectors: &Vectors) -> String {
             Vectors::entry(hart, line)
         );
     }
+    add_line!(
+        text,
+        "pub(crate) safe static {}: crate::stacks::VectorEntry;",
+        Vectors::UNSERVED
+    );
     text.push_str("}; }\n");
     text
 }
 
-/// Typed, per-hart MTVT rows. Optional references have the pointer's
+/// The constructor of an image's typed, per-hart MTVT rows: a line's word is its own entry
+/// where the image's interrupt table has a row for it, else the one entry of every such line. Optional references have the pointer's
 /// representation with a zero niche, preserving the hardware table words.
-/// One placement attribute covers the entire table, independent of hart
-/// cardinality; trap assembly exports its address through a sym operand.
+/// The image places the one static it makes ([`interrupt_table!`] of the runtime).
 pub fn vector_tables(vectors: &Vectors) -> Result<String> {
     let alignment = vectors.table_alignment;
     let mut text = format!(
         "// Generated from the chip interrupt geometry.\n\
          #[repr(C)]\n\
-         pub(crate) struct VectorEntry([u8; 0]);\n\
+         pub struct VectorEntry([u8; 0]);\n\
+         /// One hart's vector table.\n\
          #[repr(C, align({alignment}))]\n\
-         struct VectorTable([Option<&'static VectorEntry>; VECTOR_TABLE_WORDS]);\n\
+         pub struct VectorTable([Option<&'static VectorEntry>; VECTOR_TABLE_WORDS]);\n\
          const _: () = {{\n\
          if core::mem::size_of::<VectorEntry>() != 0 {{ panic!(\"vector entry must be zero sized\"); }}\n\
          if core::mem::size_of::<Option<&VectorEntry>>() != {pointer} {{ panic!(\"vector reference must occupy one word\"); }}\n\
          if core::mem::size_of::<VectorTable>() != VECTOR_TABLE_WORDS * {pointer} {{ panic!(\"vector table size disagrees with its geometry\"); }}\n\
          }};\n\
-         #[expect(unsafe_code, reason = \"the runtime owns MTVT placement\")]\n\
-         // The link section is sound: the linker reserves this immutable aligned\n\
-         // table in .isr.text.\n\
-         // _runtime_start copies it from __runtime_isr_text_load_start into SRAM\n\
-         // before installing its vector CSRs or admitting runtime dispatch.\n\
-         #[unsafe(link_section = \".trap.mtvt\")]\n\
-         static MTVT: [VectorTable; {tabled}] = [\n",
+         /// The harts' vector tables, each at its hart's number.\n\
+         pub type VectorTables = [VectorTable; {tabled}];\n\
+         type Rows<'a> = &'a [oer_soc_espressif_family_interrupt_table::__private::Declared];\n\
+         /// `own` where `rows` has one of `line` on `hart`, else the entry of a line without.\n\
+         const fn entered(mut rows: Rows<'_>, hart: u8, line: u8, own: &'static VectorEntry) -> &'static VectorEntry {{\n\
+         while let [row, rest @ ..] = rows {{\n\
+         if row.present && row.binding.hart == hart && row.binding.line == line {{ return own; }}\n\
+         rows = rest;\n\
+         }}\n\
+         &crate::layout::{unserved}\n\
+         }}\n\
+         /// The vector tables of an image whose interrupt table has `rows`.\n\
+         pub const fn vector_tables(rows: Rows<'_>) -> VectorTables {{ [\n",
         alignment = alignment,
         // A table's word is a pointer: the hart's XLEN.
         pointer = vectors.pointer_bytes,
         tabled = vectors.tabled(),
+        unserved = Vectors::UNSERVED,
     );
     for hart in 0..vectors.tabled() {
         text.push_str("VectorTable([None,\n");
@@ -131,7 +144,7 @@ pub fn vector_tables(vectors: &Vectors) -> Result<String> {
             if line < vectors.lines && vectors.runs(hart) {
                 add_line!(
                     text,
-                    "Some(&crate::layout::{}),",
+                    "Some(entered(rows, {hart}, {line}, &crate::layout::{})),",
                     Vectors::entry(hart, line)
                 );
             } else {
@@ -140,27 +153,8 @@ pub fn vector_tables(vectors: &Vectors) -> Result<String> {
         }
         text.push_str("]),\n");
     }
-    text.push_str("];\n");
+    text.push_str("] }\n");
     Ok(text)
-}
-
-/// The runtime linker script's defaults: every line's handler is the
-/// runtime's unhandled-interrupt stop unless the image's interrupt table
-/// defines it.
-pub fn linker_defaults(vectors: &Vectors, symbols: &LinkSymbols) -> String {
-    let mut text = String::from(
-        "/* Generated by `oer_build_chip_render::vectors` from the chip\n   \
-         facts' interrupt contract; edit those, not this. */\n",
-    );
-    for (hart, line) in vectors.entries() {
-        add_line!(
-            text,
-            "PROVIDE({} = {});",
-            Vectors::handler(hart, line),
-            symbols.unhandled_interrupt
-        );
-    }
-    text
 }
 
 /// The CLIC's level bits, which the HAL's interrupt controller writes.

@@ -261,12 +261,23 @@ pub struct SecondaryHart<const H: u8>;
 
 /// A hart with a generated entry. The build implements it for each secondary hart that the
 /// image declares and for no other, so the launch of the boot hart, or of one that the image
-/// does not have, does not compile.
-pub trait Entry {
+/// does not have, does not compile. The entry's address is the launch's alone.
+///
+/// ```compile_fail,E0576
+/// use oer_soc_espressif_family_platform_runtime::secondary::{Entry, SecondaryHart};
+/// let _ = <SecondaryHart<1> as Entry>::entry();
+/// ```
+pub trait Entry: entered::Entered {
     /// Its number.
     const HART: u8;
-    /// The hart's one entry.
-    fn entry() -> oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry;
+}
+
+/// What the generated code gives the launch.
+pub(crate) mod entered {
+    pub trait Entered {
+        /// The hart's one entry.
+        fn entry() -> oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry;
+    }
 }
 
 /// Launch secondary hart `H` ([`SecondaryHart`]) in the image's start, before any executor exists, under
@@ -307,7 +318,7 @@ where
         deadline,
         waits,
         cores,
-        |cores| P::release(cores, permit, H::entry()),
+        |cores| P::release(cores, permit, <H as entered::Entered>::entry()),
         P::retire_boot_word,
         |interrupts| mailbox.cell.fill(right, (interrupts, parts)),
     )

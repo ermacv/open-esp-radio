@@ -110,6 +110,13 @@ impl oer_soc_espressif_family_platform_runtime::adoption::Binding for Esp32s31 {
     ) -> Self::Controller {
         interrupts.into_controller(hart)
     }
+
+    fn report_beside(
+        exception: &oer_soc_espressif_family_platform_runtime::trap::PreviousException,
+        read: &[u8],
+    ) -> Result<(), oer_soc_espressif_family_platform_runtime::adoption::Refused> {
+        exception::report_beside(exception, read)
+    }
 }
 
 pub mod reset_causes;

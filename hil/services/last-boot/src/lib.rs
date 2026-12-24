@@ -27,6 +27,8 @@ pub enum Way {
     Trapped,
     /// By a CPU exception, and by another while the first is handled.
     TrappedTwice,
+    /// By a CPU exception inside an interrupt's handler.
+    TrappedInAnInterrupt,
     /// It keeps its hart, so that nothing feeds the watchdog.
     Starved,
     /// By a fault of its own, [`FAULT`].

@@ -147,6 +147,19 @@ harts = [0, 1]
 # SOURCE: ESP-IDF 4d80c1b2 components/soc/esp32s31/include/soc/soc_caps.h:196-197
 # SOC_CPU_BREAKPOINTS_NUM 4, SOC_CPU_WATCHPOINTS_NUM 4 (a public header).
 debug-triggers = 4
+# The exception entries that stand at once on a hart's interrupt stack. A second exception
+# before the first one's `mret` does not enter the handler: the hart locks. Two conditions:
+#
+# - `ecall` and `ebreak` enter again. So no code that the exception's entry reaches has
+#   either, which the image check refuses.
+# - The lock resets the hart, alone and with the cause 0x1a, while the switch that the
+#   loader sets stands, which nothing of ours writes. Without it the hart stands locked
+#   until a watchdog.
+#
+# SOURCE: ESP32-S31 Technical Reference Manual, Pre-release, section 10.3.4; the ESP32-P4's,
+# version 1.0, section 2.13.5 "Core Lock-up" (the same core's lock and its two exceptions);
+# HW_S31_BOOT_LOCKUPS_20261026, HW_S31_NESTED_EXCEPTION_LOCKS_20261224.
+exception-frames = 1
 
 # A secondary hart starts only through the image's declared hart set and the
 # runtime root's one-shot launch permit: the HAL's `Cores::start_secondary`

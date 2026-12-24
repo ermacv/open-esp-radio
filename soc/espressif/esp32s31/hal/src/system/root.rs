@@ -99,6 +99,7 @@ pub struct Root {
     debug_status: Right<rights::DebugStatus>,
     pending_sources: Right<rights::PendingSources>,
     route_observer: Right<rights::RouteObserver>,
+    unserved_lines: Right<rights::UnservedLines>,
     hart1_mail: Right<rights::Hart1Mail>,
     hart1_work: Right<rights::Hart1Work>,
     /// The program's rights to its own places.
@@ -127,6 +128,7 @@ impl Root {
             debug_status,
             pending_sources,
             route_observer,
+            unserved_lines,
             hart1_mail,
             hart1_work,
             program,
@@ -141,6 +143,7 @@ impl Root {
             debug_status,
             pending_sources,
             route_observer,
+            unserved_lines,
             hart1_mail,
             hart1_work,
             rights: program,
@@ -406,6 +409,8 @@ impl Root {
             interrupt_core1_status,
             pending_right: self.pending_sources,
             observer_right: self.route_observer,
+            unserved_right: self.unserved_lines,
+            clic_enables1: enables1,
         };
         oer_soc_espressif_family_boot::adoption::Owners {
             cpu_clock: crate::system::boot::RuntimeCpuClock::new(

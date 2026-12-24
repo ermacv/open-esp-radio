@@ -40,9 +40,10 @@ macro_rules! placed_static {
     };
 }
 
-/// Platform binding of the common exception path. Used by [`crate::entry!`].
-/// Inside a constant's block the handler has no name in the image: only the
-/// trap entry reaches it, with the frame it stored.
+/// Platform binding of the common exception path and of the entry of the lines without a
+/// row. Used by [`crate::entry!`].
+/// Inside a constant's block the handlers have no name in the image: only the
+/// trap entries reach them.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __exception_handler {
@@ -53,6 +54,12 @@ macro_rules! __exception_handler {
             #[unsafe(export_name = "oer_exception_handler")]
             extern "C" fn __oer_exception_handler(context: &$crate::trap::TrapFrame) -> ! {
                 $crate::trap::handle::<$platform>(context, $hook)
+            }
+            // The export is sound: `_runtime_isr_unserved` calls it with the C ABI and no
+            // argument; a second binding is a link error.
+            #[unsafe(export_name = "oer_unserved_interrupt")]
+            extern "C" fn __oer_unserved_interrupt() {
+                <$platform as $crate::__port::Platform>::close_unserved()
             }
         };
     };

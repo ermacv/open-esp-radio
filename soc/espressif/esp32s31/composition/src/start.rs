@@ -64,8 +64,8 @@ use oer_soc_espressif_family_platform_runtime::{
 pub use oer_soc_espressif_family_platform_runtime::{
     last::{End, Reason},
     panic::{PanicDetails, PanicRecord},
-    retained_fault::{Claim, Recorded},
-    trap::{PreviousException, TrapFrame},
+    retained_fault::Claim,
+    trap::{Beside, PreviousException, TrapFrame},
 };
 
 use crate::{
@@ -108,7 +108,7 @@ pub trait Observe {
         _claim: &Claim<'_>,
         _frame: &TrapFrame,
         _stop: Stopped<'_, '_>,
-        _recorded: &mut Recorded<'_>,
+        _beside: &mut Beside<'_>,
     ) {
     }
 }
@@ -126,9 +126,9 @@ impl Observe for Controller {
         claim: &Claim<'_>,
         frame: &TrapFrame,
         stop: Stopped<'_, '_>,
-        recorded: &mut Recorded<'_>,
+        beside: &mut Beside<'_>,
     ) {
-        exception::capture(claim, frame, stop, recorded);
+        exception::capture(claim, frame, stop, beside);
     }
 }
 
@@ -247,7 +247,6 @@ impl<O> Chip<O> {
             table,
             |parts| {
                 reset_causes::say(self.causes);
-                exception::report_previous();
                 if let Some(record) = panic::peek_previous() {
                     // A record that was not written whole stays for the next boot.
                     let _unwritten = diagnostics::emit_previous_panic(whole, &record);
@@ -391,7 +390,7 @@ pub fn restart_chip(_: Cores) -> ! {
 /// start is told [`End::Program`], and counts. Like [`restart_chip`] it is the program's
 /// alone.
 pub fn program_fault(_: Cores, reason: Name<32>) -> ! {
-    fatal::program_fault::<Port>(reason.as_str(), || say(reason))
+    fatal::program_fault::<Port>(reason, || say(reason))
 }
 
 /// Say `reason` on the console, if nobody holds it: the next start says it from the
@@ -432,7 +431,7 @@ impl StartFault {
     /// and the console, and the chip is reset. The next boot says it.
     pub fn record_and_reset(self) -> ! {
         match self {
-            Self::Named(reason) => fatal::boot_failure::<Port>(reason.as_str(), || say(reason)),
+            Self::Named(reason) => fatal::boot_failure::<Port>(reason, || say(reason)),
             Self::Platform(fault) => fault.reset::<Port>(),
             Self::Hart1(failure) => failure.reset(),
         }
@@ -474,7 +473,7 @@ impl From<Hart1Failure> for StartFault {
 /// observed.
 #[doc(hidden)]
 pub mod __entry {
-    use super::{Chip, Claim, Observe, PanicDetails, Recorded, Stopped, TrapFrame};
+    use super::{Beside, Chip, Claim, Observe, PanicDetails, Stopped, TrapFrame};
     pub use oer_soc_espressif_esp32s31_hal::system::platform::Port;
     pub use oer_soc_espressif_family_platform_runtime::{Handoff, entry};
 
@@ -497,9 +496,9 @@ pub mod __entry {
         claim: &Claim<'_>,
         frame: &TrapFrame,
         stop: Stopped<'_, '_>,
-        recorded: &mut Recorded<'_>,
+        beside: &mut Beside<'_>,
     ) {
-        O::exception(claim, frame, stop, recorded);
+        O::exception(claim, frame, stop, beside);
     }
 }
 
@@ -512,8 +511,8 @@ macro_rules! entry {
             __received,
             $crate::start::__entry::Port,
             hook = __panicked,
-            exception = |claim, frame, stop, recorded| {
-                $crate::start::__entry::trapped($main, claim, frame, stop, recorded)
+            exception = |claim, frame, stop, beside| {
+                $crate::start::__entry::trapped($main, claim, frame, stop, beside)
             }
         );
         fn __received(handoff: $crate::start::__entry::Handoff<$crate::start::__entry::Port>) -> ! {

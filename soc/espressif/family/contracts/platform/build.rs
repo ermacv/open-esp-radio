@@ -26,6 +26,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let out = PathBuf::from(std::env::var_os("OUT_DIR").ok_or("cargo sets OUT_DIR")?);
     let mut geometry = oer_build_chip_render::hart_geometry(vectors.harts, vectors.boot_hart)?;
     geometry.push_str(&oer_build_chip_render::debug_triggers(&facts)?);
+    geometry.push_str(&oer_build_chip_render::exception_frames(&facts)?);
     std::fs::write(out.join("geometry.rs"), geometry)?;
     println!("cargo::rustc-cfg=chip_geometry");
     println!("cargo::metadata=chip={id}");

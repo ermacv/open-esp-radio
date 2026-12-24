@@ -8,7 +8,8 @@ use core::{
     task::{Context, Poll},
 };
 
-use oer_hil_services_hart_1::{Arbitration, Crossed, Miss, Missed};
+use oer_hil_services_hart_1::{Arbitration, Crossed, Miss, Missed, Strayed};
+use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
     AtomicWaker, QueueNotify,
     exchange::{Answering, Asked, Asking, Exchange, Given},
@@ -17,7 +18,7 @@ use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::{Duration, Instant};
 use oer_soc_espressif_esp32s31_drivers_cache::{ARBITRATION, CacheArbitration, L1Cache};
 
-use crate::misses;
+use crate::{misses, stray};
 
 /// How an end of an exchange waits: by its task's waker, each wake of which is counted.
 pub struct Told {
@@ -78,10 +79,19 @@ pub enum Ask<Q> {
 pub enum Job {
     /// It asks hart 0 so many questions.
     Ask(u32),
+    /// It opens a line without a row, whose source stands.
+    Stray,
     /// It traps at the instant.
     Trap(Instant),
     /// It keeps its hart for good.
     Hang,
+}
+
+/// What came of a job.
+pub enum Did {
+    Asked(Run),
+    Strayed(Strayed),
+    Ended,
 }
 
 /// How a hart's questions went.
@@ -106,7 +116,7 @@ pub struct Shared {
     /// Hart 1's.
     up: Between<Ask<u32>, u32>,
     /// What hart 1 does, and how it went once it has asked.
-    job: Between<Ask<Job>, Run>,
+    job: Between<Ask<Job>, Did>,
     /// Hart 1 polls its word until it is zero, and says for how many cycles it did.
     poll: Between<Ask<()>, u64>,
 }
@@ -120,14 +130,14 @@ pub struct Ends0 {
 /// What hart 0 asks by.
 pub struct Askings {
     down: Asks<Ask<u32>, u32>,
-    job: Asks<Ask<Job>, Run>,
+    job: Asks<Ask<Job>, Did>,
     poll: Asks<Ask<()>, u64>,
 }
 
 /// Hart 1's ends, which it is lent for each run.
 pub struct Ends1 {
     pub down: Answers<Ask<u32>, u32>,
-    pub job: Answers<Ask<Job>, Run>,
+    pub job: Answers<Ask<Job>, Did>,
     pub up: Up,
     pub poll: Answers<Ask<()>, u64>,
 }
@@ -205,7 +215,12 @@ async fn ask(
 
 /// Hart 1's part beside its answers, until the end. Before it asks, it waits by its own
 /// timer.
-pub async fn work(jobs: &mut Answers<Ask<Job>, Run>, up: &mut Up, timer: impl Timer) {
+pub async fn work(
+    jobs: &mut Answers<Ask<Job>, Did>,
+    up: &mut Up,
+    timer: impl Timer,
+    on: &OnHart<1>,
+) {
     loop {
         match jobs.next().await {
             (Ask::This(Job::Ask(rounds)), reply) => {
@@ -219,12 +234,15 @@ pub async fn work(jobs: &mut Answers<Ask<Job>, Run>, up: &mut Up, timer: impl Ti
                     (run, back) = ask(end, rounds, &timer).await;
                     *up = Up::Here(back);
                 }
-                reply.answer(run);
+                reply.answer(Did::Asked(run));
+            }
+            (Ask::This(Job::Stray), reply) => {
+                reply.answer(Did::Strayed(stray::on_hart1(on)));
             }
             (Ask::This(Job::Trap(at)), _reply) => trap(&timer, at),
             (Ask::This(Job::Hang), _reply) => keep(&timer),
             (Ask::End, reply) => {
-                reply.answer(Run::default());
+                reply.answer(Did::Ended);
                 return;
             }
         }
@@ -323,7 +341,10 @@ impl Askings {
             })
             .await?
         };
-        let (run1, job) = within(asked, timer, deadline).await?;
+        let (did, job) = within(asked, timer, deadline).await?;
+        let Did::Asked(run1) = did else {
+            return Err(Late);
+        };
         let took = timer.now().saturating_duration_since(began);
         let (to_hart0, to_hart1) = wakes.taken();
         Ok((
@@ -382,6 +403,23 @@ impl Askings {
             },
             Self { down, job, poll },
         ))
+    }
+
+    /// Have hart 1 open a line without a row, whose source stands.
+    ///
+    /// # Errors
+    /// It did not go on before `deadline`.
+    pub async fn stray(
+        self,
+        timer: &impl Timer,
+        deadline: Instant,
+    ) -> Result<(Strayed, Self), Late> {
+        let Self { down, job, poll } = self;
+        let (did, job) = within(job.ask(Ask::This(Job::Stray)), timer, deadline).await?;
+        let Did::Strayed(strayed) = did else {
+            return Err(Late);
+        };
+        Ok((strayed, Self { down, job, poll }))
     }
 
     /// Have every task of hart 1's run end.

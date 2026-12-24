@@ -7,8 +7,9 @@ use core::{convert::Infallible, mem::MaybeUninit, pin::pin, sync::atomic::Atomic
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_hart_1::{
     self as service, Cross, Crossed, Hang, Hanging, Looked, Looks, Miss, Missed, Ran, Request,
-    Runs, SILENT, STUCK, TrapBoth, Trapping,
+    Runs, SILENT, STUCK, Stray, Strayed, TrapBoth, Trapping, Which,
 };
+use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
     AtomicWaker, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
 };
@@ -26,7 +27,7 @@ use oer_soc_espressif_esp32s31_composition::{
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::{
-        software_interrupt::{FromCpu0Irq, FromCpu1Irq},
+        software_interrupt::{FromCpu0Irq, FromCpu1Irq, FromCpu3},
         system_timer::{SystimerAlarm0, SystimerAlarm1},
         usb_serial_jtag::ConsoleInterrupt,
     },
@@ -39,13 +40,11 @@ use oer_soc_espressif_family_platform_runtime::placed_static;
 
 use crate::{
     harts::{self, Askings, Ends0, Ends1, Hung, Late, Shared, Wakes},
-    usb,
+    stray, usb,
     words::{Differs, Own, Words},
 };
 
-oer_soc_espressif_family_interrupt_table::interrupt_table! {
-    lines: oer_soc_espressif_family_platform_runtime::interrupts::LINES,
-    handler_attributes: [];
+oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
     contexts { app: 1; }
     wake: WakeToken = FromCpu0Irq => wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
@@ -64,6 +63,7 @@ type Crossings = WakingSpscQueue<Crossed, 1, Notify, Notify>;
 type Misses = WakingSpscQueue<Missed, 1, Notify, Notify>;
 type Rans = WakingSpscQueue<Ran, 1, Notify, Notify>;
 type Lookeds = WakingSpscQueue<Looked, 1, Notify, Notify>;
+type Strayeds = WakingSpscQueue<Strayed, 1, Notify, Notify>;
 /// How a wait of either end is told: both run on hart 0.
 type Notify = AtomicWaker;
 static ORDERS: Place<Next<First>, Orders> = Place::new(WakingSpscQueue::new());
@@ -72,6 +72,8 @@ static MISSES: Place<Next<Next<Next<First>>>, Misses> = Place::new(WakingSpscQue
 type FromShared = Next<Next<Next<Next<First>>>>;
 static RANS: Place<Next<FromShared>, Rans> = Place::new(WakingSpscQueue::new());
 static LOOKEDS: Place<Next<Next<FromShared>>, Lookeds> = Place::new(WakingSpscQueue::new());
+static STRAYEDS: Place<Next<Next<Next<Next<FromShared>>>>, Strayeds> =
+    Place::new(WakingSpscQueue::new());
 /// What hart 1 is lent for each of its runs.
 static PARTS: Place<Next<Next<Next<FromShared>>>, MaybeUninit<Parts>> =
     Place::new(MaybeUninit::uninit());
@@ -81,6 +83,7 @@ enum Order {
     Miss(Miss),
     Runs(u32),
     Looks(u32),
+    Stray(Which),
     Trap,
     Hang,
 }
@@ -149,12 +152,14 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (shared, rights) = rights.next();
     let (rans, rights) = rights.next();
     let (lookeds, rights) = rights.next();
-    let (parts, _rights) = rights.next();
+    let (parts, rights) = rights.next();
+    let (strayeds, _rights) = rights.next();
     let (order, ordered) = ORDERS.take(orders).split();
     let (crossed, crossing) = CROSSINGS.take(crossings).split();
     let (missed, missing) = MISSES.take(misses).split();
     let (ran, running) = RANS.take(rans).split();
     let (looked, looking) = LOOKEDS.take(lookeds).split();
+    let (strayed, straying) = STRAYEDS.take(strayeds).split();
     let (Ends0 { asking, up }, ends) = SHARED.take(shared).split();
 
     let lines = chip.software_interrupts;
@@ -177,6 +182,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         missing,
         running,
         looking,
+        straying,
     };
     let mut observer = Observing;
     let serve = pin!(oer_hil_agent::serve::<Request, _, _>(
@@ -203,6 +209,9 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         missed,
         ran,
         looked,
+        strayed,
+        stands: lines.line3,
+        on: hart.on_hart(),
         cache: chip.cache,
         timer: time.timer(),
         cores: chip.cores,
@@ -231,7 +240,7 @@ fn second(hart: &mut OnHart1<'_, Second>, parts: &'static mut Parts) -> &'static
         let alarm = parts.alarm.open(&on);
         let ends = &mut parts.ends;
         let answers = pin!(harts::answer(&mut ends.down));
-        let works = pin!(harts::work(&mut ends.job, &mut ends.up, alarm.timer()));
+        let works = pin!(harts::work(&mut ends.job, &mut ends.up, alarm.timer(), &on,));
         let polls = pin!(harts::poll(&mut ends.poll));
         hart.run((Root::new(answers), (Root::new(works), Root::new(polls))));
     }
@@ -301,6 +310,10 @@ struct Bench<'t> {
     missed: WakingSpscSender<'static, Missed, 1, Notify, Notify>,
     ran: WakingSpscSender<'static, Ran, 1, Notify, Notify>,
     looked: WakingSpscSender<'static, Looked, 1, Notify, Notify>,
+    strayed: WakingSpscSender<'static, Strayed, 1, Notify, Notify>,
+    /// The source that stands while a line without a row is open.
+    stands: FromCpu3,
+    on: OnHart<0>,
     /// The caches' device, whose arbitration a run of reads changes and puts back.
     cache: L1Cache,
     timer: Timer<'t>,
@@ -363,6 +376,21 @@ impl Bench<'_> {
                         }
                         Err(Late) => self.stuck(),
                     }
+                }
+                Order::Stray(which) => {
+                    self.stands.raise();
+                    let strayed = match which {
+                        Which::Hart0 => stray::on_hart0(&self.on),
+                        Which::Hart1 => match asking.stray(&self.timer, deadline).await {
+                            Ok((strayed, end)) => {
+                                asking = end;
+                                strayed
+                            }
+                            Err(Late) => self.stuck(),
+                        },
+                    };
+                    self.stands.lower();
+                    self.strayed.ready().await.send(strayed);
                 }
                 Order::Trap => {
                     // The answer goes out before it, and hart 1 is at its loop.
@@ -525,6 +553,7 @@ struct Ordering {
     missing: WakingSpscReceiver<'static, Missed, 1, Notify, Notify>,
     running: WakingSpscReceiver<'static, Ran, 1, Notify, Notify>,
     looking: WakingSpscReceiver<'static, Looked, 1, Notify, Notify>,
+    straying: WakingSpscReceiver<'static, Strayed, 1, Notify, Notify>,
 }
 
 /// The one value that comes back by `end`.
@@ -556,6 +585,11 @@ impl service::Commander for Ordering {
     async fn looks(&mut self, Looks { rounds }: Looks) -> Looked {
         self.order.ready().await.send(Order::Looks(rounds));
         back(&mut self.looking).await
+    }
+
+    async fn stray(&mut self, Stray { hart }: Stray) -> Strayed {
+        self.order.ready().await.send(Order::Stray(hart));
+        back(&mut self.straying).await
     }
 
     async fn trap(&mut self, _: TrapBoth) -> Trapping {

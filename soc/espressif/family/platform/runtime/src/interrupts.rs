@@ -8,6 +8,10 @@
 #[cfg(chip_vectors)]
 pub const LINES: oer_soc_espressif_family_interrupt_table::Lines = crate::vectors::LINES;
 
+#[doc(hidden)]
+#[cfg(target_arch = "riscv32")]
+pub use crate::stacks::{VectorTable, VectorTables, vector_tables};
+
 /// Declare the image's interrupt table, once per image, and hand its
 /// `INTERRUPT_TABLE` to [`adoption::run`](crate::adoption::run):
 ///
@@ -29,7 +33,9 @@ pub const LINES: oer_soc_espressif_family_interrupt_table::Lines = crate::vector
 /// `Task`), which the image gate checks. The macro
 /// checks the declared low-to-high line order at each level against the
 /// facts' tie-break rule and defines the line's handler symbol, which the line's vector calls, the
-/// token type, and the table's `tokens`, which gives each token once.
+/// token type, and the table's `tokens`, which gives each token once. It places the harts'
+/// vector tables, whose words name the entries of the rows and one entry for every other
+/// line, which closes the line and marks it.
 ///
 /// A level's task is an entry of class `LevelTask` whose part lists no
 /// source: the one task of its level, on a software line of its own.
@@ -41,5 +47,17 @@ macro_rules! interrupt_table {
             handler_attributes: [];
             $($entries)*
         }
+        #[cfg(target_arch = "riscv32")]
+        const _: () = {
+            // The export and the section are sound: the name is the runtime's own, for the
+            // one immutable table of the constructor's type, on its alignment; a second
+            // definition fails the link. `_runtime_start` copies the section into SRAM
+            // before it writes `mtvt`.
+            #[unsafe(export_name = "_runtime_mtvt")]
+            #[unsafe(link_section = ".trap.mtvt")]
+            static VECTORS: $crate::interrupts::VectorTables = $crate::interrupts::vector_tables(
+                <InterruptTable as $crate::__interrupt_table::Table>::DECLARED,
+            );
+        };
     };
 }

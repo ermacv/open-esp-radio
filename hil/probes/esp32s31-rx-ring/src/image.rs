@@ -109,9 +109,7 @@ oer_soc_espressif_esp32s31_hal::dma_static! {
 pub(crate) type Ring = RxRing<RingRx, BYTES, RING, WifiRxDmaRegisters>;
 static RING_PLACE: static_cell::StaticCell<MaybeUninit<Ring>> = static_cell::StaticCell::new();
 
-oer_soc_espressif_family_interrupt_table::interrupt_table! {
-    lines: oer_soc_espressif_family_platform_runtime::interrupts::LINES,
-    handler_attributes: [];
+oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
     contexts { app: 1; radio_task: 2; keeper: 3; radio_irq: 4; }
     wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
@@ -599,10 +597,10 @@ fn main(
     )
 }
 
-fn fail<const B: usize>(reason: Name<B>) -> ! {
+fn fail(reason: Name<32>) -> ! {
     oer_soc_espressif_family_platform_runtime::fatal::boot_failure::<
         oer_soc_espressif_esp32s31_hal::system::platform::Port,
-    >(reason.as_str(), || {
+    >(reason, || {
         let _ = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::fatal_note(
             &oer_portable_records_diagnostics::Note::runtime_fail(reason),
         );
@@ -2672,6 +2670,7 @@ fn warm_reset(kind: service::WarmResetKind) -> ! {
         service::WarmResetKind::Software => {
             oer_soc_espressif_family_platform_runtime::fatal::reset_recording::<
                 oer_soc_espressif_esp32s31_hal::system::platform::Port,
+                _,
             >(|_, _| ())
         }
         service::WarmResetKind::Watchdog => loop {

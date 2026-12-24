@@ -707,7 +707,7 @@ fn boot_evidence_acknowledges_retained_data_only_after_frame_and_trailer_are_wri
             context: 0,
             start: 0,
         };
-        retained.write(head, &[&[7; 44]]).unwrap();
+        retained.write::<44>(head, &[&[7; 44]]);
         let platform = Observed {
             retained: RefCell::new(retained),
         };

@@ -1066,16 +1066,6 @@ fn entry(chip: &Chip<'_>, image: SectionImage) -> Result<Script> {
         Item::Directive(Directive::Arch(script.arch.clone()), directive("arch")),
         Item::Directive(Directive::Entry(script.entry.clone()), directive("entry")),
     ];
-    // The runtime keeps each line's default handler first, then its other
-    // externs.
-    let unhandled = match image {
-        SectionImage::Runtime => Some(Item::Directive(
-            Directive::Extern(chip.rows.link.symbols.unhandled_interrupt.clone()),
-            family("[link.symbols] unhandled-interrupt"),
-        )),
-        SectionImage::Bootstrap => None,
-    };
-    items.extend(unhandled);
     items.extend(
         script
             .externs
@@ -1263,14 +1253,9 @@ mod tests {
         let mut inputs = inputs();
         inputs.rows.link.symbols.payload_crc32 = "crc_word".into();
         inputs.rows.link.symbols.used_harts = "used_word".into();
-        inputs.rows.link.symbols.unhandled_interrupt = "stop".into();
         inputs.rows.link.regions.runtime_psram = "STAGE_TWO".into();
         let scripts = scripts_of(&inputs).unwrap();
-        for wanted in [
-            "crc_word = ABSOLUTE(.);",
-            "LONG(used_word);",
-            "EXTERN(stop);",
-        ] {
+        for wanted in ["crc_word = ABSOLUTE(.);", "LONG(used_word);"] {
             assert!(scripts.runtime.contains(wanted), "{wanted}");
         }
         assert!(scripts.module.contains("  STAGE_TWO (RWX) :"));
