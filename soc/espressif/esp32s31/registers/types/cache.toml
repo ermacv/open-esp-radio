@@ -14,16 +14,62 @@ accuracy = "exact"
 completeness = "complete"
 naming = "vendor"
 
+[review.entity."L1_ICACHE_CTRL.L1_ICACHE_ARBITRATION"]
+sources = ["ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION"]
+naming = "descriptive"
+
 [review.entity."L1_DCACHE_CTRL.L1_DCACHE_ARBITRATION"]
 sources = ["ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION"]
 naming = "descriptive"
+
+[review.entity."L1_CACHE_DEBUG_BUS"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
+
+[review.entity."LEVEL_SPLIT0"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
+
+[review.entity."L2_CACHE_CTRL"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
+
+[review.entity."L2_CACHE_CACHESIZE_CONF"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
+
+[review.entity."L2_CACHE_BLOCKSIZE_CONF"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
+
+[review.entity."L2_CACHE_DATA_MEM_ACS_CONF"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
+
+[review.entity."L2_CACHE_TAG_MEM_ACS_CONF"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
+
+[review.entity."L2_CACHE_PRELOCK_SCT_SIZE"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
+
+[review.entity."L2_CACHE_PRELOAD_CTRL"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
+
+[review.entity."L2_CACHE_AUTOLOAD_CTRL"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
+
+[review.entity."L2_CACHE_ACCESS_ATTR_CTRL"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
+
+[review.entity."L2_CACHE_ADDR"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
+
+[review.entity."L2_CACHE_DEBUG_BUS"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
+
+[review.entity."LEVEL_SPLIT1"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
 
 [[registers]]
 name = "L1_ICACHE_CTRL"
 offset = 0x0
 description = "L1 instruction Cache(L1-ICache) control register"
 reset = { value = 0x0 }
-reserved = { mask = 0xfffffff0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H"] }
+reserved = { mask = 0xfffffcf0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H"] }
 
 [[registers.fields]]
 name = "L1_ICACHE_SHUT_IBUS0"
@@ -50,6 +96,13 @@ name = "L1_ICACHE_SHUT_IBUS3"
 bits = "3"
 class = "plain"
 description = "Configures whether to disable IBUS3 to access ROM cache.\\\\1: Disable\\\\"
+
+[[registers.fields]]
+name = "L1_ICACHE_ARBITRATION"
+bits = "9:8"
+class = "plain"
+values = { dictionary = "CACHE_ARBITRATION" }
+description = "Project-assigned name. How the instruction caches pick among the buses that wait for them. The vendor's `l1_icache_undef_op`, bits 15:8, holds it in its two lowest bits."
 
 [[registers]]
 name = "L1_DCACHE_CTRL"
@@ -3423,7 +3476,7 @@ description = "Those bits stores the address which will decide where inside the 
 name = "L1_CACHE_DEBUG_BUS"
 offset = 0x26c
 description = "Cache Tag/data memory content register"
-reset = { value = 0x26c }
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "L1_CACHE_DEBUG_BUS"
@@ -3435,14 +3488,14 @@ description = "This is a constant place where we can write data to or read data 
 name = "LEVEL_SPLIT0"
 offset = 0x270
 description = "USED TO SPLIT L1 CACHE AND L2 CACHE"
-reset = { value = 0x270 }
+reset = { value = 0x0 }
 reserved = { mask = 0xffffffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H"] }
 
 [[registers]]
 name = "L2_CACHE_CTRL"
 offset = 0x274
 description = "L2 Cache(L2-Cache) control register"
-reset = { value = 0x10 }
+reset = { value = 0x0 }
 reserved = { mask = 0xffffffef, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H"] }
 
 [[registers.fields]]
@@ -3468,7 +3521,7 @@ description = "Configures bypass L2-Cache. \\\\1: Enable\\\\"
 name = "L2_CACHE_CACHESIZE_CONF"
 offset = 0x27c
 description = "L2 Cache CacheSize mode configure register"
-reset = { value = 0x400 }
+reset = { value = 0x0 }
 reserved = { mask = 0xffffe000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H"] }
 
 [[registers.fields]]
@@ -3553,7 +3606,7 @@ description = "The field is used to configure cachesize of L2-Cache as 1024k byt
 name = "L2_CACHE_BLOCKSIZE_CONF"
 offset = 0x280
 description = "L2 Cache BlockSize mode configure register"
-reset = { value = 0x8 }
+reset = { value = 0x0 }
 reserved = { mask = 0xffffffc0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H"] }
 
 [[registers.fields]]
@@ -3647,7 +3700,7 @@ description = "The bit is used to indicate whether freeze operation on L2-Cache 
 name = "L2_CACHE_DATA_MEM_ACS_CONF"
 offset = 0x290
 description = "Cache data memory access configure register"
-reset = { value = 0x300000 }
+reset = { value = 0x0 }
 reserved = { mask = 0xffcfffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H"] }
 
 [[registers.fields]]
@@ -3666,7 +3719,7 @@ description = "Configures config-bus write L2-Cache data memoryory. 0: disable, 
 name = "L2_CACHE_TAG_MEM_ACS_CONF"
 offset = 0x294
 description = "Cache tag memory access configure register"
-reset = { value = 0x300000 }
+reset = { value = 0x0 }
 reserved = { mask = 0xffcfffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H"] }
 
 [[registers.fields]]
@@ -3734,7 +3787,7 @@ description = "Configures the start address of the second section of prelock on 
 name = "L2_CACHE_PRELOCK_SCT_SIZE"
 offset = 0x2a4
 description = "L2 Cache prelock section size configure register"
-reset = { value = 0xffffffff }
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "L2_CACHE_PRELOCK_SCT0_SIZE"
@@ -3752,7 +3805,7 @@ description = "Configures the size of the second section of prelock on L2-Cache,
 name = "L2_CACHE_PRELOAD_CTRL"
 offset = 0x2a8
 description = "L2 Cache preload-operation control register"
-reset = { value = 0x2 }
+reset = { value = 0x0 }
 reserved = { mask = 0xffffff00, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H"] }
 
 [[registers.fields]]
@@ -3814,7 +3867,7 @@ description = "Configures the size of the first section of prelock on L2-Cache, 
 name = "L2_CACHE_AUTOLOAD_CTRL"
 offset = 0x2b4
 description = "L2 Cache autoload-operation control register"
-reset = { value = 0x2 }
+reset = { value = 0x0 }
 reserved = { mask = 0xffff00e0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H"] }
 
 [[registers.fields]]
@@ -4846,7 +4899,7 @@ description = "The bit is used to clear the unallocate request buffer of l2 icac
 name = "L2_CACHE_ACCESS_ATTR_CTRL"
 offset = 0x3bc
 description = "L2 cache access attribute control register"
-reset = { value = 0xf }
+reset = { value = 0x0 }
 reserved = { mask = 0xfffffff0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H"] }
 
 [[registers.fields]]
@@ -4909,7 +4962,7 @@ description = "Configures way of the tag-object will be accessed. \\\\7: way7\\\
 name = "L2_CACHE_ADDR"
 offset = 0x3c8
 description = "Cache address register"
-reset = { value = 0x40000000 }
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "L2_CACHE_ADDR"
@@ -4921,7 +4974,7 @@ description = "Those bits stores the address which will decide where inside the 
 name = "L2_CACHE_DEBUG_BUS"
 offset = 0x3cc
 description = "Cache Tag/data memory content register"
-reset = { value = 0x3cc }
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "L2_CACHE_DEBUG_BUS"
@@ -4933,7 +4986,7 @@ description = "This is a constant place where we can write data to or read data 
 name = "LEVEL_SPLIT1"
 offset = 0x3d0
 description = "USED TO SPLIT L1 CACHE AND L2 CACHE"
-reset = { value = 0x3d0 }
+reset = { value = 0x0 }
 reserved = { mask = 0xffffffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H"] }
 
 [[registers]]

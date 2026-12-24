@@ -10,6 +10,7 @@
 //!
 //! - the CPU clock: the root, the dividers, the update and the CPU PLL's
 //!   calibration;
+//! - the caches: their clocks held open;
 //! - the flash: its clock word;
 //! - the PSRAM: its controller's clocks and reset, and the memory PLL's
 //!   references.
@@ -297,6 +298,20 @@ impl<P: Placement> BootClocks<P> {
     pub fn stop_cpll_calibration(&mut self) {
         self.part.modify_ana_pll_ctrl0(|w| {
             w.set_reg_cpu_pll_cal_stop();
+        });
+    }
+
+    /// Hold the clocks of the CPU's and the ROM's path to the caches open
+    /// (`REG_*_CLK_FORCE_ON`), so that none closes by itself while the caches
+    /// rest; the word's gates and resets stay as they are.
+    ///
+    /// SOURCE: ESP_IDF_4D80C1B2_S31_CACHE_CLK_INIT.
+    pub fn hold_cache_clocks(&mut self) {
+        self.part.modify_cache_ctrl0(|w| {
+            w.set_reg_cpu_acache_cpu_clk_force_on()
+                .set_reg_rom_acache_mem_clk_force_on()
+                .set_reg_cpu_cache_cpu_clk_force_on()
+                .set_reg_mspi_cache_sys_clk_force_on();
         });
     }
 

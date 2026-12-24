@@ -106,8 +106,9 @@ pub trait BootProfile: Sized {
         rate: oer_soc_espressif_family_boot::slow_clock::SlowClockRate,
     ) -> Result<Self::ArmedWatchdogs, oer_soc_espressif_family_boot::BootFailure>;
     /// Take the L1 caches with the chip's cache driver, into its known
-    /// state: the driver's word for how it found them.
-    fn take_caches(caches: &mut Self::Caches) -> &'static str;
+    /// state, their clocks by the devices of `clock`: the driver's word for how
+    /// it found them.
+    fn take_caches(caches: &mut Self::Caches, clock: &mut Self::Clock) -> &'static str;
     /// Take the flash's controllers with the chip's flash driver, over the
     /// devices of `clock`, the fetch suspended through `caches` where the
     /// driver found a difference to set up: what it found and so did.
@@ -342,7 +343,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     B::brownout(&mut brownout, &mut B::analog_on(&mut analog), &deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=brownout-policy\r\n"));
     crate::reached::<B::Port>(BootStage::Brownout);
-    crate::caches_taken::<B::Port>(B::take_caches(&mut caches));
+    crate::caches_taken::<B::Port>(B::take_caches(&mut caches, &mut clock));
     // The flash leaves any PLL before the CPU clock's set-up calibrates one.
     let flash_start = checked::<B, _>(B::take_flash(
         &mut flash,
