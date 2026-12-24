@@ -77,6 +77,7 @@ use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
 use program::Ampdu;
 
 mod program;
+pub use program::MEASURE_POWER;
 
 #[cfg(test)]
 mod tests;

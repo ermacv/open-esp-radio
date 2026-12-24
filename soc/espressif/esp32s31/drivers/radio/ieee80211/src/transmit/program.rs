@@ -38,6 +38,11 @@ use oer_protocols_ieee80211_wire::phy::{
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::TxContainer;
 
+/// MEASURE (`tasks/750`, W): the index that a legacy frame's power has in place of its rate's, where
+/// it is an `i8`.
+pub static MEASURE_POWER: core::sync::atomic::AtomicI32 =
+    core::sync::atomic::AtomicI32::new(i32::MAX);
+
 /// The program of the single `ppdu` whose frame is `psdu`, with the queue's
 /// `settings`.
 pub(super) fn single<K: Ieee80211Capabilities, const BYTES: usize>(
@@ -53,7 +58,10 @@ pub(super) fn single<K: Ieee80211Capabilities, const BYTES: usize>(
                 control: control(ppdu.protection, legacy_control(rate), powers),
                 rate,
                 length: MacLegacyLength::of_psdu(psdu),
-                data_power: MacTxPowerCode::of_index(powers.at(rate.power_entry()).primary),
+                data_power: MacTxPowerCode::of_index(
+                    i8::try_from(MEASURE_POWER.load(core::sync::atomic::Ordering::Relaxed))
+                        .unwrap_or(powers.at(rate.power_entry()).primary),
+                ),
                 response: match ppdu.response {
                     TxResponse::None => MacLegacyTxResponse::None,
                     TxResponse::Ack => MacLegacyTxResponse::Ack,

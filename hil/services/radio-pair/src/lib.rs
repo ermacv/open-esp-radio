@@ -1491,9 +1491,19 @@ pub enum WordsAre {
     Refused(Refusal),
 }
 
-/// MEASURE (W): the sender goes to channel 13 at 20 MHz, the second one of the pair's 40 MHz.
+/// MEASURE (W): the power index of the sender's legacy frames from now on, and whether it goes to
+/// channel 13 at 20 MHz, the second one of the pair's 40 MHz.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Aside;
+pub struct Aside {
+    pub power: Option<i8>,
+    pub to: Where,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Where {
+    Stays,
+    Channel13,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum AsideIs {

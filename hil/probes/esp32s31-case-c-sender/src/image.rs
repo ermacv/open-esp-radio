@@ -1252,8 +1252,15 @@ async fn serving<'e, 'id>(
                     }
                 }
             }
-            SenderCommand::Aside(_) => {
-                let went = aside(&mut run, questions, &cycles).await;
+            SenderCommand::Aside(request) => {
+                oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::MEASURE_POWER.store(
+                    request.power.map_or(i32::MAX, i32::from),
+                    core::sync::atomic::Ordering::Relaxed,
+                );
+                let went = match request.to {
+                    service::Where::Stays => Ok(()),
+                    service::Where::Channel13 => aside(&mut run, questions, &cycles).await,
+                };
                 inbox = answer(id, || match went {
                     Ok(()) => service::AsideIs::There,
                     Err((phase, index)) => {

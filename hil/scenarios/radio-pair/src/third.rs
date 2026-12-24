@@ -484,95 +484,190 @@ pub(crate) fn narrow(cx: &mut Cx<'_>) -> Result<(), Failure> {
     stop_receiver(cx)
 }
 
-/// W with a third board on the second channel, which sends broadcast frames of 1 500 octets at 6 Mb/s
-/// one after another.
-pub(crate) fn jammed(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let mut table = Table::new();
-    pair(cx)?;
-    let device = cx.device(JAMMER)?;
-    device.reset()?;
-    let up = device.call(service::BringUp, crate::BRING_UP)?;
-    if !matches!(up, service::BroughtUp::Up { .. }) {
-        return Err(Failure::Fail(format!("jammer: {up:?}")));
+/// The third board's power index, and where it sends.
+fn aside(cx: &mut Cx<'_>, power: Option<i8>, to: service::Where) -> Result<(), Failure> {
+    match cx
+        .device(JAMMER)?
+        .call(service::Aside { power, to }, STEP)?
+    {
+        service::AsideIs::There => Ok(()),
+        other => Err(Failure::Fail(format!("jammer: {other:?}"))),
     }
-    let aside = device.call(service::Aside, STEP)?;
-    if aside != service::AsideIs::There {
-        return Err(Failure::Fail(format!("jammer: {aside:?}")));
-    }
-    // Its frames go to nobody, and the probe sends none before it has a receiver.
-    let aimed = device.call(
-        service::Target {
-            receiver: [0x02, 0x6f, 0x65, 0x72, 0x00, 0x02],
+}
+
+/// How the receiver, on channel 9, has the third board's frames: how many of 100, and their RSSI.
+fn heard(cx: &mut Cx<'_>, table: &mut Table, name: String) -> Result<(), Failure> {
+    let posted = cx.device(RECEIVER)?.post(Window {
+        millis: 700,
+        record: Record::Counts,
+    })?;
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    let sent: Bursted = cx.device(JAMMER)?.call(
+        Burst {
+            to: To::Receiver { length: 100 },
+            frames: 100,
+            gap_micros: 1_000,
+            rate: Rate::Ofdm6M,
         },
         STEP,
     )?;
+    let windowed: Windowed = cx.device(RECEIVER)?.wait(posted, STEP)?;
+    let Windowed::Counted { counts, signal, .. } = windowed else {
+        return Err(Failure::Fail(format!("{name}: {windowed:?}")));
+    };
+    told(
+        table,
+        serde_json::json!({
+            "heard": name,
+            "patterns": counts.patterns,
+            "signal": signal,
+            "jammer": format!("{sent:?}").chars().take(80).collect::<String>(),
+        }),
+    );
+    Ok(())
+}
+
+/// One row: `stream` with the third board silent or sending 1 500 octets at 6 Mb/s one after
+/// another; the mean of its chains' spans, in cycles.
+fn jam_row(
+    cx: &mut Cx<'_>,
+    table: &mut Table,
+    name: &str,
+    jams: bool,
+    (aux, sent_20): (u32, u32),
+    stream: Stream,
+) -> Result<u32, Failure> {
+    words(
+        cx,
+        SENDER,
+        &[(CCA_CONTROL, aux << 28), (SND20, sent_20)],
+        &[],
+    )?;
+    let burst = match jams {
+        false => None,
+        true => Some(cx.device(JAMMER)?.post(Burst {
+            to: To::ProbeRequest { length: 1_500 },
+            frames: 700,
+            gap_micros: 0,
+            rate: Rate::Ofdm6M,
+        })?),
+    };
+    let (sent, came) = streamed(cx, stream, 1_300)?;
+    let jam: Option<Bursted> = match burst {
+        None => None,
+        Some(burst) => Some(cx.device(JAMMER)?.wait(burst, within(8_000))?),
+    };
+    if jams && !matches!(jam, Some(Bursted::Sent { ended: 700, .. })) {
+        return Err(Failure::Fail(format!("{name}: the jammer: {jam:?}")));
+    }
+    let units = match &came {
+        Windowed::Counted { stream, .. } => Some(*stream),
+        _ => None,
+    };
+    told(
+        table,
+        serde_json::json!({
+            "row": name,
+            "ended": sent.ended,
+            "tally": sent.tally,
+            "chain": sent.chain,
+            "came": units,
+        }),
+    );
+    if sent.ended != StreamEnded::Sent {
+        return Err(Failure::Fail(format!("{name}: {:?}", sent.ended)));
+    }
+    Ok(sent
+        .chain
+        .sum
+        .checked_div(u32::from(sent.chain.count))
+        .unwrap_or(0))
+}
+
+/// W with a third board on the second channel, at powers from its own down: the boards lie so near
+/// that a loud one is heard in both halves.
+pub(crate) fn jammed(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    use service::Where;
+    const POWERS: [Option<i8>; 7] = [
+        None,
+        Some(32),
+        Some(24),
+        Some(16),
+        Some(8),
+        Some(0),
+        Some(-8),
+    ];
+    let mut table = Table::new();
+    let (sender, receiver) = pair(cx)?;
+    let device = cx.device(JAMMER)?;
+    device.reset()?;
+    let up = device.call(service::BringUp, crate::BRING_UP)?;
+    let service::BroughtUp::Up {
+        station: jammer, ..
+    } = up
+    else {
+        return Err(Failure::Fail(format!("jammer: {up:?}")));
+    };
+    let aimed = device.call(service::Target { receiver }, STEP)?;
     if aimed != service::Targeted::Targeted {
         return Err(Failure::Fail(format!("jammer: {aimed:?}")));
     }
+    let expect = |cx: &mut Cx<'_>, sender| match cx
+        .device(RECEIVER)?
+        .call(service::Expect { sender }, STEP)?
+    {
+        service::Expecting::Expecting => Ok(()),
+        other @ service::Expecting::Refused(_) => {
+            Err(Failure::Fail(format!("receiver: expect: {other:?}")))
+        }
+    };
+    expect(cx, jammer)?;
+    for power in POWERS {
+        aside(cx, power, Where::Stays)?;
+        heard(cx, &mut table, format!("on 9 at {power:?}"))?;
+    }
+    aside(cx, None, Where::Channel13)?;
+    heard(cx, &mut table, "on 13 at its own".into())?;
+    expect(cx, sender)?;
+
     let short = stream(400, 1_500, ht(7, Width::Mhz40));
+    let at_20 = stream(200, 1_500, ht(7, Width::Mhz20));
     let long = Stream {
         bound: Bound::ItsOwn,
         ..stream(200, 1_500, ht(0, Width::Mhz40))
     };
-    let at_20 = stream(200, 1_500, ht(7, Width::Mhz20));
-    for (name, jams, aux, sent_20, stream) in [
-        ("quiet, short", false, 0, 0x2020, short),
-        ("quiet, long", false, 0, 0x2020, long),
-        ("jammed, a rate of 20 MHz", true, 0, 0x2020, at_20),
-        ("jammed, short", true, 0, 0x2020, short),
-        ("jammed, long", true, 0, 0x2020, long),
-        ("jammed, short, aux 1", true, 1, 0x2020, short),
-        ("jammed, short, aux 2", true, 2, 0x2020, short),
-        ("jammed, short, aux 3", true, 3, 0x2020, short),
-        ("jammed, short, 0x00", true, 0, 0x2000, short),
-        ("jammed, short, 0xff", true, 0, 0x20ff, short),
-        ("jammed, short, again", true, 0, 0x2020, short),
-        ("quiet, short, again", false, 0, 0x2020, short),
-    ] {
-        words(
-            cx,
-            SENDER,
-            &[(CCA_CONTROL, aux << 28), (SND20, sent_20)],
-            &[],
-        )?;
-        let burst = match jams {
-            false => None,
-            true => Some(cx.device(JAMMER)?.post(Burst {
-                to: To::ProbeRequest { length: 1_500 },
-                frames: 1_100,
-                gap_micros: 0,
-                rate: Rate::Ofdm6M,
-            })?),
-        };
-        let (sent, came) = streamed(cx, stream, 2_000)?;
-        let jam: Option<Bursted> = match burst {
-            None => None,
-            Some(burst) => Some(cx.device(JAMMER)?.wait(burst, within(8_000))?),
-        };
-        if jams && !matches!(jam, Some(Bursted::Sent { ended: 1_100, .. })) {
-            return Err(Failure::Fail(format!("{name}: the jammer: {jam:?}")));
-        }
-        let units = match &came {
-            Windowed::Counted { stream, .. } => Some(*stream),
-            _ => None,
-        };
-        told(
-            &mut table,
-            serde_json::json!({
-                "row": name,
-                "ended": sent.ended,
-                "tally": sent.tally,
-                "chain": sent.chain,
-                "came": units,
-                "jammer": format!("{jam:?}"),
-            }),
-        );
-        if sent.ended != StreamEnded::Sent {
-            stop_receiver(cx)?;
-            pair(cx)?;
+    let own = (0, 0x2020);
+    let quiet_20 = jam_row(cx, &mut table, "quiet, 20 MHz", false, own, at_20)?;
+    jam_row(cx, &mut table, "quiet, short", false, own, short)?;
+    jam_row(cx, &mut table, "quiet, long", false, own, long)?;
+    let mut clean = None;
+    for power in POWERS {
+        aside(cx, power, Where::Stays)?;
+        let name = format!("20 MHz under {power:?}");
+        let control = jam_row(cx, &mut table, &name, true, own, at_20)?;
+        let name = format!("short under {power:?}");
+        jam_row(cx, &mut table, &name, true, own, short)?;
+        // The loudest that leaves the primary channel alone, within a tenth.
+        if clean.is_none() && control < quiet_20 + quiet_20 / 10 {
+            clean = Some(power);
         }
     }
-    words(cx, SENDER, &[(CCA_CONTROL, 0), (SND20, 0x2020)], &[])?;
+    if let Some(power) = clean {
+        aside(cx, power, Where::Stays)?;
+        for (name, settings, stream) in [
+            ("long", own, long),
+            ("aux 1", (1, 0x2020), short),
+            ("aux 2", (2, 0x2020), short),
+            ("aux 3", (3, 0x2020), short),
+            ("0x00", (0, 0x2000), short),
+            ("0xff", (0, 0x20ff), short),
+            ("short again", own, short),
+        ] {
+            let name = format!("{name} under {power:?}");
+            jam_row(cx, &mut table, &name, true, settings, stream)?;
+        }
+    }
+    jam_row(cx, &mut table, "quiet, short, again", false, own, short)?;
     keep(cx, SENDER, "jammed", &table);
     stop_receiver(cx)
 }
