@@ -52,7 +52,7 @@ sources = ["BLOB_LIBPP_HAL_MAC_SET_BSSID", "BLOB_LIBPP_RX_POLICY", "BLOB_LIBPP_H
 provenance = "observed"
 
 [review.entity."BSSID_HIGH%s.ASSOCIATION_ID"]
-sources = ["BLOB_LIBPP_HAL_RX_MISC_DEBUG", "HW_WIFIMAC_TRIGGER_ANSWERS_20261224"]
+sources = ["HW_WIFIMAC_TRIGGER_ANSWERS_BROADCAST_20261224", "BLOB_LIBPP_HAL_RX_MISC_DEBUG", "HW_WIFIMAC_TRIGGER_ANSWERS_20261224"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -172,7 +172,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."BROADCAST_RU_LOW.ASSOCIATION_ID"]
-sources = ["BLOB_LIBPP_HAL_HE_SET_MMSS_AND_AID", "HW_WIFIMAC_TRIGGER_ANSWERS_20261224"]
+sources = ["HW_WIFIMAC_TRIGGER_ANSWERS_BROADCAST_20261224", "BLOB_LIBPP_HAL_HE_SET_MMSS_AND_AID", "HW_WIFIMAC_TRIGGER_ANSWERS_20261224"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -452,7 +452,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."RX_ERROR_DUMP_CONTROL.INTERFACE_SELECTION"]
-sources = ["BLOB_MAC_ERROR_FRAME_DUMP_20261103"]
+sources = ["HW_WIFIMAC_ERROR_DUMP_OF_A_STRANGER_20261224", "BLOB_MAC_ERROR_FRAME_DUMP_20261103"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "partial"
@@ -594,13 +594,13 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."RX_ERROR_DUMP%s.BB_ERROR_CODE_ENABLE"]
-sources = ["BLOB_MAC_ERROR_FRAME_DUMP_20261103"]
+sources = ["HW_WIFIMAC_ERROR_DUMP_OF_A_STRANGER_20261224", "BLOB_MAC_ERROR_FRAME_DUMP_20261103"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "partial"
 
 [review.entity."RX_ERROR_DUMP%s.ERROR_BIT_MASK"]
-sources = ["BLOB_MAC_ERROR_FRAME_DUMP_20261103"]
+sources = ["HW_WIFIMAC_ERROR_DUMP_OF_A_STRANGER_20261224", "BLOB_MAC_ERROR_FRAME_DUMP_20261103"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "partial"
@@ -2722,13 +2722,13 @@ completeness = "complete"
 sources = ["S31_MMIO_DECLARED_20104C5C"]
 
 [review.entity."CCA_CONTROL.PHY_AUX_FORCE"]
-sources = ["ROM_REV0_PHY_CCA_CONTROL"]
+sources = ["HW_WIFIMAC_SECOND_CHANNEL_NOT_SENSED_20261224", "ROM_REV0_PHY_CCA_CONTROL"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
 
 [review.entity."CCA_CONTROL.FORCE"]
-sources = ["BLOB_LIBPP_HAL_MAC_TX", "PROMOTED_LMAC_TX", "ROM_REV0_PHY_CCA_CONTROL"]
+sources = ["HW_WIFIMAC_SECOND_CHANNEL_NOT_SENSED_20261224", "BLOB_LIBPP_HAL_MAC_TX", "PROMOTED_LMAC_TX", "ROM_REV0_PHY_CCA_CONTROL"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -3121,7 +3121,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."CCA_SND20_CONTROL.CONFIGURATION"]
-sources = ["BLOB_MAC_CCA_SND20_20261103"]
+sources = ["HW_WIFIMAC_SECOND_CHANNEL_NOT_SENSED_20261224", "BLOB_MAC_CCA_SND20_20261103"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "partial"
@@ -6514,7 +6514,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."ENTRY_PEER_LOW%s.PEER_LOW"]
-sources = ["BLOB_LIBPP_HAL_CRYPTO"]
+sources = ["HW_WIFIMAC_GROUP_KEY_BY_KEY_ID_20261224", "BLOB_LIBPP_HAL_CRYPTO"]
 provenance = "observed"
 
 [review.entity."ENTRY_PEER_CONTROL%s"]
@@ -6524,7 +6524,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."ENTRY_PEER_CONTROL%s.PEER_HIGH"]
-sources = ["BLOB_LIBPP_HAL_CRYPTO"]
+sources = ["HW_WIFIMAC_GROUP_KEY_BY_KEY_ID_20261224", "BLOB_LIBPP_HAL_CRYPTO"]
 provenance = "observed"
 
 [review.entity."ENTRY_PEER_CONTROL%s.ALGORITHM"]
@@ -6546,7 +6546,7 @@ sources = ["BLOB_LIBPP_HAL_CRYPTO"]
 provenance = "observed"
 
 [review.entity."ENTRY_PEER_CONTROL%s.LOGICAL_KEY_INDEX"]
-sources = ["BLOB_LIBPP_HAL_CRYPTO"]
+sources = ["HW_WIFIMAC_GROUP_KEY_BY_KEY_ID_20261224", "BLOB_LIBPP_HAL_CRYPTO"]
 provenance = "observed"
 
 [review.entity."ENTRY_KEY_WORD_0%s"]
@@ -7491,7 +7491,7 @@ description = "Project-assigned name. dbg_dump_rx_errors selects station, SoftAP
 name = "INTERFACE_SELECTION"
 bits = "15:12"
 class = "plain"
-description = "Project-assigned name. The mode-dependent image published by dbg_dump_rx_errors; no zero/disable encoding or other interface selection is established."
+description = "Project-assigned name. The mode-dependent image published by dbg_dump_rx_errors; other interface selections are not established. After the start it is zero, and with it an access point's interface gives no protected frame whose key the MAC lacks; with SOFT_AP and the enable of RX_ERROR_DUMP1 it gives the first octets of each, with RX_STATE 0xe4, and damaged frames of the air beside them (HW_WIFIMAC_ERROR_DUMP_OF_A_STRANGER_20261224)."
 values = [{ name = "STATION", value = 1 }, { name = "SOFT_AP", value = 2 }, { name = "STATION_AND_SOFT_AP", value = 3 }]
 write-values-only = true
 
@@ -7658,7 +7658,7 @@ description = "Observed reads and unchanged replay in dbg_dump_rx_errors; indivi
 name = "BB_ERROR_CODE_ENABLE"
 bits = "16"
 class = "plain"
-description = "Project-assigned name. BB_ERRCODE_ENA set by the vendor configuration RMW and sampled by hal_ifc_get_bb_err_bitmap; it is not established as a hardware error-status flag."
+description = "Project-assigned name. BB_ERRCODE_ENA set by the vendor configuration RMW and sampled by hal_ifc_get_bb_err_bitmap; it is not established as a hardware error-status flag. Set, with the interface's bit in RX_ERROR_DUMP_CONTROL, the MAC gives up what it otherwise drops (HW_WIFIMAC_ERROR_DUMP_OF_A_STRANGER_20261224)."
 
 [[registers.fields]]
 name = "ERROR_BIT_MASK"
@@ -10826,7 +10826,7 @@ class = "plain"
 name = "PHY_AUX_FORCE"
 bits = "29:28"
 class = "plain"
-description = "Complete phy_disable_cca writes encoding two and complete phy_enable_cca writes zero in their second fresh-read edge."
+description = "Complete phy_disable_cca writes encoding two and complete phy_enable_cca writes zero in their second fresh-read edge. No value changed how a chain at 40 MHz goes, with the second channel idle or busy (HW_WIFIMAC_SECOND_CHANNEL_NOT_SENSED_20261224)."
 write-range = { min = 0x0, max = 0x3 }
 
 [[registers.fields]]
@@ -11310,7 +11310,7 @@ description = "Project-assigned name. CCA SND20 configuration word reached by ha
 name = "CONFIGURATION"
 bits = "7:0"
 class = "plain"
-description = "Project-assigned name. CCA SND20 configuration byte; upper word bits are preserved by the vendor setter."
+description = "Project-assigned name. CCA SND20 configuration byte; upper word bits are preserved by the vendor setter. Neither 0x00 nor 0xff in it made a chain at 40 MHz mind a busy second channel (HW_WIFIMAC_SECOND_CHANNEL_NOT_SENSED_20261224)."
 
 [[registers]]
 name = "MODE_CONTROL"
@@ -15628,7 +15628,7 @@ description = "Word zero of an entry: the first four peer address bytes, little 
 name = "PEER_LOW"
 bits = "31:0"
 class = "plain"
-description = "Peer MAC address bytes 0 to 3, or 0xffffffff for a group key."
+description = "Peer MAC address bytes 0 to 3, or 0xffffffff for a group key. Of a station's group entry the MAC compares no address (HW_WIFIMAC_GROUP_KEY_BY_KEY_ID_20261224)."
 write-range = { min = 0x0, max = 0xffffffff }
 
 [[registers]]
@@ -15705,7 +15705,7 @@ name = "LOGICAL_KEY_INDEX"
 values = [{ name = "PAIRWISE", value = 0 }, { name = "WITHOUT_FLAG", value = 3 }]
 bits = "31:30"
 class = "plain"
-description = "Logical key slot: zero for a pairwise key, the key identifier for a group key."
+description = "Logical key slot: zero for a pairwise key, the key identifier for a group key. The MAC takes a group key by it, whatever its entry's number (HW_WIFIMAC_GROUP_KEY_BY_KEY_ID_20261224)."
 write-range = { min = 0x0, max = 0x3 }
 
 [[registers]]
