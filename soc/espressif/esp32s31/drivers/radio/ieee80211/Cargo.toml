@@ -10,6 +10,7 @@ description = "The ESP32-S31 Wi-Fi driver, which fulfils the lower MAC's contrac
 readme = "README.md"
 
 [dependencies]
+oer-ip-espressif-wifi-mac-block = { path = "../../../../../../ip/espressif/wifi-mac/block" }
 oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../hal" }
 oer-soc-espressif-family-radio-ieee80211-receive-list = { workspace = true }

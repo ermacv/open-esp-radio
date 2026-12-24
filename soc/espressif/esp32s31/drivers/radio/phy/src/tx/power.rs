@@ -17,7 +17,7 @@ use crate::{
     tx::calibration::{PhyTxCalibrationParameters, phy_tx_power_db},
 };
 use oer_portable_values_bounded::Index;
-use oer_soc_espressif_esp32s31_hal::types::{MAC_TX_POWER_ENTRY_COUNT, MacTxPowerEntry};
+use oer_soc_espressif_esp32s31_hal::types::{TX_POWER_ENTRY_COUNT, TxPowerEntry};
 
 /// Number of signed quarter-unit targets consumed by the rev0 rate mapping.
 pub const PHY_TX_TARGET_POWER_COUNT: usize = 18;
@@ -145,7 +145,7 @@ impl PhyTxTargetPowerProfile {
     /// The ROM takes a rate byte, of which 32 to 40 map past the recovered 18
     /// targets and index outside them. An entry is one of 0 to 25, and each
     /// has its target.
-    pub fn pair(&self, entry: MacTxPowerEntry, cap: PhyChannelPowerCap) -> PhyTxTargetPowerPair {
+    pub fn pair(&self, entry: TxPowerEntry, cap: PhyChannelPowerCap) -> PhyTxTargetPowerPair {
         let slots = entry.index().read(&ENTRY_TARGETS);
         // The calibrated maximum, lowered by the regulatory ceiling
         // (`with_maximum_quarter_dbm`) and by the channel's cap, bounds every
@@ -268,11 +268,11 @@ struct TargetSlots {
 
 /// Each entry of the MAC's power table with its slots; built in a const item,
 /// so a mapping past the targets fails the build.
-const ENTRY_TARGETS: [TargetSlots; MAC_TX_POWER_ENTRY_COUNT] = {
+const ENTRY_TARGETS: [TargetSlots; TX_POWER_ENTRY_COUNT] = {
     let mut table = [TargetSlots {
         primary: TargetSlot::T0,
         alternate: TargetSlot::T0,
-    }; MAC_TX_POWER_ENTRY_COUNT];
+    }; TX_POWER_ENTRY_COUNT];
     // Each entry's place in turn, walked as a slice.
     let mut rest: &mut [TargetSlots] = &mut table;
     let mut entry = 0;

@@ -609,9 +609,4 @@ pub use tx::{
     MacTxProtection, MacTxPtiProgram, MacTxQueueAborted, MacTxQueueOwnership, MacTxQueuePending,
     MacTxQueueSettings, MacTxTimedOut, MacTxTimeout, RtsErrorDetail, TxCompletionStatus,
     TxErrorDetail,
-    power_init::{
-        MAC_TX_POWER_ENTRY_COUNT, MacPartialRuPowerSelector, MacTxPowerEntry, MacTxPowerIndex,
-        MacTxPowerPair, MacTxPowerTable,
-    },
-    statistics::MacTxStatisticsSnapshot,
 };

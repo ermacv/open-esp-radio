@@ -568,8 +568,10 @@ impl RadioAccess {
         self.registers.mac.receive_statistics()
     }
 
-    pub fn transmit_statistics_snapshot(&self) -> wifi_mac::MacTxStatisticsSnapshot {
-        self.registers.tx_statistics_snapshot()
+    pub fn transmit_statistics_snapshot(
+        &self,
+    ) -> oer_ip_espressif_wifi_mac_block::TransmitStatistics {
+        self.registers.mac.transmit_statistics()
     }
 
     pub fn coex_priority_snapshot(&self) -> oer_ip_espressif_wifi_mac_block::Priorities {

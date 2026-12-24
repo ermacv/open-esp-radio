@@ -14,6 +14,7 @@ use super::transmit::{ProbeRequest, Sender};
 use super::{Duration, Failure, Timer, service, wait_micros};
 use crate::lanes::{AtStop, Ended, Interrupt, Lane, Status, count, first};
 use core::mem::MaybeUninit;
+use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
 use oer_portable_machine_mmio::Fence;
 use oer_portable_memory_dma::DmaRef;
@@ -29,8 +30,8 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
 use oer_soc_espressif_esp32s31_hal::types::{
     MAC_TX_ABORT_SETTLE, MacAifsn, MacBackoff, MacInterface, MacKeyEntryIndex, MacLegacyLength,
     MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse, MacPti,
-    MacTxControlFrame, MacTxKey, MacTxPowerCode, MacTxPowerTable, MacTxProgram, MacTxProtection,
-    MacTxPtiCount, MacTxQueueIndex, MacTxQueueSettings, MacTxTimeout,
+    MacTxControlFrame, MacTxKey, MacTxPowerCode, MacTxProgram, MacTxProtection, MacTxPtiCount,
+    MacTxQueueIndex, MacTxQueueSettings, MacTxTimeout,
 };
 use service::{LaneEnds, Order, QueueRan, QueueRun};
 
@@ -385,7 +386,7 @@ impl Blocks {
         lane: &Lane,
         at: Index<4>,
         head: DmaRef<WifiTxDmaDescriptor>,
-        powers: &MacTxPowerTable,
+        powers: &TxPowerTable,
     ) {
         let power = powers.at(RATE.power_entry());
         let high = &mut self.high;
@@ -482,7 +483,7 @@ const RTS_RATE: u8 = RATE.rts_rate().bits().get().to_le_bytes()[0];
 fn program(
     lane: &Lane,
     psdu: oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::TxPsdu<OCTETS>,
-    powers: &MacTxPowerTable,
+    powers: &TxPowerTable,
 ) -> MacTxProgram {
     let power = powers.at(RATE.power_entry());
     MacTxProgram::Legacy(MacLegacyTxProgram::new(MacLegacyTxParameters {
@@ -550,7 +551,7 @@ impl Frames {
         access: &mut OpenMac,
         running: &Running,
         frame: &ProbeRequest,
-        powers: &MacTxPowerTable,
+        powers: &TxPowerTable,
     ) {
         let buffer = running.buffer;
         let room = buffer.slot(&mut self.rooms);

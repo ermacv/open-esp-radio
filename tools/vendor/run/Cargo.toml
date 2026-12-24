@@ -11,6 +11,7 @@ description = "cargo vendor-run: the vendor's procedure executed from its pinned
 [dependencies]
 oer-portable-values-address-space = { path = "../../../portable/values/address-space" }
 oer-analysis-riscv-program = { path = "../../../analysis/riscv-program" }
+oer-ip-espressif-wifi-mac-block = { path = "../../../ip/espressif/wifi-mac/block" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal", features = ["test-support"] }
 oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../../../soc/espressif/esp32s31/drivers/radio/ieee80211" }
 oer-soc-espressif-family-radio-ieee80211-transmit-book = { path = "../../../soc/espressif/family/radio/ieee80211/transmit-book" }
