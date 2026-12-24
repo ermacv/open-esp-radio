@@ -12,6 +12,8 @@
 #[cfg(target_arch = "riscv32")]
 use crate::last::Said;
 #[cfg(target_arch = "riscv32")]
+use crate::retained_fault::{Ends, Taken};
+#[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_contracts_platform::{AwaitWatchdog, InvalidHart, Platform};
 
 /// End this hart in a fatal path: mask its interrupts for good, lend
@@ -24,9 +26,9 @@ pub fn fatal_halt<P: Platform>(
     fatal_path: impl for<'a> FnOnce(&crate::retained_fault::Claim<'_>, P::Fatal<'a>),
 ) -> ! {
     P::fatal(|fatal| {
-        let Ok(claim) = crate::retained_fault::claim() else {
-            reset_platform_once::<P>(fatal);
-            return;
+        let claim = match crate::retained_fault::claim(Ends::Halt) {
+            Ok(claim) => claim,
+            Err(taken) => return reset_unclaimed::<P>(fatal, taken),
         };
         if P::fatal_hart(&fatal).is_err() {
             reset_claimed_with::<P>(fatal, &claim, |_, _| ());
@@ -60,9 +62,9 @@ fn reset_recording_with<P: Platform>(
         Result<&'b P::Stop<'a>, P::StopError>,
     ),
 ) {
-    let Ok(claim) = crate::retained_fault::claim() else {
-        reset_platform_once::<P>(fatal);
-        return;
+    let claim = match crate::retained_fault::claim(Ends::Reset) {
+        Ok(claim) => claim,
+        Err(taken) => return reset_unclaimed::<P>(fatal, taken),
     };
     reset_claimed_with::<P>(fatal, &claim, record);
 }
@@ -78,8 +80,19 @@ pub(crate) fn reset_claimed<P: Platform>(
     P::fatal(|fatal| reset_claimed_with::<P>(fatal, claim, record))
 }
 
+/// The end of a path that did not get this boot's terminal. One that the other hart's
+/// reset ends does nothing: it returns, and its hart halts, masked. Any other resets the
+/// chip itself, and the record that lies there stays.
 #[cfg(target_arch = "riscv32")]
-fn reset_claimed_with<P: Platform>(
+pub(crate) fn reset_unclaimed<P: Platform>(fatal: P::Fatal<'_>, taken: Taken) {
+    match taken {
+        Taken::Awaited => {}
+        Taken::Unawaited => reset_platform_once::<P>(fatal),
+    }
+}
+
+#[cfg(target_arch = "riscv32")]
+pub(crate) fn reset_claimed_with<P: Platform>(
     fatal: P::Fatal<'_>,
     claim: &crate::retained_fault::Claim<'_>,
     record: impl for<'a, 'b> FnOnce(
@@ -138,22 +151,21 @@ pub fn restart_chip<P: Platform>() -> ! {
 #[cfg(target_arch = "riscv32")]
 fn end<P: Platform>(said: Said<'_>, report: impl FnOnce()) -> ! {
     P::fatal(|fatal| {
-        let Ok(claim) = crate::retained_fault::claim() else {
-            reset_platform_once::<P>(fatal);
-            return;
+        let claim = match crate::retained_fault::claim(Ends::Reset) {
+            Ok(claim) => claim,
+            Err(taken) => return reset_unclaimed::<P>(fatal, taken),
         };
-        if let Ok(record) = said.record(oer_portable_machine_riscv::hart_id() as u32) {
-            let _committed = claim.commit(&crate::panic::SLOT, record);
-        }
+        let (head, text) = said.record(oer_portable_machine_riscv::hart_id() as u32);
+        claim.record(&crate::panic::SLOT, head, &[text]);
         report();
-        reset_claimed::<P>(&claim, |_, _| ());
+        reset_claimed_with::<P>(fatal, &claim, |_, _| ());
     })
 }
 
-// A fault during stop/the hook may enter a second exception. Only its first
-// reset attempt can touch the platform. If that attempt faults, the third
-// exception's fatal closure returns to the platform's architectural halt.
-// With intact SRAM/entry/mask code there is no fourth exception frame.
+// A fault inside a panic's or a named end's path enters the exception's, which finds its own
+// hart's claim and asks for the reset again. Only the first attempt touches the platform:
+// where that attempt is what faulted, the second path returns to the platform's
+// architectural halt, and the watchdog is left.
 #[cfg(target_arch = "riscv32")]
 pub(crate) fn reset_platform_once<P: Platform>(fatal: P::Fatal<'_>) {
     if crate::retained_fault::begin_reset() {

@@ -12,31 +12,25 @@
 //! a route changed, in between. The record states whether the stop held;
 //! without it, routes and the line are not read.
 //!
-//! The two records are committed and cleared independently: a hook that
-//! faults before its commit leaves an earlier trap's observations behind,
-//! and a print may clear one record and keep the other. A later trap at the
-//! same place may leave the same registers, but each record names the start it was made in
-//! ([`starts`]), beside the frame's identifying registers
-//! ([`TrapIdentity`]). An image pairs it with a retained trap only when both
-//! match ([`Observed::follows`]); its printed notes start with the number
-//! and the `mepc` of their trap (`fatal_trap_vectors`), which the runtime's
-//! `fatal_start` names.
+//! They are the supplement of the exception's own record: written beside it and read with
+//! it, so they are never another trap's. A hook that faults before they are whole leaves
+//! the record without them.
 //!
 //! Every step is a register read through a typed accessor or a bounded
 //! copy, without allocation, waiting or a panic path, so the hook stays a
 //! short leaf of the fatal path. The next boot's [`report_previous`] prints
-//! the record and clears it only after every note was written whole.
+//! them before the runtime prints the record and clears it.
 
 #[cfg(any(test, target_arch = "riscv32"))]
 use oer_portable_records_diagnostics::Note;
-use oer_portable_records_diagnostics::fault::Record;
-#[cfg(any(test, target_arch = "riscv32"))]
-use oer_portable_records_diagnostics::fault::{Class, Domain};
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_interrupt_table::SourceNumber;
 #[cfg(target_arch = "riscv32")]
-use oer_soc_espressif_family_platform_runtime::retained_fault;
-use oer_soc_espressif_family_platform_runtime::starts::Start;
+use oer_soc_espressif_family_platform_runtime::{
+    retained_fault::{Claim, Recorded},
+    starts::Start,
+    trap,
+};
 
 pub use oer_soc_espressif_esp32s31_hal::system::platform::interrupt_controller::SOURCE_WORDS;
 const _: () = if SOURCE_WORDS * 32 > u16::MAX as usize + 1 {
@@ -44,35 +38,15 @@ const _: () = if SOURCE_WORDS * 32 > u16::MAX as usize + 1 {
 };
 
 #[cfg(any(test, target_arch = "riscv32"))]
-/// The record's reason in its domain.
-const OBSERVED: u32 = 1;
-#[cfg(any(test, target_arch = "riscv32"))]
 /// [`Payload::flags`]: the other hart was stopped for the reads.
 const STOPPED: u32 = 1 << 0;
 #[cfg(any(test, target_arch = "riscv32"))]
 /// [`Payload::flags`]: the trap is an interrupt and `vector` is its line.
 const INTERRUPT: u32 = 1 << 1;
 
-oer_soc_espressif_family_contracts_layout::retained_static! {
-    /// The exception's observations. The fatal path takes it without
-    /// waiting: while the other hart records its own failure, this one's is
-    /// skipped.
-    static SLOT: Record;
-}
-
 /// What the exception hook read after the trap.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Observed {
-    /// The hart that trapped.
-    pub hart: u32,
-    /// The start the trap ended; `None` when its number was not known, and
-    /// then these observations follow no trap.
-    pub start: Option<Start>,
-    /// The trap these observations follow, copied from the frame the
-    /// runtime retained first: the observations belong to a retained trap
-    /// only when it holds the same values and start
-    /// ([`Observed::follows`]).
-    pub trap: TrapIdentity,
     /// Whether the fatal path stopped the other hart before the reads.
     pub stopped: bool,
     /// `mtvec` and `mtvt` as read.
@@ -83,17 +57,6 @@ pub struct Observed {
     /// For an interrupt of a line without a handler: the line and what was
     /// routed to it.
     pub line: Option<LineView>,
-}
-
-/// The registers that name one trap: the frame's `mcause`, `mepc`, `mtval`,
-/// `ra` and `sp`.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct TrapIdentity {
-    pub mcause: u32,
-    pub mepc: u32,
-    pub mtval: u32,
-    pub ra: u32,
-    pub sp: u32,
 }
 
 /// An interrupt line as read after the trap.
@@ -129,11 +92,6 @@ mod payload {
     #[repr(C)]
     pub(super) struct Payload {
         pub(super) flags: u32,
-        pub(super) mcause: u32,
-        pub(super) mepc: u32,
-        pub(super) mtval: u32,
-        pub(super) ra: u32,
-        pub(super) sp: u32,
         pub(super) mtvec: u32,
         pub(super) mtvt: u32,
         pub(super) vector: u32,
@@ -144,31 +102,6 @@ mod payload {
     }
 }
 
-impl Observed {
-    /// Whether these observations follow `trap`, the runtime's retained
-    /// frame: the same start, hart and identifying registers. Records of
-    /// two traps are cleared independently, so a record of an earlier trap
-    /// can outlive it; it carries the earlier start's number and follows
-    /// no later trap, even one with the same registers. Without a number on
-    /// either side nothing follows.
-    pub fn follows(
-        &self,
-        trap: &oer_soc_espressif_family_platform_runtime::trap::PreviousException,
-    ) -> bool {
-        self.start.is_some()
-            && self.start == trap.start
-            && self.hart == trap.hart
-            && self.trap
-                == TrapIdentity {
-                    mcause: trap.mcause,
-                    mepc: trap.mepc,
-                    mtval: trap.mtval,
-                    ra: trap.ra,
-                    sp: trap.sp,
-                }
-    }
-}
-
 #[cfg(any(test, target_arch = "riscv32"))]
 impl Observed {
     fn payload(&self) -> Payload {
@@ -176,11 +109,6 @@ impl Observed {
         Payload {
             flags: (if self.stopped { STOPPED } else { 0 })
                 | (if self.line.is_some() { INTERRUPT } else { 0 }),
-            mcause: self.trap.mcause,
-            mepc: self.trap.mepc,
-            mtval: self.trap.mtval,
-            ra: self.trap.ra,
-            sp: self.trap.sp,
             mtvec: self.mtvec,
             mtvt: self.mtvt,
             vector: u32::from(line.vector),
@@ -191,13 +119,10 @@ impl Observed {
         }
     }
 
-    /// The observations a record holds; `None` for a record of another
-    /// domain or shape, or with unknown flags.
-    fn from_record(view: &oer_portable_records_diagnostics::fault::View<'_>) -> Option<Self> {
-        if view.class != Class::CpuException || view.reason != OBSERVED {
-            return None;
-        }
-        let payload: Payload = view.decode(Domain::ExceptionObservation).ok()?;
+    /// The observations a supplement's `octets` hold; `None` for others' or with unknown
+    /// flags.
+    fn of(octets: &[u8]) -> Option<Self> {
+        let payload: Payload = bytemuck::try_pod_read_unaligned(octets).ok()?;
         if payload.flags & !(STOPPED | INTERRUPT) != 0 {
             return None;
         }
@@ -212,15 +137,6 @@ impl Observed {
             None
         };
         Some(Self {
-            hart: view.hart,
-            start: Start::new(view.start),
-            trap: TrapIdentity {
-                mcause: payload.mcause,
-                mepc: payload.mepc,
-                mtval: payload.mtval,
-                ra: payload.ra,
-                sp: payload.sp,
-            },
             stopped: payload.flags & STOPPED != 0,
             mtvec: payload.mtvec,
             mtvt: payload.mtvt,
@@ -228,48 +144,34 @@ impl Observed {
             line,
         })
     }
-
-    fn record(&self) -> Result<Record, oer_portable_records_diagnostics::fault::Error> {
-        Record::encode(
-            Class::CpuException,
-            Domain::ExceptionObservation,
-            OBSERVED,
-            self.hart,
-            0,
-            &self.payload(),
-        )
-    }
 }
 
-/// The image's exception hook: read the observations and commit them under
-/// `claim`; the runtime's fatal reset follows.
+/// The image's exception hook: read the observations and write them beside the exception's
+/// record, if there is one; the runtime's fatal reset follows.
 #[cfg(target_arch = "riscv32")]
 pub fn capture(
-    claim: &oer_soc_espressif_family_platform_runtime::retained_fault::Claim<'_>,
-    frame: &oer_soc_espressif_family_platform_runtime::trap::TrapFrame,
+    _: &Claim<'_>,
+    frame: &trap::TrapFrame,
     stop: Result<
         &oer_soc_espressif_esp32s31_hal::system::cores::StopTheWorld<'_>,
         oer_soc_espressif_esp32s31_hal::system::cores::StopError,
     >,
+    recorded: &mut Recorded<'_>,
 ) {
-    if let Ok(record) = observe(claim.start(), frame, stop).record() {
-        let _committed = claim.commit(&SLOT, record);
-    }
+    recorded.supplement(&[bytemuck::bytes_of(&observe(frame, stop).payload())]);
 }
 
 #[cfg(target_arch = "riscv32")]
 fn observe(
-    start: Option<Start>,
-    frame: &oer_soc_espressif_family_platform_runtime::trap::TrapFrame,
+    frame: &trap::TrapFrame,
     stop: Result<
         &oer_soc_espressif_esp32s31_hal::system::cores::StopTheWorld<'_>,
         oer_soc_espressif_esp32s31_hal::system::cores::StopError,
     >,
 ) -> Observed {
     use oer_soc_espressif_esp32s31_hal::system::platform::interrupt_controller;
-    use oer_soc_espressif_family_platform_runtime::trap::{self, TrapRegisters};
 
-    let registers = TrapRegisters::read();
+    let registers = trap::TrapRegisters::read();
     let mut pending = [0; SOURCE_WORDS];
     // An invalid raw ID is retained by the runtime's fatal path; it grants
     // no other hart's bank for this diagnostic sample.
@@ -317,15 +219,6 @@ fn observe(
         view
     });
     Observed {
-        hart: registers.hart as u32,
-        start,
-        trap: TrapIdentity {
-            mcause: frame.mcause,
-            mepc: frame.mepc,
-            mtval: frame.mtval,
-            ra: frame.ra,
-            sp: frame.sp,
-        },
         stopped: stop.is_ok(),
         mtvec: registers.mtvec as u32,
         mtvt: registers.mtvt as u32,
@@ -345,35 +238,26 @@ fn set(words: &mut [u32; SOURCE_WORDS], source: usize) {
 }
 
 /// The previous boot's observations, without printing or clearing them:
-/// read before [`report_previous`] so that the boot can serve them.
+/// read before the runtime prints and clears the record, so that the boot can serve them.
 #[cfg(target_arch = "riscv32")]
 pub fn peek_previous() -> Option<Observed> {
-    let slot = retained_fault::peek(&SLOT)?;
-    Observed::from_record(&slot.peek().ok()?)
+    trap::peek_previous(|_, supplement| supplement.and_then(Observed::of))?
 }
 
-/// Let go the record: it names a start of a count that is gone.
-#[cfg(target_arch = "riscv32")]
-pub(crate) fn forget() {
-    if oer_soc_espressif_family_platform_runtime::starts::this() == Some(Start::FIRST)
-        && let Some(mut slot) = retained_fault::peek(&SLOT)
-    {
-        *slot = Record::EMPTY;
-    }
-}
-
-/// Print the previous boot's observations early at boot; clear them only
-/// after every note was written whole.
+/// Print the previous boot's observations early at boot, before the runtime prints the
+/// exception they follow and clears both.
 #[cfg(target_arch = "riscv32")]
 pub fn report_previous() {
-    if let Some(mut slot) = retained_fault::peek(&SLOT) {
-        let _reported = report(&mut slot, |note| {
+    let _reported = trap::peek_previous(|trap, supplement| {
+        let observed = supplement.and_then(Observed::of)?;
+        let start = trap.start.map_or(0, Start::get);
+        Some(report(start, trap.mepc, &observed, |note| {
             crate::console::early(note)
                 .is_whole()
                 .then_some(())
                 .ok_or(())
-        });
-    }
+        }))
+    });
 }
 
 /// Print the task stack's watchpoint, which the runtime's handoff armed on
@@ -390,44 +274,40 @@ pub fn report_stack_guard() {
     ));
 }
 
-/// Report `record` through `emit`; it stays until every note was written.
-/// A record of another shape is neither printed nor cleared.
+/// Say `observed`, read after the trap at `mepc` that ended start `start`, through `emit`,
+/// note by note, until one is refused.
 #[cfg(any(test, target_arch = "riscv32"))]
 fn report(
-    record: &mut Record,
+    start: u32,
+    mepc: u32,
+    observed: &Observed,
     mut emit: impl FnMut(&Note<'_>) -> Result<(), ()>,
 ) -> Result<(), ()> {
-    record
-        .report(|view| {
-            let observed = Observed::from_record(&view).ok_or(())?;
-            // Names the trap, by its start and `mepc`, that the other
-            // notes follow.
-            emit(&Note::fatal_trap_vectors(
-                observed.start.map_or(0, Start::get),
-                observed.trap.mepc,
-                observed.mtvec,
-                observed.mtvt,
-            ))?;
-            // An exception names no line: only an interrupt has one.
-            if let Some(line) = observed.line {
-                emit(&Note::fatal_irq_vector(
-                    u32::from(line.vector),
-                    line.state,
-                    observed.mtvec,
-                    observed.mtvt,
-                    line.slot,
-                ))?;
-            }
-            let [p0, p1, p2, p3, p4, p5] = observed.pending;
-            emit(&Note::fatal_irq_pending(p0, p1, p2, p3, p4, p5))?;
-            // Routes are read only for an interrupt and only under the stop.
-            if let Some(line) = observed.line.filter(|_| observed.stopped) {
-                let [r0, r1, r2, r3, r4, r5] = line.routed;
-                emit(&Note::fatal_irq_routed(r0, r1, r2, r3, r4, r5))?;
-            }
-            Ok::<(), ()>(())
-        })
-        .map_err(|_| ())
+    // Names the trap, by its start and `mepc`, that the other notes follow.
+    emit(&Note::fatal_trap_vectors(
+        start,
+        mepc,
+        observed.mtvec,
+        observed.mtvt,
+    ))?;
+    // An exception names no line: only an interrupt has one.
+    if let Some(line) = observed.line {
+        emit(&Note::fatal_irq_vector(
+            u32::from(line.vector),
+            line.state,
+            observed.mtvec,
+            observed.mtvt,
+            line.slot,
+        ))?;
+    }
+    let [p0, p1, p2, p3, p4, p5] = observed.pending;
+    emit(&Note::fatal_irq_pending(p0, p1, p2, p3, p4, p5))?;
+    // Routes are read only for an interrupt and only under the stop.
+    if let Some(line) = observed.line.filter(|_| observed.stopped) {
+        let [r0, r1, r2, r3, r4, r5] = line.routed;
+        emit(&Note::fatal_irq_routed(r0, r1, r2, r3, r4, r5))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

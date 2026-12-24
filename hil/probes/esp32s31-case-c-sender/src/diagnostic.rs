@@ -2,8 +2,8 @@
 use core::sync::atomic::{AtomicU32, Ordering};
 use oer_soc_espressif_family_platform_runtime::{self as runtime, trap::TrapFrame};
 
-use oer_portable_records_diagnostics::fault::{Class, Domain, Record};
-use runtime::retained_fault::{self, Claim};
+use oer_portable_records_diagnostics::fault::{Class, Domain, Head, Record};
+use runtime::retained_fault::{self, Claim, Recorded};
 oer_soc_espressif_family_contracts_layout::retained_static! { static FAULT: Record; }
 runtime::placed_static! {
     static PHASE: AtomicU32 = AtomicU32::new(0), in critical_data "mac_reset_phase";
@@ -20,6 +20,7 @@ pub(crate) fn exception(
         &oer_soc_espressif_esp32s31_hal::system::cores::StopTheWorld<'_>,
         oer_soc_espressif_esp32s31_hal::system::cores::StopError,
     >,
+    _: &mut Recorded<'_>,
 ) {
     record(claim, 1, frame.mcause, frame.mepc, frame.mtval, frame.ra);
 }
@@ -58,16 +59,16 @@ fn record(claim: &Claim<'_>, kind: u32, cause: u32, pc: u32, mtval: u32, ra: u32
     } else {
         Class::RustPanic
     };
-    if let Ok(record) = Record::encode(
+    let head = Head {
         class,
-        Domain::RxChain,
-        kind,
-        oer_portable_machine_riscv::hart_id() as u32,
-        PHASE.load(Ordering::Relaxed),
-        &words,
-    ) {
-        let _committed = claim.commit(&FAULT, record);
-    }
+        domain: Domain::RxChain,
+        reason: kind,
+        hart: oer_portable_machine_riscv::hart_id() as u32,
+        context: PHASE.load(Ordering::Relaxed),
+        start: 0,
+    };
+    let octets = words.map(u32::to_le_bytes);
+    claim.record(&FAULT, head, &[octets.as_flattened()]);
 }
 
 pub(crate) fn report_previous() {

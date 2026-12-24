@@ -179,8 +179,6 @@ pub struct EarlyFault {
 /// start error.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LaunchFailure<E> {
-    /// The runtime has no generated entry for the hart.
-    NoEntry { hart: u8 },
     /// The platform did not confirm the release, or a fatal path holds its words.
     Start(E),
     /// The entry did not report itself within its wait or the deadline.
@@ -212,7 +210,6 @@ impl<E: Copy> LaunchFailure<E> {
                 pc,
                 value,
             }) => (SecondaryEarlyFault, [kind, cause, pc, value]),
-            Self::NoEntry { hart } => (SecondaryLaunch, [2, u32::from(hart), 0, 0]),
             Self::Start(error) => {
                 let [code, first, second] = observe(error);
                 (SecondaryLaunch, [4, code, first, second])
@@ -259,7 +256,20 @@ impl<N, I, T> Mailbox<N, I, T> {
     }
 }
 
-/// Launch secondary hart `H` in the image's start, before any executor exists, under
+/// Hart `H` as one that is launched, where the image has an entry for it ([`Entry`]).
+pub struct SecondaryHart<const H: u8>;
+
+/// A hart with a generated entry. The build implements it for each secondary hart that the
+/// image declares and for no other, so the launch of the boot hart, or of one that the image
+/// does not have, does not compile.
+pub trait Entry {
+    /// Its number.
+    const HART: u8;
+    /// The hart's one entry.
+    fn entry() -> oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry;
+}
+
+/// Launch secondary hart `H` ([`SecondaryHart`]) in the image's start, before any executor exists, under
 /// the boot `deadline`: release it into its generated entry, wait for it to
 /// enter, retire its boot word, hand it its interrupt grant and `parts`
 /// through `mailbox`, by the one right to it, acknowledge and wait for it to report ready.
@@ -269,7 +279,7 @@ impl<N, I, T> Mailbox<N, I, T> {
 /// [`LaunchFailure`] with its observations; the caller resets
 /// ([`LaunchFailure::reset`]).
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
-pub fn launch<P, C, const H: u8, N, T>(
+pub fn launch<P, C, H, N, T>(
     cores: &mut P::Cores,
     permit: P::Permit,
     deadline: &BootDeadline<'_, C>,
@@ -285,23 +295,19 @@ where
     C: Clock + ?Sized,
     T: Send,
     oer_portable_memory_placement::Right<N>: oer_portable_memory_placement::Single,
+    H: Entry,
 {
     const {
-        if P::HART != H || H as usize == crate::BOOT_HART as usize {
+        if P::HART != H::HART {
             panic!("the hart is the one the platform starts");
         }
-        if crate::vectors::USED_HARTS & (1_u32 << H) == 0 {
-            panic!("the image declares the hart it launches");
-        }
     }
-    // The checks above are the entry's: the rendered function answers for every number.
-    let entry = crate::entry::secondary_entry::<H>().ok_or(LaunchFailure::NoEntry { hart: H })?;
     run(
         &HANDSHAKE,
         deadline,
         waits,
         cores,
-        |cores| P::release(cores, permit, entry),
+        |cores| P::release(cores, permit, H::entry()),
         P::retire_boot_word,
         |interrupts| mailbox.cell.fill(right, (interrupts, parts)),
     )

@@ -54,7 +54,7 @@ pub fn secondary_assembly(vectors: &Vectors, pma: &Pma) -> String {
 }
 
 /// The runtime's Rust for each secondary entry: the entry's address
-/// marker and minted `SecondaryEntry` (inside the runtime's entry module,
+/// marker and its `Entry`, the minted `SecondaryEntry` (inside the runtime's entry module,
 /// which owns the mint). The `runtime_secondary_main_h<N>` root the entry
 /// tail-calls is the image's (`secondary_entry!`).
 pub fn secondary_rust(vectors: &Vectors) -> String {
@@ -67,17 +67,14 @@ pub fn secondary_rust(vectors: &Vectors) -> String {
             Vectors::secondary_entry(hart)
         );
     }
-    text.push_str(
-        "}\n\n/// The generated entry of secondary hart `H`; `None` for the boot hart\n/// or a hart outside the geometry.\npub(crate) fn secondary_entry<const H: u8>() -> Option<oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry> {\n    match H {\n",
-    );
+    text.push_str("}\n");
     for hart in vectors.secondaries() {
         add_line!(
             text,
-            "        // SAFETY: `{entry}` is the generated entry of hart {hart} in this\n        // module's assembly: it implements the ROM-entry and launch handshake\n        // contract of `SecondaryEntry::new` and runs only from internal SRAM.\n        {hart} => Some(unsafe {{\n            oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry::new::<{hart}>(\n                core::ptr::addr_of!({entry}) as usize as u32,\n            )\n        }}),",
+            "impl crate::secondary::Entry for crate::secondary::SecondaryHart<{hart}> {{\n    const HART: u8 = {hart};\n    fn entry() -> oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry {{\n        // SAFETY: `{entry}` is the generated entry of hart {hart} in this\n        // module's assembly: it implements the ROM-entry and launch handshake\n        // contract of `SecondaryEntry::new` and runs only from internal SRAM.\n        unsafe {{\n            oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry::new::<{hart}>(\n                core::ptr::addr_of!({entry}) as usize as u32,\n            )\n        }}\n    }}\n}}",
             entry = Vectors::secondary_entry(hart),
         );
     }
-    text.push_str("        _ => None,\n    }\n}\n");
     text
 }
 
@@ -242,10 +239,7 @@ pub fn rust(vectors: &Vectors) -> Result<String> {
          pub const MTVEC_ALIGNMENT_BYTES: usize = {mtvec};\n\n\
          /// The alignment of a table `mtvt` names\n\
          /// (`[interrupts] vector-table-alignment-bytes`).\n\
-         pub const VECTOR_TABLE_ALIGNMENT_BYTES: usize = {table_alignment};\n\n\
-         /// The harts the image runs, one bit a hart: only these have their\n\
-         /// line entries, their table and, for a secondary, its entry.\n\
-         pub const USED_HARTS: u32 = {used:#x};\n",
+         pub const VECTOR_TABLE_ALIGNMENT_BYTES: usize = {table_alignment};\n",
         tie_break = match vectors.tie_break {
             TieBreak::HighestLine => "HighestLine",
         },
@@ -265,7 +259,6 @@ pub fn rust(vectors: &Vectors) -> Result<String> {
         slots = vectors.slots,
         mtvec = vectors.mtvec_alignment,
         table_alignment = vectors.table_alignment,
-        used = vectors.used,
     );
     Ok(rust)
 }

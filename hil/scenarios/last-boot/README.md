@@ -8,13 +8,14 @@ row. The board's hub port has to cut its power.
 | --- | --- | --- |
 | the port goes off and on | nothing recorded, a power-on | 1 |
 | the program restarts, and the next start refuses | the start refused, by its reason | 2 |
-| an illegal instruction | the exception, with its registers | 3 |
+| an illegal instruction | the exception, with its registers and what its hook read after it | 3 |
 | nothing feeds the watchdog | nothing recorded, the RTC watchdog | 4 |
 | a fault of the program's own | the fault, by its reason | 5 |
 | the program restarts the chip | the restart | 1 |
 | it says it is well, then a fault | the fault | 1 |
 | a load from an unmapped page of the flash's window | the load gave a word | 2 |
 | a load from the PSRAM's window past the memory | a load access fault at that address | 3 |
+| an illegal instruction, and another inside its handler | the first exception as above, a lock-up of the CPU | 4 |
 
 The two loads end differently. The flash's window is one range of the hart's memory
 attributes, its unmapped pages with the mapped ones, and no hart hears of a load from a page

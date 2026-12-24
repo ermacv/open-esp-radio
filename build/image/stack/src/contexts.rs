@@ -35,7 +35,7 @@ pub struct Stacks<'a> {
     pub vectors: &'a [Vector],
     /// The checked entry of exceptions.
     pub exception: TrapEntry,
-    /// Maximum simultaneous exception entries, proven by the runtime's fatal path.
+    /// The exception frames that stand at once at most, as the image's runtime says.
     pub exception_copies: u32,
     /// Targets of indirect sites, the same in every context.
     pub resolutions: &'a Resolutions,

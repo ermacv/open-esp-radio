@@ -66,11 +66,10 @@ root = "runtime_main"
 
 # The dedicated SRAM interrupt stacks are sized from their bound and
 # `stack_margin_percent` above.
-# The IRQ sum includes three complete exception entry/handler bounds, from
-# staged-runtime::trap::MAX_EXCEPTION_FRAMES and _runtime_exception_frames.
-# fatal::reset_platform_once admits one reset attempt; with intact SRAM,
-# entry and local mask code, stop/hook reentry plus a reset fault add at most
-# two frames above the first. Link-time sizing retains the existing margin.
+# The IRQ sum includes one complete exception entry/handler bound, from
+# staged-runtime::trap::MAX_EXCEPTION_FRAMES and _runtime_exception_frames: a second
+# exception inside the handler locks the hart and enters nothing.
+# SOURCE(esp32s31): HW_S31_NESTED_EXCEPTION_LOCKS_20261224.
 [core.0.interrupt_stack]
 
 # Hart 1 runs only in an image that declares it (`[package.metadata.open-radio]

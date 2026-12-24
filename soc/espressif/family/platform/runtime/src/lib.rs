@@ -1,8 +1,4 @@
 #![expect(
-    clippy::fn_params_excessive_bools,
-    reason = "the CPU exception path as one module"
-)]
-#![expect(
     clippy::cast_possible_truncation,
     reason = "the CPU exception path as one module"
 )]
@@ -395,7 +391,7 @@ macro_rules! entry {
         };
     };
     ($main:path, $platform:ty) => {
-        $crate::entry!($main, $platform, exception = |_claim, _frame, _stop| ());
+        $crate::entry!($main, $platform, exception = |_claim, _frame, _stop, _recorded| ());
     };
     ($main:path, $platform:ty, exception = $exception:expr) => {
         $crate::entry!(@runtime_main $main, $platform);
@@ -407,7 +403,7 @@ macro_rules! entry {
         }
     };
     ($main:path, $platform:ty, hook = $hook:path) => {
-        $crate::entry!($main, $platform, hook = $hook, exception = |_claim, _frame, _stop| ());
+        $crate::entry!($main, $platform, hook = $hook, exception = |_claim, _frame, _stop, _recorded| ());
     };
     ($main:path, $platform:ty, hook = $hook:path, exception = $exception:expr) => {
         $crate::entry!(@runtime_main $main, $platform);

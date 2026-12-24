@@ -350,7 +350,7 @@ fn every_runtime_entry_returns_through_the_checked_exit() {
         assert_eq!(exception.frame, Offset::new(96));
         assert_eq!(
             exception_copies(&oer_analysis_elf::Executable::read(&elf).unwrap()).unwrap(),
-            3
+            1
         );
         assert_eq!(
             exception.handler,
