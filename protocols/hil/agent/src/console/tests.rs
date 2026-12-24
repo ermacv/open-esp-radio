@@ -539,6 +539,40 @@ fn an_unencodable_answer_is_refused_internal_and_counted() {
     assert!(host.frames().is_empty());
 }
 
+/// An image whose every request is an observation that the encoder refuses.
+struct Unencodable;
+
+impl crate::base::Requests for Unencodable {
+    const SESSIONS: bool = false;
+    type Trap = core::convert::Infallible;
+    fn decode(
+        _: &oer_protocols_hil_protocol::Frame<'_>,
+    ) -> Option<Result<Self, oer_protocols_hil_protocol::DecodeError>> {
+        Some(Ok(Self))
+    }
+}
+
+impl Serve<()> for Unencodable {
+    type Command = core::convert::Infallible;
+    fn serve<'f>(self, (): &mut (), frame: Frame<'f>) -> Served<'f, Self::Command> {
+        Served::Observed(frame.write(&Refusing))
+    }
+}
+
+#[test]
+fn an_unencodable_observation_is_refused_internal_and_what_follows_it_is_answered() {
+    let host = Host::default();
+    host.send_together(&[
+        frame(1, Probe(ProbeMode::Complete)),
+        frame(2, Probe(ProbeMode::Complete)),
+    ]);
+    run_until::<Unencodable, _, _>(&mut (), &mut (), &host, |host| rejections(host).len() == 2);
+    assert_eq!(
+        rejections(&host),
+        [(1, RejectReason::Internal), (2, RejectReason::Internal)]
+    );
+}
+
 #[test]
 fn a_trap_ends_the_run_only_after_its_answer_is_written() {
     let host = Host::default();
