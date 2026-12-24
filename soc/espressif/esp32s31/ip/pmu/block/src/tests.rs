@@ -37,3 +37,25 @@ fn the_psram_supply_s_atoms_each_write_their_own_fields() {
     assert!(view.read_psram_cfg().psram_xpd());
     assert!(!view.read_ext_ldo_ctrl().ext_cur_lim());
 }
+
+#[test]
+fn a_supply_s_voltage_is_the_vendor_s_formula_on_both_sides_of_its_knee() {
+    // SOURCE: ESP-IDF 4d80c1b2 `ldo_ll.h:61-94`, by hand: vref in twentieths of a volt,
+    // times (4 + mul) / 4.
+    for (dref, mul, microvolts) in [
+        (0, 0, 500_000),
+        (8, 0, 900_000),
+        (9, 0, 1_000_000),
+        (15, 0, 1_600_000),
+        (1, 1, 687_500),
+        (7, 4, 1_700_000),
+        (6, 5, 1_800_000),
+        (15, 7, 4_400_000),
+    ] {
+        let level = PsramSupplyLevel {
+            dref: U32::new(dref).unwrap(),
+            mul: U32::new(mul).unwrap(),
+        };
+        assert_eq!(level.voltage().get(), microvolts, "{dref} {mul}");
+    }
+}

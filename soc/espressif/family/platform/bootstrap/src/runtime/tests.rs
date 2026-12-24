@@ -425,3 +425,31 @@ fn the_flash_timing_record_names_the_candidate_and_both_masks() {
         "OER_BOOT flash-timing index=7 direct=0x0ff0 cache=0x03c0\r\n"
     );
 }
+
+#[test]
+fn the_supply_s_line_names_the_level_taken_and_the_codes_read() {
+    use oer_soc_espressif_family_boot::psram::{SupplyCodes, SupplyTaken};
+    let line = |taken| {
+        let mut text = std::vec::Vec::new();
+        SupplyRecord(taken).write(|bytes| text.extend_from_slice(bytes));
+        std::string::String::from_utf8(text).unwrap()
+    };
+    assert_eq!(
+        line(SupplyTaken::Computed),
+        "OER_BOOT psram-supply=computed\r\n"
+    );
+    assert_eq!(
+        line(SupplyTaken::Measured(SupplyCodes {
+            reference: 7,
+            multiplier: 4,
+        })),
+        "OER_BOOT psram-supply=measured reference=7 multiplier=4\r\n"
+    );
+    assert_eq!(
+        line(SupplyTaken::Refused(SupplyCodes {
+            reference: 15,
+            multiplier: 1,
+        })),
+        "OER_BOOT psram-supply=refused reference=15 multiplier=1\r\n"
+    );
+}

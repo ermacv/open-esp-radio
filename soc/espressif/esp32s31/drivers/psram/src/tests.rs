@@ -29,7 +29,7 @@ use oer_soc_espressif_esp32s31_ip_memspi2_block::{
 };
 use oer_soc_espressif_esp32s31_ip_memspi3_block::PsramCommandPort;
 use oer_soc_espressif_esp32s31_ip_memspi3_model::Completion;
-use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower};
+use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, PsramSupplyLevel};
 use oer_soc_espressif_esp32s31_pac::{
     analog_i2c::Address,
     cache::{CacheBoot, sync_ctrl},
@@ -770,6 +770,23 @@ fn an_analog_write_that_does_not_end_gives_the_owner_back_before_any_command() {
 }
 
 #[test]
+fn a_profile_s_supply_is_the_level_the_phy_gets() {
+    let level = PsramSupplyLevel {
+        dref: U32::constant::<7>(),
+        mul: U32::constant::<4>(),
+    };
+    let (log, memories) = journal(REGISTERS, Completion::AfterBusyReads(0));
+    let run = run(&log, &memories, profile(16 * MIB).with_supply(level));
+    assert!(run.answered.is_ok());
+    let pmu = PmuBootClock::new(Block::hooked(&log, memories.pmu).unwrap());
+    let ldo = pmu.read_ext_ldo_ctrl();
+    assert_eq!(
+        (ldo.ext_ldo_dref(), ldo.ext_ldo_mul()),
+        (level.dref, level.mul)
+    );
+}
+
+#[test]
 fn a_memory_pll_that_calibrates_by_the_vendor_s_values_alone_comes_up() {
     let (log, memories) = journal_with(
         REGISTERS,
@@ -965,7 +982,7 @@ fn the_last_entry_maps_its_page_and_nothing_past_the_table_or_the_page_field_doe
 
 #[test]
 fn the_profile_s_supply_is_the_ldo_codes_that_give_exactly_1800_mv() {
-    let level = crate::sequence::SUPPLY;
+    let level = crate::SUPPLY;
     assert_eq!((level.dref.get(), level.mul.get()), (6, 5));
     // vref 16 (10 + 6) with mul 5: the formula gives 1800 mV exactly.
     assert_eq!((10 + 6) * (4 + 5) * 1000 * 1000, 1800 * 80_000);

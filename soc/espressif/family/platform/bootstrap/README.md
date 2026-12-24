@@ -41,7 +41,8 @@ the flash controllers (`BootProfile::take_flash`: the chip's flash driver
 compares the controllers' words with its set-up and the flash clock with the start's;
 under one suspended fetch, controllers that differ are reset and set up and
 a clock that differs is written, so the flash leaves any PLL before one is
-set up; `OER_BOOT flash-start=<kept|set-up> flash-clock=<kept|set-up>`
+set up; `OER_BOOT psram-supply=<computed|measured|refused>` the level the PSRAM is
+supplied at, with the codes read where the chip carries any; `OER_BOOT flash-start=<kept|set-up> flash-clock=<kept|set-up>`
 says which), brings up the CPU PLL and PSRAM, puts the radio's power at its power-on value
 (`BootProfile::rest_radio_power`: a reset may keep it of the program before; it
 comes after the analog bus's last use, whose clock may end with it), stages and

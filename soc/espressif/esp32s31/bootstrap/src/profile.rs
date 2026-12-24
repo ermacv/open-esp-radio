@@ -11,7 +11,11 @@ use oer_soc_espressif_esp32s31_drivers_lp_clocks::{
     slow,
 };
 use oer_soc_espressif_esp32s31_drivers_psram as psram;
+use oer_soc_espressif_esp32s31_hal::peripherals::efuse::{MeasuredSupply, SupplyFuseRegisters};
 use oer_soc_espressif_esp32s31_hal::system::boot::{self, XTAL};
+use oer_soc_espressif_esp32s31_ip_pmu_block::PsramSupplyLevel;
+use oer_soc_espressif_esp32s31_knowledge::devices::PSRAM_SUPPLY;
+use oer_soc_espressif_family_boot::psram::{SupplyCodes, SupplyTaken};
 use oer_soc_espressif_family_boot::{cache::CacheFailure, drivers::entropy, wait::BootWait};
 
 include!(concat!(env!("OUT_DIR"), "/lp-fast-source.rs"));
@@ -159,6 +163,46 @@ pub const PSRAM: psram::PsramProfile = const {
     ) {
         Ok(profile) => profile,
         Err(_) => panic!("the PSRAM holds a cache line"),
+    }
+};
+
+/// The PSRAM's owners as the bootstrap holds them until its bring-up: its devices, and
+/// beside them the word of the supply that the chip's maker measured.
+pub struct PsramOwners {
+    pub parts: boot::PsramParts,
+    pub supply_fuses: SupplyFuseRegisters,
+}
+
+/// The level the PSRAM is supplied at on this chip, and which it is: the one `measured` by
+/// the chip's maker, or the computed one, on a chip that was not measured and on one whose
+/// codes give a voltage outside the PSRAM's own range. The codes come from outside this
+/// program: a chip whose eFuse names another voltage starts as it did without them.
+///
+/// SOURCE: ESP-IDF b30ad8ba
+/// `components/esp_hal_pmu/esp32s31/include/hal/ldo_ll.h` (`ldo_ll_voltage_to_dref_mul`: the
+/// measured pair where the eFuse has it, the computed one otherwise). The range is ours.
+pub fn psram_supply(measured: Option<MeasuredSupply>) -> (PsramSupplyLevel, SupplyTaken) {
+    let Some(measured) = measured else {
+        return (PSRAM.supply(), SupplyTaken::Computed);
+    };
+    let level = PsramSupplyLevel {
+        dref: measured.reference,
+        mul: measured.multiplier,
+    };
+    let codes = SupplyCodes {
+        reference: measured.reference.to_u8(),
+        multiplier: measured.multiplier.to_u8(),
+    };
+    if PSRAM_SUPPLY.holds(level.voltage()) {
+        (level, SupplyTaken::Measured(codes))
+    } else {
+        (PSRAM.supply(), SupplyTaken::Refused(codes))
+    }
+}
+
+const _: () = {
+    if !PSRAM_SUPPLY.holds(PSRAM.supply().voltage()) {
+        panic!("the PSRAM runs at the computed supply");
     }
 };
 

@@ -25,6 +25,7 @@ pub use lp_core::LpCore;
 
 use oer_portable_machine_mmio::{At, Placement};
 use oer_portable_values_bounded::bits::U32;
+use oer_soc_espressif_esp32s31_knowledge::supply::Microvolts;
 use oer_soc_espressif_esp32s31_pac::{instances, pmu::PmuBootClock};
 
 /// The PMU's place in the chip: its instance's base.
@@ -64,6 +65,29 @@ pub enum CurrentLimit {
 pub struct PsramSupplyLevel {
     pub dref: U32<4>,
     pub mul: U32<3>,
+}
+
+impl PsramSupplyLevel {
+    /// The voltage the regulator gives at this level: a reference of 0.5 V and a twentieth
+    /// more for each code up to 8, then a tenth for each, times one and a quarter for each
+    /// step of the multiplier.
+    ///
+    /// SOURCE: ESP-IDF 4d80c1b2
+    /// `components/esp_hal_pmu/esp32s31/include/hal/ldo_ll.h:61-94`
+    /// (`ldo_ll_voltage_to_dref_mul`: `vref × (4 + mul) / 4`, `vref` in twentieths of a volt
+    /// 10 + dref below 9, else 20 + 2 × (dref − 9)).
+    pub const fn voltage(self) -> Microvolts {
+        // A twentieth of a volt over four is 12 500 µV. At most 32 × 11 of them: no wrap.
+        const QUARTER: u32 = 12_500;
+        let code = self.dref.get();
+        let twentieths = if code < 9 {
+            code.wrapping_add(10)
+        } else {
+            code.wrapping_mul(2).wrapping_add(2)
+        };
+        let quarters = self.mul.get().wrapping_add(4);
+        Microvolts::new(twentieths.wrapping_mul(quarters).wrapping_mul(QUARTER))
+    }
 }
 
 /// The PMU's boot clock power: the PLLs' immediate ties
