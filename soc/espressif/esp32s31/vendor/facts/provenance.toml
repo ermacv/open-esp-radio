@@ -2203,6 +2203,12 @@ code = "d9ff795cc6bdc8236c8d428ccd9f7854810a480185c76fdf4c986af6a92a7e6d"
 [[function]]
 artifact = "libcoexist"
 member = "coexist_core.o"
+symbol = "CSWTCH.31"
+code = "4ae9156ebff677e06c4e475ef8e7c6ad0059a6c047cd30188d7df71ab1f8cc6f"
+
+[[function]]
+artifact = "libcoexist"
+member = "coexist_core.o"
 symbol = "coex_core_pre_init"
 code = "f63a1f518b4a4457f25deed3d292f5d315e477413a70417589af451643fc0683"
 
@@ -8385,6 +8391,12 @@ artifact = "rom"
 member = ""
 symbol = "ppProcTxSecFrame"
 code = "49782e2fb7f44d0cd940ce04fc88c0c3bdf8e482feb8d7a0933b76a4abada58f"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "ppTask"
+code = "dff38bae24b0b4faf62b0eeb4ee1057bb36a0fb0c9452749ac4471d0bfa2bfe6"
 
 [[function]]
 artifact = "rom"

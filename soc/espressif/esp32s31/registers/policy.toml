@@ -1418,6 +1418,11 @@ description = "Every context reads whether a debugger is attached to HP core 0; 
 sources = ["ESP_IDF_4D59230D_S31_BUS_MONITOR_DEBUG_MODE"]
 
 [[unclaimed]]
+instance = "COEX"
+elements = [{ register = "CONFIGURATION%s", first = 6, count = 1 }, { register = "SECONDARY_TARGET%s", first = 6, count = 1 }, { register = "ENABLE_CONTROL%s", first = 6, count = 1 }, { register = "DISABLE_CONTROL%s", first = 6, count = 1 }]
+reason = "Coexistence timer six, the vendor's for a transmitted Null: no owner uses it."
+
+[[unclaimed]]
 instances = ["UART0", "SOC_ETM"]
 reason = "No owner yet."
 
