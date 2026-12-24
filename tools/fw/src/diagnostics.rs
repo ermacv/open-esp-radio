@@ -33,6 +33,10 @@ impl Decoder {
         if oer_board_identity::rom::is_reset_line(&String::from_utf8_lossy(line)) {
             self.stream.restart();
         }
+        // The board went on, or began anew, with nobody at its console.
+        if line == crate::console::REOPENED.as_bytes() {
+            self.stream = oer_portable_records_diagnostics::render::Stream::unanchored();
+        }
         let mut scratch = [0; MAX_PAYLOAD + 7];
         let decoded = self
             .stream

@@ -382,8 +382,8 @@ impl Askings {
             .wait_until(timer.now().saturating_add(Duration::from_millis(1)))
             .await;
         cache.arbitrate(match asked.arbitration {
-            Arbitration::Safe => ARBITRATION,
-            Arbitration::Random => CacheArbitration::Random,
+            Arbitration::Image => ARBITRATION,
+            Arbitration::Held => CacheArbitration::HoldUntilFetched,
         });
         let began = timer.now();
         let walk = misses::walk(asked.reads);

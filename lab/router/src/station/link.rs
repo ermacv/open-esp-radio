@@ -23,6 +23,7 @@ use oer_lab_records::station_link::{Bitrate, RateFormat, StationLink, Survey};
 
 use super::mac_text;
 use crate::{
+    channel::Tuned,
     mac::Mac,
     router::quote,
     ssh::{Remote, Result},
@@ -198,10 +199,19 @@ pub fn parse_link(text: &str) -> Result<StationLink> {
         );
     }
     if let Some(line) = sections.channel.first() {
-        let (channel, frequency, width) = parse_channel(line)?;
-        link.channel = Some(channel);
-        link.frequency_mhz = Some(frequency);
-        link.width_mhz = width;
+        let on = line
+            .trim()
+            .strip_prefix("channel ")
+            .and_then(Tuned::read)
+            .ok_or_else(|| format!("the router's channel line is unreadable: `{}`", line.trim()))?;
+        let channel = on.channel();
+        link.channel = Some(channel.primary());
+        link.frequency_mhz = Some(channel.primary_frequency_mhz().into());
+        link.width_mhz = match on {
+            Tuned::On(channel) | Tuned::NoHt(channel) => Some(channel.bandwidth_mhz().into()),
+            // A width none of ours is, which no figure of a run may take for one.
+            Tuned::Other(_) => None,
+        };
     }
     if !sections.survey.is_empty() {
         link.survey = Some(parse_survey(&sections.survey)?);
@@ -241,32 +251,6 @@ fn parse_boottime(value: &str) -> Result<u64> {
         .checked_mul(1000)
         .and_then(|ms| ms.checked_add(thousandths))
         .ok_or_else(invalid)
-}
-
-/// `iw dev <ap> info`'s channel line: `channel 13 (2472 MHz), width: 40
-/// MHz, center1: 2462 MHz`; the width is absent for a channel without one
-/// (`no HT`).
-fn parse_channel(line: &str) -> Result<(u8, u32, Option<u32>)> {
-    let invalid = || format!("the router's channel line is unreadable: `{}`", line.trim());
-    let words = line.split_whitespace().collect::<Vec<_>>();
-    let ["channel", channel, frequency, "MHz),", ..] = words.as_slice() else {
-        return Err(invalid());
-    };
-    let channel = channel.parse().map_err(|_| invalid())?;
-    let frequency = frequency
-        .strip_prefix('(')
-        .and_then(|frequency| frequency.parse().ok())
-        .ok_or_else(invalid)?;
-    let width = match words.iter().position(|word| *word == "width:") {
-        Some(at) => match (words.get(at + 1), words.get(at + 2)) {
-            (Some(width), Some(unit)) if unit.starts_with("MHz") => {
-                Some(width.parse().map_err(|_| invalid())?)
-            }
-            _ => None,
-        },
-        None => None,
-    };
-    Ok((channel, frequency, width))
 }
 
 /// The survey block of the channel in use.

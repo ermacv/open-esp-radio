@@ -28,6 +28,7 @@ use std::{num::NonZeroU32, process::ExitCode, time::Duration};
 
 use clap::{CommandFactory as _, Parser, Subcommand};
 mod command;
+mod console;
 mod diagnostics;
 mod idf;
 mod image;

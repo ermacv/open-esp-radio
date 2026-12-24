@@ -25,7 +25,7 @@ mod brands {
     use super::{DmaStatic, Window};
 
     crate::arena! {
-        pub(super) Rx: window Window, count 40, size 64, floor 8,
+        pub(in crate::arena) Rx: window Window, count 40, size 64, floor 8,
             placed by test_static in ".dma.bss.test_rx";
     }
 
@@ -44,7 +44,8 @@ mod brands {
             placed by test_static in ".dma.bss.test_inspect";
     }
 }
-use brands::{Fl, In, Rx, Tx};
+pub(super) use brands::Rx;
+use brands::{Fl, In, Tx};
 
 /// Where the host model places each storage.
 const BASE: u32 = crate::placed::host_base::<Window>();

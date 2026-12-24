@@ -3,6 +3,8 @@
 
 use oer_portable_values_bounded::Index;
 use static_assertions::assert_not_impl_any;
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::vec::Vec;
 
 use crate::model::{Air, Buffer, Doorbell, FLOOR, Fate, Model, SIZE};
@@ -38,6 +40,18 @@ const PLACE: usize = 4096;
 
 /// The unit of a frame of 600 bytes, from its header's first octet.
 const UNIT: usize = FLOOR + 600;
+
+/// The keeper's spares at rest, in the order in which they were given.
+#[derive(Default)]
+struct Pool(RefCell<VecDeque<Buffer>>);
+
+impl oer_soc_espressif_family_radio_ieee80211_receive_keeper::Spares for Pool {
+    type Buffer = Buffer;
+
+    fn pick(&self) -> Option<Buffer> {
+        self.0.borrow_mut().pop_front()
+    }
+}
 
 /// A spare buffer.
 const fn spare(id: u32) -> Buffer {
@@ -619,18 +633,17 @@ fn the_keeper_over_the_order_sends_every_frame_down_in_order_and_stops_without_a
     let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     let mut store = [[0_u8; PLACE]; 2];
     let mut down = AffineSpscQueue::<Down<'_, Buffer, PLACE>, N>::new();
-    let mut spares = AffineSpscQueue::<Buffer, N>::new();
+    let spares = Pool::default();
     let mut places = AffineSpscQueue::<Place<'_, PLACE>, 2>::new();
     let (down_tx, down_rx) = down.split();
-    let (spares_tx, spares_rx) = spares.split();
     let (places_tx, places_rx) = places.split();
     for place in &mut store {
         places_tx.try_send(place).unwrap();
     }
-    spares_tx.try_send(spare(1000)).unwrap();
-    let mut ends = Ends::<'_, '_, Buffer, PLACE, PLACE, N, N, 2> {
+    spares.0.borrow_mut().push_back(spare(1000));
+    let mut ends = Ends::<'_, '_, Pool, PLACE, PLACE, N, 2> {
         down: down_tx,
-        spares: spares_rx,
+        spares: &spares,
         places: places_rx,
     };
     let (a, _) = model.air(100, Air::Addressed);
@@ -652,7 +665,7 @@ fn the_keeper_over_the_order_sends_every_frame_down_in_order_and_stops_without_a
                 Down::Rebound { buffer, len } => {
                     assert_eq!(len, 100);
                     given.push(serial(&buffer));
-                    spares_tx.try_send(buffer).unwrap();
+                    spares.0.borrow_mut().push_back(buffer);
                 }
                 Down::Joined { place, len } => {
                     assert_eq!(len, UNIT);
@@ -689,16 +702,15 @@ fn the_keeper_over_the_order_discards_a_chain_longer_than_its_places() {
     let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     let mut store = [[0_u8; SHORT]; 1];
     let mut down = AffineSpscQueue::<Down<'_, Buffer, SHORT>, N>::new();
-    let mut spares = AffineSpscQueue::<Buffer, N>::new();
+    let spares = Pool::default();
     let mut places = AffineSpscQueue::<Place<'_, SHORT>, 1>::new();
     let (down_tx, down_rx) = down.split();
-    let (spares_tx, spares_rx) = spares.split();
     let (places_tx, places_rx) = places.split();
     places_tx.try_send(&mut store[0]).unwrap();
-    spares_tx.try_send(spare(1000)).unwrap();
-    let mut ends = Ends::<'_, '_, Buffer, SHORT, SHORT, N, N, 1> {
+    spares.0.borrow_mut().push_back(spare(1000));
+    let mut ends = Ends::<'_, '_, Pool, SHORT, SHORT, N, 1> {
         down: down_tx,
-        spares: spares_rx,
+        spares: &spares,
         places: places_rx,
     };
     model.air(600, Air::Addressed);
@@ -833,16 +845,15 @@ fn the_keeper_over_the_order_counts_the_whole_list_chain_and_goes_on() {
     let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     let mut store = [[0_u8; SHORT]; 1];
     let mut down = AffineSpscQueue::<Down<'_, Buffer, SHORT>, N>::new();
-    let mut spares = AffineSpscQueue::<Buffer, N>::new();
+    let spares = Pool::default();
     let mut places = AffineSpscQueue::<Place<'_, SHORT>, 1>::new();
     let (down_tx, down_rx) = down.split();
-    let (spares_tx, spares_rx) = spares.split();
     let (places_tx, places_rx) = places.split();
     places_tx.try_send(&mut store[0]).unwrap();
-    spares_tx.try_send(spare(1000)).unwrap();
-    let mut ends = Ends::<'_, '_, Buffer, SHORT, SHORT, N, N, 1> {
+    spares.0.borrow_mut().push_back(spare(1000));
+    let mut ends = Ends::<'_, '_, Pool, SHORT, SHORT, N, 1> {
         down: down_tx,
-        spares: spares_rx,
+        spares: &spares,
         places: places_rx,
     };
     model.air(WHOLE, Air::Unacknowledged);

@@ -23,7 +23,7 @@ their wakers:
   question's. No question has a timer of its own, which would hide a wake that is lost.
 - **`hart-1/miss`** has hart 1 poll a word of the PSRAM, by a load and a branch, while hart 0 reads one word of each
   of 2 048 lines in turn, 128 KiB, and takes the cycles of every read, its end awaited by a
-  fence. The data cache's arbitration is the image's or the random one, by the request; the
+  fence. The data cache's arbitration is the image's or the one that holds a bus until its fetch ends, by the request; the
   image's is back before hart 1 is told to end. An interrupt's handler on hart 0 is part of
   the read it falls into.
 - **`hart-1/runs`** ends the run and begins the next so many times, each after questions

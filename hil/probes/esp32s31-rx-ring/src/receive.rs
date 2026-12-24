@@ -3,7 +3,7 @@
 //! and the types the driver crate's operations run over.
 
 use oer_portable_machine_mmio::LayoutWord;
-use oer_portable_memory_dma::arena::Handle;
+use oer_portable_memory_dma::arena::{Handle, HandleSet};
 use oer_portable_memory_hand_over::{
     AffineSpscQueue, AffineSpscTrySendError, Answerer, Ask, Asked, Asker, Latch, Question,
 };
@@ -22,7 +22,7 @@ use oer_soc_espressif_family_platform_executor::{LevelLine, LevelRaise, OwnLevel
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place};
 use oer_soc_espressif_family_radio_ieee80211_receive_list::{Cursor, Pointer, Stray};
 
-use crate::image::{BYTES, COPY, KeeperTask, RING, RadioTask, RingRx, SPARES, WakeToken, WifiIrq};
+use crate::image::{BYTES, COPY, KeeperTask, RING, RadioTask, RingRx, WakeToken, WifiIrq};
 
 /// The long places a chain is joined into.
 pub(crate) const LONG: usize = 2;
@@ -45,10 +45,9 @@ pub(crate) type KeeperRaise =
 pub(crate) type KeeperPend = Pend<KeeperTask, WifiIrq, RadioTask, LinePend<'static, 0, 20>, 0>;
 /// What the keeper is started with.
 pub(crate) type KeeperStart =
-    port::KeeperStart<KeeperRing, RadioFromKeeper, COPY, COPY, RING, SPARES, LONG>;
+    port::KeeperStart<KeeperRing, RadioFromKeeper, COPY, COPY, RING, LONG>;
 /// What the keeper's end gives back.
-pub(crate) type KeeperEnd =
-    port::KeeperEnd<KeeperRing, RadioFromKeeper, COPY, COPY, RING, SPARES, LONG>;
+pub(crate) type KeeperEnd = port::KeeperEnd<KeeperRing, RadioFromKeeper, COPY, COPY, RING, LONG>;
 
 pub(crate) type KeeperRun<'a> = impl core::future::Future<Output = KeeperEnd>;
 
@@ -133,7 +132,7 @@ impl Stamped {
 impl port::KeeperRing for Stamped {
     type Enabled = <PortRing as port::KeeperRing>::Enabled;
     type Edge = <PortRing as port::KeeperRing>::Edge;
-    type Buffer = <PortRing as port::KeeperRing>::Buffer;
+    type Spares = <PortRing as port::KeeperRing>::Spares;
     type Control = <PortRing as port::KeeperRing>::Control;
 
     fn stop(&mut self, enabled: Self::Enabled) -> Self::Edge {
@@ -142,29 +141,22 @@ impl port::KeeperRing for Stamped {
 
     // As hot as the entry that calls it and the ring's service that it stamps.
     #[oer_portable_memory_hot::hot(1)]
-    fn serve<
-        const L: usize,
-        const LONGEST: usize,
-        const DOWN: usize,
-        const SPARES_: usize,
-        const PLACES_: usize,
-    >(
+    fn serve<const L: usize, const LONGEST: usize, const DOWN: usize, const PLACES_: usize>(
         &mut self,
         ends: &mut oer_soc_espressif_family_radio_ieee80211_receive_keeper::Ends<
             'static,
             'static,
-            Self::Buffer,
+            Self::Spares,
             L,
             LONGEST,
             DOWN,
-            SPARES_,
             PLACES_,
         >,
     ) -> port::Service<Self::Control> {
         self.tell();
         let cause = stamps::take_cause();
         let began = oer_portable_machine_riscv::cycle32();
-        let spares = ends.spares.len();
+        let spares = ends.spares.resting();
         let service = self.ring.serve(ends);
         MOST_TAKEN.fetch_max(
             service.served.rebound.saturating_add(service.served.joined),
@@ -376,10 +368,10 @@ pub(crate) mod stamps {
 pub(crate) type Line = LevelLine<KeeperLevel, TaskControl<0>>;
 
 /// The receive port of the receiver.
-pub(crate) type Receive = port::Receive<Line, Handle<RingRx>, COPY, RING, SPARES, LONG>;
+pub(crate) type Receive = port::Receive<Line, HandleSet<RingRx>, COPY, RING, LONG>;
 /// Its keeper at rest.
 pub(crate) type AtRest =
-    port::AtRest<Line, Handle<RingRx>, RadioFromKeeper, COPY, COPY, RING, SPARES, LONG>;
+    port::AtRest<Line, HandleSet<RingRx>, RadioFromKeeper, COPY, COPY, RING, LONG>;
 /// Its keeper running.
 pub(crate) type Running<'e> = port::Running<'e, MacInterruptEnable>;
 /// What its stop gives back.
@@ -392,15 +384,14 @@ pub(crate) type Stopped<'e> = port::Stopped<
     COPY,
     COPY,
     RING,
-    SPARES,
     LONG,
 >;
 
 static DOWN: static_cell::ConstStaticCell<
     AffineSpscQueue<Down<'static, Handle<RingRx>, COPY>, RING>,
 > = static_cell::ConstStaticCell::new(AffineSpscQueue::new());
-static SPARE: static_cell::ConstStaticCell<AffineSpscQueue<Handle<RingRx>, SPARES>> =
-    static_cell::ConstStaticCell::new(AffineSpscQueue::new());
+/// Where the ring's spares rest, for the image's life.
+static SPARES: HandleSet<RingRx> = HandleSet::new();
 static PLACE: static_cell::ConstStaticCell<AffineSpscQueue<Place<'static, COPY>, LONG>> =
     static_cell::ConstStaticCell::new(AffineSpscQueue::new());
 /// The long places, in ordinary memory: the keeper copies chains into them.
@@ -414,48 +405,35 @@ static QUESTION: static_cell::ConstStaticCell<Question<REPORT>> =
     static_cell::ConstStaticCell::new(Question::new());
 
 /// Why the port's parts were not claimed: a static claimed twice, or a
-/// spare or place with no slot, by its index.
+/// place with no slot, by its index.
 #[derive(Clone, Copy)]
 pub(crate) struct Unclaimed(pub(crate) u32);
 
 /// The port's parts, claimed once an image: the statics split, every spare
-/// and long place sent up to the keeper's queues.
+/// put to rest and every long place sent up to the keeper's queue.
 pub(crate) fn claim(
     line: LevelLine<KeeperLevel, TaskControl<0>>,
     resting: Resting<KeeperLevel>,
     pend: RadioFromKeeper,
     spares: impl Iterator<Item = Handle<RingRx>>,
 ) -> Result<(Receive, AtRest, StateQuestion), Unclaimed> {
-    let (
-        Some(down),
-        Some(spare),
-        Some(place),
-        Some(places),
-        Some(orders),
-        Some(indication),
-        Some(question),
-    ) = (
+    let (Some(down), Some(place), Some(places), Some(orders), Some(indication), Some(question)) = (
         DOWN.try_take(),
-        SPARE.try_take(),
         PLACE.try_take(),
         PLACES.try_take(),
         ORDERS.try_take(),
         INDICATION.try_take(),
         QUESTION.try_take(),
-    )
-    else {
+    ) else {
         return Err(Unclaimed(0));
     };
     let (down_tx, down_rx) = down.split();
-    let (spares_up, spares_rx) = spare.split();
     let (places_up, places_rx) = place.split();
     let (order, orders_taken) = orders.split();
     let (indicated, indications) = indication.split();
     let (asker, answerer, ask) = question.split();
     for handle in spares {
-        spares_up
-            .try_send(handle)
-            .map_err(|AffineSpscTrySendError(_)| Unclaimed(1))?;
+        SPARES.put(handle);
     }
     for long in places.iter_mut() {
         places_up
@@ -467,7 +445,7 @@ pub(crate) fn claim(
             line,
             PortEnds {
                 down: down_rx,
-                spares: spares_up,
+                spares: &SPARES,
                 places: places_up,
                 orders: order,
                 indication: indications,
@@ -478,7 +456,7 @@ pub(crate) fn claim(
             KeeperParts {
                 ends: Ends {
                     down: down_tx,
-                    spares: spares_rx,
+                    spares: &SPARES,
                     places: places_rx,
                 },
                 orders: orders_taken,
@@ -501,11 +479,7 @@ pub(crate) fn claim(
 pub(crate) fn give_back_down(receive: &Receive) -> Result<(), Unclaimed> {
     while let Ok(down) = receive.ends.down.try_receive() {
         match down {
-            Down::Rebound { buffer, .. } => receive
-                .ends
-                .spares
-                .try_send(buffer)
-                .map_err(|AffineSpscTrySendError(_)| Unclaimed(3))?,
+            Down::Rebound { buffer, .. } => receive.ends.spares.put(buffer),
             Down::Joined { place, .. } => receive
                 .ends
                 .places

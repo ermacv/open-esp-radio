@@ -52,6 +52,7 @@ types = [
     "types/modem-timer.toml",
     "types/mpll.toml",
     "types/pmu.toml",
+    "types/pvt.toml",
     "types/rfpll.toml",
     "types/rtc-timer.toml",
     "types/rtc-wdt.toml",
@@ -590,6 +591,18 @@ type = "HP_SYS_CLKRST"
 base = 0x20587000
 extent = { size = 0x200 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L79", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
+
+[[instances]]
+name = "PVT"
+type = "PVT"
+base = 0x20354000
+extent = { size = 0x19c, partial = true, sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"] }
+sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"]
+clocks = [
+  { role = "bus", field = "HP_SYS_CLKRST.PVT0_CTRL0.REG_PVT0_SYS_CLK_EN", sources = ["ESP_IDF_B30AD8BA_S31_PVT_LOOP"] },
+  { role = "function", field = "HP_SYS_CLKRST.PVT0_CTRL0.REG_PVT0_CLK_EN", sources = ["ESP_IDF_B30AD8BA_S31_PVT_LOOP"] },
+  { role = "monitors", field = "HP_SYS_CLKRST.PVT0_PERI_CTRL0.REG_PVT0_PERI_GROUP3_CLK_EN", sources = ["ESP_IDF_B30AD8BA_S31_PVT_LOOP"] },
+]
 
 [[instances]]
 name = "HP_ALIVE_SYS"

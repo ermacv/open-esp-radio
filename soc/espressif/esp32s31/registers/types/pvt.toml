@@ -1,0 +1,457 @@
+# Curated partial vendor block: the words that the vendor's start and stop of the
+# automatic voltage write, and what they are read back by. The other words of the block
+# (the monitors of the other sites, the other commands, the interrupts) are left out.
+schema = 3
+
+[type]
+name = "PVT"
+description = "The voltage monitor (process, voltage, temperature): delay cells that a clock's edge is counted through, a loop that moves the regulators' codes to hold that count between two limits, and a charge pump."
+sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG", "ESP_IDF_B30AD8BA_S31_PVT_LOOP", "HW_S31_VOLTAGE_MONITOR_20261224"]
+
+[review]
+sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "partial"
+naming = "vendor"
+
+[[registers]]
+name = "PMUP_BITMAP_LOW0"
+offset = 0x14
+description = "The monitors the charge pump's first command listens to, one bit a monitor."
+reset = { value = 0x0 }
+
+[[registers.fields]]
+name = "PUMP_BITMAP_LOW0"
+bits = "31:0"
+class = "plain"
+description = "One bit a monitor."
+
+[[registers]]
+name = "PMUP_DRV_CFG"
+offset = 0x28
+description = "The charge pump's enable and the drive of each of its commands."
+reset = { value = 0x100 }
+reserved = { mask = 0x800000ff, sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"] }
+
+[[registers.fields]]
+name = "BYPASS_EFUSE_CTRL"
+bits = "8"
+class = "plain"
+description = "need_des"
+
+[[registers.fields]]
+name = "PUMP_EN"
+bits = "9"
+class = "plain"
+description = "The charge pump's power."
+
+[[registers.fields]]
+name = "CLK_EN"
+bits = "10"
+class = "plain"
+description = "Forces the registers' clock on."
+
+[[registers.fields]]
+name = "PUMP_DRV4"
+bits = "14:11"
+class = "plain"
+description = "The drive of command 4."
+
+[[registers.fields]]
+name = "PUMP_DRV3"
+bits = "18:15"
+class = "plain"
+description = "The drive of command 3."
+
+[[registers.fields]]
+name = "PUMP_DRV2"
+bits = "22:19"
+class = "plain"
+description = "The drive of command 2."
+
+[[registers.fields]]
+name = "PUMP_DRV1"
+bits = "26:23"
+class = "plain"
+description = "The drive of command 1."
+
+[[registers.fields]]
+name = "PUMP_DRV0"
+bits = "30:27"
+class = "plain"
+description = "The drive of command 0."
+
+[[registers]]
+name = "PMUP_CHANNEL_CFG"
+offset = 0x2c
+description = "The code of the charge pump's channel for each of its commands."
+reset = { value = 0x0 }
+reserved = { mask = 0x7f, sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"] }
+
+[[registers.fields]]
+name = "PUMP_CHANNEL_CODE4"
+bits = "11:7"
+class = "plain"
+description = "The channel code of command 4."
+
+[[registers.fields]]
+name = "PUMP_CHANNEL_CODE3"
+bits = "16:12"
+class = "plain"
+description = "The channel code of command 3."
+
+[[registers.fields]]
+name = "PUMP_CHANNEL_CODE2"
+bits = "21:17"
+class = "plain"
+description = "The channel code of command 2."
+
+[[registers.fields]]
+name = "PUMP_CHANNEL_CODE1"
+bits = "26:22"
+class = "plain"
+description = "The channel code of command 1."
+
+[[registers.fields]]
+name = "PUMP_CHANNEL_CODE0"
+bits = "31:27"
+class = "plain"
+description = "The channel code of command 0."
+
+[[registers]]
+name = "CLK_CFG"
+offset = 0x30
+description = "The block's clocks."
+reset = { value = 0x0 }
+reserved = { mask = 0x7ffffe00, sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"] }
+
+[[registers.fields]]
+name = "PUMP_CLK_DIV_NUM"
+bits = "7:0"
+class = "plain"
+description = "need_des"
+
+[[registers.fields]]
+name = "MONITOR_CLK_PVT_EN"
+bits = "8"
+class = "plain"
+description = "The monitors' clock."
+
+[[registers.fields]]
+name = "CLK_SEL"
+bits = "31"
+class = "plain"
+description = "need_des"
+
+[[registers]]
+name = "DBIAS_CHANNEL_SEL0"
+offset = 0x34
+description = "The monitors the loop's channels 0 to 3 listen to; 64 is none."
+reset = { value = 0x81020400 }
+reserved = { mask = 0xf, sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"] }
+
+[[registers.fields]]
+name = "DBIAS_CHANNEL3_SEL"
+bits = "10:4"
+class = "plain"
+description = "Channel 3's monitor."
+
+[[registers.fields]]
+name = "DBIAS_CHANNEL2_SEL"
+bits = "17:11"
+class = "plain"
+description = "Channel 2's monitor."
+
+[[registers.fields]]
+name = "DBIAS_CHANNEL1_SEL"
+bits = "24:18"
+class = "plain"
+description = "Channel 1's monitor."
+
+[[registers.fields]]
+name = "DBIAS_CHANNEL0_SEL"
+bits = "31:25"
+class = "plain"
+description = "Channel 0's monitor."
+
+[[registers]]
+name = "DBIAS_CHANNEL0_SEL"
+offset = 0x3c
+description = "Channel 0's filter."
+reset = { value = 0x0 }
+reserved = { mask = 0xfffe0000, sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"] }
+
+[[registers.fields]]
+name = "DBIAS_CHANNEL0_CFG"
+bits = "16:0"
+class = "plain"
+description = "The filter that keeps the loop from moving at every reading."
+
+[[registers]]
+name = "DBIAS_CHANNEL1_SEL"
+offset = 0x40
+description = "Channel 1's filter."
+reset = { value = 0x0 }
+reserved = { mask = 0xfffe0000, sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"] }
+
+[[registers.fields]]
+name = "DBIAS_CHANNEL1_CFG"
+bits = "16:0"
+class = "plain"
+description = "The filter that keeps the loop from moving at every reading."
+
+[[registers]]
+name = "DBIAS_CHANNEL2_SEL"
+offset = 0x44
+description = "Channel 2's filter."
+reset = { value = 0x0 }
+reserved = { mask = 0xfffe0000, sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"] }
+
+[[registers.fields]]
+name = "DBIAS_CHANNEL2_CFG"
+bits = "16:0"
+class = "plain"
+description = "The filter that keeps the loop from moving at every reading."
+
+[[registers]]
+name = "DBIAS_CMD0"
+offset = 0x50
+description = "The loop's command 0: how it moves the codes, and the LP system's distance from the harts'."
+reset = { value = 0x0 }
+reserved = { mask = 0xfffe0000, sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"] }
+
+[[registers.fields]]
+name = "DBIAS_CMD0_PVT"
+bits = "10:0"
+class = "plain"
+description = "The step and its direction."
+
+[[registers.fields]]
+name = "DBIAS_CMD0_OFFSET_VALUE"
+bits = "15:11"
+class = "plain"
+description = "The distance of the LP system's code from the harts', in codes."
+
+[[registers.fields]]
+name = "DBIAS_CMD0_OFFSET_FLAG"
+bits = "16"
+class = "plain"
+description = "The distance's sign: with it set the LP system's code stood at 31 where the harts' was 23 and the distance 13 or 14 (HW_S31_VOLTAGE_MONITOR_20261224)."
+
+[[registers]]
+name = "DBIAS_CMD1"
+offset = 0x54
+description = "The loop's command 1: how it moves the codes, and the LP system's distance from the harts'."
+reset = { value = 0x0 }
+reserved = { mask = 0xfffe0000, sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"] }
+
+[[registers.fields]]
+name = "DBIAS_CMD1_PVT"
+bits = "10:0"
+class = "plain"
+description = "The step and its direction."
+
+[[registers.fields]]
+name = "DBIAS_CMD1_OFFSET_VALUE"
+bits = "15:11"
+class = "plain"
+description = "The distance of the LP system's code from the harts', in codes."
+
+[[registers.fields]]
+name = "DBIAS_CMD1_OFFSET_FLAG"
+bits = "16"
+class = "plain"
+description = "The distance's sign: with it set the LP system's code stood at 31 where the harts' was 23 and the distance 13 or 14 (HW_S31_VOLTAGE_MONITOR_20261224)."
+
+[[registers]]
+name = "DBIAS_CMD2"
+offset = 0x58
+description = "The loop's command 2: how it moves the codes, and the LP system's distance from the harts'."
+reset = { value = 0x0 }
+reserved = { mask = 0xfffe0000, sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"] }
+
+[[registers.fields]]
+name = "DBIAS_CMD2_PVT"
+bits = "10:0"
+class = "plain"
+description = "The step and its direction."
+
+[[registers.fields]]
+name = "DBIAS_CMD2_OFFSET_VALUE"
+bits = "15:11"
+class = "plain"
+description = "The distance of the LP system's code from the harts', in codes."
+
+[[registers.fields]]
+name = "DBIAS_CMD2_OFFSET_FLAG"
+bits = "16"
+class = "plain"
+description = "The distance's sign: with it set the LP system's code stood at 31 where the harts' was 23 and the distance 13 or 14 (HW_S31_VOLTAGE_MONITOR_20261224)."
+
+[[registers]]
+name = "DBIAS_TIMER"
+offset = 0x64
+description = "The loop's period and its enable."
+reset = { value = 0x7fffa000 }
+reserved = { mask = 0x1fff, sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"] }
+
+[[registers.fields]]
+name = "FRC_MONITOR_EN"
+bits = "13"
+class = "plain"
+description = "need_des"
+
+[[registers.fields]]
+name = "PERIOD_DBIAS_EN"
+bits = "14"
+class = "plain"
+description = "need_des"
+
+[[registers.fields]]
+name = "TIMER_TARGET"
+bits = "30:15"
+class = "plain"
+description = "The loop's period."
+
+[[registers.fields]]
+name = "TIMER_EN"
+bits = "31"
+class = "plain"
+description = "The loop runs."
+
+[[registers]]
+name = "COMB_PD_SITE2_UNIT0_VT1_CONF1"
+offset = 0xd8
+description = "Monitor 0 of the TOP domain's second site; its limit is the loop's upper limit."
+reset = { value = 0x50 }
+reserved = { mask = 0x7ffc00, sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"] }
+
+[[registers.fields]]
+name = "MONITOR_EN_VT1_PD_SITE2_UNIT0"
+bits = "0"
+class = "plain"
+description = "The monitor counts. Once set it stays: clearing and setting it again can stick the count at 0xff, by the vendor."
+
+[[registers.fields]]
+name = "TIMING_ERR_CNT_CLR_VT1_PD_SITE2_UNIT0"
+bits = "1"
+class = "write-trigger"
+description = "Clears the count of the readings below the limit."
+
+[[registers.fields]]
+name = "DELAY_LIMIT_VT1_PD_SITE2_UNIT0"
+bits = "9:2"
+class = "plain"
+description = "The limit, in delay cells."
+
+[[registers.fields]]
+name = "DELAY_NUM_O_VT1_PD_SITE2_UNIT0"
+bits = "30:23"
+class = "read-only"
+description = "The delay cells counted last."
+
+[[registers.fields]]
+name = "TIMING_ERR_VT1_PD_SITE2_UNIT0"
+bits = "31"
+class = "read-only"
+description = "The count lies below the limit."
+
+[[registers]]
+name = "COMB_PD_SITE2_UNIT1_VT1_CONF1"
+offset = 0xdc
+description = "Monitor 1 of the TOP domain's second site; its limit is the loop's lower limit."
+reset = { value = 0x50 }
+reserved = { mask = 0x7ffc00, sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"] }
+
+[[registers.fields]]
+name = "MONITOR_EN_VT1_PD_SITE2_UNIT1"
+bits = "0"
+class = "plain"
+description = "The monitor counts. Once set it stays: clearing and setting it again can stick the count at 0xff, by the vendor."
+
+[[registers.fields]]
+name = "TIMING_ERR_CNT_CLR_VT1_PD_SITE2_UNIT1"
+bits = "1"
+class = "write-trigger"
+description = "Clears the count of the readings below the limit."
+
+[[registers.fields]]
+name = "DELAY_LIMIT_VT1_PD_SITE2_UNIT1"
+bits = "9:2"
+class = "plain"
+description = "The limit, in delay cells."
+
+[[registers.fields]]
+name = "DELAY_NUM_O_VT1_PD_SITE2_UNIT1"
+bits = "30:23"
+class = "read-only"
+description = "The delay cells counted last."
+
+[[registers.fields]]
+name = "TIMING_ERR_VT1_PD_SITE2_UNIT1"
+bits = "31"
+class = "read-only"
+description = "The count lies below the limit."
+
+[[registers]]
+name = "COMB_PD_SITE2_UNIT2_VT1_CONF1"
+offset = 0xe0
+description = "Monitor 2 of the TOP domain's second site; its limit is the charge pump's limit."
+reset = { value = 0x50 }
+reserved = { mask = 0x7ffc00, sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"] }
+
+[[registers.fields]]
+name = "MONITOR_EN_VT1_PD_SITE2_UNIT2"
+bits = "0"
+class = "plain"
+description = "The monitor counts. Once set it stays: clearing and setting it again can stick the count at 0xff, by the vendor."
+
+[[registers.fields]]
+name = "TIMING_ERR_CNT_CLR_VT1_PD_SITE2_UNIT2"
+bits = "1"
+class = "write-trigger"
+description = "Clears the count of the readings below the limit."
+
+[[registers.fields]]
+name = "DELAY_LIMIT_VT1_PD_SITE2_UNIT2"
+bits = "9:2"
+class = "plain"
+description = "The limit, in delay cells."
+
+[[registers.fields]]
+name = "DELAY_NUM_O_VT1_PD_SITE2_UNIT2"
+bits = "30:23"
+class = "read-only"
+description = "The delay cells counted last."
+
+[[registers.fields]]
+name = "TIMING_ERR_VT1_PD_SITE2_UNIT2"
+bits = "31"
+class = "read-only"
+description = "The count lies below the limit."
+
+[[registers]]
+name = "COMB_PD_SITE2_UNIT0_VT1_CONF2"
+offset = 0x198
+description = "Monitor 0's edge and its errors."
+reset = { value = 0x0 }
+reserved = { mask = 0x7ffc, sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"] }
+
+[[registers.fields]]
+name = "MONITOR_EDG_MOD_VT1_PD_SITE2_UNIT0"
+bits = "1:0"
+class = "plain"
+description = "Which edge is counted."
+
+[[registers.fields]]
+name = "DELAY_OVF_VT1_PD_SITE2_UNIT0"
+bits = "15"
+class = "read-only"
+description = "The count ran over."
+
+[[registers.fields]]
+name = "TIMING_ERR_CNT_O_VT1_PD_SITE2_UNIT0"
+bits = "31:16"
+class = "read-only"
+description = "How often the count lay below the limit."

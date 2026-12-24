@@ -18,7 +18,7 @@
 //!    starts with its country; then the radio's channels as its PHY lists
 //!    them: the profile's channel is offered and neither disabled nor no-IR
 //!    in the regulatory domain;
-//! 4. the profile: on the radio `channel`, `htmode` (its [`ChannelWidth`]),
+//! 4. the profile: on the radio `channel`, `htmode` (its [`StationChannel`]),
 //!    `beacon_int` [`BEACON_INTERVAL_TU`] and `disabled=0`, on the AP
 //!    section `ssid`, `disabled=0` and `hidden=0`; `uci commit wireless`;
 //!    `wifi reload`;
@@ -44,55 +44,12 @@ use std::{fmt, time::Duration};
 use zeroize::Zeroizing;
 
 pub use crate::ssh::{Remote, Result};
-use crate::{mac::Mac, ssh::token};
+use crate::{
+    channel::{Ghz2_4Channel, StationChannel, Tuned},
+    mac::Mac,
+    ssh::token,
+};
 
-/// The width of a profile's channel, the radio's `htmode`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ChannelWidth {
-    /// `HT20`: HT 20 MHz, which every 802.11n radio (mt76 included, HE
-    /// capable or not) accepts.
-    Ht20,
-    /// HT 40 MHz: `HT40-`, the secondary channel below the primary, on
-    /// channels 5 to 13, and `HT40+`, above it, on channels 1 to 4. IEEE Std
-    /// 802.11-2020 Annex E.1 (Table E-4, operating classes 83 and 84) allows
-    /// the secondary below on primaries 5 to 13 and above on 1 to 9; the
-    /// profile takes it below wherever it may.
-    Ht40,
-    /// `HE20`: HE 20 MHz, 802.11ax on (`ieee80211ax=1`). A station profile
-    /// of its own: every other width runs with HE off.
-    He20,
-}
-
-impl ChannelWidth {
-    /// The radio's `htmode` on `channel`.
-    pub const fn htmode(self, channel: u8) -> &'static str {
-        match self {
-            Self::Ht20 => "HT20",
-            Self::Ht40 if channel >= 5 => "HT40-",
-            Self::Ht40 => "HT40+",
-            Self::He20 => "HE20",
-        }
-    }
-
-    /// The radio's `ieee80211ax` of a station profile this wide.
-    pub const fn ieee80211ax(self) -> &'static str {
-        match self {
-            Self::Ht20 | Self::Ht40 => "0",
-            Self::He20 => "1",
-        }
-    }
-
-    /// The centre frequency of the AP's channel on `channel`, in MHz, as
-    /// `iw` prints it in `center1`.
-    const fn centre_mhz(self, channel: u8) -> u32 {
-        let primary = 2407 + 5 * channel as u32;
-        match self {
-            Self::Ht20 | Self::He20 => primary,
-            Self::Ht40 if channel >= 5 => primary - 10,
-            Self::Ht40 => primary + 10,
-        }
-    }
-}
 /// The radio's `beacon_int`, in TU.
 pub const BEACON_INTERVAL_TU: u16 = 100;
 /// How many times the AP interface is read after the reload.
@@ -183,8 +140,7 @@ pub struct Profile {
     radio: String,
     ap_section: String,
     interface: String,
-    channel: u8,
-    width: ChannelWidth,
+    channel: StationChannel,
     ssid: Zeroizing<String>,
     security: Security,
     group_rekey_seconds: u32,
@@ -199,7 +155,6 @@ impl fmt::Debug for Profile {
             .field("radio", &self.radio)
             .field("ap_section", &self.ap_section)
             .field("channel", &self.channel)
-            .field("width", &self.width)
             .finish_non_exhaustive()
     }
 }
@@ -207,12 +162,12 @@ impl fmt::Debug for Profile {
 impl Profile {
     /// The profile of `radio` (the `wifi-device` section) and `ap_section`
     /// (the `wifi-iface`), whose network device is `interface`, on
-    /// `channel` with `ssid`, 20 MHz wide.
+    /// `channel` with `ssid`.
     pub fn new(
         radio: &str,
         ap_section: &str,
         interface: &str,
-        channel: u8,
+        channel: StationChannel,
         ssid: &str,
     ) -> Result<Self> {
         for (name, value) in [
@@ -232,11 +187,6 @@ impl Profile {
                     .to_owned(),
             );
         }
-        if !(1..=13).contains(&channel) {
-            return Err(format!(
-                "the channel {channel} is no 2.4 GHz channel 1 to 13"
-            ));
-        }
         if ssid.is_empty() || ssid.len() > 32 {
             return Err(format!("the SSID is {} bytes, not 1 to 32", ssid.len()));
         }
@@ -248,7 +198,6 @@ impl Profile {
             ap_section: ap_section.to_owned(),
             interface: interface.to_owned(),
             channel,
-            width: ChannelWidth::Ht20,
             ssid: Zeroizing::new(ssid.to_owned()),
             security: Security::Unchanged,
             group_rekey_seconds: crate::station_wpa2::GROUP_REKEY_SECONDS,
@@ -256,16 +205,14 @@ impl Profile {
         })
     }
 
-    /// WPA2 station's WPA2-Personal/CCMP profile, with PMF disabled, HT
-    /// 20 MHz wide with HE disabled unless [`Self::width`] widens it or
-    /// asks for HE20.
+    /// WPA2 station's WPA2-Personal/CCMP profile, with PMF disabled.
     /// Callers generate the SSID and passphrase with [`crate::credentials`]
     /// for each run. The passphrase is write-only and zeroized on drop.
     pub fn station_wpa2(
         radio: &str,
         ap_section: &str,
         interface: &str,
-        channel: u8,
+        channel: StationChannel,
         ssid: &str,
         passphrase: &str,
     ) -> Result<Self> {
@@ -286,14 +233,13 @@ impl Profile {
         self
     }
 
-    /// This profile on a channel `width` wide.
-    pub fn width(mut self, width: ChannelWidth) -> Self {
-        self.width = width;
-        self
+    fn htmode(&self) -> &'static str {
+        self.channel.htmode()
     }
 
-    fn htmode(&self) -> &'static str {
-        self.width.htmode(self.channel)
+    /// Its primary channel's number.
+    fn primary(&self) -> u8 {
+        self.channel.channel().primary()
     }
 
     fn station_network(&self) -> bool {
@@ -307,7 +253,7 @@ impl Profile {
              {BEACON_INTERVAL_TU} TU",
             self.radio,
             self.ap_section,
-            self.channel,
+            self.primary(),
             self.htmode()
         )
     }
@@ -332,7 +278,7 @@ impl Profile {
             ))
         };
         let mut steps = Zeroizing::new(vec![
-            set(&self.radio, "channel", &self.channel.to_string())?,
+            set(&self.radio, "channel", &self.primary().to_string())?,
             set(&self.radio, "htmode", self.htmode())?,
             set(&self.radio, "beacon_int", &BEACON_INTERVAL_TU.to_string())?,
             set(&self.radio, "disabled", "0")?,
@@ -354,7 +300,7 @@ impl Profile {
             }
         }
         if self.station_network() {
-            steps.push(set(&self.radio, "ieee80211ax", self.width.ieee80211ax())?);
+            steps.push(set(&self.radio, "ieee80211ax", self.channel.ieee80211ax())?);
             steps.push(set(
                 &self.ap_section,
                 "network",
@@ -410,8 +356,7 @@ pub fn plan() -> Result<Vec<String>> {
         radio: "<radio>".to_owned(),
         ap_section: "<ap_section>".to_owned(),
         interface: "<wireless_interface>".to_owned(),
-        channel: 0,
-        width: ChannelWidth::Ht20,
+        channel: StationChannel::ht20(1)?,
         ssid: Zeroizing::new("<ssid>".to_owned()),
         security: Security::Unchanged,
         group_rekey_seconds: crate::station_wpa2::GROUP_REKEY_SECONDS,
@@ -424,7 +369,7 @@ pub fn plan() -> Result<Vec<String>> {
         profile.channels_script()?,
         profile
             .apply_script()?
-            .replace("channel=0", "channel=<channel>"),
+            .replace("channel=1", "channel=<channel>"),
         show_script(),
         profile.iw_script()?,
     ])
@@ -435,7 +380,7 @@ pub fn plan() -> Result<Vec<String>> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Applied {
     pub bssid: Mac,
-    pub channel: u8,
+    pub channel: Ghz2_4Channel,
     /// The radio's UCI `country`: two uppercase letters.
     pub country: [u8; 2],
 }
@@ -443,7 +388,11 @@ pub struct Applied {
 impl Applied {
     /// The one line that may be shown of it.
     pub fn describe(&self) -> String {
-        format!("the stand AP {} is on channel {}", self.bssid, self.channel)
+        format!(
+            "the stand AP {} is on channel {}",
+            self.bssid,
+            self.channel.primary()
+        )
     }
 }
 
@@ -485,7 +434,11 @@ fn apply_inner(remote: &mut dyn Remote, profile: &Profile) -> Result<Applied> {
     let channels = remote
         .run(&profile.channels_script()?)
         .map_err(step("reading the radio's channels"))?;
-    check_channel(&channels, profile.channel, radio.option("country"))?;
+    check_channel(
+        &channels,
+        profile.channel.channel(),
+        radio.option("country"),
+    )?;
     let previous_network = if profile.station_network() {
         let fingerprint = crate::station::network::prepare(remote)?;
         remote
@@ -552,11 +505,11 @@ fn settle(remote: &mut dyn Remote, profile: &Profile, country: [u8; 2]) -> Resul
             Err(error) => Err(error),
         };
         match info {
-            Ok(info) => match info.mismatch(profile.channel, profile.width) {
+            Ok(info) => match info.mismatch(profile.channel) {
                 None => {
                     return Ok(Applied {
                         bssid: info.bssid,
-                        channel: info.channel,
+                        channel: info.on.channel(),
                         country,
                     });
                 }
@@ -831,7 +784,7 @@ impl Wireless {
     /// Step 5: the committed profile.
     fn check_after(&self, profile: &Profile) -> Result<()> {
         let (radio, ap) = self.sections(profile)?;
-        let channel = profile.channel.to_string();
+        let channel = profile.primary().to_string();
         let beacon_int = BEACON_INTERVAL_TU.to_string();
         for (section, option, wanted) in [
             (radio, "channel", channel.as_str()),
@@ -861,15 +814,14 @@ impl Wireless {
                 || ap.option("ieee80211w") != Some("0")
                 || ap.option("wpa_group_rekey")
                     != Some(profile.group_rekey_seconds.to_string().as_str())
-                || radio.option("ieee80211ax") != Some(profile.width.ieee80211ax()))
+                || radio.option("ieee80211ax") != Some(profile.channel.ieee80211ax()))
         {
             return Err(format!(
                 "the committed WPA2 station profile is not WPA2/CCMP with FT and PMF disabled, \
                  HE {} and the run's GTK rekey interval",
-                if profile.width == ChannelWidth::He20 {
-                    "enabled"
-                } else {
-                    "disabled"
+                match profile.channel.ieee80211ax() {
+                    "1" => "enabled",
+                    _ => "disabled",
                 }
             ));
         }
@@ -879,13 +831,13 @@ impl Wireless {
 
 /// `* <MHz>[.0] MHz [<channel>] (…)` of `iw phy <phy> info`: the channel
 /// and the rest of the line, which carries `disabled` or `no IR`.
-fn phy_channel(line: &str) -> Option<(u8, u32, &str)> {
+fn phy_channel(line: &str) -> Option<(u8, u16, &str)> {
     let rest = line.trim().strip_prefix("* ")?;
     let (frequency, rest) = rest.split_once(" MHz [")?;
     let frequency = frequency
         .strip_suffix(".0")
         .unwrap_or(frequency)
-        .parse::<u32>()
+        .parse::<u16>()
         .ok()?;
     let (channel, rest) = rest.split_once(']')?;
     Some((channel.parse().ok()?, frequency, rest))
@@ -894,14 +846,14 @@ fn phy_channel(line: &str) -> Option<(u8, u32, &str)> {
 /// Step 3: `channel` is offered by the radio's PHY (`text`, its frequency
 /// lines) at 2.4 GHz and the regulatory domain allows an AP on it.
 /// `country` is the radio's UCI `country`, for the message only.
-pub fn check_channel(text: &str, channel: u8, country: Option<&str>) -> Result<()> {
+pub fn check_channel(text: &str, channel: Ghz2_4Channel, country: Option<&str>) -> Result<()> {
     let domain = || {
         country.map_or_else(
             || "the radio's regulatory domain (no country set)".to_owned(),
             |country| format!("the radio's regulatory domain (country {country})"),
         )
     };
-    let frequency = 2407 + 5 * u32::from(channel);
+    let (channel, frequency) = (channel.primary(), channel.primary_frequency_mhz());
     let mut found = None;
     for (number, line) in text.lines().enumerate() {
         if line.trim().is_empty() {
@@ -934,47 +886,30 @@ pub fn check_channel(text: &str, channel: u8, country: Option<&str>) -> Result<(
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IwInfo {
     pub bssid: Mac,
-    pub channel: u8,
-    pub width: Width,
+    /// The channel it is on.
+    pub on: Tuned,
     pub ap: bool,
     /// Whether its `ssid` line is the stand's SSID.
     pub stand_ssid: bool,
 }
 
-/// A channel's width as `iw` prints it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Width {
-    /// `20 MHz`: HT20.
-    Ht20,
-    /// `20 MHz (no HT)`.
-    NoHt,
-    /// `40 MHz` around `center1`, in MHz.
-    Ht40 { centre_mhz: u32 },
-    /// Any other width.
-    Other,
-}
-
 impl IwInfo {
-    /// Why it is not yet the profile on `channel`, `width` wide.
-    fn mismatch(&self, channel: u8, width: ChannelWidth) -> Option<String> {
-        let wanted = match width {
-            ChannelWidth::Ht20 | ChannelWidth::He20 => Width::Ht20,
-            ChannelWidth::Ht40 => Width::Ht40 {
-                centre_mhz: width.centre_mhz(channel),
-            },
-        };
+    /// Why it is not yet the profile's access point on `wanted`.
+    fn mismatch(&self, wanted: StationChannel) -> Option<String> {
+        let channel = wanted.channel();
         if !self.ap {
             Some("the interface is not of type AP".to_owned())
-        } else if self.channel != channel {
+        } else if self.on.channel().primary() != channel.primary() {
             Some(format!(
-                "the AP is on channel {}, the profile's is {channel}",
-                self.channel
+                "the AP is on channel {}, the profile's is {}",
+                self.on.channel().primary(),
+                channel.primary()
             ))
-        } else if self.width != wanted {
+        } else if self.on != Tuned::On(channel) {
             Some(format!(
-                "the AP's width is {:?}, not the profile's {wanted:?} ({})",
-                self.width,
-                width.htmode(channel)
+                "the AP is {:?}, not the profile's {}",
+                self.on,
+                wanted.htmode()
             ))
         } else if !self.stand_ssid {
             Some("the AP does not carry the stand's SSID".to_owned())
@@ -1006,36 +941,6 @@ fn iw_ssid(text: &str) -> Option<Vec<u8>> {
     Some(ssid)
 }
 
-/// `channel <n> (<f> MHz), width: <w>, …`.
-fn iw_channel(rest: &str) -> Option<(u8, Width)> {
-    let (number, rest) = rest.split_once(' ')?;
-    let channel = number.parse::<u8>().ok()?;
-    let frequency = rest
-        .strip_prefix('(')?
-        .split_once(" MHz)")?
-        .0
-        .parse::<u32>()
-        .ok()?;
-    if !(1..=13).contains(&channel) || frequency != 2407 + 5 * u32::from(channel) {
-        return None;
-    }
-    let mut fields = rest.split_once("width: ")?.1.split(',');
-    let width = fields.next()?.trim();
-    Some((
-        channel,
-        match width {
-            "20 MHz" => Width::Ht20,
-            "20 MHz (no HT)" => Width::NoHt,
-            "40 MHz" => fields
-                .find_map(|field| field.trim().strip_prefix("center1: "))
-                .and_then(|centre| centre.strip_suffix(" MHz"))
-                .and_then(|centre| centre.parse().ok())
-                .map_or(Width::Other, |centre_mhz| Width::Ht40 { centre_mhz }),
-            _ => Width::Other,
-        },
-    ))
-}
-
 /// What the filtered `iw dev <interface> info` printed; `ssid` is the
 /// stand's. Only `addr`, `type`, `ssid` and `channel` lines are allowed;
 /// nothing of the text is quoted in an error.
@@ -1059,7 +964,7 @@ pub fn parse_iw_info(text: &str, ssid: &str) -> Result<IwInfo> {
                 }
             }
             "channel" => {
-                let parsed = iw_channel(rest)
+                let parsed = Tuned::read(rest)
                     .ok_or("iw: the channel line is not `channel <1..13> (<MHz> MHz), width: …`")?;
                 if channel.replace(parsed).is_some() {
                     return Err("iw: two channel lines".to_owned());
@@ -1076,11 +981,10 @@ pub fn parse_iw_info(text: &str, ssid: &str) -> Result<IwInfo> {
         }
     }
     let bssid = bssid.ok_or("iw: no addr line")?;
-    let (channel, width) = channel.ok_or("iw: no channel line (is the AP up?)")?;
+    let on = channel.ok_or("iw: no channel line (is the AP up?)")?;
     Ok(IwInfo {
         bssid,
-        channel,
-        width,
+        on,
         ap,
         stand_ssid,
     })

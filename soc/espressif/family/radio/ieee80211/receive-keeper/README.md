@@ -1,7 +1,7 @@
 # The keeper of a receive walk
 
-What is done with each unit a receive walk offers, and the queues the units,
-the spares and the long places cross on. The walk is a receive list's
+What is done with each unit a receive walk offers, where its spares rest, and
+the queues the units and the long places cross on. The walk is a receive list's
 service, given by its order (`oer-soc-espressif-family-radio-ieee80211-receive-list` on the
 ESP32-S31), which implements this crate's `Walk`; the keeper names no chip.
 
@@ -15,11 +15,13 @@ Its policy, unit by unit in the walk's order:
 
 Down goes one sum, `Down`: a rebound buffer with its frame's bytes, or a long
 place with the chain's unit from its first octet, its header included, so that
-a reader finds the header at the head of both. Spares and long places come up on queues of their
+a reader finds the header at the head of both. Long places come up on a queue of their
 own. The ends are `oer-portable-memory-hand-over`'s affine SPSC ends, held in the
-keeper's owner's place (`Ends`); their other ends belong to the consumer.
+keeper's owner's place (`Ends`); their other ends belong to the consumer. Spares have
+no order and any number of givers, so they rest in a set (`Spares`,
+`oer-portable-memory-dma`'s `HandleSet`), which has room for each: none is refused.
 
-An entry keeps one order, so that nothing is taken from a queue before the
+An entry keeps one order, so that nothing is taken before the
 step that could still refuse has answered: the slot down reserved; the unit
 asked for the proof of its exchange or its fit; the spare or the place
 taken; the walk's atom; the send. A service answers what it gave and why it

@@ -28,6 +28,8 @@ fn the_pll_power_reads_back_as_written() {
     let power = PllPower {
         cpll: Power::On,
         cpll_i2c: Power::Off,
+        bbpll: Power::Off,
+        bbpll_i2c: Power::On,
         mpll: Power::On,
         mpll_i2c: Power::On,
     };
@@ -36,7 +38,7 @@ fn the_pll_power_reads_back_as_written() {
 }
 
 #[test]
-fn setting_the_pll_power_changes_one_word_and_four_bits_at_most() {
+fn setting_the_pll_power_changes_one_word_and_six_bits_at_most() {
     for fill in [0, u32::MAX, 0x5a5a_a5a5] {
         let before = memory(fill);
         let mut after = before.clone();
@@ -45,6 +47,8 @@ fn setting_the_pll_power_changes_one_word_and_four_bits_at_most() {
         owner.set_pll_power(PllPower {
             cpll: Power::from(!current.cpll.on()),
             cpll_i2c: Power::from(!current.cpll_i2c.on()),
+            bbpll: Power::from(!current.bbpll.on()),
+            bbpll_i2c: Power::from(!current.bbpll_i2c.on()),
             mpll: Power::from(!current.mpll.on()),
             mpll_i2c: Power::from(!current.mpll_i2c.on()),
         });
@@ -53,8 +57,8 @@ fn setting_the_pll_power_changes_one_word_and_four_bits_at_most() {
         assert_eq!(difference.len(), 1, "one word changed");
         assert_eq!(
             difference[0].count_ones(),
-            4,
-            "the four PLL power bits alone"
+            6,
+            "the six PLL power bits alone"
         );
     }
 }
@@ -121,53 +125,6 @@ fn the_bootstrap_s_stage_puts_the_baseband_i2c_at_rest_alone() {
                 w.clear_hp_active_xpd_bb_i2c();
             });
         assert_eq!(after, expected, "over {fill:#x}");
-    }
-}
-
-/// The harts' supply as the vendor's table has it, whatever stood there: the code
-/// 26, driven by the register and not by the automatic voltage, the regulator on,
-/// nothing for a sleep. One of the starts is what a program of the vendor's leaves:
-/// the select at the automatic voltage.
-///
-/// SOURCE: ESP_IDF_4D80C1B2_S31_ACTIVE_REGULATOR, ESP_IDF_B30AD8BA_S31_PVT_GEAR.
-#[test]
-fn the_harts_supply_is_the_vendor_s_active_state() {
-    for fill in [0, u32::MAX, 0xc667_f180, 0xd004_3580] {
-        let before = memory(fill);
-        let mut after = before.clone();
-        let mut owner = ActivePower::<Plls, _>::host(&mut after).expect("memory holds the PMU");
-        owner.supply_harts();
-        let word = owner.part.read_hp_active_hp_regulator0();
-        assert!(word.dig_regulator0_dbias_sel(), "{fill:#x}");
-        assert_eq!(word.hp_active_hp_regulator_dbias().get(), 26);
-        assert!(word.hp_active_hp_regulator_xpd());
-        assert!(!word.hp_active_hp_regulator_slp_connect_en());
-        assert!(!word.hp_active_hp_regulator_slp_mem_xpd());
-        assert!(!word.hp_active_hp_regulator_slp_logic_xpd());
-        assert_eq!(word.hp_active_hp_regulator_slp_mem_dbias().get(), 0);
-        assert_eq!(word.hp_active_hp_regulator_slp_logic_dbias().get(), 0);
-        drop(owner);
-        assert_eq!(changed(&before, &after).len(), 1, "one word");
-    }
-}
-
-/// The LP system's supply as the vendor's table has it, whatever stood there.
-///
-/// SOURCE: ESP_IDF_4D80C1B2_S31_ACTIVE_REGULATOR.
-#[test]
-fn the_lp_system_s_supply_is_the_vendor_s_active_state() {
-    for fill in [0, u32::MAX, 0xc660_0000] {
-        let before = memory(fill);
-        let mut after = before.clone();
-        let mut owner = ActivePower::<Plls, _>::host(&mut after).expect("memory holds the PMU");
-        owner.supply_lp_system();
-        let word = owner.part.read_hp_sleep_lp_regulator0();
-        assert_eq!(word.hp_sleep_lp_regulator_dbias().get(), 26, "{fill:#x}");
-        assert!(word.hp_sleep_lp_regulator_xpd());
-        assert!(!word.hp_sleep_lp_regulator_slp_xpd());
-        assert_eq!(word.hp_sleep_lp_regulator_slp_dbias().get(), 0);
-        drop(owner);
-        assert_eq!(changed(&before, &after).len(), 1, "one word");
     }
 }
 

@@ -2728,6 +2728,7 @@ dependencies = [
  "oer-lab-model",
  "oer-lab-records",
  "oer-os-process",
+ "oer-protocols-ieee80211-wire",
  "rustix",
  "serde",
  "serde_json",
@@ -2902,6 +2903,7 @@ name = "oer-portable-memory-dma"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "loom",
  "oer-portable-memory-placement",
  "oer-portable-values-bounded",
  "oer-tools-test-ui-cases",
@@ -3429,6 +3431,7 @@ dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
+ "oer-soc-espressif-esp32s31-drivers-automatic-voltage",
  "oer-soc-espressif-esp32s31-drivers-brownout",
  "oer-soc-espressif-esp32s31-drivers-cache",
  "oer-soc-espressif-esp32s31-drivers-cpu-clock",
@@ -3485,6 +3488,25 @@ dependencies = [
  "oer-portable-values-counter",
  "oer-soc-espressif-esp32s31-hal",
  "zeroize",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-drivers-automatic-voltage"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-values",
+ "oer-portable-values-bounded",
+ "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block",
+ "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
+ "oer-soc-espressif-esp32s31-ip-pmu-block",
+ "oer-soc-espressif-esp32s31-ip-pvt-block",
+ "oer-soc-espressif-esp32s31-knowledge",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
+ "oer-soc-espressif-family-boot",
 ]
 
 [[package]]
@@ -3775,6 +3797,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-memspi2-block",
  "oer-soc-espressif-esp32s31-ip-memspi3-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
+ "oer-soc-espressif-esp32s31-ip-pvt-block",
  "oer-soc-espressif-esp32s31-ip-spi-mem-c-block",
  "oer-soc-espressif-esp32s31-ip-spi1-mem-c-block",
  "oer-soc-espressif-esp32s31-knowledge",
@@ -3965,6 +3988,16 @@ dependencies = [
  "oer-soc-espressif-esp32s31-knowledge",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-pvt-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-machine-mmio",
+ "oer-portable-values-bounded",
+ "oer-soc-espressif-esp32s31-knowledge",
+ "oer-soc-espressif-esp32s31-pac",
 ]
 
 [[package]]
@@ -4240,6 +4273,7 @@ dependencies = [
 name = "oer-soc-espressif-family-radio-ieee80211-receive-keeper"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-memory-dma",
  "oer-portable-memory-hand-over",
 ]
 

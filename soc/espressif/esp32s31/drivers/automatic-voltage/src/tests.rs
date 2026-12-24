@@ -1,0 +1,257 @@
+//! The loop's start and its stop on the journal of register accesses: their order, their
+//! settles, and a start that the boot's deadline ends half way.
+
+use super::{Devices, LoopDistance, Waits, hold_baseband_pll, start};
+use oer_portable_machine_mmio::Block;
+use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Region, Unmarked};
+use oer_portable_time_values::Duration;
+use oer_portable_values_bounded::bits::U32;
+use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::VoltageMonitorClock;
+use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, CoreSupply, Plls};
+use oer_soc_espressif_esp32s31_ip_pvt_block::VoltageMonitor;
+use oer_soc_espressif_esp32s31_knowledge::supply::CodeDistance;
+use oer_soc_espressif_esp32s31_pac::{
+    hp_alive_sys::HpAliveSysPllClock,
+    hp_sys_clkrst::HpSysClkrstPvt,
+    pmu::{PmuActiveCkPower, PmuBootClock, PmuCoreSupply},
+    pvt::PvtLoop,
+};
+use oer_soc_espressif_esp32s31_testing_models::regions;
+use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait, WaitFailure};
+use std::vec::Vec;
+
+type Log = JournalLog<AsWritten, Unmarked>;
+
+const fn wait(name: &'static str, micros: u64) -> BootWait {
+    match BootWait::new(name, Duration::from_micros(micros)) {
+        Ok(wait) => wait,
+        Err(_) => panic!("a boot wait has a nonzero bound"),
+    }
+}
+
+const WAITS: Waits = Waits {
+    settle: wait("voltage-settle", 10),
+    loop_start: wait("voltage-loop", 30),
+    reached: wait("voltage-reached", 1_000),
+};
+
+/// What one write did, of what the order is about.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Did {
+    /// The regulators follow the register, or the loop.
+    Select(Drive),
+    Gate(&'static str, bool),
+    Loop(bool),
+    Pump(bool),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Drive {
+    Register,
+    Loop,
+}
+
+/// A switch: its region, its word's offset, its bit, and what its change is.
+type Switch = (Region, u32, u32, fn(bool) -> Did);
+
+/// The changes of the switches that the writes make, in order.
+fn told(log: &Log) -> Vec<Did> {
+    let mut words = std::collections::BTreeMap::new();
+    let mut told = Vec::new();
+    // The switches by region, offset and bit.
+    let switches: [Switch; 7] = [
+        (regions::pmu::REGION, 0x34, 14, |on| {
+            Did::Select(if on { Drive::Register } else { Drive::Loop })
+        }),
+        (regions::hp_sys_clkrst::REGION, 0x50, 0, |on| {
+            Did::Gate("bus", on)
+        }),
+        (regions::hp_sys_clkrst::REGION, 0x50, 11, |on| {
+            Did::Gate("function", on)
+        }),
+        (regions::hp_sys_clkrst::REGION, 0x54, 6, |on| {
+            Did::Gate("group", on)
+        }),
+        (regions::pvt::REGION, 0x30, 8, |on| {
+            Did::Gate("monitors", on)
+        }),
+        (regions::pvt::REGION, 0x64, 31, Did::Loop),
+        (regions::pvt::REGION, 0x28, 9, Did::Pump),
+    ];
+    for access in log.accesses() {
+        for (region, offset, bit, did) in switches {
+            if access.region == region && access.offset.get() == offset {
+                let on = access.value >> bit & 1 == 1;
+                let before = words.insert((region.name(), offset, bit), on);
+                if access.direction == Direction::Write && before != Some(on) {
+                    told.push(did(on));
+                }
+            }
+        }
+    }
+    told
+}
+
+/// Start the loop under a boot's budget of `budget` microseconds, let `running` see it, and
+/// let it go: the journal of all of it, and what the start answered.
+fn run(budget: u64) -> (Log, Result<(), WaitFailure>) {
+    let mut log = Log::new(AsWritten);
+    let pmu = log.block(regions::pmu::REGION, 0);
+    let clkrst = log.block(regions::hp_sys_clkrst::REGION, 0);
+    let pvt = log.block(regions::pvt::REGION, 0);
+    let alive = log.block(regions::hp_alive_sys::REGION, 0);
+    let answered = {
+        let log = &log;
+        let mut supply =
+            CoreSupply::new(PmuCoreSupply::new(Block::hooked(log, pmu).expect("held")));
+        let mut monitor = VoltageMonitor::new(PvtLoop::new(Block::hooked(log, pvt).expect("held")));
+        let mut clock = VoltageMonitorClock::new(HpSysClkrstPvt::new(
+            Block::hooked(log, clkrst).expect("held"),
+        ));
+        let held = hold_baseband_pll(
+            &mut BootPower::new(PmuBootClock::new(Block::hooked(log, pmu).expect("held"))),
+            &mut PllGates::new(HpAliveSysPllClock::new(
+                Block::hooked(log, alive).expect("held"),
+            )),
+            &mut ActivePower::<Plls, _>::new(PmuActiveCkPower::new(
+                Block::hooked(log, pmu).expect("held"),
+            )),
+        );
+        // As the CPU clock's set-up leaves it.
+        supply.supply_harts();
+        let time = log.read_time();
+        let budget = BootBudget::below(Duration::from_micros(budget), Duration::from_secs(9))
+            .expect("below the watchdog");
+        let deadline = BootDeadline::start(&time, budget);
+        start(
+            Devices {
+                supply: &mut supply,
+                monitor: &mut monitor,
+                clock: &mut clock,
+            },
+            held,
+            LoopDistance::of(CodeDistance::Minus(U32::constant::<6>())),
+            WAITS,
+            &deadline,
+        )
+        .map(drop)
+    };
+    (log, answered)
+}
+
+/// The stop's switches, as every end makes them.
+const STOP: [Did; 7] = [
+    Did::Select(Drive::Register),
+    Did::Pump(false),
+    Did::Loop(false),
+    Did::Gate("monitors", false),
+    Did::Gate("group", false),
+    Did::Gate("function", false),
+    Did::Gate("bus", false),
+];
+
+const START: [Did; 7] = [
+    Did::Select(Drive::Loop),
+    Did::Gate("bus", true),
+    Did::Gate("function", true),
+    Did::Gate("group", true),
+    Did::Gate("monitors", true),
+    Did::Loop(true),
+    Did::Pump(true),
+];
+
+#[test]
+fn the_loop_starts_in_the_vendor_s_order_and_stops_with_the_register_first() {
+    let (log, answered) = run(10_000);
+    assert!(answered.is_ok());
+    // The register's select, which the CPU clock's set-up writes, comes before.
+    let told = told(&log);
+    assert_eq!(told[0], Did::Select(Drive::Register));
+    assert_eq!(told[1..8], START);
+    assert_eq!(told[8..], STOP);
+}
+
+/// The loop's code is copied while the register still drives.
+#[test]
+fn the_register_s_code_is_given_to_the_loop_before_the_loop_drives() {
+    let (log, _) = run(10_000);
+    let writes: Vec<u32> = log
+        .accesses()
+        .iter()
+        .filter(|access| {
+            access.region == regions::pmu::REGION
+                && access.offset.get() == 0x34
+                && access.direction == Direction::Write
+        })
+        .map(|access| access.value)
+        .collect();
+    // The select's bit and the pulse's, of the supply, the pulse, the hand-over and the stop.
+    let seen: Vec<(bool, bool)> = writes
+        .iter()
+        .map(|word| (word >> 14 & 1 == 1, word >> 3 & 1 == 1))
+        .collect();
+    assert_eq!(
+        seen,
+        [(true, false), (true, true), (false, false), (true, false)]
+    );
+    // The register's code, 26, stands through all of it.
+    assert!(writes.iter().all(|word| word >> 27 == 26));
+}
+
+/// A deadline that ends the start at any of its settles leaves the block stopped and the
+/// register driving.
+#[test]
+fn a_start_that_the_deadline_ends_is_taken_down() {
+    for (budget, name, reached) in [
+        // Each settle's end lies just past the budget; the clock moves one microsecond a
+        // reading.
+        (8, "voltage-settle", 5),
+        (18, "voltage-settle", 5),
+        (40, "voltage-loop", 6),
+        (60, "voltage-settle", 6),
+        (900, "voltage-reached", 7),
+    ] {
+        let (log, answered) = run(budget);
+        assert_eq!(
+            answered,
+            Err(WaitFailure::DeadlineExceeded(name)),
+            "{budget}"
+        );
+        let told = told(&log);
+        assert_eq!(told[1..=reached], START[..reached], "{budget}");
+        // What was not switched on is not switched off.
+        let stopped: Vec<Did> = STOP
+            .into_iter()
+            .filter(|did| match did {
+                Did::Loop(_) => reached >= 6,
+                Did::Pump(_) => reached >= 7,
+                _ => true,
+            })
+            .collect();
+        assert_eq!(told[reached + 1..], stopped, "{budget}");
+    }
+}
+
+#[test]
+fn the_baseband_pll_is_held_by_its_ties_its_gate_and_the_active_state() {
+    let (log, _) = run(10_000);
+    let written = |region, offset| {
+        log.accesses()
+            .iter()
+            .filter(|access| {
+                access.region == region
+                    && access.offset.get() == offset
+                    && access.direction == Direction::Write
+            })
+            .map(|access| access.value)
+            .collect::<Vec<_>>()
+    };
+    // Lane 1 of the power's, the analog bus's and the gate's high ties.
+    assert_eq!(
+        written(regions::pmu::REGION, 0xf4),
+        [1 << 28, 1 << 24, 1 << 20]
+    );
+    assert_eq!(written(regions::hp_alive_sys::REGION, 0), [1 << 30]);
+    assert_eq!(written(regions::pmu::REGION, 0x1c), [1 << 28 | 1 << 24]);
+}

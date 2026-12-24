@@ -207,6 +207,42 @@ impl SupplyRecord {
     }
 }
 
+/// Print the harts' regulator's `OER_BOOT` line: whether the voltage monitor's loop drives
+/// it, and the codes and the count that the loop had come to.
+#[cfg(target_arch = "riscv32")]
+pub fn voltage_driven<C: EarlyText>(by: oer_soc_espressif_family_boot::voltage::CoreVoltage) {
+    say::<C>(Line::CoreVoltage, |text| {
+        VoltageRecord(by).write(|octets| text.push(octets));
+    });
+}
+
+#[cfg(any(test, target_arch = "riscv32"))]
+struct VoltageRecord(oer_soc_espressif_family_boot::voltage::CoreVoltage);
+
+#[cfg(any(test, target_arch = "riscv32"))]
+impl VoltageRecord {
+    fn write(self, mut output: impl FnMut(&[u8])) {
+        use oer_soc_espressif_family_boot::voltage::{CoreVoltage, LoopReached};
+        output(b"OER_BOOT core-voltage=");
+        match self.0 {
+            CoreVoltage::Fixed => output(b"fixed"),
+            CoreVoltage::Automatic(LoopReached {
+                harts,
+                lp_system,
+                count,
+            }) => {
+                output(b"automatic harts=");
+                decimal(usize::from(harts), &mut output);
+                output(b" lp-system=");
+                decimal(usize::from(lp_system), &mut output);
+                output(b" count=");
+                decimal(usize::from(count), &mut output);
+            }
+        }
+        output(b"\r\n");
+    }
+}
+
 /// Print the measured slow clock's `OER_BOOT` line: its rate, and the
 /// count it comes from.
 #[cfg(target_arch = "riscv32")]

@@ -1,6 +1,8 @@
 //! The keeper against a scripted walk that logs what is asked of it, so the
 //! entry's order is checked by what was taken from each queue at each step.
 
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::vec::Vec;
 
 use oer_portable_memory_hand_over::AffineSpscQueue;
@@ -8,6 +10,17 @@ use oer_portable_memory_hand_over::AffineSpscQueue;
 use super::*;
 
 const L: usize = 8;
+
+/// Spares that rest in the order in which they were given.
+struct Pool(RefCell<VecDeque<u32>>);
+
+impl Spares for Pool {
+    type Buffer = u32;
+
+    fn pick(&self) -> Option<u32> {
+        self.0.borrow_mut().pop_front()
+    }
+}
 
 /// What the fake walk was asked, in order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -201,10 +214,9 @@ fn run(
 ) -> (Served<Reason>, Vec<Came>, Vec<u32>, usize, Vec<Asked>) {
     let mut store = [[0_u8; L]; 4];
     let mut down_queue = AffineSpscQueue::<Down<'_, u32, L>, 4>::new();
-    let mut spare_queue = AffineSpscQueue::<u32, 4>::new();
+    let pool = Pool(RefCell::new(spares.iter().copied().collect()));
     let mut place_queue = AffineSpscQueue::<Place<'_, L>, 4>::new();
     let (down_tx, down_rx) = down_queue.split();
-    let (spare_tx, spare_rx) = spare_queue.split();
     let (place_tx, place_rx) = place_queue.split();
     // Fill the down queue to leave `down` slots.
     for _ in down..4 {
@@ -215,16 +227,13 @@ fn run(
             })
             .unwrap();
     }
-    for &spare in spares {
-        spare_tx.try_send(spare).unwrap();
-    }
     for place in store.iter_mut().take(places) {
         place_tx.try_send(place).unwrap();
     }
     let mut script = Script::new(units);
-    let mut ends = Ends::<'_, '_, u32, L, L, 4, 4, 4> {
+    let mut ends = Ends::<'_, '_, Pool, L, L, 4, 4> {
         down: down_tx,
-        spares: spare_rx,
+        spares: &pool,
         places: place_rx,
     };
     let served = ends.serve(&mut script);
@@ -241,14 +250,11 @@ fn run(
             }
         }
     }
-    let mut left = Vec::new();
-    while let Ok(spare) = ends.spares.try_receive() {
-        left.push(spare);
-    }
     let mut places_left = 0;
     while ends.places.try_receive().is_ok() {
         places_left += 1;
     }
+    let left = pool.0.into_inner().into();
     (served, came, left, places_left, script.asked)
 }
 

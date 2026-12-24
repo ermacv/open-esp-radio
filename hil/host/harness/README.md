@@ -78,7 +78,9 @@ cases, for each device, a line for each boot its links counted with device
 messages missing from its sequence or unawaited, once however many links
 counted it, and one for the frames their decoders began and discarded
 (bytes between frames are not counted), none for clean links and none
-deciding a verdict. A link a reset or a restart lets go
+deciding a verdict. The opening goes on where its console closes: the
+first start of a healthy image may be the reset of the whole chip that the program before it
+asked for. A link a reset or a restart lets go
 hands its lines and its counters on to these. A boot after a reset or a restart
 that says no Hello on any of the link's asks is looked at before anything
 resets the board: its console is opened anew and the image asked; a board

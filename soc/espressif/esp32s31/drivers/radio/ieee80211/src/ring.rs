@@ -1,6 +1,6 @@
 //! The HAL's receive ring as its keeper serves it.
 
-use oer_portable_memory_dma::arena::{Brand, Handle};
+use oer_portable_memory_dma::arena::{Brand, HandleSet};
 use oer_portable_memory_placement::Occupied;
 use oer_soc_espressif_esp32s31_hal::layouts::{DmaWindow, WifiRxDmaDescriptorControl};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{
@@ -54,7 +54,7 @@ where
 {
     type Enabled = WalkerEnabled;
     type Edge = WalkerEdge;
-    type Buffer = Handle<B>;
+    type Spares = HandleSet<B>;
     type Control = WifiRxDmaDescriptorControl;
 
     fn stop(&mut self, enabled: WalkerEnabled) -> WalkerEdge {
@@ -64,15 +64,9 @@ where
     // Of its own beside the entry, which is as hot: its place in SRAM does not hang
     // on whether it is inlined there.
     #[oer_portable_memory_hot::hot(1)]
-    fn serve<
-        const L: usize,
-        const LONGEST: usize,
-        const DOWN: usize,
-        const SPARES: usize,
-        const PLACES: usize,
-    >(
+    fn serve<const L: usize, const LONGEST: usize, const DOWN: usize, const PLACES: usize>(
         &mut self,
-        ends: &mut Ends<'static, 'static, Handle<B>, L, LONGEST, DOWN, SPARES, PLACES>,
+        ends: &mut Ends<'static, 'static, HandleSet<B>, L, LONGEST, DOWN, PLACES>,
     ) -> Service<WifiRxDmaDescriptorControl> {
         let cycles = self.cycles;
         let mut service = self.ring.service(&cycles);

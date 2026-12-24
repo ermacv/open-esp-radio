@@ -9,10 +9,24 @@ use core::pin::Pin;
 use core::task::{Context, Poll};
 
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
-use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place, Served, Stop};
+use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
+    Down, Ends, Place, Served, Spares, Stop,
+};
 use oer_soc_espressif_family_radio_ieee80211_receive_list::{Anomaly, RebindBlocked};
 
 use super::*;
+
+/// Spares that rest in the order in which they were given.
+#[derive(Default)]
+struct Pool(RefCell<VecDeque<u32>>);
+
+impl Spares for Pool {
+    type Buffer = u32;
+
+    fn pick(&self) -> Option<u32> {
+        self.0.borrow_mut().pop_front()
+    }
+}
 
 /// What the scripted ring was asked, in order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -35,7 +49,7 @@ struct Script {
 impl KeeperRing for Script {
     type Enabled = Enabled;
     type Edge = Edge;
-    type Buffer = u32;
+    type Spares = Pool;
     type Control = u32;
 
     fn stop(&mut self, Enabled: Enabled) -> Edge {
@@ -43,15 +57,9 @@ impl KeeperRing for Script {
         Edge
     }
 
-    fn serve<
-        const L: usize,
-        const LONGEST: usize,
-        const DOWN: usize,
-        const SPARES: usize,
-        const PLACES: usize,
-    >(
+    fn serve<const L: usize, const LONGEST: usize, const DOWN: usize, const PLACES: usize>(
         &mut self,
-        _ends: &mut Ends<'static, 'static, u32, L, LONGEST, DOWN, SPARES, PLACES>,
+        _ends: &mut Ends<'static, 'static, Pool, L, LONGEST, DOWN, PLACES>,
     ) -> Service<u32> {
         self.asked.borrow_mut().push(Asked::Serve);
         self.services.pop_front().unwrap_or(Service {
@@ -101,8 +109,8 @@ fn served(rebound: u32, joined: u32, stop: Stop<RebindBlocked>) -> Served<Rebind
 }
 
 const L: usize = 64;
-type Start = KeeperStart<Script, Raises, L, L, 4, 4, 2>;
-type End = KeeperEnd<Script, Raises, L, L, 4, 4, 2>;
+type Start = KeeperStart<Script, Raises, L, L, 4, 2>;
+type End = KeeperEnd<Script, Raises, L, L, 4, 2>;
 
 /// A keeper's start over `services`, and the port's ends of its latches.
 struct Fixture {
@@ -115,7 +123,6 @@ struct Fixture {
 
 fn fixture(services: Vec<Service<u32>>) -> Fixture {
     let down = Box::leak(Box::new(AffineSpscQueue::<Down<'static, u32, L>, 4>::new()));
-    let spares = Box::leak(Box::new(AffineSpscQueue::<u32, 4>::new()));
     let places = Box::leak(Box::new(AffineSpscQueue::<Place<'static, L>, 2>::new()));
     let (orders, orders_taken) = Box::leak(Box::new(Latch::new())).split();
     let (indicated, indication) = Box::leak(Box::new(Latch::new())).split();
@@ -130,7 +137,7 @@ fn fixture(services: Vec<Service<u32>>) -> Fixture {
             walker: Enabled,
             ends: Ends {
                 down: down.split().0,
-                spares: spares.split().1,
+                spares: Box::leak(Box::default()),
                 places: places.split().1,
             },
             orders: orders_taken,

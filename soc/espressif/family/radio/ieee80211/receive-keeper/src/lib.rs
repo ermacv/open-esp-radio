@@ -1,5 +1,5 @@
 //! The keeper of a receive walk: what is done with each unit a walk offers,
-//! and the queues the units, the spares and the long places cross on.
+//! where its spares rest and the queues the units and the long places cross on.
 //!
 //! A walk is a service of a receive list, given by its order (on the
 //! ESP32-S31, `oer-soc-espressif-family-radio-ieee80211-receive-list`). The keeper sees a unit
@@ -13,7 +13,7 @@
 //!   than a place is discarded and counted; with no place it is left, and the
 //!   service stops.
 //!
-//! An entry keeps one order, so that nothing is taken from a queue before the
+//! An entry keeps one order, so that nothing is taken before the
 //! step that could still refuse has answered: the slot down reserved; the
 //! unit asked for the proof of its exchange or its fit; the spare or the place
 //! taken; the walk's atom; the send.
@@ -28,6 +28,7 @@
 #[cfg(test)]
 extern crate std;
 
+use oer_portable_memory_dma::arena::{Brand, Handle, HandleSet};
 use oer_portable_memory_hand_over::{AffineSpscReceiver, AffineSpscSender};
 
 #[cfg(test)]
@@ -131,6 +132,25 @@ pub trait Fit<const L: usize> {
     fn join(self, place: &mut [u8; L]) -> usize;
 }
 
+/// Where the spares rest between whoever gives one back and the keeper, which takes them. It
+/// has room for every one of them, so a spare given is never refused; which one is taken is of no
+/// weight.
+pub trait Spares {
+    /// A buffer's handle.
+    type Buffer;
+
+    /// One spare, if one rests there.
+    fn pick(&self) -> Option<Self::Buffer>;
+}
+
+impl<B: Brand> Spares for HandleSet<B> {
+    type Buffer = Handle<B>;
+
+    fn pick(&self) -> Option<Handle<B>> {
+        Self::pick(self)
+    }
+}
+
 /// A long place: `L` bytes a chain is joined into, lent by its owner.
 pub type Place<'p, const L: usize> = &'p mut [u8; L];
 
@@ -154,13 +174,20 @@ pub enum Down<'p, B, const L: usize> {
     },
 }
 
-/// The keeper's ends of its three queues, held in its owner's place, for
+/// The keeper's spares and its ends of its two queues, held in its owner's place, for
 /// units of `LONGEST` bytes at most, their headers' included: a long place of `L` bytes holds the
 /// longest, checked at monomorphization.
 ///
 /// ```compile_fail,E0080
 /// use oer_portable_memory_hand_over::AffineSpscQueue;
-/// use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place, Unit, Walk};
+/// use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
+///     Down, Ends, Place, Spares, Unit, Walk,
+/// };
+/// # struct Nowhere;
+/// # impl Spares for Nowhere {
+/// #     type Buffer = u32;
+/// #     fn pick(&self) -> Option<u32> { None }
+/// # }
 /// # struct Empty;
 /// # impl Walk for Empty {
 /// #     type Buffer = u32;
@@ -188,11 +215,10 @@ pub enum Down<'p, B, const L: usize> {
 /// #     fn join(self, _: &mut [u8; L]) -> usize { match self {} }
 /// # }
 /// let mut down = AffineSpscQueue::<Down<'_, u32, 1_500>, 4>::new();
-/// let mut spares = AffineSpscQueue::<u32, 4>::new();
 /// let mut places = AffineSpscQueue::<Place<'_, 1_500>, 2>::new();
-/// let mut ends = Ends::<'_, '_, u32, 1_500, 1_600, 4, 4, 2> {
+/// let mut ends = Ends::<'_, '_, Nowhere, 1_500, 1_600, 4, 2> {
 ///     down: down.split().0,
-///     spares: spares.split().1,
+///     spares: &Nowhere,
 ///     places: places.split().1,
 /// };
 /// // A place of 1 500 bytes for units of 1 600: refused.
@@ -201,17 +227,16 @@ pub enum Down<'p, B, const L: usize> {
 pub struct Ends<
     'q,
     'p,
-    B,
+    S: Spares,
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
-    const SPARES: usize,
     const PLACES: usize,
 > {
     /// Units down.
-    pub down: AffineSpscSender<'q, Down<'p, B, L>, DOWN>,
-    /// Spares up.
-    pub spares: AffineSpscReceiver<'q, B, SPARES>,
+    pub down: AffineSpscSender<'q, Down<'p, S::Buffer, L>, DOWN>,
+    /// Where the spares rest.
+    pub spares: &'q S,
     /// Long places up.
     pub places: AffineSpscReceiver<'q, Place<'p, L>, PLACES>,
 }
@@ -252,18 +277,12 @@ enum Entry<K> {
     Stopped(Stop<K>),
 }
 
-impl<
-    B,
-    const L: usize,
-    const LONGEST: usize,
-    const DOWN: usize,
-    const SPARES: usize,
-    const PLACES: usize,
-> Ends<'_, '_, B, L, LONGEST, DOWN, SPARES, PLACES>
+impl<S: Spares, const L: usize, const LONGEST: usize, const DOWN: usize, const PLACES: usize>
+    Ends<'_, '_, S, L, LONGEST, DOWN, PLACES>
 {
     /// One service of `walk`: its units, in its order, until one is left or
     /// the walk offers nothing more.
-    pub fn serve<W: Walk<Buffer = B>>(&mut self, walk: &mut W) -> Served<W::Blocked> {
+    pub fn serve<W: Walk<Buffer = S::Buffer>>(&mut self, walk: &mut W) -> Served<W::Blocked> {
         const {
             if L < LONGEST {
                 panic!("a long place holds the longest unit");
@@ -289,7 +308,7 @@ impl<
     }
 
     /// One unit, in the entry's order.
-    fn entry<W: Walk<Buffer = B>>(&mut self, walk: &mut W) -> Entry<W::Blocked> {
+    fn entry<W: Walk<Buffer = S::Buffer>>(&mut self, walk: &mut W) -> Entry<W::Blocked> {
         let Ok(permit) = self.down.try_reserve() else {
             return Entry::Stopped(Stop::DownFull);
         };
@@ -303,7 +322,7 @@ impl<
                     Ok(exchange) => exchange,
                     Err((blocked, _left)) => return Entry::Stopped(Stop::Blocked(blocked)),
                 };
-                let Ok(spare) = self.spares.try_receive() else {
+                let Some(spare) = self.spares.pick() else {
                     return Entry::Stopped(Stop::NoSpare);
                 };
                 let buffer = exchange.rebind(spare);

@@ -37,6 +37,15 @@ impl<P: Placement> PllGates<P> {
         });
     }
 
+    /// Open the BBPLL's 480-MHz clock (`HP_SPLL_480M_CLK_EN`).
+    ///
+    /// SOURCE: ESP_IDF_B30AD8BA_S31_BBPLL_ENABLE.
+    pub fn open_bbpll_480m(&mut self) {
+        self.part.modify_hp_clk_ctrl(|w| {
+            w.set_hp_spll_480m_clk_en();
+        });
+    }
+
     /// Open the memory PLL's 500-MHz clock (`HP_MPLL_500M_CLK_EN`).
     ///
     /// SOURCE: ESP-IDF 4d80c1b2
