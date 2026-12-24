@@ -42,7 +42,12 @@ compares the controllers' words with its set-up and the flash clock with the sta
 under one suspended fetch, controllers that differ are reset and set up and
 a clock that differs is written, so the flash leaves any PLL before one is
 set up; `OER_BOOT flash-start=<kept|set-up> flash-clock=<kept|set-up>`
-says which), brings up the CPU PLL, chooses the level the PSRAM is supplied at
+says which), brings up the CPU PLL with the regulators of the harts and of the LP system
+at their known code first, gives those regulators to the voltage monitor's loop on a chip
+that carries its calibration (`BootProfile::automatic_voltage`;
+`OER_BOOT core-voltage=<fixed|automatic>` says which, with the codes and the count that the
+loop came to; the loop runs on for the runtime, its guard in the frame that the jump never
+leaves), chooses the level the PSRAM is supplied at
 (`BootProfile::psram_supply`;
 `OER_BOOT psram-supply=<computed|measured|refused>` says which, with the codes read
 where the chip carries any), brings up the PSRAM, puts the radio's power at its power-on value
