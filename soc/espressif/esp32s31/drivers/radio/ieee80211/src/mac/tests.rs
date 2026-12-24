@@ -80,8 +80,25 @@ impl PendLine<0> for KeeperLine {
     }
 }
 
+/// The port's line of the tests: its pends counted.
+pub struct PortLine;
+static PORT_PENDS: AtomicU32 = AtomicU32::new(0);
+
+impl PendLine<0> for PortLine {
+    const LINE: u8 = 35;
+    fn pend(&self, _hart: &oer_portable_machine_riscv::OnHart<0>) {
+        PORT_PENDS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 /// The MAC entry's part: the bank and what its handler raises.
-pub type MacPart = WithPend<Bank, MacRaise<KeeperToken, MacToken, RadioToken, KeeperLine>>;
+pub type MacPart = WithPend<
+    Bank,
+    MacRaise<
+        Pend<KeeperToken, MacToken, PortToken, KeeperLine, 0>,
+        Pend<PortToken, MacToken, RadioToken, PortLine, 0>,
+    >,
+>;
 
 /// The MAC entry's handler: the port's, with the entry's witness.
 pub fn on_mac(part: &mut MacPart, here: Here<'_, MacToken>) -> Leaves {
@@ -92,37 +109,54 @@ pub fn on_keeper(_: &mut KeeperPart) -> Leaves {
     Leaves::Over
 }
 
+/// The port's level task's part.
+#[derive(Default)]
+pub struct PortPart;
+
+impl oer_soc_espressif_family_interrupt_table::InterruptSources for PortPart {
+    const SOURCES: &'static [oer_soc_espressif_family_interrupt_table::SourceNumber] = &[];
+}
+
+pub fn on_port(_: &mut PortPart) -> Leaves {
+    Leaves::Over
+}
+
 oer_soc_espressif_family_interrupt_table::interrupt_table! {
     lines: FAKE_LINES,
     handler_attributes: [];
     byte: [FakeByte];
-    contexts { radio_executor: 2; keeper: 3; mac: 4; }
-    radio: RadioToken = RadioIrq => on_executor, line 17, context radio_executor, hart 0, Hardware;
+    contexts { application: 1; port: 2; keeper: 3; mac: 4; }
+    radio: RadioToken = RadioIrq => on_executor, line 17, context application, hart 0, Hardware;
     mac: MacToken = MacPart => on_mac, with here, line 21, context mac, hart 0, Hardware;
     keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;
+    port: PortToken = PortPart => on_port, line 35, context port, hart 0, LevelTask;
 }
 
 /// One entry of the MAC line with `fatal` and `seen` sampled: what the bank
-/// was told and the keeper's pends it made.
-fn enter(fatal: Option<u32>, seen: MacInterruptSeenSet) -> (Vec<Ack>, u32) {
+/// was told, and the pends it made of the keeper and of the port.
+fn enter(fatal: Option<u32>, seen: MacInterruptSeenSet) -> (Vec<Ack>, [u32; 2]) {
     *FATAL.lock().unwrap() = fatal;
     *SEEN.lock().unwrap() = seen;
     ACKS.lock().unwrap().clear();
-    let before = PENDS.load(Ordering::Relaxed);
+    let pends = || [&PENDS, &PORT_PENDS].map(|count| count.load(Ordering::Relaxed));
+    let before = pends();
     oer_soc_espressif_family_interrupt_table::__enter!(MacToken);
     let acks = ACKS.lock().unwrap().clone();
-    (acks, PENDS.load(Ordering::Relaxed) - before)
+    let after = pends();
+    (acks, [after[0] - before[0], after[1] - before[1]])
 }
 
 #[test]
-fn each_kind_of_sample_is_latched_acknowledged_and_pends_the_keeper_as_it_names() {
+fn each_kind_of_sample_is_latched_acknowledged_and_pends_whom_it_names() {
     let router = Router::<_, 0, _>::install(FakeController::<0>::new(), InterruptTable);
     let (tokens, _) = oer_soc_espressif_family_interrupt_table::__tokens!();
     let keeper = router.bind(tokens.keeper, KeeperPart::default());
+    let port = router.bind(tokens.port, PortPart);
     let (raise, mut seen) = mac_hand_over(
         Box::leak(Box::new(Latch::new())),
         Box::leak(Box::new(AffineSpscQueue::new())),
         Pend::new(&keeper, KeeperLine),
+        Pend::new(&port, PortLine),
     );
     let _mac = router.bind(
         tokens.mac,
@@ -135,7 +169,7 @@ fn each_kind_of_sample_is_latched_acknowledged_and_pends_the_keeper_as_it_names(
 
     // A receive: latched, its STATUS sample acknowledged, the keeper pended.
     let rx = MacInterruptSeen::RxSuccess.set();
-    assert_eq!(enter(None, rx), (std::vec![Ack::Status(rx)], 1));
+    assert_eq!(enter(None, rx), (std::vec![Ack::Status(rx)], [1, 0]));
     assert_eq!(seen.take(), rx);
     assert_eq!(seen.fatal_word(), None);
 
@@ -143,27 +177,37 @@ fn each_kind_of_sample_is_latched_acknowledged_and_pends_the_keeper_as_it_names(
     let auxiliary = MacInterruptSeen::Auxiliary.set();
     assert_eq!(
         enter(None, auxiliary),
-        (std::vec![Ack::Status(auxiliary)], 1)
+        (std::vec![Ack::Status(auxiliary)], [1, 0])
     );
     assert_eq!(seen.take(), auxiliary);
 
-    // A transmit's end and an unhandled cause: latched, no pend.
-    let other = MacInterruptSeen::TxComplete
-        .set()
-        .union(MacInterruptSeen::Unhandled.set());
-    assert_eq!(enter(None, other), (std::vec![Ack::Status(other)], 0));
-    assert_eq!(seen.take(), other);
+    // A chain's end, however it ended: latched, and the port pended alone.
+    for end in [
+        MacInterruptSeen::TxComplete,
+        MacInterruptSeen::TxQueueCollision,
+        MacInterruptSeen::TxTimeout,
+    ] {
+        let end = end.set();
+        assert_eq!(enter(None, end), (std::vec![Ack::Status(end)], [0, 1]));
+        assert_eq!(seen.take(), end);
+    }
+
+    // A chain's end with a receive pends both, an unhandled cause nobody.
+    let both = rx.union(MacInterruptSeen::TxComplete.set());
+    assert_eq!(enter(None, both).1, [1, 1]);
+    assert_eq!(enter(None, MacInterruptSeen::Unhandled.set()).1, [0, 0]);
+    assert_eq!(seen.take(), both.union(MacInterruptSeen::Unhandled.set()));
 
     // A fatal word with a receive: kept, latched, its RAW sample
-    // acknowledged, and the receive still pends.
-    assert_eq!(enter(Some(7), rx), (std::vec![Ack::Raw(Some(7))], 1));
+    // acknowledged, the receive still pends, and the port is pended for its stop.
+    assert_eq!(enter(Some(7), rx), (std::vec![Ack::Raw(Some(7))], [1, 1]));
     assert_eq!(
         seen.take(),
         rx.union(MacInterruptSeen::FatalAssertion.set())
     );
 
     // A second fatal word while the first lies: not kept, and said so.
-    assert_eq!(enter(Some(9), none), (std::vec![Ack::Raw(Some(9))], 0));
+    assert_eq!(enter(Some(9), none), (std::vec![Ack::Raw(Some(9))], [0, 1]));
     assert_eq!(
         seen.take(),
         MacInterruptSeen::FatalAssertion
@@ -173,7 +217,10 @@ fn each_kind_of_sample_is_latched_acknowledged_and_pends_the_keeper_as_it_names(
     assert_eq!(seen.fatal_word(), Some(7), "the first is kept");
 
     // Its reader took it: the next is kept again.
-    assert_eq!(enter(Some(11), none), (std::vec![Ack::Raw(Some(11))], 0));
+    assert_eq!(
+        enter(Some(11), none),
+        (std::vec![Ack::Raw(Some(11))], [0, 1])
+    );
     assert_eq!(seen.take(), MacInterruptSeen::FatalAssertion.set());
     assert_eq!(seen.fatal_word(), Some(11));
 }

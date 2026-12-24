@@ -10,7 +10,6 @@
 //! learns from each step whether something went up.
 
 use oer_portable_memory_dma::arena::{Arena, Beyond, Brand, Handle, HandleSet, Home, Loan};
-use oer_portable_memory_hand_over::AffineSpscSender;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     EthernetAddresses, Lendable, OutsideTheUnit, PLACES, PlaceSet, Rest, RxCryptoStatus,
@@ -315,7 +314,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
                             holds: Holds::Joined(Joined { place, octets }),
                         }),
                         Err(why) => {
-                            give(&ends.places, place);
+                            ends.give(place);
                             Err(why)
                         }
                     }
@@ -408,7 +407,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
             }
             match core::mem::replace(&mut stage.holds, Holds::Nothing) {
                 Holds::Buffer(buffer) => ends.spares.put(buffer),
-                Holds::Joined(Joined { place, .. }) => give(&ends.places, place),
+                Holds::Joined(Joined { place, .. }) => ends.give(place),
                 // No round names a place that it staged nothing into, nor one it lent.
                 Holds::Nothing | Holds::Lent => continue,
             }
@@ -467,17 +466,6 @@ fn read(
         ..received::evidence(header, reception.channel())
     };
     Ok((octets, head, meta))
-}
-
-/// A long place back up. Its queue has a cell for each of them ([`Staging::new`]), so it is never
-/// refused.
-fn give<const L: usize, const LONG: usize>(
-    places: &AffineSpscSender<'static, Place<'static, L>, LONG>,
-    place: Place<'static, L>,
-) {
-    if places.try_send(place).is_err() {
-        // Not a case.
-    }
 }
 
 #[cfg(test)]

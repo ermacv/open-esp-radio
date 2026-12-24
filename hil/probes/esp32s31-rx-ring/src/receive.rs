@@ -466,22 +466,6 @@ pub(crate) fn claim(
     ))
 }
 
-/// Every unit still down after a stop given back up unread, by its reader:
-/// its buffer as a spare, its long place as a place.
-pub(crate) fn give_back_down(receive: &Receive) -> Result<(), Unclaimed> {
-    while let Ok(down) = receive.ends.down.try_receive() {
-        match down {
-            Down::Rebound { buffer, .. } => receive.ends.spares.put(buffer),
-            Down::Joined { place, .. } => receive
-                .ends
-                .places
-                .try_send(place)
-                .map_err(|AffineSpscTrySendError(_)| Unclaimed(4))?,
-        }
-    }
-    Ok(())
-}
-
 /// The keeper's record and outcome in the service's words.
 pub(crate) fn record_of(
     record: &KeeperRecord,

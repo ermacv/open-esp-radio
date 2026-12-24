@@ -157,6 +157,12 @@ pub struct StopNeeded {
 }
 
 impl StopNeeded {
+    /// Over its latch's end.
+    #[cfg(test)]
+    pub(crate) const fn of(asked: LatchTake<Asks>) -> Self {
+        Self { asked }
+    }
+
     /// Empty it for a run that begins: what lies there is an ended run's.
     pub fn begin(&mut self) {
         self.take();

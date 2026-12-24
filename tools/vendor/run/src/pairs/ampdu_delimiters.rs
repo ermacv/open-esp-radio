@@ -27,7 +27,7 @@ use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::phy::{HtGuardInterval, HtMcs, HtRate, PpduBandwidth};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
-    TX_QUEUES, TxAir, TxDevice, TxIndication,
+    TX_QUEUES, TxAir, TxDevice, TxIndication, TxMac, TxParts,
 };
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxMetadataEntryMut;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
@@ -335,12 +335,14 @@ fn link<'c, 'id>(
     with_mac(log, memories, |registers| {
         let mut mac = MacTransmit::over(registers);
         let mut device = TxDevice {
-            mac: &mut mac,
-            installation: &mut installation,
-            air: &mut air,
-            powers: &powers,
-            counter,
-            indication: &mut Unraised,
+            mac: TxMac::Runs(&mut mac),
+            parts: TxParts {
+                installation: &mut installation,
+                air: &mut air,
+                powers: &powers,
+                counter,
+                indication: &mut Unraised,
+            },
         };
         let (first, second) = (Index::constant::<0>(), Index::constant::<1>());
         let [first, second] = [first, second].map(|at: Index<FRAMES>| {
@@ -350,7 +352,7 @@ fn link<'c, 'id>(
         let queue = Index::<TX_QUEUES>::constant::<0>();
         let free = device.free(queue).ok_or("the queue is not free")?;
         let _linked = free.link_aggregate(first, core::iter::once(second), ppdu);
-        Ok::<_, String>(*device.installation.entry(first.0))
+        Ok::<_, String>(*device.parts.installation.entry(first.0))
     })
     .map_err(|error| format!("{error:?}"))?
 }

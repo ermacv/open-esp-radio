@@ -435,6 +435,13 @@ impl<
         Length::clamped(self.buffers.iter().filter(out).count())
     }
 
+    /// The buffers that are out, for whomever: lent for a queue, disowned or a block. An
+    /// installation is retired with none.
+    pub fn out(&self) -> Length<N> {
+        let out = |buffer: &&Buffer<Q, M>| !matches!(buffer, Buffer::Here(_));
+        Length::clamped(self.buffers.iter().filter(out).count())
+    }
+
     /// The first free buffer is out, as `becomes` says: its memory and its place. `None`: none is
     /// free.
     fn take(&mut self, becomes: Buffer<Q, M>) -> Option<(M, Place<N>)> {

@@ -80,7 +80,7 @@ impl<M: MacPlacement> OverTheDevice<'_, '_, '_, M> {
     /// reads them: each frame as long as its entry says, without its FCS and, of a sealed
     /// one, the MIC, which the MAC writes.
     fn chain(&self, head: u32) -> Vec<Vec<u8>> {
-        let installation = &*self.port.device.installation;
+        let installation = &*self.port.device.parts.installation;
         let first = Index::<FRAMES>::every()
             .find(|at| installation.head(*at).address().get() & 0xf_ffff == head)
             .expect("the queue's head is a descriptor of the installation");
@@ -225,7 +225,7 @@ impl<'a, 'm, 'id, M: MacPlacement> TxHarness<BYTES, FRAMES> for OverTheDevice<'a
     }
     fn stop(&mut self) {
         self.take();
-        self.port.device.air.ended_by_reset(self.reset);
+        self.port.device.parts.air.ended_by_reset(self.reset);
         self.queues.reset();
         self.carried = Default::default();
     }
@@ -287,12 +287,14 @@ fn built<'id>(
         let counter = Ticking::default();
         let mut raised = Raised::default();
         let mut device = TxDevice {
-            mac: &mut mac,
-            installation: &mut installation,
-            air: &mut air,
-            powers: &powers,
-            counter: &counter,
-            indication: &mut raised,
+            mac: TxMac::Runs(&mut mac),
+            parts: TxParts {
+                installation: &mut installation,
+                air: &mut air,
+                powers: &powers,
+                counter: &counter,
+                indication: &mut raised,
+            },
         };
         run(&mut OverTheDevice {
             port: Port {

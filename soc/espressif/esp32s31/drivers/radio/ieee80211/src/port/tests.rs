@@ -53,6 +53,10 @@ struct Pool(RefCell<VecDeque<u32>>);
 impl Spares for Pool {
     type Buffer = u32;
 
+    fn put(&self, buffer: u32) {
+        self.0.borrow_mut().push_back(buffer);
+    }
+
     fn pick(&self) -> Option<u32> {
         self.0.borrow_mut().pop_front()
     }
@@ -436,7 +440,7 @@ fn a_start_gives_units_a_stop_ends_in_its_pend_s_entry_and_a_second_start_runs_a
 }
 
 #[test]
-fn units_down_at_a_stop_stay_down_for_their_reader() {
+fn a_stop_brings_home_what_nobody_read() {
     let mut fixture = fixture();
     let mut enable = Enable(fixture.log.clone());
     *fixture.pending.borrow_mut() = 2;
@@ -449,12 +453,14 @@ fn units_down_at_a_stop_stay_down_for_their_reader() {
         MAC_STATION_INTERRUPT_MASK,
         &(),
     );
+    assert_eq!(fixture.port.ends.spares.0.borrow().len(), 2, "two are down");
     let _stopped = finish(fixture.port.stop(running, &()), "stopped");
     assert_eq!(
-        give_back(&fixture.port),
-        2,
-        "the stop refused nothing and took nothing"
+        fixture.port.ends.spares.0.borrow().len(),
+        4,
+        "all four rest"
     );
+    assert_eq!(give_back(&fixture.port), 0, "nothing is left to read");
 }
 
 #[test]

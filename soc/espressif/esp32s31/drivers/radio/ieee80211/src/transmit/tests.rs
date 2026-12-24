@@ -214,12 +214,14 @@ impl<'m, 'id, M: MacPlacement> Bench<'_, 'm, 'id, M> {
     /// The device, lent for one call.
     fn device(&mut self) -> Lent<'_, 'm, 'id, M> {
         TxDevice {
-            mac: &mut *self.mac,
-            installation: &mut *self.installation,
-            air: &mut *self.air,
-            powers: self.powers,
-            counter: self.counter,
-            indication: &mut *self.raised,
+            mac: TxMac::Runs(&mut *self.mac),
+            parts: TxParts {
+                installation: &mut *self.installation,
+                air: &mut *self.air,
+                powers: self.powers,
+                counter: self.counter,
+                indication: &mut *self.raised,
+            },
         }
     }
 
@@ -1019,6 +1021,54 @@ fn assert_programmed<'id, M: MacPlacement>(
             .start_chain_tx(MODEL_QUEUE, bench.installation, head, program);
     });
     assert_eq!(written, expected);
+}
+
+/// A stopped radio's device settles the chain that the MAC's reset ended, and says that there is
+/// one until it is settled. It has no free queue, and asks the MAC for nothing.
+#[test]
+fn a_stopped_radios_device_settles_and_starts_nothing() {
+    bench(|bench| {
+        let stopped = |bench: &mut Bench<'_, '_, '_, _>| {
+            let mut device = bench.device();
+            device.mac = TxMac::Stopped;
+            let said = device.has_ended();
+            let free = device.free(QUEUE).is_some();
+            let settled = device
+                .ended()
+                .and_then(Ended::settle)
+                .map(|settled| settled.chain);
+            (said, free, settled)
+        };
+        bench.send::<Station>(QUEUE, FIRST, None, TxResponse::Ack, 7);
+        assert_eq!(bench.device().has_ended(), Signal::Quiet, "on its way");
+        bench.air.ended_by_reset(bench.reset);
+        let before = bench.log.accesses().len();
+        assert_eq!(stopped(bench), (Signal::Raised, false, Some(7)));
+        assert_eq!(stopped(bench), (Signal::Quiet, false, None));
+        assert_eq!(bench.log.accesses().len(), before, "no register is touched");
+    });
+}
+
+/// The transmit fact stands from a chain's end to its settlement, however often it is asked.
+#[test]
+fn an_ended_chain_is_said_until_it_is_settled() {
+    bench(|bench| {
+        assert_eq!(bench.device().has_ended(), Signal::Quiet);
+        assert_eq!(
+            bench.reads(),
+            0,
+            "with nothing on the air the MAC is not asked"
+        );
+        bench.send::<Station>(QUEUE, FIRST, None, TxResponse::Ack, 7);
+        bench.queues.take_on_air(MODEL_QUEUE);
+        assert_eq!(bench.device().has_ended(), Signal::Quiet);
+        bench.queues.end(MODEL_QUEUE);
+        for _ in 0..2 {
+            assert_eq!(bench.device().has_ended(), Signal::Raised);
+        }
+        assert!(matches!(bench.end(), Ending::Settled(7, _)));
+        assert_eq!(bench.device().has_ended(), Signal::Quiet);
+    });
 }
 
 /// A protected frame's MIC is in its subframe: 44 octets, the MIC's eight

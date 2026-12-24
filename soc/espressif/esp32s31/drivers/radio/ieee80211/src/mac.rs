@@ -1,5 +1,6 @@
 //! The MAC bank's interrupt handler and what it raises: the latch of what it
-//! saw, the first fatal word kept, and the receive keeper's pend.
+//! saw, the first fatal word kept, the pend of whoever serves the receive ring
+//! and the pend of the port's task.
 
 use oer_portable_memory_hand_over::{
     AffineSpscQueue, AffineSpscReceiver, AffineSpscSender, Latch, LatchRaise, LatchTake,
@@ -63,15 +64,28 @@ impl MacEvents for MacInterruptEventRegisters {
     }
 }
 
+/// A task that the MAC handler of entry `R` pends from its own witness: the interrupt table's
+/// [`Pend`] of one.
+pub trait HandlerPend<R: Entry> {
+    /// Pend it.
+    fn pend(&self, here: &Here<'_, R>);
+}
+
+impl<T: Entry, R: Entry, X: Entry, L: PendLine<0>> HandlerPend<R> for Pend<T, R, X, L, 0> {
+    fn pend(&self, here: &Here<'_, R>) {
+        self.from_handler(here);
+    }
+}
+
 /// What the MAC handler raises: the latch of what it saw, the first fatal
 /// word (a queue of depth one: a reservation refused means an earlier word
-/// is kept), and the receive keeper's pend: the keeper's level task `T`,
-/// raised by the handler of entry `R` and the task `X` below it, through
-/// line `L`.
-pub struct MacRaise<T, R, X, L> {
+/// is kept), and two pends: `ring` of the task that serves the receive ring, `port` of the
+/// port's. Where the port's task serves the ring itself, both are of its line.
+pub struct MacRaise<S, P> {
     seen: LatchRaise<MacInterruptSeenSet>,
     fatal: AffineSpscSender<'static, u32, 1>,
-    keeper: Pend<T, R, X, L, 0>,
+    ring: S,
+    port: P,
 }
 
 /// What the MAC handler raised, as its reader takes it.
@@ -98,20 +112,22 @@ impl MacSeen {
     }
 }
 
-/// The handler's two ends over their places, split once, with the keeper's
-/// pend.
-pub fn mac_hand_over<T, R, X, L>(
+/// The handler's two ends over their places, split once, with the pends of who serves the ring
+/// and of the port's task.
+pub fn mac_hand_over<S, P>(
     seen: &'static mut Latch<MacInterruptSeenSet>,
     fatal: &'static mut AffineSpscQueue<u32, 1>,
-    keeper: Pend<T, R, X, L, 0>,
-) -> (MacRaise<T, R, X, L>, MacSeen) {
+    ring: S,
+    port: P,
+) -> (MacRaise<S, P>, MacSeen) {
     let (raise, take) = seen.split();
     let (send, receive) = fatal.split();
     (
         MacRaise {
             seen: raise,
             fatal: send,
-            keeper,
+            ring,
+            port,
         },
         MacSeen {
             seen: take,
@@ -120,30 +136,37 @@ pub fn mac_hand_over<T, R, X, L>(
     )
 }
 
+/// What the port's task is pended for: a chain's end, however it ended, and the fatal assertion.
+const PORTS: MacInterruptSeenSet = MacInterruptSeen::TxComplete
+    .set()
+    .union(MacInterruptSeen::TxQueueCollision.set())
+    .union(MacInterruptSeen::TxTimeout.set())
+    .union(MacInterruptSeen::FatalAssertion.set());
+
 /// The MAC bank's handler: RAW and STATUS sampled, what they hold latched,
-/// the sample acknowledged, and the keeper pended from this handler's
-/// witness (`here`) for a receive (`RxSuccess` or `Auxiliary`). A fatal assertion's RAW word is kept, the
+/// the sample acknowledged, and pended from this handler's witness (`here`): who serves the
+/// ring for a receive (`RxSuccess` or `Auxiliary`), the port's task for a chain's end and for a
+/// fatal assertion, which asks for its stop. A fatal assertion's RAW word is kept, the
 /// first until its reader takes it, and the RAW sample is acknowledged after
 /// it, so the line goes quiet with nothing observed lost; a later one is
 /// seen as `FatalWordNotKept`. Not established: whether an acknowledged
 /// fatal cause rises again at once; if it does, this handler is entered
 /// without end until the bank's enable is masked.
-pub fn wifi_interrupt<E, T, R, X, L>(
+pub fn wifi_interrupt<E, R, S, P>(
     events: &mut E,
-    raise: &mut MacRaise<T, R, X, L>,
+    raise: &mut MacRaise<S, P>,
     here: Here<'_, R>,
 ) -> Leaves
 where
     E: MacEvents,
-    T: Entry,
     R: Entry,
-    X: Entry,
-    L: PendLine<0>,
+    S: HandlerPend<R>,
+    P: HandlerPend<R>,
 {
     let raw = events.raw();
     let status = events.status();
-    let seen = E::seen(&status);
-    match E::fatal_word(&raw) {
+    let sampled = E::seen(&status);
+    let seen = match E::fatal_word(&raw) {
         Some(word) => {
             let fatal = match raise.fatal.try_reserve() {
                 Ok(permit) => {
@@ -155,15 +178,18 @@ where
                     .set()
                     .union(MacInterruptSeen::FatalWordNotKept.set()),
             };
-            raise.seen.raise(seen.union(fatal));
+            let seen = sampled.union(fatal);
+            raise.seen.raise(seen);
             events.acknowledge_raw(raw);
+            seen
         }
         None => {
-            raise.seen.raise(seen);
+            raise.seen.raise(sampled);
             events.acknowledge_status(status);
+            sampled
         }
-    }
-    // `Auxiliary` pends the keeper too, not `RxSuccess` alone (the vendor's
+    };
+    // `Auxiliary` pends the ring's server too, not `RxSuccess` alone (the vendor's
     // choice): for an addressed, acknowledged frame its entry comes first,
     // often with the unit complete in the ring, and the `RxSuccess` entry
     // 11 878 to 12 390 cycles later at 54 Mb/s and 17 170 to 18 408 at
@@ -171,7 +197,10 @@ where
     // air.
     // SOURCE: HW_RX_AUXILIARY_BEFORE_RX_SUCCESS_20261202.
     if seen.contains(MacInterruptSeen::RxSuccess) || seen.contains(MacInterruptSeen::Auxiliary) {
-        raise.keeper.from_handler(&here);
+        raise.ring.pend(&here);
+    }
+    if !seen.intersection(PORTS).is_empty() {
+        raise.port.pend(&here);
     }
     // What a fatal cause leaves after its clear is not known: `Over`, as it was, until
     // the port answers it.

@@ -48,6 +48,10 @@ struct Pool(RefCell<VecDeque<Buffer>>);
 impl oer_soc_espressif_family_radio_ieee80211_receive_keeper::Spares for Pool {
     type Buffer = Buffer;
 
+    fn put(&self, buffer: Buffer) {
+        self.0.borrow_mut().push_back(buffer);
+    }
+
     fn pick(&self) -> Option<Buffer> {
         self.0.borrow_mut().pop_front()
     }
