@@ -185,15 +185,20 @@ impl<M: MacPlacement> ResetMac<M> {
         // The IRQ suffix of `hal_enable_mac`, the station mask's publication,
         // belongs to the MAC bank's owner; the core-enable edge is the opening's.
 
-        // `wifi_set_rx_policy(0)` publishes both valid interface addresses after
-        // `hal_init`; the address-valid bits are part of the S31 RX start gate even
-        // when the sniffer subsequently disables address filtering.
+        // Complete `wifi_set_rx_policy(0)`, which the vendor calls after
+        // `hal_init` and before it enables the walker: both interface addresses,
+        // each made valid by its publication, then both contexts closed. With a
+        // context left open the MAC takes each frame to that address as its own,
+        // and acknowledges none (`HW_WIFIMAC_ADDRESS_WITHOUT_A_RULE_20261224`);
+        // closed, it takes none until its owner sets the interface's rule, which
+        // makes the address valid again.
         registers
             .mac
             .publish_address(MacInterface::Station, config.station_address);
         registers
             .mac
             .publish_address(MacInterface::AccessPoint, config.access_point_address);
+        registers.mac.disable_receive_policies();
 
         Ok((PreparedMac { access }, outcome))
     }

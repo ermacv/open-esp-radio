@@ -201,6 +201,7 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     registers
         .mac
         .publish_address(MacInterface::AccessPoint, ACCESS_POINT);
+    registers.mac.disable_receive_policies();
     // The core's opening.
     registers.mac.open_core();
     // The ring's cold publication: BASE is its first descriptor, written once
