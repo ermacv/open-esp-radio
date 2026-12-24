@@ -498,19 +498,18 @@ fn stage_in_blocks<'a, const BLOCK: usize>(
         .get_mut(validated.payload.clone())
         .ok_or(StageError::Header)?;
     // The validated range and payload have the same checked length. Zip
-    // copies that complete range without a panicking slice-copy entry point.
-    for (index, (byte, &source)) in destination.iter_mut().zip(payload).enumerate() {
-        if index.is_multiple_of(BLOCK) {
-            check("payload-copy")?;
+    // copies that complete range without a panicking slice-copy entry point,
+    // each block as one copy, by words where both lie on them.
+    for (block, source) in blocks_mut::<BLOCK>(destination).zip(blocks::<BLOCK>(payload)) {
+        check("payload-copy")?;
+        for (byte, &source) in block.iter_mut().zip(source) {
+            *byte = source;
         }
-        *byte = source;
     }
     let bss = psram.get_mut(validated.bss).ok_or(StageError::Header)?;
-    for (index, byte) in bss.iter_mut().enumerate() {
-        if index.is_multiple_of(BLOCK) {
-            check("payload-bss")?;
-        }
-        *byte = 0;
+    for block in blocks_mut::<BLOCK>(bss) {
+        check("payload-bss")?;
+        block.fill(0);
     }
     let destination = psram.get_mut(validated.payload).ok_or(StageError::Header)?;
     let destination_crc = payload_crc32::<BLOCK>(destination, || check("payload-destination-crc"))?;
@@ -634,16 +633,44 @@ fn verify_psram_probe(psram: &mut [u8]) -> Result<(), StageError> {
     Ok(())
 }
 
+/// `octets` in blocks of `BLOCK`, what is left over last.
+fn blocks<const BLOCK: usize>(octets: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut left = octets;
+    core::iter::from_fn(move || {
+        let (block, rest) = left.split_at_checked(left.len().min(BLOCK))?;
+        left = rest;
+        (!block.is_empty()).then_some(block)
+    })
+}
+
+/// [`blocks`] to write.
+fn blocks_mut<const BLOCK: usize>(octets: &mut [u8]) -> impl Iterator<Item = &mut [u8]> {
+    let mut left = octets;
+    core::iter::from_fn(move || {
+        let octets = core::mem::take(&mut left);
+        let (block, rest) = octets.split_at_mut_checked(octets.len().min(BLOCK))?;
+        left = rest;
+        (!block.is_empty()).then_some(block)
+    })
+}
+
+/// The payload's checksum, each octet read from memory: by words where they lie on them.
 fn payload_crc32<const BLOCK: usize>(
     payload: &[u8],
     mut check: impl FnMut() -> Result<(), StageError>,
 ) -> Result<u32, StageError> {
     let mut crc = RecordCrc32::with_field_at(CRC_OFFSET);
-    for (index, byte) in payload.iter().enumerate() {
-        if index.is_multiple_of(BLOCK) {
-            check()?;
+    for block in blocks::<BLOCK>(payload) {
+        check()?;
+        let (before, words, after) = bytemuck::pod_align_to::<u8, u32>(block);
+        before.iter().for_each(|byte| crc.push(read_volatile(byte)));
+        for word in words {
+            read_volatile(word)
+                .to_le_bytes()
+                .into_iter()
+                .for_each(|octet| crc.push(octet));
         }
-        crc.push(read_volatile(byte));
+        after.iter().for_each(|byte| crc.push(read_volatile(byte)));
     }
     Ok(crc.finish())
 }

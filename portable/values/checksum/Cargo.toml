@@ -7,6 +7,9 @@ license.workspace = true
 repository.workspace = true
 description = "The CRC-32 of IEEE Std 802.3 over octets in order, and of a record that holds its own checksum"
 
+[dependencies]
+oer-portable-values-bounded = { path = "../bounded" }
+
 [lints]
 workspace = true
 

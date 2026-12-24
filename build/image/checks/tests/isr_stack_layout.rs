@@ -116,6 +116,19 @@ fn link_guarded(
         section: SymbolSection::Section(text),
         flags: SymbolFlags::None,
     });
+    let trap = object.add_section(Vec::new(), b".text.trap".to_vec(), SectionKind::Text);
+    let alignment = facts.interrupts.as_ref().unwrap().mtvec_alignment_bytes;
+    let at = object.append_section_data(trap, &0x00008067_u32.to_le_bytes(), alignment.into());
+    object.add_symbol(Symbol {
+        name: b"_start_trap".to_vec(),
+        value: at,
+        size: 4,
+        kind: SymbolKind::Text,
+        scope: SymbolScope::Linkage,
+        weak: false,
+        section: SymbolSection::Section(trap),
+        flags: SymbolFlags::None,
+    });
     for (section, symbol) in [
         (&b".hot.1.text.fixture::taken"[..], &b"taken"[..]),
         (b".hot.2.text.fixture::not_taken", b"not_taken"),
