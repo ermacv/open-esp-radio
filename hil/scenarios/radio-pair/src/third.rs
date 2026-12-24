@@ -14,7 +14,7 @@ use oer_protocols_ieee80211_wire::security::Spp;
 
 use crate::figures::mac;
 use crate::first_frame::{fresh_receiver, fresh_sender, stop_receiver, target};
-use crate::{RECEIVER, SENDER, STEP, keep, within};
+use crate::{JAMMER, RECEIVER, SENDER, STEP, keep, within};
 
 type Table = Vec<serde_json::Value>;
 
@@ -275,7 +275,18 @@ impl Strange {
             },
             STEP,
         )?;
-        let _windowed: Windowed = cx.device(RECEIVER)?.wait(posted, STEP)?;
+        let windowed: Windowed = cx.device(RECEIVER)?.wait(posted, STEP)?;
+        let others = match &windowed {
+            Windowed::Counted {
+                counts, foreign, ..
+            } => Some(serde_json::json!({
+                "singles": counts.singles,
+                "chains": counts.chains,
+                "foreign": counts.foreign,
+                "named": foreign,
+            })),
+            _ => None,
+        };
         let after = mac(cx)?;
         let kinds = match cx.device(RECEIVER)?.call(Strangers, STEP)? {
             StrangersAre::Kinds(kinds) => kinds,
@@ -290,6 +301,7 @@ impl Strange {
                 "row": format!("{what:?}"),
                 "sent": format!("{sent:?}"),
                 "came": kinds,
+                "window": others,
                 "counters": moved(&before, &after),
             }),
         );
@@ -358,19 +370,27 @@ pub(crate) fn strangers(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let &[first, second] = as_started.as_slice() else {
         return Err(Failure::Fail("two words were asked".into()));
     };
-    for (when, mode) in [("dump on, access point", 2), ("dump on, both roles", 3)] {
+    // The mask as the start leaves it, whole, and a bit at a time.
+    let whole = 0x3ff;
+    let started = second >> 17 & whole;
+    let mut settings = Vec::new();
+    for mode in [1, 2, 3] {
+        for mask in [started, whole] {
+            for enable in [0, 1] {
+                settings.push((mode, mask, enable));
+            }
+        }
+    }
+    settings.extend((0..10).map(|bit| (3, 1 << bit, 1)));
+    settings.push((3, 0, 1));
+    for (mode, mask, enable) in settings {
         let on = [
             (DUMP[0], first & !0xf000 | mode << 12),
-            (DUMP[1], second & !0x07fe_0000 | 0x3ff << 17 | 1 << 16),
+            (DUMP[1], second & !0x07ff_0000 | mask << 17 | enable << 16),
         ];
         let read = words(cx, RECEIVER, &on, &DUMP)?;
-        told(
-            &mut table,
-            serde_json::json!({ "words": read.iter().map(|word| format!("{word:08x}")).collect::<Vec<_>>() }),
-        );
-        for what in [Lost::Data, Lost::SealedData, Lost::SealedQosData] {
-            strange.row(cx, &mut table, when, what)?;
-        }
+        let when = format!("mode {mode}, mask {mask:03x}, enable {enable}: {read:08x?}");
+        strange.row(cx, &mut table, &when, Lost::SealedData)?;
     }
     words(cx, RECEIVER, &[(DUMP[0], first), (DUMP[1], second)], &DUMP)?;
     strange.row(cx, &mut table, "dump off again", Lost::SealedData)?;
@@ -461,6 +481,86 @@ pub(crate) fn narrow(cx: &mut Cx<'_>) -> Result<(), Failure> {
         serde_json::json!({ "words at the start": start }),
     );
     keep(cx, SENDER, "narrow", &table);
+    stop_receiver(cx)
+}
+
+/// W with a third board on the second channel, which sends broadcast frames of 1 500 octets at 6 Mb/s
+/// one after another.
+pub(crate) fn jammed(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut table = Table::new();
+    pair(cx)?;
+    let device = cx.device(JAMMER)?;
+    device.reset()?;
+    let up = device.call(service::BringUp, crate::BRING_UP)?;
+    if !matches!(up, service::BroughtUp::Up { .. }) {
+        return Err(Failure::Fail(format!("jammer: {up:?}")));
+    }
+    let aside = device.call(service::Aside, STEP)?;
+    if aside != service::AsideIs::There {
+        return Err(Failure::Fail(format!("jammer: {aside:?}")));
+    }
+    let short = stream(400, 1_500, ht(7, Width::Mhz40));
+    let long = Stream {
+        bound: Bound::ItsOwn,
+        ..stream(200, 1_500, ht(0, Width::Mhz40))
+    };
+    let at_20 = stream(200, 1_500, ht(7, Width::Mhz20));
+    for (name, jams, aux, sent_20, stream) in [
+        ("quiet, short", false, 0, 0x2020, short),
+        ("quiet, long", false, 0, 0x2020, long),
+        ("jammed, a rate of 20 MHz", true, 0, 0x2020, at_20),
+        ("jammed, short", true, 0, 0x2020, short),
+        ("jammed, long", true, 0, 0x2020, long),
+        ("jammed, short, aux 1", true, 1, 0x2020, short),
+        ("jammed, short, aux 2", true, 2, 0x2020, short),
+        ("jammed, short, aux 3", true, 3, 0x2020, short),
+        ("jammed, short, 0x00", true, 0, 0x2000, short),
+        ("jammed, short, 0xff", true, 0, 0x20ff, short),
+        ("jammed, short, again", true, 0, 0x2020, short),
+        ("quiet, short, again", false, 0, 0x2020, short),
+    ] {
+        words(
+            cx,
+            SENDER,
+            &[(CCA_CONTROL, aux << 28), (SND20, sent_20)],
+            &[],
+        )?;
+        let burst = match jams {
+            false => None,
+            true => Some(cx.device(JAMMER)?.post(Burst {
+                to: To::ProbeRequest { length: 1_500 },
+                frames: 1_100,
+                gap_micros: 0,
+                rate: Rate::Ofdm6M,
+            })?),
+        };
+        let (sent, came) = streamed(cx, stream, 2_000)?;
+        let jam: Option<Bursted> = match burst {
+            None => None,
+            Some(burst) => Some(cx.device(JAMMER)?.wait(burst, within(8_000))?),
+        };
+        let units = match &came {
+            Windowed::Counted { stream, .. } => Some(*stream),
+            _ => None,
+        };
+        told(
+            &mut table,
+            serde_json::json!({
+                "row": name,
+                "ended": sent.ended,
+                "tally": sent.tally,
+                "chain": sent.chain,
+                "came": units,
+                "jammer": format!("{jam:?}"),
+            }),
+        );
+        if sent.ended != StreamEnded::Sent {
+            stop_receiver(cx)?;
+            pair(cx)?;
+        }
+    }
+    words(cx, SENDER, &[(CCA_CONTROL, 0), (SND20, 0x2020)], &[])?;
+    keep(cx, SENDER, "jammed", &table);
     stop_receiver(cx)
 }
 

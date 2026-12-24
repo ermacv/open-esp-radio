@@ -237,7 +237,7 @@ impl<'r, 'e, P: BankEnable, M: MacPlacement, Q> RunUp<'r, 'e, P, M, Q> {
     }
 }
 
-impl<'r, 'e, P: BankEnable, M: MacPlacement> RunUp<'r, 'e, P, M, NoTransmit> {
+impl<'r, 'e, P: BankEnable, M: MacPlacement, Q> RunUp<'r, 'e, P, M, Q> {
     /// [`Self::quiet`] of a run that starts no chain: its MAC gave the queues
     /// up at its opening
     /// ([`OpenMac::without_transmit`]).
@@ -248,7 +248,7 @@ impl<'r, 'e, P: BankEnable, M: MacPlacement> RunUp<'r, 'e, P, M, NoTransmit> {
     pub fn quiet_unsent<K: SettleCounter + ?Sized>(
         self,
         counter: &K,
-    ) -> Result<RunQuiet<'r, 'e, P, M, NoTransmit>, MacBusy> {
+    ) -> Result<RunQuiet<'r, 'e, P, M, Q>, MacBusy> {
         self.quiet(NothingOut::proved(), counter)
     }
 }

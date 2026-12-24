@@ -92,6 +92,8 @@ oer_protocols_hil_protocol::messages! {
     topic FrameSent = "radio-pair/frame-sent";
     endpoint Words = "radio-pair/words" => WordsAre;
     topic WordsAre = "radio-pair/words-are";
+    endpoint Aside = "radio-pair/aside" => AsideIs;
+    topic AsideIs = "radio-pair/aside-is";
     endpoint Network = "radio-pair/network" => NetworkIs;
     topic NetworkIs = "radio-pair/network-is";
     endpoint Strangers = "radio-pair/strangers" => StrangersAre;
@@ -1489,6 +1491,17 @@ pub enum WordsAre {
     Refused(Refusal),
 }
 
+/// MEASURE (W): the sender goes to channel 13 at 20 MHz, the second one of the pair's 40 MHz.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Aside;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum AsideIs {
+    There,
+    Failed(Failure),
+    Refused(Refusal),
+}
+
 /// MEASURE (U): the receiver's access point's interface receives, as its network's start opens it,
 /// and its station's no more.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -2567,6 +2580,7 @@ oer_protocols_hil_agent::service! {
         QueueRun(QueueRun) => command queue_run,
         LevelRestart(LevelRestart) => command level_restart,
         SendFrame(SendFrame) => command send_frame,
+        Aside(Aside) => command aside,
         Words(Words) => command words,
     }
 }

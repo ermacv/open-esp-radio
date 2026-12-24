@@ -27,10 +27,22 @@ use oer_protocols_hil_protocol::Service as _;
 const RECEIVER: &str = "receiver";
 const SENDER: &str = "sender";
 
-const ROLES: &[Role] = &[
-    Role::new(RECEIVER, "esp32s31-rx-ring", &[ReceiverRequest::KEYS]),
-    Role::new(SENDER, "esp32s31-case-c-sender", &[SenderRequest::KEYS]),
-];
+/// MEASURE (W): a third board that keeps the second channel busy, where the build asks for it.
+const JAMMER: &str = "jammer";
+const JAMS: bool = option_env!("OER_JAM").is_some();
+
+const ROLES: &[Role] = if JAMS {
+    &[
+        Role::new(RECEIVER, "esp32s31-rx-ring", &[ReceiverRequest::KEYS]),
+        Role::new(SENDER, "esp32s31-case-c-sender", &[SenderRequest::KEYS]),
+        Role::new(JAMMER, "esp32s31-case-c-sender", &[SenderRequest::KEYS]),
+    ]
+} else {
+    &[
+        Role::new(RECEIVER, "esp32s31-rx-ring", &[ReceiverRequest::KEYS]),
+        Role::new(SENDER, "esp32s31-case-c-sender", &[SenderRequest::KEYS]),
+    ]
+};
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
@@ -224,7 +236,11 @@ const COUNT: [Case; 1] = [Case {
 }];
 
 /// The case of both boards built for a channel of 40 MHz (`ht40`).
-const HT40: [Case; 2] = [
+const HT40: [Case; 3] = [
+    Case {
+        name: "jammed",
+        run: third::jammed,
+    },
     Case {
         name: "stream-short-ht40",
         run: stream::short_ht40,

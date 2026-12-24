@@ -184,7 +184,7 @@ impl port::KeeperRing for Stamped {
     }
 }
 
-/// MEASURE (`tasks/750`, J): a joined unit's first buffer read again after a later `RxSuccess`.
+/// MEASURE (`tasks/750`, J): a joined unit's first buffer read again 100 us and more after its copy.
 pub(crate) mod again {
     use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
@@ -211,7 +211,7 @@ pub(crate) mod again {
         headers::CALLED.store(u32::from(called), Relaxed);
         let buffer = WAITS.load(Relaxed);
         let span = now.wrapping_sub(AT.load(Relaxed));
-        if buffer == 0 || !called || span < LATER {
+        if buffer == 0 || span < LATER {
             return;
         }
         WAITS.store(0, Relaxed);

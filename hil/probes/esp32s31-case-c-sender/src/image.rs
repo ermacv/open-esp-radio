@@ -441,6 +441,7 @@ pub(crate) enum Answer {
     Streamed(service::Streamed),
     FrameSent(service::FrameSent),
     WordsAre(service::WordsAre),
+    AsideIs(service::AsideIs),
     QueueRan(service::QueueRan),
 }
 
@@ -522,6 +523,12 @@ impl From<service::FrameSent> for Answer {
     }
 }
 
+impl From<service::AsideIs> for Answer {
+    fn from(answer: service::AsideIs) -> Self {
+        Self::AsideIs(answer)
+    }
+}
+
 impl From<service::WordsAre> for Answer {
     fn from(answer: service::WordsAre) -> Self {
         Self::WordsAre(answer)
@@ -560,6 +567,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Streamed(answer) => frame.write(answer),
             Self::FrameSent(answer) => frame.write(answer),
             Self::WordsAre(answer) => frame.write(answer),
+            Self::AsideIs(answer) => frame.write(answer),
             Self::QueueRan(answer) => frame.write(answer),
             Self::Bursted(answer) => frame.write(answer),
         }
@@ -838,6 +846,7 @@ fn refuse<'e>(identity: Reply<'e>, request: SenderCommand, refusal: Refusal) -> 
         SenderCommand::Single(_) => answer(identity, || service::SentOne::Refused(refusal)),
         SenderCommand::Burst(_) => answer(identity, || service::Bursted::Refused(refusal)),
         SenderCommand::SendFrame(_) => answer(identity, || service::FrameSent::Refused(refusal)),
+        SenderCommand::Aside(_) => answer(identity, || service::AsideIs::Refused(refusal)),
         SenderCommand::Words(_) => answer(identity, || service::WordsAre::Refused(refusal)),
         SenderCommand::Keyed(_) => answer(identity, || service::KeyedSent::Refused(refusal)),
         SenderCommand::Stream(_) => answer(identity, || {
@@ -937,6 +946,31 @@ enum Left<'e> {
     Stopped(Reply<'e>, u32),
     /// Stopped for the session, whose PHY failed.
     Ended(&'e mut RadioWork),
+}
+
+/// MEASURE (W): the MAC quiet around the way to channel 13, asked of the session.
+async fn aside(
+    run: &mut crate::radio::MacRun<'_>,
+    questions: &mut Questions<RadioNotify>,
+    cycles: &impl oer_portable_time_contracts_settle::SettleCounter,
+) -> Result<(), Failure> {
+    use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
+    use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::run::Run;
+    const PHASE: u32 = 0x77;
+    let there = Ghz2_4Channel::mhz20(13).map_err(|_| (PHASE, 0))?;
+    let Run::Up(running) = run.now() else {
+        return Err((PHASE, 1));
+    };
+    let quiet = running
+        .quiet_unsent(cycles)
+        .map_err(|busy| (PHASE, 0x10 | u32::from(busy.activity.number())))?;
+    questions
+        .channel
+        .call(there)
+        .await
+        .map_err(|_| (PHASE, 2))?;
+    let _up = quiet.resume();
+    Ok(())
 }
 
 /// The memory the sender's life takes, claimed before Wi-Fi is on, so that
@@ -1217,6 +1251,15 @@ async fn serving<'e, 'id>(
                         steps = Steps::Failed;
                     }
                 }
+            }
+            SenderCommand::Aside(_) => {
+                let went = aside(&mut run, questions, &cycles).await;
+                inbox = answer(id, || match went {
+                    Ok(()) => service::AsideIs::There,
+                    Err((phase, index)) => {
+                        service::AsideIs::Failed(service::Failure { phase, index })
+                    }
+                });
             }
             SenderCommand::Words(request) => {
                 let _open: &mut _ = run.open();
