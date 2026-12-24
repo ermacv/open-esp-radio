@@ -727,6 +727,8 @@ impl MacAckSnr {
     }
 }
 
+/// What the MAC says of a queue's completion. It goes by value, as one report a
+/// chain does: made here once and read by the chain's settlement at once.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacTxCompletionObservation {
     status: MacTxCompletionStatus,
@@ -801,7 +803,8 @@ pub struct MacTxBlockAck {
     pub bitmap: u64,
 }
 
-/// The completion of a PPDU that asks for a BlockAck, taken with it.
+/// The completion of a PPDU that asks for a BlockAck, taken with it. By value for
+/// the same reason as [`MacTxCompletionObservation`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacTxBlockAckCompletion {
     pub tx: MacTxCompletionObservation,
@@ -1505,12 +1508,16 @@ impl<P: Placement> Mac<P> {
         }
     }
 
-    /// Sample the BlockAck solicited by an A-MPDU or a BlockAckReq before
-    /// acknowledging its TX-complete edge.
+    /// Take the completion of an A-MPDU or a BlockAckReq with the BlockAck that
+    /// its queue captured.
     ///
-    /// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::hal_mac_tx_get_blockack` and the recovered event-23 completion order.
-    /// The BlockAck words belong to the completed queue and must be read
-    /// while that completion edge still owns the result registers.
+    /// The BlockAck is read before the completion is acknowledged. That order is
+    /// ours: the vendor acknowledges first
+    /// (`libpp[lmac.o]::lmacProcessTxComplete`, `hal_mac_clr_txq_state` at +0x14a)
+    /// and reads the BlockAck behind its dispatch at +0x180. Neither order is known
+    /// to be needed: the queue is not started again before both are done.
+    ///
+    /// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::hal_mac_tx_get_blockack`.
     pub fn take_mac_block_ack_completion(
         &mut self,
         completed: MacTxCompleted,
@@ -1640,13 +1647,14 @@ impl<P: Placement> Mac<P> {
     /// Detach `queue` after its completion was taken: disable it, then read
     /// that ENABLE and VALID are clear.
     ///
+    /// The vendor has no such step: `libpp[lmac.o]::lmacProcessTxopQComplete` makes
+    /// no write of the queue's CONTROL after a completion. Ours makes the release of
+    /// the chain's memory an observed fact (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`).
+    ///
     /// # Errors
     ///
     /// [`MacTxDetachStuck`]: a bit still set after the disable, which the
     /// hardware must not do; the queue keeps its chain.
-    ///
-    /// SOURCE(esp32s31): `libpp[lmac.o]::lmacProcessTxopQComplete`'s disable after a
-    /// completion; the vendor does not read the two bits after it.
     pub fn detach_completed_mac_tx<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,

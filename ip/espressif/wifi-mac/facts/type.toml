@@ -6743,6 +6743,11 @@ provenance = "observed"
 accuracy = "exact"
 completeness = "partial"
 
+[review.entity."ENTRY_PEER_CONTROL%s.BITS_28_29_OPAQUE"]
+sources = ["BLOB_KEY_ENTRY_WHOLE_STORES_20261224", "HW_WIFIMAC_RESET_THEN_KEYS_ERASED_20261223"]
+accuracy = "exact"
+completeness = "partial"
+
 [review.entity."ENTRY_PEER_CONTROL%s.BIT_17_OPAQUE"]
 sources = ["BLOB_MAC_KEY_CIPHER_FORMAT_20261104"]
 accuracy = "exact"
@@ -6874,10 +6879,10 @@ completeness = "partial"
 
 [[dictionaries]]
 name = "TX_COMPLETION_STATUS"
-description = "A transmit queue's top-level completion status, the same four bits in PRIMARY and ALTERNATE: libpp[hal_mac_tx.o]::hal_mac_get_txq_complete selects one of the two words and lmacProcessTxComplete dispatches its bits 15:12. Status 3 and every status above 5 end in the vendor's wifi_assert and have no name."
+description = "A transmit queue's top-level completion status, the same four bits in PRIMARY and ALTERNATE: libpp[hal_mac_tx.o]::hal_mac_get_txq_complete selects one of the two words and libpp[lmac.o]::lmacProcessTxComplete dispatches its bits 15:12. Status 3 is AUTOTX_CTS_ERR in the text of lmac.o's log; it and every status above 5 end in the wifi_assert of libpp[lmac.o]::lmacProcessTxComplete; rom[]::lmacProcessTxComplete passes over them (BLOB_ROM_TX_COMPLETE_STATUS_DISPATCH_20261224)."
 width = 4
-values = [{ name = "SUCCESS", value = 0x0, description = "lmacProcessTxSuccess: the frame exchange succeeded. Read from the jump table of lmacProcessTxComplete; not observed on a stand.", sources = ["BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221"] }, { name = "RTS_ERROR", value = 0x1, description = "lmacProcessTxRtsError: the protection exchange failed; the detail byte names how. Read from the jump table of lmacProcessTxComplete; not observed on a stand.", sources = ["BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221"] }, { name = "CTS_TIMEOUT", value = 0x2, description = "lmacProcessCtsTimeout: no CTS answered the protection frame. Read from the jump table of lmacProcessTxComplete; not observed on a stand.", sources = ["BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221"] }, { name = "TX_ERROR", value = 0x4, description = "libpp[lmac.o]::lmacProcessTxError: the transmission failed; the detail byte names how. Read from the jump table of lmacProcessTxComplete; not observed on a stand.", sources = ["BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221"] }, { name = "ACK_TIMEOUT", value = 0x5, description = "libpp[lmac.o]::lmacProcessAckTimeout: no acknowledgement answered the frame. Read from the jump table of lmacProcessTxComplete; not observed on a stand.", sources = ["BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221"] }]
-sources = ["BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221"]
+values = [{ name = "SUCCESS", value = 0x0, description = "lmacProcessTxSuccess: the frame exchange succeeded. Read from the jump table of libpp[lmac.o]::lmacProcessTxComplete; not observed on a stand.", sources = ["BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221"] }, { name = "RTS_ERROR", value = 0x1, description = "lmacProcessTxRtsError: the protection exchange failed; the detail byte names how. Read from the jump table of libpp[lmac.o]::lmacProcessTxComplete; not observed on a stand.", sources = ["BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221"] }, { name = "CTS_TIMEOUT", value = 0x2, description = "lmacProcessCtsTimeout: no CTS answered the protection frame. Read from the jump table of libpp[lmac.o]::lmacProcessTxComplete; not observed on a stand.", sources = ["BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221"] }, { name = "TX_ERROR", value = 0x4, description = "libpp[lmac.o]::lmacProcessTxError: the transmission failed; the detail byte names how. Read from the jump table of libpp[lmac.o]::lmacProcessTxComplete; not observed on a stand.", sources = ["BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221"] }, { name = "ACK_TIMEOUT", value = 0x5, description = "libpp[lmac.o]::lmacProcessAckTimeout: no acknowledgement answered the frame. Read from the jump table of libpp[lmac.o]::lmacProcessTxComplete; not observed on a stand.", sources = ["BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221"] }]
+sources = ["BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221", "BLOB_ROM_TX_COMPLETE_STATUS_DISPATCH_20261224"]
 
 [[dictionaries]]
 name = "TX_ERROR_DETAIL"
@@ -15480,7 +15485,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 [[registers]]
 name = "TX_BLOCK_ACK_BITMAP_HIGH_Q0"
 offset = 0x1528
-description = "High 32 acknowledgement bits for completed hardware queue 0, sampled before acknowledging the completion edge."
+description = "High 32 acknowledgement bits of the BlockAck that hardware queue 0 captured last. A completion does not clear them."
 
 [[registers.fields]]
 name = "BITMAP"
@@ -15490,7 +15495,7 @@ class = "read-only"
 [[registers]]
 name = "TX_BLOCK_ACK_BITMAP_LOW_Q0"
 offset = 0x152c
-description = "Low 32 acknowledgement bits for completed hardware queue 0, sampled before acknowledging the completion edge."
+description = "Low 32 acknowledgement bits of the BlockAck that hardware queue 0 captured last. A completion does not clear them."
 
 [[registers.fields]]
 name = "BITMAP"
@@ -15500,7 +15505,7 @@ class = "read-only"
 [[registers]]
 name = "TX_BLOCK_ACK_CONTROL_SEQUENCE_Q0"
 offset = 0x1530
-description = "Control bits 19:16 and starting sequence bits 15:4 for completed hardware queue 0, sampled before acknowledging the completion edge."
+description = "Control bits 19:16 and starting sequence bits 15:4 of the BlockAck that hardware queue 0 captured last. A completion does not clear them."
 
 [[registers.fields]]
 name = "STARTING_SEQUENCE"
@@ -15616,6 +15621,7 @@ description = "Observed as zero in the vendor's store of the whole word (libpp[h
 name = "ENTRY_PEER_LOW%s"
 offset = 0x1800
 dim = { count = 25, stride = 0x28 }
+store-without-read = { sources = ["BLOB_KEY_ENTRY_WHOLE_STORES_20261224"] }
 description = "Word zero of an entry: the first four peer address bytes, little endian."
 
 [[registers.fields]]
@@ -15629,6 +15635,7 @@ write-range = { min = 0x0, max = 0xffffffff }
 name = "ENTRY_PEER_CONTROL%s"
 offset = 0x1804
 dim = { count = 25, stride = 0x28 }
+store-without-read = { sources = ["BLOB_KEY_ENTRY_WHOLE_STORES_20261224"] }
 description = "Word one of a key entry: peer bytes 4..5 and control fields. The three-bit cipher selector and WEP104/GCMP-256 flags are decoded by independent vendor setter/getter paths. Bit 17 remains unidentified."
 
 [[registers.fields]]
@@ -15688,6 +15695,12 @@ description = "Set unless the logical key index is three."
 write-range = { min = 0x0, max = 0x1 }
 
 [[registers.fields]]
+name = "BITS_28_29_OPAQUE"
+bits = "29:28"
+class = "plain"
+description = "Zero in every store of the vendor's. After an erasure that kept what it read, 16 entries of 25 held one of them set."
+
+[[registers.fields]]
 name = "LOGICAL_KEY_INDEX"
 values = [{ name = "PAIRWISE", value = 0 }, { name = "WITHOUT_FLAG", value = 3 }]
 bits = "31:30"
@@ -15699,6 +15712,7 @@ write-range = { min = 0x0, max = 0x3 }
 name = "ENTRY_KEY_WORD_0%s"
 offset = 0x1808
 dim = { count = 25, stride = 0x28 }
+store-without-read = { sources = ["BLOB_KEY_ENTRY_WHOLE_STORES_20261224"] }
 description = "Temporal key bytes 0 to 3 of an entry, little endian."
 
 [[registers.fields]]
@@ -15712,6 +15726,7 @@ write-range = { min = 0x0, max = 0xffffffff }
 name = "ENTRY_KEY_WORD_1%s"
 offset = 0x180c
 dim = { count = 25, stride = 0x28 }
+store-without-read = { sources = ["BLOB_KEY_ENTRY_WHOLE_STORES_20261224"] }
 description = "Temporal key bytes 4 to 7 of an entry, little endian."
 
 [[registers.fields]]
@@ -15725,6 +15740,7 @@ write-range = { min = 0x0, max = 0xffffffff }
 name = "ENTRY_KEY_WORD_2%s"
 offset = 0x1810
 dim = { count = 25, stride = 0x28 }
+store-without-read = { sources = ["BLOB_KEY_ENTRY_WHOLE_STORES_20261224"] }
 description = "Temporal key bytes 8 to 11 of an entry, little endian."
 
 [[registers.fields]]
@@ -15738,6 +15754,7 @@ write-range = { min = 0x0, max = 0xffffffff }
 name = "ENTRY_KEY_WORD_3%s"
 offset = 0x1814
 dim = { count = 25, stride = 0x28 }
+store-without-read = { sources = ["BLOB_KEY_ENTRY_WHOLE_STORES_20261224"] }
 description = "Temporal key bytes 12 to 15 of an entry, little endian."
 
 [[registers.fields]]
@@ -15751,6 +15768,7 @@ write-range = { min = 0x0, max = 0xffffffff }
 name = "ENTRY_KEY_WORD_4%s"
 offset = 0x1818
 dim = { count = 25, stride = 0x28 }
+store-without-read = { sources = ["BLOB_KEY_ENTRY_WHOLE_STORES_20261224"] }
 description = "Project-assigned key-material word 4. Inspected 32-byte GCMP and TKIP publications copy key bytes 16..19 here; the TKIP tail contains Michael MIC-key material. A 16-byte CCMP or GCMP setter leaves this word unchanged. The separate entry-clear operation zeros it. Storage does not establish hardware MIC computation or arbitrary key-length support."
 
 [[registers.fields]]
@@ -15764,6 +15782,7 @@ write-range = { min = 0x0, max = 0xffffffff }
 name = "ENTRY_KEY_WORD_5%s"
 offset = 0x181c
 dim = { count = 25, stride = 0x28 }
+store-without-read = { sources = ["BLOB_KEY_ENTRY_WHOLE_STORES_20261224"] }
 description = "Project-assigned key-material word 5. Inspected 32-byte GCMP and TKIP publications copy key bytes 20..23 here; the TKIP tail contains Michael MIC-key material. A 16-byte CCMP or GCMP setter leaves this word unchanged. The separate entry-clear operation zeros it. Storage does not establish hardware MIC computation or arbitrary key-length support."
 
 [[registers.fields]]
@@ -15777,6 +15796,7 @@ write-range = { min = 0x0, max = 0xffffffff }
 name = "ENTRY_KEY_WORD_6%s"
 offset = 0x1820
 dim = { count = 25, stride = 0x28 }
+store-without-read = { sources = ["BLOB_KEY_ENTRY_WHOLE_STORES_20261224"] }
 description = "Project-assigned key-material word 6. Inspected 32-byte GCMP and TKIP publications copy key bytes 24..27 here; the TKIP tail contains Michael MIC-key material. A 16-byte CCMP or GCMP setter leaves this word unchanged. The separate entry-clear operation zeros it. Storage does not establish hardware MIC computation or arbitrary key-length support."
 
 [[registers.fields]]
@@ -15790,6 +15810,7 @@ write-range = { min = 0x0, max = 0xffffffff }
 name = "ENTRY_KEY_WORD_7%s"
 offset = 0x1824
 dim = { count = 25, stride = 0x28 }
+store-without-read = { sources = ["BLOB_KEY_ENTRY_WHOLE_STORES_20261224"] }
 description = "Project-assigned key-material word 7. Inspected 32-byte GCMP and TKIP publications copy key bytes 28..31 here; the TKIP tail contains Michael MIC-key material. A 16-byte CCMP or GCMP setter leaves this word unchanged. The separate entry-clear operation zeros it. Storage does not establish hardware MIC computation or arbitrary key-length support."
 
 [[registers.fields]]
