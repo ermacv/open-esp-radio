@@ -100,7 +100,7 @@ use oer_protocols_ieee80211_wire::block_ack::frame::{
 };
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::qos::Tid;
-use pressure::{Decision, Keep, Kind, Link, Need, Place, Places, Pressure, Slotted};
+use pressure::{Decision, Kind, Link, Need, Place, Places, Pressure, Slotted};
 
 /// The Action subtype of a management frame.
 ///
@@ -316,17 +316,18 @@ pub(super) struct Links<
     'id,
     I: InterfaceRole,
     K: Ieee80211Capabilities,
+    H,
     const COUNT: usize,
     const GROUPS: usize,
     const BANKS: usize,
     const WINDOW: usize,
 > {
     pub(super) senders: Senders<'a, 'id, K, I, COUNT, GROUPS>,
-    pub(super) agreements: &'a mut Agreements<'id, I, K, COUNT, BANKS, WINDOW>,
+    pub(super) agreements: &'a mut Agreements<'id, I, K, H, COUNT, BANKS, WINDOW>,
 }
 
-impl<'id, I, K, const COUNT: usize, const GROUPS: usize, const BANKS: usize, const WINDOW: usize>
-    Links<'_, 'id, I, K, COUNT, GROUPS, BANKS, WINDOW>
+impl<'id, I, K, H, const COUNT: usize, const GROUPS: usize, const BANKS: usize, const WINDOW: usize>
+    Links<'_, 'id, I, K, H, COUNT, GROUPS, BANKS, WINDOW>
 where
     I: InterfaceRole,
     K: Ieee80211Capabilities,
@@ -349,14 +350,14 @@ where
 
 /// The pressure rule over what this half offers: units in their staging places,
 /// and MSDUs whole in their contexts.
-type Waiting<'id> = Pressure<UnitHandle<'id>, WholeMsdu<'id>, PLACES, CONTEXTS>;
+type Waiting<'id, H> = Pressure<Lendable<'id, H>, WholeMsdu<'id>, PLACES, CONTEXTS>;
 
 /// What the rule decided of either.
-type Decided<'f, 'id, const PEERS: usize> =
-    Decision<'f, UnitHandle<'id>, WholeMsdu<'id>, Lendable, Msdu, Peer<PEERS>>;
+type Decided<'f, 'id, H, const PEERS: usize> =
+    Decision<'f, Lendable<'id, H>, WholeMsdu<'id>, Msdu, Peer<PEERS>>;
 
 /// A unit has the slot of its place, which no other is in.
-impl Slotted<PLACES> for UnitHandle<'_> {
+impl<H> Slotted<PLACES> for Lendable<'_, H> {
     fn slot(&self) -> Index<PLACES> {
         self.place()
     }
@@ -437,14 +438,17 @@ impl<'s, 'p, 'id, P: DataPlanePort<'id>, N, C, const PEERS: usize>
     }
 
     /// The staged unit of `handle`, as it was received.
-    pub(super) fn view(&self, handle: &UnitHandle<'id>) -> Received<'_, P::Meta> {
+    pub(super) fn view<'u>(
+        &'u self,
+        handle: &'u UnitHandle<'id, P::Held>,
+    ) -> Received<'u, P::Meta> {
         self.round.unit(handle)
     }
 }
 
 /// The receive half's state while the data runs.
-pub struct Receive<'id> {
-    delivery: Delivery<'id>,
+pub struct Receive<'id, H> {
+    delivery: Delivery<'id, H>,
     /// The MSDUs of the unit being delivered, found before any is written:
     /// kept in place and filled again for each unit. What is decided of the unit
     /// borrows them.
@@ -452,9 +456,9 @@ pub struct Receive<'id> {
 }
 
 /// What a decision about a received unit is carried out on.
-struct Delivery<'id> {
+struct Delivery<'id, H> {
     /// The pressure rule: what waits for the network, the units it holds.
-    pressure: Waiting<'id>,
+    pressure: Waiting<'id, H>,
     /// The MSDUs that come in fragments.
     fragments: Fragments<'id>,
     refusals: RxRefusals,
@@ -462,7 +466,7 @@ struct Delivery<'id> {
     windows_moved: u16,
 }
 
-impl<'id> Receive<'id> {
+impl<'id, H> Receive<'id, H> {
     pub(super) const fn new(late: Duration, fragments: Fragments<'id>) -> Self {
         Self {
             delivery: Delivery {
@@ -505,9 +509,9 @@ impl<'id> Receive<'id> {
     pub(super) fn foreign<P, N, C, const PEERS: usize>(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        handle: UnitHandle<'id>,
+        handle: UnitHandle<'id, H>,
     ) where
-        P: DataPlanePort<'id>,
+        P: DataPlanePort<'id, Held = H>,
     {
         section.round.release(handle);
         self.delivery.refusals.count(RxRefusal::Foreign);
@@ -574,7 +578,7 @@ impl<'id> Receive<'id> {
         parts: &mut S,
     ) -> Rounded
     where
-        P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+        P: EnginePort<'id, PEERS, BYTES, FRAMES, Held = H>,
         N: Receives<P::Lent, PEERS>,
         C: Told<'id>,
         S: Parts<'id, P, PEERS, BYTES, FRAMES>,
@@ -619,9 +623,8 @@ impl<'id> Receive<'id> {
         let mut staged: usize = 0;
         while let Some(unit) = section.round.staged() {
             staged = staged.saturating_add(1);
-            // Taken as it is looked at, and released unless it is kept.
-            let handle = unit.take();
-            match parts.staged(self, &mut section, handle) {
+            // It comes taken, and is released unless it is kept.
+            match parts.staged(self, &mut section, unit) {
                 LastPlace::Taken => parts.hole_gives_way(now),
                 LastPlace::Free => {}
             }
@@ -662,12 +665,12 @@ impl<'id> Receive<'id> {
     >(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        links: Links<'_, 'id, I, K, COUNT, GROUPS, BANKS, WINDOW>,
+        links: Links<'_, 'id, I, K, H, COUNT, GROUPS, BANKS, WINDOW>,
         others: Length<PLACES>,
-        handle: UnitHandle<'id>,
+        handle: UnitHandle<'id, H>,
     ) -> LastPlace
     where
-        P: DataPlanePort<'id, Caps = K>,
+        P: DataPlanePort<'id, Caps = K, Held = H>,
         N: Receives<P::Lent, PEERS>,
         C: Told<'id>,
         I: InterfaceRole,
@@ -685,7 +688,11 @@ impl<'id> Receive<'id> {
             }
             section.told.client(event);
         }
-        match route(&view, &mut senders, now) {
+        let stay = match &handle {
+            UnitHandle::Lendable(_) => Stay::Allowed,
+            UnitHandle::Joined(_) => Stay::Never,
+        };
+        match route(&view, stay, &mut senders, now) {
             Route::Back => {}
             Route::Controller(peer) => {
                 let of = peer.map_or(FrameOf::Stranger(I::ROLE), |peer: PeerOf<I, COUNT>| {
@@ -773,10 +780,10 @@ impl<'id> Receive<'id> {
     >(
         &mut self,
         port: &mut P,
-        links: Links<'_, 'id, I, K, COUNT, GROUPS, BANKS, WINDOW>,
+        links: Links<'_, 'id, I, K, H, COUNT, GROUPS, BANKS, WINDOW>,
         now: Instant,
     ) where
-        P: DataPlanePort<'id, Caps = K>,
+        P: DataPlanePort<'id, Caps = K, Held = H>,
         I: InterfaceRole,
         K: Ieee80211Capabilities,
     {
@@ -805,11 +812,11 @@ impl<'id> Receive<'id> {
     >(
         &mut self,
         port: &mut P,
-        agreements: &mut Agreements<'id, I, K, COUNT, BANKS, WINDOW>,
+        agreements: &mut Agreements<'id, I, K, H, COUNT, BANKS, WINDOW>,
         peer: PeerOf<I, COUNT>,
         now: Instant,
     ) where
-        P: DataPlanePort<'id, Caps = K>,
+        P: DataPlanePort<'id, Caps = K, Held = H>,
         I: InterfaceRole,
         K: Ieee80211Capabilities,
     {
@@ -840,13 +847,13 @@ impl<'id> Receive<'id> {
     >(
         &mut self,
         port: &mut P,
-        links: Links<'_, 'id, I, K, COUNT, GROUPS, BANKS, WINDOW>,
+        links: Links<'_, 'id, I, K, H, COUNT, GROUPS, BANKS, WINDOW>,
         others: Length<PLACES>,
         network: &mut N,
         told: &mut C,
         now: Instant,
     ) where
-        P: DataPlanePort<'id, Caps = K>,
+        P: DataPlanePort<'id, Caps = K, Held = H>,
         N: Receives<P::Lent, PEERS>,
         C: Told<'id>,
         I: InterfaceRole,
@@ -874,10 +881,10 @@ impl<'id> Receive<'id> {
     >(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        links: Links<'_, 'id, I, K, COUNT, GROUPS, BANKS, WINDOW>,
+        links: Links<'_, 'id, I, K, H, COUNT, GROUPS, BANKS, WINDOW>,
         others: Length<PLACES>,
     ) where
-        P: DataPlanePort<'id>,
+        P: DataPlanePort<'id, Held = H>,
         N: Receives<P::Lent, PEERS>,
         C: Told<'id>,
         I: InterfaceRole,
@@ -904,10 +911,10 @@ impl<'id> Receive<'id> {
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
         senders: &mut Senders<'_, 'id, K, I, COUNT, GROUPS>,
-        handle: UnitHandle<'id>,
+        handle: UnitHandle<'id, H>,
         outside: Length<PLACES>,
     ) where
-        P: DataPlanePort<'id>,
+        P: DataPlanePort<'id, Held = H>,
         N: Receives<P::Lent, PEERS>,
         C: Told<'id>,
         I: InterfaceRole,
@@ -952,23 +959,40 @@ impl<'id> Receive<'id> {
         let link = link(&*section.network, Some(from));
         let places = Section::<P, N, C, PEERS>::places(outside);
         let own = Some(sender.from.own);
-        let need = need(&section.round.unit(&handle), own, &mut self.msdus);
-        let decision =
-            self.delivery
-                .pressure
-                .offer(handle, I::ROLE, (need, link), places, section.now);
-        self.delivery.carry(section, decision);
+        match handle {
+            UnitHandle::Lendable(unit) => {
+                let need = need(&section.round.unit(&unit), own, &mut self.msdus);
+                let decision =
+                    self.delivery
+                        .pressure
+                        .offer(unit, I::ROLE, (need, link), places, section.now);
+                self.delivery.carry(section, decision);
+            }
+            UnitHandle::Joined(unit) => {
+                let read = msdus(&section.round.unit(&unit), own, &mut self.msdus);
+                let frames = read.map(|()| self.msdus.as_slice());
+                match self.delivery.pressure.offer_at_once(I::ROLE, frames, link) {
+                    Ok((copies, peer)) => {
+                        self.delivery.copy(section, unit.into(), copies, peer);
+                    }
+                    Err(reason) => {
+                        section.round.release(unit);
+                        self.delivery.refusals.count(reason);
+                    }
+                }
+            }
+        }
     }
 }
 
-impl<'id> Delivery<'id> {
+impl<'id, H> Delivery<'id, H> {
     /// Carry out what the core decided.
     fn carry<P, N, C, const PEERS: usize>(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        decision: Decided<'_, 'id, PEERS>,
+        decision: Decided<'_, 'id, H, PEERS>,
     ) where
-        P: DataPlanePort<'id>,
+        P: DataPlanePort<'id, Held = H>,
         N: Receives<P::Lent, PEERS>,
     {
         let Section { round, network, .. } = section;
@@ -982,10 +1006,10 @@ impl<'id> Delivery<'id> {
                 network.copied(peer, permit, msdu.frame());
                 self.fragments.free(msdu);
             }
-            Decision::Lend(handle, lendable, msdu, permit, peer) => {
-                match round.write_addresses(&handle, msdu.addresses) {
+            Decision::Lend(mut handle, msdu, permit, peer) => {
+                match round.write_addresses(&mut handle, msdu.addresses) {
                     Ok(()) => {
-                        let lent = round.lend(handle, lendable);
+                        let lent = round.lend(handle);
                         network.lent(peer, permit, lent, msdu.span);
                     }
                     Err(OutsideTheUnit) => {
@@ -997,16 +1021,31 @@ impl<'id> Delivery<'id> {
                 }
             }
             Decision::Copy(handle, copies, peer) => {
-                for (msdu, permit) in copies.each() {
-                    match ethernet(round, &handle, msdu) {
-                        Ok(frame) => network.copied(peer, permit, frame),
-                        Err(OutsideTheUnit) => self.refusals.count(RxRefusal::OutsideTheUnit),
-                    }
-                }
-                // Copied: the unit goes back at the round's close.
-                round.release(handle);
+                self.copy(section, handle.into(), copies, peer);
             }
         }
+    }
+
+    /// Copy the frames of a unit into the storage of the network of `peer`, each with its permit:
+    /// the unit goes back.
+    fn copy<P, N, C, const PEERS: usize>(
+        &mut self,
+        section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
+        mut unit: UnitHandle<'id, H>,
+        copies: Copies<'_, Msdu>,
+        peer: Peer<PEERS>,
+    ) where
+        P: DataPlanePort<'id, Held = H>,
+        N: Receives<P::Lent, PEERS>,
+    {
+        let Section { round, network, .. } = section;
+        for (msdu, permit) in copies.each() {
+            match ethernet(round, &mut unit, msdu) {
+                Ok(frame) => network.copied(peer, permit, frame),
+                Err(OutsideTheUnit) => self.refusals.count(RxRefusal::OutsideTheUnit),
+            }
+        }
+        round.release(unit);
     }
 
     /// What waited goes back undelivered: a unit to the ring at the round's
@@ -1014,9 +1053,9 @@ impl<'id> Delivery<'id> {
     fn give_back<P>(
         &mut self,
         round: &mut Round<'_, 'id, P>,
-        waiter: Kind<UnitHandle<'id>, WholeMsdu<'id>>,
+        waiter: Kind<Lendable<'id, H>, WholeMsdu<'id>>,
     ) where
-        P: DataPlanePort<'id>,
+        P: DataPlanePort<'id, Held = H>,
     {
         match waiter {
             Kind::Unit(handle) => round.release(handle),
@@ -1029,34 +1068,33 @@ impl<'id> Delivery<'id> {
 /// written.
 fn ethernet<'r, 'id, P: DataPlanePort<'id>>(
     round: &'r mut Round<'_, 'id, P>,
-    handle: &UnitHandle<'id>,
+    unit: &'r mut UnitHandle<'id, P::Held>,
     msdu: &Msdu,
 ) -> Result<&'r [u8], OutsideTheUnit> {
-    round.write_addresses(handle, msdu.addresses)?;
+    round.write_addresses(&mut *unit, msdu.addresses)?;
     let start = usize::from(msdu.span.offset);
     let end = start.saturating_add(usize::from(msdu.span.length));
     round
-        .unit(handle)
+        .unit(&*unit)
         .bytes
         .get(start..end)
         .ok_or(OutsideTheUnit)
 }
 
-/// What the unit of `view` needs of the network, from its bytes: one MSDU it may
-/// lend, else the frames to copy, else the reason it is unread. Its MSDUs lie in
+/// What the unit of `view`, which can be lent, needs of the network, from its bytes: one MSDU it
+/// may lend, else the frames to copy, else the reason it is unread. Its MSDUs lie in
 /// `msdus` until the delivery. `own` is the address of the interface that it is for.
 fn need<'f, M>(
     view: &Received<'_, M>,
     own: Option<Eui48>,
     msdus: &'f mut heapless::Vec<Msdu, AMSDU_MSDUS>,
-) -> Need<'f, Lendable, Msdu> {
+) -> Need<'f, Msdu> {
     if let Err(reason) = self::msdus(view, own, msdus) {
         return Need::Unread(reason);
     }
-    match (msdus.as_slice(), view.lendable()) {
-        ([msdu], Some(lendable)) => Need::Lendable(lendable, msdu),
-        (msdus, Some(_)) => Need::Copies(msdus, Keep::Places),
-        (msdus, None) => Need::Copies(msdus, Keep::AtOnce),
+    match msdus.as_slice() {
+        [msdu] => Need::One(msdu),
+        msdus => Need::Copies(msdus),
     }
 }
 
@@ -1122,7 +1160,7 @@ fn offer<
     const WINDOW: usize,
 >(
     section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-    agreements: &mut Agreements<'id, I, K, COUNT, BANKS, WINDOW>,
+    agreements: &mut Agreements<'id, I, K, P::Held, COUNT, BANKS, WINDOW>,
     from: &RxPeer<I, COUNT>,
     action: BlockAckAction,
 ) where
@@ -1169,7 +1207,7 @@ fn ordered<M: RxMetadata, I: InterfaceRole, const COUNT: usize>(
     view: &Received<'_, M>,
     header: &RxHeader,
     peer: PeerOf<I, COUNT>,
-    age: Age,
+    (age, stay): (Age, Stay),
 ) -> Option<RxArrival<COUNT>> {
     let tid = header.qos.filter(|_| individual(header))?.tid();
     Some(RxArrival {
@@ -1182,10 +1220,7 @@ fn ordered<M: RxMetadata, I: InterfaceRole, const COUNT: usize>(
             age,
             carried: carried(view.meta.common()),
         },
-        stay: match view.lendable() {
-            Some(_) => Stay::Allowed,
-            None => Stay::Never,
-        },
+        stay,
     })
 }
 
@@ -1211,6 +1246,7 @@ const fn carried(meta: &RxMeta) -> Carried {
 /// for none, and its number is taken here.
 fn route<'s, 'id, M: RxMetadata, K, I, const COUNT: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
+    stay: Stay,
     senders: &'s mut Senders<'_, 'id, K, I, COUNT, GROUPS>,
     now: Instant,
 ) -> Route<'s, 'id, I, COUNT, GROUPS>
@@ -1259,7 +1295,7 @@ where
     }
     match look(view, header, &mut sender) {
         Ok(_) if fragment(header) => Route::Fragment(sender),
-        Ok(age) => Route::Data(ordered(view, header, from.peer, age)),
+        Ok(age) => Route::Data(ordered(view, header, from.peer, (age, stay))),
         Err(reason) => Route::Refuse(reason),
     }
 }

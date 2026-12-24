@@ -7,6 +7,7 @@ use core::task::{Context, Waker};
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Channel, ChannelWidth, PortPools, RegulatedChannel, Round, Stopped, SupportedChannel,
+    UnitHandle,
 };
 use oer_protocols_ieee80211_core_datapath::engine::Rest as DataRest;
 use oer_protocols_ieee80211_core_installation::{
@@ -140,12 +141,10 @@ fn a_release_waits_for_the_units() {
             oer_protocols_ieee80211_contracts_lower_mac::RxMeta::unavailable(channel.channel()),
         );
         let mut round = Round::open(&mut port, NOW);
-        let handle = round.staged().expect("the ring holds the unit").take();
-        let lendable = round
-            .unit(&handle)
-            .lendable()
-            .expect("the unit can be lent");
-        let unit = round.lend(handle, lendable);
+        let Some(UnitHandle::Lendable(unit)) = round.staged() else {
+            panic!("the ring holds a unit that can be lent");
+        };
+        let unit = round.lend(unit);
         let _rest = round.close();
 
         let permit = party.permit.take().expect("the start returned a permit");

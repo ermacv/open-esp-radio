@@ -502,6 +502,13 @@ fn a_unit_says_whether_its_key_is_still_there_fails_when_every_key_is_present() 
 }
 
 #[test]
+fn a_dropped_unit_keeps_its_place_until_the_stop() {
+    installed(|mut model, rights| {
+        suite::a_dropped_unit_keeps_its_place_until_the_stop(&mut model, rights);
+    });
+}
+
+#[test]
 fn a_round_services_the_ring_once() {
     installed(|mut model, rights| {
         suite::a_round_services_the_ring_once(&mut model, rights, MODEL_PLACES, |model| {
@@ -560,7 +567,9 @@ fn an_empty_ring_is_serviced_once_a_round_too() {
             }
             let before = model.port.counts().services;
             let mut round = Round::open(&mut model.port, oer_portable_time_values::Instant::EPOCH);
-            let given = (0..landed + 2).filter(|_| round.staged().is_some()).count();
+            let given = (0..landed + 2)
+                .filter_map(|_| round.staged().map(|unit| round.release(unit)))
+                .count();
             assert_eq!(given, landed);
             let _ = round.close();
             assert_eq!(model.port.counts().services, before + 1);
@@ -580,16 +589,20 @@ fn a_units_addresses_are_written_before_its_ether_type() {
             .port
             .land(&frame, RxMeta::unavailable(channel(1).channel()));
         let mut round = Round::open(&mut model.port, oer_portable_time_values::Instant::EPOCH);
-        let handle = round.staged().expect("the ring held a unit").take();
+        let mut handle = round.staged().expect("the ring held a unit");
         let addresses = |ether_type_at| EthernetAddresses {
             destination: Eui48::new([1, 2, 3, 4, 5, 6]),
             source: Eui48::new([7, 8, 9, 10, 11, 12]),
             ether_type_at,
         };
         for outside in [11, 41] {
-            assert!(round.write_addresses(&handle, addresses(outside)).is_err());
+            assert!(
+                round
+                    .write_addresses(&mut handle, addresses(outside))
+                    .is_err()
+            );
         }
-        assert!(round.write_addresses(&handle, addresses(30)).is_ok());
+        assert!(round.write_addresses(&mut handle, addresses(30)).is_ok());
         let mut expected = frame;
         expected[18..30].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
         assert_eq!(round.unit(&handle).bytes, expected);
@@ -1247,6 +1260,12 @@ fails! { life:
     a_unit_fails_when_a_loan_frees_its_place: LendFreesPlace,
         "a lent unit keeps the network's units out",
         |model, rights| suite::a_unit_is_in_one_place(model, rights);
+    a_dropped_unit_fails_when_the_stop_leaves_its_place: DroppedKeepsPlace,
+        "the stop freed the place",
+        |model, rights| suite::a_dropped_unit_keeps_its_place_until_the_stop(model, rights);
+    a_dropped_unit_fails_when_a_round_frees_its_place: DroppedFreesPlace,
+        "nobody learned whose place that was",
+        |model, rights| suite::a_dropped_unit_keeps_its_place_until_the_stop(model, rights);
     a_buffer_being_written_fails_when_it_is_forgotten: LentForgotten,
         "a buffer lent keeps the memory out",
         |model, rights| suite::a_buffer_being_written_keeps_the_memory_out(model, rights);

@@ -4,6 +4,8 @@
 //! in any task of any hart. Its drop puts the handle to rest in the set of its [`Home`] and says so
 //! ([`Home::came`]). Nothing else brings it back, and nothing else has to be told.
 
+use core::marker::PhantomData;
+
 use super::{ArenaPlace, Brand, Handle, HandleSet};
 
 /// Where the loans of a brand come home to, and who is told.
@@ -16,13 +18,39 @@ pub trait Home: Sized + 'static {
     /// The set where their handles rest.
     const SET: &'static HandleSet<Self::Brand>;
 
-    /// A handle has come to rest in [`Self::SET`].
+    /// A [`Loan`]'s handle has come to rest in [`Self::SET`].
     fn came();
 }
 
 /// The bytes asked for lie beyond the loan's: nothing changed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Beyond;
+
+/// A held buffer that finds its own way home: let go, its handle rests in the set of its [`Home`].
+///
+/// It is the handle's size and gives no bytes itself: [`Arena::held_bytes`](super::Arena::held_bytes)
+/// does. Whoever is to be told that it came home is told by who lets it go: [`Home::came`] is a
+/// [`Loan`]'s, which is let go where nobody looks.
+#[must_use = "a buffer that is let go is home"]
+pub struct Held<H: Home> {
+    pub(super) handle: Handle<H::Brand>,
+}
+
+impl<H: Home> Drop for Held<H> {
+    fn drop(&mut self) {
+        // The one handle goes on: what is left here is dropped with its owner and gives no bytes.
+        H::SET.put(self.handle.passed_on());
+    }
+}
+
+/// Says that a loan came home, as it is dropped.
+struct Came<H: Home>(PhantomData<H>);
+
+impl<H: Home> Drop for Came<H> {
+    fn drop(&mut self) {
+        H::came();
+    }
+}
 
 /// A buffer on loan: its handle and the place its arena holds, three words of the chip's.
 ///
@@ -32,26 +60,29 @@ pub struct Beyond;
 /// [`Arena::loan`](super::Arena::loan) alone makes one.
 pub struct Loan<H: Home, const BYTES: usize> {
     place: &'static ArenaPlace<H::Brand, BYTES>,
-    handle: Handle<H::Brand>,
+    held: Held<H>,
+    /// Behind the handle, so that it says so once the handle rests: fields are dropped in their order.
+    _came: Came<H>,
 }
 
 impl<H: Home, const BYTES: usize> Loan<H, BYTES> {
-    /// The loan of `handle`, whose buffer lies in `place`: the arena's own of its brand.
-    pub(super) const fn of(
-        place: &'static ArenaPlace<H::Brand, BYTES>,
-        handle: Handle<H::Brand>,
-    ) -> Self {
-        Self { place, handle }
+    /// The loan of `held`, whose buffer lies in `place`: the arena's own of its brand.
+    pub(super) const fn of(place: &'static ArenaPlace<H::Brand, BYTES>, held: Held<H>) -> Self {
+        Self {
+            place,
+            held,
+            _came: Came(PhantomData),
+        }
     }
 
     /// The bytes lent.
     pub fn bytes(&self) -> &[u8] {
-        self.place.bytes(&self.handle)
+        self.place.bytes(&self.held.handle)
     }
 
     /// The bytes lent, to write.
     pub fn bytes_mut(&mut self) -> &mut [u8] {
-        self.place.bytes_mut(&mut self.handle)
+        self.place.bytes_mut(&mut self.held.handle)
     }
 
     /// Begin the bytes `by` later.
@@ -60,16 +91,8 @@ impl<H: Home, const BYTES: usize> Loan<H, BYTES> {
     ///
     /// [`Beyond`]: there are fewer bytes than that.
     pub fn advance(&mut self, by: usize) -> Result<(), Beyond> {
-        self.handle.span = self.handle.span.after(by).ok_or(Beyond)?;
+        self.held.handle.span = self.held.handle.span.after(by).ok_or(Beyond)?;
         Ok(())
-    }
-}
-
-impl<H: Home, const BYTES: usize> Drop for Loan<H, BYTES> {
-    fn drop(&mut self) {
-        // The one handle goes on: what is left here is dropped with the loan and gives no bytes.
-        H::SET.put(self.handle.passed_on());
-        H::came();
     }
 }
 

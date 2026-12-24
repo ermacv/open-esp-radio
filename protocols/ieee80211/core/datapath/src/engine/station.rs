@@ -21,7 +21,7 @@ use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffSource, FrameRoom, GroupIs, GroupPlace, InterfaceProtection, InterfaceRole, KeyStays,
-    KeyWritten, LayingBlock, LinkCommands, ManagementTxPlan, NewGroup, PhyRate, PortBase, Seal,
+    KeyWritten, LayingBlock, LinkCommands, ManagementTxPlan, NewGroup, PhyRate, ReceivePort, Seal,
     Station, StationHe, StationReceive, SupportedEdca, TxResponse, ValueCommand,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
@@ -788,7 +788,7 @@ where
 fn part<
     's,
     'id,
-    P: PortBase<'id>,
+    P: ReceivePort<'id>,
     S,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -1406,7 +1406,7 @@ where
 impl<'id, P, const GROUPS: usize, const AGREEMENTS: usize, const WINDOW: usize>
     Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>
 where
-    P: PortBase<'id>,
+    P: ReceivePort<'id>,
 {
     /// Lay `frame` at the tail of its list, numbered, and sealed when it is to be.
     ///

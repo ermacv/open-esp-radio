@@ -33,7 +33,7 @@ use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, DataPlanePort, HardwareIs, ManagementTxPlan, OpenGate, PhyRate, PortBase,
-    PortRates, QueueNow, Station, Stopped, TxTypes, UnitHandle, Waiting,
+    PortRates, QueueNow, ReceivePort, Station, Stopped, TxTypes, UnitHandle, Waiting,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, RxLane};
 use oer_protocols_ieee80211_wire::ccmp::CcmpKeyId;
@@ -50,7 +50,7 @@ use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 /// while it is stopped, and rest at each radio's stop.
 pub struct Part<
     'id,
-    P: PortBase<'id>,
+    P: ReceivePort<'id>,
     I: InterfaceRole,
     const COUNT: usize,
     const GROUPS: usize,
@@ -71,7 +71,7 @@ pub struct Part<
     /// and has none here: its slots are the group's own ([`GroupPeer`]).
     pub(super) groups: [GroupPlace<'id, I, GroupKey>; GROUPS],
     /// The peers' receive agreements and the reorder.
-    pub(super) agreements: Agreements<'id, I, P::Caps, COUNT, AGREEMENTS, WINDOW>,
+    pub(super) agreements: Agreements<'id, I, P::Caps, P::Held, COUNT, AGREEMENTS, WINDOW>,
     /// The interface's receive rule's place, which its controller sets
     /// ([`FlowingData::rule`](super::FlowingData::rule)).
     pub(super) rule: RulePlace<'id, I>,
@@ -122,7 +122,7 @@ pub(super) enum Asked<W> {
 
 impl<
     'id,
-    P: PortBase<'id>,
+    P: ReceivePort<'id>,
     I: InterfaceRole,
     const COUNT: usize,
     const GROUPS: usize,
@@ -450,15 +450,15 @@ pub trait Parts<
     /// is nobody's ([`Receive::foreign`]).
     fn staged<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'id>,
+        receive: &mut Receive<'id, P::Held>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        handle: UnitHandle<'id>,
+        handle: UnitHandle<'id, P::Held>,
     ) -> LastPlace;
 
     /// Deliver what the reorder released ([`Receive::ready`]).
     fn ready<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'id>,
+        receive: &mut Receive<'id, P::Held>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
     );
 
@@ -968,9 +968,9 @@ where
 
     fn staged<N: Receives<P::Lent, 1>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'id>,
+        receive: &mut Receive<'id, P::Held>,
         section: &mut Section<'_, '_, 'id, P, N, C, 1>,
-        handle: UnitHandle<'id>,
+        handle: UnitHandle<'id, P::Held>,
     ) -> LastPlace {
         let own = self.own();
         let part = &mut self.0;
@@ -987,7 +987,7 @@ where
 
     fn ready<N: Receives<P::Lent, 1>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'id>,
+        receive: &mut Receive<'id, P::Held>,
         section: &mut Section<'_, '_, 'id, P, N, C, 1>,
     ) {
         receive.ready(section, self.0.links(), Length::ZERO);
@@ -1094,9 +1094,9 @@ where
 
     fn staged<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'id>,
+        receive: &mut Receive<'id, P::Held>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        handle: UnitHandle<'id>,
+        handle: UnitHandle<'id, P::Held>,
     ) -> LastPlace {
         let own = self.own();
         let part = &mut self.0;
@@ -1113,7 +1113,7 @@ where
 
     fn ready<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'id>,
+        receive: &mut Receive<'id, P::Held>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
     ) {
         receive.ready(section, self.0.links(), Length::ZERO);
@@ -1285,9 +1285,9 @@ where
 
     fn staged<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'id>,
+        receive: &mut Receive<'id, P::Held>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        handle: UnitHandle<'id>,
+        handle: UnitHandle<'id, P::Held>,
     ) -> LastPlace {
         let own = self.own();
         let (station, access_point, ..) = self;
@@ -1309,7 +1309,7 @@ where
 
     fn ready<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'id>,
+        receive: &mut Receive<'id, P::Held>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
     ) {
         let (station, access_point, ..) = self;
@@ -1344,7 +1344,7 @@ where
 
 impl<
     'id,
-    P: PortBase<'id>,
+    P: ReceivePort<'id>,
     I: InterfaceRole,
     const COUNT: usize,
     const GROUPS: usize,
@@ -1361,7 +1361,7 @@ impl<
 
 impl<
     'id,
-    P: PortBase<'id>,
+    P: ReceivePort<'id>,
     const CLIENTS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -1380,7 +1380,7 @@ impl<
 
 impl<
     'id,
-    P: PortBase<'id>,
+    P: ReceivePort<'id>,
     const CLIENTS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -1398,7 +1398,7 @@ impl<
 
 impl<
     'id,
-    P: PortBase<'id> + TxTypes,
+    P: ReceivePort<'id> + TxTypes,
     T,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
@@ -1420,7 +1420,7 @@ impl<
 
 impl<
     'id,
-    P: PortBase<'id> + TxTypes,
+    P: ReceivePort<'id> + TxTypes,
     T,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -1434,7 +1434,7 @@ impl<
 
 impl<
     'id,
-    P: PortBase<'id> + TxTypes,
+    P: ReceivePort<'id> + TxTypes,
     T,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
@@ -1452,7 +1452,7 @@ impl<
 
 impl<
     'id,
-    P: PortBase<'id> + TxTypes,
+    P: ReceivePort<'id> + TxTypes,
     T,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -1471,7 +1471,7 @@ impl<
 
 impl<
     'id,
-    P: PortBase<'id> + TxTypes,
+    P: ReceivePort<'id> + TxTypes,
     T,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
@@ -1495,7 +1495,7 @@ impl<
 
 impl<
     'id,
-    P: PortBase<'id> + TxTypes,
+    P: ReceivePort<'id> + TxTypes,
     T,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
@@ -1517,7 +1517,7 @@ impl<
 
 impl<
     'id,
-    P: PortBase<'id>,
+    P: ReceivePort<'id>,
     I: InterfaceRole,
     const COUNT: usize,
     const GROUPS: usize,
@@ -1528,7 +1528,7 @@ impl<
     /// Who sends to the interface.
     pub(super) fn links(
         &mut self,
-    ) -> Links<'_, 'id, I, P::Caps, COUNT, GROUPS, AGREEMENTS, WINDOW> {
+    ) -> Links<'_, 'id, I, P::Caps, P::Held, COUNT, GROUPS, AGREEMENTS, WINDOW> {
         let Self {
             own,
             data,

@@ -297,17 +297,28 @@ gate is not closed again and an open one not opened
 (`Sealed`, which only this crate makes: `tests/ui/sealed_round.rs`), and
 `Round` is the contract's: it borrows the port, opens once
 (`round_open`), services the ring once at its first `staged`, hands each
-staged unit in ring order (`Unit::view`, `Unit::take`), names a taken unit
-by its `UnitHandle` (`Round::unit`, `Round::lend`, `Round::release`) and
-returns at its close every unit not taken (`round_close`), with what comes
-next (`Rest`). A unit stays in the port's staging place from the ring's
-service to its return and is read in place: its `RxHead`, classified once
+staged unit in ring order, taken, as its `UnitHandle` (`Round::unit`,
+`Round::lend`, `Round::release`) and returns at its close every unit released
+or never asked for (`round_close`), with what comes
+next (`Rest`). A unit keeps the port's staging place from the ring's
+service to its return and is read where it lies: its `RxHead`, classified once
 at its staging, is a data or a management frame's decoded `RxHeader`, or a
 control frame's Frame Control (a BlockAckReq), whose reader parses its
 bytes; a frame that is neither is counted and goes back to the ring at its
 staging, as a frame the air damaged.
 
-A taken unit is read without a question. A place is an `Index<PLACES>` the port
+**The owner of a taken unit's buffer goes with the unit.** The port makes it as the unit is taken
+(`ReceivePort::Held`), and from then on its table has of that place the head and the evidence
+alone. A unit that can be lent and one that cannot are two types (`Lendable`, `Joined`): a loan
+takes the first alone, so a port is never asked to lend what lies in no buffer. The octets of a
+joined unit stay in the port's table, and its handle is an index of it: that the port still has
+them is the handle's word and no type's, so a port reads no octets for any other place.
+
+A unit whose owner is dropped brings its buffer home by itself, and the next round's opening
+takes it, whether a loan is out or not. Nobody learns whose place that was: it stays taken until
+the radio's stop, which frees it (the suite's `a_dropped_unit_keeps_its_place_until_the_stop`).
+
+A place is an `Index<PLACES>` the port
 makes of an index of its own places, widened; the contract, the round and an
 engine carry it and reduce nothing. The port's table is as long as its places
 (`STAGING`, at most `PLACES`, checked when a round over the port is built) and has

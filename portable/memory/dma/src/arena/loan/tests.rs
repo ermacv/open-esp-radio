@@ -41,8 +41,8 @@ fn a_loan_gives_its_own_bytes_and_comes_home_whole_by_its_drop() {
         arena.bytes_mut(handle).fill(value);
     }
     let last = handles.pop().unwrap();
-    let mut second: Loan<Port, 96> = arena.loan(handles.pop().unwrap());
-    let first: Loan<Port, 96> = arena.loan(handles.pop().unwrap());
+    let mut second: Loan<Port, 96> = arena.loan(arena.hold(handles.pop().unwrap()));
+    let first: Loan<Port, 96> = arena.loan(arena.hold(handles.pop().unwrap()));
     crosses(&first);
     assert_eq!(
         (first.bytes(), second.bytes()),
@@ -60,9 +60,9 @@ fn a_loan_gives_its_own_bytes_and_comes_home_whole_by_its_drop() {
 
     // What its holder keeps of a buffer goes on loan, and no more.
     let mut kept = first;
-    assert_eq!(kept.handle.keep(25), Err(Beyond));
-    assert_eq!(kept.handle.keep(5), Ok(()));
-    assert_eq!(kept.handle.keep(6), Err(Beyond));
+    assert_eq!(kept.held.handle.keep(25), Err(Beyond));
+    assert_eq!(kept.held.handle.keep(5), Ok(()));
+    assert_eq!(kept.held.handle.keep(6), Err(Beyond));
     let first = kept;
     assert_eq!(first.bytes(), [1; 5]);
 

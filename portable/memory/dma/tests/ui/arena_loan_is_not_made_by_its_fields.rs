@@ -34,11 +34,11 @@ impl Home for Port {
 
 /// An arena lends out of its own place.
 pub fn lent(arena: &RxArena, handle: Handle<Rx>) -> Loan<Port, 256> {
-    arena.loan(handle)
+    arena.loan(arena.hold(handle))
 }
 
 /// Nor by its fields over a place given by hand.
 #[cfg(ui_reject)]
-pub fn by_its_fields(place: &'static ArenaPlace<Rx, 256>, handle: Handle<Rx>) -> Loan<Port, 256> {
-    Loan { place, handle } // ui-error: E0451
+pub fn by_its_fields(place: &'static ArenaPlace<Rx, 256>, held: Held<Port>) -> Loan<Port, 256> {
+    Loan { place, held } // ui-error: cannot construct `oer_portable_memory_dma::arena::Loan<_, _>` with struct literal syntax due to private fields
 }
