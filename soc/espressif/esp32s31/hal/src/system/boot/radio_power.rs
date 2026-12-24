@@ -49,7 +49,8 @@ impl<P: Placement> RadioPower<P> {
     /// SOURCE: the register model (`pmu.toml`, each reset 0);
     /// `HW_S31_RADIO_POWER_ON_WORDS_20261128`, the three after a power cycle;
     /// `HW_S31_WARM_RESETS_PMU_20261128`, the three kept by three of three software
-    /// resets; ESP-IDF 0c0ba6b1 for the later loader.
+    /// resets; `HW_S31_RADIO_POWER_AT_REST_20261224`, the three at rest after this
+    /// step, whatever reset came before; ESP-IDF 0c0ba6b1 for the later loader.
     pub fn rest(&mut self, active: &mut ActivePower<Plls, P>) {
         crate::radio::modem::ops::power_off_rf_circuits(&mut self.pmu);
         active.rest_baseband_i2c();
