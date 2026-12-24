@@ -67,6 +67,16 @@ fn the_cpu_clock_s_owner_is_sampled_in_place_and_rests_in_the_output() {
     assert_eq!(ready.map(|ready| ready.cpu_clock.id), Some(clock));
 }
 
+/// Without a rate no hold is right: the refusal comes with the words of a reset installed,
+/// and nothing after it.
+#[test]
+fn without_the_slow_clock_s_rate_nothing_is_adopted() {
+    let log = Log::new();
+    let refused = initialize(log.owners(), |_| Err(NoSlowClock));
+    assert!(matches!(refused, Err(Unadopted::SlowClock(NoSlowClock))));
+    assert_eq!(log.operations(), [Op::Cores]);
+}
+
 #[test]
 fn an_unsupported_cpu_clock_stops_the_adoption_with_its_watchdog_armed() {
     let log = Log::new();
@@ -83,7 +93,9 @@ fn an_unsupported_cpu_clock_stops_the_adoption_with_its_watchdog_armed() {
         ..Log::new()
     };
     let failure = UnsupportedCpuClock::UnknownRate;
-    assert!(matches!(initialize(log.owners(), arm), Err(error) if error == failure));
+    assert!(
+        matches!(initialize(log.owners(), arm), Err(Unadopted::CpuClock(error)) if error == failure)
+    );
     assert_eq!(
         log.operations(),
         [Op::Cores, Op::Arm, Op::Cpu],

@@ -10,7 +10,7 @@ use oer_protocols_network_wire::ip::IpProtocol;
 
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::Instant;
-use oer_portable_values_bounded::Length;
+use oer_portable_values_bounded::{Length, copy};
 use oer_portable_values_wire::Writer;
 use oer_protocols_ieee802_wire::ethernet::{self, EthernetHeader};
 use oer_protocols_network_contracts_ethernet::{
@@ -398,12 +398,17 @@ fn write_echo(
     reply: [u8; icmp::ECHO_HEADER_LEN],
     data: &[u8],
 ) -> Result<(), FillFailed> {
-    let mut writer = Writer::new(slot);
-    writer
-        .write(headers)
-        .and_then(|()| writer.write(&reply))
-        .and_then(|()| writer.write(data))
-        .map_err(|_| FillFailed::SlotTooShort)
+    let (network, rest) = slot
+        .split_first_chunk_mut()
+        .ok_or(FillFailed::SlotTooShort)?;
+    *network = *headers;
+    let (echo, rest) = rest
+        .split_first_chunk_mut()
+        .ok_or(FillFailed::SlotTooShort)?;
+    *echo = reply;
+    let place = rest.get_mut(..data.len()).ok_or(FillFailed::SlotTooShort)?;
+    copy(place, data);
+    Ok(())
 }
 
 /// A UDP datagram's headers: its flow's template, borrowed from what its

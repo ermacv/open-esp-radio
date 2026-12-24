@@ -1,8 +1,8 @@
 //! The sender's capabilities, and the air's rates of the service's.
 use oer_hil_services_radio_pair as service;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Band, FormatWidths, HardwareService, Ieee80211Capabilities, LowerMacCapabilities, PhyFormat,
-    PhyRate, RateSupport, ReceiveRule, Support, Width,
+    Band, FormatWidths, Ieee80211Capabilities, LowerMacCapabilities, PhyFormat, PhyRate,
+    RateSupport, ReceiveRule, Support, Width,
 };
 use oer_protocols_ieee80211_wire::phy::{
     Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, HtGuardInterval, HtMcs, HtRate, LegacyRate,
@@ -11,8 +11,7 @@ use oer_protocols_ieee80211_wire::phy::{
 use service::Rate;
 
 /// The capabilities the probe's rates, contention and lifetime are checked
-/// against: the chip's queue count and backoff field; non-HT, HT and HE
-/// rates of one stream.
+/// against: the chip's backoff field; non-HT, HT and HE rates of one stream.
 pub(super) struct Caps;
 
 impl Ieee80211Capabilities for Caps {
@@ -31,20 +30,22 @@ impl Ieee80211Capabilities for Caps {
             he_max_mcs: HeMcs::new(9),
             he_dcm: Support::Unsupported,
             he_ldpc: Support::Unsupported,
-            spatial_streams: 1,
+            spatial_streams: oer_protocols_ieee80211_wire::phy::SpatialStreams::ONE,
         },
-        services: HardwareService::Fcs.set(),
-        tx_queues: 4,
-        max_mpdu_length: 2304,
+        ampdu: super::installed::ampdu(super::transmit::MOST_SUBFRAMES),
+        max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(
+        ),
         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
         individual_no_ack: PhyFormat::NonHt.set(),
         station_receive_filters: ReceiveRule::BSS_MEMBER,
         access_point_receive_filters: ReceiveRule::BSS_MEMBER,
         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
-        rx_block_ack_max_window: 64,
+        rx_block_ack_max_window: Some(
+            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
+        ),
         rx_amsdu_in_ampdu: true,
-        edca_max_aifsn: 15,
-        edca_max_cw_exponent: 10,
+        edca_max_aifsn: oer_portable_values_bounded::bits::U8::constant::<15>(),
+        edca_max_cw_exponent: oer_portable_values_bounded::bits::U8::constant::<10>(),
         edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(
             u16::MAX,
         ),

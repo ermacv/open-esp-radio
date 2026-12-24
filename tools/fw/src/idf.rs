@@ -33,6 +33,23 @@ pub fn list(root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Refuse `seed` for an image of the catalog, whose build has none; any other image passes.
+pub fn refuse_seed(
+    fs: &dyn oer_os_files::FileSystem,
+    root: &Path,
+    image: &str,
+    seed: std::num::NonZeroU32,
+) -> Result<()> {
+    if entries(fs, root)?.iter().any(|entry| entry.image == image) {
+        return Err(format!(
+            "`{image}` is an ESP-IDF image of the catalog, which no layout seed shuffles: \
+             flash it without `--layout-seed {seed}`"
+        )
+        .into());
+    }
+    Ok(())
+}
+
 /// The image bundle of the catalog image `image`, built against the pinned ESP-IDF where
 /// its build is not current, in its project's output; none if the catalog has no such
 /// image.
@@ -66,4 +83,29 @@ pub fn build(parent: oer_os_process::Parent, root: &Path, image: &str) -> Result
     let (path, digest) = catalog::product(&build);
     println!("{:<24} {digest} {}", entry.image, path.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_seed_is_refused_for_an_image_of_the_catalog_alone() {
+        let root = Path::new("/repository");
+        let fs = oer_os_files::Memory::new();
+        fs.put(
+            &root.join("lab/peers/esp32c5-wifi-injector/firmware.toml"),
+            include_bytes!("../../../lab/peers/esp32c5-wifi-injector/firmware.toml"),
+        )
+        .unwrap();
+        let entries = entries(&fs, root).unwrap();
+        let image = &entries.first().unwrap().image;
+        let seed = std::num::NonZeroU32::new(7).unwrap();
+        let refused = refuse_seed(&fs, root, image, seed).unwrap_err().to_string();
+        assert!(
+            refused.contains("which no layout seed shuffles"),
+            "{refused}"
+        );
+        refuse_seed(&fs, root, "esp32s31-hart-1", seed).unwrap();
+    }
 }

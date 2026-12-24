@@ -118,7 +118,7 @@ impl<K: Ieee80211Capabilities> Backoff<K> {
     /// than `K`'s largest window does not build: every count fits.
     pub const fn field<const WIDTH: u32>(self) -> U16<WIDTH> {
         const {
-            if K::CAPS.edca_max_cw_exponent as u32 > WIDTH {
+            if K::CAPS.edca_max_cw_exponent.get() as u32 > WIDTH {
                 panic!("the backoff field is narrower than the capabilities' largest window");
             }
         }

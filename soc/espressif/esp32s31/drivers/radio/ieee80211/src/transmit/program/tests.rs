@@ -9,7 +9,7 @@ use oer_ip_espressif_wifi_mac_block::{
 };
 use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::{U8, U16};
-use oer_protocols_ieee80211_contracts_lower_mac::RadioPort;
+use oer_protocols_ieee80211_contracts_lower_mac::PortRates;
 use oer_protocols_ieee80211_testing_model::{ModelCaps, with_port};
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::phy::{

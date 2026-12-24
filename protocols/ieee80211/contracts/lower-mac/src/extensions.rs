@@ -1,15 +1,9 @@
-//! The values of the lower-MAC port's optional features: A-MPDU
-//! transmission, beacon timing (each interface's TSF and TBTT schedule)
-//! and monitor reception, with their parametric limits. Why a backend
-//! lacks a feature is recorded in its documentation, not in code.
+//! What a port aggregates: the limits of its A-MPDU transmission.
 
 use core::num::NonZeroU32;
 
 use oer_protocols_ieee80211_wire::phy::{HeGiLtf, PpduBandwidth};
 
-use oer_protocols_ieee80211_wire::tsf::{Ieee80211Tsf, TsfDuration, TsfInstant};
-
-use crate::control::VifRole;
 use crate::{AmpduPhy, PhyFormat};
 use oer_portable_values_bounded::Set;
 
@@ -29,6 +23,15 @@ pub struct AmpduCapabilities {
     /// a backend refuses no aggregate by the recipient's length or the
     /// TXOP limit.
     pub max_length: &'static AmpduLengthTable,
+}
+
+impl AmpduCapabilities {
+    /// No A-MPDU at any rate.
+    pub const NONE: Self = Self {
+        max_subframes: 1,
+        formats: Set::EMPTY,
+        max_length: &AmpduLengthTable::uniform(0),
+    };
 }
 
 /// The longest A-MPDU, in octets with delimiters and padding, a backend
@@ -89,233 +92,6 @@ impl AmpduLengthTable {
         };
         length.copied().and_then(NonZeroU32::new)
     }
-}
-
-/// A value of one interface's TSF. Two interfaces count different TSFs (a
-/// station follows its access point's, an access point keeps its own), so
-/// arithmetic between values of different interfaces is an error.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct VifTsf {
-    /// The interface whose TSF this value belongs to.
-    pub vif: VifRole,
-    /// The reading in that interface's TSF epoch.
-    pub at: TsfInstant,
-}
-
-/// Two TSF values of different interfaces were combined.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct TsfVifMismatch {
-    /// The interface of the left-hand operand.
-    pub left: VifRole,
-    /// The interface of the right-hand operand.
-    pub right: VifRole,
-}
-
-/// Failure of arithmetic between interface-scoped TSF values.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TsfArithmeticError {
-    /// The operands refer to different interfaces.
-    VifMismatch(TsfVifMismatch),
-    /// The purported earlier value lies after the later one.
-    ReversedTime,
-}
-
-impl VifTsf {
-    /// Associate a TSF reading with its interface.
-    pub const fn new(vif: VifRole, at: TsfInstant) -> Self {
-        Self { vif, at }
-    }
-
-    /// The same interface's TSF `duration` later; `None` beyond its epoch.
-    pub const fn checked_add(self, duration: TsfDuration) -> Option<Self> {
-        match self.at.checked_add(duration) {
-            Some(at) => Some(Self { vif: self.vif, at }),
-            None => None,
-        }
-    }
-
-    /// Same-interface elapsed radio time. Interface mismatch and reversal
-    /// are explicit errors; neither produces a fabricated duration.
-    pub const fn checked_duration_since(
-        self,
-        earlier: Self,
-    ) -> Result<TsfDuration, TsfArithmeticError> {
-        if self.vif as u8 != earlier.vif as u8 {
-            return Err(TsfArithmeticError::VifMismatch(TsfVifMismatch {
-                left: self.vif,
-                right: earlier.vif,
-            }));
-        }
-        match self.at.checked_duration_since(earlier.at) {
-            Some(elapsed) => Ok(elapsed),
-            None => Err(TsfArithmeticError::ReversedTime),
-        }
-    }
-}
-
-/// One target beacon transmission time of an interface's schedule.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct TbttEvent {
-    /// The TBTT the event announces, in its interface's TSF.
-    pub tbtt: VifTsf,
-}
-
-/// The largest rate difference between an interface's TSF and the port's
-/// radio clock, in parts per million.
-///
-/// IEEE 802.11-2020 11.1.3 bounds every station's timer at ±0.01 %
-/// (100 ppm). A station's TSF follows the access point's timer while the
-/// radio clock runs on the station's own crystal, and the two may err in
-/// opposite directions: the bound is the sum of both sides. A narrower
-/// bound needs a cited tolerance of the station's crystal.
-pub const TSF_DRIFT: oer_portable_time_values::PartsPerMillion =
-    oer_portable_time_values::PartsPerMillion::new(200);
-
-/// One paired reading of an interface's TSF and the port's radio clock,
-/// taken back to back by the backend, in the generation of their relation.
-///
-/// The relation breaks, and the generation changes, when the TSF jumps (a
-/// new BSS, a reassociation, a channel change, a TSF set beyond the
-/// backend's tolerance, an access point's TSF restart) and with every break
-/// of the radio clock itself (its stamp's generation).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TsfSample {
-    /// The interface's TSF reading beside `local`.
-    pub tsf: VifTsf,
-    /// The port's radio clock beside it.
-    pub local: crate::Ieee80211Stamp,
-    /// How far apart the two readings may lie, on the port's radio clock.
-    pub uncertainty: crate::Ieee80211Duration,
-    /// The TSF relation the sample belongs to.
-    pub generation: TsfGeneration,
-}
-
-/// The generation of a TSF relation: the epoch its owner took when it was
-/// created, from a source shared by every owner of one radio start, and the
-/// jumps since. Two owners never share an epoch, so a generation names one
-/// stretch of one relation. Only the owner of the interface's TSF writes
-/// makes one.
-pub type TsfGeneration = oer_portable_time_values::Generation<Ieee80211Tsf, crate::Ieee80211Radio>;
-
-/// How an interface's TSF advances against the port's radio clock: at its
-/// rate within [`TSF_DRIFT`] (the access point's timer and the
-/// station's crystal).
-pub const TSF_RELATION: oer_portable_time_values::ClockRelation<
-    Ieee80211Tsf,
-    crate::Ieee80211Radio,
-> = oer_portable_time_values::ClockRelation::affine(TSF_DRIFT);
-
-/// Why a TSF projection has no value.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum TsfProjectionError {
-    /// The radio stamp belongs to another generation of the radio clock.
-    StaleStamp,
-    /// The sample belongs to another generation of the TSF relation.
-    StaleSample,
-    /// The projected value lies outside the representable range.
-    OutOfRange,
-}
-
-/// The sample is one reading of the relation between its interface's TSF
-/// (the source) and the port's radio clock (the target); its projections
-/// are those of [`TSF_RELATION`], with the interface and the radio clock's
-/// own generation checked on top.
-impl TsfSample {
-    /// The relation sample of this reading, without its interface.
-    fn relation(
-        &self,
-    ) -> oer_portable_time_values::RelationSample<Ieee80211Tsf, crate::Ieee80211Radio> {
-        oer_portable_time_values::RelationSample {
-            source: self.tsf.at,
-            target: self.local.at,
-            uncertainty: self.uncertainty,
-            generation: self.generation,
-        }
-    }
-
-    /// The TSF of this sample's interface when the port's radio clock read
-    /// `local`, with the sample's uncertainty plus the drift over the
-    /// distance from the sample; `current` is the relation's generation now.
-    pub fn tsf_at(
-        &self,
-        local: crate::Ieee80211Stamp,
-        current: TsfGeneration,
-    ) -> Result<oer_portable_time_values::Projected<VifTsf, TsfDuration>, TsfProjectionError> {
-        self.check(current)?;
-        if local.generation != self.local.generation {
-            return Err(TsfProjectionError::StaleStamp);
-        }
-        let projected = TSF_RELATION.project_back(local.at, &self.relation())?;
-        Ok(oer_portable_time_values::Projected {
-            at: VifTsf::new(self.tsf.vif, projected.at.at),
-            uncertainty: projected.uncertainty,
-        })
-    }
-
-    /// The port's radio clock when this sample's interface's TSF reads
-    /// `tsf`, in the sample's radio-clock generation; the inverse of
-    /// [`Self::tsf_at`]. An error for a TSF of another interface.
-    pub fn local_at(
-        &self,
-        tsf: VifTsf,
-        current: TsfGeneration,
-    ) -> Result<
-        Result<
-            oer_portable_time_values::Projected<crate::Ieee80211Stamp, crate::Ieee80211Duration>,
-            TsfProjectionError,
-        >,
-        TsfVifMismatch,
-    > {
-        if tsf.vif as u8 != self.tsf.vif as u8 {
-            return Err(TsfVifMismatch {
-                left: tsf.vif,
-                right: self.tsf.vif,
-            });
-        }
-        Ok((|| {
-            self.check(current)?;
-            let projected = TSF_RELATION.project(tsf.at, current, &self.relation())?;
-            Ok(oer_portable_time_values::Projected {
-                at: crate::Ieee80211Stamp {
-                    at: projected.at,
-                    generation: self.local.generation,
-                },
-                uncertainty: projected.uncertainty,
-            })
-        })())
-    }
-
-    /// Whether the sample belongs to the relation's `current` generation.
-    fn check(&self, current: TsfGeneration) -> Result<(), TsfProjectionError> {
-        if self.generation == current {
-            Ok(())
-        } else {
-            Err(TsfProjectionError::StaleSample)
-        }
-    }
-}
-
-impl From<oer_portable_time_values::ProjectionError> for TsfProjectionError {
-    fn from(error: oer_portable_time_values::ProjectionError) -> Self {
-        match error {
-            oer_portable_time_values::ProjectionError::StaleSample => Self::StaleSample,
-            oer_portable_time_values::ProjectionError::OutOfRange => Self::OutOfRange,
-        }
-    }
-}
-
-/// Which roles the beacon-timing operations serve.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct BeaconTimingCapabilities {
-    /// Roles whose TSF `LowerMacBeaconTiming::tsf` reads.
-    pub tsf_read: Set<VifRole>,
-    /// Roles whose TSF `LowerMacBeaconTiming::set_tsf` sets to any value.
-    pub tsf_set: Set<VifRole>,
-    /// Roles whose TSF `LowerMacBeaconTiming::set_tsf` restarts from zero.
-    pub tsf_restart: Set<VifRole>,
-    /// Roles whose TBTT schedule `LowerMacBeaconTiming::set_tbtt`
-    /// programs.
-    pub tbtt: Set<VifRole>,
 }
 
 #[cfg(test)]

@@ -198,7 +198,7 @@ pub(super) fn ends<'id, const LENT: usize, const P: usize, const W: usize>(
     air: Air,
 ) {
     around.port.set_air(BEST_EFFORT, air);
-    let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+    let _ = engine.transmitted(&mut around.turn());
     around.port.set_air(BEST_EFFORT, Air::Hold);
 }
 
@@ -732,17 +732,18 @@ fn a_stopped_interfaces_agreement_does_not_run_out() {
                 to_own(CLIENT_A, request)
             };
             around.port.land(&request, meta());
-            let rest = engine.received(&mut around.turn());
-            assert!(matches!(rest, Rest::Wake(Some(_))), "it has a deadline");
+            let _ = engine.received(&mut around.turn());
+            assert!(engine.deadline().is_some(), "it has a deadline");
             let rest = if station_stops {
                 flowing!(engine, station).stop(&mut around.turn())
             } else {
                 flowing!(engine, access_point).stop(&mut around.turn())
             };
-            assert_eq!(rest, Rest::Wake(None));
+            assert_eq!(rest, Rest::Event);
+            assert_eq!(engine.deadline(), None);
             let (writes, replies) = (around.port.record().len(), around.told.replies.len());
             around.pass(1_100);
-            assert_eq!(engine.due(&mut around.turn()), Rest::Wake(None));
+            assert_eq!(engine.due(&mut around.turn()), Rest::Event);
             assert_eq!(around.port.record().len(), writes);
             assert_eq!(around.told.replies.len(), replies);
         });
@@ -759,9 +760,8 @@ fn a_clients_hole_wakes_the_pump() {
         around
             .port
             .land(&to_own(CLIENT_A, qos_data(1, 101)), meta());
-        let Rest::Wake(Some(at)) = engine.received(&mut around.turn()) else {
-            panic!("the hole has a time");
-        };
+        let _ = engine.received(&mut around.turn());
+        let at = engine.deadline().expect("the hole has a time");
         assert!(tags(&around).is_empty());
         around.micros = at.as_micros();
         let _ = engine.due(&mut around.turn());
@@ -903,14 +903,23 @@ fn the_ports_facts_are_taken_while_no_data_flows() {
         around.port.set_air(BEST_EFFORT, Air::Ack);
         around.port.land(&beacon(1), meta());
         let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-        let raised = around.port.poll_facts(&mut cx);
-        let _ = engine.transmitted(raised.tx.unwrap(), Signal::Quiet, &mut around.turn());
+        assert!(
+            around
+                .port
+                .poll_facts(&mut cx, Instant::from_micros(0))
+                .tx
+                .is_raised()
+        );
+        let _ = engine.transmitted(&mut around.turn());
         let _ = engine.received(&mut around.turn());
         assert_eq!(around.port.chains_on(BEST_EFFORT), 0);
         assert_eq!((around.port.ring_len(), around.port.places_held()), (0, 0));
         assert!(around.told.frames.is_empty());
         assert!(
-            around.port.poll_facts(&mut cx).is_empty(),
+            around
+                .port
+                .poll_facts(&mut cx, Instant::from_micros(0))
+                .is_empty(),
             "none stays raised"
         );
     });
@@ -1162,7 +1171,7 @@ fn a_client_behind_the_groups_window_bars_no_station() {
         offer_of(engine, &mut around, (ACCESS_POINT_ADDRESS, UP6), 1..4);
         for _ in 0..2 {
             around.port.set_air(VOICE, Air::Ack);
-            let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+            let _ = engine.transmitted(&mut around.turn());
             around.port.set_air(VOICE, Air::Hold);
         }
         assert_eq!(went(&around), [21, 1, 2, 3], "the client waits");
@@ -1218,5 +1227,42 @@ fn the_groups_window_keeps_back_our_clients_alone() {
         let went = went(&around);
         assert_eq!(went[..3], [21, 22, 23]);
         assert!(went.contains(&1) && went.contains(&11), "{went:?}");
+    });
+}
+
+/// Each interface's receive rule is set at its own address, changed and ended by itself.
+#[test]
+fn each_interfaces_rule_is_set_at_its_own_address() {
+    use oer_protocols_ieee80211_contracts_lower_mac::{
+        AccessPoint, AccessPointReceive, ReceiveRule as Rules, Station, StationReceive,
+        SupportedFilter,
+    };
+    on_both(|engine, mut around| {
+        let own = |octets| Some(IndividualAddress::new(Eui48::new(octets)).unwrap());
+        let receive = |around: &Around<'_, _>| {
+            (
+                around.port.interface_state::<Station>().receive,
+                around.port.interface_state::<AccessPoint>().receive,
+            )
+        };
+        assert_eq!(receive(&around), (None, None));
+        macro_rules! rule {
+            ($of:ident, $is:ident) => {
+                match flowing!(engine, $of).rule() {
+                    ReceiveRule::$is(rule) => rule,
+                    _ => panic!("the rule is not {}", stringify!($is)),
+                }
+            };
+        }
+        rule!(station, Off).set(&StationReceive::OtherBssManagement, &mut around.port);
+        assert_eq!(receive(&around), (own(STATION), None));
+        let members = SupportedFilter::new(Rules::BSS_MEMBER).unwrap();
+        rule!(access_point, Off).set(&AccessPointReceive { filter: members }, &mut around.port);
+        assert_eq!(receive(&around), (own(STATION), own(OWN)));
+        rule!(station, Set).change(&StationReceive::OtherBssManagement, &mut around.port);
+        rule!(station, Set).end(&mut around.port);
+        assert_eq!(receive(&around), (None, own(OWN)));
+        rule!(station, Off).set(&StationReceive::OtherBssManagement, &mut around.port);
+        assert_eq!(receive(&around), (own(STATION), own(OWN)));
     });
 }

@@ -734,10 +734,6 @@ impl HeOperation {
         self.fields.partial_bss_color()
     }
 
-    pub const fn basic_mcs_nss_map(self) -> u16 {
-        self.fields.basic_mcs_nss()
-    }
-
     /// Return the BSS color published in an HE-SIG-A1 transmit vector.
     ///
     /// SOURCE(esp32s31): complete `libnet80211[ieee80211_he.o]::ieee80211_parse_heopr` passes HE Operation byte-six bit seven inverted
@@ -793,10 +789,6 @@ impl HePeerState {
 
     pub const fn partial_bss_color(self) -> bool {
         self.operation.partial_bss_color()
-    }
-
-    pub const fn basic_mcs_nss_map(self) -> u16 {
-        self.operation.basic_mcs_nss()
     }
 
     /// The HE Operation's TXOP Duration RTS Threshold; `None` for 0 and

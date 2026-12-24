@@ -118,6 +118,8 @@ fn an_extended_announcement_round_trips_with_its_operating_class() {
         (channel(Band::Ghz5, 161, ChannelWidth::Mhz40Below), 127),
         (channel(Band::Ghz5, 100, ChannelWidth::Mhz40Above), 122),
         (channel(Band::Ghz2_4, 6, ChannelWidth::Mhz40Below), 84),
+        (channel(Band::Ghz2_4, 13, ChannelWidth::Mhz20), 81),
+        (channel(Band::Ghz2_4, 14, ChannelWidth::Mhz20), 82),
     ] {
         let announcement = ChannelSwitch::extended_to(target, ChannelSwitchMode::Continue, 4);
         assert_eq!(

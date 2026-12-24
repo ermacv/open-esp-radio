@@ -84,11 +84,12 @@ impl StaOpenDataFrame<'_> {
             &self.sequence_number.sequence_control().to_bytes(),
         );
         let mut reader = oer_portable_values_wire::Reader::new(&header);
-        let header = reader.take(usize::from(plan.header_len)).map_err(|_| {
-            StationFrameError::OutputTooSmall {
-                required: usize::from(plan.header_len),
-            }
-        })?;
+        let header =
+            reader
+                .take(plan.header_len.get())
+                .map_err(|_| StationFrameError::OutputTooSmall {
+                    required: plan.header_len.get(),
+                })?;
         crate::encoding::FrameParts([header, &plan.llc_snap, self.payload])
             .write(output)
             .map_err(|required| StationFrameError::OutputTooSmall { required })
@@ -164,11 +165,12 @@ impl StaProtectedDataFrame<'_> {
             &self.sequence_number.sequence_control().to_bytes(),
         );
         let mut reader = oer_portable_values_wire::Reader::new(&header);
-        let header = reader.take(usize::from(plan.header_len)).map_err(|_| {
-            StationFrameError::OutputTooSmall {
-                required: usize::from(plan.header_len),
-            }
-        })?;
+        let header =
+            reader
+                .take(plan.header_len.get())
+                .map_err(|_| StationFrameError::OutputTooSmall {
+                    required: plan.header_len.get(),
+                })?;
         crate::encoding::FrameParts([header, &self.ccmp_header, &plan.llc_snap, self.payload])
             .write(output)
             .map_err(|required| StationFrameError::OutputTooSmall { required })

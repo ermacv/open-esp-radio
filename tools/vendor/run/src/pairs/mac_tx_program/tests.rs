@@ -27,6 +27,61 @@ fn the_color_s_two_reads_alone_are_left_out() {
     assert_eq!(expected(&[write, write]), [write, write]);
 }
 
+/// The eleven steps of the arming go when they stand together in their order; with
+/// one missing or two exchanged each of them stays.
+#[test]
+fn an_arming_is_left_out_whole_or_not_at_all() {
+    let other = step(0xd60, Direction::Write);
+    let armed: Vec<Step> = ARMED
+        .iter()
+        .map(|(offset, direction)| step(offset.get(), *direction))
+        .collect();
+    let around = |steps: &[Step]| {
+        let mut all = vec![other];
+        all.extend(steps);
+        all.push(other);
+        all
+    };
+    assert_eq!(expected(&around(&armed)), [other, other]);
+    let short = around(&armed[..10]);
+    assert_eq!(expected(&short), short);
+    let mut exchanged = armed;
+    exchanged.swap(4, 5);
+    let exchanged = around(&exchanged);
+    assert_eq!(expected(&exchanged), exchanged);
+}
+
+/// An RTS asked for by the word's first store is taken out from there on, in what
+/// is read back too, and nothing else of the word; one that a later store asks for
+/// stays, and so does the bit in the read before.
+#[test]
+fn an_rts_is_taken_out_from_the_word_s_first_store_on() {
+    let word = |direction, value| {
+        let Step::Access(access) = step(PROTECTION.get(), direction) else {
+            panic!("an access");
+        };
+        Step::Access(Access { value, ..access })
+    };
+    let (read, write) = (Direction::Read, Direction::Write);
+    let rts = SOFTWARE_RTS;
+    assert_eq!(
+        expected(&[
+            word(read, rts | 1),
+            word(write, rts | 1),
+            word(read, rts | 1),
+            word(write, rts | 2),
+        ]),
+        [
+            word(read, rts | 1),
+            word(write, 1),
+            word(read, 1),
+            word(write, 2),
+        ]
+    );
+    let later = [word(write, 1), word(write, rts | 1)];
+    assert_eq!(expected(&later), later);
+}
+
 /// Each case has a program of ours, and HE's two differ in the vendor's stack
 /// alone.
 #[test]

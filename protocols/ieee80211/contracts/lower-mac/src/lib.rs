@@ -24,10 +24,7 @@
 //! its values; it never waits on it.
 
 pub mod access_point;
-pub use access_point::{
-    AccessPointCapabilities, AccessPointReceive, AccessPointServices, BEACON_ACCESS_CATEGORY,
-    BeaconStamp, BeaconTimestamp, SupportedTsfControl, TsfControl,
-};
+pub use access_point::AccessPointReceive;
 pub mod capabilities;
 pub mod control;
 pub mod extensions;
@@ -58,41 +55,15 @@ pub use oer_protocols_ieee80211_wire::phy::PhyRate;
 /// mix with another port's.
 pub enum Ieee80211Radio {}
 
-/// The installation's unique slot for the station's connection-epoch source.
-/// A backend mints it once; Station consumes it to issue branded epochs.
-/// The backend does not construct or interpret those protocol identities.
-pub enum ConnectionEpochKind {}
-
-/// An instant on the IEEE 802.11 lower-MAC port's clock.
-pub type Ieee80211Instant = oer_portable_time_values::DomainInstant<Ieee80211Radio>;
-
-/// A span of the port's radio clock.
-pub type Ieee80211Duration = oer_portable_time_values::DomainDuration<Ieee80211Radio>;
-
 /// An instant on the IEEE 802.11 lower-MAC port's clock with the generation
 /// of its relation to the monotonic clock.
 pub type Ieee80211Stamp = oer_protocols_radio_contracts_installation::RadioStamp<Ieee80211Radio>;
 
-/// A generation of the port's radio-clock relation to monotonic time.
-pub type Ieee80211ClockGeneration =
-    oer_portable_time_values::Generation<Ieee80211Radio, oer_portable_time_values::Monotonic>;
-
-/// A paired reading of the IEEE 802.11 lower-MAC port's clock and the
-/// monotonic clock.
-pub type Ieee80211ClockSample =
-    oer_protocols_radio_contracts_installation::ClockSample<Ieee80211Radio>;
-
 pub use capabilities::{
-    FormatWidths, HardwareService, HardwareServices, LowerMacCapabilities, PhyFormat, RateSupport,
-    Support, Width,
+    FormatWidths, LowerMacCapabilities, MpduOctets, PhyFormat, RateSupport, Support, Width,
 };
 pub use control::{ReceiveFilter, ReceiveRule, VifRole};
-pub use extensions::{
-    AmpduCapabilities, AmpduLengthTable, BeaconTimingCapabilities, TSF_DRIFT, TSF_RELATION,
-    TbttEvent, TsfArithmeticError, TsfGeneration, TsfProjectionError, TsfSample, TsfVifMismatch,
-    VifTsf,
-};
-pub use oer_protocols_radio_contracts_installation::ClockInfo;
+pub use extensions::{AmpduCapabilities, AmpduLengthTable};
 pub use operation::{ConnectionFrame, Operation, TxOperation};
 pub use owner::{
     AccessPoint, AckHeader, AggregateRate, AmpduPhy, AmpduRate, FrameHeader, HeSu, HeaderSpec,
@@ -130,10 +101,7 @@ pub mod edca;
 )]
 pub mod monitor;
 
-pub use contract::{
-    MacInterfaceCapabilities, MacOperationOwner, MacOperationOwnership, MacResourceLimits,
-    MacRxMetadata, MacServiceCapabilities, MacTxResult, MacTxStatus,
-};
+pub use contract::{MacInterfaceCapabilities, MacRxMetadata, MacServiceCapabilities};
 pub use edca::{EdcaAcParameters, EdcaParameterSet};
 pub use monitor::{
     ChannelContextId, MonitorFrame, MonitorInjectionBindingError, MonitorInjectionChannelBinding,
@@ -153,21 +121,21 @@ pub use data::{
     GroupNow, GroupPlace, GroupSlot, InstalledGroup, InstalledPairwise, InterfaceLayout,
     InterfaceRights, Interfaces, KeyIs, KeyNow, KeyPlace, KeyWritten, Layout, LayoutRights,
     LinkCommands, LiveAgreement, LiveGroup, Member, NewPairwise, OpenGate, PairwiseSlot, Port,
-    PortSink, PortWake, RadioLayout, ReceiveOff, Receiving, RuleIs, RuleNow, RuleOff, RulePlace,
-    RuleSet, ShutGate, Signal, SinglePpdu, TransmitGate, TxFacts, ValueCommand,
+    PortWake, RadioLayout, ReceiveOff, Receiving, RuleIs, RuleNow, RuleOff, RulePlace, RuleSet,
+    ShutGate, Signal, SinglePpdu, TransmitGate, ValueCommand,
 };
 pub mod transmit;
 pub use contention::{
     Backoff, BackoffDraw, BackoffSource, Contention, RemainingLifetime, WindowExponent,
 };
 pub use life::{
-    Install, LiveRunning, MintSeal, PortBase, PortKey, PortPools, RadioPort, Retired, RetuneFailed,
-    RetuneFailure, RetunePoll, Retuning, Running, StartFailed, StartFailure, StartPoll, Starting,
-    StopFrom, StopPoll, StopRight, Stopped, Stopping, UnitsHome,
+    Install, LiveRunning, MintSeal, PortBase, PortKey, PortPools, PortRates, RadioPort, Retired,
+    RetuneFailed, RetuneFailure, RetunePoll, Retuning, Running, StartFailed, StartFailure,
+    StartPoll, Starting, StopFrom, StopPoll, StopRight, Stopped, Stopping, UnitsHome,
 };
 pub use receive::{
-    EthernetAddresses, Lendable, OutsideTheUnit, PLACES, ReceivePort, Received, Rest, Round,
-    RxHead, RxHeader, Staged, StagedPlaces, Unit, UnitHandle,
+    EthernetAddresses, Lendable, OutsideTheUnit, PLACES, ReceivePort, Received, Rest, RingUnits,
+    Round, RxHead, RxHeader, Staged, StagedPlaces, Unit, UnitHandle,
 };
 pub use transmit::{
     Delivery, FrameRoom, FrontLength, HardwareIs, Joins, Laying, NoBuffer, NotLaid, Ppdu, Publish,

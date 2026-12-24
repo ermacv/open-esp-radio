@@ -40,6 +40,19 @@ use crate::queues::QueueSet;
 /// two interfaces has a network each, and the header of a frame to a group does not say
 /// which one it came to.
 pub trait Receives<L, const PEERS: usize> {
+    /// A receive round begins: what the network raised of its room is taken here, and the round
+    /// reads the room ([`Self::room`]) after it. So room that is made during the round raises
+    /// again, and what was raised stands no longer than to the next round, whether or not
+    /// anything waits for the network.
+    ///
+    /// **When the network raises**: its room grew since an answer behind which it was given
+    /// nothing, whatever that answer was. A frame may wait behind "some" too: an A-MSDU of two
+    /// where there is room for one. So the network marks that it was asked before it reads its
+    /// room, what it is given ([`Self::lent`], [`Self::copied`]) takes the mark away, and so does
+    /// raising. An application that reads what it was given costs the radio no wake. Each
+    /// network answers for itself.
+    fn round_begins(&mut self);
+
     /// What the network of `peer` takes of received frames now, what it was given
     /// before this counted. It is asked for each unit that may go to it; while the network
     /// holds a lent unit, the binding counts it against its lend limit, which

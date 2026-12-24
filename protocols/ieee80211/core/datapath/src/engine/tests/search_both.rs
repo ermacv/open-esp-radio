@@ -495,8 +495,9 @@ mod ring {
         stopped: BTreeSet<Side>,
         /// The tags the network got.
         got: Vec<u32>,
-        /// Since when a hole of each is open, with something retained behind it.
-        holes: BTreeMap<Side, u64>,
+        /// Since when the window of each peer, a ten of the tags, waits for its hole, with
+        /// something retained behind it.
+        holes: BTreeMap<u32, u64>,
         reached: Vec<Fact>,
         problems: Vec<&'static str>,
     }
@@ -530,6 +531,19 @@ mod ring {
             let mut placed = self.placed();
             placed.retain(|tag| Side::of(*tag) == side && !waits.contains(tag));
             placed
+        }
+
+        /// Since when the oldest hole of `side` is open.
+        fn hole(&self, side: Side) -> Option<u64> {
+            let holes = self.holes.iter();
+            holes
+                .filter(|(peer, _)| Side::of(**peer * 10) == side)
+                .map(|(_, since)| *since)
+                .min()
+        }
+
+        fn a_hole_of_each(&self) -> bool {
+            SIDES.iter().all(|side| self.hole(*side).is_some())
         }
 
         fn came(&self, side: Side) -> usize {
@@ -602,7 +616,7 @@ mod ring {
                 }
                 Move::Gap => {
                     let first = self.holes.values().min().copied().unwrap();
-                    if self.holes.len() == 2 {
+                    if self.a_hole_of_each() {
                         self.reached.push(Fact::GapBesideTheOthers);
                     }
                     // What waits for the network is older than any bound of it then, but for
@@ -627,7 +641,7 @@ mod ring {
                     self.reached.push(Fact::StoppedBehind(side));
                 }
             }
-            if self.holes.len() == 2 {
+            if self.a_hole_of_each() {
                 self.reached.push(Fact::StoppedOverItsReorder(side));
             }
             let kept: Vec<u32> = self.placed();
@@ -711,7 +725,7 @@ mod ring {
                     if *side != landed {
                         self.reached.push(Fact::ThisHoleGaveWay(*side));
                     }
-                    let (own, others) = (self.holes.get(side), self.holes.get(&side.other()));
+                    let (own, others) = (self.hole(*side), self.hole(side.other()));
                     if let (Some(own), Some(others)) = (own, others)
                         && others < own
                     {
@@ -719,21 +733,35 @@ mod ring {
                     }
                 }
             }
-            for side in SIDES {
-                if self.retained(side).is_empty() {
-                    self.holes.remove(&side);
+            // A window that went on waits for another hole, from now: it let go of what it
+            // retained, or its hole's own frame came and was not refused as an old one.
+            let retained: Vec<u32> = SIDES.iter().flat_map(|side| self.retained(*side)).collect();
+            let old = refusals.reorder != refused.reorder;
+            let now = self.around.micros;
+            for peer in SIDES
+                .iter()
+                .flat_map(|side| [side.first() / 10, side.first() / 10 + 1])
+            {
+                let of = |tag: &&u32| **tag / 10 == peer;
+                let mut held = before.iter().flat_map(|(_, held)| held).filter(of);
+                let went_on = held.any(|tag| !retained.contains(tag))
+                    || matches!(action, Move::Lands(side, number)
+                        if of(&&tag(side, number)) && !old && !retained.contains(&tag(side, number)));
+                if !retained.iter().any(|tag| of(&tag)) {
+                    self.holes.remove(&peer);
+                } else if went_on {
+                    self.holes.insert(peer, now);
                 } else {
-                    let now = self.around.micros;
-                    let _: &mut u64 = self.holes.entry(side).or_insert(now);
+                    let _: &mut u64 = self.holes.entry(peer).or_insert(now);
                 }
             }
         }
 
         fn key(&self) -> String {
             // The holes in their order; their times are history.
-            let mut holes: Vec<_> = self.holes.iter().map(|(side, at)| (*at, *side)).collect();
+            let mut holes: Vec<_> = self.holes.iter().map(|(peer, at)| (*at, *peer)).collect();
             holes.sort_unstable();
-            let holes: Vec<Side> = holes.into_iter().map(|(_, side)| side).collect();
+            let holes: Vec<u32> = holes.into_iter().map(|(_, peer)| peer).collect();
             // Of what came and what went the set is read, and each interface's last.
             let landed: BTreeSet<_> = self.landed.iter().collect();
             let got: BTreeSet<_> = self.got.iter().collect();

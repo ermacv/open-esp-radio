@@ -452,9 +452,10 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
 - **Hardware access.** MMIO only through typed accessors, the PAC's or a
   unit's. A missing field is added to `soc/<vendor>/<soc>/registers/`, or for a unit
   to its `facts/`, and the next build renders it; it is never written as a
-  local mask or shift. Code preserves reserved and unknown bits; the one
-  exception is a PAC policy fixed image marked `whole-word`, a vendor's store
-  of a whole word with its `SOURCE:`. Write-trigger (WT/WTC) and
+  local mask or shift. Code preserves reserved and unknown bits; the
+  exception is a vendor's store of a whole word, with its `SOURCE:`: a PAC
+  policy fixed image marked `whole-word`, or a word whose facts state
+  `store-without-read`, whose store names every bit. Write-trigger (WT/WTC) and
   `read-observed` words follow
   [build/registers/model/README.md](build/registers/model/README.md). A
   register the code wrote is not read again to decide anything, unless its

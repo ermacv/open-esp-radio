@@ -113,6 +113,10 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU>
 }
 
 impl<G, const PEERS: usize> Receives<ModelLent, PEERS> for Shallow<'_, G> {
+    fn round_begins(&mut self) {
+        Receives::<ModelLent, PEERS>::round_begins(&mut *self.0);
+    }
+
     fn room(&self, peer: Peer<PEERS>) -> Room {
         self.0.room(peer)
     }

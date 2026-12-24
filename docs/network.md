@@ -64,6 +64,30 @@ Two ends:
 | `oer-protocols-bridges-ieee80211-ethernet` (`protocols/bridges/ieee80211-ethernet`) | the requested WMM user priority of an outgoing frame from its VLAN PCP or IP DSCP | the final priority, which the station decides from its link |
 | the radio's side, which nothing composes today | VIF/peer generations, power-save eligibility, rate and retry state, BA sessions, DMA descriptors, physical credits, terminal TX receipts | sockets |
 
+## Copies of a frame's octets
+
+How often the octets of one frame are copied on its way, and why. A path that copies more is
+a fault of its form. A copy leaves its octets behind, so each test takes a frame with octets of
+its own down its path and counts the places where they are found: one more than the row says.
+
+| Path | Copies | Why | Test (`protocols/network/runtime/src/tests`) |
+| --- | --- | --- | --- |
+| Sent, and made as it goes: a producer's datagram, ARP, DHCP, a segment without text | 0 | it is written where the port sends it from | `local.rs`: `a_producer_s_datagram_is_not_copied` |
+| Sent by a datagram socket | 1 | it waits for its neighbor and its turn in the network's memory, which a radio's DMA does not reach | `copies.rs`: `a_datagram_that_a_socket_sends_is_copied_once` |
+| Sent over TCP | 1 each time it goes | TCP owes the octets until they are acknowledged, and cuts a repeat anew | `copies.rs`: `a_text_that_tcp_sends_is_copied_once_each_time_it_goes` |
+| Received by a copying socket | 1 | the application keeps it as long as it likes, and the port's buffer goes home in the same turn | `copies.rs`: `a_datagram_that_a_copying_socket_receives_is_copied_once` |
+| Received by a lending socket | 0, and 1 of a frame that the port copied for its form | the application reads it in the port's buffer, within the socket's credit; a frame the port copied is no buffer of its to lend | `lending.rs`: `a_lent_datagram_is_not_copied_and_one_the_port_copied_once_more` |
+| Received over TCP | 1, and 2 of a text read before a gap in its cell is filled | no peer chooses how much of the port's memory it holds; the reader gets the window's cell itself, unless the cell still has to take the gap | `copies.rs`: `a_text_that_tcp_receives_is_copied_once`, `a_text_read_before_a_gap_in_its_cell_is_copied_twice` |
+| The answer to a ping | 2 | it waits for its neighbor as a datagram does | `copies.rs`: `a_ping_is_copied_twice` |
+
+A copy of a frame's length is written with `oer_portable_values_bounded::copy`, or, where it is
+summed on the way, with `Checksum::copied`. A loop over octets takes three to five times as
+long. A block's octets begin two off a word, as a datagram's data and a segment's text do in a
+frame that begins on one, so the copy that sums goes by words both ways.
+
+The host's frames in [`hil-network`](../hil/images/network/README.md) are written where the
+network reads them, and its own where the console does.
+
 ## RX and wakes
 
 - A socket's receive mode is explicit at its bind

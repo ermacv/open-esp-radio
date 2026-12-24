@@ -185,7 +185,7 @@ registers = ["TIMERGRP1_CTRL0"]
 [[partitions.parts]]
 name = "LpWdt"
 instance = "LP_WDT"
-registers = ["CONFIG0", "CONFIG1", "FEED", "WPROTECT"]
+registers = ["CONFIG0", "CONFIG1", "CONFIG2", "FEED", "WPROTECT"]
 
 [[partitions.parts]]
 name = "LpWdtSwd"
@@ -1549,7 +1549,7 @@ reason = "No owner yet: no driver reaches these words."
 
 [[unclaimed]]
 instance = "LP_WDT"
-registers = ["CONFIG2", "CONFIG3", "CONFIG4", "INT_RAW", "INT_ST", "INT_ENA", "INT_CLR", "PAUSE_EN", "DATE"]
+registers = ["CONFIG3", "CONFIG4", "INT_RAW", "INT_ST", "INT_ENA", "INT_CLR", "PAUSE_EN", "DATE"]
 reason = "No owner yet: no driver reaches these words."
 
 [[unclaimed]]

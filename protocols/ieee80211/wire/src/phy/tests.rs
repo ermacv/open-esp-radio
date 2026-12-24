@@ -74,7 +74,7 @@ fn ht_rates_exist_only_at_20_and_40_mhz() {
         )
         .is_none()
     );
-    assert_eq!(HtMcs::new(31).unwrap().spatial_streams(), 4);
+    assert_eq!(HtMcs::new(31).unwrap().spatial_streams().count(), 4);
     assert_eq!(HtMcs::new(32), None);
 }
 

@@ -335,10 +335,8 @@ on, so the two never run together at the selector
 `0x1d` (`ESP_IDF_4D59230D_S31_MODEM_PLL_GATE`).
 
 Ordinary legacy, HT and HE queue preparation sets CONTROL bit 22. The
-queue identity is `MacTxQueueIndex`, a closed four-value domain checked against
-the generated ordinary-queue geometry. Raw input is admitted with `new`;
-fixed identities use `constant`, checked during monomorphization. Bank selection
-and event acknowledgement match that domain exhaustively.
+queue identity is the unit's `MacTxQueueIndex`
+([the MAC's page](../../../../ip/espressif/wifi-mac/block/README.md)).
 The reserved-TXOP-slot adjustment is a known vendor difference, documented in
 the old driver (`chips/esp32s31/radio/ieee80211/backend/README.md`, "TX control bit 22", at the tag `legacy-wifi-2026-11-20`)
 (`VENDOR_WIFI_TXOP_DESCRIPTOR_CLASS`).

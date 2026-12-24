@@ -34,7 +34,7 @@ fn decode_all(bytes: &[u8]) {
             length,
         );
     }
-    let _ = crate::ht::ht_peer_capabilities(bytes).map(|peer| peer.highest_rx_mcs());
+    let _ = crate::ht::ht_peer_capabilities(bytes);
     for &encoding in bytes {
         if let Ok(allocation) = crate::he::He20MuSigBRuAllocation::try_new(encoding) {
             let _ = allocation.user(encoding);
