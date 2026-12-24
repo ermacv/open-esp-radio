@@ -2,8 +2,8 @@
 #![forbid(unsafe_code)]
 
 //! The ESP32-S31 Wi-Fi port's receive side: the HAL's receive ring served by
-//! its keeper, a level's task above the port's, and the port's start and
-//! stop around it.
+//! its keeper, a level's task above the port's, or by the port's own task, and the
+//! port's start and stop around it.
 //!
 //! - The **keeper** ([`keep`]) is a level task's future, started with the
 //!   walker enabled by the port's start. It serves the ring once an entry (the walk's
@@ -20,15 +20,17 @@
 //! - The MAC's run ([`run`]) is a place whose view offers what its state
 //!   allows: the quiet around a move of the channel, the release after it,
 //!   and from every state the halt whose end is the block's reset.
-//! - The port ([`Receive`]) starts the keeper with the published ring (the
-//!   acceptance point) and then publishes the bank's mask; its stop masks
-//!   the bank, raises [`Order::Stop`], pends the keeper's line, awaits its
-//!   end and retires the line. It works over the platform's contract of a
-//!   level task's line
+//! - Who serves the ring ([`server`]) is a type of the composition's: the keeper over
+//!   its level's line
 //!   ([`LevelTaskLine`](oer_soc_espressif_family_contracts_platform::LevelTaskLine)),
-//!   and the keeper over its level's raise and wait
-//!   ([`LevelRun`](oer_soc_espressif_family_contracts_platform::LevelRun)); the
-//!   executor implements both.
+//!   or the port's task itself.
+//! - The port ([`Receive`]) starts that server with the published ring (the
+//!   acceptance point) and then publishes the bank's mask; its stop masks
+//!   the bank and ends the service.
+//!
+//! The keeper runs over its level's raise and wait
+//! ([`LevelRun`](oer_soc_espressif_family_contracts_platform::LevelRun)), which the
+//! executor implements as it does the line.
 //!
 //! The keeper is written over [`KeeperRing`], which the HAL's ring
 //! implements ([`HalRing`]); the port names no other chip.
@@ -52,10 +54,11 @@ mod port;
 pub mod received;
 mod ring;
 pub mod run;
+pub mod server;
 pub mod staged;
 pub mod transmit;
 pub use mac::{MacEvents, MacRaise, MacSeen, mac_hand_over, wifi_interrupt};
-pub use port::{AtRest, KeeperParts, Receive, Running, Stopped};
+pub use port::{Receive, Running, Stopped};
 pub use ring::HalRing;
 
 use oer_portable_values_bounded::Set;
@@ -311,15 +314,14 @@ fn entry<
     record: &mut KeeperRecord,
     raise: &U,
 ) -> Result<(), Anomaly<R::Control>> {
-    let Service { served, end } = ring.serve(ends);
-    record.count(&served);
-    if end.is_ok() && (served.rebound != 0 || served.joined != 0) {
+    let (_, sent) = server::service(ring, ends, record)?;
+    if sent == server::Sent::Units {
         raise.raise();
     }
-    end
+    Ok(())
 }
 
-/// The port's ends of its keeper's queues and latches.
+/// The port's ends of the queues between the ring's server and it.
 pub struct PortEnds<S: Spares + 'static, const L: usize, const DOWN: usize, const PLACES: usize> {
     /// Units down.
     pub down: AffineSpscReceiver<'static, Down<'static, S::Buffer, L>, DOWN>,
@@ -327,10 +329,6 @@ pub struct PortEnds<S: Spares + 'static, const L: usize, const DOWN: usize, cons
     pub spares: &'static S,
     /// Long places up.
     pub places: AffineSpscSender<'static, Place<'static, L>, PLACES>,
-    /// The orders to the keeper.
-    pub orders: LatchRaise<Orders>,
-    /// The keeper's indication.
-    pub indication: LatchTake<Indication>,
 }
 
 /// What a bank's enable word is to its guard: a mask published, and every

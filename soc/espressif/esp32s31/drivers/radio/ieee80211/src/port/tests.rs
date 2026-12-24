@@ -11,14 +11,16 @@ use core::pin::Pin;
 use core::task::{Context, Poll};
 
 use oer_portable_memory_hand_over::{AffineSpscQueue, AffineSpscSender, Latch, LatchRaise};
+use oer_protocols_ieee80211_contracts_lower_mac::{Rest, Signal};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
     Down, Ends, FrameBytes, Place, Served, Spares, Stop,
 };
 use oer_soc_espressif_family_radio_ieee80211_receive_list::Anomaly;
 
 use crate::{
-    AtRest, BankEnable, Indication, KeeperEnd, KeeperOutcome, KeeperParts, KeeperRing, KeeperStart,
-    MacSeen, Masked, Orders, PortEnds, Receive, Service,
+    BankEnable, Indication, KeeperEnd, KeeperOutcome, KeeperRing, KeeperStart, MacSeen, Masked,
+    Orders, PortEnds, Receive, Service,
+    server::{AtRest, Ended as ServerEnded, KeeperParts, LevelServer, RingServer, TaskServer},
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{
     MAC_STATION_INTERRUPT_MASK, MacInterruptMask,
@@ -157,7 +159,7 @@ fn next_entry() -> impl core::future::Future<Output = ()> {
 type Start = KeeperStart<Units, Raises, L, L, N, 1>;
 type End = KeeperEnd<Units, Raises, L, L, N, 1>;
 
-struct Rest;
+struct Asleep;
 struct Ended;
 
 /// A line of the tests: its keeper is the real one, polled at its start
@@ -183,12 +185,12 @@ impl Line {
 
 impl oer_soc_espressif_family_contracts_platform::LevelTaskLine for Line {
     type Hart = ();
-    type Resting = Rest;
+    type Resting = Asleep;
     type Ended = Ended;
     type Start = Start;
     type Output = End;
 
-    fn start(&mut self, Rest: Rest, start: Start, (): &()) {
+    fn start(&mut self, Asleep: Asleep, start: Start, (): &()) {
         self.log.borrow_mut().push(Event::Started);
         *self.keeper.borrow_mut() = Some(Box::pin(crate::keep(start, |pend| pend)));
         self.enter();
@@ -206,9 +208,9 @@ impl oer_soc_espressif_family_contracts_platform::LevelTaskLine for Line {
         })
     }
 
-    fn retire(&mut self, Ended: Ended, (): &()) -> Rest {
+    fn retire(&mut self, Ended: Ended, (): &()) -> Asleep {
         self.log.borrow_mut().push(Event::Retired);
-        Rest
+        Asleep
     }
 }
 
@@ -225,7 +227,7 @@ impl BankEnable for Enable {
     }
 }
 
-type Port = Receive<Line, Pool, L, N, 1>;
+type Port = Receive<LevelServer<Line>, L, N, 1>;
 type Rested = AtRest<Line, Pool, Raises, L, L, N, 1>;
 
 struct Fixture {
@@ -256,21 +258,23 @@ fn fixture() -> Fixture {
     let (fatal_raise, fatal_take) = Box::leak(Box::new(AffineSpscQueue::<u32, 1>::new())).split();
     let raises = Raises::default();
     let port = Receive::new(
-        Line {
-            keeper: RefCell::new(None),
-            output: RefCell::new(None),
-            log: log.clone(),
-        },
+        LevelServer::new(
+            Line {
+                keeper: RefCell::new(None),
+                output: RefCell::new(None),
+                log: log.clone(),
+            },
+            order,
+            indications,
+        ),
         PortEnds {
             down: down_rx,
             spares,
             places: places_up,
-            orders: order,
-            indication: indications,
         },
     );
     let at = AtRest::new(
-        Rest,
+        Asleep,
         KeeperParts {
             ends: Ends {
                 down: down_tx,
@@ -321,7 +325,7 @@ fn finish<F: Future>(future: F, what: &str) -> F::Output {
 }
 
 /// The reader's part: every unit down taken, its buffer sent back up.
-fn give_back(port: &Port) -> u32 {
+fn give_back<V: RingServer<L, N, 1, Ring = Units>>(port: &Receive<V, L, N, 1>) -> u32 {
     let mut taken = 0;
     while let Ok(down) = port.ends.down.try_receive() {
         let Down::Rebound { buffer, .. } = down else {
@@ -396,7 +400,7 @@ fn a_start_gives_units_a_stop_ends_in_its_pend_s_entry_and_a_second_start_runs_a
     );
     assert_eq!(*fixture.raises.0.borrow(), 1, "the units' raise");
     assert_eq!(give_back(&fixture.port), 3);
-    fixture.port.pend(&());
+    assert_eq!(fixture.port.went_up(&running, &()), Rest::Signal);
     fixture.log.borrow_mut().clear();
     let stopped = finish(
         fixture.port.stop(running, &()),
@@ -407,11 +411,14 @@ fn a_start_gives_units_a_stop_ends_in_its_pend_s_entry_and_a_second_start_runs_a
         [Event::Masked, Event::Pended, Event::Edge, Event::Retired],
         "masked first; the order read by the pend's entry, which serves nothing; retired"
     );
-    assert_eq!(stopped.outcome, KeeperOutcome::Stopped);
-    assert_eq!(stopped.record.rebound, 3);
+    assert_eq!(stopped.ended.outcome, KeeperOutcome::Stopped);
+    assert_eq!(stopped.ended.record.rebound, 3);
     // The second start over what the stop gave back.
     *fixture.pending.borrow_mut() = 2;
-    let crate::Stopped { bank, at, ring, .. } = stopped;
+    let crate::Stopped {
+        bank,
+        ended: ServerEnded { at, ring, .. },
+    } = stopped;
     let running = fixture.port.start(
         at,
         ring,
@@ -456,7 +463,7 @@ fn a_stop_after_an_anomaly_gives_its_outcome_and_takes_the_indication() {
     let mut enable = Enable(fixture.log.clone());
     *fixture.anomaly.borrow_mut() = true;
     let units = ring(&fixture);
-    let running = fixture.port.start(
+    let mut running = fixture.port.start(
         fixture.at,
         units,
         Enabled,
@@ -464,19 +471,40 @@ fn a_stop_after_an_anomaly_gives_its_outcome_and_takes_the_indication() {
         MAC_STATION_INTERRUPT_MASK,
         &(),
     );
+    for _ in 0..2 {
+        assert_eq!(
+            fixture.port.needs_stop(&mut running),
+            Signal::Raised,
+            "it stands until the stop"
+        );
+    }
     let stopped = finish(
         fixture.port.stop(running, &()),
         "a stop after an anomaly ends in its pend's entry too",
     );
     assert_eq!(
-        stopped.outcome,
+        stopped.ended.outcome,
         KeeperOutcome::AfterAnomaly(Anomaly::Length { word: 0xbad })
     );
+    *fixture.anomaly.borrow_mut() = false;
+    let crate::Stopped {
+        bank,
+        ended: ServerEnded { at, ring, .. },
+    } = stopped;
+    let mut running = fixture.port.start(
+        at,
+        ring,
+        Enabled,
+        (bank, &mut fixture.seen),
+        MAC_STATION_INTERRUPT_MASK,
+        &(),
+    );
     assert_eq!(
-        fixture.port.ends.indication.take(),
-        Indication::EMPTY,
+        fixture.port.needs_stop(&mut running),
+        Signal::Quiet,
         "the indication's life ended with the stop"
     );
+    drop(running);
 }
 
 #[test]
@@ -516,11 +544,140 @@ fn a_blocked_spare_leaves_the_unit_until_the_reader_gives_a_spare_back() {
     );
     assert_eq!(*fixture.pending.borrow(), 2, "four spares, four units");
     assert_eq!(give_back(&fixture.port), 4);
-    fixture.port.pend(&());
+    assert_eq!(fixture.port.went_up(&running, &()), Rest::Signal);
     assert_eq!(
         *fixture.pending.borrow(),
         0,
         "the spares back, the rest served"
     );
     drop(running);
+}
+
+/// The port whose own task serves the ring, at rest, its four spares at rest.
+fn by_the_task(
+    log: &Log,
+) -> (
+    Receive<TaskServer<Units, L>, L, N, 1>,
+    Ends<'static, 'static, Pool, L, L, N, 1>,
+) {
+    let (down_tx, down) =
+        Box::leak(Box::new(AffineSpscQueue::<Down<'static, u32, L>, N>::new())).split();
+    let (places, places_rx) =
+        Box::leak(Box::new(AffineSpscQueue::<Place<'static, L>, 1>::new())).split();
+    let spares: &'static Pool = Box::leak(Box::default());
+    spares.0.borrow_mut().extend(100..104);
+    log.borrow_mut().clear();
+    (
+        Receive::new(
+            TaskServer::new(),
+            PortEnds {
+                down,
+                spares,
+                places,
+            },
+        ),
+        Ends {
+            down: down_tx,
+            spares,
+            places: places_rx,
+        },
+    )
+}
+
+/// The port's own task serves as it takes units down: the start and the stop have the order that
+/// they have over a level, a service left for want of a spare asks for a round, and a second run
+/// is as the first.
+#[test]
+fn the_ports_task_serves_its_ring_between_a_start_and_a_stop() {
+    let fixture = fixture();
+    let (mut port, mut at) = by_the_task(&fixture.log);
+    let mut seen = fixture.seen;
+    let mut enable = Enable(fixture.log.clone());
+    let mut ring = Units {
+        pending: fixture.pending.clone(),
+        anomaly: fixture.anomaly.clone(),
+        log: fixture.log.clone(),
+    };
+    for _ in 0..2 {
+        fixture.log.borrow_mut().clear();
+        *fixture.pending.borrow_mut() = 6;
+        let mut running = port.start(
+            at,
+            ring,
+            Enabled,
+            (Masked::take(&mut enable), &mut seen),
+            MAC_STATION_INTERRUPT_MASK,
+            &(),
+        );
+        port.serve(&mut running);
+        assert_eq!(give_back(&port), 4, "a unit for each spare");
+        assert_eq!(port.went_up(&running, &()), Rest::Round, "two are left");
+        port.serve(&mut running);
+        assert_eq!(give_back(&port), 2);
+        assert_eq!(port.went_up(&running, &()), Rest::Signal, "none is");
+        assert_eq!(port.needs_stop(&mut running), Signal::Quiet);
+        let stopped = finish(port.stop(running, &()), "it waits for nobody");
+        assert_eq!(
+            *fixture.log.borrow(),
+            [
+                Event::Masked,
+                Event::Published,
+                Event::Served,
+                Event::Served,
+                Event::Masked,
+                Event::Edge,
+            ],
+            "the bank masked at its take, and before the edge"
+        );
+        let ServerEnded {
+            at: rests,
+            ring: rang,
+            record,
+            outcome,
+            ..
+        } = stopped.ended;
+        assert_eq!((record.entries, record.rebound), (2, 6));
+        assert_eq!(outcome, KeeperOutcome::Stopped);
+        drop(stopped.bank);
+        (at, ring) = (rests, rang);
+    }
+}
+
+/// After an anomaly the port's task serves nothing, asks for no round, and says until its stop that
+/// it needs one.
+#[test]
+fn the_ports_task_serves_nothing_after_an_anomaly() {
+    let fixture = fixture();
+    let (mut port, at) = by_the_task(&fixture.log);
+    let mut seen = fixture.seen;
+    let mut enable = Enable(fixture.log.clone());
+    let ring = Units {
+        pending: fixture.pending.clone(),
+        anomaly: fixture.anomaly.clone(),
+        log: fixture.log.clone(),
+    };
+    let mut running = port.start(
+        at,
+        ring,
+        Enabled,
+        (Masked::take(&mut enable), &mut seen),
+        MAC_STATION_INTERRUPT_MASK,
+        &(),
+    );
+    *fixture.anomaly.borrow_mut() = true;
+    port.serve(&mut running);
+    *fixture.anomaly.borrow_mut() = false;
+    *fixture.pending.borrow_mut() = 1;
+    for _ in 0..2 {
+        port.serve(&mut running);
+        assert_eq!(give_back(&port), 0);
+        assert_eq!(port.needs_stop(&mut running), Signal::Raised);
+        assert_eq!(port.went_up(&running, &()), Rest::Signal);
+    }
+    let stopped = finish(port.stop(running, &()), "it waits for nobody");
+    assert_eq!(
+        stopped.ended.outcome,
+        KeeperOutcome::AfterAnomaly(Anomaly::Length { word: 0xbad })
+    );
+    assert_eq!(stopped.ended.record.entries, 1);
 }

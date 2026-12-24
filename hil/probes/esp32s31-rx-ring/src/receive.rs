@@ -8,9 +8,11 @@ use oer_portable_memory_hand_over::{
     AffineSpscQueue, AffineSpscTrySendError, Answerer, Ask, Asked, Asker, Latch, Question,
 };
 use oer_portable_values_bounded::Index;
+use oer_protocols_ieee80211_contracts_lower_mac::Rest as PortRest;
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
-    self as port, HalRing, Indication, KeeperOutcome, KeeperParts, KeeperRecord, Orders, PortEnds,
+    self as port, HalRing, Indication, KeeperOutcome, KeeperRecord, Orders, PortEnds,
+    server::{KeeperParts, LevelServer},
 };
 use oer_soc_espressif_esp32s31_hal::layouts::WifiRxDmaDescriptorControl;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::Standing;
@@ -367,25 +369,17 @@ pub(crate) mod stamps {
 /// The keeper's line, as its owner holds it.
 pub(crate) type Line = LevelLine<KeeperLevel, TaskControl<0>>;
 
+/// Who serves the receiver's ring: the keeper, on a level of its own.
+type Server = LevelServer<Line>;
 /// The receive port of the receiver.
-pub(crate) type Receive = port::Receive<Line, HandleSet<RingRx>, COPY, RING, LONG>;
+pub(crate) type Receive = port::Receive<Server, COPY, RING, LONG>;
 /// Its keeper at rest.
 pub(crate) type AtRest =
-    port::AtRest<Line, HandleSet<RingRx>, RadioFromKeeper, COPY, COPY, RING, LONG>;
+    port::server::AtRest<Line, HandleSet<RingRx>, RadioFromKeeper, COPY, COPY, RING, LONG>;
 /// Its keeper running.
-pub(crate) type Running<'e> = port::Running<'e, MacInterruptEnable>;
+pub(crate) type Running<'e> = port::Running<'e, MacInterruptEnable, port::server::KeeperServes>;
 /// What its stop gives back.
-pub(crate) type Stopped<'e> = port::Stopped<
-    'e,
-    MacInterruptEnable,
-    Line,
-    KeeperRing,
-    RadioFromKeeper,
-    COPY,
-    COPY,
-    RING,
-    LONG,
->;
+pub(crate) type Stopped<'e> = port::Stopped<'e, MacInterruptEnable, AtRest, KeeperRing>;
 
 static DOWN: static_cell::ConstStaticCell<
     AffineSpscQueue<Down<'static, Handle<RingRx>, COPY>, RING>,
@@ -442,16 +436,14 @@ pub(crate) fn claim(
     }
     Ok((
         port::Receive::new(
-            line,
+            LevelServer::new(line, order, indications),
             PortEnds {
                 down: down_rx,
                 spares: &SPARES,
                 places: places_up,
-                orders: order,
-                indication: indications,
             },
         ),
-        port::AtRest::new(
+        port::server::AtRest::new(
             resting,
             KeeperParts {
                 ends: Ends {
@@ -564,7 +556,7 @@ impl StateReader {
     /// more, after its walk's anomaly.
     pub(crate) async fn read(
         self,
-        receive: &Receive,
+        (receive, running): (&Receive, &Running<'_>),
         own: &OwnLevel,
         timer: &crate::radio::RadioTimer<'_>,
     ) -> (Option<[u32; REPORT]>, Self) {
@@ -577,7 +569,8 @@ impl StateReader {
                 Err(asked) => asked,
             },
         };
-        receive.pend(own.hart());
+        // The keeper is pended by it: its rest says that the port is told.
+        let _: PortRest = receive.went_up(running, own.hart());
         for _ in 0..LOOKS {
             match asker.answer(asked) {
                 Ok((words, ask)) => {
