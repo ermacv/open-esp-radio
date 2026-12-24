@@ -31,23 +31,22 @@ pub enum Way {
     Fault,
     /// It restarts the chip.
     Restart,
-    /// By a load from a page that nothing maps, in this window; if the load answers
-    /// all the same, by the fault [`LOAD_ANSWERED`].
+    /// After a load from a page that nothing maps, in this window: by the fault
+    /// [`LOAD_ANSWERED`] if the load gives a word, else as the load ends it.
     Unmapped(Window),
 }
 
 /// A window of the cached memory outside the chip.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Window {
-    /// The flash's: every program may read all of it, so the load reaches the cache.
+    /// The flash's, past the image.
     Flash,
-    /// The PSRAM's, past the memory the part holds: the hart's own memory attributes
-    /// give no access there.
+    /// The PSRAM's, past the memory the part holds.
     Psram,
 }
 
 /// Where in its page the load of [`Way::Unmapped`] is: the lowest twelve bits of the
-/// address, by which the host knows it in what the trap tells.
+/// address, by which a trap's `mtval` is known to be this load's.
 pub const LOADED_AT: u32 = 0x5a8;
 
 /// The reason of the start that refuses.

@@ -16,17 +16,14 @@ const fn address(window: Window) -> u32 {
     window.end().wrapping_sub(BLOCK).wrapping_add(LOADED_AT)
 }
 
-/// Load a word there. It is expected not to return: the hart takes an access fault,
-/// which the trap entry records and which resets the chip.
-///
-/// The word is used, or the compiler loads into `zero`, and of such a load this hart
-/// reports no fault (HW_S31_UNMAPPED_LOAD_20261224).
+/// Load a word there and drop it. It is used, so that the load has a register in the
+/// image and may be watched by a debugger.
 #[inline(never)]
 pub fn load(window: Window) {
     let pointer = core::ptr::with_exposed_provenance::<u32>(address(window) as usize);
     // SAFETY: the address is aligned to a word and lies in a page that no MMU entry
     // maps, so no value of this program lies there and nothing writes it. The load
-    // changes no memory: it faults, which the trap entry takes, or gives a word.
+    // changes no memory: it gives a word, or faults, which the trap entry takes.
     let word = unsafe { pointer.read_volatile() };
     core::hint::black_box(word);
 }
