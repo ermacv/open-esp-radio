@@ -54,7 +54,7 @@ pub struct ProtectedMpdu<'a> {
     header: DecodedHeader<'a>,
     ccmp: CcmpHeader,
     body_start: usize,
-    body_len: usize,
+    body_end: usize,
 }
 
 impl<'a> ProtectedMpdu<'a> {
@@ -78,11 +78,14 @@ impl<'a> ProtectedMpdu<'a> {
             .len()
             .checked_sub(protected.len())
             .ok_or(ProtectedMpduError::Truncated)?;
+        let body_end = body_start
+            .checked_add(body_len)
+            .ok_or(ProtectedMpduError::Truncated)?;
         Ok(Self {
             header,
             ccmp,
             body_start,
-            body_len,
+            body_end,
         })
     }
 
@@ -94,10 +97,9 @@ impl<'a> ProtectedMpdu<'a> {
         self.ccmp
     }
 
-    /// Where the protected body starts in the MPDU and how long it is; the
-    /// MIC follows it.
-    pub const fn body_range(&self) -> (usize, usize) {
-        (self.body_start, self.body_len)
+    /// Where the protected body lies in the MPDU; the MIC follows it.
+    pub const fn body(&self) -> core::ops::Range<usize> {
+        self.body_start..self.body_end
     }
 
     /// The CCM nonce: Nonce Flags, the transmitter address and the packet
@@ -244,7 +246,7 @@ mod tests {
     fn qos_data_aad_masks_the_mutable_bits_and_spp_keeps_amsdu_present() {
         let frame = qos_data();
         let mpdu = ProtectedMpdu::parse(&frame).unwrap();
-        assert_eq!(mpdu.body_range(), (34, 2));
+        assert_eq!(mpdu.body(), 34..36);
         let mut expected = std::vec![0x88, 0x41];
         expected.extend_from_slice(&[0x10; 6]);
         expected.extend_from_slice(&[0x20; 6]);
@@ -270,7 +272,7 @@ mod tests {
         frame.extend_from_slice(&[0x01, 0, 0, 0x20, 0, 0, 0, 0]);
         frame.extend_from_slice(&[0; CCMP_MIC_LEN]);
         let mpdu = ProtectedMpdu::parse(&frame).unwrap();
-        assert_eq!(mpdu.body_range(), (32, 0));
+        assert_eq!(mpdu.body(), 32..32);
         let aad = mpdu.aad(Spp::Negotiated).unwrap();
         assert_eq!(&aad.as_bytes()[..2], &[0xd0, 0x40]);
         assert_eq!(aad.as_bytes().len(), 22);

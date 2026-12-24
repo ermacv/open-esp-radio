@@ -674,11 +674,12 @@ impl<'a> FtmMeasurement<'a> {
     }
 }
 
-pub fn encode_measurement(
+/// Write the body of a measurement into the front of `output`: the body there.
+pub fn encode_measurement<'o>(
     fields: FtmMeasurementFields,
     information_elements: &[u8],
-    output: &mut [u8],
-) -> Result<usize, FtmWireError> {
+    output: &'o mut [u8],
+) -> Result<&'o mut [u8], FtmWireError> {
     find_parameters(information_elements, FtmResponseParameters::decode_element)?;
     if fields.tod_error.max_error_exponent > 31 || fields.toa_error.max_error_exponent > 31 {
         return Err(FtmWireError::ReservedTimestampErrorBits);
@@ -692,11 +693,14 @@ pub fn encode_measurement(
     {
         return Err(FtmWireError::ReservedTimestampFields);
     }
-    let (prefix, rest) = output
-        .split_first_chunk_mut::<FTM_MEASUREMENT_PREFIX_LEN>()
+    let length = FTM_MEASUREMENT_PREFIX_LEN
+        .checked_add(information_elements.len())
         .ok_or(FtmWireError::OutputTooShort)?;
-    let elements = rest
-        .get_mut(..information_elements.len())
+    let body = output
+        .get_mut(..length)
+        .ok_or(FtmWireError::OutputTooShort)?;
+    let (prefix, elements) = body
+        .split_first_chunk_mut::<FTM_MEASUREMENT_PREFIX_LEN>()
         .ok_or(FtmWireError::OutputTooShort)?;
     let [d0, d1, d2, d3, d4, d5] = fields.tod.encode();
     let [a0, a1, a2, a3, a4, a5] = fields.toa.encode();
@@ -734,9 +738,7 @@ pub fn encode_measurement(
     oer_portable_values_wire::Writer::new(elements)
         .write(information_elements)
         .map_err(|_| FtmWireError::OutputTooShort)?;
-    FTM_MEASUREMENT_PREFIX_LEN
-        .checked_add(information_elements.len())
-        .ok_or(FtmWireError::OutputTooShort)
+    Ok(body)
 }
 
 /// Split the fixed `N`-byte prefix off `body` after checking its Public Action

@@ -212,7 +212,7 @@ fn measurement_body<const N: usize>(
     let element = parameters.map(|parameters| parameters.encode_element().unwrap());
     let information_elements = element.as_ref().map_or(&[][..], |element| &element[..]);
     assert_eq!(
-        encode_measurement(fields, information_elements, &mut body),
+        encode_measurement(fields, information_elements, &mut body).map(|body| body.len()),
         Ok(N)
     );
     body

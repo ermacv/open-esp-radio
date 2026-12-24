@@ -85,6 +85,13 @@ fn construct<'p, 'id, const G: usize>(
             permits: oer_protocols_ieee80211_core_roles_sta::machine::StationPermits {
                 tickets: StationTickets::of([(); STATION_COMMANDS]),
                 block: Block([0; 512]),
+                link: std::boxed::Box::leak(std::boxed::Box::new(core::mem::MaybeUninit::uninit())),
+                pairwise: std::boxed::Box::leak(std::boxed::Box::new(
+                    core::mem::MaybeUninit::uninit(),
+                )),
+                group: std::boxed::Box::leak(
+                    std::boxed::Box::new(core::mem::MaybeUninit::uninit()),
+                ),
             },
         },
         oer_protocols_ieee80211_core_roles_sta::machine::GroupCapacity::new(),

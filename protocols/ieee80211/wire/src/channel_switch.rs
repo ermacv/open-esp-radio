@@ -212,18 +212,20 @@ impl ChannelSwitch {
     }
 
     /// The Channel Switch Announcement action frame body: category, action
-    /// and the elements; its length, or `None` when `out` is too short.
-    pub fn encode_action(self, out: &mut [u8]) -> Option<usize> {
-        let (head, rest) = out.split_first_chunk_mut::<2>()?;
+    /// and the elements, in the front of `out`; `None` when that is too short.
+    pub fn encode_action(self, out: &mut [u8]) -> Option<&mut [u8]> {
+        let (elements, length) = self.elements();
+        let elements = length.prefix(&elements);
+        let body = out.get_mut(..elements.len().checked_add(2)?)?;
+        let (head, rest) = body.split_first_chunk_mut::<2>()?;
         *head = [
             ActionCategory::SPECTRUM_MANAGEMENT.value(),
             SpectrumManagementAction::CHANNEL_SWITCH_ANNOUNCEMENT.value(),
         ];
-        let (elements, length) = self.elements();
         oer_portable_values_wire::Writer::new(rest)
-            .write(length.prefix(&elements))
+            .write(elements)
             .ok()?;
-        head.len().checked_add(length.get())
+        Some(body)
     }
 }
 

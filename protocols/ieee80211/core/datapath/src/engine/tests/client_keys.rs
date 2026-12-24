@@ -43,11 +43,8 @@ fn protected_link(client: [u8; 6]) -> NewLink {
     link
 }
 
-pub(super) fn key_for(client: [u8; 6], byte: u8) -> NewKey {
-    NewKey {
-        peer: IndividualAddress::new(Eui48::new(client)).unwrap(),
-        ..new_key(byte)
-    }
+pub(super) fn key_for(client: [u8; 6], byte: u8) -> KeyRoom {
+    key_of(client, byte)
 }
 
 /// The access point with both clients' links protected, no key installed.

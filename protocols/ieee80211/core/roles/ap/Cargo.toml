@@ -24,6 +24,7 @@ oer-portable-crypto-software-aes = { path = "../../../../../portable/crypto/soft
 oer-portable-crypto-software-curve = { path = "../../../../../portable/crypto/software/curve" }
 oer-protocols-ieee80211-core-datapath = { path = "../../datapath" }
 oer-protocols-ieee80211-core-security-cipher = { path = "../../security/cipher" }
+oer-protocols-ieee80211-core-security-rsn = { path = "../../security/rsn", features = ["test-support"] }
 
 [lints]
 workspace = true

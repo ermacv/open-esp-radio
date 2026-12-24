@@ -17,7 +17,7 @@
 use crate::{
     Akm, AssociationSecurityBinding, EapolKeyMessage, OwnedEapolFrame, Pmk, Ptk, PtkContext,
     RsnInterface,
-    frames::{RsnFrameError, RsnPlainKeyData, RsnTxFrame},
+    frames::{RsnPlainKeyData, RsnSigned, RsnUnwritten, message1, message3},
     state::RsnStateError,
 };
 use crate::{AkmKeys, MicFailure};
@@ -28,7 +28,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_security_cipher::key_data::RsnKeyData;
 use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
-use oer_protocols_ieee80211_wire::eapol::{Nonce, ReplayCounter};
+use oer_protocols_ieee80211_wire::eapol::{EapolEncodeError, Nonce, ReplayCounter, pmkid_kde};
 use oer_protocols_ieee80211_wire::security::Pmkid;
 
 /// How many built transmissions of one handshake message stay awaited.
@@ -95,13 +95,17 @@ impl<S> From<oer_protocols_ieee80211_wire::eapol::EapolParseError> for RsnApErro
 pub enum RsnApUnbuilt<S> {
     /// The AES engine stopped: the message may be built again later.
     Engine(S),
-    /// The key data cannot be wrapped or framed: no later build differs.
+    /// The key data cannot be wrapped, or its place has no room for the message: no later build
+    /// differs.
     KeyData,
 }
 
-impl<S> From<RsnFrameError> for RsnApUnbuilt<S> {
-    fn from(_: RsnFrameError) -> Self {
-        Self::KeyData
+impl<S> From<RsnUnwritten<S>> for RsnApUnbuilt<S> {
+    fn from(error: RsnUnwritten<S>) -> Self {
+        match error {
+            RsnUnwritten::Encode(_) => Self::KeyData,
+            RsnUnwritten::Engine(stop) => Self::Engine(stop),
+        }
     }
 }
 
@@ -196,7 +200,6 @@ pub struct Message1<'h> {
 /// Message 3, to build under the PTK of the verified Message 2.
 pub struct Message3<'h> {
     akm: Akm,
-    supplicant: Eui48,
     authenticator_nonce: Nonce,
     last_counter: &'h mut ReplayCounter,
     awaited: &'h mut AwaitedAnswers,
@@ -248,7 +251,6 @@ impl RsnApHandshake {
     pub fn message(&mut self) -> RsnApMessage<'_> {
         let Self {
             suite,
-            supplicant,
             authenticator_nonce,
             last_counter,
             awaited,
@@ -260,7 +262,6 @@ impl RsnApHandshake {
         };
         RsnApMessage::Message3(Message3 {
             akm: suite.akm(),
-            supplicant: *supplicant,
             authenticator_nonce: *authenticator_nonce,
             last_counter,
             awaited,
@@ -378,19 +379,32 @@ const fn take_counter(last: &mut ReplayCounter) -> ReplayCounter {
 }
 
 impl Message1<'_> {
-    /// Build it under the next replay counter. A Message 2 may answer it or
-    /// any earlier one of the window.
-    pub fn build<const N: usize>(self) -> RsnTxFrame<N> {
+    /// Write it into the front of `place` under the next replay counter: the message. A Message 2
+    /// may answer it or any earlier one of the window.
+    ///
+    /// # Errors
+    ///
+    /// `place` has no room for it: its counter stays spent and is not awaited.
+    pub fn write(self, place: &mut [u8]) -> Result<&mut [u8], EapolEncodeError> {
         let Self { handshake } = self;
         let counter = take_counter(&mut handshake.last_counter);
-        let frame = RsnTxFrame::authenticator_message1(
-            handshake.suite,
-            handshake.supplicant,
+        // SOURCE: ESP-IDF `4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d`
+        // `components/wpa_supplicant/src/ap/wpa_auth.c`
+        // (`SM_STATE(WPA_PTK, PTKSTART)`: the PMKID KDE of an SAE
+        // association, and none of a PSK's).
+        let kde = match &handshake.suite {
+            RsnApSuite::Psk => None,
+            RsnApSuite::Sae(pmkid) => Some(pmkid_kde(pmkid)),
+        };
+        let message = message1(
+            handshake.suite.akm(),
             counter,
             handshake.authenticator_nonce,
-        );
+            kde.as_ref().map_or(&[], |kde| &kde[..]),
+        )
+        .encode(place)?;
         handshake.awaited.record(counter);
-        frame
+        Ok(message)
     }
 }
 
@@ -401,22 +415,22 @@ impl Message3<'_> {
         self.ptk.install_key()
     }
 
-    /// Build it under the next replay counter: `material`'s key data wrapped
-    /// under the KEK and the frame's MIC, both on `engine`. A Message 4 may
+    /// Write it into the front of `place` under the next replay counter: `material`'s key data
+    /// wrapped under the KEK and the message's MIC, both on `engine`. A Message 4 may
     /// answer it or any earlier one of the window.
     ///
     /// # Errors
     ///
     /// It was not built: its counter stays spent and is not awaited, and an
     /// earlier Message 3 stays so.
-    pub fn build<const N: usize, const K: usize, E: Aes128Engine>(
+    pub fn write<'p, const K: usize, E: Aes128Engine>(
         self,
         material: &Message3Material<'_, K>,
+        place: &'p mut [u8],
         engine: &mut E,
-    ) -> Result<RsnTxFrame<N>, RsnApUnbuilt<E::Stop>> {
+    ) -> Result<&'p mut [u8], RsnApUnbuilt<E::Stop>> {
         let Self {
             akm,
-            supplicant,
             authenticator_nonce,
             last_counter,
             awaited,
@@ -429,18 +443,20 @@ impl Message3<'_> {
             .plaintext(material.key_data.as_bytes())
             .map_err(|_| RsnApUnbuilt::KeyData)?;
         rfc3394::wrap(engine, ptk.kek().aes_key(), wrapped)?;
-        let frame = RsnTxFrame::message3(
-            akm,
-            supplicant,
-            counter,
-            authenticator_nonce,
-            material.group_packet_number.receive_sequence(),
-            wrapped,
-        )?
-        .authenticate(ptk, engine)
-        .map_err(RsnApUnbuilt::Engine)?;
+        let message = RsnSigned {
+            fields: message3(
+                akm,
+                counter,
+                authenticator_nonce,
+                material.group_packet_number.receive_sequence(),
+                wrapped,
+            ),
+            akm: ptk.akm(),
+            kck: ptk.kck(),
+        }
+        .write(place, engine)?;
         awaited.record(counter);
-        Ok(frame)
+        Ok(message)
     }
 }
 

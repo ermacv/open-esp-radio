@@ -580,12 +580,16 @@ fn a_query_waits_for_a_client_that_sleeps() {
         bench.steps();
         bench.sleeps(0);
         assert_eq!(
-            bench.ap.polled(place(0), AssociationId::of_place(0)),
+            bench
+                .ap
+                .polled(place(0), AssociationId::of_place(Index::constant::<0>())),
             ApPolled::Holder
         );
         // Of another identifier than its own, a poll is nobody's.
         assert_eq!(
-            bench.ap.polled(place(0), AssociationId::of_place(1)),
+            bench
+                .ap
+                .polled(place(0), AssociationId::of_place(Index::constant::<1>())),
             ApPolled::NotIts
         );
         let did = bench.hear(&client.association());
@@ -611,12 +615,16 @@ fn a_query_waits_for_a_client_that_sleeps() {
         assert_eq!(bench.frame[tim + 5], 0b10);
         if polls {
             assert_eq!(
-                bench.ap.polled(place(0), AssociationId::of_place(0)),
+                bench
+                    .ap
+                    .polled(place(0), AssociationId::of_place(Index::constant::<0>())),
                 ApPolled::Machine
             );
             assert!(bench.steps().starts_with("0: protected query"));
             assert_eq!(
-                bench.ap.polled(place(0), AssociationId::of_place(0)),
+                bench
+                    .ap
+                    .polled(place(0), AssociationId::of_place(Index::constant::<0>())),
                 ApPolled::Holder
             );
         } else {

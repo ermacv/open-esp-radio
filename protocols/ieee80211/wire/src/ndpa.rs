@@ -105,8 +105,8 @@ impl<'a> HeNdpa<'a> {
         self.frame_control
     }
 
-    pub const fn duration(self) -> u16 {
-        self.duration.value()
+    pub const fn duration(self) -> crate::frame::DurationId {
+        self.duration
     }
 
     pub const fn receiver_address(self) -> [u8; 6] {
@@ -185,7 +185,7 @@ impl HeNdpaStationInfo {
 /// Owned, allocation-free HE NDPA encoder input.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HeNdpaEncoding<'a> {
-    pub duration: u16,
+    pub duration: crate::frame::Reservation,
     pub receiver_address: [u8; 6],
     pub transmitter_address: [u8; 6],
     pub dialog_token: u8,
@@ -221,7 +221,7 @@ impl HeNdpaEncoding<'_> {
             .ok_or(HeNdpaEncodingError::OutputTooShort)?;
         let header: [&[u8]; 5] = [
             &NDPA_FRAME_CONTROL.to_bytes(),
-            &crate::frame::DurationId::of(self.duration).to_bytes(),
+            &crate::frame::DurationId::reserving(self.duration).to_bytes(),
             &self.receiver_address,
             &self.transmitter_address,
             &[NdpaToken::from_bytes([0])

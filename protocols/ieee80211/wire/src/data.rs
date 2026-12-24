@@ -131,19 +131,6 @@ impl DataEncapPlan {
     }
 }
 
-/// The located MSDU of one ordinary STA/AP data MPDU.
-///
-/// The plan borrows no DMA storage: the MSDU's addresses and LLC/SNAP
-/// EtherType, and where its payload lies in the MPDU.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DataDecapPlan {
-    pub destination: Eui48,
-    pub source: Eui48,
-    pub ether_type: EtherType,
-    pub payload_offset: usize,
-    pub payload_length: usize,
-}
-
 /// The addressing of one MSDU: its destination and source addresses and the
 /// EtherType its RFC 1042 LLC/SNAP header names.
 ///
@@ -196,6 +183,12 @@ impl MsduParts<'_> {
             source: self.source,
             ether_type: self.ether_type,
         }
+    }
+
+    /// The octets of its MSDU, LLC/SNAP header and payload; `None` when the field that says so in an
+    /// A-MSDU has no room for them.
+    pub(crate) fn msdu_length(&self) -> Option<Length<{ u16::MAX as usize }>> {
+        Length::new(self.payload.len().checked_add(LLC_SNAP_HEADER_LEN)?).ok()
     }
 }
 
@@ -524,37 +517,6 @@ pub const fn plan_data_encapsulation_with_he_control(
     Ok(plan)
 }
 
-/// Validate one ordinary STA/AP data MPDU and locate its MSDU.
-///
-/// `payload_offset` and `payload_length` describe the decrypted LLC/SNAP view
-/// produced by the MAC crate. For protected frames the offset is after the
-/// retained CCMP header; a hardware-consumed MIC is therefore naturally
-/// excluded by `payload_length`.
-#[inline(always)]
-pub fn plan_data_decapsulation(
-    role: DataInterfaceRole,
-    mpdu: &[u8],
-    payload_offset: usize,
-    payload_length: usize,
-) -> Result<DataDecapPlan, DataDecapError> {
-    let header = data_header(role, mpdu)?;
-    if header.qos().is_some_and(|qos| qos.amsdu()) {
-        return Err(DataDecapError::AmsduUnsupported);
-    }
-    let payload = data_payload(header, payload_offset, payload_length)?;
-    let parts = single_payload(header, payload)?;
-    let msdu_payload_offset = payload_offset
-        .checked_add(LLC_SNAP_HEADER_LEN)
-        .ok_or(DataDecapError::Truncated)?;
-    Ok(DataDecapPlan {
-        destination: parts.destination,
-        source: parts.source,
-        ether_type: parts.ether_type,
-        payload_offset: msdu_payload_offset,
-        payload_length: parts.payload.len(),
-    })
-}
-
 fn data_header(
     role: DataInterfaceRole,
     mpdu: &[u8],
@@ -580,26 +542,14 @@ fn data_header(
     Ok(header)
 }
 
-fn data_payload(
-    header: crate::frame::DecodedHeader<'_>,
-    offset: usize,
-    length: usize,
-) -> Result<&[u8], DataDecapError> {
-    let end = offset
-        .checked_add(length)
-        .ok_or(DataDecapError::Truncated)?;
-    let header_length = header
-        .frame()
-        .len()
-        .checked_sub(header.body().len())
-        .ok_or(DataDecapError::Truncated)?;
-    if offset < header_length {
-        return Err(DataDecapError::Truncated);
-    }
-    header
-        .frame()
-        .get(offset..end)
-        .ok_or(DataDecapError::Truncated)
+/// The LLC/SNAP view of a data frame: its body, behind the CCMP header when it is protected.
+fn data_payload(header: crate::frame::DecodedHeader<'_>) -> Result<&[u8], DataDecapError> {
+    let hidden = if header.control().protected() {
+        crate::ccmp::CCMP_HEADER_LEN
+    } else {
+        0
+    };
+    header.body().get(hidden..).ok_or(DataDecapError::Truncated)
 }
 
 fn single_payload<'a>(
@@ -625,21 +575,6 @@ fn single_payload<'a>(
     })
 }
 
-/// Validate the outer QoS data frame and borrow its complete A-MSDU payload.
-pub fn amsdu_subframes<'a>(
-    role: DataInterfaceRole,
-    mpdu: &'a [u8],
-    payload_offset: usize,
-    payload_length: usize,
-) -> Result<AmsduSubframes<'a>, DataDecapError> {
-    let header = data_header(role, mpdu)?;
-    if !header.qos().is_some_and(|qos| qos.amsdu()) {
-        return Err(DataDecapError::AmsduUnsupported);
-    }
-    let payload = data_payload(header, payload_offset, payload_length)?;
-    aggregate_payload(payload)
-}
-
 fn aggregate_payload(payload: &[u8]) -> Result<AmsduSubframes<'_>, DataDecapError> {
     let mut reader = oer_portable_values_wire::Reader::new(payload);
     let first = reader
@@ -663,17 +598,15 @@ fn aggregate_payload(payload: &[u8]) -> Result<AmsduSubframes<'_>, DataDecapErro
 /// Validate one role-addressed data MPDU and expose all contained MSDUs
 /// without allocation or chip/runtime policy. All A-MSDU subframes
 /// are validated before this function exposes any of them.
-pub fn decapsulate_data_frames<'a>(
+///
+/// `mpdu` is in the clear and ends with its body: a protected one keeps its CCMP header, and its MIC
+/// is not in it.
+pub fn decapsulate_data_frames(
     role: DataInterfaceRole,
-    mpdu: &'a [u8],
-    payload_offset: usize,
-    payload_length: usize,
-) -> Result<DataDecapsulation<'a>, DataDecapError> {
+    mpdu: &[u8],
+) -> Result<DataDecapsulation<'_>, DataDecapError> {
     let header = data_header(role, mpdu)?;
-    decapsulate_payload(
-        header,
-        data_payload(header, payload_offset, payload_length)?,
-    )
+    decapsulate_payload(header, data_payload(header)?)
 }
 
 /// The receive admission owner has already checked this header and located

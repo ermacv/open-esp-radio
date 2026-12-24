@@ -28,7 +28,7 @@ pub struct StaDataFrame<'a> {
 }
 
 impl StaDataFrame<'_> {
-    pub fn encode(self, output: &mut [u8]) -> Result<usize, StationFrameError> {
+    pub fn encode(self, output: &mut [u8]) -> Result<&mut [u8], StationFrameError> {
         StaOpenDataFrame {
             source: self.source,
             bssid: self.bssid,
@@ -63,8 +63,8 @@ pub struct StaOpenDataFrame<'a> {
 }
 
 impl StaOpenDataFrame<'_> {
-    /// Write the MPDU without FCS; returns its length.
-    pub fn encode(self, output: &mut [u8]) -> Result<usize, StationFrameError> {
+    /// Write the MPDU without FCS into the front of `output`: the MPDU there.
+    pub fn encode(self, output: &mut [u8]) -> Result<&mut [u8], StationFrameError> {
         let plan = plan_data_encapsulation(
             DataInterfaceRole::Station,
             self.bssid.get(),
@@ -118,7 +118,7 @@ pub struct StaProtectedDataFrame<'a> {
 }
 
 impl StaProtectedDataFrame<'_> {
-    pub fn encode(self, output: &mut [u8]) -> Result<usize, StationFrameError> {
+    pub fn encode(self, output: &mut [u8]) -> Result<&mut [u8], StationFrameError> {
         self.encode_with_he_control(DataHeControl::Disabled, output)
     }
 
@@ -131,7 +131,7 @@ impl StaProtectedDataFrame<'_> {
         self,
         he_control: DataHeControl,
         output: &mut [u8],
-    ) -> Result<usize, StationFrameError> {
+    ) -> Result<&mut [u8], StationFrameError> {
         let priority = self.user_priority;
         if self.peer_qos == PeerQos::NonQos
             && matches!(

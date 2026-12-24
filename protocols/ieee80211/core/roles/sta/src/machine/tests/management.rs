@@ -151,8 +151,8 @@ fn rekey(ptk: &Ptk, counter: u64, gtk: u8, igtk: u8) -> Vec<u8> {
 fn assert_released(world: &mut World<'_>) {
     assert!(matches!(world.station.state, State::Idle));
     assert!(world.link.is_none());
-    assert!(world.station.keys.clear());
-    assert!(world.submitted.is_empty() && world.pending_installs.is_empty());
+    assert!(world.no_keys());
+    assert!(world.submitted.is_empty());
 }
 
 #[test]
@@ -366,14 +366,8 @@ fn query_timeout_and_local_leave_keep_the_pairwise_key_until_protected_tx_return
                     world.command(at(50), 8, StaCommand::Disconnect).unwrap();
                     at(50)
                 };
-                // Its data is held first, by a station that leaves on its own
-                // deadline in the same step.
-                let mut polled = poll!(world, now);
-                if let Some(StaAction::Link(action)) = polled {
-                    world.link_action(action);
-                    polled = poll!(world, now);
-                }
-                assert_eq!(world.link.as_ref().unwrap().carrying, Carrying::Held);
+                let polled = poll!(world, now);
+                assert!(world.link.is_some());
                 // It goes under the link's key, which stays for it.
                 let Some(StaAction::Command(StationCommand::Frame(_, transmit))) = polled else {
                     panic!("protected Deauthentication");
@@ -400,23 +394,22 @@ fn query_timeout_and_local_leave_keep_the_pairwise_key_until_protected_tx_return
     }
 }
 
-/// A leave in the handshake while the pairwise key is being written: the
-/// protected Deauthentication waits for the key it goes under.
+/// A leave in the handshake before Message 4 went: neither side has the key, so the
+/// Deauthentication goes open, behind the link's end.
 #[test]
-fn a_protected_deauthentication_waits_for_the_key_that_is_being_written() {
+fn a_deauthentication_before_message_4_goes_open() {
     installed(|mint| {
         let (mut world, _, m3) = associated(mint);
-        world.switches.on(Switch::HoldKeyInstalls);
+        let before = world.out(TxPurpose::HandshakeResponse);
         world.receive(at(33), &m3);
         let sent = world.frames.len();
         world.command(at(34), 2, StaCommand::Disconnect).unwrap();
         world.run(at(34));
         assert_eq!(world.frames.len(), sent);
-        assert!(world.link.is_some());
-        let written = world.pending_installs.pop().unwrap();
-        world.input(at(35), written);
+        assert!(world.link.is_none());
+        world.end_transmission(at(35), before, FrameEnd::Delivered);
         world.run(at(35));
-        assert_eq!(world.frames[sent][..2], [0xc0, 0x40]);
+        assert_eq!(world.frames[sent][..2], [0xc0, 0]);
         assert_released(&mut world);
     });
 }
@@ -434,8 +427,8 @@ fn a_protected_deauthentication_goes_under_the_links_key_before_the_link_ends() 
         world.run(at(50));
         assert_eq!(world.frames.last().unwrap()[..2], [0xc0, 0x40]);
         assert_eq!(world.packet_numbers.last(), Some(&(data + 1)));
-        // Until the frame ends the link is there, held.
-        assert_eq!(world.link.as_ref().unwrap().carrying, Carrying::Held);
+        // Until the frame ends the link is there.
+        assert!(world.link.is_some());
         assert!(world.station.keys.keyed());
         assert_eq!(world.groups().len(), 1);
         world.switches.off(Switch::HoldTransmissions);

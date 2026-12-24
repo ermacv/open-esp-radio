@@ -5,7 +5,8 @@
 use crate::qos::Tid;
 use crate::sequence::SequenceControl;
 use crate::station_beacon::BufferedTraffic;
-use oer_portable_values_bounded::Length;
+use oer_portable_time_values::Duration;
+use oer_portable_values_bounded::{Length, bits::U16};
 use oer_protocols_ieee802_wire::Eui48;
 
 /// The Frame Control field of a data or management frame of protocol
@@ -879,14 +880,51 @@ oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.2.4.2 (Duration/ID field, Table
     /// 9-2).
     pub struct DurationId[2] (little) {
-        pub value, with_value: {u16} = 0..16;
+        micros, with_micros: (u16) = 0..15;
+        identifier, with_identifier: bool = 15..16;
     }
 }
 
 impl DurationId {
-    /// The field holding `value`.
-    pub const fn of(value: u16) -> Self {
-        Self::from_bytes([0; 2]).with_value(value)
+    /// The field that says `reservation`.
+    pub const fn reserving(reservation: Reservation) -> Self {
+        Self::from_bytes([0; 2]).with_micros(reservation.0)
+    }
+
+    /// For how long the frame reserves the medium; `None` when the field has its high bit, which no
+    /// duration has.
+    pub const fn reservation(self) -> Option<Reservation> {
+        if self.identifier() {
+            return None;
+        }
+        Some(Reservation(self.micros()))
+    }
+}
+
+/// For how long a frame reserves the medium behind itself: 0 to 32 767 microseconds.
+///
+/// SOURCE: IEEE Std 802.11-2020, 9.2.4.2 (Duration/ID field, Table 9-2).
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Reservation(U16<15>);
+
+impl Reservation {
+    /// None.
+    pub const NONE: Self = Self(U16::ZERO);
+    /// The longest.
+    pub const MAX: Self = Self(U16::constant::<32_767>());
+
+    /// Of `span`, whole microseconds; `None` when the field has no room for it.
+    pub const fn new(span: Duration) -> Option<Self> {
+        let micros = span.as_micros();
+        if micros > Self::MAX.0.get() as u64 {
+            return None;
+        }
+        Some(Self(U16::field_u64::<0>(micros)))
+    }
+
+    /// Its length.
+    pub const fn duration(self) -> Duration {
+        Duration::from_micros(self.0.get() as u64)
     }
 }
 oer_portable_values_wire::bitfield! {
@@ -1019,12 +1057,6 @@ impl FrameControlFields {
         self.from_ds_bit()
     }
 }
-
-/// The longest time a Duration field reserves, in microseconds.
-///
-/// SOURCE: IEEE Std 802.11-2020, 9.2.4.2 (Duration/ID field: a duration
-/// value of 0 to 32 767 microseconds).
-pub const MAX_DURATION_MICROS: u16 = 32_767;
 
 /// Offset of the Sequence Control field in a data or management MAC header.
 ///

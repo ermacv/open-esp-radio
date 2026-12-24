@@ -8,7 +8,7 @@ use core::num::NonZeroU8;
 
 use crate::packet_number::{PacketNumberCandidate, PacketNumberFrontier, advance};
 
-use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, CcmpReceiveSequenceError};
+use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 
 /// How far a key's transmit packet number advances per MPDU.
 ///
@@ -253,29 +253,10 @@ pub struct CcmpRxReplayState {
 }
 
 impl CcmpRxReplayState {
-    pub const fn new(initial: CcmpPacketNumber) -> Self {
+    /// Each lane's highest is `initial`.
+    pub fn new(initial: CcmpPacketNumber) -> Self {
         Self {
-            lanes: [const { CcmpReplayFrontier::new(CcmpPacketNumber::ZERO) };
-                CCMP_REPLAY_LANE_COUNT],
-        }
-        .starting_at(initial)
-    }
-
-    const fn starting_at(mut self, initial: CcmpPacketNumber) -> Self {
-        let mut remaining: &mut [CcmpReplayFrontier] = &mut self.lanes;
-        while let [lane, rest @ ..] = remaining {
-            *lane = CcmpReplayFrontier::new(initial);
-            remaining = rest;
-        }
-        self
-    }
-
-    pub const fn from_receive_sequence(
-        sequence: [u8; 8],
-    ) -> Result<Self, CcmpReceiveSequenceError> {
-        match CcmpPacketNumber::from_receive_sequence(sequence) {
-            Ok(initial) => Ok(Self::new(initial)),
-            Err(error) => Err(error),
+            lanes: core::array::from_fn(|_| CcmpReplayFrontier::new(initial)),
         }
     }
 

@@ -179,11 +179,11 @@ pub struct AssociationRequest<'a> {
 }
 
 impl AssociationRequest<'_> {
-    pub fn encode(
+    pub fn encode<'o>(
         self,
-        output: &mut [u8],
+        output: &'o mut [u8],
         capabilities: &AssociationCapabilities,
-    ) -> Result<usize, AssociationRequestError> {
+    ) -> Result<&'o mut [u8], AssociationRequestError> {
         let ssid = self.access_point.ssid_bytes();
         let ssid_len = Length::<MAX_SSID_LEN>::new(ssid.len())
             .map_err(|_| AssociationRequestError::Frame(StationFrameError::SsidTooLong))?;

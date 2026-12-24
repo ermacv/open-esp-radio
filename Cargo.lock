@@ -3157,6 +3157,7 @@ name = "oer-protocols-ieee80211-core-datapath"
 version = "0.1.0"
 dependencies = [
  "heapless",
+ "oer-portable-memory-placement",
  "oer-portable-records-contracts-events",
  "oer-portable-time-values",
  "oer-portable-values-bounded",

@@ -182,12 +182,13 @@ fn builders_produce_classified_m1_to_m4() {
         oer_protocols_ieee80211_wire::eapol::Nonce::new([3; 32]),
     )
     .unwrap();
-    let m2 = RsnTxFrame::<128>::message2(
+    let m2 = RsnTxFrame::<128>::message2_with_security_ies(
         crate::Akm::Psk,
         Eui48::new([1; 6]),
         oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(7),
         oer_protocols_ieee80211_wire::eapol::Nonce::new([4; 32]),
-        &rsn,
+        crate::frames::SecureBit::Clear,
+        &OwnedAssociationSecurityIes::<64>::try_copy(&rsn, &[]).unwrap(),
     )
     .unwrap();
     let m3 = RsnTxFrame::<128>::message3(
@@ -203,7 +204,8 @@ fn builders_produce_classified_m1_to_m4() {
         crate::Akm::Psk,
         Eui48::new([1; 6]),
         oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(8),
-    );
+    )
+    .unwrap();
     assert_eq!(
         m1.key_frame().unwrap().message(),
         EapolKeyMessage::PairwiseMessage1
@@ -253,7 +255,8 @@ fn message2_is_bound_to_its_peer_nonce_and_association_ies() {
         oer_protocols_ieee80211_wire::eapol::Nonce::new([3; 32]),
         crate::frames::SecureBit::Clear,
         &security_ies,
-    );
+    )
+    .unwrap();
     assert_eq!(m2.peer(), Eui48::new([2; 6]));
     let key = m2.key_frame().unwrap();
     assert_eq!(

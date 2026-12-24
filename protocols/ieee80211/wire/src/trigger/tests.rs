@@ -54,7 +54,7 @@ fn admits_trigger_mac_header_and_borrows_user_tail() {
     frame[24..].copy_from_slice(&[13, 14, 15, 16, 17]);
     let trigger = parse_trigger_frame(&frame).unwrap();
     assert_eq!(trigger.frame_control.to_bytes(), [0x24, 0x08]);
-    assert_eq!(trigger.duration, 0x1234);
+    assert_eq!(trigger.duration.to_bytes(), [0x34, 0x12]);
     assert_eq!(trigger.receiver_address, [1, 2, 3, 4, 5, 6]);
     assert_eq!(trigger.transmitter_address, [7, 8, 9, 10, 11, 12]);
     assert_eq!(
@@ -75,7 +75,7 @@ fn admits_trigger_mac_header_and_borrows_user_tail() {
 #[test]
 fn basic_trigger_encoder_round_trips_every_owned_field() {
     let encoded = BasicTriggerFrameEncoding {
-        duration: 0x1234,
+        duration: crate::frame::Reservation::new(oer_portable_time_values::Duration::from_micros(0x1234)).unwrap(),
         receiver_address: [1, 2, 3, 4, 5, 6],
         transmitter_address: [7, 8, 9, 10, 11, 12],
         common: TriggerCommonFields::from_bytes([0; 8])
@@ -131,7 +131,7 @@ fn basic_trigger_encoder_round_trips_every_owned_field() {
 
     let trigger = parse_trigger_frame(&bytes).unwrap();
     assert_eq!(trigger.frame_control.to_bytes(), [0x24, 0x00]);
-    assert_eq!(trigger.duration, encoded.duration);
+    assert_eq!(trigger.duration.reservation(), Some(encoded.duration));
     assert_eq!(trigger.receiver_address, encoded.receiver_address);
     assert_eq!(trigger.transmitter_address, encoded.transmitter_address);
     assert_eq!(trigger.common.trigger_type(), TriggerType::Basic);
@@ -189,7 +189,7 @@ fn basic_trigger_encoder_round_trips_every_owned_field() {
 #[test]
 fn basic_trigger_encoder_rejects_truncation_and_unbounded_fields() {
     let valid = BasicTriggerFrameEncoding {
-        duration: 0,
+        duration: crate::frame::Reservation::new(oer_portable_time_values::Duration::from_micros(0)).unwrap(),
         receiver_address: [0xff; 6],
         transmitter_address: [0; 6],
         common: TriggerCommonFields::from_bytes([0; 8])

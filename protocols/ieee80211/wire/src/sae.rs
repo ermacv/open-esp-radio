@@ -146,13 +146,13 @@ impl SaeCommitValues {
 
     /// A station's commit body: group, the anti-clogging token of hunting
     /// and pecking, scalar and element, then the token container of H2E, as
-    /// the vendor's `sae_write_commit` orders them. Returns the length.
-    pub fn encode(
+    /// the vendor's `sae_write_commit` orders them: the body, in the front of `output`.
+    pub fn encode<'o>(
         &self,
         token: Option<&[u8]>,
         pwe: SaePwe,
-        output: &mut [u8],
-    ) -> Result<usize, SaeBodyError> {
+        output: &'o mut [u8],
+    ) -> Result<&'o mut [u8], SaeBodyError> {
         let h2e = pwe == SaePwe::HashToElement;
         let token = token.unwrap_or(&[]);
         let container = if h2e && !token.is_empty() {
@@ -164,7 +164,8 @@ impl SaeCommitValues {
             .checked_add(token.len())
             .and_then(|length| length.checked_add(if container.is_some() { 3 } else { 0 }))
             .ok_or(SaeBodyError::Malformed)?;
-        let mut writer = Writer::new(output.get_mut(..length).ok_or(SaeBodyError::Malformed)?);
+        let body = output.get_mut(..length).ok_or(SaeBodyError::Malformed)?;
+        let mut writer = Writer::new(&mut *body);
         let mut write = || -> Result<(), oer_portable_values_wire::Error> {
             writer.u16_le(SAE_GROUP_P256)?;
             if !h2e {
@@ -179,7 +180,7 @@ impl SaeCommitValues {
             Ok(())
         };
         write().map_err(|_| SaeBodyError::Malformed)?;
-        Ok(length)
+        Ok(body)
     }
 }
 
@@ -300,7 +301,9 @@ mod tests {
     fn commit_body() -> [u8; SAE_COMMIT_LEN] {
         let mut body = [0; SAE_COMMIT_LEN];
         assert_eq!(
-            VALUES.encode(None, SaePwe::HuntingAndPecking, &mut body),
+            VALUES
+                .encode(None, SaePwe::HuntingAndPecking, &mut body)
+                .map(|body| body.len()),
             Ok(SAE_COMMIT_LEN)
         );
         body
@@ -342,7 +345,8 @@ mod tests {
         let mut hunting = [0; 128];
         let length = VALUES
             .encode(Some(&token), SaePwe::HuntingAndPecking, &mut hunting)
-            .unwrap();
+            .unwrap()
+            .len();
         assert_eq!(length, SAE_COMMIT_LEN + 5);
         assert_eq!(&hunting[2..7], &token);
         assert_eq!(&hunting[7..39], &VALUES.scalar);
@@ -350,7 +354,8 @@ mod tests {
         let mut h2e = [0; 128];
         let length = VALUES
             .encode(Some(&token), SaePwe::HashToElement, &mut h2e)
-            .unwrap();
+            .unwrap()
+            .len();
         assert_eq!(length, SAE_COMMIT_LEN + 3 + 5);
         assert_eq!(&h2e[2..34], &VALUES.scalar);
         assert_eq!(&h2e[SAE_COMMIT_LEN..SAE_COMMIT_LEN + 3], &[255, 6, 93]);

@@ -123,7 +123,8 @@ impl Bench {
             .commit
             .values()
             .encode(token, station.method, &mut body)
-            .unwrap();
+            .unwrap()
+            .len();
         self.commit_body(station, &body[..length])
     }
 
@@ -856,7 +857,10 @@ fn a_commit_with_one_of_our_two_values_fails_its_exchange() {
         let ours = bench.responder.reply().unwrap().body.as_bytes().to_vec();
         let mut body = [0; SAE_COMMIT_LEN];
         let values = station.commit.values();
-        let length = values.encode(None, station.method, &mut body).unwrap();
+        let length = values
+            .encode(None, station.method, &mut body)
+            .unwrap()
+            .len();
         let theirs = body[..length].to_vec();
         // The group, the scalar and the element.
         let (scalar, element) = (2..34, 34..98);
@@ -1080,7 +1084,8 @@ fn never_panics(count: usize) {
         .commit
         .values()
         .encode(Some(&[7; 32]), station.method, &mut commit)
-        .unwrap();
+        .unwrap()
+        .len();
     let plain = SaeBody::commit(&station.commit.values());
     let mut bench = Bench::new(PASSWORD);
     bench.commit(&Station::new(2, SaePwe::HashToElement, PASSWORD));

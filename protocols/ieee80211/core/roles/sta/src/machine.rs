@@ -22,19 +22,17 @@
 //! arbiter's path, the brand of the station's own command credits, the ticket and the block of its
 //! commands to the engine, and the port's evidence of a received frame. It encodes each frame in
 //! the block and gives it to the engine ([`StaAction::Command`]); the frame's end brings the block
-//! back ([`StaInput::Ended`]). It keeps each key's progress (none,
-//! installing, installed, removing), and its actions name the key by its
-//! ID and material, not by an owner.
+//! back ([`StaInput::Ended`]). What it says of its link, its keys, its receive rule, its HE state
+//! and where it is are commands too, each with one end; it waits for no other word of the engine's.
 //! Management requests use the configured station address as transmitter;
 //! the selected BSSID identifies the receiver and the BSS.
 //!
 //! The station has one block: a frame waits for the end of the one before it, which ends by its own
 //! time at the latest.
-//! The orders of its keys and its configuration are states: a group key
-//! removed before another takes its ID or its place; the pairwise key removed
-//! only once no group key is installed and the link came back; one receive
-//! configuration at a time. Leave removes every GTK before the PTK, under
-//! the original D4 deadline for any pending installation.
+//! Its keys go to the engine with the frame that they go with (`courier::With`): those of the first
+//! handshake before its Message 4, those of a renewal as its Message 4 is delivered, a group key
+//! before the answer to its message. So a key is with the engine from its frame on, and ends with the
+//! link. A leave ends with the interface empty ([`StationCommand::Stop`]).
 //!
 //! # Channels
 //!
@@ -52,8 +50,8 @@
 //! A connected station's background scan visits each other channel in an
 //! absence announced with a Null (PM=1), and its network's own channel
 //! without one: it widens its receive rules to the other networks'
-//! management frames for the dwell, then narrows them again and waits for
-//! the port to confirm.
+//! management frames for the dwell, then narrows them again and waits until
+//! that is done. The engine writes the Nulls ([`StationCommand::Is`]).
 //!
 //! # States
 //!
@@ -82,8 +80,8 @@ use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    FrameRoom, Ieee80211Capabilities, InterfaceProtection, KeyWritten, ManagementTxPlan,
-    RxMetadata, Station as StationRole, StationReceive, SupportedChannel, SupportedEdca,
+    FrameRoom, Ieee80211Capabilities, InterfaceProtection, ManagementTxPlan, RxMetadata,
+    Station as StationRole, StationHe, StationReceive, SupportedChannel, SupportedEdca,
     SupportedFilter,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
@@ -93,14 +91,14 @@ use oer_protocols_ieee80211_core_arbiter::{
 };
 use oer_protocols_ieee80211_core_security_rsn::{
     DEFAULT_EAPOL_FRAME_CAPACITY, OwnedEapolFrame, Pmk, RsnInterface,
-    frames::RsnTxFrame,
+    frames::{RsnSigned, RsnUnwritten},
     keys::{RsnKeyInstall, RsnKeyKind},
     sae::computation::SaeCredential,
     sae::station::{SaeComputing, StationAsker},
     supplicant::{
         RsnConnectedMessage3, RsnConnectedProcessError, RsnConnectedSupplicant,
         RsnConnectedSupplicantError, RsnGroupKeyFrame, RsnGroupKeyInstallRequest,
-        RsnPairwiseRenewal, RsnStaDeadlineEvent, RsnStaEapol, RsnStaError, RsnStaGroupInstall,
+        RsnPairwiseRenewal, RsnStaAnswer, RsnStaDeadlineEvent, RsnStaEapol, RsnStaError,
         RsnStaHandshake, RsnStaKeyInstallRequest, RsnStaResponseDeadline, RsnStaResponseWait,
     },
 };
@@ -111,6 +109,7 @@ use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::eapol::Nonce;
+use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use {
@@ -129,7 +128,7 @@ use {
             StaManagementFrame, StaManagementSubtype,
         },
         station_beacon::parse_sta_beacon,
-        station_power_save::{StaNullDataFrame, StaPowerManagement},
+        station_power_save::StaPowerManagement,
     },
 };
 
@@ -142,9 +141,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::RxEvidence;
 
 use crate::epoch::{LinkEpoch, LinkEpochs};
 use crate::join::sae::{StaSaeAuthentication, StaSaeEvent, StaSaeFailure};
-use crate::link::{LinkAction, LinkHandover};
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Agreed, Carrying, FrameClass, FrameEnd, FrameOrder, StationCommand, StationEnd, Unsent,
+    Agreed, FrameClass, FrameEnd, FrameOrder, GroupWord, LinkFacts, NewKey, SaysHow,
+    StationCommand, StationEnd, StationIs, Unsent,
 };
 use oer_protocols_ieee80211_core_security_rsn::pmksa::{Pmksa, PmksaCache};
 
@@ -169,9 +168,9 @@ pub use commands::{
     StaCommandRefused, StaCommandTerminal, StaRequest,
 };
 pub use courier::StationPermits;
-use courier::{Command, Courier, NotEncoded};
+use courier::{Brings, Command, Courier, Ended, NotEncoded, With};
 pub use deferred_eapol::{DeferredEapol, PendingGroupM1, PendingM3};
-use group_keys::{GroupKeys, Next};
+use group_keys::GroupKeys;
 use management::{ManagementEvent, ManagementProtection};
 use tx_block_ack::TxBlockAckOwed;
 pub use tx_block_ack::{StaTxBlockAck, StaTxBlockAckPolicy, StaTxBlockAckPolicyError};
@@ -285,11 +284,11 @@ pub enum StaCommand {
 }
 
 /// One input of the station.
-pub enum StaInput<'id, T: StaTypes, K> {
+pub enum StaInput<'id, T: StaTypes, K: 'static> {
     /// A deadline the station named passed.
     Tick,
     /// A command that the station gave ended, and its ticket came back.
-    Ended(StationEnd<T::Ticket, T::Block>),
+    Ended(StationEnd<T::Ticket, T::Block, K>),
     /// The same-step answer consumes the request's unique LeasePlace<'id, T::ArbiterPath>, either
     /// returning it on refusal or transferring its ownership into a Lease.
     Answer(Answer<'id, K, T::ArbiterPath>),
@@ -303,18 +302,6 @@ pub enum StaInput<'id, T: StaTypes, K> {
     Exchanged(Result<Lease<'id, K, T::ArbiterPath>, Lease<'id, K, T::ArbiterPath>>),
     /// A notice of the arbiter.
     Arbiter(StationNotice<'id, K, T::ArbiterPath>),
-    /// The receive configuration the station set ([`StaAction::Configure`])
-    /// took effect.
-    Configured,
-    /// The pairwise key is written: installed, as the station asked
-    /// ([`StaAction::InstallPairwiseKey`]), or removed, as its link's end
-    /// does ([`LinkAction::Return`]). A write out at the port's stop has no
-    /// end: the stop is the end of the run's keys ([`Station::finish`]).
-    PairwiseKeyEnded(KeyWritten),
-    /// A frame to the group was verified under the installed group key of this ID while another
-    /// is installed. The older ones go ([`StaAction::RemoveGroupKey`]): the access point sends
-    /// under this one now, and under theirs who left the network may.
-    GroupKeyHeard(GroupKeyId),
     /// The operation of [`StaAction::Compute`] ended. It comes for every one,
     /// also after the join that asked for it, a stop or a restart.
     Computed(Completion<StationAsker>),
@@ -330,10 +317,7 @@ pub enum ScanCoverage {
 
 /// One action of the station, which the service carries out at once.
 #[must_use = "carry out the action"]
-pub enum StaAction<'a, 'id, T: StaTypes, K> {
-    /// Tell the link's holder what the link does now
-    /// ([`crate::link`]): take it, hold or release its data, or end it.
-    Link(LinkAction<K>),
+pub enum StaAction<'a, 'id, T: StaTypes, K: 'static> {
     /// Ask the arbiter for a channel, with the station's place; the service
     /// hands the answer back ([`StaInput::Answer`]) in the same step.
     RequestChannel(ChannelRequest<K>, LeasePlace<'id, T::ArbiterPath>),
@@ -358,51 +342,8 @@ pub enum StaAction<'a, 'id, T: StaTypes, K> {
     ReleaseChannel(Lease<'id, K, T::ArbiterPath>),
     /// Tell the arbiter a fact about the station's upstream.
     Upstream(UpstreamFact<K>),
-    /// Set what the station's interface receives ([`StaInput::Configured`]
-    /// follows).
-    Configure(StaReceive<K>),
-    /// Set the station interface's HE state, in the vendor station's two
-    /// stages: before authentication, an HE20 join's HE BSS (the color the
-    /// scan heard) or `Off` for any other join; after the Association
-    /// Response and before the link's data, the HE20 association. `Off`
-    /// again at the leave of an HE BSS; the port's stop ends the
-    /// association without it. No input follows.
-    SetHe(oer_protocols_ieee80211_contracts_lower_mac::StationHe),
-    /// Install the pairwise key ([`StaInput::PairwiseKeyEnded`]): into its
-    /// empty place, or, when the access point renewed it, in the place of the
-    /// installed one, whose removal is told as no end of its own.
-    InstallPairwiseKey {
-        /// The access point.
-        peer: IndividualAddress,
-        /// The temporal key.
-        key: Ccmp128Key,
-    },
-    /// Install a group key, at once: none of its key ID is installed, and
-    /// the port has a place for it.
-    InstallGroupKey {
-        /// Its key ID.
-        key_id: GroupKeyId,
-        /// The temporal key.
-        key: Ccmp128Key,
-        /// The highest packet number the access point says it used: a frame
-        /// is received above it.
-        received: CcmpPacketNumber,
-    },
-    /// The access point told the installed group key of `key_id` again, with a higher packet
-    /// number: no frame at or below it is received any more. At once.
-    RaiseGroupKey {
-        /// Its key ID.
-        key_id: GroupKeyId,
-        /// The highest packet number the access point says it used.
-        received: CcmpPacketNumber,
-    },
-    /// Remove the installed group key of `key_id`, at once.
-    RemoveGroupKey {
-        /// Its key ID.
-        key_id: GroupKeyId,
-    },
     /// Give the engine this command ([`StaInput::Ended`] follows).
-    Command(StationCommand<T::Ticket, T::Block>),
+    Command(StationCommand<T::Ticket, T::Block, K>),
     /// Start an operation of the join's SAE exchange on the curve engine
     /// ([`StaInput::Computed`] follows). One is out at a time.
     Compute(Operation<'a, StationAsker>),
@@ -433,8 +374,17 @@ enum TxPurpose {
     Association,
     HandshakeResponse,
     HandshakeLast,
-    Deauthentication,
+    Deauthentication(Ends),
     Connected(Sending),
+}
+
+/// What a Deauthentication of the station's ends.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Ends {
+    /// The link, under whose key it goes.
+    Link,
+    /// Nothing: the link ended before it, or there was none.
+    Nothing,
 }
 
 /// What data taken for transmission was to the station.
@@ -683,9 +633,8 @@ pub struct Station<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> 
     profile: Option<StaProfile<K>>,
     state: State<T, K>,
     keys: Keys,
-    configuration: Configuration,
     /// The tickets of its commands to the engine, and its frame's block.
-    courier: Courier<T>,
+    courier: Courier<T, K>,
     /// The station's place for a lease, while it holds none.
     place: Option<LeasePlace<'id, T::ArbiterPath>>,
     /// The lease the station holds, or gave back and awaits the end of.
@@ -704,7 +653,7 @@ pub struct Station<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> 
     /// Who holds the connected link.
     link: LinkCustody<K>,
     /// Whether the port holds an HE BSS or association the station set
-    /// ([`StaAction::SetHe`]), which it sets `Off` at its leave; every join
+    /// ([`StationCommand::He`]), which it sets `Off` at its leave; every join
     /// sets the port's HE state again before authentication.
     he: bool,
     curve: CurveUse,
@@ -721,19 +670,29 @@ enum CurveUse {
     Abandoned,
 }
 
-/// Where the station's link with its access point is ([`crate::link`]).
+/// Where the station's link with its access point is.
 enum LinkCustody<K> {
     None,
-    /// The station associated: the link is to be handed over.
+    /// The station associated: the engine is to be told of the link.
     Made(oer_protocols_ieee80211_core_datapath::plane::DataLink<K>),
-    /// The link's holder has it: whether the station last told it the link
-    /// carries data, what it last told it of each TID's transmit agreement and the EDCA set it
-    /// last told it.
+    /// The engine has it.
     Lent {
-        carrying: Carrying,
+        data: DataGoes,
+        /// What it was last told of each TID's transmit agreement.
         agreements: [Told; 8],
+        /// The EDCA set that it was last told.
         edca: SupportedEdca<K>,
     },
+    /// It ends, and its keys with it.
+    Ending,
+}
+
+/// Whether the engine was told that the link's data goes. An absence is between it and the access
+/// point ([`StationIs`]) and changes nothing here.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DataGoes {
+    NotYet,
+    Goes,
 }
 
 /// What the engine holds of a TID's transmit agreement, as the station told it.
@@ -756,22 +715,12 @@ impl<K> Clone for LinkCustody<K> {
 
 impl<K> Copy for LinkCustody<K> {}
 
-/// The station's receive configuration as it asked for it: one at a time.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Configuration {
-    /// None is being set.
-    Idle,
-    /// One is being set, for the connection attempt it names: an end of an
-    /// earlier attempt's completes no transition of the current one.
-    Setting(Option<LinkEpoch>),
-}
-
 /// Terminal-only output; finalization never requests a port operation.
-pub enum StaFinalOutput<'id, T: StaTypes> {
+pub enum StaFinalOutput<'id, T: StaTypes, K: 'static> {
     CommandCompleted(StaCommandTerminal<'id, T::ConfigurationPath>),
     Notify(StaNotice),
     /// What its commands to the engine go with, once each came back: [`Station::restart`] takes it.
-    Permits(StationPermits<T>),
+    Permits(StationPermits<T, K>),
 }
 
 /// What a finished station keeps for its restart: the frames its RSN
@@ -825,55 +774,44 @@ impl<'id, K, Path: PoolPath> Held<'id, K, Path> {
     }
 }
 
-/// The pairwise key's progress, as the station asked for it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PairwiseKey {
-    /// None is installed.
-    None,
-    /// Its installation is out.
-    Installing,
-    /// It is installed.
-    Installed,
-    /// Its link ended, and its removal waits for the air.
-    Ending,
-}
-
+/// The keys of the link, as the station gave them to the engine.
 struct Keys {
+    /// Whether the engine has a pairwise key of the link, or writes it before anything that the
+    /// station gives from now on.
     pairwise: PairwiseKey,
     groups: GroupKeys,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PairwiseKey {
+    None,
+    Installed,
+}
+
 impl Keys {
-    const fn new(capacity: usize) -> Self {
+    const fn new() -> Self {
         Self {
             pairwise: PairwiseKey::None,
-            groups: GroupKeys::new(capacity),
+            groups: GroupKeys::new(),
         }
     }
 
-    /// Whether the station's pairwise key is installed.
+    /// Whether a frame may go under the pairwise key.
     const fn keyed(&self) -> bool {
         matches!(self.pairwise, PairwiseKey::Installed)
     }
 
-    fn clear(&self) -> bool {
-        matches!(self.pairwise, PairwiseKey::None) && self.groups.is_empty()
+    /// `brings` goes to the engine, or was installed by it.
+    fn told(&mut self, brings: &Brings) {
+        if brings.link_key.is_some() {
+            self.pairwise = PairwiseKey::Installed;
+        }
+        if let Some(word) = &brings.group_word {
+            self.groups.told(word);
+        }
     }
 
-    /// The link ends, and its keys with it: the group's at once, the
-    /// pairwise key once [`StaInput::PairwiseKeyEnded`] says so.
-    fn end(&mut self) {
-        self.groups.rest();
-        self.pairwise = match self.pairwise {
-            PairwiseKey::None => PairwiseKey::None,
-            PairwiseKey::Installing | PairwiseKey::Installed | PairwiseKey::Ending => {
-                PairwiseKey::Ending
-            }
-        };
-    }
-
-    /// The port stopped: every key place rests empty, an operation out
-    /// included, which has no end.
+    /// The link ended, or the port's run: none is installed.
     fn rest(&mut self) {
         self.pairwise = PairwiseKey::None;
         self.groups.rest();
@@ -896,6 +834,7 @@ enum Change<T: StaTypes, K> {
     Confirm {
         response: EapolResponse,
         supplicant: RsnConnectedSupplicant,
+        brings: Brings,
     },
 }
 
@@ -925,7 +864,12 @@ impl<T: StaTypes, K> State<T, K> {
     }
 
     #[inline(never)]
-    fn confirm(&mut self, response: EapolResponse, supplicant: RsnConnectedSupplicant) {
+    fn confirm(
+        &mut self,
+        response: EapolResponse,
+        supplicant: RsnConnectedSupplicant,
+        brings: Brings,
+    ) {
         let Self::Handshake(handshake) = self else {
             return;
         };
@@ -948,8 +892,9 @@ impl<T: StaTypes, K> State<T, K> {
                 supplicant,
                 pmk,
                 spp,
-                pairwise: PairwiseResponse::Send(response),
+                pairwise: PairwiseResponse::Message4(response),
                 rekey: Rekey::None,
+                brings,
                 deferred: DeferredEapol::Empty,
                 fault: None,
             });
@@ -996,7 +941,8 @@ impl<T: StaTypes, K> State<T, K> {
             Change::Confirm {
                 response,
                 supplicant,
-            } => self.confirm(response, supplicant),
+                brings,
+            } => self.confirm(response, supplicant, brings),
             Change::Establish(new) => self.establish(new),
         }
     }
@@ -1259,23 +1205,16 @@ impl<T: StaTypes, K> Handshake<T, K> {
     }
 }
 
-/// The handshake's step; its values move from one step to the next, so the
-/// handshake holds the largest of them in place.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "a message of the handshake waits in its step; the station has no allocator"
-)]
+/// The handshake's step.
 enum HandshakeStep {
     /// Waiting for the access point's next message.
     Await,
-    /// A message to send.
-    Send(RsnTxFrame),
+    /// Message 2 is owed.
+    Send,
     /// Message 2's terminal.
     AwaitSent,
-    /// The keys of Message 3 to install: the pairwise key, then the group
-    /// key.
+    /// The keys of Message 3, which go to the engine with Message 4.
     Install(RsnStaKeyInstallRequest, EapolProtection),
-    InstallGroup(RsnStaGroupInstall, EapolProtection),
 }
 
 /// The connected station.
@@ -1293,8 +1232,8 @@ struct Connected<T: StaTypes, K> {
     /// The upstream fact the arbiter has yet to hear.
     report: Option<UpstreamFact<K>>,
     /// The EDCA set in force: the association's, or the last its beacons
-    /// announced that the interface contends with. The link's holder is
-    /// told each change ([`LinkAction::Edca`]).
+    /// announced that the interface contends with. The engine is
+    /// told each change ([`StationCommand::Link`]).
     edca: SupportedEdca<K>,
     /// The primary lease to exchange after the port moved.
     exchange: Owing,
@@ -1324,14 +1263,12 @@ enum Owing {
 
 /// The connected station's one control transmission at a time: none, one,
 /// or a Null with PM=0, whose outstanding transition beacons need not
-/// request again; or none while the pairwise key is being replaced.
+/// request again.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Transmission {
     Free,
     Busy,
     Waking,
-    /// None is out and none goes: the pairwise key is being replaced.
-    Keying,
 }
 
 /// Whether the transmit Block Ack originator started the association's
@@ -1353,10 +1290,6 @@ enum LeaseEnd {
 /// What the connected station's transmission in flight is for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Sending {
-    /// A Null with PM=1 before an absence.
-    Sleep,
-    /// A Null with PM=0.
-    Wake,
     /// A Probe Request of the background scan.
     Probe,
     /// Group Message 2.
@@ -1428,17 +1361,20 @@ fn route_block_ack<T: StaTypes, K>(
 
 /// The protection of the connected station's robust management frames:
 /// protected once the association protects management frames.
-fn management_frame_protection<T: StaTypes, K>(
-    connected: &Connected<T, K>,
-) -> oer_protocols_ieee80211_wire::frame::FrameProtection {
-    if connected
-        .rsn
-        .as_ref()
-        .is_some_and(|rsn| rsn.management.is_some())
-    {
-        oer_protocols_ieee80211_wire::frame::FrameProtection::Protected
-    } else {
-        oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected
+fn management_frame_protection<T: StaTypes, K>(connected: &Connected<T, K>) -> FrameProtection {
+    protection_of(
+        connected
+            .rsn
+            .as_ref()
+            .and_then(|rsn| rsn.management.as_ref()),
+    )
+}
+
+/// How a link's management frames go: protected when the association has a `management` protection.
+const fn protection_of(management: Option<&ManagementProtection>) -> FrameProtection {
+    match management {
+        Some(_) => FrameProtection::Protected,
+        None => FrameProtection::Unprotected,
     }
 }
 
@@ -1457,7 +1393,7 @@ fn link_data<M, K: Ieee80211Capabilities>(
     header: oer_protocols_ieee80211_wire::data::DataHeaderTemplate,
     peer: &Peer<M>,
     (edca, rate): (SupportedEdca<K>, LegacyRate),
-    management: oer_protocols_ieee80211_wire::frame::FrameProtection,
+    management: FrameProtection,
     tx: Option<&StaTxBlockAck>,
 ) -> oer_protocols_ieee80211_core_datapath::plane::DataLink<K> {
     let associated = &peer.associated;
@@ -1500,6 +1436,8 @@ struct ConnectedRsn {
     /// The association's, with which each receive rule of its interface is set.
     spp: oer_protocols_ieee80211_wire::security::Spp,
     rekey: Rekey,
+    /// The keys that the engine has yet to get: they go before the next answer, whichever it is.
+    brings: Brings,
     pairwise: PairwiseResponse,
     deferred: DeferredEapol,
 }
@@ -1508,16 +1446,24 @@ impl ConnectedRsn {
     #[inline(never)]
     fn complete_install(
         &mut self,
-        request: RsnGroupKeyInstallRequest<DEFAULT_EAPOL_FRAME_CAPACITY>,
+        request: RsnGroupKeyInstallRequest,
         protection: EapolProtection,
+        group: Option<GroupWord>,
     ) {
         if let (Some(management), Some(igtk)) = (&mut self.management, request.igtk()) {
             management.install_igtk(igtk);
         }
         self.rekey = Rekey::Send(EapolResponse {
-            frame: request.installed(),
+            answer: request.response(),
             protection,
         });
+        // One that is told already keeps what was to go before the last answer.
+        if group.is_some() {
+            self.brings = Brings {
+                group_word: group,
+                ..core::mem::take(&mut self.brings)
+            };
+        }
     }
 
     #[inline(never)]
@@ -1559,15 +1505,10 @@ impl ConnectedRsn {
             // It carries no MIC: one that came open may be anybody's.
             (EapolKeyMessage::PairwiseMessage1, EapolProtection::Pairwise) => {
                 let nonce = Nonce::new(callbacks.nonce());
-                let frame = self.supplicant.on_message1(
-                    &eapol,
-                    &self.pmk,
-                    nonce,
-                    callbacks.aes_engine(),
-                )?;
+                self.supplicant.on_message1(&eapol, &self.pmk, nonce)?;
                 // A Message 4 still to be sent again is of a handshake the
                 // access point has left.
-                self.pairwise = PairwiseResponse::Send(EapolResponse { frame, protection });
+                self.pairwise = PairwiseResponse::Message2;
                 return Ok(());
             }
             (EapolKeyMessage::PairwiseMessage3, _) => {
@@ -1609,7 +1550,7 @@ impl ConnectedRsn {
                     self.deferred = deferred;
                     if result.is_ok()
                         && message == EapolKeyMessage::PairwiseMessage3
-                        && matches!(self.pairwise, PairwiseResponse::Send(_))
+                        && self.pairwise.owed()
                     {
                         // The AP has advanced; an unsent older M4 is obsolete.
                         self.pairwise = PairwiseResponse::None;
@@ -1632,55 +1573,61 @@ impl ConnectedRsn {
     /// The keys of a renewal's Message 3, verified at `now`: what the station
     /// still owed of an earlier handshake is obsolete, since the access point
     /// now takes what the new PTK authenticates.
-    fn renewed(&mut self, keys: RsnPairwiseRenewal<DEFAULT_EAPOL_FRAME_CAPACITY>, now: Instant) {
+    fn renewed(&mut self, keys: RsnPairwiseRenewal, now: Instant) {
         let Some(deadline) = RsnStaResponseDeadline::start(RsnStaResponseWait::Message3, now)
         else {
             self.fault = Some(StaDisconnectReason::DeadlineOverflow);
             return;
         };
         self.deferred = DeferredEapol::Empty;
-        if matches!(self.pairwise, PairwiseResponse::Send(_)) {
+        if self.pairwise.owed() {
             self.pairwise = PairwiseResponse::None;
         }
         self.rekey = Rekey::Renewal(Renewal {
             keys,
-            step: RenewalStep::Message4 {
-                answer: RenewalAnswer::Owed,
-                deadline,
-            },
+            answer: RenewalAnswer::Owed,
+            deadline,
         });
     }
 
     /// The time by which the renewal's Message 4 is to be delivered.
     fn renewal_deadline(&self) -> Option<&RsnStaResponseDeadline> {
         match &self.rekey {
-            Rekey::Renewal(Renewal {
-                step: RenewalStep::Message4 { deadline, .. },
-                ..
-            }) => Some(deadline),
+            Rekey::Renewal(Renewal { deadline, .. }) => Some(deadline),
             _ => None,
         }
     }
 
     /// The renewal's Message 4 ended as `outcome` says. One of a renewal that
     /// a newer one replaced changes nothing.
-    fn renewal_answered(&mut self, outcome: NullOutcome) {
-        if let Rekey::Renewal(Renewal { step, .. }) = &mut self.rekey
-            && let RenewalStep::Message4 { answer, .. } = step
-        {
-            match (outcome, *answer) {
-                (_, RenewalAnswer::Owed) => {}
-                // The access point has it and changes its key: so does the
-                // station.
-                (NullOutcome::Delivered, _) => *step = RenewalStep::Replace,
-                (NullOutcome::Unconfirmed, RenewalAnswer::OutAndOwed) => {
-                    *answer = RenewalAnswer::Owed;
+    ///
+    /// The keys of a delivered one, which the engine installed: the access point has it and changes
+    /// its keys, and so did the station.
+    fn renewal_answered(&mut self, outcome: NullOutcome) -> Option<RenewedKeys> {
+        let Rekey::Renewal(Renewal { keys, answer, .. }) = &mut self.rekey else {
+            return None;
+        };
+        *answer = match (outcome, *answer) {
+            (_, RenewalAnswer::Owed) => return None,
+            (NullOutcome::Delivered, _) => {
+                if let (Some(management), Some(igtk)) = (&mut self.management, keys.group.igtk()) {
+                    management.install_igtk(igtk);
                 }
-                (NullOutcome::Unconfirmed, RenewalAnswer::Out | RenewalAnswer::Unheard) => {
-                    *answer = RenewalAnswer::Unheard;
-                }
+                let group = group_key(keys.group.group()).and_then(|(key_id, key)| {
+                    let received = keys.group.group().receive_sequence();
+                    let received = CcmpPacketNumber::from_receive_sequence(*received).ok()?;
+                    Some((key_id, key, received))
+                });
+                self.rekey = Rekey::None;
+                self.advance_deferred();
+                return group;
             }
-        }
+            (NullOutcome::Unconfirmed, RenewalAnswer::OutAndOwed) => RenewalAnswer::Owed,
+            (NullOutcome::Unconfirmed, RenewalAnswer::Out | RenewalAnswer::Unheard) => {
+                RenewalAnswer::Unheard
+            }
+        };
+        None
     }
 
     /// Move the smallest verified replay counter into unwrap work.
@@ -1748,8 +1695,7 @@ impl ConnectedRsn {
         frame: RsnGroupKeyFrame<DEFAULT_EAPOL_FRAME_CAPACITY>,
         engine: &mut impl oer_portable_crypto_contracts_engine::block::Aes128Engine,
         events: &mut impl EventSink<StaEvent>,
-    ) -> Result<Option<RsnGroupKeyInstallRequest<DEFAULT_EAPOL_FRAME_CAPACITY>>, StaDisconnectReason>
-    {
+    ) -> Result<Option<RsnGroupKeyInstallRequest>, StaDisconnectReason> {
         let dropped = match self.supplicant.prepare_group_key_install(frame, engine) {
             Ok(install) => return Ok(Some(install)),
             Err(RsnConnectedProcessError::Supplicant(error)) => {
@@ -1777,10 +1723,7 @@ impl ConnectedRsn {
         }
         if let Some(PendingM3 { request, .. }) = self.deferred.take_message3()
             && let Some(group) = self.unwrap(request, engine, events)?
-            && let Rekey::Renewal(Renewal {
-                keys,
-                step: RenewalStep::Message4 { answer, .. },
-            }) = &mut self.rekey
+            && let Rekey::Renewal(Renewal { keys, answer, .. }) = &mut self.rekey
         {
             keys.group = group;
             *answer = answer.asked_again();
@@ -1842,14 +1785,20 @@ const fn fault_code(reason: StaDisconnectReason) -> Option<ReasonCode> {
 /// flight, or, once the access point renews the key, to the renewal's M1. A
 /// pending response precedes the next group-handshake TX, after any current
 /// control TX ends.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "one bounded EAPOL response is owned in place; the station has no allocator"
-)]
 enum PairwiseResponse {
     None,
-    Send(EapolResponse),
+    /// The Message 2 of the pairwise key's renewal, under the key in use.
+    Message2,
+    /// The Message 4 of the first handshake.
+    Message4(EapolResponse),
     AwaitSent,
+}
+
+impl PairwiseResponse {
+    /// Whether one is to go.
+    const fn owed(&self) -> bool {
+        matches!(self, Self::Message2 | Self::Message4(_))
+    }
 }
 
 /// How the MPDU that carried an EAPOL frame was protected.
@@ -1861,30 +1810,26 @@ pub enum EapolProtection {
     Pairwise,
 }
 
+/// A message of the connected station's that is owed: it is written and signed as it goes.
+#[derive(Clone, Copy)]
 struct EapolResponse {
-    frame: RsnTxFrame,
+    answer: RsnStaAnswer,
+    /// It goes as what it answers came.
     protection: EapolProtection,
 }
 
 /// The pairwise key's renewal, from its verified Message 3 to the group key
 /// that came with it.
 struct Renewal {
-    keys: RsnPairwiseRenewal<DEFAULT_EAPOL_FRAME_CAPACITY>,
-    step: RenewalStep,
+    keys: RsnPairwiseRenewal,
+    /// Message 4, which brings the keys as it is delivered.
+    answer: RenewalAnswer,
+    /// It is delivered by this deadline, or the station leaves.
+    deadline: RsnStaResponseDeadline,
 }
 
-enum RenewalStep {
-    /// Message 4 is to be delivered, under the key in use, by `deadline`, or
-    /// the station leaves.
-    Message4 {
-        answer: RenewalAnswer,
-        deadline: RsnStaResponseDeadline,
-    },
-    /// It was: the new pairwise key is to be put in the old one's place.
-    Replace,
-    /// The pairwise key is being replaced: the group key follows it.
-    Replacing,
-}
+/// The group key that came with a renewal.
+type RenewedKeys = (GroupKeyId, Ccmp128Key, CcmpPacketNumber);
 
 /// Where a renewal's Message 4 is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1913,6 +1858,10 @@ impl RenewalAnswer {
 
 /// The group key's handshake, or the pairwise key's renewal from its Message 3
 /// on, which brings a group key too.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one frame waits for its unwrap in place; the station has no allocator"
+)]
 enum Rekey {
     None,
     /// An authenticated M3 or GM1 whose key data the station unwraps in its
@@ -1922,10 +1871,7 @@ enum Rekey {
         EapolProtection,
     ),
     /// The new key to install, once what is in its way is removed.
-    Install(
-        RsnGroupKeyInstallRequest<DEFAULT_EAPOL_FRAME_CAPACITY>,
-        EapolProtection,
-    ),
+    Install(RsnGroupKeyInstallRequest, EapolProtection),
     /// Group Message 2.
     Send(EapolResponse),
     AwaitSent,
@@ -1984,7 +1930,7 @@ struct Deauthentication {
     bssid: Bssid,
     rate: LegacyRate,
     reason_code: ReasonCode,
-    protected: bool,
+    protection: FrameProtection,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1994,16 +1940,16 @@ enum LeaveStep {
     Disabled,
     /// The absence's terminal proves the port returned to the home channel.
     AwaitAbsenceEnd(Option<Deauthentication>),
-    /// The link goes back to the station ([`LinkAction::Return`]), and its
-    /// keys end with it. Then the Deauthentication, if any.
+    /// The link ends, and its keys with it. Then the Deauthentication, if any.
     EndLink(Option<Deauthentication>),
     /// A protected one goes under the link's key, before the link ends.
     NeedDeauthentication(Deauthentication),
     AwaitDeauthentication,
     /// The link and its key stay through the protected terminal.
     AwaitProtectedDeauthentication,
-    NeedConfigure,
-    AwaitConfigured,
+    /// The interface is to be left empty.
+    NeedStop,
+    AwaitStopped,
     NeedRelease,
     /// The lease ends with its notice, which gives the place back.
     AwaitEnd,
@@ -2015,17 +1961,37 @@ impl LeaveStep {
     const fn uses_link(self) -> bool {
         match self {
             Self::AwaitAbsenceEnd(Some(deauthentication))
-            | Self::NeedDeauthentication(deauthentication) => deauthentication.protected,
+            | Self::NeedDeauthentication(deauthentication) => {
+                matches!(deauthentication.protection, FrameProtection::Protected)
+            }
+            // It ends the link itself.
             Self::AwaitProtectedDeauthentication => true,
             Self::AwaitAbsenceEnd(None)
             | Self::Disabled
             | Self::EndLink(_)
             | Self::AwaitDeauthentication
-            | Self::NeedConfigure
-            | Self::AwaitConfigured
+            | Self::NeedStop
+            | Self::AwaitStopped
             | Self::NeedRelease
             | Self::AwaitEnd => false,
         }
+    }
+}
+
+/// What the end of a word to the access point says of it.
+const fn null_outcome(end: FrameEnd) -> NullOutcome {
+    match end {
+        FrameEnd::Delivered => NullOutcome::Delivered,
+        FrameEnd::NotAcknowledged | FrameEnd::NotSent(_) => NullOutcome::Unconfirmed,
+    }
+}
+
+/// The pairwise key that the engine installs for `bssid`: this MAC numbers each MPDU by one.
+fn new_key(bssid: Bssid, key: Ccmp128Key) -> NewKey {
+    NewKey {
+        peer: bssid.individual(),
+        key,
+        step: oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep::ONE,
     }
 }
 
@@ -2063,22 +2029,16 @@ enum Done {
     },
     Command(StaCommand),
     Tick,
+    /// The receive rule is set.
     Configured,
+    /// The interface is empty.
+    Stopped,
+    /// The access point was told so far where the station is.
+    Is(StationIs, FrameEnd),
 }
 
 /// An action a state owes.
-enum Owed<'id, T: StaTypes, K> {
-    InstallPairwise {
-        peer: IndividualAddress,
-        key: Ccmp128Key,
-    },
-    InstallGroup {
-        key_id: GroupKeyId,
-        key: Ccmp128Key,
-        received: CcmpPacketNumber,
-    },
-    RaiseGroup(GroupKeyId, CcmpPacketNumber),
-    RemoveGroup(GroupKeyId),
+enum Owed<'id, T: StaTypes, K: 'static> {
     /// A request, with the place it takes.
     Request(ChannelRequest<K>, LeasePlace<'id, T::ArbiterPath>),
     /// An absence, with the place it takes.
@@ -2089,9 +2049,7 @@ enum Owed<'id, T: StaTypes, K> {
     /// The primary lease to give back.
     Release(Lease<'id, K, T::ArbiterPath>),
     Upstream(UpstreamFact<K>),
-    Configure(StaReceive<K>),
-    SetHe(oer_protocols_ieee80211_contracts_lower_mac::StationHe),
-    Command(Command<T>),
+    Command(Command<T, K>),
     Associated(Peer<T::RxMeta>),
     /// The operation the join's SAE exchange owes.
     Compute,
@@ -2118,13 +2076,13 @@ type ActionStep<'id, T, K> = (Change<T, K>, ActionProgress<Owed<'id, T, K>>);
 
 /// What composition grants one station: its places with the channel
 /// arbiter.
-pub struct StationResources<'id, T: StaTypes> {
+pub struct StationResources<'id, T: StaTypes, K: 'static> {
     /// Primary-channel lease admission.
     pub place: LeasePlace<'id, T::ArbiterPath>,
     /// Temporary channel-absence admission.
     pub absence_place: AbsencePlace<'id, T::ArbiterPath>,
     /// What its commands to the engine go with.
-    pub permits: StationPermits<T>,
+    pub permits: StationPermits<T, K>,
 }
 
 /// The proof that a personal station's group-key capacity `GROUPS` is
@@ -2197,7 +2155,6 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         // The stop rested every key place and the receive rule, and left
         // the values as before the start.
         self.keys.rest();
-        self.configuration = Configuration::Idle;
         self.he = false;
         // A command on its way ends yet, and its ticket comes back: then the station gives them all
         // ([`StaFinalOutput::Permits`]).
@@ -2232,7 +2189,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
     /// A finished station's terminal outputs: its accepted requests' ends,
     /// then the one lifecycle notice, and its permits once each command that was on its way ended
     /// ([`StaInput::Ended`]).
-    pub fn poll_output(&mut self) -> Option<StaFinalOutput<'id, T>> {
+    pub fn poll_output(&mut self) -> Option<StaFinalOutput<'id, T, K>> {
         if let Some(terminal) = self.commands.poll() {
             return Some(StaFinalOutput::CommandCompleted(terminal));
         }
@@ -2263,7 +2220,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
     pub fn restart(
         &mut self,
         places: StationPlaces<'id, T::ArbiterPath>,
-        permits: StationPermits<T>,
+        permits: StationPermits<T, K>,
     ) -> (DeferredEapol, Option<StaNotice>) {
         let (place, absence_place) = places.into_parts();
         self.place = Some(place);
@@ -2286,7 +2243,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
     pub fn build<'p, const GROUPS: usize>(
         place: &'p mut MaybeUninit<Self>,
         config: StaConfig<K, C>,
-        resources: StationResources<'id, T>,
+        resources: StationResources<'id, T, K>,
         _capacity: GroupCapacity<GROUPS>,
     ) -> (
         Occupied<'p, Self>,
@@ -2311,8 +2268,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                     config,
                     profile: None,
                     state: State::Idle,
-                    keys: Keys::new(GROUPS),
-                    configuration: Configuration::Idle,
+                    keys: Keys::new(),
                     courier: Courier::new(permits),
                     place: Some(lease_place),
                     lease: Held::None,
@@ -2350,79 +2306,56 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         }
     }
 
-    /// The link's next change its holder applies before it carries data
-    /// again ([`crate::link`]): its handover, a hold or release of its data,
-    /// or its return. Each waits for [`Self::poll_action`] too.
-    pub fn poll_link(&mut self) -> Option<LinkAction<K>> {
-        self.owe_link()
-    }
-
-    /// The link's next change: once associated the station hands its link
-    /// over; it holds the link's data until its keys are confirmed, while it
-    /// sleeps and while it is away, and releases it again; once it left, it ends the link.
-    fn owe_link(&mut self) -> Option<LinkAction<K>> {
-        let (used, connected) = match &mut self.state {
+    /// The next word that the engine is owed of the link: that it is made, once the station
+    /// associated; that its data goes, on an open network, where no message says so; another EDCA
+    /// set; and its end, once the station left. Each waits for the ticket of its kind.
+    fn owe_link(&mut self) -> Option<Command<T, K>> {
+        let (used, connected) = match &self.state {
             State::Connected(connected) => (true, Some(connected)),
             State::Handshake(_) => (true, None),
             State::Leave(leave) => (leave.step.uses_link(), None),
             _ => (false, None),
         };
-        match self.link {
-            LinkCustody::Made(data) => {
-                let epoch = self.epoch?;
+        match &mut self.link {
+            LinkCustody::Made(link) => {
+                let edca = link.bss.edca;
+                let command = self.courier.link(LinkFacts::Made(*link))?;
                 self.link = LinkCustody::Lent {
-                    carrying: Carrying::Held,
+                    data: DataGoes::NotYet,
                     agreements: [Told::Nothing; 8],
-                    edca: data.bss.edca,
-                };
-                Some(LinkAction::HandOver(LinkHandover { epoch, data }))
-            }
-            LinkCustody::Lent { .. } if !used => {
-                self.link = LinkCustody::None;
-                self.keys.end();
-                Some(LinkAction::Return)
-            }
-            LinkCustody::Lent {
-                mut carrying,
-                agreements,
-                mut edca,
-            } => {
-                let now = match &connected {
-                    Some(connected) if data_link_up(connected, self.absence.as_ref()) => {
-                        Carrying::Carrying
-                    }
-                    _ => Carrying::Held,
-                };
-                let action = match connected {
-                    _ if now != carrying => {
-                        carrying = now;
-                        Some(match now {
-                            Carrying::Carrying => LinkAction::Release,
-                            Carrying::Held => LinkAction::Hold,
-                        })
-                    }
-                    // The access point announced another set: the chains
-                    // the holder starts from now on contend by it.
-                    Some(connected) if edca != connected.edca => {
-                        edca = connected.edca;
-                        Some(LinkAction::Edca(edca))
-                    }
-                    _ => None,
-                };
-                self.link = LinkCustody::Lent {
-                    carrying,
-                    agreements,
                     edca,
                 };
-                action
+                Some(command)
             }
-            LinkCustody::None => None,
+            LinkCustody::Lent { .. } if !used => {
+                let command = self.courier.unlink()?;
+                self.link = LinkCustody::Ending;
+                Some(command)
+            }
+            LinkCustody::Lent { data, edca, .. } => {
+                let connected = connected?;
+                // Message 4 lets the data of a protected link go as it is delivered.
+                if *data == DataGoes::NotYet && connected.rsn.is_none() {
+                    let command = self.courier.release()?;
+                    *data = DataGoes::Goes;
+                    return Some(command);
+                }
+                if *edca == connected.edca {
+                    return None;
+                }
+                // What the engine starts from now on contends by the set that the access point
+                // announced.
+                let command = self.courier.link(LinkFacts::Contends(connected.edca))?;
+                *edca = connected.edca;
+                Some(command)
+            }
+            LinkCustody::None | LinkCustody::Ending => None,
         }
     }
 
     /// The next word that the engine is owed about a TID's transmit agreement: at every end of a
     /// negotiation, whatever it came to, and at the agreement's.
-    fn owe_agreement(&mut self) -> Option<Command<T>> {
+    fn owe_agreement(&mut self) -> Option<Command<T, K>> {
         let State::Connected(connected) = &self.state else {
             return None;
         };
@@ -2614,7 +2547,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
     ///
     /// Internal transitions form an acyclic graph. Join completion enters
     /// Handshake/Connected; preparation failure enters Leave; Leave moves
-    /// through EndLink, NeedDeauthentication and NeedConfigure, or from
+    /// through EndLink, NeedDeauthentication and NeedStop, or from
     /// NeedRelease to Report. The longest path is five steps: connected
     /// failure, an already ended absence, returned key slots, failed frame
     /// encoding, configuration. Every back edge requires an external
@@ -2635,8 +2568,8 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
             // The link's change comes first, also after a transition of
             // this call: a station that left asks for its link back before
             // it owes anything that needs it.
-            if let Some(link) = self.owe_link() {
-                return Some(StaAction::Link(link));
+            if let Some(command) = self.owe_link() {
+                return Some(StaAction::Command(command));
             }
             if let Some(command) = self.owe_agreement() {
                 return Some(StaAction::Command(command));
@@ -2655,8 +2588,8 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                 ActionProgress::Action(owed) => break owed,
                 ActionProgress::Transition => continue,
                 ActionProgress::Wait => {
-                    if changed && let Some(link) = self.owe_link() {
-                        return Some(StaAction::Link(link));
+                    if changed && let Some(command) = self.owe_link() {
+                        return Some(StaAction::Command(command));
                     }
                     // A negotiation may have ended by its time in this call.
                     return self.owe_agreement().map(StaAction::Command);
@@ -2678,24 +2611,10 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                 }
             },
             Owed::Ready(id) => StaAction::Ready(id),
-            Owed::InstallPairwise { peer, key } => StaAction::InstallPairwiseKey { peer, key },
-            Owed::InstallGroup {
-                key_id,
-                key,
-                received,
-            } => StaAction::InstallGroupKey {
-                key_id,
-                key,
-                received,
-            },
-            Owed::RaiseGroup(key_id, received) => StaAction::RaiseGroupKey { key_id, received },
-            Owed::RemoveGroup(key_id) => StaAction::RemoveGroupKey { key_id },
             Owed::Exchange(lease) => StaAction::ExchangeLease(lease),
             Owed::Request(request, place) => StaAction::RequestChannel(request, place),
             Owed::Release(lease) => StaAction::ReleaseChannel(lease),
             Owed::Upstream(fact) => StaAction::Upstream(fact),
-            Owed::Configure(receive) => StaAction::Configure(receive),
-            Owed::SetHe(he) => StaAction::SetHe(he),
             Owed::Command(command) => StaAction::Command(command),
             Owed::Notify(notice) => StaAction::Notify(notice),
             Owed::Associated(peer) => StaAction::Associated(peer),
@@ -2823,7 +2742,6 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                 config: &mut self.config,
                 profile: &mut self.profile,
                 keys: &mut self.keys,
-                configuration: &mut self.configuration,
                 courier: &mut self.courier,
                 place: &mut self.place,
                 lease: &mut self.lease,
@@ -2848,9 +2766,8 @@ struct TransitionContext<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaC
     config: &'s mut StaConfig<K, C>,
     profile: &'s mut Option<StaProfile<K>>,
     keys: &'s mut Keys,
-    configuration: &'s mut Configuration,
     /// The tickets of its commands to the engine, and its frame's block.
-    courier: &'s mut Courier<T>,
+    courier: &'s mut Courier<T, K>,
     /// The station's place for a lease, while it holds none.
     place: &'s mut Option<LeasePlace<'id, T::ArbiterPath>>,
     /// The lease the station holds, or gave back and awaits the end of.
@@ -2986,51 +2903,50 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         events: &mut impl EventSink<StaEvent>,
     ) {
         let done = match input {
-            StaInput::Ended(StationEnd::Frame(ticket, end, block)) => {
-                // The block is the next frame's whatever the state.
-                let Some(tag) = self.courier.frame_ended(ticket, block) else {
+            // What went with the command is the next one's whatever the state.
+            StaInput::Ended(end) => match self.courier.ended(end) {
+                Some(Ended::Frame(tag, end)) => {
+                    if tag.purpose == TxPurpose::Deauthentication(Ends::Link) {
+                        self.unlinked();
+                    }
+                    if Some(tag.epoch) != *self.epoch {
+                        return;
+                    }
+                    if tag.purpose == TxPurpose::Probe {
+                        report(events, || StaEvent::ScanProbeEnded { at: now, end });
+                    }
+                    Done::Frame {
+                        purpose: tag.purpose,
+                        end,
+                    }
+                }
+                Some(Ended::Asked((epoch, tid), end)) => {
+                    if Some(epoch) == *self.epoch
+                        && end != FrameEnd::Delivered
+                        && let Some(tx) = self.config.tx_block_ack.as_mut()
+                    {
+                        tx.request_failed(tid, now);
+                    }
                     return;
-                };
-                if Some(tag.epoch) != *self.epoch {
+                }
+                Some(Ended::Unlinked) => {
+                    self.unlinked();
                     return;
                 }
-                if tag.purpose == TxPurpose::Probe {
-                    report(events, || StaEvent::ScanProbeEnded { at: now, end });
+                Some(Ended::Receives(epoch)) => {
+                    if epoch != current_epoch(state, *self.epoch) {
+                        return;
+                    }
+                    Done::Configured
                 }
-                Done::Frame {
-                    purpose: tag.purpose,
-                    end,
-                }
-            }
-            StaInput::Ended(StationEnd::Asked(ticket, end)) => {
-                if let Some((epoch, tid)) = self.courier.asked(ticket)
-                    && Some(epoch) == *self.epoch
-                    && end != FrameEnd::Delivered
-                    && let Some(tx) = self.config.tx_block_ack.as_mut()
-                {
-                    tx.request_failed(tid, now);
-                }
-                return;
-            }
-            StaInput::Ended(StationEnd::Agreed(ticket)) => {
-                self.courier.agreed(ticket);
-                return;
-            }
+                Some(Ended::Is(is, end)) => Done::Is(is, end),
+                Some(Ended::Stopped) => Done::Stopped,
+                Some(Ended::Told) | None => return,
+            },
             StaInput::Tick => Done::Tick,
             StaInput::Computed(completion) => {
                 self.computed(state, now, completion);
                 return;
-            }
-            StaInput::Configured => {
-                let Configuration::Setting(epoch) =
-                    core::mem::replace(self.configuration, Configuration::Idle)
-                else {
-                    return;
-                };
-                if epoch != current_epoch(state, *self.epoch) {
-                    return;
-                }
-                Done::Configured
             }
             StaInput::Answer(answer) => {
                 self.answered(state, answer);
@@ -3056,25 +2972,6 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                             self.change(state, change);
                         }
                     }
-                }
-                return;
-            }
-            StaInput::GroupKeyHeard(key_id) => {
-                self.keys.groups.heard(key_id);
-                return;
-            }
-            StaInput::PairwiseKeyEnded(end) => {
-                self.keys.pairwise = match (self.keys.pairwise, end) {
-                    // The handshake's group keys follow it.
-                    (PairwiseKey::Installing, KeyWritten::Installed) => PairwiseKey::Installed,
-                    (PairwiseKey::Ending, KeyWritten::Removed) => PairwiseKey::None,
-                    // The link ended as its key was being written.
-                    (now, _) => now,
-                };
-                if let State::Connected(connected) = state
-                    && connected.transmission == Transmission::Keying
-                {
-                    connected.transmission = Transmission::Free;
                 }
                 return;
             }
@@ -3271,7 +3168,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                             bssid: handshake.bssid,
                             rate: handshake.rate,
                             reason_code,
-                            protected: handshake.management.is_some(),
+                            protection: protection_of(handshake.management.as_ref()),
                         }),
                     ),
                     State::Join(_) | State::Scan(_) => {
@@ -3309,8 +3206,8 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 Change::Report(leave.reason)
             }
             // A terminal may arrive while an earlier leave action is still
-            // owed. Only AwaitEnd proves that deauthentication and receive
-            // shutdown completed; all preceding steps retain their payload.
+            // owed. Only AwaitEnd proves that deauthentication and the
+            // interface's stop completed; all preceding steps retain their payload.
             State::Leave(_) => Change::Keep,
             // The lease ended without the station's release: the port left;
             // the station leaves, its keys first.
@@ -3418,18 +3315,18 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     (
                         LeaveStep::AwaitDeauthentication,
                         Done::Frame {
-                            purpose: TxPurpose::Deauthentication,
+                            purpose: TxPurpose::Deauthentication(_),
                             ..
                         },
-                    ) => LeaveStep::NeedConfigure,
+                    ) => LeaveStep::NeedStop,
                     (
                         LeaveStep::AwaitProtectedDeauthentication,
                         Done::Frame {
-                            purpose: TxPurpose::Deauthentication,
+                            purpose: TxPurpose::Deauthentication(_),
                             ..
                         },
                     ) => LeaveStep::EndLink(None),
-                    (LeaveStep::AwaitConfigured, Done::Configured) => LeaveStep::NeedRelease,
+                    (LeaveStep::AwaitStopped, Done::Stopped) => LeaveStep::NeedRelease,
                     (step, _) => step,
                 };
                 Change::Keep
@@ -3498,9 +3395,9 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     },
                 )
             }
-            (State::Leave(leave), TxPurpose::Deauthentication) => {
+            (State::Leave(leave), TxPurpose::Deauthentication(_)) => {
                 leave.step = match leave.step {
-                    LeaveStep::AwaitDeauthentication => LeaveStep::NeedConfigure,
+                    LeaveStep::AwaitDeauthentication => LeaveStep::NeedStop,
                     LeaveStep::AwaitProtectedDeauthentication => LeaveStep::EndLink(None),
                     step => step,
                 };
@@ -3598,48 +3495,21 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         if let Some(reason) = connected.rsn.as_ref().and_then(|rsn| rsn.fault) {
             return Err(reason);
         }
+        if let Done::Is(is, end) = done {
+            self.said(connected, is, null_outcome(end));
+            self.background_done(connected);
+            return Ok(());
+        }
         let sent = match done {
             Done::Frame {
                 purpose: TxPurpose::Connected(sending),
                 end,
-            } => Some((
-                sending,
-                match end {
-                    FrameEnd::Delivered => NullOutcome::Delivered,
-                    FrameEnd::NotAcknowledged | FrameEnd::NotSent(_) => NullOutcome::Unconfirmed,
-                },
-            )),
+            } => Some((sending, null_outcome(end))),
             _ => None,
         };
         if let Some((sending, outcome)) = sent {
             connected.transmission = Transmission::Free;
             match sending {
-                Sending::Wake => {
-                    connected
-                        .power
-                        .null_sent(StaPowerManagement::Active, outcome);
-                    if let Some(background) = &mut connected.background
-                        && background.step == BackgroundStep::AwaitWake
-                    {
-                        self.next_visit(background);
-                    }
-                }
-                Sending::Sleep => {
-                    connected
-                        .power
-                        .null_sent(StaPowerManagement::PowerSave, outcome);
-                    if let Some(background) = &mut connected.background
-                        && background.step == BackgroundStep::AwaitSleep
-                    {
-                        // Not delivered: no readiness; the arbiter cancels
-                        // the absence at its start.
-                        background.step = if outcome == NullOutcome::Delivered {
-                            BackgroundStep::NeedReady
-                        } else {
-                            BackgroundStep::AwaitStart
-                        };
-                    }
-                }
                 Sending::GroupResponse | Sending::PairwiseResponse => {
                     if let Some(rsn) = connected.rsn.as_mut() {
                         if matches!(rsn.rekey, Rekey::AwaitSent) {
@@ -3652,8 +3522,14 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     }
                 }
                 Sending::RenewalMessage4 => {
-                    if let Some(rsn) = connected.rsn.as_mut() {
-                        rsn.renewal_answered(outcome);
+                    let renewed = connected
+                        .rsn
+                        .as_mut()
+                        .and_then(|rsn| rsn.renewal_answered(outcome));
+                    if let Some((key_id, key, received)) = renewed
+                        && let Some(word) = self.keys.groups.word(key_id, &key, received)
+                    {
+                        self.keys.groups.told(&word);
                     }
                 }
                 Sending::Probe | Sending::SaQuery | Sending::Delba => {}
@@ -4350,17 +4226,19 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
     }
 
     /// Set `receive`, while no other configuration is being set.
-    fn configure(&mut self, receive: StaReceive<K>) -> Option<Owed<'id, T, K>> {
-        if !matches!(*self.configuration, Configuration::Idle) {
-            return None;
-        }
-        let epoch = if matches!(receive, StaReceive::Off) {
-            None
-        } else {
-            *self.epoch
-        };
-        *self.configuration = Configuration::Setting(epoch);
-        Some(Owed::Configure(receive))
+    fn configure(
+        &mut self,
+        (rule, protection): (StationReceive<K>, InterfaceProtection),
+    ) -> Option<Owed<'id, T, K>> {
+        self.courier
+            .receive(*self.epoch, rule, protection)
+            .map(Owed::Command)
+    }
+
+    /// The engine ended the link, and its keys with it.
+    fn unlinked(&mut self) {
+        *self.link = LinkCustody::None;
+        self.keys.rest();
     }
 
     /// The action `state` owes, and the state that awaits its end.
@@ -4426,11 +4304,9 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                             }
                         }
                     }
-                    ScanStep::NeedConfigure
-                        if matches!(*self.configuration, Configuration::Idle) =>
-                    {
+                    ScanStep::NeedConfigure if self.courier.may_receive() => {
                         scan.step = ScanStep::AwaitConfigured;
-                        self.configure(StaReceive::Rule(
+                        self.configure((
                             StationReceive::OtherBssManagement,
                             InterfaceProtection::Open,
                         ))
@@ -4476,12 +4352,10 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 leave.step = leave_key_step(deauthentication);
                 return (Change::Keep, ActionProgress::Transition);
             }
-            LeaveStep::EndLink(deauthentication)
-                if matches!(*self.link, LinkCustody::None) && self.keys.clear() =>
-            {
+            LeaveStep::EndLink(deauthentication) if matches!(*self.link, LinkCustody::None) => {
                 leave.step = match deauthentication {
                     Some(deauthentication) => LeaveStep::NeedDeauthentication(deauthentication),
-                    None => LeaveStep::NeedConfigure,
+                    None => LeaveStep::NeedStop,
                 };
                 return (Change::Keep, ActionProgress::Transition);
             }
@@ -4489,31 +4363,40 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 bssid,
                 rate,
                 reason_code,
-                protected,
+                protection,
             }) => {
-                // A protected one goes under the link's key, once that is
-                // installed.
+                let protected = protection == FrameProtection::Protected;
+                // A protected one goes under the link's key. The access point has none either
+                // before Message 4 goes, which brings the station's.
                 if protected && !self.keys.keyed() {
-                    return (Change::Keep, ActionProgress::Wait);
+                    leave.step = LeaveStep::EndLink(Some(Deauthentication {
+                        bssid,
+                        rate,
+                        reason_code,
+                        protection: FrameProtection::Unprotected,
+                    }));
+                    return (Change::Keep, ActionProgress::Transition);
                 }
+                let ends = if protected { Ends::Link } else { Ends::Nothing };
                 match self.encode_management(
                     StaManagementSubtype::Deauthentication,
                     bssid,
                     &ReasonCodeField::of(reason_code).to_bytes(),
                     (rate, self.lasts(now)),
-                    TxPurpose::Deauthentication,
-                    if protected {
-                        oer_protocols_ieee80211_wire::frame::FrameProtection::Protected
-                    } else {
-                        oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected
-                    },
+                    TxPurpose::Deauthentication(ends),
+                    protection,
                 ) {
                     Ok(transmit) => {
-                        leave.step = if protected {
-                            LeaveStep::AwaitProtectedDeauthentication
+                        let (step, transmit) = if protected {
+                            *self.link = LinkCustody::Ending;
+                            (
+                                LeaveStep::AwaitProtectedDeauthentication,
+                                self.courier.with(transmit, With::Unlink),
+                            )
                         } else {
-                            LeaveStep::AwaitDeauthentication
+                            (LeaveStep::AwaitDeauthentication, transmit)
                         };
+                        leave.step = step;
                         Some(Owed::Command(transmit))
                     }
                     Err(NotGiven::Out) => None,
@@ -4521,21 +4404,25 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         leave.step = if protected {
                             LeaveStep::EndLink(None)
                         } else {
-                            LeaveStep::NeedConfigure
+                            LeaveStep::NeedStop
                         };
                         return (Change::Keep, ActionProgress::Transition);
                     }
                 }
             }
-            LeaveStep::NeedConfigure if *self.he => {
-                *self.he = false;
-                Some(Owed::SetHe(
-                    oer_protocols_ieee80211_contracts_lower_mac::StationHe::Off,
-                ))
+            LeaveStep::NeedStop if *self.he => {
+                let he = self.courier.he(StationHe::Off);
+                if he.is_some() {
+                    *self.he = false;
+                }
+                he.map(Owed::Command)
             }
-            LeaveStep::NeedConfigure if matches!(*self.configuration, Configuration::Idle) => {
-                leave.step = LeaveStep::AwaitConfigured;
-                self.configure(StaReceive::Off)
+            LeaveStep::NeedStop => {
+                let stop = self.courier.stop();
+                if stop.is_some() {
+                    leave.step = LeaveStep::AwaitStopped;
+                }
+                stop.map(Owed::Command)
             }
             LeaveStep::NeedRelease => match core::mem::replace(&mut (*self.lease), Held::None) {
                 Held::Lease(lease) => {
@@ -4595,133 +4482,183 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
     /// The action the handshake owes.
     #[inline(never)]
     fn owe_handshake(&mut self, handshake: &mut Handshake<T, K>) -> ActionStep<'id, T, K> {
-        let (step, owed) = match core::mem::replace(&mut handshake.step, HandshakeStep::Await) {
-            HandshakeStep::Send(message) => {
-                match self.encode_eapol(
-                    handshake.bssid,
-                    AcAdmission::from_edca(handshake.peer.associated.edca),
-                    message.as_bytes(),
-                    (handshake.rate, handshake.deadline.deadline()),
-                    TxPurpose::HandshakeResponse,
-                ) {
-                    Ok(transmit) => (HandshakeStep::AwaitSent, Some(Owed::Command(transmit))),
-                    Err(EapolUnsent::NotGiven(NotGiven::Out)) => {
-                        (HandshakeStep::Send(message), None)
-                    }
-                    Err(EapolUnsent::NoAdmittedAccessCategory) => {
-                        return (
-                            leave_handshake_because(
-                                handshake,
-                                StaDisconnectReason::NoAdmittedAccessCategory,
-                                ReasonCode::UNSPECIFIED,
-                            ),
-                            ActionProgress::Transition,
-                        );
-                    }
-                    Err(EapolUnsent::NotGiven(
-                        NotGiven::Encode | NotGiven::NoConnection | NotGiven::NoRate,
-                    )) => {
-                        return (
-                            leave_handshake(handshake, ReasonCode::UNSPECIFIED),
-                            ActionProgress::Transition,
-                        );
-                    }
-                }
-            }
+        match core::mem::replace(&mut handshake.step, HandshakeStep::Await) {
+            HandshakeStep::Send => {}
             HandshakeStep::Install(request, protection) => {
-                let protected = match handshake.supplicant() {
-                    Some(supplicant) => supplicant.group_management().is_some(),
-                    None => {
-                        return (
-                            leave_handshake(handshake, ReasonCode::UNSPECIFIED),
-                            ActionProgress::Transition,
-                        );
-                    }
-                };
-                let peer = handshake.bssid.individual();
-                match self.keys.pairwise {
-                    PairwiseKey::None => {
-                        self.keys.pairwise = PairwiseKey::Installing;
-                        let (pairwise, group) = request.into_parts();
-                        let key = pairwise.into_key();
-                        if protected && handshake.management.is_none() {
-                            handshake.management = Some(ManagementProtection::new());
-                        }
-                        (
-                            HandshakeStep::InstallGroup(group, protection),
-                            Some(Owed::InstallPairwise { peer, key }),
-                        )
-                    }
-                    PairwiseKey::Installing | PairwiseKey::Installed | PairwiseKey::Ending => {
-                        (HandshakeStep::Install(request, protection), None)
-                    }
-                }
+                return (
+                    self.install_first(handshake, request, protection),
+                    ActionProgress::Transition,
+                );
             }
-            // The pairwise key's end unlocks the group's; the handshake's
-            // deadline is unchanged.
-            HandshakeStep::InstallGroup(request, protection) if !self.keys.keyed() => {
-                (HandshakeStep::InstallGroup(request, protection), None)
+            step @ (HandshakeStep::Await | HandshakeStep::AwaitSent) => {
+                handshake.step = step;
+                return (Change::Keep, ActionProgress::Wait);
             }
-            HandshakeStep::InstallGroup(request, protection) => {
-                match self.group_change(request.group()) {
-                    Ok(None) => {
-                        return (
-                            finish_handshake_install(
-                                handshake,
-                                request,
-                                protection,
-                                self.config.callbacks.aes_engine(),
-                            ),
-                            ActionProgress::Transition,
-                        );
-                    }
-                    Ok(Some(owed)) => {
-                        (HandshakeStep::InstallGroup(request, protection), Some(owed))
-                    }
-                    Err(_) => {
-                        return (
-                            leave_handshake(handshake, ReasonCode::UNSPECIFIED),
-                            ActionProgress::Transition,
-                        );
-                    }
-                }
-            }
-            step => (step, None),
+        }
+        // None is owed of a handshake that no Message 1 began.
+        let Some(message) = handshake
+            .supplicant
+            .as_ref()
+            .and_then(RsnStaHandshake::message2)
+        else {
+            return (Change::Keep, ActionProgress::Wait);
         };
-        handshake.step = step;
-        (Change::Keep, owed.into())
+        let sent = self.encode_eapol(
+            (handshake.bssid, handshake.qos),
+            AcAdmission::from_edca(handshake.peer.associated.edca),
+            (EapolProtection::Open, &message),
+            (handshake.rate, handshake.deadline.deadline()),
+            TxPurpose::HandshakeResponse,
+        );
+        let unsent = match sent {
+            Ok(transmit) => {
+                handshake.step = HandshakeStep::AwaitSent;
+                return (
+                    Change::Keep,
+                    ActionProgress::Action(Owed::Command(transmit)),
+                );
+            }
+            Err(unsent) => unsent,
+        };
+        match unsent.disconnect_reason() {
+            Some(StaDisconnectReason::NoAdmittedAccessCategory) => (
+                leave_handshake_because(
+                    handshake,
+                    StaDisconnectReason::NoAdmittedAccessCategory,
+                    ReasonCode::UNSPECIFIED,
+                ),
+                ActionProgress::Transition,
+            ),
+            Some(_) => (
+                leave_handshake(handshake, ReasonCode::UNSPECIFIED),
+                ActionProgress::Transition,
+            ),
+            None => {
+                handshake.step = HandshakeStep::Send;
+                (Change::Keep, ActionProgress::Wait)
+            }
+        }
     }
 
-    /// An EAPOL frame to `bssid` in the clear, in Data without QoS, contending in
-    /// the access category `admission` leaves its user priority 7, at a rate and until a moment.
+    /// The keys of the first Message 3 go before Message 4, which the connected station owes.
+    #[inline(never)]
+    fn install_first(
+        &mut self,
+        handshake: &mut Handshake<T, K>,
+        request: RsnStaKeyInstallRequest,
+        protection: EapolProtection,
+    ) -> Change<T, K> {
+        let Some(supplicant) = handshake.supplicant() else {
+            return leave_handshake(handshake, ReasonCode::UNSPECIFIED);
+        };
+        let protected = supplicant.group_management().is_some();
+        if protected && handshake.management.is_none() {
+            handshake.management = Some(ManagementProtection::new());
+        }
+        let (pairwise, request) = request.into_parts();
+        let Ok(group) = self.group_word(request.group()) else {
+            return leave_handshake(handshake, ReasonCode::UNSPECIFIED);
+        };
+        let brings = Brings {
+            link_key: Some(new_key(handshake.bssid, pairwise.into_key())),
+            group_word: group,
+        };
+        if let (Some(management), Some(igtk)) = (&mut handshake.management, request.igtk()) {
+            management.install_igtk(igtk);
+        }
+        // The handshake becomes the connected supplicant: it leaves its slot.
+        let Some(supplicant) = handshake.supplicant.take() else {
+            return leave_handshake(handshake, ReasonCode::UNSPECIFIED);
+        };
+        match supplicant.complete::<AesStop<C>>(request.installed()) {
+            Ok(connected) => Change::Confirm {
+                response: EapolResponse {
+                    answer: connected.message4,
+                    protection,
+                },
+                supplicant: connected.supplicant,
+                brings,
+            },
+            // The handshake ended, and its keys go nowhere.
+            Err(_) => leave_handshake(handshake, ReasonCode::UNSPECIFIED),
+        }
+    }
+
+    /// The EAPOL frame of `message` to `bssid`: written and signed in the block that it goes from,
+    /// contending in the access category `admission` leaves its user priority 7, at a rate and
+    /// until a moment. In the clear it is Data without QoS. Under the pairwise key it has the
+    /// Protected bit and the CCMP header's room, which the engine fills, and on a QoS BSS it is QoS
+    /// Data of that priority, where it takes its TID's numbers as its data does.
     fn encode_eapol(
         &mut self,
-        bssid: Bssid,
+        (bssid, qos): (Bssid, PeerQos),
         admission: AcAdmission,
-        eapol: &[u8],
+        (protection, message): (EapolProtection, &RsnSigned<'_>),
         (rate, until): (LegacyRate, Instant),
         purpose: TxPurpose,
-    ) -> Result<Command<T>, EapolUnsent> {
+    ) -> Result<Command<T, K>, EapolUnsent> {
+        use FrameProtection;
+        use oer_protocols_ieee80211_wire::station::{StaDataFrame, StaProtectedDataFrame};
         let priority = eapol_priority(admission)?;
         let source = self.config.address;
+        let (qos, sealed) = match protection {
+            EapolProtection::Open => (PeerQos::NonQos, FrameProtection::Unprotected),
+            EapolProtection::Pairwise => (qos, FrameProtection::Protected),
+        };
         let order = FrameOrder {
-            class: FrameClass::Eapol(priority, PeerQos::NonQos),
-            sealed: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
+            class: FrameClass::Eapol(priority, qos),
+            sealed,
             plan: unicast(rate),
             until,
         };
-        Ok(self.encode(purpose, order, |frame| {
-            oer_protocols_ieee80211_wire::station::StaDataFrame {
-                source,
-                bssid,
-                destination: bssid.get(),
-                sequence_number: UNNUMBERED,
-                ether_type: EtherType::EAPOL,
-                payload: eapol,
+        let epoch = self.epoch.ok_or(NotGiven::NoConnection)?;
+        let tag = StaTxTag { epoch, purpose };
+        let engine = self.config.callbacks.aes_engine();
+        let mut signed = Ok(());
+        let sent = self.courier.frame(tag, order, |frame| {
+            // The frame around the message, which is written behind it.
+            let around = match protection {
+                EapolProtection::Open => StaDataFrame {
+                    source,
+                    bssid,
+                    destination: bssid.get(),
+                    sequence_number: UNNUMBERED,
+                    ether_type: EtherType::EAPOL,
+                    payload: &[],
+                }
+                .encode(frame),
+                EapolProtection::Pairwise => StaProtectedDataFrame {
+                    source,
+                    bssid,
+                    destination: bssid.get(),
+                    sequence_number: UNNUMBERED,
+                    user_priority: priority,
+                    peer_qos: qos,
+                    ccmp_header: [0; 8],
+                    ether_type: EtherType::EAPOL,
+                    payload: &[],
+                }
+                .encode(frame),
             }
-            .encode(frame)
-            .ok()
-        })?)
+            .ok()?
+            .len();
+            match message.write(frame.get_mut(around..)?, engine) {
+                Ok(message) => {
+                    let length = around.checked_add(message.len())?;
+                    frame.get_mut(..length)
+                }
+                Err(RsnUnwritten::Encode(_)) => None,
+                Err(RsnUnwritten::Engine(_)) => {
+                    signed = Err(EapolUnsent::Unsigned);
+                    None
+                }
+            }
+        });
+        match sent {
+            Ok(Some(command)) => Ok(command),
+            Ok(None) => Err(NotGiven::Out.into()),
+            Err(NotEncoded) => signed.and(Err(NotGiven::Encode.into())),
+        }
     }
 
     /// The action the connected state owes.
@@ -4753,11 +4690,6 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 ),
                 ActionProgress::Transition,
             );
-        }
-        // Before a key that comes: what is replaced is no more there to be compared with.
-        if let Some(key_id) = self.keys.groups.replaced() {
-            let owed = self.remove_group(key_id);
-            return (Change::Keep, ActionProgress::Action(owed));
         }
         if connected.connected_notice == Owing::Owed {
             connected.connected_notice = Owing::Clear;
@@ -4843,7 +4775,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             &query.encode(),
             (connected.rate, self.lasts(now)),
             TxPurpose::Connected(Sending::SaQuery),
-            oer_protocols_ieee80211_wire::frame::FrameProtection::Protected,
+            FrameProtection::Protected,
         ) {
             Ok(transmit) => {
                 management.submitted(query);
@@ -4910,84 +4842,62 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         if connected.transmission != Transmission::Free || !self.link_up(connected.power) {
             return None;
         }
+        let awaits = connected.confirmation;
         let rsn = connected.rsn.as_mut()?;
-        let PairwiseResponse::Send(message) = &rsn.pairwise else {
-            return None;
+        let (protection, message) = match rsn.pairwise {
+            PairwiseResponse::Message2 => (EapolProtection::Pairwise, rsn.supplicant.message2()?),
+            PairwiseResponse::Message4(response) => {
+                (response.protection, rsn.supplicant.answer(response.answer))
+            }
+            PairwiseResponse::None | PairwiseResponse::AwaitSent => return None,
         };
         let admission = AcAdmission::from_edca(connected.peer.associated.edca);
-        match self.encode_eapol_response(
-            connected.bssid,
-            connected.qos,
+        match self.encode_eapol(
+            (connected.bssid, connected.qos),
             admission,
-            (message.protection, &message.frame),
+            (protection, &message),
             (connected.rate, until),
             purpose,
         ) {
-            Ok(owed) => {
+            Ok(answer) => {
                 rsn.pairwise = PairwiseResponse::AwaitSent;
                 connected.transmission = Transmission::Busy;
-                Some(Ok(owed))
+                Some(Ok(self.behind_keys(answer, &mut rsn.brings, awaits)))
             }
             Err(unsent) => unsent.disconnect_reason().map(Err),
         }
     }
 
-    fn encode_eapol_response(
+    /// `answer` behind the keys that the engine has yet to get. The delivery of the first Message 4,
+    /// which a new connection `awaits`, lets the link's data go.
+    fn behind_keys(
         &mut self,
-        bssid: Bssid,
-        qos: PeerQos,
-        admission: AcAdmission,
-        (protection, frame): (EapolProtection, &RsnTxFrame),
-        going: (LegacyRate, Instant),
-        purpose: TxPurpose,
-    ) -> Result<Owed<'id, T, K>, EapolUnsent> {
-        let frame = frame.as_bytes();
-        match protection {
-            EapolProtection::Open => self.encode_eapol(bssid, admission, frame, going, purpose),
-            EapolProtection::Pairwise => {
-                self.encode_protected_eapol((bssid, qos), admission, frame, going, purpose)
-            }
-        }
-        .map(Owed::Command)
+        answer: Command<T, K>,
+        brings: &mut Brings,
+        awaits: Option<RsnStaResponseDeadline>,
+    ) -> Owed<'id, T, K> {
+        let brings = core::mem::take(brings);
+        self.keys.told(&brings);
+        Owed::Command(self.courier.with(
+            answer,
+            if awaits.is_some() {
+                With::BeforeAndReleases(brings)
+            } else {
+                With::Before(brings)
+            },
+        ))
     }
 
-    /// What the port is asked for next to install the group key of
-    /// `request`: a removal of what is in its way, then its installation;
-    /// `None` once it is installed. The port carries each out before the
-    /// next is asked for.
+    /// What the engine is to be told of the group key of `request`; `None` when it has it.
     ///
     /// # Errors
     ///
     /// The Key RSC is no packet number, or the key no group's.
-    fn group_change(
-        &mut self,
-        request: &RsnKeyInstall,
-    ) -> Result<Option<Owed<'id, T, K>>, NoGroupKey> {
+    fn group_word(&self, request: &RsnKeyInstall) -> Result<Option<GroupWord>, NoGroupKey> {
         let (key_id, key) = group_key(request).ok_or(NoGroupKey)?;
         let received = CcmpPacketNumber::from_receive_sequence(*request.receive_sequence())
             .map_err(|_| NoGroupKey)?;
-        Ok(match self.keys.groups.next(key_id, &key, received) {
-            Next::Installed => None,
-            Next::Raise => {
-                self.keys.groups.raised(key_id, received);
-                Some(Owed::RaiseGroup(key_id, received))
-            }
-            Next::Remove(key_id) => Some(self.remove_group(key_id)),
-            Next::Install => {
-                let kept = Ccmp128Key::new(key.as_bytes());
-                self.keys.groups.installed(key_id, kept, received);
-                Some(Owed::InstallGroup {
-                    key_id,
-                    key,
-                    received,
-                })
-            }
-        })
-    }
-
-    fn remove_group(&mut self, key_id: GroupKeyId) -> Owed<'id, T, K> {
-        self.keys.groups.removed(key_id);
-        Owed::RemoveGroup(key_id)
+        Ok(self.keys.groups.word(key_id, &key, received))
     }
 
     #[inline(never)]
@@ -5024,44 +4934,41 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     }
                     continue;
                 }
-                Rekey::Install(request, protection) => match self.group_change(request.group()) {
-                    Ok(None) => {
-                        rsn.complete_install(request, protection);
+                Rekey::Install(request, protection) => match self.group_word(request.group()) {
+                    Ok(group) => {
+                        rsn.complete_install(request, protection, group);
                         continue;
                     }
-                    Ok(Some(owed)) => (Rekey::Install(request, protection), Some(owed)),
                     Err(_) => return Some(Err(StaDisconnectReason::HandshakeFailed)),
                 },
-                Rekey::Send(message)
+                Rekey::Send(response)
                     if (connected.transmission == Transmission::Free)
                         && self.link_up(connected.power) =>
                 {
-                    let message_kind = match message.frame.key_frame() {
-                        Ok(frame) => frame.message(),
-                        Err(error) => return Some(Err(StaDisconnectReason::InvalidEapol(error))),
-                    };
-                    let admission = AcAdmission::from_edca(connected.peer.associated.edca);
-                    match self.encode_eapol_response(
-                        connected.bssid,
-                        connected.qos,
-                        admission,
-                        (message.protection, &message.frame),
-                        (connected.rate, until),
-                        if message_kind
-                            == oer_protocols_ieee80211_core_security_rsn::EapolKeyMessage::PairwiseMessage4
-                        {
-                            pairwise_purpose
-                        } else {
+                    let message = rsn.supplicant.answer(response.answer);
+                    let purpose = match response.answer {
+                        RsnStaAnswer::Message4(_) => pairwise_purpose,
+                        RsnStaAnswer::GroupMessage2(_) => {
                             TxPurpose::Connected(Sending::GroupResponse)
                         }
+                    };
+                    let admission = AcAdmission::from_edca(connected.peer.associated.edca);
+                    match self.encode_eapol(
+                        (connected.bssid, connected.qos),
+                        admission,
+                        (response.protection, &message),
+                        (connected.rate, until),
+                        purpose,
                     ) {
-                        Ok(owed) => {
+                        Ok(answer) => {
                             connected.transmission = Transmission::Busy;
-                            (Rekey::AwaitSent, Some(owed))
+                            let awaits = connected.confirmation;
+                            let answer = self.behind_keys(answer, &mut rsn.brings, awaits);
+                            (Rekey::AwaitSent, Some(answer))
                         }
                         Err(unsent) => match unsent.disconnect_reason() {
                             Some(reason) => return Some(Err(reason)),
-                            None => (Rekey::Send(message), None),
+                            None => (Rekey::Send(response), None),
                         },
                     }
                 }
@@ -5072,9 +4979,8 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         }
     }
 
-    /// The next step of the pairwise key's renewal: its Message 4, under the
-    /// key in use; the new key, once that was delivered; the group key, once
-    /// the new one is installed.
+    /// Message 4 of the pairwise key's renewal, under the key in use. It brings the new keys, which
+    /// the engine puts in place once it is delivered.
     ///
     /// SOURCE: IEEE Std 802.11-2020, 12.7.6.4, e) to g).
     #[inline(never)]
@@ -5088,59 +4994,39 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         if let Err(reason) = rsn.repeat_renewal(self.config.callbacks.aes_engine(), events) {
             return Some(Err(reason));
         }
-        let Rekey::Renewal(Renewal { keys, step }) = &mut rsn.rekey else {
+        let Rekey::Renewal(Renewal { keys, answer, .. }) = &mut rsn.rekey else {
             return None;
         };
-        let free = connected.transmission == Transmission::Free;
-        match step {
-            RenewalStep::Message4 { answer, .. }
-                if *answer == RenewalAnswer::Owed && free && self.link_up(connected.power) =>
-            {
-                match self.encode_eapol_response(
-                    connected.bssid,
-                    connected.qos,
-                    AcAdmission::from_edca(connected.peer.associated.edca),
-                    (EapolProtection::Pairwise, keys.group.response()),
-                    (connected.rate, until),
-                    TxPurpose::Connected(Sending::RenewalMessage4),
-                ) {
-                    Ok(owed) => {
-                        *answer = RenewalAnswer::Out;
-                        connected.transmission = Transmission::Busy;
-                        Some(Ok(owed))
-                    }
-                    Err(unsent) => unsent.disconnect_reason().map(Err),
-                }
+        if *answer != RenewalAnswer::Owed
+            || connected.transmission != Transmission::Free
+            || !self.link_up(connected.power)
+        {
+            return None;
+        }
+        let Ok(group) = self.group_word(keys.group.group()) else {
+            return Some(Err(StaDisconnectReason::HandshakeFailed));
+        };
+        let message = rsn.supplicant.answer(keys.group.response());
+        let message = self.encode_eapol(
+            (connected.bssid, connected.qos),
+            AcAdmission::from_edca(connected.peer.associated.edca),
+            (EapolProtection::Pairwise, &message),
+            (connected.rate, until),
+            TxPurpose::Connected(Sending::RenewalMessage4),
+        );
+        match message {
+            Ok(message) => {
+                *answer = RenewalAnswer::Out;
+                connected.transmission = Transmission::Busy;
+                let key = Ccmp128Key::new(keys.pairwise.key().as_bytes());
+                let brings = Brings {
+                    link_key: Some(new_key(connected.bssid, key)),
+                    group_word: group,
+                };
+                let message = self.courier.with(message, With::Delivered(brings));
+                Some(Ok(Owed::Command(message)))
             }
-            // Nothing of the station's is on the air under the old key, and
-            // nothing goes until the new one is written.
-            RenewalStep::Replace if free && self.keys.keyed() => {
-                *step = RenewalStep::Replacing;
-                let key = keys.pairwise.key().as_bytes();
-                self.keys.pairwise = PairwiseKey::Installing;
-                connected.transmission = Transmission::Keying;
-                Some(Ok(Owed::InstallPairwise {
-                    peer: connected.bssid.individual(),
-                    key: Ccmp128Key::new(key),
-                }))
-            }
-            RenewalStep::Replacing if self.keys.keyed() => {
-                match self.group_change(keys.group.group()) {
-                    Ok(Some(owed)) => Some(Ok(owed)),
-                    Ok(None) => {
-                        if let (Some(management), Some(igtk)) =
-                            (&mut rsn.management, keys.group.igtk())
-                        {
-                            management.install_igtk(igtk);
-                        }
-                        rsn.rekey = Rekey::None;
-                        rsn.advance_deferred();
-                        None
-                    }
-                    Err(NoGroupKey) => Some(Err(StaDisconnectReason::HandshakeFailed)),
-                }
-            }
-            RenewalStep::Message4 { .. } | RenewalStep::Replace | RenewalStep::Replacing => None,
+            Err(unsent) => unsent.disconnect_reason().map(Err),
         }
     }
 
@@ -5177,7 +5063,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             });
         let absence_id = self.absence.as_ref().map(Lease::id);
         let mut owed = None;
-        let mut power = None;
+        let mut says = None;
         if let Some(background) = &mut connected.background {
             let step = background.step;
             background.step = match step {
@@ -5211,20 +5097,15 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     _ => step,
                 },
                 BackgroundStep::NeedSleep if (connected.transmission == Transmission::Free) => {
-                    power = Some((StaPowerManagement::PowerSave, Sending::Sleep));
+                    says = Some(StationIs::Away);
                     BackgroundStep::AwaitSleep
                 }
                 BackgroundStep::NeedReady => {
                     owed = absence_id.map(Owed::Ready);
                     BackgroundStep::AwaitStart
                 }
-                BackgroundStep::NeedConfigure
-                    if matches!(*self.configuration, Configuration::Idle) =>
-                {
-                    owed = self.configure(StaReceive::Rule(
-                        StationReceive::OtherBssManagement,
-                        protection,
-                    ));
+                BackgroundStep::NeedConfigure if self.courier.may_receive() => {
+                    owed = self.configure((StationReceive::OtherBssManagement, protection));
                     BackgroundStep::AwaitConfigured
                 }
                 BackgroundStep::NeedProbe if (connected.transmission == Transmission::Free) => {
@@ -5239,12 +5120,12 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         BackgroundStep::NeedProbe
                     }
                 }
-                BackgroundStep::NeedHome if matches!(*self.configuration, Configuration::Idle) => {
+                BackgroundStep::NeedHome if self.courier.may_receive() => {
                     owed = self.configure(bss_rules(bssid, Rules::<K>::MEMBER, protection));
                     BackgroundStep::AwaitHome
                 }
                 BackgroundStep::NeedWake if (connected.transmission == Transmission::Free) => {
-                    power = Some((StaPowerManagement::Active, Sending::Wake));
+                    says = Some(StationIs::Home);
                     BackgroundStep::AwaitWake
                 }
                 BackgroundStep::HomeProbe { until }
@@ -5257,9 +5138,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         BackgroundStep::HomeProbe { until }
                     }
                 }
-                BackgroundStep::Narrow(reason)
-                    if matches!(*self.configuration, Configuration::Idle) =>
-                {
+                BackgroundStep::Narrow(reason) if self.courier.may_receive() => {
                     owed = self.configure(bss_rules(bssid, Rules::<K>::MEMBER, protection));
                     BackgroundStep::AwaitNarrowed(reason)
                 }
@@ -5271,37 +5150,23 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         {
             // The access point buffers for an awake station: PM=0 again.
             connected.wake = Owing::Clear;
-            power = Some((StaPowerManagement::Active, Sending::Wake));
+            says = Some(StationIs::Home);
         } else {
-            // Nothing is owed to the access point now: no null frame.
+            // Nothing is owed to the access point now.
         }
-        if let Some((power_management, sending)) = power {
-            match self.encode_null(bssid, power_management, (connected.rate, self.lasts(now))) {
-                Ok(transmit) => {
-                    connected.transmission = if sending == Sending::Wake {
-                        Transmission::Waking
-                    } else {
-                        Transmission::Busy
-                    };
-                    owed = Some(Owed::Command(transmit));
-                }
-                // Its purpose's frame is still out: the step waits for its end.
-                Err(NotGiven::Out) => {
-                    if let Some(background) = &mut connected.background {
-                        background.step = match background.step {
-                            BackgroundStep::AwaitSleep => BackgroundStep::NeedSleep,
-                            BackgroundStep::AwaitWake => BackgroundStep::NeedWake,
-                            step => step,
-                        };
-                    } else {
-                        connected.wake = Owing::Owed;
+        if let Some(is) = says {
+            match self.says(connected, is, now) {
+                Some(command) => owed = Some(Owed::Command(command)),
+                // Its last word is still out: the step waits for its end.
+                None => match (&mut connected.background, is) {
+                    (Some(background), StationIs::Away) => {
+                        background.step = BackgroundStep::NeedSleep;
                     }
-                }
-                Err(not) => {
-                    if let Some(reason) = not.reason() {
-                        return Err(reason);
+                    (Some(background), StationIs::Home) => {
+                        background.step = BackgroundStep::NeedWake;
                     }
-                }
+                    (None, _) => connected.wake = Owing::Owed,
+                },
             }
         }
         Ok(owed.into())
@@ -5323,34 +5188,51 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         }
     }
 
-    /// A Null to `bssid` with `power_management`.
-    fn encode_null(
+    /// Tell the access point where the station `is`: the engine writes the Null, rests the link's
+    /// data from the word that it leaves on, and lets it go from the word that it is back. No frame
+    /// of the station's goes until its end.
+    fn says(
         &mut self,
-        bssid: Bssid,
-        power_management: StaPowerManagement,
-        (rate, until): (LegacyRate, Instant),
-    ) -> Result<Command<T>, NotGiven> {
-        let purpose = TxPurpose::Connected(match power_management {
-            StaPowerManagement::Active => Sending::Wake,
-            StaPowerManagement::PowerSave => Sending::Sleep,
-        });
-        let station_address = self.config.address;
-        let order = FrameOrder {
-            class: FrameClass::Null,
-            sealed: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
-            plan: ManagementTxPlan::new(rate, crate::power_save::NULL_TRANSMISSIONS),
-            until,
+        connected: &mut Connected<T, K>,
+        is: StationIs,
+        now: Instant,
+    ) -> Option<Command<T, K>> {
+        let how = SaysHow {
+            plan: ManagementTxPlan::new(connected.rate, crate::power_save::NULL_TRANSMISSIONS),
+            until: self.lasts(now),
         };
-        self.encode(purpose, order, |frame| {
-            StaNullDataFrame {
-                station_address,
-                bssid,
-                sequence_number: UNNUMBERED,
-                power_management,
+        let command = self.courier.is(is, how)?;
+        connected.transmission = match is {
+            StationIs::Home => Transmission::Waking,
+            StationIs::Away => Transmission::Busy,
+        };
+        Some(command)
+    }
+
+    /// The word where the station `is` came to `outcome`.
+    fn said(&mut self, connected: &mut Connected<T, K>, is: StationIs, outcome: NullOutcome) {
+        connected.transmission = Transmission::Free;
+        let (power, awaits) = match is {
+            StationIs::Home => (StaPowerManagement::Active, BackgroundStep::AwaitWake),
+            StationIs::Away => (StaPowerManagement::PowerSave, BackgroundStep::AwaitSleep),
+        };
+        connected.power.null_sent(power, outcome);
+        let Some(background) = &mut connected.background else {
+            return;
+        };
+        if background.step != awaits {
+            return;
+        }
+        match (is, outcome) {
+            (StationIs::Home, _) => self.next_visit(background),
+            (StationIs::Away, NullOutcome::Delivered) => {
+                background.step = BackgroundStep::NeedReady;
             }
-            .encode(frame)
-            .ok()
-        })
+            // Not delivered: no readiness; the arbiter cancels the absence at its start.
+            (StationIs::Away, NullOutcome::Unconfirmed) => {
+                background.step = BackgroundStep::AwaitStart;
+            }
+        }
     }
 
     /// What the join's SAE exchange owes: its frame, then its operation, which
@@ -5384,10 +5266,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             let Some(rate) = before_link(join.channel) else {
                 return leave(StaDisconnectReason::TransmitRefused(TxRefusal::NoRate));
             };
-            let order = management_order(
-                (rate, self.lasts(now)),
-                oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
-            );
+            let order = management_order((rate, self.lasts(now)), FrameProtection::Unprotected);
             let given = self.encode(TxPurpose::SaeAuthentication, order, |frame| {
                 oer_protocols_ieee80211_wire::station::SaeAuthenticationFrame {
                     source,
@@ -5458,7 +5337,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             // (`libnet80211.a[wl_cnx.o]::cnx_connect_to_bss`): an HE20 join's
             // HE BSS with the color the scan heard, `Off` for any other.
             JoinStep::NeedConfigure if !join.he_set => {
-                use oer_protocols_ieee80211_contracts_lower_mac::{HeBssColor, StationHe};
+                use oer_protocols_ieee80211_contracts_lower_mac::HeBssColor;
                 let he = if matches!(join.phy, NegotiatedPhy::He { .. }) {
                     match oer_protocols_ieee80211_wire::he::parse_he_operation(
                         join.access_point.he_operation_ie_bytes(),
@@ -5478,11 +5357,14 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 } else {
                     StationHe::Off
                 };
-                join.he_set = true;
-                *self.he = matches!(he, StationHe::Bss(_));
-                (JoinStep::NeedConfigure, Some(Owed::SetHe(he)))
+                let command = self.courier.he(he);
+                if command.is_some() {
+                    join.he_set = true;
+                    *self.he = matches!(he, StationHe::Bss(_));
+                }
+                (JoinStep::NeedConfigure, command.map(Owed::Command))
             }
-            JoinStep::NeedConfigure if matches!(*self.configuration, Configuration::Idle) => {
+            JoinStep::NeedConfigure if self.courier.may_receive() => {
                 let protection = match join.rsn.security() {
                     AssociationSecurity::Open => InterfaceProtection::Open,
                     AssociationSecurity::Rsn(rsn) => InterfaceProtection::Ccmp128(rsn.spp),
@@ -5511,10 +5393,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 let purpose = TxPurpose::Authentication {
                     attempt: attempt.ordinal,
                 };
-                let order = management_order(
-                    (rate, until),
-                    oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
-                );
+                let order = management_order((rate, until), FrameProtection::Unprotected);
                 let given = self.encode(purpose, order, |frame| {
                     OpenAuthenticationRequest {
                         source,
@@ -5574,7 +5453,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         };
                         let order = management_order(
                             (rate, runtime.response_deadline()),
-                            oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
+                            FrameProtection::Unprotected,
                         );
                         let given = self.encode(TxPurpose::Association, order, |frame| {
                             AssociationRequest {
@@ -5638,19 +5517,30 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 edca,
                 key,
             } => {
-                let he = peer.associated.he_association.map_or(
-                    oer_protocols_ieee80211_contracts_lower_mac::StationHe::Off,
-                    oer_protocols_ieee80211_contracts_lower_mac::StationHe::He,
-                );
-                (
-                    JoinStep::StartLink {
-                        association_id,
-                        peer,
-                        edca,
-                        key,
-                    },
-                    Some(Owed::SetHe(he)),
-                )
+                let he = peer
+                    .associated
+                    .he_association
+                    .map_or(StationHe::Off, StationHe::He);
+                match self.courier.he(he) {
+                    Some(command) => (
+                        JoinStep::StartLink {
+                            association_id,
+                            peer,
+                            edca,
+                            key,
+                        },
+                        Some(Owed::Command(command)),
+                    ),
+                    None => (
+                        JoinStep::SetHe {
+                            association_id,
+                            peer,
+                            edca,
+                            key,
+                        },
+                        None,
+                    ),
+                }
             }
             JoinStep::StartLink {
                 association_id,
@@ -5713,7 +5603,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     header,
                     &peer,
                     (edca, rate),
-                    oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
+                    FrameProtection::Unprotected,
                     tx,
                 ));
                 return Change::Establish(NewConnection {
@@ -5736,7 +5626,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     bssid,
                     rate,
                     reason_code: ReasonCode::UNSPECIFIED,
-                    protected: false,
+                    protection: FrameProtection::Unprotected,
                 }),
             );
         };
@@ -5756,8 +5646,8 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     return leave_unkeyed(StaDisconnectReason::AssociationFailed);
                 };
                 let management = match supplicant.group_management() {
-                    Some(_) => oer_protocols_ieee80211_wire::frame::FrameProtection::Protected,
-                    None => oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
+                    Some(_) => FrameProtection::Protected,
+                    None => FrameProtection::Unprotected,
                 };
                 *self.link =
                     LinkCustody::Made(link_data(header, &peer, (edca, rate), management, tx));
@@ -5782,7 +5672,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     bssid,
                     rate,
                     reason_code: ReasonCode::UNSPECIFIED,
-                    protected: false,
+                    protection: FrameProtection::Unprotected,
                 }),
             ),
         }
@@ -5809,8 +5699,8 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         &mut self,
         purpose: TxPurpose,
         order: FrameOrder,
-        write: impl FnOnce(&mut [u8]) -> Option<usize>,
-    ) -> Result<Command<T>, NotGiven> {
+        write: impl FnOnce(&mut [u8]) -> Option<&mut [u8]>,
+    ) -> Result<Command<T, K>, NotGiven> {
         let epoch = self.epoch.ok_or(NotGiven::NoConnection)?;
         let tag = StaTxTag { epoch, purpose };
         match self.courier.frame(tag, order, write) {
@@ -5825,46 +5715,13 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         self.absence.is_none() && !power.asleep()
     }
 
-    /// An EAPOL frame of the connected station under its pairwise key: the
-    /// Protected bit and the CCMP header's room, which the engine fills;
-    /// QoS Data at the user priority `admission` leaves priority 7 on a QoS
-    /// BSS, where it takes that priority's TID's numbers as its data does.
-    fn encode_protected_eapol(
-        &mut self,
-        (bssid, qos): (Bssid, PeerQos),
-        admission: AcAdmission,
-        eapol: &[u8],
-        (rate, until): (LegacyRate, Instant),
-        purpose: TxPurpose,
-    ) -> Result<Command<T>, EapolUnsent> {
-        let priority = eapol_priority(admission)?;
-        let frame = oer_protocols_ieee80211_wire::station::StaProtectedDataFrame {
-            source: self.config.address,
-            bssid,
-            destination: bssid.get(),
-            sequence_number: UNNUMBERED,
-            user_priority: priority,
-            peer_qos: qos,
-            ccmp_header: [0; 8],
-            ether_type: EtherType::EAPOL,
-            payload: eapol,
-        };
-        let order = FrameOrder {
-            class: FrameClass::Eapol(priority, qos),
-            sealed: oer_protocols_ieee80211_wire::frame::FrameProtection::Protected,
-            plan: unicast(rate),
-            until,
-        };
-        Ok(self.encode(purpose, order, |buffer| frame.encode(buffer).ok())?)
-    }
-
     /// A Probe Request on the channel of `visit`, whose answers are listened for until `until`.
     fn encode_probe(
         &mut self,
         visit: usize,
         until: Instant,
         purpose: TxPurpose,
-    ) -> Result<Command<T>, NotGiven> {
+    ) -> Result<Command<T, K>, NotGiven> {
         // Each visit is of a channel that the configuration has.
         let rate = self
             .channel(visit)
@@ -5879,7 +5736,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             .unwrap_or_default();
         let order = FrameOrder {
             class: FrameClass::Probe,
-            sealed: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
+            sealed: FrameProtection::Unprotected,
             plan: broadcast(rate),
             until,
         };
@@ -5904,12 +5761,12 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         body: &[u8],
         going: (LegacyRate, Instant),
         purpose: TxPurpose,
-        protection: oer_protocols_ieee80211_wire::frame::FrameProtection,
-    ) -> Result<Command<T>, NotGiven> {
+        protection: FrameProtection,
+    ) -> Result<Command<T, K>, NotGiven> {
         let source = self.config.address;
         self.encode(purpose, management_order(going, protection), |frame| {
             match protection {
-                oer_protocols_ieee80211_wire::frame::FrameProtection::Protected => {
+                FrameProtection::Protected => {
                     oer_protocols_ieee80211_wire::station::StaProtectedManagementFrame {
                         subtype,
                         source,
@@ -5920,16 +5777,14 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     }
                     .encode(frame)
                 }
-                oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected => {
-                    StaManagementFrame {
-                        subtype,
-                        source,
-                        bssid,
-                        sequence_number: UNNUMBERED,
-                        body,
-                    }
-                    .encode(frame)
+                FrameProtection::Unprotected => StaManagementFrame {
+                    subtype,
+                    source,
+                    bssid,
+                    sequence_number: UNNUMBERED,
+                    body,
                 }
+                .encode(frame),
             }
             .ok()
         })
@@ -5947,7 +5802,7 @@ const UNNUMBERED: SequenceNumber = SequenceNumber::ZERO;
 /// How a management frame to one station goes.
 const fn management_order(
     (rate, until): (LegacyRate, Instant),
-    sealed: oer_protocols_ieee80211_wire::frame::FrameProtection,
+    sealed: FrameProtection,
 ) -> FrameOrder {
     FrameOrder {
         class: FrameClass::Management,
@@ -5972,7 +5827,7 @@ const fn refusal(why: Unsent) -> Option<TxRefusal> {
 fn agreements_room<T: StaTypes, K, A>(
     connected: &Connected<T, K>,
     absence: Option<&A>,
-    courier: &Courier<T>,
+    courier: &Courier<T, K>,
 ) -> SendRoom {
     if connected.transmission == Transmission::Free
         && data_link_up(connected, absence)
@@ -5991,32 +5846,13 @@ fn bss_rules<K>(
     bssid: Bssid,
     filter: SupportedFilter<K, StationRole>,
     protection: InterfaceProtection,
-) -> StaReceive<K> {
+) -> (StationReceive<K>, InterfaceProtection) {
     let rule = StationReceive::Bss {
         bssid: bssid.individual(),
         filter,
     };
-    StaReceive::Rule(rule, protection)
+    (rule, protection)
 }
-
-/// What the station asks its interface to receive: nothing, or a rule.
-/// The port's receive right is off when nothing is received; the station,
-/// which asks through its owed value, names "off" here.
-pub enum StaReceive<K> {
-    /// Receive nothing: the interface's rule ends.
-    Off,
-    /// Receive by this rule, and do this with the interface's protected frames: what the
-    /// association decided, from its join on.
-    Rule(StationReceive<K>, InterfaceProtection),
-}
-
-impl<K> Clone for StaReceive<K> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<K> Copy for StaReceive<K> {}
 
 /// Leave a network the station holds no key of: receive off, the lease
 /// back.
@@ -6030,12 +5866,12 @@ fn association_failure(failure: StaAssociationFailure) -> StaDisconnectReason {
 fn leave_unkeyed<T: StaTypes, K>(reason: StaDisconnectReason) -> Change<T, K> {
     Change::Leave {
         reason,
-        step: LeaveStep::NeedConfigure,
+        step: LeaveStep::NeedStop,
     }
 }
 fn leave_key_step(deauthentication: Option<Deauthentication>) -> LeaveStep {
     match deauthentication {
-        Some(deauthentication) if deauthentication.protected => {
+        Some(deauthentication) if deauthentication.protection == FrameProtection::Protected => {
             LeaveStep::NeedDeauthentication(deauthentication)
         }
         other => LeaveStep::EndLink(other),
@@ -6054,11 +5890,11 @@ fn leave_keyed<T: StaTypes, K>(
 fn handshake_ready<T: StaTypes, K, S>(
     handshake: &mut Handshake<T, K>,
     now: Instant,
-    action: RsnStaEapol<DEFAULT_EAPOL_FRAME_CAPACITY, S>,
+    action: RsnStaEapol<S>,
     protection: EapolProtection,
 ) -> Change<T, K> {
     match action {
-        RsnStaEapol::Transmit(message) => {
+        RsnStaEapol::Answer => {
             let Some(deadline) = RsnStaResponseDeadline::start(RsnStaResponseWait::Message3, now)
             else {
                 return leave_keyed(
@@ -6067,11 +5903,11 @@ fn handshake_ready<T: StaTypes, K, S>(
                         bssid: handshake.bssid,
                         rate: handshake.rate,
                         reason_code: ReasonCode::UNSPECIFIED,
-                        protected: false,
+                        protection: FrameProtection::Unprotected,
                     }),
                 );
             };
-            handshake.step = HandshakeStep::Send(message);
+            handshake.step = HandshakeStep::Send;
             handshake.deadline = deadline;
         }
         RsnStaEapol::Install(request) => {
@@ -6109,7 +5945,7 @@ fn leave_handshake_because<T: StaTypes, K>(
             bssid: handshake.bssid,
             rate: handshake.rate,
             reason_code,
-            protected: handshake.management.is_some(),
+            protection: protection_of(handshake.management.as_ref()),
         }),
     )
 }
@@ -6119,17 +5955,14 @@ fn leave_connected<T: StaTypes, K>(
     reason_code: Option<ReasonCode>,
 ) -> Change<T, K> {
     let bssid = connected.bssid;
-    let protected = connected
-        .rsn
-        .as_ref()
-        .is_some_and(|rsn| rsn.management.is_some());
+    let protection = management_frame_protection(connected);
     Change::Leave {
         reason,
         step: LeaveStep::AwaitAbsenceEnd(reason_code.map(|reason_code| Deauthentication {
             bssid,
             rate: connected.rate,
             reason_code,
-            protected,
+            protection,
         })),
     }
 }
@@ -6137,35 +5970,6 @@ fn leave_disabled<T: StaTypes, K>(_connected: &Connected<T, K>) -> Change<T, K> 
     Change::Leave {
         reason: StaDisconnectReason::TransmitRefused(TxRefusal::LinkChanged),
         step: LeaveStep::Disabled,
-    }
-}
-fn finish_handshake_install<
-    T: StaTypes,
-    K,
-    E: oer_portable_crypto_contracts_engine::block::Aes128Engine,
->(
-    handshake: &mut Handshake<T, K>,
-    request: RsnStaGroupInstall,
-    protection: EapolProtection,
-    engine: &mut E,
-) -> Change<T, K> {
-    if let (Some(management), Some(igtk)) = (&mut handshake.management, request.igtk()) {
-        management.install_igtk(igtk);
-    }
-    // The handshake becomes the connected supplicant: it leaves its slot.
-    let Some(supplicant) = handshake.supplicant.take() else {
-        return leave_handshake(handshake, ReasonCode::UNSPECIFIED);
-    };
-    match supplicant.complete::<DEFAULT_EAPOL_FRAME_CAPACITY, _>(request.installed(), engine) {
-        Ok(connected) => Change::Confirm {
-            response: EapolResponse {
-                frame: connected.message4,
-                protection,
-            },
-            supplicant: connected.supplicant,
-        },
-        // The handshake ended: the role takes down what it installed.
-        Err(_) => leave_handshake(handshake, ReasonCode::UNSPECIFIED),
     }
 }
 /// Why a frame was not handed out.
@@ -6200,6 +6004,8 @@ enum EapolUnsent {
     /// Admission control closes every access category: EAPOL has none to
     /// contend in. Nothing was reserved or numbered.
     NoAdmittedAccessCategory,
+    /// The AES engine refused the message's MIC: the handshake ends.
+    Unsigned,
     NotGiven(NotGiven),
 }
 
@@ -6215,6 +6021,7 @@ impl EapolUnsent {
     fn disconnect_reason(self) -> Option<StaDisconnectReason> {
         match self {
             Self::NoAdmittedAccessCategory => Some(StaDisconnectReason::NoAdmittedAccessCategory),
+            Self::Unsigned => Some(StaDisconnectReason::HandshakeFailed),
             Self::NotGiven(not) => not.reason(),
         }
     }

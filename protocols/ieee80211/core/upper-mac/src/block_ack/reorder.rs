@@ -68,7 +68,7 @@ pub struct RxReorderMoved {
     /// What became of the MPDU this operation received.
     pub received: Received,
     /// How many the window holds after it.
-    pub held: u32,
+    pub held: Length<{ MAX_RX_REORDER_WINDOW as usize }>,
 }
 
 /// What became of the MPDU an operation received.
@@ -100,12 +100,6 @@ pub enum Passage {
     AtOnce,
     /// It needs [`RxReorderBuffer::admit`]; nothing changed.
     Admission,
-}
-
-/// The occupancy bit of a position below `WINDOW_CAPACITY`, at most 64, the
-/// width of the bitmap.
-fn position_bit<const WINDOW_CAPACITY: usize>(position: Index<WINDOW_CAPACITY>) -> u64 {
-    1_u64.wrapping_shl(position.to_u32())
 }
 
 /// One received MPDU that the window takes: what is left is to take it. The
@@ -151,7 +145,6 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
         // Past the run, so within the window that begins behind it.
         let position = reorder.position(distance.wrapping_sub(span));
         *position.slot(&mut reorder.frames) = Some(frame);
-        reorder.occupied |= position_bit(position);
         RxReorderMoved {
             received: Received::Buffered,
             held: reorder.occupied(),
@@ -164,7 +157,6 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
 pub struct RxReorderBuffer<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize> {
     next_sequence: SequenceNumber,
     window: WindowWithin<WINDOW_CAPACITY>,
-    occupied: u64,
     /// Physical position of `next_sequence`, always vacant between inputs.
     /// Mapping relative to this head also works when WINDOW_CAPACITY does
     /// not divide the 4096-value sequence space.
@@ -178,7 +170,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
     /// An empty window of `window` positions starting at the agreement's
     /// starting sequence.
     ///
-    /// A buffer of more window positions than its occupancy has bits does
+    /// A buffer of more than [`MAX_RX_REORDER_WINDOW`] positions does
     /// not compile, nor one of none ([`WindowWithin`]), so the window
     /// arithmetic never reduces modulo zero:
     ///
@@ -194,13 +186,12 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
     ) -> Self {
         const {
             if WINDOW_CAPACITY == 0 || WINDOW_CAPACITY > MAX_RX_REORDER_WINDOW as usize {
-                panic!("the occupancy bitmap holds at most 64 window positions");
+                panic!("a release and what is held count at most 64 window positions");
             }
         };
         Self {
             next_sequence: starting_sequence,
             window,
-            occupied: 0,
             head: Index::FIRST,
             frames: [None; WINDOW_CAPACITY],
         }
@@ -216,8 +207,12 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
     }
 
     /// Buffered MPDUs.
-    pub const fn occupied(&self) -> u32 {
-        self.occupied.count_ones()
+    pub fn occupied(&self) -> Length<{ MAX_RX_REORDER_WINDOW as usize }> {
+        let mut held = Length::ZERO;
+        for _ in self.frames.iter().flatten() {
+            held = held.increment();
+        }
+        held
     }
 
     /// Let the common in-order MPDU of `sequence` pass: it takes no place in the window,
@@ -332,7 +327,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
             released,
             missing: 0,
             received: Received::Nothing,
-            held: 0,
+            held: Length::ZERO,
         }
     }
 
@@ -411,10 +406,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
 
     /// The MPDU at `distance` from the window's start, taken out.
     fn take_at(&mut self, distance: u16) -> Option<RxReorderMpdu> {
-        let position = self.position(distance);
-        let frame = position.slot(&mut self.frames).take()?;
-        self.occupied &= !position_bit(position);
-        Some(frame)
+        self.position(distance).slot(&mut self.frames).take()
     }
 
     fn has_sequence(&self, sequence: SequenceNumber) -> bool {
@@ -422,11 +414,9 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
         if distance >= self.window().get() {
             return false;
         }
-        let position = self.position(distance);
-        self.occupied & position_bit(position) != 0
-            && position
-                .entry(&self.frames)
-                .is_some_and(|frame| frame.sequence == sequence)
+        self.position(distance)
+            .entry(&self.frames)
+            .is_some_and(|frame| frame.sequence == sequence)
     }
 
     /// Where the MPDU at `distance` from the window's start lies.

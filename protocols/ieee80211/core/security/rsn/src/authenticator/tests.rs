@@ -1,4 +1,6 @@
 use super::*;
+use crate::EapolKeyFrame;
+use crate::frames::{OwnedAssociationSecurityIes, RsnTxFrame};
 use crate::{
     EapolKeyMessage, RsnInterface,
     frames::{OwnedRsnIe, RsnGtk, parse_gtk_key_data},
@@ -42,12 +44,13 @@ fn ptk() -> Ptk {
 
 fn message2_at(rsn: &[u8], ptk: &Ptk, replay: u64) -> OwnedEapolFrame<512> {
     let rsn = OwnedRsnIe::<64>::try_copy(rsn).unwrap();
-    let frame = RsnTxFrame::<512>::message2(
+    let frame = RsnTxFrame::<512>::message2_with_security_ies(
         Akm::Psk,
         Eui48::new(AP),
         oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(replay),
         SNONCE,
-        &rsn,
+        crate::frames::SecureBit::Clear,
+        &OwnedAssociationSecurityIes::<64>::try_copy(&rsn, &[]).unwrap(),
     )
     .unwrap()
     .authenticate(ptk, &mut SoftwareAes128)
@@ -70,6 +73,7 @@ fn signed_message4(replay: u64) -> OwnedEapolFrame<512> {
         Eui48::new(AP),
         oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(replay),
     )
+    .unwrap()
     .authenticate(&ptk(), &mut SoftwareAes128)
     .unwrap();
     OwnedEapolFrame::try_copy(
@@ -114,8 +118,9 @@ fn send_message1(handshake: &mut RsnApHandshake) -> u64 {
     let RsnApMessage::Message1(message1) = handshake.message() else {
         panic!("Message 1 is the message of an unkeyed handshake");
     };
-    let frame = message1.build::<512>();
-    let key = frame.key_frame().unwrap();
+    let mut place = [0; 512];
+    let length = message1.write(&mut place).unwrap().len();
+    let key = EapolKeyFrame::parse(&place[..length]).unwrap();
     assert_eq!(key.message(), EapolKeyMessage::PairwiseMessage1);
     assert_eq!(key.nonce(), ANONCE);
     key.replay_counter().get()
@@ -129,14 +134,20 @@ fn keyed_message(handshake: &mut RsnApHandshake) -> Message3<'_> {
     }
 }
 
-/// Build the handshake's Message 3 in `N` octets on `engine`.
+/// Write the handshake's Message 3 in `N` octets on `engine`.
 fn build_message3<const N: usize, E: Aes128Engine>(
     handshake: &mut RsnApHandshake,
     packet_number: u64,
     engine: &mut E,
-) -> Result<RsnTxFrame<N>, RsnApUnbuilt<E::Stop>> {
+) -> Result<OwnedEapolFrame<N>, RsnApUnbuilt<E::Stop>> {
     let key_data = key_data();
-    keyed_message(handshake).build(&material(&key_data, packet_number), engine)
+    let mut place = [0; N];
+    let octets = &*keyed_message(handshake).write(
+        &material(&key_data, packet_number),
+        &mut place,
+        engine,
+    )?;
+    Ok(OwnedEapolFrame::try_copy(RsnInterface::Station, Eui48::new(AP), octets).unwrap())
 }
 
 /// Build Message 3: its replay counter.
@@ -386,8 +397,9 @@ fn message1_of_an_sae_association_carries_its_pmkid() {
             let RsnApMessage::Message1(message) = handshake.message() else {
                 panic!("Message 1 is the message of an unkeyed handshake");
             };
-            let frame = message.build::<256>();
-            let key = frame.key_frame().unwrap();
+            let mut place = [0; 256];
+            let length = message.write(&mut place).unwrap().len();
+            let key = EapolKeyFrame::parse(&place[..length]).unwrap();
             assert_eq!(key.message(), EapolKeyMessage::PairwiseMessage1);
             assert_eq!(
                 key.key_info().descriptor_version(),

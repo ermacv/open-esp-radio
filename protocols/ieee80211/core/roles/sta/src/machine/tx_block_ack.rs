@@ -13,15 +13,15 @@
 
 use oer_portable_time_values::{Duration, Instant};
 
-use super::Told;
 use super::block_ack::{BlockAckAdmission, SendRoom};
+use super::{Owing, Told};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     DialogTokenSequence, TX_BLOCK_ACK_MAX_TIDS, TxBlockAckConfig, TxBlockAckEnded,
     TxBlockAckOriginator, TxBlockAckOriginatorConfig, TxBlockAckOriginatorError,
     TxBlockAckOriginatorPolicy, TxBlockAckResponse, TxBlockAckResponseDisposition, TxBlockAckRetry,
     TxNotQueued,
 };
-use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckAction;
+use oer_protocols_ieee80211_wire::block_ack::frame::{AmsduSupport, BlockAckAction};
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
 /// Every QoS TID, in the order their negotiations go out.
@@ -37,7 +37,8 @@ pub struct StaTxBlockAckPolicy {
     pub negotiation_timeout: Duration,
     /// How many requests one negotiation makes and how far apart.
     pub retry: TxBlockAckRetry,
-    /// How long an agreement may carry no data before the station ends it.
+    /// How long an agreement may carry no data before the station ends it, unless the access point's
+    /// Block Ack Timeout ends it sooner.
     pub inactivity: Duration,
     /// How often an aggregate's missing member is retried; how long is its
     /// access category's MSDU lifetime, of the link's EDCA set.
@@ -74,8 +75,8 @@ pub struct StaTxBlockAck {
     retry_members: oer_protocols_ieee80211_core_datapath::AggregateRetry,
     /// When data of each TID last came while the association admits agreements.
     traffic: [Option<Instant>; TX_BLOCK_ACK_MAX_TIDS],
-    /// TIDs whose ended agreement owes the access point a DELBA, one bit each.
-    delba: u8,
+    /// Whether each TID's ended agreement owes the access point a DELBA.
+    delba: [Owing; TX_BLOCK_ACK_MAX_TIDS],
     /// The current association admits agreements: an HT access point of a QoS BSS.
     admitted: BlockAckAdmission,
     /// The earliest instant the agreements' timing (a response deadline, an
@@ -115,7 +116,7 @@ impl StaTxBlockAck {
             window: policy.window,
             timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0),
             negotiation_timeout: policy.negotiation_timeout,
-            amsdu: false,
+            amsdu: AmsduSupport::NotSupported,
         }
         .validate()
         .map_err(|error| {
@@ -142,7 +143,7 @@ impl StaTxBlockAck {
             inactivity: policy.inactivity,
             retry_members: policy.retry_members,
             traffic: [None; TX_BLOCK_ACK_MAX_TIDS],
-            delba: 0,
+            delba: [Owing::Clear; TX_BLOCK_ACK_MAX_TIDS],
             admitted: BlockAckAdmission::Refused,
             timing: None,
             pending: None,
@@ -156,7 +157,7 @@ impl StaTxBlockAck {
     pub(crate) fn associate(&mut self, admitted: BlockAckAdmission) {
         self.originator.stop_all();
         self.traffic = [None; TX_BLOCK_ACK_MAX_TIDS];
-        self.delba = 0;
+        self.delba = [Owing::Clear; TX_BLOCK_ACK_MAX_TIDS];
         self.admitted = admitted;
         self.changed = true;
         self.retime();
@@ -201,8 +202,7 @@ impl StaTxBlockAck {
         *tid.select_mut(&mut self.traffic) = Some(now);
         let mut changed = false;
         // An operational agreement's inactivity ends no earlier than this.
-        if self.originator.operational(tid).is_some() {
-            let idle = now.saturating_add(self.inactivity);
+        if let Some(idle) = self.idle_until(tid) {
             let timing = Some(self.timing.map_or(idle, |at| at.min(idle)));
             changed |= timing != self.timing;
             self.timing = timing;
@@ -238,7 +238,7 @@ impl StaTxBlockAck {
     /// answer: nothing to scan.
     pub(crate) fn may_owe(&self, now: Instant) -> bool {
         let due = |at: Option<Instant>| at.is_some_and(|at| now >= at);
-        due(self.timing) || due(self.pending) || self.delba != 0
+        due(self.timing) || due(self.pending) || self.owes_delba()
     }
 
     /// What the engine is to hold of `tid`'s agreement.
@@ -267,7 +267,7 @@ impl StaTxBlockAck {
                 if self.idle_until(tid).is_some_and(|until| now >= until)
                     && let TxBlockAckEnded::Agreement(_) = self.originator.stop(tid)
                 {
-                    self.delba |= bit(tid);
+                    *tid.select_mut(&mut self.delba) = Owing::Owed;
                 }
             }
             self.retime();
@@ -275,7 +275,10 @@ impl StaTxBlockAck {
         if room == SendRoom::Blocked {
             return None;
         }
-        if let Some(tid) = ALL_TIDS.into_iter().find(|tid| self.delba & bit(*tid) != 0) {
+        if let Some(tid) = ALL_TIDS
+            .into_iter()
+            .find(|tid| *tid.select(&self.delba) == Owing::Owed)
+        {
             return Some(TxBlockAckOwed::Delba { tid });
         }
         if !self.pending.is_some_and(|at| now >= at) {
@@ -288,7 +291,7 @@ impl StaTxBlockAck {
 
     /// The DELBA of `tid` went to the port.
     pub(crate) fn delba_sent(&mut self, tid: WmmUserPriority) {
-        self.delba &= !bit(tid);
+        *tid.select_mut(&mut self.delba) = Owing::Clear;
     }
 
     /// Begin `tid`'s negotiation: what the access point is to be asked.
@@ -341,7 +344,7 @@ impl StaTxBlockAck {
                     // The access point may keep an agreement the station does
                     // not.
                     TxBlockAckResponseDisposition::Unusable { tid, .. } => {
-                        self.delba |= bit(tid);
+                        *tid.select_mut(&mut self.delba) = Owing::Owed;
                     }
                 }
                 true
@@ -366,7 +369,7 @@ impl StaTxBlockAck {
     pub(crate) fn deadline(&self, room: SendRoom) -> Option<Instant> {
         let due = if room == SendRoom::Blocked {
             None
-        } else if self.delba != 0 {
+        } else if self.owes_delba() {
             Some(Instant::EPOCH)
         } else {
             self.pending
@@ -374,18 +377,17 @@ impl StaTxBlockAck {
         crate::time::earliest(self.timing, due)
     }
 
+    /// Whether an ended agreement owes the access point a DELBA.
+    fn owes_delba(&self) -> bool {
+        self.delba.contains(&Owing::Owed)
+    }
+
     /// When `tid`'s operational agreement ends for inactivity.
     fn idle_until(&self, tid: WmmUserPriority) -> Option<Instant> {
-        self.originator.operational(tid)?;
+        let agreement = self.originator.operational(tid)?;
         let last = (*tid.select(&self.traffic))?;
-        Some(last.saturating_add(self.inactivity))
+        Some(last.saturating_add(agreement.idles(self.inactivity)))
     }
-}
-
-/// The place of `tid` among the owed DELBAs.
-const fn bit(tid: WmmUserPriority) -> u8 {
-    // A user priority is below eight.
-    1 << tid.value()
 }
 
 #[cfg(test)]

@@ -1,45 +1,30 @@
 use super::*;
+use crate::EapolKeyFrame;
+use oer_portable_crypto_software_aes::SoftwareAes128;
 
+/// A message is written into the front of its place and signed there; what lies behind it stays,
+/// and a place that is one octet short takes nothing.
 #[test]
-fn a_message_owns_its_peer_and_the_mic_it_was_given() {
-    let mut m4 = RsnTxFrame::<128>::message4(
-        crate::Akm::Psk,
-        Eui48::new([1; 6]),
-        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(9),
-    );
-    m4.set_mic(&[0xa5; 16]);
-    assert_eq!(m4.peer(), Eui48::new([1; 6]));
-    assert_eq!(&m4.as_bytes()[81..97], &[0xa5; 16]);
-}
-
-#[test]
-fn a_transmit_frame_parses_and_its_damaged_copy_returns_the_parse_error() {
-    let frame = RsnTxFrame::<128>::message4(
-        crate::Akm::Psk,
-        Eui48::new([1; 6]),
-        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(9),
-    );
-    assert!(frame.key_frame().is_ok());
-    let mut damaged = frame.as_bytes().to_vec();
-    damaged[2] = 1;
+fn a_message_is_written_and_signed_in_its_place() {
+    let kck = Kck::copy_from(&[7; 16]);
+    let message = RsnSigned {
+        fields: message4(Akm::Psk, ReplayCounter::new(9)),
+        akm: Akm::Psk,
+        kck: &kck,
+    };
+    let mut place = [0xee; 128];
+    let written = message.write(&mut place, &mut SoftwareAes128).unwrap();
+    assert_eq!(written.len(), 99);
+    assert_eq!(place[99..], [0xee; 29]);
+    let key = EapolKeyFrame::parse(&place[..99]).unwrap();
+    assert_eq!(key.message(), crate::EapolKeyMessage::PairwiseMessage4);
+    assert_ne!(key.mic(), &[0; 16]);
+    let mut short = [0xee; 98];
     assert_eq!(
-        crate::EapolKeyFrame::parse(&damaged),
-        Err(oer_protocols_ieee80211_wire::eapol::EapolParseError::LengthMismatch)
+        message.write(&mut short, &mut SoftwareAes128),
+        Err(RsnUnwritten::Encode(EapolEncodeError::BufferTooSmall {
+            required: 99
+        }))
     );
-}
-
-/// A frame without Key Data fills its exact length; a smaller capacity is
-/// a compile error, not a refusal.
-#[test]
-fn message4_fills_its_exact_length() {
-    assert_eq!(
-        RsnTxFrame::<99>::message4(
-            crate::Akm::Psk,
-            Eui48::new([1; 6]),
-            oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(9)
-        )
-        .as_bytes()
-        .len(),
-        99
-    );
+    assert_eq!(short, [0xee; 98]);
 }

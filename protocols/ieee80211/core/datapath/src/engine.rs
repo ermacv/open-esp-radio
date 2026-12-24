@@ -47,9 +47,7 @@
 //!   its closing ends in the port ([`Told::gate_closed`]);
 //! - [`KeyPlace`]: [`EmptyKey::install`], [`InstalledKey::renew`],
 //!   [`InstalledKey::remove`]: a key goes into an empty place alone;
-//! - [`GroupKeyPlace`], a group key's by its key ID:
-//!   [`EmptyGroupKey::install`], [`InstalledGroupKey::remove`]. A key, a receive agreement and
-//!   the receive rule are written through the port at once, in the
+//!   A key, a receive agreement and the receive rule are written through the port at once, in the
 //!   engine's step; a peer's key only while no chain of that peer
 //!   is on the air, which the engine waits for itself: the peer's data
 //!   stands until the write ([`Told::key_ended`]).
@@ -82,13 +80,11 @@ use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint as AccessPointRole, BackoffSource, ChainLength, ControlCommands, FrontLength,
-    GateIs, GateNow, GroupIs, GroupPlace, GroupSlot, Ieee80211Capabilities, InterfaceLayout,
-    InterfaceProtection, InterfaceRights, InterfaceRole, KeyStays, KeyWritten, LinkCommands,
-    NewGroup, NoBuffer, NotLaid, PLACES, PortRate, RadioLayout, Received, RetryPlan, RingUnits,
-    RuleNow, RuleOff, RulePlace, RuleSet, RxMetadata, Station as StationRole, Stopped,
-    TransmitGate, UnitHandle, VifRole,
+    GateIs, GateNow, GroupPlace, GroupSlot, Ieee80211Capabilities, InterfaceLayout,
+    InterfaceProtection, InterfaceRights, InterfaceRole, KeyStays, KeyWritten, NoBuffer, NotLaid,
+    PLACES, PortRate, RadioLayout, Received, RetryPlan, RingUnits, RuleNow, RuleOff, RulePlace,
+    RuleSet, RxMetadata, Station as StationRole, Stopped, TransmitGate, UnitHandle, VifRole,
 };
-use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     BankShare, RX_BLOCK_ACK_WINDOW, RxBlockAckStorage, RxBlockAckTypes,
 };
@@ -176,6 +172,9 @@ pub trait Told<'id> {
 
     /// A key's write that waited for the air is written.
     fn key_ended<const PEERS: usize>(&mut self, peer: Peer<PEERS>, end: KeyWritten);
+    /// The place in which a pairwise key of `peer` came is empty again: the key was written, or
+    /// does not come, and was erased.
+    fn key_room<const PEERS: usize>(&mut self, peer: Peer<PEERS>, room: EmptyKeyRoom);
 
     /// A received management frame or EAPOL `of` a peer, or of none to one of
     /// the interfaces, read in place inside the round: it goes back to the ring
@@ -188,13 +187,6 @@ pub trait Told<'id> {
         of: FrameOf<PEERS>,
         frame: &Received<'_, M>,
     );
-
-    /// A frame of `peer`'s to the group, verified under the installed key of `key_id`, was
-    /// taken while a key of another ID is installed too: once it is the newer one, the peer
-    /// sends under the other no more, and who does left the network (IEEE Std 802.11-2024,
-    /// 12.6.19). Told of each such frame, until one key is left. An access point's engine tells
-    /// none.
-    fn group_heard<const PEERS: usize>(&mut self, peer: Peer<PEERS>, key_id: GroupKeyId);
 
     /// What an access point hears of its clients, before the frame that says
     /// it goes its own way. A station's engine tells none.
@@ -386,6 +378,8 @@ pub struct GroupKey {
     key_id: GroupKeyId,
     /// The highest packet number taken as received, a lane a TID.
     receive: CcmpRxReplayState,
+    /// How many keys were installed behind it: the oldest has the most.
+    newer: u8,
 }
 
 /// The owners the receive agreements hold: the port's slots and running
@@ -1042,35 +1036,6 @@ where
         rest.and(places).and(self.intake(turn))
     }
 
-    /// A station's controller gives `command`: it is taken, and what it lets go goes.
-    pub fn command<
-        T,
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        command: StationCommand<T, P::Block>,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest
-    where
-        S: StationCommanded<'id, P, T, PEERS, BYTES, FRAMES>,
-    {
-        self.parts.take(command, turn.port, turn.now);
-        self.intake(turn)
-    }
-
-    /// The next command of a station's controller that ended, with its ticket. A pump asks behind
-    /// each section, until there is none.
-    pub fn ended<T>(&mut self, port: &mut P) -> Option<StationEnd<T, P::Block>>
-    where
-        S: StationCommanded<'id, P, T, PEERS, BYTES, FRAMES>,
-    {
-        self.parts.give(port)
-    }
-
     /// When the engine wants [`Self::due`] though nothing comes: the first moment at which what
     /// waits for the network is late, a hole of a reorder is given up, or an agreement was
     /// idle too long. `None`: nothing of it waits by the clock.
@@ -1369,7 +1334,8 @@ where
     ) -> Option<Rest> {
         let mut rest: Option<Rest> = None;
         for peer in Peer::every() {
-            let Some(written) = self.parts.write_key(peer, turn.port, turn.events) else {
+            let Some(Keyed { written, home }) = self.parts.write_key(peer, turn.port, turn.events)
+            else {
                 continue;
             };
             let after = match written {
@@ -1378,8 +1344,21 @@ where
             };
             rest = Some(rest.map_or(after, |before| before.and(after)));
             turn.told.key_ended(peer, written);
+            self.key_home(peer, home, turn.told);
         }
         rest
+    }
+
+    /// The place of `peer`'s key, if one is empty again, goes back to whom it came from.
+    fn key_home<C: Told<'id>>(
+        &mut self,
+        peer: Peer<PEERS>,
+        home: Option<EmptyKeyRoom>,
+        told: &mut C,
+    ) {
+        if let Some(room) = home.and_then(|room| self.parts.keep(peer, room)) {
+            told.key_room(peer, room);
+        }
     }
 
     /// The intake: take the network's answers and what it raised, level the accounts of the
@@ -1762,17 +1741,19 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) {
         let part = self.part_mut();
-        match peer.index().slot(&mut part.keys).next(None) {
+        let (asked, home) = peer.index().slot(&mut part.keys).next(None);
+        if I::ROLE == VifRole::Station {
+            for group in &mut part.groups {
+                let _: Option<KeyWritten> = group.remove(turn.port, |_| KeyStays::Leaves);
+            }
+        }
+        match asked {
             Asked::Dropped => turn
                 .told
                 .key_ended(peer.peer::<PEERS>(), KeyWritten::Removed),
             Asked::Nothing | Asked::Waits => {}
         }
-        if I::ROLE == VifRole::Station {
-            for group in &mut part.groups {
-                let _: Option<KeyWritten> = group.write(turn.port, || None, |_| KeyStays::Leaves);
-            }
-        }
+        self.0.key_home(peer.peer(), home, turn.told);
     }
 
     /// What `peer` began in fragments goes on with nothing: its link ends, or
@@ -1972,29 +1953,6 @@ pub enum KeyPlace<'a, E, M: Interface> {
     Writing(WritingKey<'a, E>),
 }
 
-/// What the station's group key of one key ID is now.
-pub enum GroupKeyPlace<'a, 'id, E, M> {
-    /// None is installed, and a slot is empty: one may be.
-    Empty(EmptyGroupKey<'a, 'id>),
-    /// None is installed, and every slot holds a key of another ID: one of
-    /// them is removed first.
-    Full,
-    /// It is installed.
-    Installed(InstalledGroupKey<'a, E, M>),
-}
-
-/// The handle of a group key that is not installed, and of an empty slot for it.
-pub struct EmptyGroupKey<'a, 'id> {
-    place: &'a mut GroupPlace<'id, StationRole, GroupKey>,
-    key_id: GroupKeyId,
-}
-
-/// The handle of an installed group key.
-pub struct InstalledGroupKey<'a, E, M> {
-    engine: Reach<'a, E, M>,
-    key_id: GroupKeyId,
-}
-
 /// The empty key place's handle.
 pub struct EmptyKey<'a, E, M: Interface> {
     engine: Reach<'a, E, M>,
@@ -2120,6 +2078,11 @@ where
             engine.0.unlink_group(turn);
         }
         withdraw_own::<I, _, PEERS, _, _>(turn.port);
+        // A key that waits is not written any more.
+        for peer in PeerOf::<I, COUNT>::every() {
+            let home = peer.index().slot(&mut engine.part_mut().keys).forget();
+            engine.0.key_home(peer.peer(), home, turn.told);
+        }
         let Engine { receive, parts, .. } = &mut *engine.0;
         let part = parts.part_mut();
         part.own_withdrawn();
@@ -2229,12 +2192,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let now = turn.now;
-        self.change(turn, |linked| {
-            if linked.kept.carriage != Carriage::Carrying {
-                linked.kept.carriage = Carriage::Carrying;
-                linked.goes_from(now);
-            }
-        })
+        self.change(turn, |linked| linked.carries(now))
     }
 
     /// The peer's name over the radio: the network's, the queues' and the rate policy's.
@@ -2269,6 +2227,12 @@ where
     /// The key's place.
     pub fn key(&mut self) -> KeyPlace<'_, engine!(), part!()> {
         let (engine, peer) = (self.engine.lent(), self.peer);
+        LinkedPeer { engine, peer }.into_key()
+    }
+
+    /// The key's place, the peer given for it.
+    fn into_key(self) -> KeyPlace<'a, engine!(), part!()> {
+        let Self { engine, peer } = self;
         match peer.index().entry(&engine.part().keys).is() {
             KeyIs::Empty => KeyPlace::Empty(EmptyKey { engine, peer }),
             KeyIs::Installed => KeyPlace::Installed(InstalledKey { engine, peer }),
@@ -2684,52 +2648,6 @@ where
     }
 }
 
-/// The station's group keys.
-impl<
-    'a,
-    'id,
-    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<station!()>,
-    const PEERS: usize,
-    const LENT: usize,
-    const GROUPS: usize,
-    const AGREEMENTS: usize,
-    const MSDU: usize,
-    const BYTES: usize,
-    const FRAMES: usize,
-    const WINDOW: usize,
-> LinkedPeer<'a, engine!(), station!()>
-where
-    P::Ack: Copy,
-    P::BlockAck: Copy,
-    P::Denial: Copy,
-{
-    /// The group key of `key_id`: at most one is installed of an ID, so a
-    /// frame's CCMP header names its key.
-    pub fn group_key(
-        &mut self,
-        key_id: GroupKeyId,
-    ) -> GroupKeyPlace<'_, 'id, engine!(), station!()> {
-        let installed = |group: &GroupPlace<'id, StationRole, GroupKey>| {
-            group.live().is_some_and(|key| key.key_id == key_id)
-        };
-        if self.engine.part().groups.iter().any(installed) {
-            let engine = self.engine.lent();
-            return GroupKeyPlace::Installed(InstalledGroupKey { engine, key_id });
-        }
-        let empty = self
-            .engine
-            .part_mut()
-            .groups
-            .iter_mut()
-            .find(|group| group.is() == GroupIs::Empty);
-        match empty {
-            Some(place) => GroupKeyPlace::Empty(EmptyGroupKey { place, key_id }),
-            None => GroupKeyPlace::Full,
-        }
-    }
-}
-
 impl<
     'a,
     'id,
@@ -2766,14 +2684,16 @@ where
         D: BackoffSource,
     >(
         self,
-        key: NewKey,
+        key: KeyRoom,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let Self { mut engine, peer } = self;
         // Written at once when the peer's air is quiet.
-        peer.index()
+        let (_, home) = peer
+            .index()
             .slot(&mut engine.part_mut().keys)
             .next(Some(key));
+        engine.0.key_home(peer.peer(), home, turn.told);
         let places = engine.0.advance_places(turn);
         places.and(engine.0.intake(turn))
     }
@@ -2847,7 +2767,7 @@ where
         D: BackoffSource,
     >(
         self,
-        key: NewKey,
+        key: KeyRoom,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let Self { mut engine, peer } = self;
@@ -2868,11 +2788,12 @@ where
         D: BackoffSource,
     >(
         self,
-        next: Option<NewKey>,
+        next: Option<KeyRoom>,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let Self { mut engine, peer } = self;
-        peer.index().slot(&mut engine.part_mut().keys).next(next);
+        let (_, home) = peer.index().slot(&mut engine.part_mut().keys).next(next);
+        engine.0.key_home(peer.peer(), home, turn.told);
         // What the fragments' contexts hold was received under the key.
         engine.forget_fragments(peer);
         engine.changed(turn)
@@ -2903,90 +2824,6 @@ impl<
             frame: kept.heard,
             verified: kept.verified,
         })
-    }
-}
-
-impl<'id> EmptyGroupKey<'_, 'id> {
-    /// Install `key` through `port` at once: group frames of its ID are
-    /// taken from now on, each packet number above `received`, the highest
-    /// the access point says it used (the Key RSC of the message that
-    /// carried the key: IEEE Std 802.11-2020, 12.7.2).
-    ///
-    /// The slot was empty and no key of the ID was installed. A frame of a removed
-    /// one that is read later is told by the port as an earlier key's.
-    pub fn install<P: LinkCommands<'id>>(
-        self,
-        key: &Ccmp128Key,
-        received: CcmpPacketNumber,
-        port: &mut P,
-    ) {
-        let Self { place, key_id } = self;
-        let new = || {
-            let live = GroupKey {
-                key_id,
-                receive: CcmpRxReplayState::new(received),
-            };
-            Some(NewGroup { key_id, key, live })
-        };
-        // The place is empty for as long as this handle borrows it.
-        let _: Option<KeyWritten> = place.write(port, new, |_| KeyStays::Stays);
-    }
-}
-
-impl<
-    'a,
-    'id,
-    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<station!()>,
-    const PEERS: usize,
-    const LENT: usize,
-    const GROUPS: usize,
-    const AGREEMENTS: usize,
-    const MSDU: usize,
-    const BYTES: usize,
-    const FRAMES: usize,
-    const WINDOW: usize,
-> InstalledGroupKey<'a, engine!(), station!()>
-where
-    P::Ack: Copy,
-    P::BlockAck: Copy,
-    P::Denial: Copy,
-{
-    /// The access point used the key's packet numbers up to `used`: no frame of a lower one is
-    /// taken from now on. A counter never goes back (IEEE Std 802.11-2024, 6.5.14.1.4).
-    pub fn raise(mut self, used: CcmpPacketNumber) {
-        let key_id = self.key_id;
-        let groups = &mut self.engine.part_mut().groups;
-        let live = groups.iter_mut().filter_map(GroupPlace::live_mut);
-        for key in live.filter(|key| key.key_id == key_id) {
-            key.receive.raise(used);
-        }
-    }
-
-    /// Remove the key at once: another key of its ID may be installed. Its group
-    /// frames still in the ring, or on the air, are refused as they are read.
-    pub fn remove<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id>,
-        D: BackoffSource,
-    >(
-        self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
-        let Self { mut engine, key_id } = self;
-        for group in &mut engine.part_mut().groups {
-            let stays = |key: &mut GroupKey| {
-                if key.key_id == key_id {
-                    KeyStays::Leaves
-                } else {
-                    KeyStays::Stays
-                }
-            };
-            let _: Option<KeyWritten> = group.write(turn.port, || None, stays);
-        }
-        engine.0.receive_round(turn).rest
     }
 }
 
@@ -3671,6 +3508,16 @@ impl Kept {
     }
 }
 
+impl Linked<Kept> {
+    /// The link's data goes from `now` on.
+    fn carries(&mut self, now: Instant) {
+        if self.kept.carriage != Carriage::Carrying {
+            self.kept.carriage = Carriage::Carrying;
+            self.goes_from(now);
+        }
+    }
+}
+
 #[cfg(test)]
 impl GroupKey {
     fn key(&self) -> std::string::String {
@@ -3836,16 +3683,17 @@ mod senders;
 mod station;
 pub use group::{EmptyGroupTxKey, GroupPeer, GroupTxKeyPlace, InstalledGroupTxKey, NewGroupLink};
 use group::{GROUP_ADDRESS, GROUP_TID, Sleeper, WindowIs};
-pub use keys::NewKey;
-use keys::{Asked, KeyIs};
+use keys::{Asked, KeyIs, Keyed};
+pub use keys::{EmptyKeyRoom, KeyRoom, NewKey};
 use part::{AccessPointParts, Both, Data, Has, Interface, StationParts, disown};
-pub use part::{BothAddresses, Part, Parts};
+pub use part::{BothAddresses, Part, Parts, SaysHow};
 pub use receive::{AMSDU_MSDUS, CopyPermit, EthernetSpan, LendPermit, Room, RxRefusal, RxRefusals};
 use receive::{Receive, Ring, Rounded};
 pub use station::{
-    Agreed, Asks, EndWord, FrameClass, FrameEnd, FrameOrder, Frames, GivenFrame, STATION_COMMANDS,
-    StationCommand, StationCommanded, StationEnd, StationLane, StationTickets, StationWord,
-    TicketOf, Unsent, Windows,
+    Agreed, Done, EmptyGroupRoom, EmptyLinkRoom, EmptyRooms, EndWord, FrameClass, FrameEnd,
+    FrameKeys, FrameOrder, GivenFrame, GroupRoom, GroupWord, Keys, LinkFacts, LinkRoom,
+    STATION_COMMANDS, StationCommand, StationCommanded, StationEnd, StationIs, StationLane,
+    StationTickets, StationWord, Then, TicketOf, Unsent, kind,
 };
 
 #[cfg(test)]

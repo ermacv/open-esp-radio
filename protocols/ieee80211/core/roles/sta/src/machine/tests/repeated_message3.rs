@@ -186,13 +186,9 @@ fn a_message3_repeated_before_its_keys_are_installed_is_answered_once() {
         )));
         assert_eq!(world.deliver(at(50), &message3, meta()), Ok(()));
         assert_eq!(world.deliver(at(50), &message3, meta()), stale);
-        // The installed key of its ID goes first.
-        let action = world.station.poll_action(at(50), &mut world.losses);
-        let Some(StaAction::RemoveGroupKey { key_id }) = action else {
-            panic!("another key of an installed ID");
-        };
-        world.group_keys.retain(|key| key.key_id != key_id.get());
+        let answer = given!(world, at(50), "Message 4 brings the key");
         assert_eq!(world.deliver(at(50), &message3, meta()), stale);
+        world.transmitted(answer);
         world.run(at(50));
         assert_eq!(response_counters(&world, before), [3]);
         // Its Message 4 was lost: the access point counts on.
@@ -353,7 +349,7 @@ fn original_d4_deadline_with_a_deferred_m3_fails_once_even_if_the_old_m4_later_d
                 .iter()
                 .all(|frame| frame[0] & 0xfc == 0xc0)
         );
-        assert!(world.station.keys.clear());
+        assert!(world.no_keys());
     });
 }
 
@@ -379,8 +375,6 @@ fn disabled_returns_both_deferred_frame_owners_at_finish() {
                 State::Leave(ref leave) if leave.step == LeaveStep::Disabled
             ));
             assert_eq!(world.frames.len(), before);
-            // The service takes the link back before the station finishes.
-            world.return_link();
             let _places = world.station.finish(StaDisconnectReason::Requested);
             let DeferredEapol::Both { message3, group } = world.station.take_deferred() else {
                 panic!("disable must return both affine owners")
@@ -500,7 +494,7 @@ fn a_key_of_another_id_stays_until_its_place_is_needed() {
             world.command(at(52), 2, StaCommand::Disconnect).unwrap();
             world.run(at(52));
             assert_eq!(world.groups(), []);
-            assert!(world.station.keys.clear());
+            assert!(world.no_keys());
         });
     }
     exercise::<1>();

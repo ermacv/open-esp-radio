@@ -73,16 +73,16 @@ impl<'a> BipFrame<'a> {
     }
 }
 
-/// Protect a frame with the caller's IPN, without allocating or advancing it.
+/// Protect a frame with the caller's IPN, without allocating or advancing it. Behind the frame
+/// `protected` has the room of its Management MIC element.
 pub fn protect<E: Aes128Engine>(
     engine: &mut E,
     key_id: IgtkKeyId,
     key: &Aes128Key,
     packet_number: oer_portable_values_bounded::bits::U64<48>,
-    frame: &mut [u8],
-    length: usize,
-) -> Result<usize, BipProtectError<E::Stop>> {
-    let protection = BipProtection::append(frame, length, key_id, packet_number)
+    protected: &mut [u8],
+) -> Result<(), BipProtectError<E::Stop>> {
+    let protection = BipProtection::append(protected, key_id, packet_number)
         .map_err(|_| BipProtectError::InvalidFrame)?;
     let keyed = engine.load(key).map_err(BipProtectError::Engine)?;
     let mut tag = oer_portable_crypto_modes::cmac::tag(keyed, protection.mic_input())
@@ -92,7 +92,8 @@ pub fn protect<E: Aes128Engine>(
         *out = byte;
     }
     tag.zeroize();
-    Ok(protection.finish(&mic))
+    protection.finish(&mic);
+    Ok(())
 }
 
 #[cfg(test)]

@@ -7,8 +7,8 @@
 //! merely encoding either frame never grants permission to stop the radio:
 //! the runtime must retain the corresponding acknowledged exchange.
 
-use crate::address::{Bssid, OwnAddress};
-use crate::{sequence::SequenceNumber, station::StationFrameError};
+use crate::sequence::SequenceNumber;
+use oer_protocols_ieee802_wire::Eui48;
 
 /// Length of a legacy Null Data MPDU, excluding the hardware-owned FCS.
 pub const STA_NULL_DATA_FRAME_LEN: usize = 24;
@@ -31,38 +31,33 @@ pub enum StaPowerManagement {
 /// Address 3 are the BSSID, while Address 2 is the station transmitter.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaNullDataFrame {
-    pub station_address: OwnAddress,
-    pub bssid: Bssid,
+    pub station_address: Eui48,
+    pub bssid: Eui48,
     pub sequence_number: SequenceNumber,
     pub power_management: StaPowerManagement,
 }
 
 impl StaNullDataFrame {
-    /// Encode the MPDU without an FCS.
+    /// The MPDU without its FCS.
     ///
     /// This is the same standard frame shape exposed by Linux mac80211's
     /// `ieee80211_nullfunc_get`: Data/NullFunc + ToDS, BSSID/STA/BSSID address
     /// geometry, with the caller selecting the Power Management bit.
-    pub fn encode(self, output: &mut [u8]) -> Result<usize, StationFrameError> {
-        let (frame, _) = output
-            .split_first_chunk_mut::<STA_NULL_DATA_FRAME_LEN>()
-            .ok_or(StationFrameError::OutputTooSmall {
-                required: STA_NULL_DATA_FRAME_LEN,
-            })?;
-        frame.fill(0);
+    pub fn to_bytes(self) -> [u8; STA_NULL_DATA_FRAME_LEN] {
+        let mut frame = [0; STA_NULL_DATA_FRAME_LEN];
         let frame_control = NULL_DATA_TO_DS_FRAME_CONTROL.with_power_management(matches!(
             self.power_management,
             StaPowerManagement::PowerSave
         ));
-        crate::encoding::write_array::<0, _, _>(frame, &frame_control.to_bytes());
-        crate::encoding::write_array::<4, _, _>(frame, &self.bssid.get().octets());
-        crate::encoding::write_array::<10, _, _>(frame, &self.station_address.get().octets());
-        crate::encoding::write_array::<16, _, _>(frame, &self.bssid.get().octets());
+        crate::encoding::write_array::<0, _, _>(&mut frame, &frame_control.to_bytes());
+        crate::encoding::write_array::<4, _, _>(&mut frame, &self.bssid.octets());
+        crate::encoding::write_array::<10, _, _>(&mut frame, &self.station_address.octets());
+        crate::encoding::write_array::<16, _, _>(&mut frame, &self.bssid.octets());
         crate::encoding::write_array::<22, _, _>(
-            frame,
+            &mut frame,
             &self.sequence_number.sequence_control().to_bytes(),
         );
-        Ok(STA_NULL_DATA_FRAME_LEN)
+        frame
     }
 }
 

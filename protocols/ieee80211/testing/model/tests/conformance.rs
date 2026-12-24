@@ -1154,17 +1154,22 @@ fn a_key_written_under_a_protected_chain_on_the_air_is_counted() {
         fn new(
             peer: oer_protocols_ieee802_wire::IndividualAddress,
             key: &Option<oer_protocols_ieee80211_contracts_security::Ccmp128Key>,
-        ) -> Option<NewPairwise<'_, ()>> {
+        ) -> Option<NewPairwise<'_, fn()>> {
             Some(NewPairwise {
                 peer,
                 key: key.as_ref()?,
-                live: (),
+                live: || (),
             })
         }
         // Each of its two writes in turn: what it did, and what was counted.
         macro_rules! write {
             () => {{
-                let written = key.write(&mut model.port, |key| new(peer, key), |()| Some(secret()));
+                let written = key.write(
+                    &mut model.port,
+                    |key| new(peer, key),
+                    |_| {},
+                    |()| Some(secret()),
+                );
                 let counts = model.port.counts();
                 (written, counts.keys_under_air, counts.sealed_by_nothing)
             }};

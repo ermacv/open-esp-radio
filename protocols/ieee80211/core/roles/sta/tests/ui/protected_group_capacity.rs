@@ -12,7 +12,7 @@ pub const CAPACITY: GroupCapacity<GROUPS> = GroupCapacity::new(); // ui-error@ou
 pub fn build<'p, 'id>(
     place: &'p mut core::mem::MaybeUninit<Station<'id, Types<'id>, Caps, Callbacks>>,
     config: StaConfig<Caps, Callbacks>,
-    resources: StationResources<'id, Types<'id>>,
+    resources: StationResources<'id, Types<'id>, Caps>,
 ) -> (oer_portable_memory_placement::Occupied<'p, Station<'id, Types<'id>, Caps, Callbacks>>, oer_protocols_ieee80211_core_roles_sta::machine::StaCommandCredits<'id>) {
     Station::build(place, config, resources, CAPACITY)
 }

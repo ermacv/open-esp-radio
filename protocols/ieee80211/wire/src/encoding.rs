@@ -10,9 +10,10 @@ pub(crate) use fixed::write_array;
 pub(crate) struct FrameParts<'a, const N: usize>(pub(crate) [&'a [u8]; N]);
 
 impl<'a, const N: usize> FrameParts<'a, N> {
+    /// Write the frame into the front of `output`: the frame there.
     /// Reject a short destination before writing any byte. The error carries
     /// the required capacity; an unrepresentable total requires `usize::MAX`.
-    pub(crate) fn write(self, output: &mut [u8]) -> Result<usize, usize> {
+    pub(crate) fn write(self, output: &mut [u8]) -> Result<&mut [u8], usize> {
         FragmentPlan(self.0.into_iter().map(Fragment::Borrowed)).write(output)
     }
 
@@ -38,11 +39,11 @@ impl<'a, const N: usize> FrameParts<'a, N> {
         length
     }
 
-    pub(crate) fn write_amsdu(
+    pub(crate) fn write_amsdu<'o>(
         self,
         body: AmsduBody<'a>,
-        output: &mut [u8],
-    ) -> Result<usize, usize> {
+        output: &'o mut [u8],
+    ) -> Result<&'o mut [u8], usize> {
         FragmentPlan(
             self.0
                 .into_iter()
@@ -83,14 +84,14 @@ impl<'a, I: Clone + Iterator<Item = Fragment<'a>>> FragmentPlan<I> {
         })
     }
 
-    fn write(self, output: &mut [u8]) -> Result<usize, usize> {
+    fn write(self, output: &mut [u8]) -> Result<&mut [u8], usize> {
         let required = self.length()?;
         let frame = output.get_mut(..required).ok_or(required)?;
-        let mut writer = oer_portable_values_wire::Writer::new(frame);
+        let mut writer = oer_portable_values_wire::Writer::new(&mut *frame);
         for part in self.0 {
             writer.write(part.bytes()).map_err(|_| required)?;
         }
-        Ok(frame.len())
+        Ok(frame)
     }
 }
 
@@ -115,15 +116,10 @@ impl<'a> AmsduBody<'a> {
         if frames.is_empty() {
             return Err(AmsduError::Empty);
         }
-        for frame in frames {
-            let length = frame
-                .payload
-                .len()
-                .checked_add(LLC_SNAP_HEADER_LEN)
-                .ok_or(AmsduError::TooLong(usize::MAX))?;
-            if length > usize::from(u16::MAX) {
-                return Err(AmsduError::TooLong(length));
-            }
+        if let Some(long) = frames.iter().find(|frame| frame.msdu_length().is_none()) {
+            return Err(AmsduError::TooLong(
+                long.payload.len().saturating_add(LLC_SNAP_HEADER_LEN),
+            ));
         }
         let body = Self { frames };
         let length = body.length().map_err(AmsduError::TooLong)?;
@@ -194,8 +190,10 @@ mod tests {
         assert_eq!(short, [0xa5; 9]);
 
         let mut output = [0xa5; 12];
-        assert_eq!(FrameParts(parts).write(&mut output), Ok(10));
-        assert_eq!(&output[..10], b"headerbody");
+        assert_eq!(
+            FrameParts(parts).write(&mut output).as_deref(),
+            Ok(&b"headerbody"[..])
+        );
         assert_eq!(&output[10..], &[0xa5; 2]);
     }
 
@@ -271,10 +269,9 @@ mod tests {
             expected.extend_from_slice(&[0xaa, 0xaa, 0x03, 0, 0, 0, 0xa5, 0xa5]);
             let mut output = std::vec![0xcc; expected.len()];
             assert_eq!(
-                FrameParts([]).write_amsdu(body, &mut output),
-                Ok(expected.len())
+                FrameParts([]).write_amsdu(body, &mut output).as_deref(),
+                Ok(&expected[..])
             );
-            assert_eq!(output, expected);
         }
     }
 }

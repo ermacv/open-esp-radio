@@ -281,85 +281,68 @@ fn a_renewal_with_other_elements_ends_the_connection() {
             [StaDisconnectReason::HandshakeFailed]
         );
         assert_eq!(world.frames.last().unwrap()[0], 0xc0);
-        assert!(world.station.keys.clear());
+        assert!(world.no_keys());
     });
 }
 
-/// While the key is being replaced nothing of the station's goes; what it owes
-/// goes once the key is there.
+/// The end of Message 4 comes once the engine has the new keys in place: until then it is out, and
+/// nothing of the station's goes. A Message 3 that came again meanwhile is answered by it.
 #[test]
-fn nothing_goes_while_the_pairwise_key_is_being_replaced() {
+fn nothing_goes_while_message_4_and_its_keys_are_out() {
     installed(|mint| {
         let (mut world, before) = message4_out(mint);
-        world.switches.on(Switch::HoldKeyInstalls);
-        end_message4(&mut world, at(52), FrameEnd::Delivered);
-        assert!(matches!(
-            key_work(&mut world)[..],
-            [Seen::InstallPairwise(_)]
-        ));
         world.receive_verified(at(53), &message3(5, 2, 0x77));
         assert_eq!(world.frames.len(), before + 1);
-        world.switches.off(Switch::HoldKeyInstalls);
-        let written = world.pending_installs.pop().unwrap();
-        world.input(at(54), written);
+        end_message4(&mut world, at(54), FrameEnd::Delivered);
+        assert!(matches!(
+            key_work(&mut world)[..],
+            [Seen::InstallPairwise(_), Seen::InstallGroup(2)]
+        ));
+        world.switches.off(Switch::HoldTransmissions);
         world.run(at(54));
-        assert_eq!(response_counters(&world, before), [4, 5]);
-        assert_eq!(key_work(&mut world), [Seen::InstallGroup(2)]);
+        assert_eq!(response_counters(&world, before), [4]);
+        assert_eq!(key_work(&mut world), []);
     });
 }
 
 /// The access point ends the station's transmit agreement in the midst of the
-/// renewal, as it may when it changes its key: the link's holder hears it at
-/// once, while Message 4 is out and while the key is being replaced, and the
-/// renewal goes on.
+/// renewal, as it may when it changes its key: the engine hears it at once, while
+/// Message 4 is out, and the renewal goes on.
 #[test]
 fn a_delba_in_the_midst_of_a_renewal_is_followed_at_once() {
     use oer_protocols_ieee80211_wire::block_ack::frame::{DelbaInitiator, encode_delba};
-    for replacing in [false, true] {
-        installed(|mint| {
-            let (mut world, _) = wpa2_connected::<2>(mint);
-            world.station.config.tx_block_ack =
-                Some(crate::machine::tx_block_ack::tests::operational());
-            let State::Connected(connected) = &mut world.station.state else {
-                panic!("the world is connected");
-            };
-            connected.tx_block_ack = crate::machine::TxAgreements::Started;
-            world.run(at(49));
-            world.receive_verified(at(50), &message1(3));
-            world.switches.on(Switch::HoldTransmissions);
-            world.switches.on(Switch::HoldKeyInstalls);
-            world.receive_verified(at(51), &message3(4, 2, 0x77));
-            if replacing {
-                end_message4(&mut world, at(52), FrameEnd::Delivered);
-                assert_eq!(world.pending_installs.len(), 1);
-            }
-            world.link_actions.clear();
-            let mut delba = std::vec![0_u8; 24];
-            delba[0] = 0xd0;
-            delba[4..10].copy_from_slice(&LOCAL);
-            delba[10..16].copy_from_slice(&BSSID);
-            delba[16..22].copy_from_slice(&BSSID);
-            delba.extend_from_slice(&encode_delba(
-                oer_protocols_ieee80211_wire::qos::Tid::constant::<0>(),
-                DelbaInitiator::Recipient,
-                oer_protocols_ieee80211_wire::status::ReasonCode::UNSPECIFIED,
-            ));
-            world.receive(at(53), &delba);
-            assert_eq!(
-                world.link_actions,
-                [LinkSeen::Agreement(0, Agreed::Nothing)]
-            );
-            if !replacing {
-                end_message4(&mut world, at(54), FrameEnd::Delivered);
-            }
-            world.switches.off(Switch::HoldKeyInstalls);
-            let written = world.pending_installs.pop().unwrap();
-            world.input(at(55), written);
-            world.run(at(55));
-            assert!(world.station.is_connected());
-            assert!(world.take().contains(&Seen::InstallGroup(2)));
-        });
-    }
+    installed(|mint| {
+        let (mut world, _) = wpa2_connected::<2>(mint);
+        world.station.config.tx_block_ack =
+            Some(crate::machine::tx_block_ack::tests::operational());
+        let State::Connected(connected) = &mut world.station.state else {
+            panic!("the world is connected");
+        };
+        connected.tx_block_ack = crate::machine::TxAgreements::Started;
+        world.run(at(49));
+        world.receive_verified(at(50), &message1(3));
+        world.switches.on(Switch::HoldTransmissions);
+        world.receive_verified(at(51), &message3(4, 2, 0x77));
+        world.link_actions.clear();
+        let mut delba = std::vec![0_u8; 24];
+        delba[0] = 0xd0;
+        delba[4..10].copy_from_slice(&LOCAL);
+        delba[10..16].copy_from_slice(&BSSID);
+        delba[16..22].copy_from_slice(&BSSID);
+        delba.extend_from_slice(&encode_delba(
+            oer_protocols_ieee80211_wire::qos::Tid::constant::<0>(),
+            DelbaInitiator::Recipient,
+            oer_protocols_ieee80211_wire::status::ReasonCode::UNSPECIFIED,
+        ));
+        world.receive(at(53), &delba);
+        assert_eq!(
+            world.link_actions,
+            [LinkSeen::Agreement(0, Agreed::Nothing)]
+        );
+        end_message4(&mut world, at(54), FrameEnd::Delivered);
+        assert!(world.station.is_connected());
+        assert!(world.take().contains(&Seen::InstallGroup(2)));
+    });
 }
 
 /// A third handshake begun before the second one's key is installed takes its

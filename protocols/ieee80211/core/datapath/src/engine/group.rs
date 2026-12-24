@@ -496,7 +496,7 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
         };
         self.keys
             .iter_mut()
-            .find_map(|place| place.write(port, || None, stays))
+            .find_map(|place| place.remove(port, stays))
     }
 
     /// The radio stopped: every key's place rests empty.
@@ -556,12 +556,16 @@ impl<'id, P: PortBase<'id> + LinkCommands<'id>, const PEERS: usize>
         } = self;
         let new = || {
             *last = last.next();
-            let live = TxKey {
+            let serial = *last;
+            Some(NewGroup {
                 key_id,
-                transmit: KeyNumbers::of_new_key(*last, step),
-                stay: Stay::Stays,
-            };
-            Some(NewGroup { key_id, key, live })
+                key,
+                live: move || TxKey {
+                    key_id,
+                    transmit: KeyNumbers::of_new_key(serial, step),
+                    stay: Stay::Stays,
+                },
+            })
         };
         // The place is empty for as long as this handle borrows it.
         let written = place.write(turn.port, new, |_| KeyStays::Stays);

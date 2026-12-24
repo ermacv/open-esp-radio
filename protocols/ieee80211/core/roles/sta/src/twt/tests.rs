@@ -176,7 +176,7 @@ fn wake_plan_refuses_a_window_past_the_tsf_range() {
     assert_eq!(
         plan_agreement_wake(ahead, tsf(0), TsfDuration::from_micros(10)),
         Ok(IndividualTwtWakePlan {
-            flow_bitmap: 1,
+            flows: IndividualTwtFlows::of(IndividualTwtFlowId::new(0).unwrap()),
             wake: tsf(40),
             service_start: tsf(50),
             service_end: tsf(306),
@@ -192,7 +192,7 @@ fn wake_plan_follows_the_periodic_schedule_from_the_target() {
     assert_eq!(
         plan_agreement_wake(periodic, tsf(3_100), TsfDuration::from_micros(10)),
         Ok(IndividualTwtWakePlan {
-            flow_bitmap: 2,
+            flows: IndividualTwtFlows::of(IndividualTwtFlowId::new(1).unwrap()),
             wake: tsf(3_100),
             service_start: tsf(3_000),
             service_end: tsf(3_256),
@@ -203,7 +203,7 @@ fn wake_plan_follows_the_periodic_schedule_from_the_target() {
     assert_eq!(
         plan_agreement_wake(periodic, tsf(3_995), TsfDuration::from_micros(10)),
         Ok(IndividualTwtWakePlan {
-            flow_bitmap: 2,
+            flows: IndividualTwtFlows::of(IndividualTwtFlowId::new(1).unwrap()),
             wake: tsf(3_995),
             service_start: tsf(4_000),
             service_end: tsf(4_256),
@@ -221,7 +221,11 @@ fn the_earliest_of_two_flows_wins_and_open_windows_merge() {
     let first = plan_agreement_wake(agreement(0, 0, 10_000, 600), tsf(550), guard).unwrap();
     let second = plan_agreement_wake(agreement(1, 500, 10_000, 600), tsf(550), guard).unwrap();
     let merged = first.merge_or_earlier(second);
-    assert_eq!(merged.flow_bitmap, 0b11);
+    assert_eq!(
+        merged.flows,
+        IndividualTwtFlows::of(IndividualTwtFlowId::new(0).unwrap())
+            .union(IndividualTwtFlows::of(IndividualTwtFlowId::new(1).unwrap()))
+    );
     assert_eq!(
         (merged.service_start, merged.service_end),
         (tsf(0), tsf(1_100))

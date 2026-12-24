@@ -99,7 +99,7 @@ fn beacon(bss: &ApBss<'_>, tsf: u64, sequence: u16, places: &[u8], group: GroupT
     let dtim_period = DtimPeriod::new(2).unwrap();
     let mut waiting = ApWaiting::NONE;
     for place in places {
-        waiting.mark(*place);
+        waiting.mark(Index::new(usize::from(*place)).unwrap());
     }
     let mut frame = [0; AP_FRAME_CAPACITY];
     bss.write_beacon(

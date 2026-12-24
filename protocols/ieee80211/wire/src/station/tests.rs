@@ -55,7 +55,8 @@ fn encodes_open_authentication_request() {
         sequence_number: seq(0x123),
     }
     .encode(&mut output)
-    .unwrap();
+    .unwrap()
+    .len();
     assert_eq!(length, 30);
     assert_eq!(&output[0..2], &[0xb0, 0]);
     assert_eq!(&output[4..10], &BSSID);
@@ -83,7 +84,8 @@ fn encodes_sta_action_frame_around_owned_body() {
         body: &body,
     }
     .encode(&mut output)
-    .unwrap();
+    .unwrap()
+    .len();
     assert_eq!(length, 33);
     assert_eq!(&output[0..2], &[0xd0, 0]);
     assert_eq!(&output[4..10], &BSSID);
@@ -113,7 +115,8 @@ fn encodes_protected_action_frame_with_its_ccmp_header() {
         body: &body,
     }
     .encode(&mut output)
-    .unwrap();
+    .unwrap()
+    .len();
     // Hardware appends the MIC after the body.
     assert_eq!(length, 36);
     assert_eq!(&output[0..2], &[0xd0, 0x40]);
@@ -142,7 +145,8 @@ fn a_deauthentication_carries_its_reason_plain_or_protected() {
         body: &reason,
     }
     .encode(&mut output)
-    .unwrap();
+    .unwrap()
+    .len();
     assert_eq!(length, 26);
     assert_eq!(
         parse_sta_disconnect(
@@ -177,7 +181,8 @@ fn a_deauthentication_carries_its_reason_plain_or_protected() {
         body: &reason,
     }
     .encode(&mut output)
-    .unwrap();
+    .unwrap()
+    .len();
     assert_eq!(length, 34);
     assert_eq!(&output[0..2], &[0xc0, 0x40]);
     assert_eq!(&output[24..32], &ccmp_header);
@@ -202,7 +207,8 @@ fn sae_authentication_frames_round_trip() {
         body: &body,
     }
     .encode(&mut output)
-    .unwrap();
+    .unwrap()
+    .len();
     assert_eq!(length, 34);
     assert_eq!(&output[0..2], &[0xb0, 0]);
     assert_eq!(&output[24..30], &[3, 0, 1, 0, 126, 0]);
@@ -348,7 +354,8 @@ fn sta_data_frame_encodes_to_ds_llc_snap() {
         payload: &[1, 2, 3],
     }
     .encode(&mut output)
-    .unwrap();
+    .unwrap()
+    .len();
     assert_eq!(len, 35);
     assert_eq!(&output[..2], &[0x08, 0x01]);
     assert_eq!(&output[4..10], &[0x10, 0x11, 0x12, 0x13, 0x14, 0x15]);
@@ -381,7 +388,7 @@ fn protected_data_frame_selects_the_recovered_legacy_or_qos_layout() {
         ether_type: EtherType::new(0x888e),
         payload: &[1, 2, 3],
     };
-    let len = frame.encode(&mut output).unwrap();
+    let len = frame.encode(&mut output).unwrap().len();
     assert_eq!(len, 45);
     assert_eq!(&output[..2], &[0x88, 0x41]);
     assert_eq!(&output[24..26], &[7, 0]);
@@ -394,7 +401,8 @@ fn protected_data_frame_selects_the_recovered_legacy_or_qos_layout() {
         ..frame
     }
     .encode(&mut output)
-    .unwrap();
+    .unwrap()
+    .len();
     assert_eq!(len, 43);
     assert_eq!(&output[..2], &[0x08, 0x41]);
     assert_eq!(&output[24..32], &[3, 0, 0, 0x20, 0, 0, 0, 0]);
@@ -427,8 +435,8 @@ fn protected_data_frame_fully_overwrites_a_reused_dma_slot() {
     let mut zeroed = [0_u8; 64];
     let mut reused = [0xa5_u8; 64];
 
-    let zeroed_len = frame.encode(&mut zeroed).unwrap();
-    let reused_len = frame.encode(&mut reused).unwrap();
+    let zeroed_len = frame.encode(&mut zeroed).unwrap().len();
+    let reused_len = frame.encode(&mut reused).unwrap().len();
 
     assert_eq!(reused_len, zeroed_len);
     assert_eq!(&reused[..reused_len], &zeroed[..zeroed_len]);
@@ -461,7 +469,8 @@ fn protected_he_control_keeps_ccmp_immediately_after_qos() {
         DataHeControl::HardwareGeneratedBufferStatusReport,
         &mut output,
     )
-    .unwrap();
+    .unwrap()
+    .len();
 
     assert_eq!(len, 45);
     assert_eq!(&output[..2], &[0x88, 0xc1]);
@@ -490,7 +499,8 @@ fn protected_amsdu_encodes_two_msdus_and_round_trips() {
         msdus: &msdus,
     }
     .encode(&mut output)
-    .unwrap();
+    .unwrap()
+    .len();
 
     assert_eq!(length, 87);
     assert_eq!(&output[..2], &[0x88, 0x41]);
@@ -503,13 +513,9 @@ fn protected_amsdu_encodes_two_msdus_and_round_trips() {
     assert_eq!(&output[56..59], &[1, 2, 3]);
     assert_eq!(&output[59..62], &[0, 0, 0]);
 
-    let mut subframes = crate::data::amsdu_subframes(
-        DataInterfaceRole::AccessPoint,
-        &output[..length],
-        34,
-        length - 34,
-    )
-    .unwrap();
+    let mut subframes =
+        crate::data::decapsulate_data_frames(DataInterfaceRole::AccessPoint, &output[..length])
+            .unwrap();
     let first_decoded = subframes.next().unwrap().unwrap();
     assert_eq!(first_decoded.destination.octets(), first[..6]);
     assert_eq!(first_decoded.source.octets(), first[6..12]);
@@ -520,7 +526,7 @@ fn protected_amsdu_encodes_two_msdus_and_round_trips() {
     assert_eq!(second_decoded.source.octets(), second[6..12]);
     assert_eq!(second_decoded.ether_type, EtherType::new(0x88b5));
     assert_eq!(second_decoded.payload, &[4, 5, 6]);
-    assert_eq!(subframes.next(), None);
+    assert!(subframes.next().is_none());
 }
 
 #[test]
@@ -542,8 +548,8 @@ fn protected_amsdu_fully_overwrites_a_reused_output_slot() {
     };
     let mut zeroed = [0_u8; 96];
     let mut reused = [0xa5_u8; 96];
-    let zeroed_length = encoded.encode(&mut zeroed).unwrap();
-    let reused_length = encoded.encode(&mut reused).unwrap();
+    let zeroed_length = encoded.encode(&mut zeroed).unwrap().len();
+    let reused_length = encoded.encode(&mut reused).unwrap().len();
 
     assert_eq!(zeroed_length, reused_length);
     assert_eq!(
@@ -564,7 +570,8 @@ fn protected_amsdu_fully_overwrites_a_reused_output_slot() {
         ..encoded
     }
     .refresh_header(&mut reused)
-    .unwrap();
+    .unwrap()
+    .len();
     assert_eq!(refreshed_length, reused_length);
     assert_eq!(&reused[22..24], &(0x456_u16 << 4).to_le_bytes());
     assert_eq!(&reused[26..34], &[9, 0, 0, 0x20, 0, 0, 0, 0]);
@@ -718,7 +725,7 @@ fn station_encoders_admit_complete_capacity_before_writing() {
         status_code: crate::status::StatusCode::SUCCESS,
         body: &[1, 2, 3],
     };
-    type Encoder<'a> = dyn Fn(&mut [u8]) -> Result<usize, StationFrameError> + 'a;
+    type Encoder<'a> = dyn for<'o> Fn(&'o mut [u8]) -> Result<&'o mut [u8], StationFrameError> + 'a;
     let encoders: [&Encoder<'_>; 6] = [
         &|out| data.encode(out),
         &|out| protected_data.encode(out),
@@ -729,7 +736,7 @@ fn station_encoders_admit_complete_capacity_before_writing() {
     ];
     for encode in encoders {
         let mut complete = [0xa5; 128];
-        let required = encode(&mut complete).unwrap();
+        let required = encode(&mut complete).unwrap().len();
         for capacity in 0..required {
             let mut short = [0xa5; 128];
             assert_eq!(
@@ -924,7 +931,7 @@ fn an_open_qos_data_frame_carries_its_tid_and_decodes_back() {
         payload: &[1, 2, 3],
     };
     let mut output = [0_u8; 64];
-    let len = frame.encode(&mut output).unwrap();
+    let len = frame.encode(&mut output).unwrap().len();
     assert_eq!(len, 26 + 8 + 3);
     assert_eq!(&output[..2], &[0x88, 0x01]);
     assert_eq!(&output[4..10], &BSSID);
@@ -945,7 +952,7 @@ fn an_open_qos_data_frame_carries_its_tid_and_decodes_back() {
         peer_qos: crate::data::PeerQos::NonQos,
         ..frame
     };
-    let len = plain.encode(&mut output).unwrap();
+    let len = plain.encode(&mut output).unwrap().len();
     assert_eq!(len, 24 + 8 + 3);
     assert_eq!(&output[..2], &[0x08, 0x01]);
     assert_eq!(
@@ -1032,7 +1039,8 @@ fn an_association_request_writes_its_fixed_fields_and_its_length() {
         security: &SelectedRsn::OPEN,
     }
     .encode(&mut output, &capabilities)
-    .unwrap();
+    .unwrap()
+    .len();
     assert!(length > 28, "{length}");
     assert_eq!(&output[..2], &[0x00, 0x00], "Association Request");
     assert_eq!(&output[4..10], &BSSID);

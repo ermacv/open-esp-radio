@@ -197,9 +197,11 @@ pub fn parse_sta_beacon(
             let aid_byte = usize::from(aid / 8);
             // Bitmap Offset is encoded in units of two octets in bits 7:1;
             // the decoded offset is doubled to obtain N1 in octets.
-            let bitmap_offset =
-                usize::from(crate::beacon::TimBitmapControl::from_bytes([bitmap_control]).offset())
-                    * 2;
+            let bitmap_offset = usize::from(
+                crate::beacon::TimBitmapControl::from_bytes([bitmap_control])
+                    .offset()
+                    .get(),
+            ) * 2;
             // The AID's bit within its octet is below eight.
             let aid_bit = 1_u8.wrapping_shl(u32::from(aid & 7));
             let unicast_buffered = aid_byte

@@ -53,7 +53,7 @@ fn a_new_key_epoch_starts_its_own_frontier_from_its_receive_sequence() {
     // Neither epoch moves the other.
     assert_eq!(old.highest(), pn(200));
     assert!(old.commit_immediate(pn(150)).is_err());
-    let lanes = CcmpRxReplayState::from_receive_sequence([10, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+    let lanes = CcmpRxReplayState::new(pn(10));
     assert_eq!(lanes.highest(Tid::constant::<0>()), pn(10));
     assert_eq!(lanes.highest(Tid::constant::<15>()), pn(10));
 }
@@ -181,9 +181,10 @@ fn parse_and_check(bytes: &[u8]) {
         let _ = (parsed.packet_number().value(), parsed.key_id().value());
     }
     let _ = CcmpPacketNumber::from_header_bytes(*header);
-    let Ok(mut state) = CcmpRxReplayState::from_receive_sequence(*header) else {
+    let Ok(initial) = CcmpPacketNumber::from_receive_sequence(*header) else {
         return;
     };
+    let mut state = CcmpRxReplayState::new(initial);
     for &[lane, low] in rest.as_chunks::<2>().0 {
         let lane = Tid::new(lane).unwrap_or(Tid::constant::<0>());
         let packet_number = CcmpPacketNumber::from_header_bytes([low, 0, 0, 0, 0, 0, 0, 0]);
