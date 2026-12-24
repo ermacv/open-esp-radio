@@ -243,7 +243,7 @@ fn frame(what: Lost, ap: [u8; 6], client: [u8; 6], number: u8) -> Vec<u8> {
 }
 
 /// The words of the dump of errors, and what `libpp[hal_debug.o]::dbg_dump_rx_errors` puts there.
-const DUMP: [u16; 2] = [0x0a4, 0x0e8];
+const DUMP: [u16; 3] = [0x0a4, 0x0e8, 0x0ec];
 
 struct Strange {
     ap: [u8; 6],
@@ -355,45 +355,85 @@ pub(crate) fn strangers(cx: &mut Cx<'_>) -> Result<(), Failure> {
         &mut table,
         serde_json::json!({ "words": as_started.iter().map(|word| format!("{word:08x}")).collect::<Vec<_>>() }),
     );
-    for what in [
-        Lost::Data,
-        Lost::SealedData,
-        Lost::SealedQosData,
-        Lost::Null,
-        Lost::QosNull,
-        Lost::PsPoll,
-        Lost::BlockAckReq,
-        Lost::BlockAck,
-    ] {
-        strange.row(cx, &mut table, "as started", what)?;
-    }
-    let &[first, second] = as_started.as_slice() else {
-        return Err(Failure::Fail("two words were asked".into()));
+    let &[first, station, access_point] = as_started.as_slice() else {
+        return Err(Failure::Fail("three words were asked".into()));
     };
-    // The mask as the start leaves it, whole, and a bit at a time.
-    let whole = 0x3ff;
-    let started = second >> 17 & whole;
-    let mut settings = Vec::new();
-    for mode in [1, 2, 3] {
-        for mask in [started, whole] {
-            for enable in [0, 1] {
-                settings.push((mode, mask, enable));
+    const ON: u32 = 1 << 16;
+    const MASK: u32 = 0x3ff << 17;
+    let select = |interfaces: u32| first & !0xf000 | interfaces << 12;
+    let started = [first, station, access_point];
+    let settings = [
+        ("as started", started),
+        ("bit 12, 0x0e8", [select(1), station | ON, access_point]),
+        ("bit 12, 0x0ec", [select(1), station, access_point | ON]),
+        ("bit 13, 0x0e8", [select(2), station | ON, access_point]),
+        ("bit 13, 0x0ec", [select(2), station, access_point | ON]),
+        (
+            "bit 13, 0x0ec, mask 0",
+            [select(2), station, access_point & !MASK | ON],
+        ),
+        (
+            "bit 13, 0x0ec, mask whole",
+            [select(2), station, access_point | MASK | ON],
+        ),
+        ("bit 13, 0x0ec, off", [select(2), station, access_point]),
+        ("both", [select(3), station | ON, access_point | ON]),
+    ];
+    let set = |cx: &mut Cx<'_>, to: [u32; 3]| {
+        let writes = [(DUMP[0], to[0]), (DUMP[1], to[1]), (DUMP[2], to[2])];
+        words(cx, RECEIVER, &writes, &DUMP)
+    };
+    for (name, to) in settings {
+        let read = set(cx, to)?;
+        let when = format!("{name}: {read:08x?}");
+        for what in [Lost::SealedData, Lost::SealedQosData] {
+            strange.row(cx, &mut table, &when, what)?;
+        }
+        // What comes unsealed comes so still.
+        if to == started || name == "bit 13, 0x0ec" {
+            for what in [
+                Lost::Data,
+                Lost::Null,
+                Lost::QosNull,
+                Lost::PsPoll,
+                Lost::BlockAckReq,
+                Lost::BlockAck,
+            ] {
+                strange.row(cx, &mut table, &when, what)?;
             }
         }
     }
-    settings.extend((0..10).map(|bit| (3, 1 << bit, 1)));
-    settings.push((3, 0, 1));
-    for (mode, mask, enable) in settings {
-        let on = [
-            (DUMP[0], first & !0xf000 | mode << 12),
-            (DUMP[1], second & !0x07ff_0000 | mask << 17 | enable << 16),
-        ];
-        let read = words(cx, RECEIVER, &on, &DUMP)?;
-        let when = format!("mode {mode}, mask {mask:03x}, enable {enable}: {read:08x?}");
-        strange.row(cx, &mut table, &when, Lost::SealedData)?;
+    // The price: nobody of ours sends.
+    for turn in 0..3 {
+        for (name, to) in [settings[0], settings[1], settings[4], settings[5]] {
+            set(cx, to)?;
+            let windowed: Windowed = cx.device(RECEIVER)?.call(
+                Window {
+                    millis: 3_000,
+                    record: Record::Counts,
+                },
+                within(3_000),
+            )?;
+            let Windowed::Counted {
+                counts, foreign, ..
+            } = windowed
+            else {
+                return Err(Failure::Fail(format!("{name}: {windowed:?}")));
+            };
+            told(
+                &mut table,
+                serde_json::json!({
+                    "price": name,
+                    "turn": turn,
+                    "singles": counts.singles,
+                    "chains": counts.chains,
+                    "named": foreign,
+                }),
+            );
+        }
     }
-    words(cx, RECEIVER, &[(DUMP[0], first), (DUMP[1], second)], &DUMP)?;
-    strange.row(cx, &mut table, "dump off again", Lost::SealedData)?;
+    set(cx, started)?;
+    strange.row(cx, &mut table, "as started again", Lost::SealedData)?;
     keep(cx, RECEIVER, "strangers", &table);
     stop_receiver(cx)
 }
