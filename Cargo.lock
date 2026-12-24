@@ -2360,8 +2360,14 @@ version = "0.1.0"
 dependencies = [
  "oer-hil-host-harness",
  "oer-hil-services-radio-pair",
+ "oer-portable-crypto-contracts-engine",
+ "oer-portable-crypto-modes",
+ "oer-portable-crypto-software-aes",
  "oer-portable-values-wire",
  "oer-protocols-hil-protocol",
+ "oer-protocols-ieee80211-contracts-security",
+ "oer-protocols-ieee80211-core-security-cipher",
+ "oer-protocols-ieee80211-wire",
  "serde",
  "serde_json",
 ]

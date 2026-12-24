@@ -380,6 +380,27 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.mac.crypto_control.order(Fence::All);
     }
 
+    /// MEASURE: write the interface's `MGMT_RX_CRYPTO_ENABLED` alone, and read the word back.
+    pub fn measure_management_receive_crypto(
+        &mut self,
+        interface: MacCryptoInterface,
+        opens: bool,
+    ) -> bool {
+        let index = interface_control(interface);
+        if let Ok(at) = Index::new(index.get()) {
+            self.mac.crypto_control.modify_interface_control(at, |w| {
+                w.assign_mgmt_rx_crypto_enabled(opens);
+            });
+            self.mac.crypto_control.order(Fence::All);
+            return self
+                .mac
+                .crypto_control
+                .read_interface_control(at)
+                .mgmt_rx_crypto_enabled();
+        }
+        !opens
+    }
+
     /// Encode and install one semantic STA CCMP key into an invalid entry.
     ///
     /// SOURCE: complete `libpp.a::hal_crypto_clr_key_entry`,

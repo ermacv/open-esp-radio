@@ -34,7 +34,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 18] = [
+const CASES: [Case; 20] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -79,6 +79,14 @@ const CASES: [Case; 18] = [
     Case {
         name: "keyed",
         run: keyed::keyed,
+    },
+    Case {
+        name: "management",
+        run: management::management,
+    },
+    Case {
+        name: "tsf",
+        run: management::tsf,
     },
     Case {
         name: "silent",
@@ -336,6 +344,7 @@ mod first_frame;
 mod keyed;
 mod level_restart;
 mod level_wait;
+mod management;
 mod move_channel;
 mod queues;
 mod restore_fields;

@@ -791,6 +791,45 @@ impl<'id> Sender<'_, 'id> {
         Ok(ended.first)
     }
 
+    /// The host's `octets`, sent once as `cipher` says.
+    pub(super) async fn octets(
+        &mut self,
+        access: &mut OpenMac,
+        timer: &(impl Timer + SettleCounter),
+        request: &service::SendFrame,
+        peer: [u8; 6],
+    ) -> Result<service::FrameEnd, Failure> {
+        let cipher = match request.cipher {
+            service::FrameCipher::AsItIs => Cipher::Open,
+            service::FrameCipher::EntryZero => {
+                install_key(access, peer)?;
+                Cipher::Ccmp128
+            }
+        };
+        let ended = self
+            .send(
+                access,
+                timer,
+                Frame {
+                    number: 0,
+                    length: request.octets.len(),
+                    cipher,
+                    plan: Plan {
+                        rate: Rate::Ofdm6M,
+                        response: TxResponse::Ack,
+                    },
+                    keep: Keep::Never,
+                    bytes: Compared::No,
+                },
+                |offset| request.octets.get(offset).copied().unwrap_or(0),
+            )
+            .await;
+        if cipher == Cipher::Ccmp128 {
+            remove_key(access);
+        }
+        Ok(ended?.first)
+    }
+
     /// The keyed check: the peer's pairwise key in
     /// key entry zero, then `frames` open frames of `data`'s shape and
     /// `frames` protected ones, each sealed by the MAC, alternately, the

@@ -88,6 +88,14 @@ oer_protocols_hil_protocol::messages! {
     topic Moved = "radio-pair/moved";
     endpoint ResetWords = "radio-pair/reset-words" => ResetWordsRead;
     topic ResetWordsRead = "radio-pair/reset-words-read";
+    endpoint SendFrame = "radio-pair/send-frame" => FrameSent;
+    topic FrameSent = "radio-pair/frame-sent";
+    endpoint PairKey = "radio-pair/pair-key" => PairKeyIs;
+    topic PairKeyIs = "radio-pair/pair-key-is";
+    endpoint Captured = "radio-pair/captured" => CapturedIs;
+    topic CapturedIs = "radio-pair/captured-is";
+    endpoint TsfRead = "radio-pair/tsf-read" => TsfIs;
+    topic TsfIs = "radio-pair/tsf-is";
 }
 
 /// The most waits one [`LevelWait`] answers.
@@ -1413,6 +1421,101 @@ pub enum StreamEnded {
     Refused(Refusal),
 }
 
+/// The most octets of a frame that the host builds or reads.
+pub const FRAME_OCTETS: usize = 112;
+/// The most frames a window captures.
+pub const CAPTURES: usize = 8;
+
+/// A frame of the host's octets, sent once at 6 Mb/s.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct SendFrame {
+    pub octets: heapless::Vec<u8, FRAME_OCTETS>,
+    pub cipher: FrameCipher,
+}
+
+/// How the sender's MAC takes the frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum FrameCipher {
+    /// As it is.
+    AsItIs,
+    /// Sealed by the MAC under the receiver's pairwise key in entry zero.
+    EntryZero,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum FrameSent {
+    Sent(FrameEnd),
+    Failed(Failure),
+    Refused(Refusal),
+}
+
+/// The pair's pairwise key in the receiver's key entry zero.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum PairKey {
+    /// Installed for the sender, the interface's `MGMT_RX_CRYPTO_ENABLED` as said after it.
+    Install {
+        management: Bit,
+    },
+    Remove,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Bit {
+    Clear,
+    Set,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum PairKeyIs {
+    /// Installed; the bit as it reads.
+    Installed(Bit),
+    Removed,
+    Rejected,
+    Refused(Refusal),
+}
+
+/// The frame at `index` of the last window's captures: the sender's frames to the receiver that
+/// are no case's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Captured {
+    pub index: u8,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Capture {
+    pub octets: heapless::Vec<u8, FRAME_OCTETS>,
+    /// The octets the walker wrote behind the receive header.
+    pub written: u16,
+    /// The receive header's last eight octets.
+    pub tail: [u8; 8],
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum CapturedIs {
+    Frame(Capture),
+    /// The window captured so many, and `index` is past them.
+    Past(u8),
+    Refused(Refusal),
+}
+
+/// The access point's TSF of the receiver: started from zero, or read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum TsfRead {
+    Start,
+    Read,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum TsfIs {
+    Read {
+        /// The system timer's microseconds before and after the TSF was read.
+        before: u64,
+        tsf: u64,
+        after: u64,
+    },
+    Refused(Refusal),
+}
+
 /// The receiver's Block Ack agreement with the sender, in its MAC's
 /// recipient entry zero.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -2398,6 +2501,7 @@ oer_protocols_hil_agent::service! {
         Stream(Stream) => command stream,
         QueueRun(QueueRun) => command queue_run,
         LevelRestart(LevelRestart) => command level_restart,
+        SendFrame(SendFrame) => command send_frame,
     }
 }
 
@@ -2428,6 +2532,9 @@ oer_protocols_hil_agent::service! {
         ResetWords(ResetWords) => command reset_words,
         Agreement(Agreement) => command agreement,
         Marks(Marks) => command marks,
+        PairKey(PairKey) => command pair_key,
+        Captured(Captured) => command captured,
+        TsfRead(TsfRead) => command tsf_read,
     }
 }
 

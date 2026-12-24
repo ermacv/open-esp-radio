@@ -422,6 +422,7 @@ pub(crate) enum Answer {
     SentOne(service::SentOne),
     Bursted(service::Bursted),
     KeyedSent(service::KeyedSent),
+    FrameSent(service::FrameSent),
     Streamed(service::Streamed),
     QueueRan(service::QueueRan),
 }
@@ -498,6 +499,12 @@ impl From<service::SentOne> for Answer {
     }
 }
 
+impl From<service::FrameSent> for Answer {
+    fn from(answer: service::FrameSent) -> Self {
+        Self::FrameSent(answer)
+    }
+}
+
 impl From<service::KeyedSent> for Answer {
     fn from(answer: service::KeyedSent) -> Self {
         Self::KeyedSent(answer)
@@ -527,6 +534,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Sent(answer) => frame.write(answer),
             Self::SentOne(answer) => frame.write(answer),
             Self::KeyedSent(answer) => frame.write(answer),
+            Self::FrameSent(answer) => frame.write(answer),
             Self::Streamed(answer) => frame.write(answer),
             Self::QueueRan(answer) => frame.write(answer),
             Self::Bursted(answer) => frame.write(answer),
@@ -805,6 +813,7 @@ fn refuse<'e>(identity: Reply<'e>, request: SenderCommand, refusal: Refusal) -> 
         SenderCommand::Round(_) => answer(identity, || service::Sent::Refused(refusal)),
         SenderCommand::Single(_) => answer(identity, || service::SentOne::Refused(refusal)),
         SenderCommand::Burst(_) => answer(identity, || service::Bursted::Refused(refusal)),
+        SenderCommand::SendFrame(_) => answer(identity, || service::FrameSent::Refused(refusal)),
         SenderCommand::Keyed(_) => answer(identity, || service::KeyedSent::Refused(refusal)),
         SenderCommand::Stream(_) => answer(identity, || {
             service::Streamed::of(service::StreamEnded::Refused(refusal))
@@ -1180,6 +1189,21 @@ async fn serving<'e, 'id>(
                             service::KeyedSent::Failed(service::Failure { phase, index })
                         });
                         // The frame may still be the hardware's.
+                        steps = Steps::Failed;
+                    }
+                }
+            }
+            SenderCommand::SendFrame(request) => {
+                let Some(peer) = receiver else {
+                    inbox = answer(id, || service::FrameSent::Refused(Refusal::NoReceiver));
+                    continue;
+                };
+                match apart!(sender.octets(run.open(), timer, &request, peer)) {
+                    Ok(end) => inbox = answer(id, || service::FrameSent::Sent(end)),
+                    Err((phase, index)) => {
+                        inbox = answer(id, || {
+                            service::FrameSent::Failed(service::Failure { phase, index })
+                        });
                         steps = Steps::Failed;
                     }
                 }
