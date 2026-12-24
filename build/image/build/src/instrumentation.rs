@@ -7,7 +7,7 @@
 //! | `debug-control` | knobs that force execution paths | `oer_debug_control` |
 //! | `fault-injection` | a one-shot fault on a real path, nothing else | `oer_fault_injection` |
 //! | `cpu-load` | each hart's idle account: two clock reads and three stores a wake, nothing a poll or a frame | `oer_cpu_load` |
-//! | `profile` | who called the code a sampler interrupted: one store at every interrupt's entry, and four octets of SRAM a hart | `oer_profile` |
+//! | `profile` | who called the code a sampler interrupted: one store at the entry of every row's interrupt, and four octets of SRAM a hart | `oer_profile` |
 //!
 //! An application package declares them as
 //! `[package.metadata.open-radio] instrumentation = ["trace"]` (what holds

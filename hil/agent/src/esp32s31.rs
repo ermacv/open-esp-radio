@@ -8,8 +8,8 @@ use oer_protocols_hil_agent::base::Intake;
 use oer_protocols_hil_agent::console::{self, Writer};
 use oer_protocols_hil_agent::serve::{Run, Serve};
 use oer_protocols_hil_protocol::base::{
-    BootEvidence, End, ExceptionFault, ImageKeySet, PlatformPanic, ResetReason, TrapLine,
-    TrapObservation, TrapState,
+    BootEvidence, End, ExceptionFault, ImageKeySet, PlatformPanic, ResetReason, TrapObservation,
+    TrapState,
 };
 use oer_soc_espressif_esp32s31_composition::{
     console::Console,
@@ -120,6 +120,7 @@ impl oer_protocols_hil_agent::base::Platform for Platform<'_> {
         BootEvidence {
             reset_reason: reset_reason(cause),
             raw_reset_reason: cause.code().to_u8(),
+            raw_reset_reason_hart1: self.0.cause_of_hart1().code().to_u8(),
             end: end(&self.0.end),
             starts: self.0.starts,
         }
@@ -186,12 +187,6 @@ fn exception(trap: &PreviousException, observed: Option<&Observed>) -> Exception
             mtvec: observed.mtvec,
             mtvt: observed.mtvt,
             pending: observed.pending,
-            line: observed.line.map(|line| TrapLine {
-                vector: line.vector,
-                slot: line.slot,
-                state: line.state,
-                routed: line.routed,
-            }),
         }),
     }
 }

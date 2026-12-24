@@ -36,8 +36,6 @@ fn main() -> oer_hil_host_harness::Main {
 /// `mcause`'s exception code, its lower twelve bits under the CLIC, and the codes of an
 /// illegal instruction and of a load access fault (RISC-V Privileged ISA, `mcause`).
 const CAUSE: u32 = 0xfff;
-/// Where the interrupt stacks lie: the internal memory, which has no task's stack.
-const INTERRUPT_STACKS: core::ops::Range<u32> = 0x2f00_0000..0x2f08_0000;
 const ILLEGAL_INSTRUCTION: u32 = 2;
 const LOAD_ACCESS_FAULT: u32 = 5;
 /// The bits of an address that [`LOADED_AT`] gives.
@@ -86,7 +84,9 @@ impl Told {
             base::End::Exception(fault)
                 if fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION && fault.observed.is_some() =>
             {
-                if INTERRUPT_STACKS.contains(&fault.trap.sp) {
+                // On an interrupt's stack `mscratch` keeps the task's `sp`, and else they are
+                // one: the entry swaps them, and the exception was entered from there.
+                if fault.trap.sp != fault.trap.mscratch {
                     Self::IllegalInstructionInAnInterrupt
                 } else {
                     Self::IllegalInstruction
@@ -179,7 +179,6 @@ const STEPS: &[Step] = &[
         end: Told::RefusedLoad,
         starts: 3,
     },
-    // The handler's interrupt stack lies in the internal memory, the tasks' in the PSRAM.
     Step {
         name: "trap-in-an-interrupt",
         act: Act::End(Way::TrappedInAnInterrupt),
@@ -268,6 +267,7 @@ mod tests {
         BootEvidence {
             reset_reason,
             raw_reset_reason: 0,
+            raw_reset_reason_hart1: 0,
             end,
             starts,
         }

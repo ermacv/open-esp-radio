@@ -92,10 +92,10 @@ impl InterruptStacks {
                     .get(&hart.core)
                     .is_some_and(|stack| stack.from_bound)
                 {
-                    if hart.level_drops().is_empty() {
-                        "proven bound".to_owned()
-                    } else {
+                    if self.may_nest(hart) {
                         "conditional bound (nesting)".to_owned()
+                    } else {
+                        "proven bound".to_owned()
                     }
                 } else {
                     "declared size".to_owned()

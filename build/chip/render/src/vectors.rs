@@ -139,7 +139,16 @@ pub fn vector_tables(vectors: &Vectors) -> Result<String> {
         unserved = Vectors::UNSERVED,
     );
     for hart in 0..vectors.tabled() {
-        text.push_str("VectorTable([None,\n");
+        // Line 0 is no source's: it has no row, and so the entry of such lines.
+        if vectors.runs(hart) {
+            add_line!(
+                text,
+                "VectorTable([Some(&crate::layout::{}),",
+                Vectors::UNSERVED
+            );
+        } else {
+            text.push_str("VectorTable([None,\n");
+        }
         for line in 1..vectors.slots {
             if line < vectors.lines && vectors.runs(hart) {
                 add_line!(
@@ -157,12 +166,16 @@ pub fn vector_tables(vectors: &Vectors) -> Result<String> {
     Ok(text)
 }
 
-/// The CLIC's level bits, which the HAL's interrupt controller writes.
+/// The CLIC's level bits and the level of a line without a row, which the HAL's interrupt
+/// controller writes.
 pub fn clic_bits(vectors: &Vectors) -> String {
     format!(
         "/// MNLBITS written by HAL.\n\
-         pub const LEVEL_BITS: u8 = {};\n",
-        vectors.level_bits
+         pub const LEVEL_BITS: u8 = {};\n\
+         /// The level of a line without a row in the image's interrupt table: the lowest.\n\
+         pub const UNSERVED_LEVEL: u16 = {};\n",
+        vectors.level_bits,
+        Vectors::UNSERVED_LEVEL
     )
 }
 

@@ -60,8 +60,11 @@ pub trait Controller {
     /// edge trigger; its pending bit cleared, with the trigger already an edge. It
     /// stays closed.
     fn wire_task(&mut self, line: Self::Line, control: Control);
-    /// Disable `line`, keeping its pending bit.
-    fn disable(&mut self, line: Self::Line);
+    /// Leave `line` as one without a row in the image's table: closed, its pending bit kept;
+    /// hardware-vectored, so that the hart's vector table alone says who is entered, which is
+    /// the runtime's one entry of such lines; triggered by level, so that a source that stands
+    /// is not lost; and at the lowest level, as the stack analysis counts that entry.
+    fn vacate(&mut self, line: Self::Line);
 }
 
 /// The enable bytes of a hart's lines, of which a bind takes one. To name a byte needs
@@ -370,7 +373,7 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
             controller.silence(source);
         }
         for &line in C::LINES {
-            controller.disable(line);
+            controller.vacate(line);
         }
         T::wire::<C, H>(&mut controller);
         Self {

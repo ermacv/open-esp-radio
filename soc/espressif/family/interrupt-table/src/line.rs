@@ -25,6 +25,9 @@ pub trait LineByte<const H: u8>: Clone + Send + Sync + 'static {
     fn open(&self, hart: &OnHart<H>);
     /// Store the byte disabled; the line's pending bit follows its source.
     fn close(&self, hart: &OnHart<H>);
+    /// Close the line of entry `E`, whose vector runs with nobody's part in its cell, and mark
+    /// it as the platform marks a line without a row: such a line nobody has opened.
+    fn close_unbound<E: Entry>(here: &Here<'_, E>);
 }
 
 /// What a handler leaves behind, which its line's entry acts on.

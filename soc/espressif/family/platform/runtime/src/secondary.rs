@@ -267,6 +267,16 @@ pub struct SecondaryHart<const H: u8>;
 /// use oer_soc_espressif_family_platform_runtime::secondary::{Entry, SecondaryHart};
 /// let _ = <SecondaryHart<1> as Entry>::entry();
 /// ```
+/// ```compile_fail,E0624
+/// use oer_soc_espressif_family_platform_runtime::secondary::Entry;
+/// fn address<E: Entry>() {
+///     let _ = E::entry();
+/// }
+/// ```
+#[expect(
+    private_bounds,
+    reason = "the address is the launch's alone: through a public trait a generic would reach it"
+)]
 pub trait Entry: entered::Entered {
     /// Its number.
     const HART: u8;
@@ -274,7 +284,7 @@ pub trait Entry: entered::Entered {
 
 /// What the generated code gives the launch.
 pub(crate) mod entered {
-    pub trait Entered {
+    pub(crate) trait Entered {
         /// The hart's one entry.
         fn entry() -> oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry;
     }

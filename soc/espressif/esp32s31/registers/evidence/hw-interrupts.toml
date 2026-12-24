@@ -56,9 +56,14 @@ description = "SOURCE: s31-c, captures 06, 08 and 09 of tasks/hw5 on 2026-10-26 
 [[sources]]
 id = "HW_S31_NESTED_EXCEPTION_LOCKS_20261224"
 kind = "unattested-hil-observation"
-description = "SOURCE: s31-c, the probe esp32s31-last-boot over 8247b84f3 with the step trap-in-the-handler of the scenario last-boot, run 3291, 2026-12-24, once: the image's hook, called by the exception's handler on hart 0's interrupt stack after the first exception was recorded, executes an illegal instruction. The handler was not entered again: the next start read the reset cause 0x1a, the CPU's lock-up, and the first exception's record whole. The result's SHA-256 d262b2cb9e13cf2ec05ab707066ddd96460e7e451dc266749f738c1d3f2c7dc6. Not run: hart 1, another cause, an exception inside an interrupt's handler."
+description = "SOURCE: s31-c, the probe esp32s31-last-boot over 8247b84f3 with the step trap-in-the-handler of the scenario last-boot, run 3291, 2026-12-24, once: the image's hook, called by the exception's handler on hart 0's interrupt stack after the first exception was recorded, executes an illegal instruction. The handler was not entered again: the next start read the reset cause 0x1a, the CPU's lock-up, and the first exception's record whole. The result's SHA-256 d262b2cb9e13cf2ec05ab707066ddd96460e7e451dc266749f738c1d3f2c7dc6. Not run: hart 1, another cause."
 
 [[sources]]
 id = "HW_S31_SOFTWARE_LINE_OUTLIVES_RESET_20261224"
 kind = "unattested-hil-observation"
 description = "SOURCE: s31-c, the probe esp32s31-last-boot at e1347efdb, 2026-12-24: a program raised FROM_CPU_2 (source 67), its handler trapped without lowering it, and the fatal path reset the chip by software. In each of the 22 later starts that the console's log shows (numbers 16 to 37) hart 0 read the reset cause 0x03 and the source pending in the matrix before any code of that start wrote the line, and the program trapped again as it opened the line. So the word of a software interrupt line keeps its value over the software reset of the system. The console's log SHA-256 fee960a8a0786f12e8de6d966dc0984032a7466949c94f6afb2592e1969eef8d. Not run: the other three lines, another reset's cause."
+
+[[sources]]
+id = "HW_S31_EXCEPTION_IN_AN_INTERRUPT_20261224"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c, the probe esp32s31-last-boot with the step trap-in-an-interrupt of the scenario last-boot, 2026-12-24: at 12d706275, 426f3403c and fd711d7e4, one run each, and before them at e1347efdb twenty-two times in a row (HW_S31_SOFTWARE_LINE_OUTLIVES_RESET_20261224). The handler of FROM_CPU_2, on hart 0's interrupt stack at the lowest level, executes an illegal instruction. Every time the exception entered its handler on the same stack: the record was whole with the frame's sp in the internal memory and mscratch the task's, the hook read after it, and the program's own reset followed, cause 0x03. So the hart locks at an exception inside an exception and not at one inside an interrupt, and an interrupt stack holds every level and the exception's frame on top. Not run: hart 1, a level above the lowest."

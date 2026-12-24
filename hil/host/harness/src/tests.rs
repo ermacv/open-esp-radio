@@ -109,6 +109,7 @@ fn answer(mut device: Device) {
                 BootEvidence {
                     reset_reason: ResetReason::Software,
                     raw_reset_reason: 12,
+                    raw_reset_reason_hart1: 0,
                     end: End::Unrecorded,
                     starts: 1,
                 },

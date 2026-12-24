@@ -8,14 +8,14 @@ use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
     clic::{self, Clic, ClicEnables, ClicObserver, ClicPending},
     instances,
-    interrupt_core::{self, InterruptCore0, InterruptCore0Observer},
+    interrupt_core::{self, InterruptCore0},
 };
 use oer_soc_espressif_family_interrupt_table::{Controller, Leaves, LineByte, Router};
 
 use oer_portable_machine_riscv::OnHart;
 
 use super::{
-    Hart0Routes, InterruptController, InterruptGrant, InterruptView, Observer,
+    Hart0Routes, InterruptController, InterruptGrant,
     facts::{LEVEL_BITS, LINES},
 };
 
@@ -48,9 +48,7 @@ impl Memory {
     fn controller(&mut self) -> Ours<'_> {
         InterruptGrant::new(
             Hart0Routes::new(
-                interrupt_core::interrupt_core0_host(&mut self.matrix)
-                    .expect("the memory holds the bank")
-                    .0,
+                InterruptCore0::host(&mut self.matrix).expect("the memory holds the bank"),
             ),
             clic::clic_host(&mut self.clic)
                 .expect("the memory holds the CLIC")
@@ -136,9 +134,7 @@ impl Memory {
     }
 
     fn matrix(&mut self) -> InterruptCore0<Host<'_>> {
-        interrupt_core::interrupt_core0_host(&mut self.matrix)
-            .expect("the memory holds the bank")
-            .0
+        InterruptCore0::host(&mut self.matrix).expect("the memory holds the bank")
     }
 
     fn clic(&mut self) -> Clic<Host<'_>> {
@@ -151,17 +147,6 @@ impl Memory {
         clic::clic_host(&mut self.clic)
             .expect("the memory holds the CLIC")
             .1
-    }
-
-    fn observer(&mut self) -> Observer<Host<'_>, Host<'_>> {
-        let routes: InterruptCore0Observer<Host<'_>> =
-            interrupt_core::interrupt_core0_host(&mut self.matrix)
-                .expect("the memory holds the bank")
-                .1;
-        let lines = clic::clic_host(&mut self.clic)
-            .expect("the memory holds the CLIC")
-            .1;
-        Observer { routes, lines }
     }
 }
 
@@ -216,51 +201,6 @@ fn splitting_the_partition_sets_three_level_bits_and_keeps_the_other_configurati
     assert_eq!(config.mnlbits().get(), 3);
     assert!(config.nvbits(), "the vectoring flag stays");
     assert_eq!(config.nmbits().get(), 3, "the mode bits stay");
-}
-
-#[test]
-fn the_fatal_view_reads_exactly_the_routes_and_lines_the_words_hold() {
-    let mut memory = Memory::filled(0);
-    let mut controller = memory.controller();
-    controller.route(bank_source(12), clic_line(20));
-    drop(controller);
-    // An edge-triggered line no binding writes, pending.
-    set_line(
-        &mut memory,
-        20,
-        (
-            true,
-            true,
-            clic::attr::Shv::Vectored,
-            clic::attr::Trig::PositiveEdge,
-            Control::level::<3, LEVEL_BITS>().byte(),
-        ),
-    );
-    let matrix_before = memory.matrix.clone();
-    let clic_before = memory.clic.clone();
-    {
-        let observer = memory.observer();
-        let view = InterruptView {
-            observer: &observer,
-        };
-        assert_eq!(view.routed(SourceNumber::new(12)), Some(20));
-        assert_eq!(view.routed(SourceNumber::new(11)), None, "a silent source");
-        assert_eq!(
-            view.routed(SourceNumber::new(u16::MAX)),
-            None,
-            "no source of the bank"
-        );
-        // The line's four bytes in their order: pending 1, enabled 1,
-        // attributes 0x03 (vectored, positive edge; the mode as the zeroed
-        // memory holds it), level byte 0x5f.
-        assert_eq!(view.line(20), Some(0x5f03_0101));
-        assert_eq!(view.line(21), Some(0));
-        assert_eq!(view.line(u8::MAX), None, "no line of the CLIC");
-    }
-    assert!(
-        memory.matrix == matrix_before && memory.clic == clic_before,
-        "the view writes nothing"
-    );
 }
 
 #[test]
@@ -322,7 +262,7 @@ fn a_wired_and_a_disabled_line_are_as_written_and_keep_their_pending_byte_and_mo
     );
     assert_eq!(attributes.mode().get(), 3, "the privilege mode stays");
     drop(clic);
-    memory.controller().disable(clic_line(30));
+    memory.controller().vacate(clic_line(30));
     memory.settle();
     let clic = memory.clic();
     assert!(
@@ -376,6 +316,10 @@ pub struct HostByte<const H: u8>;
 impl<const H: u8> LineByte<H> for HostByte<H> {
     fn open(&self, _: &OnHart<H>) {}
     fn close(&self, _: &OnHart<H>) {}
+    fn close_unbound<E: oer_soc_espressif_family_interrupt_table::Entry>(
+        _: &oer_soc_espressif_family_interrupt_table::Here<'_, E>,
+    ) {
+    }
 }
 
 oer_soc_espressif_family_interrupt_table::interrupt_table! {
@@ -500,7 +444,7 @@ fn a_wiring_enables_nothing_and_a_take_down_disables_first() {
     };
     assert_eq!(line_steps(LineWrite::Routed(level)), [Some(wired), None]);
     assert_eq!(
-        line_steps(LineWrite::Disable),
+        line_steps(LineWrite::Vacate),
         [Some(LineStep::EnableOff), Some(disabled)]
     );
 }
@@ -541,7 +485,7 @@ fn a_task_line_is_wired_vectored_positive_edge_at_its_level_with_its_pending_byt
         ),
     );
     let mut controller = memory.controller();
-    controller.disable(clic_line(34));
+    controller.vacate(clic_line(34));
     controller.wire_task(clic_line(34), level);
     controller.wire(clic_line(35), level);
     drop(controller);
@@ -622,7 +566,7 @@ fn a_right_and_a_take_down_store_the_enable_images_in_their_line_s_byte_alone() 
         assert_eq!(memory.stored_enabled(20), open);
     }
     memory.enables.fill(0xa4a4_a4a4);
-    memory.controller().disable(clic_line(20));
+    memory.controller().vacate(clic_line(20));
     assert_eq!(changed(&memory), [0x00], "the same byte by the take-down");
 }
 

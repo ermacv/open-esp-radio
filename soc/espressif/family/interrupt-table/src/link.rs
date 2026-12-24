@@ -84,7 +84,9 @@ pub enum SlotKind {
 /// of that ABI; it cannot replace compiler or language-runtime symbols.
 /// Every foreign reader must be sound for any safe
 /// definition of `Value`; additional memory-safety obligations must be enforced
-/// by its typed API. The linker rejects duplicate strong definitions. Every
+/// by its typed API. The linker rejects duplicate strong definitions where the whole
+/// program is one unit, as with the images' fat link-time optimization; with a thin one, or
+/// with several codegen units, it takes the first and says nothing. Every
 /// safe declaration and definition checks this attestation.
 pub unsafe trait LinkSlot {
     type Value: Sync;

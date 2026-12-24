@@ -480,6 +480,32 @@ fn forbidden_operation_in_a_non_worst_handler_is_reported() {
     }
 }
 
+/// An `ebreak` that the exception's handler reaches through a callee is found, and one of an
+/// interrupt's handler, which may take an exception, is none of it.
+#[test]
+fn an_ebreak_of_the_exception_s_callee_is_found_and_a_level_s_is_not() {
+    let mut fixture = MultipleHandlers::new();
+    let callee = fixture.exception + 0x100;
+    let handler = callee + 0x100;
+    fixture.function(callee, 0, &[]);
+    fixture.function(handler, 0, &[]);
+    let exception = fixture.exception;
+    fixture.function(exception, 0, &[callee]);
+    for function in [callee, handler] {
+        fixture
+            .analysis
+            .functions
+            .get_mut(&Address::new(function))
+            .unwrap()
+            .calls_to_trap
+            .push(Address::new(function + 4));
+    }
+    fixture.bind(0, 1, Class::Hardware, handler);
+    let (stacks, analysis) = fixture.finish();
+    let found = super::super::enters_again(&analysis, &stacks.code_placement);
+    assert_eq!(found, [(Address::new(callee), Address::new(callee + 4))]);
+}
+
 #[test]
 fn every_hart_uses_its_own_complete_handler_roots() {
     let mut fixture = MultipleHandlers::new();

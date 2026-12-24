@@ -28,19 +28,12 @@
 //! and a line are the controller's own values ([`Source`], [`Line`]), made
 //! for each of the bank's sources and the CLIC's lines in a constant, so no
 //! write converts a number or refuses one.
-//!
-//! A fatal path of hart 0 observes hart 0's routes and lines as they are
-//! ([`fatal_view`]): the root publishes the observers of the route and line
-//! words once, and only a fatal path that stopped the other hart
-//! ([`StopTheWorld`]) reads them, without writing. Hart 1's routes have no
-//! claimed observer and its CLIC is reachable only from hart 1, so a fatal
-//! path of hart 1 gets no view.
 
 use oer_portable_machine_riscv::OnHart;
 use oer_soc_espressif_esp32s31_pac::{
     clic::{self, Clic, ClicEnables, ClicObserver, ClicPending},
     instances,
-    interrupt_core::{self, InterruptCore0, InterruptCore0Observer, InterruptCore1},
+    interrupt_core::{self, InterruptCore0, InterruptCore1},
 };
 use oer_soc_espressif_family_interrupt_table::{Controller, LineBytes};
 
@@ -94,11 +87,10 @@ const LINES: [Line; clic::ip::COUNT] = {
     }
     lines
 };
-use crate::system::root::rights::{PendingSources, RouteObserver, UnservedLines};
+use crate::system::root::rights::{PendingSources, UnservedLines};
 use oer_portable_machine_riscv::clic::{Control, LevelBits};
-use oer_portable_memory_placement::{ClaimCell, OnceValue, Right};
+use oer_portable_memory_placement::{OnceValue, Right};
 
-use crate::system::cores::{StopTheWorld, key};
 use core::sync::atomic::{AtomicU32, Ordering};
 use oer_portable_machine_mmio::{At, Placement, SourceNumber};
 use oer_portable_values_bounded::Index;
@@ -125,7 +117,7 @@ pub struct InterruptBlocks {
 }
 
 /// The interrupt matrix's parts as the root splits them: hart 0's route
-/// bank and route observer, hart 0's CLIC parts and every hart's pending
+/// bank, hart 0's CLIC parts and every hart's pending
 /// sources. Hart 1's CLIC parts go to the launch permit.
 pub(crate) struct MatrixParts {
     pub(crate) clic: Clic,
@@ -135,13 +127,11 @@ pub(crate) struct MatrixParts {
     /// Hart 0's enable bytes, in their static place.
     pub(crate) clic_enables: &'static ClicEnables<0>,
     pub(crate) interrupt_core0: InterruptCore0,
-    pub(crate) interrupt_core0_observer: InterruptCore0Observer,
     pub(crate) interrupt_core0_status:
         oer_soc_espressif_esp32s31_pac::interrupt_core::InterruptCore0Status,
     pub(crate) interrupt_core1_status:
         oer_soc_espressif_esp32s31_pac::interrupt_core::InterruptCore1Status,
     pub(crate) pending_right: Right<PendingSources>,
-    pub(crate) observer_right: Right<RouteObserver>,
     pub(crate) unserved_right: Right<UnservedLines>,
     /// Hart 1's enable bytes, for the entry of its lines without a row alone.
     pub(crate) clic_enables1: &'static ClicEnables<1>,
@@ -168,8 +158,8 @@ struct Enables(&'static ClicEnables<0>, &'static ClicEnables<1>);
 
 static ENABLES: OnceValue<Enables, Right<UnservedLines>> = OnceValue::new();
 
-/// The lines of one hart that raised an interrupt though the image's table has no row for
-/// them, one bit a line.
+/// The lines of one hart that raised an interrupt though nobody serves them, one bit a line:
+/// the image's table has no row for them, or nobody bound the row.
 struct Unserved([AtomicU32; LINE_WORDS]);
 /// The words of a bit a line.
 const LINE_WORDS: usize = clic::ip::COUNT.wrapping_add(31) / 32;
@@ -202,16 +192,21 @@ impl Unserved {
 static UNSERVED: [Unserved; crate::system::platform::HARTS] =
     [const { Unserved::new() }; crate::system::platform::HARTS];
 
-/// Close the line of this hart whose interrupt the code runs in, and mark it for
-/// [`unserved`]: what the one entry of the lines without a row does. The line stays closed,
-/// since no code has a right to it. Outside an interrupt it does nothing.
+/// Close the line whose interrupt was `entered`, and mark it for [`unserved`]: what the one
+/// entry of the lines without a row does. The line stays closed, since no code has a right to
+/// it. The port alone hands it on.
 #[cfg(target_arch = "riscv32")]
 #[inline(always)]
-pub fn close_unserved() {
-    use oer_portable_machine_riscv::{clic::line_of_cause, read_mcause};
-    let Some(Ok(line)) = line_of_cause(read_mcause()).map(Index::new) else {
-        return;
-    };
+pub(crate) fn close_unserved(entered: &oer_soc_espressif_family_interrupt_table::Unserved<'_>) {
+    if let Some(Ok(line)) = entered.line().map(Index::new) {
+        close_and_mark(line);
+    }
+}
+
+/// Close `line` of the hart the code runs on, by that hart's own enable bytes, and mark it.
+#[cfg(target_arch = "riscv32")]
+#[inline(never)]
+fn close_and_mark(line: Index<{ clic::ip::COUNT }>) {
     // The root published them before a hart unmasked its first interrupt.
     let Some(Enables(hart0, hart1)) = ENABLES.get() else {
         return;
@@ -228,8 +223,8 @@ pub fn close_unserved() {
     hart.at(&UNSERVED).mark(line);
 }
 
-/// The lines of `hart` that raised an interrupt since the chip's reset though the image's
-/// table has no row for them: what no hardware of ours must do. Each was closed at its first
+/// The lines of `hart` that raised an interrupt since the chip's reset though nobody serves
+/// them, without a row in the image's table or with one that nobody bound: what no hardware of ours must do. Each was closed at its first
 /// entry. For the diagnostics of whoever asks.
 pub fn unserved(hart: crate::system::platform::Hart) -> impl Iterator<Item = u8> {
     hart.at(&UNSERVED).lines()
@@ -280,8 +275,7 @@ impl InterruptBlocks {
     /// Split the root's partition on the boot hart, the only hart stage two
     /// runs on before a launch: give hart 0's CLIC [`facts::LEVEL_BITS`]
     /// level bits, keeping its other configuration fields, and publish every
-    /// hart's pending sources and the observers of hart 0's routes and lines
-    /// for a fatal path. Every route and line stays as it is until the
+    /// hart's pending sources. Every route and line stays as it is until the
     /// router installs the controller.
     pub(crate) fn new(peripherals: MatrixParts) -> Self {
         let pending = take_pending!(peripherals);
@@ -291,9 +285,7 @@ impl InterruptBlocks {
             clic_pending,
             clic_enables,
             interrupt_core0,
-            interrupt_core0_observer,
             pending_right,
-            observer_right,
             unserved_right,
             clic_enables1,
             ..
@@ -301,13 +293,6 @@ impl InterruptBlocks {
         PENDING.fill(pending_right, pending);
         ENABLES.fill(unserved_right, Enables(clic_enables, clic_enables1));
         set_level_bits(&mut clic_observer);
-        OBSERVER.fill(
-            observer_right,
-            Observer {
-                routes: interrupt_core0_observer,
-                lines: clic_observer,
-            },
-        );
         Self {
             grant: InterruptGrant::new(
                 Hart0Routes::new(interrupt_core0),
@@ -328,76 +313,10 @@ fn set_level_bits<C: Placement>(config: &mut ClicObserver<C>) {
 }
 
 /// The level bits the CLIC holds.
+#[cfg(test)]
 fn level_bits<C: Placement>(config: &ClicObserver<C>) -> u8 {
     // MNLBITS is four bits wide.
     config.read_int_config().mnlbits().get() as u8
-}
-
-/// Hart 0's route and line observers, published once by
-/// [`InterruptBlocks::new`] and held for good by the first fatal path that
-/// reads them.
-static OBSERVER: ClaimCell<Observer, Right<RouteObserver>> = ClaimCell::new();
-
-/// The observers of hart 0's route words and of the CLIC's line words.
-struct Observer<M: Placement = At<instances::InterruptCore0>, C: Placement = At<instances::Clic>> {
-    routes: InterruptCore0Observer<M>,
-    lines: ClicObserver<C>,
-}
-
-/// Hart 0's routes and lines as a fatal path reads them: what the hardware
-/// holds, not what the image's table declares.
-pub struct InterruptView<
-    'a,
-    M: Placement = At<instances::InterruptCore0>,
-    C: Placement = At<instances::Clic>,
-> {
-    observer: &'a Observer<M, C>,
-}
-
-impl<M: Placement, C: Placement> InterruptView<'_, M, C> {
-    /// The line `source` is routed to; `None` when it is routed nowhere or
-    /// is no source of the bank.
-    pub fn routed(&self, source: SourceNumber) -> Option<u8> {
-        let index = Index::new(usize::from(source.get())).ok()?;
-        // MAP is six bits wide.
-        let line = self.observer.routes.read_route(index).map().get() as u8;
-        (line != 0).then_some(line)
-    }
-
-    /// The word of `line`, for the fatal path's record: its pending,
-    /// enable, attribute and control bytes as the hardware has them; `None`
-    /// for a line past the CLIC's.
-    pub fn line(&self, line: u8) -> Option<u32> {
-        let index = Index::new(usize::from(line)).ok()?;
-        Some(line_record(&self.observer.lines, index))
-    }
-
-    /// The level bits the CLIC holds.
-    pub fn level_bits(&self) -> u8 {
-        level_bits(&self.observer.lines)
-    }
-}
-
-/// Read hart 0's routes and lines in hart 0's fatal path (`stop`): the
-/// other hart stopped and the image's router writes no more, so the words
-/// hold what the hardware dispatches. The view only reads. `None` before
-/// the root published the observers, when another hart's fatal path holds
-/// them, or in a fatal path of another hart: hart 0's line words are
-/// reachable only from hart 0, and no other hart's route observer is
-/// claimed.
-pub fn fatal_view<R>(
-    stop: &StopTheWorld<'_>,
-    observe: impl FnOnce(&InterruptView<'_>) -> R,
-) -> Option<R> {
-    if stop.hart() != crate::system::platform::BOOT_HART {
-        return None;
-    }
-    OBSERVER
-        .hold(key(stop.hart()), |observer| {
-            observe(&InterruptView { observer })
-        })
-        .ok()
-        .map(|held| held.value)
 }
 
 /// Hart 0's route bank in the interrupt matrix, `INTERRUPT_CORE0`: the
@@ -612,6 +531,15 @@ impl<const H: u8> oer_soc_espressif_family_interrupt_table::LineByte<H> for Line
     #[inline(always)]
     fn close(&self, hart: &OnHart<H>) {
         self.store_closed(hart);
+    }
+    #[inline(always)]
+    fn close_unbound<E: oer_soc_espressif_family_interrupt_table::Entry>(
+        _: &oer_soc_espressif_family_interrupt_table::Here<'_, E>,
+    ) {
+        #[cfg(target_arch = "riscv32")]
+        if let Ok(line) = Index::new(usize::from(E::LINE)) {
+            close_and_mark(line);
+        }
     }
 }
 
@@ -863,8 +791,8 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> Controller
         self.write_line(line, LineWrite::Task(control));
     }
 
-    fn disable(&mut self, line: Line) {
-        self.write_line(line, LineWrite::Disable);
+    fn vacate(&mut self, line: Line) {
+        self.write_line(line, LineWrite::Vacate);
     }
 }
 
@@ -950,11 +878,11 @@ where
     }
 }
 
-/// What a line write leaves: the line disabled, or closed as it was, wired for its
+/// What a line write leaves: the line as one without a row, or closed as it was, wired for its
 /// routed source at a control byte or as a level task's at one.
 #[derive(Clone, Copy, Debug)]
 enum LineWrite {
-    Disable,
+    Vacate,
     Routed(Control),
     Task(Control),
 }
@@ -976,19 +904,6 @@ const ROUTED_TRIGGER: clic::attr::Trig = clic::attr::Trig::PositiveLevel;
 /// pending bit cleared before its enable, entered once a pend).
 const TASK_TRIGGER: clic::attr::Trig = clic::attr::Trig::PositiveEdge;
 
-/// A line's four byte registers as they read, for a fatal path's record: byte `n`
-/// of the word is the line's byte register `n`.
-fn line_record<P: Placement>(clic: &ClicObserver<P>, index: Index<{ clic::ip::COUNT }>) -> u32 {
-    let byte =
-        |record: u32| oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(record).get();
-    u32::from_le_bytes([
-        byte(clic.read_ip(index).record_word()),
-        byte(clic.read_ie(index).record_word()),
-        byte(clic.read_attr(index).record_word()),
-        byte(clic.read_ctl(index).record_word()),
-    ])
-}
-
 /// One write of a line's wiring or take-down, each to one byte register.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum LineStep {
@@ -1007,9 +922,8 @@ enum LineStep {
 }
 
 /// A line's wiring and take-down, one byte a step, in order. The take-down: the enable
-/// off first, whatever it was, then the attributes and the level of a line without a row:
-/// vectored as every line, so that the hart's table alone says who is entered, and of the
-/// lowest level, so that it holds off no handler. The wiring, of a line that is off: the attributes (vectored,
+/// off first, whatever it was, then the attributes and the level of a line without a row, as
+/// [`Controller::vacate`] asks. The wiring, of a line that is off: the attributes (vectored,
 /// the trigger) and the level. It leaves the line off, whose enable byte is its right's
 /// holder's, so a line is never enabled with another level or trigger than its row's.
 ///
@@ -1041,12 +955,12 @@ fn line_steps(write: LineWrite) -> [Option<LineStep>; 2] {
             }),
             Some(LineStep::PendingClear),
         ],
-        LineWrite::Disable => [
+        LineWrite::Vacate => [
             Some(LineStep::EnableOff),
             Some(LineStep::AttributesAndLevel {
                 vectoring: clic::attr::Shv::Vectored,
                 trigger: ROUTED_TRIGGER,
-                control: Control::level::<1, { facts::LEVEL_BITS }>(),
+                control: Control::level::<{ facts::UNSERVED_LEVEL }, { facts::LEVEL_BITS }>(),
             }),
         ],
     }

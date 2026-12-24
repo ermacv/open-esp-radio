@@ -263,7 +263,7 @@ pub extern "C" fn oer_exception_handler() -> ! {{
 }}
 
 #[unsafe(no_mangle)]
-pub extern "C" fn oer_unserved_interrupt() {{}}
+pub extern "C" fn oer_unserved_interrupt(_: &trap::TrapFrame) {{}}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn keep() {{}}
@@ -373,8 +373,9 @@ fn every_runtime_entry_returns_through_the_checked_exit() {
             let line = u32::try_from(slot % slots).unwrap();
             match vector {
                 Some(vector) => {
-                    assert!((1..chip.lines).contains(&line), "{id} slot {slot}");
-                    let expected = if line == UNSERVED_LINE {
+                    assert!(line < chip.lines, "{id} slot {slot}");
+                    // Line 0 is no source's, so it has no row either.
+                    let expected = if [0, UNSERVED_LINE].contains(&line) {
                         assert_eq!(vector.entry, at(unserved), "one entry for every hart");
                         at(address(&elf, "oer_unserved_interrupt"))
                     } else {
@@ -382,7 +383,7 @@ fn every_runtime_entry_returns_through_the_checked_exit() {
                     };
                     assert_eq!((vector.frame, vector.handler), (Offset::new(96), expected));
                 }
-                None => assert!(line == 0 || line >= chip.lines, "{id} slot {slot}"),
+                None => assert!(line >= chip.lines, "{id} slot {slot}"),
             }
         }
         // The entry of a line without a row is not linked.
@@ -406,14 +407,14 @@ fn every_runtime_entry_returns_through_the_checked_exit() {
                 })
             })
             .collect();
-        let entries = unserved_entries(&vectors, at(unserved));
+        let entries = unserved_entries(&vectors, at(unserved), 1);
         assert_eq!(
             entries
                 .iter()
                 .map(|entry| (entry.core, entry.line, entry.level, entry.kind))
                 .collect::<Vec<_>>(),
             (0..chip.harts)
-                .map(|hart| (hart, UNSERVED_LINE, 1, Kind::Unserved))
+                .map(|hart| (hart, 0, 1, Kind::Unserved))
                 .collect::<Vec<_>>()
         );
         assert_eq!(exception.frame, Offset::new(96));
@@ -437,8 +438,8 @@ fn every_traced_entry_records_ra_and_returns_through_the_checked_exit() {
     let entries = vectors.iter().flatten().collect::<Vec<_>>();
     assert_eq!(
         entries.len(),
-        (chip.harts * (chip.lines - 1)) as usize,
-        "every line but 0 of every hart"
+        (chip.harts * chip.lines) as usize,
+        "every line of every hart"
     );
     let unserved = at(address(&elf, Vectors::UNSERVED));
     for vector in entries.iter().filter(|vector| vector.entry != unserved) {
@@ -544,7 +545,8 @@ fn an_exit_on_another_stack_or_without_a_register_fails() {
 
 #[test]
 fn an_entry_that_nests_before_saving_or_keeps_the_fpu_on_fails() {
-    let unsaved = broken("    csrr t1, mepc\n    sw t1, {frame_mepc}(sp)\n", "");
+    // In the entry of a row alone: the entry of the lines without one admits no nesting.
+    let unsaved = broken("    RECORD_RA \\hart\n", "    sw zero, {frame_mepc}(sp)\n");
     assert!(failure(&unsaved).contains("admits nesting before its frame holds"));
     let fpu = broken("    li t1, {fs}\n    csrc mstatus, t1\n", "");
     assert!(failure(&fpu).contains("with the FPU on"));

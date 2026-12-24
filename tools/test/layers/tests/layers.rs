@@ -8541,11 +8541,6 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[
 /// arm or a pattern of nothing), by file with their count. The list only shrinks; each site is read by the inventory.
 const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
     (
-        "soc/espressif/esp32s31/composition/src/exception.rs",
-        1,
-        BY_EXCEPTION_PATH,
-    ),
-    (
         "soc/espressif/family/platform/bootstrap/src/startup.rs",
         2,
         BY_UNOWNED_ROWS,
@@ -8597,11 +8592,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "soc/espressif/family/platform/executor/src/level/place.rs::_installed",
         1,
         BY_COMPARATOR,
-    ),
-    (
-        "soc/espressif/esp32s31/composition/src/exception.rs::_observed",
-        1,
-        BY_EXCEPTION_PATH,
     ),
     (
         "soc/espressif/esp32s31/composition/src/exception.rs::_written",
@@ -9533,7 +9523,6 @@ const RECORD_WORD_CALLERS: &[&str] = &[
     "soc/espressif/esp32s31/hal/src/radio/phy/power_words.rs",
     // The sensor's SAR power word for the pair's snapshots.
     "soc/espressif/esp32s31/hal/src/peripherals/temperature_sensor.rs",
-    "soc/espressif/esp32s31/hal/src/system/platform/interrupt_controller.rs",
     // The radio pair's cold snapshot keeps the console's words as received
     // (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`).
     "hil/probes/esp32s31-case-c-sender/src/pair.rs",
@@ -11229,8 +11218,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/family/interrupt-table/src/lib.rs",
         "unsafe_code",
-        7,
-        "a test stands in for the line / a token is unique by contract / the call is its vector's by contract / the interrupt table owns its existing table ABIs / the interrupt table owns its existing vector ABI / the mapping is the table's by contract",
+        8,
+        "a test stands in for the line / the call is the entry's by contract / a token is unique by contract / the call is its vector's by contract / the interrupt table owns its existing table ABIs / the interrupt table owns its existing vector ABI / the mapping is the table's by contract",
     ),
     (
         "soc/espressif/family/contracts/layout/src/handoff.rs",
@@ -11279,6 +11268,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::arithmetic_side_effects",
         1,
         BY_EXCEPTION_PATH,
+    ),
+    (
+        "soc/espressif/family/platform/runtime/src/panic.rs",
+        "clippy::disallowed_macros",
+        1,
+        "bytemuck's derive asserts the layout at build time",
+    ),
+    (
+        "soc/espressif/family/platform/runtime/src/secondary.rs",
+        "private_bounds",
+        1,
+        "the address is the launch's alone: through a public trait a generic would reach it",
     ),
     (
         "soc/espressif/family/platform/runtime/src/secondary.rs",
