@@ -28,11 +28,13 @@
 //! A dropped [`Handle`], or a lent buffer whose index nobody keeps, leaves
 //! its buffer out of the arena for good: the owners keep theirs. Nothing here is a pool: which buffer goes
 //! where, spares and pressure are the owners'. Handles that wait for their next owner, whoever that is,
-//! rest in a [`HandleSet`].
+//! rest in a [`HandleSet`], and one lent to another owner finds its way there by itself ([`Loan`]).
 
 mod at_rest;
+mod loan;
 
 pub use at_rest::HandleSet;
+pub use loan::{Beyond, Home, Loan};
 
 use core::{cell::UnsafeCell, marker::PhantomData};
 
@@ -115,6 +117,47 @@ impl<B: Brand, const BYTES: usize> DmaLayout for ArenaPlace<B, BYTES> {
     type Window = B::Window;
 }
 
+/// The slices of a place. They are this module's alone: a place says of itself neither that it is
+/// the brand's one nor that a handle is of it. What pairs the two is an [`Arena`], whose place is
+/// the claimed one, and a [`Loan`], which an arena alone makes. On any other place of the brand's
+/// type, which safe code can make, they would give bytes that no handle holds.
+impl<B: Brand, const BYTES: usize> ArenaPlace<B, BYTES> {
+    /// The CPU's bytes of a held buffer: its handle's span.
+    fn bytes<'h>(&'static self, handle: &'h Handle<B>) -> &'h [u8] {
+        let start = self.cpu_start(handle.index, handle.span);
+        #[expect(unsafe_code, reason = "a held buffer's CPU bytes")]
+        // SAFETY: `self` is the brand's one place, which its arena claimed
+        // (`Arena::claim`, `Loan::of`). `handle` is the one handle of its
+        // buffer (`Handle`). While a
+        // handle exists the hardware touches no byte of its span: what it may
+        // still write after a release lies outside (`Released::assume`,
+        // `Quiet::assume`) and is read by `Floor` alone. The span lies in
+        // buffer `index < COUNT` (`Span`: `FLOOR <= start <= end <= SIZE`),
+        // inside the place (`claim`'s geometry), which is `'static`. The
+        // slice lives while `handle` is borrowed shared, so no `&mut` of the
+        // same bytes exists meanwhile.
+        unsafe {
+            core::slice::from_raw_parts(start, handle.span.len())
+        }
+    }
+
+    /// [`Self::bytes`], to write.
+    fn bytes_mut<'h>(&'static self, handle: &'h mut Handle<B>) -> &'h mut [u8] {
+        let start = self.cpu_start(handle.index, handle.span);
+        #[expect(unsafe_code, reason = "a held buffer's CPU bytes")]
+        // SAFETY: as `bytes`; the slice lives while `handle` is borrowed
+        // unique, so no other slice of the same bytes exists meanwhile.
+        unsafe {
+            core::slice::from_raw_parts_mut(start, handle.span.len())
+        }
+    }
+
+    fn cpu_start(&self, index: u16, span: Span<B>) -> *mut u8 {
+        let offset = buffer_offset::<B>(index) as usize + usize::from(span.start);
+        self.bytes.get().cast::<u8>().wrapping_add(offset)
+    }
+}
+
 /// One brand's arena: its place and the place's address, two words.
 pub struct Arena<B: Brand, const BYTES: usize> {
     place: &'static ArenaPlace<B, BYTES>,
@@ -152,30 +195,18 @@ where
 impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
     /// The CPU's bytes of a held buffer: its handle's span.
     pub fn bytes<'h>(&self, handle: &'h Handle<B>) -> &'h [u8] {
-        let start = self.cpu_start(handle.index, handle.span);
-        #[expect(unsafe_code, reason = "a held buffer's CPU bytes")]
-        // SAFETY: `handle` is the one handle of its buffer (`Handle`). While a
-        // handle exists the hardware touches no byte of its span: what it may
-        // still write after a release lies outside (`Released::assume`,
-        // `Quiet::assume`) and is read by `Floor` alone. The span lies in
-        // buffer `index < COUNT` (`Span`: `FLOOR <= start <= end <= SIZE`),
-        // inside the place (`claim`'s geometry), which is `'static`. The
-        // slice lives while `handle` is borrowed shared, so no `&mut` of the
-        // same bytes exists meanwhile.
-        unsafe {
-            core::slice::from_raw_parts(start, handle.span.len())
-        }
+        self.place.bytes(handle)
     }
 
     /// The CPU's bytes of a held buffer, to write: its handle's span.
     pub fn bytes_mut<'h>(&self, handle: &'h mut Handle<B>) -> &'h mut [u8] {
-        let start = self.cpu_start(handle.index, handle.span);
-        #[expect(unsafe_code, reason = "a held buffer's CPU bytes")]
-        // SAFETY: as `bytes`; the slice lives while `handle` is borrowed
-        // unique, so no other slice of the same bytes exists meanwhile.
-        unsafe {
-            core::slice::from_raw_parts_mut(start, handle.span.len())
-        }
+        self.place.bytes_mut(handle)
+    }
+
+    /// Lend a held buffer to whoever takes its bytes and lets them go in its own time: its drop
+    /// brings the handle to rest in its home, `H`.
+    pub fn loan<H: Home<Brand = B>>(&self, handle: Handle<B>) -> Loan<H, BYTES> {
+        Loan::of(self.place, handle)
     }
 
     /// Lend a held buffer to the hardware: the handle goes, and the buffer's
@@ -230,11 +261,6 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
     #[cfg(any(test, feature = "test-support"))]
     pub const fn hardware(&self) -> *mut u8 {
         self.place.bytes.get().cast()
-    }
-
-    fn cpu_start(&self, index: u16, span: Span<B>) -> *mut u8 {
-        let offset = buffer_offset::<B>(index) as usize + usize::from(span.start);
-        self.place.bytes.get().cast::<u8>().wrapping_add(offset)
     }
 }
 
@@ -300,6 +326,15 @@ impl<B: Brand> Handle<B> {
         Self {
             index,
             span: Span::FULL,
+        }
+    }
+
+    /// The handle, out of an owner that is being dropped and uses it no more: a destructor cannot
+    /// give it by value.
+    fn passed_on(&mut self) -> Self {
+        Self {
+            index: self.index,
+            span: self.span,
         }
     }
 }
@@ -397,6 +432,12 @@ impl<B: Brand> Span<B> {
                 None => panic!("a span lies between the brand's floor and its buffer's end"),
             }
         }
+    }
+
+    /// The span without its first `by` bytes, if it has as many.
+    fn after(self, by: usize) -> Option<Self> {
+        let left = self.len().checked_sub(by)?;
+        Self::new(self.start().checked_add(by)?, left)
     }
 
     /// The offset of the span's first byte in its buffer.

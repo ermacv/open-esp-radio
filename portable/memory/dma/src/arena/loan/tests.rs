@@ -1,0 +1,75 @@
+extern crate std;
+
+use core::sync::atomic::{AtomicU32, Ordering};
+use std::vec::Vec;
+
+use super::*;
+use crate::arena::{Arena, tests::Ln};
+
+/// The tests' home: its set, and how often it was told.
+struct Port;
+
+static SET: HandleSet<Ln> = HandleSet::new();
+static TOLD: AtomicU32 = AtomicU32::new(0);
+
+impl Home for Port {
+    type Brand = Ln;
+    const SET: &'static HandleSet<Ln> = &SET;
+
+    fn came() {
+        // The handle rests already when its home is told.
+        assert_ne!(SET.resting(), 0);
+        TOLD.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+// The size on the chip: a reference and a handle, and nothing of the home.
+const _: () = {
+    if size_of::<Loan<Port, 96>>() > size_of::<usize>() + 8 {
+        panic!("a loan is a reference and a handle");
+    }
+};
+
+// One test holds the place: a brand's place is taken once.
+#[test]
+fn a_loan_gives_its_own_bytes_and_comes_home_whole_by_its_drop() {
+    fn crosses<T: Send + 'static>(_: &T) {}
+
+    let (arena, fresh) = Arena::<Ln, 96>::claim().unwrap();
+    let mut handles: Vec<Handle<Ln>> = fresh.collect();
+    for (value, handle) in (1..).zip(&mut handles) {
+        arena.bytes_mut(handle).fill(value);
+    }
+    let last = handles.pop().unwrap();
+    let mut second: Loan<Port, 96> = arena.loan(handles.pop().unwrap());
+    let first: Loan<Port, 96> = arena.loan(handles.pop().unwrap());
+    crosses(&first);
+    assert_eq!(
+        (first.bytes(), second.bytes()),
+        (&[1; 24][..], &[2; 24][..])
+    );
+
+    // A step inside the bytes, and one past them, which changes nothing.
+    second.bytes_mut()[4] = 9;
+    assert_eq!(second.advance(4), Ok(()));
+    assert_eq!((second.bytes().len(), second.bytes()[0]), (20, 9));
+    assert_eq!(second.advance(21), Err(Beyond));
+    assert_eq!(second.bytes().len(), 20);
+    assert_eq!(second.advance(20), Ok(()));
+    assert!(second.bytes().is_empty());
+
+    // Dropped in another thread: home, told once, and nobody else's buffer touched.
+    assert_eq!((SET.resting(), TOLD.load(Ordering::Relaxed)), (0, 0));
+    std::thread::spawn(move || drop(second)).join().unwrap();
+    assert_eq!((SET.resting(), TOLD.load(Ordering::Relaxed)), (1, 1));
+    assert_eq!(
+        (first.bytes(), arena.bytes(&last)),
+        (&[1; 24][..], &[3; 24][..])
+    );
+    // The whole buffer is back, with what its last holder left.
+    let home = SET.pick().unwrap();
+    assert_eq!(arena.bytes(&home)[..5], [2, 2, 2, 2, 9]);
+    assert_eq!(arena.bytes(&home).len(), 24);
+    drop(first);
+    assert_eq!((SET.resting(), TOLD.load(Ordering::Relaxed)), (1, 2));
+}

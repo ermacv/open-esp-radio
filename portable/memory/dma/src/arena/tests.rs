@@ -30,6 +30,11 @@ mod brands {
     }
 
     crate::arena! {
+        pub(in crate::arena) Ln: window Window, count 3, size 32, floor 8,
+            placed by test_static in ".dma.bss.test_loan";
+    }
+
+    crate::arena! {
         pub(super) Tx: window Window, count 3, size 16, floor 0,
             placed by test_static in ".dma.bss.test_tx";
     }
@@ -44,8 +49,8 @@ mod brands {
             placed by test_static in ".dma.bss.test_inspect";
     }
 }
-pub(super) use brands::Rx;
 use brands::{Fl, In, Tx};
+pub(super) use brands::{Ln, Rx};
 
 /// Where the host model places each storage.
 const BASE: u32 = crate::placed::host_base::<Window>();
