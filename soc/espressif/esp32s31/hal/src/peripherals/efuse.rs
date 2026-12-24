@@ -1,10 +1,17 @@
-//! The eFuse controller's factory identity: the read words of the factory
-//! MAC, which the controller mirrors after reset.
+//! What the chip's maker wrote into its eFuse, read from the words the
+//! controller mirrors after a reset: the factory identity, and the level of the
+//! 1.8 V supply as it was measured. Each is a value of its own that names no
+//! block it is written to.
 
 use oer_portable_machine_mmio::{At, Placement};
 pub use oer_soc_espressif_family_drivers_efuse::{FactoryMac, Interface, MacAddress};
 
-use oer_soc_espressif_esp32s31_pac::{efuse::Efuse, instances, ownership::EfusePeripherals};
+use oer_portable_values_bounded::bits::U32;
+use oer_soc_espressif_esp32s31_pac::{
+    efuse::{Efuse, SupplyFuses},
+    instances,
+    ownership::{EfusePeripherals, SupplyFusesPeripherals},
+};
 
 #[cfg(test)]
 mod tests;
@@ -55,6 +62,53 @@ impl FactoryIdentity {
     /// The address `interface` uses.
     pub const fn address(self, interface: Interface) -> MacAddress {
         interface.address(self.base_mac())
+    }
+}
+
+/// The eFuse controller's read word of the measured supply.
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct SupplyFuseRegisters<P: Placement = At<instances::Efuse>>(SupplyFuses<P>);
+
+impl SupplyFuseRegisters {
+    /// Own the root's partition of the word.
+    pub(crate) fn new(peripherals: SupplyFusesPeripherals) -> Self {
+        Self(peripherals.supply_fuses)
+    }
+}
+
+/// The level that gave 1.8 V on this chip as its maker measured it: a reference's code and
+/// a multiplier's, as they are burnt. A code that was not burnt is zero.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MeasuredSupply {
+    /// The reference's code.
+    pub reference: U32<4>,
+    /// The multiplier's code.
+    pub multiplier: U32<3>,
+}
+
+impl<P: Placement> SupplyFuseRegisters<P> {
+    /// The measured level, or none: a chip that was not measured reads zero in both codes
+    /// (HW_S31_SUPPLY_FUSES_20261224). A pair with one zero is given as it is; the vendor
+    /// takes a pair where neither is zero, and whether to take it is the reader's.
+    ///
+    /// SOURCE: ESP-IDF b30ad8ba
+    /// `components/esp_hal_pmu/esp32s31/include/hal/ldo_ll.h` (`ldo_ll_voltage_to_dref_mul`),
+    /// `components/soc/esp32s31/register/soc/efuse_struct.h:1025-1032` (the fields).
+    pub fn measured(&self) -> Option<MeasuredSupply> {
+        let word = self.0.read_rd_sys_part1_data4();
+        let (reference, multiplier) = (word.spi_ldo_1v_dref(), word.spi_ldo_1v_mul());
+        (reference.get() != 0 || multiplier.get() != 0).then_some(MeasuredSupply {
+            reference,
+            multiplier,
+        })
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl<'a> SupplyFuseRegisters<oer_portable_machine_mmio::Host<'a>> {
+    /// The word over host memory from the instance's base.
+    pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
+        SupplyFuses::host(words).map(Self)
     }
 }
 

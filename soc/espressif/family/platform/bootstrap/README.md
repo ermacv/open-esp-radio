@@ -42,7 +42,10 @@ compares the controllers' words with its set-up and the flash clock with the sta
 under one suspended fetch, controllers that differ are reset and set up and
 a clock that differs is written, so the flash leaves any PLL before one is
 set up; `OER_BOOT flash-start=<kept|set-up> flash-clock=<kept|set-up>`
-says which), brings up the CPU PLL and PSRAM, puts the radio's power at its power-on value
+says which), brings up the CPU PLL, chooses the level the PSRAM is supplied at
+(`BootProfile::psram_supply`;
+`OER_BOOT psram-supply=<computed|measured|refused>` says which, with the codes read
+where the chip carries any), brings up the PSRAM, puts the radio's power at its power-on value
 (`BootProfile::rest_radio_power`: a reset may keep it of the program before; it
 comes after the analog bus's last use, whose clock may end with it), stages and
 checks CRCs, tunes

@@ -29,7 +29,7 @@ use oer_soc_espressif_esp32s31_ip_memspi2_block::{
 };
 use oer_soc_espressif_esp32s31_ip_memspi3_block::PsramCommandPort;
 use oer_soc_espressif_esp32s31_ip_memspi3_model::Completion;
-use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower};
+use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, PsramSupplyLevel};
 use oer_soc_espressif_esp32s31_pac::{
     analog_i2c::Address,
     cache::{CacheBoot, sync_ctrl},
@@ -643,6 +643,19 @@ fn the_memory_pll_is_powered_after_the_supply_s_settle_and_calibrated_before_the
     );
     let limited = *written(regions::pmu::REGION, supply).last().unwrap();
     assert!(!supplied.is_empty() && supplied.iter().all(|index| *index < limited));
+    // The level stands before the regulator gets its power: the reset's codes name 0.5 V.
+    let levelled = writes_at(&log, regions::pmu::REGION, supply)
+        .into_iter()
+        .filter(|(_, word)| {
+            let mut words = std::vec![0; regions::pmu::REGION.bytes() / 4];
+            words[supply.get() as usize / 4] = *word;
+            let ldo = PmuBootClock::host(&mut words).unwrap().read_ext_ldo_ctrl();
+            (ldo.ext_ldo_dref(), ldo.ext_ldo_mul()) == (crate::SUPPLY.dref, crate::SUPPLY.mul)
+        })
+        .map(|(index, _)| index)
+        .next()
+        .unwrap();
+    assert!(supplied.iter().all(|index| levelled < *index));
     let lifted = *when(regions::pmu::REGION, supply).last().unwrap();
     let bound = WAITS.supply_settle.bound().as_micros();
     let ties = offset!(oer_soc_espressif_esp32s31_pac::pmu::imm_hp_ck_power_1::OFFSET);
@@ -768,6 +781,23 @@ fn an_analog_write_that_does_not_end_gives_the_owner_back_before_any_command() {
     );
     assert!(run.owner_returned, "the failure gives the owner back");
     assert!(log.answers().model.transactions().is_empty());
+}
+
+#[test]
+fn a_profile_s_supply_is_the_level_the_phy_gets() {
+    let level = PsramSupplyLevel {
+        dref: U32::constant::<7>(),
+        mul: U32::constant::<4>(),
+    };
+    let (log, memories) = journal(REGISTERS, Completion::AfterBusyReads(0));
+    let run = run(&log, &memories, profile(16 * MIB).with_supply(level));
+    assert!(run.answered.is_ok());
+    let pmu = PmuBootClock::new(Block::hooked(&log, memories.pmu).unwrap());
+    let ldo = pmu.read_ext_ldo_ctrl();
+    assert_eq!(
+        (ldo.ext_ldo_dref(), ldo.ext_ldo_mul()),
+        (level.dref, level.mul)
+    );
 }
 
 #[test]
@@ -966,7 +996,7 @@ fn the_last_entry_maps_its_page_and_nothing_past_the_table_or_the_page_field_doe
 
 #[test]
 fn the_profile_s_supply_is_the_ldo_codes_that_give_exactly_1800_mv() {
-    let level = crate::sequence::SUPPLY;
+    let level = crate::SUPPLY;
     assert_eq!((level.dref.get(), level.mul.get()), (6, 5));
     // vref 16 (10 + 6) with mul 5: the formula gives 1800 mV exactly.
     assert_eq!((10 + 6) * (4 + 5) * 1000 * 1000, 1800 * 80_000);

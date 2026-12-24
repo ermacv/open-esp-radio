@@ -180,7 +180,8 @@ pub fn memory_map(facts: &Facts) -> Result<String> {
 
 /// Each device's chip select on its role's command port, as the knowledge
 /// crate's `devices` module reads it: `<ROLE>_CHIP_SELECT`, a value of
-/// `oer-portable-bus-contracts-command-port`'s `ChipSelectLine`.
+/// `oer-portable-bus-contracts-command-port`'s `ChipSelectLine`; and the voltages it runs at,
+/// `<ROLE>_SUPPLY`, where the facts state them.
 pub fn devices(facts: &Facts) -> Result<String> {
     let mut out = String::from("// Generated from the chip facts; edit the facts.\n");
     for device in facts.devices() {
@@ -197,6 +198,15 @@ pub fn devices(facts: &Facts) -> Result<String> {
             "/// The `{role}` device's chip select on its command port.\n\
              pub const {name}_CHIP_SELECT: ChipSelectLine = ChipSelectLine::{select};\n"
         ));
+        if let Some(supply) = device.supply_mv {
+            out.push_str(&format!(
+                "/// The voltages the `{role}` device runs at.\n\
+                 pub const {name}_SUPPLY: SupplyRange = SupplyRange {{\n\
+                 least: Microvolts::from_millivolts({}),\n\
+                 most: Microvolts::from_millivolts({}),\n}};\n",
+                supply.least, supply.most
+            ));
+        }
     }
     if let (Some(_), Some(rom)) = (
         facts.device(oer_build_chip_facts::DeviceRole::Flash),
@@ -766,6 +776,11 @@ mod tests {
                 .contains("pub const FLASH_CHIP_SELECT: ChipSelectLine = ChipSelectLine::Zero;"),
             "{rendered}"
         );
+        let supply = "pub const PSRAM_SUPPLY: SupplyRange = SupplyRange {\n\
+                      least: Microvolts::from_millivolts(1620),\n\
+                      most: Microvolts::from_millivolts(1980),\n};";
+        assert!(rendered.contains(supply), "{rendered}");
+        assert!(!rendered.contains("FLASH_SUPPLY"), "{rendered}");
         facts.module = None;
         assert!(!devices(&facts).unwrap().contains("FLASH_CHIP_SELECT"));
     }

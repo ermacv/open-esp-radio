@@ -3434,6 +3434,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
+ "oer-soc-espressif-esp32s31-knowledge",
  "oer-soc-espressif-esp32s31-platform-layout",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
@@ -3946,6 +3947,7 @@ dependencies = [
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-values-bounded",
+ "oer-soc-espressif-esp32s31-knowledge",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
 ]

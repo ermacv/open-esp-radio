@@ -26,7 +26,9 @@ before any command leaves. The driver's own page says where this departs from th
 order.
 
 The profile (`PsramProfile::octal`) takes the board's size and the memory
-PLL's analog values; the supply, the two bus clocks' divider (the memory
+PLL's analog values. The PHY's supply is the level computed for 1.8 V, or one the
+composition gives (`PsramProfile::with_supply`): where a level comes from the driver does not
+know. The two bus clocks' divider (the memory
 PLL's 500 MHz over the PSRAM's 250 MHz, divided in a const item) and the
 latencies are the driver's. The window's base is the chip facts' rendered
 `[memory] psram-window` (`oer-soc-espressif-esp32s31-knowledge`, through

@@ -47,9 +47,12 @@ pub trait BootProfile: Sized {
     /// The PLLs' power in the PMU's active state, lent to the chip's CPU
     /// clock and PSRAM drivers.
     type Active;
-    /// The PSRAM's devices: those its driver is lent, and its MMU, which
-    /// the driver retires with its loan.
+    /// The PSRAM's devices, those its driver is lent and its MMU, which the driver
+    /// retires with its loan; and beside them what says this chip's supply level
+    /// ([`psram_supply`](Self::psram_supply)).
     type Psram;
+    /// The level the PSRAM is supplied at.
+    type PsramSupply;
     /// The L1 caches: lent to the chip's cache driver, to its flash driver
     /// for the suspension of the fetch, and to its PSRAM driver for the
     /// window's lines.
@@ -206,7 +209,15 @@ pub trait BootProfile: Sized {
         bus: &mut Self::AnalogBusOn<'_>,
         deadline: &BootDeadline<'_, Self::Monotonic>,
     ) -> Result<(), BootFailure>;
-    /// Bring the board's PSRAM up with the chip's PSRAM driver over
+    /// The level the PSRAM is supplied at on this chip, and which it is, for the boot's
+    /// line.
+    fn psram_supply(
+        psram: &Self::Psram,
+    ) -> (
+        Self::PsramSupply,
+        oer_soc_espressif_family_boot::psram::SupplyTaken,
+    );
+    /// Bring the board's PSRAM up at `supply` with the chip's PSRAM driver over
     /// `psram`'s devices, `clock`, `active` and the analog bus lent, the bus on, and its
     /// window's lines dropped from the data cache through `caches`: the PSRAM's bytes, lent
     /// once.
@@ -215,6 +226,7 @@ pub trait BootProfile: Sized {
     /// The driver's failure, as the bootstrap reports it.
     fn psram(
         psram: Self::Psram,
+        supply: Self::PsramSupply,
         clock: &mut Self::Clock,
         analog: &mut Self::AnalogBusOn<'_>,
         active: &mut Self::Active,
@@ -368,8 +380,11 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     let start = checked::<B, _>(B::cpu_clock(&mut clock, &mut active, deadline));
     crate::cpu_clock_started::<B::Port>(start);
     crate::reached::<B::Port>(BootStage::Init);
+    let (supply, taken) = B::psram_supply(&psram);
+    crate::psram_supplied::<B::Port>(taken);
     let memory = checked::<B, _>(B::psram(
         psram,
+        supply,
         &mut clock,
         &mut B::analog_on(&mut analog),
         &mut active,
