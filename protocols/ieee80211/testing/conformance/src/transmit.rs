@@ -363,7 +363,7 @@ impl<S: Copy, A: Copy, K> Choice<S, A, K> {
 
 impl<S: Copy, A: Copy, K> Publish<Record, S, A, K> for Choice<S, A, K> {
     fn contention(&mut self) -> Contention<K> {
-        self.contended += 1;
+        self.contended = self.contended.saturating_add(1);
         self.contention
     }
 
@@ -629,9 +629,8 @@ pub fn a_lending_refuses_without_a_buffer<
 ) {
     use WmmAccessCategory as Ac;
     harness.answer(Ac::Background, Answer::Ack);
-    let buffers = FRAMES;
-    for tag in 0..buffers {
-        lay(harness, Ac::Background, tag as u8, 24).expect("a buffer is free");
+    for tag in (0_u8..).take(FRAMES) {
+        lay(harness, Ac::Background, tag, 24).expect("a buffer is free");
     }
     assert_eq!(
         lay(harness, Ac::Background, 0xff, 24),
@@ -753,8 +752,8 @@ pub fn a_disowned_buffer_is_nobodys<
     assert_eq!(harness.port().withdraw(Ac::Voice), Some(Record::laid(4)));
     assert_eq!(harness.port().withdraw(Ac::Voice), None);
     drain(harness, Ac::Video);
-    for tag in 0..FRAMES {
-        lay(harness, Ac::Voice, tag as u8, 24).expect("every buffer is free again");
+    for tag in (0_u8..).take(FRAMES) {
+        lay(harness, Ac::Voice, tag, 24).expect("every buffer is free again");
     }
     drain(harness, Ac::Voice);
 }
@@ -784,7 +783,7 @@ pub fn a_publication_asks_the_head_then_each_next<
         choice.contended, 0,
         "nothing starts: no contention is asked"
     );
-    for tag in 1..=4 {
+    for tag in 1..=5 {
         lay(harness, Ac::Video, tag, 30 + usize::from(tag)).expect("a buffer is free");
     }
     let mut declined =
@@ -803,10 +802,10 @@ pub fn a_publication_asks_the_head_then_each_next<
     );
     assert!(harness.went().is_empty());
     let aggregate = harness.aggregate();
-    // Two and three join; four does not, and nothing after it is asked.
+    // Two and three join; four does not, and five, which would, is not asked after it.
     let mut choice = Choice::new(
         Some(Ppdu::Aggregate(aggregate)),
-        &[2, 3],
+        &[2, 3, 5],
         harness.contention(),
     );
     assert_eq!(
@@ -838,10 +837,16 @@ pub fn a_publication_asks_the_head_then_each_next<
         "every frame of it was acknowledged, by its number"
     );
     let single = harness.single();
-    let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
-    let _ = harness.port().publish(Ac::Video, &mut choice);
-    assert_eq!(harness.went(), [[mpdu(4, 34)]], "the one left goes next");
-    drop(settle_all(harness, &[]));
+    for tag in [4, 5] {
+        let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
+        let _ = harness.port().publish(Ac::Video, &mut choice);
+        assert_eq!(
+            harness.went(),
+            [[mpdu(tag, 30 + usize::from(tag))]],
+            "those left go next, in order"
+        );
+        drop(settle_all(harness, &[]));
+    }
 }
 
 /// **A busy queue gives nothing**: while a chain of a category is on the
@@ -928,6 +933,12 @@ pub fn each_ended_chain_settles_once<
     use WmmAccessCategory as Ac;
     let categories = [Ac::Background, Ac::Video];
     let single = harness.single();
+    let mut named: Vec<(WmmAccessCategory, Vec<u8>)> = Vec::new();
+    let settle = |harness: &mut H, named: &mut Vec<_>| {
+        for settle in settle_all(harness, &[]) {
+            named.push((settle.category, settle.asked));
+        }
+    };
     for (tag, category) in (1..).zip(categories) {
         harness.answer(category, Answer::Ack);
         lay(harness, category, tag, 24).expect("a buffer is free");
@@ -935,7 +946,7 @@ pub fn each_ended_chain_settles_once<
         // Two categories that share a hardware queue go one after the
         // other: the second waits for the first's settlement.
         if harness.port().publish(category, &mut choice) == Published::Busy {
-            assert_eq!(settle_all(harness, &[]).len(), 1);
+            settle(harness, &mut named);
             let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
             assert_eq!(
                 harness.port().publish(category, &mut choice),
@@ -943,13 +954,12 @@ pub fn each_ended_chain_settles_once<
             );
         }
     }
-    let mut named: Vec<WmmAccessCategory> = Vec::new();
-    for settle in settle_all(harness, &[]) {
-        named.push(settle.category);
-    }
-    assert!(
-        named.iter().all(|category| categories.contains(category)),
-        "each settlement names its queue"
+    settle(harness, &mut named);
+    named.sort_by_key(|(_, asked)| asked.clone());
+    assert_eq!(
+        named,
+        [(Ac::Background, [1].to_vec()), (Ac::Video, [2].to_vec())],
+        "each chain settles once, under its queue and of its frame"
     );
     assert!(
         harness.port().settle(Settle::of(&[])).is_none(),
@@ -1009,12 +1019,12 @@ pub fn two_chains_out_each_settle_with_their_own_plan<
     }
     let single = Ppdu::Single(harness.single());
     let aggregate = Ppdu::Aggregate(harness.aggregate());
-    for (first, category, ppdu) in [(1, Ac::Voice, single), (3, Ac::Video, aggregate)] {
+    for (tags, category, ppdu) in [([1, 2], Ac::Voice, single), ([3, 4], Ac::Video, aggregate)] {
         harness.hold(category);
-        for tag in [first, first + 1] {
+        for tag in tags {
             lay(harness, category, tag, 24).expect("a buffer is free");
         }
-        let mut choice = Choice::new(Some(ppdu), &[first + 1], harness.contention());
+        let mut choice = Choice::new(Some(ppdu), &tags[1..], harness.contention());
         assert_eq!(
             harness.port().publish(category, &mut choice),
             Published::Sent
@@ -1022,10 +1032,18 @@ pub fn two_chains_out_each_settle_with_their_own_plan<
     }
     assert_eq!(settle_back(harness), None, "both are on the air");
     harness.answer(Ac::Video, Answer::Ack);
-    assert_eq!(settle_back(harness), Some((Ac::Video, H::told(&aggregate))));
+    assert_eq!(
+        settle_back(harness),
+        Some((Ac::Video, H::told(&aggregate))),
+        "the aggregate comes back with its own plan"
+    );
     assert_eq!(settle_back(harness), None, "the first is on the air");
     harness.answer(Ac::Voice, Answer::Ack);
-    assert_eq!(settle_back(harness), Some((Ac::Voice, H::told(&single))));
+    assert_eq!(
+        settle_back(harness),
+        Some((Ac::Voice, H::told(&single))),
+        "the single comes back with its own plan"
+    );
     assert_eq!(settle_back(harness), None, "each settles once");
     drop(harness.went());
     drain(harness, Ac::Voice);
@@ -1131,7 +1149,7 @@ pub fn a_withdrawal_takes_the_oldest_that_waits<
         );
         assert_eq!(
             now(harness, Ac::Background),
-            (3 - usize::from(tag), 0, HardwareIs::Free)
+            (3_usize.saturating_sub(tag.into()), 0, HardwareIs::Free)
         );
     }
     assert_eq!(harness.port().withdraw(Ac::Background), None);
@@ -1368,8 +1386,8 @@ pub fn a_stop_ends_the_air_and_drops_nothing<
         }
         assert_eq!(now(harness, category), (0, 0, HardwareIs::Free));
     }
-    for tag in 0..FRAMES {
-        lay(harness, Ac::Background, tag as u8, 8).expect("every buffer is free again");
+    for tag in (0_u8..).take(FRAMES) {
+        lay(harness, Ac::Background, tag, 8).expect("every buffer is free again");
     }
     drain(harness, Ac::Background);
     harness.answer(Ac::Voice, Answer::Ack);
@@ -1465,7 +1483,7 @@ pub fn a_block_is_lent_for_no_queue_and_laid_in_one<
     assert_eq!(free(harness), FRAMES);
     let first = whole(harness, 2, 40);
     let other = whole(harness, 9, 30);
-    assert_eq!(free(harness), FRAMES - 2);
+    assert_eq!(free(harness), FRAMES.saturating_sub(2));
     assert_eq!(harness.port().rooms_out().get(), 0, "it is no room");
     harness.port().disown(Ac::BestEffort);
     harness.stop();
@@ -1487,7 +1505,7 @@ pub fn a_block_is_lent_for_no_queue_and_laid_in_one<
         .lay_block::<Station, u8>(Ac::BestEffort, other, length, |_| Err(7));
     assert_eq!(refused, Err(7));
     assert_eq!(now(harness, Ac::BestEffort).0, 2);
-    assert_eq!(free(harness), FRAMES - 2);
+    assert_eq!(free(harness), FRAMES.saturating_sub(2));
     let unused = whole(harness, 3, 24);
     harness.port().block_unused(unused);
     drop(harness.went());
@@ -1612,7 +1630,8 @@ pub fn a_single_that_asks_for_a_block_ack_is_told_it<
         assert_eq!(settled.len(), 1);
         assert_eq!(
             settled[0].report,
-            bits.map(|bits| BlockAckReport::new(start, bits))
+            bits.map(|bits| BlockAckReport::new(start, bits)),
+            "the window and the bits of the answer"
         );
         // One that nothing answered was not delivered, by an ACK or without one either.
         assert_eq!(settled[0].response, bits.map(|_| Response::Solicited));

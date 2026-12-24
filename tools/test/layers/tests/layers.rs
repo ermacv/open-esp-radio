@@ -12392,18 +12392,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "protocols/ieee80211/testing/conformance/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the suite's checks are assertions over a test's port",
-    ),
-    (
-        "protocols/ieee80211/testing/conformance/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_PORT,
-    ),
-    (
-        "protocols/ieee80211/testing/conformance/src/lib.rs",
         "clippy::expect_used",
         1,
         "the suite's checks are assertions over a test's port",
@@ -12425,12 +12413,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::unwrap_used",
         1,
         "the suite's checks are assertions over a test's port",
-    ),
-    (
-        "protocols/ieee80211/testing/model/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_PORT,
     ),
     (
         "tools/fw/src/main.rs",

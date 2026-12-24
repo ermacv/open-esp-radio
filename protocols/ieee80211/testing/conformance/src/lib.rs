@@ -1,9 +1,4 @@
 #![expect(
-    clippy::cast_possible_truncation,
-    reason = "the port over the MAC's unit"
-)]
-#![expect(
-    clippy::arithmetic_side_effects,
     clippy::panic,
     clippy::expect_used,
     clippy::unwrap_used,
@@ -40,9 +35,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     InterfaceRights, InterfaceRole, KeyIs, KeyNow, KeyPlace, KeyStays, KeyWritten, Layout,
     LayoutRights, LinkCommands, LiveRunning, NewGroup, NewPairwise, PairwiseSlot, PortBase,
     PortWake, RadioLayout, RadioPort, ReceivePort, Rest, RetunePoll, Retuning, Round, RuleIs,
-    RuleNow, RulePlace, Running, RxCryptoStatus, RxEvidence, RxMetadata, Signal, StartFailed,
-    StartPoll, Starting, Station, StationHe, StationReceive, StopFrom, StopPoll, StopRight,
-    Stopped, Stopping, TransmitGate, ValueCommand,
+    RuleNow, RulePlace, Running, RxCryptoStatus, RxEvidence, RxHead, RxMetadata, Signal,
+    StartFailed, StartPoll, Starting, Station, StationHe, StationReceive, StopFrom, StopPoll,
+    StopRight, Stopped, Stopping, TransmitGate, ValueCommand,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
@@ -313,7 +308,7 @@ pub const QOS_DATA: [u8; 26] = [
 
 /// A received QoS Data MPDU with a body of `len` octets.
 pub fn data_mpdu(len: usize) -> Vec<u8> {
-    let mut bytes = std::vec![0_u8; QOS_DATA.len() + len];
+    let mut bytes = std::vec![0_u8; QOS_DATA.len().saturating_add(len)];
     bytes[..QOS_DATA.len()].copy_from_slice(&QOS_DATA);
     bytes
 }
@@ -843,27 +838,28 @@ fn station_up<'id, H, const P: usize, const G: usize, const A: usize>(
     changed(harness, &before, "receive rule");
 }
 
-/// Take down what [`station_up`] set up but its pairwise key, which the
-/// caller removed: its group key, its agreement and its rule.
+/// Take down what [`station_up`] set up but its rule, which the caller ended: its pairwise
+/// key, its group key and its agreement.
 fn station_rest_down<'id, H, const P: usize, const G: usize, const A: usize>(
     harness: &mut H,
     places: &mut StationPlaces<'id>,
 ) where
     H: Harness<'id, StationAccessPointLayout<P, G, A>>,
 {
+    remove_key(harness.port(), &mut places.pairwise);
     remove_group(harness.port(), &mut places.group);
     disagree(harness.port(), &mut places.agreement);
-    end_rule(harness.port(), &mut places.receive);
 }
 
-/// Take the station down: its pairwise key, then the rest.
+/// Take the station down: its rule first, so that nothing of it is received under a key that
+/// goes, then the rest.
 fn station_down<'id, H, const P: usize, const G: usize, const A: usize>(
     harness: &mut H,
     places: &mut StationPlaces<'id>,
 ) where
     H: Harness<'id, StationAccessPointLayout<P, G, A>>,
 {
-    remove_key(harness.port(), &mut places.pairwise);
+    end_rule(harness.port(), &mut places.receive);
     station_rest_down::<H, P, G, A>(harness, places);
 }
 
@@ -871,7 +867,7 @@ fn station_down<'id, H, const P: usize, const G: usize, const A: usize>(
 /// one radio. The access point is set up with a client's key, an agreement
 /// with it and its rule; the station with its pairwise key, a group key, an
 /// agreement and its rule. The station is taken down to its whole bundle
-/// while the access point runs: between its key's removal and the rest,
+/// while the access point runs, its rule first: between the rule's end and the rest,
 /// the access point's waiting frame goes on the air in a chain of one for
 /// the access point's link and ends acknowledged, settled. The station
 /// then holds nothing in the hardware, and the access point holds what it
@@ -932,7 +928,7 @@ pub fn one_stops_while_the_other_runs<'id, H, const P: usize, const G: usize, co
     );
     let ap_up = harness.interface_state::<AccessPoint>();
     // The station goes down while the access point's frame goes and ends.
-    remove_key(harness.port(), &mut places.pairwise);
+    end_rule(harness.port(), &mut places.receive);
     harness.release_air();
     harness.send::<AccessPoint>(WmmAccessCategory::Voice);
     assert_eq!(
@@ -961,9 +957,9 @@ pub fn one_stops_while_the_other_runs<'id, H, const P: usize, const G: usize, co
     );
     station_down::<H, P, G, A>(harness, &mut places);
     // The access point goes down in its turn.
+    end_rule(harness.port(), &mut ap_rule);
     remove_key(harness.port(), &mut ap_key);
     disagree(harness.port(), &mut ap_agreement);
-    end_rule(harness.port(), &mut ap_rule);
     ap_slots.insert(0, home_slot(ap_key));
     let (ap_agreement, ()) = ap_agreement.into_slot(harness.port(), |()| ());
     ap_agreements.insert(0, ap_agreement);
@@ -1616,7 +1612,7 @@ pub fn the_receive_fact_stands_while_a_round_has_work<'id, H, const G: usize, co
     let staging = <H::Port as ReceivePort<'id>>::STAGING;
     let (running, _live) = run(harness, &mut rights);
     assert_eq!(receive_fact(harness), Signal::Quiet, "nothing waits");
-    for _ in 0..staging + 1 {
+    for _ in 0..=staging {
         harness.land(&data_mpdu(20));
     }
     for _ in 0..2 {
@@ -1712,6 +1708,102 @@ pub fn the_transmit_fact_stands_until_the_settlement<'id, H, const G: usize, con
     retire_whole(harness, rights);
 }
 
+/// How many places take a unit now: the ring is filled past them, one round after another
+/// takes what it is handed, and every unit goes back.
+fn places_free<'id, H, L: Layout>(harness: &mut H) -> usize
+where
+    H: Harness<'id, L>,
+{
+    let staging = <H::Port as ReceivePort<'id>>::STAGING;
+    let mut taken = Vec::new();
+    // A round takes one at least while a place is free.
+    for _ in 0..=staging {
+        harness.land(&data_mpdu(20));
+        let mut round = Round::open(harness.port(), NOW);
+        while let Some(unit) = round.staged() {
+            taken.push(unit.take());
+        }
+        let _ = round.close();
+    }
+    let free = taken.len();
+    let mut round = Round::open(harness.port(), NOW);
+    for unit in taken {
+        round.release(unit);
+    }
+    let _ = round.close();
+    rounds_until_quiet(harness, staging.saturating_add(1));
+    free
+}
+
+/// A frame of each kind that a round hands, of its own length and octets: a data frame, a
+/// management frame and a BlockAckReq.
+fn three_frames() -> [Vec<u8>; 3] {
+    let filled = |control: [u8; 2], len: usize| {
+        let mut bytes: Vec<u8> = (0..len)
+            .map(|at| at.to_le_bytes()[0] ^ control[0])
+            .collect();
+        bytes[..2].copy_from_slice(&control);
+        bytes
+    };
+    [
+        // QoS Data from the DS; a Probe Response; a BlockAckReq.
+        filled([0x88, 0x02], 61),
+        filled([0x50, 0x00], 40),
+        filled([0x84, 0x00], 20),
+    ]
+}
+
+/// **What lands is handed as it landed**: a round hands the ring's units in the order they
+/// came, each with its own octets, all of them and no more, and with the head that its Frame
+/// Control says. A unit that is taken keeps its octets while the ring goes round behind it.
+pub fn what_lands_is_handed_as_it_landed<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    let (running, _live) = run(harness, &mut rights);
+    let frames = three_frames();
+    for frame in &frames {
+        harness.land(frame);
+    }
+    let mut round = Round::open(harness.port(), NOW);
+    let mut handed = Vec::new();
+    let mut kept = None;
+    while let Some(unit) = round.staged() {
+        let view = unit.view();
+        handed.push((view.bytes.to_vec(), Some(*view.head)));
+        if kept.is_none() {
+            kept = Some(unit.take());
+        }
+    }
+    let _ = round.close();
+    let landed: Vec<_> = frames
+        .iter()
+        .map(|frame| (frame.clone(), RxHead::of(frame)))
+        .collect();
+    assert_eq!(
+        handed, landed,
+        "each unit's octets and head, in the ring's order"
+    );
+    let kept = kept.expect("the ring held a unit");
+    for _ in 0..<H::Port as ReceivePort<'id>>::STAGING {
+        harness.land(&frames[2]);
+        rounds_until_quiet(harness, 1);
+    }
+    let round = Round::open(harness.port(), NOW);
+    assert_eq!(
+        round.unit(&kept).bytes,
+        frames[0],
+        "a unit that is taken keeps its octets"
+    );
+    let mut round = round;
+    round.release(kept);
+    let _ = round.close();
+    stop(harness, &mut rights, running);
+    retire_whole(harness, rights);
+}
+
 /// **6. A unit is in one of** the ring, a staging place (staged, taken or
 /// lent), gone: a round hands what the ring held, a unit not taken goes
 /// back, a lent one comes home when the network drops it.
@@ -1738,10 +1830,18 @@ pub fn a_unit_is_in_one_place<'id, H, const G: usize, const A: usize>(
         harness.port().poll_units_home(&mut cx()).is_pending(),
         "a lent unit keeps the network's units out"
     );
+    // The unit that was not taken went back: every place but the lent one takes another.
+    let staging = <H::Port as ReceivePort<'id>>::STAGING;
+    assert_eq!(
+        places_free(harness),
+        staging.saturating_sub(1),
+        "the unit not taken left its place"
+    );
     drop(unit);
     let round = Round::open(harness.port(), NOW);
     assert_eq!(round.reclaimed(), 1, "the lent unit came home");
     let _ = round.close();
+    assert_eq!(places_free(harness), staging, "every place is free");
     assert!(harness.port().poll_units_home(&mut cx()).is_ready());
     stop(harness, &mut rights, running);
 }
@@ -1867,19 +1967,16 @@ pub fn a_round_services_the_ring_once<'id, H, const G: usize, const A: usize>(
     H: Harness<'id, StationLayout<G, A>>,
 {
     let (running, _live) = run(harness, &mut rights);
-    for _ in 0..places + 2 {
+    for _ in 0..places.saturating_add(2) {
         harness.land(&data_mpdu(20));
     }
     let before = services(harness);
     let mut round = Round::open(harness.port(), NOW);
-    let mut handed = 0;
-    while let Some(_unit) = round.staged() {
-        handed += 1;
-    }
+    let handed = core::iter::from_fn(|| round.staged().map(drop)).count();
     let _ = round.close();
     assert_eq!(handed, places, "a round hands what one service staged");
     assert_eq!(
-        services(harness) - before,
+        services(harness).wrapping_sub(before),
         1,
         "a round services the ring once"
     );
@@ -1902,12 +1999,18 @@ pub fn an_unclassifiable_frame_goes_back_at_its_staging<'id, H, const G: usize, 
     harness.land(&data_mpdu(20));
     let before = dropped(harness);
     let mut round = Round::open(harness.port(), NOW);
-    let mut handed = 0;
-    while let Some(_unit) = round.staged() {
-        handed += 1;
-    }
+    let handed = core::iter::from_fn(|| round.staged().map(drop)).count();
     let _ = round.close();
     assert_eq!(handed, 1, "the data frame is handed");
-    assert_eq!(dropped(harness) - before, 1, "the other is counted");
+    assert_eq!(
+        dropped(harness).wrapping_sub(before),
+        1,
+        "the other is counted"
+    );
+    assert_eq!(
+        places_free(harness),
+        <H::Port as ReceivePort<'id>>::STAGING,
+        "it keeps no place"
+    );
     stop(harness, &mut rights, running);
 }
