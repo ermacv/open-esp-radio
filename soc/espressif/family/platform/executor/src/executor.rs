@@ -291,7 +291,7 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
         ready_roots::<T, R, SWI>();
         loop {
             round::<B, T, R, SWI>(&mut roots);
-            wait_for_work::<B, T, SWI>();
+            wait_for_work::<B, T, R, SWI>();
         }
     }
 
@@ -322,7 +322,7 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
         loop {
             round::<B, T, R, SWI>(&mut roots);
             match roots.standing() {
-                crate::task::Standing::Running => wait_for_work::<B, T, SWI>(),
+                crate::task::Standing::Running => wait_for_work::<B, T, R, SWI>(),
                 crate::task::Standing::Ended => break,
             }
         }
@@ -526,12 +526,14 @@ pub(crate) fn pend_task<B: Binding>(swi: SoftwareInterrupt) {
     }
 }
 
-fn wait_for_work<B: Binding, T: Tasks<Binding = B>, const SWI: u8>() {
+fn wait_for_work<B: Binding, T: Tasks<Binding = B>, R: crate::task::Roots, const SWI: u8>() {
     let swi = const { SoftwareInterrupt::constant::<SWI>() };
     oer_portable_machine_riscv::interrupt_free(|| {
         // ORDERING: Acquire: pairs with a pend's `Release` store of 1, so the
         // ready mark the waker wrote before it is seen by `any` below.
-        if swi.at(&WORK_PENDING.0).load(Ordering::Acquire) == 0 && !swi.at(&READY).any() {
+        if swi.at(&WORK_PENDING.0).load(Ordering::Acquire) == 0
+            && !swi.at(&READY).any(crate::task::root_end::<T, R>())
+        {
             crate::chip::wait_for_interrupt::<B, T>();
         }
     });

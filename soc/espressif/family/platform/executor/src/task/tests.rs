@@ -263,7 +263,7 @@ fn a_waker_marks_its_task_ready_and_pends_its_executor() {
     let clone = waker.clone();
     clone.wake();
     assert_eq!(pends(EXECUTOR), before + 1);
-    assert!(ready(EXECUTOR).expect("a test executor").any());
+    assert!(ready(EXECUTOR).expect("a test executor").any(Set::COUNT));
     assert!(!round::<Set>(current));
     assert_eq!(seen[2].polls.get(), 2);
 }
@@ -633,7 +633,7 @@ fn a_signal_raised_for_a_thread_executor_task_wakes_it() {
     assert_eq!(taken.load(Ordering::Relaxed), 0b10);
     // Without a new fact the task stays asleep.
     assert!(!run_round::<Set>());
-    assert!(!ready(EXECUTOR).expect("a test executor").any());
+    assert!(!ready(EXECUTOR).expect("a test executor").any(Set::COUNT));
 }
 
 #[test]
@@ -762,7 +762,37 @@ fn roots_have_ended_once_each_has_finished_and_cleared_marks_poll_nobody() {
     assert_eq!((first_polls.get(), second_polls.get()), (2, 1));
     ready.mark(3);
     ready.clear();
-    assert!(!ready.any());
+    assert!(!ready.any(MAX_TASKS));
+}
+
+/// A waker of an earlier run's second task wakes into a run of one root: nobody takes its mark,
+/// and the executor does not stay awake for it.
+#[test]
+fn a_mark_past_the_last_root_keeps_nobody_awake() {
+    struct NoTasks;
+    impl Tasks for NoTasks {
+        type Binding = TestBinding;
+        const EXECUTOR: u8 = EXECUTOR;
+        const COUNT: u8 = 0;
+        fn poll(_: u8, _: &PollToken<Self>, _: &mut Context<'_>) {}
+    }
+    let current = current();
+    let (polls, named) = (Cell::new(0), Cell::new(None));
+    let mut one = core::pin::pin!(Counted {
+        polls: &polls,
+        named: &named,
+        finish_at: u32::MAX,
+    });
+    let mut roots = Root::new(one.as_mut());
+    let ready = ready(EXECUTOR).expect("a test executor");
+    ready.mark(0);
+    ready.mark(1);
+    assert!(!round_with::<NoTasks, _>(current, &mut roots));
+    assert_eq!(polls.get(), 1);
+    // Its own task's mark is asked for as before.
+    ready.mark(0);
+    assert!(ready.any(1));
+    ready.clear();
 }
 
 #[test]
