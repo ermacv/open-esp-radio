@@ -136,10 +136,11 @@ pub fn mac_hand_over<S, P>(
     )
 }
 
-/// What the port's task is pended for: a chain's end, however it ended, and the fatal assertion.
+/// What the port's task is pended for: the ends of a chain that the transmit device takes, and
+/// the fatal assertion. A collision of two queues is none of them: the station's mask holds its
+/// cause closed, and the device has no such end.
 const PORTS: MacInterruptSeenSet = MacInterruptSeen::TxComplete
     .set()
-    .union(MacInterruptSeen::TxQueueCollision.set())
     .union(MacInterruptSeen::TxTimeout.set())
     .union(MacInterruptSeen::FatalAssertion.set());
 

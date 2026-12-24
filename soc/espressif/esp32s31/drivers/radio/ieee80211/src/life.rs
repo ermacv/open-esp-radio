@@ -5,7 +5,7 @@
 //!   session, the MAC's fatal assertion) into the contract's one signal
 //!   ([`Facts::needs_stop`](oer_protocols_ieee80211_contracts_lower_mac::Facts::needs_stop)).
 //! - [`Rights`] makes the contract's rights. The radio is said to be stopped for the MAC at its
-//!   reset alone, or for one that never came: each of the two is lent to the call.
+//!   reset, which is lent to the call, or at a failed start by the session's word that none came.
 
 use oer_protocols_ieee80211_contracts_lower_mac::{
     LiveRunning, PortKey, Retired, RetuneFailed, Retuning, Running, Signal, Starting, StopFrom,
@@ -19,10 +19,9 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
 use crate::{MacSeen, link::NoRadio, link::StopNeeded, transmit::TxIndication};
 
 /// Whether the port needs a stop, over one run.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Need {
     /// Nobody asked.
-    #[default]
     None,
     /// One did, and the stop is not asked yet.
     Stands,
@@ -95,7 +94,8 @@ impl TxIndication for Needs {
 
 /// Why a start that failed leaves the radio stopped.
 pub enum NotRunning<'m, M: MacPlacement> {
-    /// The session had no MAC to lend: nothing began.
+    /// The session had no MAC to lend: nothing began. It is the session's word and no proof: only
+    /// the port, whose question it answers, hands it on.
     NoMac(NoRadio),
     /// The MAC is at its reset.
     Reset(&'m ResetMac<M>),

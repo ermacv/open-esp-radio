@@ -181,22 +181,26 @@ fn each_kind_of_sample_is_latched_acknowledged_and_pends_whom_it_names() {
     );
     assert_eq!(seen.take(), auxiliary);
 
-    // A chain's end, however it ended: latched, and the port pended alone.
-    for end in [
-        MacInterruptSeen::TxComplete,
-        MacInterruptSeen::TxQueueCollision,
-        MacInterruptSeen::TxTimeout,
-    ] {
+    // A chain's end, completed or timed out: latched, and the port pended alone.
+    for end in [MacInterruptSeen::TxComplete, MacInterruptSeen::TxTimeout] {
         let end = end.set();
         assert_eq!(enter(None, end), (std::vec![Ack::Status(end)], [0, 1]));
         assert_eq!(seen.take(), end);
     }
 
-    // A chain's end with a receive pends both, an unhandled cause nobody.
+    // A chain's end with a receive pends both; an unhandled cause nobody, and neither does a
+    // collision of queues, which is no end of a chain here.
     let both = rx.union(MacInterruptSeen::TxComplete.set());
     assert_eq!(enter(None, both).1, [1, 1]);
-    assert_eq!(enter(None, MacInterruptSeen::Unhandled.set()).1, [0, 0]);
-    assert_eq!(seen.take(), both.union(MacInterruptSeen::Unhandled.set()));
+    let others = [
+        MacInterruptSeen::Unhandled,
+        MacInterruptSeen::TxQueueCollision,
+    ];
+    for other in others {
+        assert_eq!(enter(None, other.set()).1, [0, 0]);
+    }
+    let [unhandled, collision] = others.map(MacInterruptSeen::set);
+    assert_eq!(seen.take(), both.union(unhandled).union(collision));
 
     // A fatal word with a receive: kept, latched, its RAW sample
     // acknowledged, the receive still pends, and the port is pended for its stop.
