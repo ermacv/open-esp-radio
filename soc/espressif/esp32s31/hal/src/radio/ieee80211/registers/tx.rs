@@ -59,7 +59,7 @@ pub struct MacOrdinaryTxQueueSnapshot {
     /// The snapshot is a sequence of reads, not an atomic hardware capture.
     pub mac_active_state: u8,
     /// Cumulative hang counters sampled independently of queue/activity state.
-    pub hang: crate::radio::ieee80211::registers::rx::statistics::MacRxHangStatistics,
+    pub hang: oer_ip_espressif_wifi_mac_block::HangStatistics,
     /// Global wrapping 16-bit RX progress counters, sampled independently.
     pub rx_mpdu_count: u16,
     pub rx_signal_count: u16,
@@ -1022,7 +1022,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             cca_force: cca.force().to_u8(),
             cca_aux_force: cca.phy_aux_force().to_u8(),
             mac_active_state: self.mac_activity().number(),
-            hang: self.rx_hang_statistics_snapshot(),
+            hang: self.mac.hang_statistics(),
             rx_mpdu_count: rx.read_mpdu_and_cfo().mpdu_count(),
             rx_signal_count: rx.read_signal_field().count(),
             rx_end_count: rx.read_end().count(),

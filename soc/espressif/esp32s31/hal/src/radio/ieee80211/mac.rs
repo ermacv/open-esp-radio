@@ -5,10 +5,7 @@
 //! Bluetooth, BLE or IEEE 802.15.4 PHY paths.
 
 pub use crate::types::{
-    MacInterface, MacKeyInstallOutcome, MacPti, MacRoleReceivePolicy, MacRxDecodeErrorStatistics,
-    MacRxDecodeErrorStatisticsDelta, MacRxHangStatistics, MacRxHangStatisticsDelta,
-    MacRxPrimaryStatistics, MacRxPrimaryStatisticsDelta, MacRxStatisticsSnapshot,
-    MacStaApReceivePlan, MacStaPolicyMode, MacTxPowerTable, MacTxPtiCount, MacTxPtiProgram,
+    MacInterface, MacKeyInstallOutcome, MacPti, MacTxPowerTable, MacTxPtiCount, MacTxPtiProgram,
     MacTxQueueIndex, MacTxStatisticsSnapshot, RxBlockAckEntrySnapshot,
 };
 
@@ -19,6 +16,9 @@ use crate::types::{
     MacHeMpduLength, MacHeTbLinkReservation, MacHeTbProgramError, MacHeTbTidLimit, MacHeTid,
     MacHeTriggerTxQueueSnapshot, MacKeyEntryIndex, MacOrdinaryTxQueueSnapshot,
     MacRxBlockAckEntryIndex, MacRxBlockAckStartingSequence, MacRxBlockAckTid, MacRxBlockAckWindow,
+};
+use oer_ip_espressif_wifi_mac_block::{
+    ReceivePolicy, ReceiveStatistics, StationAccessPointPlan, StationPolicyMode,
 };
 
 use oer_portable_time_contracts_settle::SettleLimit;
@@ -172,11 +172,11 @@ impl<'registers> WifiMacHal<'registers> {
     }
 
     pub fn configure_open_promiscuous_receive(&mut self) {
-        self.pac_mut().configure_open_mac_promiscuous_receive();
+        self.pac_mut().mac.open_promiscuous_receive();
     }
 
     pub fn disable_open_mac_promiscuous_receive(&mut self) {
-        self.pac_mut().disable_open_mac_promiscuous_receive();
+        self.pac_mut().mac.close_promiscuous_receive();
     }
 
     /// Read the calibrated baseband noise-floor observation used by link
@@ -200,7 +200,7 @@ impl<'registers> WifiMacHal<'registers> {
 
     /// Publish one interface BSSID through the complete register transaction.
     pub fn program_interface_bssid(&mut self, interface: MacInterface, bssid: [u8; 6]) {
-        self.pac_mut().program_interface_bssid(interface, bssid);
+        self.pac_mut().mac.publish_bssid(interface, bssid);
     }
 
     /// Publish the receive address and BSSID using two complete vendor leaves.
@@ -210,53 +210,53 @@ impl<'registers> WifiMacHal<'registers> {
     }
 
     /// Apply one exact reviewed role-policy transaction.
-    pub fn configure_role_receive_policy(&mut self, policy: MacRoleReceivePolicy) {
-        self.pac_mut().apply_role_receive_policy(policy);
+    pub fn configure_role_receive_policy(&mut self, policy: ReceivePolicy) {
+        self.pac_mut().mac.set_receive_policy(policy);
     }
 
     pub fn configure_station_receive_policy(&mut self, bssid: [u8; 6]) {
-        self.pac_mut().apply_sta_link_receive_policy(bssid);
+        self.pac_mut().mac.receive_as_station(bssid);
     }
 
     /// Apply only the exact vendor policy-six register transaction.
     /// Connected-STA entry normally uses [`Self::configure_station_receive_policy`]
     /// so the open scan/sniffer frontier is closed first.
-    pub fn configure_station_policy_six(&mut self, bssid: [u8; 6], mode: MacStaPolicyMode) {
-        self.configure_role_receive_policy(MacRoleReceivePolicy::Station { bssid, mode });
+    pub fn configure_station_policy_six(&mut self, bssid: [u8; 6], mode: StationPolicyMode) {
+        self.configure_role_receive_policy(ReceivePolicy::Station { bssid, mode });
     }
 
     /// Apply the scan's station policy: Mode2 without the unicast BSSID check.
     pub fn configure_station_scan_policy(&mut self, bssid: [u8; 6]) {
-        self.pac_mut().apply_sta_scan_policy(bssid);
+        self.pac_mut().mac.receive_as_scanning_station(bssid);
     }
 
     pub fn configure_access_point_receive_policy(&mut self, address: [u8; 6]) {
-        self.configure_role_receive_policy(MacRoleReceivePolicy::AccessPoint { address });
+        self.configure_role_receive_policy(ReceivePolicy::AccessPoint { address });
     }
 
     pub fn disable_access_point_receive_policy(&mut self) {
-        self.configure_role_receive_policy(MacRoleReceivePolicy::AccessPointDisabled);
+        self.configure_role_receive_policy(ReceivePolicy::AccessPointDisabled);
     }
 
     pub fn disable_station_receive_policy(&mut self) {
-        self.configure_role_receive_policy(MacRoleReceivePolicy::StationDisabled);
+        self.configure_role_receive_policy(ReceivePolicy::StationDisabled);
     }
 
     /// Disable both receive contexts in the order of the role-neutral suffix
     /// of vendor `wifi_set_rx_policy(0)`.
     pub fn disable_all_role_receive_policies(&mut self) {
-        self.pac_mut().disable_all_role_receive_policies();
+        self.pac_mut().mac.disable_receive_policies();
     }
 
     /// Program both reviewed receive contexts as one register composition.
     ///
     /// This does not claim simultaneous runtime ownership or select a channel.
-    pub fn configure_sta_ap_receive_plan(&mut self, plan: MacStaApReceivePlan) {
-        self.pac_mut().apply_sta_ap_receive_plan(plan);
+    pub fn configure_sta_ap_receive_plan(&mut self, plan: StationAccessPointPlan) {
+        self.pac_mut().mac.receive_as_station_and_access_point(plan);
     }
 
-    pub fn receive_statistics_snapshot(&self) -> MacRxStatisticsSnapshot {
-        self.pac().rx_statistics_snapshot()
+    pub fn receive_statistics_snapshot(&self) -> ReceiveStatistics {
+        self.pac().mac.receive_statistics()
     }
 
     pub fn transmit_statistics_snapshot(&self) -> MacTxStatisticsSnapshot {
@@ -428,7 +428,7 @@ impl<'registers> WifiMacHal<'registers> {
     }
 
     pub fn rx_buffer_full_count(&mut self) -> u16 {
-        self.pac_mut().mac_rx_buffer_full_count()
+        self.pac_mut().mac.receive_buffer_full_count()
     }
 
     pub fn station_tsf(&mut self) -> u64 {

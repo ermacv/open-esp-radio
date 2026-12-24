@@ -28,6 +28,8 @@ pub mod registers {
 mod mac;
 
 pub use mac::{
-    ColdPriorities, ColdStart, DelaySlot, MINIMUM_TX_POWER_DBM, MINIMUM_TX_POWER_HIGH,
-    MINIMUM_TX_POWER_LOW, Mac, Priorities, Pti, interface_index,
+    ColdPriorities, ColdStart, DecodeErrorStatistics, DecodeErrorStatisticsDelta, DelaySlot,
+    HangStatistics, HangStatisticsDelta, MINIMUM_TX_POWER_DBM, MINIMUM_TX_POWER_HIGH,
+    MINIMUM_TX_POWER_LOW, Mac, PrimaryStatistics, PrimaryStatisticsDelta, Priorities, Pti,
+    ReceivePolicy, ReceiveStatistics, StationAccessPointPlan, StationPolicyMode, interface_index,
 };

@@ -130,7 +130,7 @@ impl<M: MacPlacement> ResetMac<M> {
         walker.clear_mac_rx_walker_enable();
 
         // Complete four-queue direct/leaf transaction from `hal_init`.
-        registers.initialize_cold_receive_policy();
+        registers.mac.init_receive_policies();
 
         // `mac_rxbuf_init`'s prefix is the receive ring's cold publication's,
         // before its one BASE (`RxRing::publish_cold`).

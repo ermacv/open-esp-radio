@@ -571,7 +571,6 @@ pub mod interrupt;
 pub mod phy_rate;
 pub mod rx;
 pub mod slow_clock;
-pub mod sniffer;
 pub mod softap_tsf;
 pub mod tsf;
 pub mod tx;
@@ -594,16 +593,8 @@ pub use interrupt::{
     MacInterruptSnapshot, MacPowerInterruptCause, MacPowerInterruptObservation,
     MacPowerInterruptRegisters, MacPowerInterruptSnapshot, MacRxInterrupts, MacRxLane,
 };
+pub use rx::dma::MacRxNextDescriptorObservation;
 pub use rx::walker::{Reload, Walker};
-pub use rx::{
-    dma::MacRxNextDescriptorObservation,
-    policy::{MacRoleReceivePolicy, MacStaApReceivePlan, MacStaPolicyMode},
-    statistics::{
-        MacRxDecodeErrorStatistics, MacRxDecodeErrorStatisticsDelta, MacRxHangStatistics,
-        MacRxHangStatisticsDelta, MacRxPrimaryStatistics, MacRxPrimaryStatisticsDelta,
-        MacRxStatisticsSnapshot,
-    },
-};
 pub use slow_clock::MacRtcCalibration;
 pub use tsf::StaTbttSchedule;
 pub use tx::{
