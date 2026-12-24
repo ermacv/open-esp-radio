@@ -43,9 +43,11 @@ The chip's other operations of the MAC reach its divisions by name.
 
 A test runs an operation and the generated accessors with literal values over two
 journals, from words of zeros and of ones, and compares every access and fence.
-What the literals mean is the vendor's: the pair `mac-start` of
-[the vendor's runs](../../../../tools/vendor/run/README.md) runs `hal_init` whole
-against the preparation made of them.
+What the literals mean is the vendor's: the pairs of
+[the vendor's runs](../../../../tools/vendor/run/README.md) run `hal_init`,
+`hal_deinit`, `hal_mac_deinit` and `hal_mac_tx_set_ppdu` whole against what is
+made of them. A chain of these tests lies in a window of memory of their own:
+the unit knows no chip, and so no chip's window.
 
 ## Interface contexts
 
