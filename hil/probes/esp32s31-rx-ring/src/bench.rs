@@ -118,6 +118,7 @@ fn spin(cycles: u32) {
 }
 
 const MICRO: u32 = 320;
+const TIMER: u32 = 0x2010_4df0;
 
 /// One raise and one closing store `delay` turns later: the store's address, for the place at
 /// which an entry broke in, and the cycle behind it.
@@ -271,8 +272,16 @@ pub(crate) fn run(request: &Bench) -> Benched {
             let (mut deepest, mut latest) = (0u32, 0u32);
             for _ in 0..*trials {
                 arm(1, *clear);
+                // The MAC's own timer raises: its target three microseconds of its clock ahead.
+                if raise.address == TIMER {
+                    store(Store {
+                        address: TIMER + 4,
+                        value: read(0x2010_d800).wrapping_add(3),
+                        byte: false,
+                    });
+                }
                 let (label, cycle) = close_once(*raise, *close, u32::from(*delay));
-                spin(3 * MICRO);
+                spin(8 * MICRO);
                 let entries = ENTRIES.load(Relaxed);
                 let from = FROM.load(Relaxed);
                 match entries {

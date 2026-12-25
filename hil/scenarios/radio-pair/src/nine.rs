@@ -490,3 +490,95 @@ pub(crate) fn rest(cx: &mut Cx<'_>) -> Result<(), Failure> {
     keep(cx, RECEIVER, "n-rest", &table);
     Ok(())
 }
+
+/// C again, the cause raised by the MAC's own timer at its own moment.
+pub(crate) fn timer(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut table = Table::new();
+    up(cx)?;
+    let bit = 1 << 27;
+    let bank = FIRST;
+    steps(
+        cx,
+        &[
+            put(bank.clear, bit),
+            put(bank.enable, bit),
+            BenchStep::Store(line(true)),
+        ],
+    )?;
+    for (what, close, open) in [
+        ("line", line(false), line(true)),
+        ("enable", word(bank.enable, 0), word(bank.enable, bit)),
+        ("clear", word(bank.clear, bit), word(bank.clear, bit)),
+    ] {
+        for delay in (0..600).step_by(3) {
+            let answer = bench(
+                cx,
+                Bench::Close {
+                    raise: word(MAC + 0xdf0, 1),
+                    close,
+                    open,
+                    clear: word(bank.clear, bit),
+                    delay,
+                    trials: 200,
+                },
+            )?;
+            told(
+                &mut table,
+                json!({"closed by": what, "delay": delay, "answer": answer}),
+            );
+        }
+    }
+    keep(cx, RECEIVER, "n-timer", &table);
+    Ok(())
+}
+
+/// When source 121 rises, with the banks masked and as the product leaves them.
+pub(crate) fn source(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut table = Table::new();
+    let (at, _) = matrix(121);
+    for masked in [true, false] {
+        if masked {
+            up(cx)?;
+        } else {
+            fresh_receiver(cx, [2, 0, 0, 0, 0, 1])?;
+        }
+        let mut last = None;
+        let began = std::time::Instant::now();
+        while began.elapsed() < Duration::from_secs(15) {
+            let words = steps(
+                cx,
+                &[
+                    Read(at),
+                    Read(FIRST.raw),
+                    Read(SECOND.raw),
+                    Read(SECOND.enable),
+                    Read(0x2010_d8b8),
+                    Read(0x2010_d8b4),
+                ],
+            )?;
+            let up = words.first().map(|word| word & (1 << 25));
+            if up != last {
+                told(
+                    &mut table,
+                    json!({"masked": masked, "millis": began.elapsed().as_millis(), "matrix, raw, second raw, enable, power raw, enable": hexed(&words)}),
+                );
+                last = up;
+            }
+        }
+        for (what, store) in [
+            ("first clear", put(FIRST.clear, u32::MAX)),
+            ("second clear", put(SECOND.clear, u32::MAX)),
+            ("first raw 0", put(FIRST.raw, 0)),
+            ("second raw 0", put(SECOND.raw, 0)),
+            ("power clear", put(POWER.clear, u32::MAX)),
+        ] {
+            let words = steps(cx, &[store, Micros(2), Read(at)])?;
+            told(
+                &mut table,
+                json!({"masked": masked, "after": what, "matrix": hexed(&words)}),
+            );
+        }
+    }
+    keep(cx, RECEIVER, "n-source", &table);
+    Ok(())
+}
