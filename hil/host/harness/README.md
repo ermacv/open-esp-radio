@@ -13,7 +13,10 @@ role's image built with exactly those features); `main` then:
    device, refused by name for one of several; a role the scenario does not
    have is refused; the package's defaults otherwise) and every image
    shuffled by the one seed of `--layout-seed <number>`, if it is given
-   ([layout seed](../../../soc/espressif/family/contracts/layout/README.md#layout-seed));
+   ([layout seed](../../../soc/espressif/family/contracts/layout/README.md#layout-seed)).
+   An image that breaks a check goes on no board: the run ends here and names the check,
+   unless the command has `--diagnostic`, which is for probes alone
+   ([`cargo fw`](../../../tools/fw/README.md));
 2. leases the board (`--board`, or the one board of the image's chip with
    the `dut` role) from the LAB service
    ([lab/service](../../../lab/service/README.md)), which runs every
@@ -48,7 +51,8 @@ role's image built with exactly those features); `main` then:
    build (`build`: the features and the instrumentation the bundle recorded,
    `Cx::built`; `layout_seed`: the seed it recorded, or null; `elf`: the names of the
    image's ELF files in the same folder; `broken_checks`: each check of the linked image
-   that it did not pass, which the run's last line names too);
+   that it did not pass and that did not refuse it) and `diagnostic`, whether the command had the
+   flag. The run's last line names the flag and those checks too;
 7. checks the device at the end of the cases: one that runs the built image
    and left no request unconfirmed ends clean; one with a request whose
    outcome is unknown, or whose image does not answer, is reported. The

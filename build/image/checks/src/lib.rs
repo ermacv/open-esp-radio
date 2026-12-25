@@ -6,10 +6,8 @@
 //! The checks an image build runs when its caller requests them are
 //! assembled here.
 //!
-//! [`Gates`] are the checks an image build runs: `cargo fw build` enforces those
-//! of the interrupt stacks, of the task stacks, of large copies, of what a future
-//! holds of its own and of the loops that wait on cached memory; `cargo fw run` and the
-//! stand's harness report every check.
+//! [`Gates`] are the checks an image build runs. An image that goes on a board has to
+//! pass [`Enforced::for_a_board`], whichever command builds it.
 //! Every check reads what it needs from the chip profile and the stack
 //! policy, whatever the chip's boot kind. A requested check whose data is
 //! absent is a [`CheckResult::MissingContract`], which fails an enforced check: a
@@ -197,6 +195,35 @@ pub enum Check {
     Polls,
 }
 
+impl Check {
+    /// Every check.
+    const ALL: [Self; 8] = [
+        Self::Frames,
+        Self::Stack,
+        Self::Placement,
+        Self::Interrupts,
+        Self::Panics,
+        Self::Copies,
+        Self::Futures,
+        Self::Polls,
+    ];
+
+    /// Whether an image that breaks it goes on no board. Two are reports: the panic budgets,
+    /// which `CLAUDE.md` counts against a target and holds no build by, and the frames, whose
+    /// limit the images of `hil/images` do not hold yet.
+    const fn refuses(self) -> bool {
+        match self {
+            Self::Stack
+            | Self::Placement
+            | Self::Interrupts
+            | Self::Copies
+            | Self::Futures
+            | Self::Polls => true,
+            Self::Frames | Self::Panics => false,
+        }
+    }
+}
+
 /// Which requested checks must pass for the build to succeed.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum Enforced {
@@ -210,6 +237,16 @@ pub enum Enforced {
 }
 
 impl Enforced {
+    /// What every image passes before it goes on a board: each check but those that only report.
+    pub fn for_a_board() -> Self {
+        Self::Only(
+            Check::ALL
+                .into_iter()
+                .filter(|check| check.refuses())
+                .collect(),
+        )
+    }
+
     /// Whether the requested check `name` must pass. An audit is enforced
     /// only by [`Enforced::All`].
     pub fn requires(&self, name: &str) -> bool {
@@ -1350,6 +1387,17 @@ mod enforcement_tests {
             }
         }
         assert!(!Enforced::Only(BTreeSet::new()).requires(AUDIT));
+    }
+
+    #[test]
+    fn a_board_is_refused_an_image_by_each_check_but_the_two_reports() {
+        let board = Enforced::for_a_board();
+        for name in [STACK, INTERRUPTS, PLACEMENT, COPIES, FUTURES, POLLS] {
+            assert!(board.requires(name), "{name}");
+        }
+        for name in [FRAMES, PANICS] {
+            assert!(!board.requires(name), "{name}");
+        }
     }
 }
 

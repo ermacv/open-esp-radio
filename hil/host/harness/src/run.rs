@@ -5,6 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use oer_build_image_build::images::WhenBroken;
 use oer_hil_host_link::{Boot, BootStats, Health, Link, LinkError};
 use oer_protocols_hil_protocol::DecodeCounters;
 use oer_protocols_hil_protocol::base::{GetBootStatus, GetLinkHealth};
@@ -472,8 +473,7 @@ pub(crate) struct Ran {
     pub(crate) broken: Vec<Broken>,
 }
 
-/// A check that a run's image did not pass. A run builds its images with every check reported
-/// and none enforced, so what `cargo fw build` would refuse is named by the run.
+/// A check that a run's image did not pass: one that only reports, or any with `--diagnostic`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub(crate) struct Broken {
     /// The check, and of which of the image's two ELFs.
@@ -495,28 +495,16 @@ impl Broken {
     }
 }
 
-/// The end of a run's last line: each check that an image broke, by the image's name; nothing
-/// where every image holds them all.
-fn broken(scenario: &Scenario, devices: &[Ran]) -> String {
-    let named = scenario
-        .roles()
-        .iter()
-        .zip(devices)
-        .filter(|(_, device)| !device.broken.is_empty())
-        .map(|(role, device)| {
-            let checks = device
-                .broken
-                .iter()
-                .map(|broken| broken.check.as_str())
-                .collect::<Vec<_>>();
-            format!("{} broke {}", role.image, checks.join(", "))
-        })
-        .collect::<Vec<_>>();
-    if named.is_empty() {
-        String::new()
-    } else {
-        format!("; checks: {}", named.join("; "))
-    }
+/// The end of a run's last line ([`WhenBroken::told`]).
+fn told(scenario: &Scenario, devices: &[Ran], broken: WhenBroken) -> String {
+    broken.told(scenario.roles().iter().zip(devices).map(|(role, device)| {
+        let checks = device
+            .broken
+            .iter()
+            .map(|broken| broken.check.as_str())
+            .collect();
+        (role.image, checks)
+    }))
 }
 
 /// The results file of a run of `source`.
@@ -692,12 +680,12 @@ fn ready(link: &Link, boot: Boot, role: &Role, image_crc32: u32) -> Result<Boot,
 }
 
 /// Print the cleanup and the summary of `outcomes` to `out`, with the checks
-/// that the images of `devices` broke, which decide nothing; the
+/// that the images of `devices` broke and whether the run let them, which decide nothing; the
 /// scenario's verdict: a failure over an incomplete case over a pass, and a
 /// passing scenario whose `cleanup` was not clean is incomplete.
 pub fn summary(
     scenario: &Scenario,
-    devices: &[Ran],
+    (devices, broken): (&[Ran], WhenBroken),
     outcomes: &[Outcome],
     cleanup: Option<&Cleanup>,
     out: &mut impl Write,
@@ -736,7 +724,7 @@ pub fn summary(
         out,
         "scenario {}: {passed} pass, {failed} fail, {incomplete} incomplete{}",
         scenario.name,
-        broken(scenario, devices)
+        told(scenario, devices, broken)
     );
     worst
 }

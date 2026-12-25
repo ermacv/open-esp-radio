@@ -135,11 +135,12 @@ records it before any application bytes or bundle are published. On S31,
 payload and tuning reference supply two read-only mappings in the unified
 D/I window. This grants no executable-flash exception.
 
-| Caller | Enforcement | Required checks |
-| --- | --- | --- |
-| `cargo fw build` | `Only({Interrupts, Stack, Copies, Futures, Polls})` | Interrupt stacks, task stacks and the bootstrap's, the runtime's large copies, what its futures hold of their own and its loops that wait on cached memory; frames and panic budgets in runtime/bootstrap are reports |
-| `cargo fw run` | `Reported` | None |
-| The images the stand's harness builds | `Reported` | None |
+An image of the repository is built by `images::spec`, for `cargo fw build`, `cargo fw run` and the
+stand's harness alike, with `Enforced::for_a_board`; `images::WhenBroken` is the command's word on
+a check that the image breaks: `Refused`, or `Named` by `--diagnostic`, for a probe alone, which
+builds it with `Reported`. `WhenBroken::hold` holds a built bundle's record to the same
+(`cargo fw flash`), and `told` makes the end of a command's last line. What each check is says
+[`cargo fw`](../../../tools/fw/README.md).
 
 App builds report frame sizes, panic inventories, stack bounds, the
 bootstrap-stack bound and placement. Frame and panic thresholds produce

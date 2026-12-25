@@ -9,6 +9,7 @@ fn defaults() -> oer_build_image_bundle::BuildChoice {
     }
 }
 
+use oer_build_image_build::images::WhenBroken;
 use oer_hil_host_link::test_support::{Device, HELLO};
 use oer_hil_services_profile::sampler;
 use oer_protocols_hil_protocol::{
@@ -469,7 +470,7 @@ fn a_failure_outranks_an_incomplete_case_and_no_case_is_no_pass() {
     let mut out = Vec::new();
     let verdict = run::summary(
         &SCENARIO,
-        &[],
+        NONE,
         &[
             outcome("a", Verdict::Incomplete("link".into())),
             outcome("b", Verdict::Fail("wrong".into())),
@@ -486,17 +487,20 @@ fn a_failure_outranks_an_incomplete_case_and_no_case_is_no_pass() {
     );
     let incomplete = run::summary(
         &SCENARIO,
-        &[],
+        NONE,
         &[outcome("a", Verdict::Incomplete("x".into()))],
         None,
         &mut Vec::new(),
     );
     assert_eq!(incomplete.exit_code(), 2);
     assert_eq!(
-        run::summary(&SCENARIO, &[], &[], None, &mut Vec::new()).exit_code(),
+        run::summary(&SCENARIO, NONE, &[], None, &mut Vec::new()).exit_code(),
         2
     );
 }
+
+/// No device: nothing was built.
+const NONE: (&[run::Ran], WhenBroken) = (&[], WhenBroken::Refused);
 
 fn broken(check: &str) -> run::Broken {
     run::Broken {
@@ -505,10 +509,10 @@ fn broken(check: &str) -> run::Broken {
     }
 }
 
-/// A run builds its images with the checks reported, so its last line says what a build behind
-/// the gate would refuse. The verdict is the cases' alone.
+/// The last line says the flag that let an image run and what the image broke. The verdict is
+/// the cases' alone.
 #[test]
-fn the_last_line_names_each_check_that_the_image_broke() {
+fn the_last_line_names_the_flag_and_each_check_that_the_image_broke() {
     let device = |broken| run::Ran {
         board: "s31-a".to_owned(),
         built: defaults(),
@@ -520,19 +524,28 @@ fn the_last_line_names_each_check_that_the_image_broke() {
         case: Some("a"),
         verdict: Verdict::Pass,
     }];
-    let line = |broken| {
+    let line = |checks, when| {
         let mut out = Vec::new();
-        let verdict = run::summary(&SCENARIO, &[device(broken)], &passed, None, &mut out);
+        let verdict = run::summary(
+            &SCENARIO,
+            (&[device(checks)], when),
+            &passed,
+            None,
+            &mut out,
+        );
         assert_eq!(verdict, Verdict::Pass);
         String::from_utf8(out).unwrap()
     };
     assert_eq!(
-        line(Vec::new()),
+        line(Vec::new(), WhenBroken::Refused),
         "scenario test: 1 pass, 0 fail, 0 incomplete\n"
     );
     assert_eq!(
-        line(vec![broken("futures (Runtime)"), broken("polls (Runtime)")]),
-        "scenario test: 1 pass, 0 fail, 0 incomplete; checks: test-image broke futures (Runtime), polls (Runtime)\n"
+        line(
+            vec![broken("futures (Runtime)"), broken("polls (Runtime)")],
+            WhenBroken::Named
+        ),
+        "scenario test: 1 pass, 0 fail, 0 incomplete; --diagnostic: test-image broke futures (Runtime), polls (Runtime)\n"
     );
 }
 

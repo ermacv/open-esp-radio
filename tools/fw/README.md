@@ -15,8 +15,8 @@ cargo fw decode-console <console.raw.txt>
 cargo fw build <image> [--no-default-features] [--features <a,b>] [--layout-seed <number>]
 cargo fw cfgs <package> [--no-default-features] [--features <a,b>]
 cargo fw build <probe-image> --bin <binary> --diagnostic
-cargo fw flash <image> --board <id|MAC> [--layout-seed <number>]
-cargo fw run <image> --board <id|MAC> [--timeout <duration>] [--layout-seed <number>]
+cargo fw flash <image> --board <id|MAC> [--diagnostic] [--layout-seed <number>]
+cargo fw run <image> --board <id|MAC> [--timeout <duration>] [--diagnostic] [--layout-seed <number>]
 cargo fw monitor --board <id|MAC> [--start]
 cargo fw boards
 cargo fw power-cycle --board <id|MAC>
@@ -53,12 +53,17 @@ interrupt stacks and the bootstrap's stack under
 `interrupt-stack.txt`, `bootstrap-stack.txt`), and the placement check holds
 the runtime to the chip's `[placement]` contract (`placement.txt`).
 
-| Mode | Required checks | Reported checks |
-| --- | --- | --- |
-| `build` | Interrupt stacks, task stacks and the bootstrap's, the runtime's large copies, what its futures hold of their own, its loops that wait on cached memory (`Enforced::Only({Interrupts, Stack, Copies, Futures, Polls})`) | Frames, panic budgets and placement |
-| `run` | None (`Enforced::Reported`) | All requested checks |
-| `build --diagnostic` (only `hil/probes` packages) | None (`Enforced::Reported`, as already used by `run`) | All requested checks |
-| `flash` | Uses the existing bundle without rerunning checks | Uses its recorded results |
+**One set of checks holds an image back from a board, whoever builds it**: `build`, `run` and
+`cargo hil run` refuse the image that breaks one of them, `flash` the bundle whose record says that
+it did, each before the board is leased, and name the check, what broke it and by how much. They
+are the interrupt stacks, the task stacks and the bootstrap's, the placement, the runtime's large
+copies, what its futures hold of their own and its loops that wait on cached memory
+(`Enforced::for_a_board` of [the image checks](../../build/image/checks/README.md)). Two checks only
+report: the frames of functions and the panic budgets. No image chooses its checks.
+
+**The one exception is `--diagnostic` in the command**, for an image of `hil/probes` alone. It holds
+for that command: nothing is refused, and the last line names the flag and the checks that the image
+broke. A bundle built with it is written by `flash` with the flag again.
 
 An interrupt stack without a proven bound (`partial + ?`) or above its budget
 fails `build`, and so CI. A task stack without a proven bound and without the image's
@@ -72,14 +77,11 @@ Compiler `panic_const_async_fn_resumed` sites have a separate row outside
 the budgets and target of 0, based on the executor's runtime `DONE` check
 (not a type guarantee) and `.await` never polling a completed child again.
 A reported check that does not pass prints as a warning containing
-`reported only`. Stand `run` builds report every check; `flash` writes an
-already built bundle.
+`reported only`.
 
 `build --bin BINARY` selects a companion binary in the image package.
-`--diagnostic` is an explicit build option restricted to `hil/probes`
-packages. It uses the same `Enforced::Reported` policy as `cargo fw run`: requested
-product checks still run and retain their results, but a failed reported check
-does not reject the diagnostic bundle. It changes no panic budget or stack/frame
+With `--diagnostic` every check still runs and keeps its result in the
+bundle's record. It changes no panic budget or stack/frame
 limit. Compiler errors and the mandatory bootstrap-placement audit below remain
 fatal. A diagnostic bundle is not product qualification.
 

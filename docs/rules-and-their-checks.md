@@ -48,8 +48,8 @@ fails it, and so does a stale entry.
 | | `layers/` `contracts_answer_no_bare_yes_or_no`: a trait method of `protocols/` and `soc/` that answers `bool`, listed in `BOOL_TRAIT_METHODS` | build |
 | | A free or inherent function another module calls that answers `bool` or a bare variant | review |
 | State stays in its place | Lints: `large_types_passed_by_value`, `trivially_copy_pass_by_ref`; the lifetime lints `unused_lifetimes`, `redundant_lifetimes`, `elided_lifetimes_in_paths`, `explicit_outlives_requirements` | build |
-| | The image's check `copies`, which `cargo fw build` requires: no copy of a constant size above `max_copy_bytes` (2048) in a function a root reaches, nor above `max_interrupt_copy_bytes` (512) in one a hart's interrupt stack reaches ([image checks](../build/image/checks/README.md)) | build |
-| | The image's check `futures`, which `cargo fw build` requires: no future holds more than `max_future_own_bytes` (512) of its own across a wait, the futures nested in it not counted | build |
+| | The image's check `copies`, without which no image goes on a board: no copy of a constant size above `max_copy_bytes` (2048) in a function a root reaches, nor above `max_interrupt_copy_bytes` (512) in one a hart's interrupt stack reaches ([image checks](../build/image/checks/README.md)) | build |
+| | The image's check `futures`, without which no image goes on a board: no future holds more than `max_future_own_bytes` (512) of its own across a wait, the futures nested in it not counted | build |
 | | The image's copy report (`runtime-copies.txt`), futures report (`runtime-futures.txt`: every future, what it holds of its own across each wait, the large values copied in a poll) and frame reports (`runtime-frames.txt`, `bootstrap-frames.txt`) | report |
 | One owner | `sync_impls.rs`: every `unsafe impl Sync`/`Send` is listed by its file and its type (`SHARED`); `wakes.rs`: the files that name an ordinary waker's cell, each with its mentions | build |
 | | `layers/` `no_protocol_names_a_critical_section_or_a_blocking_mutex` | build |
@@ -111,7 +111,7 @@ fails it, and so does a stale entry.
 | | One shared entry for the lines without a row: each word of the vector tables is the entry of a row's line or that one (`build/image/checks`, `roots.rs`) | build |
 | | That it closes the line, marks it and returns (`hil/scenarios/hart-1`, `a-line-without-a-handler`) | a stand run |
 | | That no task of the radio awaits an answer of another hart | review |
-| | The image's check `polls`, which `cargo fw build` requires: no loop of the image's own functions loads one address behind the data cache again and again, or waits on one that the analysis cannot read; a poll through a call is not seen | build |
+| | The image's check `polls`, without which no image goes on a board: no loop of the image's own functions loads one address behind the data cache again and again, or waits on one that the analysis cannot read; a poll through a call is not seen | build |
 | | That the words by which two harts hand something over lie in SRAM | nothing |
 | | The image's interrupt check (`cargo fw build`): each entry's class, strict code without a task poll or a waker call, placement in SRAM or ROM | build |
 | | `deny.toml` refuses `critical-section`, a test's dependencies included | build |
@@ -133,7 +133,7 @@ fails it, and so does a stale entry.
 | | The image's stack analysis: an indirect site resolved by the compiler's classes (`Classes`) is admitted only where every target is a function of the image's one waker vtable (the census, `build/image/stack` `wakers.rs`). A site whose classes reach any other function (a function pointer or a trait object) is refused (`ClassBeyondWaker`, naming the site, its function and the classes beyond the vtable) and leaves its stack unbounded as above. A site the machine code resolves (`JumpTable`, `ValueAnalysis`) is admitted; the interrupt table's entries are declared roots | build |
 | | A function pointer the optimiser turns into a direct call (inlined to its one value) leaves no indirect site for the analysis to refuse | nothing |
 | | Recursion: the stack analysis refuses mutual and indirect recursion, and bounds a direct self-call only where it proves that the call's own call cannot recur. That holds an image with a proven stack; the image reports do not name the functions it bounds so | build |
-| | A task stack whose size the image declares is at least the part of its need the analysis knows: the check `stack`, which `cargo fw build` requires ([image checks](../build/image/checks/README.md)) | build |
+| | A task stack whose size the image declares is at least the part of its need the analysis knows: the check `stack`, without which no image goes on a board ([image checks](../build/image/checks/README.md)) | build |
 | | Recursion, and the rest of this rule, in an image that declares its task stack's size | nothing |
 | | A probe built by `cargo fw probe` sizes its stacks as an image does: a proven bound, else the size it declares (`build/image/build` `probe.rs`) | build |
 | Hardware facts | Vector tables and the linker layout generated by the build scripts from the chip facts | build |

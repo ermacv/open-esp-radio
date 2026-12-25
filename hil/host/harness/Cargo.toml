@@ -18,7 +18,6 @@ oer-build-pins-artifacts = { path = "../../../build/pins/artifacts" }
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
 oer-build-image-build = { path = "../../../build/image/build" }
 oer-build-image-bundle = { path = "../../../build/image/bundle" }
-oer-build-image-checks = { path = "../../../build/image/checks" }
 oer-build-image-report = { path = "../../../build/image/report" }
 oer-lab-model = { path = "../../../lab/model" }
 oer-lab-records = { path = "../../../lab/records" }

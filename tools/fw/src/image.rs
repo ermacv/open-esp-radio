@@ -4,8 +4,10 @@
 
 use std::{num::NonZeroU32, path::Path};
 
-pub use oer_build_image_build::images::{CHIP, bundle, package};
-use oer_build_image_build::{Enforced, Result, images};
+pub use oer_build_image_build::Built;
+pub use oer_build_image_build::images::CHIP;
+pub use oer_build_image_build::images::WhenBroken;
+use oer_build_image_build::{Result, images};
 use oer_build_image_bundle::ImageBundle;
 use oer_os_files::{FileSystem, Host};
 
@@ -24,26 +26,42 @@ pub struct Choice {
     pub layout_seed: Option<NonZeroU32>,
 }
 
-/// Build `image` into its bundle.
+/// Build `image` into its bundle: a check that it breaks is answered as `broken` says.
 pub fn build(
     parent: oer_os_process::Parent,
     root: &Path,
     image: &str,
-    enforced: Enforced,
+    broken: WhenBroken,
     binary: Option<&str>,
     choice: &Choice,
-) -> Result<ImageBundle> {
+) -> Result<Built> {
     // The tree and the bundle are the host's.
     let profile = oer_build_image_build::profile(&oer_os_files::Host, root, CHIP)?;
-    let oer_build_image_build::Built { bundle, report } = oer_build_image_build::build(
+    let built = oer_build_image_build::build(
         parent,
-        &specification(&Host, root, &profile, image, enforced, binary, choice)?,
+        &specification(&Host, root, &profile, image, broken, binary, choice)?,
     )?;
-    for warning in report.warnings() {
+    for warning in built.report.warnings() {
         eprintln!("warning: {warning}");
     }
-    write_analysis_reports(&Host, &bundle, &mut std::io::stderr().lock())?;
-    Ok(bundle)
+    write_analysis_reports(&Host, &built.bundle, &mut std::io::stderr().lock())?;
+    Ok(built)
+}
+
+/// The built bundle of `image` shuffled by `layout_seed` and its record, held to what `broken`
+/// lets go on a board.
+pub fn held(
+    fs: &dyn FileSystem,
+    root: &Path,
+    image: &str,
+    broken: WhenBroken,
+    layout_seed: Option<NonZeroU32>,
+) -> Result<(ImageBundle, oer_build_image_report::Report)> {
+    let bundle = images::bundle(fs, root, image, layout_seed)?;
+    let report = oer_build_image_report::Report::read(fs, &bundle.directory)
+        .map_err(|error| format!("what `{image}` broke is not told: {error}"))?;
+    broken.hold(fs, root, image, &report.analysis)?;
+    Ok((bundle, report))
 }
 
 /// The pipeline's spec of `image` in the tree at `root` in `fs`, whose
@@ -54,7 +72,7 @@ fn specification(
     root: &Path,
     profile: &oer_build_chip_profile::Profile,
     image: &str,
-    enforced: Enforced,
+    broken: WhenBroken,
     binary: Option<&str>,
     choice: &Choice,
 ) -> Result<oer_build_image_build::ImageSpec> {
@@ -63,7 +81,7 @@ fn specification(
         root,
         profile,
         image,
-        enforced,
+        broken,
         choice.level,
         choice.layout_seed,
     )?;
@@ -109,7 +127,7 @@ fn write_analysis_reports(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_build_image_build::images::output;
+    use oer_build_image_build::images::{bundle, output};
     use oer_build_image_bundle::Purpose;
     use oer_os_files::Memory;
 
@@ -152,7 +170,7 @@ mod tests {
             root,
             &profile(),
             "esp32s31-hart-1",
-            Enforced::Reported,
+            WhenBroken::Refused,
             None,
             &Choice {
                 features: features.to_vec(),
@@ -169,7 +187,7 @@ mod tests {
             root,
             &profile(),
             "esp32s31-hart-1",
-            Enforced::Reported,
+            WhenBroken::Refused,
             None,
             &Choice {
                 features: Vec::new(),
@@ -185,7 +203,7 @@ mod tests {
             root,
             &profile(),
             "esp32s31-hart-1",
-            Enforced::Reported,
+            WhenBroken::Refused,
             None,
             &Choice {
                 features: Vec::new(),
@@ -204,7 +222,7 @@ mod tests {
             root,
             &profile(),
             "esp32s31-hart-1",
-            Enforced::Reported,
+            WhenBroken::Refused,
             Some("other"),
             &Choice::default(),
         )
@@ -279,10 +297,9 @@ mod tests {
     }
 
     #[test]
-    fn flash_loads_reported_failures_without_enforcing_checks() {
+    fn a_bundle_whose_record_says_nothing_of_its_checks_is_not_flashed() {
         let fs = repository();
         let root = Path::new(ROOT);
-        let profile = profile();
         let output = output(
             root,
             "esp32s31-hart-1",
@@ -291,7 +308,7 @@ mod tests {
         );
         let built = ImageBundle::new(
             &output,
-            &profile,
+            &profile(),
             flash(),
             oer_build_image_bundle::Start::Reset,
             package_build(),
@@ -299,14 +316,15 @@ mod tests {
         for segment in built.segments() {
             fs.put(&segment.file, b"fixture").unwrap();
         }
-        // A record beside it whose gate failed: the flash reads the bundle
-        // alone and never the record's verdicts.
-        fs.put(&output.join(oer_build_image_report::FILE), b"not read")
+        fs.put(&output.join(oer_build_image_report::FILE), b"no record")
             .unwrap();
-        let published = built.publish(&fs).unwrap();
-        let loaded = bundle(&fs, root, "esp32s31-hart-1", None).unwrap();
-        assert_eq!(loaded, published);
-        assert!(loaded.snapshot(&fs).is_ok());
+        built.publish(&fs).unwrap();
+        for broken in [WhenBroken::Refused, WhenBroken::Named] {
+            let refused = held(&fs, root, "esp32s31-hart-1", broken, None)
+                .unwrap_err()
+                .to_string();
+            assert!(refused.contains("broke is not told"), "{refused}");
+        }
     }
 
     #[test]
@@ -333,7 +351,7 @@ mod tests {
                 fs.put(&segment.file, b"fixture").unwrap();
             }
             built.publish(&fs).unwrap();
-            // Both commands' write_image uses this loader, then the common
+            // Every command's write_image uses this loader, then the common
             // board writer requests a flash snapshot before writing.
             let loaded = bundle(&fs, root, "esp32s31-timer-facts", None).unwrap();
             let snapshot = loaded.snapshot(&fs);
