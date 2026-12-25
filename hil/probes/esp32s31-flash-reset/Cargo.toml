@@ -19,7 +19,6 @@ oer-portable-records-diagnostics = { path = "../../../portable/records/diagnosti
 oer-portable-machine-mmio = { path = "../../../portable/machine/mmio" }
 oer-portable-memory-hot = { path = "../../../portable/memory/hot" }
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
-oer-soc-espressif-family-drivers-usb-serial-jtag.workspace = true
 oer-hil-agent = { path = "../../agent" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../../soc/espressif/esp32s31/ip/hp-sys-clkrst/block" }

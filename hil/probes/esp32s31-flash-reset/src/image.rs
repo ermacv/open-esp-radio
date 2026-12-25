@@ -8,6 +8,8 @@ use oer_hil_services_flash_reset::{
     self as service, FlashRead, MmuEntries, PageRead, Pulsed, RecordRead, Request, ShutRead,
     ShutRecordRead, Taken, WordsRead,
 };
+use oer_soc_espressif_esp32s31_composition::console::{Binding, Console};
+use oer_soc_espressif_family_interrupt_table::Leaves;
 
 use oer_portable_memory_placement::Place;
 use oer_portable_records_diagnostics::name;
@@ -26,14 +28,22 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::EntryIndex;
 use oer_soc_espressif_family_platform_executor::Root;
 
-use crate::usb;
-
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
     contexts { app: 1; }
     wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
-    console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
+    console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = SystimerAlarm0 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Hart0Tasks, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
+}
+
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    /// The console, whose interrupt raises its endpoint's signal.
+    static CONSOLE: Binding = Binding::new::<ConsoleUsb, WakeToken>(), in critical_data "console_usb";
+}
+
+/// The console's handler.
+fn on_usb(part: &mut ConsoleInterrupt) -> Leaves {
+    CONSOLE.interrupt(part)
 }
 
 oer_soc_espressif_esp32s31_composition::entry!(main);
@@ -56,8 +66,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm0)?;
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     // The pads stay held by this frame, which lives as long as the program.
-    let (console, _pads) =
-        usb::open(&hart.on_hart(), hart.router(), console_usb).map_err(|error| error.reason())?;
+    let (console, _pads) = CONSOLE.open(&hart.on_hart(), hart.router(), console_usb)?;
     let (writer, _rights) = chip.rights.next();
     let mut host = Host {
         console,
@@ -234,7 +243,7 @@ impl service::Commander for Owner {
 
 /// What the host's link takes at boot.
 struct Host {
-    console: usb::Console,
+    console: Console,
     boot: u64,
     last: Last,
     writer: &'static mut oer_hil_agent::Writer,
