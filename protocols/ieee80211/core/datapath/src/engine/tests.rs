@@ -57,6 +57,7 @@ mod search_group;
 mod search_keys;
 mod search_renewal;
 mod search_rx;
+mod search_seals;
 mod search_sleep;
 mod search_window;
 mod sleep;

@@ -975,6 +975,17 @@ impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES, MODEL_TX_BUFFERS> for TxMod
         self.read = published.len();
         went
     }
+    type Key = ChainKey;
+    fn key(&self, key: ChainKey) -> ChainKey {
+        key
+    }
+    fn went_under(&mut self) -> Vec<ChainKey> {
+        let went = &self.port.published()[self.read..];
+        went.iter()
+            .filter_map(|went| went.sealed)
+            .map(|sealed| sealed.key)
+            .collect()
+    }
     fn chains_on(&self, hardware: WmmAccessCategory) -> usize {
         self.port.chains_on(hardware)
     }
@@ -1250,6 +1261,118 @@ fn a_key_written_under_a_protected_chain_on_the_air_is_counted() {
     });
 }
 
+/// The station's key of `peer` in the first pairwise place.
+fn install_first_key<'id>(
+    model: &mut TxModel<'id>,
+    pairwise: oer_protocols_ieee80211_contracts_lower_mac::PairwiseSlot<'id, Station>,
+) {
+    use oer_protocols_ieee80211_contracts_lower_mac::{KeyPlace, KeyWritten, NewPairwise};
+    let key = oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(&[1; 16]);
+    let peer = Eui48::new([2, 0, 0, 0, 0, 2]);
+    let peer = oer_protocols_ieee802_wire::IndividualAddress::new(peer).unwrap();
+    let mut place = KeyPlace::new(pairwise, key);
+    fn new(
+        peer: oer_protocols_ieee802_wire::IndividualAddress,
+        key: &oer_protocols_ieee80211_contracts_security::Ccmp128Key,
+    ) -> Option<NewPairwise<'_, fn()>> {
+        Some(NewPairwise {
+            peer,
+            key,
+            live: || (),
+        })
+    }
+    let written = place.write(&mut model.port, |key| new(peer, key), |_| {}, |()| None);
+    assert_eq!(written, Some(KeyWritten::Installed));
+}
+
+/// A packet number that goes with a second frame under one key is counted; with a retry of its
+/// frame, and with another frame under another key, it is not.
+#[test]
+fn a_packet_number_of_two_frames_is_counted() {
+    transmitting(|model, station| {
+        let [pairwise] = station.pairwise;
+        install_first_key(model, pairwise);
+        // The Sequence Number and the packet number of each, and the count behind it.
+        for (sequence, number, twice) in [(1, 1, 0), (1, 1, 0), (2, 2, 0), (3, 2, 1), (3, 3, 1)] {
+            let front = Length::constant::<{ suite::QOS_DATA.len() + 8 }>();
+            let room = model.port.lend(WmmAccessCategory::Voice, front);
+            let laid =
+                model
+                    .port
+                    .lay::<Station, ()>(room.expect("a buffer is free"), |_, octets| {
+                        let (header, ccmp) = octets.split_at_mut(suite::QOS_DATA.len());
+                        header.copy_from_slice(&suite::QOS_DATA);
+                        header[1] |= 0x40;
+                        header[22] = sequence << 4;
+                        ccmp.copy_from_slice(&[number, 0, 0, 0x20, 0, 0, 0, 0]);
+                        Ok(Laying {
+                            seal: Seal::Ccmp128,
+                            record: suite::transmit::Record::laid(1),
+                            length: Length::new(octets.len()).unwrap(),
+                        })
+                    });
+            assert_eq!(laid, Ok(()));
+            let mut one = One(single(&model.port), FIRST_KEY);
+            assert_eq!(
+                model.port.publish(WmmAccessCategory::Voice, &mut one),
+                Published::Sent
+            );
+            assert_eq!(settle_one(model), Some(WmmAccessCategory::Voice));
+            assert_eq!(
+                model.port.counts().numbers_twice,
+                twice,
+                "{sequence} {number}"
+            );
+        }
+    });
+}
+
+/// An interface's protection that changes under a key, or beside a sealed frame that waits, is
+/// counted; the same one again, and a change with neither there, is not.
+#[test]
+fn a_protection_changed_under_a_key_is_counted() {
+    use oer_protocols_ieee80211_contracts_lower_mac::{InterfaceProtection, RuleNow, RulePlace};
+    use oer_protocols_ieee80211_wire::security::Spp;
+    const SEALED: InterfaceProtection = InterfaceProtection::Ccmp128(Spp::NotNegotiated);
+    let rule = StationReceive::OtherBssManagement;
+    for keyed in [true, false] {
+        transmitting(|model, station| {
+            let own = oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([2; 6]));
+            let mut place = RulePlace::new(station.receive);
+            let RuleNow::Off(off) = place.now() else {
+                panic!("the rule is off");
+            };
+            let _ = off.set(
+                &mut model.port,
+                own.unwrap(),
+                &rule,
+                InterfaceProtection::Open,
+            );
+            // The rule's protection changes to this one: the changes counted.
+            macro_rules! change {
+                ($protection:expr) => {{
+                    let RuleNow::Set(mut set) = place.now() else {
+                        panic!("the rule is set");
+                    };
+                    set.change(&mut model.port, &rule, $protection);
+                    model.port.counts().protections_changed_under_a_key
+                }};
+            }
+            assert_eq!(change!(SEALED), 0);
+            let [pairwise] = station.pairwise;
+            if keyed {
+                install_first_key(model, pairwise);
+            } else {
+                let record = suite::transmit::Record::laid(7);
+                let voice = WmmAccessCategory::Voice;
+                lay_one::<Station, _, _>(&mut model.port, voice, Seal::Ccmp128, record);
+            }
+            assert_eq!(change!(SEALED), 0, "the same again");
+            assert_eq!(change!(InterfaceProtection::Open), 1);
+        });
+    }
+}
+
 #[test]
 fn what_lands_is_handed_as_it_landed() {
     installed(|mut model, rights| suite::what_lands_is_handed_as_it_landed(&mut model, rights));
@@ -1438,6 +1561,11 @@ fails! { transmit:
         "it is no room", a_block_is_lent_for_no_queue_and_laid_in_one;
     a_chain_of_one_seal_fails_when_another_seal_is_asked: JoinsAnySeal,
         "those of the head's seal alone", a_chain_is_of_one_seal;
+    a_chain_of_one_seal_fails_when_it_goes_under_another_key: ChainUnderTheFirstKey,
+        "the key that it was told", a_chain_is_of_one_seal;
+    a_rewrite_fails_when_it_lends_a_records_copy: RewriteLendsARecordsCopy,
+        "each record is the one that its rewrites wrote",
+        a_rewrite_lends_each_frame_that_waits_whatever_is_on_the_air;
     a_block_ack_fails_when_it_is_told_as_an_ack: BlockAckAsAck,
         "the window and the bits of the answer", a_single_that_asks_for_a_block_ack_is_told_it;
     what_solicits_nothing_fails_when_it_times_out: UnsolicitedTimesOut,
