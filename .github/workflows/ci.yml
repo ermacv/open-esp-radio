@@ -216,7 +216,15 @@ jobs:
           firmware() {
             jq -r '.packages[]
               | select(.manifest_path | test("/examples/|/hil/images/|/soc/espressif/(esp32s31/(platform/board|bootstrap)|family/platform/(runtime|bootstrap))/"))
-              | select(.metadata."open-radio" | (.instrumentation == null and .features == null))
+              | select(.metadata."open-radio" | (.instrumentation == null and .features == null and .harts == null))
+              | "-p", .name' <<<"$meta"
+          }
+          # An image of two harts takes more rows of the one table, each a token its
+          # start names, so it is checked apart from those of one hart.
+          two_harts() {
+            jq -r '.packages[]
+              | select(.manifest_path | contains("/hil/images/"))
+              | select(.metadata."open-radio".harts != null)
               | "-p", .name' <<<"$meta"
           }
           probes() {
@@ -244,7 +252,10 @@ jobs:
           # read alone (`--no-deps`), and the run above names the chip only.
           chip --features oer/console,oer/network \
             -p oer -p oer-soc-espressif-esp32s31-entry
+          chip --features oer/console,oer/network,oer/second-hart \
+            -p oer -p oer-soc-espressif-esp32s31-entry
           chip $(firmware)
+          chip $(two_harts)
           chip $(probes)
           while read -r flag package; do
             while read -r cell; do

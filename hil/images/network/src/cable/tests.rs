@@ -3,7 +3,8 @@ use std::boxed::Box;
 use std::vec::Vec;
 
 fn cable() -> (Plug<Notify, Notify>, Plug<Notify, Notify>) {
-    Box::leak(Box::new(Cable::new())).split()
+    let (console, network) = Box::leak(Box::new(Cable::empty())).split();
+    (console.here(), network.here())
 }
 
 /// A frame goes to its reader without a copy: it is read at the address it was written at, and
@@ -12,7 +13,7 @@ fn cable() -> (Plug<Notify, Notify>, Plug<Notify, Notify>) {
 fn a_frame_is_read_where_it_was_written() {
     let (mut console, mut network) = cable();
     let written = {
-        let place = console.out.next().unwrap();
+        let place = console.out.vacant().unwrap();
         place.of(60).unwrap().fill(0x5A);
         core::ptr::from_ref(place)
     };
@@ -24,10 +25,10 @@ fn a_frame_is_read_where_it_was_written() {
     assert!(network.came.oldest().is_none());
     // The other three go first, and then the one that came home.
     for _ in 0..3 {
-        assert!(!core::ptr::eq(console.out.next().unwrap(), written));
+        assert!(!core::ptr::eq(console.out.vacant().unwrap(), written));
         console.out.send();
     }
-    let home = console.out.next().unwrap();
+    let home = console.out.vacant().unwrap();
     assert!(core::ptr::eq(home, written) && home.octets().is_empty());
 }
 
@@ -39,10 +40,10 @@ fn as_many_frames_are_under_way_as_there_are_places() {
     let lengths = [1, 2, 3, 4];
     for length in lengths {
         assert!(network.out.poll_next(&mut cx).is_ready());
-        network.out.next().unwrap().of(length).unwrap();
+        network.out.vacant().unwrap().of(length).unwrap();
         network.out.send();
     }
-    assert!(network.out.next().is_none());
+    assert!(network.out.vacant().is_none());
     assert!(network.out.poll_next(&mut cx).is_pending());
     // Nothing is written, so nothing goes.
     network.out.send();
@@ -54,5 +55,5 @@ fn as_many_frames_are_under_way_as_there_are_places() {
     assert_eq!(came, lengths);
     assert!(console.came.poll_oldest(&mut cx).is_pending());
     assert!(network.out.poll_next(&mut cx).is_ready());
-    assert!(network.out.next().is_some());
+    assert!(network.out.vacant().is_some());
 }

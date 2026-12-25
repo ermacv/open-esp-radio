@@ -16,7 +16,8 @@ with two interfaces has two instances, each with an address, neighbors,
 sockets and blocks of its own.
 
 One image has a network: [`hil-network`](../hil/images/network/README.md), whose
-Ethernet frames come from the host over the HIL console. `oer`
+Ethernet frames come from the host over the HIL console, on one hart or with the network on
+the second ([`hil-network-two-harts`](../hil/images/network-two-harts/README.md)). `oer`
 has no Wi-Fi role in the built tree ([oer](../oer/README.md)), and the radio's
 two sides of a port (`NetDevice`, `OwnedTransmit`) are implemented by the host
 tests alone. What a composition gives an instance is what its types ask for:

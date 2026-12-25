@@ -1,7 +1,7 @@
 # oer
 
 What an application may name: the one package of this repository it depends on, with the
-capabilities it needs as features (`console`, `network`). The crate is names, each
+capabilities it needs as features (`console`, `network`, `second-hart`). The crate is names, each
 listed, and holds no code of its own but `println!`. The image pipeline selects the
 board's chip (`esp32s31`, exactly one) and links the image for it.
 
@@ -50,8 +50,18 @@ its images. A failure of a start that said so is no failure of a row. At the sec
 its own record behind another, the fourth, the eighth and so on, the whole chip is reset and
 leaves USB for a moment.
 
-Three images begin so: [`formatted-text`](../examples/README.md),
-[`hil-aes`](../hil/images/aes/README.md) and [`hil-network`](../hil/images/network/README.md).
+Four images begin so: [`formatted-text`](../examples/README.md),
+[`hil-aes`](../hil/images/aes/README.md), [`hil-network`](../hil/images/network/README.md) and
+[`hil-network-two-harts`](../hil/images/network-two-harts/README.md).
+
+## A second hart
+
+An image declares its harts (`[package.metadata.open-radio] harts = ["boot", 1]`) and takes
+the feature `second-hart`. `chip.adopt_both::<Second>(InterruptTable)` brings hart 1 up and
+gives it at rest; `secondary::second!` names what the program runs there and what it lends
+it, and `Hart1::run` begins a run, which ends when that function returns. Its executor's
+alarm is `secondary::alarm`, a comparator that hart 0 programs. What both harts write lies in
+the SRAM: `secondary::placed_static!` places it there.
 
 ## What it names
 
@@ -61,6 +71,7 @@ Three images begin so: [`formatted-text`](../examples/README.md),
 | `network` (`network`) | the network core and its runtime (`core`, `runtime`), what a port of theirs is written in (`ethernet`), the frames' and addresses' types (`wire`) | an image with a network |
 | `print` and `println!` | one line on the early console | any module |
 | `esp32s31` | the start: `entry!`, `Chip`, `Hart0`, `StartFault`, `Time` and `Timer`, what a program observes at its own end (`Controller`, `Nothing`), how the last start ended (`Last`, `End`) and where each hart stood (`Stood`, `Lockup`, `Exception`), the program's own word of this one (`Well`, `program_fault`, `restart_chip`), the generator (`Entropy`), the first right to a place (`First`), the interrupt table and a root | `start.rs` |
+| `esp32s31::secondary` (`second-hart`) | hart 1: `second!`, the hart at rest, in a run and on itself (`Hart1`, `Hart1Running`, `OnHart1`), its executor's alarm and a place in the SRAM (`placed_static!`) | `start.rs` |
 | `esp32s31::console` (`console`) | the USB Serial/JTAG's byte stream and its opening | `start.rs` |
 | `esp32s31::aes` | the AES accelerator as one synchronous AES-128 engine | `start.rs` |
 | `esp32s31::Cycles` (`network`) | the hart's cycles, by which a network counts its work | `start.rs` |
@@ -107,9 +118,11 @@ purpose did not show it (HW_S31_DCACHE_ARBITRATION_20261224).
 | hart 0's executor's wake | 40 | 1 |
 | its alarm (system timer comparator 1) | 41 | 1 |
 | the console (`console`) | 42 | 1 |
+| hart 1's own line (`second-hart`) | 40 of hart 1 | 1 |
+| its executor's alarm (`second-hart`, system timer comparator 0) | 41 of hart 1 | 1 |
 
-An entry no driver binds routes no source. An image on `oer` runs on hart 0. One that
-needs a table of its own, another level or a second hart is a probe today.
+An entry no driver binds routes no source. An image that needs a table of its own or
+another level is a probe today.
 
 ```console
 cargo test -p oer

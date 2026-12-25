@@ -2,8 +2,9 @@
 //! end to the second, `B` values back, each way a queue of `N`.
 //!
 //! It lies in a place of the program's, which the start opens by a right and splits into
-//! its two ends. An end stays with the future that polls it (`!Send`): its waits wake
-//! that one task.
+//! its two halves. A half crosses to the hart whose future has it, and is made an end
+//! there ([`Half::here`]). An end stays with the future that polls it (`!Send`): its waits
+//! wake that one task.
 
 use core::marker::PhantomData;
 use core::task::{Context, Poll};
@@ -12,8 +13,8 @@ use oer_portable_memory_hand_over::{
     AtomicWaker, QueueNotify, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
 };
 
-/// How a wait of an end is told: both ends are futures of hart 0's one executor, so an
-/// ordinary waker tells either.
+/// How a wait of an end is told: both ends are futures of thread-mode executors, of one
+/// hart or of two, so an ordinary waker tells either and interrupts neither.
 pub type Notify = AtomicWaker;
 
 /// A channel of `A` to the second end and `B` back, `N` deep each way.
@@ -22,23 +23,47 @@ pub struct Channel<A, B, const N: usize> {
     back: WakingSpscQueue<B, N, Notify, Notify>,
 }
 
-/// The first end of a channel of `A` and `B`, and the second.
-pub type Ends<A, B, const N: usize> = (End<A, B, N, Notify, Notify>, End<B, A, N, Notify, Notify>);
+/// The first half of a channel of `A` and `B`, and the second.
+pub type Halves<A, B, const N: usize> = (Half<A, B, N>, Half<B, A, N>);
+
+/// An end of a channel before its future has it: it sends `O` and receives `I`.
+#[must_use = "the other end waits for this one"]
+pub struct Half<O: 'static, I: 'static, const N: usize> {
+    send: WakingSpscSender<'static, O, N, Notify, Notify>,
+    receive: WakingSpscReceiver<'static, I, N, Notify, Notify>,
+}
+
+impl<O, I, const N: usize> Half<O, I, N> {
+    /// The end, for a future of this executor.
+    pub const fn here(self) -> End<O, I, N, Notify, Notify> {
+        End {
+            send: self.send,
+            receive: self.receive,
+            _local: PhantomData,
+        }
+    }
+}
 
 impl<A, B, const N: usize> Channel<A, B, N> {
-    /// A channel whose ends run on one hart.
-    pub const fn new() -> Self {
+    /// A channel with nothing in it.
+    pub const fn empty() -> Self {
         Self {
             there: WakingSpscQueue::new(),
             back: WakingSpscQueue::new(),
         }
     }
 
-    /// Its ends. The channel is lent for good, so there is one of each.
-    pub fn split(&'static mut self) -> Ends<A, B, N> {
+    /// Its halves. The channel is lent for good, so there is one of each.
+    pub fn split(&'static mut self) -> Halves<A, B, N> {
         let (send, receive_there) = self.there.split();
         let (send_there, receive) = self.back.split();
-        (End::of(send, receive), End::of(send_there, receive_there))
+        (
+            Half { send, receive },
+            Half {
+                send: send_there,
+                receive: receive_there,
+            },
+        )
     }
 }
 
@@ -48,19 +73,6 @@ pub struct End<O: 'static, I: 'static, const N: usize, W: 'static, P: 'static> {
     send: WakingSpscSender<'static, O, N, P, W>,
     receive: WakingSpscReceiver<'static, I, N, W, P>,
     _local: PhantomData<*mut ()>,
-}
-
-impl<O, I, const N: usize, W, P> End<O, I, N, W, P> {
-    const fn of(
-        send: WakingSpscSender<'static, O, N, P, W>,
-        receive: WakingSpscReceiver<'static, I, N, W, P>,
-    ) -> Self {
-        Self {
-            send,
-            receive,
-            _local: PhantomData,
-        }
-    }
 }
 
 impl<O, I, const N: usize, W: QueueNotify, P: QueueNotify> End<O, I, N, W, P> {

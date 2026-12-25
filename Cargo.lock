@@ -1294,6 +1294,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-entry",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-family-platform-executor",
+ "oer-soc-espressif-family-platform-runtime",
 ]
 
 [[package]]
@@ -2009,6 +2010,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-images-network-two-harts"
+version = "0.1.0"
+dependencies = [
+ "embassy-futures",
+ "oer",
+ "oer-hil-agent",
+ "oer-hil-images-network",
+ "oer-hil-services-ethernet",
+ "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
+ "oer-portable-records-diagnostics",
+]
+
+[[package]]
 name = "oer-hil-probes-esp32s31-case-c-sender"
 version = "0.1.0"
 dependencies = [
@@ -2414,6 +2429,14 @@ dependencies = [
  "oer-protocols-network-core",
  "oer-protocols-network-wire",
  "serde_json",
+]
+
+[[package]]
+name = "oer-hil-scenarios-network-two-harts"
+version = "0.1.0"
+dependencies = [
+ "oer-hil-host-harness",
+ "oer-hil-scenarios-network",
 ]
 
 [[package]]

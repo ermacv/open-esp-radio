@@ -262,6 +262,11 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "hil/images/network/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "hil/images/network", classes = ["unexpected-hardware"], stays = "mechanism" }
 "hil/images/network/src/start.rs:crate::start::start:terminal-reference:program_fault:1" = { owner = "hil/images/network", classes = ["software-invariant"], leaves = "pump" }
 
+# hil/images/network-two-harts/src/start.rs
+"hil/images/network-two-harts/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/network-two-harts", classes = ["rust-panic", "cpu-exception"], leaves = "exception-path", stays = "hardware" }
+"hil/images/network-two-harts/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "hil/images/network-two-harts", classes = ["unexpected-hardware"], stays = "mechanism" }
+"hil/images/network-two-harts/src/start.rs:crate::start::start:terminal-reference:program_fault:1" = { owner = "hil/images/network-two-harts", classes = ["software-invariant"], leaves = "pump" }
+
 [nonterminal]
 "soc/espressif/esp32s31/hal/src/peripherals/aes.rs:crate::peripherals::aes::impl Registers for AesRegisters <'_ >::reset:reset-method:reset:1" = "the block's own reset, by its clock's owner"
 "soc/espressif/esp32s31/hal/src/radio/modem/clock_device.rs:crate::radio::modem::clock_device::enable_wifi_baseband:reset-method:reset:1" = "the baseband's own reset, by its clock's owner"

@@ -9,22 +9,22 @@ use crate::channel::End;
 
 oer_protocols_hil_agent::image_keys! {
     /// The network image: the base module and the Ethernet service.
-    pub(crate) KEYS = [oer_hil_services_ethernet::Request]
+    pub KEYS = [oer_hil_services_ethernet::Request]
 }
 
 /// What the image announces in its Hello.
 #[cfg(target_arch = "riscv32")]
-pub(crate) const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
+pub const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
     keys: KEYS,
     well: oer_hil_agent::SaysWell::Agent,
 };
 
 /// The console's end of the cable.
-pub(crate) struct Host<W: 'static, P: 'static>(pub(crate) Plug<W, P>);
+pub struct Host<W: 'static, P: 'static>(pub Plug<W, P>);
 
 impl<W: QueueNotify, P: QueueNotify> Wire for Host<W, P> {
     fn coming(&mut self) -> Option<&mut Frame> {
-        self.0.out.next()
+        self.0.out.vacant()
     }
 
     fn give(&mut self) {
@@ -41,7 +41,7 @@ impl<W: QueueNotify, P: QueueNotify> Wire for Host<W, P> {
 }
 
 /// Who asks the network's side what it counted.
-pub(crate) struct Asks<W: 'static, P: 'static>(pub(crate) End<Work, Worked, 1, W, P>);
+pub struct Asks<W: 'static, P: 'static>(pub End<Work, Worked, 1, W, P>);
 
 impl<W: QueueNotify, P: QueueNotify> Commander for Asks<W, P> {
     async fn work(&mut self, asked: Work) -> Worked {

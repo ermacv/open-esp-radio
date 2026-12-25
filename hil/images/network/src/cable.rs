@@ -3,13 +3,16 @@
 //!
 //! Each way has as many cells as places in both of its queues, so a handle that is sent or
 //! comes home always finds one.
+//!
+//! A half of the cable ([`Half`]) crosses to the hart that has it, and is made a plug
+//! there.
 
 use core::task::{Context, Poll};
 
 use oer_hil_services_ethernet::Frame;
 use oer_portable_memory_hand_over::QueueNotify;
 
-use crate::channel::{Channel, End, Notify};
+use crate::channel::{self, Channel, End, Notify};
 
 /// Frames under way each way.
 pub const DEPTH: usize = 4;
@@ -24,25 +27,56 @@ struct Way {
 }
 
 impl Way {
-    const fn new() -> Self {
+    #[inline]
+    const fn empty() -> Self {
         Self {
             frames: [Frame::EMPTY; DEPTH],
-            handles: Channel::new(),
+            handles: Channel::empty(),
         }
     }
 
-    fn split(&'static mut self) -> (Writing<Notify, Notify>, Reading<Notify, Notify>) {
+    fn split(&'static mut self) -> (Written, Handles) {
         let (writing, reading) = self.handles.split();
         (
-            Writing {
-                end: writing,
-                free: heapless::Vec::from_array(self.frames.each_mut()),
+            Written {
+                frames: self.frames.each_mut(),
+                handles: writing,
             },
-            Reading {
-                end: reading,
+            reading,
+        )
+    }
+}
+
+/// A half of the handles of a way.
+type Handles = channel::Half<Handle, Handle, DEPTH>;
+
+/// The writer's half of a way, with every place.
+struct Written {
+    frames: [Handle; DEPTH],
+    handles: Handles,
+}
+
+/// One end of the cable before its future has it.
+#[must_use = "the other end waits for this one"]
+pub struct Half {
+    out: Written,
+    came: Handles,
+}
+
+impl Half {
+    /// The end, for a future of this executor.
+    pub fn here(self) -> Plug<Notify, Notify> {
+        let Self { out, came } = self;
+        Plug {
+            out: Writing {
+                end: out.handles.here(),
+                free: heapless::Vec::from_array(out.frames),
+            },
+            came: Reading {
+                end: came.here(),
                 came: heapless::Deque::new(),
             },
-        )
+        }
     }
 }
 
@@ -59,24 +93,27 @@ pub struct Plug<W: 'static, P: 'static> {
 }
 
 impl Cable {
-    pub const fn new() -> Self {
+    /// A cable with nothing under way. A static's initial value alone: inline, so that no
+    /// copy of it is a function of the image.
+    #[inline]
+    pub const fn empty() -> Self {
         Self {
-            to_network: Way::new(),
-            to_console: Way::new(),
+            to_network: Way::empty(),
+            to_console: Way::empty(),
         }
     }
 
-    /// The console's end, and the network's. The cable is lent for good, so there is one of
+    /// The console's half, and the network's. The cable is lent for good, so there is one of
     /// each.
-    pub fn split(&'static mut self) -> (Plug<Notify, Notify>, Plug<Notify, Notify>) {
+    pub fn split(&'static mut self) -> (Half, Half) {
         let (console_writes, network_reads) = self.to_network.split();
         let (network_writes, console_reads) = self.to_console.split();
         (
-            Plug {
+            Half {
                 out: console_writes,
                 came: console_reads,
             },
-            Plug {
+            Half {
                 out: network_writes,
                 came: network_reads,
             },
@@ -94,7 +131,7 @@ pub struct Writing<W: 'static, P: 'static> {
 impl<W: QueueNotify, P: QueueNotify> Writing<W, P> {
     /// The place of the next frame, the same until it is sent; none while the reader has them
     /// all.
-    pub fn next(&mut self) -> Option<&mut Frame> {
+    pub fn vacant(&mut self) -> Option<&mut Frame> {
         if self.free.is_empty() {
             while let Some(home) = self.end.try_receive() {
                 self.keep(home);

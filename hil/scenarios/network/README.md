@@ -18,6 +18,8 @@ turns, the frames it built and the cycles of each stage. Times are the wire's mo
 network's: a frame takes up to three questions of the console each way.
 
 The cases and the host are the library of this package, so that the image's tests run them
-against the image's own composition in memory. That our core is on both ends shows the
+against the image's own composition in memory, and
+[`network-two-harts`](../network-two-harts/README.md) runs them against the image whose
+network is on hart 1. That our core is on both ends shows the
 composition and not the protocols: those are tested against another implementation in
 [the network's model](../../../protocols/network/testing/model/README.md).

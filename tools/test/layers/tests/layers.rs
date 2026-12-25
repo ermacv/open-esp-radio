@@ -4239,8 +4239,32 @@ fn with_build_edges(members: Vec<Member>) -> Vec<Member> {
         .collect()
 }
 
-fn image_or_program(_: &Member, to: &Member) -> bool {
-    image_path(&to.path) || (on_the_developers_machine(&to.path) && to.executable)
+/// The one image another may take: `hil/images/<image>-two-harts` is the image of its
+/// name with another start, since the number of harts is a word of the manifest, and what
+/// the two start is the library of the first.
+fn the_same_image_on_two_harts(from: &str, to: &str) -> bool {
+    to.starts_with("hil/images/") && from.strip_suffix("-two-harts") == Some(to)
+}
+
+fn image_or_program(from: &Member, to: &Member) -> bool {
+    (image_path(&to.path) && !the_same_image_on_two_harts(&from.path, &to.path))
+        || (on_the_developers_machine(&to.path) && to.executable)
+}
+
+#[test]
+fn an_image_is_taken_by_its_form_on_two_harts_alone() {
+    let image = "hil/images/example";
+    assert!(the_same_image_on_two_harts(
+        "hil/images/example-two-harts",
+        image
+    ));
+    for from in ["hil/images/other-two-harts", "hil/images/other", image] {
+        assert!(!the_same_image_on_two_harts(from, image), "{from}");
+    }
+    assert!(!the_same_image_on_two_harts(
+        "hil/probes/example-two-harts",
+        "hil/probes/example"
+    ));
 }
 
 fn family_reaches_a_chip(from: &Member, to: &Member) -> bool {
@@ -5217,7 +5241,10 @@ fn a_deviation_list_fails_on_a_new_edge_and_on_an_edge_that_is_gone() {
 /// `every_package_has_the_role_its_path_says` instead.
 fn outside_its_role(from: &Member, to: &Member) -> bool {
     match (role(&from.path), role(&to.path)) {
-        (Some(from_role), Some(to_role)) => !role_allows(from_role, to_role, &to.path),
+        (Some(from_role), Some(to_role)) => {
+            !role_allows(from_role, to_role, &to.path)
+                && !the_same_image_on_two_harts(&from.path, &to.path)
+        }
         _ => false,
     }
 }
@@ -6051,6 +6078,7 @@ fn outside_the_entry(members: &[Member]) -> BTreeSet<Edge> {
     };
     forbidden_edges(members, |from, to| {
         on_the_entry(from)
+            && !the_same_image_on_two_harts(&from.path, &to.path)
             && match (role(&from.path), role(&to.path)) {
                 (Some(from_role), Some(to_role)) => !beside_the_entry(from_role, to_role),
                 _ => true,

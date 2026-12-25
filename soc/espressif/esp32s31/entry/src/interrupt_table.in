@@ -11,4 +11,10 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     #[cfg(feature = "console")]
     /// The USB Serial/JTAG console: it raises the console endpoint's signal.
     console_usb: ConsoleToken = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt => console::on_usb, @layout(console_usb), Hardware;
+    #[cfg(feature = "second-hart")]
+    /// Hart 1's own line.
+    wake1: Wake1Token = oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::FromCpu1Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 1, oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::FromCpu1Irq>, @layout(wake1), Rest;
+    #[cfg(feature = "second-hart")]
+    /// Hart 1's executor's alarm (system timer comparator 0).
+    alarm1: Alarm1Token = oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<oer_soc_espressif_esp32s31_composition::secondary::Hart1Tasks, 0, oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0>, @layout(alarm1), Hardware;
 }
