@@ -182,9 +182,9 @@ mod tests {
         assert_eq!(
             Observation::of(&super::super::Activity::new(
                 oer_portable_time_values::Duration::ZERO,
-                0,
-                0,
-                0,
+                crate::SoftwareInterrupt::Zero,
+                oer_portable_values_bounded::Index::<2>::constant::<0>(),
+                oer_portable_machine_riscv::clic::HartLevel::THREAD,
                 super::super::Phase::WorkStart
             )),
             None

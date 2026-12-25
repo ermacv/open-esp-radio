@@ -576,5 +576,8 @@ fn every_unserved_line_is_told_once_and_no_other() {
     for number in [0, 31, 32, 47, 31] {
         unserved.mark(line(number));
     }
-    assert_eq!(unserved.lines().collect::<Vec<_>>(), [0, 31, 32, 47]);
+    assert_eq!(
+        unserved.lines().collect::<Vec<_>>(),
+        [0, 31, 32, 47].map(line)
+    );
 }

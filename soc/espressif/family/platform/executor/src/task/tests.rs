@@ -8,19 +8,19 @@ use std::boxed::Box;
 std::thread_local! {
     /// This test thread's executors: each test runs on its own thread, so
     /// tests share no ready mask.
-    static READY: &'static [Ready; EXECUTORS as usize] =
-        Box::leak(Box::new([const { Ready::new() }; EXECUTORS as usize]));
-    static PENDS: Cell<[u32; EXECUTORS as usize]> = const { Cell::new([0; EXECUTORS as usize]) };
+    static READY: &'static [Ready; EXECUTORS] =
+        Box::leak(Box::new([const { Ready::new() }; EXECUTORS]));
+    static PENDS: Cell<[u32; EXECUTORS]> = const { Cell::new([0; EXECUTORS]) };
 }
 
-pub(crate) fn ready(executor: u8) -> Option<&'static Ready> {
-    READY.with(|ready| ready.get(usize::from(executor)))
+pub(crate) fn ready(executor: SoftwareInterrupt) -> &'static Ready {
+    READY.with(|ready| &ready[executor.index()])
 }
 
-fn pend(executor: u8) {
+fn pend(executor: SoftwareInterrupt) {
     PENDS.with(|pends| {
         let mut counts = pends.get();
-        counts[usize::from(executor)] += 1;
+        counts[executor.index()] += 1;
         pends.set(counts);
     });
 }
@@ -37,36 +37,31 @@ impl Wakes for TestBinding {
     fn vtable() -> &'static WakerVtable<Self> {
         &TEST_VTABLE
     }
-    fn level_hart() -> Result<oer_portable_machine_riscv::OnHart<0>, usize> {
+    fn level_hart() -> Result<oer_portable_machine_riscv::OnHart<0>, OtherHart> {
         crate::level::tests::level_hart()
     }
-    fn refuse_crossed_level_wake(current: usize) {
+    fn refuse_crossed_level_wake(current: OtherHart) {
         crate::level::tests::refuse_crossed(current);
     }
     fn pend_task(executor: SoftwareInterrupt) {
-        pend(executor as u8);
+        pend(executor);
     }
 }
 
-fn pends(executor: u8) -> u32 {
-    PENDS.with(|pends| pends.get()[usize::from(executor)])
+fn pends(executor: SoftwareInterrupt) -> u32 {
+    PENDS.with(|pends| pends.get()[executor.index()])
 }
 
 /// The executor the tests' roots run on.
-const EXECUTOR: u8 = 1;
+const EXECUTOR: SoftwareInterrupt = SoftwareInterrupt::One;
 
 fn round<R: Roots>(current: &Current, roots: &mut R) -> bool {
-    poll_round::<TestBinding, R>(
-        SoftwareInterrupt::constant::<EXECUTOR>(),
-        marks(),
-        current,
-        roots,
-    )
+    poll_round::<TestBinding, R>(EXECUTOR, marks(), current, roots)
 }
 
 /// The marks of the tests' executor.
 fn marks() -> &'static Ready {
-    ready(EXECUTOR).expect("a test executor")
+    ready(EXECUTOR)
 }
 
 /// What a probe task saw: its polls, and the task the executor named as the current one
@@ -127,8 +122,8 @@ fn a_round_polls_each_ready_task_once_and_a_wake_during_it_waits_for_the_next() 
     three_probes!(roots, seen, current);
     let polls = || seen.each_ref().map(|seen| seen.polls.get());
     seen[0].wake_self.set(true);
-    marks().mark(0);
-    marks().mark(2);
+    marks().mark(TaskIndex::constant::<0>());
+    marks().mark(TaskIndex::constant::<2>());
     // Task 0 wakes itself during the round: it is ready again, not polled twice.
     assert!(round(current, &mut roots));
     assert_eq!(polls(), [1, 0, 1]);
@@ -147,12 +142,17 @@ fn a_round_polls_each_ready_task_once_and_a_wake_during_it_waits_for_the_next() 
     assert_eq!(polls(), [3, 0, 1]);
 }
 
-/// Task `index` of the tests' executor.
-fn task(index: u8) -> TaskId {
+/// Task `index` of `executor`.
+pub(crate) fn task_of(executor: SoftwareInterrupt, index: usize) -> TaskId {
     TaskId {
-        executor: SoftwareInterrupt::constant::<EXECUTOR>(),
-        index,
+        executor,
+        index: TaskIndex::new(index).expect("a task"),
     }
+}
+
+/// Task `index` of the tests' executor.
+fn task(index: usize) -> TaskId {
+    task_of(EXECUTOR, index)
 }
 
 #[test]
@@ -160,7 +160,7 @@ fn the_polled_task_is_current_and_its_waker_names_it() {
     let current = current();
     let seen: [Seen; 3] = Default::default();
     three_probes!(roots, seen, current);
-    marks().mark(1);
+    marks().mark(TaskIndex::constant::<1>());
     round(current, &mut roots);
     assert_eq!(seen[1].current.get(), Some(task(1)));
     // Between polls no task is current, and a foreign waker names none.
@@ -170,7 +170,7 @@ fn the_polled_task_is_current_and_its_waker_names_it() {
     let named = TaskId::of::<TestBinding>(&waker).expect("the executor's waker");
     assert_eq!(
         (named.executor(), named.index()),
-        (SoftwareInterrupt::constant::<EXECUTOR>(), 1)
+        (EXECUTOR, TaskIndex::constant::<1>())
     );
     assert_eq!(TaskId::of::<TestBinding>(&waker.clone()), Some(task(1)));
 }
@@ -185,7 +185,7 @@ fn a_waker_marks_its_task_ready_and_pends_its_executor() {
     let clone = waker.clone();
     clone.wake();
     assert_eq!(pends(EXECUTOR), 1);
-    assert!(marks().any(3));
+    assert!(marks().any(Length::constant::<3>()));
     assert!(!round(current, &mut roots));
     assert_eq!(seen[2].polls.get(), 1);
 }
@@ -198,6 +198,7 @@ fn a_waker_marks_its_task_ready_and_pends_its_executor() {
 mod thread_signals {
     use super::*;
     use crate::context::Running;
+    use oer_portable_machine_riscv::clic::HartLevel;
     use oer_soc_espressif_family_interrupt_table::signal::SignalList;
     use oer_soc_espressif_family_interrupt_table::signal::{
         ContextToken, ForeignTask, IrqSignal, SignalExecutor,
@@ -206,19 +207,19 @@ mod thread_signals {
     pub(super) struct TestThread;
 
     /// The level of the executor's run loop: thread mode.
-    const THREAD: u8 = 0;
+    const THREAD: HartLevel = HartLevel::THREAD;
 
     std::thread_local! {
         static RUNNING: &'static Running = Box::leak(Box::new(Running::new()));
         /// The interrupt level the test thread runs at now.
-        static LEVEL: Cell<u8> = const { Cell::new(THREAD) };
+        static LEVEL: Cell<HartLevel> = const { Cell::new(THREAD) };
         static LIST: &'static SignalList<TaskId, TestThread> = Box::leak(Box::new(SignalList::new()));
         pub(super) static CURRENT: &'static Current = Box::leak(Box::new(Current::new()));
     }
 
     /// Run `handler` as a hardware interrupt at `level` that preempts the
     /// code running now, on the same core.
-    pub(super) fn interrupt<R>(level: u8, handler: impl FnOnce() -> R) -> R {
+    pub(super) fn interrupt<R>(level: HartLevel, handler: impl FnOnce() -> R) -> R {
         let preempted = LEVEL.with(|now| now.replace(level));
         let result = handler();
         LEVEL.with(|now| now.set(preempted));
@@ -233,7 +234,7 @@ mod thread_signals {
     unsafe impl oer_soc_espressif_family_interrupt_table::ExecutionContext for TestThread {
         type Sharing = *mut ();
         fn running() -> bool {
-            RUNNING.with(|running| running.at(LEVEL.with(Cell::get))) == EXECUTOR
+            RUNNING.with(|running| running.at(LEVEL.with(Cell::get))) == Some(EXECUTOR)
         }
     }
     impl SignalExecutor for TestThread {
@@ -301,7 +302,7 @@ mod thread_signals {
     /// tries the signal's calls only its executor's context may make, with
     /// the task's own waker as well.
     pub(super) struct Preempted<'s> {
-        pub(super) level: u8,
+        pub(super) level: HartLevel,
         pub(super) seized: &'s core::cell::RefCell<Seized>,
     }
     impl Future for Preempted<'_> {
@@ -331,7 +332,7 @@ fn a_signal_raised_for_a_thread_executor_task_wakes_it() {
     let taken = Cell::new(0);
     let mut waits = Waits(&taken);
     let mut roots = Root::new(Pin::new(&mut waits));
-    marks().mark(0);
+    marks().mark(TaskIndex::constant::<0>());
     // The first poll registers the task with the signal.
     assert!(!run_round(&mut roots));
     assert_eq!(taken.get(), 0);
@@ -345,7 +346,7 @@ fn a_signal_raised_for_a_thread_executor_task_wakes_it() {
     assert_eq!(taken.get(), 0b10);
     // Without a new fact the task stays asleep.
     assert!(!run_round(&mut roots));
-    assert!(!marks().any(1));
+    assert!(!marks().any(Length::constant::<1>()));
 }
 
 #[test]
@@ -354,11 +355,11 @@ fn a_hardware_interrupt_that_preempts_a_thread_executor_task_is_refused_its_sign
     use thread_signals::{PREEMPTED_SIGNAL, Preempted, Seized, run_round};
     let seized = core::cell::RefCell::<Seized>::default();
     let mut preempted = Preempted {
-        level: 3,
+        level: oer_portable_machine_riscv::clic::Control::level::<3, 3>().hart_level(),
         seized: &seized,
     };
     let mut roots = Root::new(Pin::new(&mut preempted));
-    marks().mark(0);
+    marks().mark(TaskIndex::constant::<0>());
     // The task registers with the signal; the interrupt that preempts its
     // poll runs while the executor's context stays entered beneath it, and
     // gets no context: the task's half of the signal is never aliased.
@@ -416,16 +417,19 @@ fn a_root_is_the_task_of_its_index_and_is_not_polled_again_once_it_finished() {
     });
     let mut roots = (Root::new(first.as_mut()), Root::new(second.as_mut()));
     let ready = marks();
-    assert_eq!(count::<(Root<'_, Counted<'_>>, Root<'_, Counted<'_>>)>(), 2);
-    ready.mark(0);
-    ready.mark(1);
+    assert_eq!(
+        count::<(Root<'_, Counted<'_>>, Root<'_, Counted<'_>>)>().get(),
+        2
+    );
+    ready.mark(TaskIndex::constant::<0>());
+    ready.mark(TaskIndex::constant::<1>());
     assert!(!round(current, &mut roots));
     assert_eq!((first_polls.get(), second_polls.get()), (1, 1));
     assert_eq!(first_named.get(), Some(task(0)));
     assert_eq!(second_named.get(), Some(task(1)));
     // The finished root stays finished; the other is polled when woken.
-    ready.mark(0);
-    ready.mark(1);
+    ready.mark(TaskIndex::constant::<0>());
+    ready.mark(TaskIndex::constant::<1>());
     assert!(!round(current, &mut roots));
     assert_eq!((first_polls.get(), second_polls.get()), (1, 2));
     // An unwoken root is not polled.
@@ -453,17 +457,17 @@ fn roots_have_ended_once_each_has_finished_and_cleared_marks_poll_nobody() {
     let mut roots = (Root::new(first.as_mut()), Root::new(second.as_mut()));
     let ready = marks();
     let mut turn = |ready: &Ready| {
-        ready.mark(0);
-        ready.mark(1);
+        ready.mark(TaskIndex::constant::<0>());
+        ready.mark(TaskIndex::constant::<1>());
         round(current, &mut roots);
         roots.standing()
     };
     assert_eq!(turn(ready), Standing::Running);
     assert_eq!(turn(ready), Standing::Ended);
     assert_eq!((first_polls.get(), second_polls.get()), (2, 1));
-    ready.mark(0);
+    ready.mark(TaskIndex::constant::<0>());
     ready.clear();
-    assert!(!ready.any(MAX_TASKS));
+    assert!(!ready.any(Length::constant::<MAX_TASKS>()));
 }
 
 /// A waker of an earlier run's second task wakes into a run of one root: nobody takes its mark,
@@ -479,24 +483,21 @@ fn a_mark_past_the_last_root_keeps_nobody_awake() {
     });
     let mut roots = Root::new(one.as_mut());
     let ready = marks();
-    ready.mark(0);
-    ready.mark(1);
+    ready.mark(TaskIndex::constant::<0>());
+    ready.mark(TaskIndex::constant::<1>());
     assert!(!round(current, &mut roots));
     assert_eq!(polls.get(), 1);
     // Its own task's mark is asked for as before.
-    ready.mark(0);
-    assert!(ready.any(1));
+    ready.mark(TaskIndex::constant::<0>());
+    assert!(ready.any(Length::constant::<1>()));
     ready.clear();
 }
 
 #[test]
 fn a_task_s_word_is_odd_and_an_even_word_is_no_task_s() {
-    for executor in 0..EXECUTORS {
-        for index in [0, 1, u8::MAX] {
-            let task = TaskId {
-                executor: SoftwareInterrupt::from_index(executor).expect("an executor"),
-                index,
-            };
+    for executor in [SoftwareInterrupt::Zero, SoftwareInterrupt::One] {
+        for index in TaskIndex::every() {
+            let task = TaskId { executor, index };
             let word = task.data();
             assert_eq!(word as usize & 1, 1, "a task's word has its tag");
             assert_eq!(TaskId::from_data(word), Some(task), "and names its task");
@@ -507,4 +508,11 @@ fn a_task_s_word_is_odd_and_an_even_word_is_no_task_s() {
             );
         }
     }
+}
+
+/// A word that names a place past the last task's is none of ours: it would name a neighbour.
+#[test]
+fn a_word_past_the_last_task_names_none() {
+    let word = task(MAX_TASKS - 1).data() as usize;
+    assert_eq!(TaskId::from_data((word + (1 << 1)) as *const ()), None);
 }

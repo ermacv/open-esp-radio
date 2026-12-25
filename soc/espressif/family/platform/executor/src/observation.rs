@@ -3,6 +3,7 @@
 //! sample more often than half that period (about 35 minutes). Work spans include
 //! preemption; only idle spans (bracketed with interrupts masked) measure CPU idle.
 use oer_portable_records_contracts_observer::{Channel, Domain, Event, Kind};
+#[cfg(any(feature = "chip", test))]
 use oer_portable_time_values::Duration;
 pub mod timer;
 
@@ -26,13 +27,20 @@ pub struct Activity {
 impl Activity {
     /// The boundary `at` that time of the counter, whose low 32 bits of microseconds the
     /// record keeps.
-    pub const fn new(at: Duration, executor: u8, hart: u8, level: u8, phase: Phase) -> Self {
+    #[cfg(any(feature = "chip", test))]
+    pub const fn new<const HARTS: usize>(
+        at: Duration,
+        executor: crate::SoftwareInterrupt,
+        hart: oer_portable_values_bounded::Index<HARTS>,
+        level: oer_portable_machine_riscv::clic::HartLevel,
+        phase: Phase,
+    ) -> Self {
         let [at_micros, _] = crate::words::halves(at.as_micros());
         Self {
             at_micros,
-            executor,
-            hart,
-            level,
+            executor: executor as u8,
+            hart: hart.to_u8(),
+            level: level.byte(),
             phase,
         }
     }
@@ -102,7 +110,13 @@ mod tests {
             Phase::IdleStart,
             Phase::IdleEnd,
         ] {
-            let event = Activity::new(Duration::from_micros(u64::from(u32::MAX)), 2, 0, 2, phase);
+            let event = Activity::new(
+                Duration::from_micros(u64::from(u32::MAX)),
+                crate::SoftwareInterrupt::One,
+                oer_portable_values_bounded::Index::<2>::constant::<1>(),
+                oer_portable_machine_riscv::clic::Control::level::<2, 3>().hart_level(),
+                phase,
+            );
             assert_eq!(Activity::decode(event.encode()), Some(event));
         }
         assert_eq!(Activity::decode([0, 4 << 24]), None);

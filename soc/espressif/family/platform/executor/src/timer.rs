@@ -22,7 +22,7 @@ use oer_portable_time_values::Instant;
 use oer_soc_espressif_family_drivers_system_timer::{Count, CounterLatch, count};
 
 use crate::{
-    Waits,
+    SoftwareInterrupt, Waits,
     task::{TaskId, Wakes},
 };
 
@@ -119,7 +119,7 @@ impl<B: Counts, const SWI: u8> Future for Until<'_, B, SWI> {
             return Poll::Ready(());
         }
         match TaskId::of::<B>(cx.waker()) {
-            Some(task) if task.executor() as u8 == SWI => {
+            Some(task) if task.executor() == const { SoftwareInterrupt::constant::<SWI>() } => {
                 self.timer.waits.wake_at(task.index(), at)
             }
             Some(_) | None => cx.waker().wake_by_ref(),

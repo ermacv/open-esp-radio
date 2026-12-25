@@ -89,7 +89,7 @@ fn stray<const H: u8>(
     let mut marked = unserved(hart);
     Strayed {
         closed,
-        line: marked.next().unwrap_or(0),
+        line: marked.next().map_or(0, Index::to_u8),
         others: marked.fold(0, |others, _| others.saturating_add(1)),
     }
 }

@@ -8,7 +8,7 @@ use core::task::{Context, Poll, Waker};
 use std::sync::Mutex;
 use std::vec::Vec;
 
-use oer_portable_machine_riscv::OnHart;
+use oer_portable_machine_riscv::{OnHart, OtherHart};
 use oer_portable_time_values::{Duration, Instant};
 use oer_soc_espressif_family_interrupt_table::TaskPart;
 
@@ -43,15 +43,18 @@ fn entered() {
 /// The hart the tests' level wakes run on: 0 unless a test says another.
 static HART: AtomicUsize = AtomicUsize::new(0);
 
-pub(crate) fn level_hart() -> Result<OnHart<0>, usize> {
+pub(crate) fn level_hart() -> Result<OnHart<0>, OtherHart> {
     match HART.load(Ordering::Relaxed) {
         0 => Ok(OnHart::host()),
-        other => Err(other),
+        raw => Err(OtherHart { raw }),
     }
 }
 
-pub(crate) fn refuse_crossed(current: usize) {
-    panic!("a level wake on hart {current}: the crossed-wake fault")
+pub(crate) fn refuse_crossed(current: OtherHart) {
+    panic!(
+        "a level wake on hart {}: the crossed-wake fault",
+        current.raw
+    )
 }
 
 /// The task: `SELF_WAKES` self-wakes, then its output, the number of its

@@ -11195,7 +11195,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/runtime/src/lib.rs",
         "unsafe_code",
-        5,
+        4,
         "per-hart interrupt stacks and the trap entries switching onto them / terminal election is placed in boot-initialized SRAM / the boot path admits the hart's interrupts / the stage-two reset entry is assembly / volatile reads of the installed vector table",
     ),
     (

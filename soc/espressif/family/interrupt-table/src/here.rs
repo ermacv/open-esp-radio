@@ -12,7 +12,8 @@
 
 use core::marker::PhantomData;
 
-use oer_portable_machine_riscv::OnHart;
+use oer_portable_machine_riscv::{OnHart, clic};
+use oer_portable_values_bounded::Index;
 
 use crate::Entry;
 
@@ -130,7 +131,7 @@ impl Unserved<'_> {
 
     /// The line whose interrupt was entered.
     #[inline(always)]
-    pub const fn line(&self) -> Option<usize> {
-        oer_portable_machine_riscv::clic::line_of_cause(self.cause)
+    pub fn line(&self) -> Option<Index<{ clic::CODES }>> {
+        clic::line_of_cause(self.cause)
     }
 }

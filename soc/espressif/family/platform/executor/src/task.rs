@@ -24,13 +24,18 @@ use core::{
     sync::atomic::{AtomicU8, AtomicU32, Ordering},
     task::{Context, RawWaker, RawWakerVTable, Waker},
 };
+use oer_portable_machine_riscv::OtherHart;
+use oer_portable_values_bounded::{Index, Length};
 
 /// The most tasks one executor has. An executor's [`Waits`](crate::Waits)
 /// keep one deadline per possible task.
-pub const MAX_TASKS: u8 = 8;
+pub const MAX_TASKS: usize = 8;
+
+/// A task's place among its executor's: its root's.
+pub type TaskIndex = Index<MAX_TASKS>;
 
 /// The executors: one a hart, on that hart's software interrupt.
-pub(crate) const EXECUTORS: u8 = 2;
+pub(crate) const EXECUTORS: usize = 2;
 
 /// How the wakers of a chip binding reach its executors: the binding's one
 /// waker vtable, which its declaration makes from [`WakerVtable`], and the
@@ -43,10 +48,10 @@ pub trait Wakes: Sized + 'static {
     /// The binding's one waker vtable, of a type no other binding has.
     fn vtable() -> &'static WakerVtable<Self>;
     /// The proof that the running hart is hart 0, or the running hart.
-    fn level_hart() -> Result<oer_portable_machine_riscv::OnHart<0>, usize>;
+    fn level_hart() -> Result<oer_portable_machine_riscv::OnHart<0>, OtherHart>;
     /// A level waker woken on hart `current`, not its task's: the
     /// crossed-wake fault. A line's pending byte is its own hart's alone.
-    fn refuse_crossed_level_wake(current: usize);
+    fn refuse_crossed_level_wake(current: OtherHart);
     /// Pend executor `executor` for a ready task, from any hart.
     fn pend_task(executor: SoftwareInterrupt);
 }
@@ -74,7 +79,7 @@ const TASK_TAG: usize = 1;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TaskId {
     executor: SoftwareInterrupt,
-    index: u8,
+    index: TaskIndex,
 }
 
 impl TaskId {
@@ -82,13 +87,7 @@ impl TaskId {
         self.executor
     }
 
-    /// Task `index` of executor `executor`, if there is such an executor.
-    #[cfg(test)]
-    pub(crate) fn from_index(executor: u8, index: u8) -> Option<Self> {
-        SoftwareInterrupt::from_index(executor).map(|executor| Self { executor, index })
-    }
-
-    pub(crate) const fn index(self) -> u8 {
+    pub(crate) const fn index(self) -> TaskIndex {
         self.index
     }
 
@@ -103,8 +102,7 @@ impl TaskId {
                 panic!("a task's word holds its executor and its index above the tag")
             }
         };
-        ((((self.executor as usize) << TASK_BITS) | self.index as usize) << 1 | TASK_TAG)
-            as *const ()
+        ((((self.executor as usize) << TASK_BITS) | self.index.get()) << 1 | TASK_TAG) as *const ()
     }
 
     /// The task a waker's data names, as [`Self::data`] wrote it: a word
@@ -118,7 +116,7 @@ impl TaskId {
         let [index, ..] = word.to_le_bytes();
         Some(Self {
             executor: SoftwareInterrupt::from_index(u8::try_from(word >> TASK_BITS).ok()?)?,
-            index,
+            index: TaskIndex::try_from_byte(index)?,
         })
     }
 
@@ -186,10 +184,8 @@ fn drop_data(_: *const ()) {}
 /// Mark `task` ready and pend its executor, from whatever hart: the mark is an
 /// atomic one, and the pend raises the executor's own software interrupt.
 pub(crate) fn wake<W: Wakes>(task: TaskId) {
-    if let Some(ready) = ready(task.executor as u8) {
-        ready.mark(task.index);
-        W::pend_task(task.executor);
-    }
+    ready(task.executor).mark(task.index);
+    W::pend_task(task.executor);
 }
 
 /// One executor's ready tasks, one bit each.
@@ -201,12 +197,10 @@ impl Ready {
     }
 
     /// Mark the task at `index` ready.
-    pub(crate) fn mark(&self, index: u8) {
-        if let Some(bit) = 1u32.checked_shl(u32::from(index)) {
-            // ORDERING: Release: what the waker wrote before the mark is seen by
-            // the round whose `AcqRel` take clears it.
-            self.0.fetch_or(bit, Ordering::Release);
-        }
+    pub(crate) fn mark(&self, index: TaskIndex) {
+        // ORDERING: Release: what the waker wrote before the mark is seen by
+        // the round whose `AcqRel` take clears it.
+        self.0.fetch_or(bit(index), Ordering::Release);
     }
 
     /// No task is ready: as before the executor's first run.
@@ -220,11 +214,9 @@ impl Ready {
     /// Whether one of the first `tasks` is ready, the executor's of this run. A mark past
     /// them is of a waker that outlived a task of an earlier run: no round takes it, and an
     /// executor that asked for it would never sleep.
-    pub(crate) fn any(&self, tasks: u8) -> bool {
+    pub(crate) fn any(&self, tasks: Length<MAX_TASKS>) -> bool {
         // As many ones as tasks; [`MAX_TASKS`] is below the word's bits.
-        let named = 1u32
-            .checked_shl(u32::from(tasks))
-            .map_or(u32::MAX, |bit| bit.wrapping_sub(1));
+        let named = 1_u32.wrapping_shl(tasks.to_u32()).wrapping_sub(1);
         // ORDERING: Acquire: pairs with a mark's `Release`, so a wait that
         // finds a task ready does not sleep, and the round that follows takes
         // the mark with its own `AcqRel`.
@@ -232,8 +224,8 @@ impl Ready {
     }
 
     /// Take the mark of the task at `index`: whether it was ready.
-    fn take(&self, index: u8) -> bool {
-        let bit = 1u32 << index;
+    fn take(&self, index: TaskIndex) -> bool {
+        let bit = bit(index);
         // ORDERING: AcqRel: the `Acquire` half pairs with the mark's `Release`,
         // so what the waker wrote is seen by the poll; the `Release` half
         // orders nothing a reader needs.
@@ -241,9 +233,15 @@ impl Ready {
     }
 }
 
+/// The bit of the task at `index`; [`MAX_TASKS`] is below the word's bits.
+const fn bit(index: TaskIndex) -> u32 {
+    1_u32.wrapping_shl(index.to_u32())
+}
+
 /// The task one executor polls now, or none.
 pub(crate) struct Current(AtomicU8);
 
+/// The octet of [`Current`] while no task is polled: no task's index.
 const NO_TASK: u8 = u8::MAX;
 
 impl Current {
@@ -252,12 +250,16 @@ impl Current {
     }
 
     /// The task polled now, when `waker` is its waker.
-    pub(crate) fn matching<W: Wakes>(&self, executor: u8, waker: &Waker) -> Option<TaskId> {
+    pub(crate) fn matching<W: Wakes>(
+        &self,
+        executor: SoftwareInterrupt,
+        waker: &Waker,
+    ) -> Option<TaskId> {
         // ORDERING: Relaxed: only this executor's context writes and reads the
         // word.
         let current = self.0.load(Ordering::Relaxed);
         TaskId::of::<W>(waker)
-            .filter(|task| task.executor as u8 == executor && task.index == current)
+            .filter(|task| task.executor == executor && task.index.to_u8() == current)
     }
 }
 
@@ -266,7 +268,7 @@ impl Current {
 /// executor `executor` polls now.
 pub(crate) fn signal_current<W: Wakes>(
     current: &Current,
-    executor: u8,
+    executor: SoftwareInterrupt,
     cx: &Context<'_>,
 ) -> Result<TaskId, oer_soc_espressif_family_interrupt_table::signal::ForeignTask> {
     current
@@ -277,9 +279,7 @@ pub(crate) fn signal_current<W: Wakes>(
 /// The signal side's `wake`, in the executor's context before its poll
 /// round: mark the task ready, which the round takes; no pend is needed.
 pub(crate) fn signal_wake(task: TaskId) {
-    if let Some(ready) = ready(task.executor as u8) {
-        ready.mark(task.index);
-    }
+    ready(task.executor).mark(task.index);
 }
 
 /// One poll round of executor `executor`: each task ready when the round
@@ -293,13 +293,13 @@ pub(crate) fn poll_round<W: Wakes, R: Roots>(
     // ORDERING: Acquire, stronger than it needs: the round's set only selects
     // which marks to take, and each take carries its own `AcqRel`.
     let round = ready.0.load(Ordering::Acquire);
-    for index in 0..count::<R>() {
-        if round & (1 << index) == 0 || !ready.take(index) {
+    for index in tasks::<R>() {
+        if round & bit(index) == 0 || !ready.take(index) {
             continue;
         }
         // ORDERING: Relaxed: only this executor's context writes and reads the
         // word.
-        current.0.store(index, Ordering::Relaxed);
+        current.0.store(index.to_u8(), Ordering::Relaxed);
         let waker = TaskId { executor, index }.waker::<W>();
         roots.poll(index, &mut Context::from_waker(&waker));
         // ORDERING: Relaxed: as the store above.
@@ -310,13 +310,18 @@ pub(crate) fn poll_round<W: Wakes, R: Roots>(
 
 /// How many roots `R` has, checked at monomorphization against the most an
 /// executor has.
-pub(crate) const fn count<R: Roots>() -> u8 {
+pub(crate) const fn count<R: Roots>() -> Length<MAX_TASKS> {
     const {
-        if R::COUNT as usize > MAX_TASKS as usize {
-            panic!("an executor runs at most MAX_TASKS roots");
+        match Length::new(R::COUNT) {
+            Ok(count) => count,
+            Err(_) => panic!("an executor runs at most MAX_TASKS roots"),
         }
-        R::COUNT
     }
+}
+
+/// The places of `R`'s roots, in their order.
+pub(crate) fn tasks<R: Roots>() -> impl Iterator<Item = TaskIndex> {
+    TaskIndex::every().take(count::<R>().get())
 }
 
 /// Futures an executor polls where they are: pinned in the frame
@@ -331,10 +336,10 @@ pub(crate) const fn count<R: Roots>() -> u8 {
 /// as pairs: `(Root<A>, Root<B>)`.
 pub trait Roots {
     /// How many roots.
-    const COUNT: u8;
+    const COUNT: usize;
     /// Poll root `index` once, unless it finished.
     #[doc(hidden)]
-    fn poll(&mut self, index: u8, cx: &mut Context<'_>);
+    fn poll(&mut self, index: TaskIndex, cx: &mut Context<'_>);
     /// How they stand.
     #[doc(hidden)]
     fn standing(&self) -> Standing;
@@ -351,8 +356,8 @@ pub enum Standing {
 
 /// No roots.
 impl Roots for () {
-    const COUNT: u8 = 0;
-    fn poll(&mut self, _: u8, _: &mut Context<'_>) {}
+    const COUNT: usize = 0;
+    fn poll(&mut self, _: TaskIndex, _: &mut Context<'_>) {}
     fn standing(&self) -> Standing {
         Standing::Ended
     }
@@ -373,9 +378,9 @@ impl<'a, F: Future<Output = ()>> Root<'a, F> {
 }
 
 impl<F: Future<Output = ()>> Roots for Root<'_, F> {
-    const COUNT: u8 = 1;
-    fn poll(&mut self, index: u8, cx: &mut Context<'_>) {
-        if index != 0 {
+    const COUNT: usize = 1;
+    fn poll(&mut self, index: TaskIndex, cx: &mut Context<'_>) {
+        if index.get() != 0 {
             return;
         }
         if let Some(future) = self.future.as_mut()
@@ -393,11 +398,12 @@ impl<F: Future<Output = ()>> Roots for Root<'_, F> {
 }
 
 impl<A: Roots, B: Roots> Roots for (A, B) {
-    const COUNT: u8 = A::COUNT + B::COUNT;
-    fn poll(&mut self, index: u8, cx: &mut Context<'_>) {
-        match index.checked_sub(A::COUNT) {
-            None => self.0.poll(index, cx),
-            Some(index) => self.1.poll(index, cx),
+    const COUNT: usize = A::COUNT + B::COUNT;
+    fn poll(&mut self, index: TaskIndex, cx: &mut Context<'_>) {
+        match index.get().checked_sub(A::COUNT).map(TaskIndex::new) {
+            Some(Ok(index)) => self.1.poll(index, cx),
+            // Below the first's count: its own.
+            Some(Err(_)) | None => self.0.poll(index, cx),
         }
     }
     fn standing(&self) -> Standing {
@@ -423,7 +429,7 @@ fn poll_root<F: Future<Output = ()>>(
 
 /// Executor `executor`'s ready mask, when it is one.
 #[cfg(feature = "chip")]
-fn ready(executor: u8) -> Option<&'static Ready> {
+fn ready(executor: SoftwareInterrupt) -> &'static Ready {
     crate::executor::ready(executor)
 }
 
@@ -434,19 +440,19 @@ impl<B: crate::Binding> Wakes for B {
     fn vtable() -> &'static WakerVtable<Self> {
         B::waker_vtable()
     }
-    fn level_hart() -> Result<oer_portable_machine_riscv::OnHart<0>, usize> {
+    fn level_hart() -> Result<oer_portable_machine_riscv::OnHart<0>, OtherHart> {
         #[cfg(target_arch = "riscv32")]
         {
-            oer_portable_machine_riscv::OnHart::<0>::check().map_err(|other| other.raw)
+            oer_portable_machine_riscv::OnHart::<0>::check()
         }
         // No chip binding runs on the host: the arm only lets host builds
         // type-check the binding, as the HAL's cycle counter does.
         #[cfg(not(target_arch = "riscv32"))]
         {
-            Err(usize::MAX)
+            Err(OtherHart { raw: usize::MAX })
         }
     }
-    fn refuse_crossed_level_wake(current: usize) {
+    fn refuse_crossed_level_wake(current: OtherHart) {
         crate::executor::refuse_crossed_level_wake::<B>(current);
     }
     fn pend_task(executor: SoftwareInterrupt) {

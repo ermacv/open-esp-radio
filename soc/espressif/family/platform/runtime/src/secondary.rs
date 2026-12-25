@@ -48,21 +48,37 @@ pub(crate) const READY: u32 = 0x5ec0_4e03;
 /// The hart stopped in its fault stub; `kind` says why.
 pub(crate) const FAULT: u32 = 0x5ec0_fa0f;
 
-/// A CPU exception before the common exception path: `cause` = `mcause`,
-/// `pc` = `mepc`, `value` = `mtval`.
-pub(crate) const KIND_EXCEPTION: u32 = 1;
-/// A nonzero PMP configuration: `cause` = the `pmpcfg` index, `pc` = 0,
-/// `value` = the word read.
-pub(crate) const KIND_PMP: u32 = 2;
-/// A PMA write that read back otherwise: `cause` = the write's index (the
-/// entry, plus 0x100 for its address), `pc` = the value written, `value` =
-/// the value read.
-pub(crate) const KIND_PMA: u32 = 3;
-/// The interrupt-stack installation refused: `cause` = its code.
-pub(crate) const KIND_INTERRUPT_STACK: u32 = 4;
-/// The root found no hand-over: `cause` = 1 for another hart than its own
-/// (`value` = the hart that ran it), 2 for an empty or taken mailbox.
-pub(crate) const KIND_HANDOVER: u32 = 5;
+/// Why a hart that starts stopped, as [`Handshake::kind`] holds it: the entry's assembly
+/// stores the first three itself.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub(crate) enum EarlyKind {
+    /// A CPU exception before the common exception path: `cause` = `mcause`,
+    /// `pc` = `mepc`, `value` = `mtval`.
+    Exception = 1,
+    /// A nonzero PMP configuration: `cause` = the `pmpcfg` index, `pc` = 0,
+    /// `value` = the word read.
+    Pmp = 2,
+    /// A PMA write that read back otherwise: `cause` = the write's index (the
+    /// entry, plus 0x100 for its address), `pc` = the value written, `value` =
+    /// the value read.
+    Pma = 3,
+    /// The interrupt-stack installation refused: `cause` = its code.
+    InterruptStack = 4,
+    /// The root found no hand-over: `cause` = a [`NoHandOver`], `value` = the hart that ran.
+    HandOver = 5,
+}
+
+/// Why a root found no hand-over: the cause beside [`EarlyKind::HandOver`].
+#[cfg(all(target_arch = "riscv32", chip_vectors))]
+#[derive(Clone, Copy)]
+#[repr(u32)]
+enum NoHandOver {
+    /// It ran on another hart than its own.
+    OtherHart = 1,
+    /// The mailbox was empty or taken.
+    Empty = 2,
+}
 
 /// The words the boot hart and a starting secondary hart exchange, in
 /// internal SRAM. The entry's assembly stores to them by offset.
@@ -95,10 +111,10 @@ impl Handshake {
         all(not(target_arch = "riscv32"), not(test)),
         expect(dead_code, reason = "the hart's code alone reports")
     )]
-    fn report_fault(&self, kind: u32, cause: u32, pc: u32, value: u32) {
+    fn report_fault(&self, kind: EarlyKind, cause: u32, pc: u32, value: u32) {
         // ORDERING: Relaxed: the boot hart reads the four words after it read `FAULT`,
         // whose `Release` store below follows them.
-        self.kind.store(kind, Ordering::Relaxed);
+        self.kind.store(kind as u32, Ordering::Relaxed);
         self.cause.store(cause, Ordering::Relaxed);
         self.pc.store(pc, Ordering::Relaxed);
         self.value.store(value, Ordering::Relaxed);
@@ -166,7 +182,8 @@ pub struct LaunchWaits {
     pub ready: BootWait,
 }
 
-/// What the hart's fault stub or its Rust root stored before `FAULT`.
+/// What the hart's fault stub or its Rust root stored before `FAULT`: the words as read, for
+/// the record.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EarlyFault {
     pub kind: u32,
@@ -429,7 +446,9 @@ impl<P: oer_soc_espressif_family_contracts_platform::SecondaryStart, const H: u8
         // SAFETY: the hart's start, before any code of the image ran on it:
         // nothing relies on the mask.
         unsafe {
-            oer_portable_machine_riscv::restore_interrupt_threshold(0);
+            oer_portable_machine_riscv::restore_interrupt_threshold(
+                oer_portable_machine_riscv::clic::HartLevel::THREAD,
+            );
         }
         crate::Adopted {
             router,
@@ -456,11 +475,21 @@ where
 {
     let current = oer_portable_machine_riscv::hart_id();
     if current != usize::from(H) {
-        HANDSHAKE.report_fault(KIND_HANDOVER, 1, 0, current as u32);
+        HANDSHAKE.report_fault(
+            EarlyKind::HandOver,
+            NoHandOver::OtherHart as u32,
+            0,
+            current as u32,
+        );
         crate::halt()
     }
     let Ok((interrupts, parts)) = mailbox.cell.take() else {
-        HANDSHAKE.report_fault(KIND_HANDOVER, 2, 0, u32::from(H));
+        HANDSHAKE.report_fault(
+            EarlyKind::HandOver,
+            NoHandOver::Empty as u32,
+            0,
+            u32::from(H),
+        );
         crate::halt()
     };
     // The one mint of the hart's authority: the mailbox gives its contents
@@ -468,7 +497,7 @@ where
     // keeps it on hart `H`.
     let mut admission = crate::PreAdmission::<H>::new();
     if let Err(error) = crate::stacks::install_interrupt_stack(&mut admission) {
-        HANDSHAKE.report_fault(KIND_INTERRUPT_STACK, boot_error_code(error), 0, 0);
+        HANDSHAKE.report_fault(EarlyKind::InterruptStack, boot_error_code(error), 0, 0);
         crate::halt()
     }
     #[cfg(stack_guard)]
@@ -480,11 +509,11 @@ where
         {
             Some(Ok(())) => {}
             Some(Err(error)) => {
-                HANDSHAKE.report_fault(KIND_INTERRUPT_STACK, boot_error_code(error), 0, 0);
+                HANDSHAKE.report_fault(EarlyKind::InterruptStack, boot_error_code(error), 0, 0);
                 crate::halt()
             }
             None => {
-                HANDSHAKE.report_fault(KIND_INTERRUPT_STACK, 0, 0, u32::from(H));
+                HANDSHAKE.report_fault(EarlyKind::InterruptStack, 0, 0, u32::from(H));
                 crate::halt()
             }
         }

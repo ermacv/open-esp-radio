@@ -1,6 +1,7 @@
 //! Executor failures, each with its observations.
 
 use crate::words::low_word;
+use oer_portable_machine_riscv::OtherHart;
 use oer_soc_espressif_family_platform_runtime::panic::FaultReason;
 
 /// Source observations of an executor or time-driver invariant failure.
@@ -9,7 +10,7 @@ pub enum Fault {
     CounterLatchStuck,
     /// A level task's waker was woken on hart `current`, not on its own, hart 0.
     WakerCrossedHarts {
-        current: usize,
+        current: OtherHart,
     },
 }
 
@@ -21,7 +22,7 @@ impl Fault {
             // The first word named an executor, and `u8::MAX` a level's task.
             Self::WakerCrossedHarts { current } => (
                 FaultReason::WakerCrossedHarts,
-                [u8::MAX.into(), 0, low_word(current), 0],
+                [u8::MAX.into(), 0, low_word(current.raw), 0],
             ),
         }
     }
@@ -50,7 +51,10 @@ mod tests {
     #[test]
     fn a_fault_keeps_every_source_observation() {
         assert_eq!(
-            Fault::WakerCrossedHarts { current: 1 }.diagnostic(),
+            Fault::WakerCrossedHarts {
+                current: OtherHart { raw: 1 }
+            }
+            .diagnostic(),
             (FaultReason::WakerCrossedHarts, [255, 0, 1, 0])
         );
     }

@@ -25,6 +25,7 @@
 //!   full queue means a busy hart, so an account with many missed gives no
 //!   shares.
 
+use oer_portable_machine_riscv::clic::HartLevel;
 use oer_portable_memory_hand_over::{
     AffineSpscQueue, AffineSpscReceiver, AffineSpscSender, AffineSpscTrySendError,
 };
@@ -108,7 +109,7 @@ impl Sample {
                 Some(caller) => caller,
                 None => 0,
             },
-            mark: tick.place::<8>(at.level as u32),
+            mark: tick.place::<8>(at.level.byte() as u32),
         }
     }
 
@@ -133,10 +134,10 @@ impl Sample {
         }
     }
 
-    /// The interrupted code's raw level.
-    pub const fn level(self) -> u8 {
+    /// The interrupted code's level.
+    pub const fn level(self) -> HartLevel {
         let [level, ..] = self.mark.to_le_bytes();
-        level
+        HartLevel::of_byte(level)
     }
 }
 
@@ -145,7 +146,7 @@ impl Sample {
 pub struct Interrupted {
     pub pc: u32,
     pub caller: Option<u32>,
-    pub level: u8,
+    pub level: HartLevel,
 }
 
 /// Why a session ended.
@@ -642,7 +643,9 @@ mod chip {
                 caller: oer_soc_espressif_family_platform_runtime::stacks::interrupted_ra(),
                 #[cfg(not(oer_profile))]
                 caller: None,
-                level: (oer_portable_machine_riscv::read_mcause() >> 16) as u8,
+                level: oer_portable_machine_riscv::clic::mpil(
+                    oer_portable_machine_riscv::read_mcause(),
+                ),
             };
             if T::acknowledge(part) {
                 // Before the handler is installed no session runs.
