@@ -143,10 +143,10 @@ pub(crate) fn wait_for_interrupt<B: Binding, T: crate::Tasks<Binding = B>>() {
     let _: core::marker::PhantomData<T> = core::marker::PhantomData;
     if !PortOf::<B>::debugger_connected(current_hart::<B>()) {
         #[cfg(any(oer_trace, oer_cpu_load))]
-        let started = now::<B>() as u32;
+        let [started, _] = crate::words::halves(now::<B>());
         oer_portable_machine_riscv::wait_for_interrupt();
         #[cfg(any(oer_trace, oer_cpu_load))]
-        let ended = now::<B>() as u32;
+        let [ended, _] = crate::words::halves(now::<B>());
         // The hart's idle account (`cpu-load`): this wait's span.
         #[cfg(oer_cpu_load)]
         if let Some(account) = crate::IDLE.get(current_core::<B>()) {
@@ -162,7 +162,7 @@ pub(crate) fn wait_for_interrupt<B: Binding, T: crate::Tasks<Binding = B>>() {
                 crate::observation::Activity::new(
                     started,
                     T::EXECUTOR,
-                    current_core::<B>() as u8,
+                    crate::words::low_octet(current_core::<B>()),
                     interrupt_level(),
                     crate::observation::Phase::IdleStart
                 )
@@ -172,7 +172,7 @@ pub(crate) fn wait_for_interrupt<B: Binding, T: crate::Tasks<Binding = B>>() {
                 crate::observation::Activity::new(
                     ended,
                     T::EXECUTOR,
-                    current_core::<B>() as u8,
+                    crate::words::low_octet(current_core::<B>()),
                     interrupt_level(),
                     crate::observation::Phase::IdleEnd
                 )

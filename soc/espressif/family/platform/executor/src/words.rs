@@ -16,3 +16,10 @@ pub(crate) const fn low_word(value: usize) -> u32 {
     let [a, b, c, d, ..] = value.to_le_bytes();
     u32::from_le_bytes([a, b, c, d])
 }
+
+/// The number of a hart as an activity record's octet: its low eight bits, which are all of it.
+#[cfg(all(oer_trace, feature = "chip"))]
+pub(crate) const fn low_octet(value: usize) -> u8 {
+    let [octet, ..] = value.to_le_bytes();
+    octet
+}

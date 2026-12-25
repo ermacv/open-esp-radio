@@ -14,8 +14,8 @@
 //!
 //! SOURCE(esp32s31): the vendor's numbers for the two Key IDs a renewal goes between, from
 //! `esp32-wifi-lib@5ac14987`: `libnet80211[ieee80211_supplicant.o]`'s
-//! `esp_wifi_get_sta_hw_key_idx_internal` (0 and 1; 4, and 5 for a pairwise key of Key ID 1),
-//! its `esp_wifi_set_ap_key_internal` +0x20..+0x26 (the Key ID and one), and
+//! `esp_wifi_get_sta_hw_key_idx_internal` (4 for a pairwise key; 0 and 1 for a group key of
+//! Key ID 1 and 2), its `esp_wifi_set_ap_key_internal` +0x20..+0x26 (the Key ID and one), and
 //! `libnet80211[wl_cnx.o]::cnx_node_alloc` +0xaa..+0xb8 (a client's number from one, and 7).
 
 use oer_ip_espressif_wifi_mac_block::MacKeyEntryIndex;

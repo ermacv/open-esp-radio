@@ -15,8 +15,8 @@
 //! | the station's | 0 to 7 | the ordinary one's 0 to 7 |
 //! | the access point's | 0 to 7 | the second one's 0 to 7 |
 //!
-//! SOURCE(esp32s31): complete `libnet80211[ieee80211_ht.o]::ampdu_rx_start` of
-//! `esp32-wifi-lib@66c5b501` takes an access point's agreement an entry of the second bank first
+//! SOURCE(esp32s31): the complete `ampdu_rx_start.constprop.0` of `libnet80211`'s `ieee80211_ht.o`,
+//! `esp32-wifi-lib@5ac14987`, takes an access point's agreement an entry of the second bank first
 //! (`ampdu_alloc_extra_softap_rx_ba_index`, eight), then one of the ordinary bank's 4 to 7; a
 //! station's has 0 to 3 of the ordinary bank alone (`ampdu_alloc_rx_ba_index`). Ours gives the
 //! station the ordinary bank whole, since the access point has a bank of its own.
