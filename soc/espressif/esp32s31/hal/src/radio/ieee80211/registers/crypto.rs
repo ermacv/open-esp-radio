@@ -29,6 +29,9 @@ pub enum MacCcmpKeyIdentity {
         peer: [u8; 6],
     },
     Group {
+        /// The address of the entry: a station's holds its BSSID, an access point's the
+        /// broadcast address, as the vendor writes each.
+        address: [u8; 6],
         key_id: U32<{ entry_peer_control::LOGICAL_KEY_INDEX_WIDTH }>,
     },
 }
@@ -113,43 +116,71 @@ fn key_entry_validity<P: Placement>(control: &CryptoControl<P>) -> [bool; KEY_EN
     ]
 }
 
-/// Publish the validity of every entry, every other field zero.
+/// Make the entry `index` valid or not, in one read and one write; every other keeps what it is.
 ///
-/// SOURCE: the zero-based `publish_mac_crypto_key_valid_entries` store of
-/// complete `libpp.a[hal_crypto.o]::hal_crypto_set_key_entry` and
-/// `hal_crypto_clr_key_entry`.
+/// SOURCE: complete `libpp.a[hal_crypto.o]::hal_crypto_clr_key_entry`, whose first two accesses
+/// these are, and the store of `hal_crypto_set_key_entry`.
 fn publish_key_entry_validity<P: Placement>(
     control: &mut CryptoControl<P>,
-    validity: [bool; KEY_ENTRY_COUNT],
+    index: Index<KEY_ENTRY_COUNT>,
+    valid: bool,
 ) {
-    let [
-        v0,
-        v1,
-        v2,
-        v3,
-        v4,
-        v5,
-        v6,
-        v7,
-        v8,
-        v9,
-        v10,
-        v11,
-        v12,
-        v13,
-        v14,
-        v15,
-        v16,
-        v17,
-        v18,
-        v19,
-        v20,
-        v21,
-        v22,
-        v23,
-        v24,
-    ] = validity;
     control.modify_key_valid_bitmap(|w| {
+        let mut validity = [
+            w.entry_0_valid(),
+            w.entry_1_valid(),
+            w.entry_2_valid(),
+            w.entry_3_valid(),
+            w.entry_4_valid(),
+            w.entry_5_valid(),
+            w.entry_6_valid(),
+            w.entry_7_valid(),
+            w.entry_8_valid(),
+            w.entry_9_valid(),
+            w.entry_10_valid(),
+            w.entry_11_valid(),
+            w.entry_12_valid(),
+            w.entry_13_valid(),
+            w.entry_14_valid(),
+            w.entry_15_valid(),
+            w.entry_16_valid(),
+            w.entry_17_valid(),
+            w.entry_18_valid(),
+            w.entry_19_valid(),
+            w.entry_20_valid(),
+            w.entry_21_valid(),
+            w.entry_22_valid(),
+            w.entry_23_valid(),
+            w.entry_24_valid(),
+        ];
+        *index.slot(&mut validity) = valid;
+        let [
+            v0,
+            v1,
+            v2,
+            v3,
+            v4,
+            v5,
+            v6,
+            v7,
+            v8,
+            v9,
+            v10,
+            v11,
+            v12,
+            v13,
+            v14,
+            v15,
+            v16,
+            v17,
+            v18,
+            v19,
+            v20,
+            v21,
+            v22,
+            v23,
+            v24,
+        ] = validity;
         w.assign_entry_0_valid(v0)
             .assign_entry_1_valid(v1)
             .assign_entry_2_valid(v2)
@@ -445,15 +476,13 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 U32::from(entry_peer_control::Direction::Pairwise),
                 U32::from(entry_peer_control::LogicalKeyIndex::Pairwise),
             ),
-            MacCcmpKeyIdentity::Group { key_id } => (
-                [u8::MAX; 6],
+            MacCcmpKeyIdentity::Group { address, key_id } => (
+                address,
                 U32::from(entry_peer_control::Direction::Group),
                 key_id,
             ),
         };
         let entry = key_entry(index);
-        let mut validity = key_entry_validity(&self.mac.crypto_control);
-        *entry.slot(&mut validity) = true;
 
         let table = &mut self.mac.key_table;
         clear_key_entry_words(table, entry);
@@ -507,7 +536,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         );
 
         let control = &mut self.mac.crypto_control;
-        publish_key_entry_validity(control, validity);
+        publish_key_entry_validity(control, entry, true);
         if let MacInterfaceCipher::Ccmp(spp) = cipher {
             enable_ccmp(control, control_of(interface), spp);
         }
@@ -519,10 +548,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// still lands after it as plain text, and one that begins later does not
     /// land (HW_RX_KEY_TAKEN_AS_THE_FRAME_BEGINS_20261223).
     pub fn clear_mac_key_entry(&mut self, index: MacKeyEntryIndex) {
-        let control = &mut self.mac.crypto_control;
-        let mut validity = key_entry_validity(control);
-        *key_entry(index).slot(&mut validity) = false;
-        publish_key_entry_validity(control, validity);
+        publish_key_entry_validity(&mut self.mac.crypto_control, key_entry(index), false);
         clear_key_entry_words(&mut self.mac.key_table, key_entry(index));
         self.mac.key_table.order(Fence::All);
     }

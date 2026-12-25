@@ -135,7 +135,7 @@ const SMALL_RING: [Case; 3] = [
 
 /// The cases of the decided geometry, the receiver built with
 /// `buffers-1664`: the figures and the streams.
-const DECIDED: [Case; 17] = [
+const DECIDED: [Case; 18] = [
     Case {
         name: "top-rate",
         run: figures::top_rate_figures,
@@ -168,6 +168,10 @@ const DECIDED: [Case; 17] = [
     Case {
         name: "stream-wrap",
         run: stream::wrap,
+    },
+    Case {
+        name: "stream-entries",
+        run: stream::entries,
     },
     Case {
         name: "stream-copy",

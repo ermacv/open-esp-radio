@@ -10,6 +10,7 @@ use core::{
 
 use oer_hil_services_hart_1::{
     Arbitration, Clocked, Crossed, Miss, Missed, Other, ReadBy, Strayed, Walk, WalkBy, Walked,
+    Whole, Wrote,
 };
 use oer_portable_machine_riscv::{HartCycles, OnHart};
 use oer_portable_memory_hand_over::{
@@ -23,7 +24,7 @@ use oer_soc_espressif_esp32s31_drivers_cache::{ARBITRATION, CacheArbitration, L1
 
 use crate::{
     clock::{self, Seen},
-    misses, stray,
+    misses, stray, whole,
 };
 
 /// How an end of an exchange waits: by its task's waker, each wake of which is counted.
@@ -101,6 +102,8 @@ pub enum Beside {
     Clock,
     /// It walks a memory.
     Walk,
+    /// It writes and reads its part of the whole PSRAM.
+    Whole(whole::Pass),
 }
 
 /// How that went.
@@ -108,6 +111,7 @@ pub enum Was {
     Polled(Ticks<HartCycles, u64>),
     Read(ReadBy),
     Walked(misses::Walk),
+    Wrote,
     Ended,
 }
 
@@ -323,6 +327,10 @@ pub async fn beside(end: &mut Answers<Ask<Beside>, Was>, between: &AtOnce) {
                 |_| between.is_over(),
             )),
             Ask::This(Beside::Walk) => Was::Walked(misses::walk_beside(|| between.is_over())),
+            Ask::This(Beside::Whole(pass)) => {
+                whole::beside(pass);
+                Was::Wrote
+            }
             Ask::End => {
                 reply.answer(Was::Ended);
                 return;
@@ -536,6 +544,29 @@ impl Askings {
             },
             Self { down, job, beside },
         ))
+    }
+
+    /// Have both harts write the whole PSRAM and read it back. They meet inside, each with
+    /// its hart to itself: a hart 1 that does not come leaves this one there, and the
+    /// watchdog ends the program.
+    ///
+    /// # Errors
+    /// Hart 1 did not answer before `deadline`.
+    pub async fn whole(
+        self,
+        asked: Whole,
+        timer: &impl Timer,
+        deadline: Instant,
+    ) -> Result<(Wrote, Self), Late> {
+        let Self { down, job, beside } = self;
+        let pass = whole::asked(asked);
+        let other = beside.ask(Ask::This(Beside::Whole(pass)));
+        let cycles = whole::pass(pass);
+        let (was, beside) = within(other, timer, deadline).await?;
+        let Was::Wrote = was else {
+            return Err(Late);
+        };
+        Ok((whole::found(cycles), Self { down, job, beside }))
     }
 
     /// Have hart 1 open a line without a row, whose source stands.

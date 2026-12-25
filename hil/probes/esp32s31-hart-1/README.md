@@ -15,7 +15,7 @@ their wakers:
 | `down` | hart 0 | hart 1, each question with its complement |
 | `up` | hart 1 | hart 0, the same |
 | `job` | hart 0: ask so many questions, open a line without a row, trap at an instant, or keep the hart for good | hart 1, how its questions went |
-| `beside` | hart 0: poll a word until it is zero, read the counter or walk a memory until hart 0 is through | hart 1, how that went |
+| `beside` | hart 0: poll a word until it is zero, read the counter or walk a memory until hart 0 is through, or its part of the whole PSRAM | hart 1, how that went |
 
 - **`hart-1/cross`** has both harts ask each other so many questions at once, each after the
   answer of the one before. It answers with the wakes that found a waiting task, by the hart
@@ -31,6 +31,13 @@ their wakers:
   with the other's, and with their cycles.
 - **`hart-1/walk`** has hart 0 walk the 128 KiB, alone or while hart 1 walks as many of its
   own. Hart 1 looks after each read whether hart 0 is through, at a word in the SRAM.
+- **`hart-1/whole`** has both harts write the whole PSRAM and read it back (`src/whole.rs`).
+  The program lies in that memory, its stacks too, so the pass is a routine in the SRAM
+  without a stack, with both harts' interrupts masked for its half a second. The memory
+  behind the program first; then the program is copied there, its own place written and read,
+  and the program copied back and compared once the cache has let it go. A memory that was
+  wrong in the first part is given no copy. A hart 1 that does not come to a meeting leaves
+  hart 0 there, and the watchdog ends the program.
 - **`hart-1/runs`** ends the run and begins the next so many times, each after questions
   both ways. Hart 1 reads its own words before the first run opens a line and compares them
   at the end of each, its lines closed.

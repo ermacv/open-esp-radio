@@ -460,19 +460,8 @@ impl<M: MacPlacement> WifiMacHal<'_, M> {
     pub fn rx_block_ack_entry_snapshot(
         &self,
         index: MacRxBlockAckEntryIndex,
-    ) -> Option<RxBlockAckEntrySnapshot> {
+    ) -> RxBlockAckEntrySnapshot {
         self.pac().rx_block_ack_entry_snapshot(index)
-    }
-
-    pub fn reset_rx_block_ack_window(
-        &mut self,
-        index: MacRxBlockAckEntryIndex,
-        tid: MacRxBlockAckTid,
-        starting_sequence: MacRxBlockAckStartingSequence,
-        window: MacRxBlockAckWindow,
-    ) {
-        self.pac_mut()
-            .reset_rx_block_ack_window(index, tid, starting_sequence, window);
     }
 
     pub fn program_extra_softap_rx_block_ack_entry(

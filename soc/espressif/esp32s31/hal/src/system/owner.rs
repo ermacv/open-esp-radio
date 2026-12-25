@@ -10,7 +10,7 @@ use crate::{
 
 use crate::{
     Future, PacMacInterruptEnableRegisters, PacMacInterruptEventRegisters,
-    PacMacPowerInterruptRegisters, RadioPhyRegisters, types,
+    PacMacPowerInterruptRegisters, RadioPhyRegisters,
 };
 
 use crate::radio::ieee80211::registers::{Chip, MacPlacement, WifiRadioRegisters};
@@ -576,16 +576,6 @@ impl RadioAccess {
 
     pub fn coex_priority_snapshot(&self) -> oer_ip_espressif_wifi_mac_block::Priorities {
         self.registers.mac.priorities()
-    }
-
-    /// Sample one ordinary direct receive-BA bank without exposing its PAC
-    /// owner.
-    pub fn rx_block_ack_entry_snapshot(
-        &mut self,
-        index: u8,
-    ) -> Option<wifi_mac::RxBlockAckEntrySnapshot> {
-        let index = types::MacRxBlockAckEntryIndex::new(u32::from(index))?;
-        self.wifi_mac_hal().rx_block_ack_entry_snapshot(index)
     }
 
     /// Borrow the Wi-Fi MAC together with the station wake state.

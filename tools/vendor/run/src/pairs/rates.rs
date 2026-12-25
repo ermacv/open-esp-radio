@@ -50,7 +50,7 @@ impl Ieee80211Capabilities for Minted {
         rx_block_ack_max_window: Some(
             oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
         ),
-        rx_amsdu_in_ampdu: true,
+        rx_amsdu_in_ampdu: oer_soc_espressif_esp32s31_drivers_radio_ieee80211::RX_AMSDU_IN_AMPDU,
         edca_max_aifsn: oer_portable_values_bounded::bits::U8::constant::<15>(),
         edca_max_cw_exponent: oer_portable_values_bounded::bits::U8::constant::<10>(),
         edca_max_txop_limit: TxopLimit::new(u16::MAX),

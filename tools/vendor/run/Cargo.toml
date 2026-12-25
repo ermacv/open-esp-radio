@@ -19,6 +19,8 @@ oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-portable-memory-dma = { path = "../../../portable/memory/dma", features = ["test-support"] }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../protocols/ieee80211/contracts/lower-mac" }
+oer-protocols-ieee80211-contracts-security = { path = "../../../protocols/ieee80211/contracts/security" }
+oer-protocols-ieee802-wire = { path = "../../../protocols/ieee802/wire" }
 oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
 oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../../../soc/espressif/esp32s31/drivers/radio/phy" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../soc/espressif/esp32s31/testing/models" }

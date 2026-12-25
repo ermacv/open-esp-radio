@@ -344,8 +344,9 @@ impl MacTxDescriptorCount {
 /// the frame's Protected bit; the index names the entry only, so an open
 /// frame carries any entry, entry 0 by convention.
 ///
-/// SOURCE(esp32s31): open frames that named entry 0 went in clear while a pairwise key
-/// lay in it (HW_WIFIMAC_TX_OPEN_OVER_A_KEY_20261223), and with no key in it in every
+/// SOURCE(esp32s31): open frames that named entry 0 went in clear while a group's key lay in
+/// it beside a pairwise one in entry 4, as a joined station holds them
+/// (HW_WIFIMAC_TX_OPEN_OVER_A_GROUP_KEY_20261225), and with no key in it in every
 /// other run of the stand; "no key entry" (status 4/16) arises only for a
 /// protected frame (HW_WIFIMAC_TX_ENTRY_REQUIRED_20261117).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]

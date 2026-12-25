@@ -1000,9 +1000,8 @@ fn pattern(frame: &[u8], written: usize, kind: u8) -> Seen {
     }
 }
 
-/// The recipient's Block Ack agreement with `sender` in the MAC's entry
-/// zero, opened or closed as `request` asks: the entry after the opening,
-/// or before the removal.
+/// The recipient's Block Ack agreement with `sender` in the entry of the MAC that `request`
+/// names, opened or closed as it asks: the entry after the opening, or before the removal.
 fn agreement(
     access: &mut oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess,
     sender: [u8; 6],
@@ -1012,10 +1011,15 @@ fn agreement(
         MacInterface, MacRxBlockAckEntryIndex, MacRxBlockAckStartingSequence, MacRxBlockAckTid,
         MacRxBlockAckWindow,
     };
-    const ENTRY: MacRxBlockAckEntryIndex =
-        MacRxBlockAckEntryIndex::from_bits(oer_portable_values_bounded::bits::U32::ZERO);
     let mut hal = access.wifi_mac_hal();
-    if let service::Agreement::Open { tid, start, window } = request {
+    let (service::Agreement::Open { entry, .. } | service::Agreement::Close { entry }) = request;
+    let Some(entry) = MacRxBlockAckEntryIndex::new(entry.into()) else {
+        return service::Agreed::Refused(Refusal::NoSuchWindow);
+    };
+    if let service::Agreement::Open {
+        tid, start, window, ..
+    } = request
+    {
         let (Some(tid), Some(start), Some(window)) = (
             MacRxBlockAckTid::new(tid.into()),
             MacRxBlockAckStartingSequence::new(start.into()),
@@ -1023,29 +1027,24 @@ fn agreement(
         ) else {
             return service::Agreed::Refused(Refusal::NoSuchWindow);
         };
-        hal.program_rx_block_ack_entry(ENTRY, MacInterface::Station, sender, tid, start, window);
+        hal.program_rx_block_ack_entry(entry, MacInterface::Station, sender, tid, start, window);
     }
-    let entry = hal
-        .rx_block_ack_entry_snapshot(ENTRY)
-        .map(|entry| service::AgreementEntry {
-            live: if entry.enabled {
-                service::EntryIs::Live
-            } else {
-                service::EntryIs::Empty
-            },
-            tid: entry.tid,
-            window: entry.window,
-            current: entry.current_sequence,
-            loaded: entry.loaded_start_sequence,
-            bitmap: entry.bitmap_status,
-        });
-    if matches!(request, service::Agreement::Close) {
-        hal.delete_rx_block_ack_entry(ENTRY);
+    let held = hal.rx_block_ack_entry_snapshot(entry);
+    if matches!(request, service::Agreement::Close { .. }) {
+        hal.delete_rx_block_ack_entry(entry);
     }
-    match entry {
-        Some(entry) => service::Agreed::Entry(entry),
-        None => service::Agreed::Refused(Refusal::NoSuchWindow),
-    }
+    service::Agreed::Entry(service::AgreementEntry {
+        live: if held.enabled {
+            service::EntryIs::Live
+        } else {
+            service::EntryIs::Empty
+        },
+        tid: held.tid,
+        window: held.window,
+        current: held.current_sequence,
+        loaded: held.loaded_start_sequence,
+        bitmap: held.bitmap_status,
+    })
 }
 
 /// What a window serves with: the port's ends, the arena its buffers lie

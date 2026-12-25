@@ -817,7 +817,7 @@ impl<'id> Sender<'_, 'id> {
         sequence: &mut u16,
     ) -> Result<service::KeyedSent, Failure> {
         install_key(access, data.addresses.receiver);
-        install_group_key(access);
+        install_group_key(access, data.addresses.receiver);
         let sent = self
             .keyed_frames(access, timer, data, frames, sequence)
             .await;
@@ -929,11 +929,12 @@ const GROUP_KEY: ChainKey = ChainKey::Group(GroupAt::at(Index::<1>::FIRST));
 
 /// A group key in its place's entry, of other octets than the pairwise one: a frame that went
 /// under it would be neither open nor the peer's.
-fn install_group_key(access: &mut OpenMac) {
+fn install_group_key(access: &mut OpenMac, bssid: [u8; 6]) {
     access.wifi_mac_hal().install_ccmp_entry(
         MacCryptoInterface::Station,
         entries::entry(VifRole::Station, GROUP_KEY),
         MacCcmpKeyIdentity::Group {
+            address: bssid,
             key_id: U32::constant::<1>(),
         },
         &[0x6b; 16],

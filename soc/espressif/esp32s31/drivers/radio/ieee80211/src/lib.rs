@@ -67,6 +67,17 @@ pub use ring::HalRing;
 
 use oer_portable_values_bounded::Set;
 
+/// Whether an originator may be granted A-MSDUs in the aggregates of a receive agreement
+/// (`LowerMacCapabilities::rx_amsdu_in_ampdu`): no, as the vendor's station answers: its
+/// `libnet80211[ieee80211_ht.o]::ht_recv_action_ba_addba_request` grants them under a switch for
+/// tests alone, zero by default.
+///
+/// SOURCE(esp32s31): an access point of another make lost each one, acknowledged and never
+/// completed (`HW_WIFIMAC_RX_AMSDU_LOST_FROM_MT76_20261101`), where two S31 lose none
+/// (`HW_WIFIMAC_RX_AMSDU_MATRIX_20261118`). It is yes again once an access point of another make
+/// shows them whole.
+pub const RX_AMSDU_IN_AMPDU: bool = false;
+
 #[cfg(test)]
 mod tests;
 

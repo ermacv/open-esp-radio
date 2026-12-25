@@ -220,12 +220,13 @@ fn a_pairwise_station_key_is_written_validated_and_enabled() {
 }
 
 #[test]
-fn a_group_access_point_key_uses_the_broadcast_peer_and_its_key_id() {
+fn a_group_key_has_the_address_it_is_given_and_its_key_id() {
     let mut words = HostWords::filled(0);
     words.owners().registers.install_ccmp_key_entry(
         MacCryptoInterface::AccessPoint,
         entry(1),
         MacCcmpKeyIdentity::Group {
+            address: PEER,
             key_id: U32::constant::<3>(),
         },
         &KEY,
@@ -235,10 +236,10 @@ fn a_group_access_point_key_uses_the_broadcast_peer_and_its_key_id() {
     let table = &owners.registers.mac.key_table;
     assert_eq!(
         table.read_entry_peer_low(Index::constant::<1>()).peer_low(),
-        u32::MAX
+        u32::from_le_bytes([0x02, 0x11, 0x22, 0x33])
     );
     let control = table.read_entry_peer_control(Index::constant::<1>());
-    assert_eq!(control.peer_high(), u16::MAX);
+    assert_eq!(control.peer_high(), u16::from_le_bytes([0x44, 0x55]));
     assert_eq!(control.direction().get(), 6);
     assert_eq!(control.interface(), MacInterface::AccessPoint);
     // Logical key index three carries no flag.
