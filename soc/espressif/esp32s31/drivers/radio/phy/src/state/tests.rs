@@ -6,7 +6,7 @@ fn rfpll_tracking_reference_is_initialized_and_committed_only_on_update() {
     let mut state = PhyState::new(PhyConfig::production());
     state.apply_register_temperature_outcome(PhyTemperatureOutcome {
         temperature: 20,
-        sensor_range: crate::analog::temperature::TemperatureRange::Dac11,
+        sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
         next_dac: 4,
         found_dac: 4,
     });
@@ -21,7 +21,7 @@ fn rfpll_tracking_reference_is_initialized_and_committed_only_on_update() {
 
     state.apply_temperature_outcome(PhyTemperatureOutcome {
         temperature: 25,
-        sensor_range: crate::analog::temperature::TemperatureRange::Dac11,
+        sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
         next_dac: 4,
         found_dac: 4,
     });
@@ -46,7 +46,7 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
     let mut state = PhyState::new(PhyConfig::production());
     state.apply_register_temperature_outcome(PhyTemperatureOutcome {
         temperature: 20,
-        sensor_range: crate::analog::temperature::TemperatureRange::Dac15,
+        sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
         next_dac: 15,
         found_dac: 15,
     });
@@ -61,7 +61,7 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
     // other's stays.
     state.apply_temperature_outcome(PhyTemperatureOutcome {
         temperature: 55,
-        sensor_range: crate::analog::temperature::TemperatureRange::Dac15,
+        sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
         next_dac: 15,
         found_dac: 15,
     });
@@ -81,7 +81,7 @@ fn the_inputs_are_each_branch_s_shift_from_the_measurement_and_the_time_since() 
     let mut state = PhyState::new(PhyConfig::production());
     state.apply_register_temperature_outcome(PhyTemperatureOutcome {
         temperature: 20,
-        sensor_range: crate::analog::temperature::TemperatureRange::Dac15,
+        sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
         next_dac: 15,
         found_dac: 15,
     });
@@ -108,7 +108,7 @@ fn the_tracking_s_gain_base_is_written_with_its_temperature() {
     let immutable_config = state.config;
     state.apply_temperature_outcome(PhyTemperatureOutcome {
         temperature: 25,
-        sensor_range: crate::analog::temperature::TemperatureRange::Dac11,
+        sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
         next_dac: 4,
         found_dac: 4,
     });
@@ -188,7 +188,7 @@ fn generated_rx_gain_tables_commit_the_latest_temperature_as_common_reference() 
 fn registration_restarts_power_tracking_from_the_power_reference() {
     let temperature = |temperature| PhyTemperatureOutcome {
         temperature,
-        sensor_range: crate::analog::temperature::TemperatureRange::Dac15,
+        sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
         next_dac: 15,
         found_dac: 15,
     };
@@ -210,7 +210,8 @@ fn the_rx_iq_root_carries_tx_iq_s_loopback_coefficient() {
         external_dcode: [0, 0],
         temperature: crate::PhyTemperatureOutcome {
             temperature: 25,
-            sensor_range: crate::analog::temperature::TemperatureRange::Dac15,
+            sensor_range:
+                oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
             next_dac: 15,
             found_dac: 15,
         },
@@ -280,7 +281,7 @@ fn calibration_outputs_have_named_cache_fields() {
     let mut state = PhyState::default();
     state.apply_temperature_outcome(PhyTemperatureOutcome {
         temperature: -37,
-        sensor_range: crate::analog::temperature::TemperatureRange::Dac11,
+        sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
         next_dac: 11,
         found_dac: 11,
     });
@@ -292,7 +293,7 @@ fn calibration_outputs_have_named_cache_fields() {
     assert_eq!(snapshot.common.temperature, -37);
     assert_eq!(
         snapshot.common.sensor_range,
-        crate::analog::temperature::TemperatureRange::Dac11
+        oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50
     );
     assert_eq!(snapshot.common.dcode, [1, 2, 3, 4, 5, 6, 7, 8]);
 }

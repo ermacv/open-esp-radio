@@ -163,7 +163,7 @@ pub use {
     analog::{
         dcode::PhyDcodeOutcome,
         rfpll::TableFrequency,
-        temperature::{PhyTemperatureOutcome, TemperatureRange, selected_from},
+        temperature::{PhyTemperatureOutcome, selected_from},
     },
     channel::{ChannelNumber, ChannelRequest, REGISTRATION_CHANNEL},
     rx::{

@@ -1460,9 +1460,9 @@ instance = "LP_PERICLKRST"
 registers = ["TSENS_CTRL"]
 
 [[partitions.parts]]
-name = "LpTsens"
+name = "TemperatureControl"
 instance = "LP_TSENS"
-registers = ["CTRL", "CLK_CONF"]
+division = "Control"
 
 [[partitions.parts]]
 name = "PmuSarI2c"
@@ -1659,11 +1659,6 @@ reason = "No owner yet: no driver reaches these words."
 [[unclaimed]]
 instance = "TRNG"
 registers = ["CONDITION_KEY0", "CONDITION_KEY1", "CONDITION_KEY2", "CONDITION_KEY3", "CONDITION_KEY4", "CONDITION_KEY5", "CONDITION_KEY6", "CONDITION_KEY7", "INT_ENA", "INT_CLR", "INT_ST", "ARBIT_CFG", "SW_READ", "SW_READ_ST", "CRC_DATA"]
-reason = "No owner yet: no driver reaches these words."
-
-[[unclaimed]]
-instance = "LP_TSENS"
-registers = ["INT_RAW", "INT_ST", "INT_ENA", "INT_CLR", "INT_ENA_W1TS", "INT_ENA_W1TC", "WAKEUP_CTRL", "SAMPLE_RATE", "RND_ECO_LOW", "RND_ECO_HIGH", "RND_ECO_CS"]
 reason = "No owner yet: no driver reaches these words."
 
 [[interrupt-snapshots]]
@@ -3013,16 +3008,6 @@ sources = ["S31_MODEM_LPCON_STRUCT"]
 register = "MODEM_LPCON.TICK_CONF"
 reason = "The radio pair's snapshots keep the word before and after the bring-up, to compare a deaf boot with a hearing one."
 sources = ["S31_MODEM_LPCON_STRUCT", "BLOB_LIBPHY_PHY_GET_XTAL_FREQ"]
-
-[[record-words]]
-register = "LP_TSENS.CTRL"
-reason = "The facts probe's temperature-sensor records keep the control word."
-sources = ["ROM_REV0_PHY_TSENS"]
-
-[[record-words]]
-register = "LP_TSENS.CLK_CONF"
-reason = "The facts probe's temperature-sensor records keep the clock word."
-sources = ["BLOB_S31_TSENS_CLK_CONF_WRITES_20261027"]
 
 [[record-words]]
 register = "FE.FREQUENCY_CONTROL"

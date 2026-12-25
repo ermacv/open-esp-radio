@@ -13,6 +13,15 @@ accuracy = "exact"
 completeness = "unknown"
 naming = "vendor"
 
+[review.entity."I2C_SARADC_TSENS_DAC"]
+sources = ["ESP_IDF_4D59230D_S31_REGI2C_SARADC", "HW_S31_TSENS_RANGE_BEHIND_POWER_ON_20261225", "HW_S31_TSENS_BITS_ABOVE_THE_RANGE_20261225"]
+
+[review.entity."I2C_SARADC_TSENS_DAC.BITS_4_5_OPAQUE"]
+sources = ["HW_S31_TSENS_BITS_ABOVE_THE_RANGE_20261225"]
+provenance = "observed"
+accuracy = "positional"
+completeness = "partial"
+
 [[registers]]
 name = "I2C_SARADC_SAR1_INIT_CODE_LSB"
 offset = 0x0
@@ -94,6 +103,13 @@ read-safe = { epoch = "r1-calibrated-radio", comparison-mask = 0xf, sources = ["
 name = "I2C_SARADC_TSENS_DAC"
 bits = "3:0"
 class = "plain"
+description = "The range of the temperature sensor. A power-on of the analog side leaves 15."
+
+[[registers.fields]]
+name = "BITS_4_5_OPAQUE"
+bits = "5:4"
+class = "unknown"
+description = "A power-on of the analog side leaves 2. Another value moves the sensor's code by an amount of each chip's own: the range is written as a field."
 
 [[registers]]
 name = "ADC_SARADC_DTEST_RTC_ADDR"

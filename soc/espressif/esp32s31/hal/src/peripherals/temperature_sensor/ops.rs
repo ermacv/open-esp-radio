@@ -1,22 +1,10 @@
-//! LP temperature-sensor operations over the generated LP blocks of the
-//! radio-PHY partition.
-//!
-//! Only complete ROM/libphy-evidenced transitions and one temperature-code
-//! read are offered.
+//! What the chip does around the temperature sensor's unit (`ip/espressif/tsens`): its clock
+//! and its reset, and the power and the reset of the analog side it stands on.
 
 #![forbid(unsafe_code)]
 
 use oer_portable_machine_mmio::Placement;
-use oer_soc_espressif_esp32s31_pac::{lp_peri_clkrst::LpPericlkrst, tsens::LpTsens};
-
-/// Enable the LP temperature-sensor register bank.
-///
-/// SOURCE: BLOB_LIBPHY_PHY_TSENS_READ_INIT.
-pub(crate) fn enable_register_bank<P: Placement>(tsens: &mut LpTsens<P>) {
-    tsens.modify_clk_conf(|w| {
-        w.set_clk_en();
-    });
-}
+use oer_soc_espressif_esp32s31_pac::lp_peri_clkrst::LpPericlkrst;
 
 /// Enable or disable the LP temperature-sensor peripheral clock.
 ///
@@ -40,42 +28,6 @@ pub(crate) fn set_reset<P: Placement>(
     periclkrst.modify_tsens_ctrl(|w| {
         w.set_lp_tsens_rst_en(reset);
     });
-}
-
-/// Enable the blob-evidenced PHY readout path.
-///
-/// SOURCE: BLOB_LIBPHY_PHY_TSENS_READ_INIT.
-pub(crate) fn enable_phy_readout<P: Placement>(tsens: &mut LpTsens<P>) {
-    tsens.modify_clk_conf(|w| {
-        w.set_bit_23_opaque();
-    });
-}
-
-/// Enable the blob-evidenced PHY conversion path.
-///
-/// SOURCE: BLOB_LIBPHY_PHY_TSENS_READ_INIT.
-pub(crate) fn enable_phy_conversion<P: Placement>(tsens: &mut LpTsens<P>) {
-    tsens.modify_clk_conf(|w| {
-        w.set_bit_9_opaque();
-    });
-}
-
-/// Power the sensor up or down through the complete-ROM-evidenced control
-/// bit (`phy_set_tsens_power_`).
-///
-/// SOURCE: ROM_REV0_PHY_TSENS, BLOB_LIBPHY_PHY_TSENS_READ_INIT.
-pub(crate) fn set_power<P: Placement>(
-    tsens: &mut LpTsens<P>,
-    power: oer_soc_espressif_esp32s31_pac::tsens::ctrl::PowerUp,
-) {
-    tsens.modify_ctrl(|w| {
-        w.set_power_up(power);
-    });
-}
-
-/// Sample and return the unsigned temperature code exactly once.
-pub(crate) fn read_code<P: Placement>(tsens: &LpTsens<P>) -> u8 {
-    tsens.read_ctrl().out()
 }
 
 /// Hold the peripheral (SAR) analog I2C in reset.

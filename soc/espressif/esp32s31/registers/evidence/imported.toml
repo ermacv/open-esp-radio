@@ -1147,10 +1147,6 @@ id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TRNG_REG_H"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/trng_reg.h, sha256 87132234449ca62635625aa8b43ac91a7ecab810ba3016c483d32457dbb4d494: the register header whose definitions, field bit positions, access classes, defaults and descriptions the imported registers and fields take."
 
 [[sources]]
-id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TSENS_REG_H"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/tsens_reg.h, sha256 848ee7ceade4e215c25bd5d7005be1451d3e554ef9e078ebbd744ae64d49af23: the register header whose definitions, field bit positions, access classes, defaults and descriptions the imported registers and fields take."
-
-[[sources]]
 id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_UART_REG_H"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/uart_reg.h, sha256 01c790eccc82b0af902063139c61548b0981ac7526ca6c5f76b1e7ad3fb63ada: the register header whose definitions, field bit positions, access classes, defaults and descriptions the imported registers and fields take."
 

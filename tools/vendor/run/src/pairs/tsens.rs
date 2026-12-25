@@ -11,10 +11,11 @@
 //! functions on `pin:esp32s31/rom`.
 
 use oer_portable_machine_model::AsWritten;
+use oer_soc_espressif_esp32s31_drivers_radio_phy::selected_from;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     PhyConfig, PhyState, observe_temperature_with_hal,
 };
-use oer_soc_espressif_esp32s31_drivers_radio_phy::{TemperatureRange, selected_from};
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
@@ -212,7 +213,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     let (head, rest) = vendor.split_at(read_end.saturating_add(1));
     let (between, rest) = rest.split_at(code_at.saturating_sub(read_end.saturating_add(1)));
     let (code, template) = rest.split_at(1);
-    let prime = TemperatureRange::Dac5;
+    let prime = Range::To125;
     let next = selected_from(prime, measured);
     let mut out: Vec<Step> = head.to_vec();
     out.extend(field_write(template, found, prime.dac()));

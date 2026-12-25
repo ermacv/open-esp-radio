@@ -1,6 +1,7 @@
 //! The temperature sensor's device over the journal: what each operation
 //! writes, written out with the PAC's accessors on the device's own
-//! blocks, and the state its switch-off leaves.
+//! blocks and the steps of the sensor's unit, whose bits its own tests hold;
+//! and the state its switch-off leaves.
 
 use super::*;
 use crate::radio::phy::registers::journal::JournalPlacement;
@@ -67,16 +68,12 @@ fn powered_on(device: &mut Device<'_>, settled: impl FnOnce()) {
     device.clock_reset.modify_tsens_ctrl(|w| {
         w.set_lp_tsens_rst_en(Reset::Released);
     });
-    device.sensor.modify_ctrl(|w| {
-        w.set_power_up(PowerUp::Enabled);
-    });
+    device.sensor.power(PowerUp::Enabled);
 }
 
 /// The switch-off as the PAC's accessors write it.
 fn switched_off(device: &mut Device<'_>) {
-    device.sensor.modify_ctrl(|w| {
-        w.set_power_up(PowerUp::Disabled);
-    });
+    device.sensor.power(PowerUp::Disabled);
     device.clock_reset.modify_tsens_ctrl(|w| {
         w.set_lp_tsens_clk_en(LpTsensClkEn::Disabled);
     });
@@ -111,18 +108,12 @@ fn the_registration_s_power_on_opens_the_phy_s_readout_first() {
             core::mem::drop(device.power_on_for_registration(|| {}));
         },
         |device| {
-            device.sensor.modify_clk_conf(|w| {
-                w.set_clk_en();
-            });
+            device.sensor.enable_register_bank();
             device.clock_reset.modify_tsens_ctrl(|w| {
                 w.set_lp_tsens_clk_en(LpTsensClkEn::Enabled);
             });
-            device.sensor.modify_clk_conf(|w| {
-                w.set_bit_23_opaque();
-            });
-            device.sensor.modify_clk_conf(|w| {
-                w.set_bit_9_opaque();
-            });
+            device.sensor.enable_readout();
+            device.sensor.enable_conversion();
             powered_on(device, || {});
             switched_off(device);
         },
@@ -222,7 +213,7 @@ fn the_code_is_the_sensor_s_output_read_once() {
             },
             |log| {
                 on_journal(log, |device| {
-                    device.sensor.read_ctrl();
+                    device.sensor.code();
                 })
             },
         );
@@ -230,10 +221,16 @@ fn the_code_is_the_sensor_s_output_read_once() {
     }
 }
 
+/// Each range is its own number, in its field.
 #[test]
-fn a_dac_code_is_placed_where_it_fits_its_field_and_refused_past_it() {
-    for code in [0, 5, 15] {
-        assert_eq!(SensorDac::new(code).map(SensorDac::code), Some(code));
+fn a_range_is_written_as_its_number() {
+    for range in [
+        Range::To125,
+        Range::To100,
+        Range::To80,
+        Range::To50,
+        Range::To20,
+    ] {
+        assert_eq!(placed(range).value(), range.dac(), "{range:?}");
     }
-    assert_eq!(SensorDac::new(0xff), None);
 }

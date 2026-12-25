@@ -387,15 +387,15 @@ pub trait SensorAccess: SharedPhyAccess {
         wait: W,
     ) -> Result<u8, oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Fault<W::Exhausted>>;
 
-    /// `dac` written into the sensor's DAC field over the access's bus,
+    /// `range` written over the access's bus,
     /// its wait `wait`.
     ///
     /// # Errors
     ///
     /// The transaction's fault: its wait ran out.
-    fn write_temperature_dac<W: oer_portable_time_contracts_settle::Wait>(
+    fn write_temperature_range<W: oer_portable_time_contracts_settle::Wait>(
         &mut self,
-        dac: crate::peripherals::temperature_sensor::SensorDac,
+        range: crate::peripherals::temperature_sensor::Range,
         wait: W,
     ) -> Result<(), oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Fault<W::Exhausted>>;
 }
@@ -412,12 +412,13 @@ impl<P: RadioPlacement> SensorAccess for SensedHardware<'_, P> {
         self.sensor.read_dac(self.hardware.bus.master(), wait)
     }
 
-    fn write_temperature_dac<W: oer_portable_time_contracts_settle::Wait>(
+    fn write_temperature_range<W: oer_portable_time_contracts_settle::Wait>(
         &mut self,
-        dac: crate::peripherals::temperature_sensor::SensorDac,
+        range: crate::peripherals::temperature_sensor::Range,
         wait: W,
     ) -> Result<(), oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Fault<W::Exhausted>> {
-        self.sensor.write_dac(self.hardware.bus.master(), dac, wait)
+        self.sensor
+            .write_range(self.hardware.bus.master(), range, wait)
     }
 }
 

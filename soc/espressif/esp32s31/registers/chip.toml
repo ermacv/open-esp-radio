@@ -66,7 +66,6 @@ types = [
     "types/spi1-mem-s.toml",
     "types/systimer.toml",
     "types/trng.toml",
-    "types/tsens.toml",
     "types/txrf.toml",
     "types/uart.toml",
     "types/ulp-bod.toml",
@@ -78,6 +77,7 @@ units = [
     "ip/espressif/aes",
     "ip/espressif/ecc",
     "ip/espressif/timg",
+    "ip/espressif/tsens",
     "ip/espressif/wifi-mac",
 ]
 layouts = [
