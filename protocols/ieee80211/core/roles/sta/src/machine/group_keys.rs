@@ -4,7 +4,7 @@
 
 use oer_protocols_ieee80211_core_datapath::engine::GroupWord;
 
-use super::{Ccmp128Key, CcmpPacketNumber, GroupKeyId};
+use super::{Ccmp128Key, CcmpPacketNumber, GroupKeyId, KeyRsc, NoGroupKey};
 
 /// The key IDs a frame can name.
 const IDS: usize = 4;
@@ -29,22 +29,38 @@ impl GroupKeys {
     }
 
     /// What the engine is to be told of the key `material` under `key_id`, which came with the
-    /// packet number `received`: nothing, when it has the key and the number.
+    /// packet number `received`, if its Key RSC was one: nothing, when it has the key and the
+    /// number.
+    ///
+    /// The octets are compared first, over every key that was told, whatever ID it came under. One
+    /// that was told is never installed again, which would let what was received under it be
+    /// received again: all that it does is raise that key's number (IEEE Std 802.11-2024,
+    /// 6.5.14.1.4), and without a number it does nothing.
+    ///
+    /// # Errors
+    ///
+    /// A new key without a packet number.
     pub(super) fn word(
         &self,
         key_id: GroupKeyId,
         material: &Ccmp128Key,
-        received: CcmpPacketNumber,
-    ) -> Option<GroupWord> {
-        match self.0.iter().find(|told| told.key_id == key_id) {
-            Some(told) if told.material.as_bytes() == material.as_bytes() => {
-                (told.received < received).then_some(GroupWord::Raise(key_id, received))
+        received: KeyRsc,
+    ) -> Result<Option<GroupWord>, NoGroupKey> {
+        let known = self
+            .0
+            .iter()
+            .find(|told| told.material.as_bytes() == material.as_bytes());
+        match (known, received) {
+            (Some(told), Ok(received)) if told.received < received => {
+                Ok(Some(GroupWord::Raise(told.key_id, received)))
             }
-            Some(_) | None => Some(GroupWord::Key(
+            (Some(_), _) => Ok(None),
+            (None, Ok(received)) => Ok(Some(GroupWord::Key(
                 key_id,
                 Ccmp128Key::new(material.as_bytes()),
                 received,
-            )),
+            ))),
+            (None, Err(_)) => Err(NoGroupKey),
         }
     }
 

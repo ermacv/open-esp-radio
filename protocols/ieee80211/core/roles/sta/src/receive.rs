@@ -97,8 +97,11 @@ pub(crate) fn eapol<'f>(
     crypto: RxEvidence<RxCryptoStatus>,
     protection: LinkProtection,
 ) -> Result<impl Iterator<Item = Result<Eapol<'f>, RxDropReason>> + 'f, RxDropReason> {
+    let receiver = header.receiver();
     let admitted = AdmittedData::admit(header, own, bssid, Integrity::of(crypto))?;
     let came = admitted.protection();
+    // Under the pairwise key goes what is for the station's own address alone.
+    let alone = receiver == own.get();
     let open_to_anybody =
         protection == LinkProtection::Ccmp && came == FrameProtection::Unprotected;
     Ok(admitted.msdus()?.map(move |parts| {
@@ -113,8 +116,8 @@ pub(crate) fn eapol<'f>(
             return Ok(None);
         }
         let protection = match came {
-            FrameProtection::Protected => EapolProtection::Pairwise,
-            FrameProtection::Unprotected => EapolProtection::Open,
+            FrameProtection::Protected if alone => EapolProtection::Pairwise,
+            FrameProtection::Protected | FrameProtection::Unprotected => EapolProtection::Open,
         };
         Ok(Some((parts.payload, protection)))
     }))
