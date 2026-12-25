@@ -11460,6 +11460,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the probe's second claim of the counter's latch, which every context may strobe",
     ),
     (
+        "hil/probes/esp32s31-hart-1/src/whole.rs",
+        "unsafe_code",
+        1,
+        "the pass over the whole PSRAM writes over the stack of every compiled function: a probe's assembly, and its one call",
+    ),
+    (
         "hil/probes/esp32s31-hart-1/src/words.rs",
         "clippy::disallowed_methods",
         1,

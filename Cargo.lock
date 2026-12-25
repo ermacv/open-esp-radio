@@ -2156,6 +2156,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-cache",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-platform-layout",
  "oer-soc-espressif-family-drivers-system-timer",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",

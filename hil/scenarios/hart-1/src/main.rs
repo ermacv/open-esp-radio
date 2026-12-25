@@ -10,8 +10,8 @@ use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
 use oer_hil_host_link::CallError;
 use oer_hil_services_hart_1::{
     Arbitration, Clock, Clocked, Cross, Crossed, Hang, Lies, Lock, Looks, MOST_READS, Miss, Missed,
-    OPENED, Other, Ran, ReadBy, Request, Runs, SILENT, Stray, Strayed, TrapBoth, Walk, WalkBy,
-    Walked, Which,
+    OPENED, Other, Ran, ReadBy, Request, Runs, SILENT, Spoil, Stray, Strayed, TrapBoth, Walk,
+    WalkBy, Walked, Which, Whole, Wrong, Wrote,
 };
 use oer_protocols_hil_protocol::{
     Service as _,
@@ -46,6 +46,12 @@ const STARVED_NANOS: u64 = 20_000;
 /// The runs in which both harts read the counter, and hart 0's reads in one.
 const CLOCKS: usize = 8;
 const READS: u32 = 250_000;
+
+/// The bits that each pass over the whole PSRAM turns of a word's own pattern: two pairs of
+/// complements, so that every bit of the memory holds both its values, twice.
+const MIXES: [u32; 4] = [0, u32::MAX, 0x5a5a_a5a5, 0xa5a5_5a5a];
+/// The board's PSRAM.
+const PSRAM: u32 = 16 << 20;
 
 /// The runs that end and begin again.
 const RESTARTS: u32 = 100;
@@ -88,6 +94,10 @@ const CASES: &[Case] = &[
     Case {
         name: "a-walk-beside-a-walk",
         run: a_walk_beside_a_walk,
+    },
+    Case {
+        name: "both-harts-write-the-whole-psram",
+        run: both_harts_write_the_whole_psram,
     },
     Case {
         name: "starts-ends-and-starts",
@@ -349,6 +359,60 @@ fn a_walk_beside_a_walk(cx: &mut Cx<'_>) -> Result<(), Failure> {
         );
     }
     Ok(())
+}
+
+/// Why a pass does not show that the whole memory holds what it is given; none where it
+/// does.
+fn unwritten(pass: &Wrote) -> Option<String> {
+    if pass.hart0.words > 0 || pass.hart1.words > 0 {
+        return Some(format!(
+            "words were read otherwise than written: {pass:#010x?}"
+        ));
+    }
+    let whole = pass.end.checked_sub(pass.begin) == Some(PSRAM)
+        && pass.program > pass.begin
+        && pass.program.checked_sub(pass.begin) == Some(pass.own);
+    (!whole).then(|| format!("not all of the memory was written: {pass:#010x?}"))
+}
+
+/// Why a pass over a memory with one spoilt bit does not show that the passes see one; none
+/// where it does.
+fn unseen(pass: &Wrote) -> Option<String> {
+    let Wrong {
+        words,
+        at,
+        read,
+        due,
+    } = pass.hart1;
+    let seen = pass.hart0.words == 0
+        && (words, at, read ^ due) == (1, pass.program, 1)
+        // The program is given no copy in a memory that is wrong.
+        && pass.own == 0;
+    (!seen).then(|| format!("the spoilt word was not seen: {pass:#010x?}"))
+}
+
+fn both_harts_write_the_whole_psram(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut pass = |mix, spoil| cx.call(Whole { mix, spoil }, ANSWER);
+    let spoilt = pass(0, Spoil::OneWord)?;
+    let mut passes = Vec::new();
+    for mix in MIXES {
+        passes.push(pass(mix, Spoil::Nothing)?);
+    }
+    cx.measure(
+        "whole",
+        serde_json::json!({
+            "begin": format!("{:#010x}", spoilt.begin),
+            "program": format!("{:#010x}", spoilt.program),
+            "end": format!("{:#010x}", spoilt.end),
+            "own": passes.iter().map(|pass| pass.own).collect::<Vec<_>>(),
+            "wrong0": passes.iter().map(|pass| pass.hart0.words).collect::<Vec<_>>(),
+            "wrong1": passes.iter().map(|pass| pass.hart1.words).collect::<Vec<_>>(),
+            "cycles": passes.iter().map(|pass| pass.cycles).collect::<Vec<_>>(),
+        }),
+    );
+    unseen(&spoilt)
+        .or_else(|| passes.iter().find_map(unwritten))
+        .map_or(Ok(()), |why| Err(Failure::Fail(why)))
 }
 
 /// Why a run was not as the one before it; none where each was.
@@ -834,5 +898,92 @@ mod tests {
             ..sixteen(WALK)
         };
         assert!(restarted.doubt().is_some());
+    }
+
+    const RIGHT: Wrong = Wrong {
+        words: 0,
+        at: 0,
+        read: 0,
+        due: 0,
+    };
+    const PASS: Wrote = Wrote {
+        begin: 0x5000_0000,
+        program: 0x5004_7000,
+        end: 0x5100_0000,
+        own: 0x4_7000,
+        hart0: RIGHT,
+        hart1: RIGHT,
+        cycles: 1,
+    };
+
+    #[test]
+    fn a_pass_is_whole_with_the_programs_own_place_and_without_a_wrong_word() {
+        assert_eq!(unwritten(&PASS), None);
+        let wrong = Wrong { words: 1, ..RIGHT };
+        for pass in [
+            Wrote {
+                hart0: wrong,
+                ..PASS
+            },
+            Wrote {
+                hart1: wrong,
+                ..PASS
+            },
+            // The program's place left out, or in part.
+            Wrote { own: 0, ..PASS },
+            Wrote {
+                own: 0x4_6000,
+                ..PASS
+            },
+            // No places at all, and half a memory.
+            Wrote {
+                begin: 0,
+                program: 0,
+                end: 0,
+                own: 0,
+                ..PASS
+            },
+            Wrote {
+                end: 0x5080_0000,
+                ..PASS
+            },
+        ] {
+            assert!(unwritten(&pass).is_some(), "{pass:?}");
+        }
+    }
+
+    #[test]
+    fn a_spoilt_bit_is_seen_by_the_hart_that_reads_it_and_nothing_else_is() {
+        let seen = Wrote {
+            own: 0,
+            hart1: Wrong {
+                words: 1,
+                at: PASS.program,
+                read: 6,
+                due: 7,
+            },
+            ..PASS
+        };
+        assert_eq!(unseen(&seen), None);
+        assert!(unseen(&PASS).is_some());
+        assert!(
+            unseen(&Wrote {
+                own: PASS.own,
+                ..seen
+            })
+            .is_some()
+        );
+        assert!(
+            unseen(&Wrote {
+                hart0: seen.hart1,
+                ..seen
+            })
+            .is_some()
+        );
+        let two = Wrong {
+            words: 2,
+            ..seen.hart1
+        };
+        assert!(unseen(&Wrote { hart1: two, ..seen }).is_some());
     }
 }
