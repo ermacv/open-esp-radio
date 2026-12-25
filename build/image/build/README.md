@@ -143,7 +143,7 @@ builds it with `Reported`. `WhenBroken::hold` holds a built bundle's record to t
 [`cargo fw`](../../../tools/fw/README.md).
 
 App builds report frame sizes, panic inventories, stack bounds, the
-bootstrap-stack bound and placement. Frame and panic thresholds produce
+bootstrap-stack bound and placement. The panic thresholds produce
 warnings under every enforcement policy. Missing or
 malformed panic-budget metadata is a configuration error.
 Unused-hart containment applies even when optional checks

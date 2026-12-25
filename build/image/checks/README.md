@@ -2,9 +2,9 @@
 
 `oer-build-image-checks` owns the image pipeline's frame, interrupt, stack, placement and
 post-link input checks. The chip profile and stack policy supply their
-contracts. An image that breaks one of `interrupts`, `stack`, `placement`, `copies`,
-`futures` and `polls` goes on no board (`Enforced::for_a_board`), whichever command builds
-it; the frames and the panic inventories report ([`cargo fw`](../../../tools/fw/README.md)).
+contracts. An image that breaks one of `frames`, `interrupts`, `stack`, `placement`,
+`copies`, `futures` and `polls` goes on no board (`Enforced::for_a_board`), whichever command
+builds it; the panic inventories report ([`cargo fw`](../../../tools/fw/README.md)).
 What a link refuses
 is a gate for every build: a runtime stack that it can size from nothing, and
 strict code left in cached memory ([linker](../linker/README.md)).
@@ -98,8 +98,8 @@ at one address count as one implementation. A key matching zero or multiple
 implementations fails. Duplicate exceptions, including different aliases of
 one implementation, also fail.
 
-A ceiling records the measured frame plus 64 bytes as a reporting reference.
-A frame exceeding its ceiling produces a warning. An exception whose frame
+A ceiling records the measured frame plus 64 bytes. A frame above its ceiling
+is refused, as one above the limit without an exception is. An exception whose frame
 now fits the move limit is stale and fails: remove the entry. An exception
 cannot supply a missing compiler record. These remain configuration errors.
 

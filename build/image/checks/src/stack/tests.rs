@@ -413,22 +413,21 @@ mod frame_limits {
                 .check()
                 .is_ok()
         );
-        let warnings = FrameAudit::of(&subject(4097), &policy, CheckedElf::Runtime)
+        let refused = FrameAudit::of(&subject(4097), &policy, CheckedElf::Runtime)
             .check()
-            .unwrap();
-        assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("test::large::<u8>") && warnings[0].contains("4097"));
+            .unwrap_err();
+        assert!(refused.contains("test::large::<u8>") && refused.contains("4097"));
     }
 
     #[test]
-    fn a_frame_of_1024_bytes_within_the_limit_is_listed_without_a_warning() {
+    fn a_frame_of_1024_bytes_within_the_limit_is_listed_and_passes() {
         let (_, policy) = policy_with(BASE, "");
         let below = FrameAudit::of(&subject(1023), &policy, CheckedElf::Runtime);
         assert!(below.listed.is_empty());
         let listed = FrameAudit::of(&subject(1024), &policy, CheckedElf::Runtime);
         assert_eq!(listed.listed.len(), 1);
         assert_eq!(listed.listed[0].bytes, 1024);
-        assert!(listed.check().unwrap().is_empty());
+        assert_eq!(listed.check(), Ok(()));
         let text = listed.render();
         assert!(text.contains("1024\twithin limit\ttest::large::<u8>\n"));
         assert!(text.contains("of at least 1024 1, above limit 0\n"));
@@ -442,7 +441,7 @@ mod frame_limits {
         assert!(
             FrameAudit::of(&image, &policy, CheckedElf::Runtime)
                 .check()
-                .unwrap()[0]
+                .unwrap_err()
                 .contains("16-byte move limit")
         );
         image.stack_sizes.clear();
@@ -454,23 +453,22 @@ mod frame_limits {
     }
 
     #[test]
-    fn an_exception_reports_growth_above_its_ceiling() {
+    fn an_exception_refuses_growth_above_its_ceiling() {
         let (_fs, mut policy) = policy_with(BASE, "");
         exception(&mut policy, 8192);
         for bytes in [8191, 8192] {
             let audit = FrameAudit::of(&subject(bytes), &policy, CheckedElf::Runtime);
-            assert!(audit.check().unwrap().is_empty());
+            assert_eq!(audit.check(), Ok(()));
             assert!(
                 audit
                     .render()
                     .contains(&format!("{bytes}\t8192\t{}", 8192 - bytes))
             );
         }
-        let warnings = FrameAudit::of(&subject(8193), &policy, CheckedElf::Runtime)
+        let refused = FrameAudit::of(&subject(8193), &policy, CheckedElf::Runtime)
             .check()
-            .unwrap();
-        assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("8193") && warnings[0].contains("ceiling of 8192"));
+            .unwrap_err();
+        assert!(refused.contains("8193") && refused.contains("ceiling of 8192"));
     }
 
     #[test]
@@ -533,37 +531,28 @@ mod frame_limits {
     }
 
     #[test]
-    fn oversized_frames_are_reported_and_bootstrap_uses_its_own_exceptions() {
+    fn oversized_frames_are_refused_and_bootstrap_uses_its_own_exceptions() {
         let (_fs, mut policy) = policy_with(BASE, "");
         let image = subject(8192);
         for elf in [CheckedElf::Runtime, CheckedElf::Bootstrap] {
-            let audit = FrameAudit::of(&image, &policy, elf);
-            let warnings = audit.check().unwrap();
-            assert_eq!(warnings.len(), 1);
-            assert!(warnings[0].contains("test::large::<u8>"));
+            let refused = FrameAudit::of(&image, &policy, elf).check().unwrap_err();
+            assert!(refused.contains("test::large::<u8>"));
             let (part, result) = crate::stack::frames::audit(&image, &policy, elf);
-            assert_eq!(result.unwrap(), warnings);
+            assert_eq!(result.unwrap_err().to_string(), refused);
             assert_eq!(part.file(), oer_build_image_report::frames_file(elf));
             let text = part.render();
-            assert!(
-                text.contains("warning: frame `test::large::<u8>`"),
-                "{text}"
-            );
+            assert!(text.contains("failed: frame `test::large::<u8>`"), "{text}");
         }
         exception(&mut policy, 8192);
-        assert_eq!(
-            FrameAudit::of(&image, &policy, CheckedElf::Bootstrap)
-                .check()
-                .unwrap()
-                .len(),
-            1
-        );
-        policy.frame_exceptions.bootstrap = std::mem::take(&mut policy.frame_exceptions.runtime);
         assert!(
             FrameAudit::of(&image, &policy, CheckedElf::Bootstrap)
                 .check()
-                .unwrap()
-                .is_empty()
+                .is_err()
+        );
+        policy.frame_exceptions.bootstrap = std::mem::take(&mut policy.frame_exceptions.runtime);
+        assert_eq!(
+            FrameAudit::of(&image, &policy, CheckedElf::Bootstrap).check(),
+            Ok(())
         );
     }
 }

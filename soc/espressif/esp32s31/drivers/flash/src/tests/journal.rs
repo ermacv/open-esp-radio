@@ -957,6 +957,9 @@ fn mapped(cache_good: u16) -> Box<[TuningPage; PAGES]> {
 /// A sweep on `board` over the pages as the cache reads them.
 fn sweep_on(board: &Board, mapped: &[TuningPage; PAGES]) -> Result<FlashTiming, BootFailure> {
     board.log.answers().applied.set(0);
+    // What lies in the reference before the sweep reads it is nobody's.
+    let mut reference = region();
+    reference.as_flattened_mut().fill(u32::MAX);
     board.drive(|flash, deadline| {
         let mut cache = board.cache();
         flash.tune(
@@ -964,6 +967,7 @@ fn sweep_on(board: &Board, mapped: &[TuningPage; PAGES]) -> Result<FlashTiming, 
             TuningRegion {
                 flash_address: REGION_ADDRESS,
                 mapped,
+                reference: &mut reference,
             },
             TuningProfile {
                 flash: FLASH,

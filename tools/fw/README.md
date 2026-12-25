@@ -56,10 +56,10 @@ the runtime to the chip's `[placement]` contract (`placement.txt`).
 **One set of checks holds an image back from a board, whoever builds it**: `build`, `run` and
 `cargo hil run` refuse the image that breaks one of them, `flash` the bundle whose record says that
 it did, each before the board is leased, and name the check, what broke it and by how much. They
-are the interrupt stacks, the task stacks and the bootstrap's, the placement, the runtime's large
-copies, what its futures hold of their own and its loops that wait on cached memory
-(`Enforced::for_a_board` of [the image checks](../../build/image/checks/README.md)). Two checks only
-report: the frames of functions and the panic budgets. No image chooses its checks.
+are the frames of functions, the interrupt stacks, the task stacks and the bootstrap's, the
+placement, the runtime's large copies, what its futures hold of their own and its loops that wait on cached memory
+(`Enforced::for_a_board` of [the image checks](../../build/image/checks/README.md)). The panic budgets
+only report. No image chooses its checks.
 
 **The one exception is `--diagnostic` in the command**, for an image of `hil/probes` alone. It holds
 for that command: nothing is refused, and the last line names the flag and the checks that the image
@@ -68,9 +68,8 @@ broke. A bundle built with it is written by `flash` with the flag again.
 An interrupt stack without a proven bound (`partial + ?`) or above its budget
 fails `build`, and so CI. A task stack without a proven bound and without the image's
 declared size (`stack`) fails the link; a declared size smaller than the known
-part of the stack's need fails `build`, and what is not known is reported. Frame and panic limits are
-reports under every policy: `build` prints runtime/bootstrap frame excesses
-and panic counts by layer and hardware context, with their sites. Missing or
+part of the stack's need fails `build`, and what is not known is reported. The panic limits are
+reports under every policy: `build` prints the panic counts by layer and hardware context, with their sites. Missing or
 malformed panic-budget declarations remain configuration errors. The goal
 of zero runtime panics and the ban on new panic sites remain code rules.
 Compiler `panic_const_async_fn_resumed` sites have a separate row outside

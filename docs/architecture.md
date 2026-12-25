@@ -545,12 +545,12 @@ no other subsystem.
 ## Tools
 
 Only the image pipeline builds images, for `cargo fw` and for a scenario's harness.
-An image goes on a board only if it passes the checks of the interrupt stacks, the task stacks, its
+An image goes on a board only if it passes the checks of its functions' frames, the interrupt stacks, the task stacks, its
 placement, large copies, what a future holds of its own and the loops that wait on cached memory,
 whichever command builds it; `--diagnostic` in the command lets a probe through, and the run names
 it ([`cargo fw`](../tools/fw/README.md)). What a link refuses (a stack
 that it can size from nothing, strict code left in cached memory), the harts'
-containment and the bootstrap's placement are gates for all; sizes, frames and panics
+containment and the bootstrap's placement are gates for all; sizes and panics
 are always reports ([image build](../build/image/build/README.md)). Every command that touches a board
 leases it from the one LAB service ([lab](../lab/README.md)). Vendor binaries are read with Blobray and run beside our
 procedures over the same device models

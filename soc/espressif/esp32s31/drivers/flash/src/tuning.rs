@@ -63,6 +63,9 @@ pub struct TuningRegion<'a, const PAGES: usize> {
     pub flash_address: u32,
     /// The pages in the flash's window, as the cache reads them.
     pub mapped: &'a [TuningPage; PAGES],
+    /// Where the sweep keeps what it compares them with, read through the command port first:
+    /// the caller's memory, whatever it holds before.
+    pub reference: &'a mut [TuningPage; PAGES],
 }
 
 /// The named waits of the sweep.
@@ -167,8 +170,7 @@ impl<P: Placement, Q: Placement, K: Placement> Flash<P, Q, K> {
     /// and at least three more: another shape does not build.
     ///
     /// The caller runs from internal SRAM with interrupts masked and the
-    /// branch predictor off. Its stack holds the region's bytes: what the
-    /// sweep compares with is this call's own.
+    /// branch predictor off, and the region's reference lies there too.
     ///
     /// # Errors
     ///
@@ -190,6 +192,7 @@ impl<P: Placement, Q: Placement, K: Placement> Flash<P, Q, K> {
         let TuningRegion {
             flash_address,
             mapped,
+            reference,
         } = region;
         let mut prefix = [0_u32; PREFIX_WORDS];
         read(
@@ -200,7 +203,6 @@ impl<P: Placement, Q: Placement, K: Placement> Flash<P, Q, K> {
             profile.waits.command,
             deadline,
         )?;
-        let mut reference: [TuningPage; PAGES] = [[0; _]; PAGES];
         read(
             &mut self.port,
             profile.flash,
@@ -214,7 +216,7 @@ impl<P: Placement, Q: Placement, K: Placement> Flash<P, Q, K> {
             profile,
             prefix: &prefix,
             mapped,
-            reference: &reference,
+            reference,
         };
         let swept = self.sweep(suspended, &sweep, deadline);
         if swept.is_err() {

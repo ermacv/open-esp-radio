@@ -547,7 +547,7 @@ fn enforced_frame_configuration_errors_and_missing_results_still_reject_both_elf
 }
 
 #[test]
-fn frame_and_panic_warnings_pass_and_stack_failures_follow_the_gates() {
+fn warnings_pass_and_stack_failures_follow_the_gates() {
     for elf in [CheckedElf::Runtime, CheckedElf::Bootstrap] {
         for enforced in [Enforced::All, Enforced::Only([Check::Interrupts].into())] {
             let fs = bundle_fs();
@@ -566,7 +566,7 @@ fn frame_and_panic_warnings_pass_and_stack_failures_follow_the_gates() {
                 ("placement", CheckResult::Passed),
             ];
             let warnings = [
-                "frame `large` is 4097 bytes, above the 4096-byte move limit",
+                "hart 0's guard is smaller than its largest frame",
                 "runtime reaches 1 panic sites in the hal layer, over its budget of 0",
             ];
             let mut reported = outcome(&results);

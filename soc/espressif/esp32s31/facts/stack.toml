@@ -101,12 +101,3 @@ minimum_free_bytes = 4096
 # The bootstrap jumps to stage two's entry and never uses its stack again;
 # the checks verify both facts in the ELFs.
 handoff = "_runtime_start"
-
-# The flash timing sweep compares the flash through the cache with a
-# reference read before it: one page a candidate and those no candidate reads,
-# a local of `Flash::tune`, inlined into this function. It runs once, on the
-# bootstrap's stack, and is cleared in its place.
-[[frame_exceptions.bootstrap]]
-function = "<oer_soc_espressif_esp32s31_bootstrap::profile::startup::S31 as oer_soc_espressif_family_platform_bootstrap::startup::BootProfile>::tune_flash"
-reason = "The flash timing sweep's reference, 16 pages of 4096 bytes, is a local of this frame for the sweep."
-ceiling_bytes = 66112

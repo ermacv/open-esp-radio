@@ -245,6 +245,7 @@ impl Root {
         let (sensor, sar) =
             crate::peripherals::temperature_sensor::TemperatureDevice::new(temperature_sensor);
         Bootstrap {
+            rights: self.rights,
             sensor,
             sar,
             console,
@@ -652,6 +653,8 @@ impl CoreVoltageParts {
 /// clock, PLL power, PSRAM, cache and flash owners, and the MMU windows.
 #[must_use = "the bootstrap's owners bring the chip up"]
 pub struct Bootstrap {
+    /// The bootstrap's rights to its own places.
+    pub rights: ProgramRights,
     /// The early writer's parts, not yet installed.
     pub console: crate::peripherals::usb_serial_jtag::ConsoleParts,
     /// The third core, as the program before left it.
