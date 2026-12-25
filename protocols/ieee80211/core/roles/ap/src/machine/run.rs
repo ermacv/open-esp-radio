@@ -261,7 +261,8 @@ impl<S> Run<S> {
     }
 }
 
-/// Whether the engine may be given a start: the last one, and the last stop, ended.
+/// Whether the engine may be given a start: the last run's start, its stop, its protection
+/// and its words to its clients ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum MayStart {
     Yes,

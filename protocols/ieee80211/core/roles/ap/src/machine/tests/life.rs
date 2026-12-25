@@ -559,6 +559,24 @@ fn an_idle_access_point_gives_its_permits_back() {
     );
 }
 
+/// A run that ended with the port left a client's link with the engine, unread. The next start waits
+/// for its end: read behind the start, the link would be made in the new network, of nobody's.
+#[test]
+fn a_start_waits_for_the_words_of_the_last_run() {
+    let mut slot = MaybeUninit::uninit();
+    let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
+    let mut client = Client::new(1);
+    bench.hear(&client.authentication());
+    bench.ended(Delivered);
+    bench.holds_words();
+    assert_eq!(bench.hear(&client.association()), "0: link made Ccmp");
+    bench.ap.finish();
+    assert_eq!(bench.steps(), "stopped");
+    bench.ap.start(&mut bench.random).unwrap();
+    assert_eq!(bench.steps(), "");
+    assert_eq!(bench.words_end(), "bss starts");
+}
+
 /// No order holds between two lanes: the engine may read a frame before the word that was given
 /// before it. So nothing that needs a client's link goes before the link's making ended.
 #[test]

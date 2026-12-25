@@ -931,8 +931,9 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
     /// end of the run's keys and links: nothing is owed to them. Every secret of the run is
     /// erased; the network stays
     /// for the next [`Self::start`]. [`ApNotice::Stopped`] is still owed. A
-    /// command on its way is the engine's until its end, across the next start,
-    /// and keeps its place from another client. An operation on its way is the
+    /// frame on its way is the engine's until its end, across the next start,
+    /// and keeps its place from another client; a word to a client is waited for by that start.
+    /// An operation on its way is the
     /// curve engine's, not the port's: it is not waited for, and keeps its
     /// exchange's place until [`Self::computed`].
     pub fn finish(&mut self) {

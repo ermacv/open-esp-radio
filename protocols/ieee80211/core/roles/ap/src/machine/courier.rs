@@ -224,10 +224,17 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
         }
     }
 
-    /// Whether a run may start: the last one's start and its stop ended.
+    /// Whether a run may start: the last one's start, its stop and its protection ended, and every
+    /// word of its clients. No order holds between the lanes and their cells, so what of the last
+    /// run was read behind the start would be the new one's: a link of nobody's, a protection that
+    /// no member asks for.
     pub(super) fn may_start(&self) -> bool {
-        self.permits()
-            .is_some_and(|has| has.start.is_home() && has.stop.is_home())
+        self.permits().is_some_and(|has| {
+            has.start.is_home()
+                && has.stop.is_home()
+                && has.protection.is_home()
+                && has.clients.iter().all(|client| client.word.is_home())
+        })
     }
 
     /// Whether every command ended but one that starts or stops the BSS.
