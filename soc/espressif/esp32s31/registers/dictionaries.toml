@@ -1,7 +1,6 @@
 # The esp32s31's shared dictionaries and flag sets: those that fields of
 # several types name. A definition the fields of one type alone use stays in
 # that type's file.
-schema = 1
 
 [[dictionaries]]
 name = "RESET"

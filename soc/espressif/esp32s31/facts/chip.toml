@@ -3,7 +3,6 @@
 # ROM layer (rom-<revision>.toml), part, module and board (parts/,
 # modules/, boards/) extend it. Paths follow the id by
 # convention, such as registers/<id>.
-schema = 2
 id = "esp32s31"
 extends = "../../family/facts/layers/family.toml"
 espflash-chip = "esp32s31"

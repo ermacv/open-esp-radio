@@ -325,7 +325,7 @@ The separate frame reports list counts, current frames, ceilings, spare bytes
 and reasons, including warnings or configuration errors. This report changes no compiler
 flags, frame coverage, IRQ guards, stack allocations or stack bounds.
 
-The policy is a chip's `soc/<vendor>/<soc>/facts/stack.toml` (schema 7), one for
+The policy is a chip's `soc/<vendor>/<soc>/facts/stack.toml`, one for
 every image. A secondary hart runs only in an image that
 declares it, from its launch template's root (the image's
 `secondary_entry!`), where it may run its own executor's tasks. Each stack names the function that

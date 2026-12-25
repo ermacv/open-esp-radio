@@ -701,8 +701,8 @@ fn an_eight_or_sixteen_bit_field_is_cut_from_its_own_start_into_its_width() {
 fn a_complete_dictionary_has_no_conversion_into_a_number() {
     let rust = rendered_with(&[(
         "types/radio.toml",
-        "schema = 3\n",
-        "schema = 3\n\n[[dictionaries]]\nname = \"LANE\"\n\
+        "",
+        "[[dictionaries]]\nname = \"LANE\"\n\
          description = \"A lane that is shut or open.\"\nwidth = 1\n\
          values = [{ name = \"SHUT\", value = 0, sources = [\"SRC_HEADER\"] }, \
          { name = \"OPEN\", value = 1, sources = [\"SRC_HEADER\"] }]\n\

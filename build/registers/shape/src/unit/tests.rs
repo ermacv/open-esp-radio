@@ -10,8 +10,6 @@ use super::{Claim, Unit};
 use crate::Error;
 
 const TYPE: &str = r#"
-schema = 3
-
 [type]
 name = "PULSE"
 description = "A synthetic pulse counter."

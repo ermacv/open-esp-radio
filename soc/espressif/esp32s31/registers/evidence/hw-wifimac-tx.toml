@@ -1,7 +1,6 @@
 # SOURCE: what the MAC's stop, its reset and a buffer without its entry do
 # to a transmitted frame, measured by the MAC-reset probe's part two; raw
 # evidence is outside git.
-schema = 1
 
 [[sources]]
 id = "HW_WIFIMAC_TX_DETACH_RELEASES_20261218"

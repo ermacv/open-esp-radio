@@ -6,8 +6,6 @@ use super::try_render;
 const DIRECTORY: &str = "ip/vendor/pulse";
 
 const TYPE: &str = r#"
-schema = 3
-
 [type]
 name = "PULSE"
 description = "A synthetic pulse counter."
@@ -92,8 +90,6 @@ const SOURCES: &str = "[[sources]]\nid = \"PULSE_MANUAL\"\ndescription = \"Its m
 
 /// The unit's one structure in RAM.
 const LAYOUT: &str = r#"
-schema = 1
-
 [layout]
 name = "PULSE_RECORD"
 description = "What the counter leaves of a pulse."

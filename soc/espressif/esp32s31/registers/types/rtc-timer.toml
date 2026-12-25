@@ -1,7 +1,6 @@
 # Written from the pinned ESP-IDF register header (rtc_timer_reg.h): names,
 # offsets, bit positions, access classes and defaults as the header states
 # them.
-schema = 3
 
 [type]
 name = "RTC_TIMER"

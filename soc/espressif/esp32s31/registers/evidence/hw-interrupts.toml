@@ -1,5 +1,4 @@
 # Short PAC-only stand observations; no power-on-reset inference from ROM state.
-schema = 1
 
 [[sources]]
 id = "HW1_S31_CLIC_20261026"
