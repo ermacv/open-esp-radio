@@ -1025,27 +1025,22 @@ fn agreement(
         };
         hal.program_rx_block_ack_entry(ENTRY, MacInterface::Station, sender, tid, start, window);
     }
-    let entry = hal
-        .rx_block_ack_entry_snapshot(ENTRY)
-        .map(|entry| service::AgreementEntry {
-            live: if entry.enabled {
-                service::EntryIs::Live
-            } else {
-                service::EntryIs::Empty
-            },
-            tid: entry.tid,
-            window: entry.window,
-            current: entry.current_sequence,
-            loaded: entry.loaded_start_sequence,
-            bitmap: entry.bitmap_status,
-        });
+    let entry = hal.rx_block_ack_entry_snapshot(ENTRY);
     if matches!(request, service::Agreement::Close) {
         hal.delete_rx_block_ack_entry(ENTRY);
     }
-    match entry {
-        Some(entry) => service::Agreed::Entry(entry),
-        None => service::Agreed::Refused(Refusal::NoSuchWindow),
-    }
+    service::Agreed::Entry(service::AgreementEntry {
+        live: if entry.enabled {
+            service::EntryIs::Live
+        } else {
+            service::EntryIs::Empty
+        },
+        tid: entry.tid,
+        window: entry.window,
+        current: entry.current_sequence,
+        loaded: entry.loaded_start_sequence,
+        bitmap: entry.bitmap_status,
+    })
 }
 
 /// What a window serves with: the port's ends, the arena its buffers lie
