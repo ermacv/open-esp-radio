@@ -1,6 +1,7 @@
 //! The pair of `hal_init`: the MAC's cold start in its one call, against ours
-//! (`ResetMac::prepare`), which the port runs on the MAC at its reset, with the opening of the core
-//! and of the interrupt banks, which its run's start makes.
+//! (`ResetMac::begin_cold_start`, `StartingMac::look` and `ReadyMac::configure`), which the port runs
+//! on the MAC at its reset, with the opening of the core and of the interrupt banks, which its run's
+//! start makes.
 //!
 //! **The operating system.** The vendor's start calls its system through a
 //! table of functions, `g_osi_funcs_p`. The pair gives the table as memory and
@@ -12,20 +13,16 @@
 //! The library's installer of the ROM's table runs first
 //! ([`super::MAC_INSTALLER`]).
 
-use core::future::Future as _;
-use core::task::{Context, Poll, Waker};
-
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::{Contents, Segment};
 use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerPair};
 use oer_portable_machine_model::{Access, Direction, JournalLog, Region, Width};
-use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_soc_espressif_esp32s31_hal::radio::coex::CoexPti;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{
     MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy,
-    MacSlowClockCalibration, MacSlowClockCalibrationSource, MacTxPowerSource,
+    MacSlowClockCalibration, MacSlowClockCalibrationSource, MacTxPowerSource, Started,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_mac_parts, words};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -65,7 +62,7 @@ pub(super) const OPERATING_SYSTEM: &[(&str, Pointee)] = &[
 pub const PAIR: Pair<Cold> = Pair {
     name: "mac-start",
     vendor: "hal_init",
-    ours: "oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac::prepare",
+    ours: "oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ReadyMac::configure",
     start: Start::MacInstalled,
     arguments: |_| Vec::new(),
     structures: Some(Structures {
@@ -251,34 +248,22 @@ impl MacTxPowerSource for Platform {
 
 fn run_ours<'c>(
     _case: Cold,
-    counter: &crate::ours::Counting<'c, Devices>,
+    _: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
     memories: RadioMemories,
 ) -> Result<Made, String> {
     with_mac_parts(log, memories, |mut parts| {
         let config = MacColdStartConfig {
-            handshake_deadline: Duration::from_millis(1),
             station_address: STATION,
             access_point_address: ACCESS_POINT,
         };
-        let mut platform = Platform;
-        let mut preparing = core::pin::pin!(ResetMac::for_journal(parts.access).prepare(
-            &mut parts.walker,
-            &mut platform,
-            counter,
-            config,
-        ));
-        match preparing
-            .as_mut()
-            .poll(&mut Context::from_waker(Waker::noop()))
-        {
-            Poll::Ready(Ok((prepared, _outcome))) => {
-                prepared.open().open_interrupts();
-                Ok(())
-            }
-            Poll::Ready(Err((_at_rest, error))) => Err(format!("{error:?}")),
-            Poll::Pending => Err("a MAC that is ready is waited for".to_owned()),
-        }
+        let starting = ResetMac::for_journal(parts.access).begin_cold_start(&mut parts.walker);
+        let Started::Ready(ready) = starting.look() else {
+            return Err("a MAC that is ready is not found so".to_owned());
+        };
+        let prepared = ready.configure(&mut parts.walker, &mut Platform, config);
+        prepared.open().open_interrupts();
+        Ok(())
     })
     .map_err(|error| format!("{error:?}"))??;
     Ok(Made::accesses(log))

@@ -57,6 +57,7 @@ mod ring;
 pub mod run;
 pub mod server;
 pub mod staged;
+pub mod start;
 pub mod transmit;
 pub mod wifi;
 pub mod writes;

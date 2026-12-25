@@ -9,24 +9,16 @@
 
 mod cold;
 
-use crate::radio::ieee80211::client::{MacAtRest, PreparedMac, ResetMac};
+use crate::radio::ieee80211::client::{PreparedMac, ReadyMac, ResetMac, StartingMac};
 use crate::radio::ieee80211::registers::{MacPlacement, WifiRxDmaRegisters};
 use crate::types::{MacInterface, PhyLowRate};
-use oer_ip_espressif_wifi_mac_block::DelaySlot;
-use oer_portable_time_contracts_clock::Timer;
-use oer_portable_time_values::Duration;
+use oer_ip_espressif_wifi_mac_block::{ColdStart, DelaySlot};
 
 pub use self::cold::{
     coex::{MacCoexEvent, MacCoexPti, MacCoexPtiSource, query_cold_priorities},
     hal_tail::MacSlowClockCalibration,
-    handshake::{
-        MAC_COLD_HANDSHAKE_DEADLINE, MAC_COLD_HANDSHAKE_RESAMPLE, MacColdStartError,
-        MacColdStartOutcome,
-    },
     he::{MacTxPowerSource, query_tx_power_table},
 };
-
-use self::cold::handshake::run_cold_handshake;
 
 /// Platform entropy used by the on-chip branch of `hal_he_set_mac_delay`.
 ///
@@ -49,8 +41,6 @@ pub trait MacSlowClockCalibrationSource {
 /// Inputs for the role-neutral Wi-Fi MAC cold transition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacColdStartConfig {
-    /// How long the ready edge may stay unset, counted from the request.
-    pub handshake_deadline: Duration,
     pub station_address: [u8; 6],
     pub access_point_address: [u8; 6],
 }
@@ -66,17 +56,55 @@ impl<S: MacCoexPtiSource + MacDelayEntropy + MacSlowClockCalibrationSource + Mac
 {
 }
 
+/// What the MAC answered to one look at its ready edge.
+#[must_use = "a MAC that was asked to start goes on, or home by its block's reset"]
+pub enum Started<M: MacPlacement> {
+    /// It is ready to be configured.
+    Ready(ReadyMac<M>),
+    /// Not yet: it is looked at again, or given up.
+    Pending(StartingMac<M>),
+}
+
 impl<M: MacPlacement> ResetMac<M> {
-    /// The one cold preparation of this reset, in the Wi-Fi owner's own task:
-    /// the role-neutral configuration of the MAC. `platform` answers what the
-    /// platform and the PHY give, `walker` is the receive walker's registers,
-    /// lent for its enable and its `RX_CONTROL` edges.
+    /// The first part of the one cold preparation of this reset: the MAC is asked to start.
+    /// `walker` is the receive walker's registers, lent for its enable.
     ///
     /// The walker's enable is cleared first: the block's reset sets it, with
     /// BASE at a value of no storage's
     /// (`HW_WIFIMAC_RESET_SETS_WALKER_ENABLE_20261116`), and nothing of the MAC
     /// is asked before the walker is off. The vendor clears it right after the
-    /// reset and again in `mac_txrx_init`'s suffix, and so does this one again.
+    /// reset and again in `mac_txrx_init`'s suffix, and so does [`ReadyMac::configure`] again.
+    ///
+    /// The vendor's `wifi_reset_mac()` after `wifi_clock_enable()` is Wi-Fi's level's: this MAC is
+    /// at its reset.
+    pub fn begin_cold_start(self, walker: &mut WifiRxDmaRegisters<M>) -> StartingMac<M> {
+        let Self { mut access } = self;
+        walker.clear_mac_rx_walker_enable();
+        walker.order_device_accesses();
+        access.registers.mac.request_cold_start();
+        StartingMac { access }
+    }
+}
+
+impl<M: MacPlacement> StartingMac<M> {
+    /// The second part: the ready edge, looked at once. How often and how long is its caller's.
+    ///
+    /// SOURCE: complete pinned `libpp[hal_mac.o]::hal_init`, offsets `0x00..0x3a`; the vendor waits
+    /// forever for the edge. Its interrupt cleanup after it (mask and clear every MAC event) is
+    /// the run's, which clears both banks as it opens them.
+    pub fn look(self) -> Started<M> {
+        let Self { access } = self;
+        match access.registers.mac.cold_start() {
+            ColdStart::Ready => Started::Ready(ReadyMac { access }),
+            ColdStart::Pending => Started::Pending(Self { access }),
+        }
+    }
+}
+
+impl<M: MacPlacement> ReadyMac<M> {
+    /// The last part: the role-neutral configuration of the MAC, one stretch without a wait.
+    /// `platform` answers what the platform and the PHY give, `walker` is the receive walker's
+    /// registers, lent for its enable and its `RX_CONTROL` edges.
     ///
     /// The ordered MAC writes come from the complete pinned `libpp.a` bodies
     /// named in this module's documentation. The preparation owns no descriptor
@@ -84,30 +112,14 @@ impl<M: MacPlacement> ResetMac<M> {
     /// next state's, the ring's publication its owner's. The MAC's interrupt
     /// bank is its own owner's, which keeps it masked until the ring's keeper
     /// runs.
-    ///
-    /// # Errors
-    ///
-    /// Why the MAC did not start cold, with the MAC at rest: its block is reset
-    /// again before its next preparation.
-    pub async fn prepare<S: MacColdSources, T: Timer>(
+    pub fn configure<S: MacColdSources>(
         self,
         walker: &mut WifiRxDmaRegisters<M>,
         platform: &mut S,
-        timer: &T,
         config: MacColdStartConfig,
-    ) -> Result<(PreparedMac<M>, MacColdStartOutcome), (MacAtRest<M>, MacColdStartError)> {
+    ) -> PreparedMac<M> {
         let Self { mut access } = self;
         let registers = &mut access.registers;
-        walker.clear_mac_rx_walker_enable();
-        walker.order_device_accesses();
-
-        // The vendor lifecycle's `wifi_reset_mac()` after `wifi_clock_enable()` is
-        // Wi-Fi's level's: this MAC is at its reset.
-        let outcome =
-            match run_cold_handshake(&mut registers.mac, timer, config.handshake_deadline).await {
-                Ok(outcome) => outcome,
-                Err(error) => return Err((MacAtRest { access }, error)),
-            };
         // The handshake is complete, but no receive addresses or ring exist yet.
         // Keep the core held throughout configuration and the first BASE write.
         registers.mac.hold();
@@ -190,7 +202,7 @@ impl<M: MacPlacement> ResetMac<M> {
             .publish_address(MacInterface::AccessPoint, config.access_point_address);
         registers.mac.disable_receive_policies();
 
-        Ok((PreparedMac { access }, outcome))
+        PreparedMac { access }
     }
 }
 

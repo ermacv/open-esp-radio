@@ -880,27 +880,27 @@ fn a_failed_pass_before_a_run_is_named_and_takes_the_phy_down() {
     );
 }
 
-/// The first channel fails: the core was never opened, so the MAC comes home
-/// with no halt.
+/// The first channel fails: the MAC that was prepared for it comes home by its block's reset,
+/// though the PHY failed, and then the PHY goes down.
 #[test]
-fn a_failed_first_channel_brings_the_mac_home_without_a_halt() {
+fn a_failed_first_channel_brings_the_mac_home_by_its_reset() {
     makes(
         POLICY,
         async |port| {
-            let mac = port.begin().await;
+            assert!(port.begin().await.is_ok());
             port.rig.bus(Bus::Stuck);
             assert_eq!(port.tune(HOME).await, Err(TuneFailed));
-            port.home.call(mac.expect("the MAC is lent")).await;
+            port.end().await;
             port.pass_time(MOMENT).await;
         },
         |rig, hand| {
             hand.registered(|wifi, phy, sensor| {
                 wifi.on(phy, |_, on, mac| {
                     assert_eq!(track(rig, on.over(), &sensor), Op::Done);
-                    let mac = on.first_reset(mac, PhyChannelWidth::Mhz20);
+                    let _lent = on.first_reset(mac, PhyChannelWidth::Mhz20);
                     rig.bus(Bus::Stuck);
                     assert_eq!(tune(rig, on.over(), &sensor, HOME), Op::Failed);
-                    mac.into()
+                    on.reset_halted(rig.halted(), PhyChannelWidth::Mhz20).into()
                 });
                 sensor
             });
@@ -908,8 +908,8 @@ fn a_failed_first_channel_brings_the_mac_home_without_a_halt() {
     );
 }
 
-/// The port's own preparation fails: the MAC comes home before any channel, the
-/// PHY is sound, and the next run finds it registered.
+/// The port asks its MAC for nothing: it comes home as it was lent, the PHY is sound, and the next
+/// run finds it registered.
 #[test]
 fn a_mac_that_comes_home_unasked_for_a_channel_ends_the_run() {
     makes(
