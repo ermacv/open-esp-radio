@@ -31,6 +31,12 @@ their wakers:
   with the other's, and with their cycles.
 - **`hart-1/walk`** has hart 0 walk the 128 KiB, alone or while hart 1 walks as many of its
   own. Hart 1 looks after each read whether hart 0 is through, at a word in the SRAM.
+- **`hart-1/copy`** has the DMA controller copy by its channel 0, from memory to memory
+  (`src/copies.rs`), while the harts rest, hart 0 walks 2 048 loads, or both walk. The probe
+  claims the controller's words, sets it up for each copy and leaves it in its reset with its
+  clock off. What the controller copied meanwhile is counted by the nodes that it gave back.
+- **`hart-1/upkeep`** has the cache's sync engine write lines back or drop them, 64 times, and
+  hart 0 rest or load past the cache until each ends.
 - **`hart-1/whole`** has both harts write the whole PSRAM and read it back (`src/whole.rs`).
   The program lies in that memory, its stacks too, so the pass is a routine in the SRAM
   without a stack, with both harts' interrupts masked for its half a second. The memory
