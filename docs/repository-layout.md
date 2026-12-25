@@ -217,11 +217,10 @@ only for code proved neutral.
 | `backend` | Who fulfils a protocol's contract: a chip's driver or a host model |
 | `engine` | Who computes behind a contract: the data plane over the lower MAC's; software or a block over the cipher's |
 | `contracts/` | What a chip's HAL and the family's platform agree on: the platform's side of a chip and the staged layout |
-| `interrupt-table` | The bindings of an image's interrupts: what the chip's controller, the drivers and the platform agree on, with the router that makes its proofs |
+| `interrupt-table` | The bindings of an image's interrupts: what the chip's controller, the drivers and the platform agree on, with the router that makes its proofs. A chip's is its one table for the images on `oer`, with what stands on its rows |
 | `platform/` | Startup and execution; a chip's holds what an image needs of the board that carries it |
 | `composition` | How a chip's parts are joined for an image; one crate per chip |
 | `bootstrap` | A chip's first image |
-| `entry` | A chip's one interrupt table for the images on `oer`, with what stands on its rows |
 | `model` | In the chip's roots, what stands in for a thing in a test. On the computer a thing as data: the registers' model (`build/registers/model`), a laboratory's (`lab/model`), a program's (`analysis/riscv-model`) |
 | `testing/models` | The chip's composition of its units' host models (a bus on its clock, a port on the die the package wires to it), read by the tests of more than one crate; a product package takes it as a dev-dependency, the HAL under its `test-support` feature |
 

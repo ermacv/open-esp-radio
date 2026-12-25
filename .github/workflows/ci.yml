@@ -256,9 +256,9 @@ jobs:
           # `oer` by its features: the images that turn them on are
           # read alone (`--no-deps`), and the run above names the chip only.
           chip --features oer/console,oer/network \
-            -p oer -p oer-soc-espressif-esp32s31-entry
+            -p oer -p oer-soc-espressif-esp32s31-interrupt-table
           chip --features oer/console,oer/network,oer/second-hart \
-            -p oer -p oer-soc-espressif-esp32s31-entry
+            -p oer -p oer-soc-espressif-esp32s31-interrupt-table
           chip $(firmware)
           chip $(two_harts)
           chip $(probes)

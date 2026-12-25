@@ -1,5 +1,5 @@
 [package]
-name = "oer-soc-espressif-esp32s31-entry"
+name = "oer-soc-espressif-esp32s31-interrupt-table"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
