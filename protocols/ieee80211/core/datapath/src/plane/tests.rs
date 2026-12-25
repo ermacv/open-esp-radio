@@ -1618,10 +1618,10 @@ fn txop_limit(model: Installed<'_>) {
     }
 }
 
-/// The voice limit holds four such frames at MCS 0 of 40 MHz, and two at 20 MHz: two go, since
-/// the MAC may send the aggregate there.
+/// The voice limit holds four such frames at MCS 0 of 40 MHz, where it holds two at 20 MHz: four
+/// go.
 #[test]
-fn an_aggregate_at_40_mhz_is_within_its_limit_at_20_mhz_too() {
+fn an_aggregate_at_40_mhz_fills_its_limit_at_40_mhz() {
     let width = oer_protocols_ieee80211_wire::channel::ChannelWidth::Mhz40Above;
     installed_on(width, txop_limit_of_a_wide_rate);
 }
@@ -1646,11 +1646,14 @@ fn txop_limit_of_a_wide_rate(model: Installed<'_>) {
         );
     }
     let (went, frames) = world.publish();
-    assert_eq!((went, frames.len()), (Went::Aggregate, 2));
+    assert_eq!((went, frames.len()), (Went::Aggregate, 4));
     assert_eq!(world.went_at(), wide);
-    assert!(air_of(&frames) <= 47 * 32);
-    let four = transmission_air(wide, PsduOctets::new(4 * 544 - 2), TxResponse::BlockAck);
-    assert!(four.unwrap().as_micros() <= 47 * 32);
+    let of = |count: u32| {
+        let whole = transmission_air(wide, PsduOctets::new(count * 544 - 2), TxResponse::BlockAck);
+        whole.unwrap().as_micros()
+    };
+    assert!(of(4) <= 47 * 32);
+    assert!(of(5) > 47 * 32);
 }
 
 /// MCS 7 of 20 MHz at the short guard interval: 260 bits a 3.6 us symbol.
