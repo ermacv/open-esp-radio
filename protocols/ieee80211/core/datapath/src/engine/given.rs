@@ -17,14 +17,14 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use super::keys::KeyIs;
 use super::part::{Asked, Data, Part, empty};
 use super::station::{Agreed, FrameClass, GivenFrame, SEQUENCE_CONTROL, Then, Unsent};
-use super::{EnginePort, FrameGoes, Hold};
+use super::{DataEvent, EnginePort, EventSink, FrameGoes, Hold};
 use crate::names::PeerOf;
 use crate::numbers::Drawn;
 use crate::own::{
     Commanding, Fate, GIVEN_FRAMES, GivenLines, LINES, Lane, Manner, OwnKind, PeerAt,
 };
 use crate::plane::{FCS_LEN, TxWindow};
-use crate::record::{Frame, LinkSerial, PacketNumberOf, What};
+use crate::record::{Frame, LinkSerial, PacketNumberOf, Tries, What};
 
 impl<
     'r,
@@ -162,7 +162,7 @@ where
                         .into(),
                 ),
                 admitted: now,
-                what: What::Own(id, 0),
+                what: What::Own(id, Tries::NONE),
             },
         };
         let Ok(()) = port.lay_block::<I, core::convert::Infallible>(
@@ -209,9 +209,15 @@ where
 
     /// The negotiation of `tid` with `peer` ended as `agreed` says, or its agreement: the TID rests
     /// no more.
-    pub(super) fn agreed<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    pub(super) fn agreed<
+        E: EventSink<DataEvent>,
+        const PEERS: usize,
+        const BYTES: usize,
+        const FRAMES: usize,
+    >(
         &mut self,
-        port: &P,
+        port: &mut P,
+        events: &mut E,
         (peer, tid): (PeerOf<I, COUNT>, WmmUserPriority),
         agreed: Agreed,
     ) where
@@ -229,12 +235,14 @@ where
             // The window begins where the request said.
             (Agreed::Window(size), Hold::Named(named, first)) if named == tid => {
                 let window = TxWindow::new(first, size);
-                self.plane.agreement(queue, Some(window));
+                self.plane.agreement(queue, window);
                 if empty(port, queue.id::<PEERS>()) {
                     self.plane.begins(queue);
                 }
             }
-            (Agreed::Window(_) | Agreed::Nothing, _) => self.plane.agreement(queue, None),
+            (Agreed::Window(_) | Agreed::Nothing, _) => {
+                self.plane.agreement_ended(queue, port, events);
+            }
         }
         // The request has not been written: nobody hears it.
         if matches!(self.asked, Asked::Rests(whom, ask) if whom == peer && ask.tid == tid) {

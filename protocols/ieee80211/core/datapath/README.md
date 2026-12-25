@@ -741,8 +741,8 @@ agreement when the rate policy gives it a rate and the record after the
 head joins within what that rate sends in the aggregate's time
 (`Ppdu::Aggregate`, with the peer's spacing and the protection the
 BSS asks), else a single MPDU (`Ppdu::Single`, one transmission at one
-stage: a rate and a protection), so the frames of a TID whose agreement ended drain one MPDU
-at a time; each next record joins while it is inside the window and within
+stage: a rate and a protection), so the frames of a TID whose agreement ended and that were never
+sent drain one MPDU at a time (**An agreement's end**, below); each next record joins while it is inside the window and within
 the bound: a list is of one TID, and a link's end took its frames out of it.
 A head whose MSDU outlived its access category's
 lifetime (`EdcaAcParameters::msdu_lifetime`) is withdrawn expired, and a
@@ -774,16 +774,26 @@ limit of zero bounds nothing. The limit is the plane's alone: it is read of
 the set in force as the aggregate is published and never crosses the port.
 A single MPDU is not cut by the limit: nothing here fragments it.
 
+**An agreement's end** (`DataPlane::agreement_ended`), whoever ended it: what was sent under it and is
+not acknowledged is not sent again (IEEE Std 802.11-2024, 11.5.3.4). What waits for its retry is withdrawn
+at once, a chain on the air leaves at its end, each lost as `LeftBehind`; what was never sent goes on
+alone. A protected peer would drop such a retry by its packet number, and an open one would take it out
+of its order. The clause lets the last MPDU be tried once more, first and alone: that is left out.
+
+**The contention window** moves at a chain's end that was a transmission or a collision, and at no other
+(10.23.2.2): one that the air was denied to, that was withdrawn or outlived its time leaves it where it
+was.
+
 `DataPlane::completed` settles the first chain that ended (`TxPort::settle`):
 acknowledged frames are delivered; missing ones are kept where they lie,
 with the same numbers, until their MSDU's lifetime runs out, or their
 aggregates the agreement's attempts (`AggregateRetry::attempts`), or
 their single transmissions the plan's (`RetryPlan::transmissions`), then
-dropped. The two counts are a frame's own and count only what may have
-reached a receiver: a member that leaves the aggregates starts its single
-plan at the first stage. A kept frame
-is marked Retry once a transmission of it reached the air; a CTS timeout
-before its MPDU leaves it as it was. A drop under an agreement moves its
+dropped. The two counts are a frame's own: a member that leaves the aggregates starts its single
+plan at the first stage. They count each failed attempt, one whose RTS nobody answered too (IEEE Std
+802.11-2024, 10.23.2.12.1), and none that the air was denied to. Apart from them a frame says whether it
+may have reached a receiver (`Tries`): that alone marks it Retry, so a CTS timeout before its MPDU
+leaves it as it was. A drop under an agreement moves its
 window and owes a BlockAckReq. The debt lies in the window (`TxWindow`), marked by the one
 function that moves a window past a
 dropped frame, which a settlement, a withdrawal at publication and a key

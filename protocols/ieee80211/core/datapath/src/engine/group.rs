@@ -473,7 +473,7 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
 
     /// What a settlement reads of the link of `record`.
     pub(super) fn current(&self, record: &Frame) -> Option<Holds> {
-        self.linked()?.current(record)
+        self.linked()?.current(GROUP_TID, record)
     }
 
     pub(super) fn key_is(&self) -> GroupKeyIs {

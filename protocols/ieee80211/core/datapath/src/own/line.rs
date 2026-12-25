@@ -12,7 +12,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 
 use super::{Came, Fate, OwnKind};
-use crate::record::LinkSerial;
+use crate::record::{LinkSerial, Tries};
 
 /// The frames that a controller has in the engine at a time at most, a line each: an access
 /// point's, as many as its blocks, whose clients wait for no frame of one another's.
@@ -151,7 +151,7 @@ pub struct Manner {
 }
 
 impl Manner {
-    /// Whether a frame that may have reached its peer `attempts` times is not to go at `now`.
+    /// Whether a frame after `attempts` is not to go at `now`.
     pub(crate) fn over(&self, attempts: u8, now: Instant) -> bool {
         attempts >= self.plan.attempts() || self.late(now)
     }
@@ -171,8 +171,8 @@ pub(crate) struct Lying {
     pub(crate) link: LinkSerial,
     pub(crate) manner: Manner,
     is: Is,
-    /// How often it may have reached its peer.
-    attempts: u8,
+    /// Its attempts so far.
+    tries: Tries,
 }
 
 impl Lying {
@@ -244,7 +244,7 @@ impl Line {
             link,
             manner,
             is: Is::Waiting,
-            attempts: 0,
+            tries: Tries::NONE,
         });
     }
 
@@ -280,9 +280,9 @@ impl Line {
         };
         match came {
             Came::Went(id) if id == lying.id => lying.is = Is::Out,
-            Came::Stays(id, attempts) if id == lying.id => {
+            Came::Stays(id, tries) if id == lying.id => {
                 lying.is = Is::Missed;
-                lying.attempts = attempts;
+                lying.tries = tries;
             }
             Came::Left(id, fate) if id == lying.id => {
                 self.0 = Holds::Ended(id, lying.link, fate);
@@ -401,7 +401,7 @@ impl Line {
     /// The frame that lies in the port is given up, or was withdrawn: nothing more is known of it.
     pub(crate) fn rest(&mut self) {
         if let Holds::Lies(lying) = self.0 {
-            self.0 = Holds::Ended(lying.id, lying.link, Fate::withdrawn(lying.attempts));
+            self.0 = Holds::Ended(lying.id, lying.link, Fate::withdrawn(lying.tries));
         }
     }
 
@@ -412,12 +412,12 @@ impl Line {
         match self.0 {
             Holds::Nothing => "-".into(),
             Holds::Lies(lying) => std::format!(
-                "{:?} {:?} {:?} {:?} {}",
+                "{:?} {:?} {:?} {:?} {:?}",
                 lying.id.kind,
                 lying.lane,
                 lying.link,
                 lying.is,
-                lying.attempts
+                lying.tries
             ),
             Holds::Ended(id, _, fate) => std::format!("{:?} {fate:?}", id.kind),
         }

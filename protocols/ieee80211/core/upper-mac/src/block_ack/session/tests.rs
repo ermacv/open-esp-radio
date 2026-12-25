@@ -107,30 +107,26 @@ fn stale_alarm_cannot_cancel_a_new_generation() {
     assert_eq!(session.operational(), None);
 }
 
+/// A response with a larger window than was asked for is an acceptance, and ours is the smaller of
+/// the two (IEEE Std 802.11-2024, 10.25.2). One that names none is not.
 #[test]
-fn response_cannot_expand_the_static_capacity() {
-    let mut session = TxBlockAckSession::new(CONFIG).unwrap();
-    let request = session.begin(at(0)).unwrap();
-    let parameters = encode_ba_parameters(7, 64, AmsduSupport::NotSupported).to_le_bytes();
-    let response = [
-        3,
-        1,
-        request.ask.dialog_token.value(),
-        0,
-        0,
-        parameters[0],
-        parameters[1],
-        0,
-        0,
-    ];
-    assert_eq!(
-        session.on_response(&response),
-        Err(TxBlockAckError::WindowExceedsCapacity(
-            oer_protocols_ieee80211_wire::block_ack::frame::BufferSize::Window(
-                oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>()
-            )
-        ))
-    );
+fn a_larger_window_is_an_acceptance_of_ours() {
+    let answer = |window: u16| {
+        let mut session = TxBlockAckSession::new(CONFIG).unwrap();
+        let request = session.begin(at(0)).unwrap();
+        let parameters = encode_ba_parameters(7, window, AmsduSupport::NotSupported).to_le_bytes();
+        let token = request.ask.dialog_token.value();
+        session.on_response(&[3, 1, token, 0, 0, parameters[0], parameters[1], 0, 0])
+    };
+    let Ok(TxBlockAckResponse::Operational(agreement)) = answer(64) else {
+        panic!("it is an acceptance");
+    };
+    assert_eq!(agreement.window, CONFIG.window);
+    let Ok(TxBlockAckResponse::Operational(agreement)) = answer(2) else {
+        panic!("it is an acceptance");
+    };
+    assert_eq!(agreement.window.get(), 2);
+    assert_eq!(answer(0), Err(TxBlockAckError::NoWindow));
 }
 
 #[test]

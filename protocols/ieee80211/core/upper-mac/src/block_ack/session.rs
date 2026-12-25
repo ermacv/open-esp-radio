@@ -23,8 +23,8 @@ pub enum TxBlockAckError {
     MalformedResponse,
     UnexpectedResponse,
     DelayedPolicyUnsupported,
-    /// A response that names no window, or one wider than the request's.
-    WindowExceedsCapacity(BufferSize),
+    /// An acceptance that names no window.
+    NoWindow,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -111,7 +111,7 @@ pub struct OperationalTxBlockAck {
 }
 
 impl OperationalTxBlockAck {
-    /// After how long without a frame of it the agreement ends: the peer's Block Ack Timeout, when
+    /// After how long without a BlockAck of it the agreement ends: the peer's Block Ack Timeout, when
     /// it named one, and no longer than `own`, the originator's policy.
     ///
     /// SOURCE: IEEE Std 802.11-2024, 9.4.1.14 (Block Ack Timeout Value field: zero disables it) and
@@ -253,9 +253,11 @@ impl TxBlockAckSession {
         if tid != self.config.tid.tid() {
             return Err(TxBlockAckError::UnexpectedResponse);
         }
+        // What the recipient has room for bounds ours, and a larger room changes nothing.
+        // SOURCE: IEEE Std 802.11-2024, 10.25.2 (the originator's transmission window).
         let window = match window {
-            BufferSize::Window(window) if window <= self.config.window => window,
-            _ => return Err(TxBlockAckError::WindowExceedsCapacity(window)),
+            BufferSize::Window(window) => window.at_most(self.config.window),
+            BufferSize::Unnamed => return Err(TxBlockAckError::NoWindow),
         };
         let agreement = OperationalTxBlockAck {
             tid: self.config.tid,

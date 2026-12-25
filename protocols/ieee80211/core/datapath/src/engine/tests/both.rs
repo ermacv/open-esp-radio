@@ -846,7 +846,7 @@ fn each_interface_contends_and_settles_by_its_own_set() {
             let (engine, mut around, ..) = both_of(run, &mut slot, brief);
             offer(engine, &mut around, to, id..id + 1);
             around.pass(2_000);
-            ends(engine, &mut around, Air::NoCts);
+            ends(engine, &mut around, Air::Deny);
             assert_eq!(!laid(&around).is_empty(), stays, "{id}");
         });
     }

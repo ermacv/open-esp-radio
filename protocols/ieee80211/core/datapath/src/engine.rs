@@ -2561,7 +2561,8 @@ where
         self.peer.peer()
     }
 
-    /// The TID's transmit agreement ended.
+    /// The TID's transmit agreement ended: what was sent under it and not acknowledged is not sent
+    /// again ([`DataPlane::agreement_ended`]).
     pub fn tx_agreement_ended<
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
@@ -2574,7 +2575,8 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let queue = self.peer.queue(tid);
-        self.engine.part_mut().plane.agreement(queue, None);
+        let plane = &mut self.engine.part_mut().plane;
+        plane.agreement_ended(queue, turn.port, turn.events);
         self.engine.0.intake(turn)
     }
 
@@ -2785,7 +2787,7 @@ where
         } = self;
         let window = TxWindow::new(number, size);
         let plane = &mut engine.part_mut().plane;
-        plane.agreement(peer.queue(tid), Some(window));
+        plane.agreement(peer.queue(tid), window);
         engine.unhold(peer, turn)
     }
 }
