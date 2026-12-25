@@ -94,7 +94,7 @@ fn rate(cx: &mut Cx<'_>) -> Result<Rate<HartCycles>, Failure> {
                 "rate",
                 serde_json::json!({ "ticks": ticks, "cycles": cycles }),
             );
-            Ok(Rate::new(ticks, Ticks::new(cycles)))
+            Ok(Rate::new(Ticks::new(ticks), Ticks::new(cycles)))
         }
         Calibrated::Missed => Err(Failure::Incomplete(
             "the image's rate measurement saw no alarm".into(),

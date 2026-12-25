@@ -1,18 +1,14 @@
 //! The boot's clock: the system timer's counter, read before the image has its time.
 
-use core::num::NonZeroU64;
-
 use oer_portable_time_contracts_clock::Clock;
-use oer_soc_espressif_family_drivers_system_timer::{
-    CounterLatch, LatchStuck, check, count, micros,
-};
+use oer_soc_espressif_family_drivers_system_timer::{CounterLatch, LatchStuck, check, count};
 
 use crate::wait::{Boot, BootInstant};
 
 /// The boot's time over an owned latch of the system timer, from the counter's own zero.
-pub struct BootClock<L, const TICKS_PER_MICROSECOND: u64>(L);
+pub struct BootClock<L>(L);
 
-impl<L: CounterLatch, const TICKS_PER_MICROSECOND: u64> BootClock<L, TICKS_PER_MICROSECOND> {
+impl<L: CounterLatch> BootClock<L> {
     /// The initial bounded latch check, before a `BootDeadline` can be started.
     /// The owner calls this after opening the timer clock.
     ///
@@ -29,17 +25,9 @@ impl<L: CounterLatch, const TICKS_PER_MICROSECOND: u64> BootClock<L, TICKS_PER_M
     }
 }
 
-impl<L: CounterLatch, const TICKS_PER_MICROSECOND: u64> Clock<Boot>
-    for BootClock<L, TICKS_PER_MICROSECOND>
-{
+impl<L: CounterLatch> Clock<Boot> for BootClock<L> {
     fn now(&self) -> BootInstant {
-        let rate = const {
-            match NonZeroU64::new(TICKS_PER_MICROSECOND) {
-                Some(rate) => rate,
-                None => panic!("a timer has nonzero tick frequency"),
-            }
-        };
-        BootInstant::from_micros(micros(count(&self.0), rate))
+        BootInstant::from_micros(L::RATE.counted(count(&self.0)).as_micros())
     }
 }
 
@@ -47,7 +35,7 @@ impl<L: CounterLatch, const TICKS_PER_MICROSECOND: u64> Clock<Boot>
 mod tests {
     use super::*;
     use core::cell::Cell;
-    use oer_soc_espressif_family_drivers_system_timer::LATCH_SETTLE_POLLS;
+    use oer_soc_espressif_family_drivers_system_timer::{LATCH_SETTLE_POLLS, Rate};
 
     /// A latch of a counter that stands, valid from its poll `valid_at` on until `polls`
     /// of them were asked.
@@ -72,6 +60,7 @@ mod tests {
     }
 
     impl CounterLatch for &Latch {
+        const RATE: Rate = Rate::constant::<16>();
         fn update(&self) {
             self.strobes.set(self.strobes.get() + 1);
         }
@@ -96,7 +85,7 @@ mod tests {
             (LATCH_SETTLE_POLLS + 1, false),
         ] {
             let latch = Latch::new(0, valid_at, u32::MAX);
-            let started = BootClock::<_, 16>::start_initial_latch_check(&latch);
+            let started = BootClock::start_initial_latch_check(&latch);
             assert_eq!(started.is_ok(), succeeds);
             assert_eq!(latch.strobes.get(), 1);
             assert_eq!(latch.polls.get(), valid_at.min(LATCH_SETTLE_POLLS));
@@ -113,7 +102,7 @@ mod tests {
         // microsecond either way.
         for valid_for in [1, u32::MAX] {
             let latch = Latch::new(1_600, 1, valid_for);
-            let clock = BootClock::<_, 16>::start_initial_latch_check(&latch).expect("settles");
+            let clock = BootClock::start_initial_latch_check(&latch).expect("settles");
             assert_eq!(clock.now(), BootInstant::from_micros(100));
         }
     }

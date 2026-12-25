@@ -4,6 +4,7 @@ use core::cell::Cell;
 use std::{vec, vec::Vec};
 
 use super::*;
+use oer_soc_espressif_family_drivers_system_timer::Rate;
 
 /// The tasks whose deadline has come by `now`, in their order.
 fn due(waits: &Waits, now: u64) -> Vec<u8> {
@@ -58,6 +59,7 @@ impl Counter {
 }
 
 impl CounterLatch for Counter {
+    const RATE: Rate = Rate::constant::<16>();
     fn update(&self) {
         self.at.set(self.at.get() + self.lag);
     }

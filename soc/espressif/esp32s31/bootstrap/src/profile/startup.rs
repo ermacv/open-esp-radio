@@ -41,8 +41,7 @@ impl BootProfile for S31 {
     type Root = Root;
     type Console = usb_serial_jtag::ConsoleSetup;
     type Timer = system_timer::BootstrapTimer;
-    type Monotonic =
-        BootClock<system_timer::SystimerCounter, { system_timer::TICKS_PER_MICROSECOND }>;
+    type Monotonic = BootClock<system_timer::SystimerCounter>;
     type Soc = boot::Soc;
     type RadioPower = boot::RadioPower;
     type Brownout = oer_soc_espressif_esp32s31_drivers_brownout::BrownoutDetector;

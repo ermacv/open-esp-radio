@@ -4,7 +4,6 @@
 //! instructions.
 
 pub(crate) use crate::binding::Binding;
-use core::num::NonZeroU64;
 
 use crate::{
     SoftwareInterrupt,
@@ -85,22 +84,22 @@ pub fn publish_counter<B: Binding>(
     SystemClock::of(B::storage().counter.publish(right, counter))
 }
 
-/// The counter's microseconds for a record, whose writer has no clock: 0 before the timer is
-/// started.
+/// How long the counter has counted, for a record whose writer has no clock: nothing before the
+/// timer is started.
 #[cfg(any(oer_trace, oer_cpu_load))]
 #[inline(never)]
-pub(crate) fn now<B: Binding>() -> u64 {
-    B::storage().counter.get().map_or(0, |counter| {
-        system_timer::micros(system_timer::count(counter), <B as Counts>::RATE)
-    })
+pub(crate) fn counted<B: Binding>() -> oer_portable_time_values::Duration {
+    use system_timer::CounterLatch;
+    B::storage()
+        .counter
+        .get()
+        .map_or(oer_portable_time_values::Duration::ZERO, |counter| {
+            <B as Counts>::Counter::RATE.counted(system_timer::count(counter))
+        })
 }
 
 impl<B: Binding> Counts for B {
     type Counter = <PortOf<B> as ExecutorPlatform>::Counter;
-    const RATE: NonZeroU64 = match NonZeroU64::new(PortOf::<B>::TICKS_PER_MICROSECOND) {
-        Some(rate) => rate,
-        None => panic!("a microsecond is a tick of the counter or more"),
-    };
 }
 
 pub(crate) const fn software_interrupt_source<P: ExecutorPlatform>(
@@ -115,14 +114,14 @@ pub(crate) const fn software_interrupt_source<P: ExecutorPlatform>(
 pub(crate) fn wait_for_interrupt<B: Binding, const SWI: u8>() {
     if !PortOf::<B>::debugger_connected(current_hart::<B>()) {
         #[cfg(any(oer_trace, oer_cpu_load))]
-        let [started, _] = crate::words::halves(now::<B>());
+        let started = counted::<B>();
         oer_portable_machine_riscv::wait_for_interrupt();
         #[cfg(any(oer_trace, oer_cpu_load))]
-        let [ended, _] = crate::words::halves(now::<B>());
+        let ended = counted::<B>();
         // The hart's idle account (`cpu-load`): this wait's span.
         #[cfg(oer_cpu_load)]
         if let Some(account) = crate::IDLE.get(current_core::<B>()) {
-            account.record(ended.wrapping_sub(started));
+            account.record(ended.saturating_sub(started));
         }
         #[cfg(oer_trace)]
         {

@@ -233,21 +233,26 @@ impl<B: Binding, T: AlarmTarget> Drop for Target<'_, B, T> {
     }
 }
 
-/// `at` as a record has it.
+/// `at` as a record has it: the time that the counter had counted then.
 #[cfg(oer_trace)]
-fn micros<B: Counts>(at: oer_soc_espressif_family_drivers_system_timer::Count) -> u64 {
-    oer_soc_espressif_family_drivers_system_timer::micros(at, B::RATE)
+fn counted<B: Counts>(
+    at: oer_soc_espressif_family_drivers_system_timer::Count,
+) -> oer_portable_time_values::Duration {
+    use oer_soc_espressif_family_drivers_system_timer::CounterLatch;
+    <B::Counter as CounterLatch>::RATE.counted(at)
 }
 
+#[cfg(oer_trace)]
+use crate::observation::timer::Told;
+
 macro_rules! observed {
-    ($phase:ident, $at:expr, $value:expr) => {
+    ($at:expr, $told:expr) => {
         #[cfg(oer_trace)]
         crate::observation::timer::emit(
             &B::observer(),
             const { SoftwareInterrupt::constant::<SWI>() },
-            crate::observation::timer::Phase::$phase,
-            micros::<B>($at),
-            $value,
+            counted::<B>($at),
+            $told,
         );
     };
 }
@@ -265,9 +270,9 @@ where
             self.held.came();
         }
         let start = self.clock.count();
-        observed!(Dispatch, start, u64::from(came));
+        observed!(start, Told::Dispatch { came });
         self.waits.take_due(start, |index| mark(executor, index));
-        observed!(Dispatched, self.clock.count(), 0);
+        observed!(self.clock.count(), Told::Dispatched);
     }
 
     fn settle(&mut self) -> Next {
@@ -280,11 +285,11 @@ where
         match settled {
             Settled::Kept => {}
             Settled::Silenced => {
-                observed!(Stop, start, 0);
+                observed!(start, Told::Stop);
             }
             Settled::Loaded(at, _) => {
-                observed!(Arm, start, micros::<B>(at));
-                observed!(Armed, self.clock.count(), 0);
+                observed!(start, Told::Arm(counted::<B>(at)));
+                observed!(self.clock.count(), Told::Armed);
             }
         }
         if Settled::sleeps(settled) {

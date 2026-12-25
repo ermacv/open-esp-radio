@@ -7,14 +7,18 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use oer_hil_services_hart_1::ReadBy;
 use oer_portable_machine_riscv::{HartCycles, cycle32, fence};
 use oer_portable_time_values::CounterRate;
-use oer_soc_espressif_esp32s31_hal::{peripherals::system_timer, system::boot::CPLL};
+use oer_soc_espressif_esp32s31_hal::{
+    peripherals::system_timer::SystimerCounter, system::boot::CPLL,
+};
 use oer_soc_espressif_family_drivers_system_timer::{Count, CounterLatch, read};
 
 /// The hart's cycles of one count: both clocks are made of one crystal.
 const CYCLES_A_COUNT: u32 = {
     let cycles = CounterRate::<HartCycles>::new(CPLL).micro_up().count();
-    let [a, b, c, d, ..] = system_timer::TICKS_PER_MICROSECOND.to_le_bytes();
-    let counts = u32::from_le_bytes([a, b, c, d]);
+    let Some(counts) = <SystimerCounter as CounterLatch>::RATE.micro().narrow() else {
+        panic!("a microsecond of the counter fits a word");
+    };
+    let counts = counts.count();
     if !cycles.is_multiple_of(counts) {
         panic!("a count is a whole number of the hart's cycles");
     }

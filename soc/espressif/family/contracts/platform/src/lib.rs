@@ -199,8 +199,6 @@ pub trait SecondaryStart: Platform {
 /// boundary.
 #[cfg(chip_geometry)]
 pub trait ExecutorPlatform {
-    /// The counter's ticks per microsecond.
-    const TICKS_PER_MICROSECOND: u64;
     /// Software interrupt line 0, by which hart 0's executor is woken from any hart.
     type Line0: SoftwareLine + Sync + 'static;
     /// Its source.

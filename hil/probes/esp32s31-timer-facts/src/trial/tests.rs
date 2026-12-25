@@ -1,18 +1,36 @@
 use super::*;
 
-const RATE: Rate = Rate::new(160_000, Ticks::new(3_200_000));
+const RATE: Rate = Rate::new(service::RATE_SPAN, Ticks::new(3_200_000));
 
 #[test]
 fn a_target_s_cycle_is_counted_from_the_reference_at_the_boot_s_rate() {
-    assert_eq!(RATE.cycles_of(1_600), Ticks::new(32_000));
-    assert_eq!(expected(RATE, Reading::new(100), 800), Reading::new(16_100));
+    assert_eq!(RATE.cycles_of(Span::new(1_600)), Ticks::new(32_000));
+    assert_eq!(
+        expected(RATE, Reading::new(100), Span::new(800)),
+        Some(Reading::new(16_100))
+    );
     // The counter wraps: the expected cycle wraps with it.
     assert_eq!(
-        expected(RATE, Reading::new(u32::MAX - 9), 1),
-        Reading::new(10)
+        expected(RATE, Reading::new(u32::MAX - 9), Span::new(1)),
+        Some(Reading::new(10))
     );
-    // A rate of no ticks has no cycles: the greatest, never a division by zero.
-    assert_eq!(narrow(Rate::new(0, Ticks::new(1)).cycles_of(1)), Ticks::MAX);
+    // A rate of no ticks has no cycles: the greatest span, which is no distance.
+    let none = Rate::new(Ticks::ZERO, Ticks::new(1));
+    assert_eq!(expected(none, Reading::new(100), Span::new(1)), None);
+}
+
+/// What lies half the counter's width ahead or more is no cycle to wait for: it would read as
+/// passed.
+#[test]
+fn a_span_past_half_of_the_counter_is_no_distance() {
+    let half = u64::from(i32::MAX.cast_unsigned());
+    assert_eq!(
+        distance(Ticks::new(half)),
+        Some(Ticks::new(i32::MAX.cast_unsigned()))
+    );
+    for far in [half + 1, u64::from(u32::MAX), 1 << 32, u64::MAX] {
+        assert_eq!(distance(Ticks::new(far)), None, "{far}");
+    }
 }
 
 #[test]

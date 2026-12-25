@@ -48,6 +48,7 @@ mod alarm;
 
 pub use alarm::{AlarmPart, AlarmTarget, Loaded, NEAR, arm, silence};
 
+use oer_portable_time_values::Duration;
 use oer_portable_values_counter::{Reading, Ticks};
 
 /// The system timer, by whose name its readings are told from another counter's.
@@ -58,19 +59,42 @@ pub type Count = Reading<SystemTimer, u64>;
 /// A span of its steps.
 pub type Counts = Ticks<SystemTimer, u64>;
 
-/// `at` in whole microseconds since the counter's zero, by its steps in a microsecond: one
-/// division, by a constant where the rate is one.
-pub const fn micros(at: Count, per_microsecond: NonZeroU64) -> u64 {
-    match at.count().checked_div(per_microsecond.get()) {
-        Some(micros) => micros,
-        None => 0,
-    }
-}
+/// The counter's rate: its steps in one microsecond, a whole number of them. A time of its
+/// reading is then one division by a constant.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Rate(NonZeroU64);
 
-/// Where the counter stands `micros` microseconds after its zero, or its last reading for a
-/// time beyond.
-pub const fn at_micros(micros: u64, per_microsecond: NonZeroU64) -> Count {
-    Count::new(micros.saturating_mul(per_microsecond.get()))
+impl Rate {
+    /// `STEPS` in a microsecond, checked where it is monomorphized.
+    ///
+    /// ```compile_fail,E0080
+    /// let still = oer_soc_espressif_family_drivers_system_timer::Rate::constant::<0>();
+    /// # let _ = still;
+    /// ```
+    pub const fn constant<const STEPS: u64>() -> Self {
+        const {
+            match NonZeroU64::new(STEPS) {
+                Some(steps) => Self(steps),
+                None => panic!("a microsecond is a step of the counter or more"),
+            }
+        }
+    }
+
+    /// The steps of one microsecond.
+    pub const fn micro(self) -> Counts {
+        Counts::new(self.0.get())
+    }
+
+    /// How long the counter had counted at `at`, from its zero, in whole microseconds.
+    pub fn counted(self, at: Count) -> Duration {
+        Duration::from_micros(at.count() / self.0)
+    }
+
+    /// Where the counter stands once it has counted `span`, or its last reading for a longer
+    /// one.
+    pub const fn at(self, span: Duration) -> Count {
+        Count::new(span.as_micros().saturating_mul(self.0.get()))
+    }
 }
 
 /// The counter's latch never became valid within its settle bound.
@@ -86,6 +110,8 @@ pub struct Unverified {
 
 /// The counter latch of system timer unit zero, shared by every context.
 pub trait CounterLatch {
+    /// The rate of its counter.
+    const RATE: Rate;
     /// Strobe the latch: copy the count into the value registers.
     fn update(&self);
     /// Whether the latched value is synchronized and valid.
