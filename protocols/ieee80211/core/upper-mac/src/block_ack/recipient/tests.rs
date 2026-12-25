@@ -352,6 +352,7 @@ fn inactivity_refreshes_on_rx_and_expiry_releases_the_bank_and_frames() {
     let gap = Duration::from_millis(100);
     let initial = receiver.deadline().unwrap();
     clock.advance(Duration::from_millis(10)).unwrap();
+    receiver.heard(clock.now());
     ingest(&mut receiver, clock.now(), frame(4095, 2), gap).unwrap();
     clock.advance_to(initial);
     assert!(!receiver.expired(clock.now()));

@@ -535,21 +535,84 @@ fn inactivity_ends_the_agreement_with_a_delba_and_returns_its_slot() {
     assert!(bench.store.orders(lane(1, 0)), "the other runs on");
 }
 
-/// A repeat behind the window, of a frame whose BlockAck was lost, is a sign of the
-/// peer as any other: the agreement's inactivity begins anew (IEEE Std 802.11-2020,
-/// 11.5.4).
+/// What the peer sent of the agreement's TID begins its inactivity anew, and that of another TID or of
+/// another peer does not (IEEE Std 802.11-2024, 11.5.4).
 #[test]
-fn a_repeat_behind_the_window_keeps_its_agreement() {
+fn what_is_heard_of_a_lane_keeps_its_agreement_alone() {
     let mut bench = Bench::<2, 8, 8>::new();
     let _ = bench.offer(client(2), asks(5, 2, 8, 1));
     assert_eq!(bench.replies(2), [(2, Said::Accepted(5))]);
-    assert_eq!(bench.receive(2, 2, 100, Free), Went::Delivered);
     bench.at += 500;
-    assert_eq!(bench.receive(2, 2, 100, Free), Went::Back);
-    bench.at += 524;
-    assert_eq!(bench.tick(), [], "a time unit after the first frame");
+    bench.store.heard(now(bench.at), lane(2, 2));
     bench.at += 500;
-    assert_eq!(bench.tick(), [2], "a time unit after its repeat");
+    for other in [lane(2, 1), lane(1, 2)] {
+        bench.store.heard(now(bench.at), other);
+    }
+    bench.at += 523;
+    assert_eq!(bench.tick(), [], "a time unit after the request");
+    bench.at += 1;
+    assert_eq!(bench.tick(), [2], "a time unit after what was heard");
+}
+
+/// A request that is refused leaves the agreement of its lane as it was, with what it retains (IEEE
+/// Std 802.11-2024, 10.25.2): under a delayed policy, as one more than the peer's share, or while
+/// its requests are declined.
+#[test]
+fn a_refused_request_leaves_the_running_agreement() {
+    let mut bench = Bench::<1, 8, 8>::new();
+    bench.agreed(0, 0);
+    assert_eq!(bench.receive(0, 0, 101, Free), Went::Retained);
+    let declined = RxOffer {
+        agreements: RxAgreements::Declined,
+        ..client(0)
+    };
+    let BlockAckAction::AddbaRequest {
+        dialog_token,
+        timeout,
+        starting_sequence,
+        parameters,
+    } = asks(7, 0, 4, 0)
+    else {
+        panic!("it is a request");
+    };
+    let delayed = BlockAckAction::AddbaRequest {
+        dialog_token,
+        parameters: parameters.with_policy(BlockAckPolicy::Delayed),
+        timeout,
+        starting_sequence,
+    };
+    let _ = bench.offer(declined, asks(6, 0, 4, 0));
+    assert_eq!(bench.replies(0), [(0, Said::Declined(6))]);
+    let _ = bench.offer(client(0), delayed);
+    assert_eq!(bench.replies(0), [(0, Said::Declined(7))]);
+    assert_eq!(bench.port.0, [add(0, 0, 0, 8)], "nothing was written");
+    assert_eq!(bench.receive(0, 0, 100, Free), Went::Retained);
+    assert_eq!(bench.ready(), [(0, 100), (0, 101)]);
+}
+
+/// A peer that uses an agreement that is not here is owed a DELBA that says so, once, and not beside
+/// another answer of the TID (IEEE Std 802.11-2024, 11.5.4).
+#[test]
+fn a_peer_without_an_agreement_is_told_so() {
+    let mut bench = Bench::<1, 8, 8>::new();
+    assert_eq!(bench.store.not_agreed(lane(0, 3)), RxReplyOwed::Owed);
+    assert_eq!(bench.store.not_agreed(lane(0, 3)), RxReplyOwed::Nothing);
+    {
+        let mut replies = bench.store.replies(peer(0));
+        let (_, reply) = replies.next().unwrap();
+        let said = parse_block_ack_action(reply.body()).unwrap();
+        assert!(matches!(
+            said,
+            BlockAckAction::Delba {
+                reason: ReasonCode::UNKNOWN_BLOCK_ACK,
+                ..
+            }
+        ));
+    }
+    assert_eq!(bench.replies(0), [(3, Said::Delba)]);
+    let _ = bench.offer(client(0), asks(5, 3, 8, 0));
+    assert_eq!(bench.store.not_agreed(lane(0, 3)), RxReplyOwed::Nothing);
+    assert_eq!(bench.replies(0), [(3, Said::Accepted(5))]);
 }
 
 /// A peer's end takes its own agreements down, what they retained, and what

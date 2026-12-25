@@ -803,6 +803,7 @@ fn others(refusals: &RxRefusals) -> u16 {
         fragment,
         undecapsulable,
         amsdu_addresses,
+        no_agreement,
         reorder,
     } = *refusals;
     [
@@ -821,6 +822,7 @@ fn others(refusals: &RxRefusals) -> u16 {
         fragment,
         undecapsulable,
         amsdu_addresses,
+        no_agreement,
         reorder,
     ]
     .into_iter()

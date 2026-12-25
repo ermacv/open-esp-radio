@@ -574,11 +574,22 @@ the controller's on every link.
 
 An agreement is added and ended through its place's write, which answers at
 once (the data goes on); a request under another dialog ends the old
-agreement and adds the new one in one step, with no DELBA. **Every request is
+agreement and adds the new one in one step, with no DELBA, once it is accepted: a refused one leaves the
+running agreement as it was. **Every request is
 answered**: a reply has a place for each peer and TID, where an ADDBA Response
 or a DELBA lies until it is sent, and a newer request of the TID is answered
 in place of what was owed before. The section that owes one answers `Rest::Round`, and the
 engine writes it in that round.
+
+**A peer that uses an agreement that is not here is told so** (IEEE Std 802.11-2024, 11.5.4): a
+BlockAckReq of it, and data whose Ack Policy asks for a BlockAck alone, owe a DELBA
+(`UNKNOWN_BLOCK_ACK`), one until it went and none beside another answer of the TID. Such data is not
+delivered (`RxRefusal::NoAgreement`).
+
+**An agreement's inactivity begins anew with whatever its peer sent of its TID** (`RxBlockAckStorage::heard`):
+data that is taken, a repeat that the duplicate filter or its packet number refuses, a BlockAckReq. It
+is counted in one place, behind the route that found the sender and the TID and before any of them is
+judged by the agreement. An unverified frame of a protected link is nobody's and counts for nothing.
 
 A data unit under an agreement goes through the reorder, which retains it
 behind a hole. A BlockAckReq of the peer moves the window; the gap's timer
