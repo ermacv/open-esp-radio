@@ -5,13 +5,13 @@
 //! - A write of the command word that sets its user command starts a
 //!   transaction. The model takes it from the port's words as written,
 //!   read by the PAC's accessors over a copy of the block: the command
-//!   phase's value, the address, the first data word and the dummy
+//!   phase's value, the address, the data words and the dummy
 //!   cycles ([`Started`]). The composition hands it to the device behind
 //!   the port and gives the port what the device answered
 //!   ([`CommandPort::load`]).
 //! - The command word reads busy as the model's [`Completion`] says, then
 //!   as it read before the start.
-//! - The first data word reads what the device answered to the last
+//! - The data words read what the device answered to the last
 //!   transaction, or as written when it answered nothing.
 //! - Every other word of the block reads as written.
 #![no_std]
@@ -32,6 +32,9 @@ mod tests;
 /// The words of the block a copy holds: its window.
 const WORDS: usize = instances::memspi3::SIZE / 4;
 
+/// The data words of the port's buffer.
+pub const DATA_WORDS: usize = 16;
+
 /// When a started transaction ends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Completion {
@@ -49,8 +52,8 @@ pub struct Started {
     pub opcode: u16,
     /// The address phase's value.
     pub address: u32,
-    /// The first data word when it started.
-    pub output: u32,
+    /// The data words when it started.
+    pub output: [u32; DATA_WORDS],
     /// The dummy phase's cycles; 0 without the phase.
     pub dummy_cycles: u32,
 }
@@ -71,9 +74,8 @@ pub struct CommandPort {
     completion: Completion,
     words: Box<[Cell<u32>]>,
     state: Cell<State>,
-    /// The first data word the device answered; none when it answered
-    /// nothing.
-    input: Cell<Option<u32>>,
+    /// The data words the device answered; none when it answered nothing.
+    input: Cell<Option<[u32; DATA_WORDS]>>,
 }
 
 impl CommandPort {
@@ -114,7 +116,7 @@ impl CommandPort {
         let started = Started {
             opcode: view.read_user2().usr_command_value(),
             address: view.read_addr().usr_addr_value(),
-            output: view.read_w(Index::constant::<0>()).buf(),
+            output: Index::<DATA_WORDS>::array().map(|index| view.read_w(index).buf()),
             dummy_cycles: if view.read_user().usr_dummy() {
                 view.read_user1()
                     .usr_dummy_cyclelen()
@@ -136,13 +138,13 @@ impl CommandPort {
     }
 
     /// What the device behind the port answered to the transaction just
-    /// started: its first input word, or `None`.
-    pub fn load(&self, input: Option<u32>) {
+    /// started: its input words, or `None`.
+    pub fn load(&self, input: Option<[u32; DATA_WORDS]>) {
         self.input.set(input);
     }
 
-    /// The answer of `read` when it reads the block's command word or its
-    /// first data word.
+    /// The answer of `read` when it reads the block's command word or
+    /// one of its data words.
     pub fn answer(&self, read: &Read) -> Option<u32> {
         if read.region != self.region {
             return None;
@@ -150,10 +152,14 @@ impl CommandPort {
         if read.offset == offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET) {
             return Some(self.command_word(read.written()));
         }
-        if read.offset == offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::w::OFFSET) {
-            return Some(self.input.get().unwrap_or_else(|| read.written()));
-        }
-        None
+        let first = offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::w::OFFSET);
+        let index = usize::try_from(read.offset.get().checked_sub(first.get())? / 4).ok()?;
+        let index = Index::<DATA_WORDS>::new(index).ok()?;
+        Some(
+            self.input
+                .get()
+                .map_or_else(|| read.written(), |input| index.read(&input)),
+        )
     }
 
     fn command_word(&self, written: u32) -> u32 {

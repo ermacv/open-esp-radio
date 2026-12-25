@@ -335,3 +335,30 @@ fn an_address_of_another_length_than_32_bits_clears_the_four_byte_flag() {
     assert_eq!(words.read_addr().usr_addr_value(), 0x12_3456);
     assert!(!words.read_cache_fctrl().cache_usr_addr_4byte());
 }
+
+#[test]
+fn a_block_goes_out_whole_and_its_length_leaves_with_it() {
+    let (log, memory) = journal(AsWritten);
+    let mut port = port(&log, memory);
+    let block = core::array::from_fn(|index| 0xa500 + index as u32);
+    let sent = Transaction {
+        data: Data::OutBlock(block),
+        ..write(0x40, 0)
+    };
+    port.idle()
+        .ok()
+        .expect("idle")
+        .configure(&sent, ChipSelectLine::One);
+    let words = view(&log, memory);
+    assert!(words.read_user().usr_mosi() && !words.read_user().usr_miso());
+    assert_eq!(words.read_mosi_dlen().usr_mosi_dbitlen().get(), 511);
+    assert_eq!(
+        Index::<OUTPUT_WORDS>::array().map(|index| words.read_w(index).buf()),
+        block
+    );
+    port.idle()
+        .ok()
+        .expect("idle")
+        .configure(&read(0), ChipSelectLine::One);
+    assert_eq!(words.read_mosi_dlen().usr_mosi_dbitlen().get(), 0);
+}

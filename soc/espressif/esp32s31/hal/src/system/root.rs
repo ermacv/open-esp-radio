@@ -202,6 +202,7 @@ impl Root {
             chip_clocks,
             supply_fuses,
             core_voltage,
+            temperature_sensor,
             ..
         } = self.partitions;
         let console = ConsoleRegisters::new(usb_serial_jtag);
@@ -244,7 +245,11 @@ impl Root {
             hp_sys_clkrst_timg0: _,
             hp_sys_clkrst_timg1: _,
         } = watchdog;
+        let (sensor, sar) =
+            crate::peripherals::temperature_sensor::TemperatureDevice::new(temperature_sensor);
         Bootstrap {
+            sensor,
+            sar,
             console: (console, self.console),
             lp_core: LpCore::new(pmu_lp_core),
             timer,
@@ -678,6 +683,10 @@ pub struct Bootstrap {
     pub active_power: ActivePower<oer_soc_espressif_esp32s31_ip_pmu_block::Plls>,
     /// The PSRAM's controller, command port, pads and MMU.
     pub psram: PsramParts,
+    /// The temperature sensor, read once beside the search of the PSRAM's read point.
+    pub sensor: crate::peripherals::temperature_sensor::TemperatureDevice,
+    /// The analog side the sensor stands on.
+    pub sar: crate::peripherals::temperature_sensor::SarSide,
     /// The eFuse's word with the PSRAM supply's level as the chip's maker measured it.
     pub supply_fuses: SupplyFuseRegisters,
     /// What supplies the harts and the LP system, and what moves its codes.

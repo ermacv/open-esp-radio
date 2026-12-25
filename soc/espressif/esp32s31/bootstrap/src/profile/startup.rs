@@ -7,6 +7,7 @@ use oer_soc_espressif_esp32s31_drivers_cpu_clock as cpu_clock;
 use oer_soc_espressif_esp32s31_drivers_flash as flash;
 use oer_soc_espressif_esp32s31_drivers_lp_clocks::fast;
 use oer_soc_espressif_esp32s31_drivers_psram as psram;
+use oer_soc_espressif_esp32s31_drivers_temperature_sensor::TemperatureSensor;
 use oer_soc_espressif_esp32s31_drivers_watchdog as watchdog;
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::{system_timer, usb_serial_jtag},
@@ -15,6 +16,7 @@ use oer_soc_espressif_esp32s31_hal::{
 };
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Share, Shares, holder, node};
 use oer_soc_espressif_family_boot::boot_clock::BootClock;
+use oer_soc_espressif_family_boot::psram::SensorCode;
 use oer_soc_espressif_family_contracts_layout::starts::Stood;
 use oer_soc_espressif_family_drivers_system_timer::LatchStuck;
 use oer_soc_espressif_family_platform_bootstrap::startup::{BootProfile, Owners, Tuning};
@@ -94,6 +96,8 @@ impl BootProfile for S31 {
             lp_fast_clock,
             active_power,
             psram,
+            sensor,
+            sar,
             supply_fuses,
             core_voltage,
             cache,
@@ -117,6 +121,8 @@ impl BootProfile for S31 {
             psram: super::PsramOwners {
                 parts: psram,
                 supply_fuses,
+                sensor,
+                sar,
             },
             caches: super::Caches {
                 device: cache,
@@ -408,15 +414,36 @@ impl BootProfile for S31 {
         active: &mut Self::Active,
         caches: &mut Self::Caches,
         deadline: &boot::BootDeadline<'_, Self::Monotonic>,
-    ) -> Result<&'static mut [u8], oer_soc_espressif_family_boot::BootFailure> {
+    ) -> Result<
+        (
+            &'static mut [u8],
+            oer_soc_espressif_family_boot::psram::ReadPointTaken,
+        ),
+        oer_soc_espressif_family_boot::BootFailure,
+    > {
+        let super::PsramOwners {
+            parts,
+            mut sensor,
+            mut sar,
+            ..
+        } = owners;
+        // On before the search and read behind it, so that its time is over by then. Its
+        // guard switches it off as this function ends, on every way out.
+        let mut sensor = TemperatureSensor::take(&mut sensor, &mut sar);
+        let mut settled = Ok(());
+        let mut sensor = sensor.power_on(
+            || settled = deadline.hold(super::SENSOR_SETTLE),
+            deadline.clock(),
+        );
+        settled?;
         let boot::PsramParts {
             clock: mut controller_clock,
             mut controller,
             mut port,
             mut pads,
             mmu,
-        } = owners.parts;
-        psram::bring_up(
+        } = parts;
+        let started = psram::bring_up(
             psram::PsramDevices {
                 clocks: clock.trunk.clocks(),
                 clock: &mut controller_clock,
@@ -435,6 +462,18 @@ impl BootProfile for S31 {
             super::PSRAM_WAITS,
             deadline,
         )
-        .map_err(|not_mapped| super::psram_failure(not_mapped.failure()))
+        .map_err(|not_mapped| not_mapped.failure());
+        let mut code = || {
+            let mut sensor = sensor.settled_by(deadline.clock(), |left| {
+                deadline.hold(boot::BootWait::new("temperature-sensor", left)?)
+            })?;
+            Ok::<_, oer_soc_espressif_family_boot::wait::WaitFailure>(SensorCode(
+                sensor.reader().code().get(),
+            ))
+        };
+        match started {
+            Ok((memory, taken)) => Ok((memory, super::read_point(taken, code()?))),
+            Err(failure) => Err(super::psram_failure(failure, code)),
+        }
     }
 }

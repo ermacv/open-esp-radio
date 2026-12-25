@@ -20,6 +20,9 @@ mod tests;
 /// The most data words one transaction reads: sixteen.
 pub const INPUT_WORDS: usize = 16;
 
+/// The data words of a transaction that sends a whole block: sixteen.
+pub const OUTPUT_WORDS: usize = 16;
+
 /// The clock of a port's bus, which a port's driver knows the rate of: what a
 /// transaction's cycles are counted in.
 pub enum BusClock {}
@@ -164,7 +167,7 @@ impl Dummy {
 }
 
 /// The data phase: none; out, up to one word, its low `last_bit + 1` bits
-/// sent; or in, up to [`INPUT_WORDS`] words.
+/// sent; a block of [`OUTPUT_WORDS`] words out; or in, up to [`INPUT_WORDS`] words.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Data {
     None,
@@ -172,6 +175,7 @@ pub enum Data {
         last_bit: Index<32>,
         word: u32,
     },
+    OutBlock([u32; OUTPUT_WORDS]),
     In {
         last_bit: Index<{ INPUT_WORDS * 32 }>,
     },
@@ -341,4 +345,43 @@ const fn longest(bits_per_cycle: [u32; 3]) -> Ticks<BusClock> {
             .saturating_add(64)
             .saturating_add(cycles(input, data)),
     )
+}
+
+impl<M: Copy> MappedAccess<M> {
+    /// The mapped read as a command port sends it: [`INPUT_WORDS`] words
+    /// from `address`.
+    pub const fn read_block(&self, address: u32) -> Transaction<M> {
+        Transaction {
+            mode: self.mode,
+            opcode: self.read.opcode,
+            address: AddressPhase::Bits {
+                last_bit: self.address_last_bit,
+                value: address,
+            },
+            dummy: self.read.dummy,
+            data: Data::In {
+                last_bit: Index::constant::<{ INPUT_WORDS * 32 - 1 }>(),
+            },
+        }
+    }
+
+    /// `block` as a command port writes it at `address` by the mapped write's
+    /// `command`, which a memory that takes writes has.
+    pub const fn write_block(
+        &self,
+        command: MappedCommand,
+        address: u32,
+        block: [u32; OUTPUT_WORDS],
+    ) -> Transaction<M> {
+        Transaction {
+            mode: self.mode,
+            opcode: command.opcode,
+            address: AddressPhase::Bits {
+                last_bit: self.address_last_bit,
+                value: address,
+            },
+            dummy: command.dummy,
+            data: Data::OutBlock(block),
+        }
+    }
 }

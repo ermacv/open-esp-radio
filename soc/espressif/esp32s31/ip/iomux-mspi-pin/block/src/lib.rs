@@ -15,8 +15,11 @@
 extern crate std;
 
 use oer_portable_machine_mmio::{At, Placement};
-use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::{instances, iomux_mspi_pin::IomuxMspiPsramPins};
+use oer_portable_values_bounded::{Index, bits::U32};
+use oer_soc_espressif_esp32s31_pac::{
+    instances,
+    iomux_mspi_pin::{IomuxMspiPsramPins, psram_dqs_0_pin0::RegPsramDqs0Phase},
+};
 
 /// The pads' place in the chip: its instance's base.
 pub type Placed = At<instances::IomuxMspiPin>;
@@ -30,6 +33,50 @@ mod tests;
 /// `components/esp_psram/device/esp_psram_impl_ap_oct.c:430`
 /// (`mspi_timing_ll_pin_drv_set(2)`).
 const PAD_DRIVE: U32<3> = U32::constant::<2>();
+
+/// The points of the walk ([`ReadPoint`]).
+pub const READ_POINTS: usize = 31;
+
+/// Where in the die's data the port reads: a point of the vendor's walk over
+/// the pads' delays. Below [`Self::UNDELAYED`] the read strobe is delayed, by
+/// a step a point; above it every other pad is, the clock's and the chip
+/// select's too. Never both.
+///
+/// SOURCE: ESP_IDF_B30AD8BA_S31_PSRAM_READ_POINT.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct ReadPoint(Index<READ_POINTS>);
+
+impl ReadPoint {
+    /// The most steps a pad is delayed by.
+    const MOST: u32 = 15;
+
+    /// No pad delayed: the middle of the walk.
+    pub const UNDELAYED: Self = Self(Index::constant::<15>());
+
+    pub const fn new(number: Index<READ_POINTS>) -> Self {
+        Self(number)
+    }
+
+    /// The point's number in the walk.
+    pub const fn number(self) -> Index<READ_POINTS> {
+        self.0
+    }
+
+    /// Every point, from the strobe delayed the most to the data.
+    pub fn walk() -> impl Iterator<Item = Self> {
+        Index::every().map(Self)
+    }
+
+    /// The steps the strobe is delayed by.
+    const fn strobe(self) -> U32<4> {
+        U32::field::<0>(Self::MOST.saturating_sub(self.0.to_u32()))
+    }
+
+    /// The steps every other pad is delayed by.
+    const fn others(self) -> U32<4> {
+        U32::field::<0>(self.0.to_u32().saturating_sub(Self::MOST))
+    }
+}
 
 /// The PSRAM's MSPI pads.
 #[must_use = "dropping a register owner permanently loses its register authority"]
@@ -79,6 +126,53 @@ impl<P: Placement> PsramPads<P> {
         });
         pins.modify_psram_cs_pin0(|w| {
             w.set_reg_psram_cs_drv(PAD_DRIVE);
+        });
+    }
+
+    /// Read at `point`, the strobe at its phase of 67.5 degrees, which is the
+    /// one the vendor's search keeps where the point without a delay reads
+    /// right. Nothing reads or writes the PSRAM meanwhile.
+    ///
+    /// SOURCE: ESP_IDF_B30AD8BA_S31_PSRAM_READ_POINT;
+    /// HW_S31_PSRAM_READ_WINDOW_20261225 (another phase only moves the run of
+    /// the points that read right).
+    pub fn read_at(&mut self, point: ReadPoint) {
+        let (strobe, others) = (point.strobe(), point.others());
+        let pins = &mut self.words;
+        pins.modify_psram_dqs_0_pin0(|w| {
+            w.set_reg_psram_dqs_0_phase(RegPsramDqs0Phase::Deg67)
+                .set_reg_psram_dqs_0_delay_90(strobe)
+                .set_reg_psram_dqs_0_delay_270(strobe);
+        });
+        pins.modify_psram_d_pin0(|w| {
+            w.set_reg_psram_d_dlc(others);
+        });
+        pins.modify_psram_q_pin0(|w| {
+            w.set_reg_psram_q_dlc(others);
+        });
+        pins.modify_psram_wp_pin0(|w| {
+            w.set_reg_psram_wp_dlc(others);
+        });
+        pins.modify_psram_hold_pin0(|w| {
+            w.set_reg_psram_hold_dlc(others);
+        });
+        pins.modify_psram_dq4_pin0(|w| {
+            w.set_reg_psram_dq4_dlc(others);
+        });
+        pins.modify_psram_dq5_pin0(|w| {
+            w.set_reg_psram_dq5_dlc(others);
+        });
+        pins.modify_psram_dq6_pin0(|w| {
+            w.set_reg_psram_dq6_dlc(others);
+        });
+        pins.modify_psram_dq7_pin0(|w| {
+            w.set_reg_psram_dq7_dlc(others);
+        });
+        pins.modify_psram_ck_pin0(|w| {
+            w.set_reg_psram_ck_dlc(others);
+        });
+        pins.modify_psram_cs_pin0(|w| {
+            w.set_reg_psram_cs_dlc(others);
         });
     }
 }

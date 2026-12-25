@@ -8,3 +8,12 @@ description = "s31-c, hw5-20261026-density-04, lease 793: public psram::bring_up
 [[sources]]
 id = "ESP_IDF_4D59230D_S31_SPIMEM_FLASH_LL_H_L616"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/spimem_flash_ll.h:614, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. spimem_flash_ll_set_addr_bitlen sets cache_usr_addr_4byte when the address length is 32 bits, separately from usr_addr_bitlen and usr_addr."
+
+[[sources]]
+id = "ESP_IDF_B30AD8BA_S31_PSRAM_READ_POINT"
+description = "ESP-IDF b30ad8bac20b2d768f14438f5ccce8fe98412223: components/esp_hal_mspi/esp32s31/include/hal/mspi_ll.h:80-172 (the strobe's four phases, 67.5 to 101.25 degrees, and the delays of the eleven pads); components/esp_mspi/mspi_timing_tuning/tuning_scheme_impl/mspi_timing_by_dqs.c:54-59 (the walk of 31 pairs, from the strobe delayed by 15 over none to the data by 15), :165-187 (the data's delay goes to every pad but the strobe's, the clock and the chip select among them), :189-203 (the middle of the longest run; at one good point or none a warning and the first pair) and components/esp_mspi/mspi_timing_tuning/mspi_timing_tuning.c:401-472 (the search at every start)."
+
+[[sources]]
+id = "HW_S31_PSRAM_READ_WINDOW_20261225"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a, s31-b and s31-c (16 MiB, 250 MHz), 2026-12-24 and 2026-12-25, routines in SRAM beside a stopped program. By the numbers of the vendor's walk, 15 the point without a delay, at the phase of 67.5 degrees, 19 to 38 degrees Celsius on the die. Through the command port, a hundred different blocks of 128 octets at each point: the points 7 to 22 read right on every board, one run without a hole; one block read a hundred times as the vendor does passes at 6 to 23, 22 and 22. Through the cache, a megabyte at each point: 8 to 23, 7 to 24 and 7 to 24. A hundred blocks written at each of the 31 points and read at 15 are right on every board: a write does not take the point. At each of the four phases the run has the same length within a step and lies up to four steps further. One transaction of 64 octets with every word of the port written takes 2.88 us at 320 MHz. Notes: research/755-2-the-search-through-the-port-2026-12-25.md, research/748-the-pmus-words-2026-12-24.md."

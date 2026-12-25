@@ -144,6 +144,11 @@ impl<C: Clock<D> + ?Sized, D: Deadlines> core::fmt::Debug for BootDeadline<'_, C
 }
 
 impl<'clock, C: Clock<D> + ?Sized, D: Deadlines> BootDeadline<'clock, C, D> {
+    /// The clock it is measured on, for what keeps a moment of its own.
+    pub const fn clock(&self) -> &'clock C {
+        self.clock
+    }
+
     /// Start the boot's deadline: `budget` from now on `clock`.
     pub fn start(clock: &'clock C, budget: BootBudget) -> Self {
         Self {

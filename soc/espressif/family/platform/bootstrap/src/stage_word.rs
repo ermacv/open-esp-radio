@@ -11,8 +11,8 @@
 //!
 //! Beside it the bootstrap counts the starts
 //! ([`oer_soc_espressif_family_contracts_layout::starts`]): the number it raises and
-//! the stage it found are its own words, which the runtime reads, and so is the slow
-//! clock's rate that it measured.
+//! the stage it found are its own words, which the runtime reads, and so are the slow
+//! clock's rate that it measured and where the PSRAM is read.
 
 use oer_portable_memory_placement::retained::RetainedCell;
 use oer_soc_espressif_family_boot::slow_clock::SlowClockRate;
@@ -113,6 +113,20 @@ fn hand_on(starts: &RetainedCell<starts::StartWords>, rate: SlowClockRate) {
     }
 }
 
+/// Hand on what this start found of the PSRAM's read point: to the runtime, or, where the
+/// start ends on it, to a host that asks the board why it stays dark.
+pub fn psram_read(found: starts::PsramRead) {
+    told(&STARTS, found);
+}
+
+fn told(starts: &RetainedCell<starts::StartWords>, found: starts::PsramRead) {
+    if let Some(mut held) = starts.try_lock() {
+        let words = starts::searched(oer_portable_machine_mmio::read_volatile(&*held), found);
+        // Volatile: the runtime or a host reads the words, nothing here does.
+        oer_portable_machine_mmio::write_volatile(&mut *held, words);
+    }
+}
+
 /// Write `stage` into the word. A held cell, which the bootstrap's one hart
 /// never leaves, skips the write.
 pub fn reached(stage: BootStage) {
@@ -152,9 +166,9 @@ mod tests {
         use oer_soc_espressif_family_boot::slow_clock::SlowClockRate;
         use oer_soc_espressif_family_contracts_layout::starts;
         oer_soc_espressif_family_contracts_layout::retained_static! {
-            static KEPT: [u32; 7];
+            static KEPT: [u32; 9];
         }
-        *KEPT.try_lock().unwrap() = starts::started([0; 7], Some(BootStage::Psram), [3, 4]);
+        *KEPT.try_lock().unwrap() = starts::started([0; 9], Some(BootStage::Psram), [3, 4]);
         let rate = SlowClockRate::counted(
             Hertz::constant::<40_000_000>(),
             U32::<15>::constant::<1024>(),
@@ -167,6 +181,11 @@ mod tests {
         assert_eq!(starts::number(words), Some(super::Start::FIRST));
         assert_eq!(starts::found(words), Some(BootStage::Psram));
         assert_eq!(starts::stood(words), [3, 4]);
+        let found = starts::PsramRead::Nowhere { sensor: 69 };
+        super::told(&KEPT, found);
+        let words = *KEPT.try_lock().unwrap();
+        assert_eq!(starts::psram_read(words), Some(found));
+        assert_eq!(starts::slow_clock_hertz(words), Some(152_286));
     }
 
     #[test]

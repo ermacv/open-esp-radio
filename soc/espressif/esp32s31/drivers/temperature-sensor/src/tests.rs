@@ -146,3 +146,24 @@ fn a_reading_moves_nothing() {
         assert_eq!(waited(log, &mut powered), NOTHING);
     });
 }
+
+/// A start without an executor: what is left is asked of its hold, once, and a hold that
+/// fails gives no reading and leaves the time as it was.
+#[test]
+fn a_start_holds_for_what_is_left_and_no_longer() {
+    over(HostIdle::AtFirstRead, |log, mut sensor, _module| {
+        let mut powered = sensor.power_on(|| {}, log);
+        passed(log, Duration::from_micros(150));
+        assert!(powered.settled_by(log, Err).is_err());
+        let mut held = None;
+        let hold = |left| {
+            held = Some(left);
+            passed(log, left);
+            Ok::<_, ()>(())
+        };
+        drop(powered.settled_by(log, hold).expect("it is held"));
+        assert_eq!(held, Some(Duration::from_micros(50)));
+        let never = |_| -> Result<(), ()> { panic!("nothing is left") };
+        drop(powered.settled_by(log, never).expect("it is ready"));
+    });
+}

@@ -551,3 +551,62 @@ fn the_bias_references_line_says_whose_code_it_is_and_how_many_calibrations() {
         "OER_BOOT bias-reference=own code=87 calibrations=1\r\n"
     );
 }
+
+/// The PSRAM's read point goes on in the start's line and its record; a window that is
+/// refused is said on the failure's line and in the record alike, with the die's warmth, and
+/// another failure leaves no word of a window.
+#[test]
+fn a_read_point_is_said_as_it_goes_on_and_as_it_ends_a_start() {
+    use oer_soc_espressif_family_boot::{
+        BootFailure,
+        psram::{PsramFailure, ReadPointTaken, ReadWindow, SensorCode},
+    };
+    use oer_soc_espressif_family_contracts_layout::starts::PsramRead;
+    let window = ReadWindow { first: 7, last: 22 };
+    let taken = ReadPointTaken {
+        window,
+        chosen: 15,
+        sensor: SensorCode(69),
+    };
+    let mut line = std::vec::Vec::new();
+    ReadPointRecord(taken).write(|octets| line.extend_from_slice(octets));
+    assert_eq!(
+        core::str::from_utf8(&line).unwrap(),
+        "OER_BOOT psram-window first=7 last=22 chosen=15 tsens=69\r\n"
+    );
+    assert_eq!(
+        psram_told(Ok(taken)),
+        Some(PsramRead::At {
+            first: 7,
+            last: 22,
+            chosen: 15,
+            sensor: 69
+        })
+    );
+    for (found, said, told) in [
+        (
+            Some(window),
+            "first=7 last=22",
+            PsramRead::TooNarrow {
+                first: 7,
+                last: 22,
+                sensor: 5,
+            },
+        ),
+        (None, "window=none", PsramRead::Nowhere { sensor: 5 }),
+    ] {
+        let failure = BootFailure::Psram(PsramFailure::ReadWindow {
+            found,
+            sensor: SensorCode(5),
+        });
+        let mut line = std::vec::Vec::new();
+        BootFailureRecord(failure).write(|octets| line.extend_from_slice(octets));
+        assert_eq!(
+            core::str::from_utf8(&line).unwrap(),
+            std::format!("OER_BOOT bootstrap=FAIL reason=psram-read-window {said} tsens=5\r\n")
+        );
+        assert!(line.len() <= 128, "a record holds the line");
+        assert_eq!(psram_told(Err(failure)), Some(told));
+    }
+    assert_eq!(psram_told(Err(BootFailure::CounterLatch)), None);
+}
