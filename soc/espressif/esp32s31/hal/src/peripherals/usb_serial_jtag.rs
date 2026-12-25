@@ -11,8 +11,7 @@
 //! ([`fatal_note`]) takes only a free block, for good. A record before the
 //! root installed the parts is counted as lost.
 //!
-//! The driver's endpoint and pads stay on the hart that took them: neither
-//! is `Send`, so no other hart's task or handler reaches them
+//! The driver's block stays on the hart that took it: it is not `Send`, so no other hart's task or handler reaches them
 //! (`tests/ui/usb_console_parts_stay_on_their_hart.rs`).
 //!
 //! The interrupt's part moves once, into the handler's storage, which needs
@@ -22,6 +21,10 @@
 use core::marker::PhantomData;
 
 use crate::system::root::rights::ConsoleParts;
+use oer_ip_espressif_usb_serial_jtag_block::{
+    Fifo, Standing, Wiring,
+    registers::{Events, Outputs},
+};
 use oer_portable_memory_placement::Right;
 use oer_portable_records_diagnostics::{Note, Patience, Written};
 use oer_portable_time_values::{CounterRate, Duration};
@@ -29,11 +32,13 @@ use oer_portable_values_bounded::Set;
 use oer_portable_values_counter::{Hertz, Reading, Ticks};
 use oer_soc_espressif_esp32s31_pac::{
     cnnt_sys::UsbSerialJtagPhyClockReset,
+    dictionaries::{ClockGate, Reset},
     hp_sys_clkrst::UsbSerialJtagBusClock,
     instances,
     ownership::UsbSerialJtagPeripherals,
-    usb_serial_jtag::{UsbSerialJtagIrq, UsbSerialJtagPads, UsbSerialJtagTask},
 };
+pub use oer_soc_espressif_family_drivers_usb_serial_jtag::device::Found;
+use oer_soc_espressif_family_drivers_usb_serial_jtag::device::{self, DeviceRegisters};
 pub use oer_soc_espressif_family_drivers_usb_serial_jtag::ownership::RetireError;
 use oer_soc_espressif_family_drivers_usb_serial_jtag::ownership::{Console, Ownership};
 use oer_soc_espressif_family_drivers_usb_serial_jtag::{
@@ -57,10 +62,7 @@ pub type UsbBusClockPlacement = At<instances::HpSysClkrst>;
 pub type UsbPhyClockResetPlacement = At<instances::CnntSys>;
 
 /// The block's clocks and reset: its bus clock, its 48 MHz full-speed PHY
-/// clock and its reset. They are held with the pads, so that no other
-/// owner writes them; nothing here writes them yet. The bootloader hands
-/// the block over running, and the console's owner is what will read them
-/// at its take and set them up and take them down.
+/// clock and its reset.
 pub struct UsbClocks<B: Placement = UsbBusClockPlacement, C: Placement = UsbPhyClockResetPlacement>
 {
     bus: UsbSerialJtagBusClock<B>,
@@ -76,14 +78,13 @@ pub struct ConsoleRegisters<
     C: Placement = UsbPhyClockResetPlacement,
 > {
     task: Endpoint<P>,
-    irq: UsbSerialJtagIrq<P>,
-    pads: UsbSerialJtagPads<P>,
-    clocks: UsbClocks<B, C>,
+    irq: Events<P>,
+    level: UsbLevel<P, B, C>,
 }
 
 /// The task's registers of the block, which the early and fatal writers
 /// borrow.
-pub struct Endpoint<P: Placement = UsbSerialJtagPlacement>(UsbSerialJtagTask<P>);
+pub struct Endpoint<P: Placement = UsbSerialJtagPlacement>(Fifo<P>);
 
 /// What an early record may wait for room in the FIFO, at the CPU's
 /// fastest rate ([`FASTEST_CPU`]): the host takes a packet in about a millisecond, so ten
@@ -150,16 +151,20 @@ impl ConsoleRegisters {
             usb_serial_jtag_phy_clock_reset,
         } = peripherals;
         Self {
-            task: Endpoint(usb_serial_jtag_task),
+            task: Endpoint(Fifo::new(usb_serial_jtag_task)),
             irq: usb_serial_jtag_irq,
-            pads: usb_serial_jtag_pads,
-            clocks: UsbClocks {
-                bus: usb_serial_jtag_bus_clock,
-                phy: usb_serial_jtag_phy_clock_reset,
+            level: UsbLevel {
+                pads: Wiring::new(usb_serial_jtag_pads),
+                clocks: UsbClocks {
+                    bus: usb_serial_jtag_bus_clock,
+                    phy: usb_serial_jtag_phy_clock_reset,
+                },
             },
         }
     }
 }
+
+pub use oer_ip_espressif_usb_serial_jtag_block::LEAVE;
 
 /// The holder of the chip's block.
 static OWNERSHIP: Ownership<ConsoleRegisters, Right<ConsoleParts>> = Ownership::new();
@@ -181,98 +186,144 @@ pub struct UsbEndpoint<P: Placement = UsbSerialJtagPlacement>(Endpoint<P>, ThisH
 
 /// The interrupt handler's registers of the console; the part names the
 /// console's interrupt source.
-pub struct UsbInterrupt<P: Placement = UsbSerialJtagPlacement>(UsbSerialJtagIrq<P>);
+pub struct UsbInterrupt<P: Placement = UsbSerialJtagPlacement>(Events<P>);
 
-impl<P: Placement> InterruptSource for UsbInterrupt<P> {
+impl InterruptSource for UsbInterrupt {
     const SOURCE: oer_portable_machine_mmio::SourceNumber =
-        <UsbSerialJtagIrq<P> as InterruptSource>::SOURCE;
+        <instances::UsbDevice as Outputs>::EVENT;
 }
 
-/// The console's pads, with the block's clocks and reset, which stay on
-/// their hart.
-pub struct UsbPads<
+/// The right to run from the PLL that gives the block's 48 MHz clock.
+pub type UsbClockShare = oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::Share<
+    oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::node::BasebandPll,
+    oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::holder::Console,
+>;
+
+/// What makes the block a device on the host's bus: its pads, its clocks and
+/// its reset.
+pub struct UsbLevel<
     P: Placement = UsbSerialJtagPlacement,
     B: Placement = UsbBusClockPlacement,
     C: Placement = UsbPhyClockResetPlacement,
 > {
-    pads: UsbSerialJtagPads<P>,
+    pads: Wiring<P>,
     clocks: UsbClocks<B, C>,
-    hart: ThisHart,
 }
 
-/// The block's words as the bootloader handed them over: its pads'
-/// configuration, its bus clock, its PHY clock and its reset. Nothing of
-/// ours writes the clocks and the reset, and only [`UsbPads::disconnect`]
-/// the pads, so they read as received until then.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct UsbReceived {
-    pub pads: oer_soc_espressif_esp32s31_pac::usb_serial_jtag::conf0::R,
-    pub bus_clock: oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::usb_device_ctrl0::R,
-    pub phy_clock_reset: oer_soc_espressif_esp32s31_pac::cnnt_sys::sys_hp_usb_device_ctrl::R,
+impl<P: Placement, B: Placement, C: Placement> UsbLevel<P, B, C> {
+    /// Whether every compared word is as wanted. The block's own word is read
+    /// behind an open clock and a released reset alone.
+    fn stands(&self) -> bool {
+        let phy = self.clocks.phy.read_sys_hp_usb_device_ctrl();
+        self.clocks
+            .bus
+            .read_usb_device_ctrl0()
+            .reg_usb_device_apb_clk_en()
+            == ClockGate::Enabled
+            && phy.sys_usb_device_48m_clk_en() == ClockGate::Enabled
+            && phy.sys_usb_device_rst_en() == Reset::Released
+            && self.pads.standing() == Standing::AsReset
+    }
 }
 
-impl<P: Placement, B: Placement, C: Placement> UsbPads<P, B, C> {
-    /// The block's words as received ([`UsbReceived`]); it writes nothing.
-    #[must_use]
-    pub fn received(&self) -> UsbReceived {
-        UsbReceived {
-            pads: self.pads.read_conf0(),
-            bus_clock: self.clocks.bus.read_usb_device_ctrl0(),
-            phy_clock_reset: self.clocks.phy.read_sys_hp_usb_device_ctrl(),
+impl<P: Placement, B: Placement, C: Placement> DeviceRegisters for UsbLevel<P, B, C> {
+    const LEAVE: Duration = LEAVE;
+
+    fn compare(&self) -> Found {
+        if self.stands() {
+            Found::AsWanted
+        } else {
+            Found::Differs
         }
     }
 
-    /// Takes the USB Serial/JTAG off its pads and drops its pull-ups: the
-    /// host sees the device leave USB. The block's clocks and reset are left
-    /// as they are.
-    pub fn disconnect(self) {
-        let Self { mut pads, .. } = self;
-        pads.modify_conf0(|pads| {
-            pads.set_pad_pull_override()
-                .clear_dp_pullup()
-                .clear_dm_pullup()
-                .clear_usb_pad_enable();
+    /// SOURCE: HW_S31_USB_BLOCK_RESET_20261225.
+    fn leave(&mut self) {
+        self.clocks.bus.modify_usb_device_ctrl0(|w| {
+            w.set_reg_usb_device_apb_clk_en(ClockGate::Enabled);
+        });
+        self.clocks.phy.modify_sys_hp_usb_device_ctrl(|w| {
+            w.set_sys_usb_device_48m_clk_en(ClockGate::Enabled)
+                .set_sys_usb_device_rst_en(Reset::Released);
+        });
+        self.pads.leave();
+    }
+
+    /// The reset gives the pads back.
+    ///
+    /// SOURCE: HW_S31_USB_BLOCK_RESET_20261225.
+    fn reset(&mut self) {
+        for reset in [Reset::Asserted, Reset::Released] {
+            self.clocks.phy.modify_sys_hp_usb_device_ctrl(|w| {
+                w.set_sys_usb_device_rst_en(reset);
+            });
+        }
+    }
+
+    fn take_down(&mut self) {
+        self.pads.leave();
+        self.clocks.phy.modify_sys_hp_usb_device_ctrl(|w| {
+            w.set_sys_usb_device_48m_clk_en(ClockGate::Disabled);
+        });
+        self.clocks.bus.modify_usb_device_ctrl0(|w| {
+            w.set_reg_usb_device_apb_clk_en(ClockGate::Disabled);
         });
     }
 }
 
-/// The driver's endpoint, interrupt and pads of the console's parts.
+/// The console's block, of no user: the driver's task registers and what puts
+/// the device on the host's bus, which stay on their hart.
+pub struct UsbConsole<
+    P: Placement = UsbSerialJtagPlacement,
+    B: Placement = UsbBusClockPlacement,
+    C: Placement = UsbPhyClockResetPlacement,
+> {
+    endpoint: UsbEndpoint<P>,
+    level: UsbLevel<P, B, C>,
+}
+
+impl<P: Placement, B: Placement, C: Placement> UsbConsole<P, B, C> {
+    /// How the block stands. Writes nothing.
+    pub fn compare(&self) -> Found {
+        self.level.compare()
+    }
+
+    /// What the driver's two halves work on: the endpoint, which has a use
+    /// while the device is on, and the device.
+    pub fn halves(&mut self) -> (&mut UsbEndpoint<P>, &mut UsbLevel<P, B, C>) {
+        (&mut self.endpoint, &mut self.level)
+    }
+}
+
+/// The driver's block and interrupt of the console's parts.
 fn parts<P: Placement, B: Placement, C: Placement>(
     registers: ConsoleRegisters<P, B, C>,
-) -> (UsbEndpoint<P>, UsbInterrupt<P>, UsbPads<P, B, C>) {
-    let ConsoleRegisters {
-        task,
-        irq,
-        pads,
-        clocks,
-    } = registers;
+) -> (UsbConsole<P, B, C>, UsbInterrupt<P>) {
+    let ConsoleRegisters { task, irq, level } = registers;
     (
-        UsbEndpoint(task, PhantomData),
-        UsbInterrupt(irq),
-        UsbPads {
-            pads,
-            clocks,
-            hart: PhantomData,
+        UsbConsole {
+            endpoint: UsbEndpoint(task, PhantomData),
+            level,
         },
+        UsbInterrupt(irq),
     )
 }
 
 impl<P: Placement> EndpointRegisters for Endpoint<P> {
     fn has_room(&self) -> bool {
-        self.0.read_ep1_conf().serial_in_ep_data_free()
+        self.0.has_room()
     }
 
     fn push(&mut self, byte: u8) {
-        self.0.push_ep1(byte);
+        self.0.push(byte);
     }
 
     fn send(&mut self) {
-        self.0.trigger_ep1_conf_wr_done();
+        self.0.send();
     }
 
     fn bus(&self) -> Bus {
-        // The bit is set once the reset is released.
-        if self.0.read_bus_reset_st().usb_bus_reset_st() {
+        if self.0.bus_stands() {
             Bus::Stands
         } else {
             Bus::InReset
@@ -280,20 +331,19 @@ impl<P: Placement> EndpointRegisters for Endpoint<P> {
     }
 
     fn has_data(&self) -> bool {
-        self.0.read_ep1_conf().serial_out_ep_data_avail()
+        self.0.has_data()
     }
 
     fn pop(&mut self) -> u8 {
-        self.0.pop_ep1()
+        self.0.pop()
     }
 
     fn enable_events(&mut self) {
-        self.0.modify_int_ena(|enables| {
-            enables
-                .set_serial_in_empty_int_ena()
-                .set_serial_out_recv_pkt_int_ena()
-                .set_usb_bus_reset_int_ena();
-        });
+        self.0.enable_events();
+    }
+
+    fn mask_events(&mut self) {
+        self.0.mask_events();
     }
 }
 
@@ -325,6 +375,10 @@ impl<P: Placement> EndpointRegisters for UsbEndpoint<P> {
     fn enable_events(&mut self) {
         self.0.enable_events();
     }
+
+    fn mask_events(&mut self) {
+        self.0.mask_events();
+    }
 }
 
 impl<P: Placement> InterruptRegisters for UsbInterrupt<P> {
@@ -333,17 +387,35 @@ impl<P: Placement> InterruptRegisters for UsbInterrupt<P> {
     /// SOURCE: ESP-IDF 4d80c1b2 `usb_serial_jtag_ll.h`
     /// (`usb_serial_jtag_ll_get_intsts_mask`, `usb_serial_jtag_ll_clr_intsts_mask`).
     fn take_events(&mut self) -> Set<Event> {
-        let status = self.0.sample_usb_serial_jtag_interrupt();
+        let status = self.0.sample_console_events();
         let events = Set::of_present([
             (status.serial_in_empty_int_st(), Event::InEmpty),
             (status.serial_out_recv_pkt_int_st(), Event::OutReceived),
             (status.usb_bus_reset_int_st(), Event::BusReset),
         ]);
         if !status.is_clear() {
-            self.0.acknowledge_usb_serial_jtag_interrupt(status);
+            self.0.acknowledge_console_events(status);
         }
         events
     }
+}
+
+/// Compare the block that the loader or the program before left, before the
+/// first early record. Writes nothing.
+pub fn compare((registers, _): &ConsoleSetup) -> Found {
+    registers.level.compare()
+}
+
+/// Set the block up, before an executor exists: `wait` holds for [`LEAVE`]
+/// ([`device::set_up`]).
+///
+/// # Errors
+/// `wait`'s own.
+pub fn set_up<E>(
+    (registers, _): &mut ConsoleSetup,
+    wait: impl FnOnce() -> Result<(), E>,
+) -> Result<(), E> {
+    device::set_up(&mut registers.level, wait)
 }
 
 /// Install the console's parts for the early writer, the fatal note and
@@ -374,14 +446,14 @@ pub fn take_early_lost() -> u32 {
 }
 
 /// Give the block to the console's driver for good, if no one holds it: the
-/// driver's endpoint, interrupt and pads; no early record takes the block
+/// driver's block and interrupt; no early record takes the block
 /// after this call. Never waits.
 ///
 /// # Errors
 /// No parts were installed ([`RetireError::Empty`]), an early record holds
 /// the block now ([`RetireError::Busy`]), or the driver or the fatal path
 /// took it before ([`RetireError::Taken`]).
-pub fn retire_early_writer() -> Result<(ConsoleEndpoint, ConsoleInterrupt, UsbPads), RetireError> {
+pub fn retire_early_writer() -> Result<(UsbConsole, ConsoleInterrupt), RetireError> {
     OWNERSHIP.retire().map(parts)
 }
 
@@ -430,12 +502,18 @@ impl<'a>
         phy: &'a mut [u32],
     ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
         Ok(Self {
-            task: Endpoint(UsbSerialJtagTask::host(words)?),
-            irq: UsbSerialJtagIrq::host(events)?,
-            pads: UsbSerialJtagPads::host(pads)?,
-            clocks: UsbClocks {
-                bus: UsbSerialJtagBusClock::host(bus)?,
-                phy: UsbSerialJtagPhyClockReset::host(phy)?,
+            task: Endpoint(Fifo::new(
+                oer_ip_espressif_usb_serial_jtag_block::registers::Endpoint::host(words)?,
+            )),
+            irq: Events::host(events)?,
+            level: UsbLevel {
+                pads: Wiring::new(
+                    oer_ip_espressif_usb_serial_jtag_block::registers::Pads::host(pads)?,
+                ),
+                clocks: UsbClocks {
+                    bus: UsbSerialJtagBusClock::host(bus)?,
+                    phy: UsbSerialJtagPhyClockReset::host(phy)?,
+                },
             },
         })
     }

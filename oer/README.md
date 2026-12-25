@@ -29,8 +29,13 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let waits = Waits::new();
     let own = hart.waits(&waits, time.clock, alarm, time.alarm1);
     let timer = own.timer();
-    let (mut console, _pads) = console::open(&hart, console_usb)?;
-    let app = pin!(async { report::run(&mut console, timer, last.cause()).await });
+    let (_clocks, shares) = chip.clocks.running();
+    let mut console = console::device(&hart, console_usb, shares.console)?;
+    let on_hart = hart.on_hart();
+    let app = pin!(async {
+        let mut console = console.on(&on_hart, &timer).await;
+        report::run(console.stream(), timer, last.cause()).await
+    });
     let lines = chip.software_interrupts;
     hart.run(own, chip.watchdogs.rtc, lines.line0, wake, lines.irq0, Root::new(app))
 }
@@ -76,7 +81,7 @@ A buffer handed over lies where its owner chose.
 | `print` and `println!` | one line on the early console | any module |
 | `esp32s31` | the start: `entry!`, `Chip`, `Hart0`, `StartFault`, `Time`, `Waits` and `Timer`, what a program observes at its own end (`Controller`, `Nothing`), how the last start ended (`Last`, `End`) and where each hart stood (`Stood`, `Lockup`, `Exception`), the program's own word of this one (`Well`, `program_fault`, `restart_chip`), the generator (`Entropy`), the first right to a place (`First`), the interrupt table and a root | `start.rs` |
 | `esp32s31::secondary` (`second-hart`) | hart 1: `second!`, the hart at rest, in a run and on itself (`Hart1`, `Hart1Running`, `OnHart1`), its executor's alarm and a place in the SRAM (`placed_static!`) | `start.rs` |
-| `esp32s31::console` (`console`) | the USB Serial/JTAG's byte stream and its opening | `start.rs` |
+| `esp32s31::console` (`console`) | the USB Serial/JTAG as a device, and its byte stream while it is on | `start.rs` |
 | `esp32s31::aes` | the AES accelerator as one synchronous AES-128 engine | `start.rs` |
 | `esp32s31::Cycles` (`network`) | the hart's cycles, by which a network counts its work | `start.rs` |
 
@@ -100,7 +105,7 @@ itself as a diagnostic path is the last value.
 | A line | 8 segments (holes and non-empty pieces), 7 value words, 6 pieces of 96 bytes together, all checked when it compiles; an error's path, the last value, past the line's room is marked `line-truncated` |
 
 It uses the early writer, which waits for room within its budget per line. Once a program
-opened the console the early writer writes nothing and the line answers `false`; a fatal
+has the console's device the early writer writes nothing and the line answers `false`; a fatal
 note finds the block held too, is kept, and is said by the next boot.
 
 ## Memory that two harts share

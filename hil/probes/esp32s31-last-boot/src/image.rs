@@ -8,11 +8,13 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+use embassy_futures::select::{Either, select};
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_last_boot::{
-    self as service, AskStart, CAUSES, End, Ending, FAULT, LOAD_ANSWERED, REFUSED, Request,
-    SayWell, Started, Way, Window,
+    self as service, AskConsole, AskStart, CAUSES, End, Ending, FAULT, LOAD_ANSWERED, LeaveUsb,
+    Leaving, REFUSED, Request, SayWell, Started, Way, Window,
 };
+use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
     AtomicWaker, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
 };
@@ -20,19 +22,19 @@ use oer_portable_memory_placement::{Next, Place};
 use oer_portable_records_diagnostics::name;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _, counted_at};
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_composition::console::Binding;
+use oer_soc_espressif_esp32s31_composition::console::{Binding, Device};
 use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
     start::{
-        Alarm0, Beside, Chip, Claim, Controller, First, Observe, StartFault, Stopped, Time, Timer,
-        TrapFrame, Wake0, Well, program_fault, restart_chip,
+        Alarm0, Beside, Chip, Claim, Controller, First, Last, Observe, StartFault, Stopped, Time,
+        Timer, TrapFrame, Wake0, Well, program_fault, restart_chip,
     },
 };
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::{
         software_interrupt::{FromCpu2, FromCpu2Irq},
         system_timer::SystimerAlarm0,
-        usb_serial_jtag::ConsoleInterrupt,
+        usb_serial_jtag::{ConsoleInterrupt, Found},
     },
     system::cores::Cores,
 };
@@ -84,6 +86,18 @@ type Asks = WakingSpscQueue<Way, 1, Notify, Notify>;
 /// How a wait of either end is told: both run on hart 0.
 type Notify = AtomicWaker;
 static ASKS: Place<Next<First>, Asks> = Place::new(WakingSpscQueue::new());
+/// What the host asked of the console, on its way to the future that has its device.
+type LeaveAsks = WakingSpscQueue<Leave, 1, Notify, Notify>;
+static LEAVES_USB: Place<Next<Next<First>>, LeaveAsks> = Place::new(WakingSpscQueue::new());
+
+/// How long the console is off USB.
+#[derive(Clone, Copy)]
+enum Leave {
+    /// It is put back at once.
+    ComeBack,
+    /// For the rest of the program.
+    ForGood,
+}
 
 oer_soc_espressif_family_platform_runtime::placed_static! {
     /// Whether the next exception's hook raises another.
@@ -144,33 +158,37 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
         causes,
     };
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
-    // The pads stay held by this frame, which lives as long as the program.
-    let (mut console, _pads) = CONSOLE.open(&hart.on_hart(), hart.router(), console_usb)?;
+    let (_clocks, shares) = chip.clocks.running();
+    let device = CONSOLE.device(hart.router(), console_usb, shares.console)?;
     let (writer, rights) = chip.rights.next();
-    let (asks, _rights) = rights.next();
+    let (asks, rights) = rights.next();
+    let (leaves, _rights) = rights.next();
     let (ask, asked) = ASKS.take(asks).split();
-    let mut asking = Asking {
+    let (leave, left) = LEAVES_USB.take(leaves).split();
+    let asking = Asking {
         ask,
+        leave,
         well: hart.well(),
         started,
-    };
-    let mut observer = Observing;
-    let serve = pin!(oer_hil_agent::serve::<Request, _, _>(
-        &mut console,
-        boot,
-        &last,
-        IMAGE,
-        Mount {
-            writer: WRITER.take(writer),
-            observer: &mut observer,
-            commander: &mut asking,
+        console: service::Console {
+            on: 0,
+            found: service::Found::AsWanted,
         },
+    };
+    let timer = own.timer();
+    let on_hart = hart.on_hart();
+    let host = pin!(served(
+        device,
+        &on_hart,
+        Host {
+            boot,
+            last,
+            writer: WRITER.take(writer),
+            asking,
+        },
+        left,
+        timer,
     ));
-    // The future is pinned where it is made; the root holds a pointer to it,
-    // and ends in `()` by its type, though `serve` never ends.
-    let host = pin!(async {
-        serve.await;
-    });
     let lines = chip.software_interrupts;
     // Its word outlives a software reset (`HW_S31_SOFTWARE_LINE_OUTLIVES_RESET_20261224`):
     // raised by the last program, it would trap this one too.
@@ -178,7 +196,6 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     hart.router()
         .bind(trap, lines.irq2)
         .open_for_good(&hart.on_hart());
-    let timer = own.timer();
     let end = pin!(async { end(asked, timer, chip.cores, lines.line2).await });
     hart.run(
         own,
@@ -188,6 +205,78 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
         lines.irq0,
         (Root::new(host), Root::new(end)),
     )
+}
+
+/// What the console's future serves the host with.
+struct Host {
+    boot: u64,
+    last: Last,
+    writer: &'static mut Writer,
+    asking: Asking,
+}
+
+/// Serve the host over the console, which is taken off USB and put back as the host asks: its
+/// guard's end is the one, and the next [`Device::on`] the other.
+async fn served(
+    mut device: Device<ConsoleUsb>,
+    hart: &OnHart<0>,
+    mut host: Host,
+    mut left: WakingSpscReceiver<'static, Leave, 1, Notify, Notify>,
+    timer: Timer<'_>,
+) {
+    loop {
+        // The guard ends with this block.
+        let leave = {
+            let mut console = device.on(hart, &timer).await;
+            host.asking.console.on = host.asking.console.on.saturating_add(1);
+            host.asking.console.found = match console.found() {
+                Found::AsWanted => service::Found::AsWanted,
+                Found::Differs => service::Found::SetUp,
+            };
+            let mut observer = Observing;
+            let serve = pin!(oer_hil_agent::serve::<Request, _, _>(
+                console.stream(),
+                host.boot,
+                &host.last,
+                IMAGE,
+                Mount {
+                    writer: &mut *host.writer,
+                    observer: &mut observer,
+                    commander: &mut host.asking,
+                },
+            ));
+            let leave = pin!(async {
+                let leave = received(&mut left).await;
+                settled(&timer).await;
+                leave
+            });
+            // The agent waits for the host's next request by then: a read let go has taken
+            // nothing.
+            let Either::Second(leave) = select(serve, leave).await;
+            leave
+        };
+        match leave {
+            Leave::ComeBack => {}
+            Leave::ForGood => core::future::pending().await,
+        }
+    }
+}
+
+/// The next of what was asked.
+async fn received<T: Copy>(asked: &mut WakingSpscReceiver<'static, T, 1, Notify, Notify>) -> T {
+    loop {
+        if let Some(asked) = asked.try_receive() {
+            return asked;
+        }
+        asked.ready().await;
+    }
+}
+
+/// The time an answer has to leave.
+async fn settled(timer: &Timer<'_>) {
+    if let Some(left) = timer.now().checked_add(LEAVES) {
+        timer.wait_until(left).await;
+    }
 }
 
 /// Whether a program before was asked that this start refuses. It is asked once: one refusal
@@ -236,8 +325,10 @@ impl service::Observer for Observing {}
 /// The host's end of what it asks.
 struct Asking {
     ask: WakingSpscSender<'static, Way, 1, Notify, Notify>,
+    leave: WakingSpscSender<'static, Leave, 1, Notify, Notify>,
     well: Well,
     started: Started,
+    console: service::Console,
 }
 
 impl service::Commander for Asking {
@@ -246,8 +337,20 @@ impl service::Commander for Asking {
     }
 
     async fn end(&mut self, End(way): End) -> Ending {
+        if way == Way::RestartWithoutConsole {
+            self.leave.ready().await.send(Leave::ForGood);
+        }
         self.ask.ready().await.send(way);
         Ending
+    }
+
+    async fn leave_usb(&mut self, _: LeaveUsb) -> Leaving {
+        self.leave.ready().await.send(Leave::ComeBack);
+        Leaving
+    }
+
+    async fn ask_console(&mut self, _: AskConsole) -> service::Console {
+        self.console
     }
 
     async fn say_well(&mut self, _: SayWell) -> service::Well {
@@ -266,14 +369,11 @@ async fn end(
     cores: Cores,
     trap: FromCpu2,
 ) -> ! {
-    let way = loop {
-        if let Some(way) = asked.try_receive() {
-            break way;
-        }
-        asked.ready().await;
-    };
-    if let Some(left) = timer.now().checked_add(LEAVES) {
-        timer.wait_until(left).await;
+    let way = received(&mut asked).await;
+    settled(&timer).await;
+    if way == Way::RestartWithoutConsole {
+        // The console's future waited as long as this one, and leaves now.
+        settled(&timer).await;
     }
     match way {
         Way::RefusedStarts(starts) => {
@@ -302,7 +402,7 @@ async fn end(
             const REASON: &str = FAULT;
             program_fault(cores, name!(REASON; 32))
         }
-        Way::Restart => restart_chip(cores),
+        Way::Restart | Way::RestartWithoutConsole => restart_chip(cores),
         Way::Unmapped(window) => {
             const REASON: &str = LOAD_ANSWERED;
             crate::unmapped::load(window);

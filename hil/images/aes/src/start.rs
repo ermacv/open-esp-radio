@@ -50,28 +50,30 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
             }
         })
     });
-
-    // The pads stay held by this frame, which lives as long as the program.
-    let (mut console, _pads) = console::open(&hart, console_usb)?;
+    let (_clocks, shares) = chip.clocks.running();
+    let mut console = console::device(&hart, console_usb, shares.console)?;
+    let on_hart = hart.on_hart();
     let (writer, _rights) = chip.rights.next();
     // The AES service is commands alone: nothing observes, and the engine commands,
     // each unwrap to completion.
     let mut observer = ();
-    let serve = pin!(oer_hil_agent::serve::<Request, _, _>(
-        &mut console,
-        boot,
-        &last,
-        services::IMAGE,
-        Mount {
-            writer: WRITER.take(writer),
-            observer: &mut observer,
-            commander: &mut commander,
-        },
-    ));
+    let console_timer = own.timer();
     // The future is pinned where it is made; the root holds a pointer to it,
     // and ends in `()` by its type, though `serve` never ends.
     let host = pin!(async {
-        serve.await;
+        let mut console = console.on(&on_hart, &console_timer).await;
+        oer_hil_agent::serve::<Request, _, _>(
+            console.stream(),
+            boot,
+            &last,
+            services::IMAGE,
+            Mount {
+                writer: WRITER.take(writer),
+                observer: &mut observer,
+                commander: &mut commander,
+            },
+        )
+        .await;
     });
     let lines = chip.software_interrupts;
     hart.run(

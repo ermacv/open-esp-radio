@@ -27,11 +27,18 @@ mod tests;
 
 /// The console's endpoint over the task's registers `R`, woken by the
 /// interrupt's signal of executor `E`.
-pub struct Endpoint<E: SignalExecutor, R> {
+pub struct Endpoint<E: SignalExecutor, R: EndpointRegisters> {
     registers: R,
     signal: &'static IrqSignal<E, Event>,
     /// Events taken from the signal and not yet used.
     came: Set<Event>,
+}
+
+/// It masks what it enabled. Its handler's line is closed by then.
+impl<E: SignalExecutor, R: EndpointRegisters> Drop for Endpoint<E, R> {
+    fn drop(&mut self) {
+        self.registers.mask_events();
+    }
 }
 
 /// What became of a packet that the host was given.
@@ -142,16 +149,18 @@ impl<E: SignalExecutor, R: EndpointRegisters> Endpoint<E, R> {
         let mut unread = bytes;
         loop {
             self.bus_stands().await;
-            let mut packet = 0;
             let mut rest = unread;
-            while packet < PACKET
-                && self.registers.has_room()
-                && let Some((&byte, tail)) = rest.split_first()
-            {
+            for _ in 0..PACKET {
+                let Some((&byte, tail)) = rest.split_first() else {
+                    break;
+                };
+                if !self.registers.has_room() {
+                    break;
+                }
                 self.registers.push(byte);
                 rest = tail;
-                packet += 1;
             }
+            let packet = unread.len().saturating_sub(rest.len());
             if self.hand_over().await == HandedOver::Lost {
                 // The same packet goes again.
                 self.hand_over_empty().await;
@@ -186,13 +195,13 @@ impl<E: SignalExecutor, R: EndpointRegisters> Endpoint<E, R> {
 
     /// Takes what the OUT FIFO holds, up to `buffer`'s length.
     fn drain(&mut self, buffer: &mut [u8]) -> usize {
-        let mut length = 0;
+        let mut length = 0_usize;
         for slot in buffer.iter_mut() {
             if !self.registers.has_data() {
                 break;
             }
             *slot = self.registers.pop();
-            length += 1;
+            length = length.saturating_add(1);
         }
         length
     }
@@ -214,7 +223,7 @@ fn again<T>(cx: &Context<'_>) -> Poll<T> {
     Poll::Pending
 }
 
-impl<E: SignalExecutor, R> embedded_io_async::ErrorType for Endpoint<E, R> {
+impl<E: SignalExecutor, R: EndpointRegisters> embedded_io_async::ErrorType for Endpoint<E, R> {
     type Error = Infallible;
 }
 

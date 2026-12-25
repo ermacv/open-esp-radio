@@ -223,8 +223,9 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     let waits = Waits::new();
     let own = hart.waits(&waits, time.clock, alarm, time.alarm0);
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
-    // The pads stay held by this frame, which lives as long as the program.
-    let (mut console, _pads) = CONSOLE.open(&hart.on_hart(), hart.router(), console_usb)?;
+    let (_clocks, shares) = chip.clocks.running();
+    let mut console = CONSOLE.device(hart.router(), console_usb, shares.console)?;
+    let on_hart = hart.on_hart();
     let (writer, rights) = chip.rights.next();
     let (orders, rights) = rights.next();
     let (crossings, rights) = rights.next();
@@ -287,21 +288,23 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
         keeping,
     };
     let mut observer = Observing;
-    let serve = pin!(oer_hil_agent::serve::<Request, _, _>(
-        &mut console,
-        boot,
-        &last,
-        IMAGE,
-        Mount {
-            writer: WRITER.take(writer),
-            observer: &mut observer,
-            commander: &mut ordering,
-        },
-    ));
+    let console_timer = own.timer();
     // The future is pinned where it is made; the root holds a pointer to it,
     // and ends in `()` by its type, though `serve` never ends.
     let host = pin!(async {
-        serve.await;
+        let mut console = console.on(&on_hart, &console_timer).await;
+        oer_hil_agent::serve::<Request, _, _>(
+            console.stream(),
+            boot,
+            &last,
+            IMAGE,
+            Mount {
+                writer: WRITER.take(writer),
+                observer: &mut observer,
+                commander: &mut ordering,
+            },
+        )
+        .await;
     });
     let mut up = up;
     let answers = pin!(harts::answer(&mut up));

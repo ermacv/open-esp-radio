@@ -197,6 +197,34 @@ fn a_restart_whose_first_console_closes_continues_on_the_reopened_one() {
     assert_eq!(board.absent.get(), 0);
 }
 
+/// The device takes its console off USB and puts it back: the boot runs on, and another one is
+/// no return.
+#[test]
+fn a_console_that_comes_back_continues_on_the_same_boot_alone() {
+    let board = FakeBoard::new(vec![rts(true, true)]);
+    board.image_up.set(true);
+    let link = board.connect().unwrap();
+    assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), reopening(5));
+    board.closing_links.set(1);
+    board.absent.set(2);
+    assert_eq!(dut.console_returned(100).map(|boot| boot.boot_id), Ok(100));
+    board.boots.set(101);
+    let other = dut.console_returned(100);
+    assert!(
+        other
+            .as_ref()
+            .is_err_and(|reason| reason.contains("another boot answered")),
+        "{other:?}"
+    );
+    assert_eq!(dut.last_boot(), Some(101));
+    // One that stays away is given up at the bound.
+    board.absent.set(usize::MAX);
+    assert!(dut.console_returned(101).is_err());
+    assert_eq!(board.absent.get(), usize::MAX - 5);
+    assert_eq!(board.resets.get(), 0, "no reset of the board");
+}
+
 /// The program before the image asked for the reset of the whole chip, which its first start
 /// makes: the console opened with it closes, and the board is away for a while.
 #[test]
@@ -320,6 +348,30 @@ fn what_the_link_before_a_restart_counted_is_kept() {
         dut.counts().lines(),
         ["boot 0000000000000064: 0 messages missing, 1 unawaited"]
     );
+}
+
+/// A case reads the lines of its device while it runs, over a link it let go, and the runner
+/// prints them after it all the same.
+#[test]
+fn the_lines_a_case_reads_are_the_runner_s_too() {
+    let board = FakeBoard::new(vec![rts(true, true)]);
+    board.image_up.set(true);
+    let (mut device, link) = oer_hil_host_link::test_support::Device::new(100);
+    device.write(b"a line of the start\n");
+    device.send(0, crate::fakes::hello());
+    assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
+    let said = |lines: &[String]| {
+        lines
+            .iter()
+            .filter(|line| line.contains("a line of the start"))
+            .count()
+    };
+    assert_eq!(said(dut.heard()), 1);
+    board.boots.set(101);
+    assert!(dut.follow_restart(100, Duration::ZERO).is_ok());
+    assert_eq!(said(dut.heard()), 1);
+    assert_eq!(said(&dut.take_notes().lines), 1);
 }
 
 /// A reset whose boot says no Hello on any ask, nor on a console opened

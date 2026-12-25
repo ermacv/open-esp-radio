@@ -24,11 +24,15 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let time = Time::start(chip.system_timer)?;
     let waits = Waits::new();
     let own = hart.waits(&waits, time.clock, alarm, time.alarm1);
-    // The pads stay held by this frame, which lives as long as the program.
-    let (mut console, _pads) = console::open(&hart, console_usb)?;
+    let (_clocks, shares) = chip.clocks.running();
+    let mut console = console::device(&hart, console_usb, shares.console)?;
+    let on_hart = hart.on_hart();
     let well = hart.well();
     let timer = own.timer();
-    let report = pin!(async { report::run(&mut console, timer, reset, || well.said()).await });
+    let report = pin!(async {
+        let mut console = console.on(&on_hart, &timer).await;
+        report::run(console.stream(), timer, reset, || well.said()).await
+    });
     let lines = chip.software_interrupts;
     hart.run(
         own,

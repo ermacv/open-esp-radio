@@ -15,12 +15,13 @@ use oer_hil_services_timer_facts::{
     Timed, WINDOW, WordsRead,
 };
 use oer_portable_machine_riscv::HartCycles;
+use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_placement::Place;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_contracts_settle::{SettleCounter as _, SettleLimit};
 use oer_portable_time_values::Duration;
 use oer_portable_values_counter::{SignedTicks, Ticks};
-use oer_soc_espressif_esp32s31_composition::console::{Binding, Console};
+use oer_soc_espressif_esp32s31_composition::console::{Binding, Device};
 use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
     second,
@@ -125,8 +126,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     };
     let rate = bench.calibrate();
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
-    // The pads stay held by this frame, which lives as long as the program.
-    let (console, _pads) = CONSOLE.open(&hart.on_hart(), hart.router(), console_usb)?;
+    let (_clocks, shares) = chip.clocks.running();
+    let console = CONSOLE.device(hart.router(), console_usb, shares.console)?;
     let (writer, _rights) = chip.rights.next();
     // The run does not end: hart 1 loops for the program's life.
     let _running = hart1.run(Hart1Parts {
@@ -136,6 +137,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     });
     let mut host = Host {
         console,
+        hart: hart.on_hart(),
+        timer: own.timer(),
         boot,
         last,
         writer: WRITER.take(writer),
@@ -757,7 +760,9 @@ impl service::Commander for Owner<'_> {
 
 /// What the host's link takes at boot.
 struct Host<'t> {
-    console: Console,
+    console: Device<ConsoleUsb>,
+    hart: OnHart<0>,
+    timer: Timer<'t>,
     boot: u64,
     last: Last,
     writer: &'static mut oer_hil_agent::Writer,
@@ -768,8 +773,9 @@ struct Host<'t> {
 /// The application level's task: the HIL console, which runs each command
 /// on the comparators' owner.
 async fn serve(host: &mut Host<'_>) {
+    let mut console = host.console.on(&host.hart, &host.timer).await;
     oer_hil_agent::serve::<Request, _, _>(
-        &mut host.console,
+        console.stream(),
         host.boot,
         &host.last,
         IMAGE,

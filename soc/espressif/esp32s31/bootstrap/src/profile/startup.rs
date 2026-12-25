@@ -127,6 +127,18 @@ impl BootProfile for S31 {
             slow_clock: (frequency_counter, calibration_clock),
         }
     }
+    fn set_up_console(
+        console: &mut Self::Console,
+        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<&'static str, oer_soc_espressif_family_boot::BootFailure> {
+        match usb_serial_jtag::compare(console) {
+            usb_serial_jtag::Found::AsWanted => Ok("kept"),
+            usb_serial_jtag::Found::Differs => {
+                usb_serial_jtag::set_up(console, || deadline.hold(super::CONSOLE_LEAVE))?;
+                Ok("set-up")
+            }
+        }
+    }
     fn install_console(console: Self::Console) {
         usb_serial_jtag::install(console);
     }

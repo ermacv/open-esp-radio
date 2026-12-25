@@ -13,6 +13,7 @@ build = "build.rs"
 oer-hil-services-last-boot = { path = "../../services/last-boot" }
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
+embassy-futures = "0.1.2"
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }

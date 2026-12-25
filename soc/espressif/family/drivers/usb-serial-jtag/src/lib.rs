@@ -1,12 +1,9 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::arithmetic_side_effects,
-    reason = "the small peripherals as units"
-)]
 
 //! The USB Serial/JTAG console of Espressif chips, over the registers the
-//! chip HAL lends ([`EndpointRegisters`], [`InterruptRegisters`]).
+//! chip HAL lends ([`EndpointRegisters`], [`InterruptRegisters`],
+//! [`device::DeviceRegisters`]).
 //!
 //! The block has one holder at a time, which the chip HAL's [`ownership`]
 //! state names and every writer takes with one compare-and-swap, never
@@ -21,8 +18,8 @@
 //! table entry's part, reads the pending events, acknowledges exactly those
 //! and raises the endpoint's static
 //! [`IrqSignal`](oer_soc_espressif_family_interrupt_table::signal::IrqSignal); it calls no
-//! waker, and the interrupt enables belong to the task, which sets them once
-//! when it is made,
+//! waker, and the interrupt enables belong to the task, which sets them
+//! when it is made and masks them at its end,
 //! so the two share no register and no lock. A fatal path takes only a free
 //! block, for good, and never one the driver or an early record holds.
 
@@ -31,6 +28,7 @@ extern crate std;
 
 use oer_portable_values_bounded::Set;
 
+pub mod device;
 mod endpoint;
 mod interrupt;
 pub mod ownership;
@@ -82,9 +80,46 @@ pub trait EndpointRegisters {
     fn has_data(&self) -> bool;
     /// Takes one byte from the OUT FIFO; called only while it holds one.
     fn pop(&mut self) -> u8;
-    /// Enables the console's three interrupts, keeping every other enable. Alone it lets
-    /// nobody in: the right to the handler's line does.
+    /// Enables the console's three interrupts and no other. Alone it lets nobody in: the
+    /// right to the handler's line does.
     fn enable_events(&mut self);
+    /// Masks every interrupt of the block.
+    fn mask_events(&mut self);
+}
+
+/// Lent registers are their owner's.
+impl<R: EndpointRegisters> EndpointRegisters for &mut R {
+    fn has_room(&self) -> bool {
+        (**self).has_room()
+    }
+
+    fn push(&mut self, byte: u8) {
+        (**self).push(byte);
+    }
+
+    fn send(&mut self) {
+        (**self).send();
+    }
+
+    fn bus(&self) -> Bus {
+        (**self).bus()
+    }
+
+    fn has_data(&self) -> bool {
+        (**self).has_data()
+    }
+
+    fn pop(&mut self) -> u8 {
+        (**self).pop()
+    }
+
+    fn enable_events(&mut self) {
+        (**self).enable_events();
+    }
+
+    fn mask_events(&mut self) {
+        (**self).mask_events();
+    }
 }
 
 /// The interrupt handler's registers of the block.
