@@ -263,6 +263,18 @@ line = 42
 context = "app_wake"
 hart = 0
 
+[[interrupt-layout.entries]]
+name = "wake1"
+line = 40
+context = "app_wake"
+hart = 1
+
+[[interrupt-layout.entries]]
+name = "alarm1"
+line = 41
+context = "app_wake"
+hart = 1
+
 # Why the core last reset, which the host reads through JTAG after a power
 # cycle: the board lost power only if it reads a power-on reset. The field
 # and its values are the chip root's (soc/espressif/esp32s31/registers/chip.toml),

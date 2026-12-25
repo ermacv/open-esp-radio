@@ -11,6 +11,8 @@ description = "The ESP32-S31's one interrupt table for the images on `oer`, with
 [features]
 ## The USB Serial/JTAG console's entry and its opening.
 console = []
+## Hart 1's rows: its own line and its executor's alarm.
+second-hart = []
 ## The clock of what an image's networks count.
 network = ["dep:oer-protocols-network-runtime"]
 

@@ -10,11 +10,12 @@ use oer::network::core::{
 };
 use oer::network::ethernet::{FramePort, FrameSource};
 use oer::network::runtime::{
-    Counters, Counting, Counts, CountsReader, Kept, Listen, MemoryPolicy, Opening, Plan,
+    Counters, Counting, Counts, CountsReader, EndCause, Kept, Listen, MemoryPolicy, Opening, Plan,
     ReadingClock, SeatStorage, Seats, Server, Service, Share, Socket, SocketLanes, StopLane,
     Waiting, down_lane, up_lane,
 };
 use oer::network::wire::ip::Dscp;
+use oer_portable_records_diagnostics::{Name, name};
 use oer_portable_time_values::Duration;
 
 /// The echoes' port, over UDP and over TCP (RFC 862).
@@ -142,6 +143,30 @@ pub enum NotPlaced {
     /// The datagrams' port.
     Bind,
 }
+
+impl NotPlaced {
+    /// Its reason, which the image ends by.
+    pub fn reason(self) -> Name<32> {
+        match self {
+            Self::Listen => name!("network-listen"; 32),
+            Self::Bind => name!("network-bind"; 32),
+        }
+    }
+}
+
+/// The reason an image ends by once its network ended with `cause`: a fault of its port
+/// alone ends it, as nobody stops it, and the image has nothing to do without it.
+pub fn end(cause: EndCause) -> Name<32> {
+    match cause {
+        EndCause::PortContract => name!("network-port-contract"; 32),
+        EndCause::PortFault => name!("network-port-fault"; 32),
+        EndCause::Stopped => name!("network-stopped"; 32),
+    }
+}
+
+/// What the DHCP client's transaction numbers and the first sequence numbers
+/// begin from. A constant: this wire has one host, which is no stranger.
+pub const SEED: u64 = 0x0724_0862;
 
 /// Make the network of `right` in `places`: its service, for its task, and its
 /// users' ends. It leases its address by DHCP, asking from `seed` on.

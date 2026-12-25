@@ -26,7 +26,10 @@ image as its own fault, under the cause's name (`network-port-fault`,
 `network-port-contract`), where the service's future ends. The seed of its transaction
 and sequence numbers is a constant, as its wire has one host, which is no stranger.
 
-Everything but the start runs in the image's tests too, with the
+Everything but the start is the package's library, of which
+[`hil-network-two-harts`](../network-two-harts/README.md) is another start: the network on
+hart 1. An end of the cable or of the channel is given as a half, which crosses to the hart
+that has it and is made an end there. The library runs in the package's tests too, with the
 [scenario](../../scenarios/network/README.md)'s host on the other end of the wire.
 
 `cargo fw build hil-network` builds it; the scenario's harness builds and flashes it.

@@ -118,10 +118,12 @@ fn in_memory_with<R>(
     streams: impl AsyncFnOnce(Tcp),
     test: impl FnOnce(&mut InMemory<'_>) -> R,
 ) -> R {
-    let wire: &'static mut Cable = Box::leak(Box::new(Cable::new()));
-    let counted: &'static mut Channel<Work, Worked, 1> = Box::leak(Box::new(Channel::new()));
+    let wire: &'static mut Cable = Box::leak(Box::new(Cable::empty()));
+    let counted: &'static mut Channel<Work, Worked, 1> = Box::leak(Box::new(Channel::empty()));
     let (host, port) = wire.split();
+    let (host, port) = (host.here(), port.here());
     let (asks, asked) = counted.split();
+    let (asks, asked) = (asks.here(), asked.here());
     let clock: &'static VirtualClock = Box::leak(Box::new(VirtualClock::new()));
     let carrier = Carrier::new(Host(host));
     let asks = Asks(asks);

@@ -9,8 +9,11 @@ fn poll_once<F: Future>(future: F) -> Poll<F::Output> {
     pin!(future).poll(&mut Context::from_waker(Waker::noop()))
 }
 
+type Ends<A, B, const N: usize> = (End<A, B, N, Notify, Notify>, End<B, A, N, Notify, Notify>);
+
 fn ends<A, B, const N: usize>() -> Ends<A, B, N> {
-    Box::leak(Box::new(Channel::new())).split()
+    let (first, second) = Box::leak(Box::new(Channel::empty())).split();
+    (first.here(), second.here())
 }
 
 #[test]

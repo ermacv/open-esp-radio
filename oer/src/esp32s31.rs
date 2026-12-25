@@ -27,6 +27,19 @@ pub mod console {
     pub use oer_soc_espressif_esp32s31_entry::console::open;
 }
 
+/// Hart 1, which the image's start brings up ([`Chip::adopt_both`]) and the program lends
+/// its runs.
+#[cfg(feature = "second-hart")]
+pub mod secondary {
+    pub use oer_soc_espressif_esp32s31_composition::{
+        second,
+        secondary::{Hart1, Hart1Running, OnHart1},
+    };
+    pub use oer_soc_espressif_esp32s31_entry::second_hart::{Alarm, alarm};
+    /// A place in the SRAM: where what both harts write lies.
+    pub use oer_soc_espressif_family_platform_runtime::placed_static;
+}
+
 /// The AES accelerator as one synchronous AES-128 engine.
 pub mod aes {
     pub use oer_soc_espressif_esp32s31_composition::crypto::{AesEngine, AesStop, aes_engine};
