@@ -9,6 +9,8 @@ pub fn complete<'id, 'foreign, K: Ieee80211Capabilities>(
 ) {
     #[cfg(ui_reject)]
     arbiter.retuned(foreign); // ui-error: lifetime may not live long enough
+    // Neither brand outlives the other: rustc says each.
+    // ui-error@-2: lifetime may not live long enough
     #[cfg(not(ui_reject))]
     arbiter.retuned(own);
 }

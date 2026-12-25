@@ -11,6 +11,8 @@ pub fn open<'a, 'b, P: GatePort<'a>>(
     let _ = (own, foreign);
     #[cfg(ui_reject)]
     let _open = shut.open(port, foreign); // ui-error: lifetime may not live long enough
+    // Neither brand outlives the other: rustc says each.
+    // ui-error@-2: lifetime may not live long enough
     #[cfg(not(ui_reject))]
     let _open = shut.open(port, own);
 }

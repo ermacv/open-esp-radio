@@ -1,4 +1,5 @@
 #![no_std]
+extern crate std;
 include!("../resources.rs");
 use oer_protocols_ieee80211_core_roles_sta::machine::GroupCapacity;
 

@@ -13,7 +13,7 @@ const ALL: TrackingDecision = TrackingDecision {
 pub fn forged() {
     let _ = ALL;
     #[cfg(ui_reject)]
-    let _ = oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::Measured::new(
+    let _ = oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::Measured::new( // ui-error: E0624
         oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::Temperature::from_sensor_units(0),
-    ); // ui-error: E0624
+    );
 }

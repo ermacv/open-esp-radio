@@ -12,6 +12,8 @@ pub fn request<'id, 'foreign, K: Ieee80211Capabilities>(
 ) {
     #[cfg(ui_reject)]
     let _answer = arbiter.request(now, request, foreign); // ui-error: lifetime may not live long enough
+    // Neither brand outlives the other: rustc says each.
+    // ui-error@-2: lifetime may not live long enough
     #[cfg(not(ui_reject))]
     let _answer = arbiter.request(now, request, own);
 }

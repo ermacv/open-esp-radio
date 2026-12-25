@@ -5,9 +5,11 @@
 //! an error of post-monomorphization constant evaluation (E0080) is
 //! reported too. Nothing but the compilers' output is written, only in that
 //! directory, and the libraries' drop removes it.
-use crate::BuildIn;
+use crate::{
+    BuildIn,
+    artifacts::{Artifacts, host},
+};
 use std::{
-    collections::{BTreeMap, BTreeSet},
     io::Write as _,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -20,8 +22,7 @@ pub struct Libraries {
     root: PathBuf,
     directory: PathBuf,
     host: String,
-    externs: BTreeMap<String, PathBuf>,
-    dependencies: BTreeSet<PathBuf>,
+    libraries: Artifacts,
 }
 
 impl Libraries {
@@ -45,17 +46,7 @@ impl Libraries {
                 directory.display()
             );
         }
-        let version = Command::new("rustc")
-            .current_dir(root)
-            .arg("-vV")
-            .output()
-            .expect("the pinned rustc runs");
-        assert!(version.status.success(), "rustc -vV");
-        let host = String::from_utf8_lossy(&version.stdout)
-            .lines()
-            .find_map(|line| line.strip_prefix("host: "))
-            .expect("rustc names its host")
-            .to_owned();
+        let host = host(root);
         let build = directory.join("libraries");
         // The linker driver that links build scripts and proc macros writes
         // its temporaries below `TMPDIR`: they stay in this build.
@@ -87,17 +78,16 @@ impl Libraries {
             root: root.to_owned(),
             directory,
             host,
-            externs: BTreeMap::new(),
-            dependencies: BTreeSet::new(),
+            libraries: Artifacts::default(),
         };
         assert!(
             built.status.success(),
             "the libraries: {}",
             String::from_utf8_lossy(&built.stderr)
         );
-        (libraries.externs, libraries.dependencies) = artifacts(&built.stdout, &libraries.host);
+        libraries.libraries = Artifacts::read(&built.stdout, &libraries.host, "rlib");
         assert!(
-            !libraries.externs.is_empty(),
+            !libraries.libraries.is_empty(),
             "cargo names the libraries it built"
         );
         libraries
@@ -133,16 +123,7 @@ impl Libraries {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        for (name, artifact) in &self.externs {
-            rustc
-                .arg("--extern")
-                .arg(format!("{name}={}", artifact.display()));
-        }
-        for dependency in &self.dependencies {
-            rustc
-                .arg("-L")
-                .arg(format!("dependency={}", dependency.display()));
-        }
+        self.libraries.give(&mut rustc);
         let mut child = rustc.spawn().expect("the pinned rustc runs");
         let mut stdin = child.stdin.take().expect("rustc's standard input");
         let source = source.to_owned();
@@ -169,80 +150,5 @@ impl Drop for Libraries {
         {
             panic!("remove {}: {error}", self.directory.display());
         }
-    }
-}
-
-/// The host rlib of every library cargo reports in `stdout` (its JSON
-/// messages), by crate name, and the directories of every artifact, proc
-/// macros included.
-fn artifacts(stdout: &[u8], host: &str) -> (BTreeMap<String, PathBuf>, BTreeSet<PathBuf>) {
-    let mut externs = BTreeMap::new();
-    let mut dependencies = BTreeSet::new();
-    for line in stdout.split(|byte| *byte == b'\n') {
-        let Ok(value) = serde_json::from_slice::<serde_json::Value>(line) else {
-            continue;
-        };
-        if value.get("reason").and_then(serde_json::Value::as_str) != Some("compiler-artifact") {
-            continue;
-        }
-        let Some(name) = value
-            .get("target")
-            .and_then(|target| target.get("name"))
-            .and_then(serde_json::Value::as_str)
-        else {
-            continue;
-        };
-        let files = value
-            .get("filenames")
-            .and_then(serde_json::Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(serde_json::Value::as_str)
-            .map(Path::new);
-        for path in files {
-            if let Some(directory) = path.parent() {
-                dependencies.insert(directory.to_owned());
-            }
-            if path
-                .extension()
-                .is_some_and(|extension| extension == "rlib")
-                && path.components().any(|part| part.as_os_str() == host)
-            {
-                externs.insert(name.replace('-', "_"), path.to_owned());
-            }
-        }
-    }
-    (externs, dependencies)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_host_rlibs_are_the_externs_and_every_directory_is_searched() {
-        let stdout = br#"{"reason":"compiler-artifact","target":{"name":"oer-portable-machine-mmio"},"filenames":["/b/x86_64-unknown-linux-gnu/debug/deps/liboer_portable_machine_mmio-1.rlib","/b/x86_64-unknown-linux-gnu/debug/deps/liboer_portable_machine_mmio-1.rmeta"]}
-{"reason":"compiler-artifact","target":{"name":"bytemuck_derive"},"filenames":["/b/debug/deps/libbytemuck_derive-2.so"]}
-{"reason":"build-script-executed","target":{"name":"other"}}
-not json
-{"reason":"build-finished","success":true}
-"#;
-        let (externs, dependencies) = artifacts(stdout, "x86_64-unknown-linux-gnu");
-        assert_eq!(
-            externs,
-            BTreeMap::from([(
-                "oer_portable_machine_mmio".to_owned(),
-                PathBuf::from(
-                    "/b/x86_64-unknown-linux-gnu/debug/deps/liboer_portable_machine_mmio-1.rlib"
-                )
-            )])
-        );
-        assert_eq!(
-            dependencies,
-            BTreeSet::from([
-                PathBuf::from("/b/debug/deps"),
-                PathBuf::from("/b/x86_64-unknown-linux-gnu/debug/deps"),
-            ])
-        );
     }
 }

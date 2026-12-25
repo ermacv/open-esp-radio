@@ -45,3 +45,4 @@ workspace = true
 
 [dev-dependencies]
 oer-soc-espressif-esp32s31-hal = { path = "../hal", features = ["test-support"] }
+oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }

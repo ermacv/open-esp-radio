@@ -1,5 +1,0 @@
-error[E0599]: no associated function or constant named `new` found for struct `oer_portable_memory_dma::arena::Arena<B, BYTES>` in the current scope
-  --> tests/ui/arena_is_made_from_its_brand_place_only.rs:38:22
-   |
-38 |     let _ = RxArena::new(OTHER.take(other)); // ui-error: E0599
-   |                      ^^^ associated function or constant not found in `oer_portable_memory_dma::arena::Arena<Rx, 256>`

@@ -1,5 +1,0 @@
-error[E0599]: no method named `clone` found for struct `ArbiterAuthority<'id, Path>` in the current scope
- --> tests/ui/authority_copied.rs:6:29
-  |
-6 |     let _second = authority.clone(); // ui-error: E0599
-  |                             ^^^^^ method not found in `ArbiterAuthority<'id>`
