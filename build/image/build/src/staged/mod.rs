@@ -62,6 +62,8 @@ pub(crate) struct Compiled {
     runtime_elf: PathBuf,
     /// The packed runtime's payload CRC-32.
     runtime_crc32: u32,
+    /// The runtime's table of texts, whose name the packed runtime has.
+    program_texts: oer_build_image_bundle::texts::ImageTexts,
     bootstrap_elf: PathBuf,
     values: crate::large_values::Report,
     /// The image's record, its provenance begun and the runtime's memory
@@ -180,6 +182,7 @@ pub(crate) fn build<H: Hold>(
     let Compiled {
         runtime_elf,
         runtime_crc32,
+        program_texts,
         bootstrap_elf,
         mut values,
         mut sizes,
@@ -277,7 +280,23 @@ pub(crate) fn build<H: Hold>(
         )?;
     }
 
-    let elf = fs.read(&bootstrap_elf)?;
+    let mut elf = fs.read(&bootstrap_elf)?;
+    let texts = crate::texts::of(&elf)
+        .and_then(|bootstrap| {
+            crate::texts::name_bootstrap(&bootstrap, &crate::texts::symbols()?, &mut elf)?;
+            Ok(oer_build_image_bundle::texts::Texts {
+                bootstrap,
+                program: program_texts,
+            })
+        })
+        .map_err(|error| log.failed("the bootstrap's texts", error))?;
+    write_new(
+        fs,
+        &output.join(files::TEXTS),
+        &serde_json::to_vec_pretty(&texts)?,
+    )?;
+    bundle.reports.push(files::TEXTS.into());
+    laps.lap("the texts' tables and names");
     let (application, loader_report) =
         encode_application(profile, &stage, &table, &elf, &bundle)
             .map_err(|error| log.failed("encode the ESP application image", error))?;

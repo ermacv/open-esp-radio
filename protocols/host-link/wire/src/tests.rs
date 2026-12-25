@@ -80,9 +80,9 @@ fn sent() -> Vec<(u16, Sent<'static>, &'static str)> {
                 lane: Lane(2),
                 at: Stamp(1_052_001),
                 text: text(412),
-                values: &[6],
+                values: &[0x01, 6],
             }),
-            "00041507040502610d10089c0306e968c94f00",
+            "00041507040502610d10099c03010642c77c9500",
         ),
         (
             5,

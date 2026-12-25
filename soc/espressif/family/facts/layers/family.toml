@@ -296,6 +296,10 @@ used-harts = "__runtime_used_harts"
 # The stage-two header's CRC word, which the runtime reads
 # (soc/espressif/family/platform/runtime `layout.rs`).
 payload-crc32 = "__runtime_payload_crc32"
+# The word that holds the name of an image's table of texts, in each of the two
+# images. The image pipeline writes it behind the link
+# (`build/image/build/src/texts.rs`), and the image says it to its host.
+texts-name = "__texts_name"
 # A secondary hart's labels in the runtime's entry
 # (soc/espressif/family/platform/runtime `entry.rs`), each followed by the hart's
 # number: its stack-free fault stub and its report.
@@ -444,6 +448,14 @@ carries = "hot-levels"
 name = ".riscv.attributes"
 reason = "the RISC-V ELF psABI's attributes"
 
+# The descriptions of the texts that a program says by their numbers
+# (protocols/host-link/line, its one writer). A number is the place of a
+# description here, so the first octet is left out: zero is no text.
+[[link.metadata]]
+name = ".oer.text"
+begins = 1
+reason = "what a text's number stands for, which the host's table is made of"
+
 # The output sections of each image in its script's order. `region` is a
 # `[memory]` region (`stacks` the one `[memory] stacks` names) as the image
 # sees it: the runtime's `psram` is stage two's (`runtime-psram`), the
@@ -456,8 +468,8 @@ reason = "the RISC-V ELF psABI's attributes"
 # `segment-page` (a page of the image segment after its header); otherwise
 # the section follows the latest in its region. A `kept` span's section
 # that no loader loads says `bytes = "reserved"`. `body` names what the
-# render writes in it: the stage-two header, the payload's end, the stacks
-# or the region's end.
+# render writes in it: the stage-two header, the payload's end, the word of
+# the texts' name, the stacks or the region's end.
 #
 # No `KEEP`: an input stays when the image references it. What a reader
 # outside the image reads is held at its source by `#[used]`: the
@@ -670,6 +682,7 @@ image = "runtime"
 name = ".rodata"
 region = "psram"
 requires = "constants"
+body = "texts-name"
 inputs = [
     [".rodata", ".rodata.*"],
     [".srodata", ".srodata.*"],
@@ -756,6 +769,7 @@ name = ".rodata"
 region = "sram"
 requires = "strict-constants"
 align = ["image-segment"]
+body = "texts-name"
 inputs = [[".rodata", ".rodata.*", ".srodata", ".srodata.*", ".rodata_wlog_*.*"]]
 
 [[link.outputs]]

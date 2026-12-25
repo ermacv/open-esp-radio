@@ -388,6 +388,7 @@ fn build_refuses_a_cached_bootstrap_even_with_no_or_reported_gates() {
                     bootstrap_elf,
                     runtime_elf: input.output.join(files::RUNTIME_ELF),
                     runtime_crc32: 0,
+                    program_texts: oer_build_image_bundle::texts::ImageTexts::of(&[0])?,
                     values: crate::large_values::Report::new(input.policy.max_move_bytes),
                     sizes: crate::sizes::record_of(Provenance {
                         commit: String::new(),
@@ -542,7 +543,7 @@ fn a_linked_bootstrap_encodes_to_the_held_application_image_and_boot_file_header
         .collect::<String>();
     assert_eq!(
         digest,
-        "3ac0fb557aa52624acbf4708d676cf0810755ce5fae8c80fa1f8e31624075ed5"
+        "2c028a5de07c290fbf9db82c89cfcdef1424371f8406fde6e3b699a9b73ee34b"
     );
     encode_boot_files(&fs, &profile, &stage, &table, elf, &bundle).unwrap();
     let boot = fs.read(&bundle.bootloader()).unwrap();

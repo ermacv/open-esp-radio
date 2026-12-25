@@ -1484,6 +1484,7 @@ dependencies = [
  "oer-portable-machine-isa",
  "oer-portable-values-bounded",
  "oer-portable-values-checksum",
+ "oer-protocols-host-link-line",
  "rustix",
  "serde",
  "serde_json",
@@ -1498,6 +1499,8 @@ dependencies = [
  "oer-build-chip-facts",
  "oer-build-chip-profile",
  "oer-os-files",
+ "oer-protocols-host-link-line",
+ "oer-protocols-host-link-wire",
  "serde",
  "serde_json",
 ]

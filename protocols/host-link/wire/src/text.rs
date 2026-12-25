@@ -40,6 +40,13 @@ impl Text {
         }
     }
 
+    /// The text whose description lies at `address` of its image's section. The build of the image
+    /// refuses a section in which an address is no number.
+    #[inline(always)]
+    pub const fn placed(address: u32) -> Self {
+        Self(address)
+    }
+
     pub const fn number(self) -> u32 {
         self.0
     }

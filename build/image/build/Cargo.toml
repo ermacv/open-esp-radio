@@ -27,6 +27,7 @@ oer-build-chip-render = { path = "../../chip/render" }
 oer-portable-values-checksum = { path = "../../../portable/values/checksum" }
 oer-build-repository-toolchain = { path = "../../repository/toolchain" }
 oer-os-files = { path = "../../../os/files" }
+oer-protocols-host-link-line = { path = "../../../protocols/host-link/line" }
 oer-os-process = { path = "../../../os/process" }
 oer-portable-machine-isa = { path = "../../../portable/machine/isa" }
 espflash = { version = "4.7.0", default-features = false }

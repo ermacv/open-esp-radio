@@ -1,11 +1,12 @@
 //! The values of a line.
 
+use oer_portable_values_bounded::bits::U8;
 use oer_protocols_host_link_wire::Text;
 
 use crate::Line;
 use crate::path::{DiagPath, DiagnosticPath};
 
-/// What a value is, as its text's description says it.
+/// What a value is, as its line says it before the values.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ValueKind {
     U8,
@@ -30,6 +31,63 @@ pub enum ValueKind {
     Octets,
 }
 
+impl ValueKind {
+    /// Its code; zero is none.
+    pub(crate) const fn code(self) -> U8<4> {
+        match self {
+            Self::U8 => U8::constant::<1>(),
+            Self::U16 => U8::constant::<2>(),
+            Self::U32 => U8::constant::<3>(),
+            Self::U64 => U8::constant::<4>(),
+            Self::I8 => U8::constant::<5>(),
+            Self::I16 => U8::constant::<6>(),
+            Self::I32 => U8::constant::<7>(),
+            Self::Flag => U8::constant::<8>(),
+            Self::Hex => U8::constant::<9>(),
+            Self::Ipv4 => U8::constant::<10>(),
+            Self::Text => U8::constant::<11>(),
+            Self::Path => U8::constant::<12>(),
+            Self::Octets => U8::constant::<13>(),
+        }
+    }
+
+    pub(crate) const fn of(code: U8<4>) -> Option<Self> {
+        Some(match code.get() {
+            1 => Self::U8,
+            2 => Self::U16,
+            3 => Self::U32,
+            4 => Self::U64,
+            5 => Self::I8,
+            6 => Self::I16,
+            7 => Self::I32,
+            8 => Self::Flag,
+            9 => Self::Hex,
+            10 => Self::Ipv4,
+            11 => Self::Text,
+            12 => Self::Path,
+            13 => Self::Octets,
+            _ => return None,
+        })
+    }
+}
+
+oer_portable_values_wire::bitfield! {
+    /// Two kinds of a line's values: `README.md`, "The kinds".
+    pub(crate) struct KindsField[1] (little) {
+        pub(crate) first, with_first: (u8) = 0..4;
+        pub(crate) second, with_second: (u8) = 4..8;
+    }
+}
+
+/// The octets that the kinds of `values` values take, their end among them.
+pub(crate) const fn kinds_octets(values: usize) -> usize {
+    if values == 0 {
+        0
+    } else {
+        (values / 2).saturating_add(1)
+    }
+}
+
 mod sealed {
     /// Only this package says what a value is.
     pub trait Sealed {}
@@ -38,7 +96,8 @@ mod sealed {
 /// A value that a line takes: the numbers, `bool`, [`Hex`], [`Ipv4`], a [`Text`], and an error
 /// that says its path, which ends its line.
 ///
-/// It is `Copy`, so no type is one that erases itself at its end: a secret is not.
+/// It is `Copy`, so no type is one that erases itself at its end: a secret is not. A `usize` is
+/// none: its octets are the machine's, and a length has a type.
 pub trait LineValue: Copy + sealed::Sealed {
     const KIND: ValueKind;
     /// The octets it takes; of a path the fewest.
@@ -89,15 +148,6 @@ numbers! {
     i8: I8, |value| [value.cast_unsigned()];
     i16: I16, |value| HalfField::from_bytes([0; 2]).with_value(value.cast_unsigned()).to_bytes();
     i32: I32, |value| WordField::from_bytes([0; 4]).with_value(value.cast_unsigned()).to_bytes();
-}
-
-impl sealed::Sealed for usize {}
-impl LineValue for usize {
-    const KIND: ValueKind = ValueKind::U64;
-    const OCTETS: usize = size_of::<u64>();
-    fn put(&self, line: &mut Line) {
-        (*self as u64).put(line);
-    }
 }
 
 impl sealed::Sealed for bool {}
@@ -161,6 +211,9 @@ pub trait LineValues {
     const COUNT: usize;
     /// Whether an error's path stands before another value.
     const PATH_INSIDE: bool;
+    /// The kind of the value at place `at`; none behind the last.
+    #[doc(hidden)]
+    fn kind(at: usize) -> Option<ValueKind>;
     #[doc(hidden)]
     fn put(&self, line: &mut Line);
 }
@@ -169,6 +222,9 @@ impl LineValues for () {
     const OCTETS: usize = 0;
     const COUNT: usize = 0;
     const PATH_INSIDE: bool = false;
+    fn kind(_: usize) -> Option<ValueKind> {
+        None
+    }
     fn put(&self, _: &mut Line) {}
 }
 
@@ -177,6 +233,9 @@ impl<V: LineValue, R: LineValues> LineValues for (&V, R) {
     const COUNT: usize = R::COUNT.saturating_add(1);
     const PATH_INSIDE: bool =
         R::PATH_INSIDE || (matches!(V::KIND, ValueKind::Path) && R::COUNT > 0);
+    fn kind(at: usize) -> Option<ValueKind> {
+        at.checked_sub(1).map_or(Some(V::KIND), R::kind)
+    }
     fn put(&self, line: &mut Line) {
         self.0.put(line);
         self.1.put(line);

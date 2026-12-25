@@ -225,6 +225,8 @@ pub enum Entry {
     /// A section of metadata that takes no memory, at address 0 (`INFO`).
     Info {
         name: String,
+        /// Zeros before its first input.
+        begins: u32,
         source: Source,
     },
     /// A section the linker keeps unallocated as its inputs are, at
