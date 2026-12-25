@@ -237,11 +237,6 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
         self.place.bytes(&held.handle)
     }
 
-    /// The bytes of a buffer held so, to write.
-    pub fn held_bytes_mut<'h, H: Home<Brand = B>>(&self, held: &'h mut Held<H>) -> &'h mut [u8] {
-        self.place.bytes_mut(&mut held.handle)
-    }
-
     /// Lend a held buffer to whoever takes its bytes and lets them go in its own time: its drop
     /// brings the handle to rest in its home, `H`, and says so.
     pub const fn loan<H: Home<Brand = B>>(&self, held: Held<H>) -> Loan<H, BYTES> {

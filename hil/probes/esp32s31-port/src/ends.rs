@@ -10,20 +10,20 @@ use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    BackoffDraw, BackoffSource, Elsewhere, KeyWritten, PortRate, Protection, Received as Heard,
-    RetryPlan, RetryStage, RxHead, RxMetadata, Signal, VifRole,
+    BackoffDraw, BackoffSource, KeyWritten, PortRate, Protection, Received as Heard, RetryPlan,
+    RetryStage, RxHead, RxMetadata, Signal, VifRole,
 };
 use oer_protocols_ieee80211_core_datapath::{
-    engine::{
-        CopyPermit, EmptyKeyRoom, EthernetSpan, FrameOf, LendPermit, Peer, Rates, Room, Told, Turn,
-    },
+    engine::{CopyPermit, EmptyKeyRoom, FrameOf, LendPermit, Peer, Rates, Room, Told, Turn},
     events::DataEvent,
+    lent::LentData,
     network::{Answer, Grant, More, Receives, Sends},
     plane::{AggregateRates, PpduPlan, RateLesson},
     queues::{QueueId, QueueSet},
 };
 use oer_protocols_ieee80211_runtime::data::{NetworkReady, NetworkWake};
 use oer_protocols_ieee80211_wire::{
+    data::MsduParts,
     element::{Element, ElementId},
     frame::ManagementSubtype,
     management::MANAGEMENT_HEADER_LEN,
@@ -158,7 +158,7 @@ enum Forwarding {
 
 /// The frames of one of the two that wait for the other's grants.
 struct OneWay {
-    waiting: heapless::Deque<(Loan<Home, PLACE>, EthernetSpan), HELD>,
+    waiting: heapless::Deque<LentData<Loan<Home, PLACE>, PEERS>, HELD>,
     counts: Forwarded,
 }
 
@@ -182,23 +182,22 @@ impl OneWay {
         mut grant: Grant<Buffer, PEERS, MSDU>,
         (address, own): ([u8; 6], [u8; 6]),
     ) -> Answer<Buffer, PEERS, MSDU> {
-        let Some((mut unit, span)) = self.waiting.pop_front() else {
+        let Some(data) = self.waiting.pop_front() else {
             return grant.unused();
         };
-        let payload = match grant.forward(&mut unit, span) {
-            Ok(payload) => {
+        // What is left goes home: its place, and the buffer that the grant had.
+        let payload = match grant.forward(data) {
+            Ok((payload, _left)) => {
                 self.counts.exchanged = self.counts.exchanged.saturating_add(1);
                 payload
             }
-            Err(Elsewhere) => {
+            Err(data) => {
                 self.counts.copied = self.counts.copied.saturating_add(1);
-                let frame = octets(&unit, span);
-                let copied = oer_portable_values_bounded::copy(grant.frame(), frame);
-                Length::clamped(copied.saturating_sub(ETHERNET))
+                let payload = data.msdus().next().map_or(&[][..], |msdu| msdu.payload);
+                let room = grant.frame().get_mut(ETHERNET..).unwrap_or_default();
+                Length::clamped(oer_portable_values_bounded::copy(room, payload))
             }
         };
-        // What is left goes home: its place, and the buffer that the grant had.
-        drop(unit);
         for (to, octet) in grant.frame().iter_mut().zip(header(address, own)) {
             *to = octet;
         }
@@ -208,14 +207,6 @@ impl OneWay {
         };
         grant.written(payload, more)
     }
-}
-
-/// The frame `span` of a lent unit.
-fn octets(unit: &Loan<Home, PLACE>, EthernetSpan { offset, length }: EthernetSpan) -> &[u8] {
-    let start = usize::from(offset);
-    unit.bytes()
-        .get(start..start.saturating_add(usize::from(length)))
-        .unwrap_or(&[])
 }
 
 /// The peer that frames of `peer` go on to, with whose they are, both numbers of two.
@@ -343,10 +334,11 @@ impl Net {
     }
 
     /// A frame of `peer` came.
-    fn read(&mut self, peer: Peer<PEERS>, frame: &[u8]) {
+    fn read(&mut self, peer: Peer<PEERS>, msdu: MsduParts<'_>) {
         let from = self.address(peer);
         let own = role::own(&self.own, peer.to_u8());
-        let (of, destination) = if frame.starts_with(&EVERYBODY) {
+        let to = msdu.destination.octets();
+        let (of, destination) = if to == EVERYBODY {
             (&mut self.received.group, EVERYBODY)
         } else {
             match self.received.from.get_mut(usize::from(peer.to_u8())) {
@@ -354,18 +346,14 @@ impl Net {
                 None => return,
             }
         };
-        let payload = frame.get(ETHERNET..).unwrap_or(&[]);
-        let number = match payload.first_chunk() {
+        let number = match msdu.payload.first_chunk() {
             Some(number) => u16::from_le_bytes(*number),
             None => 0,
         };
-        let sent = from.is_some_and(|address| {
-            frame
-                .iter()
-                .copied()
-                .take(ETHERNET)
-                .eq(header(destination, address))
-        }) && payload == service::payload(number);
+        let sent = to == destination
+            && from == Some(msdu.source.octets())
+            && msdu.ether_type.value().to_be_bytes() == service::ETHERTYPE
+            && msdu.payload == service::payload(number);
         if sent {
             of.whole = of.whole.saturating_add(1);
             if of.last.is_some_and(|last| number <= last) {
@@ -408,19 +396,14 @@ impl Receives<Loan<Home, PLACE>, PEERS> for Net {
         Room::new(u8::try_from(HELD.saturating_sub(held)).unwrap_or(0), 8)
     }
 
-    fn lent(
-        &mut self,
-        peer: Peer<PEERS>,
-        _: LendPermit,
-        unit: Loan<Home, PLACE>,
-        span: EthernetSpan,
-    ) {
+    fn lent(&mut self, _: LendPermit, data: LentData<Loan<Home, PLACE>, PEERS>) {
+        let peer = data.peer();
         if let (Forwarding::On(ways), Some((from, to))) = (&mut self.forwarding, other(peer)) {
             let Some(way) = ways.get_mut(from) else {
                 return;
             };
             way.counts.came = way.counts.came.saturating_add(1);
-            match way.waiting.push_back((unit, span)) {
+            match way.waiting.push_back(data) {
                 Ok(()) => {
                     if let Ok(to) = role::numbered(u8::try_from(to).unwrap_or(u8::MAX)) {
                         self.raised.insert(QueueId::new(to, PRIORITY));
@@ -431,11 +414,13 @@ impl Receives<Loan<Home, PLACE>, PEERS> for Net {
             return;
         }
         self.received.lent = self.received.lent.saturating_add(1);
-        self.read(peer, octets(&unit, span));
+        for msdu in data.msdus() {
+            self.read(peer, msdu);
+        }
     }
 
     /// While frames are forwarded one is copied where [`HELD`] of its peer's wait: it goes no further.
-    fn copied(&mut self, peer: Peer<PEERS>, _: CopyPermit, frame: &[u8]) {
+    fn copied(&mut self, peer: Peer<PEERS>, _: CopyPermit, msdu: MsduParts<'_>) {
         if let (Forwarding::On(ways), Some((from, _))) = (&mut self.forwarding, other(peer)) {
             if let Some(way) = ways.get_mut(from) {
                 way.counts.came = way.counts.came.saturating_add(1);
@@ -444,7 +429,7 @@ impl Receives<Loan<Home, PLACE>, PEERS> for Net {
             return;
         }
         self.received.copied = self.received.copied.saturating_add(1);
-        self.read(peer, frame);
+        self.read(peer, msdu);
     }
 }
 

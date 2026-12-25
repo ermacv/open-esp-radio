@@ -296,14 +296,8 @@ impl<H: Dma> ReceiveSide for Told<H> {
     fn held<'s>(&'s self, held: &'s Held<H>) -> &'s [u8] {
         self.side.held(held)
     }
-    fn held_mut<'s>(&'s mut self, held: &'s mut Held<H>) -> &'s mut [u8] {
-        self.side.held_mut(held)
-    }
     fn joined(&self, place: Index<PLACES>) -> &[u8] {
         self.side.joined(place)
-    }
-    fn joined_mut(&mut self, place: Index<PLACES>) -> &mut [u8] {
-        self.side.joined_mut(place)
     }
     fn lend(&mut self, place: Index<PLACES>, held: Held<H>) -> Loan<H, PLACE> {
         self.side.lend(place, held)

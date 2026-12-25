@@ -330,6 +330,9 @@ takes the first alone, so a port is never asked to lend what lies in no buffer. 
 joined unit stay in the port's table, and its handle is an index of it: that the port still has
 them is the handle's word and no type's, so a port reads no octets for any other place.
 
+**Nothing above the port writes into a received unit.** A round reads it, and a loan is read by
+whoever has it, wherever that is (`ReceivePort::Lent`: `AsRef<[u8]>`).
+
 A unit whose owner is dropped brings its buffer home by itself, and the next round's opening
 takes it, whether a loan is out or not. Nobody learns whose place that was: it stays taken until
 the radio's stop, which frees it (the suite's `a_dropped_unit_keeps_its_place_until_the_stop`).

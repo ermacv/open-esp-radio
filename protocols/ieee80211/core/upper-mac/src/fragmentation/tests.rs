@@ -47,15 +47,13 @@ fn last(fragment: Fragment<'_>) -> Fragment<'_> {
 /// The payload of a whole MSDU, its Ethernet front checked, its context
 /// freed.
 fn read<'m>(fragments: &mut Fragments<'m>, joined: Joined<'m>) -> Vec<u8> {
-    let Joined::Whole(whole, ether_type) = joined else {
+    let Joined::Whole(whole) = joined else {
         panic!("the MSDU is whole");
     };
-    assert_eq!(ether_type, EtherType::new(0x0800));
-    let frame = whole.frame();
-    assert_eq!(frame[..6], TO.octets());
-    assert_eq!(frame[6..12], FROM.octets());
-    assert_eq!(frame[12..14], [0x08, 0x00]);
-    let payload = frame[14..].to_vec();
+    let msdu = whole.msdu();
+    assert_eq!(msdu.ether_type, EtherType::new(0x0800));
+    assert_eq!((msdu.destination, msdu.source), (TO, FROM));
+    let payload = msdu.payload.to_vec();
     fragments.free(whole);
     payload
 }
@@ -366,7 +364,7 @@ fn whole_msdus_given_back_in_any_order_leave_every_context() {
         let [first, second] = [(A, 5), (B, 6)].map(|(from, octet)| {
             let bytes = msdu(&[octet; 4]);
             let joined = fragments.join(&last(part(from, round, 0, &bytes)), at(1));
-            let Ok(Joined::Whole(whole, _)) = joined else {
+            let Ok(Joined::Whole(whole)) = joined else {
                 panic!("a context is free");
             };
             whole
@@ -380,8 +378,8 @@ fn whole_msdus_given_back_in_any_order_leave_every_context() {
             fragments.join(&part(A, 9, 0, &msdu(&[7])), at(1)),
             Err(FragmentRefused::NoContext)
         );
-        assert_eq!(first.frame()[14..], [5; 4]);
-        assert_eq!(second.frame()[14..], [6; 4]);
+        assert_eq!(first.msdu().payload, [5; 4]);
+        assert_eq!(second.msdu().payload, [6; 4]);
         fragments.free(second);
         fragments.free(first);
     }

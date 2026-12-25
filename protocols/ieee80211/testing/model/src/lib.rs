@@ -1090,6 +1090,8 @@ impl Drop for ModelHeld {
 /// A unit lent to the network: its drop returns it to the model's ring.
 pub struct ModelLent {
     place: Index<PORT_PLACES>,
+    /// Its octets, which nobody writes while it is lent.
+    octets: Vec<u8>,
     _held: ModelHeld,
     returns: Rc<Cell<PlaceSet>>,
     waits: Waits,
@@ -1107,6 +1109,12 @@ impl ModelLent {
     /// The unit's place.
     pub const fn place(&self) -> Index<PORT_PLACES> {
         self.place
+    }
+}
+
+impl AsRef<[u8]> for ModelLent {
+    fn as_ref(&self) -> &[u8] {
+        &self.octets
     }
 }
 
@@ -3164,16 +3172,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
         self.octets(held.buffer)
     }
 
-    fn round_held_mut<'s>(&'s mut self, _: &Sealed, held: &'s mut Self::Held) -> &'s mut [u8] {
-        &mut Self::own(held.buffer).slot(&mut self.places).bytes
-    }
-
     fn round_joined(&self, _: &Sealed, place: Index<PORT_PLACES>) -> &[u8] {
         self.octets(place)
-    }
-
-    fn round_joined_mut(&mut self, _: &Sealed, place: Index<PORT_PLACES>) -> &mut [u8] {
-        &mut Self::own(place).slot(&mut self.places).bytes
     }
 
     fn round_lend(
@@ -3190,6 +3190,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
         };
         ModelLent {
             place,
+            octets: self.octets(held.buffer).to_vec(),
             _held: held,
             returns: Rc::clone(&self.returns),
             waits: self.waits.clone(),

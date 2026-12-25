@@ -277,7 +277,7 @@ pub trait ReceiveSide {
     /// The owner of a taken unit's buffer: it borrows nothing.
     type Held: 'static;
     /// A unit lent to the network.
-    type Lent;
+    type Lent: AsRef<[u8]>;
     /// The staging places.
     const STAGING: usize;
     /// The most units that may have landed and that no round staged.
@@ -326,12 +326,8 @@ pub trait ReceiveSide {
     fn unit(&self, place: Index<PLACES>) -> &Staged<RxMeta>;
     /// [`Arena::held_bytes`].
     fn held<'s>(&'s self, held: &'s Self::Held) -> &'s [u8];
-    /// [`Arena::held_bytes_mut`].
-    fn held_mut<'s>(&'s mut self, held: &'s mut Self::Held) -> &'s mut [u8];
     /// [`Staging::joined`].
     fn joined(&self, place: Index<PLACES>) -> &[u8];
-    /// [`Staging::joined_mut`].
-    fn joined_mut(&mut self, place: Index<PLACES>) -> &mut [u8];
     /// [`Staging::lend`].
     fn lend(&mut self, place: Index<PLACES>, held: Self::Held) -> Self::Lent;
     /// [`Staging::close`], and whoever serves the ring told of what went up.
@@ -459,16 +455,8 @@ impl<
         self.arena.held_bytes(held)
     }
 
-    fn held_mut<'s>(&'s mut self, held: &'s mut Held<H>) -> &'s mut [u8] {
-        self.arena.held_bytes_mut(held)
-    }
-
     fn joined(&self, place: Index<PLACES>) -> &[u8] {
         self.staging.joined(place)
-    }
-
-    fn joined_mut(&mut self, place: Index<PLACES>) -> &mut [u8] {
-        self.staging.joined_mut(place)
     }
 
     fn lend(&mut self, place: Index<PLACES>, held: Held<H>) -> Loan<H, BYTES> {
@@ -960,16 +948,8 @@ impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'e, 'id
         self.rx.held(held)
     }
 
-    fn round_held_mut<'s>(&'s mut self, _: &Sealed, held: &'s mut W::Held) -> &'s mut [u8] {
-        self.rx.held_mut(held)
-    }
-
     fn round_joined(&self, _: &Sealed, place: Index<PLACES>) -> &[u8] {
         self.rx.joined(place)
-    }
-
-    fn round_joined_mut(&mut self, _: &Sealed, place: Index<PLACES>) -> &mut [u8] {
-        self.rx.joined_mut(place)
     }
 
     fn round_lend(&mut self, _: &Sealed, place: Index<PLACES>, held: W::Held) -> W::Lent {

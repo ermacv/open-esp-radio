@@ -11,11 +11,12 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Received, RetryPlan, RxMetadata, StartPoll, TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    CopyPermit, DataPlace, EmptyKeyRoom, EmptyLinkRoom, EngineOfStation, EthernetSpan, FlowingData,
+    CopyPermit, DataPlace, EmptyKeyRoom, EmptyLinkRoom, EngineOfStation, FlowingData,
     FragmentContext, FrameOf, InterfacePolicy, LendPermit, Part, Peer as At, PeerPlace, Rates,
     ReceivePolicy, Rest, Room, RxRefusals, StationCommanded, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::DataEvent;
+use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
 use oer_protocols_ieee80211_core_datapath::plane::{
     AggregateRates, BssData, DataLink, PpduPlan, RateLesson,
@@ -28,6 +29,7 @@ use oer_protocols_ieee80211_testing_model::{
     ModelLent, ModelPort, ModelRoom, StationModel,
 };
 use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
+use oer_protocols_ieee80211_wire::data::MsduParts;
 use std::collections::VecDeque;
 
 type Port<'m> = ModelPort<'m, StationModel, MODEL_PLACES, Frame, TxList<1>>;
@@ -112,11 +114,11 @@ impl Receives<ModelLent, 1> for Net {
     fn room(&self, _peer: At<1>) -> Room {
         Room::new(0, 8)
     }
-    fn lent(&mut self, _peer: At<1>, _permit: LendPermit, _unit: ModelLent, _frame: EthernetSpan) {
+    fn lent(&mut self, _permit: LendPermit, _data: LentData<ModelLent, 1>) {
         unreachable!("the network takes copies");
     }
-    fn copied(&mut self, _peer: At<1>, _permit: CopyPermit, frame: &[u8]) {
-        self.received.push(frame.to_vec());
+    fn copied(&mut self, _peer: At<1>, _permit: CopyPermit, msdu: MsduParts<'_>) {
+        self.received.push(msdu.payload.to_vec());
     }
 }
 

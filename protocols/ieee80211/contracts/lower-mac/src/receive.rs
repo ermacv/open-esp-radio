@@ -133,40 +133,6 @@ pub struct Received<'a, M> {
     pub bytes: &'a [u8],
 }
 
-/// The Ethernet addresses written in a taken unit's place, before an
-/// EtherType its LLC/SNAP header already holds: the place's bytes become an
-/// Ethernet frame from `at`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct EthernetAddresses {
-    /// The Destination Address.
-    pub destination: Eui48,
-    /// The Source Address.
-    pub source: Eui48,
-    /// The offset of the EtherType in the unit: the addresses take the
-    /// twelve octets before it.
-    pub ether_type_at: u16,
-}
-
-impl EthernetAddresses {
-    /// Write them into `unit`, a unit's bytes.
-    fn write(self, unit: &mut [u8]) -> Result<(), OutsideTheUnit> {
-        let end = usize::from(self.ether_type_at);
-        let target = end
-            .checked_sub(12)
-            .and_then(|start| unit.get_mut(start..end))
-            .and_then(|target| target.first_chunk_mut::<12>())
-            .ok_or(OutsideTheUnit)?;
-        let [d0, d1, d2, d3, d4, d5] = self.destination.octets();
-        let [s0, s1, s2, s3, s4, s5] = self.source.octets();
-        *target = [d0, d1, d2, d3, d4, d5, s0, s1, s2, s3, s4, s5];
-        Ok(())
-    }
-}
-
-/// The addresses fall outside the unit's bytes: nothing was written.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct OutsideTheUnit;
-
 /// What the port gives of a staged unit as it is taken: the owner of its buffer, or nothing.
 #[derive(Debug)]
 pub enum Taken<H> {
@@ -270,36 +236,6 @@ impl<'u, 'id, H> From<&'u Joined<'id>> for UnitRef<'u, 'id, H> {
     }
 }
 
-/// A taken unit of either kind, to write.
-#[derive(Debug)]
-pub enum UnitMut<'u, 'id, H> {
-    /// One that can be lent.
-    Lendable(&'u mut Lendable<'id, H>),
-    /// One that cannot.
-    Joined(&'u mut Joined<'id>),
-}
-
-impl<'u, 'id, H> From<&'u mut UnitHandle<'id, H>> for UnitMut<'u, 'id, H> {
-    fn from(unit: &'u mut UnitHandle<'id, H>) -> Self {
-        match unit {
-            UnitHandle::Lendable(unit) => Self::Lendable(unit),
-            UnitHandle::Joined(unit) => Self::Joined(unit),
-        }
-    }
-}
-
-impl<'u, 'id, H> From<&'u mut Lendable<'id, H>> for UnitMut<'u, 'id, H> {
-    fn from(unit: &'u mut Lendable<'id, H>) -> Self {
-        Self::Lendable(unit)
-    }
-}
-
-impl<'u, 'id, H> From<&'u mut Joined<'id>> for UnitMut<'u, 'id, H> {
-    fn from(unit: &'u mut Joined<'id>) -> Self {
-        Self::Joined(unit)
-    }
-}
-
 /// What comes after a round.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Rest {
@@ -353,8 +289,9 @@ pub trait ReceivePort<'id>: PortBase<'id> {
     /// round's close, or freed by the radio's stop.
     /// Whoever keeps it for the installation's time may: it borrows nothing shorter.
     type Held: 'id;
-    /// A unit lent to the network, in place.
-    type Lent;
+    /// A unit lent out of its round, in place: its octets are the MPDU's, from its header to the end
+    /// of its body. Dropped, it comes home by itself, wherever that is.
+    type Lent: AsRef<[u8]>;
     /// The port's staging places: every unit out of the ring is in one. At
     /// most [`PLACES`], which a round's opening checks when it is built.
     const STAGING: usize;
@@ -377,13 +314,8 @@ pub trait ReceivePort<'id>: PortBase<'id> {
     fn round_unit(&self, seal: &Sealed, place: Index<PLACES>) -> &Staged<Self::Meta>;
     /// The octets of the unit that `held` owns.
     fn round_held<'s>(&'s self, seal: &Sealed, held: &'s Self::Held) -> &'s [u8];
-    /// The octets of the unit that `held` owns, to write. They are the port's, not the hardware's,
-    /// from the unit's staging to its return: a write reaches no DMA in flight.
-    fn round_held_mut<'s>(&'s mut self, seal: &Sealed, held: &'s mut Self::Held) -> &'s mut [u8];
     /// The octets of the unit at `place`, taken as [`Taken::Joined`].
     fn round_joined(&self, seal: &Sealed, place: Index<PLACES>) -> &[u8];
-    /// The octets of the unit at `place`, taken as [`Taken::Joined`], to write.
-    fn round_joined_mut(&mut self, seal: &Sealed, place: Index<PLACES>) -> &mut [u8];
     /// Lend the unit of `held`, taken from `place`, in place.
     fn round_lend(&mut self, seal: &Sealed, place: Index<PLACES>, held: Self::Held) -> Self::Lent;
     /// Close the round: the places of `back` are free, and what lies in one goes back to the ring.
@@ -564,28 +496,6 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
         };
         let Staged { head, meta } = self.port.round_unit(&self.seal, place);
         Received { head, meta, bytes }
-    }
-
-    /// Write the Ethernet addresses of a decapsulated MSDU into a taken
-    /// unit's place, once, before it is lent or copied.
-    ///
-    /// # Errors
-    ///
-    /// The addresses fall outside the unit; nothing was written.
-    pub fn write_addresses<'u>(
-        &'u mut self,
-        unit: impl Into<UnitMut<'u, 'id, P::Held>>,
-        addresses: EthernetAddresses,
-    ) -> Result<(), OutsideTheUnit>
-    where
-        P::Held: 'u,
-        'id: 'u,
-    {
-        let bytes = match unit.into() {
-            UnitMut::Lendable(unit) => self.port.round_held_mut(&self.seal, &mut unit.held),
-            UnitMut::Joined(unit) => self.port.round_joined_mut(&self.seal, unit.place),
-        };
-        addresses.write(bytes)
     }
 
     /// Lend a taken unit to the network: it keeps its place.

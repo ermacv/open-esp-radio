@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::AggregateRetry;
+use crate::lent::{LentData, Msdus};
 use crate::model::{Clients, FixedDraws, Queues, Running, running};
 use crate::plane::{AggregateRates, HtLimits};
 use crate::plane::{IntakeRefusal, PeerLink};
@@ -31,6 +32,7 @@ use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::block_ack::frame::{
     BlockAckAction, parse_block_ack_action, parse_compressed_block_ack_request,
 };
+use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, PeerQos};
 use oer_protocols_ieee80211_wire::phy::{
     HtGuardInterval, HtMcs, HtRate, LegacyRate, PhyRate, PpduBandwidth,
@@ -160,7 +162,7 @@ pub(crate) const MSDU: usize = MODEL_TX_BYTES - DataHeaderTemplate::MAX_PREFIX_L
 pub(super) struct Net<G> {
     pub frames: Vec<(u32, WmmUserPriority, Vec<u8>)>,
     /// The units it holds, with the Ethernet frame of each.
-    pub lent: Vec<(ModelLent, EthernetSpan)>,
+    pub lent: Vec<(ModelLent, Msdus)>,
     /// Every Ethernet frame it received, in order: a lent unit's place, or
     /// a copy's bytes.
     pub received: Vec<Got>,
@@ -408,23 +410,28 @@ impl<G, const PEERS: usize> Receives<ModelLent, PEERS> for Net<G> {
         Room::new(self.lend_limit.saturating_sub(held), self.copy_room)
     }
 
-    fn lent(
-        &mut self,
-        peer: Peer<PEERS>,
-        _permit: LendPermit,
-        unit: ModelLent,
-        frame: EthernetSpan,
-    ) {
-        self.from.push(peer.to_u8());
+    fn lent(&mut self, _permit: LendPermit, data: LentData<ModelLent, PEERS>) {
+        self.from.push(data.peer().to_u8());
+        let (unit, msdus) = data.into_parts();
         self.received.push(Got::Lent(unit.place()));
-        self.lent.push((unit, frame));
+        self.lent.push((unit, msdus));
     }
 
-    fn copied(&mut self, peer: Peer<PEERS>, _permit: CopyPermit, frame: &[u8]) {
+    fn copied(&mut self, peer: Peer<PEERS>, _permit: CopyPermit, msdu: MsduParts<'_>) {
         self.from.push(peer.to_u8());
         self.copy_room = self.copy_room.saturating_sub(1);
-        self.received.push(Got::Copied(frame.to_vec()));
+        self.received.push(Got::Copied(whole(msdu)));
     }
+}
+
+/// `msdu` as an Ethernet frame.
+fn whole(msdu: MsduParts<'_>) -> Vec<u8> {
+    let mut frame = Vec::new();
+    frame.extend(msdu.destination.octets());
+    frame.extend(msdu.source.octets());
+    frame.extend(msdu.ether_type.value().to_be_bytes());
+    frame.extend_from_slice(msdu.payload);
+    frame
 }
 
 /// The MSDU name an MPDU carries: its payload's first octet, the name's

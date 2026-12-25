@@ -3837,7 +3837,7 @@ pub use keys::{EmptyKeyRoom, KeyRoom, NewKey};
 use part::{AccessPointParts, Both, Data, Has, Interface, StationParts, disown};
 pub use part::{BothAddresses, Part, Parts, SaysHow};
 pub use permit::Permit;
-pub use receive::{AMSDU_MSDUS, CopyPermit, EthernetSpan, LendPermit, Room, RxRefusal, RxRefusals};
+pub use receive::{CopyPermit, LendPermit, Room, RxRefusal, RxRefusals};
 use receive::{Receive, ReceiveRoom, Ring, Rounded};
 use room::EngineRoom;
 pub use room::{RoomOf, Roomed};

@@ -289,6 +289,20 @@ impl<'a> Iterator for AmsduSubframes<'a> {
 }
 
 impl<'a> AmsduSubframes<'a> {
+    /// Those in `octets`, which begin at a subframe of an aggregate: of one that was validated whole
+    /// ([`decapsulate_data_frames`]) each is a frame.
+    pub const fn within(octets: &'a [u8]) -> Self {
+        Self {
+            remaining: octets,
+            failed: false,
+        }
+    }
+
+    /// What is left behind those that were given: from the next one on.
+    pub const fn rest(&self) -> &'a [u8] {
+        self.remaining
+    }
+
     /// Split the next subframe and its padding off `remaining`; on an error
     /// `remaining` is unchanged.
     fn split_subframe(&mut self) -> Result<MsduParts<'a>, DataDecapError> {
@@ -583,10 +597,7 @@ fn aggregate_payload(payload: &[u8]) -> Result<AmsduSubframes<'_>, DataDecapErro
     if first.first_chunk::<6>() == Some(&RFC1042_LLC_SNAP_PREFIX) {
         return Err(DataDecapError::InvalidAmsduDestination);
     }
-    let frames = AmsduSubframes {
-        remaining: payload,
-        failed: false,
-    };
+    let frames = AmsduSubframes::within(payload);
     // Validate the entire aggregate before lending any subframe to a consumer.
     // The second pass borrows the same immutable bytes and needs no queue.
     for frame in frames.clone() {
