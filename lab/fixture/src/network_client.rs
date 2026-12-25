@@ -4,7 +4,7 @@ use oer_portable_time_values::{DomainDuration, DomainInstant};
 use serde::{Deserialize, Serialize};
 use std::{fmt, net::Ipv4Addr, time::Duration};
 
-pub const CONTRACT: &str = "schema=17 station_ap=ht20,ht40,he20 legacy_ap=dsss client=ht,non-ht client_security=open,wpa2 client_ipv4=none,static,dhcp client_session=status,ping,disconnect client_ping=100x1s observer=20,40 managed=1 rfkill=restore";
+pub const CONTRACT: &str = "station_ap=ht20,ht40,he20 legacy_ap=dsss client=ht,non-ht client_security=open,wpa2 client_ipv4=none,static,dhcp client_session=status,ping,disconnect client_ping=100x1s observer=20,40 managed=1 rfkill=restore";
 
 /// The echo requests of a session's one series, and the time between two:
 /// [`CONTRACT`]'s `client_ping`.

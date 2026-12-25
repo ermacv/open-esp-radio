@@ -6,7 +6,7 @@
 
 use super::group::{GROUP_CATEGORY, GROUP_TID, GroupPeer, Sleeper, WindowIs};
 use super::keys::{EmptyKeyRoom, KeyAir, Keyed, PeerKey};
-use super::receive::{Links, Receive, Section};
+use super::receive::{Links, Receive, Section, both};
 use super::room::{RoomOf, Roomed};
 use super::senders::{At, OwnAddresses, Senders};
 use super::station::StationLane;
@@ -14,7 +14,7 @@ use super::{
     Agreements, AgreementsRoom, BackoffSource, BufferedTraffic, Carriage, Carrying, DataEvent,
     DataPlane, Duration, EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace,
     Hold, Instant, InterfacePolicy, InterfaceRights, InterfaceRole, Kept, KeyIs, KeyWritten,
-    LinkProtection, NotLaid, NotRenumbered, PLACES, Peer, PlanRates, QueueId, RX_BLOCK_ACK_WINDOW,
+    LinkProtection, NotLaid, NotRenumbered, Peer, PlanRates, QueueId, RX_BLOCK_ACK_WINDOW,
     Receives, Retrieval, RulePlace, RxBlockAckRoom, RxBlockAckStorage, Sleep, Starting, Told,
     VifRole, WmmUserPriority, here, more_than, withdraw_queue,
 };
@@ -60,6 +60,7 @@ pub struct Part<
     const COUNT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
+    const STAGING: usize,
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
 > {
     /// Its own address, which changes while the radio is stopped alone, all the
@@ -76,7 +77,8 @@ pub struct Part<
     /// and has none here: its slots are the group's own ([`GroupPeer`]).
     pub(super) groups: [Occupied<'r, GroupPlace<'id, I, GroupKey>>; GROUPS],
     /// The peers' receive agreements and the reorder.
-    pub(super) agreements: Agreements<'r, 'id, I, P::Caps, P::Held, COUNT, AGREEMENTS, WINDOW>,
+    pub(super) agreements:
+        Agreements<'r, 'id, I, P::Caps, P::Held, COUNT, AGREEMENTS, STAGING, WINDOW>,
     /// The interface's receive rule's place, which its controller sets
     /// ([`FlowingData::rule`](super::FlowingData::rule)).
     pub(super) rule: RulePlace<'id, I>,
@@ -103,13 +105,14 @@ pub struct PartRoom<
     const COUNT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 > {
-    part: MaybeUninit<Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, WINDOW>>,
+    part: MaybeUninit<Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>>,
     peers: PlaneRoom<Kept, COUNT>,
     keys: [MaybeUninit<PeerKey<'id, I>>; COUNT],
     groups: [MaybeUninit<GroupPlace<'id, I, GroupKey>>; GROUPS],
-    agreements: AgreementsRoom<'id, I, P::Caps, P::Held, COUNT, AGREEMENTS, WINDOW>,
+    agreements: AgreementsRoom<'id, I, P::Caps, P::Held, COUNT, AGREEMENTS, STAGING, WINDOW>,
 }
 
 impl<
@@ -120,10 +123,11 @@ impl<
     const COUNT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
+    const STAGING: usize,
     const WINDOW: usize,
-> Roomed for Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, WINDOW>
+> Roomed for Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
 {
-    type Room = PartRoom<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, WINDOW>;
+    type Room = PartRoom<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>;
     const EMPTY: Self::Room = PartRoom {
         part: MaybeUninit::uninit(),
         peers: PlaneRoom::EMPTY,
@@ -172,8 +176,9 @@ impl<
     const COUNT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
+    const STAGING: usize,
     const WINDOW: usize,
-> Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, WINDOW>
+> Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
 {
     /// The part of its interface's `rights`, at rest, at `own`, its tables made in `room`.
     // Of its own, so that the frames of an engine's making do not add up in one.
@@ -323,6 +328,7 @@ pub trait Parts<
     const PEERS: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
 >
 {
     /// Whose a peer of the radio is, and its name there.
@@ -512,7 +518,7 @@ pub trait Parts<
     /// is nobody's ([`Receive::foreign`]).
     fn staged<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'_, 'id, P::Held>,
+        receive: &mut Receive<'_, 'id, P::Held, STAGING>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
         handle: UnitHandle<'id, P::Held>,
     ) -> LastPlace;
@@ -520,7 +526,7 @@ pub trait Parts<
     /// Deliver what the reorder released ([`Receive::ready`]).
     fn ready<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'_, 'id, P::Held>,
+        receive: &mut Receive<'_, 'id, P::Held, STAGING>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
     );
 
@@ -529,7 +535,7 @@ pub trait Parts<
     fn hole_gives_way(&mut self, now: Instant);
 
     /// The units the receive agreements retain.
-    fn retained(&self) -> Length<PLACES>;
+    fn retained(&self) -> Length<STAGING>;
 
     /// The earliest deadline of the receive agreements of the interfaces whose data flows.
     fn deadline(&self) -> Option<Instant>;
@@ -922,10 +928,11 @@ pub type StationParts<
     P,
     const GROUPS: usize,
     const AGREEMENTS: usize,
+    const STAGING: usize,
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
     T = (),
 > = (
-    Occupied<'r, Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>,
+    Occupied<'r, Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>,
     StationLane<T, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
 );
 
@@ -938,9 +945,10 @@ pub type AccessPointParts<
     const CLIENTS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
+    const STAGING: usize,
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
 > = (
-    Occupied<'r, Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW>>,
+    Occupied<'r, Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>>,
     Occupied<'r, GroupPeer<'id, P, GROUPS>>,
 );
 
@@ -951,10 +959,12 @@ impl<
     T,
     const GROUPS: usize,
     const AGREEMENTS: usize,
+    const STAGING: usize,
     const WINDOW: usize,
     const BYTES: usize,
     const FRAMES: usize,
-> Parts<'id, P, 1, BYTES, FRAMES> for StationParts<'r, 'id, P, GROUPS, AGREEMENTS, WINDOW, T>
+> Parts<'id, P, 1, BYTES, FRAMES, STAGING>
+    for StationParts<'r, 'id, P, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1033,7 +1043,7 @@ where
 
     fn staged<N: Receives<P::Lent, 1>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'_, 'id, P::Held>,
+        receive: &mut Receive<'_, 'id, P::Held, STAGING>,
         section: &mut Section<'_, '_, 'id, P, N, C, 1>,
         handle: UnitHandle<'id, P::Held>,
     ) -> LastPlace {
@@ -1052,7 +1062,7 @@ where
 
     fn ready<N: Receives<P::Lent, 1>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'_, 'id, P::Held>,
+        receive: &mut Receive<'_, 'id, P::Held, STAGING>,
         section: &mut Section<'_, '_, 'id, P, N, C, 1>,
     ) {
         receive.ready(section, self.0.links(), Length::ZERO);
@@ -1062,7 +1072,7 @@ where
         self.0.hole_gives_way(now);
     }
 
-    fn retained(&self) -> Length<PLACES> {
+    fn retained(&self) -> Length<STAGING> {
         self.0.agreements.retained()
     }
 
@@ -1079,11 +1089,12 @@ impl<
     const CLIENTS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
+    const STAGING: usize,
     const WINDOW: usize,
     const BYTES: usize,
     const FRAMES: usize,
-> Parts<'id, P, PEERS, BYTES, FRAMES>
-    for AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, WINDOW>
+> Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
+    for AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1160,7 +1171,7 @@ where
 
     fn staged<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'_, 'id, P::Held>,
+        receive: &mut Receive<'_, 'id, P::Held, STAGING>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
         handle: UnitHandle<'id, P::Held>,
     ) -> LastPlace {
@@ -1179,7 +1190,7 @@ where
 
     fn ready<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'_, 'id, P::Held>,
+        receive: &mut Receive<'_, 'id, P::Held, STAGING>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
     ) {
         receive.ready(section, self.0.links(), Length::ZERO);
@@ -1189,7 +1200,7 @@ where
         self.0.hole_gives_way(now);
     }
 
-    fn retained(&self) -> Length<PLACES> {
+    fn retained(&self) -> Length<STAGING> {
         self.0.agreements.retained()
     }
 
@@ -1208,11 +1219,12 @@ pub type Both<
     const STATION_AGREEMENTS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
+    const STAGING: usize,
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
     T = (),
 > = (
-    Occupied<'r, Part<'r, 'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, WINDOW>>,
-    Occupied<'r, Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW>>,
+    Occupied<'r, Part<'r, 'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, STAGING, WINDOW>>,
+    Occupied<'r, Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>>,
     Occupied<'r, GroupPeer<'id, P, GROUPS>>,
     StationLane<T, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
 );
@@ -1230,11 +1242,24 @@ impl<
     const STATION_AGREEMENTS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
+    const STAGING: usize,
     const WINDOW: usize,
     const BYTES: usize,
     const FRAMES: usize,
-> Parts<'id, P, PEERS, BYTES, FRAMES>
-    for Both<'r, 'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW, T>
+> Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
+    for Both<
+        'r,
+        'id,
+        P,
+        CLIENTS,
+        STATION_GROUPS,
+        STATION_AGREEMENTS,
+        GROUPS,
+        AGREEMENTS,
+        STAGING,
+        WINDOW,
+        T,
+    >
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1353,7 +1378,7 @@ where
 
     fn staged<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'_, 'id, P::Held>,
+        receive: &mut Receive<'_, 'id, P::Held, STAGING>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
         handle: UnitHandle<'id, P::Held>,
     ) -> LastPlace {
@@ -1377,7 +1402,7 @@ where
 
     fn ready<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
-        receive: &mut Receive<'_, 'id, P::Held>,
+        receive: &mut Receive<'_, 'id, P::Held, STAGING>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
     ) {
         let (station, access_point, ..) = self;
@@ -1395,9 +1420,9 @@ where
         }
     }
 
-    fn retained(&self) -> Length<PLACES> {
+    fn retained(&self) -> Length<STAGING> {
         let (station, access_point, ..) = self;
-        super::receive::both(
+        both(
             station.agreements.retained(),
             access_point.agreements.retained(),
         )
@@ -1418,8 +1443,9 @@ impl<
     const COUNT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
+    const STAGING: usize,
     const WINDOW: usize,
-> Interface for Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, WINDOW>
+> Interface for Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
 {
     type Peer = PeerOf<I, COUNT>;
 
@@ -1435,15 +1461,18 @@ impl<
     const CLIENTS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
+    const STAGING: usize,
     const WINDOW: usize,
-> Has<Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW>>
-    for AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, WINDOW>
+> Has<Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>>
+    for AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW>
 {
-    fn part(&self) -> &Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW> {
+    fn part(&self) -> &Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW> {
         &self.0
     }
 
-    fn part_mut(&mut self) -> &mut Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW> {
+    fn part_mut(
+        &mut self,
+    ) -> &mut Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW> {
         &mut self.0
     }
 }
@@ -1455,9 +1484,10 @@ impl<
     const CLIENTS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 > Has<GroupPeer<'id, P, GROUPS>>
-    for AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, WINDOW>
+    for AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW>
 {
     fn part(&self) -> &GroupPeer<'id, P, GROUPS> {
         &self.1
@@ -1478,9 +1508,22 @@ impl<
     const STATION_AGREEMENTS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 > Has<GroupPeer<'id, P, GROUPS>>
-    for Both<'r, 'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW, T>
+    for Both<
+        'r,
+        'id,
+        P,
+        CLIENTS,
+        STATION_GROUPS,
+        STATION_AGREEMENTS,
+        GROUPS,
+        AGREEMENTS,
+        STAGING,
+        WINDOW,
+        T,
+    >
 {
     fn part(&self) -> &GroupPeer<'id, P, GROUPS> {
         &self.2
@@ -1498,8 +1541,10 @@ impl<
     T,
     const GROUPS: usize,
     const AGREEMENTS: usize,
+    const STAGING: usize,
     const WINDOW: usize,
-> HasLane<T, P::Block, P::Caps> for StationParts<'r, 'id, P, GROUPS, AGREEMENTS, WINDOW, T>
+> HasLane<T, P::Block, P::Caps>
+    for StationParts<'r, 'id, P, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
 {
     fn lane(&mut self) -> &mut StationLane<T, P::Block, P::Caps> {
         &mut self.1
@@ -1516,9 +1561,22 @@ impl<
     const STATION_AGREEMENTS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 > HasLane<T, P::Block, P::Caps>
-    for Both<'r, 'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW, T>
+    for Both<
+        'r,
+        'id,
+        P,
+        CLIENTS,
+        STATION_GROUPS,
+        STATION_AGREEMENTS,
+        GROUPS,
+        AGREEMENTS,
+        STAGING,
+        WINDOW,
+        T,
+    >
 {
     fn lane(&mut self) -> &mut StationLane<T, P::Block, P::Caps> {
         &mut self.3
@@ -1532,40 +1590,18 @@ impl<
     T,
     const GROUPS: usize,
     const AGREEMENTS: usize,
+    const STAGING: usize,
     const WINDOW: usize,
-> Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>
-    for StationParts<'r, 'id, P, GROUPS, AGREEMENTS, WINDOW, T>
+> Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>
+    for StationParts<'r, 'id, P, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
 {
-    fn part(&self) -> &Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW> {
-        &self.0
-    }
-
-    fn part_mut(&mut self) -> &mut Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW> {
-        &mut self.0
-    }
-}
-
-impl<
-    'r,
-    'id: 'r,
-    P: ReceivePort<'id> + TxTypes,
-    T,
-    const CLIENTS: usize,
-    const STATION_GROUPS: usize,
-    const STATION_AGREEMENTS: usize,
-    const GROUPS: usize,
-    const AGREEMENTS: usize,
-    const WINDOW: usize,
-> Has<Part<'r, 'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, WINDOW>>
-    for Both<'r, 'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW, T>
-{
-    fn part(&self) -> &Part<'r, 'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, WINDOW> {
+    fn part(&self) -> &Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW> {
         &self.0
     }
 
     fn part_mut(
         &mut self,
-    ) -> &mut Part<'r, 'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, WINDOW> {
+    ) -> &mut Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW> {
         &mut self.0
     }
 }
@@ -1580,15 +1616,71 @@ impl<
     const STATION_AGREEMENTS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
+    const STAGING: usize,
     const WINDOW: usize,
-> Has<Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW>>
-    for Both<'r, 'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW, T>
+> Has<Part<'r, 'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, STAGING, WINDOW>>
+    for Both<
+        'r,
+        'id,
+        P,
+        CLIENTS,
+        STATION_GROUPS,
+        STATION_AGREEMENTS,
+        GROUPS,
+        AGREEMENTS,
+        STAGING,
+        WINDOW,
+        T,
+    >
 {
-    fn part(&self) -> &Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW> {
+    fn part(
+        &self,
+    ) -> &Part<'r, 'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, STAGING, WINDOW> {
+        &self.0
+    }
+
+    fn part_mut(
+        &mut self,
+    ) -> &mut Part<'r, 'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, STAGING, WINDOW>
+    {
+        &mut self.0
+    }
+}
+
+impl<
+    'r,
+    'id: 'r,
+    P: ReceivePort<'id> + TxTypes,
+    T,
+    const CLIENTS: usize,
+    const STATION_GROUPS: usize,
+    const STATION_AGREEMENTS: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const STAGING: usize,
+    const WINDOW: usize,
+> Has<Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>>
+    for Both<
+        'r,
+        'id,
+        P,
+        CLIENTS,
+        STATION_GROUPS,
+        STATION_AGREEMENTS,
+        GROUPS,
+        AGREEMENTS,
+        STAGING,
+        WINDOW,
+        T,
+    >
+{
+    fn part(&self) -> &Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW> {
         &self.1
     }
 
-    fn part_mut(&mut self) -> &mut Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, WINDOW> {
+    fn part_mut(
+        &mut self,
+    ) -> &mut Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW> {
         &mut self.1
     }
 }
@@ -1601,13 +1693,14 @@ impl<
     const COUNT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
+    const STAGING: usize,
     const WINDOW: usize,
-> Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, WINDOW>
+> Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
 {
     /// Who sends to the interface.
     pub(super) fn links(
         &mut self,
-    ) -> Links<'_, 'r, 'id, I, P::Caps, P::Held, COUNT, GROUPS, AGREEMENTS, WINDOW> {
+    ) -> Links<'_, 'r, 'id, I, P::Caps, P::Held, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW> {
         let Self {
             own,
             data,

@@ -2225,7 +2225,8 @@ fn three_frames() -> [Vec<u8>; 3] {
 
 /// **What lands is handed as it landed**: a round hands the ring's units in the order they
 /// came, each with its own octets, all of them and no more, and with the head that its Frame
-/// Control says. A unit that is taken keeps its octets while the ring goes round behind it.
+/// Control says. A unit that is taken keeps its octets while the ring goes round behind it, and is
+/// named by a place below the port's `STAGING`: whoever keeps units has a row for each.
 pub fn what_lands_is_handed_as_it_landed<'id, H, const G: usize, const A: usize>(
     harness: &mut H,
     mut rights: Rights<'id, StationLayout<G, A>>,
@@ -2244,6 +2245,10 @@ pub fn what_lands_is_handed_as_it_landed<'id, H, const G: usize, const A: usize>
     while let Some(unit) = round.staged() {
         let view = round.unit(&unit);
         handed.push((view.bytes.to_vec(), Some(*view.head)));
+        assert!(
+            unit.place().get() < <H::Port as ReceivePort<'id>>::STAGING,
+            "a place of the port's own"
+        );
         match kept {
             None => kept = Some(unit),
             Some(_) => round.release(unit),

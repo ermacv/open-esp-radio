@@ -581,7 +581,6 @@ impl SummaryOutcomeCounts {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RegisterAccessSummary {
-    pub schema: u32,
     /// Functions whose read-use or stored-provenance pass exhausted its local budget.
     pub flow_local_budget_functions: u64,
     /// Computed summaries, counted only when corpus summary production is enabled.

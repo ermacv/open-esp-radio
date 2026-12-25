@@ -20,6 +20,7 @@ pub type Both<'r, 'id> = EngineOfBoth<
     1500,
     MODEL_TX_BYTES,
     MODEL_TX_BUFFERS,
+    MODEL_PLACES,
     7,
 >;
 

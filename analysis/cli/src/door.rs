@@ -463,7 +463,7 @@ pub fn blobray<B: Binding>(args: &[OsString], files: &mut impl Inputs<B>) -> Exi
 fn rendered_error(error: &Error, format: Format) -> String {
     match format {
         Format::Human => format!("blobray: {error}"),
-        Format::Json => serde_json::json!({"schema": 1, "error": error}).to_string(),
+        Format::Json => serde_json::json!({"error": error}).to_string(),
     }
 }
 
@@ -507,7 +507,7 @@ fn parse_error_json(args: &[OsString], error: &clap::Error) -> Option<String> {
             .windows(2)
             .any(|pair| pair[0] == "--format" && pair[1] == "json");
     (error.use_stderr() && json)
-        .then(|| serde_json::json!({"schema": 1, "error": invalid(&error.to_string())}).to_string())
+        .then(|| serde_json::json!({"error": invalid(&error.to_string())}).to_string())
 }
 
 /// How a command answers: its answer written to `sink` in `format`.
@@ -767,7 +767,6 @@ fn field_accesses(
     match format {
         Format::Json => {
             let document = crate::wire::FieldAccessesDocument {
-                schema: crate::wire::FIELD_ACCESSES_SCHEMA,
                 analysis_resources: limits.resources(&control, limited),
                 inputs: inputs
                     .iter()
@@ -938,7 +937,6 @@ fn function_records(
     match format {
         Format::Json => {
             let document = crate::wire::FunctionRecordsDocument {
-                schema: crate::wire::FUNCTION_RECORDS_SCHEMA,
                 analysis_resources: limits.resources(&control, limited),
                 inputs: inputs
                     .iter()
@@ -1042,7 +1040,6 @@ fn mmio_diff(
     match format {
         Format::Json => {
             let document = crate::wire::MmioDiffDocument {
-                schema: crate::wire::MMIO_DIFF_SCHEMA,
                 analysis_resources: limits.resources(&control, limited),
                 old: described(&old_inputs, &old),
                 new: described(&new_inputs, &new),
@@ -1096,7 +1093,6 @@ fn symbols(
     match format {
         Format::Json => {
             let document = crate::wire::SymbolsDocument {
-                schema: crate::wire::SYMBOLS_SCHEMA,
                 analysis_resources: limits.resources(&control, AnalysisLimited::default()),
                 inputs: described(&inputs, &executables),
                 symbols: rows,
@@ -1289,7 +1285,6 @@ fn strings(
     match format {
         Format::Json => {
             let document = crate::wire::StringsDocument {
-                schema: crate::wire::STRINGS_SCHEMA,
                 analysis_resources: limits.resources(&control, AnalysisLimited::default()),
                 inputs: described(&inputs, &executables),
                 strings: rows,
@@ -1702,8 +1697,7 @@ fn register_accesses_document(
             .collect();
         write!(
             out,
-            "{{\"schema\":{},\"inputs\":{},\"abi\":{},\"call_summaries\":{},\"read_only\":{}",
-            crate::wire::REGISTER_ACCESSES_SCHEMA,
+            "{{\"inputs\":{},\"abi\":{},\"call_summaries\":{},\"read_only\":{}",
             serde_json::to_string(&described).map_err(json_error)?,
             serde_json::to_string(&assumptions.abi).map_err(json_error)?,
             assumptions.call_summaries,
@@ -1928,7 +1922,6 @@ fn call_arguments(
     match format {
         Format::Json => {
             let document = crate::wire::CallArgumentsDocument {
-                schema: crate::wire::CALL_ARGUMENTS_SCHEMA,
                 analysis_resources: limits.resources(&control, limited),
                 inputs: inputs
                     .iter()
@@ -2059,7 +2052,6 @@ fn parameter_origins(
     match format {
         Format::Json => {
             let document = crate::wire::ParameterOriginsDocument {
-                schema: crate::wire::PARAMETER_ORIGINS_SCHEMA,
                 analysis_resources: limits.resources(&control, analysis.limited),
                 inputs: inputs
                     .iter()
@@ -2188,7 +2180,6 @@ fn callers(
     match format {
         Format::Json => {
             let document = crate::wire::CallersDocument {
-                schema: crate::wire::CALLERS_SCHEMA,
                 analysis_resources: limits.resources(&control, summary.analysis.limited.clone()),
                 inputs: inputs
                     .iter()
@@ -2402,7 +2393,6 @@ mod cli_tests {
                 .expect("invalid invocation");
             let json = parse_error_json(&args, &error).expect("JSON error");
             let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
-            assert_eq!(parsed["schema"], 1);
             assert_eq!(
                 parsed["error"],
                 serde_json::to_value(invalid(&error.to_string())).unwrap()

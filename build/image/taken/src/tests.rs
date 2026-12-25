@@ -8,7 +8,6 @@ fn pointer(signature: &str) -> Class {
 
 fn sidecar() -> Sidecar {
     Sidecar {
-        schema: SIDECAR_SCHEMA,
         crate_hash: Some("h1".into()),
         metadata_hash: "m".into(),
         driver_id: "driver".into(),
@@ -60,7 +59,6 @@ fn a_class_is_the_compilers_text_and_compares_as_a_value() {
 #[test]
 fn a_list_reads_back_with_each_crates_source() {
     let written = List {
-        schema: LIST_SCHEMA,
         driver_id: "driver".into(),
         crates: Vec::from([
             Linked {

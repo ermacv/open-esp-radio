@@ -43,9 +43,11 @@ pub struct EngineRoom<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
 > {
-    pub(super) engine: MaybeUninit<Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>>,
-    pub(super) receive: ReceiveRoom<'r, 'id, P::Held>,
+    pub(super) engine:
+        MaybeUninit<Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>>,
+    pub(super) receive: ReceiveRoom<'r, 'id, P::Held, STAGING>,
     pub(super) queues: MaybeUninit<TxQueues<PEERS>>,
     pub(super) parts: S::Room,
 }
@@ -60,9 +62,10 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
-> Roomed for Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>
+    const STAGING: usize,
+> Roomed for Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>
 {
-    type Room = EngineRoom<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>;
+    type Room = EngineRoom<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>;
     const EMPTY: Self::Room = EngineRoom {
         engine: MaybeUninit::uninit(),
         receive: ReceiveRoom::EMPTY,

@@ -22,11 +22,6 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// The sidecar's schema.
-pub const SIDECAR_SCHEMA: u32 = 3;
-/// The link list's schema.
-pub const LIST_SCHEMA: u32 = 1;
-
 /// The target rustflag naming the facts driver `identity`.
 ///
 /// The image build adds it to the rustflags of every crate it compiles for
@@ -210,7 +205,6 @@ pub struct Taken {
 /// it was written for.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Sidecar {
-    pub schema: u32,
     /// The crate's hash (SVH): the list of a link that holds the crate
     /// names the same, or the sidecar is not this archive's. `None` for a
     /// binary, whose list is written in its own session.
@@ -245,7 +239,6 @@ pub enum Source {
 /// The crates a link holds: its own crate first.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct List {
-    pub schema: u32,
     pub driver_id: String,
     pub crates: Vec<Linked>,
 }

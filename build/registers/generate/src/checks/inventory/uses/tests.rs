@@ -155,7 +155,6 @@ fn regions() -> [Region; 1] {
 
 fn summary(records: &[RegisterAccess]) -> RegisterAccessSummary {
     let mut summary = RegisterAccessSummary {
-        schema: 4,
         flow_local_budget_functions: 0,
         summary_outcomes: Default::default(),
         rom_signature_summary_unavailable_reasons: Default::default(),
@@ -1090,7 +1089,6 @@ fn independent_input_limits_are_summed_and_retained_in_inventory_json() {
     let reports = reports(&run(vec![], None, 0), &resources);
     reports.verdict.unwrap();
     let json: Value = serde_json::from_str(&reports.json).unwrap();
-    assert_eq!(json["schema"], 2);
     let limited = &json["analysis_resources"]["limited"];
     assert_eq!(limited["functions"], 2);
     assert_eq!(limited["results"], 7);

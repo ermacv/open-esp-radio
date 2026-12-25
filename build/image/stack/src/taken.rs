@@ -11,7 +11,7 @@
 //! assembler: the link's analysis calls it with the list beside its output,
 //! the image pipeline with the same list for its report.
 //!
-//! A crate whose sidecar is missing, unreadable, of another schema or
+//! A crate whose sidecar is missing, unreadable or of
 //! driver, or names another hash than the list (written for another build
 //! of the crate) is a unit [`Coverage::Missing`] named with why: its facts
 //! are not in the fact, which the analysis answers as a hole naming it. A
@@ -25,8 +25,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub use oer_build_image_taken::{
-    Bodiless, BodilessKind, Call, Class, Edge, Forging, Form, Generation, LIST_SCHEMA, Read,
-    Refusal, Retyping, SIDECAR_SCHEMA, Target, list_path,
+    Bodiless, BodilessKind, Call, Class, Edge, Forging, Form, Generation, Read, Refusal, Retyping,
+    Target, list_path,
 };
 use oer_build_image_taken::{Linked, List, Sidecar, Source};
 use serde::{Deserialize, Serialize};
@@ -81,9 +81,6 @@ impl Fact {
     }
 }
 
-/// The schema of an image's `taken.json`.
-pub const IMAGE_SCHEMA: u32 = 3;
-
 /// One link of an image's build: its stage, its binary and its fact.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Link {
@@ -95,7 +92,6 @@ pub struct Link {
 /// An image's `taken.json`: the fact of each link its build made.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Links {
-    pub schema: u32,
     pub links: Vec<Link>,
 }
 
@@ -105,16 +101,8 @@ impl Links {
     ///
     /// # Errors
     ///
-    /// The file is of another schema, or no link (or more than one, without
-    /// a binary named) answers.
+    /// No link, or more than one without a binary named, answers.
     pub fn fact(&self, stage: &str, binary: Option<&str>) -> Result<&Fact> {
-        if self.schema != IMAGE_SCHEMA {
-            return Err(format!(
-                "taken.json of schema {} where {IMAGE_SCHEMA} is read",
-                self.schema
-            )
-            .into());
-        }
         find(&self.links, stage, binary)
     }
 }
@@ -169,12 +157,6 @@ fn sidecar(
 ) -> std::result::Result<Sidecar, String> {
     let bytes = files.read(file).map_err(|error| error.to_string())?;
     let sidecar: Sidecar = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-    if sidecar.schema != SIDECAR_SCHEMA {
-        return Err(format!(
-            "schema {} where {SIDECAR_SCHEMA} is read",
-            sidecar.schema
-        ));
-    }
     if sidecar.driver_id != driver_id {
         return Err("written by another driver".into());
     }
@@ -195,16 +177,8 @@ pub fn assemble(list: &Path, files: &impl Files) -> Result<Fact> {
     let parsed = files
         .read(list)
         .map_err(|error| error.to_string())
-        .and_then(|bytes| serde_json::from_slice::<List>(&bytes).map_err(|error| error.to_string()))
-        .and_then(|parsed| {
-            if parsed.schema == LIST_SCHEMA {
-                Ok(parsed)
-            } else {
-                Err(format!(
-                    "schema {} where {LIST_SCHEMA} is read",
-                    parsed.schema
-                ))
-            }
+        .and_then(|bytes| {
+            serde_json::from_slice::<List>(&bytes).map_err(|error| error.to_string())
         });
     let parsed = match parsed {
         Ok(parsed) => parsed,

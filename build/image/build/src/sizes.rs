@@ -210,7 +210,6 @@ pub(crate) fn publish(
     output: &Path,
 ) -> Result<Report> {
     let mut measured = Report {
-        schema: oer_build_image_report::SCHEMA,
         provenance: record.provenance.clone(),
         memory: record.memory.clone(),
         analysis: Analysis::Analyzed(record.analyzed.clone()),

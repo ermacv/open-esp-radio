@@ -71,7 +71,7 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Aggregation, DataPlanePort, EthernetAddresses, InterfaceRole, Lendable, OutsideTheUnit, PLACES,
+    Aggregation, DataPlanePort, EthernetAddresses, InterfaceRole, Lendable, OutsideTheUnit,
     PhyRate, ReceivePort, Received, Rest as PortRest, Round, RxCryptoStatus, RxEvidence, RxHead,
     RxHeader, RxMeta, RxMetadata, UnitHandle, VifRole,
 };
@@ -323,14 +323,24 @@ pub(super) struct Links<
     const COUNT: usize,
     const GROUPS: usize,
     const BANKS: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 > {
     pub(super) senders: Senders<'a, 'r, 'id, K, I, COUNT, GROUPS>,
-    pub(super) agreements: &'a mut Agreements<'r, 'id, I, K, H, COUNT, BANKS, WINDOW>,
+    pub(super) agreements: &'a mut Agreements<'r, 'id, I, K, H, COUNT, BANKS, STAGING, WINDOW>,
 }
 
-impl<'id, I, K, H, const COUNT: usize, const GROUPS: usize, const BANKS: usize, const WINDOW: usize>
-    Links<'_, '_, 'id, I, K, H, COUNT, GROUPS, BANKS, WINDOW>
+impl<
+    'id,
+    I,
+    K,
+    H,
+    const COUNT: usize,
+    const GROUPS: usize,
+    const BANKS: usize,
+    const STAGING: usize,
+    const WINDOW: usize,
+> Links<'_, '_, 'id, I, K, H, COUNT, GROUPS, BANKS, STAGING, WINDOW>
 where
     I: InterfaceRole,
     K: Ieee80211Capabilities,
@@ -353,16 +363,18 @@ where
 
 /// The pressure rule over what this half offers: units in their staging places,
 /// and MSDUs whole in their contexts.
-type Waiting<'r, 'id, H> = Pressure<Lendable<'id, H>, WholeMsdu<'r>, PLACES, CONTEXTS>;
+type Waiting<'r, 'id, H, const STAGING: usize> =
+    Pressure<Lendable<'id, H>, WholeMsdu<'r>, STAGING, CONTEXTS>;
 
 /// What the rule decided of either.
 type Decided<'f, 'r, 'id, H, const PEERS: usize> =
     Decision<'f, Lendable<'id, H>, WholeMsdu<'r>, Msdu, Peer<PEERS>>;
 
-/// A unit has the slot of its place, which no other is in.
-impl<H> Slotted<PLACES> for Lendable<'_, H> {
-    fn slot(&self) -> Index<PLACES> {
-        self.place()
+/// A unit has the slot of its place, which no other is in: a port gives places below its
+/// `STAGING`, as many as there are slots.
+impl<H, const STAGING: usize> Slotted<STAGING> for Lendable<'_, H> {
+    fn slot(&self) -> Index<STAGING> {
+        Index::residue(self.place().get())
     }
 }
 
@@ -433,9 +445,9 @@ impl<'s, 'p, 'id, P: DataPlanePort<'id>, N, C, const PEERS: usize>
     }
 
     /// The port's places, `outside` of them taken outside the pressure rule.
-    const fn places(outside: Length<PLACES>) -> Places {
+    const fn places<const STAGING: usize>(outside: Length<STAGING>) -> Places {
         Places {
-            outside,
+            outside: Length::clamped(outside.get()),
             staging: P::STAGING,
         }
     }
@@ -453,12 +465,12 @@ impl<'s, 'p, 'id, P: DataPlanePort<'id>, N, C, const PEERS: usize>
 type Msdus = heapless::Vec<Msdu, AMSDU_MSDUS>;
 
 /// The places of the receive half's tables.
-pub(super) struct ReceiveRoom<'r, 'id, H> {
-    waiting: MaybeUninit<Waiting<'r, 'id, H>>,
+pub(super) struct ReceiveRoom<'r, 'id, H, const STAGING: usize> {
+    waiting: MaybeUninit<Waiting<'r, 'id, H, STAGING>>,
     msdus: MaybeUninit<Msdus>,
 }
 
-impl<H> ReceiveRoom<'_, '_, H> {
+impl<H, const STAGING: usize> ReceiveRoom<'_, '_, H, STAGING> {
     /// Nothing lies in it.
     pub(super) const EMPTY: Self = Self {
         waiting: MaybeUninit::uninit(),
@@ -467,8 +479,8 @@ impl<H> ReceiveRoom<'_, '_, H> {
 }
 
 /// The receive half's state while the data runs.
-pub struct Receive<'r, 'id, H> {
-    delivery: Delivery<'r, 'id, H>,
+pub struct Receive<'r, 'id, H, const STAGING: usize> {
+    delivery: Delivery<'r, 'id, H, STAGING>,
     /// The MSDUs of the unit being delivered, found before any is written:
     /// kept in place and filled again for each unit. What is decided of the unit
     /// borrows them.
@@ -476,9 +488,9 @@ pub struct Receive<'r, 'id, H> {
 }
 
 /// What a decision about a received unit is carried out on.
-struct Delivery<'r, 'id, H> {
+struct Delivery<'r, 'id, H, const STAGING: usize> {
     /// The pressure rule: what waits for the network, the units it holds.
-    pressure: Occupied<'r, Waiting<'r, 'id, H>>,
+    pressure: Occupied<'r, Waiting<'r, 'id, H, STAGING>>,
     /// The MSDUs that come in fragments.
     fragments: Fragments<'r>,
     refusals: RxRefusals,
@@ -486,10 +498,10 @@ struct Delivery<'r, 'id, H> {
     windows_moved: u16,
 }
 
-impl<'r, 'id: 'r, H> Receive<'r, 'id, H> {
+impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
     /// Nothing waits, the tables made in `room`.
     pub(super) fn new(
-        room: &'r mut ReceiveRoom<'r, 'id, H>,
+        room: &'r mut ReceiveRoom<'r, 'id, H, STAGING>,
         late: Duration,
         fragments: Fragments<'r>,
     ) -> Self {
@@ -554,7 +566,9 @@ impl<'r, 'id: 'r, H> Receive<'r, 'id, H> {
     /// The places of the units that wait for the network, in their turn, for the crate's
     /// search.
     #[cfg(test)]
-    pub(super) fn waiting_places(&self) -> std::vec::Vec<Index<PLACES>> {
+    pub(super) fn waiting_places(
+        &self,
+    ) -> std::vec::Vec<Index<{ oer_protocols_ieee80211_contracts_lower_mac::PLACES }>> {
         let waiting = self.delivery.pressure.queue().into_iter();
         waiting
             .filter_map(|(kind, _)| match kind {
@@ -609,7 +623,7 @@ impl<'r, 'id: 'r, H> Receive<'r, 'id, H> {
         P: EnginePort<'id, PEERS, BYTES, FRAMES, Held = H>,
         N: Receives<P::Lent, PEERS>,
         C: Told<'id>,
-        S: Parts<'id, P, PEERS, BYTES, FRAMES>,
+        S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
     {
         network.round_begins();
         let mut section = Section::open(port, network, told, now);
@@ -695,8 +709,8 @@ impl<'r, 'id: 'r, H> Receive<'r, 'id, H> {
     >(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        links: Links<'_, '_, 'id, I, K, H, COUNT, GROUPS, BANKS, WINDOW>,
-        others: Length<PLACES>,
+        links: Links<'_, '_, 'id, I, K, H, COUNT, GROUPS, BANKS, STAGING, WINDOW>,
+        others: Length<STAGING>,
         handle: UnitHandle<'id, H>,
     ) -> LastPlace
     where
@@ -810,7 +824,7 @@ impl<'r, 'id: 'r, H> Receive<'r, 'id, H> {
     >(
         &mut self,
         port: &mut P,
-        links: Links<'_, '_, 'id, I, K, H, COUNT, GROUPS, BANKS, WINDOW>,
+        links: Links<'_, '_, 'id, I, K, H, COUNT, GROUPS, BANKS, STAGING, WINDOW>,
         now: Instant,
     ) where
         P: DataPlanePort<'id, Caps = K, Held = H>,
@@ -842,7 +856,7 @@ impl<'r, 'id: 'r, H> Receive<'r, 'id, H> {
     >(
         &mut self,
         port: &mut P,
-        agreements: &mut Agreements<'r, 'id, I, K, H, COUNT, BANKS, WINDOW>,
+        agreements: &mut Agreements<'r, 'id, I, K, H, COUNT, BANKS, STAGING, WINDOW>,
         peer: PeerOf<I, COUNT>,
         now: Instant,
     ) where
@@ -877,8 +891,8 @@ impl<'r, 'id: 'r, H> Receive<'r, 'id, H> {
     >(
         &mut self,
         port: &mut P,
-        links: Links<'_, '_, 'id, I, K, H, COUNT, GROUPS, BANKS, WINDOW>,
-        others: Length<PLACES>,
+        links: Links<'_, '_, 'id, I, K, H, COUNT, GROUPS, BANKS, STAGING, WINDOW>,
+        others: Length<STAGING>,
         network: &mut N,
         told: &mut C,
         now: Instant,
@@ -911,8 +925,8 @@ impl<'r, 'id: 'r, H> Receive<'r, 'id, H> {
     >(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        links: Links<'_, '_, 'id, I, K, H, COUNT, GROUPS, BANKS, WINDOW>,
-        others: Length<PLACES>,
+        links: Links<'_, '_, 'id, I, K, H, COUNT, GROUPS, BANKS, STAGING, WINDOW>,
+        others: Length<STAGING>,
     ) where
         P: DataPlanePort<'id, Held = H>,
         N: Receives<P::Lent, PEERS>,
@@ -942,7 +956,7 @@ impl<'r, 'id: 'r, H> Receive<'r, 'id, H> {
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
         senders: &mut Senders<'_, '_, 'id, K, I, COUNT, GROUPS>,
         handle: UnitHandle<'id, H>,
-        outside: Length<PLACES>,
+        outside: Length<STAGING>,
     ) where
         P: DataPlanePort<'id, Held = H>,
         N: Receives<P::Lent, PEERS>,
@@ -1015,7 +1029,7 @@ impl<'r, 'id: 'r, H> Receive<'r, 'id, H> {
     }
 }
 
-impl<'r, 'id: 'r, H> Delivery<'r, 'id, H> {
+impl<'r, 'id: 'r, H, const STAGING: usize> Delivery<'r, 'id, H, STAGING> {
     /// Carry out what the core decided.
     fn carry<P, N, C, const PEERS: usize>(
         &mut self,
@@ -1129,7 +1143,10 @@ fn need<'f, M>(
 }
 
 /// The places two reorders' frames take, each frame in one of its own.
-pub(super) fn both(first: Length<PLACES>, second: Length<PLACES>) -> Length<PLACES> {
+pub(super) fn both<const STAGING: usize>(
+    first: Length<STAGING>,
+    second: Length<STAGING>,
+) -> Length<STAGING> {
     Length::clamped(first.get().saturating_add(second.get()))
 }
 
@@ -1187,10 +1204,11 @@ fn offer<
     const PEERS: usize,
     const COUNT: usize,
     const BANKS: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 >(
     section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-    agreements: &mut Agreements<'_, 'id, I, K, P::Held, COUNT, BANKS, WINDOW>,
+    agreements: &mut Agreements<'_, 'id, I, K, P::Held, COUNT, BANKS, STAGING, WINDOW>,
     from: &RxPeer<I, COUNT>,
     action: BlockAckAction,
 ) where
