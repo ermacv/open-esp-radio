@@ -6,9 +6,10 @@
 
 use std::{vec, vec::Vec};
 
+use oer_portable_values_bounded::Set;
 use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_family_drivers_usb_serial_jtag::{
-    Bus, EndpointRegisters, Events, InterruptRegisters,
+    Bus, EndpointRegisters, Event, InterruptRegisters,
 };
 
 use super::{ConsoleRegisters, parts};
@@ -35,14 +36,7 @@ fn the_console_parts_read_what_the_block_shows() {
     assert!(endpoint.has_room());
     assert_eq!(endpoint.bus(), Bus::Stands);
     assert!(endpoint.has_data());
-    assert_eq!(
-        interrupt.take_events(),
-        Events {
-            in_empty: true,
-            out_received: true,
-            bus_reset: true,
-        }
-    );
+    assert_eq!(interrupt.take_events(), Set::all());
 }
 
 #[test]
@@ -57,11 +51,7 @@ fn the_handler_acknowledges_exactly_the_events_it_sampled() {
     let (_endpoint, mut interrupt, _pads) = parts(registers);
     assert_eq!(
         interrupt.take_events(),
-        Events {
-            in_empty: true,
-            out_received: false,
-            bus_reset: true,
-        }
+        Event::InEmpty.set() | Event::BusReset.set()
     );
     assert_eq!(
         events[0x14 / 4],
@@ -80,7 +70,7 @@ fn a_quiet_block_shows_no_room_no_data_and_no_event() {
     assert!(!endpoint.has_room());
     assert_eq!(endpoint.bus(), Bus::InReset);
     assert!(!endpoint.has_data());
-    assert_eq!(interrupt.take_events(), Events::NONE);
+    assert_eq!(interrupt.take_events(), Set::EMPTY);
     let _ = (endpoint, interrupt);
     assert!(
         words.iter().chain(&events).all(|word| *word == 0),

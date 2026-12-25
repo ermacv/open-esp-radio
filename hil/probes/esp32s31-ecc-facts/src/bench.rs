@@ -11,7 +11,7 @@ use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::{Reading, Ticks};
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
-use oer_soc_espressif_esp32s31_composition::crypto::{EccRight, EccWaits, ecc_interrupt};
+use oer_soc_espressif_esp32s31_composition::crypto::{EccFact, EccRight, EccWaits, ecc_interrupt};
 use oer_soc_espressif_esp32s31_composition::start::Timer;
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::{
     AesPolled, AesRegisters, KeyWords, Registers as _, State,
@@ -32,7 +32,7 @@ use crate::operate::Pace;
 oer_soc_espressif_family_platform_runtime::placed_static! {
     /// The end of a calculation, from the accelerator's handler to the task
     /// that awaits it.
-    static ENDED: IrqSignal<Executor<Esp32s31, 0>> = IrqSignal::new::<FromHandler<EccDone>, WakeToken>(), in critical_data "ecc_facts";
+    static ENDED: IrqSignal<Executor<Esp32s31, 0>, EccFact> = IrqSignal::new::<FromHandler<EccDone>, WakeToken>(), in critical_data "ecc_facts";
 }
 
 /// The accelerator's handler: it clears the status and tells the end.

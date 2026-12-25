@@ -14,6 +14,8 @@ oer_protocols_hil_protocol::messages! {
     endpoint Miss = "hart-1/miss" => Missed;
     endpoint Clock = "hart-1/clock" => Clocked;
     endpoint Walk = "hart-1/walk" => Walked;
+    endpoint Copy = "hart-1/copy" => Copied;
+    endpoint Upkeep = "hart-1/upkeep" => Kept;
     endpoint Whole = "hart-1/whole" => Wrote;
     endpoint Wait = "hart-1/wait" => Waited;
     endpoint Runs = "hart-1/runs" => Ran;
@@ -26,6 +28,8 @@ oer_protocols_hil_protocol::messages! {
     topic Missed = "hart-1/missed";
     topic Clocked = "hart-1/clocked";
     topic Walked = "hart-1/walked";
+    topic Copied = "hart-1/copied";
+    topic Kept = "hart-1/kept";
     topic Wrote = "hart-1/wrote";
     topic Waited = "hart-1/waited";
     topic Ran = "hart-1/ran";
@@ -352,6 +356,106 @@ pub struct Hang;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Hanging;
 
+/// The DMA controller copies [`COPIED`] octets from memory to memory, and the harts do as
+/// asked meanwhile.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Copy {
+    pub way: Way,
+    pub harts: Harts,
+}
+
+/// Where the controller copies from and to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Way {
+    SramToPsram,
+    PsramToSram,
+    WithinPsram,
+}
+
+/// What the harts do while the controller copies.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Harts {
+    /// Hart 0 waits for its end, and hart 1 sleeps.
+    Rest,
+    /// Hart 0 walks [`COPY_READS`], as [`Walk`] has it.
+    Hart0Walks,
+    /// Both walk.
+    BothWalk,
+}
+
+/// The octets of a copy.
+pub const COPIED: u32 = 512 * 4_032;
+/// The reads of hart 0's walk beside a copy, one of each line: it ends before the copy does.
+pub const COPY_READS: u32 = 2_048;
+/// The words that hart 0 has in the cache when the controller writes over them.
+pub const HELD: u32 = 384;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Copied {
+    pub hart0: Option<WalkBy>,
+    pub hart1: Option<WalkBy>,
+    /// What the controller copied while hart 0 walked, or the whole copy, and the cycles
+    /// of that time.
+    pub octets: u32,
+    pub cycles: u64,
+    /// Whether it copied still when hart 0's walk was over.
+    pub outlasted: bool,
+    pub end: CopyEnd,
+    /// Of [`HELD`] words of a memory behind the cache, those read as they were before the
+    /// copy, with no drop of their lines.
+    pub stale: u32,
+    /// The words read otherwise than copied, behind the drop.
+    pub wrong: u32,
+    /// The words of the two lines beside the memory that changed.
+    pub beside: u32,
+    pub lies: Lies,
+}
+
+/// How a copy ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum CopyEnd {
+    Whole,
+    /// The controller raised an error of a node or of its data.
+    Faulted,
+    /// It did not come.
+    Never,
+}
+
+/// The data cache does one work over a memory, [`UPKEEPS`] times.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Upkeep {
+    pub work: Work,
+    /// Whole lines of the cache, at most [`MOST_KEPT`].
+    pub octets: u32,
+    /// What hart 0 does meanwhile.
+    pub hart0: Other,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Work {
+    /// No work: what follows it costs by itself.
+    None,
+    /// Lines that hart 0 wrote are written back.
+    WriteBackWritten,
+    /// Lines that hold what the memory holds are.
+    WriteBackClean,
+    /// Lines are dropped.
+    Drop,
+}
+
+pub const UPKEEPS: u32 = 64;
+pub const MOST_KEPT: u32 = 16_384;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Kept {
+    /// The works that were done, and the cycles of the shortest and the longest.
+    pub done: u32,
+    pub least_cycles: u32,
+    pub longest_cycles: u32,
+    /// The loads that began while a work ran.
+    pub loads: WalkBy,
+}
+
 /// The reason of the program that ends since hart 1 did not answer in time.
 pub const SILENT: &str = "hart-1-silent";
 /// The reason of the program that ends since a run did not end in time.
@@ -364,6 +468,8 @@ oer_protocols_hil_agent::service! {
         Miss(Miss) => command miss,
         Clock(Clock) => command clock,
         Walk(Walk) => command walk,
+        Copy(Copy) => command copy,
+        Upkeep(Upkeep) => command upkeep,
         Whole(Whole) => command whole,
         Wait(Wait) => command wait,
         Runs(Runs) => command runs,

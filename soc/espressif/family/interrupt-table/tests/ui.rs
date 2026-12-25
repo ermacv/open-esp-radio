@@ -27,12 +27,12 @@ fn signal_raisers_are_checked_during_codegen() {
     // runtime constructor.
     let (case, expected) = ("handler_hart", "a signal and its raiser must share a hart");
     let source = format!(
-        "use oer_soc_espressif_family_interrupt_table::signal::{{FromHandler, IrqSignal, host::Deferred}};\n\
+        "use oer_soc_espressif_family_interrupt_table::signal::{{FromHandler, IrqSignal, host::{{Deferred, Fact}}}};\n\
          include!(\"{}/tests/ui/support/table.rs\");\n\
          #[cfg(ui_reject)]\n\
-         pub fn runtime() -> IrqSignal<Deferred> {{ IrqSignal::new::<FromHandler<OtherHartToken>, ExecutorToken>() }}\n\
+         pub fn runtime() -> IrqSignal<Deferred, Fact> {{ IrqSignal::new::<FromHandler<OtherHartToken>, ExecutorToken>() }}\n\
          #[cfg(not(ui_reject))]\n\
-         pub fn runtime() -> IrqSignal<Deferred> {{ IrqSignal::new::<FromHandler<IrqToken>, ExecutorToken>() }}\n",
+         pub fn runtime() -> IrqSignal<Deferred, Fact> {{ IrqSignal::new::<FromHandler<IrqToken>, ExecutorToken>() }}\n",
         manifest.display()
     );
     for (mode, cfg, accepted) in [("pass", "any()", true), ("reject", "all()", false)] {

@@ -9,10 +9,10 @@ use core::{
 };
 
 use oer_hil_services_hart_1::{
-    Arbitration, Clocked, Crossed, Miss, Missed, Other, ReadBy, Strayed, Wait, Waited, WaitsBy,
-    Walk, WalkBy, Walked, Whole, Wrote,
+    Arbitration, COPIED, COPY_READS, Clocked, Copied, Copy, Crossed, Harts, Lies, Miss, Missed,
+    Other, ReadBy, Strayed, Wait, Waited, WaitsBy, Walk, WalkBy, Walked, Whole, Wrote,
 };
-use oer_portable_machine_riscv::{HartCycles, OnHart};
+use oer_portable_machine_riscv::{HartCycles, OnHart, cycle64};
 use oer_portable_memory_hand_over::{
     AtomicWaker, QueueNotify,
     exchange::{Answering, Asked, Asking, Exchange, Given},
@@ -26,6 +26,7 @@ use oer_soc_espressif_family_drivers_system_timer::CounterLatch;
 
 use crate::{
     clock::{self, Seen},
+    copies::{self, Controller},
     misses, stray, waits, whole,
 };
 
@@ -591,6 +592,75 @@ impl Askings {
         ))
     }
 
+    /// Have the DMA controller copy while the harts do as asked.
+    ///
+    /// # Errors
+    /// Hart 1 did not end before `deadline`.
+    pub async fn copy(
+        self,
+        asked: Copy,
+        by_whom: (&mut Controller, &mut L1Cache),
+        between: &AtOnce,
+        timer: &impl Timer,
+        deadline: Instant,
+    ) -> Result<(Copied, Self), Late> {
+        let Self { down, job, beside } = self;
+        let (controller, cache) = by_whom;
+        // The copy goes first, so that hart 1 walks beside it alone: it lasts five
+        // milliseconds at the least.
+        let copying = controller.start(asked.way, cache);
+        let hart1 = match asked.harts {
+            Harts::Rest | Harts::Hart0Walks => Second::Rests(beside),
+            Harts::BothWalk => {
+                between.begin();
+                let walks = beside.ask(Ask::This(Beside::Walk));
+                timer
+                    .wait_until(timer.now().saturating_add(Duration::from_micros(100)))
+                    .await;
+                Second::Walks(walks)
+            }
+        };
+        let (hart0, octets, cycles, outlasted) = if matches!(asked.harts, Harts::Rest) {
+            let cycles = copying.wait().map_or(0, |cycles| cycles.count());
+            (None, COPIED, cycles, false)
+        } else {
+            let (began, before) = (cycle64(), copying.done(0));
+            let walk = misses::walk(COPY_READS);
+            let (cycles, after) = (cycle64().since(began), copying.done(before));
+            let octets = after.saturating_sub(before);
+            (Some(by(&walk)), octets, cycles.count(), !copying.is_over())
+        };
+        between.end();
+        let left = copying.left(cache);
+        let (hart1, beside) = match hart1 {
+            Second::Rests(beside) => (None, beside),
+            Second::Walks(walks) => {
+                let (was, beside) = within(walks, timer, deadline).await?;
+                let Was::Walked(walk) = was else {
+                    return Err(Late);
+                };
+                (Some(by(&walk)), beside)
+            }
+        };
+        let copied = Copied {
+            hart0,
+            hart1,
+            octets,
+            cycles,
+            outlasted,
+            end: left.end,
+            stale: left.stale,
+            wrong: left.wrong,
+            beside: left.beside,
+            lies: if copies::lies_behind() {
+                misses::lies()
+            } else {
+                Lies::Elsewhere
+            },
+        };
+        Ok((copied, Self { down, job, beside }))
+    }
+
     /// Have both harts write the whole PSRAM and read it back. They meet inside, each with
     /// its hart to itself: a hart 1 that does not come leaves this one there, and the
     /// watchdog ends the program.
@@ -674,6 +744,12 @@ impl Hung {
         let (_, down) = within(self.down.ask(Ask::This(0)), timer, deadline).await?;
         Ok(Self { down })
     }
+}
+
+/// Hart 1 beside a copy.
+enum Second {
+    Rests(Asks<Ask<Beside>, Was>),
+    Walks(InWork<Ask<Beside>, Was>),
 }
 
 /// A walk as a report has it.

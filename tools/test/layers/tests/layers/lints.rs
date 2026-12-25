@@ -491,12 +491,6 @@ pub(crate) const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
     ("soc/espressif/esp32s31/hal", 14, 6, "762/7"),
     ("soc/espressif/family/boot", 0, 12, "715/9"),
     ("soc/espressif/family/drivers/pmu", 1, 1, "715/9"),
-    (
-        "soc/espressif/family/drivers/usb-serial-jtag",
-        1,
-        0,
-        "734/P5",
-    ),
     ("soc/espressif/family/radio/phy", 0, 7, "762/7"),
 ];
 

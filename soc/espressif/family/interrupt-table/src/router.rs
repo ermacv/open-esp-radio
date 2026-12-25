@@ -18,7 +18,7 @@ use oer_portable_machine_mmio::{InterruptSources, SourceNumber};
 
 use crate::{__private::Declared, Entry, Line, Placed, Table};
 
-use oer_portable_machine_riscv::clic::{Control, LevelBits};
+use oer_portable_machine_riscv::clic::{Control, Level, LevelBits};
 
 /// A hart's interrupt matrix bank and CLIC, as the table writes them. The
 /// chip implements it on its typed blocks; each method is a few word reads
@@ -238,7 +238,10 @@ pub(crate) fn wire<E: Entry, C: Controller, const H: u8>(controller: &mut C) {
     }
     let line = line_of::<E, C>();
     let control = const {
-        match C::LEVEL_BITS.control(E::LEVEL as u16) {
+        let Some(level) = Level::new(E::LEVEL as u16) else {
+            panic!("an entry's level is counted from one");
+        };
+        match C::LEVEL_BITS.control(level) {
             Ok(control) => control,
             Err(_) => panic!("the entry's level is no level of the controller"),
         }

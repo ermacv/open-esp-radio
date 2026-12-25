@@ -10,7 +10,7 @@ use oer_soc_espressif_family_drivers_system_timer::{
     AlarmTarget, Count, CounterLatch, Loaded, arm, silence,
 };
 
-use crate::task::MAX_TASKS;
+use crate::task::{MAX_TASKS, TaskIndex};
 
 /// The word of a task without a deadline: no reading of the counter, which has 52 bits.
 const NO_DEADLINE: Count = Count::new(u64::MAX);
@@ -23,20 +23,18 @@ const NO_DEADLINE: Count = Count::new(u64::MAX);
 /// fn elsewhere<T: Sync>(_: T) {}
 /// elsewhere(oer_soc_espressif_family_platform_executor::Waits::new());
 /// ```
-pub struct Waits([Cell<Count>; MAX_TASKS as usize]);
+pub struct Waits([Cell<Count>; MAX_TASKS]);
 
 impl Waits {
     /// No task waits.
     pub const fn new() -> Self {
-        Self([const { Cell::new(NO_DEADLINE) }; MAX_TASKS as usize])
+        Self([const { Cell::new(NO_DEADLINE) }; MAX_TASKS])
     }
 
     /// Wake task `index` at `at`, or at its earlier deadline.
-    pub(crate) fn wake_at(&self, index: u8, at: Count) {
-        // A task's index lies below the most tasks an executor has.
-        if let Some(deadline) = self.0.get(usize::from(index))
-            && at.count() < deadline.get().count()
-        {
+    pub(crate) fn wake_at(&self, index: TaskIndex, at: Count) {
+        let deadline = index.entry(&self.0);
+        if at.count() < deadline.get().count() {
             deadline.set(at);
         }
     }
@@ -49,8 +47,8 @@ impl Waits {
     }
 
     /// Give each task whose deadline has come by `now` to `wake`, its deadline gone.
-    pub(crate) fn take_due(&self, now: Count, mut wake: impl FnMut(u8)) {
-        for (index, deadline) in (0..MAX_TASKS).zip(&self.0) {
+    pub(crate) fn take_due(&self, now: Count, mut wake: impl FnMut(TaskIndex)) {
+        for (index, deadline) in TaskIndex::every().zip(&self.0) {
             if deadline.get().count() <= now.count() {
                 deadline.set(NO_DEADLINE);
                 wake(index);
