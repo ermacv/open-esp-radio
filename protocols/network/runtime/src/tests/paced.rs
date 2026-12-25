@@ -139,8 +139,7 @@ fn paced<'n, B: Brand + 'n>(
         }
         stop.try_send(()).ok().unwrap();
     };
-    let (cause, ()) = run_tasks(clock, service.run(clock, &mut asked), drive);
-    assert_eq!(cause, EndCause::Stopped);
+    let ((), ()) = run_tasks(clock, service.run(clock, &mut asked), drive);
     let sent = datagrams(&wire.0.borrow()).len();
     (seen, asked.0, sent, asked.1)
 }

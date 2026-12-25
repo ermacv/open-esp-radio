@@ -663,7 +663,10 @@ fn a_repeat_the_port_refuses_goes_later() {
         stream(permits, |s| {
             s.warms(16);
             s.b.now += TRIP;
-            s.b.net.port_mut().after_fill = Some("full");
+            s.b.net
+                .port_mut()
+                .faults
+                .inject(crate::tests::PortFault::Full);
             for kept in 2..=4 {
                 match permits {
                     Permits::Sacks => s.keeps(0, &[(1, kept)]),
@@ -671,7 +674,10 @@ fn a_repeat_the_port_refuses_goes_later() {
                 }
             }
             assert_eq!(s.goes(), []);
-            s.b.net.port_mut().after_fill = None;
+            s.b.net
+                .port_mut()
+                .faults
+                .clear(crate::tests::PortFault::Full);
             assert_eq!(s.goes()[0], 0);
         });
     }

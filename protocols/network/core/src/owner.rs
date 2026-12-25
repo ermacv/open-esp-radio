@@ -3,7 +3,7 @@
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::Instant;
 use oer_protocols_network_contracts_ethernet::{
-    FramePort, FrameSource, Keep, PortWakes, Taken, Unpublished, WorkLeft,
+    Answer, FramePort, FrameSource, Keep, Lent, More, PortWakes, Taken,
 };
 use oer_protocols_network_wire::ip::Dscp;
 
@@ -72,13 +72,13 @@ impl<
     }
 }
 
-/// A frame the port took: its ticket, and the declared work it ended, with
-/// its producer tag, for that work's producer.
+/// A frame that was written in the port's buffer.
 #[derive(Debug, Eq, PartialEq)]
-pub struct Transmitted<K, T> {
-    pub ticket: K,
-    /// The declared work that ended `Accepted` with this frame.
+pub struct Transmitted<B, T> {
+    /// The declared work that ended `Accepted` with this frame, with its producer's tag.
     pub ended: Option<(WorkId, T)>,
+    /// What goes next, as the port was told that more waits.
+    pub goes_next: Option<Demand<B>>,
 }
 
 /// What a look for a received frame found.
@@ -113,62 +113,26 @@ pub struct LentDatagram<B, H> {
     pub loan: Loan<B>,
 }
 
-/// Why a grant sent nothing the core knows of.
+/// Why a grant sent nothing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Unsent<R> {
+pub enum Unsent {
+    /// The port has no buffer to lend now: the work stays ready, and a buffer wakes who
+    /// registered.
+    NoBuffer,
     /// The granted work ended, or is no longer that work, its peer's address
     /// among it: a final refusal of this grant, not of the work, which a
     /// new demand shows again.
     Stale,
-    /// The port refused; the work stays ready.
-    Port(R),
-    /// The port refused this frame for good ([`WorkLeft::Ends`]), so its
-    /// work ended: a datagram's outcome is
-    /// [`Outcome::Rejected`](crate::Outcome::Rejected).
-    Rejected(R),
-    /// The frame did not fit the room the port gave, and the port took the
-    /// room back: the same frame would meet the same, so its work ended, and a
-    /// datagram's outcome is [`Outcome::Rejected`](crate::Outcome::Rejected).
+    /// The frame did not fit the buffer: the same frame would meet the same, so its work
+    /// ended, and a datagram's outcome is [`Outcome::Rejected`](crate::Outcome::Rejected).
     SlotTooShort,
-    /// The producer declined to fill a declared work, and the port took the
-    /// room back: the work ended
+    /// The producer declined to fill a declared work: it ended
     /// [`Outcome::Declined`](crate::Outcome::Declined).
     Declined,
-    /// The fill failed, and the port answered with a refusal of its own rather
-    /// than the fill's error, which breaks [`FramePort::publish`]. The port
-    /// says it took nothing, and the frame was never whole, so the work ended
-    /// by the fill's cause: [`Outcome::Rejected`](crate::Outcome::Rejected)
-    /// for a short slot, [`Outcome::Declined`](crate::Outcome::Declined) for a
-    /// producer's decline. From then on every `transmit` answers
-    /// [`Self::PortContract`].
-    FillMisreported(R),
-    /// The port said `Ok` though the frame was not written, which breaks
-    /// [`FramePort::publish`], and wins over any error of the fill. What
-    /// reached it is not known, so the work ended and is not repeated: a
-    /// datagram's outcome is [`Outcome::Unknown`](crate::Outcome::Unknown).
-    /// Every later `transmit` answers this too, for ARP as well, until the
-    /// owner retires the core and takes the port back.
-    PortContract,
-    /// The port failed after the fill ([`WorkLeft::EndsWithPort`]): the frame
-    /// did not go, so the work ended [`Outcome::Rejected`](crate::Outcome::Rejected),
-    /// and it is not tried again. Every later `transmit` answers
-    /// [`Self::PortContract`] until the owner retires the core and takes the
-    /// port back with what it knows of its loss.
-    PortFault(R),
-}
-
-/// What the owner saw of a fill: its own record, which decides what a port's
-/// answer means.
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum Filled {
-    /// The port never called it.
-    Never,
-    Wrote,
-    Failed(FillFailed),
 }
 
 /// The sole owner of a core, its pool and its port: the core takes and gives
-/// values, and this one method joins a frame, the port's answer and the
+/// values, and one method joins a frame, the port's buffer and the
 /// core's commitment, so no frame leaves unknown to the core.
 #[derive(Debug)]
 pub struct NetworkOwner<
@@ -188,18 +152,6 @@ pub struct NetworkOwner<
     core: Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
     pool: Pool<'m, B, SIZE, BLOCKS>,
     port: P,
-    /// The port contradicted itself or failed: nothing is published until it
-    /// is replaced, by a retirement.
-    broken: Option<Broken>,
-}
-
-/// How the port broke.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Broken {
-    /// Its answer contradicted its fill.
-    Contract,
-    /// It failed after a fill ([`WorkLeft::EndsWithPort`]).
-    Fault,
 }
 
 impl<
@@ -254,20 +206,19 @@ impl<
             core: Core::with_tcp(brand, interface, tcp),
             pool,
             port,
-            broken: None,
         }
     }
 
-    /// Send the granted work: the frame is written in the port's room, and
-    /// the port's answer is committed before this returns. A declared work's
+    /// Send the granted work, if the port has a buffer: the frame is written there, and the
+    /// core commits it before the buffer is answered. A declared work's
     /// data is `produce`'s to write, in the slot itself, once its headers are
-    /// there; no other work calls it. What the fill did is this owner's own
-    /// record, and a port's answer that contradicts it is the port's fault,
-    /// whatever the fill's error. `count` hears the frame once it was
-    /// written whole in the port's slot ([`Count::materialised`]), whatever
-    /// the port answers. A declared work the port took ends `Accepted` in
+    /// there; no other work calls it. It ends `Accepted` in
     /// this call and comes back in [`Transmitted::ended`] with its tag: its
-    /// producer's one outcome, which no later end tells again.
+    /// producer's one outcome, which no later end tells again. `count` hears the frame once it
+    /// was written whole ([`Count::materialised`]).
+    ///
+    /// The port is told whether more waits, of the works that `goes` admits; the first of them
+    /// comes back, so whoever goes on need not look for it again.
     ///
     /// # Errors
     /// [`Unsent`].
@@ -276,73 +227,63 @@ impl<
         now: Instant,
         grant: Grant<B>,
         produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
+        goes: impl Fn(&Demand<B>) -> bool,
         count: &C,
-    ) -> Result<Transmitted<P::Ticket, T>, Unsent<P::Refusal>> {
-        if self.broken.is_some() {
-            return Err(Unsent::PortContract);
-        }
-        let frame = self.core.frame(now, &grant).ok_or(Unsent::Stale)?;
-        let mut filled = Filled::Never;
-        let published = self.port.publish(frame.meta(), |slot| {
-            let result = frame.write(slot, produce);
-            filled = match result {
-                Ok(()) => {
+    ) -> Result<Transmitted<B, T>, Unsent> {
+        let Self { core, pool, port } = self;
+        // What the call below says, if the port has a buffer.
+        let mut sent = Err(Unsent::NoBuffer);
+        port.raise();
+        let lent = port.lend(|slot| {
+            // Its frame is left before the walk below, which would lie on it.
+            match core.write_frame(now, &grant, slot, produce) {
+                Some(Ok(frame)) => {
                     counted(count, Count::materialised);
-                    Filled::Wrote
+                    let ended = core.commit(now, grant, pool);
+                    let next = core.first(now, goes, count);
+                    let more = if next.is_some() { More::Yes } else { More::No };
+                    sent = Ok(Transmitted {
+                        ended,
+                        goes_next: next,
+                    });
+                    Answer::Written { frame, more }
                 }
-                Err(cause) => Filled::Failed(cause),
-            };
-            result
+                Some(Err(FillFailed::SlotTooShort)) => {
+                    core.reject(now, &grant, pool);
+                    sent = Err(Unsent::SlotTooShort);
+                    Answer::Unused
+                }
+                Some(Err(FillFailed::Declined(_))) => {
+                    core.decline(&grant, pool);
+                    sent = Err(Unsent::Declined);
+                    Answer::Unused
+                }
+                // The work is no longer that one: nothing of it ends here.
+                None => {
+                    sent = Err(Unsent::Stale);
+                    Answer::Unused
+                }
+            }
         });
-        match published {
-            Ok(ticket) => {
-                let frame = if filled == Filled::Wrote {
-                    crate::machine::FrameWritten::Written
-                } else {
-                    crate::machine::FrameWritten::Missing
-                };
-                let ended = self.core.commit(now, grant, frame, &mut self.pool);
-                if frame == crate::machine::FrameWritten::Written {
-                    Ok(Transmitted { ticket, ended })
-                } else {
-                    self.broken = Some(Broken::Contract);
-                    Err(Unsent::PortContract)
-                }
-            }
-            // Generic in the fill's error, the port has no fill error but the
-            // one the fill returned.
-            Err(Unpublished::Fill(FillFailed::SlotTooShort)) => {
-                self.core.reject(now, &grant, &mut self.pool);
-                Err(Unsent::SlotTooShort)
-            }
-            Err(Unpublished::Fill(FillFailed::Declined(_))) => {
-                self.core.decline(&grant, &mut self.pool);
-                Err(Unsent::Declined)
-            }
-            Err(Unpublished::Port(refusal)) if matches!(filled, Filled::Failed(_)) => {
-                if filled == Filled::Failed(FillFailed::SlotTooShort) {
-                    self.core.reject(now, &grant, &mut self.pool);
-                } else {
-                    self.core.decline(&grant, &mut self.pool);
-                }
-                self.broken = Some(Broken::Contract);
-                Err(Unsent::FillMisreported(refusal))
-            }
-            Err(Unpublished::Port(refusal)) => match P::leaves(&refusal) {
-                WorkLeft::Waits => Err(Unsent::Port(refusal)),
-                WorkLeft::Ends => {
-                    self.core.reject(now, &grant, &mut self.pool);
-                    Err(Unsent::Rejected(refusal))
-                }
-                // The frame was whole and did not go; the port is not to be
-                // trusted again, and the work is not repeated.
-                WorkLeft::EndsWithPort => {
-                    self.core.reject(now, &grant, &mut self.pool);
-                    self.broken = Some(Broken::Fault);
-                    Err(Unsent::PortFault(refusal))
-                }
-            },
+        match lent {
+            Lent::One => sent,
+            Lent::None => Err(Unsent::NoBuffer),
         }
+    }
+
+    /// See [`Core::first`].
+    pub fn first<C: Count + ?Sized>(
+        &self,
+        now: Instant,
+        goes: impl Fn(&Demand<B>) -> bool,
+        count: &C,
+    ) -> Option<Demand<B>> {
+        self.core.first(now, goes, count)
+    }
+
+    /// Give back unused every buffer that the port lends for what was raised: nothing waits.
+    pub fn nothing_waits(&mut self) {
+        while self.port.lend(|_| Answer::Unused) == Lent::One {}
     }
 
     /// Advance to `now`; see [`Core::tick`].
@@ -479,14 +420,6 @@ impl<
     /// End a burst of publications.
     pub fn flush(&mut self) {
         self.port.flush();
-    }
-
-    /// The port's next notice, for the egress policy.
-    pub fn take_notice(&mut self) -> Option<P::Notice>
-    where
-        P: FrameSource,
-    {
-        self.port.take_notice()
     }
 
     /// The port's wakes, for whoever waits on it: the core waits for nothing.
@@ -651,17 +584,6 @@ impl<
     /// The port, to read.
     pub const fn port(&self) -> &P {
         &self.port
-    }
-
-    /// Whether the port contradicted itself or failed, which stops
-    /// publishing.
-    pub const fn port_broken(&self) -> bool {
-        self.broken.is_some()
-    }
-
-    /// How the port broke, if it did.
-    pub const fn broken(&self) -> Option<Broken> {
-        self.broken
     }
 
     /// End the core: results, pool, the next core's brand and the port all

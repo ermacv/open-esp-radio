@@ -677,7 +677,7 @@ fn a_listener_outlives_its_address() {
         b.net.tick(at(b.now), &mut b.events);
         let demand = b.net.poll_demand(at(b.now)).unwrap();
         b.net
-            .transmit(at(b.now), demand.grant(), unproduced, &())
+            .transmit(at(b.now), demand.grant(), unproduced, |_| true, &())
             .unwrap();
         let (_, xid) = asked(&b.net.port_mut().sent.remove(0)).unwrap();
         let refusal = answered(MessageType::Nak, xid, OUR_IP);

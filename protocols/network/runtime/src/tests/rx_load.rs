@@ -1,6 +1,6 @@
 //! A receive load through the service: frames lent to a socket whose
 //! consumer takes each and returns its buffer at once, in bursts. The counts
-//! say what the turns did: frames and notices taken, empty or not, the
+//! say what the turns did: frames taken, empty or not, the
 //! port's registrations, turns, yields and waits.
 //!
 //! Its conditions: 64 octets of UDP payload a datagram, a lending socket of credit 2 (the tests' `CREDITS`), bursts of
@@ -127,15 +127,13 @@ fn a_receive_load_lends_every_frame_and_counts_its_turns() {
         run_tasks(clock, service.run(clock, &mut turns), drive);
         let state = wire.0.borrow();
         std::println!(
-            "rx-load frames {} lent {lent} | turns {} yields {} waits {} | takes {} empty {} | notices {} empty {} | registers {}",
+            "rx-load frames {} lent {lent} | turns {} yields {} waits {} | takes {} empty {} | registers {}",
             BURSTS * BURST,
             turns.turns,
             turns.yields,
             turns.waits,
             state.takes,
             state.empty_takes,
-            state.notice_takes,
-            state.empty_notices,
             state.registers,
         );
         assert_eq!(lent, BURSTS * BURST, "every frame lent");

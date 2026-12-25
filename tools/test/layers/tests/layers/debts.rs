@@ -589,7 +589,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         1,
         "764/4",
     ),
-    ("protocols/network/runtime/src/device.rs::_room", 1, "724/6"),
     (
         "protocols/network/runtime/src/service.rs::_first",
         1,
@@ -603,11 +602,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     (
         "protocols/network/runtime/src/service.rs::_room_is_proven",
         2,
-        "724/6",
-    ),
-    (
-        "protocols/network/runtime/src/service.rs::_settled",
-        1,
         "724/6",
     ),
     (

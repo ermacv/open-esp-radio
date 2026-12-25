@@ -195,7 +195,7 @@ fn a_refusal_in_the_middle_of_a_turn_loses_nothing() {
             in_turn(&sent[1..]);
             let steps = policy.0.borrow()[mark..].to_vec();
             let mut expected = std::vec![Step::Accepted; 5];
-            expected.push(Step::Published(PublishEnd::Refused));
+            expected.push(Step::Published(PublishEnd::NoBuffer));
             let publishing = steps
                 .split(|step| *step == Step::Turn)
                 .find(|turn| turn.contains(&Step::Accepted))
@@ -351,7 +351,7 @@ fn one_turn_sends_its_budget_in_turn() {
             in_turn(&sent[1..]);
             let steps = policy.0.borrow()[mark..].to_vec();
             let mut expected = std::vec![Step::Accepted; crate::service::TURN_FRAMES];
-            expected.push(Step::Published(PublishEnd::Budget));
+            expected.push(Step::Published(PublishEnd::Chose));
             let publishing = steps
                 .split(|step| *step == Step::Turn)
                 .find(|turn| turn.contains(&Step::Accepted))

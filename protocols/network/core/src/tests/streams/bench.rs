@@ -313,7 +313,13 @@ impl<B: core::fmt::Debug> Bench<'_, B> {
             while let Some(demand) = self.net.poll_demand(at(self.now)) {
                 passes.one();
                 self.net
-                    .transmit(at(self.now), demand.grant(), super::super::unproduced, &())
+                    .transmit(
+                        at(self.now),
+                        demand.grant(),
+                        super::super::unproduced,
+                        |_| true,
+                        &(),
+                    )
                     .unwrap();
             }
             let sent: Vec<_> = self.net.port_mut().sent.drain(..).collect();
@@ -338,12 +344,16 @@ impl<B: core::fmt::Debug> Bench<'_, B> {
         self.net.tick(at(self.now), &mut self.events);
         while let Some(demand) = self.net.poll_demand(at(self.now)) {
             passes.one();
-            let sent =
-                self.net
-                    .transmit(at(self.now), demand.grant(), super::super::unproduced, &());
+            let sent = self.net.transmit(
+                at(self.now),
+                demand.grant(),
+                super::super::unproduced,
+                |_| true,
+                &(),
+            );
             match sent {
                 Ok(_) => {}
-                Err(Unsent::Port(_) | Unsent::Rejected(_)) => break,
+                Err(Unsent::NoBuffer | Unsent::SlotTooShort) => break,
                 Err(other) => panic!("a segment that is ready can be written: {other:?}"),
             }
             let asked = self.net.port_mut().sent.last().is_some_and(|frame| {

@@ -84,7 +84,6 @@ fn worked(counted: &Diagnosis) -> Worked {
             intake: cycles(Stage::Intake),
             returns: cycles(Stage::Returns),
             receive: cycles(Stage::Receive),
-            notices: cycles(Stage::Notices),
             publish: cycles(Stage::Publish),
             settle: cycles(Stage::Settle),
             waiting: cycles(Stage::Waiting),

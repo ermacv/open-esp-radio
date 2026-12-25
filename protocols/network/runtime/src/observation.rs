@@ -27,12 +27,10 @@ pub enum RequestKind {
 pub enum PublishEnd {
     /// No work was ready, or none may go now.
     Chose,
-    /// The port refused a frame for room or link: the work stays ready.
-    Refused,
+    /// The port had no buffer to lend: the work stays ready.
+    NoBuffer,
     /// Publishing took its whole budget of frames: more may be ready.
     Budget,
-    /// The port contradicted itself.
-    Fault,
 }
 
 /// What a turn did with its local producer.
@@ -83,8 +81,7 @@ pub struct TurnEnd {
 /// [`Self::TurnBegan`] first, its requests as it takes them, one
 /// [`Self::FrameTaken`] for each received frame it took in, then [`Self::BudgetSpent`] for each socket it left
 /// requests in, then [`Self::IntakeFull`] when it took in its whole budget of
-/// received frames, one [`Self::Noticed`] for each notice of the port it
-/// handed the policy, one [`Self::Accepted`] for each frame the port took, one
+/// received frames, one [`Self::Accepted`] for each frame the port took, one
 /// [`Self::Published`] and last [`Self::TurnEnded`]. Between turns,
 /// [`Self::Local`] counts what a turn did with its producer, and what a
 /// wait registered it for.
@@ -106,12 +103,6 @@ pub enum ServiceEvent {
     FrameTaken,
     /// The turn took in its whole budget of received frames: more may wait.
     IntakeFull,
-    /// The turn took one notice of the port: one settlement of one
-    /// transmitted frame.
-    Noticed,
-    /// The turn took its whole budget of notices: more wait, and the next
-    /// turn follows after a yield.
-    NoticesFull,
     /// The port accepted a frame.
     Accepted,
     /// How the turn's publishing ended.
