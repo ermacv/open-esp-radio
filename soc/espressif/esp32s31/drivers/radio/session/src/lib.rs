@@ -243,18 +243,18 @@ impl Run {
                 reply.answer(tuned);
                 Turned::Channel(tuned)
             }
-            // Let go in the middle, a pass is due still.
-            Next::Pass => match {
+            Next::Pass => {
+                // Let go in the middle, a pass is due still.
                 drop(settled);
-                track(on.over(), with).await
-            } {
-                Ok(outcome) => Turned::Tracked(Ok(outcome)),
-                Err(PhyFault) => {
-                    self.phase = Err(PhyFault);
-                    link.stop.raise();
-                    Turned::Tracked(Err(PhyFault))
+                match track(on.over(), with).await {
+                    Ok(outcome) => Turned::Tracked(Ok(outcome)),
+                    Err(PhyFault) => {
+                        self.phase = Err(PhyFault);
+                        link.stop.raise();
+                        Turned::Tracked(Err(PhyFault))
+                    }
                 }
-            },
+            }
         }
     }
 }
