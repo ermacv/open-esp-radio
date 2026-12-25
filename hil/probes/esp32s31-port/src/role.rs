@@ -101,11 +101,13 @@ const fn individual(address: [u8; 6]) -> Option<IndividualAddress> {
     IndividualAddress::new(Eui48::new(address))
 }
 
-/// The octets of the scenario's two pairwise keys, which are no secret.
+/// The octets of the scenario's keys, which are no secret.
 const fn key(key: Key) -> [u8; 16] {
     match key {
         Key::First => [0x31; 16],
         Key::Second => [0x32; 16],
+        Key::Third => [0x33; 16],
+        Key::Fourth => [0x34; 16],
     }
 }
 

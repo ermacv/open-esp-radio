@@ -56,6 +56,9 @@ pub(crate) const fn own(identity: &Identity, at: u8) -> [u8; 6] {
     }
 }
 
+pub(crate) use as_access_point::start_bss;
+pub(crate) use as_station::{probe, probed};
+
 /// The engine in its room.
 pub(crate) fn place<'r, 'e, 'p, 'id>(
     room: &'r mut MaybeUninit<RoomOf<Engine<'r, 'e, 'p, 'id>>>,

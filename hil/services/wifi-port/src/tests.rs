@@ -19,6 +19,12 @@ fn the_longest_answer_fits_one_frame() {
             mismatched: u16::MAX,
             last: Some(u16::MAX),
         }; PEERS],
+        group: FromPeer {
+            whole: u16::MAX,
+            mismatched: u16::MAX,
+            last: Some(u16::MAX),
+        },
+        probe_requests: u16::MAX,
         lent: u16::MAX,
         copied: u16::MAX,
         earlier_key: u16::MAX,
