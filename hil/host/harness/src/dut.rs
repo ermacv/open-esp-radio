@@ -258,6 +258,9 @@ pub(crate) trait Device {
     /// after the boot `left`, without a reset of the board. Its console is left alone for
     /// `unread` first.
     fn follow_restart(&mut self, left: u64, unread: Duration) -> Result<Boot, String>;
+    /// Open the console again, which the device took off USB and put back, and return the boot
+    /// `left`, which runs on. All of it lasts at most `within`.
+    fn console_returned(&mut self, left: u64, within: Duration) -> Result<Boot, String>;
     /// What the image the device runs was built with.
     fn built(&self) -> &oer_build_image_bundle::BuildChoice;
     /// End the case's profile, for a case that judges it.
@@ -315,6 +318,39 @@ impl Device for Dut<'_> {
         let what = "the power cycle";
         let (link, answered) = self.reopen(what)?;
         self.take(link, answered, previous, what)
+    }
+
+    fn console_returned(&mut self, left: u64, within: Duration) -> Result<Boot, String> {
+        self.let_go_running();
+        let until = std::time::Instant::now() + within;
+        let mut last = String::from("no opening was made");
+        loop {
+            let rest = until.saturating_duration_since(std::time::Instant::now());
+            if rest.is_zero() {
+                return Err(format!(
+                    "the console did not come back within {within:?}: {last}"
+                ));
+            }
+            match self.board.connect() {
+                Ok(link) => match link.boot(self.reconnect.hello.min(rest)) {
+                    Ok(boot) => {
+                        let id = boot.boot_id;
+                        self.link = Some(link);
+                        return if id == left {
+                            Ok(boot)
+                        } else {
+                            Err(format!("boot {id:016x} answered and not {left:016x}"))
+                        };
+                    }
+                    Err(error) => {
+                        last = error.to_string();
+                        self.let_go(link);
+                    }
+                },
+                Err(error) => last = error,
+            }
+            std::thread::sleep(self.reconnect.pause.min(Duration::from_millis(100)));
+        }
     }
 
     fn follow_restart(&mut self, left: u64, unread: Duration) -> Result<Boot, String> {

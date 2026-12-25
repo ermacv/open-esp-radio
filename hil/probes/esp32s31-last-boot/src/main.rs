@@ -4,6 +4,8 @@
 //! (`hil/services/last-boot`). See the README.
 
 #[cfg(target_arch = "riscv32")]
+mod console_reset;
+#[cfg(target_arch = "riscv32")]
 mod image;
 #[cfg(target_arch = "riscv32")]
 #[expect(

@@ -352,6 +352,11 @@ impl<'a> Cx<'a> {
         self.only_mut()?.follow_restart()
     }
 
+    /// [`DeviceCx::console_returned`] on the device.
+    pub fn console_returned(&mut self, within: Duration) -> Result<Duration, Failure> {
+        self.only_mut()?.console_returned(within)
+    }
+
     /// [`DeviceCx::follow_restart_unread`] on the device.
     pub fn follow_restart_unread(&mut self, unread: Duration) -> Result<&Boot, Failure> {
         self.only_mut()?.follow_restart_unread(unread)
@@ -540,6 +545,27 @@ impl<'a> DeviceCx<'a> {
     /// now: it starts as on a charger.
     pub fn follow_restart_unread(&mut self, unread: Duration) -> Result<&Boot, Failure> {
         self.followed(unread)
+    }
+
+    /// Continue on the boot the case is on, whose device took its console off USB and put it
+    /// back: the console is opened again, and the same boot has to answer, all of it within
+    /// `within`. A request that was not answered before is not sent again, and ends here. Another
+    /// boot fails the case; no answer leaves it incomplete.
+    pub fn console_returned(&mut self, within: Duration) -> Result<Duration, Failure> {
+        let began = std::time::Instant::now();
+        let boot = self
+            .dut
+            .console_returned(self.boot.boot_id, within)
+            .map_err(|reason| {
+                if reason.contains("answered and not") {
+                    Failure::Fail(reason)
+                } else {
+                    Failure::Incomplete(reason)
+                }
+            })?;
+        self.boot = boot;
+        self.unconfirmed = None;
+        Ok(began.elapsed())
     }
 
     fn followed(&mut self, unread: Duration) -> Result<&Boot, Failure> {

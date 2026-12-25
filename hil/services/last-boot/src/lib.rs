@@ -11,6 +11,12 @@ oer_protocols_hil_protocol::messages! {
     endpoint End = "last-boot/end" => Ending;
     endpoint SayWell = "last-boot/well" => Well;
     endpoint AskStart = "last-boot/start" => Started;
+    endpoint TryReset = "last-boot/try-console-reset" => Trying;
+    endpoint AskTimes = "last-boot/console-times" => Times;
+    endpoint AskWords = "last-boot/console-words" => Words;
+    topic Trying = "last-boot/trying-console-reset";
+    topic Times = "last-boot/console-times-seen";
+    topic Words = "last-boot/console-words-seen";
     topic Ending = "last-boot/ending";
     topic Well = "last-boot/said-well";
     topic Started = "last-boot/started";
@@ -85,6 +91,69 @@ pub struct Started {
     pub causes: [u8; CAUSES],
 }
 
+/// Do this to the console's block once the answer is out.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct TryReset(pub Variant);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Variant {
+    /// Nothing is written: what comes is the program's own way back.
+    Nothing,
+    /// The block's reset set and cleared.
+    Pulse,
+    /// The leave for so long, then the pulse.
+    LeaveAndPulse { micros: u32 },
+    /// The leave for so long, then the pad as it was, without a pulse.
+    LeaveAndReturn { micros: u32 },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Trying;
+
+/// What came of the last try. Its arrival tells the program that the host is there.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskTimes;
+
+/// Microseconds from the end of the last write, none for what was not seen.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Times {
+    /// The first start of a frame.
+    pub frame: Option<u32>,
+    /// The bus first read in its reset, and first read out of it after that.
+    pub bus_in_reset: Option<u32>,
+    pub bus_stands: Option<u32>,
+    /// The program made its own way back, for want of a host.
+    pub own_way_back: Option<u32>,
+    pub asked: Option<u32>,
+}
+
+/// The block's words at a moment ([`MOMENTS`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskWords(pub u8);
+
+/// The moments that words are kept of.
+pub const MOMENTS: [&str; 8] = [
+    "received", "before", "held", "released", "1ms", "10ms", "100ms", "1000ms",
+];
+/// The block's words from `EP1_CONF` on: `EP1` before it is the FIFO, whose read takes an octet.
+pub const BLOCK_WORDS: usize = 32;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Words {
+    pub taken: bool,
+    pub block: [u32; BLOCK_WORDS],
+    /// `USB_DEVICE_CTRL0` and `SYS_HP_USB_DEVICE_CTRL`.
+    pub clocks: [u32; 2],
+}
+
+impl Words {
+    pub const NONE: Self = Self {
+        taken: false,
+        block: [0; BLOCK_WORDS],
+        clocks: [0; 2],
+    };
+}
+
 /// Say that this start is well.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct SayWell;
@@ -99,5 +168,8 @@ oer_protocols_hil_agent::service! {
         End(End) => command end,
         SayWell(SayWell) => command say_well,
         AskStart(AskStart) => command ask_start,
+        TryReset(TryReset) => command try_reset,
+        AskTimes(AskTimes) => command ask_times,
+        AskWords(AskWords) => command ask_words,
     }
 }

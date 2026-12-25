@@ -13,6 +13,8 @@ build = "build.rs"
 oer-hil-services-last-boot = { path = "../../services/last-boot" }
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-portable-machine-mmio = { path = "../../../portable/machine/mmio" }
+oer-soc-espressif-esp32s31-pac = { path = "../../../soc/espressif/esp32s31/pac" }
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }

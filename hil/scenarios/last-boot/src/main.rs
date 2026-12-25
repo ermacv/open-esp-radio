@@ -6,6 +6,8 @@
 //! before it left; every step is measured before any is judged. Another cuts the power again
 //! and again: each start has to answer. See the README.
 
+mod console;
+
 use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
@@ -44,6 +46,22 @@ const UNREAD_AT_LEAST: Duration = Duration::from_millis(200);
 const GONE: Duration = Duration::from_secs(20);
 
 const CASES: &[Case] = &[
+    Case {
+        name: "console-words",
+        run: console::power_on_words,
+    },
+    Case {
+        name: "console-ways-back",
+        run: console::ways_back,
+    },
+    Case {
+        name: "console-reset",
+        run: console::tries,
+    },
+    Case {
+        name: "console-end",
+        run: console::end_well,
+    },
     Case {
         name: "each-end-is-told",
         run,

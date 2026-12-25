@@ -80,7 +80,12 @@ oer_soc_espressif_family_contracts_layout::retained_static! {
 /// The console's state: only the console's future touches it.
 static WRITER: Place<First, Writer> = Place::new(Writer::new());
 /// What the host asked, on its way to the future that ends the program.
-type Asks = WakingSpscQueue<Way, 1, Notify, Notify>;
+type Asks = WakingSpscQueue<Order, 1, Notify, Notify>;
+#[derive(Clone, Copy)]
+enum Order {
+    End(Way),
+    Try(service::Variant),
+}
 /// How a wait of either end is told: both run on hart 0.
 type Notify = AtomicWaker;
 static ASKS: Place<Next<First>, Asks> = Place::new(WakingSpscQueue::new());
@@ -144,6 +149,7 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
         causes,
     };
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
+    let seen = crate::console_reset::Seen::received();
     // The pads stay held by this frame, which lives as long as the program.
     let (mut console, _pads) = CONSOLE.open(&hart.on_hart(), hart.router(), console_usb)?;
     let (writer, rights) = chip.rights.next();
@@ -153,6 +159,8 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
         ask,
         well: hart.well(),
         started,
+        seen: &seen,
+        timer: own.timer(),
     };
     let mut observer = Observing;
     let serve = pin!(oer_hil_agent::serve::<Request, _, _>(
@@ -179,7 +187,7 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
         .bind(trap, lines.irq2)
         .open_for_good(&hart.on_hart());
     let timer = own.timer();
-    let end = pin!(async { end(asked, timer, chip.cores, lines.line2).await });
+    let end = pin!(async { end(asked, timer, chip.cores, lines.line2, &seen).await });
     hart.run(
         own,
         chip.watchdogs.rtc,
@@ -234,19 +242,35 @@ struct Observing;
 impl service::Observer for Observing {}
 
 /// The host's end of what it asks.
-struct Asking {
-    ask: WakingSpscSender<'static, Way, 1, Notify, Notify>,
+struct Asking<'s> {
+    ask: WakingSpscSender<'static, Order, 1, Notify, Notify>,
     well: Well,
     started: Started,
+    seen: &'s crate::console_reset::Seen,
+    timer: Timer<'s>,
 }
 
-impl service::Commander for Asking {
+impl service::Commander for Asking<'_> {
+    async fn try_reset(
+        &mut self,
+        service::TryReset(variant): service::TryReset,
+    ) -> service::Trying {
+        self.ask.ready().await.send(Order::Try(variant));
+        service::Trying
+    }
+    async fn ask_times(&mut self, _: service::AskTimes) -> service::Times {
+        self.seen.asked(self.timer.now())
+    }
+    async fn ask_words(&mut self, service::AskWords(moment): service::AskWords) -> service::Words {
+        self.seen.words(moment)
+    }
+
     async fn ask_start(&mut self, _: AskStart) -> Started {
         self.started
     }
 
     async fn end(&mut self, End(way): End) -> Ending {
-        self.ask.ready().await.send(way);
+        self.ask.ready().await.send(Order::End(way));
         Ending
     }
 
@@ -261,14 +285,26 @@ const LEAVES: Duration = Duration::from_millis(200);
 
 /// End the program in the way the host asks.
 async fn end(
-    mut asked: WakingSpscReceiver<'static, Way, 1, Notify, Notify>,
+    mut asked: WakingSpscReceiver<'static, Order, 1, Notify, Notify>,
     timer: Timer<'_>,
     cores: Cores,
     trap: FromCpu2,
+    seen: &crate::console_reset::Seen,
 ) -> ! {
     let way = loop {
-        if let Some(way) = asked.try_receive() {
-            break way;
+        match asked.try_receive() {
+            Some(Order::End(way)) => break way,
+            Some(Order::Try(variant)) => {
+                if let Some(left) = timer.now().checked_add(LEAVES) {
+                    timer.wait_until(left).await;
+                }
+                if !crate::console_reset::tried(seen, &timer, variant).await {
+                    // The second failure of its row, so the widest reset.
+                    program_fault(cores, name!("no-host-came-back"; 32))
+                }
+                continue;
+            }
+            None => {}
         }
         asked.ready().await;
     };
