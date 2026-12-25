@@ -1,8 +1,7 @@
 //! A restart of the radio level's task, as the pair's two probes make it for the host.
 
 use oer_hil_services_radio_pair as service;
-use oer_portable_time_contracts_clock::Clock as _;
-use oer_portable_time_embassy::EmbassyClock;
+use oer_portable_time_contracts_clock::Timer;
 
 /// The owner's part of a restart, after the radio level's task answered
 /// the end: the end taken, a late pend of the still enabled line, the
@@ -11,6 +10,7 @@ use oer_portable_time_embassy::EmbassyClock;
 /// counted after a settle of a millisecond each.
 pub(crate) async fn restart<H, S: 'static, K>(
     line: &mut oer_soc_espressif_family_platform_executor::LevelLine<H, K>,
+    timer: &impl Timer,
     hart: &oer_portable_machine_riscv::OnHart<0>,
     pend: impl Fn(&oer_portable_machine_riscv::OnHart<0>),
     polls: &core::sync::atomic::AtomicU32,
@@ -25,29 +25,28 @@ where
     let before = polls.load(Relaxed);
     // The line is still enabled: the entry finds the place ended.
     pend(hart);
-    settle().await;
+    settle(timer).await;
     let late_polls = polls.load(Relaxed).wrapping_sub(before);
     let resting = line.retire(ended, hart);
     if let service::DisabledPend::With = disabled {
         pend(hart);
-        settle().await;
+        settle(timer).await;
     }
     let before = polls.load(Relaxed);
     line.start(resting, start, hart);
-    settle().await;
+    settle(timer).await;
     service::LevelRestarted::Restarted {
         late_polls,
         start_polls: polls.load(Relaxed).wrapping_sub(before),
     }
 }
 
-/// A millisecond on the application's clock.
-async fn settle() {
-    use oer_portable_time_contracts_clock::Timer as _;
-    if let Some(at) = EmbassyClock
+/// A millisecond on the application's timer.
+async fn settle(timer: &impl Timer) {
+    if let Some(at) = timer
         .now()
         .checked_add(oer_portable_time_values::Duration::from_millis(1))
     {
-        EmbassyClock.wait_until(at).await;
+        timer.wait_until(at).await;
     }
 }

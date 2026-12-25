@@ -8451,7 +8451,7 @@ const NO_STEP: &str = "no step: name it in the plan";
 const CLAIMS: &[(&str, usize, &str)] = &[
     (
         "hil/probes/esp32s31-case-c-sender/src/image.rs",
-        5,
+        1,
         BY_RADIO_PROBES,
     ),
     (
@@ -8476,7 +8476,7 @@ const CLAIMS: &[(&str, usize, &str)] = &[
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",
-        7,
+        1,
         BY_RADIO_PROBES,
     ),
     (
@@ -11348,12 +11348,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "hil/probes/esp32s31-case-c-sender/src/main.rs",
         "clippy::cast_possible_truncation",
-        1,
-        BY_RADIO_PROBES,
-    ),
-    (
-        "hil/probes/esp32s31-case-c-sender/src/main.rs",
-        "clippy::let_underscore_must_use",
         1,
         BY_RADIO_PROBES,
     ),

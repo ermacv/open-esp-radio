@@ -9,7 +9,6 @@ invalid-hart = "HW_PANIC_SOURCE: soc/espressif/esp32s31/facts/chip.toml [interru
 # The step a site leaves at, where our own software causes it (the debts page).
 [steps]
 hart1 = "tasks/733, request 3: hart 1"
-radio-probes = "tasks/733, request 4: the radio's probes"
 small-blocks = "tasks/734: the small peripherals"
 comparator = "tasks/733, request 5: a comparator an executor"
 pump = "step 17: the pump, the entry and the images with a radio and a network"
@@ -220,23 +219,13 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "soc/espressif/esp32s31/bootstrap/src/profile/startup.rs:crate::profile::startup:retained-slot:retained_static:1" = { owner = "soc/espressif/esp32s31/bootstrap", classes = ["unexpected-hardware"], stays = "mechanism" }
 "soc/espressif/esp32s31/bootstrap/src/profile/startup.rs:crate::profile::startup::impl BootProfile for S31::reset_all:terminal-reference:reset_all:1" = { owner = "soc/espressif/esp32s31/bootstrap", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
 
-# hil/probes/esp32s31-case-c-sender/src/diagnostic.rs
-"hil/probes/esp32s31-case-c-sender/src/diagnostic.rs:crate::diagnostic:retained-slot:retained_static:1" = { owner = "hil/probes/esp32s31-case-c-sender", classes = ["configuration-boot", "cpu-exception", "rust-panic"], leaves = "radio-probes", stays = "hardware" }
-"hil/probes/esp32s31-case-c-sender/src/diagnostic.rs:crate::diagnostic::report_previous:terminal-reference:fatal_halt:1" = { owner = "hil/probes/esp32s31-case-c-sender", classes = ["cpu-exception", "rust-panic"], leaves = "radio-probes", stays = "hardware" }
-
 # hil/probes/esp32s31-case-c-sender/src/image.rs
-"hil/probes/esp32s31-case-c-sender/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-case-c-sender", classes = ["rust-panic"], leaves = "radio-probes" }
-"hil/probes/esp32s31-case-c-sender/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-case-c-sender", classes = ["configuration-boot"], leaves = "radio-probes" }
-"hil/probes/esp32s31-case-c-sender/src/image.rs:crate::image::main:reset-method:reset:1" = { owner = "hil/probes/esp32s31-case-c-sender", classes = ["configuration-boot", "software-invariant", "unexpected-hardware"], leaves = "radio-probes", stays = "hardware" }
-"hil/probes/esp32s31-case-c-sender/src/image.rs:crate::image::fail:terminal-entry:fail:1" = { owner = "hil/probes/esp32s31-case-c-sender", classes = ["configuration-boot"], leaves = "radio-probes" }
-"hil/probes/esp32s31-case-c-sender/src/image.rs:crate::image::fail:terminal-reference:boot_failure:1" = { owner = "hil/probes/esp32s31-case-c-sender", classes = ["configuration-boot"], leaves = "radio-probes" }
+"hil/probes/esp32s31-case-c-sender/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-case-c-sender", classes = ["rust-panic"], leaves = "exception-path" }
+"hil/probes/esp32s31-case-c-sender/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-case-c-sender", classes = ["unexpected-hardware"], stays = "mechanism" }
 
 # hil/probes/esp32s31-rx-ring/src/image.rs
-"hil/probes/esp32s31-rx-ring/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-rx-ring", classes = ["rust-panic"], leaves = "radio-probes" }
-"hil/probes/esp32s31-rx-ring/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-rx-ring", classes = ["configuration-boot"], leaves = "radio-probes" }
-"hil/probes/esp32s31-rx-ring/src/image.rs:crate::image::main:reset-method:reset:1" = { owner = "hil/probes/esp32s31-rx-ring", classes = ["configuration-boot", "software-invariant", "unexpected-hardware"], leaves = "radio-probes", stays = "hardware" }
-"hil/probes/esp32s31-rx-ring/src/image.rs:crate::image::fail:terminal-entry:fail:1" = { owner = "hil/probes/esp32s31-rx-ring", classes = ["configuration-boot"], leaves = "radio-probes" }
-"hil/probes/esp32s31-rx-ring/src/image.rs:crate::image::fail:terminal-reference:boot_failure:1" = { owner = "hil/probes/esp32s31-rx-ring", classes = ["configuration-boot"], leaves = "radio-probes" }
+"hil/probes/esp32s31-rx-ring/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-rx-ring", classes = ["rust-panic"], leaves = "exception-path" }
+"hil/probes/esp32s31-rx-ring/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-rx-ring", classes = ["unexpected-hardware"], stays = "mechanism" }
 "hil/probes/esp32s31-rx-ring/src/image.rs:crate::image::warm_reset:terminal-entry:warm_reset:1" = { owner = "hil/probes/esp32s31-rx-ring", classes = ["requested-reset"], stays = "hardware" }
 "hil/probes/esp32s31-rx-ring/src/image.rs:crate::image::warm_reset:terminal-reference:reset_recording:1" = { owner = "hil/probes/esp32s31-rx-ring", classes = ["requested-reset"], stays = "hardware" }
 
