@@ -28,6 +28,8 @@ const GROUP: u32 = 21;
 /// The MSDU of the client that sleeps, and those of the other.
 const A: (u32, WmmUserPriority) = (1, WmmUserPriority::UP0);
 const B: u32 = 11;
+/// The Null that answers a poll of client A which finds nothing, of voice.
+const NULL: u32 = 2;
 const CATEGORIES: [WmmAccessCategory; 2] = [BEST_EFFORT, WmmAccessCategory::Voice];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -72,6 +74,8 @@ enum Fact {
     LeftAndLetTheGroupGo,
     /// The client polled in the window, and was answered behind it.
     PolledInTheWindow,
+    /// A poll of it found nothing.
+    AnsweredByANull,
 }
 
 /// How far a search goes.
@@ -152,6 +156,15 @@ struct World<'w, 'id> {
     problems: Vec<&'static str>,
 }
 
+/// Which of them `frame` is.
+fn name(frame: &[u8]) -> Option<u32> {
+    if frame[0] == 0xc8 {
+        Some(NULL)
+    } else {
+        named(frame)
+    }
+}
+
 fn of_group(id: u32) -> bool {
     id >= GROUP
 }
@@ -160,6 +173,8 @@ impl World<'_, '_> {
     const fn category(&self, id: u32) -> WmmAccessCategory {
         if id == B {
             self.left.b.access_category()
+        } else if id == NULL {
+            WmmAccessCategory::Voice
         } else {
             BEST_EFFORT
         }
@@ -170,7 +185,7 @@ impl World<'_, '_> {
             return None;
         }
         let published = self.around.port.published().iter().rev();
-        let mut ids = published.filter_map(|went| named(&went.frames[0]));
+        let mut ids = published.filter_map(|went| name(&went.frames[0]));
         ids.find(|id| self.category(*id) == of)
     }
 
@@ -362,8 +377,11 @@ impl World<'_, '_> {
             .map(|went| went.frames[0].clone())
             .collect();
         for frame in &published {
-            let (id, more) = (named(frame).unwrap(), frame[1] & 0x20 != 0);
+            let (id, more) = (name(frame).unwrap(), frame[1] & 0x20 != 0);
             if !of_group(id) {
+                if id == NULL {
+                    self.reached.push(Fact::AnsweredByANull);
+                }
                 if self.open && more_of_the_group {
                     self.problems
                         .push("G3 a client's frame went before the group's");
@@ -531,6 +549,7 @@ fn search_every_order_of_the_group_beside_a_poll() {
         Fact::WentBehindABeacon,
         Fact::AClientWaited,
         Fact::PolledInTheWindow,
+        Fact::AnsweredByANull,
     ];
     let of = |path: &[Move]| replay(POLLS, path);
     search("the group beside a poll", 60_000, &must, of);

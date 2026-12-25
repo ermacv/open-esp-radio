@@ -248,6 +248,8 @@ struct Bench<'p> {
     link: Option<PeerLink>,
     /// What the members ask of every transmitter, as the engine was told last.
     protection: Option<ApBssProtection>,
+    /// The switch that it was told last.
+    switch: Option<BssSwitch>,
 }
 
 /// A frame that is on its way.
@@ -360,6 +362,7 @@ impl<'p> Bench<'p> {
             made: None,
             link: None,
             protection: None,
+            switch: None,
             curve: CurveEngine::Runs,
         }
     }
@@ -453,6 +456,7 @@ impl<'p> Bench<'p> {
                     ApNotice::Started => "started".to_string(),
                     ApNotice::NotStarted(why) => format!("not started {why:?}"),
                     ApNotice::Stopped => "stopped".to_string(),
+                    ApNotice::Switches(switches) => format!("switches {switches:?}"),
                     ApNotice::Joined { client, .. } => format!("{}: joined", client.get()),
                     ApNotice::Left { client, cause, .. } => {
                         format!("{}: left {cause:?}", client.get())
@@ -504,6 +508,11 @@ impl<'p> Bench<'p> {
                 let end = BssEnd::Protected(ticket, Done::Done);
                 self.ap.bss_ended(end, at(self.now));
                 None
+            }
+            BssCommand::Switch(_, switch) => {
+                let word = format!("switch to {}", switch.target.get().number());
+                self.switch = Some(switch);
+                Some(word)
             }
             BssCommand::Stop(_) => Some("bss stops".to_string()),
         }

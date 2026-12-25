@@ -232,7 +232,9 @@ fn a_poll_brings_a_sleeper_the_reply_that_it_is_owed() {
                 };
                 assert_eq!(waits(engine, &around, 0), left);
                 super::sleep::polls(engine, &mut around);
-                assert_eq!(super::sleep::sent(&around).len(), usize::from(data));
+                // The next brings the data, or a Null that says that nothing waits.
+                let next = if data { std::vec![1] } else { std::vec![] };
+                assert_eq!(super::sleep::sent(&around), [(next, false, false)]);
             });
         }
     }

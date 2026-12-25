@@ -168,9 +168,10 @@ pub(crate) fn start_bss(on: On<'_, '_, '_, '_, '_>, group: Protection) -> Result
                 }
             }
         }
-        Some(BssEnd::Frame(..) | BssEnd::Protected(..) | BssEnd::Stopped(..)) | None => {
-            Err(Refusal::StepFailed)
-        }
+        Some(
+            BssEnd::Frame(..) | BssEnd::Protected(..) | BssEnd::Switches(..) | BssEnd::Stopped(..),
+        )
+        | None => Err(Refusal::StepFailed),
     }
 }
 

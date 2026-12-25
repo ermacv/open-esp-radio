@@ -36,3 +36,25 @@ fn power_save_changes_only_the_power_management_bit() {
     active[1] |= 0x10;
     assert_eq!(sleeping, active);
 }
+
+#[test]
+fn an_access_points_null_is_from_the_ds_and_of_its_clients_qos() {
+    let null = |qos| {
+        let frame = ApNullFrame {
+            client: Eui48::new([4; 6]),
+            bssid: Eui48::new([2; 6]),
+            sequence_number: SequenceNumber::new(7).unwrap(),
+            qos,
+        };
+        let (octets, length) = frame.to_bytes();
+        length.prefix(&octets).to_vec()
+    };
+    let mut expected = std::vec![0x48, 0x02, 0, 0];
+    expected.extend([4; 6]);
+    expected.extend([2; 12]);
+    expected.extend([0x70, 0]);
+    assert_eq!(null(PeerQos::NonQos), expected);
+    expected[0] = 0xc8;
+    expected.extend([7, 0]);
+    assert_eq!(null(PeerQos::Qos), expected);
+}

@@ -526,7 +526,7 @@ fn a_data_frame_without_a_link_is_answered_by_the_sender_s_state() {
         "a stranger's data",
         [
             "reply: deauthentication 6",
-            "reply: deauthentication 7",
+            "reply: disassociation 7",
             "=",
             "=",
             "=",

@@ -437,8 +437,8 @@ pub trait Parts<
     /// its end.
     fn rest_behind(&self, _going: &mut QueueSet<PEERS>, _now: Instant) {}
 
-    /// `peer`'s poll was answered, or nothing is left to answer it with.
-    fn poll_ended(&mut self, peer: Peer<PEERS>);
+    /// The poll of `peer`, which sleeps, is `next`.
+    fn poll_is(&mut self, peer: Peer<PEERS>, next: Retrieval);
 
     /// `peer`'s link, when it has one.
     fn link_of(&self, peer: Peer<PEERS>) -> Option<&PeerLink>;
@@ -708,11 +708,11 @@ macro_rules! of_one_part {
             )
         }
 
-        fn poll_ended(&mut self, peer: Peer<$peers>) {
+        fn poll_is(&mut self, peer: Peer<$peers>, next: Retrieval) {
             $at!(
                 self,
                 peer,
-                |part, own| part.poll_is(own, Retrieval::Nothing),
+                |part, own| part.poll_is(own, next),
                 |_ap, _group| {}
             );
         }
@@ -2095,6 +2095,14 @@ impl<
         if sleeps { Sleeper::One } else { Sleeper::None }
     }
 
+    /// The poll of `peer`; `None` of one that listens.
+    fn poll(&self, peer: PeerOf<I, COUNT>) -> Option<Retrieval> {
+        match self.plane.linked(peer)?.kept.sleep {
+            Sleep::Asleep { poll, .. } => Some(poll),
+            Sleep::Awake => None,
+        }
+    }
+
     /// The poll of `peer`, which sleeps, is `next`; of one that listens nothing changes.
     fn poll_is(&mut self, peer: PeerOf<I, COUNT>, next: Retrieval) {
         if let Some(linked) = self.plane.linked_mut(peer)
@@ -2179,7 +2187,7 @@ impl<
                 Retrieval::Owed if self.sealed(peer) && self.replies(peer) => Goes::Reply,
                 Retrieval::Owed => Goes::Next,
                 Retrieval::Sent(tid) => Goes::Again(tid),
-                Retrieval::Reply => Goes::Reply,
+                Retrieval::Empty | Retrieval::Reply => Goes::Reply,
             },
         }
     }
@@ -2206,14 +2214,14 @@ impl<
         }
     }
 
-    /// The reply of a receive agreement, or the SA Query Request, that the interface wrote for
-    /// `peer` and that waits.
-    fn laid_reply(&self, peer: PeerOf<I, COUNT>) -> Option<&Lying> {
+    /// What the interface wrote for `peer` that waits and that a poll brings: a reply of a receive
+    /// agreement, the SA Query Request, or the Null of a poll that found nothing.
+    fn laid_answer(&self, peer: PeerOf<I, COUNT>) -> Option<&Lying> {
         self.written.lies().filter(|lying| {
             lying.waits()
                 && matches!(
                     lying.id.kind,
-                    OwnKind::Response(_) | OwnKind::Delba(_) | OwnKind::Query
+                    OwnKind::Response(_) | OwnKind::Delba(_) | OwnKind::Query | OwnKind::Empty
                 )
                 && self
                     .plane
@@ -2225,7 +2233,9 @@ impl<
     /// Whether a reply of a receive agreement or our SA Query Request waits for `peer`, owed or
     /// laid.
     fn replies(&self, peer: PeerOf<I, COUNT>) -> bool {
-        self.laid_reply(peer).is_some() || self.owes_reply(peer)
+        self.laid_answer(peer)
+            .is_some_and(|lying| lying.id.kind != OwnKind::Empty)
+            || self.owes_reply(peer)
     }
 
     /// Whether one of them is owed to `peer`.
@@ -2312,7 +2322,11 @@ impl<
             .filter(|_| sealed);
         match goes {
             Goes::All => {}
-            Goes::Reply => return reply,
+            Goes::Reply => {
+                // A reply that came meanwhile answers the poll as well.
+                let empty = self.poll(peer) == Some(Retrieval::Empty);
+                return reply.or(empty.then_some(Owed::Empty));
+            }
             Goes::Nothing | Goes::Next | Goes::Again(_) | Goes::Ahead | Goes::First => return None,
         }
         if let Asked::Rests(whom, ask) = self.asked
@@ -2397,6 +2411,7 @@ impl<
                 tid,
             }),
             Owed::Request(tid, _) => self.plane.bar_written(peer.queue(tid)),
+            Owed::Empty => {}
             Owed::Null(_) => self.says = Says::Written,
             Owed::Query(_) => {
                 if let Query::Waits(transaction, how) = self.query(peer) {
@@ -2426,13 +2441,15 @@ impl<
             }),
             OwnKind::Request(tid) => tid.select(&linked.link.windows).is_some(),
             OwnKind::Null(_) => return true,
-            OwnKind::Ask(_) | OwnKind::Query | OwnKind::Given => true,
+            OwnKind::Ask(_) | OwnKind::Query | OwnKind::Empty | OwnKind::Given => true,
         };
         let goes = match lying.id.kind {
             // A poll brings it, and again after a miss.
             OwnKind::Response(_) | OwnKind::Delba(_) | OwnKind::Query => {
                 matches!(self.goes(peer), Goes::All | Goes::Reply)
             }
+            // Of a client that woke nobody needs it.
+            OwnKind::Empty => self.goes(peer) == Goes::Reply,
             OwnKind::Request(_) | OwnKind::Ask(_) | OwnKind::Null(_) | OwnKind::Given => {
                 self.goes(peer) == Goes::All
             }
@@ -2667,7 +2684,7 @@ impl<
         let Some((peer, _)) = self
             .plane
             .of_serial(link)
-            .filter(|(peer, _)| self.laid_reply(*peer).is_some())
+            .filter(|(peer, _)| self.laid_answer(*peer).is_some())
         else {
             return;
         };
@@ -2766,7 +2783,7 @@ impl<
     fn own_came(&mut self, came: Came) {
         // A client that sleeps was sent its answer.
         if let Came::Went(OwnId {
-            kind: OwnKind::Response(_) | OwnKind::Delba(_) | OwnKind::Query,
+            kind: OwnKind::Response(_) | OwnKind::Delba(_) | OwnKind::Query | OwnKind::Empty,
             ..
         }) = came
             && let Some(link) = self.written.lies().map(|lying| lying.link)
@@ -2848,6 +2865,7 @@ impl<
                 self.query_is(peer, next);
             }
             OwnKind::Request(tid) => self.plane.request_ended(peer.queue(tid), fate),
+            OwnKind::Empty => self.replied(peer, fate),
             OwnKind::Ask(_) | OwnKind::Null(_) | OwnKind::Given => {}
         }
     }
@@ -2858,7 +2876,8 @@ impl<
     fn replied(&mut self, peer: PeerOf<I, COUNT>, fate: Fate) {
         if let Some(linked) = self.plane.linked_mut(peer)
             && let Sleep::Asleep { poll, .. } = &mut linked.kept.sleep
-            && (*poll == Retrieval::Reply || (*poll == Retrieval::Owed && fate == Fate::Answered))
+            && (matches!(*poll, Retrieval::Reply | Retrieval::Empty)
+                || (*poll == Retrieval::Owed && fate == Fate::Answered))
         {
             *poll = Retrieval::Nothing;
         }

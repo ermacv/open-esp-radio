@@ -197,10 +197,11 @@ fn a_poll_brings_one_msdu_of_the_highest_category() {
         let one = |id, more| (std::vec![id], more, false);
         let all = [one(4, true), one(1, true), one(2, true), one(3, false)];
         assert_eq!(sent(&around), all);
-        // The next finds nothing, and what comes later waits for another.
+        // The next finds nothing and is told so, and what comes later waits for another.
         polls(engine, &mut around);
         offer(engine, &mut around, (CLIENT_A, UP0), 5..6);
-        assert_eq!(sent(&around).len(), 4);
+        ends(engine, &mut around, VOICE, Air::Ack);
+        assert_eq!(sent(&around)[4..], [(std::vec![], false, false)]);
         polls(engine, &mut around);
         assert_eq!(sent(&around).last(), Some(&one(5, false)));
         assert!(around.seen.0.is_empty(), "nothing is lost");
@@ -481,5 +482,110 @@ fn a_delivery_from_before_the_sleep_answers_the_poll() {
         assert_eq!(buffered, BufferedTraffic::Buffered);
         polls(engine, &mut around);
         assert_eq!(went(&around), [1, 11, 2]);
+    });
+}
+
+/// A poll that finds nothing is answered by a Null that says so, and another asks for nothing
+/// while it is on its way. It is of the client's QoS, goes to its address alone and in its plan.
+#[test]
+fn a_poll_that_finds_nothing_brings_a_null() {
+    on_clients(|engine, mut around| {
+        around.port.set_air(VOICE, Air::Hold);
+        sleeps(engine, &mut around, CLIENT_A);
+        polls(engine, &mut around);
+        polls(engine, &mut around);
+        ends(engine, &mut around, VOICE, Air::NoAck);
+        let nulls = |around: &Beside<'_>| -> Vec<_> {
+            let published = around.port.published().iter();
+            published
+                .map(|went| (went.frames[0].clone(), sent_bits(&went.frames[0])))
+                .collect()
+        };
+        let went = nulls(&around);
+        assert_eq!(went.len(), 2, "it goes again behind a miss");
+        let (null, _) = &went[0];
+        assert_eq!((null[0], null[1] & 3, null.len()), (0xc8, 2, 26));
+        assert_eq!(
+            (&null[4..10], &null[10..16]),
+            (&CLIENT_A[..], &ACCESS_POINT_ADDRESS[..])
+        );
+        assert_eq!([went[0].1, went[1].1], [(false, false), (false, true)]);
+        ends(engine, &mut around, VOICE, Air::Ack);
+        assert_eq!(nulls(&around).len(), 2);
+        // The poll is over, and the next asks anew.
+        polls(engine, &mut around);
+        assert_eq!(nulls(&around).len(), 3);
+    });
+}
+
+/// More Data, and whether the frame goes again.
+const fn sent_bits(frame: &[u8]) -> (bool, bool) {
+    (frame[1] & 0x20 != 0, frame[1] & 0x08 != 0)
+}
+
+/// What came for the client before its Null went is said in it, and the next poll brings it.
+#[test]
+fn a_null_says_that_something_came_meanwhile() {
+    on_clients(|engine, mut around| {
+        // Voice is another client's for now.
+        around.port.set_air(VOICE, Air::Hold);
+        offer(engine, &mut around, (CLIENT_B, UP6), 11..12);
+        sleeps(engine, &mut around, CLIENT_A);
+        polls(engine, &mut around);
+        offer(engine, &mut around, (CLIENT_A, UP0), 1..2);
+        ends(engine, &mut around, VOICE, Air::Ack);
+        let null = around.port.published().last().unwrap().frames[0].clone();
+        assert_eq!((null[0], sent_bits(&null)), (0xc8, (true, false)));
+        assert_eq!(went(&around), [11]);
+        ends(engine, &mut around, VOICE, Air::Ack);
+        polls(engine, &mut around);
+        assert_eq!(went(&around), [11, 1]);
+    });
+}
+
+/// A client that wakes needs no Null: what waited goes, and the Null does not.
+#[test]
+fn a_client_that_wakes_gets_no_null() {
+    on_clients(|engine, mut around| {
+        around.port.set_air(VOICE, Air::Hold);
+        offer(engine, &mut around, (CLIENT_B, UP6), 11..12);
+        sleeps(engine, &mut around, CLIENT_A);
+        polls(engine, &mut around);
+        let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::Active);
+        offer(engine, &mut around, (CLIENT_A, UP0), 1..2);
+        ends(engine, &mut around, VOICE, Air::Ack);
+        let kinds: Vec<_> = around
+            .port
+            .published()
+            .iter()
+            .map(|went| went.frames[0][0])
+            .collect();
+        assert_eq!(kinds, [0x88, 0x88]);
+        assert_eq!(went(&around), [11, 1]);
+    });
+}
+
+/// A Null that missed is of its poll alone: once the client woke and sleeps again, the next poll
+/// brings what waits, and no beacon counted the Null as that.
+#[test]
+fn a_null_of_an_earlier_poll_answers_no_later_one() {
+    on_clients(|engine, mut around| {
+        around.port.set_air(VOICE, Air::Hold);
+        // Best effort is another client's for now.
+        offer(engine, &mut around, (CLIENT_B, UP0), 11..12);
+        sleeps(engine, &mut around, CLIENT_A);
+        polls(engine, &mut around);
+        let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::Active);
+        sleeps(engine, &mut around, CLIENT_A);
+        assert_eq!(
+            buffered(engine, &around.port, Peer::new(0).unwrap()),
+            BufferedTraffic::Clear
+        );
+        offer(engine, &mut around, (CLIENT_A, UP0), 1..2);
+        polls(engine, &mut around);
+        ends(engine, &mut around, VOICE, Air::NoAck);
+        assert_eq!(around.port.published().len(), 2, "the Null goes no more");
+        ends(engine, &mut around, BEST_EFFORT, Air::Ack);
+        assert_eq!(went(&around), [11, 1]);
     });
 }

@@ -304,7 +304,7 @@ impl World<'_, '_> {
                     }
                     self.stop = Stop::Told;
                 }
-                BssEndWord::Started(..) | BssEndWord::Protected(_) => {
+                BssEndWord::Started(..) | BssEndWord::Protected(_) | BssEndWord::Switches(_) => {
                     self.problems.push("C1 nobody asked for it");
                 }
             }

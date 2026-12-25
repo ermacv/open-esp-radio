@@ -29,8 +29,10 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
+use oer_protocols_ieee80211_wire::ap::profile::ApChannel;
 use oer_protocols_ieee80211_wire::ap::{ApManagementRequest, parse_ap_management_request};
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
+use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
 use oer_protocols_ieee80211_wire::frame::ManagementSubtype;
 use oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction;
 use oer_protocols_ieee80211_wire::protection::ApBssProtection;
@@ -132,6 +134,31 @@ pub enum NotStarted {
     Runs,
 }
 
+/// A BSS's move to another channel (IEEE Std 802.11-2024, 11.8.8.2). Whoever orders it leaves the
+/// clients that sleep the time to hear of it.
+#[derive(Clone, Copy, Debug)]
+pub struct BssSwitch {
+    /// Where it goes: a channel that its advertisement can be sent on.
+    pub target: ApChannel,
+    /// Whether its clients may transmit until then.
+    pub mode: ChannelSwitchMode,
+    /// It is made at the first target time that is not before this.
+    pub at: Instant,
+}
+
+/// What became of a [`BssSwitch`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Switches {
+    /// Each beacon and Probe Response from now on announces it. From this instant on, the target time
+    /// at which the new channel begins, the BSS says nothing of itself: neither goes on the old one.
+    /// The interface's stop ends the silence.
+    At(Instant),
+    /// No beacon goes before it, or the last switch has begun: nothing changed.
+    TooLate,
+    /// No BSS runs, or its data does not flow.
+    Stopped,
+}
+
 /// Whom a frame of an access point's controller is for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FrameTo<const CLIENTS: usize> {
@@ -170,12 +197,14 @@ pub mod bss_kind {
     pub enum Start {}
     /// Of [`BssCommand::Protection`](super::BssCommand::Protection).
     pub enum Protection {}
+    /// Of [`BssCommand::Switch`](super::BssCommand::Switch).
+    pub enum Switch {}
     /// Of [`BssCommand::Stop`](super::BssCommand::Stop).
     pub enum Stop {}
 }
 
 /// The tickets of the BSS's lane: so many cells it has.
-pub const BSS_COMMANDS: usize = GIVEN_FRAMES + 3;
+pub const BSS_COMMANDS: usize = GIVEN_FRAMES + 4;
 
 /// The ticket of a frame, which names the frame's place too.
 pub struct FrameTicket<T> {
@@ -195,12 +224,24 @@ pub struct BssTickets<T> {
     pub frames: [FrameTicket<T>; GIVEN_FRAMES],
     pub start: TicketOf<bss_kind::Start, T>,
     pub protection: TicketOf<bss_kind::Protection, T>,
+    pub switch: TicketOf<bss_kind::Switch, T>,
     pub stop: TicketOf<bss_kind::Stop, T>,
 }
 
 impl<T> BssTickets<T> {
     /// Name every ticket of a lane.
-    pub fn of([first, second, third, fourth, start, protection, stop]: [T; BSS_COMMANDS]) -> Self {
+    pub fn of(
+        [
+            first,
+            second,
+            third,
+            fourth,
+            start,
+            protection,
+            switch,
+            stop,
+        ]: [T; BSS_COMMANDS],
+    ) -> Self {
         let frame = |at, ticket| FrameTicket { at, ticket };
         Self {
             frames: [
@@ -211,6 +252,7 @@ impl<T> BssTickets<T> {
             ],
             start: TicketOf::new(start),
             protection: TicketOf::new(protection),
+            switch: TicketOf::new(switch),
             stop: TicketOf::new(stop),
         }
     }
@@ -225,6 +267,7 @@ impl<T> BssTickets<T> {
             fourth,
             self.start.0,
             self.protection.0,
+            self.switch.0,
             self.stop.0,
         ]
     }
@@ -238,6 +281,9 @@ pub enum BssCommand<T, B, K: 'static, const CLIENTS: usize> {
     Start(TicketOf<bss_kind::Start, T>, BssRoom<K>, BssKeys),
     /// Its members ask for this protection.
     Protection(TicketOf<bss_kind::Protection, T>, ApBssProtection),
+    /// It moves to another channel: its beacons and Probe Responses say so until then. The last one
+    /// said takes the place of the one before.
+    Switch(TicketOf<bss_kind::Switch, T>, BssSwitch),
     /// The interface stops, whatever else goes on with the radio: the frames that were given before
     /// go or end by their time, then the receive rule goes off, every link ends with its keys, the
     /// group's too, and what the engine owed of its own is withdrawn. It is the last of a run's
@@ -250,6 +296,7 @@ pub enum BssWord<B, K: 'static, const CLIENTS: usize> {
     Frame(Index<GIVEN_FRAMES>, FrameTo<CLIENTS>, GivenFrame<B>),
     Start(BssRoom<K>, BssKeys),
     Protection(ApBssProtection),
+    Switch(BssSwitch),
     Stop,
 }
 
@@ -262,6 +309,7 @@ impl<T, B, K, const CLIENTS: usize> BssCommand<T, B, K, CLIENTS> {
             }
             Self::Start(ticket, room, keys) => (ticket.0, BssWord::Start(room, keys)),
             Self::Protection(ticket, protection) => (ticket.0, BssWord::Protection(protection)),
+            Self::Switch(ticket, switch) => (ticket.0, BssWord::Switch(switch)),
             Self::Stop(ticket) => (ticket.0, BssWord::Stop),
         }
     }
@@ -273,6 +321,7 @@ impl<T, B, K, const CLIENTS: usize> BssCommand<T, B, K, CLIENTS> {
             BssWord::Frame(at, to, frame) => Self::Frame(FrameTicket { at, ticket }, to, frame),
             BssWord::Start(room, keys) => Self::Start(TicketOf::new(ticket), room, keys),
             BssWord::Protection(protection) => Self::Protection(TicketOf::new(ticket), protection),
+            BssWord::Switch(switch) => Self::Switch(TicketOf::new(ticket), switch),
             BssWord::Stop => Self::Stop(TicketOf::new(ticket)),
         }
     }
@@ -290,6 +339,7 @@ pub enum BssEnd<T, B, K: 'static> {
         Option<EmptyBssKeyRoom>,
     ),
     Protected(TicketOf<bss_kind::Protection, T>, Done),
+    Switches(TicketOf<bss_kind::Switch, T>, Switches),
     /// The interface is empty: it has no rule, no link and no key, and nothing of it lies in the
     /// port or is on the air. It is told behind the end of every other command, of each lane, and
     /// brings the place of the facts of the BSS that ran.
@@ -301,6 +351,7 @@ pub enum BssEndWord<B, K: 'static> {
     Frame(Index<GIVEN_FRAMES>, FrameEnd, B, EmptyRooms),
     Started(Starts<K>, Option<EmptyBssKeyRoom>),
     Protected(Done),
+    Switches(Switches),
     Stopped(Option<EmptyBssRoom<K>>),
 }
 
@@ -313,6 +364,7 @@ impl<T, B, K> BssEnd<T, B, K> {
             }
             Self::Started(ticket, starts, room) => (ticket.0, BssEndWord::Started(starts, room)),
             Self::Protected(ticket, done) => (ticket.0, BssEndWord::Protected(done)),
+            Self::Switches(ticket, switches) => (ticket.0, BssEndWord::Switches(switches)),
             Self::Stopped(ticket, room) => (ticket.0, BssEndWord::Stopped(room)),
         }
     }
@@ -325,6 +377,7 @@ impl<T, B, K> BssEnd<T, B, K> {
             }
             BssEndWord::Started(starts, room) => Self::Started(TicketOf::new(ticket), starts, room),
             BssEndWord::Protected(done) => Self::Protected(TicketOf::new(ticket), done),
+            BssEndWord::Switches(switches) => Self::Switches(TicketOf::new(ticket), switches),
             BssEndWord::Stopped(room) => Self::Stopped(TicketOf::new(ticket), room),
         }
     }
@@ -446,6 +499,7 @@ pub struct AccessPointLane<T: AccessPointTickets, B, K: 'static, const CLIENTS: 
     pub(super) bss: BssIs<K>,
     start: Place<Started<T::Bss, K>>,
     protection: Place<(TicketOf<bss_kind::Protection, T::Bss>, Done)>,
+    switch: Place<(TicketOf<bss_kind::Switch, T::Bss>, Switches)>,
     stop: StopPlace<TicketOf<bss_kind::Stop, T::Bss>>,
     clients: [ClientPlace<T::Client>; CLIENTS],
     queries: [Place<T::Query>; CLIENTS],
@@ -469,6 +523,7 @@ impl<T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<T, B, K,
                 bss: BssIs::Nothing,
                 start: Place::Free,
                 protection: Place::Free,
+                switch: Place::Free,
                 stop: StopPlace::Free,
                 clients: [const { ClientPlace::Free }; CLIENTS],
                 queries: [const { Place::Free }; CLIENTS],
@@ -526,6 +581,7 @@ impl<T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<T, B, K,
             .all(|cell| matches!(cell.place, FramePlace::Free))
             && matches!(self.start, Place::Free)
             && matches!(self.protection, Place::Free)
+            && matches!(self.switch, Place::Free)
             && self
                 .clients
                 .iter()
@@ -710,6 +766,20 @@ step! {
                     (Data::Flowing | Data::Stopped | Data::Rested, _) => Done::Stopped,
                 };
                 engine.parts.lane().protection = Place::Taken((ticket, done));
+                Rest::Event
+            }
+            BssCommand::Switch(ticket, switch) => {
+                let (data, tsf) = {
+                    let access_point = clients!(engine);
+                    (access_point.data, access_point.clock.is())
+                };
+                let switches = match (&mut engine.parts.lane().bss, data, tsf) {
+                    (BssIs::Runs(bss), Data::Flowing, TsfIs::Running(zero)) => {
+                        bss.switches(switch, zero, turn.now)
+                    }
+                    (BssIs::Runs(_) | BssIs::Nothing, _, _) => Switches::Stopped,
+                };
+                engine.parts.lane().switch = Place::Taken((ticket, switches));
                 Rest::Event
             }
             BssCommand::Stop(ticket) => {
@@ -1101,6 +1171,9 @@ ends! {
         }
         if let Some((ticket, done)) = lane.protection.give() {
             return Some(BssEnd::Protected(ticket, done));
+        }
+        if let Some((ticket, switches)) = lane.switch.give() {
+            return Some(BssEnd::Switches(ticket, switches));
         }
         for at in Index::every() {
             let to = at.entry(&engine.parts.lane().frames).to;

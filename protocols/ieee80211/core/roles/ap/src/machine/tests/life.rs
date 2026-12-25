@@ -827,3 +827,46 @@ fn a_client_s_place_is_its_handshake_and_holds_no_frame_and_no_network_key() {
     );
     assert!(place <= size_of::<RsnApHandshake>() + 88, "{place}");
 }
+
+/// A serving network's switch goes to the engine, one at a time, the last order in the place of
+/// those before it; what the engine says of each is told. A stop waits for the word.
+#[test]
+fn a_switch_is_told_one_at_a_time_and_a_stop_waits_for_its_word() {
+    let channel = |number| Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap();
+    let mode = ChannelSwitchMode::Continue;
+    let ticket = || BssTickets::of([(); BSS_COMMANDS]).switch;
+    let mut slot = MaybeUninit::uninit();
+    let mut bench = Bench::idle(&mut slot);
+    bench.ap.set_profile(&profile(wpa2(), 1)).unwrap();
+    assert_eq!(
+        bench.ap.switch(channel(1), mode, at(9)),
+        Err(ApSwitchRefused::NotServing)
+    );
+    bench.start();
+    assert_eq!(
+        bench.ap.switch(channel(14), mode, at(9)),
+        Err(ApSwitchRefused::Channel(
+            ApChannelError::InvalidPrimaryChannel
+        ))
+    );
+    bench.ap.switch(channel(1), mode, at(9)).unwrap();
+    assert_eq!(bench.steps(), "switch to 1");
+    assert_eq!(bench.switch.unwrap().at, at(9));
+    for number in [2, 3] {
+        bench.ap.switch(channel(number), mode, at(9)).unwrap();
+    }
+    assert_eq!(bench.steps(), "", "one is on its way");
+    bench
+        .ap
+        .bss_ended(BssEnd::Switches(ticket(), Switches::At(at(12))), at(1));
+    assert_eq!(
+        bench.steps(),
+        format!("switches {:?}, switch to 3", Switches::At(at(12)))
+    );
+    bench.ap.stop().unwrap();
+    assert_eq!(bench.steps(), "");
+    bench
+        .ap
+        .bss_ended(BssEnd::Switches(ticket(), Switches::Stopped), at(1));
+    assert_eq!(bench.steps(), "bss stops");
+}

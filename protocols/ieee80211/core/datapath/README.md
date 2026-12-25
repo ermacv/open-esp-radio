@@ -279,15 +279,19 @@ another fact, whether the link has its keys, and what a sleeping client sends is
 | something waits for it | goes in its turn | stays, and the next beacon's TIM says so | the same: another poll brings it |
 | it says that it sleeps | nothing goes from this frame on, what is on the air settles | nothing | nothing |
 | it says that it listens | nothing | all goes; the section answers `Rest::Round` | the same, what a poll brought among it |
-| it polls | nothing | one MSDU, or none when nothing waits | nothing |
+| it polls | nothing | one MSDU, or a Null when nothing waits | nothing |
 | its chain misses | kept, and goes again | kept, and stays: no lesson for the rates and no attempt of its frames | goes again within its plan; a chain from before the sleep as when no poll is open |
 | a chain from before the sleep is delivered | | nothing | the poll is over, while nothing went for it: the client takes that chain for its answer |
 
 - **A poll brings one frame**: a reply of a receive agreement that the client is owed, which is
   buffered as an MSDU is (IEEE Std 802.11-2024, 11.2.2), or else one MSDU, of the highest access
   category that has one, in one MPDU whatever its TID's agreement. It is open until that one was
-  delivered or given up. When what
-  was said to wait is gone, it ends with nothing: the client hears so at the next beacon.
+  delivered or given up. When
+  nothing waits, or what was said to wait is gone, it brings a Null that says so (11.2.3.7), a QoS
+  Null to a QoS client: the client need not listen until the next beacon. It is on voice's queue and
+  has one plan as any answer; what comes for the client before it went it says by More Data, and
+  the next poll brings it. A client that wakes needs it no more. It is no frame that waits: no TIM
+  counts it, and it answers no later poll.
 - **More Data is written as the frame goes** (`TxPort::rewrite`), again after each miss: whether
   anything else is laid, is being written or is said to wait at the network. It may promise
   too much, as the network's bit may, and never too little of what the network said. A frame that waits has it clear, so a client
@@ -344,6 +348,14 @@ the zero and is a DTIM one.
   given up, and as the next TBTT comes at the latest, also when the last beacon still has the
   buffer and none was written.
 - **It is given up at the next TBTT.** One that never went opens no window for the group.
+- **A switch of the channel is announced by the target times** (`BssCommand::Switch`,
+  IEEE Std 802.11-2024, 9.4.2.17 and 11.8.8.2). It is made at the first TBTT that is not before the
+  instant it was ordered for, and each beacon and Probe Response says how many are left, a TBTT that
+  brought no beacon counted as any: one in the last beacon. A count that the field does not hold is
+  not said: the announcement begins 255 TBTTs before the switch. The command ends as it is
+  taken, with the instant of the switch, or as too late when no beacon goes before it. A later order
+  takes the place of the last until the switch began. From the switch on neither a beacon nor a Probe
+  Response goes, until the interface stops: a port that moves with its BSS is none of this.
 - **Who looks for the network is answered by the engine**: a Probe Request to our address, to the
   BSS or to everybody, of our name or of any, gets a Probe Response, transmitted once and given up
   after `BssSays::answers`. One is out at a time; another request meanwhile is dropped, and its
@@ -766,7 +778,7 @@ from then on it has one end, which brings the ticket back.
 
 | Lane | Its tickets | Commands |
 |---|---|---|
-| the BSS's | one of its start, one of its stop, one of its protection, and `GIVEN_FRAMES` of frames | `Start` sets the receive rule, links the group, installs its key and starts the TSF, by which the beacons go; `Protection` gives the protection that the members ask for; `Frame` sends a frame to a client or to an address without one; `Stop` lets the frames given before go, by their time at the latest, and leaves the interface empty, its TSF stopped |
+| the BSS's | one of its start, one of its stop, one of its protection, one of its switch, and `GIVEN_FRAMES` of frames | `Start` sets the receive rule, links the group, installs its key and starts the TSF, by which the beacons go; `Protection` gives the protection that the members ask for; `Switch` announces another channel and the instant of the move; `Frame` sends a frame to a client or to an address without one; `Stop` lets the frames given before go, by their time at the latest, and leaves the interface empty, its TSF stopped |
 | the clients' | one a client | `Link`, held; `Release`; `Unlink`, whose end is told once no key is left; `Reads`, which ends in the same pass with when the client was last heard and the last packet number of the group's key |
 | the questions' | one a client | an SA Query Request, whose end is what the Request came to |
 
