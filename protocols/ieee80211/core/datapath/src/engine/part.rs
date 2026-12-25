@@ -4,6 +4,7 @@
 //! [`Parts`] is what the radio asks of its parts, and nothing else crosses. A view of a part
 //! ([`FlowingData`](super::FlowingData) and what it lends) reaches the part itself.
 
+use super::access_point::{AccessPointLane, AccessPointTickets};
 use super::group::{GROUP_CATEGORY, GROUP_TID, GroupPeer, Sleeper, WindowIs};
 use super::keys::{EmptyKeyRoom, KeyAir, Keyed, PeerKey};
 use super::receive::{Links, Receive, Section, both};
@@ -14,13 +15,14 @@ use super::{
     Agreements, AgreementsRoom, BackoffSource, BufferedTraffic, Carriage, Carrying, DataEvent,
     DataPlane, Duration, EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace,
     Hold, Instant, InterfacePolicy, InterfaceRights, InterfaceRole, Kept, KeyIs, KeyWritten,
-    LinkProtection, NotLaid, NotRenumbered, OwnTurn, Peer, PlanRates, QueueId, RX_BLOCK_ACK_WINDOW,
-    Receives, Retrieval, RulePlace, RxBlockAckRoom, RxBlockAckStorage, Sleep, Starting, Told,
-    VifRole, WmmUserPriority, here, more_than, withdraw_queue,
+    LinkProtection, NotLaid, NotRenumbered, OwnTurn, Peer, PlanRates, Query, QueueId,
+    RX_BLOCK_ACK_WINDOW, Receives, Retrieval, RulePlace, RxBlockAckRoom, RxBlockAckStorage, Sleep,
+    Starting, Told, VifRole, WmmUserPriority, here, more_than, withdraw_queue,
 };
 use crate::names::{self, Member, PeerOf, QueueOf, Whose};
 use crate::own::{
-    self, Came, Fate, Going, Lane, Line, Lying, Manner, Names, Owed, OwnEnded, OwnId, OwnKind,
+    self, Came, Fate, GIVEN_FRAMES, Going, Lane, Line, Lying, Manner, Names, Owed, OwnEnded, OwnId,
+    OwnKind, PeerAt,
 };
 use crate::plane::{
     Form, Given, IntakeRefusal, Linked, Order, PeerLink, PlaneRoom, Publishing, transmissions,
@@ -84,12 +86,12 @@ pub struct Part<
     pub(super) rule: RulePlace<'id, I>,
     /// Whom the last frame that it wrote itself was for.
     served: PeerOf<I, COUNT>,
-    /// The names of the frames of its two lines.
+    /// The names of the frames of its lines.
     pub(super) names: Names,
     /// The frame that it wrote itself.
     pub(super) written: Line,
-    /// The frame that its controller gave it.
-    pub(super) given: Line,
+    /// The frames that its controller gave it.
+    pub(super) given: [Line; GIVEN_FRAMES],
     /// The agreement that its controller asked a peer for.
     pub(super) asked: Asked<PeerOf<I, COUNT>>,
     /// What its controller has it tell its first peer, a station's one, of its sleep.
@@ -224,7 +226,7 @@ impl<
                 served: PeerOf::of_index(Index::residue(0)),
                 names: Names::NONE,
                 written: Line::EMPTY,
-                given: Line::EMPTY,
+                given: [Line::EMPTY; GIVEN_FRAMES],
                 asked: Asked::Nothing,
                 says: Says::Nothing,
             },
@@ -235,9 +237,9 @@ impl<
     #[cfg(test)]
     pub(super) fn key(&self) -> std::string::String {
         std::format!(
-            "{} {} {:?} {:?}|{:?} {:?}|{}",
+            "{} {:?} {:?} {:?}|{:?} {:?}|{}",
             self.written.key(),
-            self.given.key(),
+            self.given.each_ref().map(Line::key),
             self.asked,
             self.says,
             self.keys
@@ -250,6 +252,58 @@ impl<
                 .collect::<std::vec::Vec<_>>(),
             self.plane.key(Kept::key)
         )
+    }
+}
+
+impl<
+    'r,
+    'id: 'r,
+    P: ReceivePort<'id> + TxTypes,
+    T: AccessPointTickets,
+    const CLIENTS: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const STAGING: usize,
+    const WINDOW: usize,
+> HasClientLane<T, P::Block, P::Caps, CLIENTS>
+    for AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
+{
+    fn lane(&mut self) -> &mut AccessPointLane<T, P::Block, P::Caps, CLIENTS> {
+        &mut self.2
+    }
+}
+
+impl<
+    'r,
+    'id: 'r,
+    P: ReceivePort<'id> + TxTypes,
+    T,
+    A: AccessPointTickets,
+    const CLIENTS: usize,
+    const STATION_GROUPS: usize,
+    const STATION_AGREEMENTS: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const STAGING: usize,
+    const WINDOW: usize,
+> HasClientLane<A, P::Block, P::Caps, CLIENTS>
+    for Both<
+        'r,
+        'id,
+        P,
+        CLIENTS,
+        STATION_GROUPS,
+        STATION_AGREEMENTS,
+        GROUPS,
+        AGREEMENTS,
+        STAGING,
+        WINDOW,
+        T,
+        A,
+    >
+{
+    fn lane(&mut self) -> &mut AccessPointLane<A, P::Block, P::Caps, CLIENTS> {
+        &mut self.4
     }
 }
 
@@ -290,6 +344,11 @@ pub trait Has<M> {
 /// The parts of a radio that have the places of a station's commands.
 pub(super) trait HasLane<T, B, K: 'static> {
     fn lane(&mut self) -> &mut StationLane<T, B, K>;
+}
+
+/// The parts of a radio that have the places of an access point's commands.
+pub(super) trait HasClientLane<T: AccessPointTickets, B, K: 'static, const CLIENTS: usize> {
+    fn lane(&mut self) -> &mut AccessPointLane<T, B, K, CLIENTS>;
 }
 
 /// The own addresses of a radio's station and access point, two different ones: a frame to
@@ -349,12 +408,11 @@ pub trait Parts<
     /// What of `peer`'s data goes now.
     fn goes(&self, peer: Peer<PEERS>) -> Goes;
 
-    /// The queue behind whose data the station's controller has a frame that waits.
-    fn gives(&self) -> Option<QueueId<PEERS>> {
-        None
-    }
+    /// The queues behind whose data a controller has a frame that waits.
+    fn gives(&self) -> QueueSet<PEERS>;
 
-    /// Whether a reply of a receive agreement waits for `peer`, owed or laid and not on the air.
+    /// Whether a reply of a receive agreement or our SA Query Request waits for `peer`, owed or laid
+    /// and not on the air.
     fn reply_waits(&self, peer: Peer<PEERS>) -> BufferedTraffic;
 
     /// A chain of `category`'s data went: what the interfaces wrote and missed there has its turn
@@ -568,7 +626,7 @@ macro_rules! alone {
 macro_rules! member {
     ($parts:expr, $peer:expr, |$part:ident, $own:ident| $answer:expr,
         |$clients:ident, $group:ident| $of_group:expr) => {{
-        let (access_point, group) = $parts;
+        let (access_point, group, _) = $parts;
         match Member::<CLIENTS>::of($peer) {
             Member::Client(client) => {
                 let ($part, $own) = (access_point, client);
@@ -586,7 +644,7 @@ macro_rules! member {
 macro_rules! whose {
     ($parts:expr, $peer:expr, |$part:ident, $own:ident| $answer:expr,
         |$clients:ident, $group:ident| $of_group:expr) => {{
-        let (station, access_point, group, _) = $parts;
+        let (station, access_point, group, ..) = $parts;
         match Whose::<CLIENTS>::of($peer) {
             Whose::Station(own) => {
                 let ($part, $own) = (station, own);
@@ -959,7 +1017,8 @@ pub type StationParts<
 );
 
 /// The parts of a radio that is an access point of `CLIENTS` clients: its interface, and its
-/// group, which has the group key slots.
+/// group, which has the group key slots, and the places of the commands that its controller gives
+/// with tickets `T`.
 pub type AccessPointParts<
     'r,
     'id,
@@ -969,9 +1028,11 @@ pub type AccessPointParts<
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
+    T = (),
 > = (
     Occupied<'r, Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>>,
     Occupied<'r, GroupPeer<'id, P, GROUPS>>,
+    Occupied<'r, AccessPointLane<T, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps, CLIENTS>>,
 );
 
 impl<
@@ -1002,7 +1063,7 @@ where
 
     of_one_part!(alone, 1);
 
-    fn gives(&self) -> Option<QueueId<1>> {
+    fn gives(&self) -> QueueSet<1> {
         self.0.gives()
     }
 
@@ -1115,6 +1176,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    T: AccessPointTickets,
     const PEERS: usize,
     const CLIENTS: usize,
     const GROUPS: usize,
@@ -1124,7 +1186,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
 > Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
-    for AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW>
+    for AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1138,7 +1200,18 @@ where
         Member::of(peer)
     }
 
+    fn keep(&mut self, peer: Peer<PEERS>, room: EmptyKeyRoom) -> Option<EmptyKeyRoom> {
+        match Member::<CLIENTS>::of(peer) {
+            Member::Client(client) => self.2.keep(client, room),
+            Member::Group => Some(room),
+        }
+    }
+
     of_one_part!(member, PEERS);
+
+    fn gives(&self) -> QueueSet<PEERS> {
+        self.0.gives()
+    }
 
     fn write_own(&mut self, port: &mut P, now: Instant) {
         self.0.write_own(port, now);
@@ -1183,7 +1256,7 @@ where
         self.0.own_ended(ended);
     }
 
-    of_the_group!((access_point, group), access_point, group);
+    of_the_group!((access_point, group, _), access_point, group);
 
     type Addresses = IndividualAddress;
 
@@ -1247,7 +1320,8 @@ where
     }
 }
 
-/// The parts of a radio that is a station and an access point of `CLIENTS` clients.
+/// The parts of a radio that is a station and an access point of `CLIENTS` clients, whose
+/// controllers' commands come with tickets `T` and `A`.
 pub type Both<
     'r,
     'id,
@@ -1260,11 +1334,13 @@ pub type Both<
     const STAGING: usize,
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
     T = (),
+    A = (),
 > = (
     Occupied<'r, Part<'r, 'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, STAGING, WINDOW>>,
     Occupied<'r, Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>>,
     Occupied<'r, GroupPeer<'id, P, GROUPS>>,
     StationLane<T, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
+    Occupied<'r, AccessPointLane<A, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps, CLIENTS>>,
 );
 
 /// Both are asked, the station first; a received frame is for one of them at most, as each
@@ -1274,6 +1350,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     T,
+    A: AccessPointTickets,
     const PEERS: usize,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
@@ -1297,6 +1374,7 @@ impl<
         STAGING,
         WINDOW,
         T,
+        A,
     >
 where
     P::Ack: Copy,
@@ -1313,14 +1391,19 @@ where
 
     of_one_part!(whose, PEERS);
 
-    fn gives(&self) -> Option<QueueId<PEERS>> {
-        self.0.gives()
+    fn gives(&self) -> QueueSet<PEERS> {
+        let mut gives = self.0.gives();
+        for queue in self.1.gives().each() {
+            gives.insert(queue);
+        }
+        gives
     }
 
     fn keep(&mut self, peer: Peer<PEERS>, room: EmptyKeyRoom) -> Option<EmptyKeyRoom> {
         match Self::whose(peer) {
             Whose::Station(_) => self.3.keep(room),
-            Whose::AccessPoint(_) => Some(room),
+            Whose::AccessPoint(Member::Client(client)) => self.4.keep(client, room),
+            Whose::AccessPoint(Member::Group) => Some(room),
         }
     }
 
@@ -1383,7 +1466,7 @@ where
         }
     }
 
-    of_the_group!((_station, access_point, group, _), access_point, group);
+    of_the_group!((_station, access_point, group, ..), access_point, group);
 
     type Addresses = BothAddresses;
 
@@ -1501,14 +1584,15 @@ impl<
 impl<
     'r,
     'id: 'r,
-    P: ReceivePort<'id>,
+    P: ReceivePort<'id> + TxTypes,
+    T: AccessPointTickets,
     const CLIENTS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
 > Has<Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>>
-    for AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW>
+    for AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
 {
     fn part(&self) -> &Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW> {
         &self.0
@@ -1524,14 +1608,15 @@ impl<
 impl<
     'r,
     'id: 'r,
-    P: ReceivePort<'id>,
+    P: ReceivePort<'id> + TxTypes,
+    T: AccessPointTickets,
     const CLIENTS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
 > Has<GroupPeer<'id, P, GROUPS>>
-    for AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW>
+    for AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
 {
     fn part(&self) -> &GroupPeer<'id, P, GROUPS> {
         &self.1
@@ -1547,6 +1632,7 @@ impl<
     'id: 'r,
     P: ReceivePort<'id> + TxTypes,
     T,
+    A: AccessPointTickets,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
     const STATION_AGREEMENTS: usize,
@@ -1567,6 +1653,7 @@ impl<
         STAGING,
         WINDOW,
         T,
+        A,
     >
 {
     fn part(&self) -> &GroupPeer<'id, P, GROUPS> {
@@ -1600,6 +1687,7 @@ impl<
     'id: 'r,
     P: ReceivePort<'id> + TxTypes,
     T,
+    A: AccessPointTickets,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
     const STATION_AGREEMENTS: usize,
@@ -1620,6 +1708,7 @@ impl<
         STAGING,
         WINDOW,
         T,
+        A,
     >
 {
     fn lane(&mut self) -> &mut StationLane<T, P::Block, P::Caps> {
@@ -1655,6 +1744,7 @@ impl<
     'id: 'r,
     P: ReceivePort<'id> + TxTypes,
     T,
+    A: AccessPointTickets,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
     const STATION_AGREEMENTS: usize,
@@ -1675,6 +1765,7 @@ impl<
         STAGING,
         WINDOW,
         T,
+        A,
     >
 {
     fn part(
@@ -1696,6 +1787,7 @@ impl<
     'id: 'r,
     P: ReceivePort<'id> + TxTypes,
     T,
+    A: AccessPointTickets,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
     const STATION_AGREEMENTS: usize,
@@ -1716,6 +1808,7 @@ impl<
         STAGING,
         WINDOW,
         T,
+        A,
     >
 {
     fn part(&self) -> &Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW> {
@@ -1810,9 +1903,16 @@ impl<
             Says::Yet(_, SaysHow { until, .. }) => Some(until),
             Says::Nothing | Says::Written | Says::Ended(_) => None,
         };
-        [agreements, self.written.until(), self.given.until(), says]
+        let given = self.given.iter().filter_map(Line::until);
+        let queries = PeerOf::every().filter_map(|peer| match self.query(peer) {
+            Query::Waits(_, SaysHow { until, .. }) => Some(until),
+            Query::Nothing | Query::Written(..) | Query::Ended(_) => None,
+        });
+        [agreements, self.written.until(), says]
             .into_iter()
             .flatten()
+            .chain(given)
+            .chain(queries)
             .min()
     }
 
@@ -1891,7 +1991,7 @@ impl<
             Sleep::Awake | Sleep::Asleep { .. } => Miss::Counts,
         };
         let manner = match record.what {
-            What::Own(id, _) => self.given.of(id).map(|lying| lying.manner),
+            What::Own(id, _) => self.given(id).map(|lying| lying.manner),
             What::Msdu(_) => None,
         };
         Some(Holds {
@@ -1961,11 +2061,29 @@ impl<
         })
     }
 
-    /// The reply of a receive agreement that the interface wrote for `peer` and that waits.
+    /// Where the SA Query Request to `peer` stands.
+    pub(super) fn query(&self, peer: PeerOf<I, COUNT>) -> Query {
+        self.plane
+            .linked(peer)
+            .map_or(Query::Nothing, |linked| linked.kept.query)
+    }
+
+    /// The SA Query Request to `peer` is `next` now.
+    pub(super) fn query_is(&mut self, peer: PeerOf<I, COUNT>, next: Query) {
+        if let Some(linked) = self.plane.linked_mut(peer) {
+            linked.kept.query = next;
+        }
+    }
+
+    /// The reply of a receive agreement, or the SA Query Request, that the interface wrote for
+    /// `peer` and that waits.
     fn laid_reply(&self, peer: PeerOf<I, COUNT>) -> Option<&Lying> {
         self.written.lies().filter(|lying| {
             lying.waits()
-                && matches!(lying.id.kind, OwnKind::Response(_) | OwnKind::Delba(_))
+                && matches!(
+                    lying.id.kind,
+                    OwnKind::Response(_) | OwnKind::Delba(_) | OwnKind::Query
+                )
                 && self
                     .plane
                     .of_serial(lying.link)
@@ -1973,9 +2091,16 @@ impl<
         })
     }
 
-    /// Whether a reply of a receive agreement waits for `peer`, owed or laid.
+    /// Whether a reply of a receive agreement or our SA Query Request waits for `peer`, owed or
+    /// laid.
     fn replies(&self, peer: PeerOf<I, COUNT>) -> bool {
-        self.laid_reply(peer).is_some() || self.agreements.replies(peer.index()).next().is_some()
+        self.laid_reply(peer).is_some() || self.owes_reply(peer)
+    }
+
+    /// Whether one of them is owed to `peer`.
+    fn owes_reply(&self, peer: PeerOf<I, COUNT>) -> bool {
+        self.agreements.replies(peer.index()).next().is_some()
+            || matches!(self.query(peer), Query::Waits(..))
     }
 
     /// The same, as a beacon says it of a client that sleeps.
@@ -1990,7 +2115,9 @@ impl<
     /// A chain of `category`'s data went.
     fn data_went(&mut self, category: WmmAccessCategory) {
         self.written.passed(category);
-        self.given.passed(category);
+        for given in &mut self.given {
+            given.passed(category);
+        }
     }
 
     /// Whether `queue`'s intake waits for a number the controller names.
@@ -2046,8 +2173,12 @@ impl<
         let mut replies = self.agreements.replies(peer.index());
         let reply = replies
             .next()
-            .filter(|_| sealed)
-            .map(|(lane, reply)| Owed::Reply(lane.tid, reply));
+            .map(|(lane, reply)| Owed::Reply(lane.tid, reply))
+            .or_else(|| match self.query(peer) {
+                Query::Waits(transaction, _) => Some(Owed::Query(transaction)),
+                Query::Nothing | Query::Written(..) | Query::Ended(_) => None,
+            })
+            .filter(|_| sealed);
         match goes {
             Goes::All => {}
             Goes::Reply => return reply,
@@ -2099,6 +2230,7 @@ impl<
         let Some((peer, owed)) = next else {
             return;
         };
+        let query = self.query(peer);
         let key = peer.index().slot(&mut self.keys);
         let key = (key.at(), key.transmit());
         let (kind, category) = owed.kind();
@@ -2107,6 +2239,9 @@ impl<
         let mut manner = own::manner(kind, bss.own, now, bss.edca.msdu_lifetime(category));
         if let (Owed::Null(_), Says::Yet(_, SaysHow { plan, until })) = (&owed, self.says) {
             (manner.plan, manner.until) = (plan, Some(until));
+        }
+        if let (Owed::Query(_), Query::Waits(_, how)) = (&owed, query) {
+            (manner.plan, manner.until) = (how.plan, Some(how.until));
         }
         // Without its rate it would leave the port as it came to its head.
         if port.rate(PhyRate::Legacy(manner.plan.rate())).is_none() {
@@ -2131,6 +2266,11 @@ impl<
             }),
             Owed::Request(tid, _) => self.plane.bar_written(peer.queue(tid)),
             Owed::Null(_) => self.says = Says::Written,
+            Owed::Query(_) => {
+                if let Query::Waits(transaction, how) = self.query(peer) {
+                    self.query_is(peer, Query::Written(transaction, how));
+                }
+            }
             Owed::Ask(ask, first) => {
                 self.asked = Asked::Written(peer, ask);
                 if let Some(linked) = self.plane.linked_mut(peer) {
@@ -2154,11 +2294,11 @@ impl<
             }),
             OwnKind::Request(tid) => tid.select(&linked.link.windows).is_some(),
             OwnKind::Null(_) => return true,
-            OwnKind::Ask(_) | OwnKind::Given => true,
+            OwnKind::Ask(_) | OwnKind::Query | OwnKind::Given => true,
         };
         let goes = match lying.id.kind {
             // A poll brings it, and again after a miss.
-            OwnKind::Response(_) | OwnKind::Delba(_) => {
+            OwnKind::Response(_) | OwnKind::Delba(_) | OwnKind::Query => {
                 matches!(self.goes(peer), Goes::All | Goes::Reply)
             }
             OwnKind::Request(_) | OwnKind::Ask(_) | OwnKind::Null(_) | OwnKind::Given => {
@@ -2168,7 +2308,17 @@ impl<
         needed && goes
     }
 
-    /// Look at the two lines: a frame that is over, that is needed no more or whose link ended or
+    /// The interface's lines.
+    fn lines(&self) -> impl Iterator<Item = &Line> + Clone {
+        core::iter::once(&self.written).chain(&self.given)
+    }
+
+    /// The controller's frame that `id` names, while it lies in the port.
+    fn given(&self, id: OwnId) -> Option<&Lying> {
+        self.given.iter().find_map(|line| line.of(id))
+    }
+
+    /// Look at the lines: a frame that is over, that is needed no more or whose link ended or
     /// rests, leaves the port, behind a shut gate too. The controller's goes on a link that rests,
     /// and ends by its time whatever the engine's own before it waits for.
     fn look<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
@@ -2182,14 +2332,13 @@ impl<
         self.written.look(now, |_| stands);
         let plane = &self.plane;
         let holds = |link| link == LinkSerial::BEFORE_ANY || plane.of_serial(link).is_some();
-        self.given.look(now, holds);
-        self.written.gives_way(&self.given);
-        // One of each line, whichever is before the other.
-        for _ in 0..2 {
-            let leaves = self
-                .written
-                .leaves(&self.given)
-                .or_else(|| self.given.leaves(&self.written));
+        for given in &mut self.given {
+            given.look(now, holds);
+            self.written.gives_way(given);
+        }
+        // One of each line, whichever is before the others.
+        for _ in 0..=GIVEN_FRAMES {
+            let leaves = self.lines().find_map(|line| line.leaves(self.lines()));
             let Some(category) = leaves else {
                 break;
             };
@@ -2198,7 +2347,18 @@ impl<
                 None => break,
             }
         }
+        // Behind another of the controller's.
+        for given in &mut self.given {
+            given.given_up();
+        }
         self.ends_behind(port);
+        for peer in PeerOf::every() {
+            if let Query::Waits(_, SaysHow { until, .. }) = self.query(peer)
+                && until <= now
+            {
+                self.query_is(peer, Query::Ended(Fate::Unsent));
+            }
+        }
         if let Asked::Rests(peer, _) = self.asked
             && self.plane.linked(peer).is_none()
         {
@@ -2222,18 +2382,20 @@ impl<
     ) where
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     {
-        let Some(tid) = self.given.over_behind() else {
-            return;
-        };
-        let queue = PeerOf::of_index(Index::residue(0)).queue(tid);
-        let list = queue.id::<PEERS>().list();
-        if port.queue(list).laid.get() == 1
-            && let Some(record) = port.withdraw(list)
-        {
-            self.plane.gave_up(queue, record.sequence);
-            self.own_came(own::left(&record));
-        } else {
-            self.given.rest();
+        for at in Index::<GIVEN_FRAMES>::every() {
+            let Some((peer, tid)) = at.entry(&self.given).over_behind() else {
+                continue;
+            };
+            let queue = Self::peer_at(peer).queue(tid);
+            let list = queue.id::<PEERS>().list();
+            if port.queue(list).laid.get() == 1
+                && let Some(record) = port.withdraw(list)
+            {
+                self.plane.gave_up(queue, record.sequence);
+                self.own_came(own::left(&record));
+            } else {
+                at.slot(&mut self.given).rest();
+            }
         }
     }
 
@@ -2241,24 +2403,37 @@ impl<
     pub(super) fn own_withdrawn(&mut self) {
         for category in WmmAccessCategory::ALL {
             self.written.withdrawn(Lane::Own(category));
-            self.given.withdrawn(Lane::Own(category));
+            for given in &mut self.given {
+                given.withdrawn(Lane::Own(category));
+            }
         }
         self.wrote();
     }
 
     /// What waited behind the data of `queue` was withdrawn.
     pub(super) fn withdrawn(&mut self, queue: QueueOf<I, COUNT>) {
-        // The data of a TID is its first peer's: a station's one.
-        if queue.peer() == PeerOf::of_index(Index::residue(0)) {
-            self.given.withdrawn(Lane::Tid(queue.tid()));
+        for given in &mut self.given {
+            given.withdrawn(Lane::Tid(Self::place_of(queue.peer()), queue.tid()));
         }
     }
 
-    /// The radio stopped, and the port holds nothing of the two lines any more.
+    /// The place of `peer`, as a lane names it.
+    pub(super) fn place_of(peer: PeerOf<I, COUNT>) -> PeerAt {
+        peer.index().widen()
+    }
+
+    /// The peer at `at`, which [`Self::place_of`] gave.
+    fn peer_at(at: PeerAt) -> PeerOf<I, COUNT> {
+        PeerOf::of_index(Index::residue(at.get()))
+    }
+
+    /// The radio stopped, and the port holds nothing of the lines any more.
     pub(super) fn rest_lines(&mut self) {
         self.written.rest();
         self.wrote();
-        self.given.rest();
+        for given in &mut self.given {
+            given.rest();
+        }
         if let Asked::Rests(..) = self.asked {
             self.asked = Asked::Ended(Fate::Unsent);
         }
@@ -2267,26 +2442,27 @@ impl<
         }
     }
 
-    /// The port's list of a frame that lies in `lane`. The data of a TID is its first peer's: a
-    /// station's one.
+    /// The port's list of a frame that lies in `lane`.
     pub(super) fn list<const PEERS: usize>(lane: Lane) -> TxList<PEERS> {
         match lane {
             Lane::Own(category) => TxList::Own(I::ROLE, category),
-            Lane::Tid(tid) => PeerOf::<I, COUNT>::of_index(Index::residue(0))
-                .queue(tid)
-                .id()
-                .list(),
+            Lane::Tid(peer, tid) => Self::peer_at(peer).queue(tid).id().list(),
         }
     }
 
-    /// The queue behind whose data the controller's frame waits, but while a key is being written.
-    fn gives<const PEERS: usize>(&self) -> Option<QueueId<PEERS>> {
-        let peer = PeerOf::<I, COUNT>::of_index(Index::residue(0));
-        let writes = peer.index().entry(&self.keys).is() == KeyIs::Writing;
-        match self.given.waits()? {
-            Lane::Tid(tid) if !writes => Some(peer.queue(tid).id()),
-            Lane::Tid(_) | Lane::Own(_) => None,
+    /// The queues behind whose data a frame of the controller's waits, but while a key of their
+    /// peer is being written.
+    fn gives<const PEERS: usize>(&self) -> QueueSet<PEERS> {
+        let mut gives = QueueSet::EMPTY;
+        for lane in self.given.iter().filter_map(Line::waits) {
+            if let Lane::Tid(peer, tid) = lane {
+                let peer = Self::peer_at(peer);
+                if peer.index().entry(&self.keys).is() != KeyIs::Writing {
+                    gives.insert(peer.queue(tid).id());
+                }
+            }
         }
+        gives
     }
 
     /// The controller's frame behind the data of `queue`, as it goes now; none while its rate is
@@ -2295,19 +2471,23 @@ impl<
     where
         P: PortRates<'id>,
     {
-        let lying = self.given.lies()?;
-        if lying.lane != Lane::Tid(queue.tid()) {
-            return None;
-        }
+        let lane = Lane::Tid(Self::place_of(queue.peer()), queue.tid());
+        let lying = self
+            .given
+            .iter()
+            .filter_map(Line::lies)
+            .filter(|lying| lying.lane == lane)
+            .reduce(Lying::first)?;
         Some(Given {
             going: Going::new(port, lying.id, lying.manner)?,
             came: Came::Nothing,
         })
     }
 
-    /// The blocks that the port owes the controller: one for a frame that ended.
+    /// The blocks that the port owes the controller: one for each frame that ended.
     fn owed_blocks(&self) -> usize {
-        usize::from(self.given.ended().is_some())
+        let ended = self.given.iter().filter(|line| line.ended().is_some());
+        ended.count()
     }
 
     fn kept_back(&self) -> usize {
@@ -2318,7 +2498,7 @@ impl<
     /// Whether the frame at the head of the interface's own list of `category` missed, and no data
     /// of the category went since.
     fn missed(&self, category: WmmAccessCategory) -> bool {
-        self.written.missed(category, &self.given) || self.given.missed(category, &self.written)
+        self.lines().any(|line| line.missed(category, self.lines()))
     }
 
     /// Say in the reply that lies in `category`'s list whether more waits for its client, which
@@ -2349,7 +2529,7 @@ impl<
         };
         let says = if self.goes(peer) != Goes::Reply {
             BufferedTraffic::Clear
-        } else if self.agreements.replies(peer.index()).next().is_some() {
+        } else if self.owes_reply(peer) {
             BufferedTraffic::Buffered
         } else {
             more(port, peer.peer())
@@ -2394,10 +2574,12 @@ impl<
             self.say_more(port, category, more);
         }
         let installed = |peer: PeerOf<I, COUNT>| peer.index().entry(&self.keys).installed();
-        let going = [&self.written, &self.given].map(|line| {
+        let going = |line: &Line| {
             let lying = line.lies()?;
             Going::new(port, lying.id, lying.manner)
-        });
+        };
+        let [first, second, third, fourth] = self.given.each_ref().map(going);
+        let going = [going(&self.written), first, second, third, fourth];
         let came = self
             .plane
             .attempt_own(port, gate, category, (&going, installed), starting);
@@ -2409,20 +2591,14 @@ impl<
         }
     }
 
-    /// How the frame of `record`, of one of the two lines, goes, while it is not given up.
+    /// How the frame of `record`, of one of the lines, goes, while it is not given up.
     fn own_manner(&self, record: &Frame) -> Option<Manner> {
         let What::Own(id, _) = record.what else {
             return None;
         };
-        let line = match id.kind {
-            OwnKind::Given => &self.given,
-            OwnKind::Response(_)
-            | OwnKind::Delba(_)
-            | OwnKind::Request(_)
-            | OwnKind::Ask(_)
-            | OwnKind::Null(_) => &self.written,
-        };
-        line.of(id).map(|lying| lying.manner)
+        self.lines()
+            .find_map(|line| line.of(id))
+            .map(|lying| lying.manner)
     }
 
     /// A chain of an own list of the interface ended.
@@ -2435,7 +2611,7 @@ impl<
     fn own_came(&mut self, came: Came) {
         // A client that sleeps was sent its answer.
         if let Came::Went(OwnId {
-            kind: OwnKind::Response(_) | OwnKind::Delba(_),
+            kind: OwnKind::Response(_) | OwnKind::Delba(_) | OwnKind::Query,
             ..
         }) = came
             && let Some(link) = self.written.lies().map(|lying| lying.link)
@@ -2443,17 +2619,20 @@ impl<
         {
             self.poll_is(peer, Retrieval::Reply);
         }
-        if let Came::Left(id, Fate::Answered) = came
-            && let Some(link) = [&self.written, &self.given]
-                .into_iter()
-                .find_map(|line| Some(line.of(id)?.link))
+        let answered = match came {
+            Came::Left(id, Fate::Answered) => self.lines().find_map(|line| line.of(id)),
+            Came::Left(..) | Came::Went(_) | Came::Stays(..) | Came::Nothing => None,
+        };
+        if let Some(link) = answered.map(|lying| lying.link)
             && let Some((peer, _)) = self.plane.of_serial(link)
             && let Some(linked) = self.plane.linked_mut(peer)
         {
             linked.answers();
         }
-        // A name is of one line: the other does not know it.
-        self.given.came(came);
+        // A name is of one line: the others do not know it.
+        for given in &mut self.given {
+            given.came(came);
+        }
         self.written.came(came);
         self.wrote();
     }
@@ -2501,6 +2680,17 @@ impl<
                     Fate::Answered | Fate::Unanswered => self.agreements.sent(lane),
                     Fate::Unsent | Fate::CutShort => self.agreements.unsent(lane),
                 }
+            }
+            OwnKind::Query => {
+                self.replied(peer, fate);
+                // Its client fell asleep or its link rests, and it is owed again; its time ends it.
+                let next = match (fate, self.query(peer)) {
+                    (Fate::Unsent | Fate::CutShort, Query::Written(transaction, how)) => {
+                        Query::Waits(transaction, how)
+                    }
+                    (fate, _) => Query::Ended(fate),
+                };
+                self.query_is(peer, next);
             }
             OwnKind::Request(tid) => self.plane.request_ended(peer.queue(tid), fate),
             OwnKind::Ask(_) | OwnKind::Null(_) | OwnKind::Given => {}

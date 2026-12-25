@@ -18,40 +18,34 @@ use core::mem::MaybeUninit;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::Instant;
-use oer_portable_values_bounded::Length;
+use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffSource, FrameRoom, GroupIs, InterfaceProtection, InterfaceRole, KeyStays, KeyWritten,
-    LayingBlock, LinkCommands, ManagementTxPlan, NewGroup, PhyRate, ReceivePort, Seal, Station,
-    StationHe, StationReceive, SupportedEdca, TxResponse, ValueCommand,
+    LinkCommands, ManagementTxPlan, NewGroup, ReceivePort, Station, StationHe, StationReceive,
+    SupportedEdca, TxResponse, ValueCommand,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayState;
-use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
-use oer_protocols_ieee80211_wire::ccmp::{
-    CCMP_HEADER_LEN, CCMP_MIC_LEN, CcmpKeyId, CcmpPacketNumber, GroupKeyId,
-};
+use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 
-use super::keys::{EmptyKeyRoom, KeyIs, KeyRoom, erased};
-use super::part::{
-    Asked, Data, Has, HasLane, OnAir, Part, Says, SaysHow, StationParts, empty, on_air,
-};
+use super::access_point::AccessPointTickets;
+use super::keys::{EmptyKeyRoom, KeyRoom, erased};
+use super::part::{Asked, Data, Has, HasLane, OnAir, Part, Says, SaysHow, StationParts, on_air};
 use super::{
-    Carrying, DataPlace, Engine, EngineOfBoth, EnginePort, GroupKey, Hold, KeyPlace, Network,
-    Parts, PeerPlace, Rates, ReceiveRule, Rest, StationLink, Told, Turn, withdraw_own,
+    Carrying, DataPlace, Engine, EngineOfBoth, EnginePort, GroupKey, KeyPlace, Network, Parts,
+    PeerPlace, Rates, ReceiveRule, Rest, StationLink, Told, Turn, withdraw_own,
 };
 use crate::events::DataEvent;
 use crate::names::PeerOf;
-use crate::numbers::Drawn;
-use crate::own::{Fate, Lane, Manner, OwnKind};
-use crate::plane::{DataLink, FCS_LEN, NewLink, TxWindow};
-use crate::record::{Frame, LinkSerial, PacketNumberOf, What};
+use crate::own::{Fate, GIVEN_FRAMES, Lane, PeerAt};
+use crate::plane::{DataLink, NewLink};
 
 /// What a frame of a controller's is. Its access category, its answer and where its numbers come
 /// from follow.
@@ -61,41 +55,50 @@ pub enum FrameClass {
     Probe,
     /// A management frame to one station.
     Management,
+    /// A beacon, which nobody acknowledges.
+    Beacon,
     /// EAPOL of this user priority, in Data for a peer with QoS or without.
     Eapol(WmmUserPriority, PeerQos),
 }
 
 impl FrameClass {
-    /// Where the frame lies in the port, for a link whose peer is of `link`. What goes in one row
+    /// Where the frame lies in the port, for the peer and its kind that `link` says; `None` when it needs a
+    /// link and has none. What goes in one row
     /// of packet numbers with data lies among that data: their receiver has one counter for it
     /// (IEEE Std 802.11-2024, 12.5.2.4.4). For a peer with QoS that is a TID's, and for one
     /// without it all of its data, which lies in one list.
-    const fn lane(self, link: Option<PeerQos>) -> Lane {
-        match (self, link) {
-            (Self::Eapol(priority, PeerQos::Qos), _) => Lane::Tid(priority),
-            (Self::Eapol(_, PeerQos::NonQos), Some(PeerQos::NonQos)) => {
-                Lane::Tid(WmmUserPriority::UP0)
+    pub(super) const fn lane(self, link: Option<(PeerAt, PeerQos)>) -> Option<Lane> {
+        Some(match (self, link) {
+            (Self::Eapol(priority, PeerQos::Qos), Some((peer, _))) => Lane::Tid(peer, priority),
+            (Self::Eapol(_, PeerQos::NonQos), Some((peer, PeerQos::NonQos))) => {
+                Lane::Tid(peer, WmmUserPriority::UP0)
             }
+            // Nobody without a link has a TID.
+            (Self::Eapol(_, PeerQos::Qos), None) => return None,
             // Data without QoS to a peer that has it is in none of its TIDs.
-            (Self::Eapol(priority, PeerQos::NonQos), Some(PeerQos::Qos) | None) => {
+            (Self::Eapol(priority, PeerQos::NonQos), Some((_, PeerQos::Qos)) | None) => {
                 Lane::Own(priority.access_category())
             }
-            (Self::Probe | Self::Management, _) => Lane::Own(WmmAccessCategory::Voice),
-        }
+            (Self::Probe | Self::Management | Self::Beacon, _) => {
+                Lane::Own(WmmAccessCategory::Voice)
+            }
+        })
     }
 
-    const fn response(self) -> TxResponse {
+    pub(super) const fn response(self) -> TxResponse {
         match self {
-            Self::Probe => TxResponse::None,
+            Self::Probe | Self::Beacon => TxResponse::None,
             Self::Management | Self::Eapol(..) => TxResponse::Ack,
         }
     }
 
     /// The octets of its MAC header.
-    const fn header(self) -> usize {
+    pub(super) const fn header(self) -> usize {
         match self {
             Self::Eapol(_, PeerQos::Qos) => QOS_HEADER_LEN,
-            Self::Eapol(_, PeerQos::NonQos) | Self::Probe | Self::Management => HEADER_LEN,
+            Self::Eapol(_, PeerQos::NonQos) | Self::Probe | Self::Management | Self::Beacon => {
+                HEADER_LEN
+            }
         }
     }
 }
@@ -106,7 +109,10 @@ const HEADER_LEN: usize = 24;
 /// The same with a QoS Control field.
 const QOS_HEADER_LEN: usize = HEADER_LEN + 2;
 /// Where the Sequence Control field lies in either.
-const SEQUENCE_CONTROL: usize = 22;
+pub(super) const SEQUENCE_CONTROL: usize = 22;
+
+/// The line of the one frame that a station's controller has.
+const LINE: Index<GIVEN_FRAMES> = Index::FIRST;
 
 /// How a controller wants its frame to go.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -152,7 +158,7 @@ impl<P, G> Keys<P, G> {
     };
 
     /// The same, and of the pairwise key `one`.
-    fn and_pairwise(self, one: P) -> Self {
+    pub(super) fn and_pairwise(self, one: P) -> Self {
         Self {
             pairwise: Some(one),
             ..self
@@ -160,7 +166,7 @@ impl<P, G> Keys<P, G> {
     }
 
     /// The same, and of the group's key `one`.
-    fn and_group(self, one: G) -> Self {
+    pub(super) fn and_group(self, one: G) -> Self {
         Self {
             group: Some(one),
             ..self
@@ -178,16 +184,28 @@ pub enum Then {
     /// However it ends, the link ends behind it. The link's data rests from the taking of the
     /// frame on.
     Unlink,
+    /// Another farewell. The link's data rests from the taking of this one on.
+    Farewell,
+    /// Of a DTIM beacon that announced the group's frames: once it went they go, before any frame
+    /// of a client.
+    Group,
+}
+
+impl Then {
+    /// Whether the link's data rests from the taking of the frame on.
+    pub(super) const fn rests(&self) -> bool {
+        matches!(self, Self::Unlink | Self::Farewell)
+    }
 }
 
 /// A frame of a controller's: an MPDU without its numbers and in the clear, in a block of the port,
 /// with what goes before it and what follows it.
 pub struct GivenFrame<B> {
-    block: B,
-    length: Length<{ u16::MAX as usize }>,
-    order: FrameOrder,
-    before: FrameKeys,
-    then: Then,
+    pub(super) block: B,
+    pub(super) length: Length<{ u16::MAX as usize }>,
+    pub(super) order: FrameOrder,
+    pub(super) before: FrameKeys,
+    pub(super) then: Then,
 }
 
 impl<B: FrameRoom> GivenFrame<B> {
@@ -425,10 +443,10 @@ macro_rules! station_commands {
 ///
 /// A lane has one of a kind: they are named from all of its tickets at once
 /// ([`StationTickets::of`]).
-pub struct TicketOf<W, T>(T, PhantomData<fn() -> W>);
+pub struct TicketOf<W, T>(pub(super) T, PhantomData<fn() -> W>);
 
 impl<W, T> TicketOf<W, T> {
-    const fn new(ticket: T) -> Self {
+    pub(super) const fn new(ticket: T) -> Self {
         Self(ticket, PhantomData)
     }
 }
@@ -497,14 +515,14 @@ pub struct StationLane<T, B, K: 'static> {
     rooms: EmptyRooms,
 }
 
-enum Place<T> {
+pub(super) enum Place<T> {
     Free,
     Taken(T),
 }
 
 impl<T> Place<T> {
     /// The ticket, when one lies here.
-    fn give(&mut self) -> Option<T> {
+    pub(super) fn give(&mut self) -> Option<T> {
         match core::mem::replace(self, Self::Free) {
             Self::Taken(ticket) => Some(ticket),
             Self::Free => None,
@@ -513,7 +531,7 @@ impl<T> Place<T> {
 }
 
 /// The stop of the interface.
-enum StopPlace<T> {
+pub(super) enum StopPlace<T> {
     Free,
     /// It waits for the frame that was given before.
     Waits(T),
@@ -522,7 +540,7 @@ enum StopPlace<T> {
 }
 
 /// The frame that a controller gave, from its taking to the telling of its end.
-enum FramePlace<T, B> {
+pub(super) enum FramePlace<T, B> {
     Free,
     /// The pairwise key that goes before it is being written.
     Behind(T, GivenFrame<B>),
@@ -538,7 +556,7 @@ enum FramePlace<T, B> {
 
 /// What is done behind a frame that was not laid.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Behind {
+pub(super) enum Behind {
     Nothing,
     /// The link ends.
     Unlink,
@@ -546,7 +564,7 @@ enum Behind {
 
 /// What is being done behind a frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Following {
+pub(super) enum Following {
     /// The pairwise key is written.
     Key,
     /// The link ends.
@@ -589,12 +607,24 @@ impl<T, B, K> StationLane<T, B, K> {
 
     /// Another of the frame's places is empty again.
     fn home(&mut self, with: impl FnOnce(EmptyRooms) -> EmptyRooms) {
-        self.rooms = with(core::mem::replace(&mut self.rooms, EmptyRooms::NONE));
+        self.rooms.home(with);
+    }
+
+    /// The keys that would have followed a frame do not come ([`EmptyRooms::of`]).
+    fn rooms_of(&mut self, then: Then) {
+        self.rooms.of(then);
+    }
+}
+
+impl EmptyRooms {
+    /// Another place is empty again.
+    pub(super) fn home(&mut self, with: impl FnOnce(Self) -> Self) {
+        *self = with(core::mem::replace(self, Self::NONE));
     }
 
     /// The keys that would have followed a frame do not come: they are erased, and their places are
     /// empty.
-    fn rooms_of(&mut self, then: Then) {
+    pub(super) fn of(&mut self, then: Then) {
         let Then::Keys(keys) = then else {
             return;
         };
@@ -608,7 +638,7 @@ impl<T, B, K> StationLane<T, B, K> {
 }
 
 /// Erase the key that lies in `room`: the place is empty.
-fn erased_word(mut room: GroupRoom) -> EmptyGroupRoom {
+pub(super) fn erased_word(mut room: GroupRoom) -> EmptyGroupRoom {
     if let GroupWord::Key(_, key, _) = &mut *room {
         key.erase();
     }
@@ -754,6 +784,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     T,
+    A: AccessPointTickets,
     const PEERS: usize,
     const CLIENTS: usize,
     const LENT: usize,
@@ -784,6 +815,7 @@ impl<
         STAGING,
         WINDOW,
         T,
+        A,
     >
 where
     P::Ack: Copy,
@@ -850,7 +882,7 @@ where
 {
     match command {
         StationCommand::Frame(ticket, mut frame) => {
-            if let Then::Unlink = frame.then
+            if frame.then.rests()
                 && let Some(linked) = part(&mut engine.parts)
                     .plane
                     .linked_mut(PeerOf::ACCESS_POINT)
@@ -884,11 +916,12 @@ where
             }
         }
         StationCommand::Ask(ticket, ask) => {
-            part(&mut engine.parts).ask(ask);
+            part(&mut engine.parts).ask(PeerOf::ACCESS_POINT, ask);
             engine.parts.lane().ask = Place::Taken(ticket);
         }
         StationCommand::Agreement(ticket, tid, agreed) => {
-            part(&mut engine.parts).agreed(turn.port, tid, agreed);
+            let whose = (PeerOf::ACCESS_POINT, tid);
+            part(&mut engine.parts).agreed(turn.port, whose, agreed);
             engine.parts.lane().agreement = Place::Taken(ticket);
         }
         StationCommand::Link(ticket, room) => {
@@ -1076,7 +1109,7 @@ where
     // The controller waits for the end of each frame that brings a key, so none is being written.
     let station = part(&mut engine.parts);
     if station.data == Data::Flowing
-        && !station.writes()
+        && !station.writes(PeerOf::ACCESS_POINT)
         && let DataPlace::Flowing(mut data) = engine.data()
         && let PeerPlace::Linked(peer) = data.access_point()
     {
@@ -1184,13 +1217,15 @@ where
     // A frame has three steps at most: laid, ended, followed.
     loop {
         let station = part(&mut engine.parts);
-        let sent = station.given.ended().map(|(_, _, fate)| fate);
-        let writes = station.writes();
-        let unlinked = station.unlinked();
+        let sent = LINE.entry(&station.given).ended();
+        let sent = sent.map(|(_, _, fate)| fate);
+        let writes = station.writes(PeerOf::ACCESS_POINT);
+        let unlinked = station.unlinked(PeerOf::ACCESS_POINT);
         let lane = engine.parts.lane();
         match core::mem::replace(&mut lane.frame, FramePlace::Free) {
             FramePlace::Behind(ticket, frame) if !writes => {
-                let laid = part(&mut engine.parts).lay_given(turn.port, frame, turn.now);
+                let whose = (LINE, Some(PeerOf::ACCESS_POINT));
+                let laid = part(&mut engine.parts).lay_given(turn.port, frame, whose, turn.now);
                 let lane = engine.parts.lane();
                 lane.frame = match laid {
                     Ok(then) => FramePlace::Lies(ticket, then),
@@ -1354,7 +1389,7 @@ where
         Says::Ended(fate) => Some(fate),
         Says::Nothing | Says::Yet(..) | Says::Written => None,
     };
-    let unlinked = station.unlinked();
+    let unlinked = station.unlinked(PeerOf::ACCESS_POINT);
     let lane = engine.parts.lane();
     if let Some((ticket, done, room)) = lane.link.give() {
         return Some(StationEnd::Linked(ticket, done, room));
@@ -1407,7 +1442,7 @@ where
                 return None;
             };
             let rooms = core::mem::replace(&mut lane.rooms, EmptyRooms::NONE);
-            part(&mut engine.parts).given.read();
+            LINE.slot(&mut part(&mut engine.parts).given).read();
             Some(StationEnd::Frame(ticket, end, block, rooms))
         }
         yet => {
@@ -1445,123 +1480,6 @@ impl<
 where
     P: ReceivePort<'id>,
 {
-    /// Lay `frame` at the tail of its list, numbered, and sealed when it is to be.
-    ///
-    /// # Errors
-    ///
-    /// Why it does not go, with its block. No number was drawn but the packet number that a key
-    /// without one more refused.
-    fn lay_given<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
-        &mut self,
-        port: &mut P,
-        frame: GivenFrame<P::Block>,
-        now: Instant,
-    ) -> Result<Then, (Unsent, P::Block, Then)>
-    where
-        P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    {
-        let GivenFrame {
-            block,
-            length,
-            order,
-            before: _,
-            then,
-        } = frame;
-        let FrameOrder {
-            class,
-            sealed,
-            plan,
-            until,
-        } = order;
-        if self.data != Data::Flowing {
-            return Err((Unsent::Stopped, block, then));
-        }
-        if until <= now || port.rate(PhyRate::Legacy(plan.rate())).is_none() {
-            return Err((Unsent::Over, block, then));
-        }
-        let peer = PeerOf::ACCESS_POINT;
-        let link = self.plane.link_of(peer);
-        let lane = class.lane(link.map(|link| link.header.peer_qos()));
-        let key = peer.index().slot(&mut self.keys);
-        let place = key.at();
-        let (link, sequence, drawn) = match (self.plane.numbered(peer), sealed, lane) {
-            (Some((linked, own)), sealed, lane) => {
-                let drawn = match sealed {
-                    FrameProtection::Unprotected => None,
-                    FrameProtection::Protected => {
-                        let drawn = key
-                            .transmit()
-                            .and_then(|key| key.draw(CcmpKeyId::PAIRWISE).ok());
-                        if drawn.is_none() {
-                            return Err((Unsent::NoKey, block, then));
-                        }
-                        drawn
-                    }
-                };
-                let sequence = match lane {
-                    Lane::Own(_) => own.take(),
-                    Lane::Tid(tid) => linked.numbers.counter(tid, own).take(),
-                };
-                (linked.serial(), sequence, drawn)
-            }
-            (None, FrameProtection::Unprotected, Lane::Own(_)) => {
-                (LinkSerial::BEFORE_ANY, self.plane.number(), None)
-            }
-            (None, _, _) => return Err((Unsent::NoLink, block, then)),
-        };
-        let mic = if drawn.is_some() { CCMP_MIC_LEN } else { 0 };
-        let psdu = length.get().saturating_add(mic).saturating_add(FCS_LEN);
-        let id = self.names.next(OwnKind::Given);
-        let laying = LayingBlock {
-            seal: match drawn {
-                Some(_) => Seal::Ccmp128,
-                None => Seal::Open,
-            },
-            record: Frame {
-                sequence,
-                link,
-                key: place,
-                number: PacketNumberOf::drawn(drawn),
-                psdu: PsduOctets::new(
-                    Length::<{ u16::MAX as usize }>::clamped(psdu)
-                        .to_u16()
-                        .into(),
-                ),
-                admitted: now,
-                what: What::Own(id, 0),
-            },
-        };
-        let Ok(()) = port.lay_block::<Station, core::convert::Infallible>(
-            Self::list::<PEERS>(lane),
-            block,
-            // As the block's own octets, a buffer's at most.
-            Length::clamped(length.get()),
-            |mpdu| {
-                number(mpdu, class.header(), sequence, drawn);
-                Ok(laying)
-            },
-        );
-        let manner = Manner {
-            plan,
-            response: class.response(),
-            until: Some(until),
-        };
-        self.names.laid(id);
-        self.given.laid(id, lane, link, manner);
-        Ok(then)
-    }
-
-    /// Whether the station has no link, and none of a link's keys is installed or being written.
-    fn unlinked(&self) -> bool {
-        let peer = PeerOf::ACCESS_POINT;
-        self.plane.linked(peer).is_none() && peer.index().entry(&self.keys).is() == KeyIs::Empty
-    }
-
-    /// Whether a pairwise key is being written, or removed.
-    fn writes(&self) -> bool {
-        PeerOf::ACCESS_POINT.index().entry(&self.keys).is() == KeyIs::Writing
-    }
-
     /// The access point's `word` of its group's key, at once. A new key takes the place of the one
     /// of its ID, or of the oldest where there is no empty one: the others stay until a frame comes
     /// under a newer one (IEEE Std 802.11-2024, 12.6.19).
@@ -1619,70 +1537,5 @@ where
         {
             let _: Option<KeyWritten> = empty.write(port, new, |_| KeyStays::Stays);
         }
-    }
-
-    /// The controller asks for an agreement: the TID is lent nothing from now on.
-    fn ask(&mut self, ask: AgreementAsk) {
-        let peer = PeerOf::ACCESS_POINT;
-        self.asked = match self.plane.linked_mut(peer) {
-            Some(linked) if linked.link.header.peer_qos() == PeerQos::Qos => {
-                linked.kept.hold = Hold::Draining(ask.tid);
-                Asked::Rests(peer, ask)
-            }
-            Some(_) | None => Asked::Ended(Fate::Unsent),
-        };
-    }
-
-    /// The negotiation of `tid` ended as `agreed` says, or its agreement: the TID rests no more.
-    fn agreed<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
-        &mut self,
-        port: &P,
-        tid: WmmUserPriority,
-        agreed: Agreed,
-    ) where
-        P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    {
-        let peer = PeerOf::ACCESS_POINT;
-        let queue = peer.queue(tid);
-        let Some(linked) = self.plane.linked_mut(peer) else {
-            return;
-        };
-        let hold = linked.kept.hold;
-        if hold.tid() == Some(tid) {
-            linked.kept.hold = Hold::Nothing;
-        }
-        match (agreed, hold) {
-            // The window begins where the request said.
-            (Agreed::Window(size), Hold::Named(named, first)) if named == tid => {
-                let window = TxWindow::new(first, size);
-                self.plane.agreement(queue, Some(window));
-                if empty(port, queue.id::<PEERS>()) {
-                    self.plane.begins(queue);
-                }
-            }
-            (Agreed::Window(_) | Agreed::Nothing, _) => self.plane.agreement(queue, None),
-        }
-        // The request has not been written: nobody hears it.
-        if matches!(self.asked, Asked::Rests(_, ask) if ask.tid == tid) {
-            self.asked = Asked::Ended(Fate::Unsent);
-        }
-    }
-}
-
-/// Write the numbers of the MPDU `mpdu`, whose MAC header is `header` octets: its Sequence Number,
-/// and behind the header the CCMP header of what was `drawn` for it.
-fn number(mpdu: &mut [u8], header: usize, sequence: SequenceNumber, drawn: Option<Drawn>) {
-    if let Some(field) = mpdu
-        .get_mut(SEQUENCE_CONTROL..)
-        .and_then(|rest| rest.first_chunk_mut::<2>())
-    {
-        *field = sequence.sequence_control().to_bytes();
-    }
-    if let Some(drawn) = drawn
-        && let Some(field) = mpdu
-            .get_mut(header..)
-            .and_then(|rest| rest.first_chunk_mut::<CCMP_HEADER_LEN>())
-    {
-        *field = drawn.ccmp.encode();
     }
 }

@@ -15,6 +15,7 @@ use core::mem::MaybeUninit;
 use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_contracts_lower_mac::PortBase;
 
+use super::access_point::{AccessPointLane, AccessPointTickets};
 use super::group::GroupPeer;
 use super::receive::ReceiveRoom;
 use super::station::StationLane;
@@ -80,6 +81,14 @@ impl<T, B, K: 'static> Roomed for StationLane<T, B, K> {
     const EMPTY: () = ();
 }
 
+/// It has a place a client, and lies in a place of its own.
+impl<T: AccessPointTickets, B, K: 'static, const CLIENTS: usize> Roomed
+    for AccessPointLane<T, B, K, CLIENTS>
+{
+    type Room = MaybeUninit<Self>;
+    const EMPTY: Self::Room = MaybeUninit::uninit();
+}
+
 /// It has no table, and a place of its own.
 impl<'id, P: PortBase<'id>, const GROUPS: usize> Roomed for GroupPeer<'id, P, GROUPS> {
     type Room = MaybeUninit<Self>;
@@ -97,7 +106,12 @@ impl<A: Roomed, B: Roomed> Roomed for (A, B) {
     const EMPTY: Self::Room = (A::EMPTY, B::EMPTY);
 }
 
-impl<A: Roomed, B: Roomed, C: Roomed, D: Roomed> Roomed for (A, B, C, D) {
-    type Room = (A::Room, B::Room, C::Room, D::Room);
-    const EMPTY: Self::Room = (A::EMPTY, B::EMPTY, C::EMPTY, D::EMPTY);
+impl<A: Roomed, B: Roomed, C: Roomed> Roomed for (A, B, C) {
+    type Room = (A::Room, B::Room, C::Room);
+    const EMPTY: Self::Room = (A::EMPTY, B::EMPTY, C::EMPTY);
+}
+
+impl<A: Roomed, B: Roomed, C: Roomed, D: Roomed, E: Roomed> Roomed for (A, B, C, D, E) {
+    type Room = (A::Room, B::Room, C::Room, D::Room, E::Room);
+    const EMPTY: Self::Room = (A::EMPTY, B::EMPTY, C::EMPTY, D::EMPTY, E::EMPTY);
 }

@@ -99,6 +99,7 @@ use oer_protocols_ieee80211_wire::beacon::GroupTraffic;
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::management::AssociationId;
+use oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction;
 #[cfg(test)]
 use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
@@ -111,7 +112,7 @@ use crate::events::{DataEvent, DataLoss};
 use crate::names;
 pub use crate::names::{Client, Member, PeerOf, Whose};
 use crate::network::Said;
-use crate::own::OWN_BLOCKS;
+use crate::own::{Fate, OWN_BLOCKS};
 pub use crate::plane::NewLink;
 use crate::plane::{
     AggregateRates, BssData, DataPlane, Form, Linked, NotRenumbered, PlanRates, PpduPlan,
@@ -357,7 +358,7 @@ enum Retrieval {
     Owed,
     /// The MSDU went, of this TID: it is on the air, or missed and goes again.
     Sent(WmmUserPriority),
-    /// A reply of a receive agreement went for it, which is a frame to buffer as an MSDU is (IEEE
+    /// A reply of a receive agreement went for it, or our SA Query Request, each of which is a frame to buffer as an MSDU is (IEEE
     /// Std 802.11-2024, 11.2.2): it is on the air, or missed and goes again.
     Reply,
 }
@@ -529,6 +530,21 @@ struct Kept {
     /// When one last came that its key verified and no counter refused, or its link was made.
     verified: Instant,
     sleep: Sleep,
+    query: Query,
+}
+
+/// Where the SA Query Request to a client stands, which its controller asked for. It is kept for a
+/// client that sleeps as a reply of a receive agreement is: the beacon says so, and a poll or the
+/// waking brings it (IEEE Std 802.11-2024, 11.2.2).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Query {
+    Nothing,
+    /// It is to be written, and goes so.
+    Waits(SaQueryTransaction, SaysHow),
+    /// It was written, and lies in the port.
+    Written(SaQueryTransaction, SaysHow),
+    /// It came to this, and its controller has not read it.
+    Ended(Fate),
 }
 
 /// What a section leaves to do. When the engine wants a call though nothing came
@@ -716,7 +732,7 @@ pub type EngineOfStation<
 >;
 
 /// The engine of an installation that is an access point of `CLIENTS` clients: of `PEERS`
-/// peers, one more than the clients, the group.
+/// peers, one more than the clients, the group. Its controller's commands come with tickets `T`.
 pub type EngineOfAccessPoint<
     'r,
     'id,
@@ -731,11 +747,12 @@ pub type EngineOfAccessPoint<
     const FRAMES: usize,
     const STAGING: usize,
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
+    T = (),
 > = Engine<
     'r,
     'id,
     P,
-    AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW>,
+    AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW, T>,
     PEERS,
     LENT,
     MSDU,
@@ -764,6 +781,7 @@ pub type EngineOfBoth<
     const STAGING: usize,
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
     T = (),
+    A = (),
 > = Engine<
     'r,
     'id,
@@ -780,6 +798,7 @@ pub type EngineOfBoth<
         STAGING,
         WINDOW,
         T,
+        A,
     >,
     PEERS,
     LENT,
@@ -913,6 +932,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    T: AccessPointTickets,
     const PEERS: usize,
     const CLIENTS: usize,
     const LENT: usize,
@@ -938,6 +958,7 @@ impl<
         FRAMES,
         STAGING,
         WINDOW,
+        T,
     >
 {
     /// The engine's relations, a station's ([`EngineOfStation::GEOMETRY`]), and that its peers
@@ -1616,7 +1637,7 @@ where
         let mut going = self.going_now(turn.port);
         // The controller's frame goes on a held link too: a handshake is what lets its data go.
         let given = self.parts.gives();
-        if let Some(queue) = given {
+        for queue in given.each() {
             going.insert(queue);
         }
         let first = self.first();
@@ -1642,7 +1663,7 @@ where
             |among| first_of(first, among, queues),
             |port, queue| {
                 let form = match parts.goes(queue.peer()) {
-                    Goes::Nothing if given == Some(queue) => Form::Given,
+                    Goes::Nothing if given.has(queue) => Form::Given,
                     // The poll ended in this pass, with the frame given up.
                     Goes::Nothing | Goes::Ahead | Goes::Reply => return Attempt::Waits,
                     Goes::All => Form::Fits,
@@ -1770,6 +1791,7 @@ where
             heard: turn.now,
             verified: turn.now,
             sleep: Sleep::Awake,
+            query: Query::Nothing,
         };
         let station = link.data.header.receiver();
         self.part_mut().plane.link(peer, link, kept);
@@ -2309,7 +2331,7 @@ where
 
     /// Whether a frame waits for the peer that is kept for it while it sleeps: data at the network,
     /// in a buffer being written, or in the port, not on the air; or a reply of a receive agreement
-    /// (IEEE Std 802.11-2024, 11.2.2). It is what an access point's beacon says of a client that
+    /// or our SA Query Request (IEEE Std 802.11-2024, 11.2.2). It is what an access point's beacon says of a client that
     /// sleeps, read from the bits, the lists and the debts and kept beside none.
     pub fn buffered(&self, port: &P) -> BufferedTraffic {
         let Engine { queues, parts, .. } = &*self.engine.0;
@@ -3016,6 +3038,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES, Layout = AccessPointLayout<CLIENTS, GROUPS, AGREEMENTS>>,
+    T: AccessPointTickets,
     const PEERS: usize,
     const CLIENTS: usize,
     const LENT: usize,
@@ -3041,6 +3064,7 @@ impl<
         FRAMES,
         STAGING,
         WINDOW,
+        T,
     >
 {
     /// The engine of stopped data, made in `room`, where it stays, once of its
@@ -3064,11 +3088,12 @@ impl<
             engine,
             receive,
             queues,
-            parts: (part, group),
+            parts: (part, group, lane),
         } = room.write(Self::EMPTY);
         let parts = (
             Part::new(part, own, interface, rights, policy.gap),
             GroupPeer::new(group, groups),
+            AccessPointLane::new(lane),
         );
         let radio = (receive, queues);
         let fits = Self::GEOMETRY;
@@ -3123,6 +3148,7 @@ impl<
             Layout = BothLayout<CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS>,
         >,
     T,
+    A: AccessPointTickets,
     const PEERS: usize,
     const CLIENTS: usize,
     const LENT: usize,
@@ -3153,6 +3179,7 @@ impl<
         STAGING,
         WINDOW,
         T,
+        A,
     >
 {
     /// The engine's relations, a station's
@@ -3199,7 +3226,7 @@ impl<
             engine,
             receive,
             queues,
-            parts: (station_room, access_point_room, group, ()),
+            parts: (station_room, access_point_room, group, (), lane),
         } = room.write(Self::EMPTY);
         let parts = (
             Part::new(
@@ -3218,6 +3245,7 @@ impl<
             ),
             GroupPeer::new(group, groups),
             StationLane::new(),
+            AccessPointLane::new(lane),
         );
         let radio = (receive, queues);
         let fits = Self::GEOMETRY;
@@ -3691,7 +3719,8 @@ impl Kept {
     /// What is kept of a peer, named.
     fn key(&self) -> std::string::String {
         std::format!(
-            "{:?} {:?} {:?} {:?}",
+            "{:?} {:?} {:?} {:?} {:?}",
+            self.query,
             // When it was heard last, verified or not, no section reads, and no search holds two peers, whose
             // order would tell; nor has one two that sleep.
             match self.sleep {
@@ -3770,6 +3799,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    T: AccessPointTickets,
     const PEERS: usize,
     const CLIENTS: usize,
     const LENT: usize,
@@ -3795,6 +3825,7 @@ impl<
         FRAMES,
         STAGING,
         WINDOW,
+        T,
     >
 {
     /// The engine's whole state, read from its private fields, for the
@@ -3805,7 +3836,7 @@ impl<
     )]
     pub(crate) fn key(&self) -> std::string::String {
         use core::fmt::Write;
-        let (part, group) = &self.parts;
+        let (part, group, _) = &self.parts;
         let mut key = std::format!(
             "{}|{}|{}|{:?} {} {}|",
             self.budget,
@@ -3830,6 +3861,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     T,
+    A: AccessPointTickets,
     const PEERS: usize,
     const CLIENTS: usize,
     const LENT: usize,
@@ -3860,11 +3892,12 @@ impl<
         STAGING,
         WINDOW,
         T,
+        A,
     >
 {
     /// The engine's whole state, as an engine's of one interface.
     pub(crate) fn key(&self) -> std::string::String {
-        let (station, access_point, group, _) = &self.parts;
+        let (station, access_point, group, ..) = &self.parts;
         std::format!(
             "{}|{:?}|{:?}|{}|{:?} {}|{}|{}|{}",
             self.budget,
@@ -3883,6 +3916,8 @@ impl<
     }
 }
 
+mod access_point;
+mod given;
 mod group;
 mod keys;
 mod part;
@@ -3890,6 +3925,13 @@ mod receive;
 mod room;
 mod senders;
 mod station;
+use access_point::AccessPointLane;
+pub use access_point::{
+    AccessPointCommanded, AccessPointTickets, BSS_COMMANDS, BssCommand, BssEnd, BssEndWord,
+    BssFacts, BssKeys, BssRoom, BssTickets, BssWord, ClientCommand, ClientEnd, ClientEndWord,
+    ClientRoom, ClientWord, EmptyBssRoom, EmptyClientRoom, FrameTicket, FrameTo, QueryCommand,
+    QueryEnd, QueryWord, Starts, bss_kind,
+};
 pub use group::{EmptyGroupTxKey, GroupPeer, GroupTxKeyPlace, InstalledGroupTxKey, NewGroupLink};
 use group::{GROUP_ADDRESS, GROUP_TID, Sleeper, WindowIs};
 use keys::{Asked, KeyIs, Keyed};

@@ -1,0 +1,1359 @@
+//! What an access point's controller gives its engine, and what each command came to.
+//!
+//! As a station's ([`super::station`]): a command goes with its ticket, is taken in every state of
+//! the data, and ends once, when its ticket comes back. An access point has many clients, so its
+//! tickets are of three lanes, and each has a place of its own here:
+//!
+//! - **of the BSS** ([`BssTickets`]): its start, its stop, its protection, and [`GIVEN_FRAMES`] of
+//!   frames, whomever they are for. A frame holds a block of the port, so the controller has as
+//!   many of them as it has blocks;
+//! - **of a client** ([`ClientCommand`]): its link, its release and its end, one at a time;
+//! - **of a client's SA Query** ([`QueryCommand`]): the Request that waits for a client that sleeps
+//!   ends when its fate is known, some minutes later at most, and holds back no command of the
+//!   client's.
+//!
+//! No order holds between two lanes. A controller that needs one waits for the end of the first.
+
+use core::mem::MaybeUninit;
+
+use oer_portable_memory_placement::Occupied;
+use oer_portable_records_contracts_events::EventSink;
+use oer_portable_values_bounded::Index;
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    AccessPoint, AccessPointReceive, BackoffSource, InterfaceProtection, InterfaceRole, PhyRate,
+};
+use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
+use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
+use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
+use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
+use oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction;
+use oer_protocols_ieee80211_wire::security::{LinkProtection, Spp};
+use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
+
+use super::group::{GroupKeyIs, GroupPeer, GroupTxKeyPlace, NewGroupLink};
+use super::keys::{EmptyKeyRoom, erased};
+use super::part::{AccessPointParts, Data, Has, HasClientLane, OnAir, Part, SaysHow, on_air};
+use super::station::{
+    Behind, Done, EmptyRooms, Following, FrameEnd, FrameKeys, FramePlace, GivenFrame, Keys, Place,
+    StopPlace, Then, TicketOf, Unsent, erased_word,
+};
+use super::{
+    Carrying, DataPlace, Engine, EngineOfBoth, EnginePort, GroupPlaceNow, KeyPlace, Network, Parts,
+    PeerPlace, Query, Rates, ReceiveRule, Rest, Told, Turn, withdraw_own,
+};
+use crate::events::DataEvent;
+use crate::names::{Client, PeerOf, group};
+use crate::own::GIVEN_FRAMES;
+use crate::plane::{BssData, NewLink, PeerLink};
+
+/// How a BSS protects its links.
+pub enum BssKeys {
+    /// It does not.
+    Open,
+    /// CCMP-128 with this handling of the A-MSDU-present bit, and this key of the group's, whose
+    /// packet numbers begin with the run and advance so an MPDU.
+    Ccmp128 {
+        spp: Spp,
+        key_id: GroupKeyId,
+        key: Ccmp128Key,
+        step: CcmpPacketNumberStep,
+    },
+}
+
+/// What a BSS is made of, in the place in which it crosses.
+pub struct BssFacts<K> {
+    /// What its chains contend by.
+    pub bss: BssData<K>,
+    /// What the interface receives.
+    pub rule: AccessPointReceive<K>,
+    pub keys: BssKeys,
+    /// The rate of the frames to the group, a basic one, which every client receives (IEEE Std
+    /// 802.11-2024, 10.6.5.3).
+    pub group_rate: PhyRate,
+}
+
+/// The place of [`BssFacts`], filled: a static of the composition.
+pub type BssRoom<K> = Occupied<'static, BssFacts<K>>;
+/// The same, empty: the key in it was erased.
+pub type EmptyBssRoom<K> = &'static mut MaybeUninit<BssFacts<K>>;
+
+/// The place of a client's link, filled: a static of the composition.
+pub type ClientRoom = Occupied<'static, PeerLink>;
+/// The same, empty.
+pub type EmptyClientRoom = &'static mut MaybeUninit<PeerLink>;
+
+/// What became of a BSS that was to start.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Starts {
+    /// Its interface receives, and its group is linked with its key.
+    Started,
+    /// The interface's data does not flow, and nothing changed.
+    Stopped,
+    /// The channel does not carry the group's rate, and nothing changed.
+    NoRate,
+}
+
+/// Whom a frame of an access point's controller is for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FrameTo<const CLIENTS: usize> {
+    /// This client. One that is sealed, or EAPOL, needs its link; another goes without one too.
+    Client(Client<CLIENTS>),
+    /// Everybody, or an address that has no client's place.
+    Nobodys,
+}
+
+impl<const CLIENTS: usize> FrameTo<CLIENTS> {
+    const fn client(self) -> Option<Client<CLIENTS>> {
+        match self {
+            Self::Client(client) => Some(client),
+            Self::Nobodys => None,
+        }
+    }
+}
+
+/// The tickets of an access point's three lanes, whose types differ.
+pub trait AccessPointTickets {
+    type Bss;
+    type Client;
+    type Query;
+}
+
+/// Of a caller that has no lanes: nothing.
+impl AccessPointTickets for () {
+    type Bss = ();
+    type Client = ();
+    type Query = ();
+}
+
+/// The kinds of the BSS's commands, by their tickets.
+pub mod bss_kind {
+    /// Of [`BssCommand::Start`](super::BssCommand::Start).
+    pub enum Start {}
+    /// Of [`BssCommand::Protection`](super::BssCommand::Protection).
+    pub enum Protection {}
+    /// Of [`BssCommand::Stop`](super::BssCommand::Stop).
+    pub enum Stop {}
+}
+
+/// The tickets of the BSS's lane: so many cells it has.
+pub const BSS_COMMANDS: usize = GIVEN_FRAMES + 3;
+
+/// The ticket of a frame, which names the frame's place too.
+pub struct FrameTicket<T> {
+    at: Index<GIVEN_FRAMES>,
+    ticket: T,
+}
+
+/// The tickets of the BSS's lane.
+pub struct BssTickets<T> {
+    pub frames: [FrameTicket<T>; GIVEN_FRAMES],
+    pub start: TicketOf<bss_kind::Start, T>,
+    pub protection: TicketOf<bss_kind::Protection, T>,
+    pub stop: TicketOf<bss_kind::Stop, T>,
+}
+
+impl<T> BssTickets<T> {
+    /// Name every ticket of a lane.
+    pub fn of([first, second, third, fourth, start, protection, stop]: [T; BSS_COMMANDS]) -> Self {
+        let frame = |at, ticket| FrameTicket { at, ticket };
+        Self {
+            frames: [
+                frame(Index::constant::<0>(), first),
+                frame(Index::constant::<1>(), second),
+                frame(Index::constant::<2>(), third),
+                frame(Index::constant::<3>(), fourth),
+            ],
+            start: TicketOf::new(start),
+            protection: TicketOf::new(protection),
+            stop: TicketOf::new(stop),
+        }
+    }
+
+    /// All of them again, for the lane's reunion.
+    pub fn into_lane(self) -> [T; BSS_COMMANDS] {
+        let [first, second, third, fourth] = self.frames.map(|frame| frame.ticket);
+        [
+            first,
+            second,
+            third,
+            fourth,
+            self.start.0,
+            self.protection.0,
+            self.stop.0,
+        ]
+    }
+}
+
+/// A command of the BSS, with its ticket.
+pub enum BssCommand<T, B, K: 'static, const CLIENTS: usize> {
+    /// Send this frame.
+    Frame(FrameTicket<T>, FrameTo<CLIENTS>, GivenFrame<B>),
+    /// The BSS is so: its rule is set, and its group linked with its key.
+    Start(TicketOf<bss_kind::Start, T>, BssRoom<K>),
+    /// Its members ask for this protection.
+    Protection(TicketOf<bss_kind::Protection, T>, BssProtection),
+    /// The interface stops, whatever else goes on with the radio: the frames that were given before
+    /// go or end by their time, then the receive rule goes off, every link ends with its keys, the
+    /// group's too, and what the engine owed of its own is withdrawn. It is the last of a run's
+    /// commands.
+    Stop(TicketOf<bss_kind::Stop, T>),
+}
+
+/// What of a [`BssCommand`] lies in a lane beside its ticket.
+pub enum BssWord<B, K: 'static, const CLIENTS: usize> {
+    Frame(Index<GIVEN_FRAMES>, FrameTo<CLIENTS>, GivenFrame<B>),
+    Start(BssRoom<K>),
+    Protection(BssProtection),
+    Stop,
+}
+
+impl<T, B, K, const CLIENTS: usize> BssCommand<T, B, K, CLIENTS> {
+    /// The command parted, as it goes through a lane.
+    pub fn part(self) -> (T, BssWord<B, K, CLIENTS>) {
+        match self {
+            Self::Frame(FrameTicket { at, ticket }, to, frame) => {
+                (ticket, BssWord::Frame(at, to, frame))
+            }
+            Self::Start(ticket, room) => (ticket.0, BssWord::Start(room)),
+            Self::Protection(ticket, protection) => (ticket.0, BssWord::Protection(protection)),
+            Self::Stop(ticket) => (ticket.0, BssWord::Stop),
+        }
+    }
+
+    /// The same behind the lane, which gives a ticket and a word out as they went in. It is the
+    /// lane's alone to join what it parted.
+    pub fn join((ticket, word): (T, BssWord<B, K, CLIENTS>)) -> Self {
+        match word {
+            BssWord::Frame(at, to, frame) => Self::Frame(FrameTicket { at, ticket }, to, frame),
+            BssWord::Start(room) => Self::Start(TicketOf::new(ticket), room),
+            BssWord::Protection(protection) => Self::Protection(TicketOf::new(ticket), protection),
+            BssWord::Stop => Self::Stop(TicketOf::new(ticket)),
+        }
+    }
+}
+
+/// The end of a command of the BSS, with its ticket.
+pub enum BssEnd<T, B, K: 'static> {
+    /// The frame came to this and what follows it is done. Here are a block for the next and the
+    /// places of its keys.
+    Frame(FrameTicket<T>, FrameEnd, B, EmptyRooms),
+    Started(TicketOf<bss_kind::Start, T>, Starts, EmptyBssRoom<K>),
+    Protected(TicketOf<bss_kind::Protection, T>, Done),
+    /// The interface is empty: it has no rule, no link and no key, and nothing of it lies in the
+    /// port or is on the air. It is told behind the end of every other command, of each lane.
+    Stopped(TicketOf<bss_kind::Stop, T>),
+}
+
+/// What of a [`BssEnd`] lies in a lane beside its ticket.
+pub enum BssEndWord<B, K: 'static> {
+    Frame(Index<GIVEN_FRAMES>, FrameEnd, B, EmptyRooms),
+    Started(Starts, EmptyBssRoom<K>),
+    Protected(Done),
+    Stopped,
+}
+
+impl<T, B, K> BssEnd<T, B, K> {
+    /// The end parted, as [`BssCommand::part`].
+    pub fn part(self) -> (T, BssEndWord<B, K>) {
+        match self {
+            Self::Frame(FrameTicket { at, ticket }, end, block, rooms) => {
+                (ticket, BssEndWord::Frame(at, end, block, rooms))
+            }
+            Self::Started(ticket, starts, room) => (ticket.0, BssEndWord::Started(starts, room)),
+            Self::Protected(ticket, done) => (ticket.0, BssEndWord::Protected(done)),
+            Self::Stopped(ticket) => (ticket.0, BssEndWord::Stopped),
+        }
+    }
+
+    /// The same behind the lane, as [`BssCommand::join`].
+    pub fn join((ticket, word): (T, BssEndWord<B, K>)) -> Self {
+        match word {
+            BssEndWord::Frame(at, end, block, rooms) => {
+                Self::Frame(FrameTicket { at, ticket }, end, block, rooms)
+            }
+            BssEndWord::Started(starts, room) => Self::Started(TicketOf::new(ticket), starts, room),
+            BssEndWord::Protected(done) => Self::Protected(TicketOf::new(ticket), done),
+            BssEndWord::Stopped => Self::Stopped(TicketOf::new(ticket)),
+        }
+    }
+}
+
+/// What is commanded of a client.
+pub enum ClientWord {
+    /// Its link is so. It rests until its [`Self::Release`], and its place carries no link before:
+    /// a controller that links again waited for the end of [`Self::Unlink`].
+    Link(ClientRoom),
+    /// The link's data goes.
+    Release,
+    /// The link ends, and its key with it.
+    Unlink,
+}
+
+/// A command of one client, with the client's ticket.
+pub struct ClientCommand<T, const CLIENTS: usize> {
+    pub client: Client<CLIENTS>,
+    pub ticket: T,
+    pub word: ClientWord,
+}
+
+/// What a [`ClientWord`] came to.
+pub enum ClientEndWord {
+    /// The link is as it was told, and here is its place for the next word.
+    Linked(Done, EmptyClientRoom),
+    Released(Done),
+    /// The link ended, and its key is not installed.
+    Unlinked,
+}
+
+/// The end of a [`ClientCommand`], with its ticket.
+pub struct ClientEnd<T, const CLIENTS: usize> {
+    pub client: Client<CLIENTS>,
+    pub ticket: T,
+    pub word: ClientEndWord,
+}
+
+/// The question to a client whether it holds its association (IEEE Std 802.11-2024, 11.13): a
+/// Request that is kept for one that sleeps, and goes no more from `how`'s moment on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct QueryWord {
+    pub transaction: SaQueryTransaction,
+    pub how: SaysHow,
+}
+
+/// Ask a client.
+pub struct QueryCommand<T, const CLIENTS: usize> {
+    pub client: Client<CLIENTS>,
+    pub ticket: T,
+    pub word: QueryWord,
+}
+
+/// What the Request of a [`QueryCommand`] came to, with its ticket.
+pub struct QueryEnd<T, const CLIENTS: usize> {
+    pub client: Client<CLIENTS>,
+    pub ticket: T,
+    pub end: FrameEnd,
+}
+
+/// A start that was taken: its ticket, what became of it and its place, empty.
+type Started<T, K> = (TicketOf<bss_kind::Start, T>, Starts, EmptyBssRoom<K>);
+
+/// The place of a client's command that has not ended.
+enum ClientPlace<T> {
+    Free,
+    Linked(T, Done, EmptyClientRoom),
+    Released(T, Done),
+    /// Its link ends.
+    Unlinks(T),
+}
+
+/// The place of a frame, whom it is for, and the places of its keys that are empty again.
+struct FrameCell<T, B, const CLIENTS: usize> {
+    to: FrameTo<CLIENTS>,
+    place: FramePlace<T, B>,
+    rooms: EmptyRooms,
+}
+
+/// The commands of an access point that were taken and have not ended, a place a ticket. What a
+/// command does lies with what it changes.
+pub struct AccessPointLane<T: AccessPointTickets, B, K: 'static, const CLIENTS: usize> {
+    frames: [FrameCell<T::Bss, B, CLIENTS>; GIVEN_FRAMES],
+    start: Place<Started<T::Bss, K>>,
+    protection: Place<(TicketOf<bss_kind::Protection, T::Bss>, Done)>,
+    stop: StopPlace<TicketOf<bss_kind::Stop, T::Bss>>,
+    clients: [ClientPlace<T::Client>; CLIENTS],
+    queries: [Place<T::Query>; CLIENTS],
+}
+
+impl<T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<T, B, K, CLIENTS> {
+    /// No command, in `place`.
+    // Of its own, so that the frames of an engine's making do not add up in one.
+    #[inline(never)]
+    pub(super) fn new(place: &mut MaybeUninit<Self>) -> Occupied<'_, Self> {
+        Occupied::fill(
+            place,
+            Self {
+                frames: [const {
+                    FrameCell {
+                        to: FrameTo::Nobodys,
+                        place: FramePlace::Free,
+                        rooms: EmptyRooms::NONE,
+                    }
+                }; GIVEN_FRAMES],
+                start: Place::Free,
+                protection: Place::Free,
+                stop: StopPlace::Free,
+                clients: [const { ClientPlace::Free }; CLIENTS],
+                queries: [const { Place::Free }; CLIENTS],
+            },
+        )
+    }
+
+    /// Whether a frame, or what follows it, is under way.
+    fn sends(&self) -> bool {
+        self.frames.iter().any(|cell| {
+            matches!(
+                cell.place,
+                FramePlace::Behind(..) | FramePlace::Lies(..) | FramePlace::Follows(..)
+            )
+        })
+    }
+
+    /// Whether every command but a stop has ended.
+    fn stops_alone(&self) -> bool {
+        let frames = self.frames.iter();
+        frames
+            .into_iter()
+            .all(|cell| matches!(cell.place, FramePlace::Free))
+            && matches!(self.start, Place::Free)
+            && matches!(self.protection, Place::Free)
+            && self
+                .clients
+                .iter()
+                .all(|place| matches!(place, ClientPlace::Free))
+            && self
+                .queries
+                .iter()
+                .all(|place| matches!(place, Place::Free))
+    }
+
+    /// The place of a pairwise key of `client` is empty again. It is of a frame that is here;
+    /// `Some`: of none.
+    pub(super) fn keep(
+        &mut self,
+        client: Client<CLIENTS>,
+        room: EmptyKeyRoom,
+    ) -> Option<EmptyKeyRoom> {
+        let brought = self.frames.iter_mut().find(|cell| {
+            cell.to == FrameTo::Client(client)
+                && !matches!(cell.place, FramePlace::Free)
+                && cell.rooms.pairwise.is_none()
+        });
+        match brought {
+            Some(cell) => {
+                cell.rooms.home(|rooms| rooms.and_pairwise(room));
+                None
+            }
+            None => Some(room),
+        }
+    }
+}
+
+#[cfg(test)]
+impl<T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<T, B, K, CLIENTS> {
+    /// What lies in each place, for the search that merges equal states.
+    pub(super) fn key(&self) -> std::string::String {
+        let frames = self.frames.each_ref().map(|cell| {
+            let then = |then: &Then| core::mem::discriminant(then);
+            match &cell.place {
+                FramePlace::Free => std::string::String::new(),
+                FramePlace::Behind(_, frame) => std::format!("behind {:?}", then(&frame.then)),
+                FramePlace::Lies(_, next) => std::format!("lies {:?}", then(next)),
+                FramePlace::Follows(_, end, following) => std::format!("{end:?} {following:?}"),
+                FramePlace::Ended(_, end) => std::format!("ended {end:?}"),
+                FramePlace::Refused(_, why, _, behind) => std::format!("{why:?} {behind:?}"),
+            }
+        });
+        let clients = self.clients.each_ref().map(core::mem::discriminant);
+        let queries = self.queries.each_ref().map(core::mem::discriminant);
+        let stop = core::mem::discriminant(&self.stop);
+        std::format!("{frames:?} {clients:?} {queries:?} {stop:?}")
+    }
+}
+
+/// The part of the access point.
+type Clients<
+    'r,
+    'id,
+    P,
+    const CLIENTS: usize,
+    const AGREEMENTS: usize,
+    const STAGING: usize,
+    const WINDOW: usize,
+> = Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>;
+
+/// A step over the engine of a radio that has an access point.
+macro_rules! step {
+    ($(
+        $(#[$meta:meta])*
+        fn $name:ident($engine:ident, $turn:ident $(, $arg:tt: $Arg:ty)*) -> $Back:ty $body:block
+    )*) => {$(
+        $(#[$meta])*
+        fn $name<
+            'r,
+            'id: 'r,
+            P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+            S,
+            T: AccessPointTickets,
+            N: Network<P::Room, P::Lent, PEERS, MSDU>,
+            R: Rates<'id, P::Caps>,
+            E: EventSink<DataEvent>,
+            C: Told<'id>,
+            D: BackoffSource,
+            const PEERS: usize,
+            const CLIENTS: usize,
+            const LENT: usize,
+            const GROUPS: usize,
+            const AGREEMENTS: usize,
+            const MSDU: usize,
+            const STAGING: usize,
+            const WINDOW: usize,
+            const BYTES: usize,
+            const FRAMES: usize,
+        >(
+            $engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
+            $turn: &mut Turn<'_, P, N, R, E, C, D>,
+            $($arg: $Arg,)*
+        ) -> $Back
+        where
+            S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
+                + Has<Clients<'r, 'id, P, CLIENTS, AGREEMENTS, STAGING, WINDOW>>
+                + Has<GroupPeer<'id, P, GROUPS>>
+                + HasClientLane<T, P::Block, P::Caps, CLIENTS>,
+            P::Ack: Copy,
+            P::BlockAck: Copy,
+            P::Denial: Copy,
+        $body
+    )*};
+}
+
+/// The part of the access point among those of `$engine`.
+macro_rules! clients {
+    ($engine:expr) => {
+        <S as Has<Clients<'r, 'id, P, CLIENTS, AGREEMENTS, STAGING, WINDOW>>>::part_mut(
+            &mut $engine.parts,
+        )
+    };
+}
+
+/// Its data.
+macro_rules! data {
+    ($engine:expr) => {
+        $engine.data::<Clients<'r, 'id, P, CLIENTS, AGREEMENTS, STAGING, WINDOW>>()
+    };
+}
+
+/// Call a step with the types that nothing of its arguments says.
+macro_rules! steps {
+    ($name:ident($engine:expr, $turn:expr $(, $arg:expr)*)) => {
+        $name::<
+            P, S, T, N, R, E, C, D, PEERS, CLIENTS, LENT, GROUPS, AGREEMENTS, MSDU, STAGING,
+            WINDOW, BYTES, FRAMES,
+        >($engine, $turn $(, $arg)*)
+    };
+}
+
+step! {
+    /// Take `command` of the BSS.
+    fn take_bss(engine, turn, command: BssCommand<T::Bss, P::Block, P::Caps, CLIENTS>) -> Rest {
+        match command {
+            BssCommand::Frame(FrameTicket { at, ticket }, to, mut frame) => {
+                let mut rest = Rest::Event;
+                if frame.then.rests()
+                    && let Some(client) = to.client()
+                    && let DataPlace::Flowing(mut data) = data!(engine)
+                    && let PeerPlace::Linked(mut linked) = data.client(client)
+                {
+                    rest = linked.hold(turn);
+                }
+                let keys = core::mem::replace(&mut frame.before, FrameKeys::NONE);
+                *at.slot(&mut engine.parts.lane().frames) = FrameCell {
+                    to,
+                    place: FramePlace::Behind(ticket, frame),
+                    rooms: EmptyRooms::NONE,
+                };
+                rest = rest.and(steps!(installs(engine, turn, at, to, keys)));
+                rest.and(steps!(follow(engine, turn)))
+            }
+            BssCommand::Start(ticket, mut room) => {
+                let (starts, rest) = steps!(starts(engine, turn, &room));
+                if let BssKeys::Ccmp128 { key, .. } = &mut room.keys {
+                    // Taking the value out leaves its octets: they are gone before.
+                    key.erase();
+                }
+                let (_, room) = room.vacate();
+                engine.parts.lane().start = Place::Taken((ticket, starts, room));
+                rest
+            }
+            BssCommand::Protection(ticket, protection) => {
+                let access_point = clients!(engine);
+                let done = match access_point.data {
+                    Data::Flowing => {
+                        access_point.plane.protects(protection);
+                        Done::Done
+                    }
+                    Data::Stopped | Data::Rested => Done::Stopped,
+                };
+                engine.parts.lane().protection = Place::Taken((ticket, done));
+                Rest::Event
+            }
+            BssCommand::Stop(ticket) => {
+                engine.parts.lane().stop = StopPlace::Waits(ticket);
+                steps!(follow(engine, turn))
+            }
+        }
+    }
+
+    /// The BSS is as `facts` say: what became of it, and what is left to do.
+    fn starts(engine, turn, facts: &BssFacts<P::Caps>) -> (Starts, Rest) {
+        let Some(rate) = turn.port.rate(facts.group_rate) else {
+            return (Starts::NoRate, Rest::Event);
+        };
+        let (protection, sealed) = match &facts.keys {
+            BssKeys::Open => (LinkProtection::Open, InterfaceProtection::Open),
+            BssKeys::Ccmp128 { spp, .. } => {
+                (LinkProtection::Ccmp, InterfaceProtection::Ccmp128(*spp))
+            }
+        };
+        let access_point = clients!(engine).own;
+        let DataPlace::Flowing(mut data) = data!(engine) else {
+            return (Starts::Stopped, Rest::Event);
+        };
+        match data.rule() {
+            ReceiveRule::Off(off) => off.set(&facts.rule, sealed, turn.port),
+            ReceiveRule::Set(mut set) => set.change(&facts.rule, sealed, turn.port),
+        }
+        let mut rest = Rest::Event;
+        if let GroupPlaceNow::Free(free) = data.group::<GROUPS>() {
+            let link = NewGroupLink {
+                access_point,
+                protection,
+                rate,
+            };
+            rest = rest.and(free.link(link, turn));
+        }
+        if let BssKeys::Ccmp128 { key_id, key, step, .. } = &facts.keys
+            && let GroupPlaceNow::Linked(mut group) = data.group::<GROUPS>()
+            && let GroupTxKeyPlace::Empty(empty) = group.key()
+        {
+            rest = rest.and(empty.install((*key_id, key), *step, turn));
+        }
+        clients!(engine).plane.join(facts.bss);
+        (Starts::Started, rest)
+    }
+
+    /// Take a command of one client.
+    fn take_client(engine, turn, command: ClientCommand<T::Client, CLIENTS>) -> Rest {
+        let ClientCommand { client, ticket, word } = command;
+        let mut rest = Rest::Event;
+        let data = data!(engine);
+        let (place, unlinks) = match (word, data) {
+            (ClientWord::Link(room), DataPlace::Flowing(mut data)) => {
+                let done = match data.client(client) {
+                    PeerPlace::Free(free) => {
+                        // A link's numbers begin with it: its receiver knows none of them before.
+                        let link = NewLink {
+                            data: *room,
+                            first: SequenceNumber::ZERO,
+                        };
+                        rest = free.link(link, Carrying::Held, turn);
+                        Done::Done
+                    }
+                    // The controller waited for the end of the last link.
+                    PeerPlace::Linked(_) => Done::Stopped,
+                };
+                (ClientPlace::Linked(ticket, done, room.vacate().1), false)
+            }
+            (ClientWord::Link(room), DataPlace::Stopped(_) | DataPlace::Rested(_)) => {
+                (ClientPlace::Linked(ticket, Done::Stopped, room.vacate().1), false)
+            }
+            (ClientWord::Release, DataPlace::Flowing(mut data)) => {
+                let done = match data.client(client) {
+                    PeerPlace::Linked(mut linked) => {
+                        rest = linked.release(turn);
+                        Done::Done
+                    }
+                    PeerPlace::Free(_) => Done::Stopped,
+                };
+                (ClientPlace::Released(ticket, done), false)
+            }
+            (ClientWord::Release, DataPlace::Stopped(_) | DataPlace::Rested(_)) => {
+                (ClientPlace::Released(ticket, Done::Stopped), false)
+            }
+            (ClientWord::Unlink, _) => (ClientPlace::Unlinks(ticket), true),
+        };
+        *client.index().slot(&mut engine.parts.lane().clients) = place;
+        if unlinks {
+            return steps!(unlink(engine, turn, client));
+        }
+        rest
+    }
+
+    /// Take the question to a client.
+    fn take_query(engine, turn, command: QueryCommand<T::Query, CLIENTS>) -> Rest {
+        let QueryCommand { client, ticket, word } = command;
+        let QueryWord { transaction, how } = word;
+        *client.index().slot(&mut engine.parts.lane().queries) = Place::Taken(ticket);
+        let access_point = clients!(engine);
+        if access_point.data == Data::Flowing {
+            access_point.query_is(client, Query::Waits(transaction, how));
+        }
+        engine.intake(turn)
+    }
+
+    /// End the link of `client`, when it has one.
+    fn unlink(engine, turn, client: Client<CLIENTS>) -> Rest {
+        if let DataPlace::Flowing(mut data) = data!(engine)
+            && let PeerPlace::Linked(peer) = data.client(client)
+        {
+            return peer.unlink(turn);
+        }
+        Rest::Event
+    }
+
+    /// Install the pairwise key of `keys`, those of the frame at `at`, once nothing of the client's
+    /// is on the air, in the place of its link's when it has one. Without a link it is erased.
+    fn installs(
+        engine,
+        turn,
+        at: Index<GIVEN_FRAMES>,
+        to: FrameTo<CLIENTS>,
+        keys: FrameKeys
+    ) -> Rest {
+        let Keys { pairwise, group } = keys;
+        if let Some(room) = group {
+            // An access point is told no key of a group's.
+            let room = erased_word(room);
+            let cell = at.slot(&mut engine.parts.lane().frames);
+            cell.rooms.home(|rooms| rooms.and_group(room));
+        }
+        let Some(room) = pairwise else {
+            return Rest::Event;
+        };
+        // The controller waits for the end of each frame that brings a key, so none is being
+        // written.
+        if let Some(client) = to.client()
+            && clients!(engine).data == Data::Flowing
+            && !clients!(engine).writes(client)
+            && let DataPlace::Flowing(mut data) = data!(engine)
+            && let PeerPlace::Linked(peer) = data.client(client)
+        {
+            return match peer.into_key() {
+                KeyPlace::Empty(place) => place.install(room, turn),
+                KeyPlace::Installed(place) => place.renew(room, turn),
+                // Asked above, and nothing was written since.
+                KeyPlace::Writing(_) => Rest::Event,
+            };
+        }
+        let room = erased(room);
+        let cell = at.slot(&mut engine.parts.lane().frames);
+        cell.rooms.home(|rooms| rooms.and_pairwise(room));
+        Rest::Event
+    }
+
+    /// Do what the frames wait for, and what follows them, as far as it goes now; then what a stop
+    /// waits for.
+    fn follow(engine, turn) -> Rest {
+        let mut rest = Rest::Event;
+        for at in Index::every() {
+            rest = rest.and(steps!(follow_frame(engine, turn, at)));
+        }
+        let lane = engine.parts.lane();
+        let ticket = match core::mem::replace(&mut lane.stop, StopPlace::Free) {
+            StopPlace::Waits(ticket) if !lane.sends() => ticket,
+            stop => {
+                lane.stop = stop;
+                return rest;
+            }
+        };
+        lane.stop = StopPlace::Goes(ticket);
+        if let DataPlace::Flowing(mut data) = data!(engine) {
+            if let ReceiveRule::Set(set) = data.rule() {
+                set.end(turn.port);
+            }
+            if let GroupPlaceNow::Linked(group) = data.group::<GROUPS>() {
+                rest = rest.and(group.unlink(turn));
+            }
+        }
+        for client in PeerOf::every() {
+            rest = rest.and(steps!(unlink(engine, turn, client)));
+        }
+        withdraw_own::<AccessPoint, _, PEERS, _, _>(turn.port);
+        clients!(engine).own_withdrawn();
+        rest.and(engine.intake(turn))
+    }
+
+    /// Do what is next for the frame at `at`.
+    fn follow_frame(engine, turn, at: Index<GIVEN_FRAMES>) -> Rest {
+        let mut rest = Rest::Event;
+        // A frame has three steps at most: laid, ended, followed.
+        loop {
+            let access_point = clients!(engine);
+            let sent = at.entry(&access_point.given).ended();
+            let sent = sent.map(|(_, _, fate)| fate);
+            let to = at.entry(&engine.parts.lane().frames).to;
+            let access_point = clients!(engine);
+            let writes = to.client().is_some_and(|client| access_point.writes(client));
+            let unlinked = to.client().is_none_or(|client| access_point.unlinked(client));
+            let cell = at.slot(&mut engine.parts.lane().frames);
+            match core::mem::replace(&mut cell.place, FramePlace::Free) {
+                FramePlace::Behind(ticket, frame) if !writes => {
+                    let whose = (at, to.client());
+                    let laid = clients!(engine).lay_given(turn.port, frame, whose, turn.now);
+                    let cell = at.slot(&mut engine.parts.lane().frames);
+                    match laid {
+                        Ok(then) => cell.place = FramePlace::Lies(ticket, then),
+                        Err((why, block, Then::Unlink)) => {
+                            cell.place = FramePlace::Refused(ticket, why, block, Behind::Unlink);
+                            if let Some(client) = to.client() {
+                                rest = rest.and(steps!(unlink(engine, turn, client)));
+                            }
+                            return rest;
+                        }
+                        Err((why, block, then)) => {
+                            cell.rooms.of(then);
+                            cell.place = FramePlace::Refused(ticket, why, block, Behind::Nothing);
+                        }
+                    }
+                    return rest.and(engine.intake(turn));
+                }
+                FramePlace::Lies(ticket, then) if let Some(fate) = sent => {
+                    let end = FrameEnd::from(fate);
+                    match (then, to.client()) {
+                        (Then::Keys(keys), Some(_)) if end == FrameEnd::Delivered => {
+                            cell.place = FramePlace::Follows(ticket, end, Following::Key);
+                            rest = rest.and(steps!(installs(engine, turn, at, to, keys)));
+                        }
+                        (Then::Unlink, Some(client)) => {
+                            cell.place = FramePlace::Follows(ticket, end, Following::Unlink);
+                            rest = rest.and(steps!(unlink(engine, turn, client)));
+                        }
+                        (Then::Release, Some(client)) if end == FrameEnd::Delivered => {
+                            cell.place = FramePlace::Ended(ticket, end);
+                            if let DataPlace::Flowing(mut data) = data!(engine)
+                                && let PeerPlace::Linked(mut peer) = data.client(client)
+                            {
+                                rest = rest.and(peer.release(turn));
+                            }
+                        }
+                        (Then::Group, _) => {
+                            cell.place = FramePlace::Ended(ticket, end);
+                            if !matches!(end, FrameEnd::NotSent(_))
+                                && let DataPlace::Flowing(mut data) = data!(engine)
+                                && let GroupPlaceNow::Linked(mut group) = data.group::<GROUPS>()
+                            {
+                                rest = rest.and(group.after_beacon(turn));
+                            }
+                        }
+                        (then, _) => {
+                            cell.rooms.of(then);
+                            cell.place = FramePlace::Ended(ticket, end);
+                        }
+                    }
+                }
+                FramePlace::Follows(ticket, end, following)
+                    if match following {
+                        Following::Key => !writes,
+                        Following::Unlink => unlinked,
+                    } =>
+                {
+                    cell.place = FramePlace::Ended(ticket, end);
+                }
+                place => {
+                    cell.place = place;
+                    return rest;
+                }
+            }
+        }
+    }
+}
+
+/// What the ends of an access point's commands are read from, with a port alone.
+macro_rules! ends {
+    ($(
+        $(#[$meta:meta])*
+        fn $name:ident($engine:ident $(, $arg:tt: $Arg:ty)*) -> $Back:ty $body:block
+    )*) => {$(
+        $(#[$meta])*
+        fn $name<
+            'r,
+            'id: 'r,
+            P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+            S,
+            T: AccessPointTickets,
+            const PEERS: usize,
+            const CLIENTS: usize,
+            const LENT: usize,
+            const GROUPS: usize,
+            const AGREEMENTS: usize,
+            const MSDU: usize,
+            const STAGING: usize,
+            const WINDOW: usize,
+            const BYTES: usize,
+            const FRAMES: usize,
+        >(
+            $engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
+            $($arg: $Arg,)*
+        ) -> $Back
+        where
+            S: Has<Clients<'r, 'id, P, CLIENTS, AGREEMENTS, STAGING, WINDOW>>
+                + Has<GroupPeer<'id, P, GROUPS>>
+                + HasClientLane<T, P::Block, P::Caps, CLIENTS>,
+        $body
+    )*};
+}
+
+ends! {
+    /// The next command of a client that ended.
+    fn client_end(engine) -> Option<ClientEnd<T::Client, CLIENTS>> {
+        let mut unlinked = [false; CLIENTS];
+        for client in Client::<CLIENTS>::every() {
+            *client.index().slot(&mut unlinked) = clients!(engine).unlinked(client);
+        }
+        let lane = engine.parts.lane();
+        for client in Client::every() {
+            let place = client.index().slot(&mut lane.clients);
+            let (ticket, word) = match core::mem::replace(place, ClientPlace::Free) {
+                ClientPlace::Free => continue,
+                ClientPlace::Linked(ticket, done, room) => {
+                    (ticket, ClientEndWord::Linked(done, room))
+                }
+                ClientPlace::Released(ticket, done) => (ticket, ClientEndWord::Released(done)),
+                ClientPlace::Unlinks(ticket) if *client.index().entry(&unlinked) => {
+                    (ticket, ClientEndWord::Unlinked)
+                }
+                yet @ ClientPlace::Unlinks(_) => {
+                    *place = yet;
+                    continue;
+                }
+            };
+            return Some(ClientEnd { client, ticket, word });
+        }
+        None
+    }
+
+    /// The next question to a client that ended.
+    fn query_end(engine) -> Option<QueryEnd<T::Query, CLIENTS>> {
+        for client in Client::every() {
+            let access_point = clients!(engine);
+            let end = match access_point.query(client) {
+                Query::Waits(..) | Query::Written(..) => continue,
+                Query::Ended(fate) => fate.into(),
+                // Its link ended, or there was none.
+                Query::Nothing if access_point.data == Data::Flowing => {
+                    FrameEnd::NotSent(Unsent::NoLink)
+                }
+                Query::Nothing => FrameEnd::NotSent(Unsent::Stopped),
+            };
+            let place = client.index().slot(&mut engine.parts.lane().queries);
+            if let Some(ticket) = place.give() {
+                clients!(engine).query_is(client, Query::Nothing);
+                return Some(QueryEnd { client, ticket, end });
+            }
+        }
+        None
+    }
+
+    /// The next command of the BSS that ended.
+    fn bss_end(engine, port: &mut P) -> Option<BssEnd<T::Bss, P::Block, P::Caps>> {
+        let lane = engine.parts.lane();
+        if let Some((ticket, starts, room)) = lane.start.give() {
+            return Some(BssEnd::Started(ticket, starts, room));
+        }
+        if let Some((ticket, done)) = lane.protection.give() {
+            return Some(BssEnd::Protected(ticket, done));
+        }
+        for at in Index::every() {
+            let to = at.entry(&engine.parts.lane().frames).to;
+            let access_point = clients!(engine);
+            let unlinked = to.client().is_none_or(|client| access_point.unlinked(client));
+            let cell = at.slot(&mut engine.parts.lane().frames);
+            let (ticket, end, block) = match core::mem::replace(&mut cell.place, FramePlace::Free) {
+                FramePlace::Free => continue,
+                FramePlace::Refused(ticket, why, block, behind)
+                    if behind == Behind::Nothing || unlinked =>
+                {
+                    (ticket, FrameEnd::NotSent(why), block)
+                }
+                FramePlace::Ended(ticket, end) => match port.lend_block() {
+                    Ok(block) => (ticket, end, block),
+                    // Its end is told with a block for the next frame: without one free, behind a
+                    // later section.
+                    Err(_) => {
+                        cell.place = FramePlace::Ended(ticket, end);
+                        continue;
+                    }
+                },
+                yet => {
+                    cell.place = yet;
+                    continue;
+                }
+            };
+            let rooms = core::mem::replace(&mut cell.rooms, EmptyRooms::NONE);
+            at.slot(&mut clients!(engine).given).read();
+            return Some(BssEnd::Frame(FrameTicket { at, ticket }, end, block, rooms));
+        }
+        // The last of the ends: nothing else is under way.
+        let access_point = clients!(engine);
+        let quiet = |peer| on_air(port, AccessPoint::ROLE, peer) == OnAir::Nothing;
+        let empty = Client::<CLIENTS>::every()
+            .all(|client| access_point.unlinked(client) && quiet(client.peer::<PEERS>()));
+        let of_the_group = <S as Has<GroupPeer<'id, P, GROUPS>>>::part(&engine.parts);
+        let empty = empty
+            && of_the_group.link_of().is_none()
+            && of_the_group.key_is() == GroupKeyIs::Empty
+            && quiet(group());
+        let lane = engine.parts.lane();
+        match core::mem::replace(&mut lane.stop, StopPlace::Free) {
+            StopPlace::Goes(ticket) if empty && lane.stops_alone() => {
+                Some(BssEnd::Stopped(ticket))
+            }
+            stop => {
+                lane.stop = stop;
+                None
+            }
+        }
+    }
+}
+
+/// The engine of a radio that has an access point, as its controller commands it.
+pub trait AccessPointCommanded<
+    'id,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    T: AccessPointTickets,
+    const PEERS: usize,
+    const CLIENTS: usize,
+    const MSDU: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+>
+{
+    /// Take `command` of the BSS.
+    fn bss<
+        N: Network<P::Room, P::Lent, PEERS, MSDU>,
+        R: Rates<'id, P::Caps>,
+        E: EventSink<DataEvent>,
+        C: Told<'id>,
+        D: BackoffSource,
+    >(
+        &mut self,
+        command: BssCommand<T::Bss, P::Block, P::Caps, CLIENTS>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) -> Rest;
+
+    /// Take `command` of a client.
+    fn client<
+        N: Network<P::Room, P::Lent, PEERS, MSDU>,
+        R: Rates<'id, P::Caps>,
+        E: EventSink<DataEvent>,
+        C: Told<'id>,
+        D: BackoffSource,
+    >(
+        &mut self,
+        command: ClientCommand<T::Client, CLIENTS>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) -> Rest;
+
+    /// Take the question to a client.
+    fn query<
+        N: Network<P::Room, P::Lent, PEERS, MSDU>,
+        R: Rates<'id, P::Caps>,
+        E: EventSink<DataEvent>,
+        C: Told<'id>,
+        D: BackoffSource,
+    >(
+        &mut self,
+        command: QueryCommand<T::Query, CLIENTS>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) -> Rest;
+
+    /// Do what follows the frames that ended, what a frame waits for that a key goes before, and
+    /// what a stop waits for. A pump asks behind each section, before the ends: what is left to do.
+    fn clients_follow<
+        N: Network<P::Room, P::Lent, PEERS, MSDU>,
+        R: Rates<'id, P::Caps>,
+        E: EventSink<DataEvent>,
+        C: Told<'id>,
+        D: BackoffSource,
+    >(
+        &mut self,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) -> Rest;
+
+    /// The next command of a client that ended. A pump asks behind each section, until there is
+    /// none, before [`Self::bss_ended`].
+    fn client_ended(&mut self) -> Option<ClientEnd<T::Client, CLIENTS>>;
+
+    /// The same of the questions.
+    fn query_ended(&mut self) -> Option<QueryEnd<T::Query, CLIENTS>>;
+
+    /// The same of the BSS's commands.
+    fn bss_ended(&mut self, port: &mut P) -> Option<BssEnd<T::Bss, P::Block, P::Caps>>;
+}
+
+/// The commands of an access point, taken and given by its engine, whichever other interface it
+/// has.
+macro_rules! commanded {
+    ($T:ident) => {
+        fn bss<
+            N: Network<P::Room, P::Lent, PEERS, MSDU>,
+            R: Rates<'id, P::Caps>,
+            E: EventSink<DataEvent>,
+            C: Told<'id>,
+            D: BackoffSource,
+        >(
+            &mut self,
+            command: BssCommand<<$T as AccessPointTickets>::Bss, P::Block, P::Caps, CLIENTS>,
+            turn: &mut Turn<'_, P, N, R, E, C, D>,
+        ) -> Rest {
+            take_bss::<
+                P,
+                _,
+                $T,
+                N,
+                R,
+                E,
+                C,
+                D,
+                PEERS,
+                CLIENTS,
+                LENT,
+                GROUPS,
+                AGREEMENTS,
+                MSDU,
+                STAGING,
+                WINDOW,
+                BYTES,
+                FRAMES,
+            >(self, turn, command)
+        }
+
+        fn client<
+            N: Network<P::Room, P::Lent, PEERS, MSDU>,
+            R: Rates<'id, P::Caps>,
+            E: EventSink<DataEvent>,
+            C: Told<'id>,
+            D: BackoffSource,
+        >(
+            &mut self,
+            command: ClientCommand<<$T as AccessPointTickets>::Client, CLIENTS>,
+            turn: &mut Turn<'_, P, N, R, E, C, D>,
+        ) -> Rest {
+            take_client::<
+                P,
+                _,
+                $T,
+                N,
+                R,
+                E,
+                C,
+                D,
+                PEERS,
+                CLIENTS,
+                LENT,
+                GROUPS,
+                AGREEMENTS,
+                MSDU,
+                STAGING,
+                WINDOW,
+                BYTES,
+                FRAMES,
+            >(self, turn, command)
+        }
+
+        fn query<
+            N: Network<P::Room, P::Lent, PEERS, MSDU>,
+            R: Rates<'id, P::Caps>,
+            E: EventSink<DataEvent>,
+            C: Told<'id>,
+            D: BackoffSource,
+        >(
+            &mut self,
+            command: QueryCommand<<$T as AccessPointTickets>::Query, CLIENTS>,
+            turn: &mut Turn<'_, P, N, R, E, C, D>,
+        ) -> Rest {
+            take_query::<
+                P,
+                _,
+                $T,
+                N,
+                R,
+                E,
+                C,
+                D,
+                PEERS,
+                CLIENTS,
+                LENT,
+                GROUPS,
+                AGREEMENTS,
+                MSDU,
+                STAGING,
+                WINDOW,
+                BYTES,
+                FRAMES,
+            >(self, turn, command)
+        }
+
+        fn clients_follow<
+            N: Network<P::Room, P::Lent, PEERS, MSDU>,
+            R: Rates<'id, P::Caps>,
+            E: EventSink<DataEvent>,
+            C: Told<'id>,
+            D: BackoffSource,
+        >(
+            &mut self,
+            turn: &mut Turn<'_, P, N, R, E, C, D>,
+        ) -> Rest {
+            follow::<
+                P,
+                _,
+                $T,
+                N,
+                R,
+                E,
+                C,
+                D,
+                PEERS,
+                CLIENTS,
+                LENT,
+                GROUPS,
+                AGREEMENTS,
+                MSDU,
+                STAGING,
+                WINDOW,
+                BYTES,
+                FRAMES,
+            >(self, turn)
+        }
+
+        fn client_ended(
+            &mut self,
+        ) -> Option<ClientEnd<<$T as AccessPointTickets>::Client, CLIENTS>> {
+            client_end::<
+                P,
+                _,
+                $T,
+                PEERS,
+                CLIENTS,
+                LENT,
+                GROUPS,
+                AGREEMENTS,
+                MSDU,
+                STAGING,
+                WINDOW,
+                BYTES,
+                FRAMES,
+            >(self)
+        }
+
+        fn query_ended(&mut self) -> Option<QueryEnd<<$T as AccessPointTickets>::Query, CLIENTS>> {
+            query_end::<
+                P,
+                _,
+                $T,
+                PEERS,
+                CLIENTS,
+                LENT,
+                GROUPS,
+                AGREEMENTS,
+                MSDU,
+                STAGING,
+                WINDOW,
+                BYTES,
+                FRAMES,
+            >(self)
+        }
+
+        fn bss_ended(
+            &mut self,
+            port: &mut P,
+        ) -> Option<BssEnd<<$T as AccessPointTickets>::Bss, P::Block, P::Caps>> {
+            bss_end::<
+                P,
+                _,
+                $T,
+                PEERS,
+                CLIENTS,
+                LENT,
+                GROUPS,
+                AGREEMENTS,
+                MSDU,
+                STAGING,
+                WINDOW,
+                BYTES,
+                FRAMES,
+            >(self, port)
+        }
+    };
+}
+
+impl<
+    'r,
+    'id: 'r,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    T: AccessPointTickets,
+    const PEERS: usize,
+    const CLIENTS: usize,
+    const LENT: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const MSDU: usize,
+    const STAGING: usize,
+    const WINDOW: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+> AccessPointCommanded<'id, P, T, PEERS, CLIENTS, MSDU, BYTES, FRAMES>
+    for Engine<
+        'r,
+        'id,
+        P,
+        AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW, T>,
+        PEERS,
+        LENT,
+        MSDU,
+        BYTES,
+        FRAMES,
+        STAGING,
+    >
+where
+    P::Ack: Copy,
+    P::BlockAck: Copy,
+    P::Denial: Copy,
+{
+    commanded!(T);
+}
+
+impl<
+    'r,
+    'id: 'r,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    T,
+    A: AccessPointTickets,
+    const PEERS: usize,
+    const CLIENTS: usize,
+    const LENT: usize,
+    const STATION_GROUPS: usize,
+    const STATION_AGREEMENTS: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const MSDU: usize,
+    const STAGING: usize,
+    const WINDOW: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+> AccessPointCommanded<'id, P, A, PEERS, CLIENTS, MSDU, BYTES, FRAMES>
+    for EngineOfBoth<
+        'r,
+        'id,
+        P,
+        PEERS,
+        CLIENTS,
+        LENT,
+        STATION_GROUPS,
+        STATION_AGREEMENTS,
+        GROUPS,
+        AGREEMENTS,
+        MSDU,
+        BYTES,
+        FRAMES,
+        STAGING,
+        WINDOW,
+        T,
+        A,
+    >
+where
+    P::Ack: Copy,
+    P::BlockAck: Copy,
+    P::Denial: Copy,
+{
+    commanded!(A);
+}
