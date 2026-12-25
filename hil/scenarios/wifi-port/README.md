@@ -10,6 +10,7 @@ frames: the host names the boards to each other. Every case boots all three afre
 | `each-way` | 200 frames of each station to the access point and back, open | as below |
 | `sealed` | the same under a pairwise key each, then, each key renewed, twice under the next | as below; right behind the renewal some frames may be told as an earlier key's, none in the second pass |
 | `key-change` | 1 200 frames of `b` while the access point renews its key 60 times, then 200 of `c` and 200 of `b` | every chain by its own interrupt, no mismatched frame, no stop asked; the last two as below |
+| `open-behind-sealed` | an open access point and two stations with a key each: 40 sealed frames of a station, its link ended with a chain on the air, an open link of the same interface, no start between; then the same with the access point sealed and the stations open | the open board got nothing of the sealed frames though it acknowledged them, a chain was on the air at the end, and the 200 open frames each way behind it are as below |
 | `second-start` | a sealed run, the stop of all three, a second start, the same frames open | the stop leaves every buffer and unit home and names no anomaly; both runs as below |
 
 One way passes when every chain settled behind an end that the MAC's handler had counted

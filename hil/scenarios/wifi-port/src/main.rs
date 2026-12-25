@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Role, Scenario, check};
 use oer_hil_services_wifi_port::{
-    BringUp, BroughtUp, FromPeer, Join, Joined, Key, Protection, Received, Renew, Renewed, Request,
-    Send, Sent, Settled, Stop, Stopped, Take, Taken,
+    BringUp, BroughtUp, FromPeer, Join, Joined, Key, Leave, Left, Protection, Received, Renew,
+    Renewed, Request, Send, Sent, Settled, Stop, Stopped, Take, Taken,
 };
 use oer_protocols_hil_protocol::Service as _;
 
@@ -23,7 +23,7 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 5] = [
+const CASES: [Case; 6] = [
     Case {
         name: "bring-up",
         run: bring_up,
@@ -40,6 +40,10 @@ const CASES: [Case; 5] = [
         name: "key-change",
         run: key_change,
     },
+    Case {
+        name: "open-behind-sealed",
+        run: open_behind_sealed,
+    },
     // Last: it ends the first run of all three.
     Case {
         name: "second-start",
@@ -53,6 +57,8 @@ const FRAMES: u16 = 200;
 const RENEWALS: u16 = 10;
 /// The streams.
 const STREAMS: u16 = 6;
+/// The frames under which a link ends.
+const LEAVE_UNDER: u16 = 40;
 /// A start: the PHY's registration is most of it.
 const BRING_UP: Duration = Duration::from_secs(20);
 /// Any other command, the longest a [`Send`] whose every frame meets its lifetime.
@@ -107,18 +113,34 @@ fn join(cx: &mut Cx<'_>, role: &str, asked: Join) -> Result<(), Failure> {
     }
 }
 
-/// Start every board, and link each station with the access point.
+/// Start every board, and link each station with the access point, both sides alike.
 fn meet(cx: &mut Cx<'_>, protection: Protection) -> Result<(), Failure> {
+    meet_as(cx, protection, protection).map(|_| ())
+}
+
+/// The boards' addresses.
+struct Addresses {
+    ap: [u8; 6],
+    stations: Vec<[u8; 6]>,
+}
+
+/// Start every board, and link each station with the access point, each side with its protection.
+fn meet_as(cx: &mut Cx<'_>, ap: Protection, stations: Protection) -> Result<Addresses, Failure> {
     let access_point = start(cx, AP)?;
+    let mut addresses = Addresses {
+        ap: access_point,
+        stations: Vec::new(),
+    };
     for (at, station) in numbered() {
         let peer = start(cx, station)?;
+        addresses.stations.push(peer);
         join(
             cx,
             AP,
             Join {
                 at,
                 peer,
-                protection,
+                protection: ap,
             },
         )?;
         join(
@@ -127,18 +149,24 @@ fn meet(cx: &mut Cx<'_>, protection: Protection) -> Result<(), Failure> {
             Join {
                 at: 0,
                 peer: access_point,
-                protection,
+                protection: stations,
             },
         )?;
+    }
+    Ok(addresses)
+}
+
+/// Every board afresh.
+fn boot(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    for role in boards() {
+        cx.device(role)?.reset()?;
     }
     Ok(())
 }
 
 /// Every board afresh, met.
 fn afresh(cx: &mut Cx<'_>, protection: Protection) -> Result<(), Failure> {
-    for role in boards() {
-        cx.device(role)?.reset()?;
-    }
+    boot(cx)?;
     meet(cx, protection)
 }
 
@@ -324,6 +352,82 @@ fn key_change(cx: &mut Cx<'_>) -> Result<(), Failure> {
         Behind::Nothing,
         "after-the-renewals",
     )
+}
+
+/// `from`'s sealed link to an open board ends with a chain on the air: nothing of the sealed frames
+/// came in the clear, not the one that was on the air either.
+fn leaves(
+    cx: &mut Cx<'_>,
+    ((from, to_number), (to, _)): Way<'_>,
+    name: &str,
+) -> Result<(), Failure> {
+    take(cx, to)?;
+    let left = cx.device(from)?.call(
+        Leave {
+            at: to_number,
+            first: 0,
+            frames: LEAVE_UNDER,
+        },
+        STEP,
+    )?;
+    let received = take(cx, to)?;
+    keep(cx, from, &format!("{name}/left"), &left);
+    keep(cx, to, &format!("{name}/received-from-{from}"), &received);
+    let Left::Left {
+        settled,
+        on_the_air,
+    } = left
+    else {
+        return Err(Failure::Fail(format!("{name}: {from} left: {left:?}")));
+    };
+    check(
+        on_the_air == 1
+            // They reached the other board, which cannot open them.
+            && settled.acknowledged >= const { LEAVE_UNDER / 4 }
+            && received.from.iter().all(|of| *of == FromPeer::default())
+            && !received.needs_stop,
+        format!("{name}: {from} left with {left:?}, {to} received {received:?}"),
+    )
+}
+
+/// An interface whose sealed link ended goes on in the open without a start between: its sealed
+/// frames stay sealed to the last, and the open ones behind them are whole. A station's, then the
+/// access point's, whose reception ends with its last client.
+fn open_behind_sealed(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let sealed = Protection::Sealed(Key::First);
+    boot(cx)?;
+    let addresses = meet_as(cx, Protection::Open, sealed)?;
+    for (at, station) in numbered() {
+        leaves(cx, ((station, 0), (AP, at)), "station")?;
+        join(
+            cx,
+            station,
+            Join {
+                at: 0,
+                peer: addresses.ap,
+                protection: Protection::Open,
+            },
+        )?;
+    }
+    every_way(cx, 0, Behind::Nothing, "station-open")?;
+
+    boot(cx)?;
+    let addresses = meet_as(cx, sealed, Protection::Open)?;
+    for (at, station) in numbered() {
+        leaves(cx, ((AP, at), (station, 0)), "access-point")?;
+    }
+    for (at, peer) in (0..).zip(addresses.stations) {
+        join(
+            cx,
+            AP,
+            Join {
+                at,
+                peer,
+                protection: Protection::Open,
+            },
+        )?;
+    }
+    every_way(cx, 0, Behind::Nothing, "access-point-open")
 }
 
 /// A stop leaves every board as its first start found it, and the second run is as the first: in the
