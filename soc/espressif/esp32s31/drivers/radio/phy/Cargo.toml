@@ -26,7 +26,6 @@ oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
 oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
 oer-portable-machine-model = { path = "../../../../../../portable/machine/model" }
 oer-tools-test-ui-cases = { path = "../../../../../../tools/test/ui-cases" }
-tempfile = "=3.27.0"
 
 [lints]
 workspace = true

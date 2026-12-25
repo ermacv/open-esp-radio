@@ -1,5 +1,0 @@
-error[E0451]: field `brand` of struct `LiveRunning` is private
-  --> tests/ui/second_live_running.rs:11:31
-   |
-11 |     let _made = LiveRunning { brand: core::marker::PhantomData }; // ui-error: E0451
-   |                               ^^^^^ private field

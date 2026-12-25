@@ -35,7 +35,7 @@ fails it, and so does a stale entry.
 | Chip ownership | `platform_crates.rs`: no `esp-*` package in the workspace, the lock or a manifest but `espflash`'s two, on which no other package depends; `espflash` a host tool only | build |
 | | `layers/` (`pac_authority`): only the HAL, the chip's `ip` blocks, its models and three probes (hart 1's, the receive ring's, the case C sender) depend on the PAC; a driver on `ip` for its tests alone | build |
 | | `clippy.toml` bans `oer_portable_machine_mmio::assume_owned`; the PAC's root claim and `Root::take` are types | build |
-| Compile time first | The const checks themselves; the UI tests under the crates' `tests/ui/` fail when a refused value builds | build |
+| Compile time first | The const checks themselves; the cases of the crates' `tests/ui` and `tests/chip-ui` fail when a refused value builds | build |
 | | Lints: `meta_variable_misuse`, `mixed_read_write_in_expression` | build |
 | | `layers/`: `places_claimed_at_run_time_are_listed_and_only_shrink` (`try_take`, `try_init`, `try_uninit` or an option's `take()` answered by a refusal, in the application entry only); `error_types_that_name_the_callers_state_are_listed_and_only_shrink` (an error variant that names the caller's state) | build |
 | | Whether a runtime check could be built at compile time | review |
@@ -72,6 +72,7 @@ fails it, and so does a stale entry.
 | | A stop without a wait answers through its scope: the PHY's `scope::within` tests (the four outcomes in their order, a set-up failed in its middle taken down once, nested scopes taken down in reverse, a take-down's writes after its failed wait) and the receive leaves' journal tests of each level on either arm | build |
 | | That such a level is run by its scope and held by no procedure | review |
 | A device is lent | The types: a powered device is made from its device alone and its operations are its own; the compile-fail doctests of the PHY module's clocked view (`Clocked`: made by the module alone, nothing lent after its release) | build |
+| | The order of a program's start: the chip whole until its adoption, the run by the time, the armed watchdog and its own rows of the table alone, no entry bound after it (`composition/tests/chip-ui`) | build |
 | | The right to a handler: one value a row of the table, given by the bind, and the one way to open its line (the interrupt table's `line.rs` and its compile-fail cases) | build |
 | | That a block's enable is one constant at its start and zero at its end, that its line is closed first at an end, and that no guard outlives its block | review |
 | | `layers/`: the HAL's list of production code that decides only shrinks | build |
@@ -100,7 +101,7 @@ fails it, and so does a stale entry.
 | | CI's `miri` job: the tests of the libraries that hold `unsafe` reach no undefined behaviour, but for the packages `OUTSIDE_MIRI` names and the modules without `unsafe` of those in `PARTLY_UNDER_MIRI` | build |
 | | Lints: `unsafe_op_in_unsafe_fn`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `unnecessary_safety_comment`, `unnecessary_safety_doc`, `unsafe_code` where no root forbids it | build |
 | | The pointer-cast lints: `ptr_as_ptr`, `ptr_cast_constness`, `ref_as_ptr`, `cast_ptr_alignment`, `transmute_ptr_to_ptr`, `fn_to_numeric_cast_any` | build |
-| | That safe code cannot break the blocks of the interrupt table and of the executor, in the ways once found: the compile-fail cases of `interrupt-table/tests/exports.rs` and `executor/tests/trusted_types.rs` | build |
+| | That safe code cannot break the blocks of the interrupt table and of the executor, in the ways once found: the compile-fail cases of `interrupt-table/tests/exports.rs` and `executor/tests/chip-ui` | build |
 | | That a type on which the reason of a block rests lacks each trait that reason forbids: `assert_not_impl_any!` (`static_assertions`, for tests alone) in the tests beside the type | build |
 | | That each such type has its assertion, and names every trait its reason forbids | review |
 | | That no other way is open, that a site lies with the value whose private fields it relies on, and that a mechanism is written once | review |

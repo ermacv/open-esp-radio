@@ -1,5 +1,0 @@
-error[E0599]: no method named `clone` found for struct `LiveRunning<'id>` in the current scope
- --> tests/ui/copied_live_running.rs:6:24
-  |
-6 |     let _second = live.clone(); // ui-error: E0599
-  |                        ^^^^^ method not found in `LiveRunning<'id>`

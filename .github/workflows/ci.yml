@@ -646,9 +646,7 @@ jobs:
               0 | 124) ;;
               2 | 3)
                 second=0
-                # The lints capped by RUSTFLAGS: the program's own option sets
-                # a variable that hides the flags trybuild gives its cases.
-                RUSTFLAGS="--cap-lints=warn" run "${arguments[@]}" --no-config --iterate || second=$?
+                run "${arguments[@]}" --no-config --cap-lints=true --iterate || second=$?
                 case "$second" in 0 | 2 | 3 | 124) ;; *) status=1 ;; esac ;;
               *) status=1 ;;
             esac

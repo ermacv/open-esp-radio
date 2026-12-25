@@ -5,8 +5,8 @@ use std::{fs, process::Command};
 fn chip_twins_resolve_proc_macros_with_a_configured_build_directory() {
     let scratch = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("own compiler scratch");
     let root = scratch.path();
-    for directory in [".cargo", "owner", "derive", "other"] {
-        fs::create_dir(root.join(directory)).unwrap();
+    for directory in [".cargo", "owner/tests/chip-ui", "derive", "other"] {
+        fs::create_dir_all(root.join(directory)).unwrap();
     }
     for (path, contents) in [
         (
@@ -39,12 +39,18 @@ fn chip_twins_resolve_proc_macros_with_a_configured_build_directory() {
         ),
         ("other/lib.rs", "pub fn observe() {}\n"),
         (
-            "case.rs",
+            "owner/tests/chip-ui/case.rs",
             "pub fn exercise(owner: ui_owner::Owner) {\n    drop(owner);\n    #[cfg(ui_reject)]\n    drop(owner); // ui-error: E0382\n}\npub use selected_alias::observe;\n",
         ),
     ] {
         fs::write(root.join(path), contents).unwrap();
     }
+    let locked = Command::new(env!("CARGO"))
+        .current_dir(root)
+        .args(["generate-lockfile", "--offline"])
+        .output()
+        .unwrap();
+    assert!(locked.status.success());
     let version = Command::new("rustc").arg("-vV").output().unwrap();
     assert!(version.status.success());
     let version = String::from_utf8(version.stdout).unwrap();
@@ -52,13 +58,13 @@ fn chip_twins_resolve_proc_macros_with_a_configured_build_directory() {
         .lines()
         .find_map(|line| line.strip_prefix("host: "))
         .expect("rustc reports its host target");
+    let own = root.join("twins");
     oer_tools_test_ui_cases::run_chip(
-        root,
-        &root.join("twins"),
+        root.join("owner").to_str().unwrap(),
+        own.to_str().unwrap(),
         host,
         &[("ui-owner", Some("chip")), ("ui-other", Some("chip"))],
-        &["case.rs"],
     );
-    assert!(root.join("twins/build").is_dir());
+    assert!(own.join("ui-cases/build").is_dir());
     assert!(!root.join("displaced-intermediates").exists());
 }

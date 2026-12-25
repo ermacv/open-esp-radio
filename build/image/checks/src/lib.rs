@@ -830,6 +830,7 @@ impl Gates {
         // What several checks read, computed once before any runs: the
         // interrupt stacks (a prerequisite of every runtime image), what the
         // image linker placed, the task stacks' audit and the roots.
+        panics::known_by_name(&image.analysis, &image.names)?;
         let shared = Shared::of(&image, input, &linked, stack_runs)?;
         let interrupt_check = self.interrupts.filter(|_| interrupts_run);
         let interrupt_roots =

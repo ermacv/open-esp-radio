@@ -188,8 +188,52 @@ pub(crate) fn panic_entry(name: &str) -> bool {
         || name.starts_with("core::result::unwrap_failed")
         || (name.starts_with("core::slice::index::slice_index") && name.contains("fail"))
         || name.starts_with("core::cell::panic_already")
-        || name.ends_with("::rust_begin_unwind")
+        || panic_handler(name)
         || name == "oer_platform_panic_hook"
+}
+
+/// The panic handler, as the compiler exports it.
+fn panic_handler(name: &str) -> bool {
+    name.ends_with("::rust_begin_unwind")
+}
+
+/// Hold the names of [`panic_entry`] to the compiler that built the runtime: the panic's report,
+/// the placement of its path and the terminal path's data all find it by them, and a set that
+/// lags the compiler leaves each with nothing to check. The handler is found in every runtime,
+/// and what enters it, `core::panicking::panic_fmt` alone and never inlined, is a panic entry too.
+/// A runtime in which nothing enters it holds no panic: that is no error.
+///
+/// # Errors
+/// No handler, or a function that enters it and is no panic entry.
+pub(crate) fn known_by_name(analysis: &Analysis, names: &crate::stack::Names) -> Result<()> {
+    let lag = "the names that the checks know a panic by (`panics::panic_entry`) are not this \
+               compiler's, so nothing of the panic's path is checked";
+    let handlers: BTreeSet<Address<Space>> = names.addresses(panic_handler).collect();
+    if handlers.is_empty() {
+        return Err(format!("the runtime has no `rust_begin_unwind`: {lag}").into());
+    }
+    let mut unknown = Vec::new();
+    for (&caller, facts) in &analysis.functions {
+        let enters = facts
+            .transfers
+            .iter()
+            .filter_map(|transfer| transfer.target)
+            .any(|target| handlers.contains(&target));
+        if !enters || handlers.contains(&caller) {
+            continue;
+        }
+        if !names.any(caller, panic_entry) {
+            unknown.push(names.label(caller).unwrap_or("a function without a name"));
+        }
+    }
+    if unknown.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "`{}` enters the panic handler and is no panic entry: {lag}",
+        unknown.join("`, `")
+    )
+    .into())
 }
 
 /// One panic site: a call or jump at `site` in `caller` into the panic entry
