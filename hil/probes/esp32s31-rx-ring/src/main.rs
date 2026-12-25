@@ -30,9 +30,6 @@ mod cells;
 #[path = "../../esp32s31-case-c-sender/src/channel.rs"]
 mod channel;
 #[cfg(target_arch = "riscv32")]
-#[path = "../../esp32s31-case-c-sender/src/diagnostic.rs"]
-mod diagnostic;
-#[cfg(target_arch = "riscv32")]
 mod image;
 #[cfg(target_arch = "riscv32")]
 #[path = "../../esp32s31-case-c-sender/src/own_run.rs"]
@@ -50,13 +47,10 @@ mod phy;
 )]
 mod radio;
 #[cfg(target_arch = "riscv32")]
+mod receive;
+#[cfg(target_arch = "riscv32")]
 #[path = "../../esp32s31-case-c-sender/src/restart.rs"]
 mod restart;
-/// The clock of the radio level's timer.
-#[cfg(target_arch = "riscv32")]
-pub(crate) type LevelClock = oer_portable_time_embassy::EmbassyClock;
-#[cfg(target_arch = "riscv32")]
-mod receive;
 #[cfg(target_arch = "riscv32")]
 mod restore;
 #[cfg(target_arch = "riscv32")]
@@ -67,11 +61,6 @@ mod session;
 // The stamps between the handlers and the radio task: likewise.
 #[cfg(any(test, target_arch = "riscv32"))]
 mod stamp;
-#[cfg(target_arch = "riscv32")]
-#[path = "../../esp32s31-case-c-sender/src/usb.rs"]
-mod usb;
-#[cfg(target_arch = "riscv32")]
-use image::{ConsoleUsb, InterruptTable, WakeToken};
 #[cfg(target_arch = "riscv32")]
 /// The targets the receiver transmits at (its acknowledgements), before the
 /// regulatory ceiling (`radio.rs`): every target 0, the power code 0 at

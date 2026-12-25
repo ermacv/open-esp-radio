@@ -10,6 +10,11 @@ use oer_soc_espressif_family_platform_executor::Executor;
 
 pub struct Pads(hw::UsbPads);
 impl Pads {
+    /// The console's words as the loader handed them over.
+    #[must_use]
+    pub fn received(&self) -> hw::UsbReceived {
+        self.0.received()
+    }
     pub fn disconnect(self) {
         self.0.disconnect();
     }

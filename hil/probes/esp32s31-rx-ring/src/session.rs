@@ -24,8 +24,8 @@ use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_hand_over::exchange::Answering;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_contracts_settle::SettleCounter as _;
-use oer_portable_time_embassy::EmbassyClock;
 use oer_portable_time_values::{Duration, Instant};
+use oer_soc_espressif_esp32s31_composition::start::{SystemClock, Timer as AppTimer};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{NoRadio, RunLink, SessionLink};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::fault::PhyFault;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::record::PhyRecord;
@@ -97,8 +97,8 @@ type Reply<'e> = oer_portable_memory_hand_over::exchange::Reply<'e, 'static, Ask
 /// The observer of the session's passes: the DAC the first temperature read
 /// found, when the first read of the turn in work ended (a pass that recalibrates
 /// reads the temperature again), and the power detector's conversions.
-#[derive(Default)]
 struct Passing {
+    clock: SystemClock,
     dac: FirstDac,
     read: Cell<Option<Instant>>,
     conversions: Cell<service::Conversions>,
@@ -109,7 +109,7 @@ impl PhyObserver for &Passing {
         let mut dac = &self.dac;
         dac.temperature_completed(outcome);
         if self.read.get().is_none() {
-            self.read.set(Some(EmbassyClock.now()));
+            self.read.set(Some(self.clock.now()));
         }
     }
 
@@ -217,7 +217,7 @@ impl Kept<'_> {
 
     /// A pass that ended, counted.
     fn tracked(&mut self, outcome: &PhyParamTrackingOutcome, phy: &Phy<'_, '_, '_>) {
-        let ended = EmbassyClock.now();
+        let ended = self.observer.clock.now();
         let micros = self
             .observer
             .read
@@ -316,6 +316,7 @@ pub(crate) async fn life<N: QueueNotify>(
     link: &mut SessionLink<N>,
     inbox: &mut Inbox,
     reset: u32,
+    (app, clock): (&AppTimer<'_>, SystemClock),
 ) -> Infallible {
     let SessionParts {
         mut radio,
@@ -326,10 +327,15 @@ pub(crate) async fn life<N: QueueNotify>(
         cycles,
     } = parts;
     let book = WaitBook::default();
-    let timer = SessionTimer::counted(&EmbassyClock, cycles, &book);
+    let timer = SessionTimer::counted(app, cycles, &book);
     let mut kept = Kept {
         book: &book,
-        observer: Passing::default(),
+        observer: Passing {
+            clock,
+            dac: FirstDac::default(),
+            read: Cell::new(None),
+            conversions: Cell::default(),
+        },
         fields: crate::restore::Observer::default(),
         reset,
         policy: POLICY,

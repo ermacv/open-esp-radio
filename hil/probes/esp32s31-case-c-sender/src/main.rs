@@ -1,8 +1,4 @@
 #![expect(clippy::cast_possible_truncation, reason = "the radio's probes")]
-#![cfg_attr(
-    target_arch = "riscv32",
-    expect(clippy::let_underscore_must_use, reason = "the radio's probes")
-)]
 #![cfg_attr(target_arch = "riscv32", no_main)]
 #![cfg_attr(target_arch = "riscv32", no_std)]
 #![cfg_attr(target_arch = "riscv32", feature(type_alias_impl_trait))]
@@ -22,8 +18,6 @@ mod case_c;
 #[cfg(target_arch = "riscv32")]
 mod channel;
 #[cfg(target_arch = "riscv32")]
-mod diagnostic;
-#[cfg(target_arch = "riscv32")]
 mod image;
 // The transmit queues' runs: the radio counts them on the chip; the host
 // tests the counts.
@@ -41,17 +35,10 @@ mod pair;
 mod radio;
 #[cfg(target_arch = "riscv32")]
 mod restart;
-/// The clock of the radio level's timer.
-#[cfg(target_arch = "riscv32")]
-pub(crate) type LevelClock = oer_portable_time_embassy::EmbassyClock;
 // The receive ring's seat word: the receiver reads it on the chip
 // (`#[path]`); the sender compiles it for its host tests alone.
 #[cfg(test)]
 mod seat;
-#[cfg(target_arch = "riscv32")]
-mod usb;
-#[cfg(target_arch = "riscv32")]
-use image::{ConsoleUsb, InterruptTable, WakeToken};
 #[cfg(target_arch = "riscv32")]
 /// The targets the sender transmits at, before the regulatory ceiling
 /// (`radio.rs`): the product's per-rate targets.
