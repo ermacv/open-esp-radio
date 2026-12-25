@@ -2,9 +2,10 @@
 
 `oer-build-image-checks` owns the image pipeline's frame, interrupt, stack, placement and
 post-link input checks. The chip profile and stack policy supply their
-contracts; `cargo fw build` enforces the checks `interrupts`, `stack`, `copies`, `futures`
-and `polls`
-and reports the others: frames, panic inventories, `placement`. What a link refuses
+contracts. An image that breaks one of `interrupts`, `stack`, `placement`, `copies`,
+`futures` and `polls` goes on no board (`Enforced::for_a_board`), whichever command builds
+it; the frames and the panic inventories report ([`cargo fw`](../../../tools/fw/README.md)).
+What a link refuses
 is a gate for every build: a runtime stack that it can size from nothing, and
 strict code left in cached memory ([linker](../linker/README.md)).
 Stack guards are reported, never a gate: insufficient
@@ -59,7 +60,7 @@ the path that reached it. The ROM's code is the `rom` row of the chip's
 address map (`[pma-chain]` of `chip.toml`, `Facts::rom_code`); a chip whose
 facts name a mask ROM (`[rom]`) without that row does not load.
 
-`cargo fw build` requires the stack check. A task stack whose size the image
+The stack check has to pass. A task stack whose size the image
 declares is held to the part of its need the analysis knows: a smaller size is
 refused with both figures and the path. The rest is reported, the unresolved
 sites and the linked functions without a frame record or its review; an image
@@ -252,7 +253,7 @@ size above the stack policy's `max_copy_bytes` (2048), in any function a root
 reaches, is refused with its size, its function, its source innermost first and
 its roots. So is one above `max_interrupt_copy_bytes` (512) in a function that a
 hart's interrupt stack reaches, a level's task, a handler or the exception: its
-temporary lies in SRAM for good. `cargo fw build` requires it; the stand's harness reports it. The
+temporary lies in SRAM for good. The
 machine code is where every move of a state shows, in a generic function of a
 library as in the image's own, and those LLVM adds. The limit tells a state from
 data by size: the largest datum an image copies is a frame with its descriptor,
@@ -303,8 +304,7 @@ that came and went.
 
 **One thing of it is a check, `futures` (`futures::held`).** A future that holds
 more than the stack policy's `max_future_own_bytes` (512) of its own across a wait
-is refused, with that wait's line and its members. `cargo fw build` requires it;
-the stand's harness reports it. A whole future grows with every scope that nests,
+is refused, with that wait's line and its members. A whole future grows with every scope that nests,
 as the rule "A level is a guard" asks; its own octets name the function that keeps
 too much. The compiler fixes a future's layout before it optimises, so the figure
 is the same at both levels.

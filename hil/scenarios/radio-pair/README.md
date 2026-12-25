@@ -14,9 +14,12 @@ its ring of sixteen and runs every case of the table below. The second builds
 it with `small-ring` (its ring of six) and runs the cases of the second table.
 Each run holds only the cases of its build.
 
+Both probes hold more in a future, and copy more on an interrupt level, than the checks of an image
+let go on a board, so both commands need `--diagnostic`; the last line names what was broken.
+
 ```console
-cargo hil run radio-pair --board receiver=s31-a --board sender=s31-b
-cargo hil run radio-pair --board receiver=s31-a --board sender=s31-b --features receiver=small-ring
+cargo hil run radio-pair --board receiver=s31-a --board sender=s31-b --diagnostic
+cargo hil run radio-pair --board receiver=s31-a --board sender=s31-b --features receiver=small-ring --diagnostic
 ```
 
 | Case | Steps | Pass |
@@ -114,7 +117,7 @@ answers than the sender counts as acknowledged.
 
 The case of the receiver built with `restore-fields`
 (`cargo hil run radio-pair --board receiver=s31-a --board sender=s31-b
---features receiver=restore-fields`). The sender is flashed and asked
+--features receiver=restore-fields --diagnostic`). The sender is flashed and asked
 nothing.
 
 | Case | Steps | Pass |

@@ -14,6 +14,7 @@ use crate::{Application, Gates, ImageSpec, Level, Result};
 use oer_build_chip_profile::Profile;
 use oer_build_image_bundle::{ImageBundle, Purpose};
 use oer_build_image_checks::{Enforced, interrupts::Required};
+use oer_build_image_report::Analyzed;
 use oer_os_files::{FileSystem, Kind};
 
 /// The chip every image is built for.
@@ -24,6 +25,100 @@ pub const CHIP: &str = "esp32s31";
 /// images as `hil-<directory>`. No two images share a name.
 pub const DIRECTORIES: [(&str, &str); 3] =
     [("examples", ""), ("hil/images", "hil-"), ("hil/probes", "")];
+
+/// Where the probes live: the only images that `--diagnostic` is for.
+const PROBES: &str = "hil/probes";
+
+/// What becomes of a check that the image breaks, as the command says it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum WhenBroken {
+    /// The image goes on no board ([`Enforced::for_a_board`]).
+    #[default]
+    Refused,
+    /// `--diagnostic`: it is named, and the image goes on. For a probe alone.
+    Named,
+}
+
+impl WhenBroken {
+    /// By whether the command has `--diagnostic`.
+    pub const fn by_flag(diagnostic: bool) -> Self {
+        if diagnostic {
+            Self::Named
+        } else {
+            Self::Refused
+        }
+    }
+
+    /// The checks that stop `image` in the tree at `root` in `fs`.
+    ///
+    /// # Errors
+    ///
+    /// `--diagnostic` for an image that is no probe.
+    fn enforced(self, fs: &dyn FileSystem, root: &Path, image: &str) -> Result<Enforced> {
+        match self {
+            Self::Refused => Ok(Enforced::for_a_board()),
+            Self::Named if directory(fs, root, image)?.starts_with(root.join(PROBES)) => {
+                Ok(Enforced::Reported)
+            }
+            Self::Named => Err(format!(
+                "--diagnostic is for the probes of {PROBES} alone, and `{image}` is none"
+            )
+            .into()),
+        }
+    }
+
+    /// Hold the built image `image`, of which `record` tells the checks, to what this lets go on a board.
+    ///
+    /// # Errors
+    ///
+    /// `--diagnostic` for an image that is no probe, or, without it, each check that the image
+    /// breaks with what it found.
+    pub fn hold(
+        self,
+        fs: &dyn FileSystem,
+        root: &Path,
+        image: &str,
+        record: &Analyzed,
+    ) -> Result<()> {
+        let enforced = self.enforced(fs, root, image)?;
+        let broken = record
+            .broken()
+            .filter(|gate| enforced.requires(&gate.check))
+            .map(|gate| format!("{} ({:?}): {}", gate.check, gate.elf, gate.verdict.result()))
+            .collect::<Vec<_>>();
+        if broken.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "`{image}` was built with --diagnostic and breaks what a board asks of it: {}",
+                broken.join("; ")
+            )
+            .into())
+        }
+    }
+
+    /// The end of a command's last line: the flag where the command has it, and by their images
+    /// the checks that they broke, given as `(image, checks)`; without the flag those are the
+    /// checks that only report.
+    pub fn told<'a>(self, images: impl IntoIterator<Item = (&'a str, Vec<&'a str>)>) -> String {
+        let images = images.into_iter().collect::<Vec<_>>();
+        if self == Self::Named && images.is_empty() {
+            return "; --diagnostic".to_owned();
+        }
+        let named = images
+            .into_iter()
+            .filter(|(_, checks)| !checks.is_empty())
+            .map(|(image, checks)| format!("{image} broke {}", checks.join(", ")))
+            .collect::<Vec<_>>()
+            .join("; ");
+        match (self, named.is_empty()) {
+            (Self::Refused, true) => String::new(),
+            (Self::Refused, false) => format!("; checks: {named}"),
+            (Self::Named, true) => "; --diagnostic: no check broken".to_owned(),
+            (Self::Named, false) => format!("; --diagnostic: {named}"),
+        }
+    }
+}
 
 /// What an application names: an image that depends on it gets the chip's
 /// feature from the build, never from its own manifest.
@@ -130,17 +225,18 @@ fn chip_features(manifest: &Manifest, chip: &str) -> Vec<String> {
 }
 
 /// The pipeline's spec of `image` in the tree at `root` in `fs`, whose
-/// [`CHIP`] has `profile`, with the caller's enforcement policy, its code
+/// [`CHIP`] has `profile`, a check that it breaks answered as `broken` says, its code
 /// and read-only data shuffled by `layout_seed`. Every check runs.
 pub fn spec(
     fs: &dyn FileSystem,
     root: &Path,
     profile: &Profile,
     image: &str,
-    enforced: Enforced,
+    broken: WhenBroken,
     level: Level,
     layout_seed: Option<NonZeroU32>,
 ) -> Result<ImageSpec> {
+    let enforced = broken.enforced(fs, root, image)?;
     let manifest = manifest(fs, root, image)?;
     let features = chip_features(&manifest, CHIP);
     let package = manifest.package.name;
@@ -192,20 +288,19 @@ pub fn bundle(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_build_image_checks::Check;
     use oer_os_files::Memory;
 
     /// The repository's root in a test's file system.
     const ROOT: &str = "/repository";
 
     /// The spec of `image` at the speed level.
-    fn spec_at_speed(fs: &dyn FileSystem, image: &str, enforced: Enforced) -> ImageSpec {
+    fn spec_at_speed(fs: &dyn FileSystem, image: &str, broken: WhenBroken) -> ImageSpec {
         spec(
             fs,
             Path::new(ROOT),
             &profile(),
             image,
-            enforced,
+            broken,
             Level::Speed,
             None,
         )
@@ -243,29 +338,20 @@ mod tests {
             ("hil-aes", "oer-hil-images-aes"),
             ("esp32s31-rx-ring", "oer-hil-probes-esp32s31-rx-ring"),
         ] {
-            for enforced in [
-                Enforced::Only(
-                    [
-                        Check::Interrupts,
-                        Check::Stack,
-                        Check::Copies,
-                        Check::Futures,
-                        Check::Polls,
-                    ]
-                    .into(),
-                ),
-                Enforced::Reported,
-            ] {
-                let spec = spec(
-                    &fs,
-                    root,
-                    &profile(),
-                    image,
-                    enforced.clone(),
-                    Level::Size,
-                    None,
-                )
-                .unwrap();
+            for broken in [WhenBroken::Refused, WhenBroken::Named] {
+                // A probe alone is built with `--diagnostic`.
+                if broken == WhenBroken::Named && image == "hil-aes" {
+                    let refused = spec(&fs, root, &profile(), image, broken, Level::Size, None)
+                        .err()
+                        .unwrap()
+                        .to_string();
+                    assert!(
+                        refused.contains("--diagnostic is for the probes"),
+                        "{refused}"
+                    );
+                    continue;
+                }
+                let spec = spec(&fs, root, &profile(), image, broken, Level::Size, None).unwrap();
                 assert_eq!(spec.application.package, package);
                 assert_eq!(spec.purpose, Purpose::Flash);
                 assert_eq!(spec.output, output(root, image, Level::Size, None));
@@ -273,7 +359,7 @@ mod tests {
                 assert_eq!(spec.level, Level::Size);
                 // The speed level builds the same image into its own
                 // directory, so that neither overwrites the other's reports.
-                let speed = spec_at_speed(&fs, image, enforced.clone());
+                let speed = spec_at_speed(&fs, image, broken);
                 assert_eq!(speed.level, Level::Speed);
                 assert_eq!(
                     speed.output,
@@ -286,11 +372,81 @@ mod tests {
                 );
                 assert!(spec.runtime_environment.is_empty());
                 let gates = spec.checks.unwrap();
-                assert_eq!(gates.enforced, enforced);
+                assert_eq!(
+                    gates.enforced,
+                    match broken {
+                        WhenBroken::Refused => Enforced::for_a_board(),
+                        WhenBroken::Named => Enforced::Reported,
+                    }
+                );
                 assert!(gates.frames && gates.stack && gates.placement);
                 assert_eq!(gates.interrupts, Some(Required::Product));
             }
         }
+    }
+
+    /// The record of an image whose runtime broke `checks`, each reported.
+    fn record(checks: &[&str]) -> Analyzed {
+        Analyzed {
+            gates: checks
+                .iter()
+                .map(|check| oer_build_image_report::Gate {
+                    elf: oer_build_image_bundle::CheckedElf::Runtime,
+                    check: (*check).to_owned(),
+                    verdict: oer_build_image_report::Verdict::ReportOnly(
+                        oer_build_image_report::Finding::Failed(
+                            "744 bytes in image::run".to_owned(),
+                        ),
+                    ),
+                })
+                .collect(),
+            ..Analyzed::default()
+        }
+    }
+
+    #[test]
+    fn a_built_image_that_broke_a_check_is_held_back_but_for_a_probe_with_the_flag() {
+        let fs = repository(&["hil/probes/esp32s31-hart-1", "hil/images/aes"]);
+        let root = Path::new(ROOT);
+        let hold = |broken: WhenBroken, image, checks: &[&str]| {
+            broken
+                .hold(&fs, root, image, &record(checks))
+                .map_err(|refused| refused.to_string())
+        };
+        // The panics and the frames report alone.
+        assert!(hold(WhenBroken::Refused, "hil-aes", &["frames", "panics"]).is_ok());
+        let refused = hold(WhenBroken::Refused, "esp32s31-hart-1", &["futures"]).unwrap_err();
+        // The check, the function and the figure.
+        assert!(
+            refused.contains("futures (Runtime): failed: 744 bytes in image::run"),
+            "{refused}"
+        );
+        assert!(hold(WhenBroken::Named, "esp32s31-hart-1", &["futures"]).is_ok());
+        // An image of no probe is refused the flag itself.
+        for checks in [&[][..], &["futures"]] {
+            let refused = hold(WhenBroken::Named, "hil-aes", checks).unwrap_err();
+            assert!(refused.contains("for the probes"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_last_line_names_the_flag_whatever_was_broken() {
+        let both = [("a", vec!["futures", "polls"]), ("b", vec![])];
+        assert_eq!(
+            WhenBroken::Named.told(both.clone()),
+            "; --diagnostic: a broke futures, polls"
+        );
+        assert_eq!(
+            WhenBroken::Named.told([("b", vec![])]),
+            "; --diagnostic: no check broken"
+        );
+        // Nothing was built.
+        assert_eq!(WhenBroken::Named.told([]), "; --diagnostic");
+        assert_eq!(
+            WhenBroken::Refused.told(both),
+            "; checks: a broke futures, polls"
+        );
+        assert_eq!(WhenBroken::Refused.told([("b", vec![])]), "");
     }
 
     #[test]
@@ -338,7 +494,7 @@ mod tests {
                 root,
                 &profile(),
                 "plain",
-                Enforced::Reported,
+                WhenBroken::Refused,
                 level,
                 seed,
             )
@@ -375,7 +531,7 @@ mod tests {
             root,
             &profile(),
             "entry",
-            Enforced::Reported,
+            WhenBroken::Refused,
             Level::Size,
             None,
         )
@@ -391,7 +547,7 @@ mod tests {
             root,
             &profile(),
             "targeted",
-            Enforced::Reported,
+            WhenBroken::Refused,
             Level::Size,
             None,
         )
@@ -402,7 +558,7 @@ mod tests {
             root,
             &profile(),
             "plain",
-            Enforced::Reported,
+            WhenBroken::Refused,
             Level::Size,
             None,
         )

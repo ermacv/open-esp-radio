@@ -69,7 +69,7 @@ enum Command {
         /// Select another binary of the image package.
         #[arg(long)]
         bin: Option<String>,
-        /// Package an unqualified hil/probes image with reported checks.
+        /// Name the checks that the image breaks, and refuse it for none: a probe's alone.
         #[arg(long)]
         diagnostic: bool,
         /// Cargo features of the image package, comma-separated or repeated.
@@ -142,6 +142,9 @@ enum Command {
         /// The board's stand id or MAC.
         #[arg(long)]
         board: String,
+        /// Write a probe that breaks a check: the last line names it.
+        #[arg(long)]
+        diagnostic: bool,
         /// The image that `build` made with this seed.
         #[arg(long, value_name = "NUMBER")]
         layout_seed: Option<NonZeroU32>,
@@ -156,6 +159,9 @@ enum Command {
         /// default is 30 s.
         #[arg(long, value_parser = oer_lab_records::spans::parse)]
         timeout: Option<Duration>,
+        /// Run a probe that breaks a check: the last line names it.
+        #[arg(long)]
+        diagnostic: bool,
         /// Cargo features of the image package, comma-separated or repeated.
         #[arg(long, value_delimiter = ',')]
         features: Vec<String>,
@@ -241,7 +247,7 @@ fn tool(parent: oer_os_process::Parent) -> ExitCode {
                 &root,
                 &image,
                 bin.as_deref(),
-                diagnostic,
+                image::WhenBroken::by_flag(diagnostic),
                 &image::Choice {
                     features,
                     default_features: !no_default_features,
@@ -309,14 +315,23 @@ fn tool(parent: oer_os_process::Parent) -> ExitCode {
             Command::Flash {
                 image,
                 board,
+                diagnostic,
                 layout_seed,
             } => {
-                return command::flash_image(parent, &root, &image, &board, layout_seed);
+                return command::flash_image(
+                    parent,
+                    &root,
+                    &image,
+                    &board,
+                    image::WhenBroken::by_flag(diagnostic),
+                    layout_seed,
+                );
             }
             Command::Run {
                 image,
                 board,
                 timeout,
+                diagnostic,
                 features,
                 no_default_features,
                 layout_seed,
@@ -328,6 +343,7 @@ fn tool(parent: oer_os_process::Parent) -> ExitCode {
                     &image,
                     &board,
                     timeout,
+                    image::WhenBroken::by_flag(diagnostic),
                     // A board runs the product's level.
                     &image::Choice {
                         features,
@@ -402,6 +418,19 @@ mod tests {
                 ..
             }
         ));
+        for (line, asked) in [
+            ("fw run esp32s31-rx-ring --board b", false),
+            ("fw run esp32s31-rx-ring --board b --diagnostic", true),
+            ("fw flash esp32s31-rx-ring --board b", false),
+            ("fw flash esp32s31-rx-ring --board b --diagnostic", true),
+        ] {
+            match parse(line).unwrap().command {
+                Command::Run { diagnostic, .. } | Command::Flash { diagnostic, .. } => {
+                    assert_eq!(diagnostic, asked, "{line}");
+                }
+                _ => panic!("a command of a board"),
+            }
+        }
         // The level: the product's size by default, speed by its name.
         for (line, level) in [
             ("fw build esp32s31-rx-ring", LevelArg::Size),

@@ -17,9 +17,9 @@ use oer_os_process::deadline::Deadline;
 
 use crate::{
     console::{Followed, Opened, REOPENS, Stops, left, lines},
-    image,
+    image::{self, WhenBroken},
 };
-use oer_build_image_build::{Check, Enforced, Result};
+use oer_build_image_build::Result;
 use oer_build_image_bundle::ImageBundle;
 
 /// The chips whose boards this tool resets and writes. Another chip's board
@@ -208,16 +208,21 @@ pub fn run(
     image: &str,
     selector: &str,
     timeout: Duration,
+    broken: WhenBroken,
     choice: &image::Choice,
 ) -> Result<ExitCode> {
     let board = board(selector)?;
-    let bundle = image::build(parent, root, image, Enforced::Reported, None, choice)?;
+    // Before the board is leased: a broken check ends the command here.
+    let image::Built { bundle, report } = image::build(parent, root, image, broken, None, choice)?;
+    let told = told(broken, image, Some(&report));
     let mut client = lease(parent, &board)?;
     write_image(parent, root, image, &bundle, &board, &mut client)?;
     if oer_build_image_build::console::of_image(parent, root, image)?
         == oer_build_image_build::console::Console::Hil
     {
-        return hil_run(image, &board, client, &bundle, timeout);
+        let code = hil_run(image, &board, client, &bundle, timeout)?;
+        eprintln!("fw: ran {image}{told}");
+        return Ok(code);
     }
     let run = root
         .join("target/fw/runs")
@@ -264,7 +269,26 @@ pub fn run(
             ExitCode::from(2)
         }
     };
-    Ok(end_lease(&mut client, code))
+    let code = end_lease(&mut client, code);
+    let last = format!("fw: ran {image}{told}");
+    writeln!(log, "{last}")?;
+    eprintln!("{last}");
+    Ok(code)
+}
+
+/// The end of a command's last line about `image`, whose record is `report`
+/// ([`WhenBroken::told`]).
+fn told(
+    broken: WhenBroken,
+    image: &str,
+    report: Option<&oer_build_image_report::Report>,
+) -> String {
+    let checks = report
+        .iter()
+        .flat_map(|report| report.analysis.broken())
+        .map(|gate| gate.check.as_str())
+        .collect();
+    broken.told([(image, checks)])
 }
 
 /// End the lease after its work answered `code`: the end is reported
@@ -419,46 +443,16 @@ pub fn power_cycle(parent: oer_os_process::Parent, selector: &str) -> Result<Exi
     Ok(end_lease(&mut client, ExitCode::SUCCESS))
 }
 
-/// The checks enforced for a product or an explicitly diagnostic probe build.
-fn build_enforcement(package: &str, diagnostic: bool) -> Result<Enforced> {
-    if diagnostic {
-        if !package.starts_with(oer_build_image_build::probe::PROBE_PACKAGE_PREFIX) {
-            return Err("--diagnostic is restricted to hil/probes packages".into());
-        }
-        Ok(Enforced::Reported)
-    } else {
-        Ok(Enforced::Only(
-            [
-                Check::Interrupts,
-                Check::Stack,
-                Check::Copies,
-                Check::Futures,
-                Check::Polls,
-            ]
-            .into(),
-        ))
-    }
-}
-
 pub fn build(
     parent: oer_os_process::Parent,
     root: &Path,
     image_name: &str,
     binary: Option<&str>,
-    diagnostic: bool,
+    broken: WhenBroken,
     choice: &image::Choice,
 ) -> Result<()> {
-    let bundle = image::build(
-        parent,
-        root,
-        image_name,
-        build_enforcement(
-            &image::package(&oer_os_files::Host, root, image_name)?,
-            diagnostic,
-        )?,
-        binary,
-        choice,
-    )?;
+    let image::Built { bundle, report } =
+        image::build(parent, root, image_name, broken, binary, choice)?;
     for segment in bundle.segments() {
         eprintln!(
             "fw:   {:<16} {:#08x} {}",
@@ -467,7 +461,11 @@ pub fn build(
             segment.file.display()
         );
     }
-    eprintln!("fw: built {}", bundle.directory.display());
+    eprintln!(
+        "fw: built {}{}",
+        bundle.directory.display(),
+        told(broken, image_name, Some(&report))
+    );
     Ok(())
 }
 
@@ -480,6 +478,7 @@ pub fn flash_image(
     root: &Path,
     image_name: &str,
     selector: &str,
+    broken: WhenBroken,
     layout_seed: Option<NonZeroU32>,
 ) -> Result<ExitCode> {
     let board = board(selector)?;
@@ -487,40 +486,34 @@ pub fn flash_image(
         crate::idf::refuse_seed(&oer_os_files::Host, root, image_name, seed)?;
     }
     // An ESP-IDF build may take minutes: before the board is held.
-    let bundle = match crate::idf::bundle(parent, root, image_name)? {
-        Some(bundle) => bundle,
-        None => image::bundle(&oer_os_files::Host, root, image_name, layout_seed)?,
+    // It has no record of checks: ours are not made of it.
+    let (bundle, report) = match (crate::idf::bundle(parent, root, image_name)?, broken) {
+        (Some(bundle), WhenBroken::Refused) => (bundle, None),
+        (Some(_), WhenBroken::Named) => {
+            return Err(format!(
+                "--diagnostic is for the probes alone, and `{image_name}` is an ESP-IDF image"
+            )
+            .into());
+        }
+        (None, _) => {
+            let (bundle, report) =
+                image::held(&oer_os_files::Host, root, image_name, broken, layout_seed)?;
+            (bundle, Some(report))
+        }
     };
     let mut client = lease(parent, &board)?;
     write_image(parent, root, image_name, &bundle, &board, &mut client)?;
-    Ok(end_lease(&mut client, ExitCode::SUCCESS))
+    let code = end_lease(&mut client, ExitCode::SUCCESS);
+    eprintln!(
+        "fw: wrote {image_name}{}",
+        told(broken, image_name, report.as_ref())
+    );
+    Ok(code)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn reported_build_checks_require_an_explicit_probe_request() {
-        assert_eq!(
-            build_enforcement("oer-examples-example", false).unwrap(),
-            Enforced::Only(
-                [
-                    Check::Interrupts,
-                    Check::Stack,
-                    Check::Copies,
-                    Check::Futures,
-                    Check::Polls
-                ]
-                .into()
-            )
-        );
-        assert!(build_enforcement("oer-examples-example", true).is_err());
-        assert!(matches!(
-            build_enforcement("oer-hil-probes-esp32s31-rx-ring", true).unwrap(),
-            Enforced::Reported
-        ));
-    }
 
     #[test]
     fn verdicts_are_read_from_the_marker() {

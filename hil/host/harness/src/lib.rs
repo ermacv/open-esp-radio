@@ -627,6 +627,11 @@ struct Arguments {
     /// or repeated; a bare `<feature>` for a scenario of one device.
     #[arg(long, value_delimiter = ',')]
     features: Vec<String>,
+    /// Run images that break a check, each a probe: the last line and the results
+    /// file name the flag and the checks. Without it such an image is refused
+    /// before a board is leased.
+    #[arg(long)]
+    diagnostic: bool,
     /// Shuffle the ordinary code and read-only data of every image by this
     /// number, from 1 up: another placement of the same source.
     #[arg(long, value_name = "NUMBER")]
@@ -697,9 +702,11 @@ fn scenario_main(
         .map(|micros| Duration::from_micros(micros.into()))
         .or(scenario.profile);
     let mut ran = None;
+    let broken = oer_build_image_build::images::WhenBroken::by_flag(arguments.diagnostic);
     let choice = stand::Choice {
         features,
         default_features: !arguments.no_default_features,
+        broken,
         layout_seed: arguments.layout_seed,
     };
     let selection = stand::Selection {
@@ -797,7 +804,13 @@ fn scenario_main(
     let boards = ran
         .as_ref()
         .map_or(&[][..], |(_, _, boards, _)| boards.as_slice());
-    let verdict = run::summary(scenario, boards, &outcomes, cleanup.as_ref(), &mut out);
+    let verdict = run::summary(
+        scenario,
+        (boards, broken),
+        &outcomes,
+        cleanup.as_ref(),
+        &mut out,
+    );
     if let Some((path, source, boards, measurements)) = ran {
         let mut results = run::results(&source, scenario, &boards, &outcomes, &measurements);
         results.rest.insert(
@@ -807,6 +820,9 @@ fn scenario_main(
                 .and_then(Cleanup::problem)
                 .map_or(serde_json::Value::from("clean"), serde_json::Value::from),
         );
+        results
+            .rest
+            .insert("diagnostic".to_owned(), arguments.diagnostic.into());
         results
             .rest
             .insert("verdict".to_owned(), verdict_name(&verdict).into());

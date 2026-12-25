@@ -44,6 +44,9 @@ pub(crate) const WAITS: Waits = Waits {
 pub(crate) struct Choice {
     pub(crate) features: crate::build::RoleFeatures,
     pub(crate) default_features: bool,
+    /// What becomes of a check that an image breaks: a refusal before any board is leased, or
+    /// its name in the run's last line.
+    pub(crate) broken: images::WhenBroken,
     /// The seed every image is shuffled by.
     pub(crate) layout_seed: Option<NonZeroU32>,
 }
@@ -227,14 +230,8 @@ impl Session {
         let run = run_folder(&root, scenario);
         let mut bundles = Vec::with_capacity(boards.len());
         for (at, role) in scenario.roles().iter().enumerate() {
-            let (bundle, broken) = build(
-                parent,
-                &root,
-                role.image,
-                choice.features.of(at),
-                choice.default_features,
-                choice.layout_seed,
-            )?;
+            let (bundle, broken) =
+                build(parent, &root, role.image, choice.features.of(at), choice)?;
             let built = package_choice(&bundle.build)?;
             let image_crc32 = bundle
                 .staged
@@ -543,15 +540,15 @@ fn output_of(output: &Path, features: &[String]) -> PathBuf {
     output.with_file_name(name)
 }
 
-/// Build `image` through the image pipeline into its bundle: every check is
-/// reported, and those it broke are given beside it.
+/// Build `image` with `features` as `choice` says through the image pipeline into its bundle,
+/// or refuse it by a check that it breaks; those that it broke and that did not refuse it are
+/// given beside it.
 fn build(
     parent: oer_os_process::Parent,
     root: &Path,
     image: &str,
     features: &[String],
-    default_features: bool,
-    layout_seed: Option<NonZeroU32>,
+    choice: &Choice,
 ) -> Result<(ImageBundle, Vec<crate::run::Broken>)> {
     eprintln!("hil: building {image}");
     // The tree is the host's.
@@ -561,15 +558,15 @@ fn build(
         root,
         &profile,
         image,
-        oer_build_image_checks::Enforced::Reported,
+        choice.broken,
         oer_build_image_build::Level::Size,
-        layout_seed,
+        choice.layout_seed,
     )?;
     spec.output = output_of(&spec.output, features);
     spec.application.features.extend(features.iter().cloned());
-    spec.application.default_features = default_features;
+    spec.application.default_features = choice.default_features;
     let oer_build_image_build::Built { bundle, report } =
-        oer_build_image_build::build(parent, &spec)?;
+        oer_build_image_build::build(parent, &spec).map_err(|error| format!("{image}: {error}"))?;
     for warning in report.warnings() {
         eprintln!("warning: {warning}");
     }

@@ -2,6 +2,7 @@ use super::{Cleanup, Ending, finish};
 use crate::fakes::{Behavior, IMAGE, device};
 use crate::stand::WAITS;
 use crate::{Outcome, Scenario, Verdict, run};
+use oer_build_image_build::images::WhenBroken;
 
 #[test]
 fn a_device_running_the_image_ends_clean() {
@@ -52,7 +53,7 @@ fn a_cleanup_keeps_a_pass_from_passing_and_never_makes_a_failure_pass() {
     let mut out = Vec::new();
     let passed = run::summary(
         &SCENARIO,
-        &[],
+        (&[], WhenBroken::Refused),
         &[outcome(Verdict::Pass)],
         Some(&recovered),
         &mut out,
@@ -61,7 +62,7 @@ fn a_cleanup_keeps_a_pass_from_passing_and_never_makes_a_failure_pass() {
     assert!(String::from_utf8(out).unwrap().starts_with("cleanup: "));
     let failed = run::summary(
         &SCENARIO,
-        &[],
+        (&[], WhenBroken::Refused),
         &[outcome(Verdict::Fail("wrong".into()))],
         Some(&recovered),
         &mut Vec::new(),
@@ -69,7 +70,7 @@ fn a_cleanup_keeps_a_pass_from_passing_and_never_makes_a_failure_pass() {
     assert_eq!(failed, Verdict::Fail("wrong".into()));
     let clean = run::summary(
         &SCENARIO,
-        &[],
+        (&[], WhenBroken::Refused),
         &[outcome(Verdict::Pass)],
         Some(&Cleanup::Clean),
         &mut Vec::new(),
