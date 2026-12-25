@@ -331,7 +331,7 @@ impl LinkWrites {
                 Rule::Set {
                     bssid: Some(bssid), ..
                 },
-            ) => bssid,
+            ) => { let _ = bssid; Eui48::BROADCAST }
             (VifRole::Station, Rule::Set { bssid: None, .. } | Rule::Off)
             | (VifRole::AccessPoint, _) => Eui48::BROADCAST,
         };
