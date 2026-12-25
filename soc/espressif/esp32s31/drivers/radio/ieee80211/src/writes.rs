@@ -445,6 +445,11 @@ impl LinkWrites {
 }
 
 /// Add `agreement` at the empty place `at` of the interface of `role`.
+///
+/// The window that it begins with is the MAC's from here on, in either bank: it moves with the frames
+/// and with a BlockAckReq, whose BlockAck says so, and asks no write for it.
+///
+/// SOURCE(esp32s31): HW_WIFIMAC_RX_AGREEMENT_MOVES_WITH_A_REQUEST_20261225.
 pub fn add_agreement<K: Ieee80211Capabilities, M: MacPlacement>(
     mac: &mut WifiMacHal<'_, M>,
     role: VifRole,

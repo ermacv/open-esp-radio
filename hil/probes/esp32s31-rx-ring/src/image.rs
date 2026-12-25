@@ -920,24 +920,53 @@ fn agreement(
     use oer_portable_values_bounded::bits::U32;
     use oer_soc_espressif_esp32s31_hal::types::MacInterface;
     let mut hal = access.wifi_mac_hal();
-    let (service::Agreement::Open { entry, .. } | service::Agreement::Close { entry }) = request;
+    let (service::Agreement::Open { entry, .. }
+    | service::Agreement::Close { entry }
+    | service::Agreement::OpenAsAccessPoint { entry, .. }
+    | service::Agreement::CloseAsAccessPoint { entry }) = request;
     let Some(entry) = MacRxAgreementIndex::try_from_byte(entry) else {
         return service::Agreed::Refused(Refusal::NoSuchWindow);
     };
-    if let service::Agreement::Open {
-        tid, start, window, ..
-    } = request
-    {
-        let (Ok(tid), Ok(start), Some(window)) = (
-            U32::new(tid.into()),
-            U32::new(start.into()),
-            U32::new(window.into())
-                .ok()
-                .and_then(MacRxAgreementWindow::new),
-        ) else {
-            return service::Agreed::Refused(Refusal::NoSuchWindow);
-        };
-        hal.program_rx_block_ack_entry(entry, MacInterface::Station, sender, tid, start, window);
+    let asked = |tid: u8, start: u16, window: u8| {
+        let window = U32::new(window.into()).ok()?;
+        Some((
+            U32::new(tid.into()).ok()?,
+            U32::new(start.into()).ok()?,
+            MacRxAgreementWindow::new(window)?,
+        ))
+    };
+    match request {
+        service::Agreement::Open {
+            tid, start, window, ..
+        } => {
+            let Some((tid, start, window)) = asked(tid, start, window) else {
+                return service::Agreed::Refused(Refusal::NoSuchWindow);
+            };
+            let station = MacInterface::Station;
+            hal.program_rx_block_ack_entry(entry, station, sender, tid, start, window);
+        }
+        service::Agreement::OpenAsAccessPoint {
+            address,
+            tid,
+            start,
+            window,
+            ..
+        } => {
+            let Some((tid, start, window)) = asked(tid, start, window) else {
+                return service::Agreed::Refused(Refusal::NoSuchWindow);
+            };
+            let ap = MacInterface::AccessPoint;
+            hal.program_interface_address(ap, address);
+            hal.configure_access_point_receive_policy(address);
+            hal.program_extra_softap_rx_block_ack_entry(entry, ap, sender, tid, start, window);
+            return service::Agreed::AsAccessPoint;
+        }
+        service::Agreement::CloseAsAccessPoint { .. } => {
+            hal.delete_extra_softap_rx_block_ack_entry(entry);
+            hal.disable_access_point_receive_policy();
+            return service::Agreed::AsAccessPoint;
+        }
+        service::Agreement::Close { .. } => {}
     }
     let held = hal.rx_block_ack_entry_snapshot(entry);
     if matches!(request, service::Agreement::Close { .. }) {

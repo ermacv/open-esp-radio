@@ -335,36 +335,6 @@ impl<P: Placement> Mac<P> {
         set_extra_softap_latch(block, ExtraSoftapReadbackLatch::Released);
     }
 
-    /// Move one live extra-SoftAP receive BlockAck entry to a new window.
-    ///
-    /// SOURCE(esp32s31): complete `libpp[hal_ampdu.o]::hal_agreement_clr_extra_softap_rx_ba`, size `0xc6`.
-    ///
-    /// Despite the vendor leaf's `clr` name, this does not delete the entry.
-    /// It preserves peer, interface, TID and validity, replaces the starting
-    /// sequence and hardware window, clears the accumulated bitmap, and
-    /// commits the staged image. The vendor's TID argument feeds only its log
-    /// call and therefore does not cross this register-only boundary.
-    pub fn reset_extra_softap_rx_block_ack_window(
-        &mut self,
-        hardware_index: MacRxAgreementIndex,
-        starting_sequence: U32<{ rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH }>,
-        window: MacRxAgreementWindow,
-    ) {
-        let block = &mut self.block_ack;
-        select_extra_softap_entry(block, extra_softap_index(hardware_index));
-        set_extra_softap_latch(block, ExtraSoftapReadbackLatch::Latched);
-        let _ = block.read_extra_softap_rx_block_ack_control();
-        set_extra_softap_latch(block, ExtraSoftapReadbackLatch::Released);
-        block.modify_extra_softap_rx_block_ack_start_sequence(|w| {
-            w.set_sequence(starting_sequence);
-        });
-        block.modify_extra_softap_rx_block_ack_peer_tail_and_policy(|w| {
-            w.set_window(window.0);
-        });
-        clear_extra_softap_bitmap(block);
-        commit_extra_softap_entry(block);
-    }
-
     /// Delete one extra-SoftAP receive BlockAck entry.
     ///
     /// SOURCE(esp32s31): complete `libpp[hal_ampdu.o]::hal_agreement_del_extra_softap_rx_ba`, size `0x94`.
