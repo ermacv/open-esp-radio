@@ -7,19 +7,34 @@
 
 mod description;
 mod path;
+mod place;
+mod section;
 mod value;
 
-pub use description::{Description, Entry, NoTexts, Shown, Texts, Unreadable, texts_of};
+pub use description::{Bare, Description, Entry, NoTexts, Shown, Texts, Unreadable, texts_of};
 pub use path::{DiagPath, DiagnosticPath, MAX_PATH_NAMES, MAX_PATH_WORDS};
+#[doc(hidden)]
+pub use place::{__holes, __place};
+#[doc(hidden)]
+pub use section::{__line, __line_octets, __word, __word_octets};
+pub use section::{Broken, Descriptions, SECTION};
 pub use value::{Hex, Ipv4, LineValue, LineValues, ValueKind};
 
+use oer_portable_values_bounded::bits::U8;
 use oer_protocols_host_link_wire::Text;
+use value::{KindsField, kinds_octets};
 
-/// The most octets that the values of one line take.
+/// What the macros name.
+#[doc(hidden)]
+pub mod __said {
+    pub use oer_protocols_host_link_wire::{Level, Table};
+}
+
+/// The most octets that the values of one line take, their kinds among them.
 pub const VALUES: usize = 43;
 
-/// One line: its text's number and its values. It is what a lane's entry holds of it, 48 octets
-/// on the chip.
+/// One line: its text's number, the kinds of its values and the values. It is what a lane's
+/// entry holds of it, 48 octets on the chip.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Line {
     text: Text,
@@ -42,7 +57,7 @@ impl Line {
     /// # use oer_protocols_host_link_line::Line;
     /// # use oer_protocols_host_link_wire::Text;
     /// let text = Text::new(7).unwrap();
-    /// assert_eq!(Line::new(text, (&6_u8, (&true, ()))).values(), [6, 1]);
+    /// assert_eq!(Line::new(text, (&6_u8, (&true, ()))).values(), [0x81, 0, 6, 1]);
     /// ```
     ///
     /// Values that do not fit:
@@ -69,7 +84,7 @@ impl Line {
     /// ```
     pub fn new<V: LineValues>(text: Text, values: V) -> Self {
         const {
-            if V::OCTETS > VALUES {
+            if kinds_octets(V::COUNT).saturating_add(V::OCTETS) > VALUES {
                 panic!("a line's values fit its room");
             }
             if V::PATH_INSIDE {
@@ -81,15 +96,36 @@ impl Line {
             length: 0,
             octets: [0; VALUES],
         };
+        for pair in 0..kinds_octets(V::COUNT) {
+            let kind = |at: usize| V::kind(at).map_or(U8::constant::<0>(), ValueKind::code);
+            let first = pair.saturating_mul(2);
+            line.push(
+                &KindsField::from_bytes([0])
+                    .with_first(kind(first))
+                    .with_second(kind(first.saturating_add(1)))
+                    .to_bytes(),
+            );
+        }
         values.put(&mut line);
         line
+    }
+
+    /// As [`Line::new`], for a format of `HOLES` holes.
+    #[doc(hidden)]
+    pub fn __of<V: LineValues, const HOLES: usize>(text: Text, values: V) -> Self {
+        const {
+            if V::COUNT != HOLES {
+                panic!("a line has one value for each hole of its format");
+            }
+        }
+        Self::new(text, values)
     }
 
     pub const fn text(&self) -> Text {
         self.text
     }
 
-    /// The values' octets, as a frame carries them.
+    /// The octets of the kinds and the values, as a frame carries them.
     pub fn values(&self) -> &[u8] {
         self.octets
             .get(..usize::from(self.length))

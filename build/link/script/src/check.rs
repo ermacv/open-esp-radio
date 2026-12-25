@@ -197,7 +197,9 @@ pub(crate) fn local(script: &Script) -> Result<()> {
                                 Some(_) => inserted(output)?,
                             }
                         }
-                        Entry::Info { name, source: row }
+                        Entry::Info {
+                            name, source: row, ..
+                        }
                         | Entry::Unallocated { name, source: row } => {
                             source(row)?;
                             define(&mut names, name, row)?;
@@ -355,7 +357,7 @@ impl<'a> Link<'a> {
                                     link.inserted.push((insert, output.as_ref()));
                                 }
                                 (
-                                    Entry::Info { name, source }
+                                    Entry::Info { name, source, .. }
                                     | Entry::Unallocated { name, source },
                                     _,
                                 ) => link.others.push((name, source)),

@@ -167,8 +167,24 @@ pub(crate) fn cargo(
         .staged
         .as_ref()
         .ok_or("a staged chip's profile names its [staged] contract")?;
-    let crc = pack_runtime(&staged.stage_two, &runtime_bin)
-        .map_err(|error| log.failed("runtime packing", error))?;
+    let program_texts = (|| {
+        let elf = std::fs::read(&runtime_elf)?;
+        Ok((crate::texts::of(&elf)?, elf))
+    })();
+    let (program_texts, elf) =
+        program_texts.map_err(|error| log.failed("the runtime's texts", error))?;
+    let symbols = crate::texts::symbols()?;
+    let crc = pack_runtime(&staged.stage_two, &runtime_bin, |flat| {
+        crate::texts::name_runtime(
+            &program_texts,
+            &symbols,
+            &elf,
+            staged.stage_two.crc_offset,
+            flat,
+        )
+    })
+    .map_err(|error| log.failed("runtime packing", error))?;
+    drop(elf);
     eprintln!("runtime_crc32={crc:08x}");
     laps.lap("runtime: its snapshot, flattening and packing");
     {
@@ -282,6 +298,7 @@ pub(crate) fn cargo(
     Ok(Compiled {
         runtime_elf,
         runtime_crc32: crc,
+        program_texts,
         bootstrap_elf,
         values,
         sizes,

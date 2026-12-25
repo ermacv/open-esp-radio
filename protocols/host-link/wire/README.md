@@ -66,8 +66,8 @@ The request's number (2), and the payload, which is what the request's key says.
 ### Log
 
 The lane (1): 0 is the early writer's. When it was said (4): the low 32 bits of the microseconds
-since the start. The number of the text, and the line's values as the text's description has
-them.
+since the start. The number of the text, and the kinds and values of the line
+([their form](../line/README.md#the-kinds)).
 
 ### Lost
 

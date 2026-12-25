@@ -388,6 +388,18 @@ host. It takes functions only and names one family of sections, which the runtim
 script maps to executable memory at every level: a wrong level costs SRAM, never
 soundness. The attribute is the expansion's, so its caller still forbids `unsafe`.
 
+### The text of a line
+
+`protocols/host-link/line` holds no `unsafe` and is above the boundary. Its macros `line!`
+and `text!` write `#[unsafe(link_section = ".oer.text")]` on a static of octets for a
+bare-metal target, and nothing on the host. The section is a row of the family's
+`[[link.metadata]]`: a link keeps it in the ELF at the address zero and loads nothing of it.
+So at the static's address there is no memory of ours, and nobody may read it. Nobody can:
+its name ends with the macro's block, and its address alone leaves it, as the integer of a
+`Text`, which has no way back to a pointer. The caller gives a format and names nothing of
+the section, and still forbids `unsafe`: the attribute is the expansion's. A mistake there
+shows a wrong text and touches no memory.
+
 ### This computer: `os/process` and `os/serial`
 
 A descriptor has one owner. `socket_activation` takes the one a launcher passed

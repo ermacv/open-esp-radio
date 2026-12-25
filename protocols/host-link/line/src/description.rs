@@ -3,11 +3,12 @@
 
 use core::fmt::{self, Write};
 
+use oer_portable_values_bounded::bits::U8;
 use oer_portable_values_wire::Reader;
 use oer_protocols_host_link_wire::{Level, Speaking, Stage, Table, Text};
 
 use crate::path::PathField;
-use crate::value::{HalfField, ValueKind, WideField, WordField};
+use crate::value::{HalfField, KindsField, ValueKind, WideField, WordField, kinds_octets};
 
 /// The description of one line.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -18,7 +19,6 @@ pub struct Description<'a> {
     pub line: u32,
     /// The format as it was written: a `{}` for each value.
     pub format: &'a str,
-    pub kinds: &'a [ValueKind],
 }
 
 /// What a number stands for.
@@ -70,7 +70,7 @@ pub fn texts_of<'t, 'a>(
 pub enum Unreadable {
     /// The number is none of the table's, or a word stands where a line is meant or the reverse.
     Text(Text),
-    /// The values are not those of the description.
+    /// The octets are not the kinds and the values that they say.
     Values,
     /// The format has not one `{}` for each value.
     Format,
@@ -140,28 +140,140 @@ impl fmt::Display for Shown<'_> {
 
 impl Shown<'_> {
     fn write(&self, to: &mut impl Write) -> Result<(), Unreadable> {
-        let mut from = Reader::new(self.values);
+        let mut values = Values::of(self.values, Named::By(self.texts))?;
         let mut format = self.description.format;
-        for kind in self.description.kinds {
+        while let Some(kind) = values.kinds.next()? {
             let (before, behind) = format.split_once("{}").ok_or(Unreadable::Format)?;
             plain(to, before)?;
-            self.value(*kind, &mut from, to)?;
+            values.write(kind, to)?;
             format = behind;
         }
         plain(to, format)?;
-        if from.is_empty() {
+        values.end()
+    }
+}
+
+/// The values of a line whose table is not at hand: each as what it is, and a text as its
+/// number.
+#[derive(Clone, Copy, Debug)]
+pub struct Bare<'l>(&'l [u8]);
+
+impl<'l> Bare<'l> {
+    /// The line with the octets `values`, to be written.
+    ///
+    /// # Errors
+    ///
+    /// They are not the kinds and the values that they say.
+    pub fn new(values: &'l [u8]) -> Result<Self, Unreadable> {
+        let bare = Self(values);
+        bare.write(&mut Nowhere).map(|()| bare)
+    }
+
+    fn write(&self, to: &mut impl Write) -> Result<(), Unreadable> {
+        let mut values = Values::of(self.0, Named::Nowhere)?;
+        let mut before = "";
+        while let Some(kind) = values.kinds.next()? {
+            put(to, format_args!("{before}"))?;
+            values.write(kind, to)?;
+            before = " ";
+        }
+        values.end()
+    }
+}
+
+impl fmt::Display for Bare<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.write(formatter).map_err(|_| fmt::Error)
+    }
+}
+
+/// Where the words are that the numbers of texts stand for.
+#[derive(Clone, Copy)]
+enum Named<'l> {
+    By(&'l Texts<'l>),
+    Nowhere,
+}
+
+/// The kinds that stand before a line's values, a half octet each, up to the empty one.
+#[derive(Clone, Copy)]
+struct Kinds<'l> {
+    from: Reader<'l>,
+    next: Half,
+}
+
+/// Where the next kind stands.
+#[derive(Clone, Copy)]
+enum Half {
+    /// In the next octet.
+    First,
+    /// In the octet that was read last, whose second half this is.
+    Second(U8<4>),
+    /// Nowhere: the kinds have ended.
+    Ended,
+}
+
+impl Kinds<'_> {
+    fn next(&mut self) -> Result<Option<ValueKind>, Unreadable> {
+        let (code, then) = match self.next {
+            Half::Ended => return Ok(None),
+            Half::Second(second) => (second, Half::First),
+            Half::First => {
+                let field = KindsField::from_bytes([octet(&mut self.from)?]);
+                (field.first(), Half::Second(field.second()))
+            }
+        };
+        if code.get() == 0 {
+            self.next = Half::Ended;
+            // The other half of the octet is empty too.
+            return match then {
+                Half::Second(second) if second.get() != 0 => Err(Unreadable::Values),
+                Half::First | Half::Second(_) | Half::Ended => Ok(None),
+            };
+        }
+        self.next = then;
+        ValueKind::of(code).map(Some).ok_or(Unreadable::Values)
+    }
+}
+
+/// A line's values as they are read, each behind its kind.
+struct Values<'l> {
+    kinds: Kinds<'l>,
+    from: Reader<'l>,
+    named: Named<'l>,
+}
+
+impl<'l> Values<'l> {
+    fn of(octets: &'l [u8], named: Named<'l>) -> Result<Self, Unreadable> {
+        let kinds = Kinds {
+            from: Reader::new(octets),
+            next: if octets.is_empty() {
+                Half::Ended
+            } else {
+                Half::First
+            },
+        };
+        // The values begin behind the octet that ends the kinds.
+        let mut ahead = kinds;
+        let mut count = 0_usize;
+        while ahead.next()?.is_some() {
+            count = count.saturating_add(1);
+        }
+        let mut from = Reader::new(octets);
+        from.take(kinds_octets(count))
+            .map_err(|_| Unreadable::Values)?;
+        Ok(Self { kinds, from, named })
+    }
+
+    fn end(&self) -> Result<(), Unreadable> {
+        if self.from.is_empty() {
             Ok(())
         } else {
             Err(Unreadable::Values)
         }
     }
 
-    fn value(
-        &self,
-        kind: ValueKind,
-        from: &mut Reader<'_>,
-        to: &mut impl Write,
-    ) -> Result<(), Unreadable> {
+    fn write(&mut self, kind: ValueKind, to: &mut impl Write) -> Result<(), Unreadable> {
+        let from = &mut self.from;
         match kind {
             ValueKind::U8 => put(to, format_args!("{}", octet(from)?)),
             ValueKind::U16 => put(to, format_args!("{}", half(from)?)),
@@ -170,9 +282,9 @@ impl Shown<'_> {
             ValueKind::I8 => put(to, format_args!("{}", octet(from)?.cast_signed())),
             ValueKind::I16 => put(to, format_args!("{}", half(from)?.cast_signed())),
             ValueKind::I32 => put(to, format_args!("{}", word(from)?.cast_signed())),
-            ValueKind::Flag => match read(from)? {
-                [0] => put(to, format_args!("false")),
-                [1] => put(to, format_args!("true")),
+            ValueKind::Flag => match octet(from)? {
+                0 => put(to, format_args!("false")),
+                1 => put(to, format_args!("true")),
                 _ => Err(Unreadable::Values),
             },
             ValueKind::Hex => put(to, format_args!("{:#x}", word(from)?)),
@@ -180,10 +292,10 @@ impl Shown<'_> {
                 let [a, b, c, d] = read(from)?;
                 put(to, format_args!("{a}.{b}.{c}.{d}"))
             }
-            ValueKind::Text => put(to, format_args!("{}", self.named(from)?)),
-            ValueKind::Path => self.path(from, to),
+            ValueKind::Text => self.text(to),
+            ValueKind::Path => self.path(to),
             ValueKind::Octets => {
-                let [length] = read(from)?;
+                let length = octet(from)?;
                 let octets = from
                     .take(usize::from(length))
                     .map_err(|_| Unreadable::Values)?;
@@ -192,26 +304,32 @@ impl Shown<'_> {
         }
     }
 
-    fn named(&self, from: &mut Reader<'_>) -> Result<&str, Unreadable> {
-        self.texts
-            .word(Text::read(from).map_err(|_| Unreadable::Values)?)
+    /// The word of the next text, or its number.
+    fn text(&mut self, to: &mut impl Write) -> Result<(), Unreadable> {
+        let text = Text::read(&mut self.from).map_err(|_| Unreadable::Values)?;
+        match self.named {
+            Named::By(texts) => put(to, format_args!("{}", texts.word(text)?)),
+            Named::Nowhere => put(to, format_args!("text {}", text.number())),
+        }
     }
 
     /// The names nested as in a value's own `Debug`, `Failed(Run(Late))`, the numbers behind
     /// them, and a mark where something was left out.
-    fn path(&self, from: &mut Reader<'_>, to: &mut impl Write) -> Result<(), Unreadable> {
-        let field = PathField::from_bytes(read(from)?);
+    fn path(&mut self, to: &mut impl Write) -> Result<(), Unreadable> {
+        let field = PathField::from_bytes(read(&mut self.from)?);
         let names = field.names().get();
         for index in 0..names {
-            let open = if index == 0 { "" } else { "(" };
-            put(to, format_args!("{open}{}", self.named(from)?))?;
+            if index > 0 {
+                put(to, format_args!("("))?;
+            }
+            self.text(to)?;
         }
         for _ in 1..names {
             put(to, format_args!(")"))?;
         }
         for index in 0..field.words().get() {
             let before = if index == 0 { " numbers=" } else { "," };
-            put(to, format_args!("{before}{}", word(from)?))?;
+            put(to, format_args!("{before}{}", word(&mut self.from)?))?;
         }
         if field.cut() {
             put(to, format_args!(" line-truncated"))?;

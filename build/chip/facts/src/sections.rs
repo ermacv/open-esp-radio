@@ -142,6 +142,9 @@ pub enum Body {
     TaskStacks,
     /// Up to the region's end.
     RegionEnd,
+    /// The word that holds the name of the image's table of texts
+    /// (`[link.symbols] texts-name`).
+    TextsName,
 }
 
 /// A size a span has at least, by the fact that states it.
@@ -279,6 +282,9 @@ pub struct Dropped {
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Metadata {
     pub name: String,
+    /// The octets before its first input.
+    #[serde(default)]
+    pub begins: u32,
     pub reason: String,
 }
 
@@ -306,6 +312,8 @@ pub struct LinkSymbols {
     pub used_harts: String,
     /// The stage-two header's CRC word.
     pub payload_crc32: String,
+    /// The word of the name of an image's table of texts.
+    pub texts_name: String,
     /// A secondary hart's fault stub, followed by the hart's number.
     pub secondary_fault: String,
     /// A secondary hart's report, followed by the hart's number.

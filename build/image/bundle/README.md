@@ -25,6 +25,7 @@ An `ImageBundle` is one directory with a `bundle.json` and these files:
 | `large-values.json`, `large-values.txt` | Compiler values above the move limit and workspace coverage |
 | `taken.json` | The image's taken-address fact: every unit's coverage, the bodies read and their direct calls, the callees without a body, targets, indirect calls, retypings and refusals, and the bodiless functions read in the toolchain's archives |
 | `report.json` | The image's record: provenance, each ELF's memory, each requested check's verdict (a check's result is `CheckResult`, of an ELF `CheckedElf`) and the warnings ([image record](../report/README.md)) |
+| `texts.json` | What the numbers of texts stand for that the program and its bootstrap say (staged only; [below](#the-texts)) |
 | `build.log` | Every step's standard error |
 
 The manifest records `purpose: Flash` or `Analysis`, the
@@ -42,6 +43,15 @@ takes it. A manifest that does not parse, for a key it lacks or one more, says t
 build the bundle again; a missing purpose never defaults to `Flash`, and a
 missing build is never read as an empty choice. The LAB service of another tree
 reads it too, so a change of its form raises the LAB protocol's number.
+
+## The texts
+
+A program says a text by its number ([a line](../../../protocols/host-link/line/README.md)), and
+`texts.json` (`texts::Texts`) has the texts: a table for the bootstrap and one for the program, each
+under its name, the CRC-32C of its section, which the running image says too. By another image's
+table no line is shown. **Whoever ships an image keeps its `texts.json`: without it its log is
+numbers for ever.** The texts themselves are in no image, nor are the names of their source
+files; a panic's are, which the compiler puts there.
 
 ## Reading
 

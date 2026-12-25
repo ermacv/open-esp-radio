@@ -146,9 +146,17 @@ fn sections(out: &mut Writer, block: &Sections, cursor: &mut Cursor) {
                 last = Some(&output.source);
                 section(out, output, block.insert.is_some(), cursor);
             }
-            Entry::Info { name, source } => {
+            Entry::Info {
+                name,
+                begins,
+                source,
+            } => {
                 out.note(1, source, &mut last);
-                out.line(1, &alloc::format!("{name} 0 (INFO) : {{ *({name}) }}"));
+                let before = "BYTE(0) ".repeat(*begins as usize);
+                out.line(
+                    1,
+                    &alloc::format!("{name} 0 (INFO) : {{ {before}*({name}) }}"),
+                );
             }
             Entry::Unallocated { name, source } => {
                 out.note(1, source, &mut last);

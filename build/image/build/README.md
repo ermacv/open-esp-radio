@@ -251,6 +251,12 @@ script's `__runtime_image_start` boundary and need fingerprint validation.
 Standalone probe bins in the same package do not run the analysis or overwrite
 the runtime's fragment and placement record.
 
+Behind each link the image's texts are read from its ELF's `.oer.text` (`src/texts.rs`) into
+`texts.json`; a description that does not read, or that names its source by a path of this
+machine, fails the build. The table's name goes into the word that the scripts keep for it
+(`[link.symbols] texts-name`): into the flat runtime before its CRC is taken, and into the
+bootstrap as it is encoded. The ELFs of the bundle keep the link's zero there.
+
 A build takes its output's lease (`.<name>.build.lease` beside it: a second
 build of the same output is refused at once with `another build holds
 <output>: run this build again once that build ends`, exit code 1; the

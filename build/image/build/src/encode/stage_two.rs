@@ -23,11 +23,17 @@ fn payload_crc32(payload: &[u8], crc_offset: u32) -> Result<u32> {
     Ok(RecordCrc32::of(payload, usize::try_from(crc_offset)?))
 }
 
-/// Store the payload CRC in the stage-two runtime image at `path` and
-/// return it: the thin line of [`pack`], which reads the file, writes it
-/// back packed and reads it again to see the CRC survived.
-pub fn pack_runtime(header: &StageTwo, path: &Path) -> Result<u32> {
+/// Store the payload CRC in the stage-two runtime image at `path`, behind
+/// what `before` writes in it, and return it: the thin line of [`pack`],
+/// which reads the file, writes it back packed and reads it again to see
+/// the CRC survived.
+pub fn pack_runtime(
+    header: &StageTwo,
+    path: &Path,
+    before: impl FnOnce(&mut [u8]) -> Result<()>,
+) -> Result<u32> {
     let mut bytes = fs::read(path)?;
+    before(&mut bytes)?;
     let crc = pack(header, &mut bytes)?;
     fs::write(path, bytes)?;
     let packed = fs::read(path)?;

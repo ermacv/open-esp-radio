@@ -12,6 +12,8 @@ description = "The image bundle format: the files one image build made, their ma
 oer-build-chip-profile = { path = "../../chip/profile" }
 oer-build-chip-facts = { path = "../../chip/facts" }
 oer-os-files = { path = "../../../os/files" }
+oer-protocols-host-link-line = { path = "../../../protocols/host-link/line" }
+oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
