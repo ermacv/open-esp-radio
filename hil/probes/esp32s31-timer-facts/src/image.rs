@@ -284,8 +284,16 @@ impl Bench {
         // target's.
         self.alarm.acknowledge();
         let bound = self.after(self.sample(), ALARM_BOUND);
-        let seen = self.first(bound)?;
-        Some(Reference { target, seen })
+        // Over a standing target of a greater high word, the one that the timer's start leaves
+        // or a far one of case g′, a load may raise at its strobe, long before the target: such
+        // an alarm is no reference.
+        // SOURCE(esp32s31): `HW33_S31_SYSTIMER_LOAD_20261123`.
+        loop {
+            let seen = self.first(bound)?;
+            if self.now().ok()?.count() >= target.count() {
+                return Some(Reference { target, seen });
+            }
+        }
     }
 
     /// The boot's rate: two alarms [`RATE_SPAN`] apart.
