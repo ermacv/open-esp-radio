@@ -117,7 +117,9 @@ read.
 
 A program says in its Hello how many keys it serves and their digest, and pages them out sorted
 (`base::GetImageKeys`), so a host knows before it asks whether both mean the same
-(`base::ImageKeysCheck`). What every program is asked by itself lies in `base`.
+(`base::ImageKeysCheck`). What every program is asked by itself lies in `base`: who
+it is, its keys, the health of its side, and down to which level a lane lets its lines through
+(`SetLevels`), by a bit a lane, the first of the Hello the lowest.
 
 ## A text's number
 

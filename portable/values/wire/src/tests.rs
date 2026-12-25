@@ -519,3 +519,40 @@ fn an_octet_code_is_any_octet_and_its_named_values_are_theirs() {
         assert_eq!(code == TestCode::HIGHEST, value == 255);
     }
 }
+
+/// Every bit of a field is the one that its place says, counted one by one, and no other bit of
+/// the octets is read or written.
+#[test]
+fn a_field_is_its_bits_wherever_it_lies() {
+    fn check<const START: usize, const END: usize, const LITTLE: bool>() {
+        const N: usize = 10;
+        let place = |bit: usize| if LITTLE { bit / 8 } else { N - 1 - bit / 8 };
+        let seed: [u8; N] = [0x13, 0x9c, 0x57, 0xe8, 0x21, 0xbd, 0x46, 0xfa, 0x0d, 0xb2];
+        let bit_of = |octets: &[u8; N], bit: usize| octets[place(bit)] >> (bit % 8) & 1;
+        let read = (START..END).fold(0_u64, |value, bit| {
+            value | u64::from(bit_of(&seed, bit)) << (bit - START)
+        });
+        assert_eq!(crate::__private::get::<START, END, LITTLE, N>(&seed), read);
+        let value = 0xa5c3_96e1_7b2d_480f_u64;
+        let mut written = seed;
+        crate::__private::set::<START, END, LITTLE, N>(&mut written, value);
+        for bit in 0..N * 8 {
+            let expected = if (START..END).contains(&bit) {
+                u8::from(value >> (bit - START) & 1 == 1)
+            } else {
+                bit_of(&seed, bit)
+            };
+            assert_eq!(bit_of(&written, bit), expected, "{START}..{END}, bit {bit}");
+        }
+    }
+    macro_rules! fields {
+        ($($start:literal..$end:literal)*) => {$(
+            check::<$start, $end, true>();
+            check::<$start, $end, false>();
+        )*};
+    }
+    fields! {
+        0..1 0..8 0..16 0..64 3..4 3..8 3..9 5..13 7..8 7..9 7..23 7..71 8..16 8..40 12..14
+        12..16 12..44 15..79 16..80 23..24 31..63 40..80 79..80
+    }
+}

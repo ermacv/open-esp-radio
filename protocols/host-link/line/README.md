@@ -2,7 +2,8 @@
 
 `oer-protocols-host-link-line` says what a line is on both sides of
 [the frame](../wire/README.md): on the device a number and the values, on the host the text that
-the number's description makes of them. **Nobody uses it yet**; what programs print goes by
+the number's description makes of them. A program says one on a
+[lane](../device/README.md#a-log) by `log!`. What is said before the link runs goes by
 `oer-portable-records-diagnostics`.
 
 ## On the device

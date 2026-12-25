@@ -408,7 +408,7 @@ pub fn monitor(
         .image
         .as_deref()
         .map(|name| {
-            image::bundle(&oer_os_files::Host, root, name, None)?
+            oer_build_image_build::images::bundle(&oer_os_files::Host, root, name, None)?
                 .texts()
                 .ok_or_else(|| format!("{name} has no table of texts").into())
         })
@@ -425,9 +425,9 @@ pub fn monitor(
         .collect::<Result<Vec<oer_build_image_bundle::texts::Texts>>>()?;
     let tables = tables
         .iter()
-        .flat_map(|texts| [&texts.bootstrap, &texts.program])
-        .map(|texts| Ok((texts.name()?, texts.entries()?)))
-        .collect::<Result<Vec<_>>>()?;
+        .map(oer_build_image_bundle::texts::Texts::tables)
+        .collect::<Result<Vec<_>>>()?
+        .concat();
     let held: Vec<_> = tables
         .iter()
         .map(|(name, entries)| oer_protocols_host_link_line::Texts {

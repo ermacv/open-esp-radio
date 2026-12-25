@@ -1,7 +1,7 @@
 # oer
 
 What an application may name: the one package of this repository it depends on, with the
-capabilities it needs as features (`console`, `network`, `second-hart`). The crate is names, each
+capabilities it needs as features (`console`, `host-link`, `network`, `second-hart`). The crate is names, each
 listed, and holds no code of its own but `println!`. The image pipeline selects the
 board's chip (`esp32s31`, exactly one) and links the image for it.
 
@@ -57,7 +57,7 @@ its images. A failure of a start that said so is no failure of a row. At the sec
 its own record behind another, the fourth, the eighth and so on, the whole chip is reset and
 leaves USB for a moment.
 
-Four images begin so: [`formatted-text`](../examples/README.md),
+Five images begin so: [`formatted-text`](../examples/README.md), [`log`](../examples/README.md),
 [`hil-aes`](../hil/images/aes/README.md), [`hil-network`](../hil/images/network/README.md) and
 [`hil-network-two-harts`](../hil/images/network-two-harts/README.md).
 
@@ -81,6 +81,8 @@ A buffer handed over lies where its owner chose.
 | `print` and `println!` | one line by the early console, which its caller names | what is lent `chip.console` |
 | `esp32s31` | the start: `entry!`, `Chip`, `Hart0`, `StartFault`, `Time`, `Waits` and `Timer`, what a program observes at its own end (`Controller`, `Nothing`), how the last start ended (`Last`, `End`) and where each hart stood (`Stood`, `Lockup`, `Exception`), the program's own word of this one (`Well`, `program_fault`, `restart_chip`), the generator (`Entropy`), the first right to a place (`First`), the interrupt table and a root | `start.rs` |
 | `esp32s31::secondary` (`second-hart`) | hart 1: `second!`, the hart at rest, in a run and on itself (`Hart1`, `Hart1Running`, `OnHart1`), its executor's alarm and a place in the SRAM (`placed_static!`) | `start.rs` |
+| `host_link` (`host-link`) | what a program and its host say to each other: `log!` and its lanes, `service!`, `messages!`, the values of a line ([the link](../protocols/host-link/device/README.md)) | whoever logs or serves |
+| `esp32s31::host_link` (`host-link`) | the link over the console: `serve`, what it is mounted with, the boot's identity | `start.rs` |
 | `esp32s31::console` (`console`) | the USB Serial/JTAG as a device, and its byte stream while it is on | `start.rs` |
 | `esp32s31::aes` | the AES accelerator as one synchronous AES-128 engine | `start.rs` |
 | `esp32s31::Cycles` (`network`) | the hart's cycles, by which a network counts its work | `start.rs` |
@@ -91,7 +93,13 @@ program that asks reads the cycles and the retired instructions from
 `oer-portable-machine-riscv`, the cache's counters from `chip.cache_counters` and the idle
 account from the executor, as the probes do.
 
-## A line
+## A log
+
+A running program says a line by `log!(lane, Info, "ipv4 {}/{}", Ipv4(address), prefix)`, on a lane of
+its task's own, and the link tells it to the host
+([a log](../protocols/host-link/device/README.md#a-log)). `cargo fw monitor` shows it.
+
+## A line of the start
 
 `println!(console, "ipv4 {}/{}", Ipv4(address), prefix)` writes a typed line
 (`oer_portable_records_diagnostics::typed_line!`): the format's static pieces and the

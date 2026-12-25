@@ -7,13 +7,14 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Role, Scenario, check};
 use oer_hil_services_wifi_port::{
-    AskStart, Beacons, BringUp, BroughtUp, BssStarted, End, EndRelay, Ending, FromPeer, GroupHeard,
-    GroupSent, HearGroup, Join, Joined, Key, Leave, Left, Pace, Probe, Probed, Protection, Rate,
-    RateSet, Received, Relay, Relayed, Relays, Renew, Renewed, Request, Send, SendGroup, Sent,
-    SetRate, Settled, StartBss, Started, Stop, Stopped, Take, Taken, Way as Ends,
+    AskLines, AskStart, Beacons, BringUp, BroughtUp, BssStarted, End, EndRelay, Ending, FromPeer,
+    GroupHeard, GroupSent, HearGroup, Join, Joined, Key, Leave, Left, Lines, LinesTaken, Pace,
+    Probe, Probed, Protection, Rate, RateSet, Received, Relay, Relayed, Relays, Renew, Renewed,
+    Request, Send, SendGroup, Sent, SetRate, Settled, StartBss, Started, Stop, Stopped, Take,
+    Taken, Way as Ends,
 };
 use oer_protocols_hil_protocol::{self as evidence, BootEvidence, GetBootStatus};
-use oer_protocols_host_link_wire::Service as _;
+use oer_protocols_host_link_wire::{Level, Service as _, base::SetLevels};
 
 const AP: &str = "ap";
 /// The stations, in the order of their numbers at the access point.
@@ -26,7 +27,7 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 9] = [
+const CASES: [Case; 10] = [
     Case {
         name: "bring-up",
         run: bring_up,
@@ -54,6 +55,10 @@ const CASES: [Case; 9] = [
     Case {
         name: "relay",
         run: relay,
+    },
+    Case {
+        name: "lines",
+        run: lines,
     },
     Case {
         name: "ends-under-a-stream",
@@ -483,6 +488,53 @@ fn bring_up(cx: &mut Cx<'_>) -> Result<(), Failure> {
 fn each_way(cx: &mut Cx<'_>) -> Result<(), Failure> {
     afresh(cx, Protection::Open)?;
     every_way(cx, 0, Behind::Nothing, "open")
+}
+
+/// What a line of the log costs its writer: the radio's task says two at each pass with work while
+/// the frames of [`each_way`] go. A lane that nobody asked says nothing.
+fn lines(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    afresh(cx, Protection::Open)?;
+    let boards = || std::iter::once(AP).chain(STATIONS);
+    let told = |cx: &mut Cx<'_>, least, name: &str| {
+        for board in boards() {
+            let set = cx
+                .device(board)?
+                .call(SetLevels { lanes: 1, least }, STEP)?;
+            check(set.lanes == 1, format!("{board} has no lane: {set:?}"))?;
+            ask_lines(cx, board)?;
+        }
+        every_way(cx, 0, Behind::Nothing, name)?;
+        boards()
+            .map(|board| {
+                let lines = ask_lines(cx, board)?;
+                keep(cx, board, &format!("{name}/cost"), &lines);
+                Ok((board, lines))
+            })
+            .collect::<Result<Vec<_>, Failure>>()
+    };
+    let off = told(cx, None, "lines-off")?;
+    let on = told(cx, Some(Level::Info), "lines-on")?;
+    told(cx, None, "lines-off-again")?;
+    for (board, lines) in off {
+        check(
+            lines.bare.times == 0 && lines.lost.times == 0 && lines.not_asked.times > 0,
+            format!("{board} said what nobody asked: {lines:?}"),
+        )?;
+    }
+    for (board, lines) in on {
+        check(
+            lines.number.times > 0 && lines.word.times > 0,
+            format!("{board} said nothing: {lines:?}"),
+        )?;
+    }
+    Ok(())
+}
+
+fn ask_lines(cx: &mut Cx<'_>, role: &str) -> Result<Lines, Failure> {
+    match cx.device(role)?.call(AskLines {}, STEP)? {
+        LinesTaken::Taken(lines) => Ok(lines),
+        other @ LinesTaken::Refused(_) => Err(Failure::Fail(format!("{role}: lines: {other:?}"))),
+    }
 }
 
 fn sealed(cx: &mut Cx<'_>) -> Result<(), Failure> {

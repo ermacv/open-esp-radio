@@ -62,6 +62,8 @@ pub(crate) struct Dut<'a> {
     /// The functions of the images the board runs, which name an
     /// examination's addresses.
     images: &'a [crate::examine::Image],
+    /// What the numbers of the image's log stand for.
+    texts: Option<&'a oer_build_image_bundle::texts::Texts>,
     /// What the device was found in after a boot that said no Hello, not
     /// taken by the runner yet.
     records: Vec<serde_json::Value>,
@@ -93,6 +95,7 @@ impl<'a> Dut<'a> {
             built,
             reconnect,
             images: &[],
+            texts: None,
             records: Vec::new(),
             profile: None,
         }
@@ -121,6 +124,31 @@ impl<'a> Dut<'a> {
     /// The device, whose examination names its addresses by `images`.
     pub(crate) fn with_images(self, images: &'a [crate::examine::Image]) -> Self {
         Self { images, ..self }
+    }
+
+    /// The device, the lines of whose log are shown by `texts`.
+    pub(crate) fn with_texts(
+        self,
+        texts: Option<&'a oer_build_image_bundle::texts::Texts>,
+    ) -> Self {
+        Self { texts, ..self }
+    }
+
+    /// The lines of the device's `log` as text.
+    pub(crate) fn shown(&self, log: &[oer_board_host_link::Heard]) -> Vec<String> {
+        let tables = match self.texts.map(|texts| texts.tables()) {
+            Some(Ok(tables)) => tables,
+            // Then the lines are their numbers.
+            Some(Err(_)) | None => Vec::new(),
+        };
+        let held: Vec<_> = tables
+            .iter()
+            .map(|(name, entries)| oer_protocols_host_link_line::Texts {
+                name: *name,
+                entries,
+            })
+            .collect();
+        log.iter().map(|heard| heard.show(&held)).collect()
     }
 
     /// What the device was found in after each boot that said no Hello
@@ -245,6 +273,7 @@ impl<'a> Dut<'a> {
 /// `more` after `notes`.
 fn append(notes: &mut DeviceNotes, more: DeviceNotes) {
     notes.lines.extend(more.lines);
+    notes.log.extend(more.log);
     notes.lost = notes.lost.saturating_add(more.lost);
 }
 

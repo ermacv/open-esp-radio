@@ -11,6 +11,7 @@ use std::collections::VecDeque;
 use oer_protocols_host_link_wire::{Arrival, Frame, Order, RejectReason, RequestNumber, Sent};
 use zeroize::Zeroizing;
 
+use crate::log::{Heard, Program};
 use crate::{Boot, BootStats, Counters, Health, LinkError};
 
 /// Requests that may wait for their answers at once.
@@ -64,6 +65,8 @@ pub(crate) struct State {
     hellos: u64,
     pub(crate) counters: Counters,
     notes: VecDeque<String>,
+    program: Program,
+    log: VecDeque<Heard>,
     notes_lost: u64,
     /// Lines lost since the last [`Self::take_notes`].
     notes_unreported: u64,
@@ -181,6 +184,7 @@ impl State {
             }
             Arrival::Next => {}
         }
+        let heard = self.program.read(arrival, &sent);
         let (request, said) = match sent {
             Sent::Hello(hello) => {
                 if hello.boot == 0 {
@@ -205,7 +209,14 @@ impl State {
                 Said::Answer(Zeroizing::new(answer.payload.to_vec())),
             ),
             Sent::Refusal(refusal) => (refusal.request, Said::Refusal(refusal.reason)),
-            Sent::Stage(_) | Sent::Log(_) | Sent::Lost(_) | Sent::Event(_) => {
+            Sent::Log(_) | Sent::Lost(_) => {
+                if let Some(heard) = heard {
+                    let displaced = keep(&mut self.log, heard);
+                    self.displaced(displaced);
+                }
+                return;
+            }
+            Sent::Stage(_) | Sent::Event(_) => {
                 self.unawaited();
                 return;
             }
@@ -258,22 +269,38 @@ impl State {
     /// [`NOTES_CAPACITY`].
     pub(crate) fn note(&mut self, lines: Vec<String>) {
         for line in lines {
-            if self.notes.len() == NOTES_CAPACITY {
-                self.notes.pop_front();
-                self.notes_lost = self.notes_lost.saturating_add(1);
-                self.notes_unreported = self.notes_unreported.saturating_add(1);
-            }
-            self.notes.push_back(line);
+            let displaced = keep(&mut self.notes, line);
+            self.displaced(displaced);
         }
+    }
+
+    /// Count what [`keep`] displaced.
+    fn displaced(&mut self, lines: u64) {
+        self.notes_lost = self.notes_lost.saturating_add(lines);
+        self.notes_unreported = self.notes_unreported.saturating_add(lines);
     }
 
     /// The kept diagnostic lines and how many were lost since the last call.
     pub(crate) fn take_notes(&mut self) -> crate::DeviceNotes {
         crate::DeviceNotes {
             lines: self.notes.drain(..).collect(),
+            log: self.log.drain(..).collect(),
             lost: std::mem::take(&mut self.notes_unreported),
         }
     }
+}
+
+/// Keep `line` in `lines`, which hold [`NOTES_CAPACITY`] at the most: how many of the oldest it
+/// displaced.
+fn keep<T>(lines: &mut VecDeque<T>, line: T) -> u64 {
+    let displaced = if lines.len() == NOTES_CAPACITY {
+        lines.pop_front();
+        1
+    } else {
+        0
+    };
+    lines.push_back(line);
+    displaced
 }
 
 #[cfg(test)]

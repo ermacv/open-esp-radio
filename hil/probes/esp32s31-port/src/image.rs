@@ -8,6 +8,7 @@ use core::{
     sync::atomic::{AtomicU32, Ordering},
 };
 
+use oer_hil_agent::lanes::{LanePlace, Lanes, Logs};
 use oer_hil_services_wifi_port::{self as service, Command, Request};
 use oer_portable_memory_hand_over::{
     AffineSpscQueue, AtomicWaker, Latch, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
@@ -16,6 +17,7 @@ use oer_portable_memory_hand_over::{
 use oer_portable_memory_placement::{Next, Place};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::Duration;
+use oer_protocols_host_link_line::text;
 use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     level_alarm::Timg0LevelAlarm,
@@ -49,6 +51,7 @@ use oer_soc_espressif_family_platform_executor::{
     Given, LevelNotify, LevelTimer, OwnLevel, Root, Waits, level,
 };
 
+use crate::lines::{LINES, Lines};
 use crate::memory::Memory;
 use crate::radio::{self, Commands, Handover, Identity, PortParts, Questions, Radio};
 use crate::run::{self, Around};
@@ -144,6 +147,7 @@ pub(crate) fn wifi_interrupt(part: &mut WifiPart, here: Here<'_, WifiIrq>) -> Le
 /// What the radio level's task is started with. It never ends.
 pub(crate) struct RadioStart {
     pub(crate) around: Around,
+    pub(crate) lines: Lines,
     pub(crate) alarm: Timg0LevelAlarm,
     pub(crate) memory: Memory,
     pub(crate) clock: crate::LevelClock,
@@ -168,7 +172,7 @@ fn radio_run<'a>(start: Given<'a, RadioStart>, own: OwnLevel) -> RadioRun<'a> {
             async |mint, _grant| -> Infallible {
                 pin!(run::serve(
                     mint,
-                    (&mut start.around, own.hart()),
+                    (&mut start.around, &mut start.lines, own.hart()),
                     start.memory,
                     &timer,
                 ))
@@ -194,6 +198,7 @@ pub(crate) enum Answer {
     Left(service::Left),
     Sent(service::Sent),
     Taken(service::Taken),
+    Lines(service::LinesTaken),
     Stopped(service::Stopped),
     Ending(service::Ending),
 }
@@ -217,6 +222,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Left(answer) => frame.write(answer),
             Self::Sent(answer) => frame.write(answer),
             Self::Taken(answer) => frame.write(answer),
+            Self::Lines(answer) => frame.write(answer),
             Self::Stopped(answer) => frame.write(answer),
             Self::Ending(answer) => frame.write(answer),
         }
@@ -311,8 +317,11 @@ static RELEASE: Place<OfRelease, Exchange<Release, ()>> = Place::new(Exchange::n
 type OfEnds = Next<OfRelease>;
 static ENDINGS: Place<OfEnds, WakingSpscQueue<service::Way, 1, Told, Told>> =
     Place::new(WakingSpscQueue::new());
+type OfLane = Next<OfEnds>;
+/// The lane of the radio's task. The host asks for its lines, or it is off.
+static LANE: Place<OfLane, LanePlace<LINES>> = Place::new(LanePlace::new(Logs::WhenAsked));
 /// The port's own places, from here on ([`run::Memory::take`]).
-pub(crate) type OfPort = Next<OfEnds>;
+pub(crate) type OfPort = Next<OfLane>;
 
 oer_soc_espressif_esp32s31_composition::entry!(main);
 
@@ -366,6 +375,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (fatal, rights) = rights.next();
     let (release, rights) = rights.next();
     let (endings, rights) = rights.next();
+    let (lane, rights) = rights.next();
 
     // The radio's level: its line, its timer's and the MAC's, bound and closed.
     let on_hart = hart.on_hart();
@@ -417,6 +427,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         .split();
     let (questions, stop) = Questions::new(link).apart();
     let memory = Memory::take(rights, walker, seen, stop)?;
+    let (lane, said) = LANE.take(lane).split(text!("radio"), time.clock);
+    let mut lanes = Lanes::new([said]);
     radio_line.start(
         resting,
         RadioStart {
@@ -429,6 +441,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
                 questions,
                 work,
             },
+            lines: Lines::new(lane, time.clock, chip.cycles),
             alarm,
             memory,
             clock: time.clock,
@@ -488,7 +501,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
                 writer: WRITER.take(writer),
                 observer: &mut Observing { started },
                 commander: &mut owner,
-                lanes: &mut oer_hil_agent::lanes::Lanes::none(),
+                lanes: &mut lanes,
             },
         )
         .await;

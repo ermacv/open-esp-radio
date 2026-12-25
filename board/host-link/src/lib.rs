@@ -57,7 +57,7 @@ mod transport;
 mod worker;
 
 pub use error::{CallError, LinkError, NotSent};
-pub use log::LogReader;
+pub use log::{Heard, LogReader};
 pub use notes::Notes;
 pub use state::{MAX_PENDING, NOTES_CAPACITY, PAST_BOOTS};
 pub use target::SerialLine;
@@ -155,11 +155,13 @@ pub struct BootStats {
     pub unawaited: u64,
 }
 
-/// The device's diagnostic lines since the last [`Link::take_notes`].
+/// The device's diagnostic lines and those of its log since the last [`Link::take_notes`].
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DeviceNotes {
     /// Each line rendered as text.
     pub lines: Vec<String>,
+    /// The lines of the program's log, and what it lost of them.
+    pub log: Vec<Heard>,
     /// Lines displaced before this call took them.
     pub lost: u64,
 }
@@ -550,7 +552,7 @@ impl Link {
         self.shared.lock().health()
     }
 
-    /// The device's diagnostic lines since the last call, as text, and how
+    /// The device's diagnostic lines since the last call, as text, those of its log, and how
     /// many were lost.
     pub fn take_notes(&self) -> DeviceNotes {
         self.shared.lock().take_notes()

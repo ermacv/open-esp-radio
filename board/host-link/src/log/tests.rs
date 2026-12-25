@@ -1,6 +1,8 @@
 use oer_protocols_host_link_line::{Description, Entry};
 use oer_protocols_host_link_wire::{Head, LaneNames, PLACE, Piece, Receiver, Table, write_sent};
 
+use oer_protocols_host_link_wire::Log;
+
 use super::*;
 use crate::test_support::HELLO;
 
@@ -38,7 +40,7 @@ fn read(name: Table, sent: &[(u16, Sent<'_>)]) -> Vec<String> {
         let Some(Piece::Frame(frame)) = receiver.next(&mut octets) else {
             panic!("one frame")
         };
-        lines.extend(reader.read(&frame, &held));
+        lines.extend(reader.read(&frame).iter().map(|heard| heard.show(&held)));
     }
     lines
 }

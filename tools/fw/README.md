@@ -17,7 +17,7 @@ cargo fw cfgs <package> [--no-default-features] [--features <a,b>]
 cargo fw build <probe-image> --bin <binary> --diagnostic
 cargo fw flash <image> --board <id|MAC> [--diagnostic] [--layout-seed <number>]
 cargo fw run <image> --board <id|MAC> [--timeout <duration>] [--diagnostic] [--layout-seed <number>]
-cargo fw monitor --board <id|MAC> [--start]
+cargo fw monitor [<image>] --board <id|MAC> [--start] [--level <level>] [--texts <texts.json>]
 cargo fw boards
 cargo fw power-cycle --board <id|MAC>
 ```
@@ -102,6 +102,15 @@ lines may appear. A plain serial terminal now shows encoded records.
 rendered `log.txt` (line endings are normalized to LF).
 `decode-console PATH` renders that capture without opening a board and
 rejects a diagnostic without its terminating newline at EOF.
+
+A program that speaks the [host link](../../protocols/host-link/wire/README.md) is shown by
+`monitor` line by line: when, on which lane, how important, and the text. The text comes from the
+table of texts of the image that is named, or of `--texts` for a board of another build
+([the texts](../../build/image/bundle/README.md#the-texts)); a table is used only if the board says
+its name, and without it a line is numbers. `--level` asks each boot to let its lines through down to
+that level. A program whose log waits to be asked says nothing until then, so name the image or a level
+to join it. **A plain terminal shows the lines of the ROM and of the second stage, and noise between
+them.**
 
 The [codec](../../portable/records/diagnostics/README.md) checks the version,
 record type, lengths, UTF-8 and CRC. The host checks sequence from zero,

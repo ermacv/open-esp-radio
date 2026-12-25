@@ -107,7 +107,7 @@ impl Monitor {
         while let Some(piece) = self.receiver.next(&mut rest) {
             let Piece::Frame(frame) = piece else { continue };
             framed = true;
-            said.extend(self.log.read(&frame, held));
+            said.extend(self.log.read(&frame).iter().map(|heard| heard.show(held)));
             let start = frame.head.start;
             match frame.sent() {
                 Ok(Sent::Hello(hello)) => hellos.push((start, Some(hello))),
