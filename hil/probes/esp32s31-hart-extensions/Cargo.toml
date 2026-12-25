@@ -16,7 +16,7 @@ oer-hil-services-hart-extensions = { path = "../../services/hart-extensions" }
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-hil-agent = { path = "../../agent" }
-oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }
+oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-family-platform-runtime = { path = "../../../soc/espressif/family/platform/runtime" }
 oer-soc-espressif-esp32s31-composition = { path = "../../../soc/espressif/esp32s31/composition" }

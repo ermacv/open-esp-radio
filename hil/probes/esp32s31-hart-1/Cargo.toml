@@ -22,7 +22,7 @@ oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 oer-soc-espressif-family-drivers-system-timer = { path = "../../../soc/espressif/family/drivers/system-timer" }
 oer-hil-agent = { path = "../../agent" }
-oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }
+oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-portable-values-counter = { path = "../../../portable/values/counter" }

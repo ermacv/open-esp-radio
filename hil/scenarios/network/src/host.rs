@@ -36,10 +36,10 @@ pub trait Device {
 
     /// # Errors
     /// It did not answer.
-    fn give(&mut self, part: Give) -> Result<Given, Self::Failure>;
+    fn give(&mut self, part: Give<'_>) -> Result<Given, Self::Failure>;
     /// # Errors
     /// It did not answer.
-    fn take(&mut self) -> Result<Taken, Self::Failure>;
+    fn take<T>(&mut self, told: impl FnOnce(Taken<'_>) -> T) -> Result<T, Self::Failure>;
     /// What its network counted since this was asked last.
     ///
     /// # Errors
@@ -346,17 +346,19 @@ fn give<D: Device>(device: &mut D, frame: &[u8]) -> Result<Went, D::Failure> {
 fn take<D: Device>(device: &mut D) -> Result<Option<Vec<u8>>, D::Failure> {
     let mut frame = Vec::new();
     loop {
-        match device.take()? {
-            Taken(None) if frame.is_empty() => return Ok(None),
+        let rest = device.take(|told| match told {
+            Taken(None) if frame.is_empty() => Ok(None),
             Taken(Some(part)) if usize::from(part.before) == frame.len() => {
-                frame.extend_from_slice(&part.octets);
-                if part.rest == Rest::None {
-                    return Ok(Some(frame));
-                }
+                frame.extend_from_slice(part.octets);
+                Ok(Some(part.rest))
             }
-            other => {
-                return Err(device.broke(format!("behind {} octets came {other:?}", frame.len())));
-            }
+            other => Err(format!("behind {} octets came {other:?}", frame.len())),
+        })?;
+        match rest {
+            Ok(None) => return Ok(None),
+            Ok(Some(Rest::None)) => return Ok(Some(frame)),
+            Ok(Some(Rest::Follows)) => {}
+            Err(broken) => return Err(device.broke(broken)),
         }
     }
 }

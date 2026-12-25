@@ -28,7 +28,7 @@ need stays in it.
 
 A contract is what the two sides of one program are compiled against. A form that
 crosses between two programs, a frame, a file or a record, is no contract: it is
-its subject's format (`protocols/ieee80211/wire`, `protocols/hil/protocol`,
+its subject's format (`protocols/ieee80211/wire`, `protocols/host-link/wire`,
 `lab/records`, `build/image/taken`).
 
 A value that proves something has private fields, so the code that alone may make

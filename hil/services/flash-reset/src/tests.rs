@@ -1,12 +1,12 @@
 extern crate std;
 
-use oer_protocols_hil_protocol::{MAX_POSTCARD_BYTES, Service};
+use oer_protocols_host_link_wire::{MAX_PAYLOAD, Service};
 use serde::Serialize;
 
 use super::*;
 
 fn encoded_length(message: &impl Serialize) -> usize {
-    let mut buffer = [0_u8; 2 * MAX_POSTCARD_BYTES];
+    let mut buffer = [0_u8; 2 * MAX_PAYLOAD];
     postcard::to_slice(message, &mut buffer)
         .expect("a test message fits twice the frame")
         .len()
@@ -41,29 +41,29 @@ fn the_largest_answer_and_every_request_fit_one_frame() {
         first: u16::MAX,
         entries: [u32::MAX; MMU_CHUNK],
     };
-    assert!(encoded_length(&largest) <= MAX_POSTCARD_BYTES);
+    assert!(encoded_length(&largest) <= MAX_PAYLOAD);
     let pulsed = Pulsed::Done {
         words: WORDS,
         cycles: u32::MAX,
     };
-    assert!(encoded_length(&pulsed) <= MAX_POSTCARD_BYTES);
-    assert!(encoded_length(&WordsRead::Read(WORDS)) <= MAX_POSTCARD_BYTES);
+    assert!(encoded_length(&pulsed) <= MAX_PAYLOAD);
+    assert!(encoded_length(&WordsRead::Read(WORDS)) <= MAX_PAYLOAD);
     let record = RecordRead::Read {
         first: u16::MAX,
         values: [u32::MAX; RECORD_CHUNK],
     };
-    assert!(encoded_length(&record) <= MAX_POSTCARD_BYTES);
+    assert!(encoded_length(&record) <= MAX_PAYLOAD);
     let taken = Taken::Done {
         first: DIFFERS,
         second: DIFFERS,
         cycles: u32::MAX,
     };
-    assert!(encoded_length(&taken) <= MAX_POSTCARD_BYTES);
+    assert!(encoded_length(&taken) <= MAX_PAYLOAD);
     let page = PageRead {
         read: Read::Reopened,
         words: [[u32::MAX; HALF_WORDS]; 2],
     };
-    assert!(encoded_length(&page) <= MAX_POSTCARD_BYTES);
+    assert!(encoded_length(&page) <= MAX_PAYLOAD);
     let record = ShutRecordRead::Read(ShutRecord {
         run: u32::MAX,
         step: ShutStep::Ended,
@@ -82,13 +82,13 @@ fn the_largest_answer_and_every_request_fit_one_frame() {
             reopened: u32::MAX,
         },
     });
-    assert!(encoded_length(&record) <= MAX_POSTCARD_BYTES);
-    assert!(encoded_length(&ReadMmu { first: u16::MAX }) <= MAX_POSTCARD_BYTES);
+    assert!(encoded_length(&record) <= MAX_PAYLOAD);
+    assert!(encoded_length(&ReadMmu { first: u16::MAX }) <= MAX_PAYLOAD);
     assert!(
         encoded_length(&ReadFlash {
             entry: u16::MAX,
             offset: u32::MAX
-        }) <= MAX_POSTCARD_BYTES
+        }) <= MAX_PAYLOAD
     );
 }
 
@@ -98,7 +98,7 @@ fn an_answer_comes_back_as_it_was_sent() {
         words: WORDS,
         cycles: 1234,
     };
-    let mut buffer = [0_u8; MAX_POSTCARD_BYTES];
+    let mut buffer = [0_u8; MAX_PAYLOAD];
     let bytes = postcard::to_slice(&sent, &mut buffer).unwrap();
     assert_eq!(postcard::from_bytes::<Pulsed>(bytes).unwrap(), sent);
 }
@@ -113,7 +113,7 @@ fn a_take_s_answer_keeps_what_each_take_found_apart() {
         },
         cycles: 77,
     };
-    let mut buffer = [0_u8; MAX_POSTCARD_BYTES];
+    let mut buffer = [0_u8; MAX_PAYLOAD];
     let bytes = postcard::to_slice(&sent, &mut buffer).unwrap();
     assert_eq!(postcard::from_bytes::<Taken>(bytes).unwrap(), sent);
     for other in [Taken::Failed, Taken::Driven] {

@@ -68,15 +68,15 @@ fn run_each(tasks: &mut [Pin<&mut dyn Future<Output = ()>>]) {
 impl Device for InMemory<'_> {
     type Failure = String;
 
-    fn give(&mut self, part: Give) -> Result<Given, String> {
+    fn give(&mut self, part: Give<'_>) -> Result<Given, String> {
         let given = self.carrier.give(part);
         self.run();
         Ok(given)
     }
 
-    fn take(&mut self) -> Result<Taken, String> {
+    fn take<T>(&mut self, told: impl FnOnce(Taken<'_>) -> T) -> Result<T, String> {
         self.run();
-        Ok(self.carrier.take(Take))
+        Ok(told(self.carrier.take(Take)))
     }
 
     fn work(&mut self) -> Result<Worked, String> {

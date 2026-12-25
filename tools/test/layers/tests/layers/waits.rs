@@ -220,7 +220,8 @@ const CONTRACTS_THAT_WAKE: [&str; 3] = [
 ];
 
 /// Whether the protocol package at `path` must never wait: every package
-/// under `protocols/` but a runtime, a model, an agent, a package under
+/// under `protocols/` but a runtime, a model, an agent, the device's half of the
+/// host link, a package under
 /// `testing/` and [`CONTRACTS_THAT_WAKE`]. They take inputs and return
 /// actions as values; the set is computed, so a new core is covered the day
 /// it appears.
@@ -229,7 +230,7 @@ fn must_not_wait(path: &str) -> bool {
         return false;
     };
     let leaf = below.rsplit('/').next().unwrap_or(below);
-    !["runtime", "model", "agent"].contains(&leaf)
+    !["runtime", "model", "agent", "device"].contains(&leaf)
         && !below.split('/').any(|part| part == "testing")
         && !CONTRACTS_THAT_WAKE.contains(&path)
 }
@@ -287,6 +288,7 @@ fn every_protocol_package_but_runtimes_models_tests_and_three_contracts_must_not
         "protocols/network/contracts/ethernet",
         "protocols/example/model",
         "protocols/hil/agent",
+        "protocols/host-link/device",
         "protocols/ieee80211/testing/conformance",
         "protocols/network/testing/model",
         "protocols/radio/contracts/installation",

@@ -21,7 +21,7 @@ use oer_hil_services_timer_facts::{
 };
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_values_counter::Ticks;
-use oer_protocols_hil_protocol::Service as _;
+use oer_protocols_host_link_wire::Service as _;
 
 const SCENARIO: Scenario = Scenario::new("timer-facts", "esp32s31-timer-facts", &[Request::KEYS]);
 

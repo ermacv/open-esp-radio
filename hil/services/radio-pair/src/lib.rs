@@ -27,7 +27,7 @@ pub const CASES: usize = 6;
 /// A case's ends by the frame before it: each case or none.
 pub const BEFORE: usize = CASES + 1;
 
-oer_protocols_hil_protocol::messages! {
+oer_protocols_host_link_wire::messages! {
     endpoint SnapshotCold = "radio-pair/snapshot-cold" => SnapshotPage;
     endpoint SnapshotUp = "radio-pair/snapshot-up" => SnapshotPage;
     topic SnapshotPage = "radio-pair/snapshot-page";
@@ -2402,11 +2402,11 @@ pub enum ToneArm {
     Armed,
 }
 
-oer_protocols_hil_agent::service! {
+oer_protocols_host_link_device::service! {
     /// The sender's requests: the radio's and its own. The cold snapshot is
     /// the radio's owner's own reading, answered at once; the rest are the
     /// radio's task's, which the image runs itself.
-    pub enum SenderRequest (sessions = false, observer = SenderObserver, commands = SenderCommand) {
+    pub enum SenderRequest (observer = SenderObserver, commands = SenderCommand) {
         SnapshotCold(SnapshotCold) => observe snapshot_cold,
         SnapshotUp(SnapshotUp) => command snapshot_up,
         BringUp(BringUp) => command bring_up,
@@ -2423,9 +2423,9 @@ oer_protocols_hil_agent::service! {
     }
 }
 
-oer_protocols_hil_agent::service! {
+oer_protocols_host_link_device::service! {
     /// The receiver's requests: the radio's and its own, as the sender's.
-    pub enum ReceiverRequest (sessions = false, observer = ReceiverObserver, commands = ReceiverCommand) {
+    pub enum ReceiverRequest (observer = ReceiverObserver, commands = ReceiverCommand) {
         SnapshotCold(SnapshotCold) => observe snapshot_cold,
         SnapshotUp(SnapshotUp) => command snapshot_up,
         BringUp(BringUp) => command bring_up,

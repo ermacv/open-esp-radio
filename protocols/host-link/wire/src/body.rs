@@ -3,7 +3,9 @@
 use oer_portable_values_bounded::bits::U8;
 use oer_portable_values_wire::{Error, Reader};
 
+use crate::base::KeysSaid;
 use crate::frame::Octets;
+use crate::message::Key;
 use crate::text::{Table, Text};
 
 /// What a frame carries.
@@ -124,23 +126,12 @@ pub struct RequestNumber(pub u16);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Subscription(pub u16);
 
-/// The identity of what a request asks: a hash of its path and its schema.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Key(pub [u8; 8]);
-
 /// From this frame on, until the next of its kind, `speaker` speaks, and the numbers of texts
 /// are those of `table`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Stage {
     pub speaker: Speaker,
     pub table: Table,
-}
-
-/// The names of both images' tables.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Tables {
-    pub bootstrap: Table,
-    pub program: Table,
 }
 
 /// The most lanes a program has.
@@ -197,9 +188,10 @@ pub struct Hello {
     pub boot: u64,
     /// The CRC of the program's loaded image.
     pub image: u32,
-    pub tables: Tables,
-    /// A digest of the keys that it answers.
-    pub keys: u64,
+    /// The name of the program's table of texts.
+    pub table: Table,
+    /// The keys that it answers.
+    pub keys: KeysSaid,
     pub lanes: LaneNames,
 }
 
@@ -220,11 +212,57 @@ pub struct Lost {
     pub lines: u32,
 }
 
-/// What answers a request, or refuses it.
+/// What answers a request. Of what the payload is, the host knows by the request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Answer<'a> {
     pub request: RequestNumber,
     pub payload: &'a [u8],
+}
+
+/// Why a request is refused.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RejectReason {
+    /// It names another boot.
+    BootId,
+    /// Its payload is not its key's.
+    InvalidConfiguration,
+    /// The program serves no request with its key.
+    Unsupported,
+    /// A command is in work.
+    Busy,
+    /// Its command gave no answer, or one that fits no frame.
+    Internal,
+}
+
+impl RejectReason {
+    const fn code(self) -> u8 {
+        match self {
+            Self::BootId => 1,
+            Self::InvalidConfiguration => 2,
+            Self::Unsupported => 3,
+            Self::Busy => 4,
+            Self::Internal => 5,
+        }
+    }
+
+    const fn of(code: u8) -> Option<Self> {
+        Some(match code {
+            1 => Self::BootId,
+            2 => Self::InvalidConfiguration,
+            3 => Self::Unsupported,
+            4 => Self::Busy,
+            5 => Self::Internal,
+            _ => return None,
+        })
+    }
+}
+
+/// What refuses a request: nothing of it was done, but for [`RejectReason::Internal`], which
+/// says nothing of that.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Refusal {
+    pub request: RequestNumber,
+    pub reason: RejectReason,
 }
 
 /// What a subscription gave.
@@ -256,7 +294,7 @@ pub enum Sent<'a> {
     Stage(Stage),
     Hello(Hello),
     Answer(Answer<'a>),
-    Refusal(Answer<'a>),
+    Refusal(Refusal),
     Log(Log<'a>),
     Lost(Lost),
     Event(Event<'a>),
@@ -288,12 +326,12 @@ oer_portable_values_wire::bitfield! {
 
 oer_portable_values_wire::bitfield! {
     /// `README.md`, "Hello": what stands before the lanes.
-    struct HelloField[28] (little) {
+    struct HelloField[26] (little) {
         boot, with_boot: {u64} = 0..64;
         image, with_image: {u32} = 64..96;
-        bootstrap, with_bootstrap: {u32} = 96..128;
-        program, with_program: {u32} = 128..160;
-        keys, with_keys: {u64} = 160..224;
+        table, with_table: {u32} = 96..128;
+        count, with_count: {u16} = 128..144;
+        digest, with_digest: {u64} = 144..208;
     }
 }
 
@@ -314,9 +352,17 @@ oer_portable_values_wire::bitfield! {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// `README.md`, "Answer and Refusal" and "Event": what stands before the payload.
+    /// `README.md`, "Answer" and "Event": what stands before the payload.
     struct NumberField[2] (little) {
         number, with_number: {u16} = 0..16;
+    }
+}
+
+oer_portable_values_wire::bitfield! {
+    /// `README.md`, "Refusal".
+    struct RefusalField[3] (little) {
+        request, with_request: {u16} = 0..16;
+        reason, with_reason: {u8} = 16..24;
     }
 }
 
@@ -358,9 +404,13 @@ impl<'a> Sent<'a> {
                     .to_bytes(),
             ),
             Self::Hello(hello) => hello.put(to),
-            Self::Answer(answer) | Self::Refusal(answer) => {
-                numbered(to, answer.request.0, answer.payload);
-            }
+            Self::Answer(answer) => numbered(to, answer.request.0, answer.payload),
+            Self::Refusal(refusal) => to.push(
+                &RefusalField::from_bytes([0; 3])
+                    .with_request(refusal.request.0)
+                    .with_reason(refusal.reason.code())
+                    .to_bytes(),
+            ),
             Self::Log(log) => {
                 to.push(
                     &LogField::from_bytes([0; 5])
@@ -387,7 +437,7 @@ impl<'a> Sent<'a> {
             Kind::Stage => Stage::read(&mut from).map(Self::Stage),
             Kind::Hello => Hello::read(&mut from).map(Self::Hello),
             Kind::Answer => Answer::read(&mut from).map(Self::Answer),
-            Kind::Refusal => Answer::read(&mut from).map(Self::Refusal),
+            Kind::Refusal => Refusal::read(&mut from).map(Self::Refusal),
             Kind::Log => Log::read(&mut from).map(Self::Log),
             Kind::Lost => from.read().map(LostField::from_bytes).map(|field| {
                 Self::Lost(Lost {
@@ -497,12 +547,12 @@ impl Stage {
 impl Hello {
     fn put(&self, to: &mut Octets<'_>) {
         to.push(
-            &HelloField::from_bytes([0; 28])
+            &HelloField::from_bytes([0; 26])
                 .with_boot(self.boot)
                 .with_image(self.image)
-                .with_bootstrap(self.tables.bootstrap.0)
-                .with_program(self.tables.program.0)
-                .with_keys(self.keys)
+                .with_table(self.table.0)
+                .with_count(self.keys.count)
+                .with_digest(self.keys.digest)
                 .to_bytes(),
         );
         for lane in self.lanes.iter() {
@@ -528,11 +578,11 @@ impl Hello {
         Ok(Self {
             boot: field.boot(),
             image: field.image(),
-            tables: Tables {
-                bootstrap: Table(field.bootstrap()),
-                program: Table(field.program()),
+            table: Table(field.table()),
+            keys: KeysSaid {
+                count: field.count(),
+                digest: field.digest(),
             },
-            keys: field.keys(),
             lanes,
         })
     }
@@ -544,6 +594,16 @@ impl<'a> Answer<'a> {
         Ok(Self {
             request: RequestNumber(number),
             payload,
+        })
+    }
+}
+
+impl Refusal {
+    fn read(from: &mut Reader<'_>) -> Result<Self, Error> {
+        let field = RefusalField::from_bytes(from.read()?);
+        Ok(Self {
+            request: RequestNumber(field.request()),
+            reason: RejectReason::of(field.reason()).ok_or(Error::ValueOutOfRange)?,
         })
     }
 }

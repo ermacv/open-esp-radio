@@ -3,7 +3,7 @@
 use super::*;
 use crate::{Failure, Role};
 
-const SERVICE: &[oer_protocols_hil_protocol::Key] = &[];
+const SERVICE: &[oer_protocols_host_link_wire::Key] = &[];
 const ROLES: &[Role] = &[
     Role::new("receiver", "rx-image", &[SERVICE]),
     Role::new("sender", "tx-image", &[SERVICE]),

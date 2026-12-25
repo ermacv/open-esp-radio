@@ -16,11 +16,11 @@ pub const MAX_FRAME: usize = 1514;
 /// The octets of one part.
 pub const PART: usize = 512;
 
-oer_protocols_hil_protocol::messages! {
-    endpoint Give = "ethernet/give" => Given;
+oer_protocols_host_link_wire::messages! {
+    endpoint Give<'p> = "ethernet/give" => Given;
     topic Given = "ethernet/given";
-    endpoint Take = "ethernet/take" => Taken;
-    topic Taken = "ethernet/taken";
+    endpoint Take = "ethernet/take" => Taken<'a>;
+    topic Taken<'p> = "ethernet/taken";
     endpoint Work = "ethernet/work" => Worked;
     topic Worked = "ethernet/worked";
 }
@@ -33,19 +33,20 @@ pub enum Rest {
     None,
 }
 
-/// A part of a frame.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Part {
+/// A part of a frame. Its octets lie where the frame does, or in the link's frame it came in.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Part<'p> {
     /// The octets of the frame before these: 0 begins a frame, whatever was
     /// given of another.
     pub before: u16,
-    pub octets: heapless::Vec<u8, PART>,
+    /// [`PART`] at the most.
+    pub octets: &'p [u8],
     pub rest: Rest,
 }
 
 /// The host's next part of a frame for the device.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Give(pub Part);
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Give<'p>(#[serde(borrow)] pub Part<'p>);
 
 /// The answer to [`Give`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -67,8 +68,8 @@ pub enum Given {
 pub struct Take;
 
 /// The answer to [`Take`]: none if the device has no frame that was not taken.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Taken(pub Option<Part>);
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Taken<'p>(#[serde(borrow)] pub Option<Part<'p>>);
 
 /// Ask what the device's network counted since this was asked last.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -99,10 +100,10 @@ pub struct Cycles {
     pub waiting: u64,
 }
 
-oer_protocols_hil_agent::service! {
+oer_protocols_host_link_device::service! {
     /// The Ethernet service's requests.
-    pub enum Request (sessions = false, observer = Observer, commands = Command, commander = Commander) {
-        Give(Give) => observe give,
+    pub enum Request (observer = Observer, commands = Command, commander = Commander) {
+        Give(Give<'_>) => observe give,
         Take(Take) => observe take,
         Work(Work) => command work,
     }
@@ -155,7 +156,7 @@ impl Frame {
     }
 
     /// As many octets as fit a part, from `before` on.
-    fn part(&self, before: usize) -> Part {
+    fn part(&self, before: usize) -> Part<'_> {
         part_of(self.octets().get(before..).unwrap_or_default(), before)
     }
 }
@@ -177,7 +178,7 @@ pub trait Wire {
     /// The network's oldest frame, the same until it is taken.
     fn going(&mut self) -> Option<&Frame>;
 
-    /// The host has all of [`Self::going`].
+    /// The host has all of [`Self::going`], and has asked for the next.
     fn taken(&mut self);
 }
 
@@ -185,21 +186,30 @@ pub trait Wire {
 /// device's frames apart, in the places of `W`.
 pub struct Carrier<W> {
     wire: W,
-    /// How many octets of the device's oldest frame the host has.
-    told: Length<MAX_FRAME>,
+    told: Told,
+}
+
+/// What the host has of the device's oldest frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Told {
+    /// So many of its octets.
+    Part(Length<MAX_FRAME>),
+    /// All of it. It stays until the host asks for the next, since the last answer is told from
+    /// where the frame lies.
+    Whole,
 }
 
 impl<W: Wire> Carrier<W> {
     pub const fn new(wire: W) -> Self {
         Self {
             wire,
-            told: Length::ZERO,
+            told: Told::Part(Length::ZERO),
         }
     }
 }
 
 impl<W: Wire> Observer for Carrier<W> {
-    fn give(&mut self, Give(part): Give) -> Given {
+    fn give(&mut self, Give(part): Give<'_>) -> Given {
         let Some(coming) = self.wire.coming() else {
             return match part.before {
                 0 => Given::Full,
@@ -215,7 +225,7 @@ impl<W: Wire> Observer for Carrier<W> {
                 before: coming.length.to_u16(),
             };
         }
-        if coming.extend(&part.octets).is_err() {
+        if coming.extend(part.octets).is_err() {
             return Given::TooLong;
         }
         if part.rest == Rest::None {
@@ -224,25 +234,31 @@ impl<W: Wire> Observer for Carrier<W> {
         Given::Taken
     }
 
-    fn take(&mut self, Take: Take) -> Taken {
-        let Some(going) = self.wire.going() else {
-            return Taken(None);
-        };
-        let part = going.part(self.told.get());
-        self.told = match part.rest {
-            Rest::Follows => Length::new(self.told.get().saturating_add(part.octets.len()))
-                .unwrap_or(Length::ZERO),
-            Rest::None => {
+    fn take(&mut self, Take: Take) -> Taken<'_> {
+        let told = match self.told {
+            Told::Part(told) => told,
+            Told::Whole => {
                 self.wire.taken();
                 Length::ZERO
             }
+        };
+        self.told = Told::Part(Length::ZERO);
+        let Some(going) = self.wire.going() else {
+            return Taken(None);
+        };
+        let part = going.part(told.get());
+        self.told = match part.rest {
+            Rest::Follows => Told::Part(
+                Length::new(told.get().saturating_add(part.octets.len())).unwrap_or(Length::ZERO),
+            ),
+            Rest::None => Told::Whole,
         };
         Taken(Some(part))
     }
 }
 
 /// `frame` in the parts a host gives it in: one at least.
-pub fn parts(frame: &[u8]) -> impl Iterator<Item = Part> {
+pub fn parts(frame: &[u8]) -> impl Iterator<Item = Part<'_>> {
     let mut next = Some(0_usize);
     core::iter::from_fn(move || {
         let before = next?;
@@ -257,14 +273,14 @@ pub fn parts(frame: &[u8]) -> impl Iterator<Item = Part> {
 }
 
 /// As many of the octets `left` as fit a part, which lies behind `before`.
-fn part_of(left: &[u8], before: usize) -> Part {
+fn part_of(left: &[u8], before: usize) -> Part<'_> {
     let (now, rest) = match left.split_at_checked(PART) {
         Some((now, behind)) if !behind.is_empty() => (now, Rest::Follows),
         _ => (left, Rest::None),
     };
     Part {
         before: u16::try_from(before).unwrap_or(u16::MAX),
-        octets: heapless::Vec::from_slice(now).unwrap_or_default(),
+        octets: now,
         rest,
     }
 }

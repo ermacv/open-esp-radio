@@ -149,7 +149,7 @@ static WRITER: Place<start::First, oer_hil_agent::Writer> =
     Place::new(oer_hil_agent::Writer::new());
 
 /// The image's requests: the profile's, answered at once, and the facts'.
-type Requests = oer_protocols_hil_agent::base::Either<profile::Request, Request>;
+type Requests = oer_protocols_host_link_device::service::Either<profile::Request, Request>;
 
 /// What commands of the profile: nothing.
 struct NoCommand;

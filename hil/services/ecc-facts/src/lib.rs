@@ -28,7 +28,7 @@ pub const LONGEST: Duration = Duration::from_millis(100);
 /// The gates and the resets of [`Clocks`], in their order.
 pub const CLOCKED: [&str; 6] = ["system", "security", "aes", "ds", "ecc", "ecdsa"];
 
-oer_protocols_hil_protocol::messages! {
+oer_protocols_host_link_wire::messages! {
     endpoint Find = "ecc-facts/find" => Found;
     topic Found = "ecc-facts/found";
     endpoint Calculate = "ecc-facts/calculate" => Calculated;
@@ -319,10 +319,10 @@ pub enum Encrypted {
     Late,
 }
 
-oer_protocols_hil_agent::service! {
+oer_protocols_host_link_device::service! {
     /// The ECC facts' requests: each is a command the image's owner of the
     /// accelerators runs.
-    pub enum Request (sessions = false, observer = Observer, commands = Command, commander = Commander) {
+    pub enum Request (observer = Observer, commands = Command, commander = Commander) {
         Find(Find) => command find,
         Calculate(Calculate) => command calculate,
         Look(Look) => command look,

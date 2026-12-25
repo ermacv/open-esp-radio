@@ -9,7 +9,7 @@
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 
-oer_protocols_hil_protocol::messages! {
+oer_protocols_host_link_wire::messages! {
     endpoint Cross = "hart-1/cross" => Crossed;
     endpoint Miss = "hart-1/miss" => Missed;
     endpoint Clock = "hart-1/clock" => Clocked;
@@ -461,9 +461,9 @@ pub const SILENT: &str = "hart-1-silent";
 /// The reason of the program that ends since a run did not end in time.
 pub const STUCK: &str = "wakes-stuck";
 
-oer_protocols_hil_agent::service! {
+oer_protocols_host_link_device::service! {
     /// The requests of the hart-1 service.
-    pub enum Request (sessions = false, observer = Observer, commands = Command, commander = Commander) {
+    pub enum Request (observer = Observer, commands = Command, commander = Commander) {
         Cross(Cross) => command cross,
         Miss(Miss) => command miss,
         Clock(Clock) => command clock,

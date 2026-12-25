@@ -2,7 +2,7 @@ extern crate std;
 
 use std::{collections::VecDeque, vec::Vec};
 
-use oer_protocols_hil_protocol::MAX_POSTCARD_BYTES;
+use oer_protocols_host_link_wire::MAX_PAYLOAD;
 
 use super::*;
 
@@ -130,9 +130,9 @@ fn a_full_answer_fits_one_frame() {
             end: End::RanOut,
         }),
     };
-    let mut buffer = [0; 2 * MAX_POSTCARD_BYTES];
+    let mut buffer = [0; 2 * MAX_PAYLOAD];
     let length = postcard::to_slice(&taken, &mut buffer)
         .expect("twice the frame holds it")
         .len();
-    assert!(length <= MAX_POSTCARD_BYTES, "{length}");
+    assert!(length <= MAX_PAYLOAD, "{length}");
 }

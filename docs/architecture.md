@@ -565,10 +565,10 @@ and its verdict ([hil](../hil/README.md)).
 
 - Only the host decides what a device may send: it answers a request, and greets once a
   boot. A request without an answer is unconfirmed and is not repeated
-  ([the protocol](../protocols/hil/protocol/README.md)).
+  ([the link](../protocols/host-link/wire/README.md)).
 - An endpoint is an **observation**, answered at once in the step that decoded it, or a
-  **command**, awaited beside the console's read; one command is in work at a time
-  ([the agent](../protocols/hil/agent/README.md)).
+  **command**, awaited beside the link's read; one command is in work at a time
+  ([its device's half](../protocols/host-link/device/README.md)).
 - A case passes, fails (the device refutes it) or is incomplete (the stand, the link, a
   cancellation), and the program exits 0, 1 or 2.
 - A probe speaks the same protocol: it differs from a scenario only in what it may use.

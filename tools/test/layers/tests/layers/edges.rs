@@ -651,6 +651,8 @@ fn no_folders_of_one_level_use_one_another_in_a_circle() {
 /// `path`: anything of the host's but the laboratory.
 fn board_may_take(path: &str) -> bool {
     path.starts_with("portable/")
+        // What a board's program says to its host.
+        || path.starts_with("protocols/host-link/")
         || (on_the_developers_machine(path)
             && !path.starts_with("lab/")
             && !path.starts_with("hil/host/"))
@@ -673,7 +675,7 @@ fn a_board_needs_no_laboratory() {
     assert!(board_may_take("build/image/bundle") && board_may_take("board/identity"));
     for refused in [
         "lab/model",
-        "hil/host/link",
+        "hil/host/harness",
         "soc/espressif/esp32s31/hal",
         "oer",
     ] {
@@ -717,7 +719,7 @@ fn what_an_image_is_made_with_stands_below_every_program() {
     for refused in [
         "board/device",
         "lab/model",
-        "hil/host/link",
+        "board/host-link",
         "tools/fw",
         "tools/vendor/run",
         "soc/espressif/esp32s31/hal",

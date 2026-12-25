@@ -12,10 +12,8 @@ use oer_hil_services_wifi_port::{
     RateSet, Received, Relay, Relayed, Relays, Renew, Renewed, Request, Send, SendGroup, Sent,
     SetRate, Settled, StartBss, Started, Stop, Stopped, Take, Taken, Way as Ends,
 };
-use oer_protocols_hil_protocol::{
-    Service as _,
-    base::{self, BootEvidence, GetBootStatus},
-};
+use oer_protocols_hil_protocol::{self as evidence, BootEvidence, GetBootStatus};
+use oer_protocols_host_link_wire::Service as _;
 
 const AP: &str = "ap";
 /// The stations, in the order of their numbers at the access point.
@@ -1004,8 +1002,8 @@ fn end_once(cx: &mut Cx<'_>, way: Ends, name: &str) -> Result<(BootEvidence, Sta
 /// found the radio, behind the host's reset.
 fn unlike(way: Ends, cold: Started, told: &BootEvidence, found: Started) -> Option<String> {
     let as_asked = match (&told.end, way) {
-        (base::End::Restart, Ends::Restart) => true,
-        (base::End::Exception(fault), Ends::Trapped) => {
+        (evidence::End::Restart, Ends::Restart) => true,
+        (evidence::End::Exception(fault), Ends::Trapped) => {
             fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION
         }
         _ => false,

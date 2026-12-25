@@ -33,8 +33,9 @@
 
 use std::{process::ExitCode, time::Duration};
 
-use oer_hil_host_link::{Boot, CallError, Link, Posted};
-use oer_protocols_hil_protocol::{Endpoint, Key};
+use oer_board_host_link::{Boot, CallError, Link, Posted};
+use oer_protocols_host_link_wire::{Endpoint, Key, Whole};
+use serde::Deserialize;
 
 mod build;
 mod dut;
@@ -234,7 +235,7 @@ pub struct DeviceCx<'a> {
     boot: Boot,
     /// A request whose outcome is unknown: the device may still run it, so
     /// the boot takes no further request.
-    unconfirmed: Option<u32>,
+    unconfirmed: Option<u16>,
 }
 
 impl<'a> Cx<'a> {
@@ -319,12 +320,25 @@ impl<'a> Cx<'a> {
     }
 
     /// [`DeviceCx::call`] on the device.
-    pub fn call<E: Endpoint>(
+    pub fn call<E: Whole>(
         &mut self,
         request: E,
         timeout: Duration,
-    ) -> Result<E::Response, Failure> {
+    ) -> Result<E::Response<'static>, Failure> {
         self.only_mut()?.call(request, timeout)
+    }
+
+    /// [`DeviceCx::call_told`] on the device.
+    pub fn call_told<E: Endpoint, T>(
+        &mut self,
+        request: E,
+        timeout: Duration,
+        told: impl FnOnce(E::Response<'_>) -> T,
+    ) -> Result<T, Failure>
+    where
+        for<'p> E::Response<'p>: Deserialize<'p>,
+    {
+        self.only_mut()?.call_told(request, timeout, told)
     }
 
     /// [`DeviceCx::profile`] on the device.
@@ -407,11 +421,11 @@ impl<'a> DeviceCx<'a> {
 
     /// Send `request` and wait up to `timeout` for its response, as it came:
     /// for a case that checks a refusal itself.
-    pub fn request<E: Endpoint>(
+    pub fn request<E: Whole>(
         &mut self,
         request: E,
         timeout: Duration,
-    ) -> Result<E::Response, CallError> {
+    ) -> Result<E::Response<'static>, CallError> {
         if let Some(request_id) = self.unconfirmed {
             return Err(CallError::Unconfirmed { request_id });
         }
@@ -425,11 +439,11 @@ impl<'a> DeviceCx<'a> {
 
     /// The response to `posted` within `timeout`; the case's profile, when it
     /// has one, is taken between the waits.
-    fn answered<E: Endpoint>(
+    fn answered<E: Whole>(
         &mut self,
         mut posted: Posted<E>,
         timeout: Duration,
-    ) -> Result<E::Response, CallError> {
+    ) -> Result<E::Response<'static>, CallError> {
         let mut left = timeout;
         while left > profile::SLICE && self.dut.collect(&self.boot) == dut::Collected::Profiled {
             match self.linked()?.poll(&self.boot, posted, profile::SLICE) {
@@ -456,7 +470,7 @@ impl<'a> DeviceCx<'a> {
     /// The link, for a request.
     fn linked(&self) -> Result<&Link, CallError> {
         self.dut.link().ok_or_else(|| {
-            CallError::Link(oer_hil_host_link::LinkError::Transport(format!(
+            CallError::Link(oer_board_host_link::LinkError::Transport(format!(
                 "the device under test `{}` has no link",
                 self.role
             )))
@@ -467,19 +481,41 @@ impl<'a> DeviceCx<'a> {
     /// refusal, a payload of another type or another boot refute the case;
     /// a request that was not sent or got no response, a broken link or a
     /// cancellation leave it incomplete.
-    pub fn call<E: Endpoint>(
+    pub fn call<E: Whole>(
         &mut self,
         request: E,
         timeout: Duration,
-    ) -> Result<E::Response, Failure> {
+    ) -> Result<E::Response<'static>, Failure> {
         self.request(request, timeout).map_err(failure)
+    }
+
+    /// As [`DeviceCx::call`], for an endpoint whose response borrows its octets: `told` is lent
+    /// it.
+    pub fn call_told<E: Endpoint, T>(
+        &mut self,
+        request: E,
+        timeout: Duration,
+        told: impl FnOnce(E::Response<'_>) -> T,
+    ) -> Result<T, Failure>
+    where
+        for<'p> E::Response<'p>: Deserialize<'p>,
+    {
+        if let Some(request_id) = self.unconfirmed {
+            return Err(failure(CallError::Unconfirmed { request_id }));
+        }
+        let result = self.link()?.call_told(&self.boot, request, timeout);
+        if let Err(CallError::Unconfirmed { request_id }) = result {
+            self.unconfirmed = Some(request_id);
+        }
+        let payload = result.map_err(failure)?;
+        payload.read().map(told).map_err(failure)
     }
 
     /// Send `request` without waiting, for a case that works with another
     /// device meanwhile; [`DeviceCx::wait`] takes its response. Until then
     /// the device takes no other request: it is busy with this one, and a
     /// case that never waits leaves it unconfirmed.
-    pub fn post<E: Endpoint>(&mut self, request: E) -> Result<Posted<E>, Failure> {
+    pub fn post<E: Whole>(&mut self, request: E) -> Result<Posted<E>, Failure> {
         if let Some(request_id) = self.unconfirmed {
             return Err(failure(CallError::Unconfirmed { request_id }));
         }
@@ -491,11 +527,11 @@ impl<'a> DeviceCx<'a> {
     /// Wait up to `timeout` for the response to `posted`, with
     /// [`DeviceCx::call`]'s failures; without one, the device stays
     /// unconfirmed.
-    pub fn wait<E: Endpoint>(
+    pub fn wait<E: Whole>(
         &mut self,
         posted: Posted<E>,
         timeout: Duration,
-    ) -> Result<E::Response, Failure> {
+    ) -> Result<E::Response<'static>, Failure> {
         let result = self.answered(posted, timeout);
         if !matches!(result, Err(CallError::Unconfirmed { .. })) {
             self.unconfirmed = None;

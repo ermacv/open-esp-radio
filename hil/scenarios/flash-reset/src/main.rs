@@ -18,8 +18,8 @@
 
 use std::time::Duration;
 
+use oer_board_host_link::CallError;
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
-use oer_hil_host_link::CallError;
 use oer_hil_services_flash_reset::{
     Bus, Controller, FlashRead, Found, MMU_CHUNK, MmuEntries, Opening, PageRead, Pulse, Pulsed,
     Read, ReadFlash, ReadMmu, ReadPage, ReadRecord, ReadShut, ReadShutRecord, ReadWords,
@@ -27,7 +27,7 @@ use oer_hil_services_flash_reset::{
     WordsRead,
     words::{CACHE_SIDE, COMMAND_PORT, WordName},
 };
-use oer_protocols_hil_protocol::{Endpoint, Service as _};
+use oer_protocols_host_link_wire::{Service as _, Whole};
 
 const SCENARIO: Scenario = Scenario::new("flash-reset", "esp32s31-flash-reset", &[Request::KEYS]);
 
@@ -143,7 +143,7 @@ fn missing(step: Step, error: &CallError) -> Option<&'static str> {
 
 /// Ask `request` at `step`; a missing answer is measured as the case's
 /// verdict and fails it.
-fn ask<E: Endpoint>(cx: &mut Cx<'_>, step: Step, request: E) -> Result<E::Response, Failure> {
+fn ask<E: Whole>(cx: &mut Cx<'_>, step: Step, request: E) -> Result<E::Response<'static>, Failure> {
     let device = cx.device("dut")?;
     match device.request(request, ANSWER) {
         Ok(response) => Ok(response),

@@ -5,10 +5,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use oer_board_host_link::{Boot, BootStats, Counters, Health, Link, LinkError};
 use oer_build_image_build::images::WhenBroken;
-use oer_hil_host_link::{Boot, BootStats, Health, Link, LinkError};
-use oer_protocols_hil_protocol::DecodeCounters;
-use oer_protocols_hil_protocol::base::{GetBootStatus, GetLinkHealth};
+use oer_protocols_hil_protocol::GetBootStatus;
+use oer_protocols_host_link_wire::base::GetLinkHealth;
 
 use crate::dut::{Device, Dut};
 use crate::finish::{Cleanup, Ending};
@@ -105,12 +105,12 @@ pub(crate) fn cases(
 /// What the links of a device counted that tells of a loss: each boot with a
 /// message missing from its sequence, one no request waited for, or a Hello
 /// the link had to ask for, once however many links counted it, and the
-/// frames the decoders discarded.
+/// frames the links discarded.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Counts {
     /// The boots with a loss, in the order their links saw them.
     boots: Vec<BootStats>,
-    decoder: DecodeCounters,
+    counters: Counters,
 }
 
 impl Counts {
@@ -133,36 +133,34 @@ impl Counts {
                 None => self.boots.push(*boot),
             }
         }
-        let (sum, more) = (&mut self.decoder, &health.counters);
+        let (sum, more) = (&mut self.counters, &health.counters);
         for (kept, added) in [
-            (&mut sum.cobs_errors, more.cobs_errors),
-            (&mut sum.too_short, more.too_short),
-            (&mut sum.header_errors, more.header_errors),
-            (&mut sum.message_kind_errors, more.message_kind_errors),
-            (&mut sum.payload_length_errors, more.payload_length_errors),
-            (&mut sum.checksum_errors, more.checksum_errors),
-            (&mut sum.deserialize_errors, more.deserialize_errors),
-            (&mut sum.overflows, more.overflows),
+            (&mut sum.torn, more.torn),
+            (&mut sum.corrupt, more.corrupt),
+            (&mut sum.overlong, more.overlong),
+            (&mut sum.undecoded, more.undecoded),
+            (&mut sum.repeated, more.repeated),
         ] {
             *kept = kept.saturating_add(added);
         }
     }
 
-    /// A line each: every boot with a loss, then the frames the decoders
-    /// discarded. The decoder's counters of a loss are every frame it began
-    /// and could not take (COBS, too short, header, message kind, payload
-    /// length, checksum, payload decoding, overflow); a frame of another
-    /// framing version ends the link with its own error instead, and bytes
-    /// between frames (the ROM's text, the device's diagnostic lines) are
-    /// never counted. Clean links give no line.
+    /// A line each: every boot with a loss, then the frames the links
+    /// discarded: a torn or a corrupt one, one that is too long, of an unknown kind, or that
+    /// came again. A frame of another version ends the link with its own error instead, and
+    /// text between frames (the ROM's, the device's diagnostic lines) is
+    /// no loss. Clean links give no line.
     pub(crate) fn lines(&self) -> Vec<String> {
         let mut lines = self
             .boots
             .iter()
             .map(|boot| {
+                let who = boot
+                    .boot_id
+                    .map_or_else(|| "without a Hello".to_owned(), |id| format!("{id:016x}"));
                 let mut line = format!(
-                    "boot {:016x}: {} messages missing, {} unawaited",
-                    boot.boot_id, boot.missing, boot.unawaited
+                    "boot {who}: {} messages missing, {} unawaited",
+                    boot.missing, boot.unawaited
                 );
                 if boot.hello_asks > 0 {
                     line.push_str(&format!(", Hello after {} asks", boot.hello_asks));
@@ -170,16 +168,13 @@ impl Counts {
                 line
             })
             .collect::<Vec<_>>();
-        let decoder = &self.decoder;
+        let counters = &self.counters;
         let discarded = [
-            ("cobs_errors", decoder.cobs_errors),
-            ("too_short", decoder.too_short),
-            ("header_errors", decoder.header_errors),
-            ("message_kind_errors", decoder.message_kind_errors),
-            ("payload_length_errors", decoder.payload_length_errors),
-            ("checksum_errors", decoder.checksum_errors),
-            ("deserialize_errors", decoder.deserialize_errors),
-            ("overflows", decoder.overflows),
+            ("torn", counters.torn),
+            ("corrupt", counters.corrupt),
+            ("overlong", counters.overlong),
+            ("undecoded", counters.undecoded),
+            ("repeated", counters.repeated),
         ]
         .into_iter()
         .filter(|(_, count)| *count > 0)
@@ -187,7 +182,7 @@ impl Counts {
         .collect::<Vec<_>>();
         if !discarded.is_empty() {
             lines.push(format!(
-                "frames the decoder discarded: {}",
+                "frames the link discarded: {}",
                 discarded.join(", ")
             ));
         }
@@ -252,9 +247,9 @@ fn run_cases(
             }
         }
     }
-    let mut unconfirmed: Vec<Option<u32>> = vec![None; duts.len()];
+    let mut unconfirmed: Vec<Option<u16>> = vec![None; duts.len()];
     'cases: for case in cases {
-        let mut lost: Vec<Option<u32>> = vec![None; duts.len()];
+        let mut lost: Vec<Option<u16>> = vec![None; duts.len()];
         let mut unsettled = None;
         let pending = roles
             .iter()
@@ -395,14 +390,14 @@ fn run_cases(
             };
             match link.boot(HELLO_TIMEOUT) {
                 Ok(next) if next.boot_id != boot.boot_id => {
-                    if next.hello.image_crc32 != dut.image_crc32() {
+                    if next.hello.image != dut.image_crc32() {
                         record(
                             Outcome::stand(device_reason(
                                 roles,
                                 role,
                                 format!(
                                     "the board rebooted into image {:08x}, not the built {:08x}",
-                                    next.hello.image_crc32,
+                                    next.hello.image,
                                     dut.image_crc32()
                                 ),
                             )),
@@ -610,7 +605,7 @@ fn print_notes(dut: &mut Dut<'_>, roles: &[Role], role: &Role, out: &mut dyn Wri
 pub(crate) fn print_link_probe(
     link: &Link,
     boot: &Boot,
-    request_id: u32,
+    request_id: u16,
     timeout: Duration,
     out: &mut dyn Write,
 ) {
@@ -660,10 +655,10 @@ pub(crate) fn print(outcome: &Outcome, out: &mut dyn Write) {
 /// The running `boot` of `link`, once it runs the image of identity `image_crc32` and
 /// that image serves every service of `role`.
 fn ready(link: &Link, boot: Boot, role: &Role, image_crc32: u32) -> Result<Boot, String> {
-    if boot.hello.image_crc32 != image_crc32 {
+    if boot.hello.image != image_crc32 {
         return Err(format!(
             "the board runs image {:08x}, not the built {image_crc32:08x}",
-            boot.hello.image_crc32
+            boot.hello.image
         ));
     }
     let served = keys::served(link, &boot).map_err(|error| format!("image keys: {error}"))?;

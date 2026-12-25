@@ -1408,6 +1408,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-board-host-link"
+version = "0.1.0"
+dependencies = [
+ "mio",
+ "oer-os-clock",
+ "oer-os-process",
+ "oer-portable-records-diagnostics",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-model",
+ "oer-portable-time-values",
+ "oer-protocols-host-link-wire",
+ "postcard",
+ "postcard-schema",
+ "rustix",
+ "serde",
+ "zeroize",
+]
+
+[[package]]
 name = "oer-board-identity"
 version = "0.1.0"
 dependencies = [
@@ -1783,6 +1802,8 @@ dependencies = [
  "oer-portable-time-values",
  "oer-protocols-hil-agent",
  "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-runtime",
@@ -1826,12 +1847,12 @@ dependencies = [
  "clap",
  "oer-analysis-elf",
  "oer-analysis-profile",
+ "oer-board-host-link",
  "oer-build-image-build",
  "oer-build-image-bundle",
  "oer-build-image-report",
  "oer-build-pins-artifacts",
  "oer-build-repository-checkout",
- "oer-hil-host-link",
  "oer-hil-services-profile",
  "oer-lab-client",
  "oer-lab-model",
@@ -1843,29 +1864,11 @@ dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-address-space",
  "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-wire",
  "oer-protocols-ieee80211-wire",
  "postcard-schema",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "oer-hil-host-link"
-version = "0.1.0"
-dependencies = [
- "mio",
- "oer-os-clock",
- "oer-os-process",
- "oer-portable-records-diagnostics",
- "oer-portable-time-contracts-clock",
- "oer-portable-time-model",
- "oer-portable-time-values",
- "oer-protocols-hil-protocol",
- "postcard",
- "postcard-schema",
- "rustix",
- "serde",
- "zeroize",
 ]
 
 [[package]]
@@ -1878,7 +1881,7 @@ dependencies = [
  "oer-hil-services-aes",
  "oer-portable-memory-placement",
  "oer-protocols-hil-agent",
- "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-wire",
  "postcard",
 ]
 
@@ -1900,7 +1903,7 @@ dependencies = [
  "oer-portable-time-model",
  "oer-portable-time-values",
  "oer-protocols-hil-agent",
- "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-wire",
 ]
 
 [[package]]
@@ -1986,6 +1989,7 @@ dependencies = [
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-protocols-hil-agent",
+ "oer-protocols-host-link-device",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-family-interrupt-table",
@@ -2163,6 +2167,7 @@ dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-counter",
  "oer-protocols-hil-agent",
+ "oer-protocols-host-link-device",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-family-interrupt-table",
@@ -2248,7 +2253,7 @@ dependencies = [
  "heapless",
  "oer-hil-host-harness",
  "oer-hil-services-aes",
- "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-wire",
 ]
 
 [[package]]
@@ -2260,7 +2265,7 @@ dependencies = [
  "oer-hil-services-ecc-facts",
  "oer-portable-machine-riscv",
  "oer-portable-values-counter",
- "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-wire",
  "p256",
  "serde_json",
 ]
@@ -2269,10 +2274,10 @@ dependencies = [
 name = "oer-hil-scenarios-flash-reset"
 version = "0.1.0"
 dependencies = [
+ "oer-board-host-link",
  "oer-hil-host-harness",
- "oer-hil-host-link",
  "oer-hil-services-flash-reset",
- "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-wire",
  "serde_json",
 ]
 
@@ -2280,10 +2285,11 @@ dependencies = [
 name = "oer-hil-scenarios-hart-1"
 version = "0.1.0"
 dependencies = [
+ "oer-board-host-link",
  "oer-hil-host-harness",
- "oer-hil-host-link",
  "oer-hil-services-hart-1",
  "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-wire",
  "serde_json",
 ]
 
@@ -2293,7 +2299,7 @@ version = "0.1.0"
 dependencies = [
  "oer-hil-host-harness",
  "oer-hil-services-hart-extensions",
- "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-wire",
  "serde_json",
 ]
 
@@ -2302,9 +2308,9 @@ name = "oer-hil-scenarios-last-boot"
 version = "0.1.0"
 dependencies = [
  "oer-hil-host-harness",
- "oer-hil-host-link",
  "oer-hil-services-last-boot",
  "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-wire",
  "serde_json",
 ]
 
@@ -2315,7 +2321,7 @@ dependencies = [
  "oer-hil-host-harness",
  "oer-hil-services-ethernet",
  "oer-portable-time-values",
- "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-wire",
  "oer-protocols-ieee802-wire",
  "oer-protocols-network-contracts-ethernet",
  "oer-protocols-network-core",
@@ -2338,7 +2344,7 @@ dependencies = [
  "oer-hil-host-harness",
  "oer-hil-services-profile",
  "oer-hil-services-profile-shares",
- "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-wire",
  "serde_json",
 ]
 
@@ -2351,7 +2357,7 @@ dependencies = [
  "oer-hil-services-radio-pair",
  "oer-lab-records",
  "oer-portable-values-wire",
- "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-wire",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-wire",
  "serde",
@@ -2366,7 +2372,7 @@ dependencies = [
  "oer-hil-services-timer-facts",
  "oer-portable-machine-riscv",
  "oer-portable-values-counter",
- "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-wire",
  "serde_json",
 ]
 
@@ -2377,6 +2383,7 @@ dependencies = [
  "oer-hil-host-harness",
  "oer-hil-services-wifi-port",
  "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-wire",
  "serde",
  "serde_json",
 ]
@@ -2390,8 +2397,8 @@ dependencies = [
  "heapless",
  "oer-portable-crypto-contracts-engine",
  "oer-portable-crypto-modes",
- "oer-protocols-hil-agent",
- "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
  "postcard-schema",
  "serde",
 ]
@@ -2401,8 +2408,8 @@ name = "oer-hil-services-ecc-facts"
 version = "0.1.0"
 dependencies = [
  "oer-portable-time-values",
- "oer-protocols-hil-agent",
- "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
  "postcard",
  "postcard-schema",
  "serde",
@@ -2414,8 +2421,8 @@ version = "0.1.0"
 dependencies = [
  "heapless",
  "oer-portable-values-bounded",
- "oer-protocols-hil-agent",
- "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
  "postcard",
  "postcard-schema",
  "serde",
@@ -2425,8 +2432,8 @@ dependencies = [
 name = "oer-hil-services-flash-reset"
 version = "0.1.0"
 dependencies = [
- "oer-protocols-hil-agent",
- "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
  "postcard",
  "postcard-schema",
  "serde",
@@ -2436,8 +2443,8 @@ dependencies = [
 name = "oer-hil-services-hart-1"
 version = "0.1.0"
 dependencies = [
- "oer-protocols-hil-agent",
- "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
  "postcard-schema",
  "serde",
 ]
@@ -2446,8 +2453,8 @@ dependencies = [
 name = "oer-hil-services-hart-extensions"
 version = "0.1.0"
 dependencies = [
- "oer-protocols-hil-agent",
- "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
  "postcard",
  "postcard-schema",
  "serde",
@@ -2457,8 +2464,8 @@ dependencies = [
 name = "oer-hil-services-last-boot"
 version = "0.1.0"
 dependencies = [
- "oer-protocols-hil-agent",
- "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
  "postcard-schema",
  "serde",
 ]
@@ -2469,8 +2476,8 @@ version = "0.1.0"
 dependencies = [
  "heapless",
  "oer-portable-time-values",
- "oer-protocols-hil-agent",
- "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
  "postcard",
  "postcard-schema",
  "serde",
@@ -2480,8 +2487,8 @@ dependencies = [
 name = "oer-hil-services-profile-shares"
 version = "0.1.0"
 dependencies = [
- "oer-protocols-hil-agent",
- "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
  "postcard-schema",
  "serde",
 ]
@@ -2492,8 +2499,8 @@ version = "0.1.0"
 dependencies = [
  "heapless",
  "oer-portable-values-counter",
- "oer-protocols-hil-agent",
- "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
  "postcard",
  "postcard-schema",
  "serde",
@@ -2506,8 +2513,8 @@ dependencies = [
  "heapless",
  "oer-portable-time-values",
  "oer-portable-values-counter",
- "oer-protocols-hil-agent",
- "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
  "postcard",
  "postcard-schema",
  "serde",
@@ -2518,8 +2525,8 @@ name = "oer-hil-services-wifi-port"
 version = "0.1.0"
 dependencies = [
  "heapless",
- "oer-protocols-hil-agent",
- "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
  "postcard",
  "postcard-schema",
  "serde",
@@ -3096,26 +3103,33 @@ dependencies = [
  "embassy-futures",
  "oer-portable-memory-hand-over",
  "oer-portable-records-diagnostics",
- "oer-portable-values-bounded",
- "oer-portable-values-counter",
  "oer-protocols-hil-protocol",
- "postcard-schema",
- "serde",
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
 ]
 
 [[package]]
 name = "oer-protocols-hil-protocol"
 version = "0.1.0"
 dependencies = [
- "cobs",
- "crc",
  "heapless",
- "oer-portable-values-bounded",
- "oer-portable-values-wire",
+ "oer-protocols-host-link-wire",
  "postcard",
  "postcard-schema",
  "serde",
- "zeroize",
+]
+
+[[package]]
+name = "oer-protocols-host-link-device"
+version = "0.1.0"
+dependencies = [
+ "embassy-futures",
+ "oer-portable-records-diagnostics",
+ "oer-portable-values-bounded",
+ "oer-portable-values-counter",
+ "oer-protocols-host-link-wire",
+ "postcard-schema",
+ "serde",
 ]
 
 [[package]]
@@ -3138,8 +3152,12 @@ version = "0.1.0"
 dependencies = [
  "cobs",
  "crc",
+ "heapless",
  "oer-portable-values-bounded",
  "oer-portable-values-wire",
+ "postcard",
+ "postcard-schema",
+ "serde",
  "zeroize",
 ]
 
@@ -4470,6 +4488,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "jiff",
+ "oer-board-host-link",
  "oer-board-identity",
  "oer-build-chip-profile",
  "oer-build-image-build",
@@ -4477,7 +4496,6 @@ dependencies = [
  "oer-build-image-esp-idf",
  "oer-build-image-report",
  "oer-build-repository-checkout",
- "oer-hil-host-link",
  "oer-lab-client",
  "oer-lab-model",
  "oer-lab-records",

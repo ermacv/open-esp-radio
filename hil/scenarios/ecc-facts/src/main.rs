@@ -19,7 +19,7 @@ use oer_hil_services_ecc_facts::{
 };
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_values_counter::Ticks;
-use oer_protocols_hil_protocol::Service as _;
+use oer_protocols_host_link_wire::Service as _;
 use reference::{Draw, ONE, ORDER, PRIME, ZERO, minus_one, plus_one};
 use serde_json::{Value, json};
 

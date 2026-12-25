@@ -1,6 +1,6 @@
 //! What is judged of the start behind an end.
 
-use oer_protocols_hil_protocol::base::{ResetReason, Stood};
+use oer_protocols_hil_protocol::{ResetReason, Stood};
 
 use super::*;
 
@@ -15,7 +15,7 @@ fn restarted() -> BootEvidence {
         raw_reset_reason: SOFTWARE,
         raw_reset_reason_hart1: SOFTWARE,
         stood: [Stood::Untold; 2],
-        end: base::End::Restart,
+        end: evidence::End::Restart,
         starts: 1,
     }
 }

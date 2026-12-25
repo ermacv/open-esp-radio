@@ -17,27 +17,33 @@ use std::{
 
 use oer_portable_time_contracts_clock::Clock as _;
 use oer_portable_time_values::Instant;
-use oer_protocols_hil_protocol::{
-    Envelope, FrameDecoder, FrameEncoder, Key, Message, WireKind, base::Hello,
+use oer_protocols_host_link_wire::{
+    Answer, Asked, Head, Hello, Key, LaneNames, Message, PLACE, Piece, Receiver, Refusal,
+    RejectReason, RequestNumber, Sent, Table, base::KeysSaid, read, write_answer, write_sent,
 };
+use serde::de::DeserializeOwned;
 
 use oer_os_clock::{VirtualTime, WaitClock};
 
 use crate::{Link, Shared};
 
-/// The Hello of an image that serves no keys.
+/// The Hello of an image that serves no keys, of whichever boot sends it.
 pub const HELLO: Hello = Hello {
-    keys: 0,
-    keys_digest: 0,
-    image_crc32: 0,
+    boot: 0,
+    image: 0,
+    table: Table(0),
+    keys: KeysSaid {
+        count: 0,
+        digest: 0,
+    },
+    lanes: LaneNames::NONE,
 };
 
 /// The device end of a link.
 pub struct Device {
     stream: UnixStream,
-    encoder: FrameEncoder,
     /// The host's frames, across reads, and the requests read but not taken.
-    decoder: FrameDecoder,
+    receiver: Receiver<PLACE>,
     requests: VecDeque<Request>,
     /// The time of the host's link to this device.
     time: Arc<VirtualTime>,
@@ -47,23 +53,25 @@ pub struct Device {
     /// The frames [`Self::send`] wrote, on the link's count of frames.
     written: u32,
     pub boot_id: u64,
-    /// The sequence number of the next frame the device writes.
-    pub sequence: u32,
+    /// The low octet of the number of its start.
+    pub start: u8,
+    /// The number of the next frame the device writes.
+    pub sequence: u16,
 }
 
 /// A request the device read.
 pub struct Request {
     pub boot_id: u64,
-    pub request_id: u32,
+    pub request_id: u16,
     pub key: Key,
     pub payload: Vec<u8>,
 }
 
 impl Request {
     /// The request as `M`, when it is one.
-    pub fn decode<M: Message>(&self) -> Option<M> {
+    pub fn decode<M: Message + DeserializeOwned>(&self) -> Option<M> {
         (self.key == M::KEY)
-            .then(|| postcard::from_bytes(&self.payload).ok())
+            .then(|| read(&self.payload).ok())
             .flatten()
     }
 }
@@ -78,47 +86,77 @@ impl Device {
             .expect("the link starts");
         let device = Self {
             stream: device,
-            encoder: FrameEncoder::new(),
-            decoder: FrameDecoder::new(),
+            receiver: Receiver::new(),
             requests: VecDeque::new(),
             time,
             link: Arc::clone(&link.shared),
             written: 0,
             boot_id,
+            start: 1,
             sequence: 0,
         };
         (device, link)
     }
 
-    /// Write `body` as the answer to `request_id` (0: unsolicited).
-    pub fn send<M: Message>(&mut self, request_id: u32, body: M) {
-        let frame = self
-            .encoder
-            .encode(&Envelope::new(
-                self.boot_id,
-                self.sequence,
-                0,
-                request_id,
-                body,
-            ))
-            .expect("the frame encodes")
-            .to_vec();
-        self.sequence += 1;
-        self.stream.write_all(&frame).expect("the host reads");
+    /// The next frame of the device, made by `make`.
+    fn frame(
+        &mut self,
+        make: impl FnOnce(&mut [u8], Head) -> Result<&[u8], oer_protocols_host_link_wire::Full>,
+    ) {
+        let head = Head {
+            start: self.start,
+            number: self.sequence,
+        };
+        let mut place = [0; PLACE];
+        let frame = make(&mut place, head).expect("the frame is made");
+        self.sequence = self.sequence.wrapping_add(1);
+        self.stream.write_all(frame).expect("the host reads");
         self.written = self.written.saturating_add(1);
+    }
+
+    fn say(&mut self, sent: &Sent<'_>) {
+        self.frame(|place, head| write_sent(place, head, sent));
+    }
+
+    /// Say `hello` as this boot's.
+    pub fn hello(&mut self, hello: Hello) {
+        let boot = self.boot_id;
+        self.say(&Sent::Hello(Hello { boot, ..hello }));
+    }
+
+    /// Write `body` as the answer to `request_id`.
+    pub fn send<M: Message>(&mut self, request_id: u16, body: &M) {
+        self.frame(|place, head| write_answer(place, head, RequestNumber(request_id), body));
+    }
+
+    /// Refuse `request_id` for `reason`.
+    pub fn refuse(&mut self, request_id: u16, reason: RejectReason) {
+        self.say(&Sent::Refusal(Refusal {
+            request: RequestNumber(request_id),
+            reason,
+        }));
+    }
+
+    /// Say something that no request asked for: an answer to the number 0, which the link gives
+    /// to none.
+    pub fn unasked(&mut self) {
+        self.say(&Sent::Answer(Answer {
+            request: RequestNumber(0),
+            payload: &[],
+        }));
     }
 
     /// Restart as boot `boot_id`: its Hello, `hello`, first.
     pub fn reboot(&mut self, boot_id: u64, hello: Hello) {
-        self.boot_id = boot_id;
-        self.sequence = 0;
-        self.send(0, hello);
+        self.reboot_without_hello(boot_id);
+        self.hello(hello);
     }
 
     /// Restart as boot `boot_id` whose Hello is lost: its next frame shows
-    /// the boot without one.
+    /// that another start runs, and not which boot it is.
     pub fn reboot_without_hello(&mut self, boot_id: u64) {
         self.boot_id = boot_id;
+        self.start = self.start.wrapping_add(1);
         self.sequence = 0;
     }
 
@@ -179,18 +217,19 @@ impl Device {
             if length == 0 {
                 return None;
             }
-            let requests = &mut self.requests;
-            self.decoder
-                .feed(WireKind::Command, &buffer[..length], |frame| {
-                    if let Ok(frame) = frame {
-                        requests.push_back(Request {
-                            boot_id: frame.boot_id,
-                            request_id: frame.request_id,
-                            key: frame.key,
-                            payload: frame.payload.to_vec(),
-                        });
-                    }
-                });
+            let mut octets = &buffer[..length];
+            while let Some(piece) = self.receiver.next(&mut octets) {
+                if let Piece::Frame(frame) = piece
+                    && let Ok(Asked::Request(asked)) = frame.asked()
+                {
+                    self.requests.push_back(Request {
+                        boot_id: asked.boot,
+                        request_id: asked.request.0,
+                        key: asked.key,
+                        payload: asked.payload.to_vec(),
+                    });
+                }
+            }
         }
     }
 }

@@ -14,7 +14,7 @@ fn a_missing_answer_names_its_step() {
         Some("stalled-reading-the-flash")
     );
     assert_eq!(
-        missing(Step::FlashAfter, &CallError::Rebooted { boot_id: 2 }),
+        missing(Step::FlashAfter, &CallError::Rebooted { boot_id: Some(2) }),
         Some("restarted-reading-the-flash")
     );
 }
@@ -44,7 +44,7 @@ fn every_step_has_its_own_stall_verdict() {
 #[test]
 fn a_missing_answer_of_the_take_or_of_the_read_after_it_names_its_step() {
     let unanswered = CallError::Unconfirmed { request_id: 7 };
-    let rebooted = CallError::Rebooted { boot_id: 2 };
+    let rebooted = CallError::Rebooted { boot_id: Some(2) };
     assert_eq!(
         missing(Step::Take, &unanswered),
         Some("stalled-in-the-take")

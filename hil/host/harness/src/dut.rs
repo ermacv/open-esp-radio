@@ -18,7 +18,7 @@
 
 use std::time::Duration;
 
-use oer_hil_host_link::{Boot, DeviceNotes, Link, LinkError};
+use oer_board_host_link::{Boot, DeviceNotes, Link, LinkError};
 
 use crate::finish::Board;
 use crate::run::Counts;
@@ -142,10 +142,12 @@ impl<'a> Dut<'a> {
         });
         let record = match reopened {
             Ok((link, Ok(boot))) => {
+                // Asked, it says who it is: a later reset has to leave this boot.
+                self.seen = Some(boot.boot_id);
                 let health = link
                     .call(
                         &boot,
-                        oer_protocols_hil_protocol::base::GetLinkHealth,
+                        oer_protocols_host_link_wire::base::GetLinkHealth,
                         LINK_HEALTH_TIMEOUT,
                     )
                     .map(|health| {
@@ -423,7 +425,6 @@ impl Dut<'_> {
         previous: Option<u64>,
         what: &str,
     ) -> Result<Boot, String> {
-        // A frame names its boot also when the boot's Hello does not come.
         self.seen = link.running_boot_id().or(self.seen);
         let boot = match answered {
             Ok(boot) => boot,
@@ -446,11 +447,11 @@ impl Dut<'_> {
                 boot.boot_id
             ));
         }
-        if boot.hello.image_crc32 != self.image_crc32 {
+        if boot.hello.image != self.image_crc32 {
             self.let_go(link);
             return Err(format!(
                 "after {what} the board runs image {:08x}, not the built {:08x}",
-                boot.hello.image_crc32, self.image_crc32
+                boot.hello.image, self.image_crc32
             ));
         }
         self.link = Some(link);

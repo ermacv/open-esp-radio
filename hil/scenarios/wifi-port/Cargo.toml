@@ -10,6 +10,7 @@ description = "The port on the stand: two boards of one image send each other fr
 
 [dependencies]
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
+oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
 oer-hil-host-harness = { path = "../../host/harness" }
 oer-hil-services-wifi-port = { path = "../../services/wifi-port" }
 serde = "1.0"

@@ -10,7 +10,7 @@
 use std::time::Duration;
 
 use oer_analysis_profile::{Account, Code, Images, NamedImage, Sample, Table};
-use oer_hil_host_link::{Boot, Link};
+use oer_board_host_link::{Boot, Link};
 use oer_hil_services_profile::sampler::{
     Session, Start, Started, Stop, Stopping, Take, Taken, Tick,
 };

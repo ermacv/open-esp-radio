@@ -6,7 +6,7 @@ use crate::cases::{Burst, Datagrams, Leases, Pings, Stream};
 use crate::{Case, Device, with_host};
 use oer_hil_host_harness::{Cx, Failure, Group, Main, Scenario};
 use oer_hil_services_ethernet::{Give, Given, Take, Taken, Work, Worked};
-use oer_protocols_hil_protocol::Service as _;
+use oer_protocols_host_link_wire::Service as _;
 use serde_json::json;
 
 const CASES: [oer_hil_host_harness::Case; 5] = [
@@ -50,12 +50,12 @@ struct Board<'a, 'c> {
 impl Device for Board<'_, '_> {
     type Failure = Failure;
 
-    fn give(&mut self, part: Give) -> Result<Given, Failure> {
+    fn give(&mut self, part: Give<'_>) -> Result<Given, Failure> {
         self.cx.call(part, ANSWER)
     }
 
-    fn take(&mut self) -> Result<Taken, Failure> {
-        self.cx.call(Take, ANSWER)
+    fn take<T>(&mut self, told: impl FnOnce(Taken<'_>) -> T) -> Result<T, Failure> {
+        self.cx.call_told(Take, ANSWER, told)
     }
 
     fn work(&mut self) -> Result<Worked, Failure> {

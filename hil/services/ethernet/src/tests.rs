@@ -89,7 +89,7 @@ fn a_frame_of_the_device_s_is_taken_in_parts_and_in_order() {
                 panic!("a part of {length}");
             };
             assert_eq!(usize::from(part.before), whole.len());
-            whole.extend_from_slice(&part.octets);
+            whole.extend_from_slice(part.octets);
             if part.rest == Rest::None {
                 break;
             }
@@ -99,6 +99,24 @@ fn a_frame_of_the_device_s_is_taken_in_parts_and_in_order() {
     assert_eq!(carrier.take(Take), Taken(None));
 }
 
+/// The last part is told from where the frame lies, so the frame goes only when the host asks for
+/// what is behind it.
+#[test]
+fn a_frame_stays_in_its_place_until_the_host_asks_for_the_next() {
+    let mut carrier = carrier(0);
+    let mut frame = Frame::EMPTY;
+    frame.of(60).unwrap().copy_from_slice(&octets(60));
+    carrier.wire.waiting.push_back(frame);
+    let lies = carrier.wire.waiting[0].octets().as_ptr();
+    let Taken(Some(part)) = carrier.take(Take) else {
+        panic!("the frame")
+    };
+    assert_eq!((part.octets.as_ptr(), part.rest), (lies, Rest::None));
+    assert_eq!(carrier.wire.waiting.len(), 1);
+    assert_eq!(carrier.take(Take), Taken(None));
+    assert!(carrier.wire.waiting.is_empty());
+}
+
 /// A wire without a place refuses a frame at its first part, and takes the whole frame later.
 #[test]
 fn a_full_wire_refuses_the_first_part_and_takes_the_frame_later() {
@@ -106,10 +124,10 @@ fn a_full_wire_refuses_the_first_part_and_takes_the_frame_later() {
     let frame = octets(700);
     let [first, last] = parts(&frame).collect::<Vec<_>>().try_into().unwrap();
     for _ in 0..2 {
-        assert_eq!(carrier.give(Give(first.clone())), Given::Full);
+        assert_eq!(carrier.give(Give(first)), Given::Full);
     }
     // No part of a frame came, so what follows one does not either.
-    assert_eq!(carrier.give(Give(last.clone())), Given::Gap { before: 0 });
+    assert_eq!(carrier.give(Give(last)), Given::Gap { before: 0 });
     carrier.wire.room = 1;
     for part in [first, last] {
         assert_eq!(carrier.give(Give(part)), Given::Taken);
@@ -120,16 +138,14 @@ fn a_full_wire_refuses_the_first_part_and_takes_the_frame_later() {
 #[test]
 fn a_part_out_of_its_place_is_refused_and_a_first_one_begins_anew() {
     let mut carrier = carrier(2);
-    let [first, second, third] = parts(&octets(MAX_FRAME))
-        .collect::<Vec<_>>()
-        .try_into()
-        .unwrap();
+    let frame = octets(MAX_FRAME);
+    let [first, second, third] = parts(&frame).collect::<Vec<_>>().try_into().unwrap();
     let gap = |before| Given::Gap { before };
-    assert_eq!(carrier.give(Give(second.clone())), gap(0));
-    assert_eq!(carrier.give(Give(first.clone())), Given::Taken);
-    assert_eq!(carrier.give(Give(third.clone())), gap(512));
+    assert_eq!(carrier.give(Give(second)), gap(0));
+    assert_eq!(carrier.give(Give(first)), Given::Taken);
+    assert_eq!(carrier.give(Give(third)), gap(512));
     // What came of a frame ends with the next one's first part.
-    for part in [first, second, third.clone()] {
+    for part in [first, second, third] {
         assert_eq!(carrier.give(Give(part)), Given::Taken);
     }
     assert_eq!(carrier.wire.given, [octets(MAX_FRAME)]);
@@ -151,9 +167,10 @@ fn a_frame_past_the_longest_is_refused() {
 /// The largest part and its answers fit a message.
 #[test]
 fn a_whole_part_fits_a_message() {
-    let part = parts(&octets(MAX_FRAME)).nth(1).unwrap();
+    let frame = octets(MAX_FRAME);
+    let part = parts(&frame).nth(1).unwrap();
     assert_eq!(part.octets.len(), PART);
-    let mut buffer = [0; 2 * oer_protocols_hil_protocol::MAX_POSTCARD_BYTES];
+    let mut buffer = [0; 2 * oer_protocols_host_link_wire::MAX_PAYLOAD];
     let taken = postcard::to_slice(&Taken(Some(part)), &mut buffer).unwrap();
-    assert!(taken.len() <= oer_protocols_hil_protocol::MAX_POSTCARD_BYTES);
+    assert!(taken.len() <= oer_protocols_host_link_wire::MAX_PAYLOAD);
 }

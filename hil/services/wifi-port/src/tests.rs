@@ -38,7 +38,7 @@ fn the_longest_answer_fits_one_frame() {
         refused: u16::MAX,
         needs_stop: true,
     };
-    let mut frame = [0; oer_protocols_hil_protocol::MAX_POSTCARD_BYTES];
+    let mut frame = [0; oer_protocols_host_link_wire::MAX_PAYLOAD];
     assert!(postcard::to_slice(&Taken::Taken(received), &mut frame).is_ok());
 }
 

@@ -30,7 +30,7 @@ oer-soc-espressif-family-contracts-platform = { path = "../../../soc/espressif/f
 oer-soc-espressif-family-interrupt-table = { path = "../../../soc/espressif/family/interrupt-table" }
 oer-soc-espressif-family-drivers-system-timer = { path = "../../../soc/espressif/family/drivers/system-timer" }
 oer-hil-agent = { path = "../../agent" }
-oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }
+oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 
 [target.'cfg(not(target_arch = "riscv32"))'.dev-dependencies]
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }

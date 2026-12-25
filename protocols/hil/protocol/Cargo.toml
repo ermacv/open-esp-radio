@@ -8,18 +8,13 @@ repository.workspace = true
 description = "Target-neutral wire protocol for open ESP radio HIL sessions"
 
 [dependencies]
-oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
-cobs = { version = "0.3.0", default-features = false }
-crc = "3.3.0"
-oer-portable-values-wire = { path = "../../../portable/values/wire" }
+oer-protocols-host-link-wire = { path = "../../host-link/wire" }
 heapless = { version = "0.9.3", features = ["serde"] }
-postcard = { version = "1.1.3", default-features = false }
 postcard-schema = { version = "0.2.5", default-features = false, features = ["derive", "heapless-v0_9"] }
 serde = { version = "1.0.219", default-features = false, features = ["derive"] }
-zeroize = { version = "1.8.1", default-features = false }
 
 [dev-dependencies]
-postcard-schema = { version = "0.2.5", features = ["use-std"] }
+postcard = { version = "1.1.3", default-features = false }
 
 [lints]
 workspace = true

@@ -16,9 +16,9 @@ use oer_hil_services_last_boot::{
     Way, Window,
 };
 use oer_protocols_hil_protocol::{
-    Service as _,
-    base::{self, BootEvidence, GetBootStatus, ResetReason, Stood},
+    self as evidence, BootEvidence, GetBootStatus, ResetReason, Stood,
 };
+use oer_protocols_host_link_wire::Service as _;
 
 const SCENARIO: Scenario = Scenario::new("last-boot", "esp32s31-last-boot", &[Request::KEYS]);
 
@@ -127,7 +127,7 @@ impl Place {
             Stood::Locked { first, later } => {
                 // The first exception has its own record too, by the program's handler.
                 let recorded = match &told.end {
-                    base::End::Exception(fault) => Some(fault.trap.mepc),
+                    evidence::End::Exception(fault) => Some(fault.trap.mepc),
                     _ => None,
                 };
                 if first.cause == ILLEGAL_INSTRUCTION
@@ -177,11 +177,13 @@ enum Told {
 }
 
 impl Told {
-    fn of(end: &base::End) -> Self {
+    fn of(end: &evidence::End) -> Self {
         match end {
-            base::End::Unrecorded => Self::Unrecorded,
-            base::End::Refused { reason } if reason.as_str() == REFUSED => Self::Refused(REFUSED),
-            base::End::Exception(fault)
+            evidence::End::Unrecorded => Self::Unrecorded,
+            evidence::End::Refused { reason } if reason.as_str() == REFUSED => {
+                Self::Refused(REFUSED)
+            }
+            evidence::End::Exception(fault)
                 if fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION && fault.observed.is_some() =>
             {
                 // On an interrupt's stack `mscratch` keeps the task's `sp`, and else they are
@@ -192,24 +194,24 @@ impl Told {
                     Self::IllegalInstruction
                 }
             }
-            base::End::Exception(fault)
+            evidence::End::Exception(fault)
                 if fault.trap.mcause & CAUSE == LOAD_ACCESS_FAULT
                     && fault.trap.mtval & OFFSET == LOADED_AT =>
             {
                 Self::RefusedLoad
             }
-            base::End::Program { reason } if reason.as_str() == FAULT => Self::Program(FAULT),
-            base::End::Program { reason } if reason.as_str() == LOAD_ANSWERED => {
+            evidence::End::Program { reason } if reason.as_str() == FAULT => Self::Program(FAULT),
+            evidence::End::Program { reason } if reason.as_str() == LOAD_ANSWERED => {
                 Self::Program(LOAD_ANSWERED)
             }
-            base::End::Restart => Self::Restart,
-            base::End::Refused { .. }
-            | base::End::Program { .. }
-            | base::End::Bootstrap { .. }
-            | base::End::Exception(_)
-            | base::End::Panic(_)
-            | base::End::InvalidHart { .. }
-            | base::End::Fault { .. } => Self::Another,
+            evidence::End::Restart => Self::Restart,
+            evidence::End::Refused { .. }
+            | evidence::End::Program { .. }
+            | evidence::End::Bootstrap { .. }
+            | evidence::End::Exception(_)
+            | evidence::End::Panic(_)
+            | evidence::End::InvalidHart { .. }
+            | evidence::End::Fault { .. } => Self::Another,
         }
     }
 }
@@ -595,16 +597,16 @@ fn end(cx: &mut Cx<'_>, way: Way) -> Result<Duration, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use base::LockupException;
+    use evidence::LockupException;
 
-    fn told(cause: (ResetReason, u8), end: base::End, starts: u32) -> BootEvidence {
+    fn told(cause: (ResetReason, u8), end: evidence::End, starts: u32) -> BootEvidence {
         stands([Stood::At(0x2f00_31b2), Stood::Held], cause, end, starts)
     }
 
     fn stands(
         stood: [Stood; 2],
         cause: (ResetReason, u8),
-        end: base::End,
+        end: evidence::End,
         starts: u32,
     ) -> BootEvidence {
         BootEvidence {
@@ -677,8 +679,8 @@ mod tests {
             mepc: 0x2f00_2880,
         };
         let recorded = || {
-            base::End::Exception(base::ExceptionFault {
-                trap: base::TrapState {
+            evidence::End::Exception(evidence::ExceptionFault {
+                trap: evidence::TrapState {
                     hart: 0,
                     mcause: ILLEGAL_INSTRUCTION,
                     mepc: FIRST.mepc,
@@ -703,10 +705,10 @@ mod tests {
         for other in [
             of(locked(LATER, FIRST), recorded()),
             // Of another exception than the program's own record.
-            of(locked(FIRST, LATER), base::End::Restart),
+            of(locked(FIRST, LATER), evidence::End::Restart),
             of(locked(FIRST, FIRST), recorded()),
             // A hart that this image has not.
-            of([Stood::At(4), Stood::At(4)], base::End::Restart),
+            of([Stood::At(4), Stood::At(4)], evidence::End::Restart),
         ] {
             assert_eq!(other, Place::Another);
         }
@@ -722,26 +724,30 @@ mod tests {
         let step = STEPS.iter().find(|step| step.name == "hang").unwrap();
         let read = |cause, end, starts| step.differs(&told(cause, end, starts));
         let hung = (ResetReason::RtcWatchdog, WATCHDOG_OF_THE_SYSTEM);
-        assert_eq!(read(hung, base::End::Unrecorded, 2), None);
+        assert_eq!(read(hung, evidence::End::Unrecorded, 2), None);
         // Everything but where the hart stood, or whether there is a second one.
         for stood in [
             [Stood::Untold, Stood::Held],
             [Stood::At(0x2f00_31b2), Stood::Untold],
         ] {
-            let told = stands(stood, hung, base::End::Unrecorded, 2);
+            let told = stands(stood, hung, evidence::End::Unrecorded, 2);
             assert!(step.differs(&told).is_some(), "{stood:x?} passes");
         }
         for (cause, end, starts) in [
-            ((ResetReason::Software, SOFTWARE), base::End::Unrecorded, 2),
+            (
+                (ResetReason::Software, SOFTWARE),
+                evidence::End::Unrecorded,
+                2,
+            ),
             // The same watchdog, by its wider reset.
             (
                 (ResetReason::RtcWatchdog, WATCHDOG_OF_ALL),
-                base::End::Unrecorded,
+                evidence::End::Unrecorded,
                 2,
             ),
-            (hung, base::End::Restart, 2),
+            (hung, evidence::End::Restart, 2),
             // The memory did not outlive that reset.
-            (hung, base::End::Unrecorded, 1),
+            (hung, evidence::End::Unrecorded, 1),
         ] {
             let differs = read(cause, end, starts).unwrap();
             assert!(differs.starts_with("hang: expected"), "{differs}");
@@ -750,7 +756,7 @@ mod tests {
 
     #[test]
     fn an_end_of_another_reason_is_another() {
-        let refused = |reason: &str| base::End::Refused {
+        let refused = |reason: &str| evidence::End::Refused {
             reason: reason.try_into().unwrap(),
         };
         assert_eq!(Told::of(&refused(REFUSED)), Told::Refused(REFUSED));
@@ -761,8 +767,8 @@ mod tests {
     #[test]
     fn a_load_s_fault_at_another_address_is_another() {
         let fault = |mcause, mtval| {
-            Told::of(&base::End::Exception(base::ExceptionFault {
-                trap: base::TrapState {
+            Told::of(&evidence::End::Exception(evidence::ExceptionFault {
+                trap: evidence::TrapState {
                     hart: 0,
                     mcause,
                     mepc: 0,

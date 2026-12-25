@@ -3,8 +3,8 @@
 
 use std::{collections::BTreeSet, fmt, time::Duration};
 
-use oer_hil_host_link::{Boot, CallError, Link};
-use oer_protocols_hil_protocol::{
+use oer_board_host_link::{Boot, CallError, Link};
+use oer_protocols_host_link_wire::{
     Key,
     base::{GetImageKeys, ImageKeysCheck, ImageKeysError},
 };
@@ -36,7 +36,7 @@ impl fmt::Display for KeysError {
 /// Every key the image of `boot` serves, page by page, once the pages are
 /// exactly the set its Hello announced.
 pub(crate) fn served(link: &Link, boot: &Boot) -> Result<BTreeSet<Key>, KeysError> {
-    let mut check = ImageKeysCheck::new(&boot.hello);
+    let mut check = ImageKeysCheck::new(boot.hello.keys);
     let mut keys = Vec::new();
     while let Some(first) = check.next_first() {
         let page = link

@@ -1,6 +1,6 @@
 //! Why the link or one exchange on it failed.
 
-use oer_protocols_hil_protocol::base::RejectReason;
+use oer_protocols_host_link_wire::RejectReason;
 
 /// The link cannot carry the protocol any more: its serial line failed or
 /// closed, or the device broke the wire contract. The first cause is kept.
@@ -20,10 +20,10 @@ pub enum LinkError {
 impl std::fmt::Display for LinkError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Transport(cause) => write!(formatter, "HIL link transport: {cause}"),
-            Self::Protocol(cause) => write!(formatter, "HIL link protocol: {cause}"),
-            Self::Cancelled => formatter.write_str("HIL link cancelled"),
-            Self::NoHello => formatter.write_str("HIL link: no Hello of the running boot"),
+            Self::Transport(cause) => write!(formatter, "host link transport: {cause}"),
+            Self::Protocol(cause) => write!(formatter, "host link protocol: {cause}"),
+            Self::Cancelled => formatter.write_str("host link cancelled"),
+            Self::NoHello => formatter.write_str("host link: no Hello of the running boot"),
         }
     }
 }
@@ -37,10 +37,10 @@ pub enum CallError {
     Rejected(RejectReason),
     /// No response within the timeout. The request may still be running on
     /// the device: its outcome is unconfirmed until a reset ends its boot.
-    Unconfirmed { request_id: u32 },
+    Unconfirmed { request_id: u16 },
     /// The device runs another boot: every operation of the request's boot
-    /// ended with it.
-    Rebooted { boot_id: u64 },
+    /// ended with it. Which one, its Hello says, if that came.
+    Rebooted { boot_id: Option<u64> },
     /// The response's payload does not decode as its type.
     Payload { path: &'static str },
     /// The request did not leave the host: sending it again is safe.
@@ -75,8 +75,13 @@ impl std::fmt::Display for CallError {
                     "request {request_id} got no response; its outcome is unconfirmed"
                 )
             }
-            Self::Rebooted { boot_id } => {
+            Self::Rebooted {
+                boot_id: Some(boot_id),
+            } => {
                 write!(formatter, "the device rebooted into boot {boot_id:016x}")
+            }
+            Self::Rebooted { boot_id: None } => {
+                formatter.write_str("the device rebooted, and its Hello did not come")
             }
             Self::Payload { path } => write!(
                 formatter,

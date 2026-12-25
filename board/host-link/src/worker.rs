@@ -11,10 +11,10 @@ use std::{
     time::Instant,
 };
 
-use oer_protocols_hil_protocol::{DecodeError, FrameDecoder, WireKind};
+use oer_protocols_host_link_wire::{Broken, PLACE, Piece, Receiver};
 use zeroize::Zeroizing;
 
-use crate::{LinkError, Received, Shared, notes::Notes, transport::events::EventPoll};
+use crate::{LinkError, Shared, notes::Notes, transport::events::EventPoll};
 
 /// How long one frame may take to leave the host.
 const WRITE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
@@ -56,7 +56,7 @@ fn serve(
 ) -> Result<(), LinkError> {
     let transport = |error: std::io::Error| LinkError::Transport(error.to_string());
     poll.register(serial, false).map_err(transport)?;
-    let mut decoder = FrameDecoder::new();
+    let mut receiver = Receiver::<PLACE>::new();
     let mut notes = Notes::new();
     let mut buffer = [0_u8; 2048];
     // The frame being written: the worker takes the next one from the
@@ -132,23 +132,27 @@ fn serve(
         };
         let chunk = buffer.get(..length).unwrap_or_default();
         let mut state = shared.lock();
-        let boot = state.boot_id();
-        decoder.feed(WireKind::Event, chunk, |frame| match frame {
-            Ok(frame) => state.receive(Received::from_frame(&frame)),
-            // Another framing is an image of another protocol.
-            Err(error @ DecodeError::FramingVersion) => {
-                state.fail(LinkError::Protocol(error.to_string()));
+        let boots = state.boots();
+        let mut octets = chunk;
+        while let Some(piece) = receiver.next(&mut octets) {
+            match piece {
+                Piece::Frame(frame) => state.receive(&frame),
+                // Another version is an image of another protocol.
+                Piece::Other(Broken::Version(version), _) => {
+                    state.fail(LinkError::Protocol(format!(
+                        "the device speaks version {version} of the link"
+                    )));
+                }
+                // The ROM's text and torn frames show in the counters.
+                Piece::Other(broken, octets) => state.counters.count(broken, octets),
             }
-            // Boot text and torn frames show in the counters.
-            Err(_) => {}
-        });
-        if state.boot_id() != boot {
+        }
+        if state.boots() != boots {
             notes.restart();
         }
         let mut lines = Vec::new();
         notes.feed(chunk, &mut lines);
         state.note(lines);
-        state.counters = decoder.counters();
         shared.changed.notify_all();
         if let Some(error) = state.failure() {
             return Err(error.clone());

@@ -12,7 +12,7 @@ description = "The HIL network scenario: a host on the other end of the device's
 oer-hil-host-harness = { path = "../../host/harness" }
 oer-hil-services-ethernet = { path = "../../services/ethernet" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
-oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
+oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
 oer-protocols-ieee802-wire = { path = "../../../protocols/ieee802/wire" }
 oer-protocols-network-contracts-ethernet = { path = "../../../protocols/network/contracts/ethernet" }
 oer-protocols-network-core = { path = "../../../protocols/network/core" }

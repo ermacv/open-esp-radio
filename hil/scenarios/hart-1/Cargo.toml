@@ -9,9 +9,10 @@ publish = false
 description = "The second hart: tasks on two harts wake each other a million times each way, and a hart that hangs is told by the program's own end"
 
 [dependencies]
+oer-board-host-link = { path = "../../../board/host-link" }
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
+oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
 oer-hil-host-harness = { path = "../../host/harness" }
-oer-hil-host-link = { path = "../../host/link" }
 oer-hil-services-hart-1 = { path = "../../services/hart-1" }
 serde_json = "1.0"
 

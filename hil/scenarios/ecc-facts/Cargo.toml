@@ -11,7 +11,7 @@ description = "The ECC accelerator's facts on the stand: its times and answers a
 [dependencies]
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 oer-portable-values-counter = { path = "../../../portable/values/counter" }
-oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
+oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
 oer-hil-host-harness = { path = "../../host/harness" }
 oer-hil-services-ecc-facts = { path = "../../services/ecc-facts" }
 aes = { version = "0.8.4", default-features = false }

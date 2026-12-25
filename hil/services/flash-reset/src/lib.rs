@@ -39,7 +39,7 @@ pub type FlashPage = [[u32; HALF_WORDS]; 2];
 /// The recorded words one answer carries.
 pub const RECORD_CHUNK: usize = 32;
 
-oer_protocols_hil_protocol::messages! {
+oer_protocols_host_link_wire::messages! {
     endpoint ReadWords = "flash-reset/read-words" => WordsRead;
     endpoint ReadRecord = "flash-reset/read-record" => RecordRead;
     endpoint Pulse = "flash-reset/pulse" => Pulsed;
@@ -434,9 +434,9 @@ pub enum FlashRead {
     OutOfWindow,
 }
 
-oer_protocols_hil_agent::service! {
+oer_protocols_host_link_device::service! {
     /// The flash reset's requests: each a command the boot hart runs.
-    pub enum Request (sessions = false, observer = Observer, commands = Command, commander = Commander) {
+    pub enum Request (observer = Observer, commands = Command, commander = Commander) {
         ReadWords(ReadWords) => command read_words,
         ReadRecord(ReadRecord) => command read_record,
         Pulse(Pulse) => command pulse,

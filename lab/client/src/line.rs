@@ -1,5 +1,5 @@
 //! A console the service runs, as a local socket: the serial line a HIL
-//! link (`oer-hil-host-link`) reads and writes. The harness's devices
+//! link (`oer-board-host-link`) reads and writes. The harness's devices
 //! under test and `cargo fw run` of a HIL image both open their link on it.
 
 use std::{

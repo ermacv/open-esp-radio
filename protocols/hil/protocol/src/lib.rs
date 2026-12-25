@@ -1,23 +1,31 @@
 #![no_std]
 #![forbid(unsafe_code)]
-//! Target-neutral control and evidence protocol for hardware-in-the-loop tests.
+//! What every image under a hardware test tells its host besides what a program over the
+//! [host link](oer_protocols_host_link_wire) tells anybody: what its boot observed about itself,
+//! and how the boot before it ended.
 //!
-//! The wire types contain no board paths, expected image hashes or vendor ABI
-//! versions. The boot evidence of [`base`] is one target's: RISC-V trap
-//! registers (`mcause`, `mepc`, `mtval`, `mstatus`, `mtvec`, `mtvt`), two
-//! harts, a CLIC line word, 192 interrupt sources and reset reasons named
-//! after one vendor's reset sources.
+//! The evidence is one target's: RISC-V trap registers (`mcause`, `mepc`, `mtval`, `mstatus`,
+//! `mtvec`, `mtvt`), two harts, a CLIC line word, 192 interrupt sources and reset reasons named
+//! after one vendor's reset sources. It contains no board paths, expected image hashes or vendor
+//! ABI versions.
 
-// The framework: message identity, framing and the envelope.
-mod envelope;
-mod framing;
-mod key;
-pub use envelope::{Envelope, WireKind};
-pub use framing::{
-    Addressed, DecodeCounters, DecodeError, EncodeError, FRAMING_VERSION, Frame, FrameDecoder,
-    FrameEncoder, MAX_POSTCARD_BYTES, MAX_WIRE_FRAME_BYTES, RequestIdentity,
-};
-pub use key::{Endpoint, Key, Message, Service};
+mod boot;
 
-// The modules: each is a path prefix and a directory.
-pub mod base;
+pub use boot::*;
+
+use postcard_schema::Schema;
+use serde::{Deserialize, Serialize};
+
+oer_protocols_host_link_wire::messages! {
+    endpoint GetBootStatus = "base/boot/get" => BootEvidence;
+    topic BootEvidence = "base/boot";
+}
+
+/// Query the current boot without changing any radio state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct GetBootStatus;
+
+#[cfg(test)]
+extern crate std;
+#[cfg(test)]
+mod tests;

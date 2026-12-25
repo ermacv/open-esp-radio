@@ -1,12 +1,13 @@
 # HIL scenarios
 
 A HIL scenario tests the devices under test from the host. The HIL core
-(`protocols/hil`, `hil/host/link`) only carries data and commands; the
+(`protocols/hil` over the [host link](../protocols/host-link/wire/README.md),
+`board/host-link`) only carries data and commands; the
 harness (`hil/host/harness`) holds a scenario's run: it leases the board
 and runs the cases. Everything a scenario knows lives here or beside the
 product contract it uses.
 
-A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the HIL protocol and the agent.
+A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the host link and the agent.
 
 | Directory | Contents |
 | --- | --- |

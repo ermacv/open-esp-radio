@@ -304,13 +304,13 @@ fn end_lease(client: &mut Client, code: ExitCode) -> ExitCode {
 }
 
 /// Print what the device wrote on `link` beside its frames.
-fn print_notes(link: &oer_hil_host_link::Link) {
+fn print_notes(link: &oer_board_host_link::Link) {
     for note in link.take_notes().lines {
         println!("{note}");
     }
 }
 
-/// `run` of an image whose console speaks the HIL protocol: it prints no
+/// `run` of an image whose console speaks over the host link: it prints no
 /// `OER-RESULT:`, its verdict is its scenario's (`cargo hil run`). The board
 /// is reset into the image and its link opened; the exit says only whether
 /// the built image booted and said Hello within `timeout` (0), or not (2).
@@ -326,9 +326,9 @@ fn hil_run(
         .as_ref()
         .map(|staged| staged.runtime_crc32)
         .ok_or("the image is not staged: it has no identity to check")?;
-    let mut open = |reset| -> Result<oer_hil_host_link::Link> {
+    let mut open = |reset| -> Result<oer_board_host_link::Link> {
         let line = oer_lab_client::line::bridge(console(&mut client, board, reset)?)?;
-        Ok(oer_hil_host_link::Link::start(
+        Ok(oer_board_host_link::Link::start(
             Box::new(line),
             std::sync::Arc::new(oer_os_clock::HostClock::new()),
         )?)
@@ -336,7 +336,7 @@ fn hil_run(
     let deadline = Deadline::after(Instant::now(), timeout);
     let mut link = open(true)?;
     eprintln!(
-        "fw: {} reset into {image}, which speaks the HIL protocol: waiting {}s for its Hello; \
+        "fw: {} reset into {image}, which speaks over the host link: waiting {}s for its Hello; \
          its verdict is its scenario's (`cargo hil run`)",
         board.id,
         timeout.as_secs()
@@ -346,7 +346,7 @@ fn hil_run(
     let mut openings = 0..REOPENS.openings;
     let booted = loop {
         let booted = link.boot(left(&deadline));
-        let closed = matches!(booted, Err(oer_hil_host_link::LinkError::Transport(_)));
+        let closed = matches!(booted, Err(oer_board_host_link::LinkError::Transport(_)));
         if !closed || openings.next().is_none() || deadline.has_passed(Instant::now()) {
             break booted;
         }
@@ -358,7 +358,7 @@ fn hil_run(
     print_notes(&link);
     drop(link);
     let code = match booted {
-        Ok(boot) if boot.hello.image_crc32 == expected => {
+        Ok(boot) if boot.hello.image == expected => {
             println!(
                 "fw: boot {:016x} of {image} said Hello (image {expected:08x})",
                 boot.boot_id
@@ -368,7 +368,7 @@ fn hil_run(
         Ok(boot) => {
             eprintln!(
                 "fw: the board runs image {:08x}, not the built {expected:08x}",
-                boot.hello.image_crc32
+                boot.hello.image
             );
             ExitCode::from(2)
         }

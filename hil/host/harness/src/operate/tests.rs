@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use oer_hil_host_link::test_support::Device;
+use oer_board_host_link::test_support::Device;
 
 use super::*;
 use crate::{
