@@ -121,7 +121,7 @@ fn models(change: impl FnOnce(&mut PhyDevices<AsWritten>)) -> PhyDevices<AsWritt
         WifiBaseband::Enabled,
         AnalogMaster::new(
             HostScript::Idle(HostIdle::AtFirstRead),
-            AnalogAsWritten::new(0),
+            AnalogAsWritten::with_the_sensor_at(WARM_RANGE),
         ),
         AsWritten,
     );
@@ -153,8 +153,11 @@ fn models(change: impl FnOnce(&mut PhyDevices<AsWritten>)) -> PhyDevices<AsWritt
 /// The models' sensor code, which reads [`WARM`].
 const WARM_CODE: u8 = 183;
 
-/// The temperature the models' sensor reads, at the range the read
-/// selects: above 94, in another Wi-Fi PHY-I2C band than a state at zero,
+/// The byte of the range that holds it, DAC 5's, where an earlier reading
+/// left the sensor.
+const WARM_RANGE: u8 = 0x25;
+
+/// The temperature the models' sensor reads in that range: above 94, in another Wi-Fi PHY-I2C band than a state at zero,
 /// so a pass from it changes the band.
 const WARM: i16 = 115;
 
@@ -267,7 +270,6 @@ const fn at(celsius: i16) -> crate::PhyTemperatureOutcome {
         temperature: celsius,
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
         next_dac: 15,
-        found_dac: 15,
     }
 }
 
@@ -764,8 +766,10 @@ fn in_the_channel_s_bus(last: Option<(WaitSite, Cause)>) -> bool {
 
 fn stuck_from(commands: usize) -> PhyDevices<AsWritten> {
     models(|devices| {
-        devices.analog =
-            AnalogMaster::new(HostScript::StuckFrom(commands), AnalogAsWritten::new(0));
+        devices.analog = AnalogMaster::new(
+            HostScript::StuckFrom(commands),
+            AnalogAsWritten::behind_the_sensor_s_power_on(),
+        );
     })
 }
 

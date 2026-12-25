@@ -256,7 +256,10 @@ fn a_bus_wait_of_the_bluetooth_control_that_runs_out_is_kept_in_the_record() {
         AnalogAsWritten, AnalogMaster, HostScript,
     };
     let mut models = devices(Conversion::After(0), IDLE);
-    models.analog = AnalogMaster::new(HostScript::StuckFrom(0), AnalogAsWritten::new(0));
+    models.analog = AnalogMaster::new(
+        HostScript::StuckFrom(0),
+        AnalogAsWritten::behind_the_sensor_s_power_on(),
+    );
     let mut log = JournalLog::new(models);
     let (answer, record) = on(&mut log, |timer, registers, record| {
         super::super::super::bluetooth::bluetooth_tx_power::<_, _>(
@@ -296,7 +299,7 @@ fn the_power_level_s_take_down_runs_the_exit_after_the_control_s_fault() {
     use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
     let take_down = |control: HostScript, pbus: PbusScript| {
         let mut models = devices(Conversion::After(0), pbus);
-        models.analog = AnalogMaster::new(control, AnalogAsWritten::new(0));
+        models.analog = AnalogMaster::new(control, AnalogAsWritten::behind_the_sensor_s_power_on());
         let mut log = JournalLog::new(models);
         on(&mut log, |timer, registers, record| {
             let mut level = BluetoothTxPowerLevel::<_, _> {

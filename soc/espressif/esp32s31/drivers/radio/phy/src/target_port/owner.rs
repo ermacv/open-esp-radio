@@ -40,7 +40,7 @@
 
 use core::mem::MaybeUninit;
 
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
+use oer_soc_espressif_esp32s31_drivers_temperature_sensor::Settled;
 use oer_soc_espressif_esp32s31_hal::radio::domain::{
     PhyHardware, PhyModule, PhyTakeDown, RadioDomain, Written,
 };
@@ -315,10 +315,16 @@ registered_view!(RfClosed);
 /// modem's register bus), a new state is written, `PHY_CALIBRATION` is held,
 /// the registration runs over the state and `PHY_CALIBRATION` is released
 /// after it whatever its outcome. RF is open at its success.
+///
+/// It reads the sensor eight times, the last four 72 to 220 µs apart. A
+/// temperature that crosses an end of its range between two of these has the
+/// next reading made within the 300 µs behind the range's write
+/// (`BEHIND_A_RANGE`): the vendor's procedure has the same, no plain function
+/// waits that long, and the next tracking pass reads again.
 #[must_use = "PHY registration must be driven to a terminal result"]
 pub async fn register<'p, 'a, T, P, O>(
     place: &'p mut PhyPlace<'a, T, P>,
-    sensor: &PoweredTemperature<'_, P>,
+    mut sensor: Settled<'_, '_, P, impl oer_portable_time_contracts_clock::Clock>,
     observer: O,
 ) -> Result<Phy<'p, 'a, T, P>, PhyFault>
 where
@@ -342,8 +348,13 @@ where
     // The calibration module held for the registration; released when
     // the guard goes, whatever its outcome.
     let mut calibrating = clocked.calibrating();
-    let result =
-        register_state::<_, O>(*timer, &mut calibrating.sensed(sensor), state, observer).await;
+    let result = register_state::<_, O>(
+        *timer,
+        &mut calibrating.sensed(sensor.reader()),
+        state,
+        observer,
+    )
+    .await;
     drop(calibrating);
     let channel = result?;
     // REDUNDANT: `WIFI_ENABLE` written 1 at the open's end, as ESP-IDF's
@@ -383,7 +394,7 @@ where
     /// not hold.
     pub fn select_channel<O: PhyObserver>(
         self,
-        sensor: &PoweredTemperature<'_, P>,
+        mut sensor: Settled<'_, '_, P, impl oer_portable_time_contracts_clock::Clock>,
         request: ChannelRequest,
         observer: &mut O,
     ) -> Result<Self, PhyFault> {
@@ -393,7 +404,7 @@ where
             let mut clocked = place.module.clocked();
             super::channel::channel::<_, _, _>(
                 place.timer,
-                &mut clocked.sensed(sensor),
+                &mut clocked.sensed(sensor.reader()),
                 observer,
                 &mut place.state,
                 crate::analog::pbus::ForceTxRxDepth::Outermost,
@@ -420,7 +431,7 @@ where
     /// stays open; nothing of the pass ran.
     pub fn measure_temperature<O: PhyObserver>(
         &mut self,
-        sensor: &PoweredTemperature<'_, P>,
+        mut sensor: Settled<'_, '_, P, impl oer_portable_time_contracts_clock::Clock>,
         observer: &mut O,
     ) -> Result<Measured, PhyFault> {
         let PhyPlace {
@@ -430,7 +441,12 @@ where
             ..
         } = &mut *self.place;
         let mut clocked = module.clocked();
-        super::pass::measure(*timer, &mut clocked.sensed(sensor), state, observer)
+        super::pass::measure(
+            *timer,
+            &mut clocked.sensed(sensor.reader()),
+            state,
+            observer,
+        )
     }
 
     /// Run one tracking pass with the protocols running, as the vendor's
@@ -449,7 +465,7 @@ where
     /// A child's. RF is out.
     pub fn track<O: PhyObserver>(
         self,
-        sensor: &PoweredTemperature<'_, P>,
+        mut sensor: Settled<'_, '_, P, impl oer_portable_time_contracts_clock::Clock>,
         mut observer: O,
         decided: Decided,
     ) -> Result<(Self, PhyParamTrackingOutcome), PhyFault> {
@@ -494,7 +510,7 @@ where
     P: RadioPlacement,
 {
     /// Close RF: the last `esp_phy_disable`. The temperature preflight (over
-    /// the powered `sensor` lent for this operation) and `phy_close_rf` run
+    /// the settled `sensor`, which this operation takes) and `phy_close_rf` run
     /// and `PHY` is released; the sensor's switch-off (`phy_xpd_tsens`, the
     /// override's release) is its owner's, after this close. The
     /// registration stays, for [`RfClosed::wake`].
@@ -505,7 +521,7 @@ where
     /// module's clocks stay held for the take-down.
     pub fn close(
         self,
-        sensor: &PoweredTemperature<'_, P>,
+        mut sensor: Settled<'_, '_, P, impl oer_portable_time_contracts_clock::Clock>,
     ) -> Result<RfClosed<'g, 'a, T, P>, PhyFault> {
         let Self { place, channel } = self;
         place.rf = RfState::Out;
@@ -518,7 +534,7 @@ where
         let timer = *timer;
         let mut clocked = module.clocked();
         {
-            let mut registers = clocked.sensed(sensor);
+            let mut registers = clocked.sensed(sensor.reader());
             // REDUNDANT: `WIFI_ENABLE` written 0 at the close's start, as
             // ESP-IDF's adapter does before `esp_phy_disable`
             // (`esp_phy_disable_wrapper`: `phy_wifi_enable_set(0)`). The close

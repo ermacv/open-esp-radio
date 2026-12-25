@@ -147,7 +147,6 @@ impl PhyTxIqInitOutcome {
             sensor_range:
                 oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To125,
             next_dac: 0,
-            found_dac: 0,
         },
     };
 }

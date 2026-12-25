@@ -381,7 +381,11 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         match session::session(
             session::Radio {
                 place: phy,
-                sensor: &mut session.sensor,
+                sensor:
+                    oer_soc_espressif_esp32s31_drivers_temperature_sensor::TemperatureSensor::take(
+                        &mut session.sensor,
+                        &mut session.sar,
+                    ),
                 timer: &phy_timer,
             },
             session.wifi,

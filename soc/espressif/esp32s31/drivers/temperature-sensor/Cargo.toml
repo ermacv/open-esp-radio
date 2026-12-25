@@ -1,0 +1,23 @@
+[package]
+name = "oer-soc-espressif-esp32s31-drivers-temperature-sensor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "ESP32-S31 temperature sensor: powered with the moment from which it can be read, and lent for a reading once that is reached"
+readme = "README.md"
+
+[dependencies]
+oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
+oer-portable-time-values = { path = "../../../../../portable/time/values" }
+oer-soc-espressif-esp32s31-hal = { path = "../../hal" }
+
+[dev-dependencies]
+oer-portable-time-contracts-settle = { path = "../../../../../portable/time/contracts/settle" }
+oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
+oer-soc-espressif-esp32s31-hal = { path = "../../hal", features = ["test-support"] }
+oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
+
+[lints]
+workspace = true

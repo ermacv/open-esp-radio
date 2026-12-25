@@ -19,6 +19,7 @@ oer-protocols-ieee80211-wire = { path = "../../../../../../protocols/ieee80211/w
 oer-soc-espressif-esp32s31-hal = { path = "../../../hal" }
 oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../ieee80211" }
 oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../phy" }
+oer-soc-espressif-esp32s31-drivers-temperature-sensor = { path = "../../temperature-sensor" }
 
 [dev-dependencies]
 oer-soc-espressif-esp32s31-hal = { path = "../../../hal", features = ["test-support"] }

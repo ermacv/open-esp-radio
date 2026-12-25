@@ -1,10 +1,11 @@
 #![no_std]
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::ChipPlacement;
+use oer_soc_espressif_esp32s31_drivers_temperature_sensor::Settled;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{NoopPhyObserver, RfOpen, wait::WaitTally};
 
 /// A channel selection takes the view: its success gives the next, its
 /// failure leaves RF out; the view it took is not used after it.
-pub fn after_selection<T>(open: RfOpen<'_, '_, T>, sensor: &PoweredTemperature<'_>)
+pub fn after_selection<T>(open: RfOpen<'_, '_, T>, sensor: Settled<'_, '_, ChipPlacement, T>)
 where
     T: oer_portable_time_contracts_clock::Timer
         + oer_portable_time_contracts_settle::SettleCounter

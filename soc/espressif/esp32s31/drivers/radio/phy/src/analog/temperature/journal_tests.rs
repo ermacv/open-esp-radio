@@ -207,7 +207,6 @@ const fn outcome(
         temperature,
         sensor_range,
         next_dac,
-        found_dac: next_dac,
     }
 }
 
@@ -254,7 +253,7 @@ fn a_read_in_each_range_applies_that_range_s_offset() {
 
 #[test]
 fn a_table_dac_selects_its_range_and_a_temperature_outside_it_writes_the_named_one() {
-    for (dac, code, expected, primed, after) in [
+    for (dac, code, expected, after) in [
         // In its range: the DAC's read alone.
         (
             15,
@@ -264,7 +263,6 @@ fn a_table_dac_selects_its_range_and_a_temperature_outside_it_writes_the_named_o
                 oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
                 15,
             ),
-            None,
             None,
         ),
         (
@@ -276,7 +274,6 @@ fn a_table_dac_selects_its_range_and_a_temperature_outside_it_writes_the_named_o
                 7,
             ),
             None,
-            None,
         ),
         // Out of its range above and below.
         (
@@ -287,7 +284,6 @@ fn a_table_dac_selects_its_range_and_a_temperature_outside_it_writes_the_named_o
                 oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
                 7,
             ),
-            None,
             Some(7),
         ),
         (
@@ -298,7 +294,6 @@ fn a_table_dac_selects_its_range_and_a_temperature_outside_it_writes_the_named_o
                 oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
                 11,
             ),
-            None,
             Some(11),
         ),
         // Out of the first range above its top: the same DAC written again,
@@ -311,54 +306,29 @@ fn a_table_dac_selects_its_range_and_a_temperature_outside_it_writes_the_named_o
                 oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To125,
                 5,
             ),
-            None,
             Some(5),
-        ),
-        // The reset DAC: primed to the first range's, then in and out of it.
-        (
-            0,
-            100,
-            outcome(
-                79,
-                oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To125,
-                5,
-            ),
-            Some(5),
-            None,
-        ),
-        (
-            0,
-            0,
-            outcome(
-                35,
-                oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To125,
-                15,
-            ),
-            Some(5),
-            Some(15),
         ),
     ] {
         let run = read(idle(dac, code));
-        // The outcome names the DAC the read found, the reset one included.
-        let expected = PhyTemperatureOutcome {
-            found_dac: dac,
-            ..expected
-        };
         assert_eq!(run.result, Ok(expected), "{dac} {code}");
-        assert_eq!(run.dac_written(), after.or(primed), "{dac} {code}");
+        assert_eq!(run.dac_written(), after, "{dac} {code}");
         assert_eq!(run.record, PhyRecord::CLEAN);
-        let steps: Vec<Step> = [Some(Step::ReadDac), primed.map(Step::WriteDac)]
-            .into_iter()
-            .chain([Some(Step::ReadCode), after.map(Step::WriteDac)])
-            .flatten()
-            .collect();
+        let steps: Vec<Step> = [
+            Some(Step::ReadDac),
+            Some(Step::ReadCode),
+            after.map(Step::WriteDac),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         same_order(|| idle(dac, code), &steps);
     }
 }
 
 #[test]
 fn a_dac_outside_the_table_is_the_hardware_s_fault_and_nothing_is_sampled_or_written() {
-    for dac in [1, 4, 6, 9, 12, 14] {
+    // Zero is what the byte reads while the analog side has no power.
+    for dac in [0, 1, 4, 6, 9, 12, 14] {
         let run = read(idle(dac, 100));
         assert_eq!(run.result, Err(PhyFault), "{dac}");
         assert_eq!(run.analog().commands(), 1);
@@ -373,16 +343,11 @@ fn a_dac_outside_the_table_is_the_hardware_s_fault_and_nothing_is_sampled_or_wri
 
 #[test]
 fn the_read_stops_at_each_command_and_records_it() {
-    // The reset DAC and a code below the first range: every command of the
-    // read, the DAC's read, the prime's two and the range's two.
-    let steps = [
-        Step::ReadDac,
-        Step::WriteDac(5),
-        Step::ReadCode,
-        Step::WriteDac(15),
-    ];
-    for command in 0..5 {
-        let stuck = || devices(HostScript::StuckFrom(command), 0, 0);
+    // A code below the first range: every command of the read, the DAC's
+    // read and the range's two.
+    let steps = [Step::ReadDac, Step::ReadCode, Step::WriteDac(15)];
+    for command in 0..3 {
+        let stuck = || devices(HostScript::StuckFrom(command), 5, 0);
         let run = read(stuck());
         assert_eq!(run.result, Err(PhyFault), "{command}");
         assert_eq!(run.analog().commands(), command + 1);
@@ -399,13 +364,13 @@ fn the_read_stops_at_each_command_and_records_it() {
 
 #[test]
 fn the_read_s_bound_is_its_longest_run_each_wait_at_its_longest() {
-    let longest = read(idle(0, 0));
+    let longest = read(idle(5, 0));
     assert_eq!(
         longest.analog().commands() as u64 * COMMAND_LONGEST,
         TEMPERATURE_BOUND.as_micros()
     );
     for idle in HostIdle::every_for(OBSERVATION_BOUND) {
-        let run = read(devices(HostScript::Idle(idle), 0, 0));
+        let run = read(devices(HostScript::Idle(idle), 5, 0));
         let waits = run.analog().commands() as u64 * COMMAND_WAITS;
         assert!(
             u64::from(run.micros) <= TEMPERATURE_BOUND.as_micros() + waits * SAMPLE_PAST,

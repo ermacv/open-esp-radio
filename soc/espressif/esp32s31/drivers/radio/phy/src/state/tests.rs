@@ -8,7 +8,6 @@ fn rfpll_tracking_reference_is_initialized_and_committed_only_on_update() {
         temperature: 20,
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
         next_dac: 4,
-        found_dac: 4,
     });
     assert_eq!(
         state.rfpll_tracking_request(crate::channel::REGISTRATION_CHANNEL),
@@ -23,7 +22,6 @@ fn rfpll_tracking_reference_is_initialized_and_committed_only_on_update() {
         temperature: 25,
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
         next_dac: 4,
-        found_dac: 4,
     });
     assert_eq!(
         state
@@ -48,7 +46,6 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
         temperature: 20,
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
         next_dac: 15,
-        found_dac: 15,
     });
     // A cold registration commits the common reference with its RX-gain
     // tables, not at its temperature step.
@@ -63,7 +60,6 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
         temperature: 55,
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
         next_dac: 15,
-        found_dac: 15,
     });
     state.commit_common_reference(Temperature::from_sensor_units(50));
     assert_eq!(state.calibration_references(), (55, 50, 20));
@@ -83,7 +79,6 @@ fn the_inputs_are_each_branch_s_shift_from_the_measurement_and_the_time_since() 
         temperature: 20,
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
         next_dac: 15,
-        found_dac: 15,
     });
     state.commit_rx_gain_tables();
     state.commit_rfpll_tracking(10);
@@ -110,7 +105,6 @@ fn the_tracking_s_gain_base_is_written_with_its_temperature() {
         temperature: 25,
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
         next_dac: 4,
-        found_dac: 4,
     });
     assert_eq!(
         state.tx_power_tracking_parameters(),
@@ -190,7 +184,6 @@ fn registration_restarts_power_tracking_from_the_power_reference() {
         temperature,
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
         next_dac: 15,
-        found_dac: 15,
     };
     let mut state = PhyState::new(PhyConfig::production());
     state.apply_register_temperature_outcome(temperature(23));
@@ -213,7 +206,6 @@ fn the_rx_iq_root_carries_tx_iq_s_loopback_coefficient() {
             sensor_range:
                 oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
             next_dac: 15,
-            found_dac: 15,
         },
     };
     state.apply_tx_chain_temperature();
@@ -283,7 +275,6 @@ fn calibration_outputs_have_named_cache_fields() {
         temperature: -37,
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
         next_dac: 11,
-        found_dac: 11,
     });
     state.apply_dcode_outcome(PhyDcodeOutcome {
         codes: [1, 2, 3, 4, 5, 6, 7, 8],

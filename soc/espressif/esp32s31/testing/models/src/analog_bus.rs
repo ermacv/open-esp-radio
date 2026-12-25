@@ -29,7 +29,7 @@ use oer_portable_values_bounded::bits::U32;
 /// bus's view.
 pub use oer_soc_espressif_esp32s31_pac::i2c_ana_mst::dictionaries::ReadWrite;
 use oer_soc_espressif_esp32s31_pac::{
-    analog_i2c::{Address, Host},
+    analog_i2c::{self, Address, Host},
     i2c_ana_mst::{I2cAnaMst, i2c0_ctrl, i2c1_ctrl},
     instances,
 };
@@ -57,6 +57,7 @@ pub trait AnalogSpace {
 /// last write left, and before the first write the fill.
 pub struct AnalogAsWritten {
     fill: u8,
+    sensor: u8,
     bytes: Cell<BTreeMap<Address, u8>>,
 }
 
@@ -73,6 +74,26 @@ impl AnalogAsWritten {
     pub const fn new(fill: u8) -> Self {
         Self {
             fill,
+            sensor: fill,
+            bytes: Cell::new(BTreeMap::new()),
+        }
+    }
+
+    /// Every register unwritten, reading zero, but the temperature sensor's
+    /// range, which reads what the reset of its analog side leaves: the
+    /// range of DAC 15 and the bit above it.
+    /// SOURCE: HW_S31_TSENS_RANGE_BEHIND_POWER_ON_20261225.
+    pub const fn behind_the_sensor_s_power_on() -> Self {
+        Self::with_the_sensor_at(0x2f)
+    }
+
+    /// Every register unwritten, reading zero, but the temperature sensor's
+    /// range, which reads `byte`: a sensor that an earlier reading left in
+    /// another range.
+    pub const fn with_the_sensor_at(byte: u8) -> Self {
+        Self {
+            fill: 0,
+            sensor: byte,
             bytes: Cell::new(BTreeMap::new()),
         }
     }
@@ -106,7 +127,13 @@ impl AnalogSpace for AnalogAsWritten {
     }
 
     fn answer(&self, address: Address, _: RunInstant) -> u8 {
-        self.byte(address).unwrap_or(self.fill)
+        self.byte(address).unwrap_or_else(|| {
+            if address == analog_i2c::saradc::i2c_saradc_tsens_dac::I2C_SARADC_TSENS_DAC.address() {
+                self.sensor
+            } else {
+                self.fill
+            }
+        })
     }
 }
 
@@ -182,7 +209,7 @@ impl AnalogMaster<AnalogAsWritten> {
     pub const fn idle() -> Self {
         Self::new(
             HostScript::Idle(HostIdle::AtFirstRead),
-            AnalogAsWritten::new(0),
+            AnalogAsWritten::behind_the_sensor_s_power_on(),
         )
     }
 }

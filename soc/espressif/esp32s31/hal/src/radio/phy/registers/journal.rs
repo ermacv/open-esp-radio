@@ -12,7 +12,7 @@ use super::{
     AgcRegisters, BasebandRegisters, ClockRegisters, FrequencyRegisters, PhyPlacement,
     RadioPhyParts, RadioPhyRegisters, RadioPlacement,
 };
-use crate::peripherals::temperature_sensor::TemperatureDevice;
+use crate::peripherals::temperature_sensor::{SarSide, TemperatureDevice};
 use crate::radio::{domain::PhyHardware, phy::route::PhyRouteState};
 use crate::system::owner::SensedHardware;
 
@@ -125,10 +125,10 @@ pub fn with_powered_sensed_hardware<'l, A: Answers, M: Copy, R>(
     power: SensorPower,
     run: impl FnOnce(&mut SensedHardware<'_, JournalPlacement<'l, A, M>>) -> R,
 ) -> Result<R, HostTooSmall> {
-    lend(log, memories, |hardware, sensor| {
-        let powered = match power {
-            SensorPower::ForRegistration => sensor.power_on_for_registration(|| {}),
-            SensorPower::Plain => sensor.power_on(|| {}),
+    lend(log, memories, |hardware, sensor, sar| {
+        let mut powered = match power {
+            SensorPower::ForRegistration => sensor.power_on_for_registration(sar, || {}),
+            SensorPower::Plain => sensor.power_on(sar, || {}),
         };
         run(&mut SensedHardware::new(hardware, powered.reader()))
     })
@@ -142,7 +142,7 @@ pub fn with_sensed_hardware<'l, A: Answers, M: Copy, R>(
     memories: RadioMemories,
     run: impl FnOnce(&mut SensedHardware<'_, JournalPlacement<'l, A, M>>) -> R,
 ) -> Result<R, HostTooSmall> {
-    lend(log, memories, |hardware, sensor| {
+    lend(log, memories, |hardware, sensor, _sar| {
         run(&mut SensedHardware::new(
             hardware,
             sensor.reader_taken_as_powered(),
@@ -155,9 +155,12 @@ pub fn with_sensed_hardware<'l, A: Answers, M: Copy, R>(
 pub fn with_temperature_device<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
     memories: RadioMemories,
-    run: impl FnOnce(&mut TemperatureDevice<JournalPlacement<'l, A, M>>) -> R,
+    run: impl FnOnce(
+        &mut TemperatureDevice<JournalPlacement<'l, A, M>>,
+        &mut SarSide<JournalPlacement<'l, A, M>>,
+    ) -> R,
 ) -> Result<R, HostTooSmall> {
-    lend(log, memories, |_hardware, sensor| run(sensor))
+    lend(log, memories, |_hardware, sensor, sar| run(sensor, sar))
 }
 
 /// The PHY's registers and the temperature sensor's device over
@@ -168,12 +171,14 @@ fn lend<'l, A: Answers, M: Copy, R>(
     run: impl for<'h> FnOnce(
         PhyHardware<'h, JournalPlacement<'l, A, M>>,
         &'h mut TemperatureDevice<JournalPlacement<'l, A, M>>,
+        &'h mut SarSide<JournalPlacement<'l, A, M>>,
     ) -> R,
 ) -> Result<R, HostTooSmall> {
     let Parts {
         mut registers,
         mut bus,
         mut sensor,
+        mut sar,
     } = parts(log, memories)?;
     let mut restore = PhyRouteState::new(crate::radio::phy::registration::PhyRegistration::new());
     Ok(run(
@@ -183,6 +188,7 @@ fn lend<'l, A: Answers, M: Copy, R>(
             bus: &mut bus,
         },
         &mut sensor,
+        &mut sar,
     ))
 }
 
@@ -195,17 +201,21 @@ pub fn with_phy_module<'l, A: Answers, M: Copy, R>(
     memories: RadioMemories,
     run: impl FnOnce(
         crate::radio::domain::PhyModule<'_, JournalPlacement<'l, A, M>>,
-        TemperatureDevice<JournalPlacement<'l, A, M>>,
+        (
+            TemperatureDevice<JournalPlacement<'l, A, M>>,
+            SarSide<JournalPlacement<'l, A, M>>,
+        ),
     ) -> R,
 ) -> Result<R, HostTooSmall> {
     let Parts {
         registers,
         mut bus,
         sensor,
+        sar,
     } = parts(log, memories)?;
     let mut radio = domain(log, memories, registers)?;
     let mut right = crate::radio::domain::PhyStateRight::issued();
-    let answer = run(radio.phy_module(&mut right, &mut bus), sensor);
+    let answer = run(radio.phy_module(&mut right, &mut bus), (sensor, sar));
     right.returned();
     Ok(answer)
 }
@@ -286,6 +296,7 @@ struct Parts<'l, A: Answers, M: Copy> {
         Journal<'l, A, M>,
     >,
     sensor: TemperatureDevice<JournalPlacement<'l, A, M>>,
+    sar: SarSide<JournalPlacement<'l, A, M>>,
 }
 
 /// The parts over `memories` of `log`.
@@ -404,12 +415,12 @@ fn parts<A: Answers, M: Copy>(
     let sensor = TemperatureDevice::of_parts(
         lp_periclkrst,
         oer_ip_espressif_tsens_block::Sensor::new(tsens_control),
-        pmu_sar_i2c,
     );
     Ok(Parts {
         registers,
         bus,
         sensor,
+        sar: SarSide::of_part(pmu_sar_i2c),
     })
 }
 

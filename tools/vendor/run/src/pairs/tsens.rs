@@ -11,7 +11,7 @@
 //! functions on `pin:esp32s31/rom`.
 
 use oer_portable_machine_model::AsWritten;
-use oer_soc_espressif_esp32s31_drivers_radio_phy::selected_from;
+use oer_soc_espressif_esp32s31_drivers_radio_phy::fault::PhyFault;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     PhyConfig, PhyState, observe_temperature_with_hal,
 };
@@ -28,7 +28,6 @@ use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::temperature::SensorOutput;
 use oer_soc_espressif_esp32s31_testing_models::phy::temperature::TemperatureSensor;
-use oer_soc_espressif_esp32s31_testing_models::phy::temperature::code_of;
 
 use super::{Devices, Pair, Start, Step};
 
@@ -51,7 +50,8 @@ const fn case(dac: u8, code: u8) -> Case {
     Case { dac, code }
 }
 
-/// Every DAC of the table and the reset's, each with a code that keeps its
+/// Every DAC of the table and one outside it (zero, which the byte reads
+/// while the analog side has no power), each with a code that keeps its
 /// range and one that leaves it.
 const CASES: [Case; 12] = [
     case(5, 0),
@@ -85,10 +85,7 @@ pub const PAIR: Pair<Case> = Pair {
     models,
     run_ours,
     answered: &[],
-    differences: &[
-        "the DAC at reset is primed to DAC 5",
-        "each side selects from the range it entered with",
-    ],
+    differences: &["a DAC outside the table ends the read"],
     expected: super::Expected::Call(expected),
 };
 
@@ -111,7 +108,7 @@ fn models(case: Case) -> Devices {
 
 /// Ours: the read over a fresh state, and how it ended.
 fn run_ours<'c>(
-    _case: Case,
+    case: Case,
     counter: &crate::ours::Counting<'c, Devices>,
     log: &'c oer_portable_machine_model::JournalLog<
         Devices,
@@ -123,9 +120,12 @@ fn run_ours<'c>(
     oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware(
         log,
         memories,
-        |hardware| {
-            observe_temperature_with_hal(counter, hardware, &mut state)
-                .map_err(|fault| format!("{fault:?}"))
+        |hardware| match (
+            Range::of_dac(case.dac),
+            observe_temperature_with_hal(counter, hardware, &mut state),
+        ) {
+            (Some(_), Ok(())) | (None, Err(PhyFault)) => Ok(()),
+            (_, ended) => Err(format!("{ended:?}")),
         },
     )
     .map_err(|error| format!("{error:?}"))
@@ -141,88 +141,33 @@ fn of_dac(step: &Step) -> Option<Command> {
     }
 }
 
-/// The field write of `template` (the vendor's own: its read of the DAC's
-/// register and its write, with the master's words and the time between)
-/// as it reads `found` and writes `written` in the DAC's field.
-fn field_write(template: &[Step], found: u8, written: u8) -> Vec<Step> {
-    template
-        .iter()
-        .map(|step| match of_dac(step) {
-            Some(command) => Step::Command(Command {
-                byte: DAC.insert_truncated(
-                    command.byte,
-                    match command.direction {
-                        ReadWrite::Read => found,
-                        ReadWrite::Write => written,
-                    },
-                ),
-                ..command
-            }),
-            None => *step,
-        })
-        .collect()
-}
-
 /// How ours differs from the vendor's `phy_tsens_temp_read`, computed from
-/// the vendor's steps. The vendor's steps are three parts: the DAC's read
-/// (to its command), the sensor's code (`lp_tsens`'s control word, the
-/// next access), and the range's field write (a read of the DAC's
-/// register, then its write), present where the vendor writes.
+/// the vendor's steps.
 ///
-/// 1. **The DAC at reset is primed.** Where the read finds DAC 0 (a cold
-///    start's), the vendor's `phy_tsens_dac_to_index(0)` gives index 5 of
-///    its five-entry table and reads past its end; ours writes the first
-///    range's DAC, 5, by a field write right after the read, and takes that
-///    range. SOURCE: HIL_OPEN_PHY_COLD_2026_07_28 (a cold start reaches the
-///    first pass with DAC 0), ROM_REV0_PHY_TSENS (the index past the
-///    table), VENDOR_ORACLE_OPEN_TEMPERATURE_POWER (the vendor's handoff
-///    writes DAC 5 first); the owner's word, 2026-12-13.
-/// 2. **Each side selects from the range it entered with.** After the
-///    prime ours selects from DAC 5's range and the code
-///    (`selected_from(Dac5, code)`); the vendor from the entry it read past
-///    its table. Ours writes its selection by the same field write,
-///    reading DAC 5, where DAC 5's range does not hold the code's
-///    temperature, and writes nothing where it does. SOURCE: as 1.
+/// **A DAC outside the table ends the read.** The vendor's
+/// `phy_tsens_dac_to_index` gives index 5 of its five-entry table for it,
+/// and he reads past its end; ours makes no step after the DAC's read and
+/// answers a fault. SOURCE: ROM_REV0_PHY_TSENS (the index past the table).
+/// Behind the sensor's power-on no such DAC was seen on three boards
+/// (HW_S31_TSENS_RANGE_BEHIND_POWER_ON_20261225).
 ///
 /// Every other step is the vendor's, exactly: at any DAC of the table the
 /// two are the same.
 fn expected(vendor: &[Step]) -> Vec<Step> {
-    // Where the vendor's steps are not of these three parts, ours is
-    // expected to be the vendor's and the pair parts on it.
-    let Some((read_end, found)) = vendor
-        .iter()
-        .enumerate()
-        .find_map(|(at, step)| of_dac(step).map(|command| (at, DAC.extract(command.byte))))
-    else {
-        return vendor.to_vec();
-    };
-    if found != 0 {
-        return vendor.to_vec();
-    }
-    let Some((code_at, measured)) = vendor
-        .iter()
-        .enumerate()
-        .skip(read_end.saturating_add(1))
-        .find_map(|(at, step)| match step {
-            Step::Access(access) => Some((at, code_of(access.value))),
-            _ => None,
+    let outside = vendor.iter().position(|step| {
+        of_dac(step).is_some_and(|command| {
+            command.direction == ReadWrite::Read
+                && Range::of_dac(DAC.extract(command.byte)).is_none()
         })
-    else {
-        return vendor.to_vec();
-    };
-    let (head, rest) = vendor.split_at(read_end.saturating_add(1));
-    let (between, rest) = rest.split_at(code_at.saturating_sub(read_end.saturating_add(1)));
-    let (code, template) = rest.split_at(1);
-    let prime = Range::To125;
-    let next = selected_from(prime, measured);
-    let mut out: Vec<Step> = head.to_vec();
-    out.extend(field_write(template, found, prime.dac()));
-    out.extend_from_slice(between);
-    out.extend_from_slice(code);
-    if next != prime {
-        out.extend(field_write(template, prime.dac(), next.dac()));
+    });
+    match outside {
+        Some(read) => vendor
+            .iter()
+            .take(read.saturating_add(1))
+            .copied()
+            .collect(),
+        None => vendor.to_vec(),
     }
-    out
 }
 
 #[cfg(test)]

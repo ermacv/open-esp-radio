@@ -12,42 +12,38 @@
 //! cell.
 //!
 //! The sensor is a device above the PHY (`hal::peripherals::temperature_sensor`):
-//! its owner powers it and lends the powered sensor to each operation that
-//! reads it. This procedure runs over that loan's atoms (the code, the DAC
+//! its owner powers it, waits until it can be read and lends it to each
+//! operation that reads it. This procedure runs over that loan's atoms (the code, the DAC
 //! field's read and write over the bus) and needs no RF open: any
 //! operation lent the powered sensor and the bus may call it.
 //!
 //! A DAC outside the sensor's table is the hardware's fault instead of the
-//! ROM's out-of-bounds default index. The reset value zero is handled
-//! apart: a cold start on hardware observed it before the first baseband
-//! temperature pass, and the vendor-oracle handoff primes the same field to
-//! the first ROM range (DAC 5) before entering the open channel graph.
+//! ROM's out-of-bounds default index: none stands behind the sensor's
+//! power-on (HW_S31_TSENS_RANGE_BEHIND_POWER_ON_20261225).
 
 #[cfg(test)]
 mod journal_tests;
 mod procedure;
 
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range;
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{Code, Range};
 #[cfg(test)]
 pub(crate) use procedure::TEMPERATURE_BOUND;
 pub use procedure::selected_from;
 pub(crate) use procedure::temperature;
 
-/// A temperature read: the temperature, the range it was read in, the DAC it left the sensor at, and the DAC it found on the bus (zero,
-/// the reset value, before the read primed the first range's).
+/// A temperature read: the temperature, the range it was read in, and the DAC it left the sensor at.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTemperatureOutcome {
     pub temperature: i16,
     pub sensor_range: Range,
     pub next_dac: u8,
-    pub found_dac: u8,
 }
 
 /// Exact arithmetic of ROM `phy_code_to_temp`.
-pub const fn temperature_from_code(code: u8, calibration: i8) -> i16 {
+pub const fn temperature_from_code(code: Code, calibration: i8) -> i16 {
     // The ROM's 32-bit arithmetic: a byte times 44 and a signed byte times
     // 2 788 cannot wrap.
-    let scaled = (code as i32)
+    let scaled = (code.get() as i32)
         .wrapping_mul(44)
         .wrapping_add((calibration as i32).wrapping_mul(-2_788));
     if scaled > 27_151 {
@@ -65,7 +61,7 @@ pub const fn temperature_from_code(code: u8, calibration: i8) -> i16 {
 
 #[cfg(test)]
 mod tests {
-    use super::temperature_from_code;
+    use super::{Code, temperature_from_code};
 
     /// `phy_code_to_temp`'s two clamps: a scaled code past 27 151 reads
     /// 250, a temperature below −200 reads −200. At each clamp's own edge
@@ -87,7 +83,7 @@ mod tests {
             (0, 6, -187),
         ] {
             assert_eq!(
-                temperature_from_code(code, calibration),
+                temperature_from_code(Code::new(code), calibration),
                 temperature,
                 "{code} {calibration}"
             );

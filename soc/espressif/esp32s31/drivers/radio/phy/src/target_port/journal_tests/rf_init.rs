@@ -102,7 +102,7 @@ fn models(sar2: Sar2) -> Devices {
         AnalogMaster::new(
             HostScript::Idle(HostIdle::AtFirstRead),
             Analog {
-                written: AnalogAsWritten::new(0),
+                written: AnalogAsWritten::behind_the_sensor_s_power_on(),
                 sar2,
             },
         ),

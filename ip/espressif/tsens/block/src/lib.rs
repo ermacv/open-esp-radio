@@ -89,8 +89,23 @@ impl<P: Placement> Sensor<P> {
     }
 
     /// The code: one read. It is a number of the range that stands.
-    pub fn code(&self) -> u8 {
-        self.words.read_ctrl().out()
+    pub fn code(&self) -> Code {
+        Code(self.words.read_ctrl().out())
+    }
+}
+
+/// What the sensor counts: a number of the range that stands, and no temperature without it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Code(u8);
+
+impl Code {
+    /// A code as a record or a model has it.
+    pub const fn new(count: u8) -> Self {
+        Self(count)
+    }
+
+    pub const fn get(self) -> u8 {
+        self.0
     }
 }
 

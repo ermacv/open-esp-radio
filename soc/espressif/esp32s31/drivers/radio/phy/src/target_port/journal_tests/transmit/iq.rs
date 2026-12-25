@@ -683,8 +683,10 @@ fn every_fault_of_the_calibration_takes_its_levels_down() {
             let (result, record) = calibrated(
                 || {
                     let mut devices = on_target();
-                    devices.analog =
-                        AnalogMaster::new(HostScript::StuckFrom(stuck), AnalogAsWritten::new(0));
+                    devices.analog = AnalogMaster::new(
+                        HostScript::StuckFrom(stuck),
+                        AnalogAsWritten::behind_the_sensor_s_power_on(),
+                    );
                     devices
                 },
                 variant,
@@ -765,7 +767,10 @@ fn the_exit_s_fault_answers_before_the_loopback_s() {
             devices.fe.pbus = oer_soc_espressif_esp32s31_testing_models::phy::pbus::Pbus::new(
                 PbusScript::StuckFrom(7),
             );
-            devices.analog = AnalogMaster::new(HostScript::StuckFrom(2), AnalogAsWritten::new(0));
+            devices.analog = AnalogMaster::new(
+                HostScript::StuckFrom(2),
+                AnalogAsWritten::behind_the_sensor_s_power_on(),
+            );
             devices
         },
         Loopback,
