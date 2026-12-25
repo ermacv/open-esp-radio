@@ -289,13 +289,18 @@ pub struct PsramOwners {
 /// (HW_S31_PSRAM_READ_WINDOW_20261225), all at 19 to 38 degrees.
 pub const READ_WINDOW_LEAST: u32 = 9;
 
-/// The blocks of 128 octets read at each point, each with its own data. A point where one
-/// block of a hundred is wrong passes one start of three, and with twenty-five blocks three
-/// of four. A hundred blocks take 1.6 ms at a point that reads right.
+/// The blocks of 128 octets read at each point, each with its own data.
+///
+/// Sixty and not more, since the search is paid for at every start and a start takes the
+/// middle of the window: an end that is told wrong by a point moves the middle by half a
+/// one, with some eight points left to either end. More blocks find a soft end more
+/// often, one block of a hundred wrong in two starts of three with a hundred of them and in
+/// somewhat less than half with sixty, and change little of what is taken. A search takes some
+/// 15.5 ms so, by the measured 25.9 ms of a hundred blocks.
 ///
 /// SOURCE: a policy value; HW_S31_PSRAM_READ_WINDOW_20261225,
 /// HW_S31_PSRAM_READ_POINT_AT_A_START_20261225.
-pub const READ_BLOCKS: u32 = 100;
+pub const READ_BLOCKS: u32 = 60;
 
 /// The search of the PSRAM's read point.
 const READ_SEARCH: psram::read_point::ReadSearch =
@@ -473,8 +478,8 @@ const _: () = {
 
 /// What a start takes from its first wait to its hand-off beside its lines and its image's
 /// staging, more than twice the longest that a stand has shown where the console was read,
-/// with the search of the PSRAM's read point, which takes 26 ms where sixteen points read
-/// right and, by its count of blocks, 50 ms where all 31 do.
+/// with the search of the PSRAM's read point, some 16 ms where sixteen points read right and,
+/// by its count of blocks, 30 ms where all 31 do.
 ///
 /// SOURCE: the register evidence `HW_S31_START_UNREAD_20261224`,
 /// `HW_S31_PSRAM_READ_POINT_AT_A_START_20261225`.
