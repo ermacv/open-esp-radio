@@ -221,7 +221,7 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     let own = hart.waits(&waits, time.clock, alarm, time.alarm0);
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     let (_clocks, shares) = chip.clocks.running();
-    let mut console = CONSOLE.device(hart.router(), console_usb, shares.console)?;
+    let mut console = CONSOLE.device(hart.router(), chip.console, console_usb, shares.console);
     let on_hart = hart.on_hart();
     let (writer, rights) = chip.rights.next();
     let (orders, rights) = rights.next();

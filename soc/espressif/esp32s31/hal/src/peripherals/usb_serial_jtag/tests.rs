@@ -16,8 +16,7 @@ use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_family_drivers_usb_serial_jtag::device;
 
 use super::{
-    ConsoleRegisters, Fifo, Found, PhantomData, UsbClocks, UsbConsole, UsbSerialJtagBusClock,
-    UsbSerialJtagPhyClockReset, Wiring, parts,
+    Fifo, Found, Handler, UsbClocks, UsbSerialJtagBusClock, UsbSerialJtagPhyClockReset, Wiring,
 };
 use oer_ip_espressif_usb_serial_jtag_block::registers;
 use oer_portable_machine_mmio::{Block, hook::Hooked};
@@ -28,21 +27,11 @@ fn memory(fill: u32) -> Vec<u32> {
     vec![fill; instances::usb_device::SIZE / 4]
 }
 
-/// The bus clock's and the PHY clock's blocks, filled with `fill`.
-fn clocks(fill: u32) -> (Vec<u32>, Vec<u32>) {
-    (
-        vec![fill; instances::hp_sys_clkrst::SIZE / 4],
-        vec![fill; instances::cnnt_sys::SIZE / 4],
-    )
-}
-
 #[test]
 fn the_console_parts_read_what_the_block_shows() {
-    let (mut words, mut events, mut pads) = (memory(u32::MAX), memory(u32::MAX), memory(0));
-    let (mut bus, mut phy) = clocks(0);
-    let registers = ConsoleRegisters::host(&mut words, &mut events, &mut pads, &mut bus, &mut phy)
-        .expect("host memory holds the blocks");
-    let (UsbConsole { fifo, .. }, mut interrupt) = parts(registers);
+    let (mut words, mut events) = (memory(u32::MAX), memory(u32::MAX));
+    let fifo = Fifo::new(registers::Endpoint::host(&mut words).expect("the block"));
+    let mut interrupt = Handler::new(registers::Events::host(&mut events).expect("the block"));
     assert!(fifo.has_room());
     assert_eq!(fifo.bus(), Bus::Stands);
     assert!(fifo.has_data());
@@ -51,14 +40,11 @@ fn the_console_parts_read_what_the_block_shows() {
 
 #[test]
 fn the_handler_acknowledges_exactly_the_events_it_sampled() {
-    let (mut words, mut events, mut pads) = (memory(0), memory(0), memory(0));
+    let mut events = memory(0);
     // SOURCE: ESP-IDF 4d80c1b2 `usb_serial_jtag_reg.h`: `SERIAL_IN_EMPTY`
     // bit 3, `SERIAL_OUT_RECV_PKT` bit 2, `USB_BUS_RESET` bit 9; every other status bit set too.
     events[0xc / 4] = !(1 << 2);
-    let (mut bus, mut phy) = clocks(0);
-    let registers = ConsoleRegisters::host(&mut words, &mut events, &mut pads, &mut bus, &mut phy)
-        .expect("host memory holds the blocks");
-    let (_console, mut interrupt) = parts(registers);
+    let mut interrupt = Handler::new(registers::Events::host(&mut events).expect("the block"));
     assert_eq!(
         interrupt.take_events(),
         Event::InEmpty.set() | Event::BusReset.set()
@@ -72,11 +58,9 @@ fn the_handler_acknowledges_exactly_the_events_it_sampled() {
 
 #[test]
 fn a_quiet_block_shows_no_room_no_data_and_no_event() {
-    let (mut words, mut events, mut pads) = (memory(0), memory(0), memory(0));
-    let (mut bus, mut phy) = clocks(0);
-    let registers = ConsoleRegisters::host(&mut words, &mut events, &mut pads, &mut bus, &mut phy)
-        .expect("host memory holds the blocks");
-    let (UsbConsole { fifo, .. }, mut interrupt) = parts(registers);
+    let (mut words, mut events) = (memory(0), memory(0));
+    let fifo = Fifo::new(registers::Endpoint::host(&mut words).expect("the block"));
+    let mut interrupt = Handler::new(registers::Events::host(&mut events).expect("the block"));
     assert!(!fifo.has_room());
     assert_eq!(fifo.bus(), Bus::InReset);
     assert!(!fifo.has_data());
@@ -127,7 +111,10 @@ type Switch = (usize, u32, fn(bool) -> Did);
 /// how many accesses there were to the block's own word before the first write.
 fn on_journal(
     words: [u32; 3],
-    run: impl FnOnce(&Log, &mut UsbConsole<Hooked<'_, Log>, Hooked<'_, Log>, Hooked<'_, Log>>),
+    run: impl FnOnce(
+        &Log,
+        &mut device::Device<Hooked<'_, Log>, UsbClocks<Hooked<'_, Log>, Hooked<'_, Log>>>,
+    ),
 ) -> (Vec<Did>, bool) {
     // SOURCE: ESP-IDF 4d80c1b2 `usb_serial_jtag_reg.h` (`CONF0` at 0x18: `DP_PULLUP` bit 9,
     // `USB_PAD_ENABLE` bit 14), `hp_sys_clkrst_reg.h` (`USB_DEVICE_CTRL0` at 0x144, bit 0) and
@@ -140,21 +127,15 @@ fn on_journal(
     {
         let log = &log;
         let hooked = "the journal holds the block";
-        let mut console = UsbConsole {
-            fifo: Fifo::new(registers::Endpoint::new(
+        let mut console = device::Device::new(
+            Wiring::new(registers::Pads::new(
                 Block::hooked(log, block).expect(hooked),
             )),
-            device: device::Device::new(
-                Wiring::new(registers::Pads::new(
-                    Block::hooked(log, block).expect(hooked),
-                )),
-                UsbClocks {
-                    bus: UsbSerialJtagBusClock::new(Block::hooked(log, bus).expect(hooked)),
-                    phy: UsbSerialJtagPhyClockReset::new(Block::hooked(log, phy).expect(hooked)),
-                },
-            ),
-            hart: PhantomData,
-        };
+            UsbClocks {
+                bus: UsbSerialJtagBusClock::new(Block::hooked(log, bus).expect(hooked)),
+                phy: UsbSerialJtagPhyClockReset::new(Block::hooked(log, phy).expect(hooked)),
+            },
+        );
         run(log, &mut console);
     }
     let mut stood = [conf0, bus_clock, phy_clock];
@@ -212,7 +193,7 @@ const DOWN: [Did; 3] = [
 #[test]
 fn a_console_that_stands_as_wanted_is_written_by_nobody_until_its_guard_ends() {
     let (did, read_closed) = on_journal(AS_WANTED, |log, console| {
-        let on = ready(device::on(&mut console.device, log));
+        let on = ready(device::on(console, log));
         assert_eq!(on.found(), Found::AsWanted);
         assert!(
             log.accesses()
@@ -237,7 +218,7 @@ fn a_console_with_another_word_leaves_the_bus_before_its_one_reset() {
         ([conf0, bus, phy | 1 << 31], &[Did::Reset(false)]),
     ] {
         let (did, read_closed) = on_journal(words, |log, console| {
-            let on = ready(device::on(&mut console.device, log));
+            let on = ready(device::on(console, log));
             assert_eq!(on.found(), Found::Differs, "{words:x?}");
             drop(on);
         });
@@ -257,18 +238,17 @@ fn a_console_with_another_word_leaves_the_bus_before_its_one_reset() {
 #[test]
 fn a_console_taken_down_is_set_up_by_its_next_take() {
     on_journal(AS_WANTED, |log, console| {
-        let on = ready(device::on(&mut console.device, log));
+        let on = ready(device::on(console, log));
         drop(on);
-        let on = ready(device::on(&mut console.device, log));
+        let on = ready(device::on(console, log));
         assert_eq!(on.found(), Found::Differs);
     });
 }
 
 #[test]
-fn the_interrupt_registers_and_the_installed_parts_can_move_between_contexts() {
+fn the_interrupt_s_part_can_move_into_the_handler_s_storage() {
     fn handler_static<T: Send + 'static>() {}
     handler_static::<super::ConsoleInterrupt>();
-    handler_static::<super::ConsoleRegisters>();
 }
 
 #[test]

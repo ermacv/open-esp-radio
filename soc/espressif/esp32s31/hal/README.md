@@ -102,7 +102,7 @@ programmed. The request is a guard (`PhyGrantProtect::protect` gives
 and it borrows the request's place, so it does not nest and outlives no
 operation.
 
-`Root::into_bootstrap` returns unstarted owners without installing the console,
+`Root::into_bootstrap` returns unstarted owners without setting up the console,
 opening the timer clock or checking its latch. The family cold-start runner
 performs those steps through the S31 boot binding. `into_runtime` also returns
 unstarted owners without register access or installation. Its `RuntimePort`
@@ -121,7 +121,8 @@ the words that move the harts' clock or a PLL. `Hardware::flash` holds the flash
 controllers' partitions (`SPI0`, `SPI1`) at rest, with the word of their clock and reset,
 which the runtime does not write. The PSRAM's devices (`ProgramMemory`) go to the platform, which keeps them and lends
 them to nobody; the caches' clocks end with the split.
-Refused console and core-control installation keep their existing reason names.
+A refused core-control installation keeps its reason name. The console has none to refuse: it is
+one value, the early writer (`EarlyConsole`) until its driver's device is made of it.
 
 The HAL keeps no PSRAM owner: its root hands the bootstrap the PSRAM's
 devices (`PsramParts`: the cache's controller, the command port, the pads and

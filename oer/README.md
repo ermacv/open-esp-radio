@@ -78,7 +78,7 @@ A buffer handed over lies where its owner chose.
 | --- | --- | --- |
 | `time` | `Clock`, `Timer`, `Duration`, `Instant`: the time as a trait, so that a caller names no chip | an application's own code |
 | `network` (`network`) | the network core and its runtime (`core`, `runtime`), what a port of theirs is written in (`ethernet`), the frames' and addresses' types (`wire`) | an image with a network |
-| `print` and `println!` | one line on the early console | any module |
+| `print` and `println!` | one line by the early console, which its caller names | what is lent `chip.console` |
 | `esp32s31` | the start: `entry!`, `Chip`, `Hart0`, `StartFault`, `Time`, `Waits` and `Timer`, what a program observes at its own end (`Controller`, `Nothing`), how the last start ended (`Last`, `End`) and where each hart stood (`Stood`, `Lockup`, `Exception`), the program's own word of this one (`Well`, `program_fault`, `restart_chip`), the generator (`Entropy`), the first right to a place (`First`), the interrupt table and a root | `start.rs` |
 | `esp32s31::secondary` (`second-hart`) | hart 1: `second!`, the hart at rest, in a run and on itself (`Hart1`, `Hart1Running`, `OnHart1`), its executor's alarm and a place in the SRAM (`placed_static!`) | `start.rs` |
 | `esp32s31::console` (`console`) | the USB Serial/JTAG as a device, and its byte stream while it is on | `start.rs` |
@@ -93,7 +93,7 @@ account from the executor, as the probes do.
 
 ## A line
 
-`println!("ipv4 {}/{}", Ipv4(address), prefix)` writes a typed line
+`println!(console, "ipv4 {}/{}", Ipv4(address), prefix)` writes a typed line
 (`oer_portable_records_diagnostics::typed_line!`): the format's static pieces and the
 values, which the host prints; the target formats nothing. `cargo fw run` reads an
 application's verdict from such a line (`OER-RESULT: `). A hole is a bare
@@ -104,9 +104,11 @@ itself as a diagnostic path is the last value.
 | --- | --- |
 | A line | 8 segments (holes and non-empty pieces), 7 value words, 6 pieces of 96 bytes together, all checked when it compiles; an error's path, the last value, past the line's room is marked `line-truncated` |
 
-It uses the early writer, which waits for room within its budget per line. Once a program
-has the console's device the early writer writes nothing and the line answers `false`; a fatal
-note finds the block held too, is kept, and is said by the next boot.
+The console is `chip.console`, the early writer: a value with one owner, which waits for room
+within its budget per line and answers what became of the line (`Written`). A start lends it to
+what prints and gives it whole for the console's device (`esp32s31::console::device`); after
+that a line by it does not compile. No path that ends the program prints: `program_fault` and a
+start that refuses write their reason, and the next start says it once it has adopted the chip.
 
 ## Memory that two harts share
 

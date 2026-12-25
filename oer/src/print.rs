@@ -1,4 +1,4 @@
-//! Lines on the console without formatting on the target: the early writer,
+//! Lines on the console without formatting on the target: by the early writer,
 //! which waits for room within its budget per record and counts what it
 //! drops. [`println!`](crate::println) writes one application line
 //! ([`oer_portable_records_diagnostics::Line`]): its static text pieces and its values in
@@ -14,32 +14,22 @@ pub use oer_portable_records_diagnostics::Ipv4;
 pub use oer_portable_records_diagnostics::LineValue;
 /// How an error describes itself to a line: its variants' names and numbers.
 pub use oer_portable_records_diagnostics::{DiagPath, DiagnosticPath};
+/// A line, as a console is given it, and what became of one.
+pub use oer_portable_records_diagnostics::{Line, Written};
 
 #[doc(hidden)]
 pub use oer_portable_records_diagnostics as __diagnostics;
 
-/// Write one line, whole under one hold of the block; whether all of it
-/// reached the console.
-#[doc(hidden)]
-#[cfg(all(feature = "esp32s31", target_arch = "riscv32"))]
-pub fn line(line: oer_portable_records_diagnostics::Line) -> bool {
-    oer_soc_espressif_esp32s31_composition::console::early(&line.note()).is_whole()
-}
-
-/// Off the chip there is no console.
-#[doc(hidden)]
-#[cfg(not(all(feature = "esp32s31", target_arch = "riscv32")))]
-pub fn line(_: oer_portable_records_diagnostics::Line) -> bool {
-    false
-}
-
-/// Write one line to the console: `println!("OER-WIFI ipv4 {}/{}",
-/// Ipv4(address), prefix)`. Each `{}` takes the next value, a
+/// Write one line to the console: `println!(console,
+/// "OER-WIFI ipv4 {}/{}", Ipv4(address), prefix)`. Each `{}` takes the next value, a
 /// [`LineValue`]: [`Hex`] and [`Ipv4`] choose a value's text, and an error
 /// (a [`DiagnosticPath`]) is the last value, with no text after it. A hole
 /// takes no options. The target sends the format's pieces and the values;
-/// the host prints the line. It evaluates to whether the whole line reached
-/// the console.
+/// the host prints the line. It evaluates to what the console says of
+/// the line, [`Written`] of the early writer.
+///
+/// The console is `chip.console`, the early writer, which a start has until it makes the
+/// console's device of it: after that no line is written so, and none compiles.
 ///
 /// The format, the count of values, the words they take and the text are
 /// checked when the line compiles
@@ -48,19 +38,25 @@ pub fn line(_: oer_portable_records_diagnostics::Line) -> bool {
 /// host prints `line-truncated`.
 ///
 /// ```compile_fail,E0080
+/// # struct Early;
+/// # impl Early { fn line(&mut self, _: oer::print::Line) -> bool { true } }
+/// # let mut console = Early;
 /// let error = 7_u8;
 /// // A hole with options.
-/// let _ = oer::println!("OER-WIFI connect-failed {error:?}");
+/// let _ = oer::println!(console, "OER-WIFI connect-failed {error:?}");
 /// ```
 ///
 /// ```
+/// # struct Early;
+/// # impl Early { fn line(&mut self, _: oer::print::Line) -> bool { true } }
+/// # let mut console = Early;
 /// let channel = 6_u8;
-/// let _ = oer::println!("OER-WIFI connected channel={}", channel);
+/// let _ = oer::println!(console, "OER-WIFI connected channel={}", channel);
 /// ```
 #[macro_export]
 macro_rules! println {
-    ($($arg:tt)*) => {
-        $crate::print::line($crate::print::__diagnostics::typed_line!($($arg)*))
+    ($console:expr, $($arg:tt)*) => {
+        $console.line($crate::print::__diagnostics::typed_line!($($arg)*))
     };
 }
 
@@ -83,8 +79,19 @@ mod tests {
         assert!(!note.overflowed());
     }
 
+    /// The macro hands the console the line it was given, and answers what the console does.
     #[test]
-    fn off_the_chip_no_line_reaches_a_console() {
-        assert!(!crate::println!("OER-RESULT: pass"));
+    fn a_line_goes_to_the_console_that_is_named() {
+        struct Heard(Vec<String>);
+        impl Heard {
+            fn line(&mut self, line: crate::print::Line) -> usize {
+                self.0.push(line.note().names().concat());
+                self.0.len()
+            }
+        }
+        let mut console = Heard(Vec::new());
+        assert_eq!(crate::println!(console, "OER-RESULT: {}", 7_u8), 1);
+        assert_eq!(crate::println!(&mut console, "done"), 2);
+        assert_eq!(console.0, ["OER-RESULT: ", "done"]);
     }
 }

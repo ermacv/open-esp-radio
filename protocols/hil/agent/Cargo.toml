@@ -16,6 +16,7 @@ oer-protocols-hil-protocol = { path = "../protocol", default-features = false }
 embassy-futures = "0.1.2"
 
 [dev-dependencies]
+oer-portable-values-counter = { path = "../../../portable/values/counter" }
 postcard-schema = { version = "0.2.5", features = ["derive"] }
 serde = { version = "1.0", features = ["derive"] }
 

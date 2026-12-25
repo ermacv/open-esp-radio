@@ -10,10 +10,8 @@ use oer_soc_espressif_family_interrupt_table::TableRight;
 
 /// The place of the harts' pending and enable bytes.
 pub(crate) type PendingBytes = Next<TableRight>;
-/// The console's parts, for the early writer, the fatal note and the driver.
-pub(crate) type ConsoleParts = Next<PendingBytes>;
 /// The core-control words, for the cores' owner and the fatal paths.
-pub(crate) type CoreControl = Next<ConsoleParts>;
+pub(crate) type CoreControl = Next<PendingBytes>;
 /// UART0's clock word, for the fatal paths.
 pub(crate) type Uart0Clock = Next<CoreControl>;
 /// Each hart's debug status.
@@ -46,7 +44,6 @@ pub(super) struct Told {
     pub(super) chip: Right<Program>,
     pub(super) table: Right<TableRight>,
     pub(super) pending_bytes: Right<PendingBytes>,
-    pub(super) console: Right<ConsoleParts>,
     pub(super) core_control: Right<CoreControl>,
     pub(super) uart0_clock: Right<Uart0Clock>,
     pub(super) debug_status: Right<DebugStatus>,
@@ -65,7 +62,6 @@ impl Told {
         let (chip, rights) = rights.next();
         let (table, rights) = rights.next();
         let (pending_bytes, rights) = rights.next();
-        let (console, rights) = rights.next();
         let (core_control, rights) = rights.next();
         let (uart0_clock, rights) = rights.next();
         let (debug_status, rights) = rights.next();
@@ -80,7 +76,6 @@ impl Told {
             chip,
             table,
             pending_bytes,
-            console,
             core_control,
             uart0_clock,
             debug_status,

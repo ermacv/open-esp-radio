@@ -159,7 +159,7 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     };
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     let (_clocks, shares) = chip.clocks.running();
-    let mut device = CONSOLE.device(hart.router(), console_usb, shares.console)?;
+    let mut device = CONSOLE.device(hart.router(), chip.console, console_usb, shares.console);
     let (writer, rights) = chip.rights.next();
     let (asks, rights) = rights.next();
     let (leaves, _rights) = rights.next();

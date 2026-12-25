@@ -180,7 +180,7 @@ impl<P> Entered<P> {
     }
 }
 
-impl<P: oer_soc_espressif_family_contracts_platform::EarlyText> Entered<P> {
+impl<P> Entered<P> {
     /// Install the
     /// stage-two interrupt context of the boot hart: its SRAM interrupt stack and
     /// vectors, the stack watchpoint, and the hart's routes and lines,
@@ -193,7 +193,7 @@ impl<P: oer_soc_espressif_family_contracts_platform::EarlyText> Entered<P> {
     /// boot hart's bank and disables every line of its CLIC, so from here a
     /// source is routed only by binding its entry.
     ///
-    /// Before that, the previous boot's record is reported through `P`'s early writer, and
+    /// Before that, the previous boot's record is reported through `early`, and
     /// what an exception's hook read beside it by `beside`.
     ///
     /// # Errors
@@ -204,14 +204,16 @@ impl<P: oer_soc_espressif_family_contracts_platform::EarlyText> Entered<P> {
         I,
         C: oer_soc_espressif_family_interrupt_table::Controller,
         T: oer_soc_espressif_family_interrupt_table::Table,
+        E: oer_soc_espressif_family_contracts_platform::EarlyText,
     >(
         mut self,
         interrupt_table: T,
         interrupts: I,
         controller: impl FnOnce(I, oer_portable_machine_riscv::OnHart<BOOT_HART>) -> C,
-        beside: impl FnOnce(&trap::PreviousException, &[u8]) -> Result<(), adoption::Refused>,
+        early: &mut E,
+        beside: impl FnOnce(&mut E, &trap::PreviousException, &[u8]) -> Result<(), adoption::Refused>,
     ) -> Result<Adopted<C, T>, BootError> {
-        panic::report_previous_fault::<P>(beside);
+        panic::report_previous_fault(early, beside);
         let controller = controller(interrupts, self.admission.hart().on_hart());
         stacks::install_interrupt_stack(&mut self.admission)?;
         let router =

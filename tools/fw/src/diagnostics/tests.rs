@@ -23,13 +23,14 @@ fn rendered(bytes: &[u8]) -> oer_build_image_build::Result<String> {
 fn boot_failure_notes_remain_complete_console_lines() {
     let mut bytes = Vec::new();
     Console::new(write(&mut bytes))
-        .note(&oer_portable_records_diagnostics::Note::runtime_fail(
+        .note(&oer_portable_records_diagnostics::Note::fatal_fail(
+            0,
             oer_portable_records_diagnostics::name!("refused"),
         ))
         .unwrap();
     assert_eq!(
         rendered(&bytes).unwrap().trim(),
-        "OPEN_RADIO_HIL runtime=FAIL reason=refused"
+        "OPEN_RADIO_HIL runtime=FAIL boot=previous hart=0 reason=refused"
     );
 }
 
@@ -164,7 +165,8 @@ fn a_console_opened_again_goes_on_from_the_first_record_it_hears() {
     let note = |sequence| {
         let mut bytes = Vec::new();
         Console::starting_at(write(&mut bytes), sequence)
-            .note(&oer_portable_records_diagnostics::Note::runtime_fail(
+            .note(&oer_portable_records_diagnostics::Note::fatal_fail(
+                0,
                 oer_portable_records_diagnostics::name!("refused"),
             ))
             .unwrap();

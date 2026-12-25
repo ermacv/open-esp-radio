@@ -14,7 +14,7 @@ fn encode(panic: &PreviousPanic<'_>) -> Vec<u8> {
 
 /// A record an image sends, with nothing of its own to compare.
 fn refused() -> Note<'static> {
-    Note::runtime_fail(crate::name!("refused"))
+    Note::fatal_fail(0, crate::name!("refused"))
 }
 
 fn line(bytes: &[u8]) -> &[u8] {
@@ -298,51 +298,4 @@ fn a_panic_sink_error_retains_its_value_and_consumes_the_sequence() {
         Err(record::EncodeError::Sink("sink"))
     );
     assert_eq!(console.sequence, 0);
-}
-
-#[test]
-fn notes_and_the_previous_panic_take_increasing_numbers_of_one_sequence() {
-    // The shared sequence is this boot's one counter; other tests may take
-    // numbers in between, so only the order is checked.
-    fn sequence_of(line: &[u8]) -> u32 {
-        let start = line
-            .windows(PREFIX.len())
-            .position(|window| window == PREFIX)
-            .expect("a frame")
-            + PREFIX.len();
-        let hex = core::str::from_utf8(&line[start..start + 8]).unwrap();
-        let bytes: Vec<u8> = (0..4)
-            .map(|i| u8::from_str_radix(hex.get(2 * i..2 * i + 2).unwrap(), 16).unwrap())
-            .collect();
-        u32::from_le_bytes(bytes.try_into().unwrap())
-    }
-    let mut lines = Vec::new();
-    for _ in 0..2 {
-        let mut note = Vec::new();
-        crate::emit_note(&Note::fatal_start(1, 42), |bytes: &[u8]| {
-            note.extend_from_slice(bytes);
-            Ok::<(), ()>(())
-        })
-        .unwrap();
-        lines.push(sequence_of(&note));
-        let mut panic = Vec::new();
-        crate::emit_previous_panic(
-            &PreviousPanic {
-                hart: 0,
-                in_interrupt: false,
-                interrupted_pc: None,
-                line: 1,
-                column: 1,
-                file: "valid.rs",
-                message: None,
-            },
-            |bytes: &[u8]| {
-                panic.extend_from_slice(bytes);
-                Ok::<(), ()>(())
-            },
-        )
-        .unwrap();
-        lines.push(sequence_of(&panic));
-    }
-    assert!(lines.is_sorted_by(|one, next| one < next), "{lines:?}");
 }

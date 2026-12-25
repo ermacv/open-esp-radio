@@ -4,7 +4,6 @@
     expect(clippy::cast_possible_wrap, reason = "the rows no step rewrites")
 )]
 #![expect(clippy::cast_sign_loss, reason = "the rows no step rewrites")]
-#![expect(clippy::let_underscore_must_use, reason = "the rows no step rewrites")]
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -23,14 +22,12 @@ pub mod record;
 pub mod render;
 pub mod text;
 
-pub use console::{
-    Console, DecodeError, MAX_NOTE_LINE, PREFIX, decode, emit_note, emit_previous_panic,
-};
-pub use fifo::{Fifo, FifoWriter, Lost, Patience, Written};
+pub use console::{Console, DecodeError, MAX_NOTE_LINE, PREFIX, decode};
+pub use fifo::{Fifo, FifoWriter, Patience, Tally, Written};
 pub use line::{Format, FormatError, Hex, Ipv4, Line, LineValue, LineValues};
 pub use note::{Note, Topic};
 pub use path::{DiagPath, DiagnosticPath};
-pub use record::{MAX_PAYLOAD, PreviousPanic, Record};
+pub use record::{MAX_PAYLOAD, PanicTextError, PreviousPanic, Record};
 pub use text::Name;
 
 #[cfg(test)]

@@ -47,17 +47,39 @@ crate::service! {
 
 const BOOT: u64 = 77;
 
-/// The early writer of a test thread: the bytes it dropped.
-struct Captured;
+/// An early writer's FIFO that the host does not read.
+struct Full;
 
-impl Immediate for Captured {
-    fn take_lost() -> u32 {
-        EARLY_LOST.replace(0)
+impl oer_portable_records_diagnostics::Fifo for Full {
+    type Counter = ();
+    fn has_room(&self) -> bool {
+        false
+    }
+    fn push(&mut self, _: u8) {
+        panic!("a full FIFO is not written")
+    }
+    fn flush(&mut self) {}
+    fn cycles(&self) -> oer_portable_values_counter::Reading<()> {
+        oer_portable_values_counter::Reading::new(0)
     }
 }
 
+/// What an early writer left that lost `bytes` after `notes` notes.
+fn left(notes: u32, bytes: usize) -> Tally {
+    let mut tally = Tally::new();
+    for number in 0..notes {
+        assert_eq!(tally.number(), number);
+    }
+    let mut writer = oer_portable_records_diagnostics::FifoWriter::new(
+        Full,
+        &mut tally,
+        oer_portable_records_diagnostics::Patience::NONE,
+    );
+    assert_eq!(writer.text(&std::vec![0; bytes]), bytes);
+    tally
+}
+
 std::thread_local! {
-    static EARLY_LOST: Cell<u32> = const { Cell::new(0) };
     /// The answers the platform was told of.
     static ANSWERED: Cell<u32> = const { Cell::new(0) };
 }
@@ -127,7 +149,8 @@ impl Host {
 }
 
 /// The device's one duplex endpoint over the host's queues.
-struct Endpoint(Host);
+/// The endpoint over it, after a writer that left the tally.
+struct Endpoint(Host, Tally);
 
 impl Transport for Endpoint {
     async fn receive<'p>(&mut self, place: &'p mut [u8]) -> &'p [u8] {
@@ -155,6 +178,10 @@ impl Transport for Endpoint {
 
     async fn send(&mut self, bytes: &[u8]) {
         self.0.from_device.borrow_mut().extend_from_slice(bytes);
+    }
+
+    fn take_before(&mut self) -> Tally {
+        core::mem::replace(&mut self.1, Tally::new())
     }
 }
 
@@ -233,10 +260,25 @@ where
     R: Serve<O>,
     R::Command: Run<C>,
 {
+    run_after::<R, O, C>(Tally::new(), observer, commander, host, done)
+}
+
+/// As [`run_with`], after an early writer that left `before`.
+fn run_after<R, O, C>(
+    before: Tally,
+    observer: &mut O,
+    commander: &mut C,
+    host: &Host,
+    done: impl Fn(&Host) -> bool,
+) -> Option<<R::Command as Run<C>>::Trap>
+where
+    R: Serve<O>,
+    R::Command: Run<C>,
+{
     let mut writer = Writer::new();
     let intake = Intake::new(BOOT, ImageKeySet::new(&SERVED).unwrap(), 0);
-    let mut endpoint = Endpoint(host.clone());
-    let run = run::<Captured, R, O, C, _>(
+    let mut endpoint = Endpoint(host.clone(), before);
+    let run = run::<R, O, C, _>(
         &mut writer,
         observer,
         commander,
@@ -541,7 +583,7 @@ fn an_unencodable_answer_is_refused_internal_and_counted() {
         .write(&Refusing);
     let delivery = block_on(send(
         &mut writer.counts,
-        &mut Endpoint(host.clone()),
+        &mut Endpoint(host.clone(), Tally::new()),
         written,
     ));
     assert!(matches!(delivery, Delivery::Unencoded));
@@ -686,14 +728,14 @@ fn decoded(bytes: &[u8]) -> Vec<(u32, Vec<u32>)> {
 
 #[test]
 fn the_bytes_the_early_writer_dropped_are_reported_when_the_console_starts() {
-    EARLY_LOST.set(37);
     let host = Host::default();
-    run_until::<crate::base::NoRequests, _, _>(&mut (), &mut (), &host, |host| {
-        decoded(&host.from_device.borrow())
-            .iter()
-            .any(|(_, words)| words == &[37])
-    });
-    assert_eq!(EARLY_LOST.get(), 0);
+    let ended =
+        run_after::<crate::base::NoRequests, _, _>(left(5, 37), &mut (), &mut (), &host, |host| {
+            !decoded(&host.from_device.borrow()).is_empty()
+        });
+    assert!(ended.is_none(), "the run goes on");
+    // The report goes on from the number the early writer left.
+    assert_eq!(decoded(&host.from_device.borrow()), [(5, std::vec![37])]);
 }
 
 #[test]
@@ -701,7 +743,7 @@ fn a_note_s_line_lies_in_the_encoder_s_place_whole_and_the_next_frame_after_it_i
     let mut encoder = FrameEncoder::new();
     // What a frame left there is no part of the line.
     encoder.place().fill(0xa5);
-    let line = note_line(&mut encoder, &Note::diag_lost(37)).to_vec();
+    let line = note_line(&mut encoder, &Note::diag_lost(37), 0).to_vec();
     assert_eq!(
         decoded(&line)
             .iter()
@@ -746,6 +788,9 @@ fn a_request_is_answered_only_once_the_frame_and_its_trailer_are_written() {
             if self.calls == self.stuck {
                 core::future::pending::<()>().await;
             }
+        }
+        fn take_before(&mut self) -> Tally {
+            Tally::new()
         }
     }
     let mut encoder = oer_protocols_hil_protocol::FrameEncoder::new();

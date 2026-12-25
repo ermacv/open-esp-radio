@@ -51,7 +51,7 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
         })
     });
     let (_clocks, shares) = chip.clocks.running();
-    let mut console = console::device(&hart, console_usb, shares.console)?;
+    let mut console = console::device(&hart, chip.console, console_usb, shares.console);
     let on_hart = hart.on_hart();
     let (writer, _rights) = chip.rights.next();
     // The AES service is commands alone: nothing observes, and the engine commands,

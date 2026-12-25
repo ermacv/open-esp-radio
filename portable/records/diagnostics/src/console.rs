@@ -1,8 +1,6 @@
 //! Version-one synchronous line framing over the shared record codec.
 //! This layer alone owns sequence, CRC, the console marker and hex escaping.
 
-use core::sync::atomic::{AtomicU32, Ordering};
-
 use crate::note::Note;
 use crate::record::{self, EncodeError, MAX_PAYLOAD, PreviousPanic, Record};
 
@@ -11,29 +9,6 @@ pub const PREFIX: &[u8] = b"OER-DIAG:01";
 /// The longest line one note makes: both line ends, the prefix, the
 /// sequence, the longest record and the checksum, all in hex.
 pub const MAX_NOTE_LINE: usize = 2 + PREFIX.len() + 2 * (4 + record::MAX_RECORD_BYTES) + 4 + 2;
-
-/// Writes `note` as one frame numbered from this boot's shared sequence: for
-/// the images whose notes come from several places (the ROM, a USB writer),
-/// which must not each count from zero. `write` has the contract of
-/// [`Console::new`]'s.
-pub fn emit_note<E>(note: &Note<'_>, write: impl FnMut(&[u8]) -> Result<(), E>) -> Result<(), E> {
-    Console::starting_at(write, next_sequence()).note(note)
-}
-
-/// Writes the previous boot's panic as one frame of the same shared sequence
-/// as [`emit_note`].
-pub fn emit_previous_panic<E>(
-    panic: &PreviousPanic<'_>,
-    write: impl FnMut(&[u8]) -> Result<(), E>,
-) -> Result<(), EncodeError<E>> {
-    record::validate_previous_panic(panic).map_err(EncodeError::Input)?;
-    Console::starting_at(write, next_sequence()).previous_panic(panic)
-}
-
-fn next_sequence() -> u32 {
-    static SEQUENCE: AtomicU32 = AtomicU32::new(0);
-    SEQUENCE.fetch_add(1, Ordering::Relaxed)
-}
 
 /// One synchronous CPU0 boot console. `write` must write all the supplied
 /// bytes or return an error. A failed record consumes its sequence too, so

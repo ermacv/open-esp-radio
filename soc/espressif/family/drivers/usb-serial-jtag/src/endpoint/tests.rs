@@ -20,6 +20,7 @@ use crate::{
 };
 use oer_ip_espressif_usb_serial_jtag_block::{Event, PACKET};
 use oer_ip_espressif_usb_serial_jtag_model::Raised;
+use oer_portable_records_diagnostics::Tally;
 
 /// The block, the endpoint over it and its interrupt.
 struct Console {
@@ -32,7 +33,11 @@ impl Console {
     fn new() -> Self {
         let block = Bench::new();
         let interrupt: &'static Interrupt<Host> = Box::leak(Box::new(Interrupt::for_host_test()));
-        let endpoint = Endpoint::new(Box::leak(Box::new(block.fifo())), interrupt.signal());
+        let endpoint = Endpoint::new(
+            Box::leak(Box::new(block.fifo())),
+            interrupt.signal(),
+            Tally::new(),
+        );
         Self {
             block,
             endpoint,
@@ -56,7 +61,11 @@ fn the_console_s_interrupts_are_enabled_for_as_long_as_the_endpoint_lives() {
     let block = Bench::new();
     assert_eq!(block.enabled(), 0);
     let interrupt: &'static Interrupt<Host> = Box::leak(Box::new(Interrupt::for_host_test()));
-    let endpoint = Endpoint::new(Box::leak(Box::new(block.fifo())), interrupt.signal());
+    let endpoint = Endpoint::new(
+        Box::leak(Box::new(block.fifo())),
+        interrupt.signal(),
+        Tally::new(),
+    );
     assert_ne!(block.enabled(), 0);
     drop(endpoint);
     assert_eq!(block.enabled(), 0);
@@ -315,7 +324,11 @@ fn an_endpoint_outside_its_executor_asks_again() {
     let waker = Waker::from(counted.clone());
     let mut cx = Context::from_waker(&waker);
     let block = Bench::new();
-    let mut endpoint = Endpoint::new(Box::leak(Box::new(block.fifo())), foreign_signal());
+    let mut endpoint = Endpoint::new(
+        Box::leak(Box::new(block.fifo())),
+        foreign_signal(),
+        Tally::new(),
+    );
     {
         let mut send = pin!(endpoint.send(b"x"));
         for asked in 1..=2 {

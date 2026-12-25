@@ -1,8 +1,7 @@
 //! The target's one HIL console, held by its one task.
 //!
 //! Every chip and image uses this console. The chip supplies its byte
-//! stream ([`Transport`]) and the early writer
-//! of its USB FIFO for the time before the transport owns the peripheral;
+//! stream ([`Transport`]), and what its early writer left to say;
 //! the image supplies its [`crate::base::Platform`] and its handlers: what
 //! observes and what commands ([`crate::serve`]), two values split once at
 //! its composition. The console's state is a [`Writer`] the image places once
@@ -26,7 +25,7 @@
 use core::{convert::Infallible, future::Future, pin::pin};
 
 use embassy_futures::select::{Either, select};
-use oer_portable_records_diagnostics::{MAX_NOTE_LINE, Note, emit_note};
+use oer_portable_records_diagnostics::{Console, MAX_NOTE_LINE, Note, Tally};
 use oer_portable_values_bounded::Length;
 use oer_protocols_hil_protocol::base::{ImageKeySet, RejectReason, Rejected};
 use oer_protocols_hil_protocol::{
@@ -45,18 +44,14 @@ pub trait Transport {
 
     /// Send all of `bytes`.
     fn send(&mut self, bytes: &[u8]) -> impl Future<Output = ()>;
+
+    /// What was lost on the console before this stream, and the number of the next note.
+    /// Given once: the console tells it first.
+    fn take_before(&mut self) -> Tally;
 }
 
 /// Bytes read from the endpoint at once.
 const RX_CHUNK: usize = 128;
-
-/// How a chip writes a note before its transport owns the USB peripheral:
-/// the early writer, which drops what the FIFO has no room for and counts it.
-/// A type, not a pointer, so that the call is a direct one.
-pub trait Immediate {
-    /// The bytes the early writer dropped since the last call.
-    fn take_lost() -> u32;
-}
 
 /// The encoder and the sequence it numbers messages with.
 struct Frames {
@@ -334,11 +329,11 @@ fn encoded<'f, A: crate::serve::Answer, T>(
 }
 
 /// Serves the endpoint for the boot `boot` until the chip resets: writes
-/// Hello, answers the base module's requests and the image's observations
-/// (on `observer`) as they are decoded, runs the image's commands (on
-/// `commander`) one at a time and writes their answers. Ends with the trap a
+/// Hello and what was lost before it, answers the base module's requests and
+/// the image's observations (on `observer`) as they are decoded, runs the
+/// image's commands (on `commander`) one at a time and writes their answers. Ends with the trap a
 /// command's answer asked for, once it is written, and for nothing else.
-pub async fn run<P: Immediate, R, O, C, E: Transport>(
+pub async fn run<R, O, C, E: Transport>(
     writer: &mut Writer,
     observer: &mut O,
     commander: &mut C,
@@ -371,9 +366,14 @@ where
     tell(&mut writer.counts, endpoint, written).await;
     // What the early writer dropped before it gave up the peripheral: a
     // loss is never silent.
-    let lost = P::take_lost();
+    let mut before = endpoint.take_before();
+    let lost = before.lost();
     if lost != 0 {
-        let line = note_line(&mut writer.frames.encoder, &Note::diag_lost(lost));
+        let line = note_line(
+            &mut writer.frames.encoder,
+            &Note::diag_lost(lost),
+            before.number(),
+        );
         endpoint.send(line).await;
     }
     let mut chunk = [0_u8; RX_CHUNK];
@@ -431,19 +431,23 @@ const _: () = {
     }
 };
 
-/// `note` as the `OER-DIAG:01` line the host decodes, numbered from the boot's shared note
-/// sequence: the whole line with its framing, `\r\n` before and after, in the place that
+/// `note` as the `OER-DIAG:01` line the host decodes, with the number
+/// that the early writer left for the next: the whole line with its framing, `\r\n` before and after, in the place that
 /// `encoder` has for a frame. No frame is in work while a note is written. One emission has
 /// at most [`MAX_NOTE_LINE`] octets, which the place holds by the check above.
-fn note_line<'l>(encoder: &'l mut FrameEncoder, note: &Note<'_>) -> &'l [u8] {
+fn note_line<'l>(encoder: &'l mut FrameEncoder, note: &Note<'_>, number: u32) -> &'l [u8] {
     let place = encoder.place();
     let mut free = place.iter_mut();
-    let Ok(()) = emit_note(note, |bytes: &[u8]| {
-        for (from, to) in bytes.iter().zip(free.by_ref()) {
-            *to = *from;
-        }
-        Ok::<(), Infallible>(())
-    });
+    let Ok(()) = Console::starting_at(
+        |bytes: &[u8]| {
+            for (from, to) in bytes.iter().zip(free.by_ref()) {
+                *to = *from;
+            }
+            Ok::<(), Infallible>(())
+        },
+        number,
+    )
+    .note(note);
     let left = free.len();
     Length::clamped(MAX_WIRE_FRAME_BYTES.wrapping_sub(left)).prefix(place)
 }

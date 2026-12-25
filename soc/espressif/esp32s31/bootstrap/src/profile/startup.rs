@@ -19,6 +19,7 @@ use oer_soc_espressif_family_boot::boot_clock::BootClock;
 use oer_soc_espressif_family_boot::psram::SensorCode;
 use oer_soc_espressif_family_contracts_layout::starts::Stood;
 use oer_soc_espressif_family_drivers_system_timer::LatchStuck;
+use oer_soc_espressif_family_drivers_usb_serial_jtag::device;
 use oer_soc_espressif_family_platform_bootstrap::startup::{BootProfile, Owners, Tuning};
 
 type WatchdogParts = (
@@ -40,9 +41,9 @@ oer_soc_espressif_family_contracts_layout::retained_static! {
 }
 
 impl BootProfile for S31 {
-    type Port = oer_soc_espressif_esp32s31_hal::system::platform::Port;
     type Root = Root;
-    type Console = usb_serial_jtag::ConsoleSetup;
+    type Console = usb_serial_jtag::ConsoleParts;
+    type Early = usb_serial_jtag::EarlyConsole;
     type Timer = system_timer::BootstrapTimer;
     type Monotonic = BootClock<system_timer::SystimerCounter>;
     type Soc = boot::Soc;
@@ -137,16 +138,16 @@ impl BootProfile for S31 {
         console: &mut Self::Console,
         deadline: &boot::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<&'static str, oer_soc_espressif_family_boot::BootFailure> {
-        match usb_serial_jtag::compare(console) {
-            usb_serial_jtag::Found::AsWanted => Ok("kept"),
-            usb_serial_jtag::Found::Differs => {
-                usb_serial_jtag::set_up(console, || deadline.hold(super::CONSOLE_LEAVE))?;
+        match console.device.compare() {
+            device::Found::AsWanted => Ok("kept"),
+            device::Found::Differs => {
+                device::set_up(&mut console.device, || deadline.hold(super::CONSOLE_LEAVE))?;
                 Ok("set-up")
             }
         }
     }
-    fn install_console(console: Self::Console) {
-        usb_serial_jtag::install(console);
+    fn early_writer(console: Self::Console) -> Self::Early {
+        usb_serial_jtag::EarlyConsole::new(console)
     }
     fn start_timer(timer: Self::Timer) -> Result<Self::Monotonic, LatchStuck> {
         BootClock::start_initial_latch_check(timer.open_clock())

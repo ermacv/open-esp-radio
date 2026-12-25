@@ -32,6 +32,8 @@
 
 #[cfg(chip_geometry)]
 use oer_portable_machine_mmio::SourceNumber;
+use oer_portable_records_diagnostics::{Note, PanicTextError, PreviousPanic, Written};
+
 #[cfg(chip_geometry)]
 use oer_portable_memory_placement::Single;
 #[cfg(chip_geometry)]
@@ -51,17 +53,20 @@ pub use geometry::{
     BOOT_HART, DEBUG_TRIGGERS, EXCEPTION_FRAMES, HARTS, Hart, InvalidHart, SecondaryHart,
 };
 
-/// The early console writer: what a record writes before any driver owns
-/// the console.
+/// The early console writer, as who prints a start's lines is lent it. Each method answers
+/// what became of the record: a caller acknowledges what it reports, such as a retained
+/// record, only of a whole one. A record waits for room
+/// within the writer's budget, and what finds none is dropped and counted.
 pub trait EarlyText {
-    /// Writes `bytes` as they are, or drops and counts them while another
-    /// record holds the console or before it exists; it never waits beyond
-    /// the writer's per-record budget. `true` only when every byte went out
-    /// (the FIFO took them and sending started): a caller acknowledges what
-    /// it reports, such as a retained record, only then. `false` for a
-    /// dropped record, a dropped tail, and once a driver or the fatal path
-    /// took the console for good.
-    fn text(bytes: &[u8]) -> bool;
+    /// Write `bytes` as they are.
+    fn text(&mut self, bytes: &[u8]) -> Written;
+    /// Write `note` as one line with the next number.
+    fn note(&mut self, note: &Note<'_>) -> Written;
+    /// Write the last boot's panic as one line with the next number.
+    ///
+    /// # Errors
+    /// `panic` has a text longer than a record's: nothing is written.
+    fn previous_panic(&mut self, panic: &PreviousPanic<'_>) -> Result<Written, PanicTextError>;
 }
 
 /// One software interrupt line: one level bit that wakers raise from every
@@ -98,7 +103,7 @@ pub struct AwaitWatchdog<E> {
 /// staged runtime keeps the policy (what a path records and when it resets);
 /// the chip HAL holds the proof and the owned words.
 #[cfg(chip_geometry)]
-pub trait Platform: EarlyText + 'static {
+pub trait Platform: 'static {
     /// Proof that this hart runs a fatal path with its interrupts masked;
     /// it stays on its hart and in the closure it is lent to.
     type Fatal<'a>;

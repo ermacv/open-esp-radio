@@ -454,7 +454,12 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     );
     let ring = RingParts::claim(dma, mac_seen, keeper).map_err(|_| name!("ring"; 32))?;
     let (_clocks, shares) = chip.clocks.running();
-    let mut console = CONSOLE.device(hart.router(), interrupts.console_usb, shares.console)?;
+    let mut console = CONSOLE.device(
+        hart.router(),
+        chip.console,
+        interrupts.console_usb,
+        shares.console,
+    );
     let console_hart = hart.on_hart();
     // The adopted rate's cycles of one microsecond, for the hand-over's
     // answer.

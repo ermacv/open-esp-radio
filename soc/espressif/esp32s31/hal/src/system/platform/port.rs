@@ -45,13 +45,6 @@ pub(crate) fn publish_debug_status(peripherals: DebugPeripherals, right: Right<D
     DEBUG.fill(right, peripherals.debug_mode_status);
 }
 
-impl port::EarlyText for Port {
-    #[inline(always)]
-    fn text(bytes: &[u8]) -> bool {
-        crate::peripherals::usb_serial_jtag::early_text(bytes).is_whole()
-    }
-}
-
 /// The port's identity of a checked PAC hart; like [`hart`], it type-checks
 /// only while both geometries hold the same hart count.
 #[inline(always)]

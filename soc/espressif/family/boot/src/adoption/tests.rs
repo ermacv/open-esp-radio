@@ -17,7 +17,7 @@ fn the_words_of_a_reset_and_the_watchdog_come_before_what_can_refuse() {
     assert_eq!(ready.cores.id, 13, "the installation's owner goes on");
     assert_eq!(
         log.operations(),
-        [Op::Cores, Op::Arm, Op::Console, Op::Debug, Op::Finish,]
+        [Op::Cores, Op::Arm, Op::Debug, Op::Finish,]
     );
 }
 

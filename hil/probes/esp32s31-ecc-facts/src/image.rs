@@ -111,7 +111,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         .init(chip.timg1_alarm, &hart.on_hart(), hart.router(), sample)
         .ok_or(name!("sampler"; 32))?;
     let (_clocks, shares) = chip.clocks.running();
-    let console = CONSOLE.device(hart.router(), console_usb, shares.console)?;
+    let console = CONSOLE.device(hart.router(), chip.console, console_usb, shares.console);
     let mut host = Host {
         console,
         hart: hart.on_hart(),
