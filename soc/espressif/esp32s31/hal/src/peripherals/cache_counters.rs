@@ -2,17 +2,24 @@
 //! configured. No product owner uses them; a HIL load image reads them at
 //! its measuring windows' ends.
 //!
-//! What each counter counts, as the cache's register header states it
-//! (SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H,
-//! `L1_IBUSn_ACS_*_CNT` and `L1_DBUSn_ACS_*_CNT`):
+//! What the counters of a data bus count is not what the cache's register
+//! header calls them (`L1_DBUSn_ACS_*_CNT`,
+//! ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H).
+//! SOURCE: HW_S31_L1_CACHE_COUNTERS_20261226, windows of a known number of
+//! accesses to PSRAM on data bus 0:
 //!
-//! - *hit* and *miss*: the hits and misses of bus *n*'s accesses to its
-//!   cache (instruction bus *n* to L1-ICache*n*, data bus *n* to the one
-//!   L1-DCache);
-//! - *conflict*: the access conflicts of those accesses;
-//! - *next-level read*: the times the L1 cache read the L2 cache because of
-//!   those accesses; a data bus also counts its *next-level writes*, the
-//!   write-backs its accesses caused.
+//! | Counter | The header | On the board |
+//! |---|---|---|
+//! | *hit* | the hits | every access, one that missed too |
+//! | *miss* | the misses | nothing: 0 beside 4 096 lines filled |
+//! | *conflict* | the access conflicts | the cycles waited, some 129 a line |
+//! | *next-level read* | the reads of the L2 cache | the lines filled, so the misses |
+//! | *next-level write* | the write-backs | the lines written back |
+//!
+//! An instruction bus's *miss* is no count of misses either: it read 209
+//! and 127 beside two and one *next-level reads*. That it is the cycles
+//! waited is a guess from those two windows. Its other counters are taken
+//! by the header's word: no run has asked them.
 //!
 //! Each count is 32 bits wide. Overflow of any count of a bus sets that
 //! bus's raw overflow bit (`L1_CACHE_ACS_CNT_INT_RAW`); whether a count
@@ -22,8 +29,8 @@
 //! Which hart a bus serves: core 0 fetches through instruction bus 0 and
 //! core 1 through instruction bus 1, and the manual draws a data bus for each
 //! hart (TRM, figure 5.3-3); ESP-IDF opens data bus 0 for either core
-//! and never data bus 1 (SOURCE: ESP_IDF_FFF9895C_S31_CACHE_LL_BUSES). Which
-//! hart's accesses each data bus counts, no run has shown. Only accesses that reach the L1
+//! and never data bus 1 (SOURCE: ESP_IDF_FFF9895C_S31_CACHE_LL_BUSES). Hart 0's
+//! accesses count on data bus 0 and none on 1; hart 1's no run has asked. Only accesses that reach the L1
 //! cache count.
 //!
 //! The counters count only while the L1 cache's trace is on
@@ -68,6 +75,7 @@ pub type Buses = Set<Bus>;
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct InstructionBus {
     pub hits: u32,
+    /// No count of misses: the module's page.
     pub misses: u32,
     pub conflicts: u32,
     /// Reads of the L2 cache its accesses caused.
@@ -79,12 +87,15 @@ pub struct InstructionBus {
 /// A data bus's counts since its [`CacheCounters::start`].
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct DataBus {
+    /// Every access, one that missed too.
     pub hits: u32,
+    /// Always 0: the misses are [`Self::next_level_reads`].
     pub misses: u32,
+    /// The cycles its accesses waited.
     pub conflicts: u32,
-    /// Reads of the L2 cache its accesses caused.
+    /// The lines filled for its accesses: its misses.
     pub next_level_reads: u32,
-    /// Write-backs to the L2 cache its accesses caused.
+    /// The lines written back for its accesses.
     pub next_level_writes: u32,
     /// A count of the bus overflowed: the counts are not exact.
     pub overflowed: bool,

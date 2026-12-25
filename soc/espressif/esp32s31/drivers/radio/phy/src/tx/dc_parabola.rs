@@ -17,7 +17,9 @@
 //! 1 646.4, sd 1.7). The choice of three points twelve codes apart, and of
 //! six fits, follows from it: a spacing under the window the curve is a
 //! parabola in, and a start at most nine codes from the least
-//! (HW_S31_TX_DC_SEARCH_STARTS_20261212).
+//! (HW_S31_TX_DC_SEARCH_STARTS_20261212). Its neighbours within two read 0.1 to
+//! 0.7 above the found code in the mean of a pass's six cells
+//! (HW_S31_TX_DC_PARABOLA_NEIGHBOURS_20261226).
 
 use core::num::NonZeroU32;
 
