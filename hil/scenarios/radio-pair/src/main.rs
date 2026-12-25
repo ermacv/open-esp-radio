@@ -1111,7 +1111,7 @@ mod tests {
     #[test]
     fn an_unreadable_console_word_is_named() {
         let mut readings = received();
-        readings[3].value = service::Value::Unreadable;
+        readings[2].value = service::Value::Unreadable;
         assert_eq!(console_not_as_reset(&readings).len(), 1);
     }
 
