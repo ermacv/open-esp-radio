@@ -200,9 +200,11 @@ by its kind (`Unheard`). The MAC acknowledged it, so nobody sends it again.
 - A run begins with every unit home (`UnitDesk::is_whole`).
 
 **Where the radio is** (`engine/radio.rs`). There is one gate for both interfaces, so a part says by
-itself whether its frames go on the channel where the radio stands. A move begins with
-`Engine::leaves`, which says for whom, and ends as `Engine::arrives` opens the gate again; what lies
-between is the installation machine's. The parts are told in one place (`Parts::radio_is`).
+itself whether its frames go on the channel where the radio stands. Both ends of a
+move are operations of what the gate is now (`Engine::gate_now`): over an open one the radio is to leave
+(`OpenEngine::leaves`, which says for whom), under a shut one it arrives and the gate opens
+(`ShutEngine::arrives`). Another order does not compile, and a gate that closes offers neither. What
+lies between is the [machine that walks a move](../installation/README.md#a-move-of-the-radio). The parts are told in one place (`Parts::radio_is`).
 
 | | On its channel | The station is away | From the access point's switch on, until the radio moved |
 |---|---|---|---|
@@ -222,6 +224,9 @@ between is the installation machine's. The parts are told in one place (`Parts::
   switch ended with. An earlier one, one of a BSS that stopped, and a move for good without any are
   refused (`Stays::Unannounced`), and the gate stays open. So does one to another band: a link does not
   outlive its band.
+- **A BSS whose radio went by an earlier word than its last is lost** (`beacons::Channel::Lost`): it is on
+  neither channel, and rests until its stop. The machine that walks a move does not come to it, since
+  it begins at the switch, behind which no order is taken.
 - **A switch that begins while the station is away waits for it.** The BSS is silent then anyway;
   home again it rests at once, and the radio may leave with it.
 

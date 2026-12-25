@@ -46,7 +46,8 @@
 //!   number;
 //! - the gate's, the contract's own ([`GateNow`]), lent with the port
 //!   inside [`FlowingData::gate`], which makes the intake's pass after it;
-//!   its closing ends in the port ([`Engine::gate_now`]);
+//!   its closing ends in the port;
+//! - [`EngineGate`], the engine's behind its gate: [`OpenEngine::leaves`], [`ShutEngine::arrives`];
 //! - [`KeyPlace`]: [`EmptyKey::install`], [`InstalledKey::renew`],
 //!   [`InstalledKey::remove`]: a key goes into an empty place alone;
 //!   A key, a receive agreement and the receive rule are written through the port at once, in the
@@ -86,7 +87,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     FrontLength, GateIs, GateNow, GroupPlace, GroupSlot, HardwareIs, Ieee80211Capabilities,
     InterfaceLayout, InterfaceProtection, InterfaceRights, InterfaceRole, KeyStays, KeyWritten,
     LiveRunning, NoBuffer, NotLaid, OpenGate, PLACES, PortRate, RadioLayout,
-    Receives as ReceivesOf, RetryPlan, RingUnits, RuleNow, RuleOff, RulePlace, RuleSet,
+    Receives as ReceivesOf, RetryPlan, RingUnits, RuleNow, RuleOff, RulePlace, RuleSet, ShutGate,
     Station as StationRole, StationReceive, Stopped, TransmitGate, TxContender, UnitHandle,
     VifRole,
 };
@@ -1411,69 +1412,26 @@ where
         self.parts.unlink_group(turn.port, turn.events);
     }
 
-    /// The gate now: shut, it is what a retune is asked under.
-    pub const fn gate_now(&mut self) -> GateNow<'_, 'id> {
-        self.gate.now()
-    }
-
-    /// The radio is to leave its channel as `leaves` says: nothing new goes from now on, and the gate
-    /// is shut once the air is quiet ([`Self::gate_now`]). What is left to do.
-    ///
-    /// # Errors
-    ///
-    /// Why it stays ([`Stays`]); nothing changed.
-    pub fn leaves<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        leaves: &Leaves,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Result<Rest, Stays> {
-        self.parts.may_leave(leaves)?;
-        if let GateNow::Open(gate) = self.gate.now() {
-            let _: ClosingGate<'_, 'id> = gate.begin_close(turn.port, turn.now);
+    /// The gate now, with what may be done to the engine behind it: over an open one the radio is to
+    /// leave its channel, over a shut one it arrives on one.
+    pub fn gate_now(&mut self) -> EngineGate<'_, 'id, S, Self> {
+        let Self {
+            gate, parts, stay, ..
+        } = self;
+        match gate.now() {
+            GateNow::Shut(gate) => EngineGate::Shut(ShutEngine {
+                gate,
+                parts,
+                stay,
+                engine: PhantomData,
+            }),
+            GateNow::Open(gate) => EngineGate::Open(OpenEngine {
+                gate,
+                parts,
+                engine: PhantomData,
+            }),
+            GateNow::Closing(_) => EngineGate::Closing,
         }
-        // Over a quiet air it is shut at once: no chain's end would come for it.
-        let places = self.advance_places(turn);
-        Ok(places.and(self.intake(turn)))
-    }
-
-    /// The radio stands on a channel as `arrival` says, and the shut gate opens, by the controller's
-    /// half of the run: what is on its channel goes on, and what is not rests. What it told, and
-    /// what is left to do.
-    pub fn arrives<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        arrival: &Arrival,
-        live: &LiveRunning<'id>,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> (Arrived, Rest) {
-        let leaves = match arrival {
-            Arrival::There(leaves) => Some(leaves),
-            Arrival::Home | Arrival::Stayed => None,
-        };
-        self.stay = match arrival {
-            Arrival::There(_) | Arrival::Home => self.stay.next(),
-            Arrival::Stayed => self.stay,
-        };
-        let next = self.parts.radio_is(leaves, self.stay, turn.now);
-        if let GateNow::Shut(gate) = self.gate.now() {
-            let _: OpenGate<'_, 'id> = gate.open(turn.port, live);
-        }
-        let arrived = Arrived {
-            stay: self.stay,
-            next_beacon: next,
-        };
-        (arrived, self.goes_on(turn))
     }
 
     /// What a link's change lets go: a receive round, what waits for the air, the intake.
@@ -2105,6 +2063,120 @@ pub enum PeerPlace<'a, E, M: Interface> {
 pub struct FreePeer<'a, E, M: Interface> {
     engine: Reach<'a, E, M>,
     peer: M::Peer,
+}
+
+/// What the engine's gate is now ([`Engine::gate_now`]).
+#[derive(Debug)]
+pub enum EngineGate<'a, 'id, S, E> {
+    Shut(ShutEngine<'a, 'id, S, E>),
+    Open(OpenEngine<'a, 'id, S, E>),
+    /// Something of ours is on the air yet: whoever waits asks again.
+    Closing,
+}
+
+/// An engine whose gate is open: the radio stands on a channel, and may leave it.
+pub struct OpenEngine<'a, 'id, S, E> {
+    gate: OpenGate<'a, 'id>,
+    parts: &'a S,
+    engine: PhantomData<fn(E)>,
+}
+
+/// An engine whose gate is shut: nothing goes, and the radio may be anywhere.
+pub struct ShutEngine<'a, 'id, S, E> {
+    gate: ShutGate<'a, 'id>,
+    parts: &'a mut S,
+    stay: &'a mut Stay,
+    engine: PhantomData<fn(E)>,
+}
+
+impl<S, E> core::fmt::Debug for OpenEngine<'_, '_, S, E> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.write_str("OpenEngine")
+    }
+}
+
+impl<S, E> core::fmt::Debug for ShutEngine<'_, '_, S, E> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.write_str("ShutEngine")
+    }
+}
+
+impl<
+    'r,
+    'id: 'r,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
+    const PEERS: usize,
+    const LENT: usize,
+    const MSDU: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+    const STAGING: usize,
+> OpenEngine<'_, 'id, S, engine!()>
+{
+    /// The radio is to leave its channel as `leaves` says: nothing new goes from now on, and the gate
+    /// is shut once the air is quiet. The round that is owed finds a quiet air: no chain's end would
+    /// come for it.
+    ///
+    /// # Errors
+    ///
+    /// Why it stays ([`Stays`]); nothing changed.
+    pub fn leaves(self, leaves: &Leaves, port: &mut P, now: Instant) -> Result<Rest, Stays> {
+        self.parts.may_leave(leaves)?;
+        let _: ClosingGate<'_, 'id> = self.gate.begin_close(port, now);
+        Ok(Rest::Round)
+    }
+}
+
+impl<'a, 'id, S, E> ShutEngine<'a, 'id, S, E> {
+    /// The gate, under which a retune is asked.
+    pub const fn gate(&self) -> &ShutGate<'a, 'id> {
+        &self.gate
+    }
+}
+
+impl<
+    'r,
+    'id: 'r,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
+    const PEERS: usize,
+    const LENT: usize,
+    const MSDU: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+    const STAGING: usize,
+> ShutEngine<'_, 'id, S, engine!()>
+{
+    /// The radio stands on a channel as `arrival` says, and the gate opens, by the controller's half
+    /// of the run: what is on its channel goes on, and what is not rests. What it told; the round
+    /// that is owed lets the rest go.
+    pub fn arrives(
+        self,
+        arrival: &Arrival,
+        live: &LiveRunning<'id>,
+        port: &mut P,
+        now: Instant,
+    ) -> (Arrived, Rest) {
+        let Self {
+            gate, parts, stay, ..
+        } = self;
+        let leaves = match arrival {
+            Arrival::There(leaves) => Some(leaves),
+            Arrival::Home | Arrival::Stayed => None,
+        };
+        *stay = match arrival {
+            Arrival::There(_) | Arrival::Home => stay.next(),
+            Arrival::Stayed => *stay,
+        };
+        let next_beacon = parts.radio_is(leaves, *stay, now);
+        let _: OpenGate<'_, 'id> = gate.open(port, live);
+        let arrived = Arrived {
+            stay: *stay,
+            next_beacon,
+        };
+        (arrived, Rest::Round)
+    }
 }
 
 /// A linked peer's handle.

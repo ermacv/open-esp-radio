@@ -77,3 +77,35 @@ one. The table it finds equals `tests/model-table.txt`, the output of
 `python3 -I design/installation-machine-model-run-halves.py --table` of the
 notes, line for line, and its states and ways at three wider bounds equal
 the model's.
+
+## A move of the radio
+
+`mover::Mover` walks one move: the gate shuts, the radio is retuned, the gate opens there. It touches no
+port and no engine; `walk` in `oer-protocols-ieee80211-runtime` carries it over the data engine's gate,
+and its retune is a request of the machine above.
+
+| Ordered | From | To | Begins | Ends |
+|---|---|---|---|---|
+| `Move::Station` | home | the order's channel, and home again | in its window, before `back` | `Moved`, at home |
+| `Move::Home` | home | the order's channel | in its window | `Moved`, there |
+| `Move::Bss` | home | the announced channel | from the announced switch on | `Moved`, there, with the next target time |
+
+- **An order brings the controller's half of the run with the channel it stands on** (`Stands`), and the
+  end gives both back. A run has one such permit, so there is one move at a time, and nobody else
+  retunes, halts or releases meanwhile.
+- **The window is for the beginning.** The gate begins to close at `not_before` at the soonest and not past
+  `not_after`. While somebody else has it shut the move waits, and is `Late` behind the window. An
+  absence that is over before the gate is shut stays at home, and the gate opens again.
+- **`Input::Back` ends an absence** as its time does. On its way there it is turned round.
+- **`Input::GiveUp` is for whoever stops the radio.** The permit comes back at once, or with the end of a
+  retune that is under way. Before the gate was asked nothing had changed (`NotBegun`); behind that the
+  radio serves nobody and its stop is to follow (`GivenUp`).
+- **A retune that fails ends the move** (`Failed`), with the permit that the request's end gave: the
+  installation machine stops the radio.
+- **A turn is owed to a move under way** behind each pass over the data, which is what shuts a closing
+  gate, and at the instant of its rest.
+- **No image orders one yet.** The arbiter's own `CloseGate`, `Retune` and `OpenGate` stand until it does.
+
+Its test (`src/mover/tests.rs`) is a search of every order of time, the air's end, the retune's end, `Back`,
+`GiveUp`, somebody else's hand on the gate and turns without a reason. The runtime's tests walk an absence
+and a BSS's move over the engine and the model port.

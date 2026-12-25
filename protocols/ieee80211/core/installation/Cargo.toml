@@ -10,6 +10,8 @@ readme = "README.md"
 
 [dependencies]
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../contracts/lower-mac" }
+oer-protocols-ieee80211-core-datapath = { path = "../datapath" }
+oer-protocols-ieee80211-wire = { path = "../../wire" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
 
 [lints]

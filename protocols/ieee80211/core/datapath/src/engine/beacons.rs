@@ -111,13 +111,16 @@ enum Channel {
     Stays,
     /// It was told so last.
     Moves(Moves),
+    /// The radio moved by an earlier word than its last: it is on neither channel, and rests until
+    /// its stop.
+    Lost,
 }
 
 impl Channel {
     /// The switch, one that began too.
     const fn switch(&self) -> Option<&Moves> {
         match self {
-            Self::Stays => None,
+            Self::Stays | Self::Lost => None,
             Self::Moves(moves) => Some(moves),
         }
     }
@@ -183,7 +186,11 @@ impl<K> Bss<K> {
 
     /// Whether the BSS has left its channel at `tbtt`.
     fn left(&self, tbtt: Tbtt) -> bool {
-        self.channel.switch().is_some_and(|moves| moves.at <= tbtt)
+        match &self.channel {
+            Channel::Stays => false,
+            Channel::Moves(moves) => moves.at <= tbtt,
+            Channel::Lost => true,
+        }
     }
 
     /// It is told `switch` at `now`, by a TSF that began at `zero`.
@@ -221,11 +228,7 @@ impl<K> Bss<K> {
 
     /// Whether the radio may leave for the switch that `announced` says.
     pub(super) fn may_move(&self, announced: &Announced) -> Result<(), Stays> {
-        let stands = self.channel.switch().is_some_and(|moves| {
-            (moves.order, moves.at, moves.target)
-                == (announced.order, announced.at, announced.target)
-        });
-        if !stands {
+        if !self.announced(announced) {
             return Err(Stays::Unannounced);
         }
         if announced.target.get().band() != self.facts.says.channel.get().band() {
@@ -234,11 +237,27 @@ impl<K> Bss<K> {
         Ok(())
     }
 
-    /// The radio came to the channel that it moves to: that is its own now, and the switch is over.
-    pub(super) fn moved(&mut self) {
-        if let Channel::Moves(moves) = core::mem::replace(&mut self.channel, Channel::Stays) {
-            self.facts.says.channel = moves.target;
+    /// The radio came to the channel of `announced`. It is the BSS's own now, and the switch is over,
+    /// when that was its last word. A BSS without a switch started since the radio left, and names the
+    /// channel where that went.
+    pub(super) fn moved(&mut self, announced: &Announced) {
+        let last = self.announced(announced);
+        if let Channel::Moves(_) = &self.channel {
+            self.channel = if last {
+                self.facts.says.channel = announced.target;
+                Channel::Stays
+            } else {
+                Channel::Lost
+            };
         }
+    }
+
+    /// Whether `announced` is the switch that it is to make.
+    fn announced(&self, announced: &Announced) -> bool {
+        self.channel.switch().is_some_and(|moves| {
+            (moves.order, moves.at, moves.target)
+                == (announced.order, announced.at, announced.target)
+        })
     }
 
     /// The radio is on its channel at `now`, by a TSF that began at `zero`: when its next beacon

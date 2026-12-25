@@ -3214,6 +3214,8 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-time-values",
  "oer-protocols-ieee80211-contracts-lower-mac",
+ "oer-protocols-ieee80211-core-datapath",
+ "oer-protocols-ieee80211-wire",
  "oer-tools-test-ui-cases",
 ]
 

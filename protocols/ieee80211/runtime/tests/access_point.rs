@@ -17,16 +17,18 @@ use oer_portable_values_bounded::{Index, bits::U8};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AccessPointReceive, BackoffDraw, BackoffSource, Channel, ChannelWidth,
-    EdcaParameterSet, GateNow, ManagementTxPlan, PhyRate, PortPools, PortRate, PortWake, RadioPort,
-    ReceiveRule, RegulatedChannel, RetryPlan, RxMeta, RxMetadata, Signal, StartPoll, StopFrom,
-    StopPoll, SupportedChannel, SupportedEdca, SupportedFilter, TxPort,
+    EdcaParameterSet, GateNow, LiveRunning, ManagementTxPlan, PhyRate, PortPools, PortRate,
+    PortWake, RadioPort, ReceiveRule, RegulatedChannel, RetryPlan, RxMeta, RxMetadata, Signal,
+    StartPoll, StopFrom, StopPoll, Stopped, SupportedChannel, SupportedEdca, SupportedFilter,
+    TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    BSS_COMMANDS, BssCommand, BssEnd, BssEndWord, BssFacts, BssKeys, BssSays, BssTickets, BssWord,
-    Client, ClientCommand, ClientEnd, ClientEndWord, ClientWord, CopyPermit, DataPlace, Done,
-    EngineOfAccessPoint, FragmentContext, FrameClass, FrameEnd, FrameGoes, FrameOrder, FrameTo,
-    GivenFrame, InterfacePolicy, LendPermit, Peer, PeerOf, QueryCommand, QueryEnd, QueryWord,
-    Rates, ReceivePolicy, Rest, Room, SaysHow, Starts, Told, Turn,
+    AccessPointCommanded as _, BSS_COMMANDS, BssCommand, BssEnd, BssEndWord, BssFacts, BssKeys,
+    BssSays, BssSwitch, BssTickets, BssWord, Client, ClientCommand, ClientEnd, ClientEndWord,
+    ClientWord, CopyPermit, DataPlace, Done, EngineOfAccessPoint, FragmentContext, FrameClass,
+    FrameEnd, FrameGoes, FrameOrder, FrameTo, GivenFrame, InterfacePolicy, LendPermit, Peer,
+    PeerOf, QueryCommand, QueryEnd, QueryWord, Rates, ReceivePolicy, Rest, Room, SaysHow, Starts,
+    Switches, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::heard::{
     Heard, Shares as UnitShares, UnitDesk, UnitTicket,
@@ -38,6 +40,12 @@ use oer_protocols_ieee80211_core_datapath::plane::{
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
+use oer_protocols_ieee80211_core_installation::mover::{
+    BssMove, Input, Move, MoveEnd, Mover, Rests, Stands,
+};
+use oer_protocols_ieee80211_core_installation::{
+    self as installation, End, Ended, Live, Permit, Request, Tell, Waited,
+};
 use oer_protocols_ieee80211_core_roles_ap::machine::{
     AccessPoint as ApMachine, AccessPointPermits, AccessPointTypes, ApAction, ApConfig,
     ApLeaveCause, ApLent, ApNotice, ClientPermits,
@@ -60,6 +68,8 @@ use oer_protocols_ieee80211_runtime::access_point::{
     self, ControllerEnd, LaneTickets, OfClient, RadioEnd, give_ends, take_commands,
 };
 use oer_protocols_ieee80211_runtime::data::{self, Came, NetworkReady};
+use oer_protocols_ieee80211_runtime::installation::{MachineOf, Parties, drive};
+use oer_protocols_ieee80211_runtime::mover::walk;
 use oer_protocols_ieee80211_testing_model::{
     AccessPointModel, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS,
     MODEL_TX_BYTES, ModelBlock, ModelCaps, ModelLent, ModelPort, ModelRoom,
@@ -68,6 +78,7 @@ use oer_protocols_ieee80211_wire::ap::profile::{
     Advertisement, ApChannel, LegacyRates, WmmParameters,
 };
 use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
+use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
 use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, MsduParts, PeerQos};
 use oer_protocols_ieee80211_wire::eapol::{Nonce, ReplayCounter};
 use oer_protocols_ieee80211_wire::extensions::wmm::{TxopLimit, Uapsd, WmmAcParameters};
@@ -408,31 +419,36 @@ macro_rules! on_lanes {
     }};
 }
 
+/// An open network on the first channel.
+fn facts() -> Occupied<'static, BssFacts<ModelCaps>> {
+    placed(BssFacts {
+        bss: BssData::unknown(),
+        rule: AccessPointReceive {
+            filter: SupportedFilter::new(ReceiveRule::OwnUnicast.set()).unwrap(),
+        },
+        group_rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
+        says: BssSays {
+            advertisement: ADVERTISEMENT,
+            ssid: Ssid::new(b"ap").unwrap(),
+            channel: ApChannel::new(
+                Channel::ghz2_4(1, ChannelWidth::Mhz20).unwrap(),
+                &ADVERTISEMENT,
+            )
+            .unwrap(),
+            interval: BeaconInterval::new(TimeUnits::new(100)).unwrap(),
+            dtim: DtimPeriod::new(1).unwrap(),
+            security: BssSecurityElements::OPEN,
+            answers: Duration::from_millis(4),
+        },
+    })
+}
+
 #[test]
 fn a_bss_lives_through_the_pump_and_its_lanes_end_whole() {
     on_lanes!(|engine, radio, access_point, port, _life, tickets| {
         let free = port.buffers_free().get();
         let (bss_tickets, [of_first, of_second], [asks_first, asks_second]) = tickets;
-        let facts = placed(BssFacts {
-            bss: BssData::unknown(),
-            rule: AccessPointReceive {
-                filter: SupportedFilter::new(ReceiveRule::OwnUnicast.set()).unwrap(),
-            },
-            group_rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
-            says: BssSays {
-                advertisement: ADVERTISEMENT,
-                ssid: Ssid::new(b"ap").unwrap(),
-                channel: ApChannel::new(
-                    Channel::ghz2_4(1, ChannelWidth::Mhz20).unwrap(),
-                    &ADVERTISEMENT,
-                )
-                .unwrap(),
-                interval: BeaconInterval::new(TimeUnits::new(100)).unwrap(),
-                dtim: DtimPeriod::new(1).unwrap(),
-                security: BssSecurityElements::OPEN,
-                answers: Duration::from_millis(4),
-            },
-        });
+        let facts = facts();
         access_point.send_bss(BssCommand::Start(bss_tickets.start, facts, BssKeys::Open));
         assert_eq!(pass!(&mut engine, &mut radio, port), Signal::Raised);
         let Some(BssEnd::Started(start, Starts::Started, _)) = access_point.take_bss() else {
@@ -914,5 +930,149 @@ fn the_next_run_starts_behind_a_port_that_stopped_under_a_network() {
             [first.word, second.word],
             [first.query, second.query],
         )
+    });
+}
+
+/// The controller of a machine whose runs and retunes come to their end; the test lets the data flow.
+#[derive(Default)]
+struct RunEnds<'id>(Vec<LiveRunning<'id>>);
+
+impl<'id> RunEnds<'id> {
+    fn live(&mut self) -> LiveRunning<'id> {
+        self.0.pop().expect("the request ended")
+    }
+}
+
+impl<'id> Parties<'id, Port<'id>> for RunEnds<'id> {
+    fn stop_data(&mut self, _: &mut Port<'id>) -> Rest {
+        unreachable!("nothing stops the radio");
+    }
+    fn rest(&mut self, _: &Stopped<'id>, _: &mut Port<'id>) {
+        unreachable!("nothing stops the radio");
+    }
+    fn tell(&mut self, _: Tell<'id>) {}
+    fn ended(&mut self, ended: Ended<'id>) {
+        let Ended::Request(Ok(End::Started), Permit::Live(Live::Running(live))) = ended else {
+            panic!("the radio runs: {ended:?}");
+        };
+        self.0.push(live);
+    }
+    fn interrupted(&mut self) {}
+    fn held(&mut self, _: Waited) {}
+}
+
+/// The radio moves with a network by the word that it gave its clients: until the switch the radio
+/// stays, then it is retuned under the shut gate, and the network's next beacon goes on the new
+/// channel and says so.
+#[test]
+fn the_radio_moves_with_the_bss_that_announced_it() {
+    const INTERVAL: u64 = 102_400;
+    on_lanes!(|engine, _radio, _access_point, port, life, tickets| {
+        let (mut right, running) = life;
+        let (bss_tickets, clients, queries) = tickets;
+        let permits = |channel: Channel| {
+            let permitted = oer_protocols_radio_regulatory::TEST_DOMAIN
+                .permit(RegulatedChannel::from(channel))
+                .ok()?;
+            SupportedChannel::<ModelCaps>::new(permitted)
+        };
+        // One section of the engine at an instant.
+        macro_rules! at {
+            ($now:expr) => {
+                Turn {
+                    now: $now,
+                    ..turn!(port)
+                }
+            };
+        }
+        let on = permits(Channel::ghz2_4(1, ChannelWidth::Mhz20).unwrap()).unwrap();
+        // The radio runs again, by the installation's machine, which takes the retune.
+        let DataPlace::Flowing(data) = engine.access_point() else {
+            panic!("the data flows");
+        };
+        let _ = data.stop(&mut at!(NOW));
+        let mut cx = Context::from_waker(Waker::noop());
+        let stopping = port.stop(&mut right, StopFrom::Running(running));
+        let StopPoll::Stopped(stopped) = port.poll_stop(stopping, &mut cx, NOW) else {
+            panic!("the model stops at once");
+        };
+        let DataPlace::Stopped(data) = engine.access_point() else {
+            panic!("the data stopped");
+        };
+        data.rest(&stopped, &mut port, &mut ());
+        let mut place = MaybeUninit::uninit();
+        let (machine, live) = MachineOf::<Port<'_>>::place(&mut place, stopped, right);
+        let mut ends = RunEnds::default();
+        let run = installation::Input::Request(Request::run(live, on, None));
+        let _ = drive(machine, run, &mut port, &mut ends, &mut cx, NOW);
+        let live = ends.live();
+        flows!(engine, port, &live);
+
+        let start = BssCommand::Start(bss_tickets.start, facts(), BssKeys::Open);
+        let _ = engine.bss(start, &mut at!(NOW));
+        let Some(BssEnd::Started(start, Starts::Started, _)) = engine.bss_ended(&mut port) else {
+            panic!("the BSS started");
+        };
+        let target = Channel::ghz2_4(11, ChannelWidth::Mhz20).unwrap();
+        let switch = BssSwitch {
+            target: ApChannel::new(target, &ADVERTISEMENT).unwrap(),
+            mode: ChannelSwitchMode::StopTransmitting,
+            at: Instant::from_micros(2 * INTERVAL),
+        };
+        let _ = engine.bss(
+            BssCommand::Switch(bss_tickets.switch, switch),
+            &mut at!(NOW),
+        );
+        let Some(BssEnd::Switches(switch, Switches::At(announced))) = engine.bss_ended(&mut port)
+        else {
+            panic!("it is announced");
+        };
+
+        let begins = announced.begins();
+        let late = begins.checked_add(Duration::from_millis(10)).unwrap();
+        let bss = BssMove::new(announced, late, |to| permits(to.get()).ok_or(())).unwrap();
+        let mut place = MaybeUninit::uninit();
+        let mover = Mover::place(&mut place);
+        let order = Input::Order(Move::Bss(bss), Stands { live, on });
+        let (rests, _) = walk(mover, order, &mut *engine, &mut port, NOW);
+        assert!(matches!(rests, Rests::Until(Some(at)) if at == begins));
+        for now in [Instant::from_micros(INTERVAL + 2), begins] {
+            let _ = engine.due(&mut at!(now));
+            let _ = engine.transmitted(&mut at!(now));
+        }
+
+        let (rests, owed) = walk(mover, Input::Turn, &mut *engine, &mut port, begins);
+        assert!(matches!(rests, Rests::Until(None)));
+        assert_eq!(owed, Rest::Round);
+        let _ = engine.round(&mut at!(begins));
+        let before = port.published().len();
+        let (rests, _) = walk(mover, Input::Turn, &mut *engine, &mut port, begins);
+        let Rests::Retune(request) = rests else {
+            panic!("the gate is shut: {rests:?}");
+        };
+        let retune = installation::Input::Request(request);
+        let _ = drive(machine, retune, &mut port, &mut ends, &mut cx, begins);
+        let input = Input::Ended(Ok(End::Started), Permit::Live(Live::Running(ends.live())));
+        let (rests, _) = walk(mover, input, &mut *engine, &mut port, begins);
+        let Rests::Ended(MoveEnd::Moved {
+            next_beacon: Some(next),
+            stands,
+        }) = rests
+        else {
+            panic!("the radio moved: {rests:?}");
+        };
+        assert_eq!(stands.on.channel(), target);
+        assert_eq!(port.published().len(), before);
+        let _ = engine.due(&mut at!(next));
+        let beacon = &port.published().last().unwrap().frames[0];
+        assert_eq!(beacon[0], 0x80);
+        assert!(beacon.windows(3).any(|element| element == [3, 1, 11]));
+
+        let tickets = BssTickets {
+            start,
+            switch,
+            ..bss_tickets
+        };
+        (tickets, clients, queries)
     });
 }

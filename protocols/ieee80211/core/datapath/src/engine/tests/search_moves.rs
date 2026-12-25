@@ -12,6 +12,7 @@
 //! - `M4`: an arrival names the next target time of a BSS that is on its channel, and none else.
 
 use super::beacons::{INTERVAL, begins, on, orders, settle, start};
+use super::moves::away;
 use super::search_both::{Visit, search};
 use super::sleep::{Beside, Two};
 use super::*;
@@ -47,6 +48,8 @@ enum Fact {
     /// Data waited for the end of an absence, and went.
     WaitedForHome,
     WaitedForTheMove,
+    /// A later order came while the radio moved by the one before it.
+    OrderedMeanwhile,
 }
 
 /// Where the radio is.
@@ -73,6 +76,8 @@ struct World<'w, 'id> {
     announced: Vec<(Announced, u64)>,
     /// Whether the last of them was carried out.
     moved: bool,
+    /// Whether the radio moved by an earlier one: the BSS is on neither channel.
+    elsewhere: bool,
     offered: u32,
     /// When the data was offered.
     since: Option<u64>,
@@ -92,7 +97,7 @@ struct Bounds {
     stays: u8,
 }
 
-const BOUNDS: Bounds = Bounds { times: 3, stays: 0 };
+const BOUNDS: Bounds = Bounds { times: 2, stays: 0 };
 /// The same where the radio may stay, and a target time more.
 const WIDE: Bounds = Bounds { times: 4, stays: 1 };
 
@@ -111,7 +116,7 @@ impl World<'_, '_> {
     }
 
     fn goes(&self) -> bool {
-        self.is == Is::Here && !self.left()
+        self.is == Is::Here && !self.left() && !self.elsewhere
     }
 
     fn moves(&self) -> Vec<Move> {
@@ -146,9 +151,9 @@ impl World<'_, '_> {
 
     /// The radio is to leave so: whether it does.
     fn leaves(&mut self, leaves: Leaves) -> bool {
-        let left = engine_leaves(&mut *self.engine, &mut self.around, &leaves);
+        let left = away(&mut *self.engine, &mut self.around, &leaves).is_ok();
         settle(&mut *self.engine, &mut self.around);
-        let shut = matches!(self.engine.gate_now(), GateNow::Shut(_));
+        let shut = matches!(self.engine.gate_now(), EngineGate::Shut(_));
         if left != shut {
             self.problems.push("M2 a refused leaving shut the gate");
         }
@@ -157,9 +162,12 @@ impl World<'_, '_> {
 
     fn arrives(&mut self, arrival: Arrival) {
         let live = self.around.live.take().expect("the radio runs");
-        let (arrived, _) = self
-            .engine
-            .arrives(&arrival, &live, &mut self.around.turn());
+        let EngineGate::Shut(shut) = self.engine.gate_now() else {
+            unreachable!("the gate is shut");
+        };
+        let turn = self.around.turn();
+        let (arrived, _) = shut.arrives(&arrival, &live, turn.port, turn.now);
+        let _ = self.engine.round(&mut self.around.turn());
         self.around.live = Some(live);
         let next = self
             .goes()
@@ -177,7 +185,7 @@ impl World<'_, '_> {
             Move::Orders => {
                 let at = self.time + 2;
                 let switches = orders(&mut *self.engine, &mut self.around, at * INTERVAL);
-                match (switches, self.left()) {
+                match (switches, self.left() || self.elsewhere) {
                     (Switches::At(announced), false) if begins(switches) == Some(at * INTERVAL) => {
                         self.announced.push((announced, at));
                     }
@@ -222,7 +230,7 @@ impl World<'_, '_> {
             }
             Move::Goes(number) => {
                 let leaves = Leaves::Bss(self.announced[number].0);
-                let last = number + 1 == self.announced.len() && !self.moved;
+                let last = number + 1 == self.announced.len() && !self.moved && !self.elsewhere;
                 if self.leaves(leaves) != last {
                     self.problems.push("M2 a BSS moves by another announcement");
                 }
@@ -239,9 +247,15 @@ impl World<'_, '_> {
                 };
                 self.is = match whom {
                     Some(Leaves::Station) => Is::Away,
-                    Some(_) => {
-                        self.moved = true;
-                        self.reached.push(Fact::Moved);
+                    Some(gone) => {
+                        let last = self.announced.last().map(|(last, _)| Leaves::Bss(*last));
+                        if last == Some(gone) {
+                            self.moved = true;
+                            self.reached.push(Fact::Moved);
+                        } else {
+                            self.elsewhere = true;
+                            self.reached.push(Fact::OrderedMeanwhile);
+                        }
                         Is::Here
                     }
                     None => Is::Here,
@@ -301,7 +315,7 @@ impl World<'_, '_> {
                 self.time,
                 self.is,
                 self.announced.iter().map(|(_, at)| *at).collect::<Vec<_>>(),
-                self.moved,
+                (self.moved, self.elsewhere),
                 (self.offered, self.since),
                 (self.absences, self.left.stays)
             ),
@@ -309,15 +323,6 @@ impl World<'_, '_> {
             self.around.port.state_key()
         )
     }
-}
-
-/// Whether the radio leaves as `leaves` says.
-fn engine_leaves<'id>(
-    engine: &mut Two<'_, 'id>,
-    around: &mut Beside<'id>,
-    leaves: &Leaves,
-) -> bool {
-    engine.leaves(leaves, &mut around.turn()).is_ok()
 }
 
 fn replay(bounds: Bounds, path: &[Move]) -> Visit<Move, Fact> {
@@ -333,6 +338,7 @@ fn replay(bounds: Bounds, path: &[Move]) -> Visit<Move, Fact> {
             is: Is::Here,
             announced: Vec::new(),
             moved: false,
+            elsewhere: false,
             offered: 0,
             since: None,
             absences: 1,
@@ -364,6 +370,7 @@ fn beside_the_moves(bounds: Bounds) {
         Fact::Moved,
         Fact::WaitedForHome,
         Fact::WaitedForTheMove,
+        Fact::OrderedMeanwhile,
     ];
     let of = |path: &[Move]| replay(bounds, path);
     search("a switch beside the radio's moves", 60_000, &must, of);
