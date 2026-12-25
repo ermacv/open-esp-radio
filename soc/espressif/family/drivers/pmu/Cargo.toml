@@ -8,5 +8,8 @@ repository.workspace = true
 publish = false
 description = "Espressif PMU light sleep over a chip's typed register traits: one sleep of the HP system until an LP-timer target, its wake or reject outcome and causes, each failure typed"
 
+[dependencies]
+oer-portable-values-counter = { path = "../../../../../portable/values/counter" }
+
 [lints]
 workspace = true

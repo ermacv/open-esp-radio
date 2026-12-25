@@ -1,7 +1,7 @@
 //! The HP system's light-sleep request: the PMU's sleep state, its waits,
 //! the request and outcome, and the LP main timer that wakes it.
 //!
-//! [`SleepRegisters`] implements the family sleep port
+//! [`Sleep`], the words with the waits of the chip's slow clock, implements the family sleep port
 //! (`oer_soc_espressif_family_drivers_pmu::sleep::Registers`), one register operation per
 //! method. The state it writes powers no domain down and keeps the PLLs, the
 //! main crystal and the fast RC oscillator on, with the regulators at the active
@@ -19,10 +19,12 @@
 //! and outcome).
 
 use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_counter::{Hertz, Ticks};
 use oer_soc_espressif_esp32s31_ip_pmu_block::ACTIVE_OUTPUT;
 use oer_soc_espressif_esp32s31_pac::{
-    dictionaries::WatchdogPause,
+    dictionaries::{PmuWakeSource, PmuWakeSources, WatchdogPause},
     ownership::SleepPeripherals,
     pmu::{
         PmuSleepControl, PmuSleepState,
@@ -36,7 +38,10 @@ use oer_soc_espressif_esp32s31_pac::{
 };
 use oer_soc_espressif_family_drivers_pmu::{
     Access,
-    sleep::{RawOutcome, Registers, RtcTicks, SleepClocks},
+    sleep::{
+        Count, Counts, RawOutcome, Registers, RejectCauses, SleepClocks, SlowClock, WakeBy,
+        WakeCauses,
+    },
 };
 
 #[cfg(test)]
@@ -47,76 +52,102 @@ pub type PmuPlacement = At<oer_soc_espressif_esp32s31_pac::instances::Pmu>;
 /// Where the LP main timer lies.
 pub type RtcTimerPlacement = At<oer_soc_espressif_esp32s31_pac::instances::RtcTimer>;
 
-/// The fast RC oscillator, the PMU's work clock, and the slow RC
-/// oscillator, the LP timer's clock.
-///
-/// SOURCE: ESP-IDF 4d80c1b2 `components/soc/esp32s31/include/soc/clk_tree_defs.h:51-52`
-/// (`SOC_CLK_RC_FAST_FREQ_APPROX` 17.5 MHz, `SOC_CLK_RC_SLOW_FREQ_APPROX`
-/// 136 kHz). The vendor converts with calibrated periods; these nominal
-/// rates round every wait up.
-const RC_FAST_HZ: u64 = 17_500_000;
-const RC_SLOW_HZ: u64 = 136_000;
+/// The fast RC oscillator, the PMU's work clock.
+enum FastClock {}
 
-/// Cycles of a `hz` clock covering `micros`, rounded up.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the small peripherals as units remove it: the divisor is a constant"
-)]
-const fn cycles(micros: u64, hz: u64) -> u64 {
-    (micros * hz).div_ceil(1_000_000)
-}
-
-/// A cycle count checked, when the crate compiles, to fit a field of
-/// `WIDTH` bits.
-const fn field<const WIDTH: u32>(cycles: u64) -> U32<WIDTH> {
-    if cycles > u32::MAX as u64 {
-        panic!("a wait wider than a register word");
-    }
-    match U32::new(cycles as u32) {
-        Ok(bits) => bits,
-        Err(_) => panic!("a wait wider than its field"),
-    }
-}
-
-/// The PMU's minimum sleep, HP and LP: 450 µs of the slow clock.
+/// Its nominal rate: nobody measured it, so a wait counted on it is as long as it is told
+/// only as far as the clock keeps that rate.
 ///
-/// SOURCE: `pmu_param.h:499-503,512` (`min_slp_time_us` 450, LP and HP).
-const MIN_SLEEP_CYCLES: U32<8> = const { field(cycles(450, RC_SLOW_HZ)) };
-/// The HP regulator's power-up wait: 154 µs of the fast clock.
+/// SOURCE: ESP-IDF 4d80c1b2 `components/soc/esp32s31/include/soc/clk_tree_defs.h:51`
+/// (`SOC_CLK_RC_FAST_FREQ_APPROX` 17.5 MHz). The vendor converts with a calibrated period.
+const FAST: CounterRate<FastClock> = CounterRate::new(Hertz::constant::<17_500_000>());
+
+/// The PMU's minimum sleep, HP and LP, on the slow clock.
 ///
-/// SOURCE: `pmu_param.h:515` (`hp.analog_wait_time_us` 154).
-const HP_ANALOG_WAIT_CYCLES: U32<16> = const { field(cycles(154, RC_FAST_HZ)) };
-/// The LP regulator's power-up wait: 154 µs of the slow clock.
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/esp_hw_support/port/esp32s31/private_include/pmu_param.h:499-503,512`
+/// (`min_slp_time_us` 450, LP and HP).
+const MIN_SLEEP: Duration = Duration::from_micros(450);
+/// The LP regulator's power-up wait, on the slow clock.
 ///
 /// SOURCE: `pmu_param.h:502` (`lp.analog_wait_time_us` 154).
-const LP_ANALOG_WAIT_CYCLES: U32<8> = const { field(cycles(154, RC_SLOW_HZ)) };
-/// The main crystal's stabilization while it stays on: 250 µs of the slow
-/// clock.
+const LP_ANALOG_WAIT: Duration = Duration::from_micros(154);
+/// The main crystal's stabilization while it stays on, on the slow clock.
 ///
 /// SOURCE: `pmu_param.h:503` (`lp.xtal_wait_stable_time_us` 250) and
 /// `pmu_sleep.c:191-195` (slow-clock cycles while the crystal is on).
-const XTAL_STABLE_CYCLES: U32<16> = const { field(cycles(250, RC_SLOW_HZ)) };
-/// The PLLs' stabilization: 50 µs of the fast clock.
+const XTAL_STABLE: Duration = Duration::from_micros(250);
+
+/// `wait` as a field of `WIDTH` bits counts it on the fast clock, rounded up; checked where
+/// the crate compiles.
+const fn fast<const WIDTH: u32>(wait: Duration) -> U32<WIDTH> {
+    match field(FAST.ticks_up(wait)) {
+        Some(field) => field,
+        None => panic!("a wait wider than its field"),
+    }
+}
+
+/// `counts` as a field of `WIDTH` bits; none where it is wider.
+const fn field<C, const WIDTH: u32>(counts: Ticks<C, u64>) -> Option<U32<WIDTH>> {
+    match counts.narrow() {
+        Some(counts) => match U32::new(counts.count()) {
+            Ok(field) => Some(field),
+            Err(_) => None,
+        },
+        None => None,
+    }
+}
+
+/// The HP regulator's power-up wait.
+///
+/// SOURCE: `pmu_param.h:515` (`hp.analog_wait_time_us` 154).
+const HP_ANALOG_WAIT: U32<16> = const { fast(Duration::from_micros(154)) };
+/// The PLLs' stabilization.
 ///
 /// SOURCE: `pmu_param.h:528` (`hp.pll_wait_stable_time_us` 50).
-const PLL_STABLE_CYCLES: U32<16> = const { field(cycles(50, RC_FAST_HZ)) };
-/// The digital power supply and power-up waits, HP and LP: 2 µs each of
-/// the fast clock.
+const PLL_STABLE: U32<16> = const { fast(Duration::from_micros(50)) };
+/// The digital power supply and power-up waits, HP and LP.
 ///
 /// SOURCE: `pmu_param.h:508-509,520-521` (`power_supply_wait_time_us`,
 /// `power_up_wait_time_us` 2).
-const POWER_WAIT_CYCLES: u64 = cycles(2, RC_FAST_HZ);
-/// The isolation and reset waits, HP and LP: 1 µs each of the fast clock.
+const POWER_WAIT: Duration = Duration::from_micros(2);
+/// The isolation and reset waits, HP and LP.
 ///
 /// SOURCE: `pmu_param.h:506-507,518-519` (`isolate_wait_time_us`,
 /// `reset_wait_time_us` 1).
-const CONTROL_WAIT_CYCLES: U32<8> = const { field(cycles(1, RC_FAST_HZ)) };
+const CONTROL_WAIT: U32<8> = const { fast(Duration::from_micros(1)) };
 
-/// The PMU's wake-enable bit of the LP main timer.
+/// The waits of a sleep that the slow clock counts, at the rate it was measured at: each at
+/// least as long as it is told. At a nominal rate they were not: the clock runs above it on
+/// each board that was measured, and 450 us took 403 to 433.
 ///
-/// SOURCE: ESP-IDF 4d80c1b2 `components/esp_hw_support/port/esp32s31/private_include/pmu_bit_defs.h:27`
-/// (`PMU_RTC_TIMER_WAKEUP_EN` bit 13).
-const RTC_TIMER_WAKE: u32 = 1 << 13;
+/// SOURCE: HW_S31_RC_SLOW_THREE_BOARDS_20261225.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SlowWaits {
+    min_sleep: U32<8>,
+    lp_analog: U32<8>,
+    crystal: U32<16>,
+}
+
+impl SlowWaits {
+    /// The waits at `rate`, or none where a field is too narrow for one: at 566 kHz and
+    /// above, four times what any board runs at.
+    pub const fn at(rate: Hertz) -> Option<Self> {
+        let rate = CounterRate::<SlowClock>::new(rate);
+        match (
+            field(rate.ticks_up(MIN_SLEEP)),
+            field(rate.ticks_up(LP_ANALOG_WAIT)),
+            field(rate.ticks_up(XTAL_STABLE)),
+        ) {
+            (Some(min_sleep), Some(lp_analog), Some(crystal)) => Some(Self {
+                min_sleep,
+                lp_analog,
+                crystal,
+            }),
+            _ => None,
+        }
+    }
+}
 
 /// The PMU's sleep words and the LP main timer's wake words, split from the
 /// root's sleep partition.
@@ -140,20 +171,18 @@ pub struct SleepRegisters<
 /// SOURCE: ESP_IDF_4D80C1B2_S31_LP_CORE_STOP.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SleepRecord {
-    /// The PMU's wake-cause word.
-    pub wake_causes: u32,
-    /// The PMU's reject-cause word.
-    pub reject_causes: u32,
+    pub wake_causes: WakeCauses,
+    pub reject_causes: RejectCauses,
     /// The PMU's raw wake status.
     pub woke: bool,
     /// The PMU's raw reject status.
     pub rejected: bool,
     /// The LP timer's first target raised its wake status.
     pub target_fired: bool,
-    /// The PMU's wake-enable word.
-    pub wake_enables: u32,
-    /// The LP timer's count.
-    pub rtc: u64,
+    /// What the PMU is woken by.
+    pub wake_enables: PmuWakeSources,
+    /// Where the LP timer stood.
+    pub rtc: Count,
 }
 
 impl<P: Placement, Q: Placement, T: Placement> SleepRegisters<P, Q, T> {
@@ -161,18 +190,49 @@ impl<P: Placement, Q: Placement, T: Placement> SleepRegisters<P, Q, T> {
     /// timer's count is captured first.
     pub fn record(&mut self) -> SleepRecord {
         self.timer.trigger_update_main_timer_update();
-        let high = self.timer.read_main_buf0_high().main_timer_buf0_high();
-        let low = self.timer.read_main_buf0_low().main_timer_buf0_low();
         let raw = self.control.read_int_raw();
         SleepRecord {
-            wake_causes: self.control.read_slp_wakeup_status0().wakeup_cause(),
-            reject_causes: self.control.read_slp_wakeup_status1().reject_cause(),
+            wake_causes: WakeCauses(self.control.read_slp_wakeup_status0().wakeup_cause()),
+            reject_causes: RejectCauses(self.control.read_slp_wakeup_status1().reject_cause()),
             woke: raw.soc_wakeup_int_raw(),
             rejected: raw.soc_sleep_reject_int_raw(),
             target_fired: self.timer.read_int_raw().soc_wakeup_int_raw(),
             wake_enables: self.control.read_slp_wakeup_cntl2().wakeup_ena(),
-            rtc: (u64::from(high) << 32) | u64::from(low),
+            rtc: self.captured(),
         }
+    }
+
+    /// The count of the last capture.
+    fn captured(&self) -> Count {
+        let high = self.timer.read_main_buf0_high().main_timer_buf0_high();
+        let low = self.timer.read_main_buf0_low().main_timer_buf0_low();
+        Count::new((u64::from(high) << 32) | u64::from(low))
+    }
+
+    /// The owner of a sleep whose slow waits are `waits`.
+    pub const fn with_waits(self, waits: SlowWaits) -> Sleep<P, Q, T> {
+        Sleep {
+            registers: self,
+            waits,
+        }
+    }
+}
+
+/// The sleep's words with the waits of this chip's slow clock: what the family's sequence
+/// runs on.
+pub struct Sleep<
+    P: Placement = PmuPlacement,
+    Q: Placement = PmuPlacement,
+    T: Placement = RtcTimerPlacement,
+> {
+    registers: SleepRegisters<P, Q, T>,
+    waits: SlowWaits,
+}
+
+impl<P: Placement, Q: Placement, T: Placement> Sleep<P, Q, T> {
+    /// The words, at rest.
+    pub fn into_registers(self) -> SleepRegisters<P, Q, T> {
+        self.registers
     }
 }
 
@@ -192,16 +252,18 @@ impl SleepRegisters {
     }
 }
 
-impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q, T> {
+impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
     /// Twice the PMU's minimum sleep: the minimum and the entry.
-    const MIN_SLEEP: u64 = 2 * MIN_SLEEP_CYCLES.get() as u64;
+    fn min_sleep(&self) -> Counts {
+        Counts::new(u64::from(self.waits.min_sleep.get())).saturating_mul(2)
+    }
 
     fn configure_state(&mut self, _: Access<'_>, clocks: SleepClocks) {
         let gates = match clocks {
             SleepClocks::Running => u32::MAX,
             SleepClocks::Gated => 0,
         };
-        let state = &mut self.state;
+        let state = &mut self.registers.state;
         state.modify_hp_sleep_dig_power(|w| {
             w.set_hp_sleep_vdd_spi_pd_en(PowerDown::Powered)
                 .set_hp_sleep_pd_hp_alive_pd_en(PowerDown::Powered)
@@ -326,20 +388,21 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
     }
 
     fn configure_waits(&mut self, _: Access<'_>) {
-        const HP_POWER: U32<9> = const { field(POWER_WAIT_CYCLES) };
-        const LP_POWER_UP: U32<7> = const { field(POWER_WAIT_CYCLES) };
-        const LP_SUPPLY: U32<9> = const { field(POWER_WAIT_CYCLES) };
-        let control = &mut self.control;
+        const HP_POWER: U32<9> = const { fast(POWER_WAIT) };
+        const LP_POWER_UP: U32<7> = const { fast(POWER_WAIT) };
+        const LP_SUPPLY: U32<9> = const { fast(POWER_WAIT) };
+        let waits = self.waits;
+        let control = &mut self.registers.control;
         control.modify_slp_wakeup_cntl3(|w| {
-            w.set_lp_min_slp_val(MIN_SLEEP_CYCLES.get() as u8)
-                .set_hp_min_slp_val(MIN_SLEEP_CYCLES.get() as u8)
+            w.set_lp_min_slp_val(waits.min_sleep.to_u8())
+                .set_hp_min_slp_val(waits.min_sleep.to_u8())
                 .set_sleep_prt_sel(SleepPrtSel::HpLpSleep);
         });
         control.modify_slp_wakeup_cntl7(|w| {
-            w.set_ana_wait_target(HP_ANALOG_WAIT_CYCLES.get() as u16);
+            w.set_ana_wait_target(HP_ANALOG_WAIT.to_u16());
         });
         control.modify_slp_wakeup_cntl5(|w| {
-            w.set_lp_ana_wait_target(LP_ANALOG_WAIT_CYCLES.get() as u8);
+            w.set_lp_ana_wait_target(waits.lp_analog.to_u8());
         });
         control.modify_power_wait_timer0(|w| {
             w.set_dg_hp_powerup_timer(HP_POWER)
@@ -350,89 +413,106 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
                 .set_dg_lp_pd_wait_timer(LP_SUPPLY);
         });
         control.modify_power_wait_timer2(|w| {
-            let wait = CONTROL_WAIT_CYCLES.get() as u8;
+            let wait = CONTROL_WAIT.to_u8();
             w.set_dg_lp_iso_wait_timer(wait)
                 .set_dg_lp_rst_wait_timer(wait)
                 .set_dg_hp_iso_wait_timer(wait)
                 .set_dg_hp_rst_wait_timer(wait);
         });
         control.modify_power_ck_wait_cntl(|w| {
-            w.set_pmu_wait_xtl_stable(XTAL_STABLE_CYCLES.get() as u16)
-                .set_pmu_wait_pll_stable(PLL_STABLE_CYCLES.get() as u16);
+            w.set_pmu_wait_xtl_stable(waits.crystal.to_u16())
+                .set_pmu_wait_pll_stable(PLL_STABLE.to_u16());
         });
     }
 
     fn capture_rtc(&mut self, _: Access<'_>) {
-        self.timer.trigger_update_main_timer_update();
+        self.registers.timer.trigger_update_main_timer_update();
     }
 
-    fn captured_rtc(&self, _: Access<'_>) -> u64 {
-        let high = self.timer.read_main_buf0_high().main_timer_buf0_high();
-        let low = self.timer.read_main_buf0_low().main_timer_buf0_low();
-        (u64::from(high) << 32) | u64::from(low)
+    fn captured_rtc(&self, _: Access<'_>) -> Count {
+        self.registers.captured()
     }
 
     fn acknowledge_rtc_wake(&mut self, _: Access<'_>) {
-        self.timer.trigger_int_clr_soc_wakeup_int_clr();
+        self.registers.timer.trigger_int_clr_soc_wakeup_int_clr();
     }
 
     fn rtc_wake_pending(&mut self, _: Access<'_>) -> bool {
-        self.timer.read_int_raw().soc_wakeup_int_raw()
+        self.registers.timer.read_int_raw().soc_wakeup_int_raw()
     }
 
-    fn arm_rtc_target(&mut self, _: Access<'_>, at: RtcTicks) {
-        let ticks = at.get();
+    fn arm_rtc_target(&mut self, _: Access<'_>, at: Count) {
+        let ticks = at.count();
         let high = (ticks >> 32) as u16;
         let low = ticks as u32;
-        self.timer.modify_tar0_high(|w| {
+        self.registers.timer.modify_tar0_high(|w| {
             w.set_main_timer_tar_high0(high);
         });
-        self.timer.modify_tar0_low(|w| {
+        self.registers.timer.modify_tar0_low(|w| {
             w.set_main_timer_tar_low0(low);
         });
-        self.timer.trigger_tar0_high_main_timer_tar_en0();
+        self.registers.timer.trigger_tar0_high_main_timer_tar_en0();
     }
 
-    fn select_wake(&mut self, _: Access<'_>, rtc_timer: bool) {
-        let sources = if rtc_timer { RTC_TIMER_WAKE } else { 0 };
-        self.control.modify_slp_wakeup_cntl2(|w| {
+    fn select_wake(&mut self, _: Access<'_>, by: WakeBy) {
+        let sources = match by {
+            WakeBy::Timer => PmuWakeSources::EMPTY.with(PmuWakeSource::RtcTimer),
+            WakeBy::Nothing => PmuWakeSources::EMPTY,
+        };
+        self.registers.control.modify_slp_wakeup_cntl2(|w| {
             w.set_wakeup_ena(sources);
         });
     }
 
     fn disable_reject(&mut self, _: Access<'_>) {
-        self.control.modify_slp_wakeup_cntl1(|w| {
+        self.registers.control.modify_slp_wakeup_cntl1(|w| {
             w.set_sleep_reject_ena(0);
         });
-        self.control.modify_slp_wakeup_cntl0(|w| {
+        self.registers.control.modify_slp_wakeup_cntl0(|w| {
             w.clear_slp_reject_en();
         });
     }
 
     fn acknowledge_outcome(&mut self, _: Access<'_>) {
-        self.control.trigger_hp_int_clr_soc_wakeup_int_clr();
-        self.control.trigger_hp_int_clr_soc_sleep_reject_int_clr();
-        self.control.trigger_slp_wakeup_cntl4_slp_reject_cause_clr();
+        self.registers
+            .control
+            .trigger_hp_int_clr_soc_wakeup_int_clr();
+        self.registers
+            .control
+            .trigger_hp_int_clr_soc_sleep_reject_int_clr();
+        self.registers
+            .control
+            .trigger_slp_wakeup_cntl4_slp_reject_cause_clr();
     }
 
     fn request_sleep(&mut self, _: Access<'_>) {
-        self.control.trigger_slp_wakeup_cntl0_sleep_req();
+        self.registers.control.trigger_slp_wakeup_cntl0_sleep_req();
     }
 
     fn outcome(&mut self, _: Access<'_>) -> RawOutcome {
-        let raw = self.control.read_int_raw();
+        let raw = self.registers.control.read_int_raw();
         RawOutcome {
             woke: raw.soc_wakeup_int_raw(),
             rejected: raw.soc_sleep_reject_int_raw(),
         }
     }
 
-    fn wake_causes(&self, _: Access<'_>) -> u32 {
-        self.control.read_slp_wakeup_status0().wakeup_cause()
+    fn wake_causes(&self, _: Access<'_>) -> WakeCauses {
+        WakeCauses(
+            self.registers
+                .control
+                .read_slp_wakeup_status0()
+                .wakeup_cause(),
+        )
     }
 
-    fn reject_causes(&self, _: Access<'_>) -> u32 {
-        self.control.read_slp_wakeup_status1().reject_cause()
+    fn reject_causes(&self, _: Access<'_>) -> RejectCauses {
+        RejectCauses(
+            self.registers
+                .control
+                .read_slp_wakeup_status1()
+                .reject_cause(),
+        )
     }
 }
 

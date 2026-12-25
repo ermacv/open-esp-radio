@@ -213,6 +213,10 @@ id = "ESP_IDF_4D59230D_S31_PMU_SLEEP_CODES"
 description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_pmu/include/hal/pmu_types.h:34 (sha256 a33d59247fb46ede4a53bcbf1402498d343f8cffda2216c0bdb55a39531df5ed): PMU_HP_ICG_MODEM_CODE_SLEEP is bitmap position 0; components/soc/esp32s31/include/soc/clk_tree_defs.h:89 (sha256 abeefd87c7492d37bd0873d637b74c47fdcbde91c3e9aae63a0c6a823ec5412f): SOC_CPU_CLK_SRC_XTAL is 0; components/esp_hw_support/port/esp32s31/pmu_param.c:160-173 writes them as the HP_SLEEP modem ICG code and system clock (PMU_HP_SLEEP_CLOCK_CONFIG_DEFAULT)."
 
 [[sources]]
+id = "ESP_IDF_4D80C1B2_S31_PMU_WAKE_BITS"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hw_support/port/esp32s31/private_include/pmu_bit_defs.h:14-35 (sha256 c16f75e6c3aeaa4244136cf7bdccdae8b25a36f7a39483133663ad24004a5591): the bits of the PMU's wake enable, PMU_*_WAKEUP_EN; PMU_RTC_TIMER_WAKEUP_EN is bit 13."
+
+[[sources]]
 id = "ESP_IDF_4D59230D_S31_PMU_SLEEP_PROTECT"
 description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hw_support/include/esp_private/esp_pmu.h:221-224 (sha256 48a1a6238dde27baeb99f5164178aa038e2664da4f816733d431bb0bdb09b183): the sleep protect modes HP_SLEEP 0, XTAL 1, HP_LP_SLEEP 2, DISABLE 3; components/esp_hw_support/port/esp32s31/pmu_init.c:141 selects HP_LP_SLEEP in SLP_WAKEUP_CNTL3.SLEEP_PRT_SEL."
 

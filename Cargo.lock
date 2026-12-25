@@ -4188,6 +4188,9 @@ version = "0.1.0"
 [[package]]
 name = "oer-soc-espressif-family-drivers-pmu"
 version = "0.1.0"
+dependencies = [
+ "oer-portable-values-counter",
+]
 
 [[package]]
 name = "oer-soc-espressif-family-drivers-system-timer"
