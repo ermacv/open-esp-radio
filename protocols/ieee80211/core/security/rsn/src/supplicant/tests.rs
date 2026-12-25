@@ -970,10 +970,70 @@ fn software_wrap(
     Ok(KeyBytes(buffer.to_vec()))
 }
 
-/// A repeat of the accepted Message 1 answers Message 2 again; a newer one
-/// restarts with its ANonce and PTK; an older one is stale.
+/// A Message 1 of `nonce` under `counter`, which anybody can send.
+fn unsigned_message1(
+    counter: u64,
+    nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
+) -> crate::OwnedEapolFrame<512> {
+    owned(
+        &RsnTxFrame::<512>::message1(
+            crate::Akm::Psk,
+            Eui48::new(LOCAL),
+            oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(counter),
+            nonce,
+        )
+        .unwrap(),
+    )
+}
+
+/// A stranger's Message 1, before or after the access point's, under the highest counter and with
+/// an ANonce of its own, keeps out neither the access point's Message 1 nor its Message 3.
 #[test]
-fn a_repeated_message1_rebuilds_message2_and_a_newer_one_restarts() {
+fn a_forged_message1_keeps_nothing_out() {
+    let pmk = test_pmk();
+    let ptk = pmk.derive_ptk(crate::Akm::Psk, context());
+    let stranger = oer_protocols_ieee80211_wire::eapol::Nonce::new([0x44; 32]);
+    let forged = [(u64::MAX, stranger), (u64::MAX, ANONCE), (0, stranger)];
+    for forged in forged {
+        for order in [
+            [Some(forged), None],
+            [None, Some(forged)],
+            [Some(forged); 2],
+        ] {
+            let mut handshake = handshake();
+            let [before, after] = order;
+            for (counter, nonce) in [before, Some((1, ANONCE)), after].into_iter().flatten() {
+                assert!(matches!(
+                    process(&mut handshake, unsigned_message1(counter, nonce), &pmk),
+                    Ok(RsnStaEapol::Answer)
+                ));
+                let answered = written(&handshake.message2().unwrap());
+                let counter = oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(counter);
+                assert_eq!(answered.key_frame().unwrap().replay_counter(), counter);
+            }
+            let message3 = encrypted_message3(&ptk, [0; 8], message3_plain().as_bytes());
+            let Ok(RsnStaEapol::Install(request)) = process(&mut handshake, message3, &pmk) else {
+                panic!("the access point's Message 3 installs: {order:?}")
+            };
+            assert_eq!(
+                request.pairwise().key().as_bytes(),
+                ptk.temporal_key().as_bytes()
+            );
+            let connected = handshake
+                .complete::<Infallible>(installed(request))
+                .unwrap();
+            let message4 = written(&connected.supplicant.answer(connected.message4));
+            let message4 = message4.key_frame().unwrap();
+            assert!(message4.check_mic(&ptk, &mut SoftwareAes128).is_ok());
+            assert_eq!(connected.supplicant.replay_counter().get(), 2);
+        }
+    }
+}
+
+/// A repeat of the last Message 1 answers Message 2 again; another one
+/// restarts with its ANonce and PTK, whatever its counter.
+#[test]
+fn a_repeated_message1_rebuilds_message2_and_another_one_restarts() {
     let pmk = test_pmk();
     let mut handshake = handshake();
     let message1 = |counter, nonce| {
@@ -996,10 +1056,8 @@ fn a_repeated_message1_rebuilds_message2_and_a_newer_one_restarts() {
     let first = answer(&mut handshake, message1(5, ANONCE));
     let again = answer(&mut handshake, message1(5, ANONCE));
     assert_eq!(again.as_bytes(), first.as_bytes());
-    assert!(matches!(
-        process(&mut handshake, message1(4, ANONCE), &pmk),
-        Err(RsnStaError::Rejected(RsnStateError::StaleReplayCounter))
-    ));
+    let lower = answer(&mut handshake, message1(4, ANONCE));
+    assert_eq!(lower.key_frame().unwrap().replay_counter().get(), 4);
     let newer_nonce = oer_protocols_ieee80211_wire::eapol::Nonce::new([0x44; 32]);
     let restart = answer(&mut handshake, message1(6, newer_nonce));
     let newer_ptk = pmk.derive_ptk(
@@ -1016,18 +1074,16 @@ fn a_repeated_message1_rebuilds_message2_and_a_newer_one_restarts() {
             .check_mic(&newer_ptk, &mut SoftwareAes128)
             .is_ok()
     );
-    // Message 3 of the first ANonce no longer matches.
-    let message3 = encrypted_message3(
-        &pmk.derive_ptk(crate::Akm::Psk, context()),
-        [0; 8],
-        message3_plain().as_bytes(),
-    );
+    // A Message 3 without the MIC of its own ANonce's key changes nothing.
+    let forged = encrypted_message3(&newer_ptk, [0; 8], message3_plain().as_bytes());
     assert!(matches!(
-        process(&mut handshake, message3, &pmk),
-        Err(RsnStaError::Rejected(
-            RsnStateError::AuthenticatorNonceMismatch
-        ))
+        process(&mut handshake, forged, &pmk),
+        Err(RsnStaError::Rejected(RsnStateError::InvalidMic))
     ));
+    assert_eq!(
+        written(&handshake.message2().unwrap()).as_bytes(),
+        restart.as_bytes()
+    );
 }
 
 /// A zero nonce and an element that is not one make no handshake.
@@ -1069,10 +1125,10 @@ fn new_refuses_a_zero_nonce_and_invalid_elements() {
     ));
 }
 
-/// Message 3 before any Message 1, or at the accepted Message 1's counter,
-/// is refused and changes nothing.
+/// Message 3 before any Message 1 is refused and changes nothing. Behind one it is taken by its
+/// MIC, whatever the Message 1's counter was, and without a nonce it is none.
 #[test]
-fn message3_is_bound_to_an_accepted_message1() {
+fn message3_comes_behind_a_message1_and_is_taken_by_its_mic() {
     let pmk = test_pmk();
     let ptk = pmk.derive_ptk(crate::Akm::Psk, context());
     let mut fresh = handshake();
@@ -1088,12 +1144,15 @@ fn message3_is_bound_to_an_accepted_message1() {
     let at_message1 = resign_eapol_key_variant(&message3, &ptk, Mic::Resigned, |bytes| {
         bytes[9..17].copy_from_slice(&1_u64.to_be_bytes());
     });
+    let without_nonce = resign_eapol_key_variant(&message3, &ptk, Mic::Resigned, |bytes| {
+        bytes[17..49].fill(0);
+    });
     assert!(matches!(
-        process(&mut handshake, at_message1, &pmk),
-        Err(RsnStaError::Rejected(RsnStateError::StaleReplayCounter))
+        process(&mut handshake, without_nonce, &pmk),
+        Err(RsnStaError::Rejected(RsnStateError::ZeroNonce))
     ));
     assert!(matches!(
-        process(&mut handshake, message3, &pmk),
+        process(&mut handshake, at_message1, &pmk),
         Ok(RsnStaEapol::Install(_))
     ));
 }

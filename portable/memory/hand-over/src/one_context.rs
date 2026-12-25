@@ -172,5 +172,5 @@ impl<T: Copy> Latest<T> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "loom")))]
 mod tests;

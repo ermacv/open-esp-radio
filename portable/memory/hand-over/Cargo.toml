@@ -8,7 +8,12 @@ repository.workspace = true
 description = "The hand-over between two contexts: a place in a static split once into two ends, no lock inside; the queue, the latch, the question, the circulation, and over the queue the ends that wait and the exchange"
 readme = "README.md"
 
+[features]
+# Runs the orders' model checks: `cargo test -p oer-portable-memory-hand-over --features loom --release --lib model`.
+loom = ["dep:loom", "oer-portable-memory-waker/loom"]
+
 [dependencies]
+loom = { version = "0.7", optional = true, features = ["futures"] }
 oer-portable-values-bounded = { path = "../../values/bounded" }
 oer-portable-memory-waker = { path = "../waker" }
 

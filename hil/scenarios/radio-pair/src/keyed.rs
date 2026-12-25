@@ -1,10 +1,10 @@
-//! The keyed check: the receiver's pairwise key
-//! in the sender's key entry zero, then open and protected singles
-//! alternately, every second protected frame kept once and sent again with
-//! Retry, the sender comparing every byte of its transmit buffers after
-//! every transmission. The open frames select key entry zero too: the
-//! receiver must find each acknowledged one in clear, its body the
-//! sender's pattern.
+//! The keyed check: the receiver's pairwise key in the sender's key entry
+//! four and a group key in its entry zero, as a joined station holds them,
+//! then open and protected singles alternately, every second protected frame
+//! kept once and sent again with Retry, the sender comparing every byte of
+//! its transmit buffers after every transmission. The open frames select key
+//! entry zero, where the group's key lies: the receiver must find each
+//! acknowledged one in clear, its body the sender's pattern.
 
 use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{self as service, Keyed, KeyedSent};

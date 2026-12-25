@@ -1,6 +1,7 @@
 #![no_std]
 use oer_portable_memory_dma::arena::*;
 use oer_portable_memory_dma::{DmaWindow, placed::DmaStatic};
+use oer_portable_memory_placement::{Next, Program, Right};
 
 pub struct Window;
 
@@ -9,20 +10,20 @@ impl DmaWindow for Window {
 }
 
 macro_rules! place {
-    (static $name:ident: $ty:ty = zeroed in $section:literal;) => {
+    (static $name:ident: $ty:ty = zeroed in $section:literal, for $right:ty;) => {
         // SAFETY: the cases publish no address to any hardware.
-        static $name: DmaStatic<$ty> = unsafe { DmaStatic::placed() };
+        static $name: DmaStatic<$right, $ty> = unsafe { DmaStatic::placed() };
     };
 }
 
 oer_portable_memory_dma::arena! {
     pub Rx: window Window, count 4, size 64, floor 8,
-        placed by place in ".dma.bss.ui_rx";
+        placed by place in ".dma.bss.ui_rx", for Program;
 }
 
 oer_portable_memory_dma::arena! {
     pub Tx: window Window, count 4, size 64, floor 0,
-        placed by place in ".dma.bss.ui_tx";
+        placed by place in ".dma.bss.ui_tx", for Next<Program>;
 }
 
 pub type RxArena = Arena<Rx, 256>;
@@ -37,12 +38,13 @@ impl Brand for Mine {
     const SIZE: usize = 64;
     const FLOOR: usize = 8;
     type Place = ArenaPlace<Rx, 256>;
-    const PLACE: &'static DmaStatic<Self::Place> = <Rx as Brand>::PLACE;
+    type Right = <Rx as Brand>::Right;
+    const PLACE: &'static DmaStatic<Self::Right, Self::Place> = <Rx as Brand>::PLACE;
 }
 
-pub fn taken() -> bool {
+pub fn taken(right: Right<Program>) {
     #[cfg(ui_reject)]
-    return Arena::<Mine, 256>::claim().is_some(); // ui-error: E0599
+    let _ = Arena::<Mine, 256>::claim(right); // ui-error: E0599
     #[cfg(not(ui_reject))]
-    RxArena::claim().is_some()
+    let _ = RxArena::claim(right);
 }

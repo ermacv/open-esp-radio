@@ -8456,7 +8456,7 @@ const CLAIMS: &[(&str, usize, &str)] = &[
     ),
     (
         "hil/probes/esp32s31-case-c-sender/src/image/queues.rs",
-        4,
+        3,
         BY_RADIO_PROBES,
     ),
     (
@@ -8466,7 +8466,7 @@ const CLAIMS: &[(&str, usize, &str)] = &[
     ),
     (
         "hil/probes/esp32s31-case-c-sender/src/image/transmit.rs",
-        5,
+        4,
         BY_RADIO_PROBES,
     ),
     (
@@ -8474,7 +8474,6 @@ const CLAIMS: &[(&str, usize, &str)] = &[
         1,
         BY_SMALL_BLOCKS,
     ),
-    ("hil/probes/esp32s31-port/src/run.rs", 1, BY_RADIO_PROBES),
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",
         7,
@@ -11631,7 +11630,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "portable/memory/placement/src/right.rs",
         "unsafe_code",
-        5,
+        7,
         "that a value is single is its maker's contract / a program's series gives each right once / a program's series begins once by contract / the place gives its value for its one right / the one right gives the only reference",
     ),
     (
@@ -11655,7 +11654,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "portable/memory/placement/src/zeroed.rs",
         "unsafe_code",
-        4,
+        2,
         "the cell hands its value to one claimant / the first claimant receives the only reference / the one reference goes where its value may",
     ),
     (

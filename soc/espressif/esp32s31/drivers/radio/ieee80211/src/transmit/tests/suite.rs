@@ -9,7 +9,7 @@ use oer_ip_espressif_wifi_mac_block::registers::control_n::PlcpFormat;
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::{U8, U16};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    ByCategory, FrameSet, Joins, Laying, Ppdu, Publish, Published, TxPort,
+    ByCategory, ChainKey, FrameSet, Joins, Laying, Ppdu, Publish, Published, TxPort,
 };
 use oer_protocols_ieee80211_testing_conformance::transmit::{
     self, Answer, Contended, Record, TxHarness, a_contention, block_ack,
@@ -103,6 +103,8 @@ pub(crate) struct OverTheDevice<'a, 'id, S: Seat<'id>, A> {
     carried: [Option<Carried>; TX_QUEUES],
     went: Vec<Vec<Vec<u8>>>,
     contended: Vec<Contended>,
+    /// The entries that the queues of the sealed chains named.
+    under: Vec<MacKeyEntryIndex>,
 }
 
 /// The lifetime of `time_units`.
@@ -127,6 +129,7 @@ impl<'a, 'id, S: Seat<'id>, A> OverTheDevice<'a, 'id, S, A> {
             carried: Default::default(),
             went: Vec::new(),
             contended: Vec::new(),
+            under: Vec::new(),
         }
     }
 
@@ -164,11 +167,15 @@ impl<'a, 'id, S: Seat<'id>, A> OverTheDevice<'a, 'id, S, A> {
             aifsn,
             backoff,
             timeout,
+            key,
         } in self.queues.started()
         {
             let mpdus = self.chain(head);
             self.queues.take_on_air(queue);
             self.went.push(mpdus.clone());
+            if mpdus.iter().any(|mpdu| mpdu[1] & 0x40 != 0) {
+                self.under.push(key);
+            }
             self.contended.push(Contended {
                 aifsn: U8::new(aifsn).expect("an AIFSN is of four bits"),
                 backoff: U16::new(backoff).expect("a backoff is below 2^15"),
@@ -273,6 +280,14 @@ impl<'id, S: Seat<'id>, A> TxHarness<BYTES, FRAMES> for OverTheDevice<'_, 'id, S
     fn went(&mut self) -> Vec<Vec<Vec<u8>>> {
         self.take();
         core::mem::take(&mut self.went)
+    }
+    type Key = MacKeyEntryIndex;
+    fn key(&self, key: ChainKey) -> MacKeyEntryIndex {
+        entries::entry(VifRole::Station, key)
+    }
+    fn went_under(&mut self) -> Vec<MacKeyEntryIndex> {
+        self.take();
+        core::mem::take(&mut self.under)
     }
     fn chains_on(&self, hardware: Index<TX_QUEUES>) -> usize {
         let queue = hardware.read(&MacTxQueueIndex::ALL);

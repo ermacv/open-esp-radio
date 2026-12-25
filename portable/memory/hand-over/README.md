@@ -67,11 +67,24 @@ A queue's two cursors are plain atomic words beside its slots, with no
 padding to a cache line. Padding a cursor to a line keeps two harts from
 moving one line between their caches; on the chips this crate serves
 there is no such line to move. On the ESP32-S31 the two harts share one
-L1 data cache (ESP-IDF `cache_ll.h` at fff9895c: the data cache's line
-size answers for `cache_id 0` alone, `:866-875`; one
-`L1_DCACHE_SHUT_DBUS0` gates every core's data path, `:951-1013`), and a
+L1 data cache, which each reaches by a data bus of its own (TRM, figure
+5.3-3; ESP-IDF `cache_ll.h` at fff9895c: the data cache's line size
+answers for `cache_id 0` alone, `:866-875`), and a
 place in SRAM (`.critical.*`) is not cached at all. A chip whose harts
 each have a data cache brings its own layout with that fact.
+
+## What is checked
+
+The unit tests and Miri run each form in one thread. Between two, every schedule of at
+most three preemptions is run by `loom`, with each load free to answer what the orders let
+it: the ring, the ends that wait, the latch, the question and the exchange
+(`src/model.rs`). A slot is the checker's cell there, so two accesses that nothing orders
+fail, and a wake that is lost leaves its thread asleep, which fails too. The circulation is
+not among them: its brand is a scope's, and the checker's threads outlive one.
+
+```console
+cargo test --release -p oer-portable-memory-hand-over --features loom --lib
+```
 
 ## `unsafe`
 

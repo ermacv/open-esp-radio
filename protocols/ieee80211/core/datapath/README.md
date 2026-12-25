@@ -52,7 +52,8 @@ its own: every instant and every arena is its caller's. It holds today:
   installed one is removed (`InstalledKey::remove`) or gives its place to
   another (`InstalledKey::renew`: the removal, the reading of what the ring
   held of it, and the installation, told once). A removal ends the peer's receive
-  agreements and gives back what they retain; a renewal keeps them (**A key put
+  agreements and gives back what they retain, each unit counted (`EarlierKey`; at a link's end
+  `NoLink`), since our MAC acknowledged it; a renewal keeps them (**A key put
   in the place of the link's**, below). Each write ends in
   `Told::key_ended`. The interface's receive rule has its place beside them
   (**An interface's receive rule**, below). A station's group keys lie
@@ -62,6 +63,8 @@ its own: every instant and every arena is its caller's. It holds today:
   leaves. Else keys of different IDs receive side by side, so that what was sent under the last one
   is still received, until a frame comes under a newer one: the round that takes it removes the older
   (IEEE Std 802.11-2024, 12.6.19), since from then on only who left the network sends under them.
+  The station's own frame to the group, back from the access point under the newer key, is refused
+  before that (`Own`) and removes none: they go with the next frame of another's.
   A key told again with a higher packet number is raised to it. An access
   point's group slots are its group's, whose key it sends under;
 - `names`: a peer's two names, the radio's (`Peer`, by which the queues, the network and the
@@ -159,9 +162,12 @@ numbers.
 
 **What reaches the network is fresh, and once.** The hardware decrypts a
 frame and checks its integrity; it compares no packet number and hides no
-duplicate. Of the frames of one key and one lane (a TID, or the frames
-without one) the network and the controller get each packet number once, in
-rising order, and of a peer's retries one. A data frame of a link passes, in
+duplicate. Of the frames of one key and one lane (a TID; a frame without QoS
+counts in TID 0's, IEEE Std 802.11-2024, 12.5.2.4.4, note 3) the network and the
+controller get each packet number once, in rising order, and of a peer's retries
+one. The shared lane has its price: a frame without QoS passes no reorder, so what
+an agreement of TID 0 holds behind a hole as it comes was sent under lower numbers
+and is refused as it leaves (`Replayed`). A data frame of a link passes, in
 this order, and each refusal has its count (`RxRefusal`):
 
 | Check | Refusal | State, and its life |
@@ -202,6 +208,9 @@ rest at the radio's stop (`DataPlace::Rested`): no key outlives what it was
 for. The crate's search of links and keys (`engine/tests/search_keys.rs`)
 holds it: the model port stamps each frame with the installation it was
 decrypted under, and nothing is delivered of another link's.
+What is sent is held by `engine/tests/search_seals.rs`: chains of a sealed link on two
+hardware queues beside its key's removal, installation and renewal, where no key is written
+under a chain that it seals and no packet number goes with two frames.
 
 A frame of a key may be read after the key has gone: it lay in the ring, or it ran on
 the air as the key was written. The port says so of the unit

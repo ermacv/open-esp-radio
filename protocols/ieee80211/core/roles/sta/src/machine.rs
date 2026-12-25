@@ -66,7 +66,7 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule;
-use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
+use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, CcmpReceiveSequenceError, GroupKeyId};
 /// Why an EAPOL-Key packet is not one, as [`StaDisconnectReason::InvalidEapol`]
 /// carries it.
 pub use oer_protocols_ieee80211_wire::eapol::EapolParseError;
@@ -1613,10 +1613,10 @@ impl ConnectedRsn {
                 if let (Some(management), Some(igtk)) = (&mut self.management, keys.group.igtk()) {
                     management.install_igtk(igtk);
                 }
-                let group = group_key(keys.group.group()).and_then(|(key_id, key)| {
+                let group = group_key(keys.group.group()).map(|(key_id, key)| {
                     let received = keys.group.group().receive_sequence();
-                    let received = CcmpPacketNumber::from_receive_sequence(*received).ok()?;
-                    Some((key_id, key, received))
+                    let received = CcmpPacketNumber::from_receive_sequence(*received);
+                    (key_id, key, received)
                 });
                 self.rekey = Rekey::None;
                 self.advance_deferred();
@@ -1804,9 +1804,10 @@ impl PairwiseResponse {
 /// How the MPDU that carried an EAPOL frame was protected.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EapolProtection {
-    /// It came open.
+    /// It came open, or under the group's key, which every member of the network has: nobody
+    /// vouches for its sender.
     Open,
-    /// It came under the pairwise key.
+    /// It came to the station alone under the pairwise key.
     Pairwise,
 }
 
@@ -1829,7 +1830,10 @@ struct Renewal {
 }
 
 /// The group key that came with a renewal.
-type RenewedKeys = (GroupKeyId, Ccmp128Key, CcmpPacketNumber);
+type RenewedKeys = (GroupKeyId, Ccmp128Key, KeyRsc);
+
+/// The packet number that a Key RSC says, or that it says none.
+type KeyRsc = Result<CcmpPacketNumber, CcmpReceiveSequenceError>;
 
 /// Where a renewal's Message 4 is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2008,7 +2012,7 @@ fn peer_disconnect(frame: &[u8], local: OwnAddress, bssid: Bssid) -> Option<Reas
 }
 
 /// An authenticated message's group key is no key to install: it names a
-/// pairwise one, or its Key RSC is no packet number.
+/// pairwise one, or it is new and its Key RSC is no packet number.
 struct NoGroupKey;
 
 /// A group key's checked wire ID and temporal key.
@@ -3525,7 +3529,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         .as_mut()
                         .and_then(|rsn| rsn.renewal_answered(outcome));
                     if let Some((key_id, key, received)) = renewed
-                        && let Some(word) = self.keys.groups.word(key_id, &key, received)
+                        && let Ok(Some(word)) = self.keys.groups.word(key_id, &key, received)
                     {
                         self.keys.groups.told(&word);
                     }
@@ -4890,12 +4894,11 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
     ///
     /// # Errors
     ///
-    /// The Key RSC is no packet number, or the key no group's.
+    /// The key is no group's, or it is new and its Key RSC is no packet number.
     fn group_word(&self, request: &RsnKeyInstall) -> Result<Option<GroupWord>, NoGroupKey> {
         let (key_id, key) = group_key(request).ok_or(NoGroupKey)?;
-        let received = CcmpPacketNumber::from_receive_sequence(*request.receive_sequence())
-            .map_err(|_| NoGroupKey)?;
-        Ok(self.keys.groups.word(key_id, &key, received))
+        let received = CcmpPacketNumber::from_receive_sequence(*request.receive_sequence());
+        self.keys.groups.word(key_id, &key, received)
     }
 
     #[inline(never)]
@@ -5893,20 +5896,25 @@ fn handshake_ready<T: StaTypes, K, S>(
 ) -> Change<T, K> {
     match action {
         RsnStaEapol::Answer => {
-            let Some(deadline) = RsnStaResponseDeadline::start(RsnStaResponseWait::Message3, now)
-            else {
-                return leave_keyed(
-                    StaDisconnectReason::DeadlineOverflow,
-                    Some(Deauthentication {
-                        bssid: handshake.bssid,
-                        rate: handshake.rate,
-                        reason_code: ReasonCode::UNSPECIFIED,
-                        protection: FrameProtection::Unprotected,
-                    }),
-                );
-            };
+            // The first Message 1 begins the wait for Message 3. One that comes again, which
+            // anybody can send, does not move its end.
+            if handshake.deadline.wait() == RsnStaResponseWait::Message1 {
+                let Some(deadline) =
+                    RsnStaResponseDeadline::start(RsnStaResponseWait::Message3, now)
+                else {
+                    return leave_keyed(
+                        StaDisconnectReason::DeadlineOverflow,
+                        Some(Deauthentication {
+                            bssid: handshake.bssid,
+                            rate: handshake.rate,
+                            reason_code: ReasonCode::UNSPECIFIED,
+                            protection: FrameProtection::Unprotected,
+                        }),
+                    );
+                };
+                handshake.deadline = deadline;
+            }
             handshake.step = HandshakeStep::Send;
-            handshake.deadline = deadline;
         }
         RsnStaEapol::Install(request) => {
             handshake.step = HandshakeStep::Install(request, protection);

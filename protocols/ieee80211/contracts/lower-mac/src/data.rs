@@ -414,7 +414,8 @@ pub trait LinkCommands<'id>: PortBase<'id> {
 }
 
 /// What the MAC does with the protected frames of an interface: one value for all of them,
-/// set, changed and ended with the interface's receive rule.
+/// set and changed with the interface's receive rule, never under a key
+/// ([`ControlCommands::change_receive`]), and ended with the last of the rule and the keys.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InterfaceProtection {
     /// The interface's links go open: it opens no frame.
@@ -443,6 +444,11 @@ pub trait ControlCommands<'id>: PortBase<'id> {
     );
 
     /// Change the set interface's receive rule and its protection.
+    ///
+    /// The protection changes only while no key of the interface is installed and no sealed frame
+    /// of it is laid: what a change does to a sealed chain nobody has established. The caller
+    /// keeps that order; the same protection again is no change, as a background scan's rules
+    /// give it.
     fn change_receive<I: InterfaceRole>(
         &mut self,
         token: Sealed,
@@ -451,8 +457,9 @@ pub trait ControlCommands<'id>: PortBase<'id> {
         protection: InterfaceProtection,
     );
 
-    /// End the interface's receive rule: its address, its rule and its protection leave
-    /// the hardware.
+    /// End the interface's receive rule: its address and its rule leave the hardware at once. Its
+    /// protection stays for the keys that are still there and what is sealed by them: the port
+    /// ends it as the interface's last key goes, or here where it holds none.
     fn end_receive<I: InterfaceRole>(&mut self, token: Sealed, receiving: &Receiving<'id, I>);
 
     /// Write values. A value written holds until the radio's stop, which

@@ -6,8 +6,12 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "The ESP32-S31's Wi-Fi port on the stand: frames each way over the bare port, each chain's end counted as the MAC's handler sees it, and a second start"
+description = "The ESP32-S31's Wi-Fi port on the stand: frames each way through the data engine over it, each chain's end counted as the MAC's handler sees it, and a second start"
 build = "build.rs"
+
+[features]
+# The board is an access point; without it, a station.
+access-point = []
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 heapless = "0.9.3"
@@ -24,6 +28,10 @@ oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/c
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../protocols/ieee80211/contracts/lower-mac" }
+oer-protocols-ieee80211-core-datapath = { path = "../../../protocols/ieee80211/core/datapath" }
+oer-protocols-ieee80211-core-upper-mac = { path = "../../../protocols/ieee80211/core/upper-mac" }
+oer-protocols-ieee80211-runtime = { path = "../../../protocols/ieee80211/runtime" }
+oer-portable-records-contracts-events = { path = "../../../portable/records/contracts/events" }
 oer-protocols-ieee80211-contracts-security = { path = "../../../protocols/ieee80211/contracts/security" }
 oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
 oer-protocols-ieee802-wire = { path = "../../../protocols/ieee802/wire" }

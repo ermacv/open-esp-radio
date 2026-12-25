@@ -1173,12 +1173,11 @@ impl<'w, 'id> World<'w, 'id> {
         if out != self.around.net.held.len() {
             self.problems.push("a buffer is out and no grant holds it");
         }
-        // A key is written only while nothing sealed by it is on the air: what
-        // the port's barrier held is the engine's own wait now. And each
-        // sealed chain names the key whose numbers it has.
+        // The link is open, so a key here is one that seals nothing: no chain says that
+        // it is sealed. What a sealed link's key promises is `search_seals`'.
         if !self.around.port.counts().sealed_well() {
             self.problems
-                .push("a chain is not sealed by the key it names");
+                .push("an open link's chain is sealed, or a key is written under it");
         }
         // Order a TID: each link's first transmissions of a TID carry
         // consecutive numbers, a number a sequence request took aside.

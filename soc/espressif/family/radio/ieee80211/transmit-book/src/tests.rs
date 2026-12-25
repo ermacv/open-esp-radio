@@ -2081,6 +2081,14 @@ mod suite {
             self.read = self.port.device.sent.len();
             went
         }
+        type Key = ChainKey;
+        fn key(&self, key: ChainKey) -> ChainKey {
+            key
+        }
+        fn went_under(&mut self) -> Vec<ChainKey> {
+            let went = &self.port.device.keys[self.read..];
+            went.iter().copied().flatten().collect()
+        }
         fn chains_on(&self, hardware: Index<H>) -> usize {
             match hardware.entry(&self.port.device.airs) {
                 ModelAir::Free => 0,

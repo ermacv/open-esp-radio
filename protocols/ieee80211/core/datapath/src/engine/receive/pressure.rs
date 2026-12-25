@@ -82,11 +82,31 @@ pub(super) trait Slotted<const N: usize> {
     fn slot(&self) -> Index<N>;
 }
 
+/// The interface whose line one waits in.
+///
+/// No line is nought, so an empty slot is octets of nought: a table in which nothing waits is a
+/// clear of its place, and no copy of constant memory.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+enum Line {
+    Station = 1,
+    AccessPoint = 2,
+}
+
+impl Line {
+    const fn of(role: VifRole) -> Self {
+        match role {
+            VifRole::Station => Self::Station,
+            VifRole::AccessPoint => Self::AccessPoint,
+        }
+    }
+}
+
 /// One that waits for its network.
 #[derive(Clone, Debug)]
 struct Waiting<H> {
     handle: H,
-    line: VifRole,
+    line: Line,
     since: Instant,
     /// Its turn among all that wait, of both kinds.
     turn: u64,
@@ -143,7 +163,7 @@ impl<H: Slotted<N>, const N: usize> Slots<H, N> {
             return None;
         }
         self.iter()
-            .filter(|waiting| waiting.line == line)
+            .filter(|waiting| waiting.line == Line::of(line))
             .min_by_key(|waiting| waiting.turn)
     }
 
@@ -408,7 +428,7 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
         let turn = self.next_turn();
         self.units.put(Waiting {
             handle: unit,
-            line,
+            line: Line::of(line),
             since: now,
             turn,
         });
@@ -461,7 +481,7 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
         let turn = self.next_turn();
         self.asides.put(Waiting {
             handle: aside,
-            line,
+            line: Line::of(line),
             since: now,
             turn,
         });

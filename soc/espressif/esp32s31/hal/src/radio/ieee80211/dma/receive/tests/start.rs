@@ -22,7 +22,7 @@ use oer_portable_machine_model::{JournalLog, Read, Unmarked, compare_runs};
 use oer_portable_memory_dma::DmaRef;
 use oer_portable_memory_dma::arena::{Arena, ArenaPlace, Brand, Handle};
 use oer_portable_memory_dma::placed::SharedPlaced;
-use oer_portable_memory_placement::zeroed::ZeroedStatic;
+use oer_portable_memory_placement::OfOneTest;
 use oer_portable_time_model::SkipClock;
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
@@ -31,7 +31,7 @@ use super::{BYTES, LONGEST, RING, TABLE_BASE};
 use crate::layouts::DmaWindow;
 use crate::radio::coex::CoexPti;
 use crate::radio::ieee80211::client::ResetMac;
-use crate::radio::ieee80211::dma::receive::{RxDescriptors, RxRing, RxRingParts, RxTable};
+use crate::radio::ieee80211::dma::receive::{RxRing, RxRingParts, RxTable};
 use crate::radio::ieee80211::init::{
     MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy,
     MacSlowClockCalibration, MacSlowClockCalibrationSource, MacTxPowerSource,
@@ -102,7 +102,7 @@ fn over(log: &mut Log, fill: u32, run: impl for<'l> FnOnce(MacParts<'l, Answer, 
 }
 
 /// The product's start, its ring of the brand `B`.
-fn product<B: Brand<Window = DmaWindow, Place = ArenaPlace<B, BYTES>>>(
+fn product<B: Brand<Window = DmaWindow, Place = ArenaPlace<B, BYTES>, Right: OfOneTest>>(
     parts: MacParts<'_, Answer, Unmarked>,
 ) {
     let MacParts {
@@ -128,14 +128,13 @@ fn product<B: Brand<Window = DmaWindow, Place = ArenaPlace<B, BYTES>>>(
         }
     };
     let mut open = prepared.open();
-    let (arena, fresh) = Arena::<B, BYTES>::claim().expect("one test a brand");
+    let (arena, fresh) = Arena::<B, BYTES>::claim(B::Right::right());
     let mut fresh: Vec<_> = fresh.collect();
     fresh.truncate(RING);
     let ring: [Handle<B>; RING] = fresh.try_into().ok().expect("the ring's buffers");
-    let table: &'static ZeroedStatic<RxDescriptors<RING>> =
-        Box::leak(Box::new(ZeroedStatic::new()));
+    let table = Box::leak(Box::new(bytemuck::Zeroable::zeroed()));
     let parts = RxRingParts {
-        table: RxTable::new(SharedPlaced::host(table, TABLE_BASE).expect("the table's address")),
+        table: RxTable::new(SharedPlaced::host(table, TABLE_BASE)),
         walker,
         arena,
         ring,

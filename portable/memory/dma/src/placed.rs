@@ -2,23 +2,23 @@
 //!
 //! A [`DmaStatic`] is a zero-initialised static the link places in the window
 //! of its value's layout ([`DmaLayout::Window`]). It is declared by the
-//! macro of the package that names the section, never by hand, and claimed
-//! once, the value with its address: as a [`Placed`] where the hardware only
+//! macro of the package that names the section, never by hand, and names the
+//! right of its program that opens it, once, the value with its address: as a [`Placed`] where the hardware only
 //! reads it, as a [`SharedPlaced`] where it writes it too. A part of a
 //! placed value is placed too: [`Placed::split`] gives the two of a pair, and
 //! [`DmaRef::element`] the items of a run. No address is compared with a
 //! window or with a storage when the program runs: what a value's type says of
 //! its parts is what its addresses are made of.
 
-use oer_portable_memory_placement::zeroed::{Sole, Zeroable, ZeroedStatic};
+use oer_portable_memory_placement::{Place, Placed as OfSeries, Right, Sole, zeroed};
 
 use crate::{DmaLayout, DmaRef};
 
-/// A zero-initialised static placed in the DMA window of `T`, claimed once.
-pub struct DmaStatic<T: DmaLayout>(ZeroedStatic<T>);
+/// A zero-initialised static placed in the DMA window of `T`, opened by the right `N`.
+pub struct DmaStatic<N, T: DmaLayout>(Place<N, T>);
 
-impl<T: DmaLayout + Zeroable> DmaStatic<T> {
-    /// The unclaimed static.
+impl<N, T: DmaLayout + zeroed::Zeroable> DmaStatic<N, T> {
+    /// The static, its value all zero.
     ///
     /// # Safety
     ///
@@ -28,27 +28,29 @@ impl<T: DmaLayout + Zeroable> DmaStatic<T> {
     #[doc(hidden)]
     #[expect(unsafe_code, reason = "the caller promises the placement")]
     pub const unsafe fn placed() -> Self {
-        Self(ZeroedStatic::new())
+        Self(Place::new(zeroed::zeroed()))
     }
 }
 
-impl<T: DmaLayout> DmaStatic<T> {
-    /// The placed value, the first time; `None` once claimed: for a value the
-    /// hardware only reads.
-    pub fn take(&'static self) -> Option<Placed<T>> {
-        self.0.try_take().map(|value| Placed {
+impl<N: OfSeries, T: DmaLayout> DmaStatic<N, T> {
+    /// The placed value, for the right this static names: for a value the hardware
+    /// only reads.
+    pub fn take(&'static self, right: Right<N>) -> Placed<T> {
+        let value = self.0.take(right);
+        Placed {
             at: DmaRef::within_placed(address(value)),
             value,
-        })
+        }
     }
 
-    /// The placed value, the first time; `None` once claimed: for a value the
-    /// hardware writes too.
-    pub fn share(&'static self) -> Option<SharedPlaced<T>> {
-        self.0.try_share().map(|value| SharedPlaced {
+    /// The placed value, for the right this static names: for a value the hardware
+    /// writes too.
+    pub fn share(&'static self, right: Right<N>) -> SharedPlaced<T> {
+        let value = self.0.share(right);
+        SharedPlaced {
             at: DmaRef::within_placed(address(&*value)),
             value,
-        })
+        }
     }
 }
 
@@ -127,7 +129,7 @@ impl<A: DmaLayout, B: DmaLayout<Window = A::Window>> Placed<(A, B)> {
 }
 
 /// A value placed as a [`Placed`] is, which the hardware writes too: one
-/// holder on the CPU, and a shared reference from the claim on, since an
+/// holder on the CPU, and a shared reference from the first on, since an
 /// exclusive one would promise that nobody else writes the value.
 pub struct SharedPlaced<T: DmaLayout + 'static> {
     value: Sole<T>,
@@ -146,13 +148,13 @@ impl<T: DmaLayout> SharedPlaced<T> {
         (self.value, self.at)
     }
 
-    /// A host model's value, as if placed at `at`; `None` once claimed.
+    /// A host model's value, as if placed at `at`.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn host(place: &'static ZeroedStatic<T>, at: u32) -> Option<Self> {
-        place.try_share().map(|value| Self {
-            value,
+    pub fn host(value: &'static mut T, at: u32) -> Self {
+        Self {
+            value: Sole::host(value),
             at: DmaRef::within_placed(at),
-        })
+        }
     }
 }
 

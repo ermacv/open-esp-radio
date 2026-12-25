@@ -269,7 +269,7 @@ impl Kek {
 
 /// Connected-state EAPOL authentication authority derived from one PTK.
 ///
-/// The temporal key is published to hardware before this value is created.
+/// The temporal key goes to who installs it with the handshake's last message, never to this value.
 /// Keeping the KCK in its own zeroizing owner lets the connected supplicant
 /// authenticate retransmitted Message 3 without retaining a software copy of
 /// the installed CCMP key.

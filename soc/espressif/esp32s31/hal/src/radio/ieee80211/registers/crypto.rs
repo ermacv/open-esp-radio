@@ -10,7 +10,7 @@ use oer_ip_espressif_wifi_mac_block::registers::{
 use oer_portable_machine_mmio::{Fence, Placement};
 use oer_portable_values_bounded::Index;
 
-use super::{MacInterface, MacPlacement, WifiRadioRegisters, element};
+use super::{MacInterface, MacPlacement, WifiRadioRegisters};
 use oer_portable_values_bounded::bits::U32;
 
 const KEY_ENTRY_COUNT: usize = entry_peer_control::COUNT;
@@ -43,8 +43,14 @@ pub enum MacInterfaceCipher {
 }
 
 /// The key-table element of a bounded entry index.
-const fn key_entry(index: MacKeyEntryIndex) -> Index<KEY_ENTRY_COUNT> {
-    element::<KEY_ENTRY_COUNT>(index.get() as usize)
+fn key_entry(index: MacKeyEntryIndex) -> Index<KEY_ENTRY_COUNT> {
+    const {
+        if MacKeyEntryIndex::MAX as usize >= KEY_ENTRY_COUNT {
+            panic!("the table has every entry");
+        }
+    }
+    // Below the count as it is: the entry is at most the last.
+    Index::residue(index.get() as usize)
 }
 
 /// The interfaces the crypto block holds a control word for: three, the

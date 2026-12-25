@@ -29,6 +29,7 @@ use oer_hil_services_radio_pair::{self as service, ReceiverCommand, ReceiverRequ
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_memory_dma::arena::{Arena, Handle};
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
+use oer_portable_memory_placement::{Next, Rights};
 use oer_portable_records_diagnostics::{Name, name};
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_contracts_settle::SettleCounter as _;
@@ -105,18 +106,21 @@ oer_portable_memory_dma::arena! {
     /// The ring's buffers and the spares.
     pub(crate) RingRx: window DmaWindow, count 32, size 256, floor 64,
         placed by oer_soc_espressif_esp32s31_hal::dma_static
-        in block "rx_ring_probe";
+        in block "rx_ring_probe", for OfRx;
 }
 #[cfg(feature = "buffers-1664")]
 oer_portable_memory_dma::arena! {
     /// The ring's buffers and the spares, of the decided geometry.
     pub(crate) RingRx: window DmaWindow, count 56, size 1664, floor 64,
         placed by oer_soc_espressif_esp32s31_hal::dma_static
-        in block "rx_ring_probe";
+        in block "rx_ring_probe", for OfRx;
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
-    static RX_TABLE: RxDescriptors<RING> = zeroed in block "rx_ring_probe_table";
+    static RX_TABLE: RxDescriptors<RING> = zeroed in block "rx_ring_probe_table", for OfRxTable;
 }
+/// The rights of the DMA memory, behind the radio's place.
+type OfRx = Next<oer_soc_espressif_esp32s31_composition::start::First>;
+type OfRxTable = Next<OfRx>;
 pub(crate) type Ring = RxRing<RingRx, BYTES, RING, WifiRxDmaRegisters>;
 static RING_PLACE: static_cell::StaticCell<MaybeUninit<Ring>> = static_cell::StaticCell::new();
 /// The radio's domain, for the image's life: the program's first place.
@@ -548,7 +552,7 @@ fn main(
     }
     let observing = Observing { cold };
     let identity = Identity { seed, station, ap };
-    let (radio_place, _rights) = runtime_rights.next();
+    let (radio_place, dma) = runtime_rights.next();
     let (session, parts) = split(
         RADIO_PLACE.take(radio_place),
         runtime_radio,
@@ -589,7 +593,7 @@ fn main(
             pend_lines.line::<17>(),
         ),
     );
-    let ring = match RingParts::claim(mac_seen, keeper) {
+    let ring = match RingParts::claim(dma, mac_seen, keeper) {
         Ok(ring) => ring,
         Err(_) => fail(name!("ring"; 32)),
     };
@@ -2102,10 +2106,11 @@ type KeeperClaim = (
 impl RingParts {
     /// The ring's parts, claimed once an image, with the reader's ends of
     /// what the MAC handler raises.
-    fn claim(seen: MacSeen, keeper: KeeperClaim) -> Result<Self, Failure> {
-        let table = RX_TABLE.share().ok_or((phase::RING, 0))?;
-        let table = RxTable::new(table);
-        let (arena, mut fresh) = Arena::<RingRx, BYTES>::claim().ok_or((phase::RING, 2))?;
+    fn claim(dma: Rights<OfRx>, seen: MacSeen, keeper: KeeperClaim) -> Result<Self, Failure> {
+        let (rx, dma) = dma.next();
+        let (rx_table, _left) = dma.next();
+        let table = RxTable::new(RX_TABLE.share(rx_table));
+        let (arena, mut fresh) = Arena::<RingRx, BYTES>::claim(rx);
         let handles: [Handle<RingRx>; RING] = first_of(&mut fresh).ok_or((phase::RING, 3))?;
         let (line, resting, pend) = keeper;
         // Every spare put to rest, once an image.

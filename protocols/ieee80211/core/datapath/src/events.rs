@@ -46,8 +46,8 @@ pub enum DataLoss {
     RetryLimit,
     /// Its contention budget ran out.
     ContentionLimited,
-    /// Its link ended, or its key was removed, before it reached the air: it was laid, or
-    /// being written.
+    /// Its link ended, or its key was removed or replaced and it got no number of the next,
+    /// before it reached the air: it was laid, or being written.
     LeftBehind,
     /// Its link was held longest of those with a frame laid, and another's
     /// data needed its buffer.

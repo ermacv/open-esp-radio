@@ -94,7 +94,6 @@ fails it, and so does a stale entry.
 | | No new quarantine: `layers.rs` `memory_kept_out_and_quarantines_are_listed_and_only_shrink` (`KEPT_OUT`) lists the names (`Poison`, `Quarantin`, `ResetRequired`, `Unfinished`) and doors (`ManuallyDrop`, `mem::forget`, `Box::leak`) left, by file, and fails on a new one | build |
 | | That no quarantine is left | nothing |
 | | A quarantine beyond those names and doors; that a proof states an impossible state, and that a recovery path exists | review |
-| | The quarantine left: a peer client stays `Expired` after a late answer (the executor's `peer.rs`), until the step "the pump, the entry and the images" | nothing |
 | Unsafe | `layers.rs` `every_crate_above_the_unsafe_boundary_forbids_unsafe_code` (the packages that hold it, `BELOW_THE_BOUNDARY`) and `the_page_on_unsafe_lists_the_packages_that_hold_it`; `sync_impls.rs`; `instructions.rs` (`asm!` only in `oer-portable-machine-riscv`, ABI assembly only in its listed files) | build |
 | | CI's `miri` job: the tests of the libraries that hold `unsafe` reach no undefined behaviour, but for the packages `OUTSIDE_MIRI` names and the modules without `unsafe` of those in `PARTLY_UNDER_MIRI` | build |
 | | Lints: `unsafe_op_in_unsafe_fn`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `unnecessary_safety_comment`, `unnecessary_safety_doc`, `unsafe_code` where no root forbids it | build |

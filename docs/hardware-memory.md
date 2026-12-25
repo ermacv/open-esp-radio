@@ -244,9 +244,10 @@ to hardware-shared memory.
 ### 3. Placement: platform and HAL
 
 A DMA static is declared with the chip HAL's `dma_static!`: a zeroed
-`DmaStatic<T>` in the `.dma.bss.<block>` section of the block it names (the
+`DmaStatic<N, T>` in the `.dma.bss.<block>` section of the block it names (the
 macro takes the name from the layout's `section!`, so no other section can
-be written), claimed once: as a `Placed<T>` where the hardware only reads the
+be written), which names the right `N` of its program that opens it, as a `Place`
+does, and refuses nothing: as a `Placed<T>` where the hardware only reads the
 value, by `take`; as a `SharedPlaced<T>` where it writes it too, by `share`,
 which gives no exclusive reference at any time, since one would promise that
 nobody else writes the place. The runtime's script
@@ -261,7 +262,7 @@ uses `--orphan-handling=error`, so a mistyped section name cannot leave a
 static unplaced. A storage that publishes its own addresses
 binds from a placed value: the receive ring's descriptor table, which the
 walker writes, is one (`RxTable::new`) and its buffers are an arena over a placed
-static (`arena!` over `dma_static!`); the transmit installation claims only
+static (`arena!` over `dma_static!`, claimed for the brand's right); the transmit installation claims only
 a placed place (`TxInstallation::claim`), which the MAC only reads. The claim gives the
 value with its address, and the address of a part is made of the value's type:
 an item of a run by its index (`DmaRef::element`), the two of a pair where the

@@ -9,7 +9,6 @@
 use oer_ip_espressif_wifi_mac_block::Mac;
 use oer_ip_espressif_wifi_mac_block::registers::RxDma;
 use oer_portable_machine_mmio::{At, Fence, Placement, Reaches};
-use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_pac::{
     instances,
     modem_pwr::{
@@ -534,15 +533,6 @@ pub(crate) fn interrupt_banks(
             wifi_mac_power_interrupt_events,
         ),
     )
-}
-
-/// Element `position` of an `N`-element register array; `position` is below
-/// `N` by its caller's loop or table.
-pub(crate) const fn element<const N: usize>(position: usize) -> Index<N> {
-    match Index::new(position) {
-        Ok(index) => index,
-        Err(_) => panic!("a position below the count is an index"),
-    }
 }
 
 mod values;

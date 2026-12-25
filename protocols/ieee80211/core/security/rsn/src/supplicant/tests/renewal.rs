@@ -203,8 +203,9 @@ fn a_renewal_begun_leaves_the_old_keys_in_use() {
 /// One renewal has the nonce it began with, whatever nonce the caller has ready: a Message 1
 /// that comes again, under the same counter or a larger one, is answered under it, so the
 /// answer to the first is as good to the authenticator as the answer to the last. Another ANonce
-/// is another key of the same nonce, and the handshake it began alone goes on. The next renewal
-/// has its own.
+/// is another key of the same nonce, and the handshake it began alone goes on. No Message 1 sets a
+/// floor: a lower counter than the last one's is answered too, above the last verified. The next
+/// renewal has its own.
 #[test]
 fn a_renewal_has_one_nonce_until_its_message_3() {
     let (mut connected, _, _) = completed_connected();
@@ -215,13 +216,11 @@ fn a_renewal_has_one_nonce_until_its_message_3() {
     assert_eq!(counted.key_frame().unwrap().nonce(), NEW_SNONCE);
     let anew = begin(&mut connected, &message1(5, OTHER, CLEAR), OTHER).unwrap();
     assert_eq!(anew.key_frame().unwrap().nonce(), NEW_SNONCE);
+    begin(&mut connected, &message1(u64::MAX, OTHER, CLEAR), OTHER).unwrap();
+    let lower = begin(&mut connected, &message1(3, OTHER, CLEAR), OTHER).unwrap();
     assert_eq!(
-        refused(begin(
-            &mut connected,
-            &message1(3, NEW_ANONCE, CLEAR),
-            NEW_SNONCE
-        )),
-        RsnConnectedSupplicantError::Renewal(RsnStateError::StaleReplayCounter)
+        lower.key_frame().unwrap().replay_counter(),
+        ReplayCounter::new(3)
     );
     // The abandoned handshake's Message 3 is nobody's.
     let abandoned = message3(6, NEW_ANONCE, &ptk_of(NEW_ANONCE, NEW_SNONCE));
