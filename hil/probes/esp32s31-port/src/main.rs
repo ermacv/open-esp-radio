@@ -2,16 +2,22 @@
 #![cfg_attr(target_arch = "riscv32", feature(type_alias_impl_trait))]
 #![forbid(unsafe_code)]
 
-//! The ESP32-S31's Wi-Fi port on the stand, with nothing above it: frames each way, how each
-//! chain settled, and a second start. See the README.
+//! The ESP32-S31's Wi-Fi port on the stand, with the data engine over it: frames each way
+//! between an access point and its stations, how each chain settled, and a second start. See the README.
 
 #[cfg(target_arch = "riscv32")]
 mod console;
 #[cfg(target_arch = "riscv32")]
+mod ends;
+#[cfg(target_arch = "riscv32")]
 mod image;
+#[cfg(target_arch = "riscv32")]
+mod memory;
 #[cfg(target_arch = "riscv32")]
 #[path = "../../esp32s31-case-c-sender/src/radio.rs"]
 mod radio;
+#[cfg(target_arch = "riscv32")]
+mod role;
 #[cfg(target_arch = "riscv32")]
 mod run;
 

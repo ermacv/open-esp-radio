@@ -8,7 +8,6 @@ use oer_portable_values_bounded::bits::U32;
 use super::{
     MacExtraSoftApRxBlockAckEntryIndex, MacInterface, MacPlacement, MacRxBlockAckEntryIndex,
     MacRxBlockAckStartingSequence, MacRxBlockAckTid, MacRxBlockAckWindow, WifiRadioRegisters,
-    element,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -71,8 +70,14 @@ const fn block_ack_bitmap(bitmap_low: u32, bitmap_high: u32) -> u64 {
 /// vendor's entry `hardware_index`: the banks are reverse-addressed, so
 /// element `i` is the vendor's entry `7 − i`. This is the one place the
 /// index is translated.
-const fn rx_block_ack_element(hardware_index: MacRxBlockAckEntryIndex) -> Index<8> {
-    element::<8>(7 - hardware_index.get() as usize)
+fn rx_block_ack_element(hardware_index: MacRxBlockAckEntryIndex) -> Index<8> {
+    const {
+        if MacRxBlockAckEntryIndex::MAX != 7 {
+            panic!("the bank's last entry is its last element");
+        }
+    }
+    // Below the count as it is: the entry is at most seven.
+    Index::residue(7 - hardware_index.get() as usize)
 }
 
 /// The bit of `ORDINARY_ENTRY_UPDATE` that publishes the vendor's entry
