@@ -582,7 +582,10 @@ struct Bench<'b, 'g, 'id> {
 impl Bench<'_, '_, '_> {
     /// The book lends a buffer, MSDU `tag` is written there and the plane lays it at `now`.
     fn lay(&mut self, tag: u8, now: Instant) {
-        let front = self.plane.may_lend(&self.tx, |_| true, OF_PEER).unwrap();
+        let front = self
+            .plane
+            .may_lend(&self.tx, &QueueSet::ALL, OF_PEER)
+            .unwrap();
         let mut room = self.tx.lend(QUEUE, front).unwrap();
         assert_eq!(self.tx.rooms_out().get(), 1);
         let frame = ethernet(tag);

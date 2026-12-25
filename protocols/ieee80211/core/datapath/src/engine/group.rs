@@ -51,7 +51,7 @@ use crate::plane::{
     AggregateRates, Air, Form, IntakeRefusal, Linked, NewLink, Order, PeerLink, PlanRates,
     PpduPlan, Rewritten,
 };
-use crate::queues::QueueId;
+use crate::queues::{QueueId, QueueSet};
 use crate::record::{Attempt, Frame, Holds, LinkSerial, PacketNumberOf, withdraw_waiting};
 
 /// The user priority of the group's one queue.
@@ -346,13 +346,13 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
     pub(super) fn may_lend<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &self,
         port: &P,
-        bars: impl Fn(QueueId<PEERS>) -> bool,
+        rivals: &QueueSet<PEERS>,
         queue: QueueId<PEERS>,
     ) -> Option<FrontLength>
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
     {
-        self.linked()?.may_lend(port, bars, queue).ok()
+        self.linked()?.may_lend(port, rivals, queue).ok()
     }
 
     /// Lay the frame the network wrote in `room`. It has room for a packet number, which it is

@@ -10,7 +10,6 @@
 //! says ([`TxList`]); a frame that is no data of the network's says so in its record.
 
 use crate::AggregateRetry;
-use crate::engine::Peer;
 use crate::events::{AggregateSettled, DataEvent, DataLoss};
 use crate::numbers::{Drawn, KeySerial};
 use crate::own::{Came, Fate, Manner, OwnEnd, OwnEnded, OwnId, came};
@@ -21,9 +20,9 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, AggregatePpdu, ChainKey, DataPlanePort, Delivery, FrameSet,
-    HardwareIs, Ieee80211Capabilities, PairwiseAt, PhyRate, PortBase, PortRates, QueueNow, Sent,
-    SentOf, Settlement, SingleEnd, SingleOutcome, SinglePpdu, SupportedEdca, TxContender,
-    TxEstimate, TxOutcome, TxPort, VifRole,
+    HardwareIs, Ieee80211Capabilities, PairwiseAt, PhyRate, PortBase, PortRates, Sent, SentOf,
+    Settlement, SingleEnd, SingleOutcome, SinglePpdu, SupportedEdca, TxContender, TxEstimate,
+    TxOutcome, TxPort, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::acknowledges;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
@@ -1106,53 +1105,33 @@ pub(crate) fn withdraw_sent<
 }
 
 /// The queues of `category` with a frame that waits in the port, of those that `goes` names.
-pub(crate) fn waiting<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+fn waiting<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
     port: &P,
     category: WmmAccessCategory,
-    goes: impl Fn(QueueId<PEERS>) -> bool,
+    goes: &QueueSet<PEERS>,
 ) -> QueueSet<PEERS>
 where
     P: EngineTx<'id, PEERS, BYTES, FRAMES>,
 {
-    of_category(port, category, goes, |now| now.waiting().get() != 0)
-}
-
-/// The queues of `category` with a frame that waits in the port, or a buffer lent for one,
-/// of whatever peer.
-pub(crate) fn engaged<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
-    port: &P,
-    category: WmmAccessCategory,
-) -> QueueSet<PEERS>
-where
-    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
-{
-    of_category(
-        port,
-        category,
-        |_| true,
-        |now| now.waiting().get() != 0 || now.lent.get() != 0,
-    )
-}
-
-/// The queues of `category` that hold what `holds` asks, of those that `goes` names.
-fn of_category<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
-    port: &P,
-    category: WmmAccessCategory,
-    goes: impl Fn(QueueId<PEERS>) -> bool,
-    holds: impl Fn(QueueNow<FRAMES>) -> bool,
-) -> QueueSet<PEERS>
-where
-    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
-{
-    let mut found = QueueSet::EMPTY;
-    for peer in Peer::every() {
-        for queue in QueueId::of_category(peer, category) {
-            if goes(queue) && holds(port.queue(queue.list())) {
-                found.insert(queue);
-            }
+    let mut waiting = QueueSet::EMPTY;
+    for queue in goes.each_of(category) {
+        if port.queue(queue.list()).waiting().get() != 0 {
+            waiting.insert(queue);
         }
     }
-    found
+    waiting
+}
+
+/// Whether a frame of `queue` waits in the port, or a buffer is lent for one.
+pub(crate) fn engaged<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    port: &P,
+    queue: QueueId<PEERS>,
+) -> bool
+where
+    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+{
+    let now = port.queue(queue.list());
+    now.waiting().get() != 0 || now.lent.get() != 0
 }
 
 /// What came of publishing one queue's head.
@@ -1175,7 +1154,7 @@ pub enum Attempt {
 /// from the set, or is the last.
 pub(crate) fn publish_chosen<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
     port: &mut P,
-    goes: impl Fn(QueueId<PEERS>) -> bool,
+    goes: &QueueSet<PEERS>,
     choose: impl Fn(&QueueSet<PEERS>) -> Option<QueueId<PEERS>>,
     mut attempt: impl FnMut(&mut P, QueueId<PEERS>) -> Attempt,
 ) -> Publishing
@@ -1187,7 +1166,7 @@ where
         if port.air(TxContender::Category(category)) != HardwareIs::Free {
             continue;
         }
-        let mut among = waiting(port, category, &goes);
+        let mut among = waiting(port, category, goes);
         while let Some(queue) = choose(&among) {
             match attempt(port, queue) {
                 Attempt::Went => {

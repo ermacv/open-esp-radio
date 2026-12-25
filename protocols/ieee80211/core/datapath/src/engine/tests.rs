@@ -2526,6 +2526,35 @@ where
     (engine, around, running, right)
 }
 
+/// What a pass costs grows with the clients that are linked and not with the places for them: with
+/// two of nine linked no section goes over the table, whatever comes and goes.
+#[test]
+fn no_pass_goes_over_the_places_of_the_clients() {
+    let steps = || crate::names::tests::STEPS.with(core::cell::Cell::get);
+    running::<AccessPointModel<9>, _>(|run| {
+        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 9, 10, 8>>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 8);
+        let before = steps();
+        for id in 0..8 {
+            let to = if id % 2 == 0 { CLIENT_A } else { CLIENT_B };
+            around.net.offer(id, WmmUserPriority::UP0, to);
+            let _ = engine.offered(&mut around.turn());
+            around.port.land(
+                &receive::uplink(0x0108, if id % 2 == 0 { CLIENT_B } else { CLIENT_A }),
+                receive::meta(),
+            );
+            let _ = engine.received(&mut around.turn());
+            around.port.set_air(BEST_EFFORT, Air::Ack);
+            let _ = engine.transmitted(&mut around.turn());
+            let _ = engine.round(&mut around.turn());
+            let _ = engine.due(&mut around.turn());
+            let _ = engine.deadline();
+        }
+        assert!(laid(&around).is_empty(), "all of it went");
+        assert_eq!(steps(), before, "a walk over the whole table");
+    });
+}
+
 #[test]
 fn an_access_points_msdu_is_laid_and_its_memory_comes_home_at_once() {
     running::<AccessPointModel<2>, _>(|run| {
