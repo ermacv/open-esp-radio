@@ -146,11 +146,12 @@ pub(crate) fn emit<O: oer_portable_records_contracts_observer::Observer>(
         }
     }
     use crate::SoftwareInterrupt;
+    let ([at, _], [value, _]) = (crate::words::halves(at), crate::words::halves(value));
     match executor {
-        SoftwareInterrupt::Zero => deliver::<O, 0>(observer, phase, at as u32, value as u32),
-        SoftwareInterrupt::One => deliver::<O, 1>(observer, phase, at as u32, value as u32),
-        SoftwareInterrupt::Two => deliver::<O, 2>(observer, phase, at as u32, value as u32),
-        SoftwareInterrupt::Three => deliver::<O, 3>(observer, phase, at as u32, value as u32),
+        SoftwareInterrupt::Zero => deliver::<O, 0>(observer, phase, at, value),
+        SoftwareInterrupt::One => deliver::<O, 1>(observer, phase, at, value),
+        SoftwareInterrupt::Two => deliver::<O, 2>(observer, phase, at, value),
+        SoftwareInterrupt::Three => deliver::<O, 3>(observer, phase, at, value),
     }
 }
 
