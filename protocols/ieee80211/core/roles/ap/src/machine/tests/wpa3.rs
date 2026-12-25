@@ -570,11 +570,12 @@ fn a_late_request_asks_again_whether_the_client_was_heard() {
             // A frame that the data engine takes, and the machine never hears of.
             bench.verified = bench.now + 1;
         }
-        bench.now += POLICY.sa_query.retry.as_micros();
+        bench.now += POLICY.sa_query.timeout.as_micros();
         assert_eq!(bench.hear(&client.association()), "reply: association 30");
         assert_eq!(comeback(&bench.frame), 1);
         bench.reply_ended();
-        bench.now += 1_024;
+        // Told to come back at once, a client does as its own timer ends.
+        bench.now += 500_000;
         let did = bench.hear(&client.association());
         if heard {
             // Another query begins.

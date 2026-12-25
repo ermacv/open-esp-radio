@@ -76,7 +76,9 @@ enum Query {
     /// +0x70).
     Unanswered {
         asked: Asked,
-        /// Until then the holder's word is fresh.
+        /// Until then the holder's word is fresh: for as long as a query runs, whose silence it
+        /// ends. A client that is told to come back at once does so as its own timer ends, some
+        /// tenths of a second later, and is not to be asked for the word anew each time.
         fresh: Instant,
     },
 }
@@ -181,7 +183,7 @@ impl Protection {
             } else {
                 Query::Unanswered {
                     asked,
-                    fresh: now.saturating_add(policy.sa_query.retry),
+                    fresh: now.saturating_add(policy.sa_query.timeout),
                 }
             };
         }

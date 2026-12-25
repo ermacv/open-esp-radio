@@ -107,8 +107,8 @@ point.**
   client is asked first by an SA Query, and the request is told status 30 and
   when to come back. An answer keeps the client, and so does any frame that
   its key verified since the query began: the holder of its data is asked when
-  the query's time is up (`ApAsk::LastHeard`), and again when a request comes later than
-  one `retry` behind that word, which is told to come back at once. Without either the next request
+  the query's time is up (`ApAsk::LastHeard`), and again when a request comes later behind
+  that word than a query runs (`sa_query.timeout`), which is told to come back at once. Without either the next request
   within `association` goes through; the client is told by a Disassociation under
   its old key before that link ends.
 - The first Request goes at once: who sent an association request listens for
