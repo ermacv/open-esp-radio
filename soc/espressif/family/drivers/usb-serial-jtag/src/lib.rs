@@ -2,7 +2,8 @@
 #![forbid(unsafe_code)]
 
 //! The USB Serial/JTAG console of Espressif chips, over the registers the
-//! chip HAL lends ([`EndpointRegisters`], [`InterruptRegisters`]).
+//! chip HAL lends ([`EndpointRegisters`], [`InterruptRegisters`],
+//! [`device::DeviceRegisters`]).
 //!
 //! The block has one holder at a time, which the chip HAL's [`ownership`]
 //! state names and every writer takes with one compare-and-swap, never
@@ -27,6 +28,7 @@ extern crate std;
 
 use oer_portable_values_bounded::Set;
 
+pub mod device;
 mod endpoint;
 mod interrupt;
 pub mod ownership;

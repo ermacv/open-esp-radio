@@ -3,7 +3,7 @@ use crate::Esp32s31;
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_time_contracts_clock::Timer;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag as hw;
-use oer_soc_espressif_family_drivers_usb_serial_jtag::{Endpoint, Event, Interrupt};
+use oer_soc_espressif_family_drivers_usb_serial_jtag::{Endpoint, Event, Interrupt, device};
 use oer_soc_espressif_family_interrupt_table::{
     Controller, Entry, InterruptSource, Leaves, Line, LineByte, Open, Router, Table,
     signal::IrqSignal,
@@ -44,7 +44,8 @@ impl<I: Entry<Byte: LineByte<0>>> Device<I> {
             signal,
             ..
         } = self;
-        let (registers, device) = block.on(timer).await;
+        let (registers, level) = block.halves();
+        let device = device::on(level, timer).await;
         let stream = Endpoint::new(registers, signal);
         On {
             _line: line.open(hart),
@@ -60,7 +61,7 @@ impl<I: Entry<Byte: LineByte<0>>> Device<I> {
 pub struct On<'d, I: Entry<Byte: LineByte<0>>> {
     _line: Open<'d, I, 0>,
     stream: Console<'d>,
-    device: hw::UsbOn<'d>,
+    device: device::On<'d, hw::UsbLevel>,
 }
 
 impl<'d, I: Entry<Byte: LineByte<0>>> On<'d, I> {

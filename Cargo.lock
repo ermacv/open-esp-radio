@@ -4243,6 +4243,8 @@ dependencies = [
  "embedded-io-async",
  "oer-portable-memory-placement",
  "oer-portable-records-diagnostics",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-soc-espressif-family-interrupt-table",

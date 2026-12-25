@@ -9,6 +9,8 @@ publish.workspace = true
 description = "The USB Serial/JTAG console of Espressif chips over the chip HAL's registers: the block's ownership with its early and fatal writers, the duplex endpoint and its interrupt signal"
 
 [dependencies]
+oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
+oer-portable-time-values = { path = "../../../../../portable/time/values" }
 oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
 oer-portable-values-counter = { path = "../../../../../portable/values/counter" }
 embedded-io-async = "0.7.0"
