@@ -5,7 +5,6 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use crate::note::Note;
 use crate::record::{self, EncodeError, MAX_PAYLOAD, PreviousPanic, Record};
-use oer_portable_records_contracts_observer::Event;
 
 pub const PREFIX: &[u8] = b"OER-DIAG:01";
 
@@ -41,16 +40,8 @@ fn next_sequence() -> u32 {
 /// the next intact record exposes the loss. There is no IRQ/task logger.
 pub struct Console<F> {
     write: F,
-    sequence: Sequence,
-}
-
-/// Where a console's frames take their numbers.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Sequence {
-    /// Its own count, the next number.
-    Own(u32),
-    /// This boot's shared sequence, which [`emit_note`] numbers from too.
-    Shared,
+    /// The next frame's number.
+    sequence: u32,
 }
 
 impl<F, E> Console<F>
@@ -58,30 +49,13 @@ where
     F: FnMut(&[u8]) -> Result<(), E>,
 {
     pub const fn new(write: F) -> Self {
-        Self {
-            write,
-            sequence: Sequence::Own(0),
-        }
+        Self { write, sequence: 0 }
     }
 
     /// A console whose first frame carries `sequence`: for a producer that
     /// keeps the sequence of its boot elsewhere.
     pub const fn starting_at(write: F, sequence: u32) -> Self {
-        Self {
-            write,
-            sequence: Sequence::Own(sequence),
-        }
-    }
-
-    /// A console whose every frame takes the next number of this boot's
-    /// shared sequence: for an image whose frames also come from
-    /// [`emit_note`] (the runtime's report of a previous fault) or from
-    /// several consoles, so that the host sees one gapless sequence.
-    pub const fn shared(write: F) -> Self {
-        Self {
-            write,
-            sequence: Sequence::Shared,
-        }
+        Self { write, sequence }
     }
 
     pub fn note(&mut self, note: &Note<'_>) -> Result<(), E> {
@@ -98,21 +72,9 @@ where
         self.end(crc).map_err(EncodeError::Sink)
     }
 
-    pub fn event<T: Event>(&mut self, event: &T) -> Result<(), E> {
-        let mut crc = self.begin()?;
-        record::encode_event(event, |bytes| self.hex(bytes, &mut crc))?;
-        self.end(crc)
-    }
-
     fn begin(&mut self) -> Result<u16, E> {
-        let sequence = match &mut self.sequence {
-            Sequence::Own(next) => {
-                let sequence = *next;
-                *next = sequence.wrapping_add(1);
-                sequence
-            }
-            Sequence::Shared => next_sequence(),
-        };
+        let sequence = self.sequence;
+        self.sequence = sequence.wrapping_add(1);
         // Recover line framing after a partial failed write. Its consumed
         // sequence still exposes the loss to the host.
         (self.write)(b"\r\nOER-DIAG:01")?;

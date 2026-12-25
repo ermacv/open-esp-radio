@@ -1,5 +1,4 @@
 use super::*;
-use oer_portable_records_contracts_observer::{Channel, Kind};
 use oer_portable_records_diagnostics::{Console, PreviousPanic};
 
 fn write(bytes: &mut Vec<u8>) -> impl FnMut(&[u8]) -> Result<(), ()> + '_ {
@@ -7,6 +6,11 @@ fn write(bytes: &mut Vec<u8>) -> impl FnMut(&[u8]) -> Result<(), ()> + '_ {
         bytes.extend_from_slice(chunk);
         Ok(())
     }
+}
+
+/// The line an application ends its run by.
+fn passed() -> oer_portable_records_diagnostics::Line {
+    oer_portable_records_diagnostics::typed_line!("OER-RESULT: pass example")
 }
 
 fn rendered(bytes: &[u8]) -> oer_build_image_build::Result<String> {
@@ -86,12 +90,12 @@ fn boot_verdict_cannot_hide_lost_panic_or_partial_tail() {
                 message: None,
             })
             .unwrap();
-        console.event(&BootSmokePassed).unwrap();
+        console.note(&passed().note()).unwrap();
     }
     assert!(
         rendered(&bytes)
             .unwrap()
-            .contains("OER-RESULT: pass boot-smoke")
+            .contains("OER-RESULT: pass example")
     );
     let last = bytes
         .windows(oer_portable_records_diagnostics::PREFIX.len())
@@ -109,32 +113,18 @@ fn boot_verdict_cannot_hide_lost_panic_or_partial_tail() {
 }
 
 #[test]
-fn unknown_event_is_a_handled_error_and_rom_reset_restarts_sequence() {
-    struct Unknown;
-    impl Event for Unknown {
-        const KIND: Kind = Kind::new(
-            oer_portable_records_contracts_observer::Domain::Platform,
-            255,
-        );
-        const CHANNEL: Channel = BootSmokePassed::CHANNEL;
-        fn encode(&self) -> [u32; 2] {
-            [0, 0]
-        }
-        fn decode(_: [u32; 2]) -> Option<Self> {
-            None
-        }
-    }
-    let mut bytes = Vec::new();
-    Console::new(write(&mut bytes)).event(&Unknown).unwrap();
+fn an_unknown_record_is_a_handled_error_and_rom_reset_restarts_sequence() {
+    // Whole and with its checksum: a record of tag 2, which no record has.
+    let mut bytes = b"\r\nOER-DIAG:010100000002020100000000000000002575\r\n".to_vec();
     assert!(
         rendered(&bytes)
             .unwrap_err()
             .to_string()
-            .contains("unknown boot diagnostic")
+            .contains("UnknownRecord")
     );
     bytes.clear();
     Console::new(write(&mut bytes))
-        .event(&BootSmokePassed)
+        .note(&passed().note())
         .unwrap();
     let mut repeated = bytes.clone();
     repeated.extend_from_slice(&bytes);
@@ -145,7 +135,7 @@ fn unknown_event_is_a_handled_error_and_rom_reset_restarts_sequence() {
     assert_eq!(
         rendered(&reset)
             .unwrap()
-            .matches("OER-RESULT: pass boot-smoke")
+            .matches("OER-RESULT: pass example")
             .count(),
         2
     );
@@ -155,7 +145,7 @@ fn unknown_event_is_a_handled_error_and_rom_reset_restarts_sequence() {
 fn arbitrary_read_boundaries_preserve_the_rendered_records() {
     let mut bytes = b"ROM banner\r\n".to_vec();
     Console::new(write(&mut bytes))
-        .event(&BootSmokePassed)
+        .note(&passed().note())
         .unwrap();
     for capacity in [1, 2, 7, 64] {
         let mut reader = std::io::BufReader::with_capacity(capacity, std::io::Cursor::new(&bytes));
@@ -163,7 +153,7 @@ fn arbitrary_read_boundaries_preserve_the_rendered_records() {
         render_stream(&mut reader, &mut output).unwrap();
         assert_eq!(
             String::from_utf8(output).unwrap(),
-            "ROM banner\n\nOER-RESULT: pass boot-smoke\n"
+            "ROM banner\n\nOER-RESULT: pass example\n"
         );
     }
 }

@@ -524,7 +524,7 @@ mod tests {
 
     #[test]
     fn verdicts_are_read_from_the_marker() {
-        assert_eq!(verdict("OER-RESULT: pass boot-smoke"), Some(Verdict::Pass));
+        assert_eq!(verdict("OER-RESULT: pass example"), Some(Verdict::Pass));
         assert_eq!(
             verdict("[boot] OER-RESULT: fail reason=x"),
             Some(Verdict::Fail)
@@ -538,14 +538,14 @@ mod tests {
         assert_eq!(
             console_verdict(
                 oer_portable_records_diagnostics::PREFIX,
-                "OER-PANIC previous src/main.rs:1:1 on hart 0: OER-RESULT: pass boot-smoke"
+                "OER-PANIC previous src/main.rs:1:1 on hart 0: OER-RESULT: pass example"
             ),
             None
         );
         assert_eq!(
             console_verdict(
                 oer_portable_records_diagnostics::PREFIX,
-                "OER-RESULT: pass boot-smoke"
+                "OER-RESULT: pass example"
             ),
             Some(Verdict::Pass)
         );

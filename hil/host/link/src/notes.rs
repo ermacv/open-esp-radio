@@ -114,7 +114,9 @@ impl Notes {
                             Err(_) => error(format!("note does not render ({:?})", note.topic)),
                         }
                     }
-                    other => error(format!("unexpected record {other:?}")),
+                    other @ oer_portable_records_diagnostics::Record::PreviousPanic(_) => {
+                        error(format!("unexpected record {other:?}"))
+                    }
                 });
                 texts
             }

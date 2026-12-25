@@ -30,7 +30,7 @@ pub use fifo::{Fifo, FifoWriter, Lost, Patience, Written};
 pub use line::{Format, FormatError, Hex, Ipv4, Line, LineValue, LineValues};
 pub use note::{Note, Topic};
 pub use path::{DiagPath, DiagnosticPath};
-pub use record::{BootSmokePassed, MAX_PAYLOAD, PreviousPanic, Record};
+pub use record::{MAX_PAYLOAD, PreviousPanic, Record};
 pub use text::Name;
 
 #[cfg(test)]

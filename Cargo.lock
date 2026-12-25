@@ -3081,7 +3081,6 @@ name = "oer-portable-records-diagnostics"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "oer-portable-records-contracts-observer",
  "oer-portable-values-counter",
  "oer-tools-test-ui-cases",
 ]
@@ -4482,7 +4481,6 @@ dependencies = [
  "oer-os-command-line",
  "oer-os-files",
  "oer-os-process",
- "oer-portable-records-contracts-observer",
  "oer-portable-records-diagnostics",
  "serde_json",
 ]

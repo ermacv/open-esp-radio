@@ -29,13 +29,10 @@ fn raw_record_layout_keeps_the_existing_tags_and_field_order() {
     assert_eq!(encoded(&panic), bytes);
     assert_eq!(decode(&bytes), Ok(panic));
 
-    let event = Record::Event {
-        kind: Kind::new(Domain::Platform, 1),
-        words: [0x01020304, 0xaabbccdd],
-    };
-    let bytes = [2, 1, 1, 4, 3, 2, 1, 0xdd, 0xcc, 0xbb, 0xaa];
-    assert_eq!(encoded(&event), bytes);
-    assert_eq!(decode(&bytes), Ok(event));
+    let note = Record::Note(Note::fatal_start(1, 0x01020304));
+    let bytes = encoded(&note);
+    assert_eq!(bytes[0], 3);
+    assert_eq!(decode(&bytes), Ok(note));
 }
 
 #[test]
@@ -76,29 +73,12 @@ fn raw_panic_round_trip_is_independent_of_any_frame() {
 }
 
 #[test]
-fn raw_events_round_trip_with_their_trace_identity_and_both_words() {
-    for domain in [Domain::Platform, Domain::Phy, Domain::Ieee80211] {
-        for event in [0, 1, u8::MAX] {
-            for words in [[0, 0], [u32::MAX, 0], [0, u32::MAX]] {
-                let record = Record::Event {
-                    kind: Kind::new(domain, event),
-                    words,
-                };
-                let bytes = encoded(&record);
-                assert_eq!(decode(&bytes), Ok(record));
-                for end in 0..bytes.len() {
-                    assert!(decode(&bytes[..end]).is_err());
-                }
-            }
-        }
-    }
-}
-
-#[test]
 fn raw_unknown_invalid_and_trailing_fields_are_handled_errors() {
     assert_eq!(decode(&[]), Err(DecodeError::Truncated));
     assert_eq!(decode(&[99]), Err(DecodeError::UnknownRecord));
+    // No record has tag 2, and no topic is numbered so.
     assert_eq!(decode(&[2, 1, 0]), Err(DecodeError::UnknownRecord));
+    assert_eq!(decode(&[3, 0xff, 0xff]), Err(DecodeError::UnknownRecord));
     let good = encoded(&Record::PreviousPanic(PreviousPanic {
         hart: 0,
         in_interrupt: false,
@@ -136,20 +116,14 @@ fn raw_unknown_invalid_and_trailing_fields_are_handled_errors() {
 #[test]
 fn raw_encoder_propagates_sink_errors_without_a_transport() {
     let mut writes = 0;
-    let error = encode(
-        &Record::Event {
-            kind: BootSmokePassed::KIND,
-            words: [0, 0],
-        },
-        |_| {
-            writes += 1;
-            if writes == 2 {
-                Err("bounded payload is full")
-            } else {
-                Ok(())
-            }
-        },
-    );
+    let error = encode(&Record::Note(Note::fatal_start(1, 42)), |_| {
+        writes += 1;
+        if writes == 2 {
+            Err("bounded payload is full")
+        } else {
+            Ok(())
+        }
+    });
     assert_eq!(error, Err(EncodeError::Sink("bounded payload is full")));
     assert_eq!(writes, 2);
 }
