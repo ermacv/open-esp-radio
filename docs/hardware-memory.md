@@ -56,9 +56,9 @@ signed capacitor correction's spill into the frequency-memory mode byte.
 
 A controller that reaches both, as the S31's `AXI_DMA` does, takes a buffer in either. In
 the PSRAM it shares one path with both harts, whose code, data and stacks lie there: while it
-copies, a hart's load past the cache takes twice as long at the least, and four times where
+copies, a hart's load past the cache takes about twice as long at the least, and four times where
 both harts load and it writes (`HW_S31_HARTS_BESIDE_THE_DMA_20261225`). The harts slow it by
-a third or more. The upkeep beside it is small: a drop of up to 1 536 octets takes a
+a fifth to two fifths. The upkeep beside it is small: a drop of up to 1 536 octets takes a
 microsecond, a write-back of as many written ones five
 (`HW_S31_CACHE_UPKEEP_20261225`), and a write-back holds the harts as a copy does. So:
 
