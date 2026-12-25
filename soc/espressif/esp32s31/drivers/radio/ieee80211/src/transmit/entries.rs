@@ -42,8 +42,8 @@ macro_rules! entries {
     }};
 }
 
-const STATION_GROUP: [MacKeyEntryIndex; 2] = entries!(0);
-const ACCESS_POINT_GROUP: [MacKeyEntryIndex; 2] = entries!(2);
+const STATION_GROUP: [MacKeyEntryIndex; 2] = entries!(2);
+const ACCESS_POINT_GROUP: [MacKeyEntryIndex; 2] = entries!(0);
 const STATION_PAIRWISE: [MacKeyEntryIndex; 1] = entries!(4);
 /// Of the widest access point: fifteen clients.
 const CLIENTS: [MacKeyEntryIndex; 15] = entries!(8);
