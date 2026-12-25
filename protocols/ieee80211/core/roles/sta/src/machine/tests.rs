@@ -2881,6 +2881,43 @@ fn a_bss_closing_every_access_category_ends_the_handshake_with_its_own_reason() 
     });
 }
 
+/// A Message 2 that its link no longer takes ends the attempt as its end is told, with no wait for the
+/// handshake's time: no Message 1 comes over that link again. One whose own time was over is answered
+/// again as the access point asks again.
+#[test]
+fn a_message2_that_was_not_sent_is_heard_of_at_once() {
+    let message1 = |counter| {
+        let message =
+            oer_protocols_ieee80211_core_security_rsn::frames::RsnTxFrame::<512>::message1(
+                oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
+                Eui48::new(LOCAL),
+                oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(counter),
+                ANONCE,
+            )
+            .unwrap();
+        eapol_frame(message.as_bytes())
+    };
+    for (why, ends) in [(Unsent::NoLink, true), (Unsent::Over, false)] {
+        installed(|mint| {
+            let (mut world, _) = wpa2_associated::<1>(mint);
+            let sent = world.eapol.len();
+            world.outcomes.push_back(FrameEnd::NotSent(why));
+            world.receive(at(33), &message1(2));
+            assert_eq!(world.eapol.len(), sent + 1);
+            assert!(world.outcomes.is_empty(), "Message 2 was not sent");
+            let left = world.take().contains(&Seen::Notify(StaNotice::Disconnected(
+                StaDisconnectReason::HandshakeFailed,
+            )));
+            assert_eq!(left, ends, "{why:?}");
+            assert_eq!(matches!(world.station.state, State::Handshake(_)), !ends);
+            if !ends {
+                world.receive(at(34), &message1(3));
+                assert_eq!(world.eapol.len(), sent + 2);
+            }
+        });
+    }
+}
+
 #[test]
 fn m4_refused_before_admission_never_completes_the_handshake() {
     installed(|mint| {
