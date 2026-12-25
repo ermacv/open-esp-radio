@@ -9,6 +9,8 @@ use crate::{
     },
 };
 use core::task::Waker;
+use oer_portable_time_values::Duration;
+use oer_soc_espressif_family_drivers_system_timer::Rate;
 
 /// The executor the tests' roots run on.
 const EXECUTOR: u8 = 1;
@@ -28,6 +30,7 @@ fn mark(index: u8) {
 pub struct Counter;
 static COUNTER: Counter = Counter;
 impl CounterLatch for Counter {
+    const RATE: Rate = Rate::constant::<16>();
     fn update(&self) {}
     fn valid(&self) -> bool {
         true
@@ -42,7 +45,6 @@ impl CounterLatch for Counter {
 
 impl Counts for TestBinding {
     type Counter = Counter;
-    const RATE: NonZeroU64 = NonZeroU64::new(RATE).unwrap();
 }
 
 /// Run `rounds` rounds of `roots`, the counter `step` further before each.

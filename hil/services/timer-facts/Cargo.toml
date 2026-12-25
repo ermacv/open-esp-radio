@@ -9,6 +9,7 @@ publish = false
 description = "The HIL timer facts service: targets loaded into a SYSTIMER comparator whose enables were written once, each case's alarms and their times in the hart's cycles"
 
 [dependencies]
+oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-portable-values-counter = { path = "../../../portable/values/counter" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol", default-features = false }

@@ -2,6 +2,8 @@
 //! deadlines retain their low 32 monotonic microsecond bits; consumers use
 //! windows shorter than 2^31 us, as for executor activity.
 use oer_portable_records_contracts_observer::{Channel, Domain, Event, Kind};
+#[cfg(all(oer_trace, feature = "chip"))]
+use oer_portable_time_values::Duration;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
@@ -97,15 +99,28 @@ impl Observation {
     }
 }
 
+/// What the executor tells of its deadlines, each with what it names.
+#[cfg(all(oer_trace, feature = "chip"))]
+pub(crate) enum Told {
+    /// It loaded this deadline, a time of the counter's.
+    Arm(Duration),
+    Armed,
+    Stop,
+    /// It looked for deadlines that had come, the alarm having come or not.
+    Dispatch {
+        came: bool,
+    },
+    Dispatched,
+}
+
 /// Statically dispatch both bounded identities, keeping every observer call
 /// visible to the image's stack analysis. No callback table or installation.
 #[cfg(all(oer_trace, feature = "chip"))]
 pub(crate) fn emit<O: oer_portable_records_contracts_observer::Observer>(
     observer: &O,
     executor: crate::SoftwareInterrupt,
-    phase: Phase,
-    at: u64,
-    value: u64,
+    at: Duration,
+    told: Told,
 ) {
     fn deliver<O: oer_portable_records_contracts_observer::Observer, const E: u8>(
         observer: &O,
@@ -130,7 +145,15 @@ pub(crate) fn emit<O: oer_portable_records_contracts_observer::Observer>(
         }
     }
     use crate::SoftwareInterrupt;
-    let ([at, _], [value, _]) = (crate::words::halves(at), crate::words::halves(value));
+    let micros = |at: Duration| crate::words::halves(at.as_micros())[0];
+    let (phase, value) = match told {
+        Told::Arm(deadline) => (Phase::Arm, micros(deadline)),
+        Told::Armed => (Phase::Armed, 0),
+        Told::Stop => (Phase::Stop, 0),
+        Told::Dispatch { came } => (Phase::Dispatch, u32::from(came)),
+        Told::Dispatched => (Phase::Dispatched, 0),
+    };
+    let at = micros(at);
     match executor {
         SoftwareInterrupt::Zero => deliver::<O, 0>(observer, phase, at, value),
         SoftwareInterrupt::One => deliver::<O, 1>(observer, phase, at, value),
@@ -158,7 +181,7 @@ mod tests {
         );
         assert_eq!(
             Observation::of(&super::super::Activity::new(
-                0,
+                oer_portable_time_values::Duration::ZERO,
                 0,
                 0,
                 0,

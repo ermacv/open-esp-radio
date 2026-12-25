@@ -2,7 +2,7 @@
 //! target counted from the reference alarm, a cycle against another as a
 //! signed offset, and the alarms a window saw.
 
-use oer_hil_services_timer_facts as service;
+use oer_hil_services_timer_facts::{self as service, Span};
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_values_counter::{Reading, SignedTicks, Ticks};
 
@@ -13,14 +13,16 @@ pub(crate) type Rate = service::Rate<HartCycles>;
 /// A span of it.
 pub(crate) type Cycles = Ticks<HartCycles>;
 
-/// `span` as the counter's low word holds it; the longest that does past it.
-pub(crate) fn narrow(span: Ticks<HartCycles, u64>) -> Cycles {
-    span.narrow().unwrap_or(Ticks::MAX)
+/// `span` as a distance on the wrapping counter: none where it is half the counter's width or
+/// longer, since [`before`] would take what lies so far for what is past.
+pub(crate) fn distance(span: Ticks<HartCycles, u64>) -> Option<Cycles> {
+    span.narrow()
+        .filter(|span| span.count() <= i32::MAX.cast_unsigned())
 }
 
-/// The cycle `ticks` after the reference alarm seen at `reference`.
-pub(crate) fn expected(rate: Rate, reference: Cycle, ticks: u64) -> Cycle {
-    reference.after(narrow(rate.cycles_of(ticks)))
+/// The cycle `span` after the reference alarm seen at `reference`, where it is a [`distance`].
+pub(crate) fn expected(rate: Rate, reference: Cycle, span: Span) -> Option<Cycle> {
+    Some(reference.after(distance(rate.cycles_of(span))?))
 }
 
 /// Whether `now` lies before `until` on the wrapping counter, the two less

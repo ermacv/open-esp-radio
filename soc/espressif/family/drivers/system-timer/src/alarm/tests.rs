@@ -1,6 +1,7 @@
 use core::cell::Cell;
 
 use super::*;
+use crate::Rate;
 
 /// A latch of a counter that goes on by `step` at each strobe.
 struct Clock {
@@ -9,6 +10,7 @@ struct Clock {
 }
 
 impl CounterLatch for Clock {
+    const RATE: Rate = Rate::constant::<16>();
     fn update(&self) {
         self.count.set(self.count.get() + self.step);
     }

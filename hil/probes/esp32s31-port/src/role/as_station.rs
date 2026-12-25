@@ -1,20 +1,37 @@
 //! The station's interface: its one peer is its access point.
 
-use oer_protocols_ieee802_wire::IndividualAddress;
-use oer_protocols_ieee80211_contracts_lower_mac::{Station, StationReceive, SupportedFilter};
+use core::num::NonZeroU8;
+
+use oer_hil_services_wifi_port::Key;
+use oer_portable_memory_placement::Occupied;
+use oer_portable_time_values::Duration;
+use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    ManagementTxPlan, Station, StationReceive, SupportedFilter, TxPort as _,
+};
+use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_datapath::{
-    engine::{Carrying, FlowingData, FreePeer, StationLink},
+    engine::{
+        Carrying, FlowingData, FrameClass, FrameEnd, FrameKeys, FrameOrder, FreePeer, GivenFrame,
+        GroupWord, STATION_COMMANDS, StationCommand, StationCommanded as _, StationEnd,
+        StationLink, StationTickets,
+    },
     names::PeerOf,
     plane::BssData,
 };
 use oer_protocols_ieee80211_wire::{
     address::{Bssid, OwnAddress},
+    ccmp::{CcmpPacketNumber, GroupKeyId},
     data::{DataHeaderTemplate, PeerQos},
+    frame::FrameProtection,
+    management::ProbeRequest,
+    phy::LegacyRate,
     security::LinkProtection,
+    sequence::SequenceNumber,
 };
 
 use super::{Engine, PlaceOf, WINDOW, new_link};
-use crate::ends::Lent;
+use crate::ends::{Crossing, Lent};
 use crate::memory::{Caps, ProbePort, STAGING};
 
 pub(super) const GROUPS: usize = 1;
@@ -71,6 +88,87 @@ fn link<'r, 'e, 'p, 'id>(
         link: new_link(header),
     };
     Some(free.link(link, Carrying::Carrying, turn))
+}
+
+/// The rates that a Probe Request names, in units of 500 kb/s: the basic ones of 802.11g.
+const RATES: [u8; 3] = [0x0c, 0x18, 0x30];
+/// How long a Probe Request may wait for the air.
+const PATIENCE: Duration = Duration::from_millis(100);
+
+/// Give the engine a Probe Request of the station at `own` to everybody, behind the group key `key`
+/// when there is one.
+pub(crate) fn probe(
+    on: On<'_, '_, '_, '_, '_>,
+    own: [u8; 6],
+    key: Option<Key>,
+) -> Result<Rest, Refusal> {
+    let until = on.now.checked_add(PATIENCE).ok_or(Refusal::StepFailed)?;
+    let key_id =
+        GroupKeyId::new(oer_hil_services_wifi_port::GROUP_KEY_ID).ok_or(Refusal::StepFailed)?;
+    let order = FrameOrder {
+        class: FrameClass::Probe,
+        sealed: FrameProtection::Unprotected,
+        plan: ManagementTxPlan::new(LegacyRate::Ofdm6M, NonZeroU8::MIN),
+        until,
+    };
+    let block = on.port.lend_block().map_err(|_| Refusal::StepFailed)?;
+    let encoded = GivenFrame::encode(block, order, |octets| {
+        ProbeRequest {
+            destination: Eui48::BROADCAST,
+            source: Eui48::new(own),
+            bssid: Eui48::BROADCAST,
+            sequence_number: SequenceNumber::ZERO,
+            ssid: &[],
+            supported_rates: &RATES,
+        }
+        .encode(octets)
+        .ok()
+    });
+    let frame = match encoded {
+        Ok(frame) => frame,
+        Err(block) => {
+            on.port.block_unused(block);
+            return Err(Refusal::StepFailed);
+        }
+    };
+    let frame = match key {
+        None => frame,
+        Some(octets) => match on.ends.words.group.take() {
+            Ok(room) => frame.behind(FrameKeys {
+                pairwise: None,
+                group: Some(Occupied::fill(
+                    room,
+                    GroupWord::Key(
+                        key_id,
+                        Ccmp128Key::new(&super::key(octets)),
+                        CcmpPacketNumber::ZERO,
+                    ),
+                )),
+            }),
+            Err(refusal) => {
+                on.port.block_unused(frame.into_parts().0);
+                return Err(refusal);
+            }
+        },
+    };
+    let ticket = StationTickets::of([(); STATION_COMMANDS]).frame;
+    Ok(on.engine.command(
+        StationCommand::Frame(ticket, frame),
+        &mut on.ends.turn(on.port, on.now),
+    ))
+}
+
+/// What the Probe Request came to, once it ended, and what is left to do.
+pub(crate) fn probed(on: On<'_, '_, '_, '_, '_>) -> (Rest, Option<FrameEnd>) {
+    let owed = on.engine.follows(&mut on.ends.turn(on.port, on.now));
+    let Some(StationEnd::Frame(_, end, block, rooms)) = on.engine.ended(on.port) else {
+        return (owed, None);
+    };
+    on.port.block_unused(block);
+    if let Some(room) = rooms.group {
+        on.ends.words.group = Crossing::Home(room);
+    }
+    (owed, Some(end))
 }
 
 super::commands!();

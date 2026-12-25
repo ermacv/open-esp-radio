@@ -14,7 +14,7 @@ The chip implementation, from its facts up to what an image on `oer` starts with
 | Wi-Fi driver | [`drivers/radio/ieee80211/`](drivers/radio/ieee80211/README.md) | What fulfils the lower MAC's contract over the HAL: the ring's keeper, the MAC bank's handler |
 | Session | [`drivers/radio/session/`](drivers/radio/session/README.md) | The radio's session: the PHY's registration, Wi-Fi's level and the port's questions as one task's life |
 | Composition | [`composition/`](composition/README.md) | The image's chip platform and retained faults |
-| Interrupt table | [`entry/`](entry/README.md) | The one table of the images on `oer`, the console's opening |
+| Interrupt table | [`interrupt-table/`](interrupt-table/README.md) | The one table of the images on `oer`, the console's opening |
 
 `hal/src/radio/` holds the radio's atoms; `drivers/radio/` holds the crates
 above them. [Coexistence](../family/radio/coex/README.md) policy is the family's.

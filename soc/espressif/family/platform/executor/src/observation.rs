@@ -3,6 +3,7 @@
 //! sample more often than half that period (about 35 minutes). Work spans include
 //! preemption; only idle spans (bracketed with interrupts masked) measure CPU idle.
 use oer_portable_records_contracts_observer::{Channel, Domain, Event, Kind};
+use oer_portable_time_values::Duration;
 pub mod timer;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -23,7 +24,10 @@ pub struct Activity {
     pub phase: Phase,
 }
 impl Activity {
-    pub const fn new(at_micros: u32, executor: u8, hart: u8, level: u8, phase: Phase) -> Self {
+    /// The boundary `at` that time of the counter, whose low 32 bits of microseconds the
+    /// record keeps.
+    pub const fn new(at: Duration, executor: u8, hart: u8, level: u8, phase: Phase) -> Self {
+        let [at_micros, _] = crate::words::halves(at.as_micros());
         Self {
             at_micros,
             executor,
@@ -98,7 +102,7 @@ mod tests {
             Phase::IdleStart,
             Phase::IdleEnd,
         ] {
-            let event = Activity::new(u32::MAX, 2, 0, 2, phase);
+            let event = Activity::new(Duration::from_micros(u64::from(u32::MAX)), 2, 0, 2, phase);
             assert_eq!(Activity::decode(event.encode()), Some(event));
         }
         assert_eq!(Activity::decode([0, 4 << 24]), None);

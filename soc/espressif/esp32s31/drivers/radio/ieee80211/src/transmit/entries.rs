@@ -42,6 +42,10 @@ macro_rules! entries {
     }};
 }
 
+// Two group keys of one Key ID, a station's and an access point's, are not taken for each other,
+// whichever of the two pairs lies lower and whichever key is written first.
+//
+// SOURCE(esp32s31): HW_WIFIMAC_ONE_KEY_ID_IN_BOTH_ROLES_20261225.
 const STATION_GROUP: [MacKeyEntryIndex; 2] = entries!(0);
 const ACCESS_POINT_GROUP: [MacKeyEntryIndex; 2] = entries!(2);
 const STATION_PAIRWISE: [MacKeyEntryIndex; 1] = entries!(4);

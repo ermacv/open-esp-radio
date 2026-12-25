@@ -11,7 +11,7 @@ use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, BackoffSource, KeyWritten, PortRate, Protection, Received as Heard, RetryPlan,
-    RetryStage, RxMetadata, Signal,
+    RetryStage, RxHead, RxMetadata, Signal, VifRole,
 };
 use oer_protocols_ieee80211_core_datapath::{
     engine::{
@@ -23,12 +23,14 @@ use oer_protocols_ieee80211_core_datapath::{
     queues::{QueueId, QueueSet},
 };
 use oer_protocols_ieee80211_runtime::data::{NetworkReady, NetworkWake};
-use oer_protocols_ieee80211_wire::{qos::WmmUserPriority, sequence::SequenceNumber};
+use oer_protocols_ieee80211_wire::{
+    frame::ManagementSubtype, qos::WmmUserPriority, sequence::SequenceNumber,
+};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::TxRoom;
 
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::Room as Lendable;
 
-use crate::memory::{BUFFERS, Caps, Lent as Home, ProbePort, RX_BYTES, TX_BYTES};
+use crate::memory::{BUFFERS, Caps, Lent as Home, ProbePort, RX_BYTES, TX_BYTES, Words};
 use crate::radio::Identity;
 use crate::role::{self, LENT, MSDU, PEERS};
 
@@ -36,6 +38,8 @@ use crate::role::{self, LENT, MSDU, PEERS};
 type Buffer = Lendable<TxRoom<BUFFERS, TX_BYTES>, BUFFERS>;
 /// The one priority of the frames.
 pub(crate) const PRIORITY: WmmUserPriority = WmmUserPriority::UP0;
+/// The address of a group's frames.
+const EVERYBODY: [u8; 6] = [0xff; 6];
 /// An Ethernet header's octets.
 const ETHERNET: usize = 14;
 
@@ -49,11 +53,17 @@ pub(crate) struct Ends<'id> {
     pub(crate) rates: Steady<'id>,
     pub(crate) losses: Losses,
     pub(crate) told: Controller,
+    pub(crate) words: Crossings,
     draws: NoBackoff,
 }
 
 impl<'id> Ends<'id> {
-    pub(crate) fn new(own: Identity, rate: PortRate<'id, Caps>, key: EmptyKeyRoom) -> Self {
+    pub(crate) fn new(
+        own: Identity,
+        rate: PortRate<'id, Caps>,
+        key: EmptyKeyRoom,
+        words: Words,
+    ) -> Self {
         Self {
             net: Net::new(own),
             rates: Steady {
@@ -64,7 +74,16 @@ impl<'id> Ends<'id> {
                 settled: Settled::default(),
             },
             losses: Losses(0),
-            told: Controller::Home(key),
+            told: Controller {
+                key: Crossing::Home(key),
+                probe_requests: 0,
+            },
+            words: Crossings {
+                #[cfg(any(feature = "access-point", feature = "both"))]
+                bss: Crossing::Home(words.bss),
+                #[cfg(not(feature = "access-point"))]
+                group: Crossing::Home(words.group),
+            },
             draws: NoBackoff,
         }
     }
@@ -104,7 +123,7 @@ enum Correspondent {
 /// frame.
 pub(crate) struct Net {
     own: Identity,
-    peers: [Correspondent; service::PEERS],
+    peers: [Correspondent; PEERS],
     raised: QueueSet<PEERS>,
     answers: heapless::Deque<Answer<Buffer, PEERS, MSDU>, LENT>,
     pub(crate) received: Received,
@@ -122,7 +141,7 @@ impl Net {
     const fn new(own: Identity) -> Self {
         Self {
             own,
-            peers: [Correspondent::Absent; service::PEERS],
+            peers: [Correspondent::Absent; PEERS],
             raised: QueueSet::EMPTY,
             answers: heapless::Deque::new(),
             received: Received {
@@ -131,6 +150,12 @@ impl Net {
                     mismatched: 0,
                     last: None,
                 }; service::PEERS],
+                group: service::FromPeer {
+                    whole: 0,
+                    mismatched: 0,
+                    last: None,
+                },
+                probe_requests: 0,
                 lent: 0,
                 copied: 0,
                 earlier_key: 0,
@@ -159,6 +184,23 @@ impl Net {
         }
     }
 
+    /// The access point's group, while it is linked.
+    pub(crate) fn group(&self) -> Option<Peer<PEERS>> {
+        let at = self.peers.iter().position(
+            |peer| matches!(peer, Correspondent::Linked { address, .. } if *address == EVERYBODY),
+        )?;
+        Peer::new(u8::try_from(at).ok()?)
+    }
+
+    /// Whether nothing waits here for `peer`, nor on its way to the engine.
+    pub(crate) fn is_drained(&self, peer: Peer<PEERS>) -> bool {
+        let waits = match self.peers.get(usize::from(peer.to_u8())) {
+            Some(Correspondent::Linked { waiting, .. }) => *waiting > 0,
+            Some(Correspondent::Absent) | None => false,
+        };
+        !waits && self.answers.is_empty()
+    }
+
     /// Nothing waits any more.
     pub(crate) fn withdraw(&mut self) {
         for peer in &mut self.peers {
@@ -172,8 +214,13 @@ impl Net {
     fn read(&mut self, peer: Peer<PEERS>, frame: &[u8]) {
         let from = self.address(peer);
         let own = role::own(&self.own, peer.to_u8());
-        let Some(of) = self.received.from.get_mut(usize::from(peer.to_u8())) else {
-            return;
+        let (of, destination) = if frame.starts_with(&EVERYBODY) {
+            (&mut self.received.group, EVERYBODY)
+        } else {
+            match self.received.from.get_mut(usize::from(peer.to_u8())) {
+                Some(of) => (of, own),
+                None => return,
+            }
         };
         let payload = frame.get(ETHERNET..).unwrap_or(&[]);
         let number = match payload.first_chunk() {
@@ -185,7 +232,7 @@ impl Net {
                 .iter()
                 .copied()
                 .take(ETHERNET)
-                .eq(header(own, address))
+                .eq(header(destination, address))
         }) && payload == service::payload(number);
         if sent {
             of.whole = of.whole.saturating_add(1);
@@ -242,7 +289,7 @@ impl Receives<Loan<Home, RX_BYTES>, PEERS> for Net {
 }
 
 impl Sends<Buffer, PEERS, MSDU> for Net {
-    const GROUP_FRAMES: u8 = 0;
+    const GROUP_FRAMES: u8 = 1;
 
     fn linked(&mut self, peer: Peer<PEERS>, station: Eui48) {
         if let Some(linked) = self.peers.get_mut(usize::from(peer.to_u8())) {
@@ -314,6 +361,12 @@ impl Steady<'_> {
         self.ends_before = ends;
         self.chains = 0;
         self.seen = ends;
+    }
+
+    /// `ends` of those that the handler counted are of chains that nobody learns of: the group's, and
+    /// a controller's frames.
+    pub(crate) const fn apart(&mut self, ends: u32) {
+        self.ends_before = self.ends_before.wrapping_add(ends);
     }
 
     /// A section begins, the handler having counted `ends`.
@@ -388,17 +441,17 @@ impl EventSink<DataEvent> for Losses {
     }
 }
 
-/// The controller's end: where the place in which a key crosses to the engine is.
-pub(crate) enum Controller {
+/// The place `T` in which a word crosses to the engine.
+pub(crate) enum Crossing<T> {
     /// Here, empty.
-    Home(EmptyKeyRoom),
-    /// With the engine, a key in it that waits to be written.
+    Home(T),
+    /// With the engine, a word in it.
     Away,
 }
 
-impl Controller {
-    /// The place, for a key: the engine gives it back once the key is written.
-    pub(crate) fn key_place(&mut self) -> Result<EmptyKeyRoom, service::Refusal> {
+impl<T> Crossing<T> {
+    /// The place, for a word: the engine gives it back once the word is taken.
+    pub(crate) fn take(&mut self) -> Result<T, service::Refusal> {
         match core::mem::replace(self, Self::Away) {
             Self::Home(room) => Ok(room),
             Self::Away => Err(service::Refusal::KeyWaits),
@@ -406,17 +459,43 @@ impl Controller {
     }
 }
 
+/// The places of the words that go through the lanes.
+pub(crate) struct Crossings {
+    #[cfg(any(feature = "access-point", feature = "both"))]
+    pub(crate) bss: Crossing<oer_protocols_ieee80211_core_datapath::engine::EmptyBssRoom<Caps>>,
+    #[cfg(not(feature = "access-point"))]
+    pub(crate) group: Crossing<oer_protocols_ieee80211_core_datapath::engine::EmptyGroupRoom>,
+}
+
+/// The controller's end: where the place in which a pairwise key crosses is, and what it is told.
+pub(crate) struct Controller {
+    pub(crate) key: Crossing<EmptyKeyRoom>,
+    /// The Probe Requests that the access point's interface was given.
+    pub(crate) probe_requests: u16,
+}
+
 impl<'id> Told<'id> for Controller {
     fn gate_closed(&mut self) {}
     fn key_ended<const PEERS: usize>(&mut self, _peer: Peer<PEERS>, _end: KeyWritten) {}
     fn key_room<const PEERS: usize>(&mut self, _peer: Peer<PEERS>, room: EmptyKeyRoom) {
-        *self = Self::Home(room);
+        self.key = Crossing::Home(room);
     }
     fn frame<M: RxMetadata, const PEERS: usize>(
         &mut self,
-        _of: FrameOf<PEERS>,
-        _frame: &Heard<'_, M>,
+        of: FrameOf<PEERS>,
+        frame: &Heard<'_, M>,
     ) {
+        let RxHead::Frame(header) = frame.head else {
+            return;
+        };
+        // One of its own access point's clients is told as the peer's.
+        let of_a_station = !matches!(of, FrameOf::Stranger(VifRole::Station));
+        if of_a_station
+            && header.control.is_management_frame()
+            && header.control.management_subtype() == ManagementSubtype::ProbeRequest
+        {
+            self.probe_requests = self.probe_requests.saturating_add(1);
+        }
     }
     fn stranger(&mut self, _: IndividualAddress) {}
     fn tid_named<const PEERS: usize>(

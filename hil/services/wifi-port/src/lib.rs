@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 pub const PAYLOAD: usize = 200;
 /// The EtherType of the frames: the local experimental one.
 pub const ETHERTYPE: [u8; 2] = [0x88, 0xb5];
+/// The Key ID of every group key: one on both sides of a radio that is both.
+pub const GROUP_KEY_ID: u8 = 1;
 /// The most frames one [`Send`] goes with, so that its answer comes within the console's patience.
 pub const MOST_FRAMES: u16 = 200;
 /// The clients that an access point has places for.
@@ -46,6 +48,14 @@ oer_protocols_hil_protocol::messages! {
     topic BroughtUp = "port/brought-up";
     endpoint Join = "port/join" => Joined;
     topic Joined = "port/joined";
+    endpoint StartBss = "port/start-bss" => BssStarted;
+    topic BssStarted = "port/bss-started";
+    endpoint HearGroup = "port/hear-group" => GroupHeard;
+    topic GroupHeard = "port/group-heard";
+    endpoint SendGroup = "port/send-group" => GroupSent;
+    topic GroupSent = "port/group-sent";
+    endpoint Probe = "port/probe" => Probed;
+    topic Probed = "port/probed";
     endpoint Renew = "port/renew" => Renewed;
     topic Renewed = "port/renewed";
     endpoint Leave = "port/leave" => Left;
@@ -112,6 +122,82 @@ pub enum Joined {
     Refused(Refusal),
 }
 
+/// Start the access point's BSS: its interface receives, and its group is linked, under this key of
+/// Key ID [`GROUP_KEY_ID`] when it is sealed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct StartBss {
+    /// How the group's frames go.
+    pub group: Protection,
+}
+
+/// What became of a [`StartBss`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum BssStarted {
+    /// The group is linked.
+    Started,
+    /// It was not.
+    Refused(Refusal),
+}
+
+/// Install the group key of the station's network, of Key ID [`GROUP_KEY_ID`]. As a controller's,
+/// it goes before a frame of the station's: a Probe Request.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct HearGroup {
+    /// The key.
+    pub key: Key,
+}
+
+/// What became of a [`HearGroup`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum GroupHeard {
+    /// The key is installed.
+    Installed,
+    /// The frame behind it did not end within the bound.
+    Hung,
+    /// It was not.
+    Refused(Refusal),
+}
+
+/// Send `frames` frames to the access point's group, numbered from `first`. No client sleeps, so
+/// they wait for no beacon.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct SendGroup {
+    /// The number of the first.
+    pub first: u16,
+    /// How many, [`MOST_FRAMES`] at the most.
+    pub frames: u16,
+}
+
+/// What became of a [`SendGroup`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum GroupSent {
+    /// None waits any more; the handler counted so many ends of chains.
+    Sent {
+        /// The ends.
+        ends: u16,
+    },
+    /// Some waited still at the bound.
+    Hung,
+    /// Nothing was sent.
+    Refused(Refusal),
+}
+
+/// Send `frames` Probe Requests of the station's to everybody.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Probe {
+    /// How many, [`MOST_FRAMES`] at the most.
+    pub frames: u16,
+}
+
+/// What became of a [`Probe`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Probed {
+    /// So many went.
+    Sent(u16),
+    /// Nothing was sent.
+    Refused(Refusal),
+}
+
 /// Put another key in the place of peer `at`'s.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Renew {
@@ -170,13 +256,17 @@ pub enum Protection {
     Sealed(Key),
 }
 
-/// The scenario's two keys, which both boards hold.
+/// The scenario's keys, which every board holds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Key {
     /// The first.
     First,
     /// The one after it.
     Second,
+    /// A group's.
+    Third,
+    /// Another group's.
+    Fourth,
 }
 
 /// Send `frames` frames to peer `to`, numbered from `first`.
@@ -238,6 +328,10 @@ pub struct FromPeer {
 pub struct Received {
     /// Of each peer, by its number.
     pub from: [FromPeer; PEERS],
+    /// To the group, of the station's access point.
+    pub group: FromPeer,
+    /// The Probe Requests that the access point's interface was given, whosever they are.
+    pub probe_requests: u16,
     /// The frames that the engine lent, which were read where the hardware wrote them.
     pub lent: u16,
     /// Those that it gave to be copied.
@@ -292,6 +386,10 @@ pub enum Refusal {
     Address,
     /// The board has no peer of that number.
     Peer,
+    /// The build has no interface of that role.
+    Role,
+    /// The access point has no group.
+    NoGroup,
     /// The peer is linked already.
     Linked,
     /// The peer is not linked.
@@ -309,6 +407,10 @@ oer_protocols_hil_agent::service! {
     pub enum Request (sessions = false, observer = Observer, commands = Command) {
         BringUp(BringUp) => command bring_up,
         Join(Join) => command join,
+        StartBss(StartBss) => command start_bss,
+        HearGroup(HearGroup) => command hear_group,
+        SendGroup(SendGroup) => command send_group,
+        Probe(Probe) => command probe,
         Renew(Renew) => command renew,
         Leave(Leave) => command leave,
         Send(Send) => command send,

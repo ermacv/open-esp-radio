@@ -98,7 +98,7 @@ fn as_running<B: Binding, R>(swi: u8, poll: impl FnOnce() -> R) -> R {
     oer_portable_records_contracts_observer::observe!(
         observer,
         crate::observation::Activity::new(
-            crate::words::halves(crate::chip::now::<B>())[0],
+            crate::chip::counted::<B>(),
             swi,
             crate::words::low_octet(hart.get()),
             interrupt_level(),
@@ -110,7 +110,7 @@ fn as_running<B: Binding, R>(swi: u8, poll: impl FnOnce() -> R) -> R {
     oer_portable_records_contracts_observer::observe!(
         observer,
         crate::observation::Activity::new(
-            crate::words::halves(crate::chip::now::<B>())[0],
+            crate::chip::counted::<B>(),
             swi,
             crate::words::low_octet(hart.get()),
             interrupt_level(),

@@ -1831,7 +1831,7 @@ fn role_of_path(path: &str) -> Option<Role> {
         ["soc", _, _, "testing", "models"] => Role::ChipModels,
         // Either.
         ["soc", _, _, "platform", _] => Role::Platform,
-        ["soc", _, _, "entry"] | ["oer"] => Role::Application,
+        ["soc", _, _, "interrupt-table"] | ["oer"] => Role::Application,
         ["protocols", "hil", "protocol"] => Role::HilProtocol,
         ["protocols", "hil", "agent"] => Role::HilAgent,
         ["protocols", "radio" | "network", ..] => Role::SharedVocabulary,
@@ -2511,7 +2511,7 @@ pause = { package = "oer-portable-time-contracts-settle", version = "1", optiona
         "protocols/network/runtime",
         "protocols/radio/contracts/installation",
         "soc/espressif/family/platform/executor",
-        "soc/espressif/esp32s31/entry",
+        "soc/espressif/esp32s31/interrupt-table",
         "soc/espressif/esp32s31/composition",
         "portable/memory/dma",
         "portable/memory/placement",
@@ -8330,7 +8330,7 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("soc/espressif/esp32s31/knowledge", BY_BLOCKS),
     ("soc/espressif/esp32s31/composition/src/sampler", BY_PUMP),
     ("soc/espressif/esp32s31/composition", BY_EXCEPTION_PATH),
-    ("soc/espressif/esp32s31/entry", BY_HART1),
+    ("soc/espressif/esp32s31/interrupt-table", BY_HART1),
     ("soc/espressif/esp32s31/bootstrap", BY_UNOWNED_ROWS),
     ("soc/espressif/esp32s31/platform/layout", BY_UNOWNED_ROWS),
     ("soc/espressif/family/radio/ieee80211/policy", BY_CONTROLLER),
@@ -9055,8 +9055,7 @@ fn t8c_print() {
 /// entries and `oer`, but testing packages and models.
 fn state_code(path: &str) -> bool {
     let wifi = path.starts_with("soc/") && path.contains("/radio/ieee80211");
-    let entry = path.starts_with("soc/") && path.ends_with("/entry");
-    (path.starts_with("protocols/") || wifi || entry || path == "oer")
+    (path.starts_with("protocols/") || wifi || chip_table(path) || path == "oer")
         && !path.split('/').any(|part| part == "testing")
         && !path.ends_with("/model")
 }
@@ -9558,20 +9557,29 @@ fn outside_the_bool_lints(path: &str) -> bool {
 
 /// The Wi-Fi path, never deferred: every package under
 /// `protocols/ieee80211`, every one whose path holds `radio/ieee80211`,
-/// `oer` and a chip's entry.
+/// `oer` and a chip's own interrupt table.
 fn wifi_path(path: &str) -> bool {
     path.starts_with("protocols/ieee80211/")
         || path.contains("radio/ieee80211")
         || path == "oer"
-        || (path.starts_with("soc/") && path.ends_with("/entry"))
+        || chip_table(path)
 }
 
-/// The two rules that know a chip's entry by the end of its path
+/// Whether `path` is a chip's own interrupt table, the one of the images on `oer`: the
+/// family's package of that name is the mechanism every table is made by.
+fn chip_table(path: &str) -> bool {
+    matches!(
+        path.split('/').collect::<Vec<_>>().as_slice(),
+        ["soc", _, chip, "interrupt-table"] if *chip != "family"
+    )
+}
+
+/// The two rules that know a chip's own interrupt table by its path
 /// find it: a rename of the folder that the
 /// rules did not follow would end them silently.
 #[test]
-fn the_rules_of_the_entries_find_them() {
-    let entries = ["soc/espressif/esp32s31/entry"];
+fn the_rules_of_a_chip_s_table_find_it_and_not_the_family_s() {
+    let tables = ["soc/espressif/esp32s31/interrupt-table"];
     let packages = packages(&root());
     for rule in [state_code as fn(&str) -> bool, wifi_path] {
         let found: Vec<_> = packages
@@ -9579,7 +9587,7 @@ fn the_rules_of_the_entries_find_them() {
             .map(String::as_str)
             .filter(|path| path.starts_with("soc/") && !path.contains("/radio/") && rule(path))
             .collect();
-        assert_eq!(found, entries);
+        assert_eq!(found, tables);
     }
 }
 
@@ -11407,18 +11415,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the probe's second claim of hart 1's controller, which it only reads",
     ),
     (
-        "hil/probes/esp32s31-timer-facts/src/comparators.rs",
-        "clippy::disallowed_methods",
-        1,
-        "the probe's second claim of the system timer: it writes its targets beside the time driver, which holds the first",
-    ),
-    (
-        "hil/probes/esp32s31-timer-facts/src/comparators.rs",
-        "unsafe_code",
-        1,
-        "the probe's second claim of the system timer: it writes its targets beside the time driver, which holds the first",
-    ),
-    (
         "hil/services/radio-pair/src/lib.rs",
         "clippy::large_enum_variant",
         4,
@@ -12445,9 +12441,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
 mod pac_authority {
     use std::path::Path;
 
-    /// The timer facts probe: its one second claim of the system timer
-    /// names the PAC's part types.
-    const TIMER_FACTS: &str = "hil/probes/esp32s31-timer-facts";
     /// It reads hart 1's own words beside their owner.
     const HART_1: &str = "hil/probes/esp32s31-hart-1";
     /// The receive ring's probe: its one claim of the modem's bus clock word,
@@ -12522,7 +12515,7 @@ mod pac_authority {
                         .unwrap_or(alias);
                     let admitted = matches!(
                         owner,
-                        "soc/espressif/esp32s31/hal" | TIMER_FACTS | HART_1 | RX_RING | SENDER
+                        "soc/espressif/esp32s31/hal" | HART_1 | RX_RING | SENDER
                     ) || matches!(
                         super::role(owner),
                         Some(
@@ -12579,7 +12572,6 @@ mod pac_authority {
     fn aliases_targets_and_other_facts_suffixes_do_not_expand_the_exception() {
         let spec: toml::Value = toml::from_str("[target.'cfg(test)'.dependencies]\nrenamed = { package = 'oer-soc-espressif-esp32s31-pac', path = 'pac' }\n").unwrap();
         for owner in [
-            TIMER_FACTS,
             RX_RING,
             SENDER,
             "soc/espressif/esp32s31/hal",

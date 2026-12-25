@@ -15,7 +15,7 @@ use std::{
     vec::Vec,
 };
 
-use super::super::{Count, CounterLatch, Unverified, read};
+use super::super::{Count, CounterLatch, Rate, Unverified, read};
 
 /// Which hart takes each global step.
 #[derive(Clone, Copy, Debug)]
@@ -156,6 +156,7 @@ impl Hart<'_> {
 }
 
 impl CounterLatch for Hart<'_> {
+    const RATE: Rate = Rate::constant::<16>();
     fn update(&self) {
         self.access(Sim::strobe);
     }

@@ -79,7 +79,9 @@ const ENABLES: u32 =
 #[test]
 fn a_start_loads_far_targets_then_lets_the_comparators_work_and_raise() {
     let stores = stores(true, |timer| {
-        let _started = timer.start().expect("the latch is valid");
+        let started = timer.start().expect("the latch is valid");
+        assert_eq!(started.enables.work(), [true; 3], "read back as written");
+        assert_eq!(started.enables.interrupts(), [true; 3]);
     });
     let at = |offset: usize| {
         stores
