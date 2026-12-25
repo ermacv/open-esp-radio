@@ -2,6 +2,7 @@
 # registers of AXI-DMA channel 0 and the common words the AES's DMA uses,
 # curated from the pinned header; the other channels and words are outside
 # the partial extent.
+schema = 3
 [type]
 name = "AXI_DMA"
 sources = ["ESP_IDF_4D80C1B2_S31_AXI_DMA", "ESP_IDF_4D80C1B2_S31_AXI_DMA_LL"]

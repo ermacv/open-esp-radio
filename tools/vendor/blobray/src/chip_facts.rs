@@ -132,13 +132,17 @@ mod tests {
         write(
             &fs,
             &format!("soc/espressif/{chip}/facts/boards/another.toml"),
-            b"",
+            b"schema = 2\n",
         );
         let error = check_in(&fs, chip).unwrap_err();
         assert!(error.to_string().contains("Blobray is stale"), "{error}");
 
         let fs = Memory::new();
-        write(&fs, "soc/espressif/new-chip/facts/chip.toml", b"");
+        write(
+            &fs,
+            "soc/espressif/new-chip/facts/chip.toml",
+            b"schema = 2\n",
+        );
         let error = check_in(&fs, "new-chip").unwrap_err();
         assert!(error.to_string().contains("Blobray is stale"), "{error}");
     }

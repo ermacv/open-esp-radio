@@ -1,4 +1,5 @@
 # The sources of one-bit fields' named values; facts only, no source code copied.
+schema = 1
 
 [[sources]]
 id = "ESP_IDF_4D80C1B2_S31_PMU_LL_POWER_OFF"

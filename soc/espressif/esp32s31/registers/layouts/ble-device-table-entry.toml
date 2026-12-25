@@ -1,3 +1,5 @@
+schema = 1
+
 [layout]
 name = "BLE_DEVICE_TABLE_ENTRY"
 description = "One eight-byte device-table entry shared by the filter accept list and periodic list; the separate 64-byte IRK resolving-list allocation has another format. Address bytes are least significant first."

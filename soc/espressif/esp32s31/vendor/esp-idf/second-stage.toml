@@ -6,6 +6,7 @@
 #
 # Every value is ESP-IDF's at one revision: the one the pinned binary is
 # built from.
+schema = 1
 revision = "9a97f6c54ec638111ce55cd36581b3c192f15207"
 # The binary: espflash 4.7.0's bundled S31 bootloader, which the image
 # pipeline writes (`IdfBootloaderFormat`).

@@ -1,4 +1,5 @@
 # Reviewed scalar and access facts; symbol offsets are bytes from entry.
+schema = 1
 
 [[sources]]
 id = "BLOB_BX16_LIBBTDM_LP_IMAGE_LANES_20261027"

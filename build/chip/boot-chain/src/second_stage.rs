@@ -15,6 +15,9 @@ use core::num::NonZeroU8;
 use oer_build_chip_facts::{FlashMode, Kept, Memory, Region, Result, Rom, Source, Widths};
 use serde::Deserialize;
 
+/// Format of `second-stage.toml`.
+pub const SCHEMA: u32 = 1;
+
 /// The second stage of chip `chip`, relative to the root.
 pub fn file(chip: &str) -> String {
     format!("{}/second-stage.toml", crate::directory(chip))
@@ -89,6 +92,7 @@ pub struct LoaderMemory {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct Stated {
+    schema: u32,
     revision: String,
     loader: Loader,
     partition_table: u32,
@@ -97,10 +101,17 @@ struct Stated {
 }
 
 impl SecondStage {
-    /// The second stage of `text`, the file `file`: refused unless it
-    /// names one full SDK revision.
+    /// The second stage of `text`, the file `file`: refused unless it is
+    /// of [`SCHEMA`] and names one full SDK revision.
     pub fn of(file: &str, text: &str) -> Result<Self> {
         let stated: Stated = toml::from_str(text).map_err(|error| format!("{file}: {error}"))?;
+        if stated.schema != SCHEMA {
+            return Err(format!(
+                "{file}: schema {} is not the second stage's schema {SCHEMA}",
+                stated.schema
+            )
+            .into());
+        }
         if stated.revision.len() != 40
             || !stated
                 .revision

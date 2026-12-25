@@ -2,6 +2,7 @@
 # and the register model cite, as reviewed. Maintained by
 # `cargo vendor-check provenance`; checked by `cargo vendor-check
 # check provenance`.
+schema = 1
 
 [[function]]
 artifact = "libble_app"

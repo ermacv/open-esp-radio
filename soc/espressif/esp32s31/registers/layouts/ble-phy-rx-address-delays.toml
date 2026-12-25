@@ -1,3 +1,5 @@
+schema = 1
+
 [layout]
 name = "BLE_PHY_RX_ADDRESS_DELAYS"
 description = "PHY-mode receive address-capture delays in microseconds, retained at PHY environment +0x38. Four bytes in the controller PHY-mode order."

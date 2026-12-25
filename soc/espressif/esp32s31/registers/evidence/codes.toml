@@ -1,4 +1,5 @@
 # Hardware code dictionaries recovered from the pinned sources.
+schema = 1
 
 [[sources]]
 id = "S31_CACHE_LINE_GEOMETRY"

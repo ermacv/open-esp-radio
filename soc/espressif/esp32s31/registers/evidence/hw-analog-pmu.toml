@@ -1,4 +1,5 @@
 # Bounded PAC-only observations; physical identities retain their stated limits.
+schema = 1
 
 [[sources]]
 id = "HW31_S31_FE_COMPOSITION_20261027"

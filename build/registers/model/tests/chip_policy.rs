@@ -17,6 +17,8 @@ use oer_build_registers_model::{
 type TestResult<T = ()> = Result<T, Box<dyn StdError>>;
 
 const EVIDENCE: &str = r#"
+schema = 1
+
 [[sources]]
 id = "SRC_HEADER"
 description = "Synthetic register header."
@@ -27,6 +29,8 @@ description = "Synthetic driver."
 "#;
 
 const TIMER: &str = r#"
+schema = 3
+
 [type]
 name = "TIMER"
 description = "Synthetic timer."
@@ -168,6 +172,8 @@ sources = ["SRC_HEADER"]
 "#;
 
 const ETM: &str = r#"
+schema = 3
+
 [type]
 name = "ETM"
 description = "Synthetic event-task matrix."
@@ -240,6 +246,8 @@ class = "plain"
 "#;
 
 const COUNTER: &str = r#"
+schema = 3
+
 [type]
 name = "COUNTER"
 description = "Synthetic free-running counter."
@@ -286,6 +294,8 @@ class = "plain"
 "#;
 
 const PLL: &str = r#"
+schema = 3
+
 [type]
 name = "PLL"
 description = "Synthetic analog PLL."
@@ -310,6 +320,8 @@ class = "plain"
 "#;
 
 const LAYOUT: &str = r#"
+schema = 1
+
 [layout]
 name = "RX_DESCRIPTOR"
 description = "Synthetic DMA descriptor."
@@ -348,6 +360,7 @@ placement = ["dma-window"]
 "#;
 
 const ROOT: &str = r#"
+schema = 4
 chip = "testchip"
 interrupt-sources = { count = 2, sources = ["SRC_HEADER"] }
 types = ["types/timer.toml", "types/etm.toml", "types/counter.toml", "types/pll.toml"]
@@ -416,6 +429,7 @@ regions = ["dma-window"]
 "#;
 
 const POLICY: &str = r#"
+schema = 7
 chip = "testchip"
 
 [[partitions]]
@@ -803,6 +817,11 @@ macro_rules! rejects {
 }
 
 // The file.
+rejects!(
+    schema,
+    [("schema = 7", "schema = 6")],
+    ErrorKind::Schema { .. }
+);
 rejects!(
     chip,
     [("chip = \"testchip\"", "chip = \"otherchip\"")],
@@ -1438,7 +1457,7 @@ rejects!(
     ErrorKind::SeveralOwners(_)
 );
 
-// Regressions of the cross-model review: every guarantee the earlier
+// Regressions of the cross-model review: every guarantee the schema-5
 // generator checks holds in this format.
 
 /// The rule a loaded fixture breaks after `fixture`'s edits.

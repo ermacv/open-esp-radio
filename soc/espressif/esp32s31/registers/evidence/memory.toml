@@ -1,4 +1,5 @@
 # Reviewed register evidence: the cache's buses and the maps of its sync commands.
+schema = 1
 
 [[sources]]
 id = "ESP_IDF_FFF9895C_S31_CACHE_LL_BUSES"

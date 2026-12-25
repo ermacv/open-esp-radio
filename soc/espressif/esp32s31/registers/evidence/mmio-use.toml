@@ -1,4 +1,5 @@
 # Reviewed bit-use facts; no reset or write-side-effect inference.
+schema = 1
 
 [[sources]]
 id = "S31_MMIO_USE_2010D858"

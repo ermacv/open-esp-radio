@@ -1,3 +1,5 @@
+schema = 8
+
 # The compiler's lint on a value moved (`large_assignments`), and the threshold
 # of the reports of frames and of large values. The lint reads the functions of
 # the package that is compiled: a generic function of a library, which another

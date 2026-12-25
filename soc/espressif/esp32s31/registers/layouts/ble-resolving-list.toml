@@ -1,3 +1,5 @@
+schema = 1
+
 [layout]
 name = "BLE_RESOLVING_LIST"
 description = "Resolving-list allocation published to the PHY. Head bit 31 terminates the list; privacy semantics and the remaining allocation are unassigned."

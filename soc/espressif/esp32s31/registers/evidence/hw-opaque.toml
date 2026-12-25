@@ -1,4 +1,5 @@
 # Short PAC-only digital observations, scoped to their exact reset-isolated mode.
+schema = 1
 
 [[sources]]
 id = "ROM_REV0_PHY_I2C_HOST_LANES"

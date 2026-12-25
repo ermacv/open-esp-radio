@@ -13,6 +13,52 @@ use std::collections::{BTreeMap, BTreeSet};
 mod padding;
 mod types;
 
+/// Reobserve an existing ELF with the normal, unchanged analysis budget.
+/// No compilation, linking or check reports are produced.
+pub fn remeasure(
+    parent: oer_os_process::Parent,
+    environment: crate::stack::Environment<'_>,
+    root: &std::path::Path,
+    profile: &Profile,
+    policy: &oer_build_chip_profile::policy::StackPolicy,
+    elf: &std::path::Path,
+    (link, own_reviews): (crate::stack::Link<'_>, &[crate::stack::CoverageReview]),
+) -> Result<Measurements> {
+    let bootstrap = link.stage == oer_build_chip_facts::roots::Stage::Bootstrap;
+    let runtime;
+    let profile = if bootstrap {
+        profile
+    } else {
+        runtime = policy.runtime_profile(profile)?;
+        &runtime
+    };
+    let image = Image::read(parent, environment.fs, root, profile, elf, link)?;
+    let mut measured = measure(&image, profile)?;
+    let tasks = if bootstrap {
+        policy
+            .stacks()?
+            .bootstrap_stack
+            .map(|s| oer_build_chip_profile::policy::StackRoot::bootstrap(s).map(|root| vec![root]))
+            .transpose()?
+            .unwrap_or_default()
+    } else {
+        policy.runtime_stacks()
+    };
+    let reviews = crate::stack::CoveragePolicy::of_image(&profile.facts.id, own_reviews)?;
+    let audit = crate::stack::StackAudit::of(&reviews, &image, policy, &tasks)?;
+    for stack in &audit.stacks {
+        task(&mut measured, &image, stack)?;
+    }
+    if !bootstrap && profile.facts.interrupts.is_some() {
+        interrupts(
+            &mut measured,
+            &image,
+            &crate::interrupts::interrupt_stacks_of(&image)?,
+        )?;
+    }
+    Ok(measured)
+}
+
 pub(crate) fn measure(image: &Image, profile: &Profile) -> Result<Measurements> {
     let file = oer_analysis_elf::Executable::read(&image.elf)?;
     let memory = profile

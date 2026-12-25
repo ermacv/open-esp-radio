@@ -35,7 +35,7 @@ module names it.
 
 ## Rules
 
-- `extends` names a layer's parents, one path
+- Every layer file has `schema = 2`. `extends` names its parents, one path
   or a list, relative to the file; the chip layer extends the family, a ROM layer its chip, a part the ROM of its chip's revision, a
   module its part, a board its module.
 - Parents share no key, and no layer is reached twice or in a cycle.

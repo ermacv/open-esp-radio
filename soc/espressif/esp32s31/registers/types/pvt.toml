@@ -1,6 +1,7 @@
 # Curated partial vendor block: the words that the vendor's start and stop of the
 # automatic voltage write, and what they are read back by. The other words of the block
 # (the monitors of the other sites, the other commands, the interrupts) are left out.
+schema = 3
 
 [type]
 name = "PVT"

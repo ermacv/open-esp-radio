@@ -1,3 +1,5 @@
+schema = 1
+
 [layout]
 name = "BLE_DIRECTION_FINDING_DESCRIPTOR"
 description = "Disabled-CTE descriptor beginning at workspace +0x0c. The first word is one in the initialized baseline; the remaining three words retain unknown meaning."

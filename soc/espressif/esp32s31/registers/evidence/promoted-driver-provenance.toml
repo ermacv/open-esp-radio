@@ -1,4 +1,5 @@
 # Reviewed provenance for source promoted into the production driver.
+schema = 1
 
 [[sources]]
 id = "PROMOTED_RX_AMPDU"

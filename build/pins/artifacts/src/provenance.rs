@@ -17,6 +17,9 @@ pub struct Entry {
 /// The entries of a registry file's `text`.
 pub fn parse(text: &str) -> Result<Vec<Entry>> {
     let table: toml::Table = toml::from_str(text)?;
+    if table.get("schema").and_then(|v| v.as_integer()) != Some(1) {
+        return Err("unsupported provenance registry schema".into());
+    }
     let mut entries = vec![];
     for value in table
         .get("function")
@@ -47,7 +50,8 @@ pub fn render(entries: &[Entry]) -> String {
         "# Code fingerprints of the vendor functions production `SOURCE:` blocks\n\
          # and the register model cite, as reviewed. Maintained by\n\
          # `cargo vendor-check provenance`; checked by `cargo vendor-check\n\
-         # check provenance`.\n",
+         # check provenance`.\n\
+         schema = 1\n",
     );
     for entry in entries {
         text.push_str(&format!(

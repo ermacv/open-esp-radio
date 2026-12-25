@@ -1,4 +1,5 @@
 # Short PAC-only hardware facts; no radio or lifecycle qualification.
+schema = 1
 
 [[sources]]
 id = "HW9_S31_BTLC_START_20261027"

@@ -14,7 +14,7 @@ use super::{
     Error, ErrorKind,
     source::{
         Command, DeclaredValues, Definitions, Dictionary, Field, FieldClass, FieldFamily, FlagSet,
-        Group, Register, ReviewOverride, Space, TypeFile, Window,
+        Group, Register, ReviewOverride, Space, TYPE_SCHEMA, TypeFile, Window,
     },
 };
 use crate::review::{
@@ -217,6 +217,15 @@ impl BlockType {
         budget: &mut ExpansionBudget,
     ) -> Result<Self, Error> {
         let name = file.header.name.clone();
+        if file.schema != TYPE_SCHEMA {
+            return Err(context.error(
+                &name,
+                ErrorKind::Schema {
+                    expected: TYPE_SCHEMA,
+                    found: file.schema,
+                },
+            ));
+        }
         check_name(&name, false).map_err(|kind| context.error(&name, kind))?;
         if file.header.description.trim().is_empty() {
             return Err(context.error(&name, ErrorKind::MissingDescription));

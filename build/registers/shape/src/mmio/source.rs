@@ -32,6 +32,8 @@ fn bit_index<'de, D: serde::Deserializer<'de>>(file: D) -> Result<Index<32>, D::
         .ok_or_else(|| serde::de::Error::custom(format!("bit {bit} is past bit 31")))
 }
 
+/// The schema of a block type file.
+pub const TYPE_SCHEMA: u32 = 3;
 /// The RAM region whose addresses the PAC types: `DmaWindowAddress` for a
 /// buffer, `DmaRef<L>` for a layout placed there. An address field and the
 /// layout it points to name this region and no other.
@@ -41,6 +43,7 @@ pub const DMA_REGION: &str = "dma-window";
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct TypeFile {
+    pub schema: u32,
     #[serde(rename = "type")]
     pub header: TypeHeader,
     #[serde(default)]
@@ -87,6 +90,7 @@ pub struct Dictionary {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Definitions {
+    pub schema: u32,
     #[serde(default)]
     pub dictionaries: Vec<Dictionary>,
     #[serde(default)]

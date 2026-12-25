@@ -225,14 +225,14 @@ mod tests {
     #[test]
     fn each_attached_board_s_node_is_found_by_its_mac_and_a_refused_one_named() {
         let stand = Stand::parse(
-            "schema = 2\n[[board]]\nid = \"s31-a\"\nusb-serial = \"02:00:00:00:00:0A\"\n\
+            "schema = 2\n[[board]]\nid = \"s31-a\"\nusb-serial = \"1C:29:04:D0:23:A6\"\n\
              chip = \"esp32s31\"\nroles = [\"dut\"]\n[[board]]\nid = \"away\"\n\
              usb-serial = \"02:00:00:00:00:01\"\nchip = \"esp32s31\"\nroles = [\"dut\"]\n",
         )
         .unwrap();
         let links = [
             std::path::PathBuf::from(
-                "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_02:00:00:00:00:0A-if00",
+                "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_1C:29:04:D0:23:A6-if00",
             ),
             std::path::PathBuf::from("/dev/serial/by-id/usb-other-if00"),
         ];

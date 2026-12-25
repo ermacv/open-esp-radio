@@ -1,5 +1,6 @@
 # The flash reset probe's question (tasks/711, Q-C3): what the flash
 # controller's reset clears.
+schema = 1
 
 [[sources]]
 id = "S31_FLASH_RESET_PROBE_WORDS"

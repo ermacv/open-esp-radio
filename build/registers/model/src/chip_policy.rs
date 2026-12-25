@@ -32,8 +32,9 @@ mod transactions;
 
 pub use error::{Error, ErrorKind};
 pub use source::{
-    Elements, FieldOrModify, FixedRegisterImage, Part, Partition, PartitionImageRead, PolicyFile,
-    RecordWord, Triggers, Unclaimed, WholeWordBits, ZeroBasedFieldWrite,
+    Elements, FieldOrModify, FixedRegisterImage, POLICY_SCHEMA, Part, Partition,
+    PartitionImageRead, PolicyFile, RecordWord, Triggers, Unclaimed, WholeWordBits,
+    ZeroBasedFieldWrite,
 };
 
 /// One part: its partition's position in the file and its own in the
@@ -87,6 +88,15 @@ impl ChipPolicy {
             path,
             evidence: &ids,
         };
+        if file.schema != POLICY_SCHEMA {
+            return Err(context.error(
+                &file.chip,
+                ErrorKind::Schema {
+                    expected: POLICY_SCHEMA,
+                    found: file.schema,
+                },
+            ));
+        }
         if file.chip != model.chip() {
             return Err(context.error(
                 &file.chip,
@@ -353,6 +363,7 @@ fn check_unit_forms(
         let at = |register: &str| format!("{}.{register}", instance.name);
         let forms = placed.unit.forms();
         let mut file = PolicyFile {
+            schema: policy.schema,
             chip: policy.chip.clone(),
             partitions: policy.partitions.clone(),
             interrupt_snapshots: forms.snapshots.clone(),

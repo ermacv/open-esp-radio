@@ -1,4 +1,5 @@
 # Natural-period PAC-only observation; no RF.
+schema = 1
 
 [[sources]]
 id = "HW27_S31_BTLC_NATURAL_20261027"

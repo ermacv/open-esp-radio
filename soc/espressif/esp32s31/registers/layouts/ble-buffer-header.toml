@@ -1,3 +1,5 @@
+schema = 1
+
 [layout]
 name = "BLE_BUFFER_HEADER"
 description = "Common physical RX, TX and DTM controller buffer header. Packet fields address byte allocations; successor and backlink fields link headers. The completion gate controls handover, whose protocol is outside this layout."

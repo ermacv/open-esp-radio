@@ -1,4 +1,5 @@
 # Reviewed software lane; no physical producer or NRT equation is established.
+schema = 1
 
 [[sources]]
 id = "BLOB_S31_BLE_BANK0_CIG_RESET_20261028"

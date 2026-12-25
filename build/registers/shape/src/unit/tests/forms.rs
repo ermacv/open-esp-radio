@@ -8,6 +8,8 @@ use oer_os_files::Memory;
 use crate::{Error, unit::Unit};
 
 const TYPE: &str = r#"
+schema = 3
+
 [type]
 name = "PULSE"
 description = "A synthetic pulse counter."

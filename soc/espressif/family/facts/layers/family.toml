@@ -2,6 +2,7 @@
 # shares, its staged boot's contracts with the host tools included. Each
 # chip's `soc/<vendor>/<id>/facts/chip.toml` extends this file;
 # build/chip/facts/README.md describes the layers.
+schema = 2
 # The family whose shared code the chips use (`platform = "family"` packages).
 family = "espressif"
 # The ROM loads the ESP-IDF bootloader, which loads the chip's bootstrap

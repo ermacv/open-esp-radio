@@ -1,5 +1,6 @@
 # A block type of the curated ESP32-S31 register model, written from the
 # vendor header's definitions of the words the HAL reads.
+schema = 3
 
 [type]
 name = "BUS_MONITOR"

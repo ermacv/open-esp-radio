@@ -1,27 +1,36 @@
 # esp32s31-port
 
-The ESP32-S31's Wi-Fi port (`oer-soc-espressif-esp32s31-drivers-radio-ieee80211`) with nothing above
-it: the direct calls of its contract stand where an engine will. The scenario is
+The ESP32-S31's Wi-Fi port (`oer-soc-espressif-esp32s31-drivers-radio-ieee80211`) with the data
+engine over it, driven by the runtime's pump (`oer_protocols_ieee80211_runtime::data`). The scenario is
 [`wifi-port`](../../scenarios/wifi-port/README.md), the service `oer-hil-services-wifi-port`.
+
+Built with `access-point` the board is an access point with places for four clients, without it a
+station (`src/role.rs`): a station's frames go to the DS, and no station takes such a frame, so a frame
+each way needs both. There is no controller: the host's commands link the peers and give the keys.
 
 ## The levels
 
 | Level | What runs |
 |---|---|
 | the application's | two roots: the radio's session, whole, and the console with its commands |
-| the radio's | one task: the port, built once in its place, and the ring's server within it |
+| the radio's | one task: the engine and the port, each built once in its place, and the ring's server within the port |
 | above it | the MAC's handler, which latches and pends; the timer's handler |
 
 The ring is served by the port's own task (`TaskServer`), the simpler of the two servers: each entry
 of the task serves the ring and then the port. Its deadline is the ring's 32 buffers, and no work of
 the task between two waits comes near it.
 
+## Beside the engine
+
+`src/ends.rs`: a network on the engine's own task, which writes a frame into each buffer it is granted
+and reads each received one where it is lent; one rate and one transmission a frame; no backoff.
+
 ## What is counted
 
 The MAC's handler is the port's own over events that the probe counts as they are read
-(`image.rs`): each sample with a chain's end adds one. The task compares that count from before the
-chain's publication with that at its settling, so the product holds no counter for it. One chain is
-on its way at a time.
+(`image.rs`): each sample with a chain's end adds one. A run's chains go one behind another from one
+hardware queue, so a chain settled behind its own interrupt when the handler had counted as many ends
+as there were chains. The product holds no counter for it.
 
 The start and the stop of the PHY and the MAC beside the port are the pair probes' stand-in
 (`../esp32s31-case-c-sender/src/radio.rs`), until the port has its own.
@@ -29,5 +38,6 @@ The start and the stop of the PHY and the MAC beside the port are the pair probe
 ## Memory
 
 Every place is taken by a right of the program (`Place`), the DMA memory by its own claims, all
-before the radio's level starts. The receive ring is the product's: 32 descriptors and 24 buffers
+before the radio's level starts. The engine lies in a `Ground`, since its type names an
+installation. The receive ring is the product's: 32 descriptors and 24 buffers
 beside them, 1 664 octets each.

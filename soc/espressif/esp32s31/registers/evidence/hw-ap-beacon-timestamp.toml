@@ -1,4 +1,5 @@
 # SOURCE: run 4 of the beacon-stamp probe; the capture and consoles stay in the evidence store.
+schema = 1
 
 [[sources]]
 id = "HW_AP_BEACON_TIMESTAMP_RUN4_20261110"

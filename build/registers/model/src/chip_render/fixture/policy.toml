@@ -1,3 +1,4 @@
+schema = 7
 chip = "testchip"
 
 [[partitions]]

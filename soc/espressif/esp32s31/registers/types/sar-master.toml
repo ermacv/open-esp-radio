@@ -1,4 +1,5 @@
 # An analog-I2C block type of the curated ESP32-S31 register model.
+schema = 3
 
 [type]
 name = "SAR_MASTER"

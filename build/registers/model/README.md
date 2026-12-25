@@ -18,9 +18,11 @@ includes the types, places their **instances** at absolute addresses, and
 holds the chip's interrupt sources, the analog-I2C space, the devices
 behind command ports, the RAM regions and the placement of memory layouts.
 
-### Block type file
+### Block type file (`schema = 3`)
 
 ```toml
+schema = 3
+
 [type]
 name = "TIMG"
 description = "Timer group: two timers and a watchdog."
@@ -221,7 +223,7 @@ several positions.
 A definition lives in the narrowest place that holds all its fields. One
 type's fields name a dictionary of that type, and its enum lives in the type
 module's `dictionaries`. Fields of several types name a definition of the
-chip: the root's `definitions` names one file of `[[dictionaries]]`
+chip: the root's `definitions` names one file (schema 1) of `[[dictionaries]]`
 and `[[flags]]`, rendered once in the PAC root's `dictionaries`. A field looks
 in its type, then in the chip. A name is defined once: in a type or in the
 chip, never both, and a flag set's name and flag name are distinct from every
@@ -255,6 +257,8 @@ write-values-only = true
 
 ```toml
 # dictionaries.toml, named by the root's `definitions`
+schema = 1
+
 [[flags]]
 name = "ICG_STATE_MAP"
 flag = "ICG_STATE"
@@ -439,9 +443,10 @@ register. The first group member's combined offset must fit `u32`, the
 positional naming domain. An observation of one instance is a source of
 that instance in the root, not a second review.
 
-### Chip root file
+### Chip root file (`schema = 4`)
 
 ```toml
+schema = 4
 chip = "esp32s31"
 interrupt-sources = { count = 169, sources = ["IDF_INTERRUPTS_H"] }
 types = ["types/uart.toml", "types/bbpll.toml"]   # relative to the root
@@ -765,7 +770,7 @@ and numeric mux inputs. `gate_groups()` returns resolved fields and sources;
 `shared_controls()`, `clock_sources()`, `interrupt_sources()` and
 `unbound_interrupts()` retain their checked root facts.
 
-### Ownership policy
+### Ownership policy (`schema = 7`)
 
 `chip_policy::ChipPolicy::load(path, model, evidence)` reads the ownership
 policy over a loaded `ChipModel`.
@@ -780,6 +785,7 @@ rest" of an instance or of the chip. Analog-I2C instances are reached
 through their I2C master's words and are not partitioned.
 
 ```toml
+schema = 7
 chip = "esp32s31"                 # the root's chip
 
 [[partitions]]
@@ -1097,7 +1103,7 @@ model adds the instances, the owners and the policy's items.
 ### Field accessors
 
 A field's class (the table under
-[Block type file](#block-type-file)) fixes which accessors it has;
+[Block type file](#block-type-file-schema--3)) fixes which accessors it has;
 the only others are the generated controls of the root's links (below).
 
 | Accessor | Given to |
@@ -1382,7 +1388,7 @@ reads still qualify their own fields. Keep the unresolved lanes in the
 unknown-reset report; callers cannot supply an arbitrary replacement image.
 
 A type's register states its reserved bits as `reserved = { mask,
-sources }` ([Block type file](#block-type-file)); no field or
+sources }` ([Block type file](#block-type-file-schema--3)); no field or
 accessor exists for them.
 
 ## Name origin

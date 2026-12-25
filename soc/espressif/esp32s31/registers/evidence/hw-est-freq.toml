@@ -1,4 +1,5 @@
 # Calibrated comparison-probe observations; electrical scope remains explicit.
+schema = 1
 
 [[sources]]
 id = "HW19_S31_EST_INDICATIONS_20261027"

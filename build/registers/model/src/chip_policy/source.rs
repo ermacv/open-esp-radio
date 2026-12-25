@@ -6,11 +6,15 @@ use oer_build_registers_shape::mmio::{
 };
 use serde::Deserialize;
 
+/// The schema of an ownership policy over a chip root.
+pub const POLICY_SCHEMA: u32 = 7;
+
 /// One ownership policy: partitions of parts, unclaimed words and the
 /// transactions the PAC renders over the instances of one chip root.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct PolicyFile {
+    pub schema: u32,
     /// The root's `chip`.
     pub chip: String,
     #[serde(default)]

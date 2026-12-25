@@ -1,4 +1,5 @@
 # Bounded PAC-only observations; no RF or qualification series.
+schema = 1
 
 [[sources]]
 id = "HW12_S31_BLE_OVERFLOW_ACK_20261026"

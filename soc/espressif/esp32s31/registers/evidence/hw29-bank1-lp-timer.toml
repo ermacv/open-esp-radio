@@ -1,3 +1,5 @@
+schema = 1
+
 [[sources]]
 id = "HW29_S31_BANK1_RETENTION_20261027"
 description = "SOURCE: s31-a rev0, run hw29-20261027-pb1-01, lease929, measured commit90304837, bank1.json. Separately seeded ENABLE1[0]/[2] remain1 through reviewed baseline clear/enable/mask, dynamic clear/enable/mask and classic unchanged-image init/deinit stores; the opposite lane remains0. Baseline/dynamic control enables positively change to compact0x1d/0x1f then0. This establishes only retention for those stores, no event producer, reset retention, clear action or124/133 equation. Report: oer-notes/research/hw29-bank1-lp-timer.md."

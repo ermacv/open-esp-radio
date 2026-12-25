@@ -1,5 +1,6 @@
 # The ECC accelerator's registers and memories: the vendor's header, its driver
 # interface and the reference manual. What it cites is in sources.toml.
+schema = 3
 
 [type]
 name = "ECC"

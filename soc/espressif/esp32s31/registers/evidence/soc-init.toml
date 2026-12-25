@@ -1,5 +1,6 @@
 # Pinned ESP-IDF source lines for the partial bootstrap APM model and
 # the separation of TRNG initialization from runtime observation.
+schema = 1
 
 [[sources]]
 id = "ESP_IDF_4D59230D_HAL_ESP32S31_INCLUDE_HAL_RNG_LL_H_L163"

@@ -616,11 +616,12 @@ mod tests {
     #[test]
     fn artifacts_must_name_declared_sources() {
         let error = Manifest::parse(
-            "source = []\n[[artifact]]\nid = \"a\"\nsource = \"b\"\npath = \"c\"\nsha256 = \"d\"\n",
+            "schema = 1\nsource = []\n[[artifact]]\nid = \"a\"\nsource = \"b\"\npath = \"c\"\nsha256 = \"d\"\n",
         )
         .unwrap_err();
         assert!(error.to_string().contains("unknown source"));
-        assert!(Manifest::parse("source = []\nartifact = []\nextra = 1\n").is_err());
+        assert!(Manifest::parse("schema = 2\nsource = []\nartifact = []\n").is_err());
+        assert!(Manifest::parse("schema = 1\nsource = []\nartifact = []\nextra = 1\n").is_err());
     }
 
     #[test]
@@ -630,7 +631,7 @@ mod tests {
         fs.put(&root.join(CACHE).join("vendor/0123/lib.a"), b"pinned")
             .unwrap();
         let manifest = format!(
-            "\
+            "schema = 1\n\
              [[source]]\nid = \"vendor\"\nkind = \"git\"\n\
              repository = \"https://github.com/o/r\"\nrevision = \"0123\"\n\
              [[source]]\nid = \"build\"\nkind = \"firmware\"\nimage = \"img\"\n\
@@ -654,7 +655,7 @@ mod tests {
     #[test]
     fn the_firmware_images_are_those_of_firmware_sources_in_pin_order() {
         let manifest = Manifest::parse(
-            "artifact = []\n\
+            "schema = 1\nartifact = []\n\
              [[source]]\nid = \"b\"\nkind = \"firmware\"\nimage = \"second\"\n\
              [[source]]\nid = \"vendor\"\nkind = \"git\"\n\
              repository = \"https://github.com/o/r\"\nrevision = \"0123\"\n\
@@ -669,7 +670,7 @@ mod tests {
         let fs = Memory::new();
         let root = Path::new("/checkout");
         let manifest = Manifest::parse(
-            "\
+            "schema = 1\n\
              [[source]]\nid = \"reference\"\nkind = \"firmware\"\nimage = \"reference\"\n\
              [[artifact]]\nid = \"image\"\nsource = \"reference\"\npath = \"out/image.elf\"\n\
              [[artifact]]\nid = \"hal\"\nsource = \"reference\"\npath = \"out/libhal.a\"\n",

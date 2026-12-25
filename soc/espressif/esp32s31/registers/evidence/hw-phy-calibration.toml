@@ -1,5 +1,6 @@
 # SOURCE: stand runs of the PHY's calibrations and of a registration without
 # one of the vendor's operations; raw evidence is outside git.
+schema = 1
 
 [[sources]]
 id = "HW_S31_TX_DC_DENSE_SCAN_20261212"

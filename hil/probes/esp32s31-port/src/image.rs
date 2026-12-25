@@ -41,8 +41,9 @@ use oer_soc_espressif_family_platform_executor::{
     Given, LevelNotify, LevelTimer, OwnLevel, Root, level,
 };
 
+use crate::memory::Memory;
 use crate::radio::{self, Commands, Handover, Identity, PortParts, Questions, Radio};
-use crate::run::{self, Around, Memory};
+use crate::run::{self, Around};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
@@ -166,7 +167,8 @@ fn radio_run<'a>(start: Given<'a, RadioStart>, _own: OwnLevel) -> RadioRun<'a> {
 /// What the radio's level answers.
 pub(crate) enum Answer {
     BroughtUp(service::BroughtUp),
-    Listening(service::Listening),
+    Joined(service::Joined),
+    Renewed(service::Renewed),
     Sent(service::Sent),
     Taken(service::Taken),
     Stopped(service::Stopped),
@@ -179,7 +181,8 @@ impl oer_hil_agent::serve::Answer for Answer {
     ) -> oer_hil_agent::serve::Written<'f> {
         match self {
             Self::BroughtUp(answer) => frame.write(answer),
-            Self::Listening(answer) => frame.write(answer),
+            Self::Joined(answer) => frame.write(answer),
+            Self::Renewed(answer) => frame.write(answer),
             Self::Sent(answer) => frame.write(answer),
             Self::Taken(answer) => frame.write(answer),
             Self::Stopped(answer) => frame.write(answer),

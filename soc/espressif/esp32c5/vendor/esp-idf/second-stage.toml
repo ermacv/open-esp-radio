@@ -6,6 +6,7 @@
 #
 # Every value is ESP-IDF's at one revision: the one the peers build with
 # (`soc/espressif/esp32c5/vendor/artifacts.toml`).
+schema = 1
 revision = "4d59230ddff16327812782151ef0afef202dc6d7"
 # The binary: the peer's own ESP-IDF build.
 loader = "build"

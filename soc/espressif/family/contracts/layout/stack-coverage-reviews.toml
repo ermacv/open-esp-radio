@@ -1,4 +1,5 @@
 # Assembly entries owned by the staged platform. Each chip stack policy names this file.
+schema = 1
 
 [[reviewed]]
 symbols = ["_runtime_isr_exit", "_runtime_isr_unserved", "_runtime_stack_bootstrap", "_start_trap"]

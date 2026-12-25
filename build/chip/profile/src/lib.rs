@@ -550,7 +550,7 @@ mod tests {
     /// A chip layer without parents, module or board.
     fn standalone(id: &str, family: &str) -> String {
         format!(
-            "id = \"{id}\"\nfamily = \"{family}\"\nisa = \"rv32imac\"\nvendor-extensions = []\n\
+            "schema = 2\nid = \"{id}\"\nfamily = \"{family}\"\nisa = \"rv32imac\"\nvendor-extensions = []\n\
              rust-target = \"riscv32imac-unknown-none-elf\"\nboot = \"staged\"\n\
              espflash-chip = \"x\"\nrevisions = []\nobserved-functions = []\n[properties]\nwifi-bands = []\n\
              bluetooth = []\nieee802154 = false\ncores = 1\n"

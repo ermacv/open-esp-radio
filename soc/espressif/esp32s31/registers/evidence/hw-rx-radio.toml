@@ -1,4 +1,5 @@
 # SOURCE: bounded RX facts; raw evidence is outside git, in the cited report.
+schema = 1
 
 [[sources]]
 id = "HW_RX_REBIND_BEFORE_LAST_20261118"

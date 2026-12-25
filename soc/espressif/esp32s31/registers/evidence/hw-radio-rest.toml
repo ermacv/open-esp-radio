@@ -1,5 +1,6 @@
 # Stand observations of what the radio's words hold at power-on, across the
 # chip's resets, and of one gate the radio does not own.
+schema = 1
 
 [[sources]]
 id = "HW_S31_RADIO_POWER_ON_WORDS_20261128"

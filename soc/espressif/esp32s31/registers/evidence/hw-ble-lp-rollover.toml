@@ -1,4 +1,5 @@
 # Measured Bluetooth LP timer causes; no exhaustive output equation.
+schema = 1
 
 [[sources]]
 id = "HW_BLE_LP_CAUSES_2026_10_26"

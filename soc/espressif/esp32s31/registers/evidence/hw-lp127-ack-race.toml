@@ -1,4 +1,5 @@
 # Finite local source127 facts; no RF or production latency qualification.
+schema = 1
 
 [[sources]]
 id = "HW22_S31_LP_CONDITIONAL_ACK_20261027"

@@ -1,4 +1,5 @@
 # Bounded PAC-only observations; no product lifecycle qualification.
+schema = 1
 
 [[sources]]
 id = "HW9_S31_BTLC_LATCH_SEED_20261026"

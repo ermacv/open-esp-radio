@@ -1,3 +1,5 @@
+schema = 1
+
 [layout]
 name = "BLE_TX_PACKET_PREFIX"
 description = "CPU-written TX packet prefix. Hardware consumes the PDU header at +0x10, length at +0x11 and the following payload byte buffer."

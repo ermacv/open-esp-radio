@@ -1,5 +1,6 @@
 # A block type of the curated ESP32-S31 register model: no vendor header
 # or SVD describes this block.
+schema = 3
 
 [type]
 name = "WIFI_BB_BRX"

@@ -1,4 +1,5 @@
 # Stand observations of the PHY's registration.
+schema = 1
 
 [[sources]]
 id = "HW_S31_BLUETOOTH_GAIN_STEP_20261129"

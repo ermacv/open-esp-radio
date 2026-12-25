@@ -48,8 +48,9 @@ fn a_peer_s_second_stage_is_its_own_build_and_states_no_memory() {
 }
 
 #[test]
-fn a_short_revision_and_an_unknown_key_are_refused() {
+fn another_schema_a_short_revision_and_an_unknown_key_are_refused() {
     for (text, message) in [
+        (S31.replace("schema = 1", "schema = 2"), "schema 2"),
         (
             S31.replace("9a97f6c54ec638111ce55cd36581b3c192f15207", "9a97f6c5"),
             "full lowercase commit id",

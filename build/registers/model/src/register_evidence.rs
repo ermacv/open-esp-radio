@@ -15,6 +15,7 @@ use crate::{Error, Result};
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RegisterEvidenceCatalog {
+    pub schema: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<Source>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -43,12 +44,18 @@ impl RegisterEvidenceCatalog {
         let catalog: Self = toml_edit::de::from_str(&input)
             .map_err(|error| Error::manifest("register evidence catalog", path, error))?;
         catalog
-            .validate()
+            .validate(path)
             .map_err(|error| Error::manifest("register evidence catalog", path, error))?;
         Ok(catalog)
     }
 
-    fn validate(&self) -> Result<()> {
+    fn validate(&self, path: &Path) -> Result<()> {
+        if self.schema != 1 {
+            return Err(Error::message(format!(
+                "register evidence catalog {} requires schema = 1",
+                path.display()
+            )));
+        }
         let mut sources = BTreeSet::new();
         for source in &self.sources {
             validate_id(&source.id, "evidence source").map_err(Error::message)?;
@@ -212,7 +219,9 @@ mod tests {
 
     #[test]
     fn rejects_unknown_range_sources_and_overlaps() {
+        let path = Path::new("fixture.toml");
         let mut catalog = RegisterEvidenceCatalog {
+            schema: 1,
             sources: vec![Source {
                 id: "REVIEW".to_owned(),
                 description: "reviewed source".to_owned(),
@@ -225,7 +234,7 @@ mod tests {
                 sources: vec!["MISSING".to_owned()],
             }],
         };
-        assert!(catalog.validate().is_err());
+        assert!(catalog.validate(path).is_err());
         catalog.ranges[0].sources[0] = "REVIEW".to_owned();
         catalog.ranges.push(RegisterEvidenceRange {
             name: "BLOCK_B".to_owned(),
@@ -233,13 +242,13 @@ mod tests {
             end_exclusive: 0x1020,
             sources: vec!["REVIEW".to_owned()],
         });
-        assert!(catalog.validate().is_err());
+        assert!(catalog.validate(path).is_err());
     }
 
     #[test]
     fn unattested_hil_observations_carry_a_typed_kind() {
         let catalog: RegisterEvidenceCatalog = toml_edit::de::from_str(
-            "[[sources]]\nid = \"HIL_X\"\ndescription = \"seen\"\nkind = \"unattested-hil-observation\"\n[[sources]]\nid = \"DOC\"\ndescription = \"read\"\n",
+            "schema = 1\n[[sources]]\nid = \"HIL_X\"\ndescription = \"seen\"\nkind = \"unattested-hil-observation\"\n[[sources]]\nid = \"DOC\"\ndescription = \"read\"\n",
         )
         .unwrap();
         assert_eq!(
@@ -249,7 +258,7 @@ mod tests {
         assert_eq!(catalog.sources[1].kind, None);
         assert!(
             toml_edit::de::from_str::<RegisterEvidenceCatalog>(
-                "[[sources]]\nid = \"X\"\ndescription = \"d\"\nkind = \"rumor\"\n"
+                "schema = 1\n[[sources]]\nid = \"X\"\ndescription = \"d\"\nkind = \"rumor\"\n"
             )
             .is_err()
         );

@@ -1,3 +1,5 @@
+schema = 1
+
 [layout]
 name = "PHY_FREQUENCY_I2C_COMMAND"
 description = "The three command bytes written into frequency memory by phy_freq_i2c_write_set, least-significant byte first."

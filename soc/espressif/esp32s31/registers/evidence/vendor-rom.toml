@@ -1,4 +1,5 @@
 # Reviewed register evidence: vendor rom.
+schema = 1
 
 [[sources]]
 id = "ROM_REV0_PHY_CCA_COUNTER"

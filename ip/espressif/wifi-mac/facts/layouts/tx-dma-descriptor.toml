@@ -1,3 +1,5 @@
+schema = 1
+
 [layout]
 name = "WIFI_TX_DMA_DESCRIPTOR"
 description = """

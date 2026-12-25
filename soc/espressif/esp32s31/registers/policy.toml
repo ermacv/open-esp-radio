@@ -1,6 +1,7 @@
-# The ESP32-S31 ownership policy over the chip root `chip.toml`:
+# The ESP32-S31 ownership policy (schema 7) over the chip root `chip.toml`:
 # partitions of parts, unclaimed words and the transactions the PAC renders.
 # Format: build/registers/model/README.md, "Ownership policy".
+schema = 7
 chip = "esp32s31"
 
 [[partitions]]

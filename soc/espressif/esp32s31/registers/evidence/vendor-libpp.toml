@@ -1,4 +1,5 @@
 # Reviewed register evidence: vendor libpp.
+schema = 1
 
 # SOURCE(esp32s31): libpp[hal_mac.o]::hal_get_tsf_time,
 # libpp[hal_tsf.o]::tsf_hal_get_counter_value.

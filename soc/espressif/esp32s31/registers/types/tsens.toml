@@ -1,6 +1,7 @@
 # Imported by `cargo registers import` from the pinned vendor SVD and
 # ESP-IDF headers (registers/import.toml), with the curated refinements
 # merged into it; this file, not the import, is the source of truth.
+schema = 3
 
 [type]
 name = "TSENS"

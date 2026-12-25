@@ -1,4 +1,5 @@
 # SOURCE facts recovered in ermacv/oer-notes/research/opaque-blobray-phy.md.
+schema = 1
 
 [[sources]]
 id = "BLOB_LIBPHY_PHY_SET_RATE_CLASS"

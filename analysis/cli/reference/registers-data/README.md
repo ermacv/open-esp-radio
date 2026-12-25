@@ -289,7 +289,7 @@ unresolved values are never discarded. The summary does not promise complete
 hardware coverage or absence of register accesses.
 
 The independent [register tool](../../../../build/registers/generate/README.md)
-validates the chip model and its policy and renders the thin PAC
+validates the chip model and its schema-7 policy and renders the thin PAC
 and DMA-window linker fragment. Hardware facts and their applicability live
 in each chip's register model (`soc/<vendor>/<soc>/registers/`).
 A Blobray observation is research evidence, not an automatic hardware-source
@@ -358,7 +358,7 @@ without function symbols, is an error rather than a build without MMIO
 behavior. A function whose accesses outside the stack with an
 unresolved address change in number is reported too: there the comparison
 sees less, and its accesses there may differ unseen. The JSON document
-carries both builds' inputs, the windows, the number of
+(`MMIO_DIFF_SCHEMA`) carries both builds' inputs, the windows, the number of
 functions with MMIO accesses and of blocked functions in each build, the
 changes, the uncertain pairs and the ambiguous functions. The human form
 names a function `member::name`, demangled, and a pair `old -> new` where

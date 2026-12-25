@@ -1,4 +1,5 @@
 # Analog-I2C header geometry facts; no source code copied.
+schema = 1
 
 [[sources]]
 id = "ESP_IDF_4D59230D_S31_REGI2C_APLL"

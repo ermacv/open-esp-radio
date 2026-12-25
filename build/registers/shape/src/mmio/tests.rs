@@ -14,6 +14,8 @@ use super::{
 };
 
 const TYPE: &str = r#"
+schema = 3
+
 [type]
 name = "TIMER"
 description = "A synthetic timer."

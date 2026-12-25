@@ -43,7 +43,7 @@ pub use error::{Error, ErrorKind};
 pub use source::{
     AddressView, AnalogInstance, AnalogSpace, ClockSource, CommandPortInstance, CommandPortSpace,
     Control, Extent, GateGroup, Instance, Interrupt, InterruptSources, LayoutPlacement, Mux,
-    RamRegion, RamRegionRow, RegionOrigin, RootFile, SharedControl, UnboundInterrupt,
+    ROOT_SCHEMA, RamRegion, RamRegionRow, RegionOrigin, RootFile, SharedControl, UnboundInterrupt,
 };
 
 /// Where an expanded register is.
@@ -170,6 +170,16 @@ impl ChipModel {
             evidence: &ids,
         };
         let chip = root.chip.clone();
+        if root.schema != ROOT_SCHEMA {
+            return Err(refused(
+                context,
+                &chip,
+                mmio::ErrorKind::Schema {
+                    expected: ROOT_SCHEMA,
+                    found: root.schema,
+                },
+            ));
+        }
         if chip.is_empty()
             || !chip
                 .chars()
@@ -395,6 +405,16 @@ fn load_definitions(
         path: &path,
         ..context
     };
+    if definitions.schema != DEFINITIONS_SCHEMA {
+        return Err(refused(
+            context,
+            "",
+            mmio::ErrorKind::Schema {
+                expected: DEFINITIONS_SCHEMA,
+                found: definitions.schema,
+            },
+        ));
+    }
     let mut names = BTreeSet::new();
     for dictionary in &definitions.dictionaries {
         check_dictionary(context, &dictionary.name, dictionary)?;
@@ -418,6 +438,9 @@ fn load_definitions(
     }
     Ok(definitions)
 }
+
+/// The schema of a chip's definitions file.
+const DEFINITIONS_SCHEMA: u32 = 1;
 
 fn load_types(
     fs: &dyn FileSystem,

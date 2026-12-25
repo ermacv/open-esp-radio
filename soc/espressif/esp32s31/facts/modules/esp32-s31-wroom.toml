@@ -1,6 +1,7 @@
 # The module layer: the ESP32-S31 WROOM module that
 # ESP32-S31-Function-CoreBoard-1 carries, with the flash fitted on it. It
 # extends the part it carries (../parts/); its boards (../boards/) extend it.
+schema = 2
 extends = "../parts/esp32-s31nrv16.toml"
 
 # The module is the ESP32-S31-WROOM-3 (PCB antenna) in its N16R16 variant.

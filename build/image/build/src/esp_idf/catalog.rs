@@ -203,6 +203,7 @@ pub fn peer_file(chip: &str) -> String {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct PeerFacts {
+    schema: u32,
     /// The bare-metal Rust target of the chip's firmware, which the bundle
     /// records.
     rust_target: String,
@@ -279,6 +280,11 @@ impl Chip {
             })?;
             let peer: PeerFacts =
                 toml::from_str(&text).map_err(|error| format!("{}: {error}", file.display()))?;
+            if peer.schema != 4 {
+                return Err(
+                    format!("{}: unsupported schema {}", file.display(), peer.schema).into(),
+                );
+            }
             (
                 peer.rust_target,
                 peer.espflash_chip,
@@ -533,12 +539,17 @@ mod tests {
         assert!(Chip::of(&fs, root, "esp32s31").is_ok());
         assert!(Chip::of(&fs, root, "esp32c5").is_ok());
         // Both a profile and a peer file.
-        fs.put(&root.join(peer_file("esp32s31")), b"").unwrap();
+        fs.put(&root.join(peer_file("esp32s31")), b"schema = 4\n")
+            .unwrap();
         let error = Chip::of(&fs, root, "esp32s31").err().unwrap().to_string();
         assert!(error.contains("names its ROM once"), "{error}");
-        // A peer file with an unknown key is refused.
+        // A peer file with an unknown key or schema is refused.
         let file = root.join(peer_file("esp32c5"));
         let text = String::from_utf8(fs.read(&file).unwrap()).unwrap();
+        fs.put(&file, text.replace("schema = 4", "schema = 3").as_bytes())
+            .unwrap();
+        let error = Chip::of(&fs, root, "esp32c5").err().unwrap().to_string();
+        assert!(error.contains("unsupported schema 3"), "{error}");
         fs.put(&file, format!("{text}extra = 1\n").as_bytes())
             .unwrap();
         assert!(Chip::of(&fs, root, "esp32c5").is_err());

@@ -16,7 +16,7 @@ use crate::harts::CoreStack;
 use crate::interrupts::{Depth, Guard, InterruptStack};
 use crate::memory::{Memory, SectionClass};
 use crate::stack::RootProfile;
-use crate::{Analyzed, CheckedElf, Finding, Part, Pass, Report, StackReport, Verdict};
+use crate::{Analysis, Analyzed, CheckedElf, Finding, Part, Pass, Report, StackReport, Verdict};
 
 /// The page's file name, beside the record.
 pub const FILE: &str = "report.html";
@@ -195,18 +195,28 @@ pub fn render(report: &Report) -> String {
             .unwrap_or_default(),
         escape(provenance.rustc.lines().next().unwrap_or("")),
     ));
-    let analyzed = &report.analysis;
-    gates(&mut out, analyzed);
-    tiles(&mut out, report, analyzed);
-    memory(&mut out, report, analyzed);
-    stacks(&mut out, report, analyzed);
-    interrupts(&mut out, analyzed);
-    stretches(&mut out, analyzed);
-    placement(&mut out, analyzed);
-    copies_and_sites(&mut out, analyzed);
-    futures(&mut out, analyzed);
-    panics(&mut out, analyzed);
-    warnings(&mut out, analyzed);
+    match &report.analysis {
+        Analysis::Analyzed(analyzed) => {
+            gates(&mut out, analyzed);
+            tiles(&mut out, report, analyzed);
+            memory(&mut out, report, analyzed);
+            stacks(&mut out, report, analyzed);
+            interrupts(&mut out, analyzed);
+            stretches(&mut out, analyzed);
+            placement(&mut out, analyzed);
+            copies_and_sites(&mut out, analyzed);
+            futures(&mut out, analyzed);
+            panics(&mut out, analyzed);
+            warnings(&mut out, analyzed);
+        }
+        Analysis::NotAnalyzed { reason } => {
+            out.push_str(&format!(
+                "<div class=\"note\"><b>Not analysed.</b> {}</div>",
+                escape(reason)
+            ));
+            memory(&mut out, report, &Analyzed::default());
+        }
+    }
     steps(&mut out, report);
     out.push_str("</main></body></html>\n");
     out

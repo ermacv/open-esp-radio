@@ -1,5 +1,6 @@
 # Register review uses the closed provenance/accuracy/completeness enums from
 # `build/registers/evidence`; evidence catalogs only define source identity.
+schema = 1
 
 [[sources]]
 id = "POLICY_STATION_TX_COLLISION_MASK"

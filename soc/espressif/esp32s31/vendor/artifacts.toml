@@ -8,6 +8,7 @@
 # pinned behaviour. Historical hashes in reviewed register evidence and
 # reference notes record the artifact a fact was observed in; they are not
 # pins.
+schema = 1
 
 [[source]]
 id = "esp-phy-lib"

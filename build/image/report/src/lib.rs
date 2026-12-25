@@ -56,9 +56,9 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub struct Report {
     pub provenance: Provenance,
     pub memory: Sizes,
-    pub analysis: Analyzed,
+    pub analysis: Analysis,
     /// The time each step of the build took, in the order they ended
-    /// ([`steps`]).
+    /// ([`steps`]); none for a record a size refresh rewrote.
     pub steps: Vec<steps::Step>,
 }
 
@@ -126,8 +126,17 @@ pub struct EmbeddedPayload {
     pub sha256: String,
 }
 
-/// The analysis of the image: each gate's verdict, the warnings the checks
-/// passed with, and what they found.
+/// The analysis of the image: each gate's verdict and the warnings the
+/// checks passed with; or none, and why (a record a size refresh rewrites
+/// from an old build has its memory alone).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case", tag = "state")]
+pub enum Analysis {
+    Analyzed(Analyzed),
+    NotAnalyzed { reason: String },
+}
+
+/// What the checks of an analysed image found.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Analyzed {
@@ -574,9 +583,13 @@ impl Report {
         Ok(report)
     }
 
-    /// What a build prints to warn its reader ([`Analyzed::warnings`]).
+    /// What a build prints to warn its reader ([`Analyzed::warnings`]);
+    /// nothing for a record not analysed.
     pub fn warnings(&self) -> Vec<String> {
-        self.analysis.warnings()
+        match &self.analysis {
+            Analysis::Analyzed(analyzed) => analyzed.warnings(),
+            Analysis::NotAnalyzed { .. } => Vec::new(),
+        }
     }
 
     /// The record's bytes as [`FILE`] holds them: pretty JSON and a line end.

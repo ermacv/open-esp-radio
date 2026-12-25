@@ -1,3 +1,5 @@
+schema = 1
+
 [layout]
 name = "BLE_RX_PACKET_PREFIX"
 description = "RX packet prefix, common to ordinary RX and DTM: producer metadata, result/RSSI, captured controller time and an auxiliary association tag, then the two-byte PDU header. Access only after the header completion handover."

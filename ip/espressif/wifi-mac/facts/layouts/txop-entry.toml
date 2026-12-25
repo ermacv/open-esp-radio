@@ -1,3 +1,5 @@
+schema = 1
+
 [layout]
 name = "WIFI_TXOP_ENTRY"
 description = "Project-assigned name. One continuation-list word published by hal_mac_fill_hwtxop. This alternate format overlaps six HE MPLEN words and is deliberately unplaced: it grants no second MMIO owner or DMA allocation."

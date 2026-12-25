@@ -1,4 +1,5 @@
 # Reviewed register evidence: active-state modem clock selection.
+schema = 1
 
 [[sources]]
 id = "ESP_IDF_4D59230D_S31_PMU_ACTIVE_ICG"

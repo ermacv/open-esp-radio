@@ -1,3 +1,5 @@
+schema = 3
+
 [type]
 name = "ETM"
 description = "Synthetic event-task matrix."

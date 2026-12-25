@@ -6,10 +6,12 @@ use oer_os_process::{Parent, Program};
 use std::{collections::BTreeMap, path::Path};
 
 pub mod compare;
+mod refresh;
 pub use compare::{Comparison, compare_composition, compare_directories};
+pub use refresh::refresh;
 
 pub use oer_build_image_report::FILE;
-use oer_build_image_report::{Analyzed, EmbeddedPayload, Provenance, Report, Sizes};
+use oer_build_image_report::{Analysis, Analyzed, EmbeddedPayload, Provenance, Report, Sizes};
 
 /// The record a build of `spec` begins: its provenance, no memory yet and
 /// no gate.
@@ -210,7 +212,7 @@ pub(crate) fn publish(
     let mut measured = Report {
         provenance: record.provenance.clone(),
         memory: record.memory.clone(),
-        analysis: record.analyzed.clone(),
+        analysis: Analysis::Analyzed(record.analyzed.clone()),
         steps: record.steps.clone(),
     };
     contents(&mut measured.memory, fs, output)?;
