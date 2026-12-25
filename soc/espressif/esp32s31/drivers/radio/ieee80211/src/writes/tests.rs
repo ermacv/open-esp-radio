@@ -7,7 +7,8 @@ use std::vec::Vec;
 
 use oer_ip_espressif_wifi_mac_block::MacKeyEntryIndex;
 use oer_ip_espressif_wifi_mac_block::registers::{
-    extra_softap_rx_block_ack_control, interface_control, rx_block_ack_entry_control,
+    entry_peer_control, entry_peer_low, extra_softap_rx_block_ack_control, interface_control,
+    rx_block_ack_entry_control,
 };
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -200,6 +201,50 @@ fn each_roles_agreements_have_their_bank() {
         written(|mac| add_agreement(mac, VifRole::Station, at, &agreement))
     };
     assert_ne!(of(0), of(1), "each place has its entry");
+}
+
+/// A station's group key lies under its BSSID, an access point's under the broadcast address, and
+/// so does one of a station that is in no BSS.
+#[test]
+fn a_group_key_lies_under_its_bss() {
+    let elsewhere = Receives::Station(StationReceive::OtherBssManagement);
+    for (role, receives, address) in [
+        (VifRole::Station, member(VifRole::Station), BSS),
+        (VifRole::Station, elsewhere, Eui48::BROADCAST),
+        (
+            VifRole::AccessPoint,
+            member(VifRole::AccessPoint),
+            Eui48::BROADCAST,
+        ),
+    ] {
+        let made = written(|mac| {
+            let mut writes = LinkWrites::new();
+            writes.set_receive(mac, role, one(OURS), (receives, SEALED));
+            writes.install_group(mac, (role, GROUP), GroupKeyId::new(1).unwrap(), &key());
+        });
+        let last = |first: usize, stride: usize, count: usize| {
+            made.iter()
+                .rev()
+                .find(|(offset, value)| {
+                    *value != 0 && (0..count).any(|at| *offset == first + at * stride)
+                })
+                .map(|(_, value)| *value)
+                .expect("the entry is written")
+        };
+        let low = last(
+            entry_peer_low::OFFSET,
+            entry_peer_low::STRIDE,
+            entry_peer_low::COUNT,
+        );
+        let high = last(
+            entry_peer_control::OFFSET,
+            entry_peer_control::STRIDE,
+            entry_peer_control::COUNT,
+        );
+        let [a, b, c, d] = low.to_le_bytes();
+        let [e, f, ..] = high.to_le_bytes();
+        assert_eq!([a, b, c, d, e, f], address.octets(), "{role:?} {address:?}");
+    }
 }
 
 fn head(kind: [u8; 2], addresses: [Eui48; 3]) -> RxHead {

@@ -251,12 +251,14 @@ where a pair is refused or the tool could not run.
 | `mac-start` | libpp's `hal_init`, the operating system's table given | `ResetMac::prepare` | the walker is off first; the core is held; the bank, the receive buffers' words and two shared words are their owners'; reads nothing takes are left out; the interface addresses follow and both contexts are closed |
 | `mac-stop` | libpp's `hal_deinit` | the stop's mask of the MAC's bank | five words are left to the block's reset, which ends every stop of ours; the bank's part is not cleared before the whole |
 | `mac-tx-program` | libpp's `hal_mac_tx_set_ppdu`, a frame's structures given: a non-HT PPDU answered by an ACK, by a BlockAck and by nothing; an HT and an HE A-MPDU, HE's with the stack's unwritten octets zeros and ones; an HT MPDU alone, with an RTS asked for and without; an HE one alone under software's HE Control, and without it for a traffic identifier that the vendor arms for a Trigger and for one that it does not | the unit's `Mac::program_ppdu` | the BSS color is the program's, not read back; nothing is armed for a Trigger; an RTS is asked for after the contention's words |
+| `rx-agreement-moved` | libpp's `hal_agreement_clr_rx_ba`, a running agreement moved to another window | `writes::end_agreement`, then `writes::add_agreement` | the agreement is ended and added again, each word of its entry left as the vendor leaves it; every store follows a read of its word |
+| `key-end` | libpp's `hal_crypto_clr_key_entry` | `LinkWrites::remove_key` of an interface's last key, its reception off | the interface's cipher word is the cold start's again |
 
-The MAC's four run in an image of their own: the pinned `libpp.a` linked over
+The MAC's six run in an image of their own: the pinned `libpp.a` linked over
 the ROM, the names only other libraries define at address zero, which no
 segment holds, so that a run that reached one would stop there. `mac-start` runs
 the library's `wdev_funcs_init` first, which fills the ROM's table of the MAC's
-functions, and so does `mac-tx-program`; nothing runs before the other two.
+functions, and so does `mac-tx-program`; nothing runs before the other four.
 
 **In a whole run** the vendor's run marks each call of a pair's function
 (`Mark::PairedBegan`, `Mark::PairedEnded`), and the pair's expectation stands

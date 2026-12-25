@@ -154,6 +154,8 @@ pub mod words {
     pub const RX_BASE: Offset = offset!(wifi_mac::rx_descriptor_base::OFFSET);
     /// The cold handshake's request and answer.
     pub const COLD_HANDSHAKE: Offset = offset!(wifi_mac::cold_handshake_control::OFFSET);
+    /// The station's interface word of the crypto block: its cipher.
+    pub const STATION_CIPHER: Offset = offset!(wifi_mac::interface_control::OFFSET);
     /// The key table's first word; its entries lie one after another.
     pub const KEY_TABLE: Offset = offset!(wifi_mac::entry_peer_low::OFFSET);
     /// The key table's words.

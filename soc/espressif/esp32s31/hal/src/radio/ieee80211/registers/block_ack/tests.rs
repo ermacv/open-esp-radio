@@ -95,10 +95,7 @@ fn vendor_entry_zero_lives_in_the_last_bank_and_updates_bit_zero() {
     );
 
     let owners = words.owners();
-    let snapshot = owners
-        .registers
-        .rx_block_ack_entry_snapshot(entry(0))
-        .expect("an ordinary entry");
+    let snapshot = owners.registers.rx_block_ack_entry_snapshot(entry(0));
     assert!(snapshot.enabled && snapshot.write_enabled && snapshot.valid);
     assert!(snapshot.control_unknown_clear);
     assert_eq!(snapshot.tid, 5);
@@ -145,10 +142,7 @@ fn vendor_entry_seven_lives_in_the_first_bank_and_updates_bit_seven() {
             .ordinary_entry_update(),
         0x80
     );
-    let snapshot = owners
-        .registers
-        .rx_block_ack_entry_snapshot(entry(7))
-        .expect("an ordinary entry");
+    let snapshot = owners.registers.rx_block_ack_entry_snapshot(entry(7));
     assert_eq!(snapshot.peer, PEER);
     assert_eq!(snapshot.interface, MacInterface::Station);
 }
@@ -179,39 +173,6 @@ fn a_delete_ends_with_the_whole_control_word_zero() {
             ),
         ]
     );
-}
-
-#[test]
-fn a_window_reset_keeps_the_peer_and_republishes_the_active_control() {
-    let mut words = HostWords::filled(0);
-    {
-        let mut owners = words.owners();
-        owners.registers.program_rx_block_ack_entry(
-            entry(3),
-            MacInterface::AccessPoint,
-            PEER,
-            tid(),
-            sequence(),
-            window(),
-        );
-        owners.registers.reset_rx_block_ack_window(
-            entry(3),
-            MacRxBlockAckTid::new(2).expect("a TID"),
-            MacRxBlockAckStartingSequence::new(0x0123).expect("a sequence number"),
-            MacRxBlockAckWindow::new(32).expect("a window"),
-        );
-    }
-    let owners = words.owners();
-    let snapshot = owners
-        .registers
-        .rx_block_ack_entry_snapshot(entry(3))
-        .expect("an ordinary entry");
-    assert_eq!(snapshot.peer, PEER);
-    assert_eq!(snapshot.interface, MacInterface::AccessPoint);
-    assert_eq!(snapshot.tid, 2);
-    assert_eq!(snapshot.window, 32);
-    assert_eq!(snapshot.loaded_start_sequence, 0x0123);
-    assert!(snapshot.enabled && snapshot.write_enabled && snapshot.valid);
 }
 
 #[test]

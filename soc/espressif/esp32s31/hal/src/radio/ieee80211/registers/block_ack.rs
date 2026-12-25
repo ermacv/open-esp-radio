@@ -257,35 +257,6 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         clear_rx_block_ack_entry_control(block, entry);
     }
 
-    /// Move one live ordinary receive BlockAck entry to a new window.
-    ///
-    /// SOURCE: complete `libpp[hal_ampdu.o]::hal_agreement_clr_rx_ba`, size `0x92`.
-    ///
-    /// The vendor clears validity with a full-word zero, reloads the starting
-    /// sequence and physical window, clears both bitmap load words, publishes
-    /// the ordinary-bank update bit, and finally restores the active control
-    /// word. Peer and interface fields remain unchanged.
-    pub fn reset_rx_block_ack_window(
-        &mut self,
-        hardware_index: MacRxBlockAckEntryIndex,
-        tid: MacRxBlockAckTid,
-        starting_sequence: MacRxBlockAckStartingSequence,
-        window: MacRxBlockAckWindow,
-    ) {
-        let block = &mut self.mac.block_ack;
-        let entry = rx_block_ack_element(hardware_index);
-        clear_rx_block_ack_entry_control(block, entry);
-        block.modify_rx_block_ack_entry_start_sequence_load(entry, |w| {
-            w.set_sequence(starting_sequence.field());
-        });
-        block.modify_rx_block_ack_entry_peer_tail_and_policy(entry, |w| {
-            w.set_window(window.field());
-        });
-        clear_rx_block_ack_bitmap_load(block, entry);
-        request_rx_block_ack_entry_update(block, hardware_index);
-        publish_rx_block_ack_active_control(block, entry, tid);
-    }
-
     /// Program one extra-SoftAP receive BlockAck entry through the shared
     /// staging window.
     ///
@@ -404,7 +375,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     pub fn rx_block_ack_entry_snapshot(
         &self,
         hardware_index: MacRxBlockAckEntryIndex,
-    ) -> Option<RxBlockAckEntrySnapshot> {
+    ) -> RxBlockAckEntrySnapshot {
         let block = &self.mac.block_ack;
         let entry = rx_block_ack_element(hardware_index);
         let control = block.read_rx_block_ack_entry_control(entry);
@@ -430,7 +401,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 .read_rx_block_ack_entry_bitmap_high_load(entry)
                 .bitmap(),
         );
-        Some(RxBlockAckEntrySnapshot {
+        RxBlockAckEntrySnapshot {
             enabled: control.enable(),
             tid: control.tid().to_u8(),
             write_enabled: control.write(),
@@ -450,7 +421,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             .to_u16(),
             bitmap_status,
             bitmap_load,
-        })
+        }
     }
 
     /// Sample the standalone internal WDEVTXBA result.

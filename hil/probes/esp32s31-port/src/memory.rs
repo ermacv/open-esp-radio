@@ -3,7 +3,7 @@
 
 use core::mem::MaybeUninit;
 
-use oer_ip_espressif_wifi_mac_block::TxPowerTable;
+use oer_ip_espressif_wifi_mac_block::{TX_TAIL_BYTES, TxPowerTable};
 use oer_portable_memory_dma::{
     arena::{Arena, Handle, HandleSet, Home},
     placed::Placed,
@@ -37,7 +37,7 @@ use oer_soc_espressif_esp32s31_hal::{
     radio::ieee80211::{
         dma::{
             receive::{RxDescriptors, RxRing, RxRingParts, RxTable},
-            transmit::{TxPlace, TxRoom},
+            transmit::{TX_ENTRY_BYTES, TxPlace, TxRoom},
         },
         registers::{Chip, WifiRxDmaRegisters},
     },
@@ -66,7 +66,9 @@ pub(crate) const LONG_OCTETS: usize = 3_328;
 const DOWN: usize = COUNT - RING + LONG;
 /// The transmit buffers.
 pub(crate) const BUFFERS: usize = 8;
-pub(crate) const TX_BYTES: usize = 1_544;
+/// The longest MPDU of a transmit buffer, without its MIC and FCS: with what lies before and behind
+/// it the buffer is as long as a receive one. A longer frame than this is no frame of the engine's.
+pub(crate) const TX_BYTES: usize = SIZE - TX_ENTRY_BYTES - TX_TAIL_BYTES;
 
 oer_portable_memory_dma::arena! {
     /// The port's receive buffers.
@@ -151,7 +153,7 @@ impl Ieee80211Capabilities for Caps {
         rx_block_ack_max_window: Some(
             oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
         ),
-        rx_amsdu_in_ampdu: true,
+        rx_amsdu_in_ampdu: oer_soc_espressif_esp32s31_drivers_radio_ieee80211::RX_AMSDU_IN_AMPDU,
         edca_max_aifsn: U8::constant::<15>(),
         edca_max_cw_exponent: U8::constant::<10>(),
         edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(

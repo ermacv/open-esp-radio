@@ -35,12 +35,14 @@ pub mod ampdu_delimiters;
 pub mod bt_tx_pwctrl;
 pub mod dis_hw_set_freq;
 pub mod he_ampdu_length;
+pub mod key_end;
 pub mod mac_quiet;
 pub mod mac_start;
 pub mod mac_stop;
 pub mod mac_tx_program;
 pub mod open_i2c;
 mod rates;
+mod rx_agreement_moved;
 pub mod tsens;
 pub mod tsens_init;
 pub mod txdc_pwdet;
@@ -683,11 +685,16 @@ pub enum Paired {
     /// `hal_mac_tx_set_ppdu`, a queue's words of one PPDU, against the unit's
     /// program in each format.
     MacTxProgram,
+    /// `hal_agreement_clr_rx_ba`, a running receive agreement moved to another window, against our
+    /// end and addition.
+    RxAgreementMoved,
+    /// `hal_crypto_clr_key_entry`, against our removal of an interface's last key.
+    KeyEnd,
 }
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -700,6 +707,8 @@ impl Paired {
         Self::MacStart,
         Self::MacStop,
         Self::MacTxProgram,
+        Self::RxAgreementMoved,
+        Self::KeyEnd,
     ];
 
     /// The pair's name.
@@ -717,6 +726,8 @@ impl Paired {
             Self::MacStart => mac_start::PAIR.name,
             Self::MacStop => mac_stop::PAIR.name,
             Self::MacTxProgram => mac_tx_program::PAIR.name,
+            Self::RxAgreementMoved => rx_agreement_moved::PAIR.name,
+            Self::KeyEnd => key_end::PAIR.name,
         }
     }
 
@@ -735,6 +746,8 @@ impl Paired {
             Self::MacStart => mac_start::PAIR.vendor,
             Self::MacStop => mac_stop::PAIR.vendor,
             Self::MacTxProgram => mac_tx_program::PAIR.vendor,
+            Self::RxAgreementMoved => rx_agreement_moved::PAIR.vendor,
+            Self::KeyEnd => key_end::PAIR.vendor,
         }
     }
 
@@ -753,6 +766,8 @@ impl Paired {
             Self::MacStart => mac_start::PAIR.standing(),
             Self::MacStop => mac_stop::PAIR.standing(),
             Self::MacTxProgram => mac_tx_program::PAIR.standing(),
+            Self::RxAgreementMoved => rx_agreement_moved::PAIR.standing(),
+            Self::KeyEnd => key_end::PAIR.standing(),
         }
     }
 
@@ -771,6 +786,8 @@ impl Paired {
             Self::MacStart => mac_start::PAIR.differences.len(),
             Self::MacStop => mac_stop::PAIR.differences.len(),
             Self::MacTxProgram => mac_tx_program::PAIR.differences.len(),
+            Self::RxAgreementMoved => rx_agreement_moved::PAIR.differences.len(),
+            Self::KeyEnd => key_end::PAIR.differences.len(),
         }
     }
 
@@ -789,6 +806,8 @@ impl Paired {
             Self::MacStart => mac_start::PAIR.start,
             Self::MacStop => mac_stop::PAIR.start,
             Self::MacTxProgram => mac_tx_program::PAIR.start,
+            Self::RxAgreementMoved => rx_agreement_moved::PAIR.start,
+            Self::KeyEnd => key_end::PAIR.start,
         }
     }
 
@@ -841,6 +860,14 @@ impl Paired {
                 format!("{case:?}")
             }),
             Self::MacTxProgram => report(&mac_tx_program::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::RxAgreementMoved => {
+                report(&rx_agreement_moved::PAIR, image, functions, hold, |case| {
+                    format!("{case:?}")
+                })
+            }
+            Self::KeyEnd => report(&key_end::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
         }

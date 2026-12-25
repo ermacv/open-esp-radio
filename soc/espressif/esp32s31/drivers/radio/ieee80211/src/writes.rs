@@ -318,7 +318,28 @@ impl LinkWrites {
         key: &Ccmp128Key,
     ) {
         let key_id = U32::field::<0>(u32::from(key_id.get()));
-        self.install(mac, (role, at), MacCcmpKeyIdentity::Group { key_id }, key);
+        // Outside a BSS a station has no other address. The MAC does not compare it
+        // (`HW_WIFIMAC_GROUP_KEY_BY_KEY_ID_20261224`): the BSSID is the vendor's value.
+        //
+        // SOURCE(esp32s31): `libpp[hal_crypto.o]::hal_crypto_set_key_entry` writes the address it
+        // is handed. ESP-IDF@4d80c1b2 hands a station's group key the BSSID (`rsn_supp/wpa.c`)
+        // and an access point's the broadcast address (`ap/wpa_auth.c`,
+        // `wpa_group_config_group_keys`).
+        let address = match (role, self.interface(role).rule) {
+            (
+                VifRole::Station,
+                Rule::Set {
+                    bssid: Some(bssid), ..
+                },
+            ) => bssid,
+            (VifRole::Station, Rule::Set { bssid: None, .. } | Rule::Off)
+            | (VifRole::AccessPoint, _) => Eui48::BROADCAST,
+        };
+        let identity = MacCcmpKeyIdentity::Group {
+            address: address.octets(),
+            key_id,
+        };
+        self.install(mac, (role, at), identity, key);
     }
 
     fn install<M: MacPlacement>(
