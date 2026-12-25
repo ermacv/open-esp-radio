@@ -47,7 +47,8 @@ role's image built with exactly those features); `main` then:
    come the outcomes, the measurements, the cleanup, the verdict and the
    build (`build`: the features and the instrumentation the bundle recorded,
    `Cx::built`; `layout_seed`: the seed it recorded, or null; `elf`: the names of the
-   image's ELF files in the same folder);
+   image's ELF files in the same folder; `broken_checks`: each check of the linked image
+   that it did not pass, which the run's last line names too);
 7. checks the device at the end of the cases: one that runs the built image
    and left no request unconfirmed ends clean; one with a request whose
    outcome is unknown, or whose image does not answer, is reported. The

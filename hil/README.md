@@ -61,5 +61,7 @@ run that opened its session writes
 released. The file opens with the source its images were built from: `tree`
 (`git rev-parse HEAD^{tree}` of the checkout) and `dirty` (the paths `git
 status --porcelain` names, empty for a clean checkout), both read before the
-build. Then come its outcomes and measurements, the cleanup and the verdict.
+build. A run's images are built with the checks of the linked image reported and none
+enforced; each that an image broke is named at the end of the run's last line and stands in
+the file with what it found (`broken_checks`). Then come its outcomes and measurements, the cleanup and the verdict.
 A dirty run is not refused; its file says so.

@@ -469,6 +469,7 @@ fn a_failure_outranks_an_incomplete_case_and_no_case_is_no_pass() {
     let mut out = Vec::new();
     let verdict = run::summary(
         &SCENARIO,
+        &[],
         &[
             outcome("a", Verdict::Incomplete("link".into())),
             outcome("b", Verdict::Fail("wrong".into())),
@@ -485,14 +486,53 @@ fn a_failure_outranks_an_incomplete_case_and_no_case_is_no_pass() {
     );
     let incomplete = run::summary(
         &SCENARIO,
+        &[],
         &[outcome("a", Verdict::Incomplete("x".into()))],
         None,
         &mut Vec::new(),
     );
     assert_eq!(incomplete.exit_code(), 2);
     assert_eq!(
-        run::summary(&SCENARIO, &[], None, &mut Vec::new()).exit_code(),
+        run::summary(&SCENARIO, &[], &[], None, &mut Vec::new()).exit_code(),
         2
+    );
+}
+
+fn broken(check: &str) -> run::Broken {
+    run::Broken {
+        check: check.to_owned(),
+        found: "failed: too large".to_owned(),
+    }
+}
+
+/// A run builds its images with the checks reported, so its last line says what a build behind
+/// the gate would refuse. The verdict is the cases' alone.
+#[test]
+fn the_last_line_names_each_check_that_the_image_broke() {
+    let device = |broken| run::Ran {
+        board: "s31-a".to_owned(),
+        built: defaults(),
+        layout_seed: None,
+        elfs: Vec::new(),
+        broken,
+    };
+    let passed = [Outcome {
+        case: Some("a"),
+        verdict: Verdict::Pass,
+    }];
+    let line = |broken| {
+        let mut out = Vec::new();
+        let verdict = run::summary(&SCENARIO, &[device(broken)], &passed, None, &mut out);
+        assert_eq!(verdict, Verdict::Pass);
+        String::from_utf8(out).unwrap()
+    };
+    assert_eq!(
+        line(Vec::new()),
+        "scenario test: 1 pass, 0 fail, 0 incomplete\n"
+    );
+    assert_eq!(
+        line(vec![broken("futures (Runtime)"), broken("polls (Runtime)")]),
+        "scenario test: 1 pass, 0 fail, 0 incomplete; checks: test-image broke futures (Runtime), polls (Runtime)\n"
     );
 }
 
@@ -551,6 +591,7 @@ fn the_results_of_a_run_name_no_case_left_out_by_its_build() {
             built: defaults(),
             layout_seed: None,
             elfs: Vec::new(),
+            broken: Vec::new(),
         }],
         &outcomes,
         &[],
@@ -616,6 +657,7 @@ fn a_case_s_measurements_reach_the_results_with_its_name_and_never_decide_it() {
             built,
             layout_seed: std::num::NonZeroU32::new(7),
             elfs: vec!["dut-runtime.elf".to_owned()],
+            broken: vec![broken("futures (Runtime)")],
         }],
         &ran.outcomes,
         &ran.measurements,
@@ -640,6 +682,10 @@ fn a_case_s_measurements_reach_the_results_with_its_name_and_never_decide_it() {
     );
     assert_eq!(results["devices"][0]["layout_seed"], 7);
     assert_eq!(results["devices"][0]["elf"][0], "dut-runtime.elf");
+    assert_eq!(
+        results["devices"][0]["broken_checks"],
+        serde_json::json!([{ "check": "futures (Runtime)", "found": "failed: too large" }])
+    );
     assert_eq!(results["outcomes"][0]["verdict"], "fail");
     assert_eq!(results["measurements"][0]["case"], "load");
     assert_eq!(results["measurements"][0]["value"]["mbps"], 42.5);

@@ -454,6 +454,14 @@ impl Part {
 }
 
 impl Analyzed {
+    /// The checks that did not pass, whether they stop a build or report only.
+    pub fn broken(&self) -> impl Iterator<Item = &Gate> {
+        self.gates.iter().filter(|gate| match &gate.verdict {
+            Verdict::Refused(_) | Verdict::ReportOnly(_) => true,
+            Verdict::Passed(_) => false,
+        })
+    }
+
     /// What a build prints to warn its reader: each gate that does not
     /// apply or that did not pass and reports only, then the warnings the
     /// checks passed with.

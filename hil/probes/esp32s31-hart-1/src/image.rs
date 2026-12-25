@@ -20,7 +20,7 @@ use oer_portable_memory_hand_over::{
     AtomicWaker, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
 };
 use oer_portable_memory_placement::{Next, Place};
-use oer_portable_records_diagnostics::name;
+use oer_portable_records_diagnostics::{Name, name};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::{Duration, Instant};
 use oer_soc_espressif_esp32s31_composition::console::Binding;
@@ -35,13 +35,10 @@ use oer_soc_espressif_esp32s31_composition::{
     },
 };
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
-use oer_soc_espressif_esp32s31_hal::{
-    peripherals::{
-        software_interrupt::FromCpu3,
-        system_timer::{SystimerAlarm0, SystimerAlarm1},
-        usb_serial_jtag::ConsoleInterrupt,
-    },
-    system::cores::Cores,
+use oer_soc_espressif_esp32s31_hal::peripherals::{
+    software_interrupt::FromCpu3,
+    system_timer::{SystimerAlarm0, SystimerAlarm1},
+    usb_serial_jtag::ConsoleInterrupt,
 };
 use oer_soc_espressif_family_interrupt_table::Leaves;
 use oer_soc_espressif_family_platform_executor::{HartAlarm, Root, Waits};
@@ -308,7 +305,7 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     });
     let mut up = up;
     let answers = pin!(harts::answer(&mut up));
-    let bench = Bench {
+    let mut bench = Bench {
         ordered,
         crossed,
         missed,
@@ -327,9 +324,11 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
         cache: chip.cache,
         timer: own.timer(),
         clock: time.clock,
-        cores: chip.cores,
     };
-    let asks = pin!(async { bench.run(serving).await });
+    let asks = pin!(async {
+        let reason = bench.run(serving).await;
+        program_fault(chip.cores, reason)
+    });
     hart.run(
         own,
         chip.watchdogs.rtc,
@@ -440,7 +439,8 @@ const LIVES: Duration = Duration::from_millis(50);
 /// How long a run of questions or of reads may take: far above its microseconds each.
 const RUN: Duration = Duration::from_secs(8);
 
-/// The future that asks hart 1, and has the owner of the cores, by which a program ends.
+/// What the future that asks hart 1 works with. It lies in the start, and the future is lent
+/// it.
 struct Bench<'t> {
     ordered: WakingSpscReceiver<'static, Order, 1, Notify, Notify>,
     crossed: WakingSpscSender<'static, Crossed, 1, Notify, Notify>,
@@ -462,11 +462,11 @@ struct Bench<'t> {
     cache: L1Cache,
     timer: Timer<'t>,
     clock: SystemClock,
-    cores: Cores,
 }
 
 impl Bench<'_> {
-    async fn run(mut self, serving: Serving) -> ! {
+    /// Ask hart 1 what the host asks, until it does not answer: why the program ends.
+    async fn run(&mut self, serving: Serving) -> Name<32> {
         let Serving {
             mut running,
             mut asking,
@@ -475,7 +475,7 @@ impl Bench<'_> {
             let Some(order) = self.next().await else {
                 match asking.lives(&self.timer, self.after(LIVES)).await {
                     Ok(end) => asking = end,
-                    Err(Late) => self.silent(),
+                    Err(Late) => return silent(),
                 }
                 continue;
             };
@@ -487,7 +487,7 @@ impl Bench<'_> {
                             asking = end;
                             self.crossed.ready().await.send(crossed);
                         }
-                        Err(Late) => self.stuck(),
+                        Err(Late) => return stuck(),
                     }
                 }
                 Order::Miss(asked) => {
@@ -499,7 +499,7 @@ impl Bench<'_> {
                             asking = end;
                             self.missed.ready().await.send(missed);
                         }
-                        Err(Late) => self.stuck(),
+                        Err(Late) => return stuck(),
                     }
                 }
                 Order::Clock(reads) => {
@@ -511,7 +511,7 @@ impl Bench<'_> {
                             asking = end;
                             self.clocked.ready().await.send(clocked);
                         }
-                        Err(Late) => self.stuck(),
+                        Err(Late) => return stuck(),
                     }
                 }
                 Order::Whole(asked) => match asking.whole(asked, &self.timer, deadline).await {
@@ -519,7 +519,7 @@ impl Bench<'_> {
                         asking = end;
                         self.wrote.ready().await.send(wrote);
                     }
-                    Err(Late) => self.stuck(),
+                    Err(Late) => return stuck(),
                 },
                 Order::Copy(asked) => {
                     let by_whom = (&mut self.controller, &mut self.cache);
@@ -531,7 +531,7 @@ impl Bench<'_> {
                             asking = end;
                             self.copied.ready().await.send(copied);
                         }
-                        Err(Late) => self.stuck(),
+                        Err(Late) => return stuck(),
                     }
                 }
                 Order::Upkeep(Upkeep {
@@ -548,7 +548,7 @@ impl Bench<'_> {
                             asking = end;
                             self.walked.ready().await.send(walked);
                         }
-                        Err(Late) => self.stuck(),
+                        Err(Late) => return stuck(),
                     }
                 }
                 Order::Wait(asked) => match asking.wait(asked, &self.timer, deadline).await {
@@ -556,7 +556,7 @@ impl Bench<'_> {
                         asking = end;
                         self.waited.ready().await.send(waited);
                     }
-                    Err(Late) => self.stuck(),
+                    Err(Late) => return stuck(),
                 },
                 Order::Runs(rounds) => {
                     let serving = Serving { running, asking };
@@ -565,7 +565,7 @@ impl Bench<'_> {
                             Serving { running, asking } = serving;
                             self.ran.ready().await.send(ran);
                         }
-                        Err(Late) => self.stuck(),
+                        Err(Late) => return stuck(),
                     }
                 }
                 Order::Looks(rounds) => {
@@ -575,7 +575,7 @@ impl Bench<'_> {
                             Serving { running, asking } = serving;
                             self.looked.ready().await.send(looked);
                         }
-                        Err(Late) => self.stuck(),
+                        Err(Late) => return stuck(),
                     }
                 }
                 Order::Stray(which) => {
@@ -587,7 +587,7 @@ impl Bench<'_> {
                                 asking = end;
                                 strayed
                             }
-                            Err(Late) => self.stuck(),
+                            Err(Late) => return stuck(),
                         },
                     };
                     self.stands.lower();
@@ -608,9 +608,7 @@ impl Bench<'_> {
                     // ORDERING: Relaxed: the question to hart 1 orders it, as the hook says.
                     AGAIN.store(true, Relaxed);
                     asking.trap(at);
-                    loop {
-                        self.timer.wait_until(self.after(PERIOD)).await;
-                    }
+                    self.wait_on().await
                 }
                 Order::Hang => break asking.hang(),
             }
@@ -619,13 +617,20 @@ impl Bench<'_> {
     }
 
     /// Ask on until hart 1 does not answer.
-    async fn watch(self, mut hung: Hung) -> ! {
+    async fn watch(&mut self, mut hung: Hung) -> Name<32> {
         loop {
             self.timer.wait_until(self.after(PERIOD)).await;
             match hung.lives(&self.timer, self.after(LIVES)).await {
                 Ok(end) => hung = end,
-                Err(Late) => self.silent(),
+                Err(Late) => return silent(),
             }
+        }
+    }
+
+    /// Wait by the timer until something else ends the program.
+    async fn wait_on(&self) -> ! {
+        loop {
+            self.timer.wait_until(self.after(PERIOD)).await;
         }
     }
 
@@ -639,18 +644,18 @@ impl Bench<'_> {
     fn after(&self, time: Duration) -> Instant {
         self.timer.now().saturating_add(time)
     }
+}
 
-    /// A run did not end in time, so the program ends.
-    fn stuck(self) -> ! {
-        const REASON: &str = STUCK;
-        program_fault(self.cores, name!(REASON; 32))
-    }
+/// A run did not end in time, so the program ends.
+const fn stuck() -> Name<32> {
+    const REASON: &str = STUCK;
+    name!(REASON; 32)
+}
 
-    /// Hart 1 did not answer, so the program ends.
-    fn silent(self) -> ! {
-        const REASON: &str = SILENT;
-        program_fault(self.cores, name!(REASON; 32))
-    }
+/// Hart 1 did not answer, so the program ends.
+const fn silent() -> Name<32> {
+    const REASON: &str = SILENT;
+    name!(REASON; 32)
 }
 
 /// End hart 1's run and begin the next, `rounds` times. Each run answers a question, asks

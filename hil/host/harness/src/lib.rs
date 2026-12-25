@@ -775,6 +775,7 @@ fn scenario_main(
                         .filter_map(|(_, elf)| elf.file_name())
                         .map(|name| name.to_string_lossy().into_owned())
                         .collect(),
+                    broken: device.broken().to_vec(),
                 })
                 .collect::<Vec<_>>();
             ran = Some((
@@ -793,7 +794,10 @@ fn scenario_main(
             (vec![outcome], None)
         }
     };
-    let verdict = run::summary(scenario, &outcomes, cleanup.as_ref(), &mut out);
+    let boards = ran
+        .as_ref()
+        .map_or(&[][..], |(_, _, boards, _)| boards.as_slice());
+    let verdict = run::summary(scenario, boards, &outcomes, cleanup.as_ref(), &mut out);
     if let Some((path, source, boards, measurements)) = ran {
         let mut results = run::results(&source, scenario, &boards, &outcomes, &measurements);
         results.rest.insert(
