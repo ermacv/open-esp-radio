@@ -1,0 +1,24 @@
+[package]
+name = "oer-ip-espressif-usb-serial-jtag-block"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Espressif's USB Serial/JTAG controller: its console's FIFO, events and pads, over the registers its facts give, bound to no chip"
+readme = "README.md"
+
+[dependencies]
+oer-portable-time-contracts-settle = { path = "../../../../portable/time/contracts/settle" }
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
+
+[build-dependencies]
+oer-build-registers-shape = { path = "../../../../build/registers/shape" }
+
+[dev-dependencies]
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
+
+[lints]
+workspace = true

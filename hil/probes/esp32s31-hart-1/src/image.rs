@@ -223,8 +223,10 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     let waits = Waits::new();
     let own = hart.waits(&waits, time.clock, alarm, time.alarm0);
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
-    // The pads stay held by this frame, which lives as long as the program.
-    let (mut console, _pads) = CONSOLE.open(&hart.on_hart(), hart.router(), console_usb)?;
+    let (_clocks, shares) = chip.clocks.running();
+    let mut console = CONSOLE.device(hart.router(), console_usb, shares.console)?;
+    let on_hart = hart.on_hart();
+    let mut console = console.on(&on_hart);
     let (writer, rights) = chip.rights.next();
     let (orders, rights) = rights.next();
     let (crossings, rights) = rights.next();
@@ -288,7 +290,7 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     };
     let mut observer = Observing;
     let serve = pin!(oer_hil_agent::serve::<Request, _, _>(
-        &mut console,
+        console.stream(),
         boot,
         &last,
         IMAGE,

@@ -362,9 +362,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         },
         &on_hart,
     );
-
-    // The pads stay held by this frame, which lives as long as the program.
-    let (mut console, _pads) = crate::console::open(&hart, console_usb)?;
+    let (_clocks, shares) = chip.clocks.running();
+    let mut console = crate::console::device(&hart, console_usb, shares.console)?;
+    let on_hart = hart.on_hart();
+    let mut console = console.on(&on_hart);
     let app = own.timer();
     let phy_timer = PhyTimer::new(&app, session.cycles);
     let mut phy = MaybeUninit::uninit();
@@ -397,7 +398,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     };
     let host = pin!(async {
         oer_hil_agent::serve::<Request, _, _>(
-            &mut console,
+            console.stream(),
             boot,
             &last,
             IMAGE,

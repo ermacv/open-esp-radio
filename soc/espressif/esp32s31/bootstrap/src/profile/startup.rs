@@ -127,8 +127,10 @@ impl BootProfile for S31 {
             slow_clock: (frequency_counter, calibration_clock),
         }
     }
-    fn install_console(console: Self::Console) {
+    fn install_console(mut console: Self::Console) -> &'static str {
+        let found = usb_serial_jtag::take(&mut console);
         usb_serial_jtag::install(console);
+        found.word()
     }
     fn start_timer(timer: Self::Timer) -> Result<Self::Monotonic, LatchStuck> {
         BootClock::start_initial_latch_check(timer.open_clock())

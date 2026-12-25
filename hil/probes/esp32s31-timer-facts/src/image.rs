@@ -125,8 +125,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     };
     let rate = bench.calibrate();
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
-    // The pads stay held by this frame, which lives as long as the program.
-    let (console, _pads) = CONSOLE.open(&hart.on_hart(), hart.router(), console_usb)?;
+    let (_clocks, shares) = chip.clocks.running();
+    let mut console = CONSOLE.device(hart.router(), console_usb, shares.console)?;
+    let on_hart = hart.on_hart();
+    let mut console = console.on(&on_hart);
     let (writer, _rights) = chip.rights.next();
     // The run does not end: hart 1 loops for the program's life.
     let _running = hart1.run(Hart1Parts {
@@ -135,7 +137,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         per_micro,
     });
     let mut host = Host {
-        console,
+        console: console.stream(),
         boot,
         last,
         writer: WRITER.take(writer),
@@ -756,8 +758,8 @@ impl service::Commander for Owner<'_> {
 }
 
 /// What the host's link takes at boot.
-struct Host<'t> {
-    console: Console,
+struct Host<'t, 'd> {
+    console: &'t mut Console<'d>,
     boot: u64,
     last: Last,
     writer: &'static mut oer_hil_agent::Writer,
@@ -767,9 +769,9 @@ struct Host<'t> {
 
 /// The application level's task: the HIL console, which runs each command
 /// on the comparators' owner.
-async fn serve(host: &mut Host<'_>) {
+async fn serve(host: &mut Host<'_, '_>) {
     oer_hil_agent::serve::<Request, _, _>(
-        &mut host.console,
+        host.console,
         host.boot,
         &host.last,
         IMAGE,

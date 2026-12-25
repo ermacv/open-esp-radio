@@ -11,9 +11,13 @@ oer_protocols_hil_protocol::messages! {
     endpoint End = "last-boot/end" => Ending;
     endpoint SayWell = "last-boot/well" => Well;
     endpoint AskStart = "last-boot/start" => Started;
+    endpoint LeaveUsb = "last-boot/leave-usb" => Leaving;
+    endpoint AskConsole = "last-boot/console" => Console;
     topic Ending = "last-boot/ending";
     topic Well = "last-boot/said-well";
     topic Started = "last-boot/started";
+    topic Leaving = "last-boot/leaving-usb";
+    topic Console = "last-boot/console-is";
 }
 
 /// End the program.
@@ -39,6 +43,8 @@ pub enum Way {
     Fault,
     /// It restarts the chip.
     Restart,
+    /// It takes its console off USB, closes the console's clocks, and restarts the chip so.
+    RestartWithoutConsole,
     /// After a load from a page that nothing maps, in this window: by the fault
     /// [`LOAD_ANSWERED`] if the load gives a word, else as the load ends it.
     Unmapped(Window),
@@ -93,11 +99,40 @@ pub struct SayWell;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Well;
 
+/// Take the console off USB, and put it back at once: the program goes on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct LeaveUsb;
+
+/// The console leaves once this answer had its time to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Leaving;
+
+/// Ask how the program found its console as it switched it on last.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskConsole;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Console {
+    /// How many times this program switched it on.
+    pub on: u32,
+    pub found: Found,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Found {
+    /// Every compared word as wanted: nothing was written.
+    AsWanted,
+    /// It was set up, its reset among the steps.
+    SetUp,
+}
+
 oer_protocols_hil_agent::service! {
     /// The requests of the last-boot service.
     pub enum Request (sessions = false, observer = Observer, commands = Command, commander = Commander) {
         End(End) => command end,
         SayWell(SayWell) => command say_well,
         AskStart(AskStart) => command ask_start,
+        LeaveUsb(LeaveUsb) => command leave_usb,
+        AskConsole(AskConsole) => command ask_console,
     }
 }

@@ -6,6 +6,8 @@
 //! before it left; every step is measured before any is judged. Another cuts the power again
 //! and again: each start has to answer. See the README.
 
+mod console;
+
 use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
@@ -51,6 +53,10 @@ const CASES: &[Case] = &[
     Case {
         name: "each-cut-is-answered",
         run: cuts,
+    },
+    Case {
+        name: "the-console-comes-back",
+        run: console::comes_back,
     },
 ];
 
@@ -483,6 +489,7 @@ fn untimely(way: Way, after: Duration) -> Option<String> {
         | Way::TrappedInAnInterrupt
         | Way::Fault
         | Way::Restart
+        | Way::RestartWithoutConsole
         | Way::Unmapped(_) => Duration::ZERO..=AT_ONCE,
     };
     (!expected.contains(&after))

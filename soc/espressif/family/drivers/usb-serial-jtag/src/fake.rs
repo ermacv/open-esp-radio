@@ -125,6 +125,10 @@ impl EndpointRegisters for Task {
     fn enable_events(&mut self) {
         self.0.lock().enabled = true;
     }
+
+    fn mask_events(&mut self) {
+        self.0.lock().enabled = false;
+    }
 }
 
 pub(crate) struct Irq(pub(crate) Shared);

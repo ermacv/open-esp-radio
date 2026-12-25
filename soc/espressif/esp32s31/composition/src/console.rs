@@ -2,26 +2,71 @@
 use crate::Esp32s31;
 use oer_portable_machine_riscv::OnHart;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag as hw;
-use oer_soc_espressif_family_drivers_usb_serial_jtag::{Endpoint, Interrupt};
+use oer_soc_espressif_family_drivers_usb_serial_jtag::{Endpoint, Event, Interrupt};
 use oer_soc_espressif_family_interrupt_table::{
-    Controller, Entry, InterruptSource, Leaves, LineByte, Router, Table,
+    Controller, Entry, InterruptSource, Leaves, Line, LineByte, Open, Router, Table,
+    signal::IrqSignal,
 };
 use oer_soc_espressif_family_platform_executor::Executor;
 
-pub struct Pads(hw::UsbPads);
-impl Pads {
-    /// The console's words as the loader handed them over.
-    #[must_use]
-    pub fn received(&self) -> hw::UsbReceived {
-        self.0.received()
-    }
-    pub fn disconnect(self) {
-        self.0.disconnect();
+/// The console's byte stream, of a task of hart 0's executor, while the console is on.
+pub type Console<'d> = Endpoint<Executor<Esp32s31, 0>, &'d mut hw::ConsoleEndpoint>;
+
+/// The console's share of the PLL its device runs from.
+pub type ConsoleClock = hw::UsbClockShare;
+
+/// The console, off or as the boot handed it over: its block, the right to its handler, and
+/// its share of the PLL. It is lent to its user by [`Self::on`].
+#[must_use = "the console's block goes back to nobody"]
+pub struct Device<I: Entry> {
+    block: hw::UsbConsole,
+    line: Line<I>,
+    signal: &'static IrqSignal<Executor<Esp32s31, 0>, Event>,
+    _runs_from: ConsoleClock,
+}
+
+impl<I: Entry<Byte: LineByte<0>>> Device<I> {
+    /// Have the console for as long as the guard lives. The block is compared with what is
+    /// wanted, and where it differs it is set up, so that the host finds the device anew
+    /// ([`On::found`]); then its events are enabled, and its line opened last.
+    pub fn on<'d>(&'d mut self, hart: &'d OnHart<0>) -> On<'d, I> {
+        let Self {
+            block,
+            line,
+            signal,
+            ..
+        } = self;
+        let (registers, device) = block.on();
+        let stream = Endpoint::new(registers, signal);
+        On {
+            _line: line.open(hart),
+            stream,
+            device,
+        }
     }
 }
 
-/// The console's byte stream, of a task of hart 0's executor.
-pub type Console = Endpoint<Executor<Esp32s31, 0>, hw::ConsoleEndpoint>;
+/// The console, on. Its end closes the line, masks the events, takes the device off the host's
+/// bus and closes its clocks, in this order: that of its fields.
+#[must_use = "the console is on for as long as its guard lives"]
+pub struct On<'d, I: Entry<Byte: LineByte<0>>> {
+    _line: Open<'d, I, 0>,
+    stream: Console<'d>,
+    device: hw::UsbOn<'d>,
+}
+
+impl<'d, I: Entry<Byte: LineByte<0>>> On<'d, I> {
+    /// The byte stream.
+    pub fn stream(&mut self) -> &mut Console<'d> {
+        &mut self.stream
+    }
+
+    /// How the console was found as it was switched on.
+    pub const fn found(&self) -> hw::Found {
+        self.device.found()
+    }
+}
+
 pub struct Binding(Interrupt<Executor<Esp32s31, 0>, hw::ConsoleInterrupt>);
 /// Why the early writer kept the block.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,21 +94,21 @@ impl Binding {
         self.0.service(part);
         Leaves::Over
     }
-    /// Open the console on `hart`, its line open for the program's life.
+    /// The console's device, its entry bound, once the early writer is done with the block.
     ///
     /// # Errors
     /// [`NotOpened`]: the early writer kept the block.
-    pub fn open<const H: u8, C: Controller, I, T: Table>(
+    pub fn device<C: Controller, I, T: Table>(
         &'static self,
-        hart: &OnHart<H>,
-        router: &Router<C, H, T>,
+        router: &Router<C, 0, T>,
         token: I,
-    ) -> Result<(Console, Pads), NotOpened<I>>
+        clock: ConsoleClock,
+    ) -> Result<Device<I>, NotOpened<I>>
     where
-        C::Byte: LineByte<H>,
+        C::Byte: LineByte<0>,
         I: Entry<Part = hw::ConsoleInterrupt, Table = T, Byte = C::Byte>,
     {
-        let (endpoint, interrupt, pads) = match hw::retire_early_writer() {
+        let (block, interrupt) = match hw::retire_early_writer() {
             Ok(parts) => parts,
             Err(error) => {
                 let why = match error {
@@ -74,8 +119,12 @@ impl Binding {
                 return Err(NotOpened { why, token });
             }
         };
-        router.bind(token, interrupt).open_for_good(hart);
-        Ok((Endpoint::new(endpoint, self.0.signal()), Pads(pads)))
+        Ok(Device {
+            block,
+            line: router.bind(token, interrupt),
+            signal: self.0.signal(),
+            _runs_from: clock,
+        })
     }
 }
 pub fn early(

@@ -51,12 +51,14 @@ fn poll<F: Future>(future: core::pin::Pin<&mut F>) -> Poll<F::Output> {
 }
 
 #[test]
-fn the_endpoint_enables_the_console_interrupts() {
+fn the_console_s_interrupts_are_enabled_for_as_long_as_the_endpoint_lives() {
     let block = Shared::default();
     assert!(!block.lock().enabled);
     let interrupt: &'static Interrupt<Host, Irq> = Box::leak(Box::new(Interrupt::for_host_test()));
-    let _endpoint = Endpoint::new(Task(block.clone()), interrupt.signal());
+    let endpoint = Endpoint::new(Task(block.clone()), interrupt.signal());
     assert!(block.lock().enabled);
+    drop(endpoint);
+    assert!(!block.lock().enabled);
 }
 
 #[test]

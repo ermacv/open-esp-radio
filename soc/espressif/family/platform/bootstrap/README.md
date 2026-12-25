@@ -29,7 +29,8 @@ The root only splits owners. The runner first holds the core beside the harts
 program of an image before may still write the retained memory. It then makes the
 initial bounded timer latch check, creates the common boot deadline and lets that
 core's last writes pass (`BootProfile::LP_CORE_SLEEP`), and only then reads the
-retained words and installs the console.
+retained words and installs the console, which the chip compares with what is wanted and
+sets up where it differs (`OER_BOOT console=<kept|set-up>` says which).
 Before that it looks whether the program that ended asked for the widest reset
 (`stage_word::asked`), and makes it at once (`BootProfile::reset_all`).
 It then selects LP-fast, contains secondary harts and initializes APM/TRNG,

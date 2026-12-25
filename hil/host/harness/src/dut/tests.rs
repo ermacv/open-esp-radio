@@ -197,6 +197,34 @@ fn a_restart_whose_first_console_closes_continues_on_the_reopened_one() {
     assert_eq!(board.absent.get(), 0);
 }
 
+/// The device takes its console off USB and puts it back: the boot runs on, and another one is
+/// no return.
+#[test]
+fn a_console_that_comes_back_continues_on_the_same_boot_alone() {
+    let board = FakeBoard::new(vec![rts(true, true)]);
+    board.image_up.set(true);
+    let link = board.connect().unwrap();
+    assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), reopening(5));
+    board.closing_links.set(1);
+    board.absent.set(2);
+    assert_eq!(dut.console_returned(100).map(|boot| boot.boot_id), Ok(100));
+    board.boots.set(101);
+    let other = dut.console_returned(100);
+    assert!(
+        other
+            .as_ref()
+            .is_err_and(|reason| reason.contains("another boot answered")),
+        "{other:?}"
+    );
+    assert_eq!(dut.last_boot(), Some(101));
+    // One that stays away is given up at the bound.
+    board.absent.set(usize::MAX);
+    assert!(dut.console_returned(101).is_err());
+    assert_eq!(board.absent.get(), usize::MAX - 5);
+    assert_eq!(board.resets.get(), 0, "no reset of the board");
+}
+
 /// The program before the image asked for the reset of the whole chip, which its first start
 /// makes: the console opened with it closes, and the board is away for a while.
 #[test]
