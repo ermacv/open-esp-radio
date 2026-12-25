@@ -12,6 +12,7 @@
 //! - `Z4`: it says that more waits whenever something does, and to a client that listens
 //!   nothing says so;
 //! - `Z5`: nothing that may go waits beside a free queue with no answer outstanding;
+//! - `Z7`: a poll that nothing waits for is answered by a Null, and one that something does by none;
 //! - `Z6`: no MSDU is lost but what waited for the client that left.
 
 use super::receive::{meta, uplink};
@@ -82,6 +83,8 @@ const ANSWERED: Bounds = Bounds {
 
 /// The name of the reply among client A's frames, of the highest category.
 const REPLY: u32 = 0;
+/// The name of the Null that answers a poll which finds nothing, of that category too.
+const NULL: u32 = 10;
 
 const CATEGORIES: [WmmAccessCategory; 2] = [BEST_EFFORT, WmmAccessCategory::Voice];
 
@@ -115,7 +118,7 @@ enum Fact {
     PolledAsItWent,
     /// A poll was answered once the network had written.
     AnsweredByALateNetwork,
-    /// What a poll was to bring was gone.
+    /// What a poll was to bring was not there, or was gone: a Null went.
     AnsweredByNothing,
     /// A chain from before the sleep was delivered as the poll was owed.
     AnsweredByAnother,
@@ -146,6 +149,8 @@ enum Open {
     None,
     /// Nothing went for it yet.
     Asked,
+    /// Nothing waits that it could bring: a Null is to say so.
+    Empty,
     /// This MSDU did.
     By(u32),
 }
@@ -177,7 +182,7 @@ fn of_a(id: u32) -> bool {
 
 impl World<'_, '_> {
     fn category(&self, id: u32) -> WmmAccessCategory {
-        if id == REPLY {
+        if matches!(id, REPLY | NULL) {
             return WmmAccessCategory::Voice;
         }
         let tid = if of_a(id) {
@@ -191,9 +196,14 @@ impl World<'_, '_> {
     /// Each publication ([`sent`]), the reply by its name.
     fn chains(&self) -> Vec<(Vec<u32>, bool, bool)> {
         let mut chains = sent(&self.around);
-        for (ids, ..) in &mut chains {
+        let published = self.around.port.published().iter();
+        for ((ids, ..), went) in chains.iter_mut().zip(published) {
             if ids.is_empty() {
-                ids.push(REPLY);
+                ids.push(if went.frames[0][0] == 0xc8 {
+                    NULL
+                } else {
+                    REPLY
+                });
             }
         }
         chains
@@ -337,7 +347,7 @@ impl World<'_, '_> {
                 }
                 polls(&mut *self.engine, &mut self.around);
                 // What the network said to wait counts until its answer.
-                if self.is == Is::Asleep(Open::None) && (!before.2.is_empty() || self.granted()) {
+                if self.is == Is::Asleep(Open::None) {
                     self.is = Is::Asleep(Open::Asked);
                 }
             }
@@ -402,7 +412,7 @@ impl World<'_, '_> {
         }
         // A chain from before the sleep, delivered while the poll is owed: the client takes it
         // for the answer.
-        if delivered && of_a(ended) && self.is == Is::Asleep(Open::Asked) {
+        if delivered && of_a(ended) && matches!(self.is, Is::Asleep(Open::Asked | Open::Empty)) {
             self.is = Is::Asleep(Open::None);
             self.reached.push(Fact::AnsweredByAnother);
         }
@@ -440,7 +450,16 @@ impl World<'_, '_> {
             };
             match open {
                 Open::None => self.problems.push("Z1 a chain to a client that sleeps"),
-                Open::Asked => {
+                Open::Asked if id == NULL && (!waits.is_empty() || self.granted()) => {
+                    self.problems.push("Z7 a Null though something waits");
+                }
+                Open::Asked | Open::Empty if id == NULL => {
+                    self.reached.push(Fact::AnsweredByNothing);
+                }
+                Open::Empty if id != REPLY => {
+                    self.problems.push("Z7 what came behind the poll");
+                }
+                Open::Asked | Open::Empty => {
                     self.reached.push(match id {
                         REPLY => Fact::AnsweredByTheReply,
                         _ if self.replied => Fact::AnsweredBehindTheReply,
@@ -466,18 +485,26 @@ impl World<'_, '_> {
         }
         self.read = self.chains().len();
         let settled = self.around.net.held.is_empty();
-        if self.is == Is::Asleep(Open::Asked) && waits.is_empty() && settled {
-            self.is = Is::Asleep(Open::None);
-            self.reached.push(Fact::AnsweredByNothing);
+        // Data from before the sleep answers it, or misses and waits. A frame of the engine's own is
+        // no more than the Null that would go: it answers, or that does.
+        let nothing = waits.is_empty()
+            && !self.granted()
+            && matches!(self.a_on_air(), None | Some(REPLY | NULL));
+        if self.is == Is::Asleep(Open::Asked) && nothing {
+            self.is = Is::Asleep(Open::Empty);
         }
         let mut goes = self.laid();
         goes.extend(self.around.net.offered());
         goes.extend(self.reply_waits());
+        if self.on_air(WmmAccessCategory::Voice) != Some(NULL) {
+            goes.push(NULL);
+        }
         // An open poll that was answered waits for its own MSDU alone.
         goes.retain(|id| {
             !of_a(*id)
                 || match self.is {
-                    Is::Awake | Is::Asleep(Open::Asked) => true,
+                    Is::Awake | Is::Asleep(Open::Asked) => *id != NULL,
+                    Is::Asleep(Open::Empty) => matches!(*id, NULL | REPLY),
                     Is::Asleep(Open::By(first)) => *id == first,
                     Is::Asleep(Open::None) | Is::Gone => false,
                 }

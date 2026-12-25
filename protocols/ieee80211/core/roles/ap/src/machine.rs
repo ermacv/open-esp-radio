@@ -47,9 +47,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     SupportedEdca, SupportedFilter,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    BssCommand, BssEnd, BssFacts, BssSays, Client as DataClient, ClientCommand, ClientEnd,
-    FrameClass, FrameEnd, FrameOrder, FrameTo, NewKey, NotStarted, QueryCommand, QueryEnd,
-    QueryWord, SaysHow, Then, Unsent,
+    BssCommand, BssEnd, BssFacts, BssSays, BssSwitch, Client as DataClient, ClientCommand,
+    ClientEnd, FrameClass, FrameEnd, FrameOrder, FrameTo, NewKey, NotStarted, QueryCommand,
+    QueryEnd, QueryWord, SaysHow, Switches, Then, Unsent,
 };
 use oer_protocols_ieee80211_core_datapath::plane::{BssData, HtLimits, PeerLink};
 use oer_protocols_ieee80211_core_security_rsn::{
@@ -66,6 +66,7 @@ use oer_protocols_ieee80211_core_upper_mac::management::unicast;
 use oer_protocols_ieee80211_core_upper_mac::protection::{BasicRates, BssProtection};
 use oer_protocols_ieee80211_core_upper_mac::rate_selection::management_rate;
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
+use oer_protocols_ieee80211_wire::ap::profile::ApChannelError;
 use oer_protocols_ieee80211_wire::ap::{
     AP_ASSOCIATION_RESPONSE_LEN, ApAssociationAnswer, ApAssociationAsked, ApAssociationRefusal,
     ApAssociationResponse, ApAssociationSecurityObservation, ApDataFrame, ApManagementRequest,
@@ -76,7 +77,8 @@ use oer_protocols_ieee80211_wire::ap::{
 };
 use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpPacketNumber};
-use oer_protocols_ieee80211_wire::channel::ChannelWidth;
+use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
+use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
 use oer_protocols_ieee80211_wire::data::{
     DataHeaderTemplate, DataInterfaceRole, IEEE80211_LEGACY_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN,
     PeerQos, decapsulate_data_frames,
@@ -218,12 +220,28 @@ enum Reply<T> {
     Owed(IndividualAddress, T),
 }
 
+/// What the application ordered of the network's channel and the engine was not told.
+#[derive(Clone, Copy, Debug)]
+enum Moves {
+    Nothing,
+    Owed(BssSwitch),
+}
+
+/// What a switch that the engine was told came to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Switched {
+    Nothing,
+    /// The application is to be told.
+    Told(Switches),
+}
+
 /// What [`Reply`] says.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Say {
     Authentication(StatusCode),
     AssociationRefused(ApAssociationAsked, ApAssociationRefusal),
     Deauthentication(ReasonCode),
+    Disassociation(ReasonCode),
 }
 
 /// The access point with a place for each of `CLIENTS` clients, and one for
@@ -268,6 +286,9 @@ pub struct AccessPoint<
     courier: Courier<T, K, CLIENTS>,
     /// What the engine was told last that the members ask of every transmitter.
     protection: ApBssProtection,
+    moves: Moves,
+    /// What the last one that the engine was told came to, until the application is.
+    switched: Switched,
     places: [Place; CLIENTS],
     reply: Reply<Say>,
     /// The SAE exchanges of a WPA3 network, none for another. They lie beside
@@ -300,6 +321,8 @@ pub enum ApNotice<const CLIENTS: usize> {
         address: IndividualAddress,
         cause: ApLeaveCause,
     },
+    /// What became of a switch that was taken ([`AccessPoint::switch`]).
+    Switches(Switches),
     /// The network is down: no client, no key and no frame of it is left.
     Stopped,
 }
@@ -373,6 +396,15 @@ pub enum ApStartRefused {
     NoRandom,
     /// The access point gave its permits back ([`AccessPoint::give`]).
     NoPermits,
+}
+
+/// Why the network does not move to another channel.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ApSwitchRefused {
+    /// It does not serve.
+    NotServing,
+    /// Its advertisement cannot be sent there.
+    Channel(ApChannelError),
 }
 
 /// The network does not run, or stops already.
@@ -703,6 +735,8 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
                 life: Life::Bare,
                 courier: Courier::new(permits),
                 protection: ApBssProtection::default(),
+                moves: Moves::Nothing,
+                switched: Switched::Nothing,
                 places: [const { Place::new() }; CLIENTS],
                 reply: Reply::None,
                 pmksa: PmksaCache::new(),
@@ -825,6 +859,32 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
         Ok(())
     }
 
+    /// Move the network to `target` at the first target time of its beacons that is not before `at`:
+    /// until then its beacons and Probe Responses say so, and `mode` whether its clients may
+    /// transmit. A later order takes the place of this one, until the switch begins.
+    /// [`ApNotice::Switches`] tells when that is, or that it is too late.
+    ///
+    /// From the switch on the network says nothing of itself, until [`Self::stop`]: nothing moves the
+    /// radio here.
+    ///
+    /// # Errors
+    ///
+    /// Nothing changed.
+    pub fn switch(
+        &mut self,
+        target: Channel,
+        mode: ChannelSwitchMode,
+        at: Instant,
+    ) -> Result<(), ApSwitchRefused> {
+        if self.phase() != Phase::Serving {
+            return Err(ApSwitchRefused::NotServing);
+        }
+        let target =
+            ApChannel::new(target, &self.config.advertisement).map_err(ApSwitchRefused::Channel)?;
+        self.moves = Moves::Owed(BssSwitch { target, mode, at });
+        Ok(())
+    }
+
     /// Remove the client of `address`.
     ///
     /// # Errors
@@ -865,6 +925,8 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
     fn close(&mut self) {
         self.exchanges.stop();
         self.pmksa.clear();
+        self.moves = Moves::Nothing;
+        self.switched = Switched::Nothing;
         if let Reply::Owed(..) = self.reply {
             self.reply = Reply::None;
         }
@@ -901,6 +963,13 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
             // One that found the interface stopped is told again with the next run.
             BssEnd::Protected(ticket, _) => {
                 let _: Option<()> = self.courier.protected(ticket);
+            }
+            BssEnd::Switches(ticket, switches) => {
+                if let Some(()) = self.courier.switches(ticket)
+                    && self.phase() == Phase::Serving
+                {
+                    self.switched = Switched::Told(switches);
+                }
             }
             BssEnd::Stopped(ticket, room) => {
                 if let Some(()) = self.courier.stopped(ticket, room)
@@ -981,14 +1050,18 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
     /// SOURCE(esp32s31): reasons 6 and 7, pinned
     /// `libnet80211.a[ieee80211_hostap.o]::hostap_input` +0x1f0..0x20a and
     /// +0x5ea..0x5fe.
+    ///
+    /// DEPARTURE: one that is authenticated and not associated is told a Disassociation, by the
+    /// owner's word of 2026-12-25, where the vendor sends a Deauthentication: it stays
+    /// authenticated and associates at once. SOURCE: IEEE Std 802.11-2024, 11.3.5.1.
     pub fn stranger(&mut self, address: IndividualAddress) -> ApReceived {
         let Some(mut door) = self.door() else {
             return ApReceived::Dropped(ApDrop::NotServing);
         };
-        let reason = match client_of(door.places, address.get()) {
-            None => ReasonCode::INVALID_CLASS2_FRAME,
+        let says = match client_of(door.places, address.get()) {
+            None => Say::Deauthentication(ReasonCode::INVALID_CLASS2_FRAME),
             Some(client) => match client.entry(door.places).client {
-                Client::Authenticated(_) => ReasonCode::INVALID_CLASS3_FRAME,
+                Client::Authenticated(_) => Say::Disassociation(ReasonCode::INVALID_CLASS3_FRAME),
                 Client::Free
                 | Client::Associating(_)
                 | Client::Handshaking(_)
@@ -997,7 +1070,7 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
                 | Client::Left(..) => return ApReceived::Dropped(ApDrop::State),
             },
         };
-        door.say(address, Say::Deauthentication(reason))
+        door.say(address, says)
     }
 
     /// Take one received frame: a management frame to the access point, or
@@ -1170,6 +1243,8 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
             life,
             courier,
             protection,
+            moves,
+            switched,
             places,
             reply,
             exchanges,
@@ -1208,6 +1283,15 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
         if serves.is_some() && *protection != asked && courier.may_protect() {
             *protection = asked;
             return Owed::command(courier.protect(asked));
+        }
+        if let Switched::Told(switches) = core::mem::replace(switched, Switched::Nothing) {
+            return Owed::Act(Act::Notify(ApNotice::Switches(switches)));
+        }
+        if serves.is_some()
+            && courier.may_switch()
+            && let Moves::Owed(switch) = core::mem::replace(moves, Moves::Nothing)
+        {
+            return Owed::command(courier.switch(switch));
         }
         // A network that begins or ended has no client.
         if serves.is_none() && security.phase() != Phase::Stopping {
@@ -1261,6 +1345,9 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
                 }
                 Say::Deauthentication(reason) => {
                     desk.disconnect(whose, to, ApPeerDisconnectKind::Deauthentication, reason)
+                }
+                Say::Disassociation(reason) => {
+                    desk.disconnect(whose, to, ApPeerDisconnectKind::Disassociation, reason)
                 }
             });
         }

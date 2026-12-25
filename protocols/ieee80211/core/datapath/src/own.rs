@@ -38,7 +38,9 @@ use oer_protocols_ieee80211_wire::management::{MANAGEMENT_HEADER_LEN, Management
 use oer_protocols_ieee80211_wire::management_protection::{SaQuery, SaQueryTransaction};
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
-use oer_protocols_ieee80211_wire::station_power_save::{StaNullDataFrame, StaPowerManagement};
+use oer_protocols_ieee80211_wire::station_power_save::{
+    ApNullFrame, StaNullDataFrame, StaPowerManagement,
+};
 
 use crate::names::PeerOf;
 use crate::numbers::{Drawn, KeyNumbers, KeySerial};
@@ -80,6 +82,8 @@ pub(crate) enum OwnKind {
     Null(StaPowerManagement),
     /// The SA Query Request that the access point's controller asked for.
     Query,
+    /// The Null that answers a client's poll which finds nothing.
+    Empty,
     /// The controller's own.
     Given,
 }
@@ -97,6 +101,8 @@ pub(crate) enum Owed {
     Null(StaPowerManagement),
     /// The question to a client whether it holds its association (IEEE Std 802.11-2024, 11.13).
     Query(SaQueryTransaction),
+    /// To a client that polled when nothing waited for it: a Null, which says so.
+    Empty,
 }
 
 impl Owed {
@@ -114,6 +120,7 @@ impl Owed {
             Self::Ask(ask, _) => (OwnKind::Ask(ask.tid), WmmAccessCategory::Voice),
             Self::Null(power) => (OwnKind::Null(*power), WmmAccessCategory::Voice),
             Self::Query(_) => (OwnKind::Query, WmmAccessCategory::Voice),
+            Self::Empty => (OwnKind::Empty, WmmAccessCategory::Voice),
         }
     }
 }
@@ -341,7 +348,7 @@ impl<X> Linked<X> {
         let mut block = port.lend_block().map_err(|_| NotWritten::NoBuffer)?;
         let sealed = match owed {
             Owed::Reply(..) | Owed::Ask(..) | Owed::Query(_) => self.link.management,
-            Owed::Request(..) | Owed::Null(_) => FrameProtection::Unprotected,
+            Owed::Request(..) | Owed::Null(_) | Owed::Empty => FrameProtection::Unprotected,
         };
         let drawn = match sealed {
             FrameProtection::Unprotected => None,
@@ -393,6 +400,17 @@ impl<X> Linked<X> {
                     power_management: *power,
                 };
                 (sequence, write(block.octets(), &[&null.to_bytes()]))
+            }
+            Owed::Empty => {
+                let sequence = own.take();
+                let (null, length) = ApNullFrame {
+                    client: header.receiver(),
+                    bssid: header.transmitter(),
+                    sequence_number: sequence,
+                    qos: header.peer_qos(),
+                }
+                .to_bytes();
+                (sequence, write(block.octets(), &[length.prefix(&null)]))
             }
             Owed::Request(tid, head) => {
                 let request = encode_block_ack_request(
@@ -710,6 +728,7 @@ pub(crate) fn manner(
             | OwnKind::Ask(_)
             | OwnKind::Null(_)
             | OwnKind::Query
+            | OwnKind::Empty
             | OwnKind::Given => TxResponse::Ack,
         },
         until: match kind {
@@ -719,6 +738,7 @@ pub(crate) fn manner(
             | OwnKind::Request(_)
             | OwnKind::Null(_)
             | OwnKind::Query
+            | OwnKind::Empty
             | OwnKind::Given => None,
         },
     }

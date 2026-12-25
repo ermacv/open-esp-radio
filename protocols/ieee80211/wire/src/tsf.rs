@@ -164,6 +164,20 @@ impl Tbtt {
         Self(tsf.periods(NonZeroDomainDuration::from_micros(interval.micros())))
     }
 
+    /// The first one of `interval` that is not before `tsf`.
+    pub fn not_before(interval: BeaconInterval, tsf: TsfInstant) -> Self {
+        let last = Self::last(interval, tsf);
+        match last.at(interval) {
+            Some(at) if at < tsf => last.next(),
+            Some(_) | None => last,
+        }
+    }
+
+    /// How many lie between `earlier` and it; none when it is not behind.
+    pub const fn behind(self, earlier: Self) -> u64 {
+        self.0.saturating_sub(earlier.0)
+    }
+
     /// The one behind it; past the last that has a number, itself.
     #[must_use]
     pub const fn next(self) -> Self {
@@ -258,6 +272,11 @@ mod tests {
             assert_eq!(last(tsf).at(interval), Some(TsfInstant::from_micros(tsf)));
         }
         assert_eq!(last(u64::MAX).next().at(interval), None);
+        let first = |tsf| Tbtt::not_before(interval, TsfInstant::from_micros(tsf));
+        assert_eq!(first(0), Tbtt::FIRST);
+        assert_eq!([1, 102_400].map(first), [Tbtt::FIRST.next(); 2]);
+        assert_eq!(first(102_401).behind(Tbtt::FIRST), 2);
+        assert_eq!(Tbtt::FIRST.behind(first(1)), 0);
     }
 
     #[test]

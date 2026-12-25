@@ -15,6 +15,7 @@ use oer_protocols_ieee80211_wire::ap::profile::{
 };
 use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
 use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
+use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
 use oer_protocols_ieee80211_wire::extensions::wmm::{TxopLimit, Uapsd, WmmAcParameters};
 use oer_protocols_ieee80211_wire::ht::{HtCapabilityInfo, HtLocalCapabilities};
 use oer_protocols_ieee80211_wire::management::CapabilityInformation;
@@ -424,5 +425,186 @@ fn a_stop_ends_the_beacons() {
         let end = engine.bss_ended(&mut around.port).expect("the stop ended");
         assert!(matches!(end.part().1, BssEndWord::Stopped(Some(_))));
         assert_eq!(around.port.published().len(), 1);
+    });
+}
+
+/// Order the switch at the first target time not before `at`: what became of it.
+pub(super) fn orders<'id>(
+    engine: &mut Two<'_, 'id>,
+    around: &mut Beside<'id>,
+    at: u64,
+) -> Switches {
+    let target = Channel::ghz2_4(11, ChannelWidth::Mhz20).unwrap();
+    let switch = BssSwitch {
+        target: ApChannel::new(target, &ADVERTISEMENT).unwrap(),
+        mode: ChannelSwitchMode::StopTransmitting,
+        at: Instant::from_micros(at),
+    };
+    let command = BssCommand::Switch(tickets().switch, switch);
+    let _ = engine.bss(command, &mut around.turn());
+    let end = engine
+        .bss_ended(&mut around.port)
+        .expect("it ends as it is taken");
+    let BssEndWord::Switches(switches) = end.part().1 else {
+        panic!("another command ended");
+    };
+    switches
+}
+
+/// What each beacon and Probe Response that went says of a switch: its mode, the channel's number and
+/// the count.
+fn announced(around: &Beside<'_>) -> Vec<(u8, Option<[u8; 3]>)> {
+    let frames = around.port.published().iter().flat_map(|went| &went.frames);
+    frames
+        .map(|frame| {
+            let mut rest = &frame[36..];
+            while rest.len() > 2 && rest[0] != 37 {
+                rest = &rest[2 + usize::from(rest[1])..];
+            }
+            let said = (rest.len() > 2).then(|| [rest[2], rest[3], rest[4]]);
+            (frame[0], said)
+        })
+        .collect()
+}
+
+/// A switch is counted by the target times and not by the beacons that went: one that was missed
+/// counts. From it on the BSS says nothing of itself, whoever asks, and nothing wants a turn for it.
+#[test]
+fn a_switch_is_announced_by_the_target_times_and_ends_what_the_bss_says() {
+    for queue in QUEUES {
+        on(queue, |engine, mut around| {
+            start(engine, &mut around, 1);
+            settle(engine, &mut around);
+            // Any instant: the switch is at the first target time that is not before it.
+            let begins = Switches::At(Instant::from_micros(5 * INTERVAL));
+            assert_eq!(orders(engine, &mut around, 4 * INTERVAL + 1), begins);
+            asks(engine, &mut around, 0x70, SSID);
+            settle(engine, &mut around);
+            pass_to(engine, &mut around, INTERVAL + 10);
+            // Nobody had a turn at the second.
+            around.micros = 3 * INTERVAL + 10;
+            let _ = engine.due(&mut around.turn());
+            settle(engine, &mut around);
+            asks(engine, &mut around, 0x71, SSID);
+            settle(engine, &mut around);
+            pass_to(engine, &mut around, 7 * INTERVAL);
+            asks(engine, &mut around, 0x72, SSID);
+            settle(engine, &mut around);
+            assert_eq!(
+                announced(&around),
+                [
+                    (0x80, None),
+                    (0x50, Some([1, 11, 5])),
+                    (0x80, Some([1, 11, 4])),
+                    (0x80, Some([1, 11, 2])),
+                    (0x50, Some([1, 11, 2])),
+                    (0x80, Some([1, 11, 1])),
+                ]
+            );
+            assert_eq!(engine.deadline(), None);
+            // It began, and is not taken back.
+            assert_eq!(
+                orders(engine, &mut around, 20 * INTERVAL),
+                Switches::TooLate
+            );
+        });
+    }
+}
+
+/// One before which no beacon goes any more changes nothing, and neither does it to the switch
+/// that is announced. A later order takes the place of the last.
+#[test]
+fn a_switch_needs_a_beacon_before_it_and_the_last_order_holds() {
+    on(BeaconQueue::Apart, |engine, mut around| {
+        start(engine, &mut around, 1);
+        settle(engine, &mut around);
+        for at in [0, 10, INTERVAL] {
+            assert_eq!(orders(engine, &mut around, at), Switches::TooLate);
+        }
+        let begins = |interval| Switches::At(Instant::from_micros(interval * INTERVAL));
+        assert_eq!(orders(engine, &mut around, 9 * INTERVAL), begins(9));
+        assert_eq!(orders(engine, &mut around, INTERVAL), Switches::TooLate);
+        pass_to(engine, &mut around, INTERVAL + 10);
+        assert_eq!(orders(engine, &mut around, 3 * INTERVAL), begins(3));
+        pass_to(engine, &mut around, 9 * INTERVAL);
+        let said: Vec<_> = announced(&around)
+            .into_iter()
+            .map(|(_, said)| said)
+            .collect();
+        assert_eq!(said, [None, Some([1, 11, 8]), Some([1, 11, 1])]);
+    });
+}
+
+/// The count of a switch that is farther than its field says is not cut: the announcement begins as
+/// it fits.
+#[test]
+fn a_far_switch_is_announced_once_its_count_fits() {
+    on(BeaconQueue::Apart, |engine, mut around| {
+        start(engine, &mut around, 1);
+        settle(engine, &mut around);
+        let _ = orders(engine, &mut around, 257 * INTERVAL);
+        pass_to(engine, &mut around, 3 * INTERVAL + 10);
+        let said: Vec<_> = announced(&around)
+            .into_iter()
+            .map(|(_, said)| said)
+            .collect();
+        assert_eq!(said, [None, None, Some([1, 11, 255]), Some([1, 11, 254])]);
+    });
+}
+
+/// Without a BSS nothing moves; and the next one knows nothing of the last one's switch.
+#[test]
+fn a_switch_is_its_bsss_alone() {
+    on(BeaconQueue::Apart, |engine, mut around| {
+        assert_eq!(orders(engine, &mut around, INTERVAL), Switches::Stopped);
+        for _ in 0..2 {
+            start(engine, &mut around, 1);
+            settle(engine, &mut around);
+            let begins = engine.deadline().unwrap().as_micros() + INTERVAL;
+            assert_eq!(
+                orders(engine, &mut around, begins),
+                Switches::At(Instant::from_micros(begins))
+            );
+            let stop = BssCommand::Stop(tickets().stop);
+            let _ = engine.bss(stop, &mut around.turn());
+            settle(engine, &mut around);
+            let end = engine.bss_ended(&mut around.port).expect("it stops");
+            assert!(matches!(end.part().1, BssEndWord::Stopped(Some(_))));
+        }
+        assert_eq!(announced(&around), [(0x80, None), (0x80, None)]);
+    });
+}
+
+/// Whoever had no turn from before the last announcement to behind the switch sends nothing then,
+/// and an answer that the air did not take before the switch does not go behind it.
+#[test]
+fn nothing_goes_late_behind_a_switch() {
+    on(BeaconQueue::Apart, |engine, mut around| {
+        start(engine, &mut around, 1);
+        settle(engine, &mut around);
+        let _ = orders(engine, &mut around, 2 * INTERVAL);
+        around.micros = 2 * INTERVAL + 10;
+        let _ = engine.due(&mut around.turn());
+        settle(engine, &mut around);
+        assert_eq!(announced(&around), [(0x80, None)]);
+        assert_eq!(engine.deadline(), None, "nothing is due any more");
+    });
+    on(BeaconQueue::Apart, |engine, mut around| {
+        start(engine, &mut around, 1);
+        settle(engine, &mut around);
+        let _ = orders(engine, &mut around, 2 * INTERVAL);
+        pass_to(engine, &mut around, 2 * INTERVAL - 100);
+        // One is on the air, and another waits behind it.
+        around.port.set_air(WmmAccessCategory::Voice, Air::Hold);
+        asks(engine, &mut around, 0x70, SSID);
+        asks(engine, &mut around, 0x71, SSID);
+        pass_to(engine, &mut around, 2 * INTERVAL + 10);
+        around.port.set_air(WmmAccessCategory::Voice, Air::NoAck);
+        settle(engine, &mut around);
+        let went: Vec<_> = announced(&around)
+            .into_iter()
+            .map(|(kind, _)| kind)
+            .collect();
+        assert_eq!(went, [0x80, 0x80, 0x50]);
     });
 }
