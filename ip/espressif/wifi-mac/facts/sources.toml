@@ -596,6 +596,11 @@ kind = "unattested-hil-observation"
 description = "SOURCE: s31-a (receiver, esp32s31-rx-ring) and s31-b (sender, esp32s31-case-c-sender) rev v0.0, images built from b9341abce (branch measure/750-r9-r10), lease 3430, channel 13, 20 MHz, 6 Mb/s, 2026-12-24, radio-pair-1798117559345227209.json SHA-256 6df9b42b26feec7eedbf0bd0181ad185a3274a5a38c478f8459cf48dee390449, case management: the sender's MAC sealed eight SA Query Requests laid open behind their CCMP headers, published under key entry 0 as its Data frames are. The four received with MGMT_RX_CRYPTO_ENABLED clear were opened by the host with the standard's nonce for a management frame (IEEE Std 802.11-2020, 12.5.3.3.4); the four received with it set were opened by the receiver's MAC."
 
 [[sources]]
+id = "HW_WIFIMAC_TX_OPEN_OVER_A_KEY_20261223"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-b rev v0.0 (sender, esp32s31-case-c-sender) to s31-a (receiver, esp32s31-rx-ring), both after a verified power cycle, built from b11c4fd58, radio-pair case keyed, 6 Mb/s, 2026-12-23, radio-pair-1798045493364633542.json SHA-256 e22fc3af3127264379ab587028450e2a93b1bbc0d55c619aed833870cf639347: the peer's pairwise CCMP-128 key lay in the sender's key entry 0, and 200 open frames and 200 that the MAC sealed went alternately, every one naming entry 0. All 200 open frames were acknowledged, and the receiver found all 200 in clear, each the pattern written: a key in the entry that an open frame names does not seal it. Not shown: a group key in entry 0 beside the pairwise key in entry 4, as a joined station holds them."
+
+[[sources]]
 id = "HW_WIFIMAC_TX_ENTRY_REQUIRED_20261117"
 kind = "unattested-hil-observation"
 description = "SOURCE: s31-a rev v0.0, probe esp32s31-mac-reset --features transmit, runs 11 to 17 (oer-notes tasks/155, 157, 158): a transmit buffer holding a bare MPDU, without the eight bytes before it and the four bytes of FCS room after it, ended at once with completion status 4, details 16 and 24, and nothing of it was on the air. With the eight bytes (the first word the MPDU's length with its FCS, the second zero) and the FCS room (6f0dac4a3), run 18's monitor saw 1 099 frames from the probe's address. Which field of a bare frame made the MAC refuse it is not established. Details: PR #1328, oer-notes research/tx-metadata-entry-2026-11-17.md."

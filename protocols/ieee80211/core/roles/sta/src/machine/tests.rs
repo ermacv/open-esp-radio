@@ -470,6 +470,8 @@ struct World<'id, const G: usize = 2> {
     /// The SPP decision the station's last pairwise installation named.
     /// What the rule set last does with protected frames.
     protection: Option<InterfaceProtection>,
+    /// Each receive rule that was set, with its protection.
+    rules: Vec<(&'static str, InterfaceProtection)>,
     /// What the station told the link's holder, in order.
     link_actions: Vec<LinkSeen>,
     /// The packet numbers the link drew for the station's protected frames.
@@ -646,6 +648,7 @@ impl<'id> World<'id> {
             link: None,
             pairwise: None,
             protection: None,
+            rules: Vec::new(),
             link_actions: Vec::new(),
             packet_numbers: Vec::new(),
             curve: CurveEngine::Runs(crate::join::sae::peer::Curve::default()),
@@ -914,6 +917,7 @@ impl<'id, const G: usize> World<'id, G> {
         };
         self.seen.push(Seen::Configure(seen));
         self.protection = Some(protection);
+        self.rules.push((seen, protection));
         assert!(!self.switches.raise(Switch::Configuring));
     }
 
@@ -4516,7 +4520,7 @@ fn review_negotiated_pmf_rejects_unprotected_deauthentication() {
 }
 
 #[test]
-fn the_receive_rule_names_the_associations_spp() {
+fn each_receive_rule_names_the_associations_spp() {
     use oer_protocols_ieee80211_core_security_rsn::frames::RsnTxFrame;
     use oer_protocols_ieee80211_wire::security::{
         Spp,
@@ -4563,8 +4567,23 @@ fn the_receive_rule_names_the_associations_spp() {
                 Some(InterfaceProtection::Ccmp128(expected))
             );
             assert!(world.station.is_connected());
-            world.command(at(34), 2, StaCommand::Disconnect).unwrap();
+            // The four rules of a background scan leave it as it is: it changes under no key.
+            world.rules.clear();
+            world
+                .command(at(34), 3, StaCommand::BackgroundScan)
+                .unwrap();
             world.run(at(34));
+            for _ in 0..3 {
+                world.advance();
+            }
+            let expected = InterfaceProtection::Ccmp128(expected);
+            assert_eq!(
+                world.rules,
+                ["scan", "bss", "bss+scan", "bss"].map(|rule| (rule, expected))
+            );
+            let now = at(5_000);
+            world.command(now, 2, StaCommand::Disconnect).unwrap();
+            world.run(now);
             assert!(
                 world.no_keys(),
                 "every key is removed for another association"
