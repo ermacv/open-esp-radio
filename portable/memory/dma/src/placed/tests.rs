@@ -2,7 +2,10 @@ extern crate std;
 
 use super::*;
 use crate::DmaWindow;
+use oer_portable_memory_placement::{OfOneTest, Own};
 use oer_portable_values_bounded::Index;
+
+oer_portable_memory_placement::own_series! { Taken; Checked; Shared; }
 
 pub struct Window;
 
@@ -30,37 +33,32 @@ impl DmaLayout for Buffers {
 
 /// The tests' own placement: a static of the test's image, never published.
 macro_rules! test_static {
-    (static $name:ident: $ty:ty = zeroed in $section:literal;) => {
+    (static $name:ident: $ty:ty = zeroed in $section:literal, for $right:ty;) => {
         // SAFETY: the test publishes no address of it to any hardware.
-        static $name: DmaStatic<$ty> = unsafe { DmaStatic::placed() };
+        static $name: DmaStatic<$right, $ty> = unsafe { DmaStatic::placed() };
     };
 }
 
 #[test]
 #[expect(unsafe_code, reason = "a test's placement")]
-fn a_placed_static_is_claimed_once_with_its_address() {
-    test_static! { static CELL: Descriptor = zeroed in "test"; }
-    let (value, at) = CELL.take().unwrap().into_parts();
+fn a_placed_static_is_given_for_its_right_with_its_address() {
+    test_static! { static CELL: Descriptor = zeroed in "test", for Own<Taken>; }
+    let (value, at) = CELL.take(Own::right()).into_parts();
     assert_eq!(value.0, [0; 3]);
     assert_eq!(at.address().get(), host_base::<Window>());
-    assert!(CELL.take().is_none());
 }
 
 #[test]
 #[expect(unsafe_code, reason = "an arena's place over a test's placement")]
-fn an_arena_over_a_dma_static_is_claimed_once() {
+fn an_arena_over_a_dma_static_has_its_buffers_once() {
     crate::arena! {
         PlacementCheck: window Window, count 1, size 64, floor 0,
-            placed by test_static in "placement_check";
+            placed by test_static in "placement_check", for Own<Checked>;
     }
     type Check = crate::arena::Arena<PlacementCheck, 64>;
-    let (_arena, mut fresh) = Check::claim().expect("the first claim");
+    let (_arena, mut fresh) = Check::claim(Own::right());
     assert!(fresh.next().is_some(), "its one buffer, fresh");
     assert!(fresh.next().is_none());
-    assert!(
-        Check::claim().is_none(),
-        "a second claim of the place is refused"
-    );
 }
 
 /// Where a part lies in its pair, by the pointers of the test's memory, is
@@ -104,11 +102,9 @@ fn each_item_of_a_run_is_addressed_where_the_run_holds_it() {
 
 #[test]
 #[expect(unsafe_code, reason = "a test's placement")]
-fn a_shared_claim_is_the_one_claim_and_has_the_same_address() {
-    test_static! { static SHARED: Descriptor = zeroed in "test"; }
-    let (value, at) = SHARED.share().unwrap().into_parts();
+fn a_shared_static_has_the_same_address() {
+    test_static! { static SHARED: Descriptor = zeroed in "test", for Own<Shared>; }
+    let (value, at) = SHARED.share(Own::right()).into_parts();
     assert_eq!(value.0, [0; 3]);
     assert_eq!(at.address().get(), host_base::<Window>());
-    assert!(SHARED.share().is_none());
-    assert!(SHARED.take().is_none());
 }

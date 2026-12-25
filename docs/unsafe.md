@@ -247,7 +247,8 @@ write it.
   which the entry of each image calls as its first statement) and gives each right once, so a right
   is a value of which there is one (`Single`).
 - `placement::Place`: memory that names its right. The right is given up for the
-  memory, so the place is opened once and holds no flag.
+  memory, so the place is opened once and holds no flag: exclusively, or shared where
+  something beside the program writes the value too, by the one `Sole`.
 - `placement::ClaimCell`: one value, lent to one holder at a time. A cell that names
   a `Single` type is filled for a value of it, which is given up: nobody fills it
   twice, and it refuses nothing. One that names none is installed by the first that
@@ -261,8 +262,7 @@ write it.
 - `placement::Ground`: octets that are nobody's to read. Borrowed whole, large and
   aligned enough by a check at build, they are the empty place of any type.
 - `placement::ZeroedStatic`: a value of zero bytes in memory the boot zeroes,
-  claimed once: exclusively, or shared where something beside the program writes
-  the value too, by the one `Sole`.
+  claimed once.
 - `placement::retained`: a record a reset may leave behind. Its bytes may be any,
   so its type takes every bit pattern; its claim lies in memory every boot
   zeroes, so a reset never leaves it held.
@@ -281,7 +281,8 @@ with it.
 
 - A buffer has one `Handle`. Held, it gives slices; lent, it gives nothing, not
   even the bytes the hardware shares below the slices. The brand of an arena names
-  its one place, whose type names the brand, and the place gives its value once.
+  its one place, whose type names the brand, and the right that opens it, of which
+  there is one.
 - A lent buffer comes back by `Released::assume`, and is read while it is lent by
   `Quiet::assume`. Both are claims about the hardware, made only by the HAL's atom
   that observed it, with the record of its stand run: a unit exchanged after its
@@ -292,9 +293,9 @@ with it.
   placed value gives one: its own, or that of a part, made of the value's type.
 - A static the hardware reaches is a `DmaStatic`, made only by `dma_static!`: the
   macro names the section, whose output the render gives only a region with the
-  DMA property, and asks that the value's type names that window; the claim gives
-  the value once. A value the hardware writes is
-  shared from the claim on (`SharedPlaced`, an arena's place): an exclusive
+  DMA property, and asks that the value's type names that window; it is a `Place`,
+  whose one right gives the value once. A value the hardware writes is
+  shared from then on (`SharedPlaced`, an arena's place): an exclusive
   reference would promise that nobody else writes it.
 - `VolatileCell` is a word of a layout the hardware shares for good: it is read
   and written by its accessors and lies under no slice.

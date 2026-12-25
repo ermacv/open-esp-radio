@@ -1,7 +1,7 @@
 error[E0308]: mismatched types
-  --> tests/ui/arena_floor_needs_a_handle.rs:33:17
+  --> tests/ui/arena_floor_needs_a_handle.rs:34:17
    |
-33 |     arena.floor(lent).copy() // ui-error: E0308
+34 |     arena.floor(lent).copy() // ui-error: E0308
    |           ----- ^^^^ expected `&Handle<Rx>`, found `&BufferIndex<Rx>`
    |           |
    |           arguments to this method are incorrect

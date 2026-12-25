@@ -1,10 +1,10 @@
 error[E0080]: evaluation panicked: a buffer has bytes above its floor
-  --> tests/ui/arena_geometry_is_checked_at_build.rs:32:1
+  --> tests/ui/arena_geometry_is_checked_at_build.rs:33:1
    |
-32 | / oer_portable_memory_dma::arena! { // ui-error: E0080
-33 | |     pub Tx: window Window, count 4, size 64, floor 64,
-34 | |         placed by place in ".dma.bss.ui_tx";
-35 | | }
+33 | / oer_portable_memory_dma::arena! { // ui-error: E0080
+34 | |     pub Tx: window Window, count 4, size 64, floor 64,
+35 | |         placed by place in ".dma.bss.ui_tx", for Next<Program>;
+36 | | }
    | |_^ evaluation of `_::_` failed here
    |
    = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the macro `oer_portable_memory_dma::arena` (in Nightly builds, run with -Z macro-backtrace for more info)

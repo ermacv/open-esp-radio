@@ -16,7 +16,7 @@ use oer_portable_memory_dma::{
     arena::{Arena, ArenaPlace, Brand, Handle, Span},
     placed::SharedPlaced,
 };
-use oer_portable_memory_placement::{Occupied, zeroed::ZeroedStatic};
+use oer_portable_memory_placement::{Occupied, OfOneTest};
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_time_model::VirtualCounter;
 use oer_portable_values_bounded::Index;
@@ -325,8 +325,8 @@ impl Links {
 
 /// The tests' own placement: a static of the test's image, never published.
 macro_rules! test_static {
-    (static $name:ident: $ty:ty = zeroed in $section:literal;) => {
-        static $name: oer_portable_memory_dma::placed::DmaStatic<$ty> =
+    (static $name:ident: $ty:ty = zeroed in $section:literal, for $right:ty;) => {
+        static $name: oer_portable_memory_dma::placed::DmaStatic<$right, $ty> =
             // SAFETY: the test publishes no address of it to any hardware.
             unsafe { oer_portable_memory_dma::placed::DmaStatic::placed() };
     };
@@ -348,9 +348,11 @@ macro_rules! brand {
     ($name:ident) => {
         #[expect(unsafe_code, reason = "the tests' placement")]
         mod $name {
+            oer_portable_memory_placement::own_series! { pub(crate) Series; }
             oer_portable_memory_dma::arena! {
                 pub(crate) Rx: window crate::layouts::DmaWindow, count 8, size 128, floor 64,
-                    placed by test_static in ".dma.bss.receive_test";
+                    placed by test_static in ".dma.bss.receive_test",
+                        for oer_portable_memory_placement::Own<Series>;
             }
         }
     };
@@ -381,14 +383,14 @@ fn mac() -> RadioAccess<HostMemory<'static>> {
     RadioAccess::from_clocked(words.owners().registers, StationWakeState::default())
 }
 
-fn bench<B: Brand<Window = DmaWindow, Place = ArenaPlace<B, BYTES>>>() -> Bench<B> {
-    let (arena, fresh) = Arena::<B, BYTES>::claim().unwrap();
+fn bench<B: Brand<Window = DmaWindow, Place = ArenaPlace<B, BYTES>, Right: OfOneTest>>() -> Bench<B>
+{
+    let (arena, fresh) = Arena::<B, BYTES>::claim(B::Right::right());
     let mut fresh: Vec<_> = fresh.collect();
     let spares = fresh.split_off(RING);
     let ring: [Handle<B>; RING] = fresh.try_into().ok().unwrap();
-    let table: &'static ZeroedStatic<RxDescriptors<RING>> =
-        Box::leak(Box::new(ZeroedStatic::new()));
-    let table = RxTable::new(SharedPlaced::host(table, TABLE_BASE).unwrap());
+    let table = Box::leak(Box::new(bytemuck::Zeroable::zeroed()));
+    let table = RxTable::new(SharedPlaced::host(table, TABLE_BASE));
     let place: &'static mut MaybeUninit<Ring<B>> = Box::leak(Box::new(MaybeUninit::uninit()));
     let parts = RxRingParts {
         table,

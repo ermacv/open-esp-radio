@@ -18,6 +18,7 @@ use core::task::Poll;
 use oer_hil_services_radio_pair::{self as service, Refusal, SenderCommand, SenderRequest};
 use oer_portable_machine_mmio::LayoutWord;
 use oer_portable_memory_dma::arena::{Arena, Handle};
+use oer_portable_memory_placement::{Next, Rights};
 use oer_portable_records_diagnostics::{Name, name};
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_embassy::EmbassyClock;
@@ -62,11 +63,16 @@ oer_portable_memory_dma::arena! {
     /// The sender's receive buffers.
     pub(crate) SenderRx: window DmaWindow, count 8, size 256, floor 64,
         placed by oer_soc_espressif_esp32s31_hal::dma_static
-        in block "case_c_sender_rx";
+        in block "case_c_sender_rx", for OfRx;
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
-    static RX_TABLE: RxDescriptors<RING> = zeroed in block "case_c_sender_rx_table";
+    static RX_TABLE: RxDescriptors<RING> = zeroed in block "case_c_sender_rx_table", for OfRxTable;
 }
+/// The rights of the DMA memory, behind the radio's place.
+type OfRx = Next<oer_soc_espressif_esp32s31_composition::start::First>;
+type OfRxTable = Next<OfRx>;
+type OfTx = Next<OfRxTable>;
+type OfQueues = Next<OfTx>;
 type Ring = RxRing<SenderRx, BYTES, RING, WifiRxDmaRegisters>;
 static RING_PLACE: static_cell::StaticCell<MaybeUninit<Ring>> = static_cell::StaticCell::new();
 /// The radio's domain, for the image's life: the program's first place.
@@ -111,6 +117,8 @@ pub type RadioWork = crate::radio::Work<SenderCommand, Outcome, RadioNotify>;
 /// What the radio level's task is started with, and what its end gives
 /// back whole: a second start takes exactly what the first took.
 pub struct RadioStart {
+    /// The rights of the DMA memory, whose places the first bring-up opens.
+    dma: Rights<OfRx>,
     parts: PortParts,
     link: PortLink<RadioNotify>,
     work: RadioWork,
@@ -321,7 +329,7 @@ fn main(
     }
     let observing = Observing { cold };
     let identity = Identity { seed, station, ap };
-    let (radio_place, _rights) = runtime_rights.next();
+    let (radio_place, dma) = runtime_rights.next();
     let (session, parts) = split(
         RADIO_PLACE.take(radio_place),
         runtime_radio,
@@ -354,6 +362,7 @@ fn main(
     radio_line.start(
         resting,
         RadioStart {
+            dma,
             parts,
             link,
             work,
@@ -755,6 +764,7 @@ fn session_future<'a>(
                 async |mint, _grant| {
                     let installed = installed::Installed::new(mint);
                     core::pin::pin!(worker(
+                        start.dma,
                         start.parts,
                         start.link,
                         start.work,
@@ -777,7 +787,8 @@ fn session_future<'a>(
             .await
         };
         match worked {
-            Ok((parts, link, work)) => RadioStart {
+            Ok((dma, parts, link, work)) => RadioStart {
+                dma,
                 parts,
                 link,
                 work,
@@ -881,12 +892,14 @@ fn next(sequence: &mut u16) -> u16 {
 /// A restart asked before the bring-up ends it, the port's parts, its ends of the
 /// link and the hand-over's end given back.
 async fn worker(
+    dma: Rights<OfRx>,
     parts: PortParts,
     link: PortLink<RadioNotify>,
     mut inbox: RadioWork,
     waits: &TaskTimer,
     installed: installed::Installed<'_>,
-) -> Result<(PortParts, PortLink<RadioNotify>, RadioWork), core::convert::Infallible> {
+) -> Result<(Rights<OfRx>, PortParts, PortLink<RadioNotify>, RadioWork), core::convert::Infallible>
+{
     let bring = loop {
         let (request, id) = inbox.next().await;
         match request {
@@ -894,7 +907,7 @@ async fn worker(
             // Before the bring-up: the end, answered before the task returns.
             SenderCommand::LevelRestart(_) => {
                 id.answer(Outcome::Ending);
-                return Ok((parts, link, inbox));
+                return Ok((dma, parts, link, inbox));
             }
             other => {
                 refuse(id, other, Refusal::NotUp);
@@ -907,7 +920,7 @@ async fn worker(
     let ended = core::pin::pin!(serving(
         bring,
         &timer,
-        parts,
+        (dma, parts),
         &mut questions,
         &mut air,
         installed
@@ -948,10 +961,13 @@ struct Claims {
 }
 
 impl Claims {
-    fn claim(sources: &mut crate::radio::Sources) -> Result<Self, Failure> {
-        let table = RX_TABLE.share().ok_or((phase::RING, 0))?;
-        let table = RxTable::new(table);
-        let (arena, mut fresh) = Arena::<SenderRx, BYTES>::claim().ok_or((phase::RING, 2))?;
+    fn claim(dma: Rights<OfRx>, sources: &mut crate::radio::Sources) -> Result<Self, Failure> {
+        let (rx, dma) = dma.next();
+        let (rx_table, dma) = dma.next();
+        let (tx, dma) = dma.next();
+        let (queues, _left) = dma.next();
+        let table = RxTable::new(RX_TABLE.share(rx_table));
+        let (arena, mut fresh) = Arena::<SenderRx, BYTES>::claim(rx);
         let ring: [Handle<SenderRx>; RING] = first_of(&mut fresh).ok_or((phase::RING, 3))?;
         let place = RING_PLACE
             .try_init(MaybeUninit::uninit())
@@ -961,9 +977,9 @@ impl Claims {
             arena,
             ring,
             place,
-            transmit: transmit::claim(sources)?,
+            transmit: transmit::claim(tx, sources)?,
             msdu: stream::msdu()?,
-            frames: queues::Frames::claim()?,
+            frames: queues::Frames::claim(queues)?,
         })
     }
 }
@@ -974,7 +990,7 @@ impl Claims {
 async fn serving<'e, 'id>(
     bring: Reply<'e>,
     timer: &RadioTimer<'_>,
-    parts: PortParts,
+    (dma, parts): (Rights<OfRx>, PortParts),
     questions: &mut Questions<RadioNotify>,
     air: &mut MaybeUninit<transmit::Air<'id>>,
     installed: installed::Installed<'id>,
@@ -994,7 +1010,7 @@ async fn serving<'e, 'id>(
     let mut sequence: u16 = 0;
     // What can fail of the sender's own is claimed before the MAC is asked for.
     let claimed = Cold::of(identity).and_then(|mut cold| {
-        let claims = Claims::claim(&mut cold.sources)?;
+        let claims = Claims::claim(dma, &mut cold.sources)?;
         Ok((cold, claims))
     });
     let (mut cold, claims) = match claimed {
