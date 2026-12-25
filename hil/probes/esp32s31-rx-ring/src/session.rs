@@ -170,6 +170,11 @@ impl Kept<'_> {
         match command {
             ReceiverCommand::RegistrationWaits(_) => self.book.registration().into(),
             ReceiverCommand::RestoreFields(_) => self.fields.table().into(),
+            ReceiverCommand::Numbers(request) => {
+                service::NumbersRead::Page(crate::cache_windows::numbers(request.page)).into()
+            }
+            ReceiverCommand::KeepWords(request) => crate::kept_words::keep(&request).into(),
+            ReceiverCommand::KeptWords(request) => crate::kept_words::page(request.first).into(),
             ReceiverCommand::SetPasses(request) => {
                 self.policy = match request.passes {
                     service::Passes::Vendor => POLICY,
@@ -387,6 +392,7 @@ pub(crate) async fn life<N: QueueNotify>(
                 asked.answer(Err(NoRadio::Registration));
                 continue;
             };
+            crate::kept_words::registered(&mut phy);
             kept.fields.open(service::RestoreAt::Registered, &mut phy);
             let mut asked = asked;
             let mut powered = powered;

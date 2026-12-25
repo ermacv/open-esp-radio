@@ -435,6 +435,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let alarm = RadioAlarmProgram::new(chip.timg0_alarm.program, alarm_line, &on_hart);
     let pend = RadioPend::of_task(&radio_bound, pend_lines.line::<17>());
     let asked = RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>()));
+    crate::cache_windows::run(chip.cache_counters);
     let mut entropy = Entropy::new(chip.entropy, chip.cycles);
     let boot = oer_hil_agent::boot_identity(&mut entropy)?;
     let seed = entropy.random().map_err(|_| name!("entropy"; 32))?;
@@ -1434,6 +1435,9 @@ pub(crate) enum Answer {
     RestoreTable(service::RestoreTable),
     LastPassed(service::LastPassed),
     PassesSet(service::PassesSet),
+    WordsToKeep(service::WordsToKeep),
+    NumbersRead(service::NumbersRead),
+    WordsKept(service::WordsKept),
     Moved(service::Moved),
     ResetWords(service::ResetWordsRead),
     Agreed(service::Agreed),
@@ -1461,6 +1465,24 @@ impl From<service::Moved> for Answer {
 impl From<service::ResetWordsRead> for Answer {
     fn from(answer: service::ResetWordsRead) -> Self {
         Self::ResetWords(answer)
+    }
+}
+
+impl From<service::NumbersRead> for Answer {
+    fn from(answer: service::NumbersRead) -> Self {
+        Self::NumbersRead(answer)
+    }
+}
+
+impl From<service::WordsToKeep> for Answer {
+    fn from(answer: service::WordsToKeep) -> Self {
+        Self::WordsToKeep(answer)
+    }
+}
+
+impl From<service::WordsKept> for Answer {
+    fn from(answer: service::WordsKept) -> Self {
+        Self::WordsKept(answer)
     }
 }
 
@@ -1617,6 +1639,9 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::RestoreTable(answer) => frame.write(answer),
             Self::LastPassed(answer) => frame.write(answer),
             Self::PassesSet(answer) => frame.write(answer),
+            Self::WordsToKeep(answer) => frame.write(answer),
+            Self::NumbersRead(answer) => frame.write(answer),
+            Self::WordsKept(answer) => frame.write(answer),
             Self::Moved(answer) => frame.write(answer),
             Self::ResetWords(answer) => frame.write(answer),
             Self::Agreed(answer) => frame.write(answer),
@@ -1661,6 +1686,9 @@ impl oer_hil_agent::serve::Run<Owner<'_>> for ReceiverCommand {
         | ReceiverCommand::PowerWords(_)
         | ReceiverCommand::RestoreFields(_)
         | ReceiverCommand::LastPass(_)
+        | ReceiverCommand::KeepWords(_)
+        | ReceiverCommand::Numbers(_)
+        | ReceiverCommand::KeptWords(_)
         | ReceiverCommand::SetPasses(_) = self
         {
             return match owner.session.call(Ask::Host(self)).await {
@@ -1958,6 +1986,9 @@ pub(crate) fn refused(request: ReceiverCommand, refusal: Refusal) -> Answer {
         ReceiverCommand::ResetWords(_) => service::ResetWordsRead::Refused(refusal).into(),
         ReceiverCommand::LastPass(_) => service::LastPassed::Refused(refusal).into(),
         ReceiverCommand::SetPasses(_) => service::PassesSet::Refused(refusal).into(),
+        ReceiverCommand::Numbers(_) => service::NumbersRead::Refused(refusal).into(),
+        ReceiverCommand::KeepWords(_) => service::WordsToKeep::Refused(refusal).into(),
+        ReceiverCommand::KeptWords(_) => service::WordsKept::Refused(refusal).into(),
         ReceiverCommand::Marks(_) => service::Marked::Refused(refusal).into(),
         ReceiverCommand::Agreement(_) => service::Agreed::Refused(refusal).into(),
     }

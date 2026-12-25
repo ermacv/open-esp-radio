@@ -34,7 +34,19 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 18] = [
+const CASES: [Case; 21] = [
+    Case {
+        name: "cache-windows",
+        run: numbers::cache_windows,
+    },
+    Case {
+        name: "leakage",
+        run: numbers::leakage,
+    },
+    Case {
+        name: "registration-words",
+        run: kept_words::registration_words,
+    },
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -352,10 +364,12 @@ static FIRST_COLD: Mutex<Option<Vec<service::Reading>>> = Mutex::new(None);
 mod figures;
 mod first_frame;
 mod heard;
+mod kept_words;
 mod keyed;
 mod level_restart;
 mod level_wait;
 mod move_channel;
+mod numbers;
 mod queues;
 mod restore_fields;
 mod ring_full;

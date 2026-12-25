@@ -28,6 +28,7 @@ mod span;
 mod standing;
 mod table;
 mod time;
+mod written;
 
 use std::{io::Write as _, path::PathBuf, process::ExitCode};
 
@@ -140,6 +141,9 @@ enum Command {
     /// The pinned artifacts the comparisons read, one id a line (for
     /// `cargo pins fetch --chip esp32s31`).
     Pins,
+    /// The words that our registration writes over the models, with the bits
+    /// our writes decide and their end, into the file `out`.
+    Written { out: PathBuf },
     /// A pair, or every pair: the vendor's function against ours from a
     /// stated start, each case read at the bus's level with its time, and
     /// whether both ended well and ours is what the pair's expectation
@@ -761,6 +765,10 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
             ),
             0,
         )),
+        Command::Written { out } => {
+            write(out, &written::file()?)?;
+            Ok((String::new(), 0))
+        }
         Command::Pair { pair } => pair_reports(cli.root.as_deref(), *pair),
     }
 }

@@ -85,6 +85,12 @@ oer_protocols_host_link_wire::messages! {
     endpoint LastPass = "radio-pair/last-pass" => LastPassed;
     topic LastPassed = "radio-pair/last-passed";
     endpoint SetPasses = "radio-pair/set-passes" => PassesSet;
+    endpoint Numbers = "radio-pair/numbers" => NumbersRead;
+    topic NumbersRead = "radio-pair/numbers-read";
+    endpoint KeepWords = "radio-pair/keep-words" => WordsToKeep;
+    topic WordsToKeep = "radio-pair/words-to-keep";
+    endpoint KeptWords = "radio-pair/kept-words" => WordsKept;
+    topic WordsKept = "radio-pair/words-kept";
     topic PassesSet = "radio-pair/passes-set";
     endpoint Move = "radio-pair/move" => Moved;
     topic Moved = "radio-pair/moved";
@@ -2147,6 +2153,64 @@ pub enum TurnKind {
     PowerTurn,
 }
 
+/// MEASURE: the places one page names or answers.
+pub const KEEP_PAGE: usize = 16;
+/// MEASURE: the places the receiver keeps.
+pub const KEEP_PLACES: usize = 240;
+
+/// MEASURE: a word of the radio's blocks, or a byte behind the analog bus.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum RegisterPlace {
+    Word(u32),
+    Analog { block: u8, index: u8 },
+}
+
+/// MEASURE: read these places after the next registration, kept from `first` on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct KeepWords {
+    pub first: u16,
+    pub places: [Option<RegisterPlace>; KEEP_PAGE],
+}
+
+/// MEASURE: the answer to [`KeepWords`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum WordsToKeep {
+    /// The mask of the page's places that the image does not read.
+    Taken {
+        refused: u16,
+    },
+    Refused(Refusal),
+}
+
+/// MEASURE: what the last registration left at the places from `first` on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct KeptWords {
+    pub first: u16,
+}
+
+/// MEASURE: a page of what the image counted; [`LEAKAGE_ON`] turns the leakage's readings on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Numbers {
+    pub page: u8,
+}
+
+/// MEASURE: the page of [`Numbers`] that begins the leakage's readings.
+pub const LEAKAGE_ON: u8 = 255;
+
+/// MEASURE: the answer to [`Numbers`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum NumbersRead {
+    Page([u32; 32]),
+    Refused(Refusal),
+}
+
+/// MEASURE: the answer to [`KeptWords`]: each place read twice, one round after the other.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum WordsKept {
+    Page([Option<[u32; 2]>; KEEP_PAGE]),
+    Refused(Refusal),
+}
+
 /// Set the receiver's tracking passes, and take what the passes before did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct SetPasses {
@@ -2483,6 +2547,9 @@ oer_protocols_host_link_device::service! {
         RestoreFields(RestoreFields) => command restore_fields,
         LastPass(LastPass) => command last_pass,
         SetPasses(SetPasses) => command set_passes,
+        Numbers(Numbers) => command numbers,
+        KeepWords(KeepWords) => command keep_words,
+        KeptWords(KeptWords) => command kept_words,
         Move(Move) => command moved,
         ResetWords(ResetWords) => command reset_words,
         Agreement(Agreement) => command agreement,

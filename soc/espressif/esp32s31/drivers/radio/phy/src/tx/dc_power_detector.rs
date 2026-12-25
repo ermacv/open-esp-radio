@@ -333,6 +333,16 @@ fn search_within<
         })?;
         measurements = measurements.saturating_add(searched.measurements);
         let vertex = searched.vertex;
+        crate::measured::round_of(
+            usize::from(request.row.to_u8())
+                .wrapping_mul(2)
+                .wrapping_add(usize::from(component.index())),
+            vertex.code(),
+            |code| {
+                component.set(&mut working, code);
+                measure(&mut *registers, &mut *record, working)
+            },
+        )?;
         component.set(&mut working, vertex.code());
         if let crate::tx::dc_parabola::Vertex::Missed { code } = vertex {
             record.missed_vertex(crate::record::MissedVertex {

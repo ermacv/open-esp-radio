@@ -18,6 +18,8 @@ mod apart;
 // The waits' book: the radio reads it on the chip; the host tests it.
 #[cfg(any(test, target_arch = "riscv32"))]
 mod book;
+#[cfg(target_arch = "riscv32")]
+mod cache_windows;
 #[path = "../../esp32s31-case-c-sender/src/case_c.rs"]
 #[cfg_attr(
     not(test),
@@ -31,6 +33,9 @@ mod cells;
 mod channel;
 #[cfg(target_arch = "riscv32")]
 mod image;
+#[cfg(target_arch = "riscv32")]
+mod kept_words;
+#[cfg(target_arch = "riscv32")]
 #[cfg(target_arch = "riscv32")]
 #[path = "../../esp32s31-case-c-sender/src/own_run.rs"]
 mod own_run;
@@ -51,7 +56,6 @@ mod receive;
 #[cfg(target_arch = "riscv32")]
 #[path = "../../esp32s31-case-c-sender/src/restart.rs"]
 mod restart;
-#[cfg(target_arch = "riscv32")]
 mod restore;
 #[cfg(target_arch = "riscv32")]
 #[path = "../../esp32s31-case-c-sender/src/seat.rs"]

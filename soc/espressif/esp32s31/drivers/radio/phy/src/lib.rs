@@ -103,6 +103,7 @@ macro_rules! routed_field {
     };
 }
 
+pub mod measured;
 mod target_port;
 pub mod wait;
 
