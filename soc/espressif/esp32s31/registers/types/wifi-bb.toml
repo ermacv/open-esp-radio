@@ -363,7 +363,7 @@ sources = ["ROM_REV0_PHY_ANT_INIT", "S31_MMIO_DECLARED_20107120"]
 accuracy = "exact"
 
 [review.entity."ANTENNA_CONTROL_2.BITS_24_31_OPAQUE"]
-sources = ["ROM_REV0_PHY_ANT_INIT", "S31_MMIO_DECLARED_20107120"]
+sources = ["ROM_REV0_PHY_ANT_INIT", "S31_MMIO_DECLARED_20107120", "HW_S31_REGISTRATION_WORDS_READ_BACK_20261226"]
 accuracy = "exact"
 
 [review.entity."RX_11B_PATH_CONTROL_1"]
@@ -920,7 +920,7 @@ sources = ["S31_MMIO_DECLARED_20107C44"]
 sources = ["ROM_REV0_PHY_REGISTER_INITIALIZATION"]
 
 [review.entity."NOISE_FLOOR_ENABLE_1.BIT_0_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_20107C50"]
+sources = ["S31_MMIO_DECLARED_20107C50", "HW_S31_REGISTRATION_WORDS_READ_BACK_20261226"]
 
 [review.entity."CCA_COUNTER_CONTROL"]
 sources = ["ROM_REV0_PHY_CCA_COUNTER"]
@@ -983,7 +983,7 @@ sources = ["ROM_REV0_PHY_OPEN_FE_BB_CLK", "BLOB_LIBPHY_PHY_CLOSE_FE_BB_CLK"]
 accuracy = "exact"
 
 [review.entity."WORD_0C80_OPAQUE.STATE"]
-sources = ["S31_MMIO_MANUAL_20107C80"]
+sources = ["S31_MMIO_MANUAL_20107C80", "HW_S31_REGISTRATION_WORDS_READ_BACK_20261226"]
 completeness = "partial"
 
 [review.entity."WORD_0CA8_OPAQUE"]
@@ -1599,7 +1599,7 @@ write-range = { min = 0x0, max = 0xff }
 name = "BITS_24_31_OPAQUE"
 bits = "31:24"
 class = "plain"
-description = "Complete phy_ant_init writes 0x1e into bits 31:24."
+description = "Complete phy_ant_init writes 0x1e into bits 31:24. They read 0 at the registration's end."
 write-range = { min = 0x0, max = 0xff }
 
 [[registers]]
@@ -2473,6 +2473,7 @@ description = "Complete phy_noise_floor_auto_set sets bit zero."
 name = "BIT_0_OPAQUE"
 bits = "0"
 class = "plain"
+description = "Written 1, it reads 0 at the registration's end."
 
 [[registers]]
 name = "CCA_COUNTER_CONTROL"
@@ -2538,7 +2539,7 @@ description = "ROM writes all ones to open and the blob writes zero to close."
 name = "STATE"
 bits = "31:0"
 class = "write-only"
-description = "Complete observed baseband clock-gate images; constituent gate meanings remain unknown."
+description = "Complete observed baseband clock-gate images; constituent gate meanings remain unknown. The open image reads 0x3fffffff."
 values = [{ name = "CLOSED", value = 0 }, { name = "OPEN", value = 4294967295 }]
 write-values-only = true
 

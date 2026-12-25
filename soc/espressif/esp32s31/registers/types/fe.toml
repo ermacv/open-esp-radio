@@ -690,11 +690,11 @@ sources = ["ROM_REV0_PHY_WRITE_PBUS_MEM", "BLOB_LIBPHY_PHY_SET_TX_CFR_MEM", "ROM
 completeness = "partial"
 
 [review.entity."MEMORY_COMMAND.GAIN_WRITE_OR_PBUS_COMMAND_BIT_8"]
-sources = ["ROM_REV0_PHY_WRITE_PBUS_MEM", "ROM_REV0_PHY_WRITE_GAIN_MEM"]
+sources = ["ROM_REV0_PHY_WRITE_PBUS_MEM", "ROM_REV0_PHY_WRITE_GAIN_MEM", "HW_S31_REGISTRATION_WORDS_READ_BACK_20261226"]
 completeness = "partial"
 
 [review.entity."MEMORY_COMMAND.PBUS_COMMAND_BIT_9"]
-sources = ["ROM_REV0_PHY_WRITE_PBUS_MEM"]
+sources = ["ROM_REV0_PHY_WRITE_PBUS_MEM", "HW_S31_REGISTRATION_WORDS_READ_BACK_20261226"]
 
 [review.entity."MEMORY_COMMAND.TX_CFR_COMMIT"]
 sources = ["BLOB_LIBPHY_PHY_SET_TX_CFR_MEM"]
@@ -2245,13 +2245,13 @@ value-range = { min = 0x0, max = 0xff, sources = ["ROM_REV0_PHY_WRITE_PBUS_MEM",
 name = "GAIN_WRITE_OR_PBUS_COMMAND_BIT_8"
 bits = "19"
 class = "plain"
-description = "Gain-memory write selector or PBUS command bit 8."
+description = "Gain-memory write selector or PBUS command bit 8. Written 1, it reads 0 at the registration's end."
 
 [[registers.fields]]
 name = "PBUS_COMMAND_BIT_9"
 bits = "20"
 class = "plain"
-description = "PBUS command bit 9; CFR and gain-memory preserve it."
+description = "PBUS command bit 9. CFR and gain-memory store it as they read it; written 1, it reads 0 at the registration's end."
 
 [[registers.fields]]
 name = "TX_CFR_COMMIT"
