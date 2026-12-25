@@ -1,5 +1,4 @@
 # The curated ESP32-S31 CLIC block, sourced from the pinned S31 header.
-schema = 3
 
 [type]
 name = "CLIC"

@@ -1,5 +1,3 @@
-schema = 3
-
 [type]
 name = "COUNTER"
 description = "Synthetic free-running counter."

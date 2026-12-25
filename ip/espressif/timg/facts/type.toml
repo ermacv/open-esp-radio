@@ -1,7 +1,6 @@
 # The timer group's registers: imported from the pinned vendor SVD and
 # ESP-IDF headers, with the curated refinements merged in. This file is the
 # source of truth; what it cites is in sources.toml.
-schema = 3
 
 [type]
 name = "TIMG"

@@ -1,5 +1,4 @@
 # Reviewed register facts from Blobray analysis of the pinned S31 artifacts.
-schema = 1
 
 [[sources]]
 id = "BX10_S31_FE_EST_CONSUMERS_20261027"

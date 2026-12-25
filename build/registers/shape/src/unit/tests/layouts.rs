@@ -10,8 +10,6 @@ use crate::{Error, unit::Unit};
 const DIRECTORY: &str = "/ip/vendor/pulse";
 
 const TYPE: &str = r#"
-schema = 3
-
 [type]
 name = "PULSE"
 description = "A synthetic pulse counter."
@@ -47,8 +45,6 @@ sources = ["SRC"]
 "#;
 
 const RECORD: &str = r#"
-schema = 1
-
 [layout]
 name = "PULSE_RECORD"
 description = "What the counter leaves of a pulse."

@@ -1,5 +1,4 @@
 # Reviewed scalar qualifications; common IRQ122 facts retain their canonical source IDs.
-schema = 1
 
 [[sources]]
 id = "BLOB_S31_PWR_ENABLE_LANE_BOUNDS_20261027"

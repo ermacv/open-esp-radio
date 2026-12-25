@@ -1,5 +1,4 @@
 # SOURCE: what the rev0 ROM hands each hart; raw evidence is outside git.
-schema = 1
 
 [[sources]]
 id = "HW_S31_HART1_ENTRY_20261031"

@@ -216,17 +216,17 @@ mod tests {
 
     #[test]
     fn a_review_is_left_out_from_its_table_to_the_next() {
-        let template = "schema = 1\n[[reviewed]]\nsymbols = [\"a\"]\n\n\
+        let template = "[[reviewed]]\nsymbols = [\"a\"]\n\n\
                         [[reviewed]]\nsymbols = [\"@x\"]\n\n\
                         [[reviewed]]\nsymbols = [\"b\"]\n";
         assert_eq!(
             without_review(template, "\"@x\"").unwrap(),
-            "schema = 1\n[[reviewed]]\nsymbols = [\"a\"]\n\n\
+            "[[reviewed]]\nsymbols = [\"a\"]\n\n\
              [[reviewed]]\nsymbols = [\"b\"]\n",
         );
         assert_eq!(
             without_review(template, "\"b\"").unwrap(),
-            "schema = 1\n[[reviewed]]\nsymbols = [\"a\"]\n\n\
+            "[[reviewed]]\nsymbols = [\"a\"]\n\n\
              [[reviewed]]\nsymbols = [\"@x\"]\n\n",
         );
         assert!(without_review(template, "\"@y\"").is_err());

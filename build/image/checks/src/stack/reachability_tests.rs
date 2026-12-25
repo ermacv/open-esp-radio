@@ -42,7 +42,7 @@ fn graph(formatting: bool, hole: bool) -> Image {
 }
 
 fn watched() -> StackPolicy {
-    toml::from_str("schema=5\nmax_move_bytes=4096\nmax_copy_bytes=2048\nmax_interrupt_copy_bytes=512\nmax_future_own_bytes=512\nanalysis_stack_bytes=1024\nobserved_functions=['core::fmt::write']")
+    toml::from_str("max_move_bytes=4096\nmax_copy_bytes=2048\nmax_interrupt_copy_bytes=512\nmax_future_own_bytes=512\nanalysis_stack_bytes=1024\nobserved_functions=['core::fmt::write']")
         .unwrap()
 }
 

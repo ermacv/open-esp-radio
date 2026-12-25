@@ -1,5 +1,4 @@
 # Reviewed access and consumer facts; binary offsets are relative to symbol entry.
-schema = 1
 
 [[sources]]
 id = "BLOB_ROM_S31_PMU_ACTIVE_CK_LOW4"

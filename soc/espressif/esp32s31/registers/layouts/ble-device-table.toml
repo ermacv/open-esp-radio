@@ -1,5 +1,3 @@
-schema = 1
-
 [layout]
 name = "BLE_DEVICE_TABLE"
 description = "Twelve packed hardware device-table entries; the published count selects the active prefix."

@@ -1,5 +1,4 @@
 # Short PAC-only local interrupt observations, not lifecycle qualification.
-schema = 1
 
 [[sources]]
 id = "HW8_S31_LP_PHASED_ACK_20261026"

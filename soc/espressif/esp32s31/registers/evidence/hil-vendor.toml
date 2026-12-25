@@ -1,5 +1,4 @@
 # Reviewed register evidence: hil vendor.
-schema = 1
 
 [[sources]]
 id = "HIL_VENDOR_CALIBRATION_REGISTERS_2026_09_27"

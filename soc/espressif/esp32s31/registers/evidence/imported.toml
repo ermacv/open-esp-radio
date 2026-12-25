@@ -1,7 +1,6 @@
 # Evidence of the imported register blocks: the pinned vendor files
 # `cargo registers import` read, and each ESP-IDF line a carried-over
 # fact cites.
-schema = 1
 
 [[sources]]
 id = "ESP_IDF_4D59230D_ESP_HAL_CACHE_ESP32S31_INCLUDE_HAL_MMU_LL_H_L319"

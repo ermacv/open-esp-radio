@@ -1,5 +1,4 @@
 # Short local silicon facts, not a sleep/wake qualification.
-schema = 1
 
 [[sources]]
 id = "HW21_S31_LP_AWAKE_ROUTE_20261027"
