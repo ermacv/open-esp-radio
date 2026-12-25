@@ -599,6 +599,13 @@ pub fn aligned_words_mut(bytes: &mut [u8]) -> (&mut [u8], &mut [u32], &mut [u8])
     bytemuck::pod_align_to_mut(bytes)
 }
 
+/// The four octets a word of [`aligned_words`] was loaded from, in their
+/// order there.
+#[must_use]
+pub fn octets_of_word(word: u32) -> [u8; 4] {
+    bytemuck::must_cast(word)
+}
+
 #[cfg(test)]
 mod tests;
 

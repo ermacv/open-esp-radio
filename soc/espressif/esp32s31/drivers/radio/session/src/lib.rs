@@ -30,7 +30,6 @@
 #[cfg(test)]
 extern crate std;
 
-use core::convert::Infallible;
 use core::future::{Future, poll_fn};
 use core::pin::pin;
 use core::task::Poll;
@@ -428,7 +427,7 @@ pub async fn session<T, P, M, N, R, O>(
     release: &mut Answers<Release, (), R>,
     policy: &Policy,
     observer: O,
-) -> Infallible
+) -> !
 where
     T: Timer + SettleCounter + WaitTally,
     P: RadioPlacement,

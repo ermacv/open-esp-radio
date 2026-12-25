@@ -564,6 +564,7 @@ const IMAGE_CFG: &[&str] = &[
     r#"target_env="""#,
     r#"target_feature="a""#,
     r#"target_feature="c""#,
+    r#"target_feature="f""#,
     r#"target_feature="m""#,
     r#"target_feature="zaamo""#,
     r#"target_feature="zalrsc""#,

@@ -852,7 +852,7 @@ impl<'data> Reading<'data> {
         }
         static NEXT_CAPTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let capture_id = NEXT_CAPTURE
-            .fetch_update(
+            .try_update(
                 std::sync::atomic::Ordering::Relaxed,
                 std::sync::atomic::Ordering::Relaxed,
                 |n| n.checked_add(1),

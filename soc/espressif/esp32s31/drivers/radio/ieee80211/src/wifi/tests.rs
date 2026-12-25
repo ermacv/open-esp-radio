@@ -18,7 +18,6 @@ use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
 use oer_portable_memory_dma::arena::{ArenaPlace, Handle};
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch, LatchRaise};
 use oer_portable_memory_placement::OfOneTest;
-use oer_portable_time_contracts_clock::Clock as _;
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::Eui48;

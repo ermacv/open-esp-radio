@@ -53,7 +53,7 @@ use oer_soc_espressif_esp32s31_hal::{
         timg0_alarm::Timg0AlarmInterrupt,
     },
     radio::ieee80211::{
-        client::OpenMac,
+        client::{OpenMac, PreparedMac},
         dma::{
             FRAME_AT,
             receive::{RxDescriptors, RxRing, RxRingParts, RxTable},
@@ -2117,31 +2117,28 @@ struct RingUp<'e> {
     run: crate::radio::MacRun<'e, NoTransmit>,
 }
 
-/// The port's start: the MAC of the session, its cold preparation and its first
-/// channel, the core, the ring's publication, the walker, the MAC's receive;
-/// then the keeper started with the ring and the line of the MAC's handler opened. A
-/// failure leaves the ring at rest and the MAC home.
-async fn begun<'e, 'a: 'e>(
-    mut rest: RingRest,
+/// The MAC of the session, its cold preparation and its first channel. A
+/// failure leaves the MAC home and the ring at rest where it lies.
+async fn prepared(
+    walker: &mut WifiRxDmaRegisters,
+    kept: &mut Kept<'_>,
+) -> Result<(PreparedMac, StartWaits), Failure> {
+    let mut cold = Cold::of(kept.identity)?;
+    let first = &mut kept.first_words;
+    apart!(kept.questions.start(walker, &mut cold, kept.timer, |mac| {
+        first.get_or_insert_with(|| taken_back(&mac.readings().taken_back_words()));
+    },))
+}
+
+/// The port's start behind its prepared MAC: the core, the ring's publication,
+/// the walker, the MAC's receive; then the keeper started with the ring and the
+/// line of the MAC's handler opened.
+fn begun<'e, 'a: 'e>(
+    rest: RingRest,
+    prepared: PreparedMac,
     banks: &'e mut Banks,
     kept: &mut Kept<'a>,
-) -> Result<(RingUp<'e>, StartWaits), (RingRest, Failure)> {
-    let mut cold = match Cold::of(kept.identity) {
-        Ok(cold) => cold,
-        Err(failure) => return Err((rest, failure)),
-    };
-    let first = &mut kept.first_words;
-    let started =
-        apart!(
-            kept.questions
-                .start(&mut rest.parts.walker, &mut cold, kept.timer, |mac| {
-                    first.get_or_insert_with(|| taken_back(&mac.readings().taken_back_words()));
-                },)
-        );
-    let (prepared, waited) = match started {
-        Ok(started) => started,
-        Err(failure) => return Err((rest, failure)),
-    };
+) -> RingUp<'e> {
     let RingRest {
         parts,
         place,
@@ -2165,15 +2162,12 @@ async fn begun<'e, 'a: 'e>(
         kept.own.hart(),
     );
     let line = kept.seen.listen(banks.line.closed(kept.own.hart()));
-    Ok((
-        RingUp {
-            running,
-            line,
-            reader,
-            run,
-        },
-        waited,
-    ))
+    RingUp {
+        running,
+        line,
+        reader,
+        run,
+    }
 }
 
 /// The port down: the ring at rest, the MAC home.
@@ -2343,19 +2337,17 @@ async fn worker(
         };
         let mut begins = Begins::BringUp(bring);
         commands = loop {
-            match begun(rest, &mut banks, &mut kept).await {
-                Ok((up, waited)) => match apart!(running(up, waited, begins, &mut kept)) {
-                    (down, RunEnd::Rest(commands)) => {
-                        rest = down;
-                        break commands;
-                    }
-                    (down, RunEnd::Turn(turning)) => {
-                        rest = down;
-                        begins = Begins::Turn(turning);
-                    }
-                },
-                Err((down, (phase, index))) => {
+            match prepared(&mut rest.parts.walker, &mut kept).await {
+                Ok((mac, waited)) => {
+                    let up = begun(rest, mac, &mut banks, &mut kept);
+                    let (down, end) = apart!(running(up, waited, begins, &mut kept));
                     rest = down;
+                    match end {
+                        RunEnd::Rest(commands) => break commands,
+                        RunEnd::Turn(turning) => begins = Begins::Turn(turning),
+                    }
+                }
+                Err((phase, index)) => {
                     let failure = service::Failure { phase, index };
                     break match begins {
                         Begins::BringUp(id) => answer(id, || service::BroughtUp::Failed(failure)),

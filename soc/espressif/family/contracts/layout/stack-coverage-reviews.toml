@@ -21,13 +21,13 @@ reason = "Each secondary hart's generated entry (`SECONDARY_ENTRY`), its fault s
 [[reviewed]]
 symbols = ["strlen", "memcpy", "compiler_builtins::mem::memcpy", "memset", "memcmp", "memmove", "compiler_builtins::mem::memmove"]
 category = "compiler-runtime"
-source = "rustc 1.97.1 library/compiler-builtins/compiler-builtins/src/mem/mod.rs and src/macros.rs"
+source = "rustc 1.101.0 library/compiler-builtins/compiler-builtins/src/mem/mod.rs and src/macros.rs"
 reason = "Pinned compiler memory builtins and their assembly wrappers lack emitted frame metadata in the final image. This review supplies no frame size or call-chain bound: the stack analysis must prove their frames and every callee from machine code."
 
 [[reviewed]]
 symbols = ["__udivdi3", "__umoddi3", "__divdi3", "compiler_builtins::int::specialized_div_rem::u64_div_rem"]
 category = "compiler-runtime"
-source = "rustc 1.97.1 library/compiler-builtins/compiler-builtins/src/int/udiv.rs, int/sdiv.rs, int/specialized_div_rem/mod.rs and src/macros.rs"
+source = "rustc 1.101.0 library/compiler-builtins/compiler-builtins/src/int/udiv.rs, int/sdiv.rs, int/specialized_div_rem/mod.rs and src/macros.rs"
 reason = "Pinned compiler 64-bit integer division and remainder and their ABI wrappers lack emitted frame metadata in the final image. This review supplies no frame size or call-chain bound: the stack analysis must prove their local frames and every callee from machine code."
 
 [[reviewed]]

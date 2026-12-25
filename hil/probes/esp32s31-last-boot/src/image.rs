@@ -183,7 +183,8 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
         writer: WRITER.take(writer),
         asking,
     };
-    let host = pin!(served(&mut device, &on_hart, &mut host, &mut left, &timer,));
+    let host =
+        pin!(async { match served(&mut device, &on_hart, &mut host, &mut left, &timer).await {} });
     let lines = chip.software_interrupts;
     // Its word outlives a software reset (`HW_S31_SOFTWARE_LINE_OUTLIVES_RESET_20261224`):
     // raised by the last program, it would trap this one too.
@@ -218,7 +219,7 @@ async fn served(
     host: &mut Host,
     left: &mut WakingSpscReceiver<'static, Leave, 1, Notify, Notify>,
     timer: &Timer<'_>,
-) {
+) -> ! {
     loop {
         // The guard ends with this block.
         let leave = {

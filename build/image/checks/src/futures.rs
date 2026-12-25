@@ -13,7 +13,7 @@
 //! returns.
 //!
 //! **A wait's structure lists the captured members too, and gives two members of one
-//! name the type and the place of the first** (seen with rustc 1.97.1): a captured
+//! name the type and the place of the first** (seen with rustc 1.101.0): a captured
 //! argument reads as the local that bears its name. So what was captured is read from
 //! `Unresumed`, and of a wait each other place once. Of two locals of one name in one
 //! wait the second stays unseen, and is counted as such ([`Wait::unseen`]).

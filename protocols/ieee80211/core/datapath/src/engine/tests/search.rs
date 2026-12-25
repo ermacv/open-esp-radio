@@ -436,10 +436,10 @@ impl<'w, 'id> World<'w, 'id> {
         let naming = self.naming();
         if linked && !held {
             asks.extend([Ask::Hold, Ask::Unlink]);
-            for tid in 0..TIDS.len() {
+            for (tid, agreed) in self.agreed.iter().enumerate() {
                 // An agreement begins where the view offers it: on the TID
                 // whose named number was told.
-                if self.agreed[tid] {
+                if *agreed {
                     asks.push(Ask::EndAgreement(tid));
                 } else if naming == Some(Naming::Named(tid)) {
                     asks.push(Ask::Agree(tid));

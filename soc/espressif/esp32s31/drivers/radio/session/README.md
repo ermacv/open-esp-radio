@@ -33,7 +33,7 @@ order. A turn waits for nothing but what comes next, so the image may wait for
 something of its own beside it.
 
 A future of the session let go in the middle of a run takes the levels down and
-loses the port's MAC; its task's output is `Infallible`, and nothing races it.
+loses the port's MAC; its task's output is `!`, and nothing races it.
 
 ## Tests
 

@@ -2,7 +2,7 @@
 name = "oer-soc-espressif-family-platform-executor"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.97.1"
+rust-version = "1.101.0"
 license.workspace = true
 repository = "https://github.com/ermacv/open-esp-radio"
 description = "Scheduler-free executor for Espressif staged-boot applications"
@@ -18,16 +18,13 @@ chip = [
 ]
 
 [dependencies]
-oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
 oer-portable-records-contracts-observer = { path = "../../../../../portable/records/contracts/observer" }
 oer-portable-records-trace = { path = "../../../../../portable/records/trace" }
-oer-soc-espressif-family-drivers-system-timer = { path = "../../drivers/system-timer" }
 oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "zeroable_atomics"] }
 oer-portable-memory-hand-over = { path = "../../../../../portable/memory/hand-over" }
 oer-portable-memory-placement = { path = "../../../../../portable/memory/placement" }
-oer-soc-espressif-family-contracts-platform = { path = "../../contracts/platform" }
 oer-soc-espressif-family-contracts-layout.workspace = true
 portable-atomic = { version = "1.11", default-features = false, optional = true }
 oer-soc-espressif-family-interrupt-table = { path = "../../interrupt-table" }
@@ -35,11 +32,19 @@ oer-portable-machine-riscv = { path = "../../../../../portable/machine/riscv" }
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio", optional = true }
 oer-soc-espressif-family-platform-runtime = { path = "../runtime", optional = true }
 
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-soc-espressif-family-contracts-platform = { path = "../../contracts/platform" }
+oer-soc-espressif-family-drivers-system-timer = { path = "../../drivers/system-timer" }
+oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
+
 [target.'cfg(not(target_os = "none"))'.dev-dependencies]
 tempfile = "=3.27.0"
 oer-tools-test-ui-cases = { path = "../../../../../tools/test/ui-cases" }
 
 [dev-dependencies]
+oer-soc-espressif-family-contracts-platform = { path = "../../contracts/platform" }
+oer-soc-espressif-family-drivers-system-timer = { path = "../../drivers/system-timer" }
+oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
 static_assertions.workspace = true
 # The tests' own hart and signals: the same packages with their `test-support`.
 oer-portable-machine-riscv = { path = "../../../../../portable/machine/riscv", features = ["test-support"] }

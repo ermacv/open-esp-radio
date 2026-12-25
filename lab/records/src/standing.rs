@@ -46,7 +46,7 @@ impl Standing {
     }
 
     /// Keep it within `cap` either way.
-    pub fn clamp_to(&mut self, cap: Duration) {
+    pub fn hold_to(&mut self, cap: Duration) {
         let cap = millis(cap);
         self.0 = self.0.clamp(cap.saturating_neg(), cap);
     }
@@ -122,7 +122,7 @@ mod tests {
         assert_eq!(all[0].joined(all[1]), Standing::ZERO);
         Standing::centre(std::iter::empty());
         let mut long = waited(5 * HOUR);
-        long.clamp_to(HOUR);
+        long.hold_to(HOUR);
         assert_eq!(long, waited(HOUR));
         let mut endless = waited(Duration::MAX);
         endless.credit(Duration::MAX);

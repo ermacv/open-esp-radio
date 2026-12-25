@@ -16,7 +16,15 @@ struct Type {
     array: bool,
     composite: bool,
     target: Option<usize>,
-    dimensions: Vec<u64>,
+    dimensions: Vec<Length>,
+}
+
+/// The length of one dimension of an array.
+#[derive(Clone, Copy)]
+enum Length {
+    Of(u64),
+    /// What a slice's pointer names, `[T]`: it has no size of its own.
+    Slice,
 }
 
 pub(super) fn read(file: &Executable<'_>) -> Result<BTreeMap<String, u64>> {
@@ -114,18 +122,23 @@ pub(super) fn read(file: &Executable<'_>) -> Result<BTreeMap<String, u64>> {
             if tag == gimli::DW_TAG_subrange_type
                 && let Some(&(_, owner)) = arrays.last()
             {
-                let count = entry
-                    .attr_value(gimli::DW_AT_count)
-                    .and_then(|v| v.udata_value())
-                    .or_else(|| {
-                        let upper = entry.attr_value(gimli::DW_AT_upper_bound)?.udata_value()?;
-                        let lower = entry
-                            .attr_value(gimli::DW_AT_lower_bound)
-                            .and_then(|v| v.udata_value())
-                            .unwrap_or(0);
-                        upper.checked_sub(lower)?.checked_add(1)
-                    })
-                    .ok_or("sizes: array has no constant length")?;
+                let count = entry.attr_value(gimli::DW_AT_count);
+                let upper = entry.attr_value(gimli::DW_AT_upper_bound);
+                let count = if count.is_none() && upper.is_none() {
+                    Length::Slice
+                } else {
+                    count
+                        .and_then(|v| v.udata_value())
+                        .or_else(|| {
+                            let lower = entry
+                                .attr_value(gimli::DW_AT_lower_bound)
+                                .and_then(|v| v.udata_value())
+                                .unwrap_or(0);
+                            upper?.udata_value()?.checked_sub(lower)?.checked_add(1)
+                        })
+                        .map(Length::Of)
+                        .ok_or("sizes: array has no constant length")?
+                };
                 types
                     .get_mut(&owner)
                     .expect("array owner recorded")
@@ -191,9 +204,12 @@ fn layout(
             let Some((mut name, mut size)) = layout(target, types, visiting)? else {
                 return Err("sizes: array element has no stable layout".into());
             };
-            for count in ty.dimensions.iter().rev() {
+            for length in ty.dimensions.iter().rev() {
+                let Length::Of(count) = *length else {
+                    return Ok(None);
+                };
                 size = size
-                    .checked_mul(*count)
+                    .checked_mul(count)
                     .ok_or("sizes: array size overflow")?;
                 name = format!("[{name}; {count}]");
             }
@@ -201,6 +217,10 @@ fn layout(
         }
         match (&ty.name, ty.size) {
             (Some(name), Some(size)) => Ok(Some((name.clone(), size))),
+            // An alias, as rustc writes `usize`, has the size of its target.
+            (Some(name), None) if let Some(target) = ty.target => {
+                Ok(layout(target, types, visiting)?.map(|(_, size)| (name.clone(), size)))
+            }
             (None, Some(size)) if ty.composite && size >= TYPE_MIN_BYTES => Err(format!(
                 "sizes: unnamed composite type at DIE {offset:#x}, {size} bytes"
             )
@@ -232,6 +252,8 @@ mod tests {
         ] {
             assert_eq!(types.get(name), Some(&bytes), "{name}: {types:?}");
         }
+        // A slice, what `&[&str]` points to, has no size and no row.
+        assert!(!types.keys().any(|name| name == "[&str]"), "{types:?}");
         for argument in ["256", "320"] {
             assert!(
                 types

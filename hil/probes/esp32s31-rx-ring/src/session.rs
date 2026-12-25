@@ -14,7 +14,6 @@ use crate::phy::{
 use crate::radio::{POLICY, SessionParts, micros_between};
 use crate::restore::Restore as _;
 use core::cell::Cell;
-use core::convert::Infallible;
 use core::future::Future;
 use core::mem::MaybeUninit;
 use core::pin::pin;
@@ -318,7 +317,7 @@ pub(crate) async fn life<N: QueueNotify>(
     inbox: &mut Inbox,
     reset: u32,
     (app, clock): (&AppTimer<'_>, SystemClock),
-) -> Infallible {
+) -> ! {
     let SessionParts {
         mut radio,
         mut right,

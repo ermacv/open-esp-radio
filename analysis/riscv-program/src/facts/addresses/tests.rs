@@ -147,7 +147,7 @@ fn image(
                 ".data" => base + 0x2000,
                 _ => 0,
             };
-            for (index, entry) in section.data.chunks_exact(12).enumerate() {
+            for (index, entry) in section.data.as_chunks::<12>().0.iter().enumerate() {
                 let offset = u32::from_le_bytes(entry[..4].try_into().unwrap());
                 patches.push((section.file_offset as usize + index * 12, address + offset));
             }

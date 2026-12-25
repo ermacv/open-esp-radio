@@ -21,7 +21,6 @@ oer-soc-espressif-esp32s31-ip-memspi2-block = { path = "../../ip/memspi2/block" 
 oer-soc-espressif-esp32s31-ip-memspi3-block = { path = "../../ip/memspi3/block" }
 oer-soc-espressif-esp32s31-ip-pmu-block = { path = "../../ip/pmu/block" }
 oer-soc-espressif-family-boot = { path = "../../../family/boot" }
-oer-ip-ap-memory-octal-psram-block = { path = "../../../../../ip/ap-memory/octal-psram/block" }
 oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
 oer-portable-bus-contracts-command-port = { path = "../../../../../portable/bus/contracts/command-port" }
@@ -29,7 +28,11 @@ oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
 oer-portable-values-counter = { path = "../../../../../portable/values/counter" }
 
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-ip-ap-memory-octal-psram-block = { path = "../../../../../ip/ap-memory/octal-psram/block" }
+
 [dev-dependencies]
+oer-ip-ap-memory-octal-psram-block = { path = "../../../../../ip/ap-memory/octal-psram/block" }
 oer-soc-espressif-esp32s31-ip-cache-model = { path = "../../ip/cache/model" }
 oer-soc-espressif-esp32s31-ip-memspi3-model = { path = "../../ip/memspi3/model" }
 oer-ip-ap-memory-octal-psram-model = { path = "../../../../../ip/ap-memory/octal-psram/model" }

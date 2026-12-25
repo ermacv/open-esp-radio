@@ -278,7 +278,7 @@ mod tests {
         let programmed = &writes[entries..];
         assert_eq!(programmed.len(), 2 * pma.entries.len());
         let mut end = 0;
-        for (entry, pair) in programmed.chunks_exact(2).enumerate() {
+        for (entry, pair) in programmed.as_chunks::<2>().0.iter().enumerate() {
             assert_eq!(
                 pair[0].csr,
                 pma.csrs.addr_csr + u16::try_from(entry).unwrap()

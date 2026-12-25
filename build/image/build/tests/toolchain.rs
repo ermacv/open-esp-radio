@@ -259,10 +259,6 @@ fn under_the_image_flags_every_call_is_marked_for_the_linker_s_relaxation() {
     let output = rustc("relaxation", source, &flags);
     let diagnostics = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{diagnostics}");
-    assert!(
-        diagnostics.contains("unstable feature specified for `-Ctarget-feature`: `relax`"),
-        "{diagnostics}"
-    );
     use oer_analysis_riscv_program::rv32;
     let bytes = std::fs::read(object).unwrap();
     let object = oer_analysis_elf::Object::read(&bytes).unwrap();

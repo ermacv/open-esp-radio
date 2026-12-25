@@ -316,7 +316,7 @@ impl<B: core::fmt::Debug> Bench<'_, B> {
                     .transmit(at(self.now), demand.grant(), super::super::unproduced, &())
                     .unwrap();
             }
-            let sent: Vec<_> = self.net.port_mut().sent.drain(..).collect();
+            let sent = core::mem::take(&mut self.net.port_mut().sent);
             for (kind, xid) in sent.iter().filter_map(|frame| asked(frame)) {
                 let answer = match kind {
                     MessageType::Discover => {

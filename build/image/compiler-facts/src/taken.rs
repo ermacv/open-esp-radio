@@ -16,7 +16,7 @@ use oer_build_image_taken::{
     Refusal, Retyping, Sidecar, Source, SysrootCrate, Taken, Target,
 };
 use rustc_public::{
-    CrateDef, CrateItem, ItemKind,
+    CrateDef, CrateDefType as _, CrateItem, ItemKind,
     mir::{
         CastKind, Operand, PointerCoercion, Rvalue, StatementKind, TerminatorKind,
         alloc::{AllocId, GlobalAlloc},
@@ -505,7 +505,14 @@ impl Collection {
                             self.errors.insert(format!("{by}: a cast's operand type"));
                             continue;
                         };
-                        self.cast(generated, &by, *kind, source, *target, statement.span);
+                        self.cast(
+                            generated,
+                            &by,
+                            *kind,
+                            source,
+                            *target,
+                            statement.source_info.span,
+                        );
                     }
                     Rvalue::Use(operand, ..)
                     | Rvalue::Repeat(operand, _)

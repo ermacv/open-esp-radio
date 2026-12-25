@@ -100,13 +100,21 @@ pub fn run(
     collect: impl FnMut(&Generated<'_>) -> std::ops::ControlFlow<()> + Send,
 ) -> ExitCode {
     rustc_driver::catch_with_exit_code(|| {
-        rustc_driver::run_compiler(arguments, &mut Reporter(collect));
+        rustc_driver::compiler_entrypoint(arguments, &mut Reporter(collect));
     })
 }
 
 struct Reporter<F>(F);
 
 impl<F: FnMut(&Generated<'_>) -> std::ops::ControlFlow<()>> Callbacks for Reporter<F> {
+    /// The crate's hash is computed of its source tree, as every crate of an
+    /// image is compiled by this driver: the default computes it of the
+    /// encoded metadata, which come after the analysis, where the sidecar
+    /// that names the hash is written.
+    fn config(&mut self, config: &mut rustc_interface::interface::Config) {
+        config.opts.unstable_opts.metadata_crate_hash = false;
+    }
+
     fn after_analysis<'tcx>(
         &mut self,
         _: &rustc_interface::interface::Compiler,

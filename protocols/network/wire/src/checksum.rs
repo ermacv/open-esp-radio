@@ -214,10 +214,10 @@ impl Checksum {
         let mut out = destination;
         while let Some(([a, b, c, d], next)) = rest.split_first_chunk::<4>() {
             let (into, after) = out.split_first_chunk_mut::<16>().ok_or(CopyShort)?;
-            let [a0, a1, a2, a3] = a.to_ne_bytes();
-            let [b0, b1, b2, b3] = b.to_ne_bytes();
-            let [c0, c1, c2, c3] = c.to_ne_bytes();
-            let [d0, d1, d2, d3] = d.to_ne_bytes();
+            let [a0, a1, a2, a3] = oer_portable_values_wire::octets_of_word(*a);
+            let [b0, b1, b2, b3] = oer_portable_values_wire::octets_of_word(*b);
+            let [c0, c1, c2, c3] = oer_portable_values_wire::octets_of_word(*c);
+            let [d0, d1, d2, d3] = oer_portable_values_wire::octets_of_word(*d);
             *into = [
                 a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3, d0, d1, d2, d3,
             ];
@@ -231,7 +231,7 @@ impl Checksum {
         let mut sum = add_carrying(add_carrying(first, second), add_carrying(third, fourth));
         for word in rest {
             let (into, after) = out.split_first_chunk_mut::<4>().ok_or(CopyShort)?;
-            *into = word.to_ne_bytes();
+            *into = oer_portable_values_wire::octets_of_word(*word);
             sum = add_carrying(sum, *word);
             out = after;
         }

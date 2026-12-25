@@ -2,6 +2,7 @@
 use oer_protocols_ieee80211_core_roles_sta::machine::StaRequest;
 use oer_protocols_radio_contracts_installation::PoolPath;
 
+// ui-error@+1: one or more lifetime errors were found in this item
 pub fn request_for_installation<'a, 'b, Path: PoolPath>(
     local: StaRequest<'a, Path>,
     foreign: StaRequest<'b, Path>,

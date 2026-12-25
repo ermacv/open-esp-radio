@@ -2537,7 +2537,7 @@ mod cli_tests {
     #[test]
     fn a_run_that_fails_after_its_first_record_writes_nothing() {
         let (result, document) = accesses(WORK_UNITS, Format::Json);
-        result.expect("the whole analysis");
+        assert_eq!(result.expect("the whole analysis"), ExitCode::SUCCESS);
         let parsed: serde_json::Value = serde_json::from_slice(&document).unwrap();
         assert_eq!(parsed["records"].as_array().map(Vec::len), Some(2));
         // The smallest budget the whole run fits in, then one unit less.

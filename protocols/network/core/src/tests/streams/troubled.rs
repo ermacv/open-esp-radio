@@ -65,7 +65,7 @@ impl<B: core::fmt::Debug> Bench<'_, B> {
         let frame = icmp_frame(OUR_IP, &message(kind, code, rest, quote));
         self.net
             .input(super::super::at(self.now), &frame, &mut self.events);
-        self.events.0.drain(..).collect()
+        core::mem::take(&mut self.events.0)
     }
 }
 

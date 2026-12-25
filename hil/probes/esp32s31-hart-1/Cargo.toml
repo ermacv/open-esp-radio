@@ -9,10 +9,8 @@ publish.workspace = true
 description = "Two harts whose tasks wake each other, and a program that ends when its second hart does not answer"
 build = "build.rs"
 
-[dependencies]
-oer-hil-services-hart-1 = { path = "../../services/hart-1" }
-
 [target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-hil-services-hart-1 = { path = "../../services/hart-1" }
 oer-portable-machine-mmio = { path = "../../../portable/machine/mmio" }
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-soc-espressif-esp32s31-pac = { path = "../../../soc/espressif/esp32s31/pac" }

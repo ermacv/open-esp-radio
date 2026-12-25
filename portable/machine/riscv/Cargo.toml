@@ -13,8 +13,10 @@ description = "Architectural RISC-V instructions and constants: CSR access, loca
 test-support = []
 
 [dependencies]
-oer-portable-values-counter = { path = "../../values/counter" }
 oer-portable-values-bounded = { path = "../../values/bounded" }
+
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-portable-values-counter = { path = "../../values/counter" }
 
 [lints]
 workspace = true

@@ -189,7 +189,7 @@ pub fn collect(
                             ty,
                             role,
                             format!("bb{block}.arg{index}"),
-                            data.terminator.span,
+                            data.terminator.source_info.span,
                         ),
                         Err(error) => {
                             operand_errors.push(format!("{name} bb{block}.arg{index}: {error:?}"))
