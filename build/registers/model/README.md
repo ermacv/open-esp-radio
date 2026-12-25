@@ -533,6 +533,12 @@ target must be a word layout or word array placed in `dma-window` only.
 After root placement, the loader checks pointer targets, equal array and
 element placements, and `same-geometry-as` (including equal placement).
 
+A field's `values` name its codes. They are an enum, as a register's field
+has, in the module of the layout and of its word or range
+(`layouts::wifi_rx_control_prefix::bb_format::BbFormat`), and are never
+constants of a number: the accessors are those of
+[a register's field](#field-accessors), the `with_` builder in place of `set_`.
+
 A layout's `carrier` says what its fields lie in: `memory` (the default), a
 structure in RAM whose format the hardware defines, or `cpu-number`, a
 number the CPU computes and packs into named parts, such as the RFPLL code

@@ -1081,35 +1081,14 @@ fn field_plan<'m>(
     let values = if field.values.is_empty() {
         None
     } else {
-        let mut seen = BTreeSet::new();
-        let mut variants = Vec::new();
-        for value in &field.values {
-            let mut variant = names::camel(&value.name);
-            if variant.starts_with(|character: char| character.is_ascii_digit()) {
-                variant.insert(0, 'V');
-            }
-            seen.insert(value.value);
-            if value.value > ones || !names::valid(&variant) {
-                return Err(Error::new(
-                    &entity,
-                    format!(
-                        "value {} lies outside the field, repeats or names no variant",
-                        value.name
-                    ),
-                ));
-            }
-            variants.push((variant, value.value, value.description.clone()));
-        }
-        if variants
-            .iter()
-            .map(|(variant, ..)| variant)
-            .collect::<BTreeSet<_>>()
-            .len()
-            != variants.len()
-        {
-            return Err(Error::new(&entity, "two values have one variant name"));
-        }
-        let complete = bits(width) < 32 && seen.len() as u64 == 1_u64 << bits(width);
+        let (variants, complete) = named(
+            &entity,
+            bits(width),
+            field
+                .values
+                .iter()
+                .map(|value| (value.name.as_str(), value.value, &value.description)),
+        )?;
         Some(Values {
             name: names::camel(field.dictionary.as_deref().unwrap_or(&stem)),
             variants,
@@ -1970,9 +1949,46 @@ fn render_getter(output: &mut String, field: &FieldPlan<'_>, receiver: &str) {
     }
 }
 
+/// A value's variant, its number and what it says.
+pub(crate) type Variant = (String, u32, Option<String>);
+
+/// The variants of the named values of a field or of a dictionary, `width`
+/// bits wide, and whether they are every value of that width.
+///
+/// # Errors
+///
+/// A value outside the width, or one that names no variant or another's.
+pub(crate) fn named<'v>(
+    entity: &str,
+    width: u32,
+    values: impl Iterator<Item = (&'v str, u32, &'v Option<String>)>,
+) -> Result<(Vec<Variant>, bool), Error> {
+    let mut seen = BTreeSet::new();
+    let mut variants: Vec<Variant> = Vec::new();
+    for (name, value, description) in values {
+        let mut variant = names::camel(name);
+        if variant.starts_with(|character: char| character.is_ascii_digit()) {
+            variant.insert(0, 'V');
+        }
+        if value > ones(width) || !names::valid(&variant) {
+            return Err(Error::new(
+                entity,
+                format!("value {name} lies outside the field or names no variant"),
+            ));
+        }
+        if variants.iter().any(|(other, ..)| *other == variant) {
+            return Err(Error::new(entity, "two values have one variant name"));
+        }
+        seen.insert(value);
+        variants.push((variant, value, description.clone()));
+    }
+    let complete = width < 32 && seen.len() as u64 == 1_u64 << width;
+    Ok((variants, complete))
+}
+
 /// The enum of `values`: a field's own (`low` its position) or a type's
 /// dictionary (no position: its fields lie at several).
-fn render_values(
+pub(crate) fn render_values(
     output: &mut String,
     label: &str,
     values: &Values,
@@ -2173,27 +2189,19 @@ fn render_dictionary_enums(
 ) -> Result<(), Error> {
     for dictionary in dictionaries {
         let entity = format!("{owner}.{}", dictionary.name);
-        let mut variants: Vec<(String, u32, Option<String>)> = Vec::new();
-        let mut seen = BTreeSet::new();
-        for value in &dictionary.values {
-            let mut variant = names::camel(&value.name);
-            if variant.starts_with(|character: char| character.is_ascii_digit()) {
-                variant.insert(0, 'V');
-            }
-            if !names::valid(&variant) || variants.iter().any(|(other, ..)| *other == variant) {
-                return Err(Error::new(
-                    &entity,
-                    format!("value {} names no variant", value.name),
-                ));
-            }
-            seen.insert(value.value);
-            variants.push((variant, value.value, value.description.clone()));
-        }
         let width = bits(dictionary.width);
+        let (variants, complete) = named(
+            &entity,
+            width,
+            dictionary
+                .values
+                .iter()
+                .map(|value| (value.name.as_str(), value.value, &value.description)),
+        )?;
         let values = Values {
             name: names::camel(&dictionary.name),
             variants,
-            complete: width < 32 && seen.len() as u64 == 1_u64 << width,
+            complete,
             shared: true,
             chip: false,
         };
